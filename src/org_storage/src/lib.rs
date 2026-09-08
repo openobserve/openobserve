@@ -16,7 +16,7 @@
 #![cfg(feature = "enterprise")]
 
 use infra::table::org_storage_providers::{
-    AwsCredentials, AwsRoleArn, AzureCredentials, GcpCredentials, OrgStorageProvider, ProviderType,
+    AwsCredentials, AwsRoleArn, AzureCredentials, GcpServiceAccount, OrgStorageProvider, ProviderType,
 };
 use object_store::ObjectStore;
 
@@ -51,8 +51,8 @@ pub(crate) async fn get_provider(
             let store = aws_role_utils::get_aws_from_role(org_id, creds).await?;
             Box::new(store)
         }
-        ProviderType::GcpCredentials => {
-            let creds: GcpCredentials = serde_json::from_str(data)?;
+        ProviderType::GcpServiceAccount => {
+            let creds: GcpServiceAccount = serde_json::from_str(data)?;
             let store = gcp_utils::get_gcp_from_service_account(org_id, creds).await?;
             Box::new(store)
         }
@@ -118,7 +118,7 @@ pub async fn get_redacted_config(
             ProviderType::AwsRoleArn => {
                 // nothing to redact here
             }
-            ProviderType::GcpCredentials => {
+            ProviderType::GcpServiceAccount => {
                 // nothing to redact here
             }
             ProviderType::AzureCredentials => {
@@ -160,7 +160,7 @@ pub fn merge_configs(
 ) -> Result<String, anyhow::Error> {
     match provider_type {
         ProviderType::AwsCredentials => _merge_aws_credentials(existing, new),
-        ProviderType::GcpCredentials => _merge_gcp_credentials(existing, new),
+        ProviderType::GcpServiceAccount => _merge_gcp_credentials(existing, new),
         ProviderType::AzureCredentials => _merge_azure_credentials(existing, new),
         ProviderType::AwsRoleArn => _merge_aws_role_arn(existing, new),
     }
