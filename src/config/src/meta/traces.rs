@@ -96,6 +96,7 @@ pub const OPTIONAL_LLM_FIELDS: &[&str] = &["llm_input", "llm_output", "llm_usage
 pub const GEN_AI_UDS_KEEP_FIELDS: &[&str] = &[
     crate::meta::model_pricing::COST_STATUS_COLUMN,
     "gen_ai_operation_name",
+    GEN_AI_SPAN_ROLE_COLUMN,
     "gen_ai_response_model",
     "gen_ai_provider_name",
     "gen_ai_agent_name",
@@ -121,6 +122,7 @@ pub const GEN_AI_UDS_KEEP_FIELDS: &[&str] = &[
     "gen_ai_usage_total_tokens",
     "gen_ai_usage_cache_read_input_tokens",
     "gen_ai_usage_cache_creation_input_tokens",
+    "gen_ai_usage_reasoning_output_tokens",
     "gen_ai_response_time_to_first_chunk",
     "gen_ai_usage_cost",
     "gen_ai_usage_cost_usd",

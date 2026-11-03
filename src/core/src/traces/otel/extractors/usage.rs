@@ -13,882 +13,536 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Usage and cost details extraction
+//! Usage and cost mechanics: read the keys an emitter profile names, normalise to the stored
+//! convention. Which keys mean what, and whether an emitter's input includes cache, is decided
+//! by the profile (`otel::emitter`), not here.
 
 use std::collections::HashMap;
 
 use config::utils::json;
 
-use super::utils::{extract_f64, extract_i64};
-use crate::traces::otel::{
-    attributes::{
-        GenAiAttributes, LLMAttributes, LangfuseAttributes, OpenInferenceAttributes,
-        VercelAiSdkAttributes,
-    },
-    extractors::{parse_json_value, set_val_if_not_zero},
+use super::{
+    parse_json_value,
+    utils::{extract_f64, extract_i64},
 };
 
-#[derive(Clone, Debug, Default)]
-pub struct UsageDetails {
-    pub usage: HashMap<String, i64>,
-    /// Whether the extracted `input` token count already includes cache-read/cache-creation
-    /// tokens. Current GenAI semconv says it should; provider-native legacy fields often do not.
-    pub input_includes_cache: bool,
+/// What a usage attribute counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UsageField {
+    /// Prompt tokens in the emitter's own cache convention.
+    Input,
+    /// Prompt tokens excluding cache read and write, whatever the emitter.
+    UncachedInput,
+    Output,
+    Total,
+    /// Cache-read prompt tokens, inside or outside `Input` per the profile.
+    CacheRead,
+    /// Cache-write prompt tokens, inside or outside `Input` per the profile.
+    CacheWrite,
+    /// Cache-read prompt tokens from a dialect that counts them outside `Input`.
+    CacheReadAdded,
+    /// Cache-write prompt tokens from a dialect that counts them outside `Input`.
+    CacheWriteAdded,
+    /// Reasoning tokens, a subset of `Output`.
+    Reasoning,
 }
 
-pub struct UsageExtractor;
+/// An attribute key and the count it carries.
+#[derive(Clone, Copy, Debug)]
+pub struct UsageKey(pub &'static str, pub UsageField);
 
-impl UsageExtractor {
-    /// Extract usage details (token counts)
-    #[cfg(test)]
-    pub fn extract_usage(
-        &self,
-        attributes: &HashMap<String, json::Value>,
-        instrumentation_scope_name: &str,
-    ) -> HashMap<String, i64> {
-        self.extract_usage_details(attributes, instrumentation_scope_name)
-            .usage
-    }
+/// What a cost attribute prices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CostField {
+    Total,
+    Input,
+    Output,
+    CacheRead,
+    CacheWrite,
+}
 
-    pub fn extract_usage_details(
-        &self,
-        attributes: &HashMap<String, json::Value>,
-        instrumentation_scope_name: &str,
-    ) -> UsageDetails {
-        let mut usage = HashMap::new();
-        let mut input_includes_cache = false;
-
-        // LLM Usage Total Tokens
-        if let Some(num) = extract_i64_any(
-            attributes,
-            &[LLMAttributes::USAGE_TOTAL_TOKENS, "llm_usage_total_tokens"],
-        ) {
-            set_val_if_not_zero(&mut usage, "total".to_string(), num);
+impl CostField {
+    /// Key in the cost map, the same keys pricing produces.
+    const fn map_key(self) -> &'static str {
+        match self {
+            Self::Total => "total",
+            Self::Input => "input",
+            Self::Output => "output",
+            Self::CacheRead => "cache_read_input_tokens",
+            Self::CacheWrite => "cache_creation_input_tokens",
         }
-
-        // Standard Gen-AI attributes
-        let token_keys = [
-            (
-                &[
-                    GenAiAttributes::USAGE_INPUT_TOKENS,
-                    "gen_ai_usage_input_tokens",
-                ][..],
-                "input",
-            ),
-            (
-                &[
-                    GenAiAttributes::USAGE_OUTPUT_TOKENS,
-                    "gen_ai_usage_output_tokens",
-                ][..],
-                "output",
-            ),
-            (
-                &[
-                    GenAiAttributes::USAGE_TOTAL_TOKENS,
-                    "gen_ai_usage_total_tokens",
-                ][..],
-                "total",
-            ),
-            (
-                &[
-                    GenAiAttributes::USAGE_PROMPT_TOKENS,
-                    "gen_ai_usage_prompt_tokens",
-                ][..],
-                "input",
-            ),
-            (
-                &[
-                    GenAiAttributes::USAGE_COMPLETION_TOKENS,
-                    "gen_ai_usage_completion_tokens",
-                ][..],
-                "output",
-            ),
-        ];
-
-        for (keys, usage_key) in &token_keys {
-            if let Some(num) = extract_i64_any(attributes, keys) {
-                if *usage_key == "input" {
-                    input_includes_cache = true;
-                }
-                set_val_if_not_zero(&mut usage, usage_key.to_string(), num);
-            }
-        }
-
-        // Official GenAI cache-token fields are included in gen_ai.usage.input_tokens.
-        if let Some(num) = extract_i64_any(
-            attributes,
-            &[
-                GenAiAttributes::USAGE_CACHE_READ_INPUT_TOKENS,
-                "gen_ai_usage_cache_read_input_tokens",
-            ],
-        ) {
-            set_val_if_not_zero(&mut usage, "cache_read_input_tokens".to_string(), num);
-            input_includes_cache = true;
-        } else if let Some(num) = extract_i64_any(
-            attributes,
-            &["cache_read_input_tokens", "cache_read_tokens"],
-        ) {
-            set_val_if_not_zero(&mut usage, "cache_read_input_tokens".to_string(), num);
-            input_includes_cache = false;
-        } else if let Some(num) = extract_i64_any(
-            attributes,
-            &[
-                "gen_ai.usage.prompt_tokens_details.cached_tokens",
-                "gen_ai_usage_prompt_tokens_details_cached_tokens",
-                "prompt_tokens_details.cached_tokens",
-                "prompt_tokens_details_cached_tokens",
-            ],
-        ) {
-            set_val_if_not_zero(&mut usage, "cache_read_input_tokens".to_string(), num);
-            input_includes_cache = true;
-        } else if let Some(num) = extract_i64_any(
-            attributes,
-            &[
-                GenAiAttributes::USAGE_CACHE_READ_TOKENS,
-                "gen_ai_usage_cache_read_tokens",
-            ],
-        ) {
-            set_val_if_not_zero(&mut usage, "cache_read_input_tokens".to_string(), num);
-            input_includes_cache = false;
-        } else if let Some(num) = extract_i64_any(
-            attributes,
-            &[
-                GenAiAttributes::USAGE_CACHED_TOKENS,
-                "gen_ai_usage_cached_tokens",
-                "cached_tokens",
-            ],
-        ) {
-            set_val_if_not_zero(&mut usage, "cache_read_input_tokens".to_string(), num);
-            input_includes_cache = false;
-        } else if let Some(num) = extract_i64_any(
-            attributes,
-            &[
-                GenAiAttributes::USAGE_PROMPT_CACHE_HIT_TOKENS,
-                "gen_ai_usage_prompt_cache_hit_tokens",
-                "prompt_cache_hit_tokens",
-            ],
-        ) {
-            set_val_if_not_zero(&mut usage, "cache_read_input_tokens".to_string(), num);
-            input_includes_cache = false;
-        }
-
-        if let Some(num) = extract_i64_any(
-            attributes,
-            &[
-                GenAiAttributes::USAGE_CACHE_CREATION_INPUT_TOKENS,
-                "gen_ai_usage_cache_creation_input_tokens",
-                GenAiAttributes::USAGE_CACHE_WRITE_INPUT_TOKENS,
-                "gen_ai_usage_cache_write_input_tokens",
-            ],
-        ) {
-            set_val_if_not_zero(&mut usage, "cache_creation_input_tokens".to_string(), num);
-            input_includes_cache = true;
-        } else if let Some(num) = extract_i64_any(
-            attributes,
-            &["cache_creation_input_tokens", "cache_creation_tokens"],
-        ) {
-            set_val_if_not_zero(&mut usage, "cache_creation_input_tokens".to_string(), num);
-            input_includes_cache = false;
-        } else if let Some(num) = extract_i64_any(
-            attributes,
-            &[
-                GenAiAttributes::USAGE_CACHE_WRITE_TOKENS,
-                "gen_ai_usage_cache_write_tokens",
-            ],
-        ) {
-            set_val_if_not_zero(&mut usage, "cache_creation_input_tokens".to_string(), num);
-            input_includes_cache = false;
-        }
-
-        if let Some(num) = extract_i64_any(
-            attributes,
-            &[
-                GenAiAttributes::USAGE_PROMPT_CACHE_MISS_TOKENS,
-                "gen_ai_usage_prompt_cache_miss_tokens",
-                "prompt_cache_miss_tokens",
-            ],
-        ) {
-            set_val_if_not_zero(&mut usage, "input".to_string(), num);
-            input_includes_cache = false;
-        }
-
-        // OpenInference
-        if let Some(num) = extract_i64_any(
-            attributes,
-            &[
-                OpenInferenceAttributes::LLM_TOKEN_COUNT_PROMPT,
-                "llm_token_count_prompt",
-            ],
-        ) {
-            set_val_if_not_zero(&mut usage, "input".to_string(), num);
-            if !has_provider_native_cache_tokens(attributes) {
-                input_includes_cache = true;
-            }
-        }
-        if let Some(num) = extract_i64_any(
-            attributes,
-            &[
-                OpenInferenceAttributes::LLM_TOKEN_COUNT_COMPLETION,
-                "llm_token_count_completion",
-            ],
-        ) {
-            set_val_if_not_zero(&mut usage, "output".to_string(), num);
-        }
-        // OpenInference cache details are part of `llm.token_count.prompt`.
-        let oi_cache_keys = [
-            (
-                &[
-                    OpenInferenceAttributes::LLM_TOKEN_COUNT_PROMPT_CACHE_READ,
-                    "llm_token_count_prompt_details_cache_read",
-                ][..],
-                "cache_read_input_tokens",
-            ),
-            (
-                &[
-                    OpenInferenceAttributes::LLM_TOKEN_COUNT_PROMPT_CACHE_WRITE,
-                    "llm_token_count_prompt_details_cache_write",
-                ][..],
-                "cache_creation_input_tokens",
-            ),
-        ];
-        for (keys, usage_key) in &oi_cache_keys {
-            if let Some(num) = extract_i64_any(attributes, keys) {
-                set_val_if_not_zero(&mut usage, usage_key.to_string(), num);
-                input_includes_cache = true;
-            }
-        }
-
-        // Vercel AI SDK
-        if instrumentation_scope_name == "ai" {
-            if let Some(num) = extract_i64_any(
-                attributes,
-                &[
-                    GenAiAttributes::USAGE_INPUT_TOKENS,
-                    "gen_ai_usage_input_tokens",
-                    GenAiAttributes::USAGE_PROMPT_TOKENS,
-                    "gen_ai_usage_prompt_tokens",
-                ],
-            ) {
-                set_val_if_not_zero(&mut usage, "input".to_string(), num);
-                input_includes_cache = true;
-            }
-            if let Some(num) = extract_i64_any(
-                attributes,
-                &[
-                    GenAiAttributes::USAGE_OUTPUT_TOKENS,
-                    "gen_ai_usage_output_tokens",
-                    GenAiAttributes::USAGE_COMPLETION_TOKENS,
-                    "gen_ai_usage_completion_tokens",
-                ],
-            ) {
-                set_val_if_not_zero(&mut usage, "output".to_string(), num);
-            }
-            // ai@4 (`promptTokens`) and ai@5+ (`inputTokens`) names.
-            if let Some(num) = extract_i64_any(
-                attributes,
-                &[
-                    VercelAiSdkAttributes::USAGE_INPUT_TOKENS,
-                    VercelAiSdkAttributes::USAGE_PROMPT_TOKENS,
-                ],
-            ) {
-                set_val_if_not_zero(&mut usage, "input".to_string(), num);
-                input_includes_cache = true;
-            }
-            if let Some(num) = extract_i64_any(
-                attributes,
-                &[
-                    VercelAiSdkAttributes::USAGE_OUTPUT_TOKENS,
-                    VercelAiSdkAttributes::USAGE_COMPLETION_TOKENS,
-                ],
-            ) {
-                set_val_if_not_zero(&mut usage, "output".to_string(), num);
-            }
-            if let Some(num) = extract_i64_any(
-                attributes,
-                &[
-                    VercelAiSdkAttributes::USAGE_TOTAL_TOKENS,
-                    VercelAiSdkAttributes::USAGE_TOKENS,
-                ],
-            ) {
-                set_val_if_not_zero(&mut usage, "total".to_string(), num);
-            }
-            // `ai.usage.tokens` is the embedding call's input token count.
-            if !usage.contains_key("input")
-                && let Some(num) =
-                    extract_i64_any(attributes, &[VercelAiSdkAttributes::USAGE_TOKENS])
-            {
-                set_val_if_not_zero(&mut usage, "input".to_string(), num);
-            }
-
-            // ai@6+ splits `inputTokens` (which includes the cache) into details.
-            let cache_read = extract_i64_any(
-                attributes,
-                &[VercelAiSdkAttributes::USAGE_INPUT_CACHE_READ_TOKENS],
-            );
-            let cache_write = extract_i64_any(
-                attributes,
-                &[VercelAiSdkAttributes::USAGE_INPUT_CACHE_WRITE_TOKENS],
-            );
-            if cache_read.is_some() || cache_write.is_some() {
-                if let Some(num) = cache_read {
-                    set_val_if_not_zero(&mut usage, "cache_read_input_tokens".to_string(), num);
-                }
-                if let Some(num) = cache_write {
-                    set_val_if_not_zero(&mut usage, "cache_creation_input_tokens".to_string(), num);
-                }
-                input_includes_cache = true;
-            } else if let Some(num) = extract_i64_any(
-                attributes,
-                &[VercelAiSdkAttributes::USAGE_CACHED_INPUT_TOKENS],
-            ) {
-                // ai@5 passes through the provider's input count, which may include cache reads.
-                set_val_if_not_zero(&mut usage, "cache_read_input_tokens".to_string(), num);
-                input_includes_cache = !vercel_provider_reports_cache_separately(attributes);
-            }
-        }
-
-        // Langfuse usage_details (support both dot and underscore formats)
-        if let Some(val) = attributes.get(LangfuseAttributes::USAGE_DETAILS)
-            && let Some(parsed) = parse_json_value(val)
-        {
-            for (k, v) in parsed {
-                if let Some(v) = v.as_i64() {
-                    let k = if k == "prompt_tokens" {
-                        "input"
-                    } else if k == "completion_tokens" {
-                        "output"
-                    } else if k == "total_tokens" {
-                        "total"
-                    } else {
-                        &k
-                    };
-                    set_val_if_not_zero(&mut usage, k.to_string(), v);
-                } else if let Some(s) = v.as_object() {
-                    for (sk, sv) in s {
-                        if let Some(v) = sv.as_i64() {
-                            // OpenAI usage nests cache reads; `prompt_tokens` includes them.
-                            if k == "prompt_tokens_details" && sk == "cached_tokens" {
-                                set_val_if_not_zero(
-                                    &mut usage,
-                                    "cache_read_input_tokens".to_string(),
-                                    v,
-                                );
-                                input_includes_cache = true;
-                            } else {
-                                set_val_if_not_zero(&mut usage, format!("{}_{}", k, sk), v);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Claude Code's own span attributes, read last so any `gen_ai.usage.*` count wins.
-        // Its `input_tokens` leaves the cache tokens out.
-        if !usage.contains_key("input")
-            && let Some(num) = extract_i64_any(attributes, &["input_tokens"])
-        {
-            set_val_if_not_zero(&mut usage, "input".to_string(), num);
-            input_includes_cache = false;
-        }
-        if !usage.contains_key("output")
-            && let Some(num) = extract_i64_any(attributes, &["output_tokens"])
-        {
-            set_val_if_not_zero(&mut usage, "output".to_string(), num);
-        }
-
-        UsageDetails {
-            usage,
-            input_includes_cache,
-        }
-    }
-
-    /// Extract cost details
-    pub fn extract_cost(&self, attributes: &HashMap<String, json::Value>) -> HashMap<String, f64> {
-        let mut cost = HashMap::new();
-
-        if let Some(v) = attributes.get(GenAiAttributes::USAGE_COST)
-            && let Some(num) = extract_f64(v)
-        {
-            set_val_if_not_zero(&mut cost, "total".to_string(), num);
-        }
-
-        // Langfuse cost_details (support both dot and underscore formats)
-        if let Some(val) = attributes.get(LangfuseAttributes::COST_DETAILS)
-            && let Some(parsed) = parse_json_value(val)
-        {
-            for (k, v) in parsed {
-                if let Some(s) = v.as_f64() {
-                    set_val_if_not_zero(&mut cost, k.clone(), s);
-                } else if let Some(s) = v.as_object() {
-                    for (sk, sv) in s {
-                        if let Some(v) = sv.as_f64() {
-                            set_val_if_not_zero(&mut cost, format!("{}_{}", k, sk), v);
-                        }
-                    }
-                }
-            }
-        }
-
-        cost
     }
 }
 
-fn extract_i64_any(attributes: &HashMap<String, json::Value>, keys: &[&str]) -> Option<i64> {
-    keys.iter()
-        .find_map(|key| attributes.get(*key).and_then(extract_i64))
+/// An attribute key holding a USD cost and the part it prices.
+#[derive(Clone, Copy, Debug)]
+pub struct CostKey(pub &'static str, pub CostField);
+
+/// Counts as the emitter reported them; zero means not reported.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RawUsage {
+    pub input: Option<i64>,
+    pub uncached_input: Option<i64>,
+    pub output: Option<i64>,
+    pub total: Option<i64>,
+    pub cache_read: Option<i64>,
+    pub cache_write: Option<i64>,
+    pub cache_read_added: Option<i64>,
+    pub cache_write_added: Option<i64>,
+    pub reasoning: Option<i64>,
 }
 
-fn has_provider_native_cache_tokens(attributes: &HashMap<String, json::Value>) -> bool {
-    [
-        GenAiAttributes::USAGE_CACHED_TOKENS,
-        "gen_ai_usage_cached_tokens",
-        "cached_tokens",
-        GenAiAttributes::USAGE_PROMPT_CACHE_HIT_TOKENS,
-        "gen_ai_usage_prompt_cache_hit_tokens",
-        "prompt_cache_hit_tokens",
-        GenAiAttributes::USAGE_PROMPT_CACHE_MISS_TOKENS,
-        "gen_ai_usage_prompt_cache_miss_tokens",
-        "prompt_cache_miss_tokens",
-    ]
-    .iter()
-    .any(|key| attributes.contains_key(*key))
+impl RawUsage {
+    /// The first positive value per field, trying `tables` in order.
+    pub fn read(attributes: &HashMap<String, json::Value>, tables: &[&[UsageKey]]) -> Self {
+        let mut raw = Self::default();
+        for UsageKey(key, field) in tables.iter().flat_map(|t| t.iter()) {
+            if let Some(value) = attributes.get(*key).and_then(extract_i64) {
+                raw.set(*field, value);
+            }
+        }
+        raw
+    }
+
+    /// Sets `field` unless it already has a value; zero and negative values are not reports.
+    pub fn set(&mut self, field: UsageField, value: i64) {
+        if value <= 0 {
+            return;
+        }
+        let slot = match field {
+            UsageField::Input => &mut self.input,
+            UsageField::UncachedInput => &mut self.uncached_input,
+            UsageField::Output => &mut self.output,
+            UsageField::Total => &mut self.total,
+            UsageField::CacheRead => &mut self.cache_read,
+            UsageField::CacheWrite => &mut self.cache_write,
+            UsageField::CacheReadAdded => &mut self.cache_read_added,
+            UsageField::CacheWriteAdded => &mut self.cache_write_added,
+            UsageField::Reasoning => &mut self.reasoning,
+        };
+        slot.get_or_insert(value);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
-/// Vercel AI SDK providers whose ai@5 `inputTokens` excludes cache reads (e.g. Anthropic, Bedrock).
-fn vercel_provider_reports_cache_separately(attributes: &HashMap<String, json::Value>) -> bool {
-    attributes
-        .get(VercelAiSdkAttributes::MODEL_PROVIDER)
-        .and_then(|v| v.as_str())
-        .is_some_and(|provider| {
-            provider.contains("anthropic") || provider.starts_with("amazon-bedrock")
-        })
+/// Usage in the stored convention: `input` counts every prompt token, cache read and write
+/// included; `output` counts every output token, reasoning included.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub input: Option<i64>,
+    pub output: Option<i64>,
+    pub total: Option<i64>,
+    pub cache_read: Option<i64>,
+    pub cache_write: Option<i64>,
+    pub reasoning: Option<i64>,
+}
+
+impl Usage {
+    /// Normalises `raw`. `input_includes_cache` is the profile's rule; it is asked only when the
+    /// counts themselves do not settle the question.
+    pub fn normalize(raw: RawUsage, input_includes_cache: impl FnOnce() -> bool) -> Self {
+        let cache_read = raw.cache_read.or(raw.cache_read_added);
+        let cache_write = raw.cache_write.or(raw.cache_write_added);
+        let cache = cache_read.unwrap_or(0) + cache_write.unwrap_or(0);
+        let added_only = (raw.cache_read.is_none() && raw.cache_read_added.is_some())
+            || (raw.cache_write.is_none() && raw.cache_write_added.is_some());
+
+        let input = match (raw.input, raw.uncached_input) {
+            (Some(input), uncached) => {
+                let includes = if cache == 0 {
+                    true
+                } else if added_only || input < cache {
+                    // A total that includes the cache cannot be smaller than the cache.
+                    false
+                } else if uncached == Some(input) {
+                    false
+                } else if uncached.is_some_and(|u| u + cache == input) {
+                    true
+                } else if raw
+                    .total
+                    .is_some_and(|t| t == input + raw.output.unwrap_or(0) + cache)
+                {
+                    false
+                } else {
+                    input_includes_cache()
+                };
+                Some(if includes { input } else { input + cache })
+            }
+            (None, Some(uncached)) => Some(uncached + cache),
+            (None, None) => None,
+        };
+
+        let computed_total = (input.is_some() || raw.output.is_some())
+            .then(|| input.unwrap_or(0) + raw.output.unwrap_or(0));
+        Self {
+            input,
+            output: raw.output,
+            total: raw.total.max(computed_total),
+            cache_read,
+            cache_write,
+            reasoning: raw.reasoning,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Cache read plus cache write, the part of `input` billed at cache rates.
+    pub fn cache(&self) -> i64 {
+        self.cache_read.unwrap_or(0) + self.cache_write.unwrap_or(0)
+    }
+}
+
+/// Langfuse `usage_details`: the key set reveals which producer wrote it.
+/// - LangChain handler: `input`/`output` with every `input_*`/`output_*` detail subtracted.
+/// - OpenAI wrapper, chat: `prompt_tokens` + `prompt_tokens_details`, prompt includes cache.
+/// - OpenAI wrapper, Responses: `input_tokens` + `input_tokens_details`, input includes cache.
+/// - Anthropic usage: `input_tokens` + `cache_read_input_tokens`, input excludes cache.
+pub fn read_langfuse_usage(value: &json::Value) -> RawUsage {
+    let mut raw = RawUsage::default();
+    let Some(details) = parse_json_value(value) else {
+        return raw;
+    };
+    let int = |key: &str| details.get(key).and_then(extract_i64);
+    let nested = |key: &str, sub: &str| {
+        details
+            .get(key)
+            .and_then(|v| v.get(sub))
+            .and_then(extract_i64)
+    };
+
+    if let Some(input) = int("input") {
+        // LangChain handler: every detail was subtracted from its base count; add back the
+        // non-cache ones (audio, …). Cache counts stay separate and are added by `normalize`.
+        let detail_sum = |prefix: &str, skip: &[&str]| -> i64 {
+            details
+                .iter()
+                .filter(|(k, _)| k.starts_with(prefix) && !skip.contains(&k.as_str()))
+                .filter_map(|(_, v)| extract_i64(v))
+                .sum()
+        };
+        let cache_keys = ["input_cache_read", "input_cache_creation"];
+        raw.set(
+            UsageField::UncachedInput,
+            input + detail_sum("input_", &cache_keys),
+        );
+        raw.set(
+            UsageField::Output,
+            int("output").unwrap_or(0) + detail_sum("output_", &[]),
+        );
+        raw.set(
+            UsageField::CacheReadAdded,
+            int("input_cache_read").unwrap_or(0),
+        );
+        raw.set(
+            UsageField::CacheWriteAdded,
+            int("input_cache_creation").unwrap_or(0),
+        );
+        raw.set(UsageField::Reasoning, int("output_reasoning").unwrap_or(0));
+        raw.set(UsageField::Total, int("total").unwrap_or(0));
+        return raw;
+    }
+
+    let anthropic_shape = details.contains_key("cache_read_input_tokens")
+        || details.contains_key("cache_creation_input_tokens");
+    let input_field = if anthropic_shape {
+        UsageField::UncachedInput
+    } else {
+        UsageField::Input
+    };
+    for key in ["prompt_tokens", "input_tokens"] {
+        if let Some(v) = int(key) {
+            raw.set(input_field, v);
+        }
+    }
+    for key in ["completion_tokens", "output_tokens"] {
+        if let Some(v) = int(key) {
+            raw.set(UsageField::Output, v);
+        }
+    }
+    if let Some(v) = int("total_tokens") {
+        raw.set(UsageField::Total, v);
+    }
+    for (key, sub) in [
+        ("prompt_tokens_details", "cached_tokens"),
+        ("input_tokens_details", "cached_tokens"),
+    ] {
+        if let Some(v) = nested(key, sub) {
+            raw.set(UsageField::CacheRead, v);
+        }
+    }
+    if let Some(v) = int("cache_read_input_tokens") {
+        raw.set(UsageField::CacheRead, v);
+    }
+    if let Some(v) = int("cache_creation_input_tokens") {
+        raw.set(UsageField::CacheWrite, v);
+    }
+    for (key, sub) in [
+        ("completion_tokens_details", "reasoning_tokens"),
+        ("output_tokens_details", "reasoning_tokens"),
+    ] {
+        if let Some(v) = nested(key, sub) {
+            raw.set(UsageField::Reasoning, v);
+        }
+    }
+    raw
+}
+
+/// Vercel AI SDK `ai.response.providerMetadata` (JSON string): the provider's raw usage, the
+/// only place an Anthropic cache write (and, in ai@6 `doGenerate`, any cache count) appears.
+pub fn read_vercel_provider_metadata(value: &json::Value, raw: &mut RawUsage) {
+    let Some(metadata) = parse_json_value(value) else {
+        return;
+    };
+    let int = |path: &[&str]| {
+        let mut node = metadata.get(path[0])?;
+        for key in &path[1..] {
+            node = node.get(*key)?;
+        }
+        extract_i64(node)
+    };
+    let fields: [(&[&str], UsageField); 9] = [
+        (
+            &["anthropic", "usage", "input_tokens"],
+            UsageField::UncachedInput,
+        ),
+        (
+            &["anthropic", "usage", "cache_read_input_tokens"],
+            UsageField::CacheRead,
+        ),
+        (
+            &["anthropic", "cacheReadInputTokens"],
+            UsageField::CacheRead,
+        ),
+        (
+            &["anthropic", "usage", "cache_creation_input_tokens"],
+            UsageField::CacheWrite,
+        ),
+        (
+            &["anthropic", "cacheCreationInputTokens"],
+            UsageField::CacheWrite,
+        ),
+        (
+            &["bedrock", "usage", "inputTokens"],
+            UsageField::UncachedInput,
+        ),
+        (
+            &["bedrock", "usage", "cacheReadInputTokens"],
+            UsageField::CacheRead,
+        ),
+        (
+            &["bedrock", "usage", "cacheWriteInputTokens"],
+            UsageField::CacheWrite,
+        ),
+        (&["openai", "cachedPromptTokens"], UsageField::CacheRead),
+    ];
+    for (path, field) in fields {
+        if let Some(v) = int(path) {
+            raw.set(field, v);
+        }
+    }
+}
+
+/// The first positive USD value per cost field, trying `tables` in order. A partial report gets
+/// its `total` from the parts.
+pub fn read_cost(
+    attributes: &HashMap<String, json::Value>,
+    tables: &[&[CostKey]],
+) -> HashMap<String, f64> {
+    let mut cost = HashMap::new();
+    for CostKey(key, field) in tables.iter().flat_map(|t| t.iter()) {
+        if let Some(value) = attributes.get(*key).and_then(usd)
+            && value > 0.0
+        {
+            cost.entry(field.map_key().to_string()).or_insert(value);
+        }
+    }
+    cost
+}
+
+/// Langfuse `cost_details`: keys kept as given; a nested object becomes `key_subkey`.
+pub fn read_langfuse_cost(value: &json::Value, cost: &mut HashMap<String, f64>) {
+    let Some(parsed) = parse_json_value(value) else {
+        return;
+    };
+    for (k, v) in parsed {
+        if let Some(s) = v.as_f64() {
+            if s > 0.0 {
+                cost.entry(k).or_insert(s);
+            }
+        } else if let Some(obj) = v.as_object() {
+            for (sk, sv) in obj {
+                if let Some(s) = sv.as_f64()
+                    && s > 0.0
+                {
+                    cost.entry(format!("{k}_{sk}")).or_insert(s);
+                }
+            }
+        }
+    }
+}
+
+/// A USD amount: a number, a numeric string, or a string with a `USD` suffix (Quarkus writes
+/// `Cost.toString()`, e.g. `0.00123USD`). Other currencies are not converted.
+fn usd(value: &json::Value) -> Option<f64> {
+    extract_f64(value).or_else(|| {
+        value
+            .as_str()?
+            .trim()
+            .strip_suffix("USD")?
+            .trim()
+            .parse()
+            .ok()
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
 
-    #[test]
-    fn test_extract_usage_gen_ai_input_tokens() {
-        let mut attrs = HashMap::new();
-        attrs.insert("gen_ai.usage.input_tokens".to_string(), json::json!(100i64));
-        let usage = UsageExtractor.extract_usage(&attrs, "");
-        assert_eq!(usage.get("input"), Some(&100i64));
+    fn raw(f: impl FnOnce(&mut RawUsage)) -> RawUsage {
+        let mut r = RawUsage::default();
+        f(&mut r);
+        r
     }
 
     #[test]
-    fn test_extract_usage_gen_ai_output_tokens() {
-        let mut attrs = HashMap::new();
-        attrs.insert("gen_ai.usage.output_tokens".to_string(), json::json!(50i64));
-        let usage = UsageExtractor.extract_usage(&attrs, "");
-        assert_eq!(usage.get("output"), Some(&50i64));
+    fn counts_settle_cache_convention_before_the_profile_rule() {
+        let never = || panic!("the counts settle it");
+        // Input smaller than its cache cannot include it.
+        let u = Usage::normalize(
+            raw(|r| {
+                r.input = Some(12);
+                r.cache_read = Some(5000);
+            }),
+            never,
+        );
+        assert_eq!(u.input, Some(5012));
+        // Provider's uncached count equal to input: input excludes cache.
+        let u = Usage::normalize(
+            raw(|r| {
+                r.input = Some(200);
+                r.uncached_input = Some(200);
+                r.cache_read = Some(150);
+            }),
+            never,
+        );
+        assert_eq!(u.input, Some(350));
+        // Uncached plus cache equal to input: input includes cache.
+        let u = Usage::normalize(
+            raw(|r| {
+                r.input = Some(350);
+                r.uncached_input = Some(200);
+                r.cache_read = Some(150);
+            }),
+            never,
+        );
+        assert_eq!(u.input, Some(350));
+        // An emitter total of input + output + cache: input excludes cache.
+        let u = Usage::normalize(
+            raw(|r| {
+                r.input = Some(300);
+                r.output = Some(50);
+                r.total = Some(450);
+                r.cache_write = Some(100);
+            }),
+            never,
+        );
+        assert_eq!((u.input, u.total), (Some(400), Some(450)));
     }
 
     #[test]
-    fn test_extract_usage_gen_ai_total_tokens() {
-        let mut attrs = HashMap::new();
-        attrs.insert("gen_ai.usage.total_tokens".to_string(), json::json!(150i64));
-        let usage = UsageExtractor.extract_usage(&attrs, "");
-        assert_eq!(usage.get("total"), Some(&150i64));
-    }
-
-    #[test]
-    fn test_extract_usage_llm_usage_total_tokens() {
-        let mut attrs = HashMap::new();
-        attrs.insert("llm.usage.total_tokens".to_string(), json::json!(200i64));
-        let usage = UsageExtractor.extract_usage(&attrs, "");
-        assert_eq!(usage.get("total"), Some(&200i64));
-    }
-
-    #[test]
-    fn test_extract_usage_open_inference_prompt_and_completion() {
-        let mut attrs = HashMap::new();
-        attrs.insert("llm.token_count.prompt".to_string(), json::json!(30i64));
-        attrs.insert("llm.token_count.completion".to_string(), json::json!(20i64));
-        let usage = UsageExtractor.extract_usage(&attrs, "");
-        assert_eq!(usage.get("input"), Some(&30i64));
-        assert_eq!(usage.get("output"), Some(&20i64));
-    }
-
-    #[test]
-    fn test_extract_usage_zero_value_not_inserted() {
-        let mut attrs = HashMap::new();
-        attrs.insert("gen_ai.usage.input_tokens".to_string(), json::json!(0i64));
-        let usage = UsageExtractor.extract_usage(&attrs, "");
-        assert!(!usage.contains_key("input"));
-    }
-
-    #[test]
-    fn test_extract_usage_vercel_ai_scope_total_tokens() {
-        let mut attrs = HashMap::new();
-        attrs.insert("ai.usage.tokens".to_string(), json::json!(300i64));
-        let usage = UsageExtractor.extract_usage(&attrs, "ai");
-        assert_eq!(usage.get("total"), Some(&300i64));
-    }
-
-    #[test]
-    fn test_extract_usage_vercel_ai_scope_input_output() {
-        let mut attrs = HashMap::new();
-        attrs.insert("gen_ai.usage.input_tokens".to_string(), json::json!(40i64));
-        attrs.insert("gen_ai.usage.output_tokens".to_string(), json::json!(60i64));
-        let usage = UsageExtractor.extract_usage(&attrs, "ai");
-        assert_eq!(usage.get("input"), Some(&40i64));
-        assert_eq!(usage.get("output"), Some(&60i64));
-    }
-
-    #[test]
-    fn test_extract_usage_langfuse_usage_details_renames_keys() {
-        let mut attrs = HashMap::new();
-        let details = json::json!({
-            "prompt_tokens": 10,
-            "completion_tokens": 20,
-            "total_tokens": 30
+    fn profile_rule_decides_ambiguous_counts() {
+        let counts = raw(|r| {
+            r.input = Some(900);
+            r.output = Some(100);
+            r.cache_read = Some(700);
         });
-        attrs.insert(
-            "langfuse.observation.usage_details".to_string(),
-            json::Value::String(details.to_string()),
+        assert_eq!(Usage::normalize(counts, || true).input, Some(900));
+        assert_eq!(Usage::normalize(counts, || false).input, Some(1600));
+        assert_eq!(Usage::normalize(counts, || false).total, Some(1700));
+    }
+
+    #[test]
+    fn added_cache_dialect_counts_cache_outside_input() {
+        // DeepSeek hit/miss: miss is the uncached input.
+        let u = Usage::normalize(
+            raw(|r| {
+                r.uncached_input = Some(300);
+                r.cache_read_added = Some(700);
+                r.output = Some(100);
+            }),
+            || true,
         );
-        let usage = UsageExtractor.extract_usage(&attrs, "");
-        assert_eq!(usage.get("input"), Some(&10i64));
-        assert_eq!(usage.get("output"), Some(&20i64));
-        assert_eq!(usage.get("total"), Some(&30i64));
-    }
-
-    #[test]
-    fn test_extract_cost_gen_ai_usage_cost() {
-        let mut attrs = HashMap::new();
-        attrs.insert("gen_ai.usage.cost".to_string(), json::json!(0.05f64));
-        let cost = UsageExtractor.extract_cost(&attrs);
-        assert_eq!(cost.get("total"), Some(&0.05f64));
-    }
-
-    #[test]
-    fn test_extract_cost_zero_not_inserted() {
-        let mut attrs = HashMap::new();
-        attrs.insert("gen_ai.usage.cost".to_string(), json::json!(0.0f64));
-        let cost = UsageExtractor.extract_cost(&attrs);
-        assert!(!cost.contains_key("total"));
-    }
-
-    #[test]
-    fn test_extract_cost_langfuse_cost_details() {
-        let mut attrs = HashMap::new();
-        let details = json::json!({ "input": 0.01, "output": 0.02 });
-        attrs.insert(
-            "langfuse.observation.cost_details".to_string(),
-            json::Value::String(details.to_string()),
-        );
-        let cost = UsageExtractor.extract_cost(&attrs);
-        assert_eq!(cost.get("input"), Some(&0.01f64));
-        assert_eq!(cost.get("output"), Some(&0.02f64));
-    }
-
-    #[test]
-    fn test_extract_usage_empty_attributes_returns_empty_map() {
-        let usage = UsageExtractor.extract_usage(&HashMap::new(), "");
-        assert!(usage.is_empty());
-    }
-
-    #[test]
-    fn test_extract_cost_empty_attributes_returns_empty_map() {
-        let cost = UsageExtractor.extract_cost(&HashMap::new());
-        assert!(cost.is_empty());
-    }
-
-    #[test]
-    fn test_extract_usage_cache_read_tokens() {
-        let mut attrs = HashMap::new();
-        attrs.insert(
-            "gen_ai.usage.cache_read_tokens".to_string(),
-            json::json!(25i64),
-        );
-        let usage = UsageExtractor.extract_usage(&attrs, "");
-        assert_eq!(usage.get("cache_read_input_tokens"), Some(&25i64));
-    }
-
-    #[test]
-    fn test_extract_usage_cache_write_tokens() {
-        let mut attrs = HashMap::new();
-        attrs.insert(
-            "gen_ai.usage.cache_write_tokens".to_string(),
-            json::json!(10i64),
-        );
-        let usage = UsageExtractor.extract_usage(&attrs, "");
-        assert_eq!(usage.get("cache_creation_input_tokens"), Some(&10i64));
-    }
-
-    #[test]
-    fn test_extract_usage_official_cache_input_tokens() {
-        let mut attrs = HashMap::new();
-        attrs.insert("gen_ai.usage.input_tokens".to_string(), json::json!(100i64));
-        attrs.insert(
-            "gen_ai.usage.cache_read.input_tokens".to_string(),
-            json::json!(70i64),
-        );
-        attrs.insert(
-            "gen_ai.usage.cache_creation.input_tokens".to_string(),
-            json::json!(10i64),
-        );
-
-        let details = UsageExtractor.extract_usage_details(&attrs, "");
-
-        assert_eq!(details.usage.get("input"), Some(&100i64));
-        assert_eq!(details.usage.get("cache_read_input_tokens"), Some(&70i64));
         assert_eq!(
-            details.usage.get("cache_creation_input_tokens"),
-            Some(&10i64)
+            (u.input, u.cache_read, u.total),
+            (Some(1000), Some(700), Some(1100))
         );
-        assert!(details.input_includes_cache);
+        // Pre-semconv `cached_tokens` beside `input_tokens`.
+        let u = Usage::normalize(
+            raw(|r| {
+                r.input = Some(13_890);
+                r.cache_read_added = Some(49_920);
+                r.output = Some(381);
+            }),
+            || true,
+        );
+        assert_eq!((u.input, u.total), (Some(63_810), Some(64_191)));
     }
 
     #[test]
-    fn test_extract_usage_deepseek_cache_hit_miss_tokens() {
-        let mut attrs = HashMap::new();
-        attrs.insert(
-            "gen_ai.usage.prompt_cache_hit_tokens".to_string(),
-            json::json!(70i64),
-        );
-        attrs.insert(
-            "gen_ai.usage.prompt_cache_miss_tokens".to_string(),
-            json::json!(30i64),
-        );
-
-        let details = UsageExtractor.extract_usage_details(&attrs, "");
-
-        assert_eq!(details.usage.get("input"), Some(&30i64));
-        assert_eq!(details.usage.get("cache_read_input_tokens"), Some(&70i64));
-        assert!(!details.input_includes_cache);
-    }
-
-    #[test]
-    fn test_extract_usage_prompt_completion_tokens_alias() {
-        let mut attrs = HashMap::new();
-        attrs.insert("gen_ai.usage.prompt_tokens".to_string(), json::json!(80i64));
-        attrs.insert(
-            "gen_ai.usage.completion_tokens".to_string(),
-            json::json!(120i64),
-        );
-        let usage = UsageExtractor.extract_usage(&attrs, "");
-        assert_eq!(usage.get("input"), Some(&80i64));
-        assert_eq!(usage.get("output"), Some(&120i64));
-    }
-
-    #[test]
-    fn test_extract_usage_vercel_prompt_tokens_fallback() {
-        let mut attrs = HashMap::new();
-        // No input_tokens present; prompt_tokens is the or_else fallback
-        attrs.insert("gen_ai.usage.prompt_tokens".to_string(), json::json!(60i64));
-        let usage = UsageExtractor.extract_usage(&attrs, "ai");
-        assert_eq!(usage.get("input"), Some(&60i64));
-    }
-
-    #[test]
-    fn test_extract_usage_langfuse_nested_object() {
-        // Tests the `else if let Some(s) = v.as_object()` branch in usage_details
-        let mut attrs = HashMap::new();
+    fn langfuse_langchain_handler_restores_subtracted_details() {
         let details = json::json!({
-            "tokens": {
-                "input": 100,
-                "output": 50
-            }
+            "input": 120, "output": 40, "total": 1060,
+            "input_cache_read": 800, "input_cache_creation": 100, "output_reasoning": 30
         });
-        attrs.insert(
-            "langfuse.observation.usage_details".to_string(),
-            json::Value::String(details.to_string()),
-        );
-        let usage = UsageExtractor.extract_usage(&attrs, "");
-        assert_eq!(usage.get("tokens_input"), Some(&100i64));
-        assert_eq!(usage.get("tokens_output"), Some(&50i64));
+        let r = read_langfuse_usage(&json::Value::String(details.to_string()));
+        let u = Usage::normalize(r, || panic!("uncached input settles it"));
+        assert_eq!(u.input, Some(1020));
+        assert_eq!((u.cache_read, u.cache_write), (Some(800), Some(100)));
+        assert_eq!((u.output, u.reasoning), (Some(70), Some(30)));
+        assert_eq!(u.total, Some(1090));
     }
 
     #[test]
-    fn test_extract_cost_langfuse_nested_object() {
-        // Tests the `else if let Some(s) = v.as_object()` branch in cost_details
-        let mut attrs = HashMap::new();
-        let details = json::json!({
-            "tokens": {
-                "input": 0.01,
-                "output": 0.005
-            }
+    fn langfuse_openai_responses_and_anthropic_shapes() {
+        let responses = json::json!({
+            "input_tokens": 900, "output_tokens": 100, "total_tokens": 1000,
+            "input_tokens_details": {"cached_tokens": 700},
+            "output_tokens_details": {"reasoning_tokens": 40}
         });
-        attrs.insert(
-            "langfuse.observation.cost_details".to_string(),
-            json::Value::String(details.to_string()),
-        );
-        let cost = UsageExtractor.extract_cost(&attrs);
-        assert_eq!(cost.get("tokens_input"), Some(&0.01f64));
-        assert_eq!(cost.get("tokens_output"), Some(&0.005f64));
-    }
-
-    fn attrs_of(pairs: &[(&str, json::Value)]) -> HashMap<String, json::Value> {
-        pairs
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.clone()))
-            .collect()
-    }
-
-    #[test]
-    fn test_extract_usage_vercel_v5_usage_keys() {
-        let attrs = attrs_of(&[
-            ("ai.usage.inputTokens", json::json!(30)),
-            ("ai.usage.outputTokens", json::json!(12)),
-            ("ai.usage.totalTokens", json::json!(42)),
-        ]);
-        let usage = UsageExtractor.extract_usage(&attrs, "ai");
-        assert_eq!(usage.get("input"), Some(&30));
-        assert_eq!(usage.get("output"), Some(&12));
-        assert_eq!(usage.get("total"), Some(&42));
-    }
-
-    #[test]
-    fn test_extract_usage_vercel_v4_usage_keys() {
-        let attrs = attrs_of(&[
-            ("ai.usage.promptTokens", json::json!(30)),
-            ("ai.usage.completionTokens", json::json!(12)),
-        ]);
-        let usage = UsageExtractor.extract_usage(&attrs, "ai");
-        assert_eq!(usage.get("input"), Some(&30));
-        assert_eq!(usage.get("output"), Some(&12));
-    }
-
-    #[test]
-    fn test_extract_usage_vercel_embedding_tokens_are_input() {
-        let attrs = attrs_of(&[("ai.usage.tokens", json::json!(5))]);
-        let usage = UsageExtractor.extract_usage(&attrs, "ai");
-        assert_eq!(usage.get("input"), Some(&5));
-        assert_eq!(usage.get("total"), Some(&5));
-        assert!(!usage.contains_key("output"));
-    }
-
-    #[test]
-    fn test_extract_usage_vercel_input_token_details_cache() {
-        let attrs = attrs_of(&[
-            ("ai.model.provider", json::json!("anthropic.messages")),
-            ("ai.usage.inputTokens", json::json!(1000)),
-            (
-                "ai.usage.inputTokenDetails.cacheReadTokens",
-                json::json!(700),
-            ),
-            (
-                "ai.usage.inputTokenDetails.cacheWriteTokens",
-                json::json!(100),
-            ),
-            ("ai.usage.cachedInputTokens", json::json!(700)),
-        ]);
-        let details = UsageExtractor.extract_usage_details(&attrs, "ai");
-        assert_eq!(details.usage.get("input"), Some(&1000));
-        assert_eq!(details.usage.get("cache_read_input_tokens"), Some(&700));
-        assert_eq!(details.usage.get("cache_creation_input_tokens"), Some(&100));
-        assert!(details.input_includes_cache);
-    }
-
-    #[test]
-    fn test_extract_usage_vercel_v5_cached_input_tokens_by_provider() {
-        for (provider, includes) in [
-            ("openai.chat", true),
-            ("google.generative-ai", true),
-            ("anthropic.messages", false),
-            ("amazon-bedrock", false),
-        ] {
-            let attrs = attrs_of(&[
-                ("ai.model.provider", json::json!(provider)),
-                ("ai.usage.inputTokens", json::json!(300)),
-                ("ai.usage.cachedInputTokens", json::json!(200)),
-            ]);
-            let details = UsageExtractor.extract_usage_details(&attrs, "ai");
-            assert_eq!(details.usage.get("cache_read_input_tokens"), Some(&200));
-            assert_eq!(details.input_includes_cache, includes, "{provider}");
-        }
-    }
-
-    #[test]
-    fn test_extract_usage_openinference_cache_details() {
-        let attrs = attrs_of(&[
-            ("llm.token_count.prompt", json::json!(1000)),
-            ("llm.token_count.completion", json::json!(100)),
-            (
-                "llm.token_count.prompt_details.cache_read",
-                json::json!(700),
-            ),
-            (
-                "llm.token_count.prompt_details.cache_write",
-                json::json!(100),
-            ),
-        ]);
-        let details = UsageExtractor.extract_usage_details(&attrs, "");
-        assert_eq!(details.usage.get("input"), Some(&1000));
-        assert_eq!(details.usage.get("cache_read_input_tokens"), Some(&700));
-        assert_eq!(details.usage.get("cache_creation_input_tokens"), Some(&100));
-        assert!(details.input_includes_cache);
-    }
-
-    #[test]
-    fn test_extract_usage_langfuse_nested_cached_tokens() {
-        let details = json::json!({
-            "prompt_tokens": 1000,
-            "completion_tokens": 100,
-            "total_tokens": 1100,
-            "prompt_tokens_details": {"cached_tokens": 700, "audio_tokens": 0}
-        });
-        let attrs = attrs_of(&[(
-            "langfuse.observation.usage_details",
-            json::Value::String(details.to_string()),
-        )]);
-        let details = UsageExtractor.extract_usage_details(&attrs, "");
-        assert_eq!(details.usage.get("input"), Some(&1000));
-        assert_eq!(details.usage.get("cache_read_input_tokens"), Some(&700));
-        assert!(
-            !details
-                .usage
-                .contains_key("prompt_tokens_details_cached_tokens")
-        );
-        assert!(details.input_includes_cache);
-    }
-
-    #[test]
-    fn test_extract_usage_claude_code_plain_attributes() {
-        // Claude Code sends its counts as strings under plain names.
-        let attrs = attrs_of(&[
-            ("input_tokens", json::json!("2")),
-            ("output_tokens", json::json!("285")),
-            ("cache_read_tokens", json::json!("649")),
-            ("cache_creation_tokens", json::json!("202673")),
-        ]);
-        let details = UsageExtractor.extract_usage_details(&attrs, "");
-        assert_eq!(details.usage.get("input"), Some(&2));
-        assert_eq!(details.usage.get("output"), Some(&285));
-        assert_eq!(details.usage.get("cache_read_input_tokens"), Some(&649));
+        let u = Usage::normalize(read_langfuse_usage(&responses), || true);
         assert_eq!(
-            details.usage.get("cache_creation_input_tokens"),
-            Some(&202_673)
+            (u.input, u.output, u.cache_read, u.reasoning),
+            (Some(900), Some(100), Some(700), Some(40))
         );
-        assert!(!details.input_includes_cache);
+
+        let anthropic = json::json!({
+            "input_tokens": 200, "output_tokens": 100,
+            "cache_read_input_tokens": 700, "cache_creation_input_tokens": 100
+        });
+        let u = Usage::normalize(read_langfuse_usage(&anthropic), || panic!("settled"));
+        assert_eq!(u.input, Some(1000));
     }
 
     #[test]
-    fn test_extract_usage_gen_ai_counts_win_over_plain_attributes() {
-        // A collector added the spec fields: their input count includes both cache counts.
-        let attrs = attrs_of(&[
-            ("gen_ai.usage.input_tokens", json::json!("8367")),
-            ("gen_ai.usage.output_tokens", json::json!("370")),
-            ("gen_ai.usage.cache_read.input_tokens", json::json!("649")),
-            ("gen_ai.usage.cache_write.input_tokens", json::json!("7716")),
-            ("input_tokens", json::json!("2")),
-            ("output_tokens", json::json!("370")),
-            ("cache_read_tokens", json::json!("649")),
-            ("cache_creation_tokens", json::json!("7716")),
-        ]);
-        let details = UsageExtractor.extract_usage_details(&attrs, "");
-        assert_eq!(details.usage.get("input"), Some(&8367));
-        assert_eq!(details.usage.get("output"), Some(&370));
-        assert_eq!(details.usage.get("cache_read_input_tokens"), Some(&649));
-        assert_eq!(
-            details.usage.get("cache_creation_input_tokens"),
-            Some(&7716)
+    fn cost_reads_usd_strings_and_skips_other_currencies() {
+        let attrs: HashMap<String, json::Value> = [
+            ("a".to_string(), json::json!("0.00123USD")),
+            ("b".to_string(), json::json!("0.5EUR")),
+        ]
+        .into();
+        let cost = read_cost(
+            &attrs,
+            &[&[
+                CostKey("b", CostField::Total),
+                CostKey("a", CostField::Total),
+            ]],
         );
-        assert!(details.input_includes_cache);
+        assert_eq!(cost.get("total"), Some(&0.00123));
     }
 }
