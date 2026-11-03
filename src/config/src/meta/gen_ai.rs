@@ -75,6 +75,67 @@ const TARGET_AGENT_FIELDS: &[&str] = &[
     "attributes_target_agent_id",
 ];
 
+/// Attribute keys, dotted, whose presence marks a span as an LLM span: the one definition used
+/// by OTLP ingest, JSON ingest and the enterprise agent registry. `gen_ai.agent.*` marks an LLM
+/// span, not an agent span: openobserve-telemetry-sdk stamps it on every span it exports.
+pub const LLM_SPAN_MARKER_KEYS: &[&str] = &[
+    // OTel GenAI semconv
+    "gen_ai.operation.name",
+    "gen_ai.request.model",
+    "gen_ai.response.model",
+    "gen_ai.input.messages",
+    "gen_ai.output.messages",
+    "gen_ai.usage.input_tokens",
+    "gen_ai.usage.output_tokens",
+    "gen_ai.agent.name",
+    "gen_ai.agent.id",
+    // OpenLLMetry
+    "llm.request.type",
+    "traceloop.span.kind",
+    // Vercel AI SDK
+    "ai.model.id",
+    "ai.prompt",
+    "ai.prompt.messages",
+    // OpenInference
+    "openinference.span.kind",
+    "llm.model_name",
+    "input.value",
+    "agent.name",
+    "tool.name",
+    "tool_call.function.name",
+    // VoltAgent
+    "llm.model",
+    // Langfuse
+    "langfuse.observation.type",
+    "langfuse.observation.input",
+    "langfuse.observation.output",
+    // Frameworks: Google ADK, CrewAI, LangChain, MLflow
+    "gcp.vertex.agent.name",
+    "gcp.vertex.agent.llm_request",
+    "crewai.task.agent",
+    "crewai.task.tools",
+    "langchain.tool.name",
+    "mlflow.spanInputs",
+];
+
+/// [`LLM_SPAN_MARKER_KEYS`] in their stored (flattened) form.
+static LLM_SPAN_MARKER_KEYS_FLATTENED: std::sync::LazyLock<Vec<String>> =
+    std::sync::LazyLock::new(|| {
+        LLM_SPAN_MARKER_KEYS
+            .iter()
+            .map(|key| crate::utils::flatten::format_label_name_cow(key).into_owned())
+            .collect()
+    });
+
+/// Whether a span or record carries an LLM marker key, dotted (raw OTLP attributes) or
+/// flattened (stored records).
+pub fn has_llm_span_marker(contains_key: impl Fn(&str) -> bool) -> bool {
+    LLM_SPAN_MARKER_KEYS.iter().any(|key| contains_key(key))
+        || LLM_SPAN_MARKER_KEYS_FLATTENED
+            .iter()
+            .any(|key| contains_key(key))
+}
+
 /// Org-level fallback mapping for normalizing Gen-AI agent identity.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct GenAiAgentMappingConfig {
@@ -637,6 +698,17 @@ mod tests {
             .strip()
             .is_err()
         );
+    }
+
+    #[test]
+    fn llm_span_marker_matches_raw_and_stored_keys() {
+        let has = |keys: &[&str]| has_llm_span_marker(|k| keys.contains(&k));
+        // Raw OTLP attributes are dotted; stored records are flattened and lowercased.
+        assert!(has(&["openinference.span.kind"]));
+        assert!(has(&["openinference_span_kind"]));
+        assert!(has(&["mlflow_spaninputs"]));
+        assert!(has(&["gen_ai_agent_name"]));
+        assert!(!has(&["http.method", "service.name", "input", "prompt"]));
     }
 
     #[test]
