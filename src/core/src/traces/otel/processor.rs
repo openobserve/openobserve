@@ -341,8 +341,16 @@ impl OtelIngestionProcessor {
         span_start_nanos: u64,
     ) -> (Usage, HashMap<String, f64>, Option<CostStatus>) {
         let mut usage = extracted.usage;
-        if extracted.role != GenAiSpanRole::Call {
-            return (usage, HashMap::new(), None);
+        match extracted.role {
+            GenAiSpanRole::Call => {}
+            // A copy of a call's usage, often in an undecidable cache convention (a Vercel
+            // root sums steps whose provider metadata only the steps carry): store none.
+            GenAiSpanRole::Wrapper | GenAiSpanRole::Duplicate => {
+                return (Usage::default(), HashMap::new(), None);
+            }
+            GenAiSpanRole::Aggregate | GenAiSpanRole::Other => {
+                return (usage, HashMap::new(), None);
+            }
         }
         let mut cost = extracted.cost.clone();
         let mut cost_status = None;
@@ -522,8 +530,9 @@ impl OtelIngestionProcessor {
             json::json!(extracted.role.as_str()),
         );
 
-        // Normalised usage overwrites the emitter's own value under the same key: the stored
-        // column has one cache convention for every emitter.
+        // The stored usage columns are exactly the normalised usage, one cache convention for
+        // every emitter: it overwrites the emitter's own value under the same key, and a span
+        // with no usage of its own (wrapper, duplicate) keeps none.
         for (key, value) in [
             (GenAiAttributes::USAGE_INPUT_TOKENS, usage.input),
             (GenAiAttributes::USAGE_OUTPUT_TOKENS, usage.output),
@@ -541,9 +550,10 @@ impl OtelIngestionProcessor {
                 usage.reasoning,
             ),
         ] {
-            if let Some(v) = value {
-                span_attributes.insert(key.to_string(), json::json!(v));
-            }
+            match value {
+                Some(v) => span_attributes.insert(key.to_string(), json::json!(v)),
+                None => span_attributes.remove(key),
+            };
         }
         // Spellings that flatten to the same stored column; left in place, flattening would
         // pick one of the two values at random.
@@ -2819,18 +2829,15 @@ mod tests {
             pricing,
         );
 
-        // Wrapper: keeps the reported usage for display, is never counted or priced.
+        // Wrapper: a copy of the call's usage, so it stores none and is never counted or priced.
         assert_eq!(
             get_str(&wrapper, GenAiAttributes::OPERATION_NAME),
             Some("invoke_workflow")
         );
-        assert_eq!(
-            get_i64(&wrapper, GenAiAttributes::USAGE_INPUT_TOKENS),
-            Some(30)
-        );
+        assert_eq!(get_i64(&wrapper, GenAiAttributes::USAGE_INPUT_TOKENS), None);
         assert_eq!(
             get_i64(&wrapper, GenAiAttributes::USAGE_OUTPUT_TOKENS),
-            Some(12)
+            None
         );
         assert_eq!(
             get_str(&wrapper, GenAiExtensions::SPAN_ROLE),
