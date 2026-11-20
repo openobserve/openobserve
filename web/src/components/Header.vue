@@ -155,6 +155,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
     <!-- end left side -->
 
+    <div
+      v-if="securityAccess.canOpen.value"
+      class="ms-3 flex shrink-0 items-center md:max-xl:min-w-0 md:max-xl:shrink"
+    >
+      <SolutionSwitcher :security-locked="securityAccess.licenseLocked.value" />
+    </div>
+
     <!-- A crowded header (wide custom logo, solution switcher) sheds the label, then the keycap, never the button. -->
     <div
       class="@container/search flex min-w-14 flex-1 justify-center px-3 max-md:px-1 xl:w-66 xl:flex-none"
@@ -537,6 +544,8 @@ import StarterPackHeaderChip from "@/components/starterPacks/StarterPackHeaderCh
 import { STARTER_PACKS_ENABLED } from "@/constants/starterPacks";
 import { hasSavedMatches } from "@/composables/starterPacks/useBrowserMatches";
 import { packCatalogOrg, packCatalogState } from "@/composables/starterPacks/usePackCatalog";
+import SolutionSwitcher from "./SolutionSwitcher.vue";
+import { useSecurityAccess } from "@/composables/security/useSecurityAccess";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
 import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
@@ -560,6 +569,7 @@ export default defineComponent({
     SampleDataHeaderChip,
     StarterPackCatalogGate,
     StarterPackHeaderChip,
+    SolutionSwitcher,
     LinkedAccountsDialog,
     OButton,
     OShortcut,
@@ -646,6 +656,7 @@ export default defineComponent({
     "signout",
   ],
   setup(props, { emit }) {
+    const securityAccess = useSecurityAccess();
     const { t } = useI18nTyped();
     const { featureName } = useFeatureNames();
     const router = useRouter();
