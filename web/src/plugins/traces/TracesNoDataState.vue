@@ -47,7 +47,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             product3: raw('OpenTelemetry'),
           })
         "
-        icon-variant="purple"
         data-test="traces-no-data-otlp-card"
         @click="go('tracesOTLP')"
       />
@@ -57,7 +56,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :image="getImageURL('images/ingestion/otlp.svg')"
         :label="raw('OTel Collector / Agent')"
         :sublabel="t('traces.noData.otelCollectorDesc', { product: raw('OTel Collector') })"
-        icon-variant="blue"
         data-test="traces-no-data-otel-card"
         @click="go('ingestTracesFromOtel')"
       />

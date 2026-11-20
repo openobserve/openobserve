@@ -16,7 +16,7 @@
 
 <script setup lang="ts">
 import { useI18nTyped } from "@/types/i18n";
-import { computed, type PropType } from "vue";
+import { type PropType } from "vue";
 import { useStore } from "vuex";
 import config from "@/aws-exports";
 import AssistantSpark, {

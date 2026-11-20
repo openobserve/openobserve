@@ -1448,6 +1448,8 @@
     "selectOrganization": "Please select an organization"
   },
   "search": {
+    "liveRefreshingEvery": "Live: refreshing every {interval}",
+    "rowsPerPageLabel": "{n} / page",
     "valueTypesDiffer": "ประเภทข้อมูลในสตรีมที่เลือกไม่ตรงกัน จึงไม่สามารถกรองตามค่าได้",
     "queryFailed": "การค้นหาคิวรีล้มเหลว",
     "unknownError": "เกิดข้อผิดพลาดที่ไม่ทราบสาเหตุ",
@@ -4055,6 +4057,8 @@
     "license_downgrade_expiry": "วันหมดอายุเปลี่ยนจาก {old} เป็น {new}",
     "license_limit_per_day": "{gb} GB/วัน",
     "header_button": {
+      "upgrade": "Upgrade",
+      "enterprise_tooltip": "About {product} — Enterprise edition",
       "cloud_features": "{product} Features",
       "enterprise_edition": "Edition: Enterprise",
       "get_enterprise_free": "Get OpenObserve Enterprise (Free)"

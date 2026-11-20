@@ -1448,6 +1448,8 @@
     "selectOrganization": "Please select an organization"
   },
   "search": {
+    "liveRefreshingEvery": "Live: refreshing every {interval}",
+    "rowsPerPageLabel": "{n} / page",
     "valueTypesDiffer": "Types differ across the selected streams, so values cannot be filtered",
     "queryFailed": "Query failed",
     "unknownError": "Unknown error",
@@ -1917,12 +1919,18 @@
     "selectedFunctionTooltip": "Function: {name}",
     "addToDashboard": "Add To Dashboard",
     "selectStream": "Select Stream",
+    "streamAriaLabel": "Stream",
+    "resultsPerPage": "Results per page",
     "pattern_summary": "Showing 1 to 50 out of {totalEvents} events & {patternsFound} patterns found in {logsAnalyzed} events in {totalTime} ms.",
     "histogramTitle": "Showing {start} to {end} out of {total} events in {took} ms.",
     "histogramTitleWithScan": "Showing {start} to {end} out of {total} events in {took} ms. ({scanLabel}: {scanSize})",
     "recordsChip": "{start} to {end} out of {total} events",
     "recordsChipShort": "{start}–{end} of {total}",
     "tookChip": "{took} ms",
+    "tookChipCompact": "{took} ms",
+    "stripTotal": "{total} events",
+    "stripShowing": "Showing {start}–{end}",
+    "scannedChip": "{size} scanned",
     "scanSize": "Scan Size",
     "deltaScanSize": "Delta Scan Size",
     "scannedSoFar": "Scanned {size}",
@@ -4055,6 +4063,8 @@
     "license_downgrade_expiry": "Expiry moves from {old} to {new}",
     "license_limit_per_day": "{gb} GB/day",
     "header_button": {
+      "upgrade": "Upgrade",
+      "enterprise_tooltip": "About {product} — Enterprise edition",
       "cloud_features": "{product} Features",
       "enterprise_edition": "Edition: Enterprise",
       "get_enterprise_free": "Get OpenObserve Enterprise (Free)"
@@ -8353,7 +8363,7 @@
     "edit": "Edit Dashboard",
     "duplicate": "Duplicate Dashboard",
     "move_to_another_folder": "Move to another Folder",
-    "search": "Search Dashboard",
+    "search": "Search dashboards",
     "name": "Name",
     "typeDesc": "Description",
     "createdashboard": "New dashboard",
@@ -18350,6 +18360,8 @@
     "spansFound": "Spans Found",
     "errorTraces": "Error Traces",
     "errorSpans": "Error Spans",
+    "spansCount": "{count} spans",
+    "errorsCount": "{count} errors",
     "filterByErrors": "Filter by errors",
     "clearErrorFilter": "Clear error filter",
     "error": "ERROR",
@@ -25699,6 +25711,14 @@
     },
     "chartPlaceholder": {
       "loading": "Loading chart"
+    },
+    "sidebar": {
+      "explore": "Explore",
+      "monitor": "Monitor",
+      "ai": "AI",
+      "collapse": "Collapse Sidebar",
+      "collapseShort": "Collapse",
+      "expand": "Expand Sidebar"
     }
   },
   "functions": {

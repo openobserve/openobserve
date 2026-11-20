@@ -15,9 +15,10 @@
 
 import { getDataValue } from "../../aliasUtils";
 import {
-  createDistinctSeriesColor,
   getSeriesColor,
   getAreaStyleOverride,
+  getColorPalette,
+  createDistinctSeriesColor,
 } from "../../colorPalette";
 import { getFieldLabel } from "../../fieldLabel";
 import { NULL_BREAKDOWN_VALUE, breakdownValueLabel } from "../../sqlProcessData";
@@ -203,21 +204,29 @@ export function createSeriesBuilders(deps: SeriesDeps) {
     seriesData: Array<number> = [],
     seriesConfig: Record<string, any>,
     seriesName: string,
-    distinctColor?: string,
+    onlySeries = false,
+    distinctColor?: (name: string) => string | undefined,
   ): SeriesObject => {
-    const seriesColor =
-      distinctColor ??
-      getSeriesColor(
-        panelSchema.config.color,
-        yAxisName,
-        seriesData,
-        chartMin,
-        chartMax,
-        store.state.theme,
-        panelSchema?.config?.color?.colorBySeries,
-        panelSchema?.config,
-      ) ??
-      null;
+    const colorCfg = panelSchema?.config?.color;
+    // A lone series gets the first palette colour, not whatever its name hashes to.
+    const useFirstColor =
+      onlySeries &&
+      (!colorCfg?.mode || colorCfg.mode === "palette-classic-by-series") &&
+      !colorCfg?.colorBySeries?.some((m: any) => m?.value === yAxisName && m?.color);
+    const seriesColor = useFirstColor
+      ? getColorPalette(store.state.theme)[0]
+      : (distinctColor?.(yAxisName) ??
+        getSeriesColor(
+          panelSchema.config.color,
+          yAxisName,
+          seriesData,
+          chartMin,
+          chartMax,
+          store.state.theme,
+          panelSchema?.config?.color?.colorBySeries,
+          panelSchema?.config,
+        ) ??
+        null);
 
     const areaStyle = getAreaStyleOverride(
       panelSchema.type,
@@ -287,7 +296,8 @@ export function createSeriesBuilders(deps: SeriesDeps) {
       // get the unique value of the second xAxis's key
       stackedXAxisUniqueValue = getUniqueStackedXAxisValues(breakdownKey);
     }
-
+    const onlySeries =
+      yAxisKeys.length === 1 && (!breakDownKeys?.length || stackedXAxisUniqueValue.length === 1);
     const xCategoryKeys = breakDownKeys?.length ? alignXAxisCategories() : [];
 
     // Name hashes can collide, so breakdown series in one chart get palette colours set apart.
@@ -327,7 +337,8 @@ export function createSeriesBuilders(deps: SeriesDeps) {
                 seriesData,
                 updatedSeriesConfig,
                 key,
-                distinctColor(String(yAxisName)),
+                onlySeries,
+                distinctColor,
               );
             });
           } else {
@@ -336,7 +347,14 @@ export function createSeriesBuilders(deps: SeriesDeps) {
               ...seriesConfig,
               yAxisGroup: index,
             };
-            return getSeriesObj(yAxisName, seriesData, updatedSeriesConfig, "");
+            return getSeriesObj(
+              yAxisName,
+              seriesData,
+              updatedSeriesConfig,
+              "",
+              onlySeries,
+              distinctColor,
+            );
           }
         })
         .flat() || []

@@ -1794,7 +1794,7 @@ describe("MainLayout — focus-mode route", () => {
         plugins: [store, i18n, router],
         stubs: {
           AppHeader: StubDiv,
-          ONavbar: { name: "ONavbar", setup: () => () => h("nav") },
+          OSidebar: { name: "OSidebar", setup: () => () => h("nav") },
           AssistantSidebarHost: { name: "AssistantSidebarHost", setup: () => () => h("div") },
           AssistantWindowLayer: StubDiv,
           AssistantSkipLink: StubDiv,
@@ -1838,7 +1838,7 @@ describe("MainLayout — focus-mode route", () => {
     (config as any).isCloud = wasCloud;
     expect(wrapper.find("header.o2-app-header").classes()).not.toContain("hidden");
     expect(wrapper.findComponent({ name: "WebinarBanner" }).exists()).toBe(false);
-    expect(wrapper.findComponent({ name: "ONavbar" }).exists()).toBe(false);
+    expect(wrapper.findComponent({ name: "OSidebar" }).exists()).toBe(false);
     expect(wrapper.find('[data-test="first-data-notice"]').exists()).toBe(false);
     expect(wrapper.findComponent({ name: "AssistantSidebarHost" }).exists()).toBe(false);
     // it mounts before the page renders, so only its absence keeps the Slack invite off onboarding
@@ -1853,9 +1853,38 @@ describe("MainLayout — focus-mode route", () => {
     (config as any).isCloud = wasCloud;
     expect(wrapper.findComponent({ name: "WebinarBanner" }).exists()).toBe(true);
     expect(wrapper.find("header.o2-app-header").classes()).not.toContain("hidden");
-    expect(wrapper.findComponent({ name: "ONavbar" }).exists()).toBe(true);
+    expect(wrapper.findComponent({ name: "OSidebar" }).exists()).toBe(true);
     expect(wrapper.findComponent({ name: "AssistantSidebarHost" }).exists()).toBe(true);
     expect(wrapper.findComponent({ name: "CommunitySlackInvite" }).exists()).toBe(true);
+    wrapper.unmount();
+  });
+});
+
+describe("MainLayout — actions row", () => {
+  it("renders the header in the actions row above the content card, not in the banner strip", async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: "/page", name: "page", component: { render: () => h("div") } }],
+    });
+    await router.push("/page");
+    const wrapper = mount(MainLayout, {
+      global: {
+        plugins: [store, i18n, router],
+        stubs: {
+          AppHeader: { setup: () => () => h("div", { "data-test": "app-header-stub" }) },
+          OSidebar: true,
+          O2AIChat: true,
+          WebinarBanner: true,
+          AnnouncementBanner: true,
+          ShortcutCheatsheet: true,
+          CommunitySlackInvite: true,
+          ODialog: true,
+        },
+      },
+    });
+    await flushPromises();
+    expect(wrapper.find('header [data-test="app-header-stub"]').exists()).toBe(false);
+    expect(wrapper.find('div.o2-app-header [data-test="app-header-stub"]').exists()).toBe(true);
     wrapper.unmount();
   });
 });
@@ -1880,7 +1909,7 @@ describe("MainLayout — first-time cloud login", () => {
         plugins: [store, i18n, router],
         stubs: {
           AppHeader: StubDiv,
-          ONavbar: StubDiv,
+          OSidebar: StubDiv,
           AssistantSidebarHost: StubDiv,
           AssistantWindowLayer: StubDiv,
           AssistantSkipLink: StubDiv,
@@ -2222,7 +2251,7 @@ describe("MainLayout — org switch on an org-scoped page", () => {
         plugins: [store, i18n, router],
         stubs: {
           AppHeader: StubDiv,
-          ONavbar: StubDiv,
+          OSidebar: StubDiv,
           AssistantSidebarHost: StubDiv,
           AssistantWindowLayer: StubDiv,
           AssistantSkipLink: StubDiv,
@@ -2319,7 +2348,7 @@ describe("MainLayout — assistant page gates", () => {
         plugins: [store, i18n, router],
         stubs: {
           AppHeader: StubDiv,
-          ONavbar: StubDiv,
+          OSidebar: StubDiv,
           AssistantSidebarHost: StubDiv,
           AssistantWindowLayer: StubDiv,
           AssistantSkipLink: StubDiv,
@@ -2438,7 +2467,7 @@ describe("MainLayout — assistant kiosk and consent", () => {
           plugins: [store, i18n, router],
           stubs: {
             AppHeader: StubDiv,
-            ONavbar: StubDiv,
+            OSidebar: StubDiv,
             AssistantSidebarHost: SidebarHost,
             AssistantWindowLayer: tagged("assistant-window-layer"),
             AssistantSkipLink: StubDiv,
@@ -2510,7 +2539,7 @@ describe("MainLayout — assistant kiosk and consent", () => {
           plugins: [store, i18n, router],
           stubs: {
             AppHeader: StubDiv,
-            ONavbar: StubDiv,
+            OSidebar: StubDiv,
             AssistantSidebarHost: StubDiv,
             AssistantWindowLayer: StubDiv,
             AssistantSkipLink: StubDiv,

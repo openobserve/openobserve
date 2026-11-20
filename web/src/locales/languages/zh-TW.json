@@ -1448,6 +1448,8 @@
     "selectOrganization": "請選擇一個組織"
   },
   "search": {
+    "liveRefreshingEvery": "Live: refreshing every {interval}",
+    "rowsPerPageLabel": "{n} / page",
     "valueTypesDiffer": "所選資料流中的類型不同，因此無法依值篩選",
     "queryFailed": "查詢失敗",
     "unknownError": "未知錯誤",
@@ -4055,6 +4057,8 @@
     "license_downgrade_expiry": "到期日從 {old} 變更為 {new}",
     "license_limit_per_day": "{gb} GB/天",
     "header_button": {
+      "upgrade": "Upgrade",
+      "enterprise_tooltip": "About {product} — Enterprise edition",
       "cloud_features": "{product} 功能",
       "enterprise_edition": "版本：企業版",
       "get_enterprise_free": "取得 OpenObserve 企業版 (免費)"
@@ -8611,7 +8615,12 @@
     "typeText": "文字",
     "sectionValueFormatting": "數值格式化",
     "sectionFieldType": "欄位類型",
-    "configSectionFieldOverridesAliases": ["欄位覆寫", "覆寫設定", "覆寫", "欄位格式化"],
+    "configSectionFieldOverridesAliases": [
+      "欄位覆寫",
+      "覆寫設定",
+      "覆寫",
+      "欄位格式化"
+    ],
     "sectionAlignment": "對齊",
     "alignLeft": "靠左",
     "alignCenter": "置中",

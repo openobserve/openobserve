@@ -1448,6 +1448,8 @@
     "selectOrganization": "Lütfen bir kuruluş seçin"
   },
   "search": {
+    "liveRefreshingEvery": "Live: refreshing every {interval}",
+    "rowsPerPageLabel": "{n} / page",
     "valueTypesDiffer": "Türler seçili akışlar arasında farklı olduğundan değerler filtrelenemez",
     "queryFailed": "Sorgu başarısız oldu",
     "unknownError": "Bilinmeyen hata",
@@ -4055,6 +4057,8 @@
     "license_downgrade_expiry": "Son kullanma tarihi {old} tarihinden {new} tarihine taşınır",
     "license_limit_per_day": "{gb} GB/gün",
     "header_button": {
+      "upgrade": "Upgrade",
+      "enterprise_tooltip": "About {product} — Enterprise edition",
       "cloud_features": "{product} Özellikleri",
       "enterprise_edition": "Baskı: Kurumsal",
       "get_enterprise_free": "OpenObserve Enterprise'ı edinin (Ücretsiz)"

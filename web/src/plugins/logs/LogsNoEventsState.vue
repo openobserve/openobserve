@@ -47,6 +47,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div class="font-mono text-xs">{{ functionMessages }}</div>
     </OBanner>
     <OEmptyState illustration="logs" size="hero" :hide-action="true" class="min-h-0 flex-1">
+      <!-- A compact mark so the message, not the art, leads the state. -->
+      <template #illustration>
+        <EmptyLogs :width="80" :animated="false" />
+      </template>
       <template #title>{{ t("logs.noEvents.title") }}</template>
 
       <template #description>
@@ -79,7 +83,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template #extra>
         <div class="flex flex-wrap items-center justify-center gap-2">
           <OButton
-            variant="ghost"
+            variant="outline"
             size="sm"
             icon-left="history"
             data-test="logs-no-events-open-history-btn"
@@ -95,12 +99,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
+import OIcon from "@/lib/core/Icon/OIcon.vue";
 import { computed } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import EmptyStateActionCard from "@/lib/core/EmptyState/EmptyStateActionCard.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import EmptyLogs from "@/lib/core/EmptyState/illustrations/EmptyLogs.vue";
 import { DateTime } from "luxon";
 import { periodToLabel } from "@/composables/useWidenRange";
 import DOMPurify from "dompurify";

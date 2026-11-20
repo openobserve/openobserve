@@ -15,10 +15,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="bg-surface-chrome-deeper flex h-10 w-full shrink-0 flex-nowrap items-center">
-    <!-- LEFT SIDE: Logo -->
+  <div class="bg-surface-chrome-deeper flex h-12 w-full shrink-0 flex-nowrap items-center">
+    <!-- LEFT SIDE: Logo; the sidebar carries it from md up -->
     <div
-      class="flex shrink-0 items-center justify-start gap-1 ps-3 max-xl:min-w-0 max-xl:shrink max-md:ps-1.5 xl:flex-1 xl:basis-0"
+      class="flex shrink-0 items-center justify-start gap-1 ps-3 max-xl:min-w-0 max-xl:shrink max-md:ps-1.5 md:hidden xl:flex-1 xl:basis-0"
     >
       <OButton
         v-if="!focusMode"
@@ -29,7 +29,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :aria-label="t('components.navbar.mainNavigation')"
         @click="$emit('toggle-mobile-nav')"
       >
-        <OIcon name="menu" size="sm" class="size-5!" />
+        <OIcon name="menu" size="sm" />
+        <OTooltip side="bottom" :content="t('components.navbar.mainNavigation')" />
       </OButton>
       <!-- LOGO SECTION: Displays custom or default OpenObserve logo -->
       <!-- Shows custom logo/text if configured in enterprise mode -->
@@ -177,7 +178,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <!-- RIGHT SIDE: Controls -->
     <div
-      class="flex shrink-0 items-center justify-end gap-1 pe-3 max-xl:min-w-0 max-xl:shrink max-md:pe-1.5 xl:flex-1 xl:basis-0"
+      class="flex shrink-0 items-center justify-end gap-1 pe-2 max-xl:min-w-0 max-xl:shrink max-md:pe-1.5 xl:flex-1 xl:basis-0"
     >
       <!-- keyed by org: the chip reads one org's browser copy -->
       <StarterPackCatalogGate v-if="packsWanted" :org="store.state.selectedOrganization.identifier">
@@ -196,14 +197,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             store.state.organizationData.quotaThresholdMsg
           }}
         </div>
-        <OButton
-          variant="secondary"
-          size="sm"
-          class="m-1"
-          @click="router.replace('/billings/plans')"
-        >
-          {{ t("menu.upgradeToProPlan") }}
-        </OButton>
       </div>
 
       <!-- HEADER MENU: Contains all header navigation and user controls -->
@@ -229,36 +222,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
 
         <OPageHeaderStatus fallback />
-        <!-- EDITION BADGE / UPGRADE BUTTON -->
-        <!-- Enterprise/Cloud: ghost-muted badge (informational, opens about dialog) -->
-        <!-- Open Source: primary CTA to drive upgrades -->
-        <OButton
-          :variant="
-            config.isEnterprise === 'true' || config.isCloud === 'true'
-              ? 'outline-primary'
-              : 'primary'
-          "
-          size="xs"
-          class="max-md:hidden md:max-xl:min-w-0"
-          data-test="upgrade-to-enterprise-btn"
-          @click="openEnterpriseDialog"
-        >
-          <template #icon-left>
-            <OIcon
-              :name="
-                config.isEnterprise === 'true' || config.isCloud === 'true'
-                  ? 'verified'
-                  : 'card-giftcard'
-              "
-              size="sm"
-            />
-          </template>
-          <span class="md:max-xl:truncate">{{ enterpriseButtonText }}</span>
-          <OTooltip :content="enterpriseButtonText" />
-        </OButton>
 
         <!-- ORGANIZATION SELECTOR: Dropdown to switch between organizations -->
         <OrganizationSelector
+          class="header-org"
           :organizations="organizations"
           :current="userClickedOrg"
           @select="handleOrgSelection"
@@ -295,8 +262,36 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :aria-label="raw('Slack')"
             @click="openSlack"
           >
-            <component :is="slackIcon" class="size-5 shrink-0" />
+            <component :is="slackIcon" class="size-4 shrink-0" />
             <OTooltip side="top" align="center" :content="raw('Slack')" />
+          </OButton>
+
+          <OButton
+            variant="ghost"
+            size="sm-toolbar"
+            class="max-md:hidden md:max-xl:min-w-0"
+            data-test="upgrade-to-enterprise-btn"
+            :aria-label="enterpriseButtonTooltip"
+            @click="openEnterpriseDialog"
+          >
+            <template #icon-left>
+              <OIcon
+                :name="
+                  config.isEnterprise === 'true' || config.isCloud === 'true'
+                    ? 'info-outline'
+                    : 'card-giftcard'
+                "
+                size="sm"
+              />
+            </template>
+            <span class="md:max-xl:truncate">{{ enterpriseButtonText }}</span>
+            <OTooltip
+              side="left"
+              align="end"
+              :side-offset="8"
+              max-width="15rem"
+              :content="enterpriseButtonTooltip"
+            />
           </OButton>
 
           <!-- HELP MENU: Contains links to docs, API, and about page -->
@@ -309,7 +304,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 data-test="menu-link-help-item"
                 :aria-label="t('menu.help')"
               >
-                <OIcon name="help-outline" size="sm" class="size-5!" />
+                <OIcon name="help-outline" size="sm" />
                 <OTooltip side="top" align="center" :content="t('menu.help')" />
               </OButton>
             </template>
@@ -514,8 +509,6 @@ import useBreakpoint from "@/composables/useBreakpoint";
 import ThemeSwitcher from "./ThemeSwitcher.vue";
 import EnterpriseUpgradeDialog from "./EnterpriseUpgradeDialog.vue";
 import OrganizationSelector from "./OrganizationSelector.vue";
-import SolutionSwitcher from "./SolutionSwitcher.vue";
-import { useSecurityAccess } from "@/composables/security/useSecurityAccess";
 import LinkedAccountsDialog from "./settings/LinkedAccountsDialog.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -554,7 +547,6 @@ export default defineComponent({
     ThemeSwitcher,
     EnterpriseUpgradeDialog,
     OrganizationSelector,
-    SolutionSwitcher,
     SampleDataHeaderChip,
     StarterPackCatalogGate,
     StarterPackHeaderChip,
@@ -644,7 +636,6 @@ export default defineComponent({
     "signout",
   ],
   setup(props, { emit }) {
-    const securityAccess = useSecurityAccess();
     const { t } = useI18nTyped();
     const { featureName } = useFeatureNames();
     const router = useRouter();
@@ -781,19 +772,16 @@ export default defineComponent({
     );
     const showLinkedAccounts = ref(false);
 
-    // Computed property for enterprise button text based on deployment type
-    const enterpriseButtonText = computed(() => {
-      const isEnterprise = props.config.isEnterprise === "true";
-      const isCloud = props.config.isCloud === "true";
-
-      if (isCloud) {
-        return t("about.header_button.cloud_features", { product: raw("OpenObserve") });
-      } else if (isEnterprise) {
-        return t("about.header_button.enterprise_edition");
-      } else {
-        return t("about.header_button.get_enterprise_free");
-      }
-    });
+    const enterpriseButtonText = computed(() =>
+      props.config.isEnterprise === "true" || props.config.isCloud === "true"
+        ? t("about.value_license_enterprise")
+        : t("about.header_button.upgrade"),
+    );
+    const enterpriseButtonTooltip = computed(() =>
+      props.config.isEnterprise === "true" || props.config.isCloud === "true"
+        ? t("about.header_button.enterprise_tooltip", { product: raw("OpenObserve") })
+        : t("about.header_button.get_enterprise_free"),
+    );
 
     // Computed property for ingestion quota percentage
     const ingestionQuotaPercentage = computed(() => {
@@ -878,6 +866,7 @@ export default defineComponent({
       featureName,
       getImageURL,
       enterpriseButtonText,
+      enterpriseButtonTooltip,
       ingestionQuotaPercentage,
       ingestionQuotaColor,
       showEnterpriseDialog,
@@ -910,16 +899,3 @@ export default defineComponent({
   },
 });
 </script>
-
-<style scoped>
-/* keep(lib-override:o2-button): dark-only, element-scoped re-point of OButton's
-   ghost-primary tokens for the navbar upgrade CTA. The custom properties are READ by OButton's
-   own internal DOM, so they have to be declared on the button element itself —
-   there is no utility that sets them. Scoping appends [data-v] to the
-   [data-test] compound, which is OButton's root and therefore carries this
-   component's scope id. Was a global in styles/utilities.css (W1.d). */
-.dark [data-test="upgrade-to-enterprise-btn"] {
-  --color-button-ghost-primary-active-bg: var(--color-primary-900);
-  --color-button-ghost-primary-text: var(--color-primary-200);
-}
-</style>
