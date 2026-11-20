@@ -17,11 +17,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div
     class="o-field-row group hover:bg-field-list-row-hover-bg -mx-page-edge pe-page-edge relative flex h-6 w-[calc(100%+2*var(--spacing-page-edge))] items-center gap-1 ps-[calc(var(--spacing-page-edge)+0.25rem)] max-md:h-7"
-    :class="[highlight && 'bg-field-list-row-hover-bg!']"
+    :class="[
+      highlight &&
+        'o-field-row--selected bg-field-list-row-selected-bg! font-medium [--color-field-list-label-text:var(--color-field-list-row-selected-text)] [--field-row-bg:var(--color-field-list-row-selected-bg)]!',
+    ]"
   >
     <!-- Only the row's content carries the id, so the list's row control is named without the action buttons. -->
     <span v-if="labelId" :id="labelId" class="contents"><slot /></span>
     <slot v-else />
+    <!-- Neutral tint, weight and this eye carry "in the table", so the state is never colour-only. -->
+    <OIcon
+      v-if="highlight"
+      name="visibility"
+      size="xs"
+      class="o-field-row__in-table text-text-body me-1 shrink-0"
+      aria-hidden="true"
+    />
     <!-- The trailing action stays at the row's end and becomes the strip's last action, so the strip never covers it. -->
     <div
       v-if="$slots.trailing"
@@ -45,6 +56,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
+import OIcon from "@/lib/core/Icon/OIcon.vue";
 import { useFieldRowLabelId } from "./fieldRowLabel";
 
 defineProps<{

@@ -1448,6 +1448,8 @@
     "selectOrganization": "Vui lòng chọn tổ chức"
   },
   "search": {
+    "liveRefreshingEvery": "Live: refreshing every {interval}",
+    "rowsPerPageLabel": "{n} / page",
     "valueTypesDiffer": "Kiểu dữ liệu khác nhau giữa các luồng đã chọn nên không thể lọc theo giá trị",
     "queryFailed": "Truy vấn thất bại",
     "unknownError": "Lỗi không xác định",
@@ -4055,6 +4057,8 @@
     "license_downgrade_expiry": "Ngày hết hạn thay đổi từ {old} thành {new}",
     "license_limit_per_day": "{gb} GB/ngày",
     "header_button": {
+      "upgrade": "Upgrade",
+      "enterprise_tooltip": "About {product} — Enterprise edition",
       "cloud_features": "Tính năng {product}",
       "enterprise_edition": "Phiên bản: Enterprise",
       "get_enterprise_free": "Nhận OpenObserve Enterprise (Miễn phí)"

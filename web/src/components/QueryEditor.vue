@@ -89,6 +89,33 @@
       >
         <span class="query-editor-placeholder-typewriter min-w-0">{{ placeholder }}</span>
       </div>
+      <!-- Floating AI Icon (top-right corner of editor) - hidden when AI bar is open; before the editor so Tab reaches it -->
+      <OButton
+        v-if="aiFeatureVisible && !hideNlToggle && !isAIMode"
+        :data-test="`${dataTestPrefix}-ai-toggle-btn`"
+        variant="ai-subtle"
+        size="icon-toolbar"
+        :disabled="props.disableAi"
+        @click="onAiToggleClick"
+        :aria-label="t('search.aiModeIconAlt')"
+        class="rounded-default absolute! top-0.75 z-100 h-7.5! min-h-7.5! w-7.5! min-w-7.5!"
+        :style="props.hasExpandButton ? { right: '2.375rem' } : { right: '0.25rem' }"
+      >
+        <AssistantSpark :size="16" :muted="props.disableAi" />
+        <span
+          v-if="!aiAccess.allowed"
+          aria-hidden="true"
+          class="bg-surface-overlay border-surface-base absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full border shadow-sm"
+        >
+          <OIcon name="lock" size="xs" class="text-icon-locked size-2.5!" />
+        </span>
+        <OTooltip
+          v-if="aiAccess.allowed"
+          :content="
+            props.disableAi && props.disableAiReason ? props.disableAiReason : t('nlMode.toggle')
+          "
+        />
+      </OButton>
       <CodeQueryEditor
         :ref="(el) => (editorRef = el)"
         :key="currentLanguage"
@@ -122,34 +149,6 @@
         @generation-success="handleGenerationSuccess"
         class="h-full w-full"
       />
-
-      <!-- Floating AI Icon (top-right corner of editor) - hidden when AI bar is open -->
-      <OButton
-        v-if="aiFeatureVisible && !hideNlToggle && !isAIMode"
-        :data-test="`${dataTestPrefix}-ai-toggle-btn`"
-        variant="ai-subtle"
-        size="icon-toolbar"
-        :disabled="props.disableAi"
-        @click="onAiToggleClick"
-        :aria-label="t('search.aiModeIconAlt')"
-        class="rounded-default absolute! top-0.75 z-100 h-7.5! min-h-7.5! w-7.5! min-w-7.5!"
-        :style="props.hasExpandButton ? { right: '2.375rem' } : { right: '0.25rem' }"
-      >
-        <AssistantSpark :size="16" :muted="props.disableAi" />
-        <span
-          v-if="!aiAccess.allowed"
-          aria-hidden="true"
-          class="bg-surface-overlay border-surface-base absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full border shadow-sm"
-        >
-          <OIcon name="lock" size="xs" class="text-icon-locked size-2.5!" />
-        </span>
-        <OTooltip
-          v-if="aiAccess.allowed"
-          :content="
-            props.disableAi && props.disableAiReason ? props.disableAiReason : t('nlMode.toggle')
-          "
-        />
-      </OButton>
     </div>
   </div>
 </template>

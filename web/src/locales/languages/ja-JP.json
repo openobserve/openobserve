@@ -1448,6 +1448,8 @@
     "selectOrganization": "組織を選択してください"
   },
   "search": {
+    "liveRefreshingEvery": "Live: refreshing every {interval}",
+    "rowsPerPageLabel": "{n} / page",
     "valueTypesDiffer": "選択したストリーム間で型が異なるため、値でフィルターできません",
     "queryFailed": "クエリが失敗しました",
     "unknownError": "不明なエラー",
@@ -4055,6 +4057,8 @@
     "license_downgrade_expiry": "有効期限が {old} から {new} に変わります",
     "license_limit_per_day": "{gb} GB/日",
     "header_button": {
+      "upgrade": "Upgrade",
+      "enterprise_tooltip": "About {product} — Enterprise edition",
       "cloud_features": "{product} の機能",
       "enterprise_edition": "エディション:エンタープライズ",
       "get_enterprise_free": "OpenObserve エンタープライズを入手 (無料)"

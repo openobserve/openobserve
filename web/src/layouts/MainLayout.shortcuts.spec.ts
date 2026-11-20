@@ -40,7 +40,7 @@ function mountMainLayout() {
       plugins: [store, i18n, router],
       stubs: {
         AppHeader: StubDiv,
-        ONavbar: StubDiv,
+        OSidebar: StubDiv,
         WebinarBanner: StubDiv,
         AnnouncementBanner: StubDiv,
         ShortcutCheatsheet: StubDiv,

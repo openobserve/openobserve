@@ -1448,6 +1448,8 @@
     "selectOrganization": "Selecione uma organização"
   },
   "search": {
+    "liveRefreshingEvery": "Live: refreshing every {interval}",
+    "rowsPerPageLabel": "{n} / page",
     "valueTypesDiffer": "Os tipos diferem entre os streams selecionados, por isso não é possível filtrar os valores",
     "queryFailed": "Falha na consulta",
     "unknownError": "Erro desconhecido",
@@ -4055,6 +4057,8 @@
     "license_downgrade_expiry": "A expiração passa de {old} para {new}",
     "license_limit_per_day": "{gb} GB/dia",
     "header_button": {
+      "upgrade": "Upgrade",
+      "enterprise_tooltip": "About {product} — Enterprise edition",
       "cloud_features": "Funcionalidades do {product}",
       "enterprise_edition": "Edição: Enterprise",
       "get_enterprise_free": "Obtenha o OpenObserve Enterprise (grátis)"

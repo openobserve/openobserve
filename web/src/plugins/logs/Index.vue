@@ -96,7 +96,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               <template #before>
                 <div
-                  class="relative-position border-border-default bg-surface-panel h-full border-e pt-2.5"
+                  class="logs-field-panel relative-position border-border-default bg-surface-panel h-full border-e pt-2"
                 >
                   <StreamFieldPanel
                     v-if="searchObj.meta.showFields && !isMobile"

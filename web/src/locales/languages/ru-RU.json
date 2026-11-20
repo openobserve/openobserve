@@ -1448,6 +1448,8 @@
     "selectOrganization": "Выберите организацию"
   },
   "search": {
+    "liveRefreshingEvery": "Live: refreshing every {interval}",
+    "rowsPerPageLabel": "{n} / page",
     "valueTypesDiffer": "Типы в выбранных потоках различаются, поэтому фильтровать по значениям нельзя",
     "queryFailed": "Запрос не выполнен",
     "unknownError": "Неизвестная ошибка",
@@ -4055,6 +4057,8 @@
     "license_downgrade_expiry": "Срок действия меняется с {old} на {new}",
     "license_limit_per_day": "{gb} ГБ/день",
     "header_button": {
+      "upgrade": "Upgrade",
+      "enterprise_tooltip": "About {product} — Enterprise edition",
       "cloud_features": "Возможности {product}",
       "enterprise_edition": "Редакция: Enterprise",
       "get_enterprise_free": "Получить OpenObserve Enterprise (бесплатно)"

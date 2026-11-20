@@ -21,28 +21,30 @@ describe("OSelect", () => {
   });
 
   it.each([
-    ["sm", "h-[2.125rem]"],
-    ["md", "h-[2.125rem]"],
+    ["xs", "h-6"],
+    ["sm", "h-7"],
+    ["md", "h-8"],
+    ["lg", "h-9"],
   ] as const)("sizes the trigger for %s", (size, expected) => {
     wrapper = mount(OSelect, { props: { size } });
     expect(wrapper.find("button").classes()).toContain(expected);
   });
 
-  it("keeps the xs value text xs and the default value text sm", () => {
+  it("keeps the xs value text xs and the default value text compact", () => {
     wrapper = mount(OSelect, {
       props: { size: "xs", modelValue: "a", options: [{ label: "A", value: "a" }] },
     });
     const xs = wrapper.find("button span.truncate");
     expect(xs.classes()).toContain("text-xs");
-    expect(xs.classes()).not.toContain("text-sm");
+    expect(xs.classes()).not.toContain("text-compact");
     wrapper.unmount();
     wrapper = mount(OSelect, { props: { modelValue: "a", options: [{ label: "A", value: "a" }] } });
-    expect(wrapper.find("button span.truncate").classes()).toContain("text-sm");
+    expect(wrapper.find("button span.truncate").classes()).toContain("text-compact");
   });
 
   it.each([
-    ["xs", "text-xs", "text-sm"],
-    ["md", "text-sm", "text-xs"],
+    ["xs", "text-xs", "text-compact"],
+    ["md", "text-compact", "text-xs"],
   ] as const)("sizes the multi-select all-selected label for %s", (size, has, lacks) => {
     wrapper = mount(OSelect, {
       props: {
@@ -56,6 +58,14 @@ describe("OSelect", () => {
     const label = wrapper.findAll("button span.truncate").find((e) => e.text() === "Everything");
     expect(label?.classes()).toContain(has);
     expect(label?.classes()).not.toContain(lacks);
+  });
+
+  it("defaults to the 28px sm box with a soft focus glow, not a solid ring", () => {
+    wrapper = mount(OSelect);
+    const classes = wrapper.find("button").classes();
+    expect(classes).toContain("h-7");
+    expect(classes).toContain("focus:ring-input-focus-glow");
+    expect(classes).not.toContain("focus:ring-focus-ring-accent");
   });
 
   it("renders a label when prop is provided", () => {

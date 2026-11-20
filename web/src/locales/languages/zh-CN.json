@@ -1448,6 +1448,8 @@
     "selectOrganization": "请选择一个组织"
   },
   "search": {
+    "liveRefreshingEvery": "Live: refreshing every {interval}",
+    "rowsPerPageLabel": "{n} / page",
     "valueTypesDiffer": "所选数据流中的类型不同，因此无法按值筛选",
     "queryFailed": "查询失败",
     "unknownError": "未知错误",
@@ -4055,6 +4057,8 @@
     "license_downgrade_expiry": "到期时间从 {old} 变为 {new}",
     "license_limit_per_day": "{gb} GB/天",
     "header_button": {
+      "upgrade": "Upgrade",
+      "enterprise_tooltip": "About {product} — Enterprise edition",
       "cloud_features": "{product} 功能",
       "enterprise_edition": "版本：企业版",
       "get_enterprise_free": "获取OpenObserve 企业版（免费）"

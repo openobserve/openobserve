@@ -42,7 +42,7 @@
     <O2AIContextAddBtn
       v-if="!hideAi && doorShown"
       @send-to-ai-chat="addDoorToChat(fieldDoor(), userOrgKey, toolbarCell())"
-      class="size-6! border border-solid border-white"
+      class="size-6!"
       :imageHeight="'14'"
       :imageWidth="'14'"
     />
