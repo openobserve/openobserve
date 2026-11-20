@@ -1356,8 +1356,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 variant="ai-subtle"
                 size="icon-toolbar"
                 :disabled="!searchObj.data.stream.selectedStream.length"
-                @click="openAiFromBuilder"
                 :aria-label="t('search.aiModeIconAlt')"
+                @click="openAiFromBuilder"
                 class="rounded-default absolute! top-0.75 z-51 size-7! min-h-7! min-w-7!"
                 :style="{ right: aiButtonRight }"
               >
