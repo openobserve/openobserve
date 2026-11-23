@@ -42,7 +42,7 @@ impl MigrationTrait for Migration {
         let backend = db.get_database_backend();
         db.execute(backend.build(&seal_released_stmt())).await?;
         let now = config::utils::time::now_micros();
-        settle_duplicates(db, now, true).await?;
+        settle_duplicates(db, now).await?;
         let expires_at = now + CLAIM_TTL_MICROS;
         db.execute(backend.build(&start_expiry_stmt(expires_at)))
             .await?;
@@ -194,11 +194,7 @@ fn release_stmt(id: &str, at: i64) -> UpdateStatement {
 
 /// Keeps one unreleased claim per hostname: a holder, else verified before pending, then the older,
 /// then the lower id. The others are released; a kept verified claim becomes the holder.
-pub(crate) async fn settle_duplicates<C: ConnectionTrait>(
-    db: &C,
-    at: i64,
-    promote: bool,
-) -> Result<(), DbErr> {
+async fn settle_duplicates<C: ConnectionTrait>(db: &C, at: i64) -> Result<(), DbErr> {
     let backend = db.get_database_backend();
     let unreleased_claims = Query::select()
         .columns([
@@ -231,7 +227,7 @@ pub(crate) async fn settle_duplicates<C: ConnectionTrait>(
     for claim in &claims {
         let kept = previous != Some(claim.domain.as_str());
         previous = Some(claim.domain.as_str());
-        let stmt = match (kept, claim.held, claim.verified && promote) {
+        let stmt = match (kept, claim.held, claim.verified) {
             (false, ..) => release_stmt(&claim.id, at),
             (true, false, true) => hold_stmt(&claim.id),
             (true, ..) => continue,

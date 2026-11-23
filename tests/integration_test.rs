@@ -1822,8 +1822,7 @@ mod tests {
             ..Default::default()
         };
         let conn = infra::db::get_orm_client_rw().await;
-        let inserted =
-            infra::table::status_pages::insert_domain_claim(conn, &claim, true, 20).await;
+        let inserted = infra::table::status_pages::insert_domain_claim(conn, &claim, 20).await;
         assert_eq!(
             inserted.unwrap(),
             infra::table::status_pages::ClaimInsert::Created
@@ -3823,8 +3822,7 @@ mod tests {
                 ..Default::default()
             };
             let conn = infra::db::get_orm_client_rw().await;
-            let inserted =
-                infra::table::status_pages::insert_domain_claim(conn, &claim, true, 20).await;
+            let inserted = infra::table::status_pages::insert_domain_claim(conn, &claim, 20).await;
             assert_eq!(
                 inserted.unwrap(),
                 infra::table::status_pages::ClaimInsert::Created
