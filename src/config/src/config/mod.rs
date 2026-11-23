@@ -189,7 +189,10 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 180: create status_page_domain_certs, status_page_domain_challenges,
 //      status_page_domain_manager and status_page_domain_listeners, and add cname_label to
 //      status_page_custom_domains with a unique index.
-pub const DB_SCHEMA_VERSION: u64 = 180;
+// 181: create status_page_domain_orders, status_page_domain_revocations and
+//      status_page_domain_acme_accounts, and add proof_notified_at and the serving columns to
+//      status_page_custom_domains.
+pub const DB_SCHEMA_VERSION: u64 = 181;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
