@@ -303,6 +303,7 @@ mod m20261225_000016_add_approval_scope_to_ai_actions;
 mod m20261225_000017_add_oncall_policy_saved_by_person;
 mod m20261226_000001_add_oncall_team_to_incident_integrations;
 mod m20261226_000001_create_autoresolve_corrections;
+mod m20261226_000001_status_page_domain_store;
 mod m20261227_000001_add_autoresolve_plan_history;
 mod m20261228_000001_add_autoresolve_run_incident;
 mod m20261229_000001_add_source_stream_to_llm_annotation_queue_items;
@@ -474,7 +475,8 @@ pub(crate) async fn create_slo_tables_for_test(
         .await
 }
 
-/// The claim table as the migrations leave it, for tests in any crate.
+/// The claim table and the certificate tables as the migrations leave them, for tests in any
+/// crate.
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) async fn create_status_page_custom_domains_table(
     db: &sea_orm::DatabaseConnection,
@@ -485,6 +487,9 @@ pub(crate) async fn create_status_page_custom_domains_table(
         .up(&manager)
         .await?;
     m20261225_000001_status_page_domain_holders::Migration
+        .up(&manager)
+        .await?;
+    m20261226_000001_status_page_domain_store::Migration
         .up(&manager)
         .await
 }
@@ -1036,6 +1041,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261127_000004_ai_memory_replication::Migration),
             Box::new(m20261229_000001_add_source_stream_to_llm_annotation_queue_items::Migration),
             Box::new(m20261225_000001_status_page_domain_holders::Migration),
+            Box::new(m20261226_000001_status_page_domain_store::Migration),
         ]
     }
 }
@@ -1201,6 +1207,7 @@ mod tests {
             "m20261229_000001_add_source_stream_to_llm_annotation_queue_items",
         ),
         (179, "m20261225_000001_status_page_domain_holders"),
+        (180, "m20261226_000001_status_page_domain_store"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
