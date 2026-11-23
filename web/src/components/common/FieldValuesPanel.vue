@@ -25,7 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-model="valueSearchTerm"
           clearable
           size="sm"
-          :placeholder="t('common.searchValuesIn', { field: fieldName })"
+          :placeholder="t('common.searchValuesShort')"
           @clear="valueSearchTerm = ''"
         />
       </div>
@@ -60,7 +60,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           {{ selectedValues.length }} {{ t("search.selectedLabel") }}
         </span>
-        <span v-else class="selection-hint text-3xs text-text-secondary">{{
+        <span v-else class="selection-hint text-text-secondary text-xs font-medium">{{
           t("search.selectToFilter")
         }}</span>
         <OIcon

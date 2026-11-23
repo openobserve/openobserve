@@ -457,6 +457,7 @@ import { HOME_RETURN_QUERY_KEY } from "@/composables/goto/homeReturn";
 
 import useTraces from "@/composables/useTraces";
 import { useTracesHistoryRestore } from "@/composables/useTracesHistoryRestore";
+import { clearServiceColorRegistry } from "@/utils/traces/serviceColorRegistry";
 import { contextRegistry, createTracesContextProvider } from "@/composables/contextProviders";
 
 import TransformService from "@/services/jstransform";
@@ -662,6 +663,16 @@ const activeHealthView = computed(() =>
 );
 // 85 = 47px toolbar + 1px pad + a 36px filter bar with its rule, the same height as Logs.
 const splitterModel = ref(85);
+// Span colors come from theme tokens, so cached service colors must re-resolve on a theme switch.
+watch(
+  () => store.state.theme,
+  () => {
+    clearServiceColorRegistry();
+    searchObj.meta.serviceColors = {};
+    setServiceColors(searchObj.data.queryResults?.hits ?? []);
+  },
+  { flush: "post" },
+);
 const fieldValues = ref({});
 
 const { isMobile, isTablet } = useBreakpoint();
