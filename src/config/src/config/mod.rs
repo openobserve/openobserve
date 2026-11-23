@@ -184,7 +184,9 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 176: add ai_memory_revisions.flags, why a pending edit needs a closer look.
 // 177: add ai_memory.settings_at/settings_region and ai_memory_tombstones for replication.
 // 178: add llm_annotation_queue_items.source_stream.
-pub const DB_SCHEMA_VERSION: u64 = 178;
+// 179: add held_domain, release_seal, release_reason, proof_failed_since and expires_at to
+//      status_page_custom_domains, with a unique index on held_domain.
+pub const DB_SCHEMA_VERSION: u64 = 179;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
@@ -1178,6 +1180,18 @@ pub struct Config {
     pub service_versions: ServiceVersions,
     pub self_profiles: SelfProfiles,
     pub public_ai_chat: PublicAiChat,
+    pub status_page_domain: StatusPageDomain,
+}
+
+/// Custom domains of status pages.
+#[derive(Debug, Serialize, EnvConfig, Default)]
+pub struct StatusPageDomain {
+    #[env_config(
+        name = "ZO_STATUS_PAGE_DOMAIN_RESERVED_SUFFIXES",
+        default = "",
+        help = "Comma-separated hostname suffixes no custom domain may use, for example `.internal.example.com`."
+    )]
+    pub reserved_suffixes: String,
 }
 
 /// Unauthenticated read-only links to shared AI chats.
