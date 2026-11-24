@@ -99,7 +99,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import OIcon from "@/lib/core/Icon/OIcon.vue";
+import { useAiIcon } from "@/composables/useAiIcon";
 import { computed } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
@@ -137,6 +137,7 @@ const emit = defineEmits<{
   "open-history": [];
 }>();
 
+const { aiIconSrc } = useAiIcon();
 const { t } = useI18nTyped();
 
 defineSlots<{
