@@ -230,6 +230,35 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
         <OPageHeaderStatus fallback />
 
+        <!-- ENTERPRISE: plan info, set apart from the icon cluster (as on main) -->
+        <OButton
+          variant="ghost"
+          size="sm-toolbar"
+          class="max-md:hidden md:max-xl:min-w-0"
+          data-test="upgrade-to-enterprise-btn"
+          :aria-label="enterpriseButtonTooltip"
+          @click="openEnterpriseDialog"
+        >
+          <template #icon-left>
+            <OIcon
+              :name="
+                config.isEnterprise === 'true' || config.isCloud === 'true'
+                  ? 'verified'
+                  : 'card-giftcard'
+              "
+              size="sm"
+            />
+          </template>
+          <span class="md:max-xl:truncate">{{ enterpriseButtonText }}</span>
+          <OTooltip
+            side="left"
+            align="end"
+            :side-offset="8"
+            max-width="15rem"
+            :content="enterpriseButtonTooltip"
+          />
+        </OButton>
+
         <!-- ORGANIZATION SELECTOR: Dropdown to switch between organizations -->
         <OrganizationSelector
           class="header-org"
@@ -237,6 +266,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :current="userClickedOrg"
           @select="handleOrgSelection"
         />
+
+        <!-- Splits the text controls (plan, org) from the icon group. -->
+        <span aria-hidden="true" class="bg-border-control/50 h-5 w-px shrink-0 max-md:hidden" />
 
         <div
           class="header-utility-icons flex items-center gap-x-2 max-md:shrink-0 max-md:gap-x-1 md:max-xl:shrink-0"
@@ -270,34 +302,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             <component :is="slackIcon" class="size-4 shrink-0" />
             <OTooltip side="top" align="center" :content="raw('Slack')" />
-          </OButton>
-
-          <OButton
-            variant="ghost"
-            size="sm-toolbar"
-            class="max-md:hidden md:max-xl:min-w-0"
-            data-test="upgrade-to-enterprise-btn"
-            :aria-label="enterpriseButtonTooltip"
-            @click="openEnterpriseDialog"
-          >
-            <template #icon-left>
-              <OIcon
-                :name="
-                  config.isEnterprise === 'true' || config.isCloud === 'true'
-                    ? 'info-outline'
-                    : 'card-giftcard'
-                "
-                size="sm"
-              />
-            </template>
-            <span class="md:max-xl:truncate">{{ enterpriseButtonText }}</span>
-            <OTooltip
-              side="left"
-              align="end"
-              :side-offset="8"
-              max-width="15rem"
-              :content="enterpriseButtonTooltip"
-            />
           </OButton>
 
           <!-- HELP MENU: Contains links to docs, API, and about page -->
@@ -368,12 +372,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OButton
                 variant="ghost"
                 size="icon-toolbar"
+                class="bg-badge-primary-soft-bg! text-badge-primary-soft-text! hover:brightness-95"
                 data-test="header-my-account-profile-icon"
                 :aria-label="
                   user.given_name ? user.given_name + ' ' + user.family_name : user.email
                 "
               >
-                <OIcon :name="user.picture ? user.picture : 'person'" size="sm" class="size-5!" />
+                <img
+                  v-if="user.picture"
+                  :src="user.picture"
+                  alt=""
+                  class="size-6 rounded-full object-cover"
+                />
+                <OIcon
+                  v-else
+                  name="person"
+                  size="sm"
+                  class="text-badge-primary-soft-text! size-5!"
+                />
                 <OTooltip
                   side="top"
                   align="center"

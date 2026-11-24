@@ -1,7 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import O2AIContextAddBtn from "./O2AIContextAddBtn.vue";
+import { getImageURL } from "@/utils/zincutils";
 import store from "@/test/unit/helpers/store";
+
+// Mock the getImageURL function
+vi.mock("@/utils/zincutils", () => ({
+  getImageURL: vi.fn((path) => path),
+}));
 
 // Mock aws-exports config
 vi.mock("@/aws-exports", () => ({

@@ -1007,8 +1007,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OButton>
           </template>
 
-          <!-- Share Link -->
-          <div class="p-2" data-test="logs-search-bar-menu-share-link-btn">
+          <!-- Share Link: only in the menu on narrow screens; upfront otherwise. -->
+          <div
+            v-if="shouldMoveShareToMenu"
+            class="p-2"
+            data-test="logs-search-bar-menu-share-link-btn"
+          >
             <ShareButton
               :url="shareURL"
               variant="outline"
@@ -1020,7 +1024,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             />
           </div>
 
-          <ODropdownSeparator />
+          <ODropdownSeparator v-if="shouldMoveShareToMenu" />
 
           <!-- HISTORY -->
           <ODropdownGroup :label="t('search.menuGroupHistory')">
@@ -1252,6 +1256,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </ODropdownItem>
           </ODropdownGroup>
         </ODropdown>
+        <ShareButton
+          v-if="!shouldMoveShareToMenu"
+          data-test="logs-search-bar-share-link-btn"
+          :url="shareURL"
+          variant="ghost"
+          size="icon-toolbar"
+          :disabled="!!shareReason"
+          :tooltip="shareReason || undefined"
+          button-class="toolbar-btn-rest order-3"
+        />
       </div>
     </div>
     <!-- pe-1.5 mirrors the editor's ms-1.5 so the editor area sits at 10px on
@@ -1296,7 +1310,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <template #before>
             <div
               ref="queryEditorBoxRef"
-              class="bg-surface-base focus-within:after:ring-focus-ring-accent relative flex h-full flex-col overflow-hidden after:pointer-events-none after:absolute after:inset-0 after:z-50 focus-within:after:ring-1 focus-within:after:ring-inset [&_.logs-query-editor]:ring-0!"
+              class="bg-surface-base relative flex h-full flex-col overflow-hidden [&_.logs-query-editor]:ring-0!"
               @keydown.capture="onRecentEditorKeydown"
               @pointerdown.capture="noteEditorPointer"
               :class="{ 'fn-editor-open': showFunctionEditor }"
