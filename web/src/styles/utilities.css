@@ -31,6 +31,9 @@
 @utility bg-gradient-field-list-actions {
   background-image: var(--color-gradient-field-list-actions);
 }
+@utility bg-gradient-login-hero {
+  background-image: var(--color-gradient-login-hero);
+}
 @utility bg-gradient-brand-ribbon {
   background-image: var(--color-gradient-brand-ribbon);
 }
