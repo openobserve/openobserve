@@ -213,7 +213,7 @@ describe("AddTemplate - rendering (create mode)", () => {
     const w = await mountComp();
     const titleEl = w.find('[data-test="add-template-title"]');
     expect(titleEl.exists()).toBe(true);
-    expect(titleEl.text()).toContain("New template");
+    expect(titleEl.text()).toContain("New Template");
   });
 
   it("limits the name input to the 256-character server limit", async () => {

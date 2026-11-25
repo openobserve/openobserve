@@ -784,7 +784,7 @@ describe("TemplateList drafts", () => {
     const trigger = triggers.find((t: DOMWrapper<Element>) =>
       t.find('[data-test="alert-template-list-Template2-more-actions-draft-dot"]').exists(),
     );
-    expect(trigger?.attributes("aria-label")).toMatch(/^More actions · unsaved draft · .*\d/);
+    expect(trigger?.attributes("aria-label")).toMatch(/^More Actions · unsaved draft · .*\d/);
     expect(trigger?.attributes("title")).toBeUndefined();
     expect(wrapper.findAll('[data-test$="-more-actions-draft-dot"]').length).toBe(1);
 

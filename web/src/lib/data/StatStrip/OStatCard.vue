@@ -220,7 +220,7 @@ const trendClass = computed(() =>
       variant === 'chip'
         ? [
             'rounded-default focus-visible:outline-accent shrink-0 items-center border font-medium focus-visible:outline-2 focus-visible:outline-offset-1',
-            dense ? 'h-7 gap-1 px-2 text-xs' : 'text-compact h-8 gap-1.5 px-2.5',
+            dense ? 'h-7 gap-1 px-2 text-xs' : 'text-compact h-7 gap-1.5 px-2.5',
             selected && !quiet
               ? 'border-accent bg-surface-accent-hover'
               : [
@@ -305,7 +305,7 @@ const trendClass = computed(() =>
         </slot>
       </span>
       <span
-        class="inline-flex h-5 items-center text-base leading-5 tabular-nums"
+        class="inline-flex h-5 items-center text-sm leading-5 tabular-nums"
         :class="isMuted ? 'text-text-muted font-medium' : 'text-text-heading font-semibold'"
         data-test="o-stat-card-value"
       >
