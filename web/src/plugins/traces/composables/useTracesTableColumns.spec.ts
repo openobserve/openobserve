@@ -692,8 +692,8 @@ describe("useTracesTableColumns", () => {
   describe("resultColumnFormat — typed SQL cell display", () => {
     it("shows µs durations with a unit for duration and percentile names", () => {
       for (const key of ["duration", "trace_duration", "p95", "p99_duration"])
-        expect(resultColumnFormat(key, "UTC")?.(854178798)).toBe("14.24m");
-      expect(resultColumnFormat("p95", "UTC")?.(2500)).toBe("2.50ms");
+        expect(resultColumnFormat(key, "UTC")?.(854178798)).toBe("14.24 min");
+      expect(resultColumnFormat("p95", "UTC")?.(2500)).toBe("2.50 ms");
     });
 
     it("does not show a duration-named column as time when it does not read duration", () => {
