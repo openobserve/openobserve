@@ -27,9 +27,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="md:hidden"
         data-test="header-mobile-nav-toggle"
         :aria-label="t('components.navbar.mainNavigation')"
+        icon-left="menu"
         @click="$emit('toggle-mobile-nav')"
       >
-        <OIcon name="menu" size="sm" />
         <OTooltip side="bottom" :content="t('components.navbar.mainNavigation')" />
       </OButton>
       <!-- LOGO SECTION: Displays custom or default OpenObserve logo -->
@@ -157,7 +157,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <div
       v-if="securityAccess.canOpen.value"
-      class="ms-3 flex shrink-0 items-center max-xl:min-w-0 max-xl:shrink max-md:ms-1 max-md:min-w-12"
+      class="ms-0.5 flex shrink-0 items-center max-xl:min-w-0 max-xl:shrink max-md:ms-1 max-md:min-w-12"
     >
       <SolutionSwitcher :security-locked="securityAccess.licenseLocked.value" />
     </div>
@@ -172,9 +172,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="w-full max-w-60 justify-start ps-1.5! pe-0.75! max-md:w-auto max-md:px-3! @max-[10rem]/search:w-auto @max-[6rem]/search:px-3!"
         data-test="header-command-palette"
         :aria-label="t('commandPalette.title')"
+        icon-left="search"
         @click="$emit('open-command-palette')"
       >
-        <OIcon name="search" size="sm" />
         <OTruncatedText
           class="text-text-secondary min-w-0 flex-1 text-start max-md:hidden @max-[10rem]/search:hidden"
           >{{ t("commandPalette.trigger") }}</OTruncatedText
@@ -238,17 +238,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="upgrade-to-enterprise-btn"
           :aria-label="enterpriseButtonTooltip"
           @click="openEnterpriseDialog"
+          :icon-left="
+            config.isEnterprise === 'true' || config.isCloud === 'true'
+              ? 'verified'
+              : 'card-giftcard'
+          "
         >
-          <template #icon-left>
-            <OIcon
-              :name="
-                config.isEnterprise === 'true' || config.isCloud === 'true'
-                  ? 'verified'
-                  : 'card-giftcard'
-              "
-              size="sm"
-            />
-          </template>
           <span class="md:max-xl:truncate">{{ enterpriseButtonText }}</span>
           <OTooltip
             side="left"
@@ -313,8 +308,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 class="max-md:hidden"
                 data-test="menu-link-help-item"
                 :aria-label="t('menu.help')"
+                icon-left="sb-help"
               >
-                <OIcon name="sb-help" size="sm" />
                 <OTooltip side="top" align="center" :content="t('menu.help')" />
               </OButton>
             </template>

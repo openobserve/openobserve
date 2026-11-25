@@ -200,7 +200,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           <div
             aria-hidden="true"
-            class="thread-user-avatar text-2xs bg-trace-thread-user-avatar inline-flex h-6 w-6 shrink-0 cursor-default items-center justify-center rounded-full font-bold text-white"
+            class="thread-user-avatar text-2xs bg-trace-thread-user-avatar inline-flex h-6 w-6 shrink-0 cursor-default items-center justify-center rounded-full font-semibold text-white"
             :title="group.userId || t('traces.threadView.user')"
           >
             <OIcon name="person" size="sm" />

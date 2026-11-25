@@ -102,7 +102,7 @@ const BAR_CLASS: Record<BarState, string> = {
 const LABEL_CLASS: Record<BarState, string> = {
   done: "text-text-body",
   skipped: "text-text-muted",
-  current: "text-text-heading font-bold",
+  current: "text-text-heading font-semibold",
   todo: "text-text-secondary",
 };
 
