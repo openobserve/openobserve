@@ -359,15 +359,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </ODropdown>
 
           <!-- USER PROFILE MENU: Profile, language, theme, and logout -->
-          <ODropdown
-            side="bottom"
-            align="end"
-            @update:open="
-              (open) => {
-                if (!open) showLanguageSubmenu = false;
-              }
-            "
-          >
+          <ODropdown side="bottom" align="end">
             <template #trigger>
               <OButton
                 variant="ghost"
@@ -407,21 +399,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </div>
               <ODropdownSeparator />
 
-              <!-- A menuitem cannot hold menuitems, so the list is the row's sibling inside one positioned wrapper. -->
-              <div class="relative" role="none">
-                <ODropdownItem
-                  data-test="header-language-submenu-trigger"
-                  class="focus-visible:ring-focus-ring-accent focus-visible:ring-2 focus-visible:ring-inset"
-                  aria-haspopup="menu"
-                  :aria-expanded="showLanguageSubmenu"
-                  @select="onLanguageRowSelect"
-                  @keydown="onLanguageRowKeydown"
-                >
-                  <template #icon-left>
-                    <OIcon size="xs" name="language" class="padding-none" />
-                  </template>
+              <ODropdownSub
+                data-test="header-language-submenu-trigger"
+                :text-value="t('menu.language')"
+              >
+                <template #icon-left>
+                  <OIcon size="sm" name="language" class="text-text-secondary shrink-0" />
+                </template>
+                <template #trigger>
                   <span class="flex-1 whitespace-nowrap">{{ t("menu.language") }}</span>
-                  <span class="inline-flex items-center gap-1.5 whitespace-nowrap opacity-75">
+                  <span
+                    class="text-text-secondary inline-flex items-center gap-1.5 text-xs whitespace-nowrap"
+                  >
                     <img
                       v-if="selectedLanguage.icon && selectedLanguage.icon.startsWith('img:')"
                       :src="selectedLanguage.icon.slice(4)"
@@ -432,31 +421,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       v-else-if="selectedLanguage.icon"
                       size="xs"
                       :name="selectedLanguage.icon"
-                      class="padding-none"
                     />
                     <span>{{ selectedLanguage.label }}</span>
                   </span>
-                  <OIcon size="xs" name="chevron-right" />
-                </ODropdownItem>
-
-                <div
-                  v-if="showLanguageSubmenu"
-                  ref="languageListRef"
-                  role="group"
-                  :aria-label="t('menu.language')"
-                  class="rounded-default bg-dropdown-bg shadow-overlay max-lg:border-dropdown-border absolute end-full top-0 z-9999 me-1 min-w-50 border border-transparent py-1 max-lg:static max-lg:me-0 max-lg:mt-1 max-lg:w-full max-lg:min-w-0 max-lg:shadow-none"
-                  data-test="language-dropdown-item"
-                  @keydown="onLanguageListKeydown"
-                >
+                </template>
+                <ODropdownGroup data-test="language-dropdown-item" :aria-label="t('menu.language')">
                   <ODropdownItem
                     v-for="lang in langList"
                     :key="lang.code"
                     :data-test="`language-dropdown-item-${lang.code}`"
-                    :class="{ 'font-semibold': selectedLanguage.code === lang.code }"
-                    @select="
-                      changeLanguage(lang);
-                      showLanguageSubmenu = false;
-                    "
+                    :selected="selectedLanguage.code === lang.code"
+                    @select="changeLanguage(lang)"
                   >
                     <img
                       v-if="lang.icon && lang.icon.startsWith('img:')"
@@ -464,12 +439,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :alt="lang.label"
                       class="rounded-default inline-block h-3 w-4 shrink-0 object-cover"
                     />
-                    <OIcon v-else-if="lang.icon" size="xs" :name="lang.icon" />
+                    <OIcon v-else-if="lang.icon" size="sm" :name="lang.icon" />
                     <span class="flex-1">{{ lang.label }}</span>
-                    <OIcon v-if="selectedLanguage.code === lang.code" size="xs" name="check" />
                   </ODropdownItem>
-                </div>
-              </div>
+                </ODropdownGroup>
+              </ODropdownSub>
               <ODropdownSeparator />
 
               <!-- Theme management -->
@@ -538,7 +512,6 @@ import { useRouter } from "vue-router";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useTheme } from "@/composables/useTheme";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
-import useBreakpoint from "@/composables/useBreakpoint";
 import ThemeSwitcher from "./ThemeSwitcher.vue";
 import EnterpriseUpgradeDialog from "./EnterpriseUpgradeDialog.vue";
 import OrganizationSelector from "./OrganizationSelector.vue";
@@ -565,6 +538,7 @@ import { useSecurityAccess } from "@/composables/security/useSecurityAccess";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
 import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
+import ODropdownSub from "@/lib/overlay/Dropdown/ODropdownSub.vue";
 
 import { getImageURL } from "@/utils/zincutils";
 import { featureLockedPath, menuState } from "@/utils/featureGate";
@@ -598,6 +572,7 @@ export default defineComponent({
     ODropdownItem,
     ODropdownSeparator,
     ODropdownGroup,
+    ODropdownSub,
   },
   props: {
     // Store instance
@@ -917,11 +892,6 @@ export default defineComponent({
       ingestionQuotaPercentage,
       ingestionQuotaColor,
       showEnterpriseDialog,
-      showLanguageSubmenu,
-      languageListRef,
-      onLanguageRowSelect,
-      onLanguageRowKeydown,
-      onLanguageListKeydown,
       updateOrganization,
       goToHome,
       homeUrl,
