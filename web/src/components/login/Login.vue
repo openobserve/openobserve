@@ -15,7 +15,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <SignInLayout :title="autoRedirectDexLogin || ssoCodePage ? '' : t('login.login')">
+  <SignInLayout
+    :brand-panel="showBrandPanel"
+    :title="autoRedirectDexLogin || ssoCodePage ? '' : t('login.login')"
+  >
     <div v-if="autoRedirectDexLogin">
       <p>
         {{ t("login.redirectingToSsoMessage") }}
@@ -507,6 +510,13 @@ export default defineComponent({
       }
     };
 
+    const showBrandPanel = computed(() => {
+      const zo = store.state.zoConfig ?? {};
+      const customBranding =
+        config.isEnterprise == "true" && (!!zo.custom_logo_text || zo.custom_logo_img != null);
+      return !customBranding;
+    });
+
     return {
       t,
       raw,
@@ -533,6 +543,7 @@ export default defineComponent({
       backToLogin,
       toggleInternalLogin,
       showSSO,
+      showBrandPanel,
       showInternalLogin,
       loginWithSSo,
       withSignupHint,

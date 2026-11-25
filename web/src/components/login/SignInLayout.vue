@@ -22,7 +22,13 @@ import { useTheme } from "@/composables/useTheme";
 import { useI18nTyped } from "@/types/i18n";
 import { getImageURL } from "@/utils/zincutils";
 
-withDefaults(defineProps<{ title?: string; wide?: boolean }>(), { title: "", wide: false });
+import LoginBrandPanel from "./LoginBrandPanel.vue";
+
+withDefaults(defineProps<{ title?: string; wide?: boolean; brandPanel?: boolean }>(), {
+  title: "",
+  wide: false,
+  brandPanel: false,
+});
 
 const store = useStore();
 const { t } = useI18nTyped();
@@ -46,46 +52,61 @@ const logoSrc = computed(() =>
 
 <template>
   <!-- dvh, not vh: mobile browser chrome overlaps a 100vh box. -->
-  <main class="bg-card-glass-bg h-[100vh] w-[100vw] overflow-y-auto max-md:h-dvh max-md:w-full">
-    <div class="mx-auto p-3 pt-25" :class="wide ? 'max-w-140' : 'max-w-100'">
-      <div v-if="customText || customImg" class="flex justify-center text-center">
-        <span v-if="customText" class="me-2 w-full cursor-pointer p-0 text-xl font-semibold">{{
-          customText
-        }}</span>
-        <span class="flex w-full justify-center">
-          <img
-            v-if="customImg"
-            :alt="t('common.customLogoAlt')"
-            :src="`data:image; base64, ` + customImg"
-            class="max-h-7.75 max-w-37.5"
-          />
-        </span>
-        <a
-          v-if="zoConfig.custom_hide_self_logo === false"
-          href="https://openobserve.ai/"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <img
-            class="appLogo h-auto"
-            :class="logoWidth"
-            :src="logoSrc"
-            :alt="t('login.openObserveLogoAlt')"
-          />
-        </a>
+  <main
+    class="bg-card-glass-bg h-[100vh] w-[100vw] max-md:h-dvh max-md:w-full"
+    :class="brandPanel ? 'grid max-md:overflow-y-auto lg:grid-cols-2' : 'overflow-y-auto'"
+  >
+    <LoginBrandPanel v-if="brandPanel" class="max-lg:hidden" />
+    <div
+      :class="
+        brandPanel
+          ? 'flex min-h-0 items-center justify-center overflow-y-auto p-6 max-md:items-start'
+          : 'contents'
+      "
+    >
+      <div
+        class="mx-auto p-3"
+        :class="[wide ? 'max-w-140' : 'max-w-100', brandPanel ? 'w-full max-md:pt-16' : 'pt-25']"
+      >
+        <div v-if="customText || customImg" class="flex justify-center text-center">
+          <span v-if="customText" class="me-2 w-full cursor-pointer p-0 text-xl font-semibold">{{
+            customText
+          }}</span>
+          <span class="flex w-full justify-center">
+            <img
+              v-if="customImg"
+              :alt="t('common.customLogoAlt')"
+              :src="`data:image; base64, ` + customImg"
+              class="max-h-7.75 max-w-37.5"
+            />
+          </span>
+          <a
+            v-if="zoConfig.custom_hide_self_logo === false"
+            href="https://openobserve.ai/"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <img
+              class="appLogo h-auto"
+              :class="logoWidth"
+              :src="logoSrc"
+              :alt="t('login.openObserveLogoAlt')"
+            />
+          </a>
+        </div>
+        <div v-else class="mb-4 flex justify-center" :class="{ 'lg:hidden': brandPanel }">
+          <a href="https://openobserve.ai/" target="_blank" rel="noopener noreferrer">
+            <img
+              class="appLogo h-auto"
+              :class="logoWidth"
+              :alt="t('login.openObserveLogoAlt')"
+              :src="logoSrc"
+            />
+          </a>
+        </div>
+        <h1 v-if="title" class="w-full pb-3 text-center text-xl leading-8">{{ title }}</h1>
+        <slot />
       </div>
-      <div v-else class="mb-4 flex justify-center">
-        <a href="https://openobserve.ai/" target="_blank" rel="noopener noreferrer">
-          <img
-            class="appLogo h-auto"
-            :class="logoWidth"
-            :alt="t('login.openObserveLogoAlt')"
-            :src="logoSrc"
-          />
-        </a>
-      </div>
-      <h1 v-if="title" class="w-full pb-3 text-center text-xl leading-8">{{ title }}</h1>
-      <slot />
     </div>
   </main>
 </template>
