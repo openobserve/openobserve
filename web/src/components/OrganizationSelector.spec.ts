@@ -167,7 +167,7 @@ describe("OrganizationSelector", () => {
       await openMenu();
       expect(document.activeElement).toBe(input());
       expect(activeDescendant()).toBeNull();
-      expect($$('[role="row"].bg-select-item-hover-bg')).toHaveLength(0);
+      expect($$('[role="row"].bg-dropdown-item-hover-bg')).toHaveLength(0);
     });
 
     it("places the Manage button between the count and Create with no footer link", async () => {
