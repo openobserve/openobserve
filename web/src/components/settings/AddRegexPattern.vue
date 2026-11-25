@@ -103,7 +103,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OBanner>
             <div class="regex-pattern-input-container">
               <div class="flex items-center justify-between">
-                <span class="text-sm leading-5.25 font-bold">{{
+                <span class="text-sm leading-5.25 font-semibold">{{
                   t("settings.addRegexPattern.regexPatternLabel")
                 }}</span>
                 <AiLabel
@@ -139,7 +139,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OSeparator class="my-2" />
             <div>
               <div class="flex items-center justify-between">
-                <span class="text-sm leading-5.25 font-bold">
+                <span class="text-sm leading-5.25 font-semibold">
                   {{ t("settings.addRegexPattern.testRegexPattern") }}
                 </span>
                 <OButton
@@ -200,7 +200,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   class="rounded-default border-input-border bg-input-bg flex h-27.75 flex-col items-center justify-center border"
                 >
                   <div v-if="!testLoading && outputStringValue.length === 0">
-                    <OIcon name="lightbulb" size="md" class="text-icon-color" />
+                    <OIcon name="lightbulb" size="md" class="text-text-secondary" />
                     <span class="text-text-secondary text-center text-xs font-[400]">
                       {{ t("settings.addRegexPattern.clickTestInputHint") }}
                     </span>

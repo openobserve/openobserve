@@ -107,7 +107,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="rca-verdict-band"
         :data-band="card?.band ?? 'none'"
         :type="unverifiedCount > 0 ? 'button' : undefined"
-        class="text-text-heading inline-flex items-center gap-2 border-none bg-transparent p-0 font-bold"
+        class="text-text-heading inline-flex items-center gap-2 border-none bg-transparent p-0 font-semibold"
         :class="{ 'cursor-pointer hover:underline': unverifiedCount > 0 }"
         @click="unverifiedCount > 0 && $emit('show-unverified')"
       >
@@ -575,7 +575,7 @@ const router = useRouter();
 // A narrow thread panel reads the verdict as body text; the page keeps its bold heading.
 const headlineClass = computed(() => {
   if (!props.inThread) {
-    return "text-text-heading m-0 max-w-215 text-base leading-normal font-bold [text-wrap:pretty]";
+    return "text-text-heading m-0 max-w-215 text-base leading-normal font-semibold [text-wrap:pretty]";
   }
   const box = props.cardState === "analyzed" ? "rounded-surface bg-status-info-bg px-3 py-2.5" : "";
   return `text-text-heading m-0 text-sm leading-normal font-semibold [text-wrap:pretty] ${box}`;

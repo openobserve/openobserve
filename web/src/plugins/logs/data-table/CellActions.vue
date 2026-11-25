@@ -10,9 +10,9 @@
       :aria-label="t('logs.cellActions.copy')"
       class="max-md:min-h-11 max-md:min-w-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
       data-test="logs-cell-actions-copy-btn"
+      icon-left="content-copy"
       @click.prevent.stop="copyLogToClipboard(cellValue)"
     >
-      <OIcon name="content-copy" size="xs" />
       <OTooltip :content="t('logs.cellActions.copy')" />
     </OButton>
     <template v-if="isStreamField && !hideSearchTermActions">
@@ -58,9 +58,9 @@ import EqualIcon from "@/components/icons/EqualIcon.vue";
 import NotEqualIcon from "@/components/icons/NotEqualIcon.vue";
 import O2AIContextAddBtn from "@/components/common/O2AIContextAddBtn.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import { copyToClipboard } from "@/utils/clipboard";
-import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { useLoadedOrg } from "@/utils/assistant/doorBinding";
 import { searchState } from "@/composables/useLogs/searchState";
 import { useStore } from "vuex";

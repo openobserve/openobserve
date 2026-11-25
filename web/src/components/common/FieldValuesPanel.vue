@@ -78,12 +78,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-if="selectedValues.length > 0"
           variant="ghost"
           size="icon"
-          :aria-label="t('search.clearSelection')"
           class="selection-clear-btn"
+          icon-left="close"
+          :aria-label="t('search.clearSelection')"
           @click="clearSelection"
           data-test="field-values-panel-clear-selection-btn"
         >
-          <OIcon name="close" size="xs" />
           <OTooltip :content="t('search.clearSelection')" />
         </OButton>
       </div>

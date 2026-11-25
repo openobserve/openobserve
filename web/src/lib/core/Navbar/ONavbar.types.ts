@@ -97,7 +97,7 @@ export interface SubnavChild {
    * flyout when the page itself would hide it.
    */
   gate?: string;
-  /** Shows the shared "Beta" tag (see BetaBadge.vue) next to this child's label. */
+  /** Shows the shared "Beta" tag (OBetaBadge) next to this child's label. */
   beta?: boolean;
   /** Shows the shared tag at its "Alpha" stage instead; wins over `beta`. */
   alpha?: boolean;
