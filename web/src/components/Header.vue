@@ -176,10 +176,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @click="$emit('open-command-palette')"
       >
         <OTruncatedText
-          class="text-text-secondary min-w-0 flex-1 text-start max-md:hidden @max-[10rem]/search:hidden"
+          class="text-input-placeholder min-w-0 flex-1 text-start font-normal max-md:hidden @max-[10rem]/search:hidden"
           >{{ t("commandPalette.trigger") }}</OTruncatedText
         >
-        <OShortcut id="commandPalette" class="max-md:hidden @max-[6rem]/search:hidden" />
+        <OShortcut
+          id="commandPalette"
+          class="-me-[0.3125rem] max-md:hidden @max-[6rem]/search:hidden [&_kbd]:h-4 [&_kbd]:min-w-4 [&_kbd]:rounded-[0.125rem] [&_kbd]:px-1 [&_kbd]:shadow-none"
+        />
       </OButton>
     </div>
 
