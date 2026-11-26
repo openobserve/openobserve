@@ -29,10 +29,7 @@ import { escapeHtml } from "@/utils/html";
 import { toZonedTime } from "date-fns-tz";
 import { formatDate, isTimeSeries, isTimeStamp } from "../../dateTimeUtils";
 
-/**
- * Time-bucket slice names in the user's timezone, matching the time axis on other charts.
- * Returns the names unchanged when the x field is not a time bucket.
- */
+// Time-bucket slice names in the user's timezone, as the time axis on other charts shows them.
 function localizeTimeBucketNames(ctx: SQLContext, names: any[]): any[] {
   const { panelSchema, store, metadata } = ctx;
   const timestampColumn = store.state?.zoConfig?.timestamp_column;
@@ -81,15 +78,18 @@ export function applyPieDonutChart(ctx: SQLContext): void {
     xAxisKeys,
   } = ctx;
   const rawNames = getRawAxisDataFromKey(xAxisKeys?.[0]);
+  const categoryNames: any[] = [...(options?.xAxis?.[0]?.data ?? [])];
   if (Array.isArray(options?.xAxis) && options.xAxis[0]?.data?.length) {
     options.xAxis[0].data = localizeTimeBucketNames(ctx, options.xAxis[0].data);
   }
   const sliceData = (key: string) =>
     getAxisDataFromKey(key).map((value: unknown, i: number) => {
       const raw = rawNames[i];
+      const name = options?.xAxis[0]?.data[i];
       // A (null) or (empty) slice drills down on the blank value it stands for.
       const blank = raw === null || raw === undefined || raw === "";
-      return { value, name: options?.xAxis[0]?.data[i], ...(blank ? { rawName: "" } : {}) };
+      const rawName = blank ? "" : name !== categoryNames[i] ? categoryNames[i] : undefined;
+      return { value, name, ...(rawName !== undefined ? { rawName } : {}) };
     });
   const seriesOverrides = createSeriesOverrideLookup(panelSchema?.config);
   const percentDecimals = piePercentPrecision(panelSchema?.config);
