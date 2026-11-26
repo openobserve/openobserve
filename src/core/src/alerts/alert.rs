@@ -3989,9 +3989,10 @@ pub(crate) async fn send_saved_http_notification(
 
     let platform = platform_of(destination_type);
     let episode = ctx.and_then(|ctx| ctx.episode_id.as_deref());
-    let response =
+    let (attempt, response) =
         send_secret_webhook_attempt(destination, endpoint, platform, episode, &msg).await?;
     let status = response.status();
+    let headers = response.headers().clone();
     if is_slack_hook
         && status == reqwest::StatusCode::BAD_REQUEST
         && let Some(stripped) = slack_render::strip_image_blocks(&msg)
@@ -3999,7 +4000,7 @@ pub(crate) async fn send_saved_http_notification(
             text.contains("invalid_attachments") || text.contains("invalid_blocks")
         })
     {
-        let retry =
+        let (_, retry) =
             send_secret_webhook_attempt(destination, endpoint, platform, episode, &stripped.msg)
                 .await?;
         if retry.status().is_success() {
@@ -4012,7 +4013,7 @@ pub(crate) async fn send_saved_http_notification(
         }
         return secret_send_outcome(destination, retry.status());
     }
-    secret_send_outcome(destination, status)
+    secret_send_outcome(destination, status).map_err(|e| attempt.explain(e, status, &headers))
 }
 
 async fn send_secret_webhook_attempt(
@@ -4021,7 +4022,7 @@ async fn send_secret_webhook_attempt(
     platform: Option<platform::Platform>,
     episode: Option<&str>,
     body: &str,
-) -> Result<reqwest::Response, anyhow::Error> {
+) -> Result<(send::SecretRequest, reqwest::Response), anyhow::Error> {
     let attempt = secret_attempt(destination, endpoint)
         .await?
         .ok_or_else(|| {
@@ -4030,7 +4031,8 @@ async fn send_secret_webhook_attempt(
                 config::meta::secret_store::SecretErrorCode::DeliveryStale,
             )
         })?;
-    send_with_attempt(&attempt, endpoint, platform, episode, body).await
+    let response = send_with_attempt(&attempt, endpoint, platform, episode, body).await?;
+    Ok((attempt, response))
 }
 
 async fn secret_attempt(
