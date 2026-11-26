@@ -157,7 +157,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="bg-surface-chrome-deeper flex min-h-0 flex-col"
             :class="mainPanelClasses"
           >
-            <div :class="pageCardClasses(!!store.state.kioskMode, isDark)">
+            <div
+              :class="
+                pageCardClasses(!!(store.state.kioskMode || store.state.printMode === true), isDark)
+              "
+            >
               <HomeReturnBar v-if="!store.state.kioskMode" />
               <div
                 v-if="isLoading && fullConfigSettled && !holdForOnboarding"
@@ -1842,7 +1846,7 @@ export default defineComponent({
 
     const mainPanelClasses = computed(() => [
       "min-w-0 flex-1 outline-none",
-      store.state.kioskMode ? "" : "pe-2 pb-2 max-md:pe-0",
+      store.state.kioskMode || store.state.printMode === true ? "" : "pe-2 pb-2 max-md:pe-0",
     ]);
 
     const openPredefinedThemes = () => {
