@@ -191,6 +191,20 @@ describe("Health of the version serving now", () => {
     expect(sql).toContain("(infer_service_name IS NULL OR infer_service_name = '')");
     expect(servingHealthSql("default", "(kind)", false, false)).not.toContain("infer_service_name");
   });
+  it("weights per-version requests and errors by the sampling adjusted count", () => {
+    const weight = "COALESCE(o2_sampling_adjusted_count, 1)";
+    const sql = servingHealthSql("default", "(kind)", true, false, true);
+    expect(sql).toContain(
+      `CAST(ROUND(COALESCE(SUM(${weight}) FILTER (WHERE (kind)), 0)) AS BIGINT) AS total_requests`,
+    );
+    expect(sql).toContain(
+      `CAST(ROUND(COALESCE(SUM(${weight}) FILTER (WHERE (kind) AND span_status = 'ERROR'), 0)) AS BIGINT) AS error_count`,
+    );
+    expect(sql).not.toContain("COUNT(*)");
+    expect(servingHealthSql("default", "(kind)", true, false)).not.toContain(
+      "o2_sampling_adjusted_count",
+    );
+  });
 });
 describe("catalog Env and Version cells at 1600 px", () => {
   it("drops the env word with Env = All envs and keeps it once one env is picked", () => {

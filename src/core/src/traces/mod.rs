@@ -58,6 +58,7 @@ pub mod agent_signals;
 pub mod inferred;
 pub mod otel;
 pub mod red_insights;
+pub mod sampling;
 pub mod service_graph;
 pub mod service_identity;
 pub mod session;
@@ -93,7 +94,7 @@ const SERVICE: &str = "service";
 const PARENT_SPAN_ID: &str = "reference.parent_span_id";
 const PARENT_TRACE_ID: &str = "reference.parent_trace_id";
 const REF_TYPE: &str = "reference.ref_type";
-const RESERVED_SPAN_FIELDS: [&str; 38] = [
+const RESERVED_SPAN_FIELDS: [&str; 39] = [
     "trace_id",
     "span_id",
     "flags",
@@ -135,6 +136,8 @@ const RESERVED_SPAN_FIELDS: [&str; 38] = [
     config::meta::service_identity::O2_SERVICE_ENV,
     config::meta::service_identity::O2_SERVICE_VERSION,
     config::meta::service_identity::O2_SERVICE_IMAGE,
+    // Only the sampler's own threshold may weight a span in the RED aggregates.
+    sampling::O2_SAMPLING_ADJUSTED_COUNT,
     "events",
     "links",
     TIMESTAMP_COL_NAME,
@@ -426,6 +429,7 @@ fn save_derived_fields_for_uds(
         .iter()
         .chain(inferred::ALL_INFER_FIELDS.iter())
         .chain(SERVICE_IDENTITY_FIELDS.iter())
+        .chain(std::iter::once(&sampling::O2_SAMPLING_ADJUSTED_COUNT))
         .filter(|f| !fields.contains(**f))
         .filter_map(|f| record_val.get(*f).map(|v| (*f, v.clone())))
         .collect()
@@ -987,6 +991,16 @@ pub async fn handle_otlp_request(
                 if let Some(ref status) = span.status {
                     span_att_map.insert(ATTR_STATUS_CODE.into(), status.code.into());
                     span_att_map.insert(ATTR_STATUS_MESSAGE.into(), status.message.clone().into());
+                }
+
+                // A sampled span stands for more than one request; keep its adjusted count.
+                if let Some(weight) =
+                    sampling::adjusted_count(&span.trace_state).and_then(json::Number::from_f64)
+                {
+                    span_att_map.insert(
+                        sampling::O2_SAMPLING_ADJUSTED_COUNT.to_string(),
+                        json::Value::Number(weight),
+                    );
                 }
 
                 let mut events = vec![];
@@ -2635,7 +2649,8 @@ mod tests {
     #[test]
     fn test_reserved_span_fields() {
         let reserved_span_fields = &super::RESERVED_SPAN_FIELDS;
-        assert_eq!(reserved_span_fields.len(), 38);
+        assert_eq!(reserved_span_fields.len(), 39);
+        assert!(reserved_span_fields.contains(&super::sampling::O2_SAMPLING_ADJUSTED_COUNT));
         for field in super::SERVICE_IDENTITY_FIELDS {
             assert!(
                 reserved_span_fields.contains(&field),
@@ -3065,6 +3080,38 @@ mod tests {
                 "literal {field} must be attr_-prefixed"
             );
         }
+    }
+
+    #[test]
+    fn test_span_attribute_key_blocks_sampling_weight_spoofing() {
+        // Only the sampler's tracestate may weight a span; a span attribute of the
+        // same name keeps its data under an attr_ key.
+        let service_att_map = std::collections::HashMap::new();
+        for raw in ["o2_sampling_adjusted_count", "o2.sampling.adjusted.count"] {
+            assert_eq!(attr_key(raw, &service_att_map), format!("attr_{raw}"));
+        }
+    }
+
+    #[test]
+    fn test_uds_save_restore_keeps_sampling_weight() {
+        use std::collections::HashSet;
+
+        use config::utils::json;
+
+        let mut record_val: json::Map<String, json::Value> = json::Map::new();
+        record_val.insert(
+            super::sampling::O2_SAMPLING_ADJUSTED_COUNT.to_string(),
+            json::json!(10.0),
+        );
+        let saved = super::save_derived_fields_for_uds(&record_val, &HashSet::new());
+        record_val.clear(); // simulate refactor_map stripping it
+        super::restore_derived_fields(&mut record_val, saved);
+        assert_eq!(
+            record_val
+                .get(super::sampling::O2_SAMPLING_ADJUSTED_COUNT)
+                .and_then(|v| v.as_f64()),
+            Some(10.0)
+        );
     }
 
     #[test]
