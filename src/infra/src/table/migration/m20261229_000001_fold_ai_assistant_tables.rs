@@ -25,6 +25,7 @@ use super::{
     m20261225_000013_create_paid_overage_attribution as overage_attribution,
 };
 
+const ORGS: &str = "organizations";
 const QUOTA: &str = "trial_quota_usage";
 const SESSIONS: &str = "ai_chat_sessions";
 const MARKS: &str = "ai_turn_marks";
@@ -173,15 +174,18 @@ async fn drop_columns(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 }
 
 /// Moves each `(org, pool)` attribution onto the pool's seed row, inserting a missing one.
+/// A deleted org's rows are dropped with the table, so they never seed a quota row.
 async fn fold_attribution(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let db = manager.get_connection();
     if !manager.has_table(ATTRIBUTION).await? {
         return Ok(());
     }
+    let org_exists = format!("EXISTS (SELECT 1 FROM {ORGS} o WHERE o.identifier = a.org_id)");
     let seed_row = format!("t.org_id = a.org_id AND t.feature = {POOL_TO_SEED}");
     db.execute_unprepared(&format!(
         "INSERT INTO {QUOTA} (org_id, feature) SELECT a.org_id, {POOL_TO_SEED} \
-         FROM {ATTRIBUTION} a WHERE NOT EXISTS (SELECT 1 FROM {QUOTA} t WHERE {seed_row})"
+         FROM {ATTRIBUTION} a WHERE {org_exists} AND NOT EXISTS (SELECT 1 FROM {QUOTA} t \
+         WHERE {seed_row})"
     ))
     .await?;
     for (to, from) in [
@@ -190,7 +194,9 @@ async fn fold_attribution(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         ("paid_overage_disabled_by", "disabled_by_email"),
         ("paid_overage_disabled_at", "disabled_at"),
     ] {
-        let seed_row = format!("a.org_id = {QUOTA}.org_id AND {QUOTA}.feature = {POOL_TO_SEED}");
+        let seed_row = format!(
+            "a.org_id = {QUOTA}.org_id AND {QUOTA}.feature = {POOL_TO_SEED} AND {org_exists}"
+        );
         db.execute_unprepared(&format!(
             "UPDATE {QUOTA} SET {to} = (SELECT a.{from} FROM {ATTRIBUTION} a WHERE {seed_row}) \
              WHERE EXISTS (SELECT 1 FROM {ATTRIBUTION} a WHERE {seed_row})"
@@ -293,12 +299,39 @@ async fn unfold_marks(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         return Ok(());
     }
     let expires_at = config::utils::time::now_micros() + SEEN_TTL_MICROS;
-    db.execute_unprepared(&format!(
-        "INSERT INTO {MARKS} (id, org_id, session_id, user_email, kind, value, expires_at, \
-         created_at) SELECT 'seen-' || session_id, org_id, session_id, user_email, 'seen', \
-         seen_turn_id, {expires_at}, updated_at FROM {SESSIONS} WHERE seen_turn_id IS NOT NULL"
-    ))
-    .await?;
+    let backend = db.get_database_backend();
+    let rows = db
+        .query_all(Statement::from_string(
+            backend,
+            format!(
+                "SELECT org_id, session_id, user_email, seen_turn_id, updated_at FROM {SESSIONS} \
+                 WHERE seen_turn_id IS NOT NULL"
+            ),
+        ))
+        .await?;
+    let sql = match backend {
+        sea_orm::DatabaseBackend::Postgres => {
+            "INSERT INTO ai_turn_marks (id, org_id, session_id, user_email, kind, value, \
+             expires_at, created_at) VALUES ($1, $2, $3, $4, 'seen', $5, $6, $7)"
+        }
+        _ => {
+            "INSERT INTO ai_turn_marks (id, org_id, session_id, user_email, kind, value, \
+             expires_at, created_at) VALUES (?, ?, ?, ?, 'seen', ?, ?, ?)"
+        }
+    };
+    for row in rows {
+        let values: Vec<sea_orm::Value> = vec![
+            config::ider::uuid().into(),
+            row.try_get::<String>("", "org_id")?.into(),
+            row.try_get::<String>("", "session_id")?.into(),
+            row.try_get::<String>("", "user_email")?.into(),
+            row.try_get::<String>("", "seen_turn_id")?.into(),
+            expires_at.into(),
+            row.try_get::<i64>("", "updated_at")?.into(),
+        ];
+        db.execute(Statement::from_sql_and_values(backend, sql, values))
+            .await?;
+    }
     Ok(())
 }
 
@@ -358,27 +391,40 @@ mod tests {
 
     use super::*;
 
-    const OLD_SCHEMA: &[&str] = &[
-        "CREATE TABLE trial_quota_usage (org_id varchar(256) NOT NULL, feature varchar(64) NOT \
-         NULL, usage_count bigint NOT NULL DEFAULT 0, paid_overage_enabled boolean NOT NULL \
-         DEFAULT false, updated_at bigint NOT NULL DEFAULT 0, notified_checkpoint smallint NOT \
-         NULL DEFAULT 0, PRIMARY KEY (org_id, feature))",
-        "CREATE TABLE ai_chat_sessions (org_id varchar(256) NOT NULL, session_id varchar(64) NOT \
-         NULL, user_id varchar(64) NOT NULL, user_email varchar(256) NOT NULL, last_turn_id \
-         varchar(64), seed text, created_at bigint NOT NULL, updated_at bigint NOT NULL, \
-         PRIMARY KEY (org_id, session_id))",
+    const LONG_SID: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    /// Startup creates these, and `short_urls`, outside the migrator; migrations alter them.
+    const RUNTIME_TABLES: &[&str] = &[
+        "CREATE TABLE meta (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, module \
+         VARCHAR(100) NOT NULL, key1 VARCHAR(256) NOT NULL, key2 VARCHAR(256) NOT NULL, \
+         start_dt BIGINT NOT NULL, value TEXT NOT NULL)",
+        crate::scheduler::postgres::CREATE_TABLE_QUERY,
+        "CREATE TABLE file_list (id BIGINT, min_ts BIGINT NOT NULL, updated_at BIGINT NOT NULL)",
+        "CREATE TABLE stream_stats (id BIGINT)",
+        "CREATE TABLE pipeline (id VARCHAR(256) PRIMARY KEY)",
+    ];
+
+    /// Reads the process-wide meta store, not this schema, so the chain here skips it.
+    const GLOBAL_STORE_MIGRATION: &str = "m20260107_000001_sync_distinct_stream_retention";
+
+    const OLD_ROWS: &[&str] = &[
+        "INSERT INTO organizations (identifier, org_name, org_type, created_at, updated_at) \
+         VALUES ('acme', 'Acme', 1, 1, 1), ('beta', 'Beta', 1, 1, 1)",
         "INSERT INTO trial_quota_usage (org_id, feature, usage_count, paid_overage_enabled) \
          VALUES ('acme', 'ai_chat', 340, true), ('acme', 'new_incident', 5, true)",
         "INSERT INTO paid_overage_attribution (org_id, pool, enabled_by_email, enabled_at) \
-         VALUES ('acme', 'ai_credits', 'admin@acme.io', 10)",
+         VALUES ('acme', 'ai_credits', 'admin@acme.io', 10), ('gone', 'ai_credits', \
+         'admin@gone.io', 11)",
         "INSERT INTO paid_overage_attribution (org_id, pool, disabled_by_email, disabled_at) \
          VALUES ('beta', 'synthetics_browser_steps', 'owner@beta.io', 20)",
         "INSERT INTO ai_access_requests (id, org_id, user_email, message, day, created_at) \
          VALUES ('r1', 'acme', 'm@acme.io', 'please', 20000, 5)",
-        "INSERT INTO ai_chat_sessions (org_id, session_id, user_id, user_email, last_turn_id, \
-         created_at, updated_at) VALUES ('acme', 's1', 'u1', 'a@acme.io', 't2', 1, 2), \
-         ('acme', 's2', 'u1', 'a@acme.io', 't9', 1, 2), ('acme', 's3', 'u1', 'a@acme.io', \
-         NULL, 1, 2)",
+        "INSERT INTO ai_chat_sessions (org_id, session_id, user_id, user_email, agent_type, \
+         title, status, created_at, updated_at, last_committed_seq, session_epoch, \
+         last_turn_id) VALUES ('acme', 's1', 'u1', 'a@acme.io', 'o2-ai', 'one', 'active', 1, \
+         2, -1, 1, 't2'), ('acme', 's2', 'u1', 'a@acme.io', 'o2-ai', 'two', 'active', 1, 2, \
+         -1, 1, 't9'), ('acme', 's3', 'u1', 'a@acme.io', 'o2-ai', 'three', 'active', 1, 2, \
+         -1, 1, NULL)",
         "INSERT INTO ai_turn_marks (id, org_id, session_id, user_email, kind, value, \
          expires_at, created_at) VALUES ('m1', 'acme', 's1', 'a@acme.io', 'seen', 't2', 9, 1), \
          ('m2', 'acme', 's2', 'a@acme.io', 'seen', 't1', 9, 1), ('m3', 'acme', 's1', \
@@ -405,19 +451,57 @@ mod tests {
         Some((Database::connect(opts).await.unwrap(), schema))
     }
 
+    async fn migrate_to_previous(db: &DatabaseConnection) {
+        use sea_orm_migration::MigratorTrait;
+
+        for sql in RUNTIME_TABLES {
+            db.execute_unprepared(sql).await.unwrap();
+        }
+        let backend = db.get_database_backend();
+        let short_urls = sea_orm::Schema::new(backend)
+            .create_table_from_entity(crate::table::short_urls::Entity)
+            .to_owned();
+        db.execute(backend.build(&short_urls)).await.unwrap();
+        let this = Migration.name().to_string();
+        for migration in super::super::Migrator::migrations() {
+            let name = migration.name().to_string();
+            if name == this {
+                return;
+            }
+            if name == GLOBAL_STORE_MIGRATION {
+                continue;
+            }
+            let txn = db.begin().await.unwrap();
+            migration
+                .up(&SchemaManager::new(&txn))
+                .await
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            txn.commit().await.unwrap();
+        }
+        panic!("{this} is not registered");
+    }
+
     async fn seed_old_tables(db: &DatabaseConnection) {
-        db.execute_unprepared(OLD_SCHEMA[0]).await.unwrap();
-        db.execute_unprepared(OLD_SCHEMA[1]).await.unwrap();
-        let manager = SchemaManager::new(db);
-        overage_attribution::Migration.up(&manager).await.unwrap();
-        access_requests::Migration.up(&manager).await.unwrap();
-        chat_imports::Migration.up(&manager).await.unwrap();
-        super::super::m20261225_000007_create_ai_turn_marks::Migration
-            .up(&manager)
+        migrate_to_previous(db).await;
+        for sql in OLD_ROWS {
+            db.execute_unprepared(sql).await.unwrap();
+        }
+        for org in ["acme", "beta"] {
+            db.execute_unprepared(&format!(
+                "INSERT INTO ai_chat_sessions (org_id, session_id, user_id, user_email, \
+                 agent_type, title, status, created_at, updated_at, last_committed_seq, \
+                 session_epoch, last_turn_id) VALUES ('{org}', '{LONG_SID}', 'u1', 'a@x', \
+                 'o2-ai', 'long', 'active', 1, 2, -1, 1, 't5')"
+            ))
             .await
             .unwrap();
-        for sql in &OLD_SCHEMA[2..] {
-            db.execute_unprepared(sql).await.unwrap();
+            db.execute_unprepared(&format!(
+                "INSERT INTO ai_turn_marks (id, org_id, session_id, user_email, kind, value, \
+                 expires_at, created_at) VALUES ('seen-{org}', '{org}', '{LONG_SID}', 'a@x', \
+                 'seen', 't5', 9, 1)"
+            ))
+            .await
+            .unwrap();
         }
     }
 
@@ -501,9 +585,11 @@ mod tests {
         assert_eq!(
             sessions,
             [
-                "s1:t2:-:-",
-                "s2:-:-:-",
-                "s3:-:c1:{\"turns\":[{\"turn_id\":\"x\"}]}"
+                format!("{LONG_SID}:t5:-:-"),
+                format!("{LONG_SID}:t5:-:-"),
+                "s1:t2:-:-".to_string(),
+                "s2:-:-:-".to_string(),
+                "s3:-:c1:{\"turns\":[{\"turn_id\":\"x\"}]}".to_string()
             ]
         );
 
@@ -523,6 +609,19 @@ mod tests {
         assert_eq!(
             strings(&db, "SELECT CAST(day AS VARCHAR) FROM ai_access_requests").await,
             ["20000"]
+        );
+        assert_eq!(
+            strings(
+                &db,
+                "SELECT org_id || ':' || session_id || ':' || value FROM ai_turn_marks WHERE \
+                 kind = 'seen' ORDER BY org_id, session_id"
+            )
+            .await,
+            [
+                format!("acme:{LONG_SID}:t5"),
+                "acme:s1:t2".to_string(),
+                format!("beta:{LONG_SID}:t5")
+            ]
         );
         db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
             .await

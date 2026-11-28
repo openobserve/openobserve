@@ -112,7 +112,7 @@ SET status = $1, retries = $2, next_run_at = $3,
 WHERE id = $8 AND claim_epoch = $9 AND status = $10;"#;
 
 /// The scheduler table; `armed_for` is only written by the `OncallSlackSync` statements (SY-2).
-const CREATE_TABLE_QUERY: &str = r#"
+pub(crate) const CREATE_TABLE_QUERY: &str = r#"
 CREATE TABLE IF NOT EXISTS scheduled_jobs
 (
     id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

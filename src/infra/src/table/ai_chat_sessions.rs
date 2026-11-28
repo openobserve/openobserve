@@ -511,6 +511,7 @@ pub async fn forget_imports_with<C: ConnectionTrait>(
 }
 
 /// Notes that the owner saw how `turn_id` ended; best effort, as the marker is a hint.
+/// Writes only while `turn_id` is still the newest turn, so a late PATCH never moves it back.
 pub async fn set_seen_turn(
     org_id: &str,
     session_id: &str,
@@ -529,6 +530,7 @@ pub async fn set_seen_turn_with<C: ConnectionTrait>(
         .col_expr(Column::SeenTurnId, Expr::value(Some(turn_id.to_string())))
         .filter(Column::OrgId.eq(org_id))
         .filter(Column::SessionId.eq(session_id))
+        .filter(Column::LastTurnId.eq(turn_id))
         .exec(conn)
         .await
         .map_err(db_err)?;
@@ -2451,9 +2453,23 @@ mod tests {
             get_with(&db, ORG, SID).await.unwrap().unwrap().seen_turn_id,
             None
         );
-        for turn in ["t1", "t2"] {
+        for (turn, now) in [("t1", 2), ("t2", 3)] {
+            begin_turn_with(&db, ORG, SID, turn, now).await.unwrap();
             set_seen_turn_with(&db, ORG, SID, turn).await.unwrap();
         }
+        let row = get_with(&db, ORG, SID).await.unwrap().unwrap();
+        assert_eq!(row.seen_turn_id.as_deref(), Some("t2"));
+    }
+
+    #[tokio::test]
+    async fn a_stale_seen_write_never_moves_the_marker_back() {
+        let db = db().await;
+        chat(&db, SID, ALICE, 1).await;
+        begin_turn_with(&db, ORG, SID, "t1", 2).await.unwrap();
+        begin_turn_with(&db, ORG, SID, "t2", 3).await.unwrap();
+        set_seen_turn_with(&db, ORG, SID, "t2").await.unwrap();
+        // The PATCH that read last_turn_id before t2 began lands last.
+        set_seen_turn_with(&db, ORG, SID, "t1").await.unwrap();
         let row = get_with(&db, ORG, SID).await.unwrap().unwrap();
         assert_eq!(row.seen_turn_id.as_deref(), Some("t2"));
     }
