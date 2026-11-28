@@ -300,6 +300,7 @@ mod m20261226_000001_add_oncall_team_to_incident_integrations;
 mod m20261226_000001_create_autoresolve_corrections;
 mod m20261227_000001_add_autoresolve_plan_history;
 mod m20261228_000001_add_autoresolve_run_incident;
+mod m20261229_000001_fold_ai_assistant_tables;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -993,6 +994,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261226_000001_create_autoresolve_corrections::Migration),
             Box::new(m20261227_000001_add_autoresolve_plan_history::Migration),
             Box::new(m20261228_000001_add_autoresolve_run_incident::Migration),
+            Box::new(m20261229_000001_fold_ai_assistant_tables::Migration),
         ]
     }
 }
@@ -1149,6 +1151,7 @@ mod tests {
         (171, "m20261226_000001_create_autoresolve_corrections"),
         (172, "m20261227_000001_add_autoresolve_plan_history"),
         (173, "m20261228_000001_add_autoresolve_run_incident"),
+        (174, "m20261229_000001_fold_ai_assistant_tables"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1282,6 +1285,14 @@ mod tests {
             (
                 "m20261225_000001_create_autoresolve_tables",
                 "m20261228_000001_add_autoresolve_run_incident",
+            ),
+            (
+                "m20261225_000013_create_paid_overage_attribution",
+                "m20261229_000001_fold_ai_assistant_tables",
+            ),
+            (
+                "m20261225_000015_ai_chat_sessions_branched_from",
+                "m20261229_000001_fold_ai_assistant_tables",
             ),
             (
                 "m20251204_000001_create_alert_incidents_table",

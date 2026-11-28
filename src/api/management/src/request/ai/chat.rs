@@ -1735,7 +1735,7 @@ async fn store_feedback(
 /// The stored id of the turn a vote names: a recorded turn, or one the chat was imported with.
 #[cfg(feature = "enterprise")]
 async fn voted_turn(org_id: &str, session_id: &str, raw: &str) -> Result<String, &'static str> {
-    use infra::table::{ai_chat_imports, ai_chat_turns};
+    use infra::table::{ai_chat_sessions, ai_chat_turns};
 
     if let Some(turn_id) = openobserve_core::ai_chat::admission::normalize_uuid(raw) {
         match ai_chat_turns::get(org_id, session_id, &turn_id).await {
@@ -1747,13 +1747,13 @@ async fn voted_turn(org_id: &str, session_id: &str, raw: &str) -> Result<String,
             }
         }
     }
-    let imported = ai_chat_imports::turns_for_session(org_id, session_id)
+    let imported = ai_chat_sessions::get(org_id, session_id)
         .await
-        .map_err(|_| NOT_STORED_UNAVAILABLE)?;
-    let known = imported
-        .as_ref()
-        .and_then(Value::as_array)
-        .is_some_and(|turns| !raw.is_empty() && turns.iter().any(|t| t["turn_id"] == raw));
+        .map_err(|_| NOT_STORED_UNAVAILABLE)?
+        .filter(|row| row.import_client_id.is_some())
+        .and_then(|row| super::shares::stored_seed(&row));
+    let known =
+        imported.is_some_and(|turns| !raw.is_empty() && turns.iter().any(|t| t["turn_id"] == raw));
     // A vote attaches to a turn the chat holds, so no id can grow the table for nothing.
     known
         .then(|| raw.to_string())
@@ -1900,8 +1900,6 @@ async fn relay_confirm_answer(answered: &Answered<'_>, response_body: &str) -> R
             grant.and_then(|grant| serde_json::to_value(grant).ok()),
         );
         record_decision(org_id, &answer["resolved"], true).await;
-        // The chat index stops reporting the confirmation as pending.
-        super::turn_marks::mark_answered(org_id, session_id, caller).await;
         record_turn_decision(org_id, session_id, caller, request).await;
     } else if let Some(row) = stored {
         record_extension(org_id, row, &answer).await;
@@ -6112,6 +6110,8 @@ mod tests {
             seed: None,
             search_text: None,
             branched_from: None,
+            import_client_id: None,
+            seen_turn_id: None,
         };
         ai_chat_sessions::Entity::insert(ai_chat_sessions::ActiveModel::from(row).reset_all())
             .exec(conn)

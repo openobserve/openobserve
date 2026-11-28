@@ -23,7 +23,6 @@ use axum::{
 };
 use config::utils::time::now_micros;
 use infra::table::{
-    ai_chat_imports,
     ai_chat_sessions::{self, Model as ChatModel, NewBranch},
     ai_chat_turns::{self, Model as TurnRecord},
 };
@@ -260,31 +259,14 @@ fn retried(made: &ChatModel, owner: &str) -> Response {
 async fn source_turns(row: &ChatModel) -> Result<Vec<Value>, Response> {
     let own = load_turns(row, None).await?;
     let own = attach_turn_status_at(row, own, None).await;
-    let mut turns = carried_turns(row).await?;
+    let mut turns = carried_turns(row);
     turns.extend(own);
     Ok(turns)
 }
 
-/// The turns a chat starts from: a fork's or branch's stored seed, or its import.
-async fn carried_turns(row: &ChatModel) -> Result<Vec<Value>, Response> {
-    if let Some(turns) = stored_seed(row) {
-        return Ok(turns);
-    }
-    // Only a chat that is no fork can have begun as an import.
-    if row.forked_from_share.is_some() {
-        return Ok(Vec::new());
-    }
-    match ai_chat_imports::turns_for_session(&row.org_id, &row.session_id).await {
-        Ok(Some(Value::Array(turns))) => Ok(turns),
-        Ok(_) => Ok(Vec::new()),
-        Err(e) => {
-            log::error!(
-                "[AI-CHAT] cannot read the import of {} to branch: {e}",
-                row.session_id
-            );
-            Err(unavailable())
-        }
-    }
+/// The turns a chat starts from: a fork's, branch's or import's stored seed.
+fn carried_turns(row: &ChatModel) -> Vec<Value> {
+    stored_seed(row).unwrap_or_default()
 }
 
 /// `turns` through the answer of `turn_id` at `version`, every earlier answer at its newest.
@@ -614,6 +596,8 @@ mod tests {
             seed: None,
             search_text: None,
             branched_from: branched_from.map(str::to_string),
+            import_client_id: None,
+            seen_turn_id: None,
         }
     }
 

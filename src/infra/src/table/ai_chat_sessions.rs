@@ -16,13 +16,13 @@
 //! The `ai_chat_sessions` index over `_o2_ai_chat_events`: ownership, watermark, epoch fencing.
 
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
-    QuerySelect, QueryTrait, Set, SqlErr, TransactionTrait,
+    ColumnTrait, Condition, ConnectionTrait, EntityTrait, Iterable, PaginatorTrait, QueryFilter,
+    QueryOrder, QuerySelect, QueryTrait, Select, Set, SqlErr, TransactionTrait,
     sea_query::{Expr, Func, LikeExpr},
 };
 
 pub use super::entity::ai_chat_sessions::Model;
-use super::entity::{ai_chat_imports, ai_chat_sessions::*, ai_chat_turns};
+use super::entity::{ai_chat_sessions::*, ai_chat_turns};
 use crate::{
     db::{get_orm_client_ro, get_orm_client_rw},
     errors,
@@ -136,7 +136,7 @@ pub struct NewBranch<'a> {
     pub branched_from: Option<&'a serde_json::Value>,
 }
 
-/// A new chat holding imported browser turns (see [`insert_import_with`]).
+/// A new chat holding imported browser turns (see [`import_chat`]).
 #[derive(Debug, Clone)]
 pub struct NewImport<'a> {
     pub org_id: &'a str,
@@ -147,6 +147,17 @@ pub struct NewImport<'a> {
     pub title: &'a str,
     pub pinned: bool,
     pub search_text: &'a str,
+    /// The browser's id of the chat; a member imports each one once while its chat lives.
+    pub client_id: &'a str,
+}
+
+/// Outcome of [`import_chat`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Imported {
+    /// A new chat with this session id.
+    Created(String),
+    /// The member imported this `client_id` before, as this session id.
+    Existing(String),
 }
 
 /// `column` moved forward to `value`, never back (NULL is unset): the read window never shrinks.
@@ -180,6 +191,53 @@ pub(crate) fn escape_like(text: &str) -> String {
         out.push(c);
     }
     out
+}
+
+/// Every column but `seed`, read as NULL: a fork's or an import's turns, which no list needs.
+fn without_seed() -> Select<Entity> {
+    Entity::find()
+        .select_only()
+        .columns(Column::iter().filter(|column| !matches!(column, Column::Seed)))
+        .column_as(Expr::cust("CAST(NULL AS TEXT)"), "seed")
+}
+
+/// Its title counts as the user's, so nothing renames it; its turns are read like a door's seed.
+async fn insert_import_with<C: ConnectionTrait>(
+    conn: &C,
+    import: &NewImport<'_>,
+    turns: &serde_json::Value,
+    now: i64,
+) -> Result<(), sea_orm::DbErr> {
+    let record = ActiveModel {
+        org_id: Set(import.org_id.to_string()),
+        session_id: Set(import.session_id.to_string()),
+        user_id: Set(import.user_id.to_string()),
+        user_email: Set(import.user_email.to_string()),
+        opencode_session_id: Set(None),
+        agent_type: Set(import.agent_type.to_string()),
+        title: Set(import.title.to_string()),
+        title_source: Set(TITLE_FROM_USER.to_string()),
+        status: Set(STATUS_ACTIVE.to_string()),
+        created_at: Set(now),
+        updated_at: Set(now),
+        first_event_at: Set(None),
+        last_event_at: Set(None),
+        last_committed_seq: Set(NO_SEQ),
+        session_epoch: Set(1),
+        last_turn_id: Set(None),
+        forked_from_share: Set(None),
+        fork_seed_seq: Set(None),
+        replica_purged_at: Set(None),
+        pinned: Set(import.pinned),
+        pinned_at: Set(import.pinned.then_some(now)),
+        seed: Set(Some(serde_json::json!({ "turns": turns }).to_string())),
+        search_text: Set(Some(capped_search_text(import.search_text))),
+        branched_from: Set(None),
+        import_client_id: Set(Some(import.client_id.to_string())),
+        seen_turn_id: Set(None),
+    };
+    Entity::insert(record).exec_without_returning(conn).await?;
+    Ok(())
 }
 
 pub async fn get(org_id: &str, session_id: &str) -> Result<Option<Model>, errors::Error> {
@@ -255,6 +313,8 @@ pub async fn get_or_create_with<C: ConnectionTrait>(
         seed: Set(None),
         search_text: Set(None),
         branched_from: Set(None),
+        import_client_id: Set(None),
+        seen_turn_id: Set(None),
     };
     if let Err(e) = Entity::insert(record).exec(conn).await {
         match e.sql_err() {
@@ -303,6 +363,8 @@ pub async fn insert_fork_with<C: ConnectionTrait>(
         seed: Set(fork.seed.map(|v| v.to_string())),
         search_text: Set(None),
         branched_from: Set(None),
+        import_client_id: Set(None),
+        seen_turn_id: Set(None),
     };
     Entity::insert(record).exec(conn).await.map_err(db_err)?;
     get_with(conn, fork.org_id, fork.session_id)
@@ -345,6 +407,8 @@ pub async fn insert_branch_with<C: ConnectionTrait>(
         seed: Set(Some(branch.seed.to_string())),
         search_text: Set(None),
         branched_from: Set(branch.branched_from.map(|v| v.to_string())),
+        import_client_id: Set(None),
+        seen_turn_id: Set(None),
     };
     Entity::insert(record).exec(conn).await.map_err(db_err)?;
     get_with(conn, branch.org_id, branch.session_id)
@@ -352,40 +416,120 @@ pub async fn insert_branch_with<C: ConnectionTrait>(
         .ok_or_else(|| errors::Error::Message("ai_chat_sessions row vanished after insert".into()))
 }
 
-/// Create an imported chat's index row; its title counts as the user's, so nothing renames it.
-pub async fn insert_import_with<C: ConnectionTrait>(
-    conn: &C,
-    import: &NewImport<'_>,
+/// Creates the imported chat; a `client_id` whose chat is still active creates nothing.
+pub async fn import_chat(
+    chat: &NewImport<'_>,
+    turns: &serde_json::Value,
     now: i64,
+) -> Result<Imported, errors::Error> {
+    import_chat_with(get_orm_client_rw().await, chat, turns, now).await
+}
+
+pub async fn import_chat_with<C: ConnectionTrait>(
+    conn: &C,
+    chat: &NewImport<'_>,
+    turns: &serde_json::Value,
+    now: i64,
+) -> Result<Imported, errors::Error> {
+    let (org_id, user_id) = (chat.org_id, chat.user_id);
+    if let Some(existing) = find_import_with(conn, org_id, user_id, chat.client_id).await? {
+        if existing.status == STATUS_ACTIVE {
+            return Ok(Imported::Existing(existing.session_id));
+        }
+        // The member deleted that chat, so importing it again makes a new one.
+        forget_imports_with(conn, org_id, &[existing.session_id]).await?;
+    }
+    match insert_import_with(conn, chat, turns, now).await {
+        Ok(()) => Ok(Imported::Created(chat.session_id.to_string())),
+        // A concurrent import of the same chat won.
+        Err(e) if matches!(e.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) => {
+            find_import_with(conn, org_id, user_id, chat.client_id)
+                .await?
+                .map(|row| Imported::Existing(row.session_id))
+                .ok_or_else(|| db_err(e))
+        }
+        Err(e) => Err(db_err(e)),
+    }
+}
+
+/// The chat `user_id` imported as `client_id`, active or deleted.
+pub async fn find_import_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    user_id: &str,
+    client_id: &str,
+) -> Result<Option<Model>, errors::Error> {
+    Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::UserId.eq(user_id))
+        .filter(Column::ImportClientId.eq(client_id))
+        .one(conn)
+        .await
+        .map_err(db_err)
+}
+
+/// How many chats the org holds as imports, for its import quota.
+pub async fn count_imports(org_id: &str) -> Result<u64, errors::Error> {
+    count_imports_with(get_orm_client_ro().await, org_id).await
+}
+
+pub async fn count_imports_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+) -> Result<u64, errors::Error> {
+    Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::ImportClientId.is_not_null())
+        .count(conn)
+        .await
+        .map_err(db_err)
+}
+
+/// The imported transcript is content of the chat: it goes when the chat is deleted.
+pub async fn forget_imports(org_id: &str, session_ids: &[String]) -> Result<u64, errors::Error> {
+    forget_imports_with(get_orm_client_rw().await, org_id, session_ids).await
+}
+
+pub async fn forget_imports_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    session_ids: &[String],
+) -> Result<u64, errors::Error> {
+    if session_ids.is_empty() {
+        return Ok(0);
+    }
+    let result = Entity::update_many()
+        .col_expr(Column::Seed, Expr::value(Option::<String>::None))
+        .col_expr(Column::ImportClientId, Expr::value(Option::<String>::None))
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::SessionId.is_in(session_ids.iter().cloned()))
+        .filter(Column::ImportClientId.is_not_null())
+        .exec(conn)
+        .await
+        .map_err(db_err)?;
+    Ok(result.rows_affected)
+}
+
+/// Notes that the owner saw how `turn_id` ended; best effort, as the marker is a hint.
+pub async fn set_seen_turn(
+    org_id: &str,
+    session_id: &str,
+    turn_id: &str,
 ) -> Result<(), errors::Error> {
-    let record = ActiveModel {
-        org_id: Set(import.org_id.to_string()),
-        session_id: Set(import.session_id.to_string()),
-        user_id: Set(import.user_id.to_string()),
-        user_email: Set(import.user_email.to_string()),
-        opencode_session_id: Set(None),
-        agent_type: Set(import.agent_type.to_string()),
-        title: Set(import.title.to_string()),
-        title_source: Set(TITLE_FROM_USER.to_string()),
-        status: Set(STATUS_ACTIVE.to_string()),
-        created_at: Set(now),
-        updated_at: Set(now),
-        first_event_at: Set(None),
-        last_event_at: Set(None),
-        last_committed_seq: Set(NO_SEQ),
-        session_epoch: Set(1),
-        last_turn_id: Set(None),
-        forked_from_share: Set(None),
-        fork_seed_seq: Set(None),
-        replica_purged_at: Set(None),
-        pinned: Set(import.pinned),
-        pinned_at: Set(import.pinned.then_some(now)),
-        seed: Set(None),
-        search_text: Set(Some(capped_search_text(import.search_text))),
-        branched_from: Set(None),
-    };
-    Entity::insert(record)
-        .exec_without_returning(conn)
+    set_seen_turn_with(get_orm_client_rw().await, org_id, session_id, turn_id).await
+}
+
+pub async fn set_seen_turn_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    session_id: &str,
+    turn_id: &str,
+) -> Result<(), errors::Error> {
+    Entity::update_many()
+        .col_expr(Column::SeenTurnId, Expr::value(Some(turn_id.to_string())))
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::SessionId.eq(session_id))
+        .exec(conn)
         .await
         .map_err(db_err)?;
     Ok(())
@@ -429,7 +573,7 @@ pub async fn get_many_with<C: ConnectionTrait>(
     let mut rows = Vec::with_capacity(session_ids.len());
     for chunk in session_ids.chunks(500) {
         rows.extend(
-            Entity::find()
+            without_seed()
                 .filter(Column::OrgId.eq(org_id))
                 .filter(Column::SessionId.is_in(chunk.iter().cloned()))
                 .all(conn)
@@ -1336,13 +1480,7 @@ pub async fn list_for_user_with<C: ConnectionTrait>(
         .filter(ai_chat_turns::Column::Status.eq(super::ai_chat_turns::TURN_RUNNING))
         .filter(ai_chat_turns::Column::StartedAt.gte(running_since))
         .into_query();
-    let imported = ai_chat_imports::Entity::find()
-        .select_only()
-        .column(ai_chat_imports::Column::SessionId)
-        .filter(ai_chat_imports::Column::OrgId.eq(org_id))
-        .filter(ai_chat_imports::Column::UserId.eq(user_id))
-        .into_query();
-    let mut query = Entity::find()
+    let mut query = without_seed()
         .filter(Column::OrgId.eq(org_id))
         .filter(Column::UserId.eq(user_id))
         .filter(Column::Status.eq(STATUS_ACTIVE))
@@ -1351,8 +1489,7 @@ pub async fn list_for_user_with<C: ConnectionTrait>(
                 .add(Column::LastCommittedSeq.ne(NO_SEQ))
                 .add(Column::ForkedFromShare.is_not_null())
                 .add(Column::Seed.is_not_null())
-                .add(Column::SessionId.in_subquery(running))
-                .add(Column::SessionId.in_subquery(imported)),
+                .add(Column::SessionId.in_subquery(running)),
         )
         .filter(filter.condition());
     if let Some(cursor) = after {
@@ -1388,7 +1525,6 @@ mod tests {
         for stmt in [
             schema.create_table_from_entity(Entity),
             schema.create_table_from_entity(ai_chat_turns::Entity),
-            schema.create_table_from_entity(ai_chat_imports::Entity),
         ] {
             db.execute(backend.build(&stmt)).await.unwrap();
         }
@@ -2202,5 +2338,123 @@ mod tests {
         assert_eq!(capped.chars().count(), SEARCH_TEXT_MAX_CHARS);
         assert!(capped.ends_with("tail"));
         assert_eq!(escape_like("a%b_c\\"), "a\\%b\\_c\\\\");
+    }
+
+    fn import<'a>(session_id: &'a str, user_id: &'a str, client_id: &'a str) -> NewImport<'a> {
+        NewImport {
+            org_id: ORG,
+            session_id,
+            user_id,
+            user_email: "a@x",
+            agent_type: "o2-ai",
+            title: "Imported",
+            pinned: true,
+            search_text: "Why 5xx?",
+            client_id,
+        }
+    }
+
+    async fn import_db() -> sea_orm::DatabaseConnection {
+        let db = db().await;
+        // The partial unique key migration m20261229_000001 creates.
+        db.execute_unprepared(
+            "CREATE UNIQUE INDEX uq ON ai_chat_sessions (org_id, user_id, import_client_id) \
+             WHERE import_client_id IS NOT NULL",
+        )
+        .await
+        .unwrap();
+        db
+    }
+
+    #[tokio::test]
+    async fn a_client_id_imports_once_per_member_and_reads_back_from_the_chat_row() {
+        let db = import_db().await;
+        let turns = serde_json::json!([{"turn_id": "t1"}]);
+        let first = import_chat_with(&db, &import("s1", ALICE, "c1"), &turns, 5)
+            .await
+            .unwrap();
+        assert_eq!(first, Imported::Created("s1".into()));
+        let again = import_chat_with(&db, &import("s2", ALICE, "c1"), &turns, 6)
+            .await
+            .unwrap();
+        assert_eq!(again, Imported::Existing("s1".into()));
+        let other = import_chat_with(&db, &import("s3", BOB, "c1"), &turns, 7)
+            .await
+            .unwrap();
+        assert_eq!(other, Imported::Created("s3".into()));
+        assert!(get_with(&db, ORG, "s2").await.unwrap().is_none());
+
+        let row = get_with(&db, ORG, "s1").await.unwrap().unwrap();
+        assert_eq!((row.pinned, row.pinned_at), (true, Some(5)));
+        assert_eq!(row.search_text.as_deref(), Some("why 5xx?"));
+        assert_eq!(row.import_client_id.as_deref(), Some("c1"));
+        let seed: serde_json::Value = serde_json::from_str(row.seed.as_deref().unwrap()).unwrap();
+        assert_eq!(seed, serde_json::json!({"turns": turns}));
+        assert_eq!(count_imports_with(&db, ORG).await.unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_deleted_chat_loses_its_transcript_and_imports_again() {
+        let db = import_db().await;
+        let turns = serde_json::json!([1]);
+        import_chat_with(&db, &import("s1", ALICE, "c1"), &turns, 5)
+            .await
+            .unwrap();
+        mark_deleted_with(&db, ORG, "s1", ALICE, 6).await.unwrap();
+        let again = import_chat_with(&db, &import("s2", ALICE, "c1"), &turns, 7)
+            .await
+            .unwrap();
+        assert_eq!(again, Imported::Created("s2".into()));
+        let gone = get_with(&db, ORG, "s1").await.unwrap().unwrap();
+        assert_eq!((gone.seed, gone.import_client_id), (None, None));
+
+        assert_eq!(
+            forget_imports_with(&db, ORG, &["s2".to_string()])
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(count_imports_with(&db, ORG).await.unwrap(), 0);
+        let forgotten = get_with(&db, ORG, "s2").await.unwrap().unwrap();
+        assert_eq!(forgotten.seed, None);
+    }
+
+    #[tokio::test]
+    async fn a_list_lists_an_imported_chat_without_its_transcript() {
+        let db = import_db().await;
+        import_chat_with(&db, &import("s1", ALICE, "c1"), &serde_json::json!([1]), 5)
+            .await
+            .unwrap();
+        let listed = list_for_user_with(&db, (ORG, ALICE), (None, 10), &ListFilter::default(), 0)
+            .await
+            .unwrap();
+        assert_eq!(listed.len(), 1, "an import has no events, yet it lists");
+        assert_eq!(listed[0].seed, None);
+        assert_eq!(listed[0].import_client_id.as_deref(), Some("c1"));
+        let many = get_many_with(&db, ORG, &["s1".to_string()]).await.unwrap();
+        assert_eq!(many[0].seed, None);
+        assert!(
+            get_with(&db, ORG, "s1")
+                .await
+                .unwrap()
+                .unwrap()
+                .seed
+                .is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_seen_turn_is_the_newest_one_marked() {
+        let db = db().await;
+        chat(&db, SID, ALICE, 1).await;
+        assert_eq!(
+            get_with(&db, ORG, SID).await.unwrap().unwrap().seen_turn_id,
+            None
+        );
+        for turn in ["t1", "t2"] {
+            set_seen_turn_with(&db, ORG, SID, turn).await.unwrap();
+        }
+        let row = get_with(&db, ORG, SID).await.unwrap().unwrap();
+        assert_eq!(row.seen_turn_id.as_deref(), Some("t2"));
     }
 }

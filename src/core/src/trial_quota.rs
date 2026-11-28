@@ -599,11 +599,7 @@ pub async fn set_paid_overage_enabled_for_pool(
 ) -> Result<(), anyhow::Error> {
     infra::table::trial_quota_usage::set_paid_overage_enabled_for_features(
         org_id,
-        infra::table::trial_quota_usage::PaidOverageConsent {
-            pool: pool.key(),
-            enabled,
-            actor,
-        },
+        infra::table::trial_quota_usage::PaidOverageConsent { enabled, actor },
         pool.feature_keys(),
     )
     .await?;
@@ -1218,7 +1214,7 @@ impl PaidOverageOrganizationStatus {
     /// Attaches the side of `row` that matches the flag, and nothing unless the caller can manage.
     fn with_attribution(
         mut self,
-        row: Option<&infra::table::entity::paid_overage_attribution::Model>,
+        row: Option<&infra::table::trial_quota_usage::PaidOverageAttribution>,
     ) -> Self {
         // Only managers see the actor: it names a member by email.
         let Some(row) = row.filter(|_| self.can_manage) else {
@@ -1295,7 +1291,7 @@ where
     A: Fn(String) -> AF,
     AF: std::future::Future<
             Output = Result<
-                Option<infra::table::entity::paid_overage_attribution::Model>,
+                Option<infra::table::trial_quota_usage::PaidOverageAttribution>,
                 sea_orm::DbErr,
             >,
         >,
@@ -1335,7 +1331,7 @@ where
     A: Fn(String) -> AF,
     AF: std::future::Future<
             Output = Result<
-                Option<infra::table::entity::paid_overage_attribution::Model>,
+                Option<infra::table::trial_quota_usage::PaidOverageAttribution>,
                 sea_orm::DbErr,
             >,
         >,
@@ -1430,7 +1426,8 @@ pub async fn paid_overage_status_for_user(
         resolution,
         |org: String| async move { can_manage_paid_overage(&org, user_email).await },
         |org: String| async move {
-            infra::table::paid_overage_attribution::get(&org, pool.key()).await
+            infra::table::trial_quota_usage::get_paid_overage_attribution(&org, pool.seed_feature())
+                .await
         },
     )
     .await
@@ -2996,6 +2993,10 @@ mod tests {
             paid_overage_enabled: false,
             updated_at: 0,
             notified_checkpoint: 0,
+            paid_overage_enabled_by: None,
+            paid_overage_enabled_at: None,
+            paid_overage_disabled_by: None,
+            paid_overage_disabled_at: None,
         }
     }
 
@@ -3737,16 +3738,14 @@ mod tests {
         assert!(!limit_is_below_usage(500, 100, 300, false));
     }
 
-    fn attribution(enabled: bool) -> infra::table::entity::paid_overage_attribution::Model {
+    fn attribution(enabled: bool) -> infra::table::trial_quota_usage::PaidOverageAttribution {
         let at = 1_792_591_200_000_000;
         let (enabled_by, disabled_by) = if enabled {
             (Some("admin@acme.io".to_string()), None)
         } else {
             (None, Some("owner@acme.io".to_string()))
         };
-        infra::table::entity::paid_overage_attribution::Model {
-            org_id: "acme".to_string(),
-            pool: "ai_credits".to_string(),
+        infra::table::trial_quota_usage::PaidOverageAttribution {
             enabled_at: enabled_by.as_ref().map(|_| at),
             enabled_by_email: enabled_by,
             disabled_at: disabled_by.as_ref().map(|_| at),

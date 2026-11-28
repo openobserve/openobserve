@@ -15,9 +15,7 @@
 
 //! Service layer for `ai_turn_marks`: cluster-visible facts about a running assistant turn.
 
-use std::collections::HashMap;
-
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set, SqlErr};
 
 pub use super::entity::ai_turn_marks::Model;
 use super::{entity::ai_turn_marks::*, fit};
@@ -28,12 +26,10 @@ use crate::{
 
 /// A turn of `user_email` runs `session_id`.
 pub const KIND_TURN: &str = "turn";
-/// The turn asked `user_email` to confirm a call of the tool in `value`.
-pub const KIND_CONFIRMATION: &str = "confirmation";
-/// `user_email` answered the session's pending confirmation at `created_at`.
-pub const KIND_ANSWERED: &str = "answered";
-/// `user_email` saw the end of the turn in `value`.
-pub const KIND_SEEN: &str = "seen";
+/// `user_email` asked the org's admins for assistant access on the UTC day in `value`.
+pub const KIND_ACCESS_REQUEST: &str = "access_request";
+
+const MICROS_PER_DAY: i64 = 24 * 3600 * 1_000_000;
 
 /// One mark to store; the id and time are filled in.
 #[derive(Debug, Clone, Copy)]
@@ -60,22 +56,7 @@ pub async fn insert_with<C: ConnectionTrait>(
     mark: &NewMark<'_>,
     now: i64,
 ) -> Result<String, errors::Error> {
-    let id = config::ider::uuid();
-    let record = ActiveModel {
-        id: Set(id.clone()),
-        org_id: Set(fit(mark.org_id, 256)),
-        session_id: Set(fit(mark.session_id, 64)),
-        user_email: Set(fit(mark.user_email, 256)),
-        kind: Set(mark.kind.to_string()),
-        value: Set(mark.value.map(|v| fit(v, 256))),
-        expires_at: Set(mark.expires_at),
-        created_at: Set(now),
-    };
-    Entity::insert(record)
-        .exec_without_returning(conn)
-        .await
-        .map_err(db_err)?;
-    Ok(id)
+    insert_record(conn, mark, now).await.map_err(db_err)
 }
 
 /// Whether an unexpired mark of this kind (and `value`, when given) exists.
@@ -111,45 +92,6 @@ pub async fn exists_with<C: ConnectionTrait>(
     Ok(found.is_some())
 }
 
-/// Consumes the matching unexpired marks; `false` when none, so two takers never both win.
-pub async fn take(
-    org_id: &str,
-    session_id: &str,
-    user_email: &str,
-    kind: &str,
-    value: Option<&str>,
-    now: i64,
-) -> Result<bool, errors::Error> {
-    take_with(
-        get_orm_client_rw().await,
-        (org_id, session_id, user_email),
-        kind,
-        value,
-        now,
-    )
-    .await
-}
-
-pub async fn take_with<C: ConnectionTrait>(
-    conn: &C,
-    (org_id, session_id, user_email): (&str, &str, &str),
-    kind: &str,
-    value: Option<&str>,
-    now: i64,
-) -> Result<bool, errors::Error> {
-    let mut delete = Entity::delete_many()
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Column::SessionId.eq(session_id))
-        .filter(Column::UserEmail.eq(user_email))
-        .filter(Column::Kind.eq(kind))
-        .filter(Column::ExpiresAt.gt(now));
-    if let Some(value) = value {
-        delete = delete.filter(Column::Value.eq(value));
-    }
-    let result = delete.exec(conn).await.map_err(db_err)?;
-    Ok(result.rows_affected > 0)
-}
-
 pub async fn delete(id: &str) -> Result<(), errors::Error> {
     delete_with(get_orm_client_rw().await, id).await
 }
@@ -159,100 +101,42 @@ pub async fn delete_with<C: ConnectionTrait>(conn: &C, id: &str) -> Result<(), e
     Ok(())
 }
 
-/// The creation times of the unexpired marks of `kind` per listed session of `user_email`.
-pub async fn created_per_session(
+/// A request's UTC day, the unit of the once-a-day limit.
+pub fn day_of(micros: i64) -> i64 {
+    micros.div_euclid(MICROS_PER_DAY)
+}
+
+/// Stores the request unless the member already asked in this org today; `false` then.
+pub async fn insert_access_request(
     org_id: &str,
     user_email: &str,
-    kind: &str,
-    session_ids: &[String],
     now: i64,
-) -> Result<HashMap<String, Vec<i64>>, errors::Error> {
-    created_per_session_with(
-        get_orm_client_ro().await,
-        (org_id, user_email),
-        kind,
-        session_ids,
-        now,
-    )
-    .await
+) -> Result<bool, errors::Error> {
+    insert_access_request_with(get_orm_client_rw().await, org_id, user_email, now).await
 }
 
-pub async fn created_per_session_with<C: ConnectionTrait>(
+/// The partial unique index on `(org_id, user_email, value)` holds the limit on every node.
+pub async fn insert_access_request_with<C: ConnectionTrait>(
     conn: &C,
-    (org_id, user_email): (&str, &str),
-    kind: &str,
-    session_ids: &[String],
-    now: i64,
-) -> Result<HashMap<String, Vec<i64>>, errors::Error> {
-    if session_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let rows = Entity::find()
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Column::UserEmail.eq(user_email))
-        .filter(Column::Kind.eq(kind))
-        .filter(Column::SessionId.is_in(session_ids.iter().map(String::as_str)))
-        .filter(Column::ExpiresAt.gt(now))
-        .all(conn)
-        .await
-        .map_err(db_err)?;
-    let mut created: HashMap<String, Vec<i64>> = HashMap::new();
-    for row in rows {
-        created
-            .entry(row.session_id)
-            .or_default()
-            .push(row.created_at);
-    }
-    for times in created.values_mut() {
-        times.sort_unstable();
-    }
-    Ok(created)
-}
-
-/// The values of the unexpired marks of `kind` per listed session of `user_email`.
-pub async fn values_per_session(
     org_id: &str,
     user_email: &str,
-    kind: &str,
-    session_ids: &[String],
     now: i64,
-) -> Result<HashMap<String, Vec<String>>, errors::Error> {
-    values_per_session_with(
-        get_orm_client_ro().await,
-        (org_id, user_email),
-        kind,
-        session_ids,
-        now,
-    )
-    .await
-}
-
-pub async fn values_per_session_with<C: ConnectionTrait>(
-    conn: &C,
-    (org_id, user_email): (&str, &str),
-    kind: &str,
-    session_ids: &[String],
-    now: i64,
-) -> Result<HashMap<String, Vec<String>>, errors::Error> {
-    if session_ids.is_empty() {
-        return Ok(HashMap::new());
+) -> Result<bool, errors::Error> {
+    let day = day_of(now);
+    let value = day.to_string();
+    let mark = NewMark {
+        org_id,
+        session_id: "",
+        user_email,
+        kind: KIND_ACCESS_REQUEST,
+        value: Some(value.as_str()),
+        expires_at: (day + 1) * MICROS_PER_DAY,
+    };
+    match insert_record(conn, &mark, now).await {
+        Ok(_) => Ok(true),
+        Err(e) if matches!(e.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) => Ok(false),
+        Err(e) => Err(db_err(e)),
     }
-    let rows = Entity::find()
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Column::UserEmail.eq(user_email))
-        .filter(Column::Kind.eq(kind))
-        .filter(Column::SessionId.is_in(session_ids.iter().map(String::as_str)))
-        .filter(Column::ExpiresAt.gt(now))
-        .all(conn)
-        .await
-        .map_err(db_err)?;
-    let mut values: HashMap<String, Vec<String>> = HashMap::new();
-    for row in rows {
-        if let Some(value) = row.value {
-            values.entry(row.session_id).or_default().push(value);
-        }
-    }
-    Ok(values)
 }
 
 /// Removes every expired mark, e.g. of a node that died mid-turn.
@@ -270,6 +154,26 @@ pub async fn delete_expired_with<C: ConnectionTrait>(
         .await
         .map_err(db_err)?;
     Ok(result.rows_affected)
+}
+
+async fn insert_record<C: ConnectionTrait>(
+    conn: &C,
+    mark: &NewMark<'_>,
+    now: i64,
+) -> Result<String, sea_orm::DbErr> {
+    let id = config::ider::uuid();
+    let record = ActiveModel {
+        id: Set(id.clone()),
+        org_id: Set(fit(mark.org_id, 256)),
+        session_id: Set(fit(mark.session_id, 64)),
+        user_email: Set(fit(mark.user_email, 256)),
+        kind: Set(mark.kind.to_string()),
+        value: Set(mark.value.map(|v| fit(v, 256))),
+        expires_at: Set(mark.expires_at),
+        created_at: Set(now),
+    };
+    Entity::insert(record).exec_without_returning(conn).await?;
+    Ok(id)
 }
 
 fn matching(
@@ -352,45 +256,34 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_confirmation_is_taken_once_and_only_for_its_tool() {
+    async fn one_access_request_per_member_and_org_per_utc_day() {
         let db = db().await;
-        insert_with(&db, &mark(KIND_CONFIRMATION, Some("UpdateDashboard")), 1)
-            .await
-            .unwrap();
-        let key = ("o", "s", "a@x");
-        let take = |tool| take_with(&db, key, KIND_CONFIRMATION, Some(tool), 50);
-        assert!(!take("DeleteAlert").await.unwrap());
-        assert!(take("UpdateDashboard").await.unwrap());
-        assert!(!take("UpdateDashboard").await.unwrap());
-        insert_with(&db, &mark(KIND_TURN, None), 1).await.unwrap();
-        assert_eq!(delete_expired_with(&db, 100).await.unwrap(), 1);
-    }
-
-    #[tokio::test]
-    async fn every_answer_of_each_listed_session_is_read() {
-        let db = db().await;
-        for at in [5, 9] {
-            insert_with(&db, &mark(KIND_ANSWERED, None), at)
-                .await
-                .unwrap();
-        }
-        let other = NewMark {
-            session_id: "t",
-            ..mark(KIND_ANSWERED, None)
+        // The partial unique key migration m20261229_000001 creates.
+        db.execute_unprepared(
+            "CREATE UNIQUE INDEX uq ON ai_turn_marks (org_id, user_email, value) \
+             WHERE kind = 'access_request'",
+        )
+        .await
+        .unwrap();
+        let day = MICROS_PER_DAY;
+        let ask = |org: &'static str, user: &'static str, now: i64| {
+            let db = &db;
+            async move {
+                insert_access_request_with(db, org, user, now)
+                    .await
+                    .unwrap()
+            }
         };
-        insert_with(&db, &other, 7).await.unwrap();
-        let sessions = ["s".to_string(), "t".to_string(), "u".to_string()];
-        let created = created_per_session_with(&db, ("o", "a@x"), KIND_ANSWERED, &sessions, 50)
-            .await
-            .unwrap();
-        assert_eq!(
-            created,
-            HashMap::from([("s".to_string(), vec![5, 9]), ("t".to_string(), vec![7])])
-        );
-        let someone_else =
-            created_per_session_with(&db, ("o", "m@x"), KIND_ANSWERED, &sessions, 50)
-                .await
-                .unwrap();
-        assert!(someone_else.is_empty());
+        assert!(ask("o", "a@x", day + 5).await);
+        assert!(!ask("o", "a@x", 2 * day - 1).await);
+        assert!(ask("p", "a@x", day + 9).await);
+        assert!(ask("o", "b@x", day + 9).await);
+        assert!(ask("o", "a@x", 2 * day).await);
+        // Turn marks are not limited: a member runs many turns a day.
+        insert_with(&db, &mark(KIND_TURN, None), 1).await.unwrap();
+        insert_with(&db, &mark(KIND_TURN, None), 1).await.unwrap();
+        assert_eq!(delete_expired_with(&db, 2 * day).await.unwrap(), 5);
+        assert!(!ask("o", "a@x", 2 * day + 1).await);
+        assert_eq!(Entity::find().all(&db).await.unwrap().len(), 1);
     }
 }

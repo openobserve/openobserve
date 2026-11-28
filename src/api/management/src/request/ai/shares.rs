@@ -35,7 +35,7 @@ use config::{
     },
 };
 use infra::table::{
-    ai_approvals, ai_chat_imports,
+    ai_approvals,
     ai_chat_sessions::{self, Model as ChatModel, NO_SEQ, NewFork, STATUS_ACTIVE},
     ai_chat_shares::{
         self, MODE_LIVE, MODE_SNAPSHOT, Model as ShareModel, NewShare, ShareSettings,
@@ -632,20 +632,13 @@ pub async fn create(
         return error::invalid_request("A conversation with no stored messages cannot be shared");
     }
     // A share reads the stored events, which hold none of the imported turns.
-    match ai_chat_imports::is_imported(&org_id, &chat.session_id).await {
-        Ok(false) => {}
-        Ok(true) => {
-            return AiErrorEnvelope::new(
-                AiErrorCode::InvalidRequest,
-                "A conversation moved from this browser cannot be shared",
-            )
-            .with("reason", IMPORTED_CHAT)
-            .into_response();
-        }
-        Err(e) => {
-            log::error!("[AI-CHAT-SHARE] cannot read the import of {org_id}/{session_id}: {e}");
-            return unavailable();
-        }
+    if chat.import_client_id.is_some() {
+        return AiErrorEnvelope::new(
+            AiErrorCode::InvalidRequest,
+            "A conversation moved from this browser cannot be shared",
+        )
+        .with("reason", IMPORTED_CHAT)
+        .into_response();
     }
     let now = now_micros();
     let new = NewShare {
@@ -1177,8 +1170,7 @@ pub(super) async fn first_turn_seed(
     }
     let (Some(share_id), Some(seed_seq)) = (row.forked_from_share.as_deref(), row.fork_seed_seq)
     else {
-        let read = ai_chat_imports::turns_for_session(org_id, &row.session_id).await;
-        return Ok(import_seed(read, &row.session_id));
+        return Ok(None);
     };
     let source = match seed_source(org_id, share_id).await {
         Ok(Some(source)) => source,
@@ -1205,7 +1197,7 @@ pub(super) async fn history_before(
     row: &ChatModel,
     before_seq: i64,
 ) -> Result<(Vec<Value>, bool), Response> {
-    let carried = carried_seed(row).await?;
+    let carried = carried_seed(row);
     let mut cut = row.clone();
     cut.last_committed_seq = cut.last_committed_seq.min(before_seq - 1);
     let own = if cut.last_committed_seq <= NO_SEQ {
@@ -1328,26 +1320,11 @@ async fn can_read_stream(org_id: &str, user_email: &str, stream_type: &str, stre
     .is_none()
 }
 
-/// Messages of the turns a chat carries from elsewhere: a fork's stored seed or its import.
-async fn carried_seed(row: &ChatModel) -> Result<Vec<Value>, Response> {
-    if let Some(turns) = stored_seed(row) {
-        return Ok(seed_messages(&turns));
-    }
-    // Only a chat that is no fork can have begun as an import.
-    if row.forked_from_share.is_some() {
-        return Ok(Vec::new());
-    }
-    match ai_chat_imports::turns_for_session(&row.org_id, &row.session_id).await {
-        Ok(Some(Value::Array(turns))) => Ok(seed_messages(&turns)),
-        Ok(_) => Ok(Vec::new()),
-        Err(e) => {
-            log::error!(
-                "[AI-CHAT] cannot read the import of {}: {e}",
-                row.session_id
-            );
-            Err(unavailable())
-        }
-    }
+/// Messages of the turns a chat carries from elsewhere: a fork's or an import's stored seed.
+fn carried_seed(row: &ChatModel) -> Vec<Value> {
+    stored_seed(row)
+        .map(|turns| seed_messages(&turns))
+        .unwrap_or_default()
 }
 
 /// The active chat a fork's share points at, while the share is live and the chat exists.
@@ -2097,23 +2074,6 @@ pub(super) fn stored_seed(row: &ChatModel) -> Option<Vec<Value>> {
         },
         _ => None,
     }
-}
-
-/// The first-turn seed of a chat that may be an import; an unreadable import seeds nothing.
-fn import_seed(
-    read: Result<Option<Value>, infra::errors::Error>,
-    session_id: &str,
-) -> Option<Vec<Value>> {
-    let turns = match read {
-        Ok(Some(Value::Array(turns))) => turns,
-        Ok(_) => return None,
-        Err(e) => {
-            log::warn!("[AI-CHAT] first turn of {session_id} goes unseeded, import unread: {e}");
-            return None;
-        }
-    };
-    let seed = fit_seed(seed_messages(&turns));
-    (!seed.is_empty()).then_some(seed)
 }
 
 /// Stored seed turns as `{role, content}` messages: the user's words and the assistant's text.
@@ -3164,22 +3124,6 @@ mod tests {
                 json!({"role": "user", "content": "first"}),
                 json!({"role": "assistant", "content": "one"}),
             ]
-        );
-    }
-
-    #[test]
-    fn an_unreadable_import_seeds_nothing_and_never_fails_the_turn() {
-        let failed = Err(infra::errors::Error::Message("db down".into()));
-        assert_eq!(import_seed(failed, "s1"), None);
-        assert_eq!(import_seed(Ok(None), "s1"), None);
-        assert_eq!(import_seed(Ok(Some(json!([]))), "s1"), None);
-        let turns = json!([{"user": {"text": "why?"}, "frames": [{"type": "message_delta", "content": "GC"}]}]);
-        assert_eq!(
-            import_seed(Ok(Some(turns)), "s1"),
-            Some(vec![
-                json!({"role": "user", "content": "why?"}),
-                json!({"role": "assistant", "content": "GC"}),
-            ])
         );
     }
 }
