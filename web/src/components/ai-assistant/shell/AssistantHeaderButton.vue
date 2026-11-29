@@ -33,6 +33,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :class="[
         'relative max-md:min-h-11 max-md:min-w-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11',
         view.state === 'open' ? OPEN_CLASS : '',
+        markClasses,
       ]"
       @click="onClick"
     >
@@ -40,13 +41,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <AssistantSpark
           :size="20"
           :working="view.state === 'working'"
-          :muted="view.state === 'off'"
+          :muted="markMuted"
+          :glow="!markMuted"
         />
         <!-- Anchored by its start edge so a needs-you count grows away from the icon, not over it -->
         <span
           v-if="view.signal"
           data-test="assistant-header-status-anchor"
-          class="absolute start-4 -top-1 inline-flex"
+          class="absolute start-4 -top-1 z-10 inline-flex"
         >
           <AssistantStatusDot
             :state="view.signal"
@@ -212,6 +214,7 @@ import { provideAssistantSurface } from "@/components/ai-assistant/common/assist
 import AssistantIconButton from "@/components/ai-assistant/common/AssistantIconButton.vue";
 import AssistantSpark from "@/components/ai-assistant/common/AssistantSpark.vue";
 import AssistantStatusDot from "@/components/ai-assistant/common/AssistantStatusDot.vue";
+import { ASSISTANT_MOTION } from "@/components/ai-assistant/common/assistantMotion";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import AssistantGateState, {
   gateLearnOpen,
@@ -223,8 +226,10 @@ import {
   isHomeAskShown,
 } from "@/composables/assistant/pure";
 import {
+  markHintSeen,
   openAssistant,
   openWindowsOf,
+  readHints,
   sessionView,
   setLauncherDismissed,
   useAssistantCapability,
@@ -300,6 +305,17 @@ const waitingSids = computed(
 );
 
 const view = computed<HeaderView>(() => gateView() ?? lightView());
+const markMuted = computed(() => view.value.state === "off" || view.value.state === "locked");
+const introSeen = ref(true);
+const markClasses = computed(() => {
+  if (markMuted.value) return [];
+  const motion = ASSISTANT_MOTION;
+  return [
+    motion.ring,
+    view.value.state === "working" ? motion.ringThinking : "",
+    introSeen.value ? "" : motion.auroraIntro,
+  ];
+});
 const lockedGate = computed<GateReason>(() =>
   capability.gate.value === "off_for_org" ? "off_for_org" : "no_permission",
 );
@@ -642,5 +658,20 @@ watch(
     mine.value.map((s) => [s.turnMeta.turnId, s.turn.state, s.unread, needsYou(s), isShown(s.sid)]),
   toastHidden,
   { deep: true },
+);
+watch(
+  () => store.state.userOrgKey,
+  (key) => (introSeen.value = !key || readHints(key).markIntro === true),
+  { immediate: true },
+);
+watch(
+  () => view.value.state === "open",
+  (open) => {
+    const key = store.state.userOrgKey;
+    if (!open || introSeen.value || !key) return;
+    introSeen.value = true;
+    markHintSeen(key, "markIntro");
+  },
+  { immediate: true },
 );
 </script>

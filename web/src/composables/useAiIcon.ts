@@ -16,7 +16,7 @@
 /**
  * useAiIcon — returns the theme-aware AI button icon src.
  *
- * Draws the assistant spark (AssistantSpark.vue) with its light or dark gradient.
+ * Draws the assistant's Twin Spark (AssistantSpark.vue) with its light or dark Aurora gradient.
  *
  * Use in any component that renders an "Ask AI" button to keep the icon
  * consistent with the header AI button.
@@ -28,19 +28,30 @@
 
 import { computed } from "vue";
 import { useThemeRevision } from "@/composables/useTheme";
-import { SPARK_PATH } from "@/components/ai-assistant/common/AssistantSpark.vue";
+import {
+  AURORA_STOPS,
+  TWIN_MAIN,
+  TWIN_MINI,
+} from "@/components/ai-assistant/common/AssistantSpark.vue";
 
-const sparkToken = (name: string): string =>
-  getComputedStyle(document.documentElement)
-    .getPropertyValue(`--color-assistant-spark-${name}`)
-    .trim();
+const token = (name: string): string =>
+  getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
+// An <img> sits in inline buttons, which stay crisp like an inline AssistantSpark: no bloom, no motion.
 const sparkDataUri = (): string => {
-  const [from, via, to] = ["from", "via", "to"].map(sparkToken);
+  const stops = AURORA_STOPS.map(
+    (stop, i) =>
+      `<stop offset="${stop.offset}" stop-color="${token(`--color-assistant-aurora-${i + 1}`)}"/>`,
+  ).join("");
+  const core = token("--color-assistant-core");
+  const mini = token("--color-assistant-companion");
+  const main = (paint: string) =>
+    `<path d="${TWIN_MAIN}" fill="${paint}" stroke="${paint}" stroke-width="1.6" stroke-linejoin="round"/>`;
+  const companion = `<path d="${TWIN_MINI}" fill="${mini}" stroke="${mini}" stroke-width="1.1" stroke-linejoin="round"/>`;
   return (
     "data:image/svg+xml," +
     encodeURIComponent(
-      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><linearGradient id="s" x1="8" y1="2" x2="16" y2="22" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${from}"/><stop offset="0.45" stop-color="${via}"/><stop offset="1" stop-color="${to}"/></linearGradient></defs><path d="${SPARK_PATH}" fill="url(#s)"/></svg>`,
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" overflow="visible"><defs><linearGradient id="g" x1="7" y1="7" x2="21" y2="21" gradientUnits="userSpaceOnUse">${stops}</linearGradient><radialGradient id="c" cx="12.8" cy="12.8" r="5.6" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${core}"/><stop offset="0.45" stop-color="${core}" stop-opacity="0.45"/><stop offset="1" stop-color="${core}" stop-opacity="0"/></radialGradient></defs>${main("url(#g)")}<path d="${TWIN_MAIN}" fill="url(#c)"/>${companion}</svg>`,
     )
   );
 };

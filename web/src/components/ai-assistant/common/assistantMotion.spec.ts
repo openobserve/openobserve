@@ -88,6 +88,37 @@ describe("assistant motion", () => {
       expect(reducedBranch(block("@utility", name))).toContain("animation: none");
   });
 
+  it.each([
+    ASSISTANT_MOTION.auroraIntro,
+    ASSISTANT_MOTION.glowThinking,
+    ASSISTANT_MOTION.ring,
+    ASSISTANT_MOTION.ringThinking,
+  ])("sets no animation on %s under reduced motion", (name) => {
+    const body = block("@utility", name);
+    const reduced = reducedBranch(body);
+    expect(reduced).toContain("animation: none");
+    expect(reduced).not.toMatch(/animation:\s*assistant-/);
+    const still = body.split("@media (prefers-reduced-motion: no-preference)")[0];
+    expect(still).not.toMatch(/animation:\s*assistant-/);
+  });
+
+  it("keeps the thinking glow at full strength, still, under reduced motion", () => {
+    for (const name of [ASSISTANT_MOTION.glowThinking, ASSISTANT_MOTION.ringThinking]) {
+      const still = block("@utility", name).split(
+        "@media (prefers-reduced-motion: no-preference)",
+      )[0];
+      expect(still).toContain("opacity: 1");
+    }
+  });
+
+  it("drifts for two 10 s passes after load and breathes at 1.6 s while thinking", () => {
+    expect(block("@utility", ASSISTANT_MOTION.auroraIntro)).toContain("10s linear 2");
+    expect(block("@utility", ASSISTANT_MOTION.glowThinking)).toContain(
+      "assistant-glow-breathe 1.6s",
+    );
+    expect(block("@keyframes", "assistant-aurora-cycle")).toContain("--color-assistant-aurora-5");
+  });
+
   it("plays the opening at the kit's timings", () => {
     expect(block("@utility", ASSISTANT_MOTION.panelIn)).toContain("assistant-panel-in 0.22s");
     expect(block("@utility", ASSISTANT_MOTION.sparkle)).toContain("0.4s");

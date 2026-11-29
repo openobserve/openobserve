@@ -273,7 +273,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :aria-label="aiButtonLabel"
             class="relative"
           >
-            <AssistantSpark :size="20" />
+            <AssistantSpark :size="20" muted />
             <OLockBadge class="-end-2! -top-1!" />
             <OTooltip side="bottom" align="center" :content="aiButtonLabel" />
           </OButton>
