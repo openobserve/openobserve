@@ -3203,8 +3203,14 @@ fn widens_delete_scope(params: &Value) -> bool {
     }
 }
 
+/// Whether `typed_query` reads this tool's query.
+pub(crate) fn is_query_tool(tool: &str) -> bool {
+    let tool = strip_mcp_prefix(tool);
+    SQL_TOOLS.contains(&tool) || PROMQL_TOOLS.contains(&tool) || TRACE_TOOLS.contains(&tool)
+}
+
 /// o2-ai's `typed_query` of a SQL, PromQL or traces step: `{language, text, stream?, ...}`.
-fn typed_query(tool: &str, args: Option<&Map<String, Value>>) -> Option<Value> {
+pub(crate) fn typed_query(tool: &str, args: Option<&Map<String, Value>>) -> Option<Value> {
     let empty = Map::new();
     let mut args = args.unwrap_or(&empty);
     // A `tools_call` step records the wrapper `{tool, args}`; the query is in the inner args.

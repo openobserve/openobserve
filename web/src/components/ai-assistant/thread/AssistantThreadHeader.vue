@@ -538,10 +538,20 @@ const titleTooltip = computed<I18nText>(() => {
   });
 });
 const downloading = computed(() => !!props.sid && exporter.busy.value.has(props.sid));
+// A saved chat reopened from history has no live footer; its replayed prompts carry the stored turn id.
 const lastTurnId = computed(() => {
-  const answers = (session.value?.messages ?? []).filter((m) => m.role === "assistant");
-  const last = answers.at(-1);
-  return footerOf(last)?.serverTurnId ?? null;
+  const messages = session.value?.messages ?? [];
+  const stored = session.value?.record.serverBacked === true;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message.role === "assistant") {
+      const served = footerOf(message)?.serverTurnId;
+      if (served) return served;
+    } else if (message.role === "user") {
+      return stored && message.turnId ? message.turnId : null;
+    }
+  }
+  return null;
 });
 
 function startRename(): void {

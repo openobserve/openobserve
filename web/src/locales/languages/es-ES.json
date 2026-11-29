@@ -38293,6 +38293,7 @@
       "full": "Conversación completa",
       "generating": "Generando resumen…",
       "partial": "Resumidos los últimos {used} de {total} turnos",
+      "partialCut": "Se resumió parte del turno más reciente; es demasiado largo para incluirlo completo",
       "disclaimer": "Experimental. Revisa el texto antes de pegarlo. Los secretos aparecen como [redacted].",
       "copy": "Copiar al portapapeles",
       "copied": "Copiado",

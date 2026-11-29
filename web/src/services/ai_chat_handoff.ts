@@ -20,6 +20,8 @@ export interface HandoffSummaryResponse {
   text: string;
   turns_used: number;
   turns_total: number;
+  /** The oldest turn used was cut in the middle to fit. */
+  truncated?: boolean;
 }
 
 const enc = encodeURIComponent;

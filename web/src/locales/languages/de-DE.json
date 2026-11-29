@@ -38293,6 +38293,7 @@
       "full": "Gesamte Unterhaltung",
       "generating": "Zusammenfassung wird erstellt…",
       "partial": "Die letzten {used} von {total} Runden zusammengefasst",
+      "partialCut": "Ein Teil der neuesten Runde wurde zusammengefasst; sie ist zu lang, um sie vollständig aufzunehmen",
       "disclaimer": "Experimentell. Prüfen Sie den Text vor dem Einfügen. Geheimnisse erscheinen als [redacted].",
       "copy": "In die Zwischenablage kopieren",
       "copied": "Kopiert",

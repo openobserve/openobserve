@@ -147,6 +147,61 @@ describe("chatMarkdown withQueries", () => {
   });
 });
 
+describe("chatMarkdown withQueries, exact queries", () => {
+  const step = (tool: string, context: Record<string, unknown>) =>
+    chatMarkdown(
+      source([
+        {
+          turn_id: "t-1",
+          created: NOW * 1000,
+          user: { text: "q" },
+          frames: [
+            { type: "tool_call", tool, context, call_id: "c1" },
+            { type: "tool_result", tool, success: true, call_id: "c1" },
+            { type: "message_delta", content: "a" },
+            { type: "complete" },
+          ],
+        },
+      ]),
+      ctx,
+      { withQueries: true },
+    );
+
+  it("decodes a base64 SQL step before redacting it", () => {
+    const encoded = btoa("SELECT * FROM logs WHERE password = 'hunter22'");
+    const md = step("SearchSQL", {
+      sql: encoded,
+      request_body: { query: { sql: encoded }, encoding: "base64" },
+    });
+    expect(md).not.toContain(encoded);
+    expect(md).not.toContain("hunter22");
+    expect(md).toContain("```sql\nSELECT * FROM logs WHERE password = [redacted]\n```");
+  });
+
+  it("keeps a traces step's filter", () => {
+    const md = step("SearchTraces", { filter: "service_name = 'checkout'" });
+    expect(md).toContain("```\nservice_name = 'checkout'\n```");
+  });
+
+  it("keeps the queries of a chat this browser alone holds", () => {
+    const messages = [
+      { role: "user", content: raw("q") },
+      {
+        role: "assistant",
+        content: raw("a"),
+        contentBlocks: [
+          { type: "tool_call", tool: "SearchSQL", context: { sql: "SELECT 1 FROM local" } },
+          { type: "text", text: "a" },
+        ],
+      },
+    ];
+    const md = chatMarkdown(source([], { messages: messages as never }), ctx, {
+      withQueries: true,
+    });
+    expect(md).toContain("```sql\nSELECT 1 FROM local\n```");
+  });
+});
+
 describe("chatJson", () => {
   it("writes the stored turns under the chat schema", () => {
     const json = chatJson(source(approvedDelete.turns), ctx);

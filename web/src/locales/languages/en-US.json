@@ -38292,6 +38292,7 @@
       "full": "Full conversation",
       "generating": "Generating summary…",
       "partial": "Summarised the last {used} of {total} turns",
+      "partialCut": "Summarised part of the newest turn; it is too long to include whole",
       "disclaimer": "Experimental. Check the text before you paste it. Secrets show as [redacted].",
       "copy": "Copy to clipboard",
       "copied": "Copied",
