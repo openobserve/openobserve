@@ -37263,7 +37263,9 @@
         "more": "Weitere Aktionen",
         "newChat": "Neuer Chat",
         "openAs": "Öffnen als"
-      }
+      },
+      "copyForAgent": "Für Coding-Agent kopieren",
+      "copyForAgentBusy": "Warten Sie, bis die Antwort fertig ist"
     },
     "toolsets": {
       "add": "Neues Toolset",
@@ -37653,6 +37655,19 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Serien"
+    },
+    "codingAgent": {
+      "title": "Für Coding-Agent kopieren",
+      "mode": "Was kopiert werden soll",
+      "summary": "Zusammenfassungs-Prompt",
+      "full": "Gesamte Unterhaltung",
+      "generating": "Zusammenfassung wird erstellt…",
+      "partial": "Die letzten {used} von {total} Runden zusammengefasst",
+      "disclaimer": "Experimentell. Prüfen Sie den Text vor dem Einfügen. Geheimnisse erscheinen als [redacted].",
+      "copy": "In die Zwischenablage kopieren",
+      "copied": "Kopiert",
+      "copyManually": "Kopieren nicht möglich. Markieren Sie den Text und drücken Sie {keys}.",
+      "unsaved": "Nur gespeicherte Chats können zusammengefasst werden. Wählen Sie stattdessen Gesamte Unterhaltung."
     }
   },
   "llmObservability": {

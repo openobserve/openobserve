@@ -37263,7 +37263,9 @@
         "more": "Więcej akcji",
         "newChat": "Nowy czat",
         "openAs": "Otwórz jako"
-      }
+      },
+      "copyForAgent": "Kopiuj dla agenta kodującego",
+      "copyForAgentBusy": "Poczekaj, aż odpowiedź się zakończy"
     },
     "toolsets": {
       "add": "Nowy zestaw narzędzi",
@@ -37653,6 +37655,19 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Serie"
+    },
+    "codingAgent": {
+      "title": "Kopiuj dla agenta kodującego",
+      "mode": "Co skopiować",
+      "summary": "Prompt podsumowania",
+      "full": "Cała rozmowa",
+      "generating": "Generowanie podsumowania…",
+      "partial": "Podsumowano ostatnie {used} z {total} tur",
+      "disclaimer": "Funkcja eksperymentalna. Sprawdź tekst przed wklejeniem. Sekrety są widoczne jako [redacted].",
+      "copy": "Kopiuj do schowka",
+      "copied": "Skopiowano",
+      "copyManually": "Nie udało się skopiować. Zaznacz tekst i naciśnij {keys}.",
+      "unsaved": "Podsumować można tylko zapisane czaty. Wybierz Cała rozmowa."
     }
   },
   "llmObservability": {

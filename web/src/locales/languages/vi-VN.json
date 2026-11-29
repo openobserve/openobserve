@@ -37263,7 +37263,9 @@
         "more": "Thêm thao tác",
         "newChat": "Cuộc trò chuyện mới",
         "openAs": "Mở dưới dạng"
-      }
+      },
+      "copyForAgent": "Sao chép cho tác tử lập trình",
+      "copyForAgentBusy": "Hãy chờ câu trả lời hoàn tất"
     },
     "toolsets": {
       "add": "Bộ công cụ mới",
@@ -37653,6 +37655,19 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Chuỗi"
+    },
+    "codingAgent": {
+      "title": "Sao chép cho tác tử lập trình",
+      "mode": "Nội dung sao chép",
+      "summary": "Prompt tóm tắt",
+      "full": "Toàn bộ cuộc trò chuyện",
+      "generating": "Đang tạo bản tóm tắt…",
+      "partial": "Đã tóm tắt {used} lượt gần nhất trong {total} lượt",
+      "disclaimer": "Thử nghiệm. Hãy kiểm tra văn bản trước khi dán. Bí mật hiển thị là [redacted].",
+      "copy": "Sao chép vào bộ nhớ tạm",
+      "copied": "Đã sao chép",
+      "copyManually": "Không sao chép được. Hãy chọn văn bản và nhấn {keys}.",
+      "unsaved": "Chỉ có thể tóm tắt các cuộc trò chuyện đã lưu. Hãy chọn Toàn bộ cuộc trò chuyện."
     }
   },
   "llmObservability": {

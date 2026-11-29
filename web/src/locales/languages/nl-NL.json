@@ -37263,7 +37263,9 @@
         "more": "Meer acties",
         "newChat": "Nieuwe chat",
         "openAs": "Openen als"
-      }
+      },
+      "copyForAgent": "Kopiëren voor codeeragent",
+      "copyForAgentBusy": "Wacht tot het antwoord klaar is"
     },
     "toolsets": {
       "add": "Nieuwe toolset",
@@ -37653,6 +37655,19 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Reeksen"
+    },
+    "codingAgent": {
+      "title": "Kopiëren voor codeeragent",
+      "mode": "Wat kopiëren",
+      "summary": "Samenvattingsprompt",
+      "full": "Volledig gesprek",
+      "generating": "Samenvatting maken…",
+      "partial": "Laatste {used} van {total} beurten samengevat",
+      "disclaimer": "Experimenteel. Controleer de tekst voordat je hem plakt. Geheimen staan er als [redacted].",
+      "copy": "Naar klembord kopiëren",
+      "copied": "Gekopieerd",
+      "copyManually": "Kopiëren mislukt. Selecteer de tekst en druk op {keys}.",
+      "unsaved": "Alleen opgeslagen chats kunnen worden samengevat. Kies Volledig gesprek."
     }
   },
   "llmObservability": {

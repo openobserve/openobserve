@@ -422,12 +422,13 @@ export interface AiEventProps {
       | "copy_answer"
       | "copy_markdown"
       | "copy_thread"
+      | "copy_for_agent"
       | "continue"
       | "version_switch";
     had_running?: boolean;
     had_draft?: boolean;
     scope?: "server" | "browser";
-    format?: "markdown" | "json";
+    format?: "markdown" | "json" | "summary" | "full";
     to?: PlacementMode;
     count?: number;
   };

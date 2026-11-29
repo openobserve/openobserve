@@ -55,6 +55,7 @@ export type {
 export type { ElsewhereView } from "./historyElsewhere";
 export { LOCAL_CAP } from "./historyDb";
 export { useChatExport } from "./useChatExport";
+export { handoffSummary, type HandoffSummary } from "./handoffSummary";
 export {
   HOLD_MS,
   assistantFocusCard,

@@ -37263,7 +37263,9 @@
         "more": "Mais ações",
         "newChat": "Nova conversa",
         "openAs": "Abrir como"
-      }
+      },
+      "copyForAgent": "Copiar para agente de código",
+      "copyForAgentBusy": "Aguarde que a resposta termine"
     },
     "toolsets": {
       "add": "Novo conjunto de ferramentas",
@@ -37653,6 +37655,19 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Séries"
+    },
+    "codingAgent": {
+      "title": "Copiar para agente de código",
+      "mode": "O que copiar",
+      "summary": "Prompt de resumo",
+      "full": "Conversa completa",
+      "generating": "A gerar resumo…",
+      "partial": "Resumidas as últimas {used} de {total} interações",
+      "disclaimer": "Experimental. Verifique o texto antes de o colar. Os segredos aparecem como [redacted].",
+      "copy": "Copiar para a área de transferência",
+      "copied": "Copiado",
+      "copyManually": "Não foi possível copiar. Selecione o texto e prima {keys}.",
+      "unsaved": "Só é possível resumir conversas guardadas. Escolha Conversa completa."
     }
   },
   "llmObservability": {

@@ -37263,7 +37263,9 @@
         "more": "Diğer eylemler",
         "newChat": "Yeni sohbet",
         "openAs": "Şu şekilde aç"
-      }
+      },
+      "copyForAgent": "Kodlama ajanı için kopyala",
+      "copyForAgentBusy": "Yanıtın bitmesini bekleyin"
     },
     "toolsets": {
       "add": "Yeni araç seti",
@@ -37653,6 +37655,19 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Seriler"
+    },
+    "codingAgent": {
+      "title": "Kodlama ajanı için kopyala",
+      "mode": "Ne kopyalanacak",
+      "summary": "Özet istemi",
+      "full": "Tüm konuşma",
+      "generating": "Özet oluşturuluyor…",
+      "partial": "{total} turdan son {used} tanesi özetlendi",
+      "disclaimer": "Deneysel. Yapıştırmadan önce metni kontrol edin. Gizli bilgiler [redacted] olarak görünür.",
+      "copy": "Panoya kopyala",
+      "copied": "Kopyalandı",
+      "copyManually": "Kopyalanamadı. Metni seçip {keys} tuşlarına basın.",
+      "unsaved": "Yalnızca kaydedilmiş sohbetler özetlenebilir. Bunun yerine Tüm konuşma'yı seçin."
     }
   },
   "llmObservability": {

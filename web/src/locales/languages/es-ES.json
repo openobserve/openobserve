@@ -37263,7 +37263,9 @@
         "more": "Más acciones",
         "newChat": "Nuevo chat",
         "openAs": "Abrir como"
-      }
+      },
+      "copyForAgent": "Copiar para agente de código",
+      "copyForAgentBusy": "Espera a que termine la respuesta"
     },
     "toolsets": {
       "add": "Nuevo conjunto de herramientas",
@@ -37653,6 +37655,19 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Series"
+    },
+    "codingAgent": {
+      "title": "Copiar para agente de código",
+      "mode": "Qué copiar",
+      "summary": "Prompt de resumen",
+      "full": "Conversación completa",
+      "generating": "Generando resumen…",
+      "partial": "Resumidos los últimos {used} de {total} turnos",
+      "disclaimer": "Experimental. Revisa el texto antes de pegarlo. Los secretos aparecen como [redacted].",
+      "copy": "Copiar al portapapeles",
+      "copied": "Copiado",
+      "copyManually": "No se pudo copiar. Selecciona el texto y pulsa {keys}.",
+      "unsaved": "Solo se pueden resumir los chats guardados. Elige Conversación completa."
     }
   },
   "llmObservability": {

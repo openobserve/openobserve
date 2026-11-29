@@ -37261,7 +37261,9 @@
         "more": "More actions",
         "newChat": "New chat",
         "openAs": "Open as"
-      }
+      },
+      "copyForAgent": "Copy for coding agent",
+      "copyForAgentBusy": "Wait for the answer to finish"
     },
     "toolsets": {
       "add": "New toolset",
@@ -37651,6 +37653,19 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Series"
+    },
+    "codingAgent": {
+      "title": "Copy for coding agent",
+      "mode": "What to copy",
+      "summary": "Summary prompt",
+      "full": "Full conversation",
+      "generating": "Generating summary…",
+      "partial": "Summarised the last {used} of {total} turns",
+      "disclaimer": "Experimental. Check the text before you paste it. Secrets show as [redacted].",
+      "copy": "Copy to clipboard",
+      "copied": "Copied",
+      "copyManually": "Couldn't copy. Select the text and press {keys}.",
+      "unsaved": "Only saved chats can be summarised. Pick Full conversation instead."
     }
   },
   "llmObservability": {
