@@ -35628,10 +35628,25 @@
         "offline": "Hors ligne · brouillon conservé",
         "busyFor": "Occupé · réessayez dans {s} s",
         "pasteInline": "Coller dans le message",
-        "enterQueues": "Réponse en cours · Entrée place ceci en file d’attente"
+        "enterQueues": "Réponse en cours · Entrée met en file d’attente · {mod} Entrée envoie maintenant",
+        "steerOff": "Décidez ci-dessus pour continuer · {mod} Entrée est désactivé tant qu’une décision attend"
       },
       "queuedSentence": "Votre prochain message sera envoyé lorsque cette réponse sera terminée.",
-      "queuedAlreadySentence": "Un message est déjà en file d’attente."
+      "queuedAlreadySentence": "Un message est déjà en file d’attente.",
+      "queue": {
+        "waiting": "En file d’attente · envoyé à la fin de cette réponse",
+        "held": "En attente · vous avez arrêté la réponse",
+        "send": "Envoyer {count}",
+        "editItem": "Modifier le message en attente {n}",
+        "removeItem": "Retirer le message en attente {n}",
+        "removed": "Retiré de la file d’attente",
+        "full": "La file d’attente contient 5 messages au maximum. Retirez-en un ou attendez cette réponse.",
+        "tooLong": "Un message ici contient 2 000 caractères au maximum."
+      },
+      "steer": {
+        "queuedInstead": "Mis en file d’attente à la place. Il part à la fin de cette réponse.",
+        "limit": "Trop de messages pour cette réponse. Réessayez dans un instant."
+      }
     },
     "consent": {
       "aMember": "un membre",
@@ -37653,6 +37668,11 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Séries"
+    },
+    "steer": {
+      "sent": "Envoyé · l’agent le lit à sa prochaine étape",
+      "read": "Lu par l’agent",
+      "unread": "Non lu · déplacé dans la file d’attente"
     }
   },
   "llmObservability": {

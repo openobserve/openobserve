@@ -35628,10 +35628,25 @@
         "offline": "Sin conexión · borrador conservado",
         "busyFor": "Ocupado · vuelve a enviar en {s} s",
         "pasteInline": "Pegar en el mensaje",
-        "enterQueues": "Respuesta en curso · Intro encola esto"
+        "enterQueues": "Respuesta en curso · Intro pone en cola · {mod} Intro envía ahora",
+        "steerOff": "Decide arriba para continuar · {mod} Intro está desactivado mientras espera una decisión"
       },
       "queuedSentence": "Tu próximo mensaje se enviará cuando termine esta respuesta.",
-      "queuedAlreadySentence": "Ya hay un mensaje en cola."
+      "queuedAlreadySentence": "Ya hay un mensaje en cola.",
+      "queue": {
+        "waiting": "En cola · se envía cuando termine esta respuesta",
+        "held": "Retenido · detuviste la respuesta",
+        "send": "Enviar {count}",
+        "editItem": "Editar el mensaje en cola {n}",
+        "removeItem": "Quitar el mensaje en cola {n}",
+        "removed": "Quitado de la cola",
+        "full": "La cola admite 5 mensajes. Quita uno o espera a esta respuesta.",
+        "tooLong": "Un mensaje aquí admite 2.000 caracteres como máximo."
+      },
+      "steer": {
+        "queuedInstead": "Puesto en cola. Se envía cuando termine esta respuesta.",
+        "limit": "Demasiados mensajes para esta respuesta. Inténtalo de nuevo en un momento."
+      }
     },
     "consent": {
       "aMember": "un miembro",
@@ -37653,6 +37668,11 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Series"
+    },
+    "steer": {
+      "sent": "Enviado · el agente lo lee en su siguiente paso",
+      "read": "Leído por el agente",
+      "unread": "No leído · movido a la cola"
     }
   },
   "llmObservability": {

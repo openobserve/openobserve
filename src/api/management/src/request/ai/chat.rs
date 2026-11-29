@@ -64,7 +64,10 @@ use {
 use super::error::{self, AiErrorAction, AiErrorCode, AiErrorEnvelope};
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
-    models::ai::{Attachment, ChatMode, PromptRequest, PromptResponse, TurnAgent},
+    models::ai::{
+        Attachment, ChatMode, PromptRequest, PromptResponse, SteerChatRequest, SteerChatResponse,
+        TurnAgent,
+    },
 };
 
 /// Context flag telling o2-ai that `history` is a fork's or an import's transcript, not new turns.
@@ -2482,6 +2485,69 @@ async fn cancel_turn_id(body: Body) -> Result<Option<String>, Response> {
     }
 }
 
+/// The steer body's normalized turn id and trimmed text.
+#[cfg(feature = "enterprise")]
+async fn steer_body(body: Body) -> Result<(String, String), Response> {
+    let Ok(bytes) = axum::body::to_bytes(body, 32 << 10).await else {
+        return Err(error::invalid_request("Request body too large"));
+    };
+    let Ok(request) = serde_json::from_slice::<SteerChatRequest>(&bytes) else {
+        return Err(error::invalid_request(
+            "Expected {\"turn_id\": string, \"text\": string}",
+        ));
+    };
+    let turn_id = openobserve_core::ai_chat::admission::normalize_uuid(&request.turn_id)
+        .ok_or_else(|| error::invalid_request("Invalid turn id"))?;
+    let text = steer_text(&request.text).map_err(error::invalid_request)?;
+    Ok((turn_id, text))
+}
+
+/// 1 to [MAX_STEER_CHARS] Unicode scalar values after trimming, the RCA steering limit.
+#[cfg(any(feature = "enterprise", test))]
+fn steer_text(text: &str) -> Result<String, String> {
+    use config::meta::alerts::rca_steering::MAX_STEER_CHARS;
+    let text = text.trim();
+    if (1..=MAX_STEER_CHARS).contains(&text.chars().count()) {
+        Ok(text.to_string())
+    } else {
+        Err(format!(
+            "The message must be 1 to {MAX_STEER_CHARS} characters"
+        ))
+    }
+}
+
+#[cfg(feature = "enterprise")]
+fn steer_refusal(status: StatusCode, code: &str) -> Response {
+    (status, Json(serde_json::json!({"error_code": code}))).into_response()
+}
+
+/// The relay's outcome; every refusal leaves the text with the caller, who queues it instead.
+#[cfg(feature = "enterprise")]
+fn steer_response(
+    steer_id: String,
+    result: o2_enterprise::enterprise::ai::client::SteerRelayResult,
+) -> Response {
+    use o2_enterprise::enterprise::ai::client::SteerRelayResult;
+    match result {
+        SteerRelayResult::Delivered {
+            delivered_at_us,
+            already,
+        } => Json(SteerChatResponse {
+            steer_id,
+            delivered_at: delivered_at_us,
+            already_delivered: already,
+        })
+        .into_response(),
+        SteerRelayResult::NoActiveTurn => steer_refusal(StatusCode::CONFLICT, "no_active_turn"),
+        SteerRelayResult::Finalizing => steer_refusal(StatusCode::CONFLICT, "turn_finalizing"),
+        SteerRelayResult::OwnerUnavailable
+        | SteerRelayResult::Unreachable
+        | SteerRelayResult::Timeout => {
+            steer_refusal(StatusCode::SERVICE_UNAVAILABLE, "agent_unreachable")
+        }
+    }
+}
+
 /// o2-ai's answer to a cancel; a refusal is reported by its status, its text only logged.
 #[cfg(feature = "enterprise")]
 async fn relay_response(resp: reqwest::Response) -> Response {
@@ -3181,6 +3247,99 @@ pub async fn cancel(
             .unwrap_or_default()
             .to_string();
         cancel_turn(org_id, session_id, turn_id, auth_str, caller, persisted).await
+    }
+
+    #[cfg(not(feature = "enterprise"))]
+    {
+        drop((org_id, session_id, parts, body));
+        error::not_enabled("AI chat is only available in enterprise version")
+    }
+}
+
+/// SteerChat - add a message to the turn running in a conversation
+#[utoipa::path(
+    post,
+    path = "/{org_id}/ai/chats/{session_id}/steer",
+    context_path = "/api",
+    tag = "AI",
+    operation_id = "SteerChat",
+    summary = "Add a message to the running AI turn",
+    description = "Posts the user's message into the turn running in the chat without restarting \
+                   it; the agent reads it at its next step. Only the chat's owner may steer, and \
+                   only the running turn named by `turn_id`. 409 `no_active_turn` when that turn \
+                   is not running (or is ending), `turn_finalizing` when it is wrapping up; 503 \
+                   when the agent cannot be reached or refuses more messages for this turn.",
+    security(
+        ("Authorization" = [])
+    ),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("session_id" = String, Path, description = "Chat session ID")
+    ),
+    request_body(content = SteerChatRequest, description = "The running turn and the message", content_type = "application/json"),
+    responses(
+        (status = StatusCode::OK, description = "The running turn holds the message", body = SteerChatResponse),
+        (status = StatusCode::BAD_REQUEST, description = "Invalid session, turn or text", body = Object),
+        (status = StatusCode::NOT_FOUND, description = "Unknown conversation", body = Object),
+        (status = StatusCode::CONFLICT, description = "No such turn is running", body = Object),
+        (status = StatusCode::SERVICE_UNAVAILABLE, description = "The agent did not take the message", body = Object),
+    ),
+    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn steer(
+    Path((org_id, session_id)): Path<(String, String)>,
+    in_req: axum::extract::Request,
+) -> Response {
+    let (parts, body) = in_req.into_parts();
+    if let Err(resp) = require_json(&parts.headers) {
+        return resp;
+    }
+
+    #[cfg(feature = "enterprise")]
+    {
+        if !get_o2_config().ai.enabled {
+            return not_enabled_error();
+        }
+        if !is_valid_session_id(&session_id) {
+            return error::invalid_request("Invalid session id");
+        }
+        let session_id = session_id.to_ascii_lowercase();
+        let (turn_id, text) = match steer_body(body).await {
+            Ok(parsed) => parsed,
+            Err(resp) => return resp,
+        };
+        let persisted = match stop_route(&parts.headers, &org_id, &session_id).await {
+            Ok(persisted) => persisted,
+            Err(resp) => return resp,
+        };
+        // An unsaved chat has no turn record; o2-ai still refuses one that is not running.
+        if persisted
+            && super::chats::running_turn_id(&org_id, &session_id)
+                .await
+                .as_deref()
+                != Some(turn_id.as_str())
+        {
+            return steer_refusal(StatusCode::CONFLICT, "no_active_turn");
+        }
+        let Some(client) = get_agent_client() else {
+            return steer_refusal(StatusCode::SERVICE_UNAVAILABLE, "agent_unreachable");
+        };
+        let steer_id = config::meta::alerts::rca_steering::new_steer_id();
+        let relay = o2_enterprise::enterprise::ai::client::SteerRelay {
+            text: config::meta::alerts::rca_steering::render_chat_steer_message(
+                &steer_id,
+                config::utils::time::now_micros(),
+                &text,
+            ),
+            steer_id,
+        };
+        let auth = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+        let result = client
+            .steer_session(&session_id, &org_id, &auth, &relay)
+            .await;
+        steer_response(relay.steer_id, result)
     }
 
     #[cfg(not(feature = "enterprise"))]
@@ -4465,6 +4624,36 @@ fn data_frame(line: &[u8]) -> Option<serde_json::Map<String, Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_steer_text_is_trimmed_and_capped_like_rca_steering() {
+        assert_eq!(
+            steer_text("  check the deploy \n").unwrap(),
+            "check the deploy"
+        );
+        assert!(steer_text(" \n ").is_err());
+        assert!(steer_text(&"é".repeat(2000)).is_ok());
+        assert!(steer_text(&"x".repeat(2001)).is_err());
+    }
+
+    #[tokio::test]
+    async fn steer_needs_json_and_is_enterprise_only() {
+        let request = |content_type: &str| {
+            axum::http::Request::builder()
+                .method("POST")
+                .header(axum::http::header::CONTENT_TYPE, content_type)
+                .body(Body::from(r#"{"turn_id":"t","text":"x"}"#))
+                .unwrap()
+        };
+        let path = || Path(("default".to_string(), "s".to_string()));
+        let plain = steer(path(), request("text/plain")).await;
+        assert_eq!(plain.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        #[cfg(not(feature = "enterprise"))]
+        assert_eq!(
+            steer(path(), request("application/json")).await.status(),
+            error::not_enabled("").status()
+        );
+    }
 
     #[cfg(feature = "cloud")]
     #[tokio::test]

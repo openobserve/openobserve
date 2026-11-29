@@ -287,6 +287,24 @@ impl From<AiMessage> for PromptResponse {
     }
 }
 
+/// Body of `POST /{org_id}/ai/chats/{session_id}/steer`.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SteerChatRequest {
+    /// The turn running in the chat; any other turn is refused.
+    pub turn_id: String,
+    /// What the user added: 1 to 2000 characters after trimming.
+    pub text: String,
+}
+
+/// The running turn holds the message; its next step reads it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SteerChatResponse {
+    pub steer_id: String,
+    /// µs.
+    pub delivered_at: i64,
+    pub already_delivered: bool,
+}
+
 fn deserialize_attachments<'de, D>(deserializer: D) -> Result<Option<Vec<Attachment>>, D::Error>
 where
     D: serde::de::Deserializer<'de>,

@@ -35628,10 +35628,25 @@
         "offline": "Offline · Entwurf beibehalten",
         "busyFor": "Ausgelastet · erneut senden in {s} s",
         "pasteInline": "In die Nachricht einfügen",
-        "enterQueues": "Antwort läuft · Eingabetaste stellt in Warteschlange"
+        "enterQueues": "Antwort läuft · Eingabetaste stellt in Warteschlange · {mod} Eingabetaste sendet sofort",
+        "steerOff": "Oben entscheiden, um fortzufahren · {mod} Eingabetaste ist aus, solange eine Entscheidung wartet"
       },
       "queuedSentence": "Ihre nächste Nachricht wird gesendet, wenn diese Antwort abgeschlossen ist.",
-      "queuedAlreadySentence": "Eine Nachricht ist bereits in der Warteschlange."
+      "queuedAlreadySentence": "Eine Nachricht ist bereits in der Warteschlange.",
+      "queue": {
+        "waiting": "In Warteschlange · wird gesendet, wenn diese Antwort fertig ist",
+        "held": "Angehalten · Sie haben die Antwort gestoppt",
+        "send": "{count} senden",
+        "editItem": "Nachricht {n} in der Warteschlange bearbeiten",
+        "removeItem": "Nachricht {n} aus der Warteschlange entfernen",
+        "removed": "Aus der Warteschlange entfernt",
+        "full": "Die Warteschlange fasst 5 Nachrichten. Entfernen Sie eine oder warten Sie auf diese Antwort.",
+        "tooLong": "Eine Nachricht hier hat höchstens 2.000 Zeichen."
+      },
+      "steer": {
+        "queuedInstead": "Stattdessen in die Warteschlange gestellt. Sie wird gesendet, wenn diese Antwort fertig ist.",
+        "limit": "Zu viele Nachrichten für diese Antwort. Versuchen Sie es gleich noch einmal."
+      }
     },
     "consent": {
       "aMember": "ein Mitglied",
@@ -37653,6 +37668,11 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Serien"
+    },
+    "steer": {
+      "sent": "Gesendet · der Agent liest sie beim nächsten Schritt",
+      "read": "Vom Agenten gelesen",
+      "unread": "Nicht gelesen · in die Warteschlange verschoben"
     }
   },
   "llmObservability": {

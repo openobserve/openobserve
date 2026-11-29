@@ -35628,10 +35628,25 @@
         "offline": "오프라인 · 초안 보관됨",
         "busyFor": "사용 중 · {s}초 후 다시 전송",
         "pasteInline": "메시지에 붙여넣기",
-        "enterQueues": "답변 진행 중 · Enter를 누르면 대기열에 추가됨"
+        "enterQueues": "답변 실행 중 · Enter로 대기열에 추가 · {mod} Enter로 지금 보내기",
+        "steerOff": "계속하려면 위에서 결정하세요 · 결정을 기다리는 동안 {mod} Enter는 꺼져 있습니다"
       },
       "queuedSentence": "이 답변이 끝나면 다음 메시지가 전송됩니다.",
-      "queuedAlreadySentence": "이미 한 개의 메시지가 대기 중입니다."
+      "queuedAlreadySentence": "이미 한 개의 메시지가 대기 중입니다.",
+      "queue": {
+        "waiting": "대기 중 · 이 답변이 끝나면 전송",
+        "held": "보류됨 · 답변을 중지했습니다",
+        "send": "{count}개 보내기",
+        "editItem": "대기 중인 메시지 {n} 편집",
+        "removeItem": "대기 중인 메시지 {n} 제거",
+        "removed": "대기열에서 제거됨",
+        "full": "대기열에는 메시지를 5개까지 넣을 수 있습니다. 하나를 제거하거나 이 답변을 기다리세요.",
+        "tooLong": "여기서 메시지는 최대 2,000자입니다."
+      },
+      "steer": {
+        "queuedInstead": "대신 대기열에 추가했습니다. 이 답변이 끝나면 전송됩니다.",
+        "limit": "이 답변에 메시지가 너무 많습니다. 잠시 후 다시 시도하세요."
+      }
     },
     "consent": {
       "aMember": "구성원",
@@ -37653,6 +37668,11 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "시리즈"
+    },
+    "steer": {
+      "sent": "전송됨 · 에이전트가 다음 단계에서 읽습니다",
+      "read": "에이전트가 읽음",
+      "unread": "읽지 않음 · 대기열로 이동됨"
     }
   },
   "llmObservability": {

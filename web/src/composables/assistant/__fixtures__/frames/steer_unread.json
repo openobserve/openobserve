@@ -1,0 +1,7 @@
+{
+  "_source": "o2-ai src/opencode/events.py steer_unread_lines",
+  "frame": {
+    "type": "steer_unread",
+    "steer_ids": ["stg_2QabcdefghijklmnopqrstuvWXY"]
+  }
+}

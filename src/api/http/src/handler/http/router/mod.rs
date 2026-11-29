@@ -982,7 +982,8 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
     response
 }
 
-/// The chat, confirm and cancel routes drive the assistant itself; `/{org}/mcp` checks each tool.
+/// The chat, confirm, cancel and steer routes drive the assistant itself; `/{org}/mcp` checks each
+/// tool.
 fn assistant_approval_exempt(path: &str) -> bool {
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     matches!(
@@ -990,7 +991,7 @@ fn assistant_approval_exempt(path: &str) -> bool {
         [_org, "mcp"]
             | [_org, "ai", "chat" | "chat_stream"]
             | [_org, "ai", "confirm", _]
-            | [_org, "ai", "chats", _, "cancel"]
+            | [_org, "ai", "chats", _, "cancel" | "steer"]
     )
 }
 
@@ -1462,6 +1463,10 @@ fn ai_chat_routes(router: Router) -> Router {
         .route(
             "/{org_id}/ai/chats/{session_id}/cancel",
             post(ai::chat::cancel),
+        )
+        .route(
+            "/{org_id}/ai/chats/{session_id}/steer",
+            post(ai::chat::steer),
         )
         .route(
             "/{org_id}/ai/chats/{session_id}/branch",
@@ -5897,6 +5902,7 @@ mod tests {
             "/default/ai/chat_stream",
             "/default/ai/confirm/s1",
             "/default/ai/chats/s1/cancel",
+            "/default/ai/chats/s1/steer",
             "/mcp/ai/chat",
             "/default/mcp",
             "/default/mcp/",

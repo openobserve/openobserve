@@ -657,6 +657,21 @@ const assistant = {
     );
   },
 
+  /** Posts a message into the turn running in `sid`; the agent reads it at its next step. */
+  steerTurn: async (
+    org: string,
+    sid: string,
+    turnId: string,
+    text: string,
+  ): Promise<{ steer_id: string; delivered_at: number }> => {
+    const res = await http().post<{ steer_id: string; delivered_at: number }>(
+      `/api/${enc(org)}/ai/chats/${enc(sid)}/steer`,
+      { turn_id: turnId, text },
+      { ...ASSISTANT_REQUEST, headers: { "x-o2-assistant-session-id": sid } },
+    );
+    return res.data;
+  },
+
   /** Posted on the originating session only; keepalive, so a decision made as the page goes still lands, and bounded, so a card never hangs on it. */
   confirm: async (
     org: string,

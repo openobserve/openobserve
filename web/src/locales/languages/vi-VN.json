@@ -35628,10 +35628,25 @@
         "offline": "Ngoại tuyến · đã giữ bản nháp",
         "busyFor": "Đang bận · gửi lại sau {s} giây",
         "pasteInline": "Dán vào tin nhắn",
-        "enterQueues": "Câu trả lời đang chạy · Enter đưa vào hàng chờ"
+        "enterQueues": "Đang trả lời · Enter xếp hàng · {mod} Enter gửi ngay",
+        "steerOff": "Quyết định ở trên để tiếp tục · {mod} Enter tắt khi đang chờ quyết định"
       },
       "queuedSentence": "Tin nhắn tiếp theo của bạn sẽ được gửi khi câu trả lời này hoàn tất.",
-      "queuedAlreadySentence": "Đã có một tin nhắn trong hàng chờ."
+      "queuedAlreadySentence": "Đã có một tin nhắn trong hàng chờ.",
+      "queue": {
+        "waiting": "Đang xếp hàng · gửi khi câu trả lời này xong",
+        "held": "Đang giữ · bạn đã dừng câu trả lời",
+        "send": "Gửi {count}",
+        "editItem": "Sửa tin nhắn đang chờ {n}",
+        "removeItem": "Xóa tin nhắn đang chờ {n}",
+        "removed": "Đã xóa khỏi hàng đợi",
+        "full": "Hàng đợi chứa tối đa 5 tin nhắn. Xóa một tin hoặc chờ câu trả lời này.",
+        "tooLong": "Tin nhắn ở đây tối đa 2.000 ký tự."
+      },
+      "steer": {
+        "queuedInstead": "Đã xếp hàng thay thế. Sẽ gửi khi câu trả lời này xong.",
+        "limit": "Quá nhiều tin nhắn cho câu trả lời này. Hãy thử lại sau giây lát."
+      }
     },
     "consent": {
       "aMember": "một thành viên",
@@ -37653,6 +37668,11 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Chuỗi"
+    },
+    "steer": {
+      "sent": "Đã gửi · tác tử sẽ đọc ở bước tiếp theo",
+      "read": "Tác tử đã đọc",
+      "unread": "Chưa đọc · đã chuyển vào hàng đợi"
     }
   },
   "llmObservability": {

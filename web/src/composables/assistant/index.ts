@@ -156,7 +156,7 @@ export {
   setLauncherDismissed,
 } from "./prefs";
 export { assistantDashboardDraft, clearDashboardDraft } from "./actions/appliers/drafts";
-export { queuedDraftSid } from "./drafts";
+export { QUEUE_LIMIT, queuedDraftSid } from "./drafts";
 export {
   assistantObjectNameKey,
   focusDockComposer,

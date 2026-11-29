@@ -56,9 +56,12 @@ export function draftKey(userOrgKey: string, sid: Sid): string {
   return `${DRAFT_PREFIX}${userOrgKey}:${sid}`;
 }
 
-/** The key a chat's queued message is stored under, beside the chat's own draft. */
-export function queuedDraftSid(sid: Sid): Sid {
-  return `${sid}:queued`;
+/** Messages one chat queues at most while an answer runs (D11). */
+export const QUEUE_LIMIT = 5;
+
+/** The key a chat's queued message is stored under, beside the chat's own draft; the first keeps the one-message key. */
+export function queuedDraftSid(sid: Sid, index = 0): Sid {
+  return index === 0 ? `${sid}:queued` : `${sid}:queued:${index}`;
 }
 
 export function createDraftStore(options: DraftStoreOptions = {}): DraftStore {
