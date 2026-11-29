@@ -13668,6 +13668,10 @@ export class LogsPage {
         return [...byBucket.values()].reduce((sum, n) => sum + n, 0);
     }
 
+    isHistogramUrl(url) {
+        return url.searchParams.get('is_ui_histogram') === 'true';
+    }
+
     async runQueryWithShortcut() {
         await this.page.locator(this.queryEditor).click();
         await this.page.keyboard.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter');

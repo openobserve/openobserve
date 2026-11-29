@@ -14,6 +14,7 @@ const {
   ingestLogsAndWait,
   deleteTraceStream,
   drillDownLogRows,
+  brushComparisonRows,
 } = require("../../../pages/tracesPages/tracesFixtures.js");
 const { searchStream } = require("../../utils/traces-api.js");
 const { deleteStreamOrFail } = require("../../utils/auto-run-helpers.js");
@@ -253,56 +254,18 @@ test.describe("Drill down dimensions and empty states (#16952)", () => {
 });
 
 const SERVICES = ["api", "web", "db", "auth"];
-// Baseline is scaled to the brushed window, so a dense burst outside the brush puts every Baseline row above its Selected row.
-function brushComparisonRows() {
-  const nowMs = Date.now();
-  const rows = [];
-  SERVICES.forEach((service, rank) => {
-    for (let minute = 40; minute < 270; minute += 10 - rank)
-      rows.push({
-        _timestamp: (nowMs - minute * 60000) * 1000,
-        service,
-        status: 500,
-      });
-    for (let i = 0; i < 60 - rank * 10; i++)
-      rows.push({
-        _timestamp: (nowMs - (5 + (i % 20)) * 60000) * 1000,
-        service,
-        status: 500,
-      });
-  });
-  for (let minute = 40; minute < 270; minute += 5)
-    rows.push({
-      _timestamp: (nowMs - minute * 60000) * 1000,
-      service: "cache",
-      status: 200,
-    });
-  return rows;
-}
-
 test.describe("Drill down after a histogram brush (#16987)", () => {
   test.describe.configure({ mode: "serial" });
   const stream = uniqueTraceStream("16987dd");
   let tr;
   let pm;
 
-  test.beforeAll(async ({ playwright }) => {
-    const request = await playwright.request.newContext();
-    await ingestLogsAndWait(request, stream, brushComparisonRows());
-    await request.dispose();
+  test.beforeAll(async ({ request }) => {
+    await ingestLogsAndWait(request, stream, brushComparisonRows(SERVICES));
   });
 
-  test.afterAll(async ({ playwright }) => {
-    const request = await playwright.request.newContext();
-    try {
-      await deleteStreamOrFail(
-        request,
-        getOrgIdentifier() || "default",
-        stream,
-      );
-    } finally {
-      await request.dispose();
-    }
+  test.afterAll(async ({ request }) => {
+    await deleteStreamOrFail(request, getOrgIdentifier() || "default", stream);
   });
 
   test.beforeEach(async ({ page }, testInfo) => {

@@ -9,48 +9,27 @@ const {
   ingestRows,
   waitForSearchable,
   deleteStreamOrFail,
+  rerunWindowRows,
 } = require("../../utils/auto-run-helpers.js");
 const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
 const { pinAutoQuery } = require("../../utils/dashboard-auto-run-fixtures.js");
 
 const ORG = getOrgIdentifier() || "default";
 const STREAM = `e2e_16987_rerun_${Math.random().toString(36).slice(2, 8)}`;
-const MINUTE_US = 60 * 1e6;
 // The 15-minute rows are at most 3 min old and the rest 20-33 min old, so both windows hold for 12 min.
 const RECENT = 11;
 const OLDER = 26;
 const ERRORS = 60;
 const INFOS = 40;
 
-function seedRows() {
-  const nowUs = Date.now() * 1000;
-  const rows = [];
-  for (let i = 0; i < RECENT; i++)
-    rows.push({
-      _timestamp: nowUs - (0.5 + i * 0.25) * MINUTE_US,
-      age: "recent",
-      level: "info",
-    });
-  for (let i = 0; i < OLDER; i++)
-    rows.push({
-      _timestamp: nowUs - (20 + i * 0.5) * MINUTE_US,
-      age: "older",
-      level: "info",
-    });
-  for (let i = 0; i < ERRORS + INFOS; i++)
-    rows.push({
-      _timestamp: nowUs - (0.25 + (i % 10) * 0.2) * MINUTE_US - i * 1000,
-      age: "burst",
-      level: i < ERRORS ? "error" : "warn",
-    });
-  return rows;
-}
-
-const isHistogram = (url) => url.searchParams.get("is_ui_histogram") === "true";
-
 test.describe("Search re-runs after a tab switch and during a histogram load (#16987)", () => {
   test.describe.configure({ mode: "serial" });
-  const rows = seedRows();
+  const rows = rerunWindowRows({
+    recent: RECENT,
+    older: OLDER,
+    errors: ERRORS,
+    infos: INFOS,
+  });
   let pm;
 
   test.beforeAll(async ({ request }) => {
@@ -115,13 +94,16 @@ test.describe("Search re-runs after a tab switch and during a histogram load (#1
     { tag: ["@bug-16987", "@P2", "@regression", "@logsRegression"] },
     async ({ page }) => {
       const held = [];
-      await page.route(isHistogram, async (route) => {
-        if (held.length === 0) {
-          held.push(route);
-          return;
-        }
-        await route.continue();
-      });
+      await page.route(
+        (url) => pm.logsPage.isHistogramUrl(url),
+        async (route) => {
+          if (held.length === 0) {
+            held.push(route);
+            return;
+          }
+          await route.continue();
+        },
+      );
       await pm.logsPage.openLogsWithQueryText(STREAM, "age = 'burst'", "15m");
       // The page may run on load; only a page that did not gets an explicit Run.
       const ranOnLoad = await expect
@@ -142,7 +124,8 @@ test.describe("Search re-runs after a tab switch and during a histogram load (#1
 
       const histogramB = page.waitForResponse(
         (r) =>
-          isHistogram(new URL(r.url())) && r.request() !== held[0].request(),
+          pm.logsPage.isHistogramUrl(new URL(r.url())) &&
+          r.request() !== held[0].request(),
         { timeout: 30000 },
       );
       const sent = pm.logsPage.trackSearchRequests({ stream: STREAM });

@@ -9,6 +9,8 @@ const {
   ingestRows,
   waitForSearchable,
   deleteStreamOrFail,
+  serviceCountRows,
+  chartTotal,
 } = require("../../utils/auto-run-helpers.js");
 const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
 
@@ -17,30 +19,10 @@ const STREAM = `e2e_16987_viz_${Math.random().toString(36).slice(2, 8)}`;
 const COUNTS = { api: 200, web: 150, db: 130, auth: 100 };
 const MINUTE_US = 60e6;
 
-function seedRows() {
-  const nowUs = Date.now() * 1000;
-  return Object.entries(COUNTS).flatMap(([service, count]) =>
-    Array.from({ length: count }, (_, i) => ({
-      _timestamp: nowUs - (5 + (i % 40)) * MINUTE_US,
-      service,
-    })),
-  );
-}
-
-const chartTotal = (hits) =>
-  hits.reduce(
-    (sum, hit) =>
-      sum +
-      Object.values(hit)
-        .filter((v) => typeof v === "number")
-        .reduce((a, b) => a + b, 0),
-    0,
-  );
-
 // The toolbar's "Visualize" tab is the Build page; the timechart tab behind timechart_enabled is off by default.
 test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)", () => {
   test.describe.configure({ mode: "serial" });
-  const rows = seedRows();
+  const rows = serviceCountRows(COUNTS);
   let pm;
 
   test.beforeAll(async ({ request }) => {

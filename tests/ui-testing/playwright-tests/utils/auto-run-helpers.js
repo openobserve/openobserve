@@ -155,9 +155,63 @@ async function deleteStreamOrFail(request, org, stream, type = "logs") {
   }
 }
 
+function rerunWindowRows({ recent, older, errors, infos }) {
+  const nowUs = Date.now() * 1000;
+  const rows = [];
+  for (let i = 0; i < recent; i++)
+    rows.push({ _timestamp: nowUs - (0.5 + i * 0.25) * MINUTE_US, age: 'recent', level: 'info' });
+  for (let i = 0; i < older; i++)
+    rows.push({ _timestamp: nowUs - (20 + i * 0.5) * MINUTE_US, age: 'older', level: 'info' });
+  for (let i = 0; i < errors + infos; i++)
+    rows.push({
+      _timestamp: nowUs - (0.25 + (i % 10) * 0.2) * MINUTE_US - i * 1000,
+      age: 'burst',
+      level: i < errors ? 'error' : 'warn',
+    });
+  return rows;
+}
+
+function serviceCountRows(counts) {
+  const nowUs = Date.now() * 1000;
+  return Object.entries(counts).flatMap(([service, count]) =>
+    Array.from({ length: count }, (_, i) => ({ _timestamp: nowUs - (5 + (i % 40)) * MINUTE_US, service })),
+  );
+}
+
+function serviceStatusRows(counts, status) {
+  const nowUs = Date.now() * 1000;
+  const rows = [];
+  for (const [service, count] of Object.entries(counts)) {
+    for (let i = 0; i < count; i++) {
+      rows.push({
+        _timestamp: nowUs - 60e6 - rows.length * 1000,
+        service,
+        status: status[service],
+        message: `request from ${service} status ${status[service]}`,
+      });
+    }
+  }
+  return rows;
+}
+
+function chartTotal(hits) {
+  return hits.reduce(
+    (sum, hit) =>
+      sum +
+      Object.values(hit)
+        .filter((v) => typeof v === 'number')
+        .reduce((a, b) => a + b, 0),
+    0,
+  );
+}
+
 module.exports = {
   MINUTE_US,
   deleteStreamOrFail,
+  rerunWindowRows,
+  serviceCountRows,
+  serviceStatusRows,
+  chartTotal,
   classifySearch,
   trackSearches,
   ingestRows,

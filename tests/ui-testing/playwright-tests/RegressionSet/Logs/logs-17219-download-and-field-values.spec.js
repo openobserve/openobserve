@@ -9,6 +9,7 @@ const {
   ingestRows,
   waitForSearchable,
   deleteStreamOrFail,
+  serviceStatusRows,
 } = require("../../utils/auto-run-helpers.js");
 const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
 const {
@@ -25,26 +26,10 @@ const PARTIAL_REASON =
 // The phrase holds the field names "api" and "status", which must stay inside the literal.
 const LITERAL_FILTER = "message LIKE '%from api status 500%'";
 
-function seedRows() {
-  const nowUs = Date.now() * 1000;
-  const rows = [];
-  for (const [service, count] of Object.entries(COUNTS)) {
-    for (let i = 0; i < count; i++) {
-      rows.push({
-        _timestamp: nowUs - 60e6 - rows.length * 1000,
-        service,
-        status: STATUS[service],
-        message: `request from ${service} status ${STATUS[service]}`,
-      });
-    }
-  }
-  return rows;
-}
-
 test.describe("Logs download and field values (#17219)", () => {
   // Both tests read the one stream that beforeAll seeds.
   test.describe.configure({ mode: "serial" });
-  const rows = seedRows();
+  const rows = serviceStatusRows(COUNTS, STATUS);
   let pm;
   let downloadDir;
 
