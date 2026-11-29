@@ -133,6 +133,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
       <template #empty>
         <OEmptyState
+          size="hero"
           preset="no-ai-toolsets"
           :title="view.filterQuery ? undefined : t('assistant.toolsets.emptyTitle')"
           :description="view.filterQuery ? undefined : t('assistant.toolsets.empty')"

@@ -35308,6 +35308,7 @@
       },
       "done": "Done",
       "empty": "No @:{'brand.autobot'} actions in this period.",
+      "emptyDescription": "Widen the time range or clear the filters to see older actions.",
       "failed": "Failed: {cause}",
       "failedPlain": "Failed",
       "loadFailed": "Activity could not be loaded.",
@@ -36401,7 +36402,6 @@
     },
     "grants": {
       "always": "Always",
-      "alwaysAsk": "Deletes and billing, IAM and retention changes always ask.",
       "browserEmpty": "This browser keeps no standing approvals.",
       "columns": {
         "actions": "Actions",
@@ -36410,7 +36410,8 @@
         "scope": "Scope",
         "tool": "Tool or operation"
       },
-      "empty": "No standing approvals",
+      "empty": "No saved approvals",
+      "emptyDescription": "Tools you approve with \"Always for …\" in chat show here. Deletes, billing, IAM and retention always ask.",
       "loadFailed": "Standing approvals could not be loaded.",
       "openChat": "Open chat",
       "revoke": "Revoke",

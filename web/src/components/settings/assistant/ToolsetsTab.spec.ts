@@ -17,6 +17,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fakeAssistant } from "@/components/ai-assistant/__tests__/fakeAssistant";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import aiToolsets from "@/services/ai_toolsets";
 import assistant from "@/services/assistant";
 import assistantSettings from "@/services/assistant_settings";
@@ -136,6 +137,16 @@ describe("ToolsetsTab", () => {
     expect(w.find('[data-test="ai-toolsets-health-unsupported"]').exists()).toBe(true);
     expect(w.find('[data-test="ai-toolset-pagerduty-enabled"]').exists()).toBe(false);
     expect(w.find('[data-test="ai-toolset-pagerduty-test"]').exists()).toBe(false);
+  });
+
+  it("shows an empty list at the size every Settings list uses", async () => {
+    const { w } = await mountTab([], { features: { ai_toolsets: "enabled" } });
+    wrapper = w;
+    await vi.waitFor(() => expect(w.findComponent(OEmptyState).exists()).toBe(true));
+    expect(w.getComponent(OEmptyState).props()).toMatchObject({
+      size: "hero",
+      preset: "no-ai-toolsets",
+    });
   });
 
   it("keeps the footer to the pager, like every other list", async () => {

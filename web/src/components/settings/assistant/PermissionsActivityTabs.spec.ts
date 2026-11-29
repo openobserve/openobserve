@@ -17,6 +17,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fakeAssistant } from "@/components/ai-assistant/__tests__/fakeAssistant";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import assistantSettings from "@/services/assistant_settings";
 
 import ActivityTab from "./ActivityTab.vue";
@@ -115,6 +116,21 @@ describe("PermissionsTab", () => {
     expect(w.find('[data-test="settings-assistant-grants-unsupported"]').exists()).toBe(false);
   });
 
+  it("puts refresh at the end of the toolbar and says what always asks in the empty state", async () => {
+    vi.mocked(assistantSettings.grants).mockResolvedValue([]);
+    const w = (wrapper = await mountTab(PermissionsTab));
+    const toolbar = w.get('[data-test="o2-table-toolbar"]');
+    expect(toolbar.find(".flex-1").exists()).toBe(true);
+    expect(toolbar.find('[data-test="settings-assistant-grants-refresh-btn"]').exists()).toBe(true);
+    const empty = w.getComponent(OEmptyState);
+    expect(empty.props()).toMatchObject({ size: "hero", illustration: "box" });
+    expect(empty.text()).toContain(
+      'Tools you approve with "Always for …" in chat show here. Deletes, billing, IAM and retention always ask.',
+    );
+    expect(empty.text()).toContain("No saved approvals");
+    expect(w.text().match(/always ask/g)).toHaveLength(1);
+  });
+
   it("revokes without a confirm and toasts what happens next", async () => {
     vi.mocked(assistantSettings.grants).mockResolvedValue([GRANT]);
     vi.mocked(assistantSettings.revokeGrant).mockResolvedValue();
@@ -134,6 +150,22 @@ describe("PermissionsTab", () => {
 });
 
 describe("ActivityTab", () => {
+  it("explains an empty period, with refresh in the filter row", async () => {
+    vi.mocked(assistantSettings.activity).mockResolvedValue({ rows: [] });
+    const w = (wrapper = await mountTab(ActivityTab));
+    const toolbar = w.get('[data-test="o2-table-toolbar"]');
+    expect(toolbar.find('[data-test="settings-assistant-activity-refresh-btn"]').exists()).toBe(
+      true,
+    );
+    expect(w.getComponent(OEmptyState).props()).toMatchObject({
+      size: "hero",
+      illustration: "box",
+    });
+    expect(w.get('[data-test="settings-assistant-activity-empty"]').text()).toContain(
+      "Widen the time range or clear the filters to see older actions.",
+    );
+  });
+
   it("fabricates nothing without the activity API", async () => {
     vi.mocked(assistantSettings.activity).mockResolvedValue(null);
     const w = (wrapper = await mountTab(ActivityTab));

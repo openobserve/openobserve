@@ -19,7 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <h2 class="sr-only">{{ t("assistant.settings.tabs.activity") }}</h2>
     <OEmptyState
       v-if="state === 'ready' && activity.data.value === null"
-      size="block"
+      size="hero"
       illustration="box"
       :title="t('assistant.activity.unsupported')"
       :secondary-action-label="page.isMetaOrg.value ? t('assistant.activity.openAudit') : undefined"
@@ -96,7 +96,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
       </template>
       <template #empty>
-        <OEmptyState size="compact" :title="t('assistant.activity.empty')" hide-action />
+        <OEmptyState
+          size="hero"
+          illustration="box"
+          :title="t('assistant.activity.empty')"
+          :description="t('assistant.activity.emptyDescription')"
+          hide-action
+          data-test="settings-assistant-activity-empty"
+        />
       </template>
       <template #cell-at="{ row }">
         <OTimeCell :value="row.at" mode="relative" />

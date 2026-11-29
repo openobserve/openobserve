@@ -20,6 +20,7 @@ import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
 import aiMemory from "@/services/ai_memory";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import AiMemory from "./AiMemory.vue";
 
 vi.mock("@/services/ai_memory", () => ({
@@ -475,6 +476,10 @@ describe("AiMemory page", () => {
     const w = await mountPage();
     await openHistory(w);
     expect(w.find('[data-test="ai-memory-history-drawer"]').text()).toContain("No history yet");
+    const empty = w
+      .findAllComponents(OEmptyState)
+      .find((c) => c.props("title") === "No history yet");
+    expect(empty?.props()).toMatchObject({ size: "hero", illustration: "box" });
   });
 
   it("shows an error with Retry in the history drawer", async () => {
