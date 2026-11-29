@@ -264,6 +264,9 @@ export function analyzeTracesSql(sql: string, parser: any): TracesSqlInfo {
       : target?.kind === "quoted"
         ? target.text.slice(1, -1).replaceAll('""', '"')
         : null;
+  const fromCte =
+    stream !== null &&
+    cteHeads(top, selectIdx).some((head) => head.name.toLowerCase() === stream.toLowerCase());
 
   const groupBy = top.some(
     (tok, i) => afterFrom(i) && isKeyword(tok, "group") && isKeyword(top[i + 1], "by"),
@@ -307,17 +310,19 @@ export function analyzeTracesSql(sql: string, parser: any): TracesSqlInfo {
     qualify: hasTop("qualify"),
     withClause,
     fromSubquery,
-    fromCte:
-      stream !== null &&
-      cteHeads(top, selectIdx).some((head) => head.name.toLowerCase() === stream.toLowerCase()),
+    fromCte,
     explain,
     selectNames,
-    notDurationNames: selectNamesOf(
-      columns.filter(
-        (col) =>
-          col?.expr?.type !== "column_ref" && !readsAnyColumn(col?.expr, TIME_SOURCE_COLUMNS),
-      ),
-    ),
+    // Over a subquery or CTE the outer columns are derived, so whether they hold a time is unknown.
+    notDurationNames:
+      fromSubquery || fromCte
+        ? []
+        : selectNamesOf(
+            columns.filter(
+              (col) =>
+                col?.expr?.type !== "column_ref" && !readsAnyColumn(col?.expr, TIME_SOURCE_COLUMNS),
+            ),
+          ),
     selectExplicit: !selectAll && columns.length > 0 && selectNames.length === columns.length,
   };
 }

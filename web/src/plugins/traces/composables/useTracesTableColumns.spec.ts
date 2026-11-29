@@ -754,6 +754,15 @@ describe("useTracesTableColumns", () => {
         expect(format.p95?.(2500)).toBe("2.50ms");
       });
 
+      it("shows an aggregate over a subquery or CTE duration as time", () => {
+        const inner = `SELECT service_name, approx_percentile_cont(duration, 0.95) AS p95 FROM "s" GROUP BY 1`;
+        for (const sql of [
+          `SELECT max(p95) AS p95 FROM (${inner})`,
+          `WITH x AS (${inner}) SELECT max(p95) AS p95 FROM x`,
+        ])
+          expect(formatOf(sql, ["p95"]).p95?.(2500)).toBe("2.50ms");
+      });
+
       it("shows a count aliased duration as a plain number, whatever the alias case", () => {
         for (const alias of ["duration", "Duration"])
           expect(
