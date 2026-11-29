@@ -47,6 +47,8 @@ const props = defineProps<{
   rows: Record<string, string>[];
   /** Column order; the first row's keys when absent. */
   columns?: string[];
+  /** A readable name per column key; a key without one shows as itself. */
+  headers?: Record<string, I18nText>;
   label: I18nText;
   dataTest: string;
 }>();
@@ -65,7 +67,7 @@ const tableRows = computed(() =>
 const tableColumns = computed<OTableColumnDef[]>(() =>
   keys.value.map((key) => ({
     id: key,
-    header: raw(key),
+    header: props.headers?.[key] ?? raw(key),
     accessorFn: (row: Record<string, string>) => cellOf(key, row[key]),
     meta: { cellOverflowTooltip: true },
   })),

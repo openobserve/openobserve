@@ -15,6 +15,7 @@
 
 import type { ChatMessage, ContentBlock, NavigationAction, ToolCall } from "@/ts/interfaces/chat";
 import { UNAUTHORIZED_MESSAGE_KEY, isAuthError } from "@/utils/authErrors";
+import { previewOrRaw } from "@/utils/assistant/resultPreview";
 import { getDashboardEventType, type AiDashboardEvent } from "@/composables/useAiDashboardEvents";
 import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 
@@ -870,7 +871,7 @@ function typedToolResult(
   };
   const callArgs = boundedArgs(data.call_args);
   if (callArgs) result.callArgs = callArgs;
-  const bounded = boundedResult(data.response);
+  const bounded = boundedResult(previewOrRaw(String(data.tool ?? ""), data.response));
   if (bounded) result.result = bounded;
   const callId = boundedId(data.call_id);
   const typed = boundedQuery(data.query, callId);

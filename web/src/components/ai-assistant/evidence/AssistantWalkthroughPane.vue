@@ -14,11 +14,12 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
-  <!-- Below 1180 px the transcript keeps its width and the pane lies over it -->
   <aside
     :id="WALKTHROUGH_PANE_ID"
+    ref="root"
+    tabindex="-1"
     :aria-label="t('assistant.walkthrough.title')"
-    class="bg-surface-base border-border-default flex min-h-0 w-105 max-w-full shrink-0 flex-col border-s max-[73.75rem]:absolute max-[73.75rem]:inset-y-0 max-[73.75rem]:end-0 max-[73.75rem]:z-10 max-[73.75rem]:shadow-lg"
+    class="bg-surface-base border-border-default flex min-h-0 w-105 max-w-full shrink-0 flex-col border-s outline-none max-[73.75rem]:absolute max-[73.75rem]:inset-y-0 max-[73.75rem]:end-0 max-[73.75rem]:z-10 max-[73.75rem]:shadow-lg"
     data-test="assistant-walkthrough-pane"
   >
     <header class="border-border-subtle flex h-11 shrink-0 items-center gap-2 border-b ps-4 pe-2">
@@ -31,7 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :aria-label="t('assistant.walkthrough.close')"
         :class="TOUCH_TARGET_CLASS"
         data-test="assistant-walkthrough-close"
-        @click="emit('close')"
+        @click="requestClose"
       >
         <OIcon :name="assistantGlyph.close" size="sm" />
       </OButton>
@@ -87,6 +88,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     size="chip"
                     as="a"
                     :href="linkOf(step)!.href"
+                    :target="opensInNewTab ? '_blank' : undefined"
+                    :rel="opensInNewTab ? 'noopener noreferrer' : undefined"
+                    :aria-label="newTabLabel(linkOf(step)!)"
                     :icon-right="assistantGlyph.newTab"
                     :class="['shrink-0', TOUCH_TARGET_CLASS]"
                     :data-test="`assistant-walkthrough-open-${step.callId}`"
@@ -107,12 +111,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :text="step.query.text"
                     :language="step.query.language"
                     :label="titleOf(step)"
+                    wrap
                     :data-test="`assistant-walkthrough-query-${step.callId}`"
                   />
                   <AssistantResultTable
                     v-if="rowsOf(step).length"
                     :rows="rowsOf(step)"
                     :columns="step.result?.columns"
+                    :headers="
+                      step.result?.items?.length ? columnLabels(rowsOf(step), step) : undefined
+                    "
                     :label="t('assistant.evidence.resultsOf', { name: titleOf(step) })"
                     :data-test="`assistant-walkthrough-rows-${step.callId}`"
                   />
@@ -122,7 +130,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :data-test="`assistant-walkthrough-fields-${step.callId}`"
                   >
                     <template v-for="[name, value] in step.result.fields" :key="name">
-                      <dt class="text-text-secondary truncate">{{ name }}</dt>
+                      <dt class="text-text-secondary truncate">{{ fieldLabel(name) }}</dt>
                       <dd class="text-text-heading break-words">{{ value }}</dd>
                     </template>
                   </dl>
@@ -132,6 +140,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     size="chip"
                     as="a"
                     :href="showAllOf(step)!.href"
+                    :target="opensInNewTab ? '_blank' : undefined"
+                    :rel="opensInNewTab ? 'noopener noreferrer' : undefined"
+                    :aria-label="newTabLabel(showAllOf(step)!)"
                     :icon-right="assistantGlyph.newTab"
                     :class="['self-start', TOUCH_TARGET_CLASS]"
                     :data-test="`assistant-walkthrough-show-all-${step.callId}`"
@@ -154,7 +165,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, inject, ref, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
@@ -203,7 +214,32 @@ const OPEN_KEYS = {
   incident: "assistant.walkthrough.openIncident",
 } as const;
 
-const props = defineProps<{ entry: AssistantWalkthroughEntry }>();
+// Preview keys the app already names elsewhere; any other key shows as sent.
+const FIELD_LABELS = {
+  name: "common.name",
+  title: "alerts.title",
+  type: "common.type",
+  status: "common.status",
+  description: "common.description",
+  severity: "alerts.incidents.severity",
+  stream_type: "alerts.streamType",
+  stream_name: "alerts.streamName",
+  destinations: "alerts.destinationsLabel",
+  folder: "alerts.folder",
+  owner: "alerts.owner",
+  "stats.doc_num": "logStream.docNum",
+  "stats.storage_size": "logStream.storageSize",
+  "stats.compressed_size": "logStream.compressedSize",
+} as const;
+
+// The breakpoint below which the pane lies over the transcript (`max-[73.75rem]` above).
+const OVERLAY_QUERY = "(max-width: 73.75rem)";
+
+const props = defineProps<{
+  entry: AssistantWalkthroughEntry;
+  /** What the pane covers below the breakpoint; it is inert while covered. */
+  covers?: HTMLElement | null;
+}>();
 
 const emit = defineEmits<{ (e: "close"): void }>();
 
@@ -211,6 +247,9 @@ const { t } = useI18nTyped();
 const router = useRouter();
 const evidence = inject(assistantEvidenceHostKey, null);
 const expanded = ref<string[]>([]);
+const root = ref<HTMLElement | null>(null);
+const overlay = ref(false);
+let media: MediaQueryList | null = null;
 
 const turn = computed(() => props.entry.turn);
 const org = computed(() => turn.value?.org ?? "");
@@ -238,6 +277,68 @@ const ownOrg = computed(() => {
   return !own || !org.value || own === org.value;
 });
 const openable = computed(() => turn.value?.openable !== false && ownOrg.value);
+// Docked or with unsaved work the host opens links in a new tab, as the trail does.
+const opensInNewTab = computed(
+  () => !evidence || !turn.value?.sid || evidence.prefersNewTab() === true,
+);
+
+const syncOverlay = () => (overlay.value = !!media?.matches);
+
+watch(
+  [() => props.covers, overlay],
+  ([el, on], previous) => {
+    const before = previous?.[0];
+    if (before && before !== el) before.removeAttribute("inert");
+    el?.toggleAttribute("inert", on);
+  },
+  { immediate: true },
+);
+
+// A pane opened from its chip takes focus; one restored on a reload leaves it where it is.
+onMounted(() => {
+  media = typeof window.matchMedia === "function" ? window.matchMedia(OVERLAY_QUERY) : null;
+  media?.addEventListener("change", syncOverlay);
+  syncOverlay();
+  root.value?.addEventListener("keydown", onKeydown);
+  if (document.activeElement?.getAttribute("aria-controls") === WALKTHROUGH_PANE_ID)
+    root.value?.focus();
+});
+
+onBeforeUnmount(() => {
+  media?.removeEventListener("change", syncOverlay);
+  root.value?.removeEventListener("keydown", onKeydown);
+  props.covers?.removeAttribute("inert");
+});
+
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key !== "Escape") return;
+  event.stopPropagation();
+  requestClose();
+}
+
+function requestClose(): void {
+  const chip = document.querySelector<HTMLElement>(
+    `[aria-controls="${WALKTHROUGH_PANE_ID}"][aria-expanded="true"]`,
+  );
+  emit("close");
+  void nextTick(() => chip?.focus());
+}
+
+function fieldLabel(key: string): I18nText {
+  const label = FIELD_LABELS[key as keyof typeof FIELD_LABELS];
+  return label ? t(label) : raw(key);
+}
+
+function columnLabels(rows: Record<string, string>[], step: StepFacts): Record<string, I18nText> {
+  const keys = step.result?.columns?.length ? step.result.columns : Object.keys(rows[0] ?? {});
+  return Object.fromEntries(keys.map((key) => [key, fieldLabel(key)]));
+}
+
+function newTabLabel(link: PaneLink): I18nText | undefined {
+  return opensInNewTab.value
+    ? t("assistant.evidence.opensNewTab", { label: link.label })
+    : undefined;
+}
 
 function expandable(step: StepFacts): boolean {
   return !!(
@@ -270,7 +371,7 @@ function headOf(step: StepFacts): I18nText {
   const parts: I18nText[] = [];
   const result = step.result;
   if (step.query) {
-    parts.push(t("assistant.walkthrough.results"));
+    if (step.state === "done") parts.push(t("assistant.walkthrough.results"));
     if (step.rows !== null)
       parts.push(t("assistant.steps.rows", { count: formatCount(step.rows) }, step.rows));
     if (step.tookMs !== null) parts.push(raw(formatElapsed(step.tookMs)));
@@ -296,14 +397,16 @@ function hrefOf(route: RouteTarget): string {
 
 // The card's link opens what the step read: its query, the resource it named, or the list it came from.
 function linkOf(step: StepFacts): PaneLink | null {
-  if (!openable.value || step.state !== "done") return null;
+  if (!openable.value) return null;
   const query = step.query;
+  // A failed or interrupted query still opens, so the reader can fix it where it ran.
   if (query && (query.language === "sql" || query.language === "promql")) {
     const explorer = explorerOf(query);
     const route = explorerTarget(query, explorer, String(Date.now()));
     const label = t("assistant.query.open", { explorer: explorerLabel(explorer, t) });
     return { label, href: hrefOf(route), route, explorer: true };
   }
+  if (step.state !== "done") return null;
   const target = step.link ? buildNavigationRoute(step.link, org.value) : null;
   const kind = OBJECT_KINDS.find((name) => name === target?.kind);
   if (target && kind) {
@@ -317,7 +420,11 @@ function showAllOf(step: StepFacts): PaneLink | null {
   const result = step.result;
   if (!result?.items || result.total === undefined || result.total <= result.items.length)
     return null;
-  return listLink(step, t("assistant.walkthrough.showAll", { count: formatCount(result.total) }));
+  const all = listLink(
+    step,
+    t("assistant.walkthrough.showAll", { count: formatCount(result.total) }),
+  );
+  return all && all.href !== linkOf(step)?.href ? all : null;
 }
 
 function listLink(step: StepFacts, label: I18nText | null): PaneLink | null {
@@ -340,8 +447,15 @@ function listLink(step: StepFacts, label: I18nText | null): PaneLink | null {
 function onOpen(event: MouseEvent, step: StepFacts, link: PaneLink): void {
   const sid = turn.value?.sid;
   const modified = event.ctrlKey || event.metaKey || event.shiftKey || event.button === 1;
-  if (modified || !sid || !evidence) {
-    trackAssistant("ai_evidence_action", { action: "open_explorer", block_kind: "query" });
+  if (opensInNewTab.value || modified || !sid || !evidence) {
+    if (link.explorer && step.query)
+      trackAssistant("ai_evidence_action", {
+        action: "open_explorer",
+        block_kind: "query",
+        language: step.query.language,
+      });
+    else
+      trackAssistant("ai_navigation", { mode: "link_card", taken: true, blocked_unsaved: false });
     return;
   }
   event.preventDefault();

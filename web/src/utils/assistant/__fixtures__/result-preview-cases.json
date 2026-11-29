@@ -1,0 +1,175 @@
+[
+  {
+    "name": "a destination keeps its host but not its webhook path or token",
+    "tool": "GetDestination",
+    "body": {
+      "name": "sre-slack",
+      "type": "http",
+      "url": "https://hooks.slack.com/services/T0AAA/B0BBB/abcdefXYZ123",
+      "method": "post",
+      "skip_tls_verify": false,
+      "headers": {
+        "Authorization": "Bearer abc"
+      },
+      "template": "slack",
+      "api_token": "tok-123",
+      "destination_id": "dst1"
+    },
+    "preview": {
+      "fields": [
+        ["name", "sre-slack"],
+        ["type", "http"],
+        ["url", "https://hooks.slack.com/[redacted]"],
+        ["method", "post"],
+        ["skip_tls_verify", false],
+        ["template", "slack"],
+        ["api_token", "[redacted]"],
+        ["destination_id", "dst1"]
+      ],
+      "name": "sre-slack",
+      "destination_id": "dst1"
+    }
+  },
+  {
+    "name": "a listing masks secret columns and URL credentials",
+    "tool": "ListUsers",
+    "body": {
+      "data": [
+        {
+          "email": "a@x.io",
+          "password": "p1",
+          "role": "admin",
+          "config": {
+            "token": "t",
+            "url": "https://u:pw@db.example.com/x?k=1"
+          }
+        },
+        {
+          "email": "b@x.io",
+          "password": "",
+          "role": "viewer"
+        }
+      ]
+    },
+    "preview": {
+      "columns": ["email", "password", "role", "config.token", "config.url"],
+      "items": [
+        {
+          "email": "a@x.io",
+          "password": "[redacted]",
+          "role": "admin",
+          "config.token": "[redacted]",
+          "config.url": "https://db.example.com/[redacted]"
+        },
+        {
+          "email": "b@x.io",
+          "password": "",
+          "role": "viewer"
+        }
+      ],
+      "total": 2
+    }
+  },
+  {
+    "name": "at most 8 ids are lifted and a secret-named id never is",
+    "tool": "GetThing",
+    "body": {
+      "id": "i0",
+      "secret_id": "s9",
+      "a_id": "1",
+      "b_id": "2",
+      "c_id": "3",
+      "d_id": "4",
+      "e_id": "5",
+      "f_id": "6",
+      "g_id": "7",
+      "h_id": "8",
+      "i_id": "9"
+    },
+    "preview": {
+      "fields": [
+        ["id", "i0"],
+        ["secret_id", "[redacted]"],
+        ["a_id", "1"],
+        ["b_id", "2"],
+        ["c_id", "3"],
+        ["d_id", "4"],
+        ["e_id", "5"],
+        ["f_id", "6"],
+        ["g_id", "7"],
+        ["h_id", "8"],
+        ["i_id", "9"]
+      ],
+      "id": "i0",
+      "a_id": "1",
+      "b_id": "2",
+      "c_id": "3",
+      "d_id": "4",
+      "e_id": "5",
+      "f_id": "6",
+      "g_id": "7"
+    }
+  },
+  {
+    "name": "redaction runs before bounding, and long keys are cut",
+    "tool": "GetReport",
+    "body": {
+      "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx sk-abcdefghijklmnopqrstuvwx",
+      "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk_id": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+      "note": "sent Authorization: Bearer abc.def to the hook"
+    },
+    "preview": {
+      "fields": [
+        [
+          "title",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx [redacted"
+        ],
+        [
+          "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+        ],
+        ["note", "sent Authorization: [redacted] to the hook"]
+      ],
+      "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+    }
+  },
+  {
+    "name": "a bare list of strings is redacted per row",
+    "tool": "listValues",
+    "body": ["a", "Bearer abcdef123456"],
+    "preview": {
+      "columns": ["value"],
+      "items": [
+        {
+          "value": "a"
+        },
+        {
+          "value": "Bearer [redacted]"
+        }
+      ],
+      "total": 2
+    }
+  },
+  {
+    "name": "a joined list of strings under a secret key is masked whole",
+    "tool": "GetServiceAccount",
+    "body": {
+      "name": "ci",
+      "tokens": ["t1", "t2"],
+      "roles": ["admin", "editor"],
+      "user_id": 42,
+      "enabled": true
+    },
+    "preview": {
+      "fields": [
+        ["name", "ci"],
+        ["enabled", true],
+        ["tokens", "[redacted]"],
+        ["roles", "admin, editor"],
+        ["user_id", 42]
+      ],
+      "name": "ci",
+      "user_id": 42
+    }
+  }
+]

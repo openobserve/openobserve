@@ -132,6 +132,59 @@
    "type": "message.updated.2",
    "data": {
     "message": {
+     "id": "msg_a2b",
+     "time": {
+      "created": 1794478476487,
+      "completed": 1794478477386
+     },
+     "type": "assistant",
+     "agent": "build",
+     "model": {
+      "id": "m",
+      "providerID": "p",
+      "variant": "none"
+     },
+     "content": [
+      {
+       "type": "tool",
+       "id": "call_destination",
+       "name": "o2_GetDestination",
+       "executed": false,
+       "state": {
+        "status": "completed",
+        "input": {
+         "org_id": "default",
+         "name": "sre-slack",
+         "_o2_session": "ses_x"
+        },
+        "content": [
+         {
+          "type": "text",
+          "text": "{\"name\": \"sre-slack\", \"type\": \"http\", \"url\": \"https://hooks.slack.com/services/T0AAA/B0BBB/abcdefXYZ123\", \"method\": \"post\", \"skip_tls_verify\": false, \"headers\": {\"Authorization\": \"Bearer abc\"}, \"template\": \"slack\", \"api_token\": \"tok-123\"}"
+         }
+        ],
+        "metadata": {
+         "truncated": false
+        }
+       },
+       "time": {
+        "created": 1794478476282,
+        "ran": 1794478476464,
+        "completed": 1794478476470
+       }
+      }
+     ],
+     "finish": "tool-calls"
+    }
+   }
+  },
+  {
+   "id": "evt_4",
+   "aggregateID": "ses_walkthrough",
+   "seq": 4,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
      "id": "msg_a3",
      "time": {
       "created": 1794478475101,
@@ -155,9 +208,9 @@
    }
   },
   {
-   "id": "evt_4",
+   "id": "evt_5",
    "aggregateID": "ses_walkthrough",
-   "seq": 4,
+   "seq": 5,
    "type": "message.updated.2",
    "data": {
     "message": {
@@ -369,6 +422,60 @@
       "call_id": "call_alert"
      },
      {
+      "type": "tool_call",
+      "tool": "GetDestination",
+      "message": "Executing GetDestination",
+      "context": {
+       "org_id": "default",
+       "name": "sre-slack"
+      },
+      "call_id": "call_destination"
+     },
+     {
+      "type": "tool_result",
+      "tool": "GetDestination",
+      "success": true,
+      "message": "GetDestination completed successfully",
+      "response": {
+       "fields": [
+        [
+         "name",
+         "sre-slack"
+        ],
+        [
+         "type",
+         "http"
+        ],
+        [
+         "url",
+         "https://hooks.slack.com/[redacted]"
+        ],
+        [
+         "method",
+         "post"
+        ],
+        [
+         "skip_tls_verify",
+         false
+        ],
+        [
+         "template",
+         "slack"
+        ],
+        [
+         "api_token",
+         "[redacted]"
+        ]
+       ],
+       "name": "sre-slack"
+      },
+      "call_args": {
+       "org_id": "default",
+       "name": "sre-slack"
+      },
+      "call_id": "call_destination"
+     },
+     {
       "type": "message_delta",
       "content": "The alert "
      },
@@ -383,10 +490,10 @@
     "error": null,
     "error_code": null,
     "first_seq": 0,
-    "last_seq": 4
+    "last_seq": 5
    }
   ],
   "title": null,
-  "last_seq": 4
+  "last_seq": 5
  }
 }

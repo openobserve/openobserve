@@ -1144,7 +1144,7 @@
       },
       "error": {
        "name": "Weird",
-       "detail": "ü"
+       "detail": "\u00fc"
       }
      },
      "callID": "call_prt_t23"
@@ -1191,7 +1191,7 @@
        "id": "e"
       },
       "error": {
-       "detail": "ü ☃"
+       "detail": "\u00fc \u2603"
       }
      },
      "callID": "call_prt_t24"

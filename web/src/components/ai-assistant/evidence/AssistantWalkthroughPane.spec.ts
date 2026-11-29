@@ -19,9 +19,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage, ContentBlock } from "@/ts/interfaces/chat";
 import { raw } from "@/types/i18n";
 
+import { trackAssistant } from "@/services/assistantAnalytics";
+
 import { fakeEvidence } from "../__tests__/fakeEvidence";
 import { fakeRouter } from "../__tests__/fakeAssistant";
 import AssistantWalkthroughPane from "./AssistantWalkthroughPane.vue";
+
+vi.mock("@/services/assistantAnalytics", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/assistantAnalytics")>()),
+  trackAssistant: vi.fn(),
+}));
 
 vi.mock("@/components/QueryEditor.vue", () => ({
   default: { props: ["query"], template: "<pre>{{ query }}</pre>" },
@@ -59,6 +66,7 @@ const blocks: ContentBlock[] = [
       fields: [
         ["name", "checkout-5xx"],
         ["stream_name", "default"],
+        ["x_custom", "kept"],
       ],
     },
     navigationAction: {
@@ -71,6 +79,16 @@ const blocks: ContentBlock[] = [
   { type: "tool_call", tool: "SearchTraces", call_id: "c4", stepState: "running" },
 ];
 
+const failedQuery: ContentBlock = {
+  type: "tool_call",
+  tool: "SearchSQL",
+  call_id: "c5",
+  stepState: "failed",
+  success: false,
+  resultMessage: "Search field not found: service",
+  callArgs: { stream_name: "default", sql: SQL, start_time: FROM * 1000, end_time: TO * 1000 },
+};
+
 const message = (list: ContentBlock[]): ChatMessage => ({
   role: "assistant",
   content: raw(""),
@@ -80,10 +98,14 @@ const message = (list: ContentBlock[]): ChatMessage => ({
 const blank = { render: () => null };
 
 describe("AssistantWalkthroughPane", () => {
-  afterEach(() => (document.body.innerHTML = ""));
+  afterEach(() => {
+    document.body.innerHTML = "";
+    vi.mocked(trackAssistant).mockClear();
+  });
 
-  const mountPane = (list: ContentBlock[], turn: Record<string, unknown> = {}) => {
+  const mountPane = (list: ContentBlock[], turn: Record<string, unknown> = {}, newTab = false) => {
     const evidence = fakeEvidence();
+    evidence.host.prefersNewTab.mockReturnValue(newTab);
     const wrapper = mount(AssistantWalkthroughPane, {
       props: { entry: { message: message(list), turn: evidence.turn(turn), live: false } },
       attachTo: document.body,
@@ -125,21 +147,101 @@ describe("AssistantWalkthroughPane", () => {
     ]);
   });
 
-  it("shows a list step's first rows and a Show all that opens the list page", async () => {
+  it("shows a list step's first rows under the app's column names, with one link to the list page", async () => {
     const { wrapper, host, sid } = mountPane(blocks);
     await open(wrapper, "c1");
     const card = wrapper.get('[data-test="assistant-walkthrough-card-c1"]');
     expect(card.text()).toContain("42 streams");
     expect(card.findAll("tbody tr")).toHaveLength(10);
-    const all = wrapper.get('[data-test="assistant-walkthrough-show-all-c1"]');
-    expect(all.text()).toBe("Show all 42");
-    expect(all.attributes("href")).toContain("/streams");
-    await all.trigger("click");
+    expect(card.findAll("th").map((th) => th.text())).toEqual(["Name", "Stream Type"]);
+    expect(wrapper.find('[data-test="assistant-walkthrough-show-all-c1"]').exists()).toBe(false);
+    const link = wrapper.get('[data-test="assistant-walkthrough-open-c1"]');
+    expect(link.text()).toBe("Open in Streams");
+    expect(link.attributes("href")).toContain("/streams");
+    await link.trigger("click");
     expect(host.dispatch).toHaveBeenCalledWith(sid, {
       kind: "navigate",
       target: { name: "logstreams", query: { org_identifier: "default" } },
-      label: "Show all 42",
+      label: "Open in Streams",
     });
+  });
+
+  it("keeps Open on a failed query step, as the trail does", async () => {
+    const { wrapper } = mountPane([failedQuery]);
+    await open(wrapper, "c5");
+    expect(wrapper.get('[data-test="assistant-walkthrough-open-c5"]').text()).toBe("Open in Logs");
+    expect(wrapper.get('[data-test="assistant-walkthrough-card-c5"]').text()).not.toContain(
+      "Results",
+    );
+  });
+
+  it("opens in a new tab where the host prefers it, and tracks each link by its kind", async () => {
+    const { wrapper, host } = mountPane(blocks, {}, true);
+    await open(wrapper, "c2");
+    await open(wrapper, "c3");
+    const query = wrapper.get('[data-test="assistant-walkthrough-open-c2"]');
+    expect(query.attributes("target")).toBe("_blank");
+    expect(query.attributes("rel")).toBe("noopener noreferrer");
+    await query.trigger("click");
+    await wrapper.get('[data-test="assistant-walkthrough-open-c3"]').trigger("click");
+    expect(host.dispatch).not.toHaveBeenCalled();
+    expect(vi.mocked(trackAssistant).mock.calls).toEqual([
+      ["ai_evidence_action", { action: "open_explorer", block_kind: "query", language: "sql" }],
+      ["ai_navigation", { mode: "link_card", taken: true, blocked_unsaved: false }],
+    ]);
+  });
+
+  it("wraps a query's text instead of clipping it", async () => {
+    const { wrapper } = mountPane(blocks);
+    await open(wrapper, "c2");
+    const query = wrapper.get('[data-test="assistant-walkthrough-query-c2"]');
+    expect(query.find("pre").classes()).toContain("o2-code-pre--wrap");
+  });
+
+  it("moves focus in when opened from its chip, closes on Escape and gives focus back", async () => {
+    const chip = document.createElement("button");
+    chip.setAttribute("aria-controls", "assistant-walkthrough-pane");
+    chip.setAttribute("aria-expanded", "true");
+    document.body.append(chip);
+    chip.focus();
+    const { wrapper } = mountPane(blocks);
+    await flushPromises();
+    expect(wrapper.element.contains(document.activeElement)).toBe(true);
+    await wrapper.trigger("keydown", { key: "Escape" });
+    await flushPromises();
+    expect(wrapper.emitted("close")).toHaveLength(1);
+    expect(document.activeElement).toBe(chip);
+  });
+
+  it("leaves focus where it is when it reopens on a reload", async () => {
+    const { wrapper } = mountPane(blocks);
+    await flushPromises();
+    expect(wrapper.element.contains(document.activeElement)).toBe(false);
+  });
+
+  it("makes the transcript it covers inert while it lies over it", async () => {
+    const media = vi.fn(() => ({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    vi.stubGlobal("matchMedia", media);
+    const covered = document.createElement("div");
+    document.body.append(covered);
+    const evidence = fakeEvidence();
+    const wrapper = mount(AssistantWalkthroughPane, {
+      props: {
+        entry: { message: message(blocks), turn: evidence.turn({}), live: false },
+        covers: covered,
+      },
+      attachTo: document.body,
+      global: { plugins: [fakeRouter([])], provide: evidence.provide },
+    });
+    await flushPromises();
+    expect(covered.hasAttribute("inert")).toBe(true);
+    wrapper.unmount();
+    expect(covered.hasAttribute("inert")).toBe(false);
+    vi.unstubAllGlobals();
   });
 
   it("shows a query step's text, rows and the Open in Logs the trail offers", async () => {
@@ -161,7 +263,11 @@ describe("AssistantWalkthroughPane", () => {
     const { wrapper } = mountPane(blocks);
     await open(wrapper, "c3");
     const fields = wrapper.get('[data-test="assistant-walkthrough-fields-c3"]');
-    expect(fields.text()).toContain("stream_name");
+    expect(fields.findAll("dt").map((dt) => dt.text())).toEqual([
+      "Name",
+      "Stream Name",
+      "x_custom",
+    ]);
     const link = wrapper.get('[data-test="assistant-walkthrough-open-c3"]');
     expect(link.text()).toBe("Open alert");
     expect(link.attributes("href")).toContain("/alerts/a1");

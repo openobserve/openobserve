@@ -24,7 +24,7 @@ use config::{
     meta::oncall::confidence::strip_call_ref,
     utils::{
         json::{Map, Value, json},
-        redact::redact_internal_details,
+        redact::{REDACTED, redact_internal_details, redact_secrets},
     },
 };
 use o2_enterprise::enterprise::ai::chat::batcher::DurableEvent;
@@ -84,6 +84,8 @@ const PREVIEW_MAX_ITEMS: usize = 10;
 const PREVIEW_MAX_COLUMNS: usize = 6;
 const PREVIEW_MAX_FIELDS: usize = 12;
 const PREVIEW_MAX_CHARS: usize = 200;
+const PREVIEW_MAX_IDS: usize = 8;
+const PREVIEW_MAX_KEY_CHARS: usize = 64;
 const PREVIEW_LIST_KEYS: [&str; 8] = [
     "list",
     "data",
@@ -332,6 +334,21 @@ static PREVIEW_LISTING_TOOL: LazyLock<Regex> = LazyLock::new(|| {
 // The web builds a resource's link from these, so an object preview keeps them beside its fields.
 static PREVIEW_ID_KEY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(id|name|folder|.+_id|.+Id)$").expect("valid preview id key"));
+// The web redactor's secret keys, plus webhook and passcode fields, which are credentials whatever
+// they hold.
+static PREVIEW_SECRET_KEY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)token|secret|passw(or)?d|pwd|authorization|api[-_]?key|cookie|credential|private[-_]?key|webhook|passcode",
+    )
+    .expect("valid preview secret key")
+});
+// A webhook's secret is its path, so a URL under such a key keeps only its host.
+static PREVIEW_URL_KEY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)url|uri|endpoint|dsn").expect("valid preview url key"));
+static PREVIEW_URL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?is)^([a-z][a-z0-9+.-]*://)([^/?#@\s]*@)?([^/?#\s]*)(.*)$")
+        .expect("valid preview url")
+});
 static LEGACY_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^--- (.+?) (?:\(lines \d+-\d+\) )?---\n[\s\S]*?\n--- end ---$")
         .expect("valid legacy block")
@@ -2710,7 +2727,7 @@ fn list_preview(body: &Value, rows: &[Value]) -> Map<String, Value> {
 fn preview_row(row: &Value) -> Map<String, Value> {
     let mut out = Map::new();
     let Value::Object(map) = row else {
-        if let Some(value) = preview_cell(row) {
+        if let Some(value) = preview_cell("value", row) {
             out.insert("value".into(), value);
         }
         return out;
@@ -2721,13 +2738,13 @@ fn preview_row(row: &Value) -> Map<String, Value> {
             other => vec![("", other)],
         };
         for (inner, item) in nested {
-            if let Some(cell) = preview_cell(item) {
-                let name = if inner.is_empty() {
-                    key.clone()
-                } else {
-                    format!("{key}.{inner}")
-                };
-                out.insert(name, cell);
+            let name = if inner.is_empty() {
+                key.clone()
+            } else {
+                format!("{key}.{inner}")
+            };
+            if let Some(cell) = preview_cell(&name, item) {
+                out.insert(cut(&name, PREVIEW_MAX_KEY_CHARS), cell);
             }
         }
     }
@@ -2741,25 +2758,36 @@ fn object_preview(body: &Map<String, Value>) -> Map<String, Value> {
         .unwrap_or(body);
     let cells: Map<String, Value> = inner
         .iter()
-        .filter_map(|(key, value)| preview_cell(value).map(|cell| (key.clone(), cell)))
+        .filter_map(|(key, value)| preview_cell(key, value).map(|cell| (key.clone(), cell)))
         .collect();
     let fields = lead_first(cells.keys().cloned())
         .into_iter()
         .take(PREVIEW_MAX_FIELDS)
-        .map(|key| Value::Array(vec![Value::String(key.clone()), cells[&key].clone()]))
+        .map(|key| {
+            let name = Value::String(cut(&key, PREVIEW_MAX_KEY_CHARS));
+            Value::Array(vec![name, cells[&key].clone()])
+        })
         .collect();
     let mut out = Map::new();
     out.insert("fields".into(), Value::Array(fields));
+    let mut lifted: HashSet<String> = HashSet::new();
     for (key, value) in body.iter().chain(inner.iter()) {
-        if !PREVIEW_ID_KEY.is_match(key) {
+        let is_id = match value {
+            Value::String(_) => true,
+            Value::Number(n) => n.is_i64() || n.is_u64(),
+            _ => false,
+        };
+        if !is_id || !PREVIEW_ID_KEY.is_match(key) || PREVIEW_SECRET_KEY.is_match(key) {
             continue;
         }
-        let id = match value {
-            Value::String(text) => Value::String(text.chars().take(PREVIEW_MAX_CHARS).collect()),
-            Value::Number(n) if n.is_i64() || n.is_u64() => value.clone(),
-            _ => continue,
-        };
-        out.insert(key.clone(), id);
+        let name = cut(key, PREVIEW_MAX_KEY_CHARS);
+        if !lifted.contains(&name) && lifted.len() >= PREVIEW_MAX_IDS {
+            continue;
+        }
+        if let Some(id) = preview_cell(key, value) {
+            lifted.insert(name.clone());
+            out.insert(name, id);
+        }
     }
     out
 }
@@ -2784,25 +2812,45 @@ fn lead_first(keys: impl Iterator<Item = String>) -> Vec<String> {
     ordered
 }
 
-/// A scalar bounded for display; a list of strings joins; anything nested is `None`.
-fn preview_cell(value: &Value) -> Option<Value> {
-    match value {
-        Value::String(text) => Some(Value::String(
-            text.chars().take(PREVIEW_MAX_CHARS).collect(),
-        )),
-        Value::Null | Value::Bool(_) | Value::Number(_) => Some(value.clone()),
-        Value::Array(items) if !items.is_empty() && items.iter().all(Value::is_string) => {
-            let joined = items
-                .iter()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join(", ");
-            Some(Value::String(
-                joined.chars().take(PREVIEW_MAX_CHARS).collect(),
-            ))
-        }
-        _ => None,
+/// A scalar redacted, then bounded for display; a list of strings joins; anything nested is `None`.
+fn preview_cell(key: &str, value: &Value) -> Option<Value> {
+    let text = match value {
+        Value::String(text) => text.clone(),
+        Value::Null | Value::Bool(_) | Value::Number(_) => return Some(value.clone()),
+        Value::Array(items) if !items.is_empty() && items.iter().all(Value::is_string) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", "),
+        _ => return None,
+    };
+    Some(Value::String(cut(
+        &redact_preview_text(key, &text),
+        PREVIEW_MAX_CHARS,
+    )))
+}
+
+fn redact_preview_text(key: &str, text: &str) -> String {
+    if !text.is_empty() && PREVIEW_SECRET_KEY.is_match(key) {
+        return REDACTED.to_string();
     }
+    let Some(url) = PREVIEW_URL.captures(text) else {
+        return redact_secrets(text);
+    };
+    let tail = &url[4];
+    if !PREVIEW_URL_KEY.is_match(key) && url.get(2).is_none() && !tail.contains('?') {
+        return redact_secrets(text);
+    }
+    let path = if tail.is_empty() || tail == "/" {
+        String::new()
+    } else {
+        format!("/{REDACTED}")
+    };
+    redact_secrets(&format!("{}{}{path}", &url[1], &url[3]))
+}
+
+fn cut(text: &str, max: usize) -> String {
+    text.chars().take(max).collect()
 }
 
 /// The response body inside an MCP content wrapper; `Null` when there is none.
@@ -3613,6 +3661,26 @@ mod tests {
             "SELECT * FROM logs WHERE message = 'error'"
         ));
         assert!(!query_ran(&ran(r#"up{job="a  b"}"#), r#"up{job="a b"}"#));
+    }
+
+    // o2-ai's tool_formatting and the web client read the same cases.
+    const PREVIEW_CASES: &str =
+        include_str!("../../../../web/src/utils/assistant/__fixtures__/result-preview-cases.json");
+
+    #[test]
+    fn result_previews_match_the_shared_cases() {
+        let cases: Vec<Value> = config::utils::json::from_str(PREVIEW_CASES).unwrap();
+        assert!(cases.len() >= 6);
+        for case in cases {
+            let tool = case["tool"].as_str().unwrap();
+            let preview = preview_response(tool, &Map::new(), case["body"].clone());
+            assert_eq!(
+                preview.map(Value::Object).unwrap_or(Value::Null),
+                case["preview"],
+                "{}",
+                case["name"]
+            );
+        }
     }
 
     fn load(name: &str) -> (Vec<DurableEvent>, Value) {
