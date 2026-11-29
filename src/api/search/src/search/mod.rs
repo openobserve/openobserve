@@ -369,7 +369,8 @@ pub async fn search(
     let use_partition_mode = req
         .agent_options
         .as_ref()
-        .is_some_and(|o| o.mode == AgentSearchMode::Partition);
+        .is_some_and(|o| o.mode == AgentSearchMode::Partition)
+        || mcp_forces_partition(cfg.common.mcp_search_partition_mode, &headers);
     let res = if use_partition_mode {
         SearchService::streaming::collect::search_partition_mode(
             &trace_id,
@@ -2185,11 +2186,42 @@ pub async fn result_schema(
     .into_response()
 }
 
+/// With `ZO_MCP_SEARCH_PARTITION_MODE` on, a search an MCP tool call made (its loopback request
+/// carries this process's `x-o2-mcp` secret) runs in partition mode.
+fn mcp_forces_partition(enabled: bool, headers: &HeaderMap) -> bool {
+    enabled
+        && headers.get("x-o2-mcp").is_some_and(|v| {
+            config::utils::str::constant_time_eq(
+                v.as_bytes(),
+                config::cluster::MCP_LOOPBACK_SECRET.as_bytes(),
+            )
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use arrow_schema::{DataType, Field};
 
     use super::*;
+
+    #[test]
+    fn mcp_forces_partition_only_for_mcp_calls_when_enabled() {
+        let mut mcp = HeaderMap::new();
+        mcp.insert(
+            "x-o2-mcp",
+            config::cluster::MCP_LOOPBACK_SECRET.parse().unwrap(),
+        );
+        let mut forged = HeaderMap::new();
+        forged.insert("x-o2-mcp", "true".parse().unwrap());
+        for (enabled, headers, want) in [
+            (false, &mcp, false),
+            (true, &mcp, true),
+            (true, &forged, false),
+            (true, &HeaderMap::new(), false),
+        ] {
+            assert_eq!(mcp_forces_partition(enabled, headers), want);
+        }
+    }
 
     #[cfg(feature = "enterprise")]
     #[tokio::test]

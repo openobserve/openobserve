@@ -2596,6 +2596,12 @@ pub struct Common {
     )]
     pub mcp_enabled: bool,
     #[env_config(
+        name = "ZO_MCP_SEARCH_PARTITION_MODE",
+        default = false,
+        help = "Run every search an MCP tool call makes in partition mode (agent_options.mode = partition), whatever mode the client sent. Wide MCP scans then read one time partition at a time and stop when enough rows are in or the call is dropped, instead of holding the whole range in memory. Results are not capped."
+    )]
+    pub mcp_search_partition_mode: bool,
+    #[env_config(
         name = "ZO_REGEX_PATTERNS_SOURCE_URL",
         default = "https://raw.githubusercontent.com/openobserve/sdr_patterns/main/regex.json",
         help = "URL for built-in regex patterns JSON source. Can be customized to use different pattern libraries."
