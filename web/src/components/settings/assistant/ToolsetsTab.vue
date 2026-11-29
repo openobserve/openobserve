@@ -641,5 +641,5 @@ async function remove(row: ToolsetRow) {
   }
 }
 
-defineExpose({ refresh, closeForm });
+defineExpose({ closeForm });
 </script>

@@ -425,6 +425,4 @@ async function confirmTurnOff(orgName: ReturnType<typeof raw>): Promise<boolean>
 function focusSave() {
   (saveButton.value?.$el as HTMLElement | undefined)?.focus();
 }
-
-defineExpose({ refresh });
 </script>

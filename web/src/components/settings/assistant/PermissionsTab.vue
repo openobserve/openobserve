@@ -47,6 +47,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :show-global-filter="false"
       data-test="settings-assistant-grants-table"
     >
+      <template #toolbar-trailing>
+        <ORefreshButton
+          layout="inline"
+          variant="outline"
+          :last-run-at="grants.dataUpdatedAt.value"
+          :loading="grants.isFetching.value"
+          data-test="settings-assistant-grants-refresh-btn"
+          @click="refresh"
+        />
+      </template>
       <template #error>
         <div class="flex flex-col items-center gap-3 p-6">
           <p class="text-text-body text-sm">{{ t("assistant.grants.loadFailed") }}</p>
@@ -116,6 +126,7 @@ import { computed, reactive } from "vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import { COL, type OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
@@ -198,6 +209,4 @@ async function revoke(row: AssistantGrant) {
     pending.delete(row.id);
   }
 }
-
-defineExpose({ refresh });
 </script>

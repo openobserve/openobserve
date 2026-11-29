@@ -220,7 +220,7 @@ describe("ActivityTab", () => {
     const w = (wrapper = await mountTab(ActivityTab, true));
     const first = vi.mocked(assistantSettings.activity).mock.calls[0][1]!;
     await new Promise((resolve) => setTimeout(resolve, 5));
-    await (w.vm as unknown as { refresh: () => Promise<unknown> }).refresh();
+    await w.get('[data-test="settings-assistant-activity-refresh-btn"]').trigger("click");
     await settle();
     const last = vi.mocked(assistantSettings.activity).mock.calls.at(-1)![1]!;
     expect(last.to!).toBeGreaterThan(first.to!);

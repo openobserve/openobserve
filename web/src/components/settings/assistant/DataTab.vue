@@ -236,6 +236,4 @@ async function save(values: DataValues) {
   form.reset(values);
   toast({ variant: "success", message: t("assistant.settings.access.saved") });
 }
-
-defineExpose({ refresh });
 </script>

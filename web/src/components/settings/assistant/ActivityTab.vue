@@ -72,6 +72,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
         </div>
       </template>
+      <template #toolbar-trailing>
+        <ORefreshButton
+          layout="inline"
+          variant="outline"
+          :last-run-at="activity.dataUpdatedAt.value"
+          :loading="activity.isFetching.value"
+          data-test="settings-assistant-activity-refresh-btn"
+          @click="refresh"
+        />
+      </template>
       <template #error>
         <div class="flex flex-col items-center gap-3 p-6">
           <p class="text-text-body text-sm">{{ t("assistant.activity.loadFailed") }}</p>
@@ -160,6 +170,7 @@ import { useConfirmDialog } from "@/composables/useConfirmDialog";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import {
   COL,
@@ -405,6 +416,4 @@ async function undo(row: AssistantActivityEntry) {
     undoing.value = null;
   }
 }
-
-defineExpose({ refresh });
 </script>

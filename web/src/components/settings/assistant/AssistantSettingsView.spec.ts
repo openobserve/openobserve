@@ -23,6 +23,9 @@ import { fakeAssistant } from "@/components/ai-assistant/__tests__/fakeAssistant
 import assistant from "@/services/assistant";
 import assistantSettings from "@/services/assistant_settings";
 
+import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
+import ORouteTab from "@/lib/navigation/Tabs/ORouteTab.vue";
+
 import AssistantSettingsView from "./AssistantSettingsView.vue";
 import { ORG_SETTINGS, settingsHarness } from "./assistantSettings.test-helpers";
 import en from "@/locales/languages/en-US.json";
@@ -117,6 +120,29 @@ describe("AssistantSettingsView", () => {
     }
   });
 
+  it("gives the header a subtitle and each tab its icon", async () => {
+    const { w } = await mountView("/settings/assistant/status");
+    wrapper = w;
+    expect(w.text()).toContain(en.assistant.settings.subtitle);
+    const icons = Object.fromEntries(
+      w.findAllComponents(ORouteTab).map((tab) => [tab.props("name"), tab.props("icon")]),
+    );
+    expect(icons).toEqual({
+      status: "monitor-heart",
+      access: "manage-accounts",
+      data: "database",
+      history: "history",
+      usage: "data-usage",
+      toolsets: "build",
+      memory: "psychology",
+      permissions: "verified-user",
+      activity: "timeline",
+    });
+    for (const id of Object.keys(icons)) {
+      expect(w.get(`[data-test="settings-assistant-tab-${id}"]`).find("svg").exists()).toBe(true);
+    }
+  });
+
   it.each(["access", "data", "history", "usage"])("deep-links the %s tab", async (tab) => {
     const { w } = await mountView(`/settings/assistant/${tab}`);
     wrapper = w;
@@ -160,13 +186,10 @@ describe("AssistantSettingsView", () => {
     expect(w.find('[data-test="settings-assistant-admin-only"]').exists()).toBe(false);
   });
 
-  it("refresh forces the active tab's reads past their stale time", async () => {
+  it("leaves refresh to each table's own toolbar, so the header carries no refresh", async () => {
     const { w } = await mountView("/settings/assistant/access");
     wrapper = w;
-    expect(assistantSettings.get).toHaveBeenCalledTimes(1);
-    await w.find('[data-test="settings-assistant-refresh"]').trigger("click");
-    await settle();
-    expect(assistantSettings.get).toHaveBeenCalledTimes(2);
+    expect(w.findComponent(ORefreshButton).exists()).toBe(false);
   });
 
   it("says the settings have no effect yet on a deployment without an agent, except on Status", async () => {
@@ -193,7 +216,6 @@ describe("AssistantSettingsView", () => {
     wrapper = w;
     expect(w.find('[data-test="ai-toolset-form-title"]').text()).toBe("Edit toolset");
     expect(w.find('[data-test="settings-assistant-tabs"]').exists()).toBe(false);
-    expect(w.find('[data-test="settings-assistant-refresh"]').exists()).toBe(false);
     await w.get('[data-test="ai-toolset-back-btn"]').trigger("click");
     await settle();
     expect(router.currentRoute.value.query.action).toBeUndefined();

@@ -36909,6 +36909,7 @@
       "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
       "pageTitle": "@:{'brand.autobot'}",
       "railDesc": "Status, access, data, history, usage, toolsets, permissions and activity",
+      "subtitle": "AI assistant access, data, tools and memory",
       "status": {
         "agentEnabled": "@:{'brand.autobot'} enabled",
         "agentHa": "High availability",
