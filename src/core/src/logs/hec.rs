@@ -117,9 +117,9 @@ pub async fn ingest(
             return refusal_response(e, status);
         }
     };
-    // nothing was stored, so a 500 that senders retry, like the 503 above
-    if let Some(reason) = undelivered(&written) {
-        return Ok(HecStatus::Custom(reason.to_string(), 500).into());
+    // a 5xx is retried like the 503 above, so the groups written before it are sent again
+    if let Some(status) = undelivered(&written) {
+        return Ok(status.into());
     }
 
     Ok(HecStatus::Success.into())
@@ -350,18 +350,32 @@ fn refusal_response(e: Error, status: HecStatus) -> Result<HecResponse> {
     Ok(status.into())
 }
 
-/// A failed write or a stream deleted mid-write still leaves `code` at 200, so only these flags
-/// say the batch was not stored.
-fn undelivered(written: &[IngestionResponse]) -> Option<&'static str> {
+/// A failed write or a stream deleted mid-write leaves `code` at 200, so these flags decide the
+/// answer: a 503 or 500 the sender retries, or a 400 only when every failed group must be fixed.
+fn undelivered(written: &[IngestionResponse]) -> Option<HecStatus> {
+    let mut rejected = false;
     for resp in written {
         if resp.write_failed {
-            return Some("write to storage failed");
-        }
-        if resp.stream_skipped {
-            return Some("stream is being deleted");
+            match resp.write_status {
+                Some(400) => rejected = true,
+                Some(503) => {
+                    return Some(HecStatus::Custom("ingester overloaded".to_string(), 503));
+                }
+                _ => {
+                    return Some(HecStatus::Custom(
+                        "write to storage failed".to_string(),
+                        500,
+                    ));
+                }
+            }
+        } else if resp.stream_skipped {
+            return Some(HecStatus::Custom(
+                "stream is being deleted".to_string(),
+                500,
+            ));
         }
     }
-    None
+    rejected.then_some(HecStatus::InvalidFormat)
 }
 
 /// Deserialize a whole body as a stream of JSON values.
@@ -1013,7 +1027,7 @@ mod tests {
     // cloud builds reject the unknown test org at the trial check
     #[cfg(not(feature = "cloud"))]
     #[tokio::test]
-    async fn a_batch_whose_write_fails_is_answered_500_not_success() {
+    async fn a_batch_over_the_columns_limit_is_answered_400_not_success() {
         // each event fits the columns limit but the two together do not, which fails the write
         let half = get_config().limit.req_cols_per_record_limit / 2 + 1;
         let event = |p: &str| {
@@ -1025,7 +1039,28 @@ mod tests {
         let resp = ingest(0, "test_org_id", body, "a@a.com").await.unwrap();
         assert_eq!(
             (resp.code, resp.text.as_str()),
-            (500, "write to storage failed")
+            (400, "Invalid data format")
         );
+    }
+
+    #[test]
+    fn an_overload_or_storage_fault_is_a_5xx_and_wins_over_a_group_to_fix() {
+        let failed = |s| {
+            IngestionResponse::new(200, vec![])
+                .with_write_failed(true)
+                .with_write_status(s)
+        };
+        let skipped = IngestionResponse::new(200, vec![]).with_stream_skipped(true);
+        let code = |r: &[IngestionResponse]| undelivered(r).map(|s| HecResponse::from(s).code);
+        assert_eq!(code(&[failed(Some(400)), failed(Some(503))]), Some(503));
+        assert_eq!(code(&[failed(Some(500))]), Some(500));
+        assert_eq!(code(&[skipped]), Some(500));
+        let overload = Error::ResourceError("x".to_string());
+        assert!(refusal_response(overload, HecStatus::InvalidIndex).is_err());
+        let refused = refusal_response(
+            Error::IngestionError("x".to_string()),
+            HecStatus::InvalidIndex,
+        );
+        assert_eq!(refused.map(|r| r.code).ok(), Some(400));
     }
 }
