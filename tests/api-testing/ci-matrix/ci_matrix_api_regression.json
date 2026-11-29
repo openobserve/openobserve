@@ -97,7 +97,7 @@
     },
     {
       "label": "skip_ssrf_checks",
-      "_comment": "openobserve#16551: VRL network functions compile only with the SSRF checks skipped.",
+      "_comment": "openobserve#16551: VRL network and host functions stay denied even with ZO_SKIP_SSRF_CHECKS=true, so the flag must be set to prove it.",
       "target": "tests/regression/test_vrl_network_functions_skip_ssrf.py",
       "server_env": "ZO_SKIP_SSRF_CHECKS=true",
       "category": "api_integration_tests"

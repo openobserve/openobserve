@@ -20,7 +20,10 @@ test.describe("OSS locked feature explanation Regression", () => {
   });
 
   test("the header AI button explains that it needs Enterprise @bug-16805 @P3 @regression @oss", async () => {
-    await pm.editionFeaturesPage.expectAiButtonExplains('AI Assistant is available in OpenObserve Enterprise');
+    await pm.editionFeaturesPage.expectAiButtonExplains(
+      'Autobot, Enterprise and Cloud feature',
+      'Autobot is part of OpenObserve Enterprise and Cloud',
+    );
   });
 
   for (const { group, item, text } of LOCKED_ROWS) {
