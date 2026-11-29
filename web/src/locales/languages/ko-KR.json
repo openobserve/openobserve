@@ -37653,6 +37653,23 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "시리즈"
+    },
+    "walkthrough": {
+      "show": "에이전트 단계 보기",
+      "hide": "에이전트 단계 숨기기",
+      "title": "에이전트 단계",
+      "close": "에이전트 단계 닫기",
+      "results": "결과",
+      "items": "{count}개 항목 | {count}개 항목",
+      "showAll": "{count}개 모두 보기",
+      "openStreams": "스트림에서 열기",
+      "openAlert": "알림 열기",
+      "openDashboard": "대시보드 열기",
+      "openIncident": "인시던트 열기",
+      "alert": "알림",
+      "dashboard": "대시보드",
+      "incident": "인시던트",
+      "details": "세부 정보"
     }
   },
   "llmObservability": {

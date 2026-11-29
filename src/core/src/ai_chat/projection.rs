@@ -79,6 +79,33 @@ const MCP_SERVER_PREFIXES: [&str; 1] = ["o2"];
 const SEARCH_SQL_MAX_HITS: usize = 10;
 const TEST_FUNCTION_MAX_INPUT_EVENTS: usize = 5;
 const TEST_FUNCTION_MAX_OUTPUT_RESULTS: usize = 5;
+// o2-ai's `RESULT_PREVIEW_*`: a non-query tool result as the walkthrough shows it.
+const PREVIEW_MAX_ITEMS: usize = 10;
+const PREVIEW_MAX_COLUMNS: usize = 6;
+const PREVIEW_MAX_FIELDS: usize = 12;
+const PREVIEW_MAX_CHARS: usize = 200;
+const PREVIEW_LIST_KEYS: [&str; 8] = [
+    "list",
+    "data",
+    "items",
+    "hits",
+    "dashboards",
+    "incidents",
+    "alerts",
+    "streams",
+];
+const PREVIEW_LEAD_KEYS: [&str; 9] = [
+    "name",
+    "title",
+    "stream_type",
+    "type",
+    "status",
+    "state",
+    "severity",
+    "enabled",
+    "stats.doc_num",
+];
+const PREVIEW_VERSIONS: [&str; 4] = ["v8", "v7", "v6", "v5"];
 const ERROR_DUMP_CHARS: usize = 500;
 const FIRST_ERR_CHARS: usize = 200;
 const SCRUB_TERMS_JSON: &str = include_str!("scrub_terms.json");
@@ -297,6 +324,14 @@ static CLAIM_MARKER: LazyLock<Regex> = LazyLock::new(|| {
 static SQL_FROM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)\bFROM\s+(?:"([^"]+)"|([A-Za-z0-9_.-]+))"#).expect("valid sql from")
 });
+// Only a tool that lists or searches shows rows; a read of one object keeps its fields.
+static PREVIEW_LISTING_TOOL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(list|search)|(list|history|traces|values|patterns)$")
+        .expect("valid listing tool")
+});
+// The web builds a resource's link from these, so an object preview keeps them beside its fields.
+static PREVIEW_ID_KEY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(id|name|folder|.+_id|.+Id)$").expect("valid preview id key"));
 static LEGACY_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^--- (.+?) (?:\(lines \d+-\d+\) )?---\n[\s\S]*?\n--- end ---$")
         .expect("valid legacy block")
@@ -2340,8 +2375,11 @@ fn format_tool_result_event(
         add_test_function_details(&mut event, &response_body, call_args, is_error);
     }
 
-    if !is_error && truthy(&response_body) && response_body.is_object() {
-        event.entry("response").or_insert(response_body);
+    if !is_error
+        && !event.contains_key("response")
+        && let Some(preview) = preview_response(&actual_tool, result, response_body)
+    {
+        event.insert("response".into(), Value::Object(preview));
     }
     if let Some(args) = call_args
         && !is_error
@@ -2585,6 +2623,185 @@ fn add_test_function_details(
             "message".into(),
             Value::String(format!("Tested: {}", parts.join(", "))),
         );
+    }
+}
+
+/// o2-ai's `_preview_response`: up to 10 rows of a list, or 12 fields of an object.
+fn preview_response(
+    tool: &str,
+    result: &Map<String, Value>,
+    response_body: Value,
+) -> Option<Map<String, Value>> {
+    let body = if !response_body.is_null() {
+        response_body
+    } else {
+        match result.get("output") {
+            Some(Value::Array(rows)) => Value::Array(rows.clone()),
+            Some(_) => Value::Null,
+            None => Value::Object(result.clone()),
+        }
+    };
+    if !truthy(&body) {
+        return None;
+    }
+    let listing = body.is_array() || PREVIEW_LISTING_TOOL.is_match(tool);
+    match (&body, listing.then(|| listed_rows(&body)).flatten()) {
+        (_, Some(rows)) => Some(list_preview(&body, rows)),
+        (Value::Object(map), None) => Some(object_preview(map)),
+        _ => None,
+    }
+}
+
+fn listed_rows(body: &Value) -> Option<&Vec<Value>> {
+    let map = match body {
+        Value::Array(rows) => return Some(rows),
+        Value::Object(map) => map,
+        _ => return None,
+    };
+    if let Some(rows) = PREVIEW_LIST_KEYS
+        .iter()
+        .find_map(|key| map.get(*key).and_then(Value::as_array))
+    {
+        return Some(rows);
+    }
+    let mut lists = map.values().filter_map(|value| {
+        value
+            .as_array()
+            .filter(|rows| !rows.is_empty() && rows.iter().all(Value::is_object))
+    });
+    match (lists.next(), lists.next()) {
+        (Some(rows), None) => Some(rows),
+        _ => None,
+    }
+}
+
+fn list_preview(body: &Value, rows: &[Value]) -> Map<String, Value> {
+    let flat: Vec<Map<String, Value>> = rows
+        .iter()
+        .take(PREVIEW_MAX_ITEMS)
+        .map(preview_row)
+        .collect();
+    let mut columns = lead_first(flat.iter().flat_map(|row| row.keys().cloned()));
+    columns.truncate(PREVIEW_MAX_COLUMNS);
+    let total = body
+        .get("total")
+        .filter(|stated| stated.as_u64().is_some_and(|n| n >= rows.len() as u64))
+        .cloned()
+        .unwrap_or_else(|| Value::from(rows.len()));
+    let items = flat
+        .iter()
+        .map(|row| {
+            let kept = columns
+                .iter()
+                .filter_map(|key| row.get(key).map(|value| (key.clone(), value.clone())));
+            Value::Object(kept.collect())
+        })
+        .collect();
+    let mut out = Map::new();
+    out.insert(
+        "columns".into(),
+        Value::Array(columns.into_iter().map(Value::String).collect()),
+    );
+    out.insert("items".into(), Value::Array(items));
+    out.insert("total".into(), total);
+    out
+}
+
+fn preview_row(row: &Value) -> Map<String, Value> {
+    let mut out = Map::new();
+    let Value::Object(map) = row else {
+        if let Some(value) = preview_cell(row) {
+            out.insert("value".into(), value);
+        }
+        return out;
+    };
+    for (key, value) in map {
+        let nested: Vec<(&str, &Value)> = match value {
+            Value::Object(inner) => inner.iter().map(|(k, v)| (k.as_str(), v)).collect(),
+            other => vec![("", other)],
+        };
+        for (inner, item) in nested {
+            if let Some(cell) = preview_cell(item) {
+                let name = if inner.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{key}.{inner}")
+                };
+                out.insert(name, cell);
+            }
+        }
+    }
+    out
+}
+
+fn object_preview(body: &Map<String, Value>) -> Map<String, Value> {
+    let inner = PREVIEW_VERSIONS
+        .iter()
+        .find_map(|key| body.get(*key).and_then(Value::as_object))
+        .unwrap_or(body);
+    let cells: Map<String, Value> = inner
+        .iter()
+        .filter_map(|(key, value)| preview_cell(value).map(|cell| (key.clone(), cell)))
+        .collect();
+    let fields = lead_first(cells.keys().cloned())
+        .into_iter()
+        .take(PREVIEW_MAX_FIELDS)
+        .map(|key| Value::Array(vec![Value::String(key.clone()), cells[&key].clone()]))
+        .collect();
+    let mut out = Map::new();
+    out.insert("fields".into(), Value::Array(fields));
+    for (key, value) in body.iter().chain(inner.iter()) {
+        if !PREVIEW_ID_KEY.is_match(key) {
+            continue;
+        }
+        let id = match value {
+            Value::String(text) => Value::String(text.chars().take(PREVIEW_MAX_CHARS).collect()),
+            Value::Number(n) if n.is_i64() || n.is_u64() => value.clone(),
+            _ => continue,
+        };
+        out.insert(key.clone(), id);
+    }
+    out
+}
+
+/// Keys in first-seen order, with the ones a reader looks for first moved to the front.
+fn lead_first(keys: impl Iterator<Item = String>) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    for key in keys {
+        if !seen.contains(&key) {
+            seen.push(key);
+        }
+    }
+    let mut ordered: Vec<String> = PREVIEW_LEAD_KEYS
+        .iter()
+        .filter(|lead| seen.iter().any(|key| key == *lead))
+        .map(|lead| lead.to_string())
+        .collect();
+    ordered.extend(
+        seen.into_iter()
+            .filter(|key| !PREVIEW_LEAD_KEYS.contains(&key.as_str())),
+    );
+    ordered
+}
+
+/// A scalar bounded for display; a list of strings joins; anything nested is `None`.
+fn preview_cell(value: &Value) -> Option<Value> {
+    match value {
+        Value::String(text) => Some(Value::String(
+            text.chars().take(PREVIEW_MAX_CHARS).collect(),
+        )),
+        Value::Null | Value::Bool(_) | Value::Number(_) => Some(value.clone()),
+        Value::Array(items) if !items.is_empty() && items.iter().all(Value::is_string) => {
+            let joined = items
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            Some(Value::String(
+                joined.chars().take(PREVIEW_MAX_CHARS).collect(),
+            ))
+        }
+        _ => None,
     }
 }
 

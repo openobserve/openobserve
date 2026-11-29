@@ -37653,6 +37653,23 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Reeksen"
+    },
+    "walkthrough": {
+      "show": "Agentstappen tonen",
+      "hide": "Agentstappen verbergen",
+      "title": "Agentstappen",
+      "close": "Agentstappen sluiten",
+      "results": "Resultaten",
+      "items": "{count} item | {count} items",
+      "showAll": "Alle {count} tonen",
+      "openStreams": "Openen in Streams",
+      "openAlert": "Alarm openen",
+      "openDashboard": "Dashboard openen",
+      "openIncident": "Incident openen",
+      "alert": "Alarm",
+      "dashboard": "Dashboard",
+      "incident": "Incident",
+      "details": "Details"
     }
   },
   "llmObservability": {

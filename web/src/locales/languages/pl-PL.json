@@ -37653,6 +37653,23 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Serie"
+    },
+    "walkthrough": {
+      "show": "Pokaż kroki agenta",
+      "hide": "Ukryj kroki agenta",
+      "title": "Kroki agenta",
+      "close": "Zamknij kroki agenta",
+      "results": "Wyniki",
+      "items": "{count} element | {count} elementów",
+      "showAll": "Pokaż wszystkie ({count})",
+      "openStreams": "Otwórz w strumieniach",
+      "openAlert": "Otwórz alert",
+      "openDashboard": "Otwórz pulpit",
+      "openIncident": "Otwórz incydent",
+      "alert": "Alert",
+      "dashboard": "Pulpit",
+      "incident": "Incydent",
+      "details": "Szczegóły"
     }
   },
   "llmObservability": {

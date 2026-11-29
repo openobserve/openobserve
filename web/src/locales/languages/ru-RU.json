@@ -37653,6 +37653,23 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Серии"
+    },
+    "walkthrough": {
+      "show": "Показать шаги агента",
+      "hide": "Скрыть шаги агента",
+      "title": "Шаги агента",
+      "close": "Закрыть шаги агента",
+      "results": "Результаты",
+      "items": "{count} элемент | {count} элементов",
+      "showAll": "Показать все ({count})",
+      "openStreams": "Открыть в потоках",
+      "openAlert": "Открыть оповещение",
+      "openDashboard": "Открыть дашборд",
+      "openIncident": "Открыть инцидент",
+      "alert": "Оповещение",
+      "dashboard": "Дашборд",
+      "incident": "Инцидент",
+      "details": "Подробности"
     }
   },
   "llmObservability": {

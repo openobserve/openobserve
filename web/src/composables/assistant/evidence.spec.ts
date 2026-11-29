@@ -13,6 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import type { ChatMessage, ContentBlock } from "@/ts/interfaces/chat";
@@ -213,6 +216,20 @@ describe("bounded payloads (untrusted data is capped)", () => {
     expect(Object.keys(result.hits![0])).toHaveLength(20);
     expect(result.hits![0].f0).toHaveLength(500);
     expect(result).toMatchObject({ total: 2341, took: 12 });
+  });
+
+  it("keeps a list preview's 10 items in its column order, and 12 fields of an object", () => {
+    const items = Array.from({ length: 15 }, (_, i) => ({ name: `s${i}`, n: i, x: { y: 1 } }));
+    const list = boundedResult({ columns: ["name", "n", 3], items, total: 42 })!;
+    expect(list.columns).toEqual(["name", "n"]);
+    expect(list.items).toHaveLength(10);
+    expect(list.items![2]).toEqual({ name: "s2", n: "2", x: '{"y":1}' });
+    expect(list.total).toBe(42);
+    const fields = Array.from({ length: 20 }, (_, i) => [`k${i}`, i % 2 ? true : "v".repeat(900)]);
+    const object = boundedResult({ fields: [...fields, "bad", [1, 2]] })!;
+    expect(object.fields).toHaveLength(12);
+    expect(object.fields![0]).toEqual(["k0", "v".repeat(500)]);
+    expect(object.fields![1]).toEqual(["k1", "true"]);
   });
 
   it("serialises objects in a row as text, never as markup", () => {
@@ -560,5 +577,47 @@ describe("boundedChartSeries: non-measure columns", () => {
         series: [line("a", [1.7e9, 1.7e9 + 1]), line("b", [1.7e12, 1.7e12 + 1])],
       }),
     ).toBeNull();
+  });
+});
+
+describe("the walkthrough reads what o2-ai and the server projection send", () => {
+  // The golden is o2-ai's projection of these events, and the server's projection must match it.
+  const golden = JSON.parse(
+    readFileSync(
+      resolve(__dirname, "../../../../src/core/src/ai_chat/testdata/walkthrough_previews.json"),
+      "utf8",
+    ),
+  );
+  const detail = parseChatDetail({
+    session_id: "s1",
+    title: "t",
+    created_at: 1,
+    updated_at: 1,
+    last_committed_seq: golden.expected.last_seq,
+    turns: golden.expected.turns.map((turn: Record<string, unknown>) => ({
+      ...turn,
+      turn_id: "t1",
+      status: "completed",
+    })),
+  });
+  const reloaded = projectRecord(detail.turns ?? [], "owner", {
+    timezone: "UTC",
+    scrubModels: false,
+  })[1];
+
+  it("shows a list step's first 10 rows of 42 and an object step's fields and link", () => {
+    const [streams, alert] = stepsOf(reloaded, "default");
+    expect(streams.tool).toBe("StreamList");
+    expect(streams.result?.total).toBe(42);
+    expect(streams.result?.items).toHaveLength(10);
+    expect(streams.result?.columns?.slice(0, 3)).toEqual(["name", "stream_type", "stats.doc_num"]);
+    expect(streams.result?.items?.[0]).toMatchObject({
+      name: "default",
+      "stats.doc_num": "18200000",
+    });
+    expect(alert.tool).toBe("GetAlert");
+    expect(alert.result?.fields?.[0]).toEqual(["name", "checkout-5xx"]);
+    expect(alert.result?.fields?.length).toBeLessThanOrEqual(12);
+    expect(alert.link).toMatchObject({ resource_type: "alert", target: { alert_id: "2qXyz" } });
   });
 });

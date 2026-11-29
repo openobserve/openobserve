@@ -37653,6 +37653,23 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "السلاسل"
+    },
+    "walkthrough": {
+      "show": "عرض خطوات الوكيل",
+      "hide": "إخفاء خطوات الوكيل",
+      "title": "خطوات الوكيل",
+      "close": "إغلاق خطوات الوكيل",
+      "results": "النتائج",
+      "items": "{count} عنصر | {count} عناصر",
+      "showAll": "عرض الكل ({count})",
+      "openStreams": "فتح في التدفقات",
+      "openAlert": "فتح التنبيه",
+      "openDashboard": "فتح لوحة المعلومات",
+      "openIncident": "فتح الحادث",
+      "alert": "تنبيه",
+      "dashboard": "لوحة معلومات",
+      "incident": "حادث",
+      "details": "التفاصيل"
     }
   },
   "llmObservability": {

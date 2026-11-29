@@ -424,6 +424,66 @@
       "tool": "StreamList",
       "success": true,
       "message": "StreamList completed successfully",
+      "response": {
+       "columns": [
+        "name",
+        "stream_type",
+        "stats.storage_size"
+       ],
+       "items": [
+        {
+         "name": "app_logs",
+         "stream_type": "logs",
+         "stats.storage_size": 0.3982524871826172
+        },
+        {
+         "name": "container_cpu_usage_seconds_total",
+         "stream_type": "metrics",
+         "stats.storage_size": 0.21834373474121094
+        },
+        {
+         "name": "container_memory_working_set_bytes",
+         "stream_type": "metrics",
+         "stats.storage_size": 0.222137451171875
+        },
+        {
+         "name": "default",
+         "stream_type": "traces",
+         "stats.storage_size": 0.6488914489746094
+        },
+        {
+         "name": "distinct_values_logs_triggers",
+         "stream_type": "metadata",
+         "stats.storage_size": 0.12806320190429688
+        },
+        {
+         "name": "distinct_values_traces_default",
+         "stream_type": "metadata",
+         "stats.storage_size": 0.0009241104125976562
+        },
+        {
+         "name": "http_request_duration_seconds",
+         "stream_type": "metrics",
+         "stats.storage_size": 0.11787796020507812
+        },
+        {
+         "name": "http_requests_errors_total",
+         "stream_type": "metrics",
+         "stats.storage_size": 0.06444358825683594
+        },
+        {
+         "name": "http_requests_total",
+         "stream_type": "metrics",
+         "stats.storage_size": 0.17153167724609375
+        },
+        {
+         "name": "k8s_logs",
+         "stream_type": "logs",
+         "stats.storage_size": 0.37546730041503906
+        }
+       ],
+       "total": 16
+      },
       "call_args": {
        "org_id": "default"
       },
@@ -449,6 +509,27 @@
       "tool": "StreamSchema",
       "success": true,
       "message": "StreamSchema completed successfully",
+      "response": {
+       "fields": [
+        [
+         "name",
+         "app_logs"
+        ],
+        [
+         "stream_type",
+         "logs"
+        ],
+        [
+         "storage_type",
+         "disk"
+        ],
+        [
+         "total_fields",
+         12
+        ]
+       ],
+       "name": "app_logs"
+      },
       "call_args": {
        "org_id": "default",
        "stream_name": "app_logs",
@@ -472,6 +553,27 @@
       "tool": "StreamSchema",
       "success": true,
       "message": "StreamSchema completed successfully",
+      "response": {
+       "fields": [
+        [
+         "name",
+         "http_requests_total"
+        ],
+        [
+         "stream_type",
+         "metrics"
+        ],
+        [
+         "storage_type",
+         "disk"
+        ],
+        [
+         "total_fields",
+         13
+        ]
+       ],
+       "name": "http_requests_total"
+      },
       "call_args": {
        "org_id": "default",
        "stream_name": "http_requests_total",

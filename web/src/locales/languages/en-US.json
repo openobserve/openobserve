@@ -37651,6 +37651,23 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Series"
+    },
+    "walkthrough": {
+      "show": "Show agent walkthrough",
+      "hide": "Hide agent walkthrough",
+      "title": "Agent walkthrough",
+      "close": "Close agent walkthrough",
+      "results": "Results",
+      "items": "{count} item | {count} items",
+      "showAll": "Show all {count}",
+      "openStreams": "Open in Streams",
+      "openAlert": "Open alert",
+      "openDashboard": "Open dashboard",
+      "openIncident": "Open incident",
+      "alert": "Alert",
+      "dashboard": "Dashboard",
+      "incident": "Incident",
+      "details": "Details"
     }
   },
   "llmObservability": {
