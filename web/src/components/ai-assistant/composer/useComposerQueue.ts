@@ -25,6 +25,7 @@ import {
 } from "vue";
 
 import {
+  QUEUE_LIMIT,
   isRunning,
   queuedDraftSid,
   useAssistantStore,
@@ -34,8 +35,11 @@ import {
   type TurnTerminal,
 } from "@/composables/assistant";
 
+/** The longest message the queue takes, the same cap as a message sent into a running answer (D11). */
+export const QUEUED_MAX_CHARS = 2_000;
+
 // Keyed by chat, so a container move or a second composer on the same chat sees one queue.
-const queues = reactive(new Map<string, QueuedMessage>());
+const queues = reactive(new Map<string, QueuedMessage[]>());
 
 // The composer showing a chat says whether a send there is held (no access, cooldown, credits).
 const guards = new Map<string, () => boolean>();
@@ -48,9 +52,11 @@ export interface QueuedMessage {
   at: number;
   /** Everything staged with the text, so it goes out as it was when Enter was pressed. */
   snapshot: ComposerSnapshot;
-  /** Handed back, never sent on its own: it came back from a reload or a refused send. */
+  /** Never sent on its own: the answer stopped, a send was refused, or it came back from a reload. */
   held?: true;
 }
+
+export type EnqueueResult = "queued" | "empty" | "full" | "too_long";
 
 export interface ComposerQueueOptions {
   sid(): Sid | null;
@@ -98,30 +104,42 @@ export interface QueueStore {
 }
 
 export interface ComposerQueue {
-  queued: ComputedRef<QueuedMessage | null>;
-  /** Moves the whole draft into the queue until the answer ends; false when one already waits. */
-  enqueue(): boolean;
-  /** Puts the queued message in the field; a draft there becomes the queued message. */
-  edit(): void;
+  queued: ComputedRef<QueuedMessage[]>;
+  /** True when the queue waits for the user: it never sends on its own. */
+  held: ComputedRef<boolean>;
+  /** Moves the whole draft to the end of the queue until the answer ends. */
+  enqueue(): EnqueueResult;
+  /** Puts one queued message in the field; a draft there takes its place in the queue. */
+  edit(index: number): void;
+  remove(index: number): void;
+  /** Sends a held queue as one message; false while an answer runs. */
+  sendHeld(): boolean;
 }
 
-/** The message waiting in a chat, if any. */
-export function queuedOf(sid: Sid | null): QueuedMessage | null {
-  return sid ? (queues.get(sid) ?? null) : null;
+/** The messages waiting in a chat, oldest first. */
+export function queuedOf(sid: Sid | null): QueuedMessage[] {
+  return sid ? (queues.get(sid) ?? []) : [];
 }
 
-/** Removes and returns a chat's queued message; only one caller ever gets it. */
-export function takeQueued(sid: Sid): QueuedMessage | null {
-  const item = queues.get(sid) ?? null;
+/** Removes and returns a chat's queued messages; only one caller ever gets them. */
+export function takeQueued(sid: Sid): QueuedMessage[] {
+  const items = queues.get(sid) ?? [];
   queues.delete(sid);
-  if (item) writeStored(sid, null);
-  return item;
+  if (items.length) writeStored(sid, []);
+  return items;
 }
 
-/** One plain-chat message queued while an answer runs; it sends when the answer ends. */
+/** A message the running answer did not take goes first; held when no answer runs to end. */
+export function queueFirst(sid: Sid, snapshot: ComposerSnapshot, held: boolean): void {
+  const item: QueuedMessage = { text: snapshot.text, at: Date.now(), snapshot };
+  putQueued(sid, [held ? { ...item, held: true } : item, ...queuedOf(sid)]);
+}
+
+/** Messages queued while an answer runs; together they send as one message when it ends (D1). */
 export function useComposerQueue(options: ComposerQueueOptions): ComposerQueue {
   const store = options.store ?? useAssistantStore();
   const queued = computed(() => queuedOf(options.sid()));
+  const held = computed(() => queued.value.some((item) => item.held));
   const blocked = options.blocked;
 
   if (blocked) {
@@ -142,40 +160,71 @@ export function useComposerQueue(options: ComposerQueueOptions): ComposerQueue {
   }
   watch(options.sid, (sid) => sid && restoreStored(store, sid), { immediate: true });
 
-  function enqueue(): boolean {
+  function enqueue(): EnqueueResult {
     const sid = options.sid();
     const composer = sid ? store.state.sessions[sid]?.composer : undefined;
-    if (!sid || !composer || !holdsDraft(composer) || queues.has(sid)) return false;
-    putQueued(sid, { text: composer.text, at: Date.now(), snapshot: snapshotOf(composer) });
+    if (!sid || !composer || !holdsDraft(composer)) return "empty";
+    const items = queuedOf(sid);
+    if (items.length >= QUEUE_LIMIT) return "full";
+    if (composer.text.trim().length > QUEUED_MAX_CHARS) return "too_long";
+    const item: QueuedMessage = {
+      text: composer.text,
+      at: Date.now(),
+      snapshot: snapshotOf(composer),
+    };
+    putQueued(sid, [
+      ...items,
+      items.some((queued) => queued.held) ? { ...item, held: true } : item,
+    ]);
     store.setDraft(sid, clearedDraft());
-    return true;
+    return "queued";
   }
 
   // Never joins the two: with a draft in the field the queued message and the draft swap places.
-  function edit(): void {
+  function edit(index: number): void {
     const sid = options.sid();
-    const item = sid ? takeQueued(sid) : null;
     const session = sid ? store.state.sessions[sid] : undefined;
-    if (!sid || !item || !session) return;
+    const items = [...queuedOf(sid)];
+    const item = items[index];
+    if (!sid || !session || !item) return;
     const { composer } = session;
     // With no answer running, nothing would end to send it, so the swapped draft waits for the user.
-    const held = isRunning(session.turn) ? {} : { held: true as const };
+    const swapHeld = !isRunning(session.turn) || item.held ? { held: true as const } : {};
     if (holdsDraft(composer))
-      putQueued(sid, {
+      items[index] = {
         text: composer.text,
         at: Date.now(),
         snapshot: snapshotOf(composer),
-        ...held,
-      });
+        ...swapHeld,
+      };
+    else items.splice(index, 1);
+    putQueued(sid, items);
     store.setDraft(sid, draftOf(item.snapshot));
     options.focus?.();
   }
 
+  function remove(index: number): void {
+    const sid = options.sid();
+    if (!sid || !queuedOf(sid)[index]) return;
+    putQueued(
+      sid,
+      queuedOf(sid).filter((_, at) => at !== index),
+    );
+  }
+
+  function sendHeld(): boolean {
+    const sid = options.sid();
+    const session = sid ? store.state.sessions[sid] : undefined;
+    if (!sid || !session || isRunning(session.turn) || !queuedOf(sid).length) return false;
+    sendQueued(store, sid, takeQueued(sid));
+    return true;
+  }
+
   installQueueDrain(store);
-  return { queued, enqueue, edit };
+  return { queued, held, enqueue, edit, remove, sendHeld };
 }
 
-/** Sends or hands back each queued message whose chat's turn ended, whichever chat is on screen. */
+/** Sends or holds each chat's queue once its turn ended, whichever chat is on screen. */
 export function installQueueDrain(store: QueueStore): void {
   if (drain?.store === store) return;
   drain?.scope.stop();
@@ -187,7 +236,7 @@ export function installQueueDrain(store: QueueStore): void {
       (ended) => ended.forEach((sid) => drainOne(store, sid)),
       { flush: "post", immediate: true },
     );
-    // A deleted chat or a sign-out's reset takes the session away, so its queued message goes with it.
+    // A deleted chat or a sign-out's reset takes the session away, so its queued messages go with it.
     watch(
       () => [...queues.keys()].filter((sid) => !store.state.sessions[sid]),
       (gone) => gone.forEach((sid) => queues.delete(sid)),
@@ -206,87 +255,113 @@ export function resetComposerQueueForTests(): void {
 
 function endedTurn(store: QueueStore, sid: string): boolean {
   const session = store.state.sessions[sid];
-  return !!session && !isRunning(session.turn);
+  return !!session && !isRunning(session.turn) && !!queues.get(sid)?.some((item) => !item.held);
 }
 
+// Only an answer that ended well sends the queue; any other end holds it for Send, Edit or Remove (E1).
 function drainOne(store: QueueStore, sid: Sid): void {
   const session = store.state.sessions[sid];
-  const item = queues.get(sid);
-  if (!session || !item || isRunning(session.turn)) return;
-  const sendable = session.turn.state === "done" && !item.held && !guards.get(sid)?.();
-  if (sendable) return sendQueued(store, sid, item);
-  // A message that cannot go now comes back only into an empty field; else Edit swaps them.
-  if (holdsDraft(session.composer)) {
-    if (session.turn.state === "done" && !item.held) putQueued(sid, { ...item, held: true });
-    return;
-  }
-  takeQueued(sid);
-  store.setDraft(sid, draftOf(item.snapshot));
+  const items = queuedOf(sid);
+  if (!session || !items.length || isRunning(session.turn)) return;
+  const sendable =
+    session.turn.state === "done" && !items.some((item) => item.held) && !guards.get(sid)?.();
+  if (sendable) return sendQueued(store, sid, takeQueued(sid));
+  putQueued(
+    sid,
+    items.map((item) => ({ ...item, held: true as const })),
+  );
 }
 
-// An empty field sends through the composer, as Enter would; a draft typed since stays and the message goes on its own.
-function sendQueued(store: QueueStore, sid: Sid, item: QueuedMessage): void {
-  takeQueued(sid);
+// One message: the texts joined by a blank line, with the first one's chips and time window (D1).
+function joined(items: QueuedMessage[]): ComposerSnapshot {
+  const [first] = items;
+  return {
+    ...first!.snapshot,
+    text: items.map((item) => item.snapshot.text.trim()).join("\n\n"),
+    images: items.flatMap((item) => item.snapshot.images),
+  };
+}
+
+// An empty field sends through the composer, as Enter would; a draft typed since stays and the queue goes on its own.
+function sendQueued(store: QueueStore, sid: Sid, items: QueuedMessage[]): void {
+  if (!items.length) return;
+  const snapshot = joined(items);
   const composer = store.state.sessions[sid]!.composer;
   const viaComposer = !holdsDraft(composer);
-  if (viaComposer) store.setDraft(sid, draftOf(item.snapshot));
+  if (viaComposer) store.setDraft(sid, draftOf(snapshot));
   let sent: Promise<TurnTerminal | undefined>;
   try {
-    sent = viaComposer ? store.send(sid) : store.resend(sid, item.snapshot, "typed");
+    sent = viaComposer ? store.send(sid) : store.resend(sid, snapshot, "typed");
   } catch (error) {
     sent = Promise.reject(error);
   }
   void sent.then(
-    (result) => result?.state === "refused" && handBack(store, sid, item),
-    () => handBack(store, sid, item),
+    (result) => result?.state === "refused" && handBack(store, sid, items, snapshot),
+    () => handBack(store, sid, items, snapshot),
   );
 }
 
-// A refused send must not lose the message: the field takes it if empty, else the queue keeps it for Edit.
-function handBack(store: QueueStore, sid: Sid, item: QueuedMessage): void {
+// A refused send must not lose a message: the composer still showing it keeps it, else the queue holds them again.
+function handBack(
+  store: QueueStore,
+  sid: Sid,
+  items: QueuedMessage[],
+  snapshot: ComposerSnapshot,
+): void {
   const composer = store.state.sessions[sid]?.composer;
-  if (composer && composer.text === item.snapshot.text && holdsDraft(composer)) return;
-  if (composer && !holdsDraft(composer)) return store.setDraft(sid, draftOf(item.snapshot));
-  if (!queues.has(sid)) putQueued(sid, { ...item, held: true });
+  if (composer && composer.text === snapshot.text && holdsDraft(composer)) return;
+  putQueued(sid, [...items.map((item) => ({ ...item, held: true as const })), ...queuedOf(sid)]);
 }
 
-function putQueued(sid: Sid, item: QueuedMessage): void {
-  queues.set(sid, item);
-  writeStored(sid, item);
+function putQueued(sid: Sid, items: QueuedMessage[]): void {
+  if (items.length) queues.set(sid, items);
+  else queues.delete(sid);
+  writeStored(sid, items);
 }
 
-// Kept in the store's own draft storage under a sibling key, so sign-out's sweep of the user's drafts removes it too; images stay in memory.
-function writeStored(sid: Sid, item: QueuedMessage | null): void {
+// Kept in the store's own draft storage under sibling keys, so sign-out's sweep of the user's drafts removes them too; images stay in memory.
+function writeStored(sid: Sid, items: QueuedMessage[]): void {
   const store = drain?.store;
   const session = store?.state.sessions[sid];
   if (!store || !session?.userOrgKey || session.record?.ephemeral) return;
-  if (!item) return store.drafts.remove(session.userOrgKey, queuedDraftSid(sid));
-  const { text, chips, timeOverride, removedPageKeys, homeStarter } = item.snapshot;
-  store.drafts.schedule(session.userOrgKey, queuedDraftSid(sid), {
-    text,
-    chips,
-    timeOverride,
-    removedPageKeys: removedPageKeys ?? [],
-    ...(homeStarter && { homeStarter }),
-  });
+  for (let index = 0; index <= QUEUE_LIMIT; index++) {
+    const item = items[index];
+    const key = queuedDraftSid(sid, index);
+    if (!item) {
+      store.drafts.remove(session.userOrgKey, key);
+      continue;
+    }
+    const { text, chips, timeOverride, removedPageKeys, homeStarter } = item.snapshot;
+    store.drafts.schedule(session.userOrgKey, key, {
+      text,
+      chips,
+      timeOverride,
+      removedPageKeys: removedPageKeys ?? [],
+      ...(homeStarter && { homeStarter }),
+    });
+  }
 }
 
-// A message queued before a reload is held: its answer is gone, so it waits for the user to send it.
+// Messages queued before a reload are held: their answer is gone, so they wait for the user to send them.
 function restoreStored(store: QueueStore, sid: Sid): void {
   const session = store.state.sessions[sid];
   if (queues.has(sid) || !session?.userOrgKey || session.record?.ephemeral) return;
-  const stored = store.drafts.read(session.userOrgKey, queuedDraftSid(sid));
-  if (!stored || !holdsDraft({ ...stored, images: [] })) return;
-  const snapshot: ComposerSnapshot = {
-    text: stored.text,
-    chips: stored.chips,
-    images: [],
-    mentions: [],
-    timeOverride: stored.timeOverride,
-    removedPageKeys: stored.removedPageKeys,
-    ...(stored.homeStarter && { homeStarter: true }),
-  };
-  queues.set(sid, { text: stored.text, at: Date.now(), snapshot, held: true });
+  const items: QueuedMessage[] = [];
+  for (let index = 0; index <= QUEUE_LIMIT; index++) {
+    const stored = store.drafts.read(session.userOrgKey, queuedDraftSid(sid, index));
+    if (!stored || !holdsDraft({ ...stored, images: [] })) continue;
+    const snapshot: ComposerSnapshot = {
+      text: stored.text,
+      chips: stored.chips,
+      images: [],
+      mentions: [],
+      timeOverride: stored.timeOverride,
+      removedPageKeys: stored.removedPageKeys,
+      ...(stored.homeStarter && { homeStarter: true }),
+    };
+    items.push({ text: stored.text, at: Date.now(), snapshot, held: true });
+  }
+  if (items.length) queues.set(sid, items);
 }
 
 // Page chips come with the page, so they alone are not a draft.

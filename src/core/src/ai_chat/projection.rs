@@ -21,7 +21,10 @@ use std::{
 };
 
 use config::{
-    meta::oncall::confidence::{ToolsetNames, strip_call_ref},
+    meta::{
+        alerts::rca_steering::parse_chat_steers,
+        oncall::confidence::{ToolsetNames, strip_call_ref},
+    },
     utils::{
         json::{Map, Value, json},
         redact::redact_internal_details,
@@ -964,6 +967,8 @@ struct Turn {
     aborted: bool,
     query_mode: bool,
     seqs: Option<(i64, i64)>,
+    /// Chat steers no assistant message has followed yet.
+    unread_steers: Vec<String>,
 }
 
 impl Turn {
@@ -1109,9 +1114,33 @@ impl Turn {
         }
     }
 
+    /// A `steer` frame per chat steer `message` carries; false when it carries none.
+    fn fold_chat_steers(&mut self, message: &Map<String, Value>) -> bool {
+        let steers = parse_chat_steers(&user_text(message));
+        let sent_at = created_us(message);
+        for steer in &steers {
+            self.frames.push(json!({
+                "type": "steer",
+                "steer_id": steer.steer_id,
+                "text": steer.text,
+                "sent_at": sent_at.unwrap_or(steer.at_us),
+            }));
+            self.unread_steers.push(steer.steer_id.clone());
+        }
+        !steers.is_empty()
+    }
+
     /// Run one settled 2.x message through the live mapper, as o2-ai's `messages_to_events`.
     fn project_v2_message(&mut self, message: &Map<String, Value>) {
         let kind = message.get("type").and_then(Value::as_str);
+        if kind == Some("assistant") && !self.unread_steers.is_empty() {
+            // As rca_ledger: a steer is read once an assistant message follows it.
+            let read_at = created_us(message);
+            for steer_id in std::mem::take(&mut self.unread_steers) {
+                self.frames
+                    .push(json!({"type": "steer_read", "steer_id": steer_id, "read_at": read_at}));
+            }
+        }
         if kind == Some("assistant") {
             self.query_mode |= message.get("agent").and_then(Value::as_str) == Some(QUERY_AGENT);
             let content = message.get("content").and_then(Value::as_array);
@@ -1198,6 +1227,11 @@ impl Turn {
                 self.frames
                     .push(json!({"type": "follow_ups", "items": items}));
             }
+        }
+        if !self.unread_steers.is_empty() {
+            let steer_ids = std::mem::take(&mut self.unread_steers);
+            self.frames
+                .push(json!({"type": "steer_unread", "steer_ids": steer_ids}));
         }
         let terminal = if self.aborted {
             "cancelled"
@@ -1761,7 +1795,15 @@ fn project_v2(
 
     let mut turns: Vec<Turn> = Vec::new();
     for (msg_id, message) in messages {
-        if message.get("type").and_then(Value::as_str) == Some("user") {
+        let is_user = message.get("type").and_then(Value::as_str) == Some("user");
+        // A message the user added mid-turn belongs to the turn it was read in.
+        if let (true, Some(turn)) = (is_user, turns.last_mut())
+            && turn.fold_chat_steers(message)
+        {
+            turn.cover(spans.get(&msg_id));
+            continue;
+        }
+        if is_user {
             let mut turn = Turn {
                 user_message_id: Value::String(msg_id.clone()),
                 created: obj(message.get("time"))
@@ -1786,6 +1828,14 @@ fn project_v2(
         }
     }
     (turns, title)
+}
+
+/// A 2.x message's `time.created` (ms) in µs.
+fn created_us(message: &Map<String, Value>) -> Option<i64> {
+    obj(message.get("time"))
+        .and_then(|t| t.get("created"))
+        .and_then(Value::as_i64)
+        .map(|ms| ms.saturating_mul(1000))
 }
 
 /// o2-ai's turn order: by the user message's creation, turns without one last.
@@ -3670,6 +3720,71 @@ mod tests {
                 panic!("{name}: {diff}");
             }
         }
+    }
+
+    /// S2: one chat turn with two injected messages reloads as one turn, each steer in place.
+    #[test]
+    fn injected_chat_messages_stay_inside_their_turn() {
+        use config::meta::alerts::rca_steering::render_chat_steer_message;
+        const A: &str = "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ1";
+        const B: &str = "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ2";
+        let record = |seq: i64, message: Value| DurableEvent {
+            id: format!("evt_{seq}"),
+            aggregate_id: "ses_S".into(),
+            seq,
+            event_type: MESSAGE_UPDATED.into(),
+            data: json!({"message": message}),
+        };
+        let steer = |id: &str, ms: i64, text: &str| {
+            let text = render_chat_steer_message(id, ms * 1000, text);
+            json!({"id": format!("msg_{id}"), "type": "user", "text": text,
+                "metadata": {"o2_user_text": text}, "time": {"created": ms}})
+        };
+        let said = |id: &str, ms: i64, text: &str| {
+            json!({"id": id, "type": "assistant", "time": {"created": ms},
+                "content": [{"type": "text", "text": text}]})
+        };
+        let events = [
+            record(
+                0,
+                json!({"id": "msg_u", "type": "user", "text": "why 502?", "time": {"created": 1_000}}),
+            ),
+            record(1, said("msg_a1", 2_000, "Looking at checkout.")),
+            record(2, steer(A, 3_000, "also check the 13:55 deploy")),
+            record(3, said("msg_a2", 4_000, "The deploy changed timeouts.")),
+            record(
+                4,
+                json!({"id": "msg_i1", "type": "idle", "outcome": "succeeded"}),
+            ),
+            record(5, steer(B, 5_000, "keep it to 6 h")),
+        ];
+        let projected = project(&events, "");
+        let turns = projected["turns"].as_array().unwrap();
+        assert_eq!(turns.len(), 1, "{projected}");
+        assert_eq!(turns[0]["user"]["text"], "why 502?");
+        assert_eq!(turns[0]["last_seq"], 5);
+        let frames = turns[0]["frames"].as_array().unwrap();
+        let steer_frames: Vec<&Value> = frames
+            .iter()
+            .filter(|f| f["type"].as_str().is_some_and(|t| t.starts_with("steer")))
+            .collect();
+        assert_eq!(
+            steer_frames,
+            [
+                &json!({"type": "steer", "steer_id": A, "text": "also check the 13:55 deploy", "sent_at": 3_000_000}),
+                &json!({"type": "steer_read", "steer_id": A, "read_at": 4_000_000}),
+                &json!({"type": "steer", "steer_id": B, "text": "keep it to 6 h", "sent_at": 5_000_000}),
+                &json!({"type": "steer_unread", "steer_ids": [B]}),
+            ]
+        );
+        assert_eq!(frames.last().unwrap()["type"], "complete");
+        // The steer sits between the answer text written before and after it.
+        let at = |kind: &str| frames.iter().position(|f| f["type"] == kind).unwrap();
+        let text_after = frames
+            .iter()
+            .rposition(|f| f["type"] == "message_delta")
+            .unwrap();
+        assert!(at("message_delta") < at("steer") && at("steer_read") < text_after);
     }
 
     #[test]

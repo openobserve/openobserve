@@ -118,6 +118,27 @@ describe("AssistantMessage", () => {
     expect(typed.text().split("Typed answer.")).toHaveLength(2);
   });
 
+  it("F1: shows a message the user added mid-answer in place, with whether the agent read it", async () => {
+    const wrapper = mountMessage(
+      answer([
+        { type: "text", text: "Looking at checkout." },
+        { type: "steer", steer: { id: "stg_a", text: "also check the deploy", state: "read" } },
+        { type: "steer", steer: { id: "stg_b", text: "keep it to 6 h", state: "sent" } },
+      ]),
+      { live: true },
+    );
+    await flushPromises();
+    const steers = wrapper.findAll('[data-test="assistant-steer"]');
+    expect(steers.map((steer) => steer.attributes("data-state"))).toEqual(["read", "sent"]);
+    expect(steers[0]!.get('[data-test="assistant-steer-text"]').text()).toBe(
+      "also check the deploy",
+    );
+    expect(steers[0]!.get('[data-test="assistant-steer-tag"]').text()).toBe("Read by the agent");
+    expect(steers[1]!.get('[data-test="assistant-steer-tag"]').text()).toBe(
+      "Sent · the agent reads it at its next step",
+    );
+  });
+
   it("heads an answer with its agent only when that is not the default one", () => {
     const message = { role: "assistant", content: raw("hi") } as const;
     const handed = mount(AssistantMessage, {

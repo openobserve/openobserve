@@ -47,6 +47,30 @@ const turn = (text: string, frames: any[], extra: Partial<StoredTurn> = {}): Sto
 });
 
 describe("messagesFromTurns", () => {
+  it("E5: a reloaded turn keeps the messages added mid-answer inside it, with their read state", () => {
+    const messages = messagesFromTurns(
+      [
+        turn("why 502?", [
+          { type: "message_delta", content: "Looking." },
+          { type: "steer", steer_id: "stg_a", text: "check the deploy", sent_at: 3_000_000 },
+          { type: "steer_read", steer_id: "stg_a", read_at: 4_000_000 },
+          { type: "message_delta", content: "The deploy changed timeouts." },
+          { type: "steer", steer_id: "stg_b", text: "keep it to 6 h", sent_at: 5_000_000 },
+          { type: "steer_unread", steer_ids: ["stg_b"] },
+        ]),
+      ],
+      t,
+      "owner",
+      "replay",
+    );
+    expect(messages.map((message) => message.role)).toEqual(["user", "assistant"]);
+    const steers = messages[1]!.contentBlocks!.filter((block) => block.type === "steer");
+    expect(steers.map((block) => block.steer)).toEqual([
+      { id: "stg_a", text: "check the deploy", state: "read" },
+      { id: "stg_b", text: "keep it to 6 h", state: "unread" },
+    ]);
+  });
+
   it("rebuilds user and assistant messages the way the live stream does", () => {
     const messages = messagesFromTurns(
       [

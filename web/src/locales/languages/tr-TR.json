@@ -36352,10 +36352,25 @@
         "offline": "Çevrimdışı · taslak korundu",
         "busyFor": "Meşgul · {s} sn sonra tekrar gönderin",
         "pasteInline": "İletiye yapıştır",
-        "enterQueues": "Yanıt sürüyor · Enter bunu kuyruğa alır"
+        "enterQueues": "Yanıt sürüyor · Enter sıraya ekler · {mod} Enter şimdi gönderir",
+        "steerOff": "Devam etmek için yukarıda karar verin · Bir karar beklerken {mod} Enter kapalıdır"
       },
       "queuedSentence": "Sonraki mesajınız bu yanıt bitince gönderilir.",
-      "queuedAlreadySentence": "Bir mesaj zaten kuyrukta."
+      "queuedAlreadySentence": "Bir mesaj zaten kuyrukta.",
+      "queue": {
+        "waiting": "Sırada · bu yanıt bitince gönderilir",
+        "held": "Bekletiliyor · yanıtı durdurdunuz",
+        "send": "{count} gönder",
+        "editItem": "Sıradaki {n}. mesajı düzenle",
+        "removeItem": "Sıradaki {n}. mesajı kaldır",
+        "removed": "Sıradan kaldırıldı",
+        "full": "Sıra en fazla 5 mesaj alır. Birini kaldırın veya bu yanıtı bekleyin.",
+        "tooLong": "Buradaki bir mesaj en fazla 2.000 karakterdir."
+      },
+      "steer": {
+        "queuedInstead": "Bunun yerine sıraya eklendi. Bu yanıt bitince gider.",
+        "limit": "Bu yanıt için çok fazla mesaj var. Biraz sonra tekrar deneyin."
+      }
     },
     "consent": {
       "aMember": "bir üye",
@@ -38373,6 +38388,11 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Seriler"
+    },
+    "steer": {
+      "sent": "Gönderildi · ajan bir sonraki adımda okur",
+      "read": "Ajan tarafından okundu",
+      "unread": "Okunmadı · sıraya taşındı"
     }
   },
   "llmObservability": {

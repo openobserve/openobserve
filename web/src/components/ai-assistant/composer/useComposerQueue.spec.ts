@@ -31,6 +31,7 @@ import { raw } from "@/types/i18n";
 import { fakeAssistant } from "../__tests__/fakeAssistant";
 
 import {
+  queueFirst,
   queuedOf,
   resetComposerQueueForTests,
   takeQueued,
@@ -70,6 +71,15 @@ const WINDOW = { from: 1_700_000_000_000_000, to: 1_700_000_900_000_000, period:
 const DONE = { state: "done", saved: "server" } as TurnState;
 const STOPPED = { state: "stopped", steps: 1, partial: true } as TurnState;
 const REFUSED = { state: "refused", error: { code: "turn_locked" } } as unknown as TurnTerminal;
+
+const SNAPSHOT: ComposerSnapshot = {
+  text: "",
+  chips: [],
+  images: [],
+  mentions: [],
+  timeOverride: null,
+  removedPageKeys: [],
+};
 
 const composerOf = (text = ""): FakeComposer => ({
   text,
@@ -157,16 +167,87 @@ const sentText = (store: Store) => [
 
 afterEach(() => resetComposerQueueForTests());
 
-describe("useComposerQueue: Enter while answering queues one message", () => {
-  it("holds one message and refuses a second until the answer ends", () => {
+const texts = (sid = "s1") => queuedOf(sid).map((item) => item.text);
+
+describe("useComposerQueue: Enter while answering queues messages", () => {
+  it("D11: holds five messages in order, refuses a sixth and a text over 2,000 characters", () => {
     const { queue, store } = harness();
-    type(store, "first");
-    expect(queue().enqueue()).toBe(true);
-    type(store, "second");
-    expect(queue().enqueue()).toBe(false);
+    for (const text of ["one", "two", "three", "four", "five"]) {
+      type(store, text);
+      expect(queue().enqueue()).toBe("queued");
+    }
+    type(store, "six");
+    expect(queue().enqueue()).toBe("full");
+    expect(composer(store).text).toBe("six");
+    expect(texts()).toEqual(["one", "two", "three", "four", "five"]);
+    queue().remove(0);
+    type(store, "x".repeat(2_001));
+    expect(queue().enqueue()).toBe("too_long");
     type(store, "   ");
-    expect(queue().enqueue()).toBe(false);
-    expect(queue().queued.value?.text).toBe("first");
+    expect(queue().enqueue()).toBe("empty");
+  });
+
+  it("D1: sends every queued message as one turn, joined by a blank line, with the first one's chips and window", async () => {
+    const { queue, store } = harness();
+    Object.assign(composer(store), { text: "draft an alert", chips: [ROW], timeOverride: WINDOW });
+    queue().enqueue();
+    type(store, "keep it to 6 h");
+    queue().enqueue();
+    store.state.sessions.s1!.turn = DONE;
+    await flushPromises();
+    expect(store.send).toHaveBeenCalledTimes(1);
+    expect(store.sentComposer[0]).toMatchObject({
+      text: "draft an alert\n\nkeep it to 6 h",
+      chips: [ROW],
+      timeOverride: WINDOW,
+    });
+    expect(queuedOf("s1")).toEqual([]);
+  });
+
+  it("Remove deletes only that message", () => {
+    const { queue, store } = harness();
+    for (const text of ["one", "two", "three"]) {
+      type(store, text);
+      queue().enqueue();
+    }
+    queue().remove(1);
+    expect(texts()).toEqual(["one", "three"]);
+  });
+
+  it("E1: a stopped answer holds the queue until Send, which sends it as one turn", async () => {
+    const { queue, store } = harness();
+    for (const text of ["one", "two"]) {
+      type(store, text);
+      queue().enqueue();
+    }
+    store.state.sessions.s1!.turn = STOPPED;
+    await flushPromises();
+    expect(store.send).not.toHaveBeenCalled();
+    expect(queue().held.value).toBe(true);
+    expect(queue().sendHeld()).toBe(true);
+    await flushPromises();
+    expect(store.sentComposer.map((c) => c.text)).toEqual(["one\n\ntwo"]);
+  });
+
+  it("Send waits while an answer runs", () => {
+    const { queue, store } = harness();
+    type(store, "one");
+    queue().enqueue();
+    expect(queue().sendHeld()).toBe(false);
+    expect(texts()).toEqual(["one"]);
+  });
+
+  it("AC 6: a message the answer did not take goes first; held only once the answer ended", async () => {
+    const { queue, store } = harness();
+    type(store, "queued");
+    queue().enqueue();
+    queueFirst("s1", { ...SNAPSHOT, text: "injected" }, false);
+    expect(texts()).toEqual(["injected", "queued"]);
+    store.state.sessions.s1!.turn = DONE;
+    await flushPromises();
+    expect(store.sentComposer.map((c) => c.text)).toEqual(["injected\n\nqueued"]);
+    queueFirst("s1", { ...SNAPSHOT, text: "late" }, true);
+    expect(queue().queued.value).toMatchObject([{ text: "late", held: true }]);
   });
 
   it("Q1: queues the staged chip, image and time window with the text and clears them from the field", () => {
@@ -177,8 +258,8 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
       images: [IMAGE],
       timeOverride: WINDOW,
     });
-    expect(queue().enqueue()).toBe(true);
-    expect(queuedOf("s1")?.snapshot).toMatchObject({
+    expect(queue().enqueue()).toBe("queued");
+    expect(queuedOf("s1")[0]?.snapshot).toMatchObject({
       text: "why these errors?",
       chips: [ROW],
       images: [IMAGE],
@@ -200,7 +281,7 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
       chips: [ROW],
       timeOverride: WINDOW,
     });
-    expect(queuedOf("s1")).toBeNull();
+    expect(queuedOf("s1")).toEqual([]);
   });
 
   it("a page chip alone is not a draft, so the queued message still goes through the composer", async () => {
@@ -234,7 +315,7 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
     store.state.sessions.s1!.turn = DONE;
     await flushPromises();
     expect(composer(store).text).toBe("and the p95?");
-    expect(queuedOf("s1")).toBeNull();
+    expect(queuedOf("s1")).toEqual([]);
   });
 
   it("Q3: a send that throws hands the message back instead of losing it", async () => {
@@ -247,7 +328,7 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
     });
     store.state.sessions.s1!.turn = DONE;
     await flushPromises();
-    expect(composer(store).text).toBe("and the p95?");
+    expect(queuedOf("s1")).toMatchObject([{ text: "and the p95?", held: true }]);
   });
 
   it("Q3: a refused send with a draft typed since keeps the message queued for Edit, and never retries it alone", async () => {
@@ -260,7 +341,7 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
     await flushPromises();
     await flushPromises();
     expect(store.resend).toHaveBeenCalledTimes(1);
-    expect(queuedOf("s1")).toMatchObject({ text: "queued", held: true });
+    expect(queuedOf("s1")).toMatchObject([{ text: "queued", held: true }]);
     expect(composer(store).text).toBe("typed later");
   });
 
@@ -272,8 +353,7 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
     store.state.sessions.s1!.turn = DONE;
     await flushPromises();
     expect(store.send).not.toHaveBeenCalled();
-    expect(composer(store).text).toBe("next");
-    expect(queuedOf("s1")).toBeNull();
+    expect(queuedOf("s1")).toMatchObject([{ text: "next", held: true }]);
   });
 
   it("Q3: a held message with a draft typed since stays queued, unsent", async () => {
@@ -284,18 +364,18 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
     store.state.sessions.s1!.turn = DONE;
     await flushPromises();
     expect(store.resend).not.toHaveBeenCalled();
-    expect(queuedOf("s1")).toMatchObject({ text: "next", held: true });
+    expect(queuedOf("s1")).toMatchObject([{ text: "next", held: true }]);
   });
 
-  it("hands the message back into an empty field after an answer that did not finish", async () => {
+  it("E1: holds the queue, never sending it, after an answer that did not finish", async () => {
     const { queue, store } = harness();
     Object.assign(composer(store), { text: "and the p95?", chips: [ROW] });
     queue().enqueue();
     store.state.sessions.s1!.turn = STOPPED;
     await flushPromises();
     expect(store.send).not.toHaveBeenCalled();
-    expect(composer(store)).toMatchObject({ text: "and the p95?", chips: [ROW] });
-    expect(queuedOf("s1")).toBeNull();
+    expect(composer(store).text).toBe("");
+    expect(queuedOf("s1")).toMatchObject([{ text: "and the p95?", held: true }]);
   });
 
   it("B-composer-12: keeps the message queued, never joined, when the field holds a draft after a stop", async () => {
@@ -307,7 +387,7 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
     await flushPromises();
     expect(store.resend).not.toHaveBeenCalled();
     expect(composer(store).text).toBe("second");
-    expect(queuedOf("s1")?.text).toBe("first");
+    expect(texts()).toEqual(["first"]);
   });
 
   it("Edit swaps the queued message and the draft, chips included, never joining them", () => {
@@ -315,9 +395,9 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
     Object.assign(composer(store), { text: "first", chips: [ROW] });
     queue().enqueue();
     type(store, "more");
-    queue().edit();
+    queue().edit(0);
     expect(composer(store)).toMatchObject({ text: "first", chips: [ROW] });
-    expect(queuedOf("s1")?.text).toBe("more");
+    expect(texts()).toEqual(["more"]);
     expect(focus).toHaveBeenCalled();
   });
 
@@ -328,21 +408,21 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
     type(store, "typed later");
     store.state.sessions.s1!.turn = DONE;
     await flushPromises();
-    queue().edit();
+    queue().edit(0);
     await flushPromises();
     expect(store.send).not.toHaveBeenCalled();
     expect(store.resend).not.toHaveBeenCalled();
     expect(composer(store).text).toBe("first");
-    expect(queuedOf("s1")).toMatchObject({ text: "typed later", held: true });
+    expect(queuedOf("s1")).toMatchObject([{ text: "typed later", held: true }]);
   });
 
   it("Edit with an empty field takes the message out of the queue", () => {
     const { queue, store } = harness();
     type(store, "first");
     queue().enqueue();
-    queue().edit();
+    queue().edit(0);
     expect(composer(store).text).toBe("first");
-    expect(queue().queued.value).toBeNull();
+    expect(queue().queued.value).toEqual([]);
   });
 
   it("shares one queue per chat, so a second composer on it never sends twice", async () => {
@@ -351,7 +431,7 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
     const two = harness("s1", store);
     type(store, "only once");
     one.queue().enqueue();
-    expect(two.queue().queued.value?.text).toBe("only once");
+    expect(two.queue().queued.value[0]?.text).toBe("only once");
     store.state.sessions.s1!.turn = DONE;
     await flushPromises();
     expect(store.send).toHaveBeenCalledTimes(1);
@@ -366,10 +446,10 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
     store.state.sessions.s1!.turn = DONE;
     await flushPromises();
     expect(sentText(store)).toEqual(["Now say only: QUEUED-SWITCH"]);
-    expect(queuedOf("s1")).toBeNull();
+    expect(queuedOf("s1")).toEqual([]);
   });
 
-  it("B-composer-8: off screen, a stopped turn hands the message back into the empty field", async () => {
+  it("B-composer-8: off screen, a stopped turn holds the queue", async () => {
     const { queue, store, shown } = harness();
     type(store, "follow-up");
     queue().enqueue();
@@ -377,7 +457,7 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
     store.state.sessions.s1!.turn = STOPPED;
     await flushPromises();
     expect(store.send).not.toHaveBeenCalled();
-    expect(composer(store).text).toBe("follow-up");
+    expect(queuedOf("s1")).toMatchObject([{ text: "follow-up", held: true }]);
   });
 
   it("B-composer-8: off screen, a draft typed since stays and the queued text still goes", async () => {
@@ -413,7 +493,7 @@ describe("useComposerQueue: a queued message leaves with its chat (S2-5)", () =>
         }),
       );
       session.composer.text = "and the one before?";
-      expect(queue.enqueue()).toBe(true);
+      expect(queue.enqueue()).toBe("queued");
       store.drafts.flush();
       expect(store.drafts.read(session.userOrgKey, queuedDraftSid(sid))).toMatchObject({
         text: "and the one before?",
@@ -422,7 +502,7 @@ describe("useComposerQueue: a queued message leaves with its chat (S2-5)", () =>
       if (how === "dropSession") store.dropSession(sid);
       else store.reset();
       await flushPromises();
-      expect(queuedOf(sid)).toBeNull();
+      expect(queuedOf(sid)).toEqual([]);
       if (how === "dropSession") expect(store.drafts.read(key, queuedDraftSid(sid))).toBeNull();
     },
   );
@@ -445,10 +525,15 @@ describe("useComposerQueue: a queued message survives a reload (Q2)", () => {
     expect(store.drafts.saved.has(KEY)).toBe(false);
   });
 
-  it("after a reload, gives the message back into the empty field instead of sending it", async () => {
+  it("E5: after a reload, every queued message comes back held, in order, and is never sent on its own", async () => {
     const before = harness();
     Object.assign(composer(before.store), { text: "next", chips: [ROW], timeOverride: WINDOW });
     before.queue().enqueue();
+    type(before.store, "and then");
+    before.queue().enqueue();
+    expect(before.store.drafts.saved.get("u1:default|s1:queued:1")).toMatchObject({
+      text: "and then",
+    });
     before.wrapper.unmount();
     resetComposerQueueForTests();
     const store = fakeStore(fakeDrafts(before.store.drafts.saved));
@@ -456,8 +541,20 @@ describe("useComposerQueue: a queued message survives a reload (Q2)", () => {
     harness("s1", store);
     await flushPromises();
     expect(store.send).not.toHaveBeenCalled();
-    expect(composer(store)).toMatchObject({ text: "next", chips: [ROW], timeOverride: WINDOW });
-    expect(store.drafts.saved.has(KEY)).toBe(false);
+    expect(queuedOf("s1")).toMatchObject([
+      { text: "next", held: true, snapshot: { chips: [ROW], timeOverride: WINDOW } },
+      { text: "and then", held: true },
+    ]);
+  });
+
+  it("restores a single message stored before the queue held several", async () => {
+    const drafts = fakeDrafts();
+    drafts.saved.set(KEY, { text: "old", chips: [], timeOverride: null, removedPageKeys: [] });
+    const store = fakeStore(drafts);
+    store.state.sessions.s1!.turn = DONE;
+    harness("s1", store);
+    await flushPromises();
+    expect(queuedOf("s1")).toMatchObject([{ text: "old", held: true }]);
   });
 
   it("after a reload with a draft in the field, keeps the message queued for Edit", async () => {
@@ -472,6 +569,6 @@ describe("useComposerQueue: a queued message survives a reload (Q2)", () => {
     await flushPromises();
     expect(store.send).not.toHaveBeenCalled();
     expect(store.resend).not.toHaveBeenCalled();
-    expect(queuedOf("s1")).toMatchObject({ text: "next", held: true });
+    expect(queuedOf("s1")).toMatchObject([{ text: "next", held: true }]);
   });
 });

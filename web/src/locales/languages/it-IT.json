@@ -36352,10 +36352,25 @@
         "offline": "Offline · bozza conservata",
         "busyFor": "Occupato · invia di nuovo tra {s} s",
         "pasteInline": "Incolla nel messaggio",
-        "enterQueues": "Risposta in corso · Invio la mette in coda"
+        "enterQueues": "Risposta in corso · Invio mette in coda · {mod} Invio invia ora",
+        "steerOff": "Decidi sopra per continuare · {mod} Invio è disattivato mentre una decisione è in attesa"
       },
       "queuedSentence": "Il tuo prossimo messaggio verrà inviato al termine di questa risposta.",
-      "queuedAlreadySentence": "Un messaggio è già in coda."
+      "queuedAlreadySentence": "Un messaggio è già in coda.",
+      "queue": {
+        "waiting": "In coda · inviato al termine di questa risposta",
+        "held": "In attesa · hai fermato la risposta",
+        "send": "Invia {count}",
+        "editItem": "Modifica il messaggio in coda {n}",
+        "removeItem": "Rimuovi il messaggio in coda {n}",
+        "removed": "Rimosso dalla coda",
+        "full": "La coda contiene al massimo 5 messaggi. Rimuovine uno o attendi questa risposta.",
+        "tooLong": "Un messaggio qui contiene al massimo 2.000 caratteri."
+      },
+      "steer": {
+        "queuedInstead": "Messo in coda. Parte al termine di questa risposta.",
+        "limit": "Troppi messaggi per questa risposta. Riprova tra poco."
+      }
     },
     "consent": {
       "aMember": "un membro",
@@ -38373,6 +38388,11 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Serie"
+    },
+    "steer": {
+      "sent": "Inviato · l’agente lo legge al passo successivo",
+      "read": "Letto dall’agente",
+      "unread": "Non letto · spostato in coda"
     }
   },
   "llmObservability": {
