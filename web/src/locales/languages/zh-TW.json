@@ -37891,7 +37891,9 @@
         "more": "更多操作",
         "newChat": "新對話",
         "openAs": "開啟為"
-      }
+      },
+      "copyForAgent": "複製給程式設計代理",
+      "copyForAgentBusy": "請等待回答完成"
     },
     "toolsets": {
       "add": "新增工具集",
@@ -38278,6 +38280,19 @@
       "read": "代理程式已讀",
       "unread": "未讀 · 已移到佇列",
       "pending": "尚未讀取 · 代理會在你的下一則訊息中看到"
+    },
+    "codingAgent": {
+      "title": "複製給程式設計代理",
+      "mode": "複製內容",
+      "summary": "摘要提示詞",
+      "full": "完整對話",
+      "generating": "正在產生摘要…",
+      "partial": "已摘要 {total} 輪中最近的 {used} 輪",
+      "disclaimer": "實驗性功能。貼上前請檢查文字。機密會顯示為 [redacted]。",
+      "copy": "複製到剪貼簿",
+      "copied": "已複製",
+      "copyManually": "無法複製。請選取文字並按 {keys}。",
+      "unsaved": "只能摘要已儲存的對話。請改選「完整對話」。"
     }
   },
   "llmObservability": {

@@ -401,7 +401,7 @@ struct Answered<'a> {
 
 /// One turn's credit: who pays, under which id it is refunded, and what it cost.
 #[cfg(feature = "enterprise")]
-struct TurnCharge {
+pub(super) struct TurnCharge {
     org_id: String,
     #[cfg(feature = "cloud")]
     user_id: String,
@@ -418,7 +418,7 @@ struct TurnCharge {
 #[cfg(feature = "enterprise")]
 impl TurnCharge {
     #[cfg_attr(not(feature = "cloud"), allow(unused_variables))]
-    fn new(
+    pub(super) fn new(
         org_id: &str,
         user_id: &str,
         trace_id: &str,
@@ -445,7 +445,7 @@ impl TurnCharge {
     }
 
     /// Takes the turn's credit; without metering the turn costs nothing.
-    async fn charge(&mut self) -> Result<(), AiErrorEnvelope> {
+    pub(super) async fn charge(&mut self) -> Result<(), AiErrorEnvelope> {
         #[cfg(feature = "cloud")]
         {
             use openobserve_core::trial_quota::{TrialQuotaFeature, authorize_ai_turn};
@@ -459,14 +459,14 @@ impl TurnCharge {
         Ok(())
     }
 
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         #[cfg(feature = "cloud")]
         if let Some(charge_id) = self.held.take() {
             openobserve_core::trial_quota::settle_ai_turn(&self.org_id, &self.turn_id, charge_id);
         }
     }
 
-    async fn refund(&mut self) {
+    pub(super) async fn refund(&mut self) {
         #[cfg(feature = "cloud")]
         if let Some(charge_id) = self.held.take() {
             openobserve_core::trial_quota::refund_ai_usage(
@@ -1627,7 +1627,7 @@ fn authorization_unavailable_error() -> AiErrorEnvelope {
 
 /// A failed o2-ai request as the envelope; the upstream text stays in the logs.
 #[cfg(feature = "enterprise")]
-fn upstream_error(error: &anyhow::Error) -> AiErrorEnvelope {
+pub(super) fn upstream_error(error: &anyhow::Error) -> AiErrorEnvelope {
     let owner_unavailable = is_session_owner_unavailable(error)
         || error.to_string().contains(SESSION_OWNER_UNAVAILABLE);
     let unreachable = is_agent_unreachable(error);
@@ -1709,7 +1709,7 @@ fn upstream_failure(
 }
 
 #[cfg(feature = "enterprise")]
-fn not_enabled_error() -> Response {
+pub(super) fn not_enabled_error() -> Response {
     error::not_enabled("AI is not enabled")
 }
 
@@ -1725,7 +1725,7 @@ fn agent_unreachable_error() -> Response {
 
 /// An agent service that is not configured is the assistant being off for this deployment.
 #[cfg(feature = "enterprise")]
-fn agent_not_configured_error() -> Response {
+pub(super) fn agent_not_configured_error() -> Response {
     error::not_enabled("Agent service not configured")
 }
 
@@ -4324,7 +4324,7 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
 
 /// A turn is refused at once while the health cache knows o2-ai is unreachable; nothing is charged.
 #[cfg(feature = "enterprise")]
-fn refuse_if_unreachable(org_id: &str) -> Result<(), Response> {
+pub(super) fn refuse_if_unreachable(org_id: &str) -> Result<(), Response> {
     admit_with_health(super::capabilities::cached_health(org_id))
 }
 

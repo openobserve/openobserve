@@ -102,6 +102,27 @@ describe("chatMarkdown", () => {
   });
 });
 
+describe("chatMarkdown withQueries", () => {
+  it("is the download plus each step's query in a fence, never its rows", () => {
+    const plain = chatMarkdown(source(toolRedaction.turns), ctx);
+    const md = chatMarkdown(source(toolRedaction.turns), ctx, { withQueries: true });
+    expect(md).toContain("```sql\nSELECT count(*) FROM checkout WHERE level='error'\n```");
+    expect(md).toContain("```sql\nSELECT * FROM payments_audit\n```");
+    expect(md).not.toContain("1287");
+    expect(md).not.toContain("card 4111");
+    const withoutFences = md.replace(/\n\n```sql\n[^`]*```/g, "");
+    expect(withoutFences).toBe(plain);
+  });
+
+  it("redacts secrets in queries and text", () => {
+    const turns = structuredClone(toolRedaction.turns) as typeof toolRedaction.turns;
+    turns[0]!.frames[1]!.context!.sql = "SELECT * FROM t WHERE auth = 'Bearer abc.def.ghi-123'";
+    const md = chatMarkdown(source(turns), ctx, { withQueries: true });
+    expect(md).not.toContain("abc.def.ghi-123");
+    expect(md).toContain("[redacted]");
+  });
+});
+
 describe("chatJson", () => {
   it("writes the stored turns under the chat schema", () => {
     const json = chatJson(source(approvedDelete.turns), ctx);

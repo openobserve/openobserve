@@ -37896,7 +37896,9 @@
         "more": "Plus d'actions",
         "newChat": "Nouvelle conversation",
         "openAs": "Ouvrir en tant que"
-      }
+      },
+      "copyForAgent": "Copier pour un agent de code",
+      "copyForAgentBusy": "Attendez la fin de la réponse"
     },
     "toolsets": {
       "add": "Nouvel ensemble d'outils",
@@ -38283,6 +38285,19 @@
       "read": "Lu par l’agent",
       "unread": "Non lu · déplacé dans la file d’attente",
       "pending": "Pas encore lu · l’agent le verra avec votre prochain message"
+    },
+    "codingAgent": {
+      "title": "Copier pour un agent de code",
+      "mode": "Que copier",
+      "summary": "Prompt de résumé",
+      "full": "Conversation complète",
+      "generating": "Génération du résumé…",
+      "partial": "Résumé des {used} derniers tours sur {total}",
+      "disclaimer": "Expérimental. Vérifiez le texte avant de le coller. Les secrets apparaissent comme [redacted].",
+      "copy": "Copier dans le presse-papiers",
+      "copied": "Copié",
+      "copyManually": "Copie impossible. Sélectionnez le texte et appuyez sur {keys}.",
+      "unsaved": "Seules les conversations enregistrées peuvent être résumées. Choisissez Conversation complète."
     }
   },
   "llmObservability": {

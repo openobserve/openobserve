@@ -213,6 +213,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       {{ t("assistant.thread.downloadJson") }}
                     </ODropdownItem>
                   </ODropdownSub>
+                  <ODropdownItem
+                    :icon-left="assistantGlyph.codingAgent"
+                    :disabled="running"
+                    :description="running ? t('assistant.thread.copyForAgentBusy') : null"
+                    data-test="assistant-thread-menu-copy-for-agent"
+                    @select="handoffOpen = true"
+                  >
+                    {{ t("assistant.thread.copyForAgent") }}
+                  </ODropdownItem>
                 </template>
                 <slot v-if="foldedLayout && layoutDirect" name="menu-layout" />
                 <ODropdownSub v-else-if="foldedLayout" :text-value="t('assistant.shell.openAs')">
@@ -266,6 +275,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
     </template>
 
+    <AssistantHandoffDialog
+      v-if="sid && handoffOpen"
+      :open="handoffOpen"
+      :org="org"
+      :sid="sid"
+      :turn-id="lastTurnId"
+      @update:open="(open) => (handoffOpen = open)"
+    />
     <AssistantHistoryConfirm
       v-if="sid"
       kind="delete"
@@ -366,9 +383,11 @@ import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
 import ODropdownSub from "@/lib/overlay/Dropdown/ODropdownSub.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
+import { footerOf } from "@/composables/assistant/pure";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 
+import AssistantHandoffDialog from "./AssistantHandoffDialog.vue";
 import AssistantTitleEdit from "./AssistantTitleEdit.vue";
 import AssistantTitleMenu from "./AssistantTitleMenu.vue";
 
@@ -396,6 +415,7 @@ const titleEdit = ref<InstanceType<typeof AssistantTitleEdit> | null>(null);
 const backButton = ref<InstanceType<typeof AssistantIconButton> | null>(null);
 const menuOpen = ref(false);
 const deleteOpen = ref(false);
+const handoffOpen = ref(false);
 const widthRem = ref(Number.POSITIVE_INFINITY);
 const headingTitleId = `assistant-thread-${useId()}-title`;
 const saveTagId = `assistant-thread-${useId()}-save`;
@@ -518,6 +538,11 @@ const titleTooltip = computed<I18nText>(() => {
   });
 });
 const downloading = computed(() => !!props.sid && exporter.busy.value.has(props.sid));
+const lastTurnId = computed(() => {
+  const answers = (session.value?.messages ?? []).filter((m) => m.role === "assistant");
+  const last = answers.at(-1);
+  return footerOf(last)?.serverTurnId ?? last?.turnId ?? null;
+});
 
 function startRename(): void {
   if (chatActions.value && !renamePending.value) void titleEdit.value?.focus();
