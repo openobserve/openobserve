@@ -10867,7 +10867,7 @@
       "changedAt": "Changed {time}",
       "investigate": "Investigate",
       "investigateName": "Investigate {row}",
-      "investigateFallback": "Assistant credits are used up. Investigate opens {target}",
+      "investigateFallback": "@:{'brand.autobot'} credits are used up. Investigate opens {target}",
       "notSent": {
         "runCap": "Not sent: {n} chats running",
         "generic": "Not sent"
@@ -18225,7 +18225,7 @@
       "pageEmpty": "Page {page} has no results"
     },
     "assistantSet": {
-      "label": "Set by assistant",
+      "label": "Set by @:{'brand.autobot'}",
       "name": "{field} was set by @:{'brand.autobot'}",
       "field": {
         "query": "Query",
@@ -36029,10 +36029,10 @@
         "title": "Your role can no longer use {product}. Your message wasn't sent."
       },
       "permission_denied_tool": {
-        "action": "Open assistant permissions",
-        "actionAdmin": "Open assistant permissions",
+        "action": "Open @:{'brand.autobot'} permissions",
+        "actionAdmin": "Open @:{'brand.autobot'} permissions",
         "actionMember": "Ask an admin",
-        "body": "Your organization's assistant policy blocks it.",
+        "body": "Your organization's @:{'brand.autobot'} policy blocks it.",
         "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
       },
       "persistence_failed": {
@@ -36556,7 +36556,7 @@
       "revert": "Revert",
       "revertAi": "Revert to the version from @:{'brand.autobot'}",
       "revertMine": "Revert to my original",
-      "revertName": "Revert assistant's change",
+      "revertName": "Revert the change by @:{'brand.autobot'}",
       "short": "AI",
       "shortName": "AI, {label}",
       "written": "Written by {product}"
@@ -36656,7 +36656,7 @@
         "changeLevel": "Change level",
         "managePaidUsage": "Manage paid usage",
         "openIamRoles": "Open IAM roles",
-        "openSettings": "Open assistant settings",
+        "openSettings": "Open @:{'brand.autobot'} settings",
         "reloadChat": "Reload chat",
         "sendAgain": "Send again",
         "signIn": "Sign in",
@@ -37093,7 +37093,7 @@
       "refresh": "Refresh",
       "reload": "Reload",
       "resetWidth": "Reset width",
-      "resizeHandle": "Resize assistant",
+      "resizeHandle": "Resize @:{'brand.autobot'}",
       "resizeHandleValue": "{width} rem",
       "sheetExpand": "Show more",
       "sheetPeek": "Show less",

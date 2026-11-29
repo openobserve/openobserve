@@ -10869,7 +10869,7 @@
       "changedAt": "变更于 {time}",
       "investigate": "调查",
       "investigateName": "调查 {row}",
-      "investigateFallback": "助手额度已用完。调查将打开 {target}",
+      "investigateFallback": "@:{'brand.autobot'} 额度已用完。调查将打开 {target}",
       "notSent": {
         "runCap": "未发送：{n} 个对话正在运行",
         "generic": "未发送"
@@ -18227,7 +18227,7 @@
       "pageEmpty": "第 {page} 页没有结果"
     },
     "assistantSet": {
-      "label": "由助手设置",
+      "label": "由 @:{'brand.autobot'} 设置",
       "name": "{field} was set by @:{'brand.autobot'}",
       "field": {
         "query": "查询",
@@ -36031,10 +36031,10 @@
         "title": "你的角色已无法再使用 {product}。你的消息未发送。"
       },
       "permission_denied_tool": {
-        "action": "打开助手权限",
-        "actionAdmin": "打开助手权限",
+        "action": "打开 @:{'brand.autobot'} 权限",
+        "actionAdmin": "打开 @:{'brand.autobot'} 权限",
         "actionMember": "联系管理员",
-        "body": "你所在组织的助手策略已阻止此操作。",
+        "body": "你所在组织的 @:{'brand.autobot'} 策略已阻止此操作。",
         "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
       },
       "persistence_failed": {
@@ -36558,7 +36558,7 @@
       "revert": "还原",
       "revertAi": "Revert to the version from @:{'brand.autobot'}",
       "revertMine": "还原为我的原始版本",
-      "revertName": "还原助手的更改",
+      "revertName": "还原 @:{'brand.autobot'} 的更改",
       "short": "AI",
       "shortName": "AI，{label}",
       "written": "由 {product} 编写"
@@ -36658,7 +36658,7 @@
         "changeLevel": "更改级别",
         "managePaidUsage": "管理付费用量",
         "openIamRoles": "打开 IAM 角色",
-        "openSettings": "打开助手设置",
+        "openSettings": "打开 @:{'brand.autobot'} 设置",
         "reloadChat": "重新加载会话",
         "sendAgain": "再次发送",
         "signIn": "登录",
@@ -37095,7 +37095,7 @@
       "refresh": "刷新",
       "reload": "重新加载",
       "resetWidth": "重置宽度",
-      "resizeHandle": "调整助手大小",
+      "resizeHandle": "调整 @:{'brand.autobot'} 大小",
       "resizeHandleValue": "{width} rem",
       "sheetExpand": "显示更多",
       "sheetPeek": "显示更少",

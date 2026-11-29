@@ -83,7 +83,7 @@ impl Feature {
     pub const fn display_name(self) -> &'static str {
         match self {
             Feature::AiObservability => "AI Observability",
-            Feature::AiAssistant => "AI Assistant",
+            Feature::AiAssistant => "Autobot",
             Feature::Workflows => "Workflows",
             Feature::Oncall => "On-Call",
             Feature::Incidents => "Incidents",

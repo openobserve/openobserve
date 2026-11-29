@@ -507,7 +507,7 @@ describe("IndexList Component", () => {
       wrapper.unmount();
       wrapper = mountIndexList({ assistantSet: new Set(["stream"]) });
       await flushPromises();
-      expect(tag().text()).toContain("Set by assistant");
+      expect(tag().text()).toContain(`Set by ${en.brand.autobot}`);
       expect(tag().attributes("aria-label")).toBe(`Stream was set by ${en.brand.autobot}`);
     });
 

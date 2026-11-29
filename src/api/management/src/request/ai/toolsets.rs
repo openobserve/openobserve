@@ -563,7 +563,7 @@ pub async fn delete(Path(path): Path<(String, String)>) -> Response {
     tag = "AI",
     operation_id = "PatchAiToolset",
     summary = "Turn an AI toolset on or off",
-    description = "Body `{enabled}` only. A disabled toolset is not given to the assistant or \
+    description = "Body `{enabled}` only. A disabled toolset is not given to Autobot or \
                    incident analysis from their next turn on; its status reads `disabled`. \
                    Only available in enterprise deployments.",
     params(
@@ -607,7 +607,7 @@ pub async fn patch(Path((org_id, id)): Path<(String, String)>, body: Bytes) -> R
     summary = "Check that an AI toolset works",
     description = "Org admins and root only. An MCP toolset is asked to list its tools with \
                    its stored credentials; a skill toolset has its configuration \
-                   checked, since only O2 Assistant runs it. Creates no chat, spends no \
+                   checked, since only Autobot runs it. Creates no chat, spends no \
                    credit and never returns a secret or the server's own text: \
                    `error.message` is a fixed sentence and every network failure is the \
                    same `failed` with `duration_ms: 0`. The URL must not resolve to a \

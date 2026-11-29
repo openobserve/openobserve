@@ -10869,7 +10869,7 @@
       "changedAt": "تغيّر {time}",
       "investigate": "تحقق",
       "investigateName": "تحقق من {row}",
-      "investigateFallback": "تم استهلاك أرصدة المساعد. يفتح خيار التحقق {target}",
+      "investigateFallback": "تم استهلاك أرصدة @:{'brand.autobot'}. يفتح خيار التحقق {target}",
       "notSent": {
         "runCap": "لم يتم الإرسال: {n} محادثة قيد التشغيل",
         "generic": "لم يُرسل"
@@ -18227,7 +18227,7 @@
       "pageEmpty": "لا تحتوي الصفحة {page} على نتائج"
     },
     "assistantSet": {
-      "label": "تم التعيين بواسطة المساعد",
+      "label": "تم التعيين بواسطة @:{'brand.autobot'}",
       "name": "{field} was set by @:{'brand.autobot'}",
       "field": {
         "query": "الاستعلام",
@@ -36031,10 +36031,10 @@
         "title": "لم يعد دورك قادرًا على استخدام {product}. لم تُرسل رسالتك."
       },
       "permission_denied_tool": {
-        "action": "فتح أذونات المساعد",
-        "actionAdmin": "فتح أذونات المساعد",
+        "action": "فتح أذونات @:{'brand.autobot'}",
+        "actionAdmin": "فتح أذونات @:{'brand.autobot'}",
         "actionMember": "اطلب من المسؤول",
-        "body": "سياسة المساعد في مؤسستك تمنع ذلك.",
+        "body": "سياسة @:{'brand.autobot'} في مؤسستك تمنع ذلك.",
         "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
       },
       "persistence_failed": {
@@ -36558,7 +36558,7 @@
       "revert": "تراجع",
       "revertAi": "Revert to the version from @:{'brand.autobot'}",
       "revertMine": "التراجع إلى نسختي الأصلية",
-      "revertName": "التراجع عن تغيير المساعد",
+      "revertName": "التراجع عن تغيير @:{'brand.autobot'}",
       "short": "الذكاء الاصطناعي",
       "shortName": "الذكاء الاصطناعي، {label}",
       "written": "كُتب بواسطة {product}"
@@ -36658,7 +36658,7 @@
         "changeLevel": "تغيير المستوى",
         "managePaidUsage": "إدارة الاستخدام المدفوع",
         "openIamRoles": "فتح أدوار IAM",
-        "openSettings": "فتح إعدادات المساعد",
+        "openSettings": "فتح إعدادات @:{'brand.autobot'}",
         "reloadChat": "إعادة تحميل الدردشة",
         "sendAgain": "إرسال مرة أخرى",
         "signIn": "تسجيل الدخول",
@@ -37095,7 +37095,7 @@
       "refresh": "تحديث",
       "reload": "إعادة التحميل",
       "resetWidth": "إعادة ضبط العرض",
-      "resizeHandle": "تغيير حجم المساعد",
+      "resizeHandle": "تغيير حجم @:{'brand.autobot'}",
       "resizeHandleValue": "{width} rem",
       "sheetExpand": "عرض المزيد",
       "sheetPeek": "عرض أقل",
