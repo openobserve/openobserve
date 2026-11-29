@@ -106,6 +106,18 @@ test.describe("Pre-Test Cleanup", () => {
       ['default'],
     );
 
+    // Safety net for the per-run log streams of the Logs regression specs, should their own afterAll not run.
+    await pm.apiCleanup.cleanupStreams(
+      [
+        /^e2e_16987_viz_/,
+        /^e2e_16987_rerun_/,
+        /^e2e_16987dd_/,
+        /^e2e_17219_/,
+        /^e2e_offset_/,
+      ],
+      ['default'],
+    );
+
 
     // Clean up all reports owned by automation user
     await pm.apiCleanup.cleanupReports();

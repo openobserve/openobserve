@@ -141,8 +141,23 @@ async function readConfig(request, org = getOrgIdentifier() || 'default') {
   return response.json();
 }
 
+async function deleteStreamOrFail(request, org, stream, type = "logs") {
+  const response = await request.delete(
+    `${apiBase()}/api/${org}/streams/${stream}?type=${type}`,
+    {
+      headers: getAuthHeaders(),
+    },
+  );
+  if (response.status() !== 200) {
+    throw new Error(
+      `deleting ${type} stream ${stream} failed: ${response.status()} ${await response.text()}`,
+    );
+  }
+}
+
 module.exports = {
   MINUTE_US,
+  deleteStreamOrFail,
   classifySearch,
   trackSearches,
   ingestRows,
