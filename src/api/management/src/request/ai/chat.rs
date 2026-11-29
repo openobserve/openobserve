@@ -2254,6 +2254,36 @@ fn direct_stop(row_exists: bool) -> bool {
     !row_exists
 }
 
+/// The chat's `(turn, user)` streaming on this node, the caller's own turns named by `caller`.
+#[cfg(feature = "enterprise")]
+async fn turns_here(
+    org_id: &str,
+    session_id: &str,
+    caller: &str,
+) -> Result<Vec<(String, String)>, Response> {
+    let turns = o2_enterprise::enterprise::ai::chat::registry::turns(org_id, session_id);
+    // An ephemeral turn is held by the member id the caps count, a direct one by the email.
+    let principal = if turns.iter().all(|t| t.user_id == caller) {
+        caller.to_string()
+    } else {
+        turn_principal(
+            openobserve_core::ai_chat::admission::resolve_owner(caller).await,
+            caller,
+        )?
+    };
+    Ok(turns
+        .into_iter()
+        .map(|t| {
+            let user = if t.user_id == principal {
+                caller.to_string()
+            } else {
+                t.user_id
+            };
+            (t.turn_id, user)
+        })
+        .collect())
+}
+
 /// Asks o2-ai to abort first so the partial reply is still stored, else stops the turn on its node.
 #[cfg(feature = "enterprise")]
 async fn cancel_turn(
@@ -2279,29 +2309,13 @@ async fn cancel_turn(
             None => StopTarget::Nothing,
         }
     } else {
-        let turns = o2_enterprise::enterprise::ai::chat::registry::turns(&org_id, &session_id);
-        // An ephemeral turn is held by the member id the caps count, a direct one by the email.
-        let principal = if turns.iter().all(|t| t.user_id == caller) {
-            caller.clone()
-        } else {
-            match turn_principal(
-                openobserve_core::ai_chat::admission::resolve_owner(&caller).await,
-                &caller,
-            ) {
-                Ok(principal) => principal,
-                Err(refusal) => return refusal,
-            }
+        let turns = match turns_here(&org_id, &session_id, &caller).await {
+            Ok(turns) => turns,
+            Err(refusal) => return refusal,
         };
         let running: Vec<(&str, &str)> = turns
             .iter()
-            .map(|t| {
-                let user = if t.user_id == principal {
-                    caller.as_str()
-                } else {
-                    t.user_id.as_str()
-                };
-                (t.turn_id.as_str(), user)
-            })
+            .map(|(turn, user)| (turn.as_str(), user.as_str()))
             .collect();
         let target = match direct_stop_target(turn_id.as_deref(), &running, &caller) {
             Ok(target) => target,
@@ -2586,6 +2600,52 @@ fn steer_refusal(status: StatusCode, code: &str) -> Response {
     (status, Json(serde_json::json!({"error_code": code}))).into_response()
 }
 
+/// Refuses a steer unless the caller owns the chat and `turn_id` runs; a saved chat by its row.
+#[cfg(feature = "enterprise")]
+async fn steer_allowed(
+    headers: &axum::http::HeaderMap,
+    org_id: &str,
+    session_id: &str,
+    turn_id: &str,
+) -> Result<(), Response> {
+    if stop_route(headers, org_id, session_id).await? {
+        let running = super::chats::running_turn_id(org_id, session_id).await;
+        if running.as_deref() != Some(turn_id) {
+            return Err(steer_refusal(StatusCode::CONFLICT, "no_active_turn"));
+        }
+        return Ok(());
+    }
+    let caller = headers
+        .get("user_id")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let turns = turns_here(org_id, session_id, caller).await?;
+    let running: Vec<(&str, &str)> = turns
+        .iter()
+        .map(|(turn, user)| (turn.as_str(), user.as_str()))
+        .collect();
+    steer_turn_check(turn_id, &running, caller).map_err(|status| match status {
+        StatusCode::FORBIDDEN => AiErrorEnvelope::new(
+            AiErrorCode::PermissionDenied,
+            "Only the user who started this answer can add to it",
+        )
+        .into_response(),
+        status => steer_refusal(status, "no_active_turn"),
+    })
+}
+
+/// A chat with no row: a turn streaming here is steered only by its user; one elsewhere is
+/// checked by o2-ai, which compares the caller with the user who started it.
+#[cfg(any(feature = "enterprise", test))]
+fn steer_turn_check(named: &str, running: &[(&str, &str)], caller: &str) -> Result<(), StatusCode> {
+    match running.iter().find(|(turn, _)| *turn == named) {
+        Some((_, user)) if *user == caller => Ok(()),
+        Some(_) => Err(StatusCode::FORBIDDEN),
+        None if running.iter().any(|(_, user)| *user == caller) => Err(StatusCode::CONFLICT),
+        None => Ok(()),
+    }
+}
+
 /// The relay's outcome; every refusal leaves the text with the caller, who queues it instead.
 #[cfg(feature = "enterprise")]
 fn steer_response(
@@ -2605,6 +2665,7 @@ fn steer_response(
         .into_response(),
         SteerRelayResult::NoActiveTurn => steer_refusal(StatusCode::CONFLICT, "no_active_turn"),
         SteerRelayResult::Finalizing => steer_refusal(StatusCode::CONFLICT, "turn_finalizing"),
+        SteerRelayResult::SteerLimit => steer_refusal(StatusCode::TOO_MANY_REQUESTS, "steer_limit"),
         SteerRelayResult::OwnerUnavailable
         | SteerRelayResult::Unreachable
         | SteerRelayResult::Timeout => {
@@ -3332,8 +3393,9 @@ pub async fn cancel(
     description = "Posts the user's message into the turn running in the chat without restarting \
                    it; the agent reads it at its next step. Only the chat's owner may steer, and \
                    only the running turn named by `turn_id`. 409 `no_active_turn` when that turn \
-                   is not running (or is ending), `turn_finalizing` when it is wrapping up; 503 \
-                   when the agent cannot be reached or refuses more messages for this turn.",
+                   is not running (or is ending), `turn_finalizing` when it is wrapping up; 429 \
+                   `steer_limit` when the turn takes no more messages; 503 when the agent cannot \
+                   be reached.",
     security(
         ("Authorization" = [])
     ),
@@ -3345,8 +3407,10 @@ pub async fn cancel(
     responses(
         (status = StatusCode::OK, description = "The running turn holds the message", body = SteerChatResponse),
         (status = StatusCode::BAD_REQUEST, description = "Invalid session, turn or text", body = Object),
+        (status = StatusCode::FORBIDDEN, description = "Another user's answer", body = Object),
         (status = StatusCode::NOT_FOUND, description = "Unknown conversation", body = Object),
         (status = StatusCode::CONFLICT, description = "No such turn is running", body = Object),
+        (status = StatusCode::TOO_MANY_REQUESTS, description = "Too many messages for this answer", body = Object),
         (status = StatusCode::SERVICE_UNAVAILABLE, description = "The agent did not take the message", body = Object),
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})),
@@ -3375,18 +3439,8 @@ pub async fn steer(
             Ok(parsed) => parsed,
             Err(resp) => return resp,
         };
-        let persisted = match stop_route(&parts.headers, &org_id, &session_id).await {
-            Ok(persisted) => persisted,
-            Err(resp) => return resp,
-        };
-        // An unsaved chat has no turn record; o2-ai still refuses one that is not running.
-        if persisted
-            && super::chats::running_turn_id(&org_id, &session_id)
-                .await
-                .as_deref()
-                != Some(turn_id.as_str())
-        {
-            return steer_refusal(StatusCode::CONFLICT, "no_active_turn");
+        if let Err(resp) = steer_allowed(&parts.headers, &org_id, &session_id, &turn_id).await {
+            return resp;
         }
         let Some(client) = get_agent_client() else {
             return steer_refusal(StatusCode::SERVICE_UNAVAILABLE, "agent_unreachable");
@@ -4758,6 +4812,23 @@ mod tests {
     #[tokio::test]
     async fn an_rca_turn_carries_no_personal_memory() {
         assert_eq!(memory_owner("u@example.com", RCA_AGENT_TYPE).await, None);
+    }
+
+    #[test]
+    fn another_users_steer_of_an_unsaved_chat_is_refused() {
+        let running = [("t-alice", "alice@x.io"), ("t-bob", "bob@x.io")];
+        assert_eq!(steer_turn_check("t-alice", &running, "alice@x.io"), Ok(()));
+        assert_eq!(
+            steer_turn_check("t-alice", &running, "bob@x.io"),
+            Err(StatusCode::FORBIDDEN)
+        );
+        // The caller streams another turn here, so the named one already ended.
+        assert_eq!(
+            steer_turn_check("t-old", &running, "bob@x.io"),
+            Err(StatusCode::CONFLICT)
+        );
+        // Not streamed here: o2-ai checks the user on the node that runs it.
+        assert_eq!(steer_turn_check("t-elsewhere", &[], "carol@x.io"), Ok(()));
     }
 
     #[test]

@@ -36243,7 +36243,8 @@
         "busyFor": "Meşgul · {s} sn sonra tekrar gönderin",
         "pasteInline": "İletiye yapıştır",
         "enterQueues": "Yanıt sürüyor · Enter sıraya ekler · {mod} Enter şimdi gönderir",
-        "steerOff": "Devam etmek için yukarıda karar verin · Bir karar beklerken {mod} Enter kapalıdır"
+        "steerOff": "Devam etmek için yukarıda karar verin · Bir karar beklerken {mod} Enter kapalıdır",
+        "enterQueuesAttached": "Yanıt sürüyor · Ek varken {mod} Enter da sıraya ekler"
       },
       "queuedSentence": "Sonraki mesajınız bu yanıt bitince gönderilir.",
       "queuedAlreadySentence": "Bir mesaj zaten kuyrukta.",
@@ -38280,7 +38281,8 @@
     "steer": {
       "sent": "Gönderildi · ajan bir sonraki adımda okur",
       "read": "Ajan tarafından okundu",
-      "unread": "Okunmadı · sıraya taşındı"
+      "unread": "Okunmadı · sıraya taşındı",
+      "pending": "Henüz okunmadı · ajan bunu bir sonraki mesajınızla görür"
     }
   },
   "llmObservability": {

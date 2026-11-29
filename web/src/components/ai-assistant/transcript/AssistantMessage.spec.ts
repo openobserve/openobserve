@@ -124,12 +124,20 @@ describe("AssistantMessage", () => {
         { type: "text", text: "Looking at checkout." },
         { type: "steer", steer: { id: "stg_a", text: "also check the deploy", state: "read" } },
         { type: "steer", steer: { id: "stg_b", text: "keep it to 6 h", state: "sent" } },
+        { type: "steer", steer: { id: "stg_c", text: "and 14:00", state: "pending" } },
       ]),
       { live: true },
     );
     await flushPromises();
     const steers = wrapper.findAll('[data-test="assistant-steer"]');
-    expect(steers.map((steer) => steer.attributes("data-state"))).toEqual(["read", "sent"]);
+    expect(steers.map((steer) => steer.attributes("data-state"))).toEqual([
+      "read",
+      "sent",
+      "pending",
+    ]);
+    expect(steers[2]!.get('[data-test="assistant-steer-tag"]').text()).toBe(
+      "Not read yet · the agent sees it with your next message",
+    );
     expect(steers[0]!.get('[data-test="assistant-steer-text"]').text()).toBe(
       "also check the deploy",
     );

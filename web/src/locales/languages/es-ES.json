@@ -36243,7 +36243,8 @@
         "busyFor": "Ocupado · vuelve a enviar en {s} s",
         "pasteInline": "Pegar en el mensaje",
         "enterQueues": "Respuesta en curso · Intro pone en cola · {mod} Intro envía ahora",
-        "steerOff": "Decide arriba para continuar · {mod} Intro está desactivado mientras espera una decisión"
+        "steerOff": "Decide arriba para continuar · {mod} Intro está desactivado mientras espera una decisión",
+        "enterQueuesAttached": "Respuesta en curso · Con un adjunto, {mod} Intro también pone en cola"
       },
       "queuedSentence": "Tu próximo mensaje se enviará cuando termine esta respuesta.",
       "queuedAlreadySentence": "Ya hay un mensaje en cola.",
@@ -38280,7 +38281,8 @@
     "steer": {
       "sent": "Enviado · el agente lo lee en su siguiente paso",
       "read": "Leído por el agente",
-      "unread": "No leído · movido a la cola"
+      "unread": "No leído · movido a la cola",
+      "pending": "Aún no leído · el agente lo verá con tu próximo mensaje"
     }
   },
   "llmObservability": {

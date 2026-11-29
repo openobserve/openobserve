@@ -36243,7 +36243,8 @@
         "busyFor": "사용 중 · {s}초 후 다시 전송",
         "pasteInline": "메시지에 붙여넣기",
         "enterQueues": "답변 실행 중 · Enter로 대기열에 추가 · {mod} Enter로 지금 보내기",
-        "steerOff": "계속하려면 위에서 결정하세요 · 결정을 기다리는 동안 {mod} Enter는 꺼져 있습니다"
+        "steerOff": "계속하려면 위에서 결정하세요 · 결정을 기다리는 동안 {mod} Enter는 꺼져 있습니다",
+        "enterQueuesAttached": "답변 진행 중 · 첨부가 있으면 {mod} Enter도 대기열에 추가합니다"
       },
       "queuedSentence": "이 답변이 끝나면 다음 메시지가 전송됩니다.",
       "queuedAlreadySentence": "이미 한 개의 메시지가 대기 중입니다.",
@@ -38280,7 +38281,8 @@
     "steer": {
       "sent": "전송됨 · 에이전트가 다음 단계에서 읽습니다",
       "read": "에이전트가 읽음",
-      "unread": "읽지 않음 · 대기열로 이동됨"
+      "unread": "읽지 않음 · 대기열로 이동됨",
+      "pending": "아직 읽지 않음 · 다음 메시지와 함께 에이전트가 봅니다"
     }
   },
   "llmObservability": {

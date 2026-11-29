@@ -36243,7 +36243,8 @@
         "busyFor": "Đang bận · gửi lại sau {s} giây",
         "pasteInline": "Dán vào tin nhắn",
         "enterQueues": "Đang trả lời · Enter xếp hàng · {mod} Enter gửi ngay",
-        "steerOff": "Quyết định ở trên để tiếp tục · {mod} Enter tắt khi đang chờ quyết định"
+        "steerOff": "Quyết định ở trên để tiếp tục · {mod} Enter tắt khi đang chờ quyết định",
+        "enterQueuesAttached": "Đang trả lời · Khi có tệp đính kèm, {mod} Enter cũng đưa vào hàng đợi"
       },
       "queuedSentence": "Tin nhắn tiếp theo của bạn sẽ được gửi khi câu trả lời này hoàn tất.",
       "queuedAlreadySentence": "Đã có một tin nhắn trong hàng chờ.",
@@ -38280,7 +38281,8 @@
     "steer": {
       "sent": "Đã gửi · tác tử sẽ đọc ở bước tiếp theo",
       "read": "Tác tử đã đọc",
-      "unread": "Chưa đọc · đã chuyển vào hàng đợi"
+      "unread": "Chưa đọc · đã chuyển vào hàng đợi",
+      "pending": "Chưa đọc · tác tử sẽ thấy khi bạn gửi tin nhắn tiếp theo"
     }
   },
   "llmObservability": {

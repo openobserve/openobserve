@@ -36243,7 +36243,8 @@
         "busyFor": "Occupé · réessayez dans {s} s",
         "pasteInline": "Coller dans le message",
         "enterQueues": "Réponse en cours · Entrée met en file d’attente · {mod} Entrée envoie maintenant",
-        "steerOff": "Décidez ci-dessus pour continuer · {mod} Entrée est désactivé tant qu’une décision attend"
+        "steerOff": "Décidez ci-dessus pour continuer · {mod} Entrée est désactivé tant qu’une décision attend",
+        "enterQueuesAttached": "Réponse en cours · Avec une pièce jointe, {mod} Entrée met aussi en file"
       },
       "queuedSentence": "Votre prochain message sera envoyé lorsque cette réponse sera terminée.",
       "queuedAlreadySentence": "Un message est déjà en file d’attente.",
@@ -38280,7 +38281,8 @@
     "steer": {
       "sent": "Envoyé · l’agent le lit à sa prochaine étape",
       "read": "Lu par l’agent",
-      "unread": "Non lu · déplacé dans la file d’attente"
+      "unread": "Non lu · déplacé dans la file d’attente",
+      "pending": "Pas encore lu · l’agent le verra avec votre prochain message"
     }
   },
   "llmObservability": {
