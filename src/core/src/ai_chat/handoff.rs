@@ -21,7 +21,7 @@ use config::utils::redact::redact_secrets;
 use regex::Regex;
 use serde_json::Value;
 
-use super::projection::{Audience, ReaderView, for_audience};
+use super::projection::{Audience, ReaderView, for_audience, is_query_tool, typed_query};
 
 /// The AI service refuses a longer query: o2-ai `MAX_QUERY_CHARS` in `src/server/models.py`.
 pub const AI_SERVICE_MAX_QUERY_CHARS: usize = 200_000;
@@ -29,6 +29,12 @@ pub const AI_SERVICE_MAX_QUERY_CHARS: usize = 200_000;
 pub const HANDOFF_INPUT_CHARS: usize = 190_000;
 pub const TRANSCRIPT_OPEN: &str = "<transcript>";
 pub const TRANSCRIPT_CLOSE: &str = "</transcript>";
+/// What a withheld answer reads as, so the model knows the turn had one.
+pub const WITHHELD_ANSWER: &str =
+    "(answer withheld: the org's data-sharing level no longer allows it)";
+
+// Between the head and the tail of a turn too long for the budget.
+const CUT_MARKER: &str = "\n[... cut to fit ...]\n";
 
 // The arguments a query step names its text under, with the fence language each implies.
 const QUERY_KEYS: [(&str, &str); 3] = [("sql", "sql"), ("promql", "promql"), ("query", "")];
@@ -43,6 +49,8 @@ pub struct HandoffTranscript {
     pub text: String,
     pub turns_used: usize,
     pub turns_total: usize,
+    /// The oldest turn used is cut in the middle to fit.
+    pub cut: bool,
 }
 
 /// The org line, then each turn's question, step queries (never result rows) and answer inside
@@ -86,9 +94,9 @@ pub fn handoff_transcript(
     }
     kept.reverse();
     let mut body = kept.join("\n");
-    if body.chars().count() > body_budget {
-        body = body.chars().take(body_budget.saturating_sub(1)).collect();
-        body.push('\n');
+    let cut = body.chars().count() > body_budget;
+    if cut {
+        body = cut_middle(&body, body_budget);
     }
     let partial = if kept.len() < total {
         partial_line(kept.len(), total)
@@ -99,11 +107,49 @@ pub fn handoff_transcript(
         text: format!("{org_line}{partial}{TRANSCRIPT_OPEN}\n{body}{TRANSCRIPT_CLOSE}\n"),
         turns_used: kept.len(),
         turns_total: total,
+        cut,
+    }
+}
+
+/// Drops the answer, findings and error of every turn not dated after `changed_at_ms`, keeping
+/// questions and step queries; `None` means the change time is unknown, so every turn.
+pub fn withhold_answers_before(turns: &mut [Value], changed_at_ms: Option<f64>) {
+    for turn in turns.iter_mut().filter_map(Value::as_object_mut) {
+        let created = turn.get("created").and_then(Value::as_f64);
+        if changed_at_ms.is_some_and(|at| created.is_some_and(|c| c > at)) {
+            continue;
+        }
+        if let Some(Value::Array(frames)) = turn.get_mut("frames") {
+            frames.retain(|f| {
+                !matches!(
+                    f.get("type").and_then(Value::as_str),
+                    Some("message_delta" | "findings")
+                )
+            });
+        }
+        turn.insert("error".into(), Value::Null);
+        turn.insert("answer_withheld".into(), Value::Bool(true));
     }
 }
 
 fn partial_line(used: usize, total: usize) -> String {
     format!("Only the newest {used} of {total} turns are included.\n")
+}
+
+// The head keeps the question, the tail the answer; the budget counts characters.
+fn cut_middle(body: &str, budget: usize) -> String {
+    let marker = CUT_MARKER.chars().count();
+    let room = budget.saturating_sub(marker + 1);
+    let head_len = room / 4;
+    let chars: Vec<char> = body.chars().collect();
+    let tail_from = chars.len().saturating_sub(room - head_len);
+    let mut out: String = chars[..head_len].iter().collect();
+    out.push_str(CUT_MARKER);
+    out.extend(&chars[tail_from..]);
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out
 }
 
 fn neutralise_tags(text: &str) -> String {
@@ -124,6 +170,7 @@ fn render_turn(n: usize, turn: &Value) -> String {
         .map(Vec::as_slice)
         .unwrap_or_default();
     let mut answer = String::new();
+    let mut findings = String::new();
     let mut step = 0;
     for frame in frames {
         match frame.get("type").and_then(Value::as_str) {
@@ -134,14 +181,41 @@ fn render_turn(n: usize, turn: &Value) -> String {
                 step += 1;
                 out.push_str(&render_step(step, frame));
             }
+            Some("findings") => findings = render_findings(frame),
             _ => {}
         }
     }
     let answer = answer.trim();
     if !answer.is_empty() {
         out.push_str(&format!("Assistant: {answer}\n"));
+    } else if turn.get("answer_withheld").and_then(Value::as_bool) == Some(true) {
+        out.push_str(&format!("Assistant: {WITHHELD_ANSWER}\n"));
     } else if let Some(error) = turn.get("error").and_then(Value::as_str) {
         out.push_str(&format!("Assistant: (no answer: {error})\n"));
+    }
+    out.push_str(&findings);
+    out
+}
+
+fn render_findings(frame: &Value) -> String {
+    let text = |v: &Value| v.as_str().unwrap_or_default().trim().to_string();
+    let confidence = text(&frame["confidence"]);
+    let mut out = format!(
+        "Findings (confidence: {confidence}): {}\n",
+        text(&frame["likely_cause"])
+    );
+    for (key, label) in [
+        ("evidence", "Evidence"),
+        ("ruled_out", "Ruled out"),
+        ("unknowns", "Unknown"),
+        ("next_steps", "Next step"),
+    ] {
+        for item in frame[key].as_array().map(Vec::as_slice).unwrap_or_default() {
+            let line = item.get("text").map_or_else(|| text(item), text);
+            if !line.is_empty() {
+                out.push_str(&format!("- {label}: {line}\n"));
+            }
+        }
     }
     out
 }
@@ -150,16 +224,25 @@ fn render_step(n: usize, frame: &Value) -> String {
     let tool = frame.get("tool").and_then(Value::as_str).unwrap_or("step");
     let mut out = format!("Step {n} ({tool})\n");
     let context = frame.get("context").and_then(Value::as_object);
-    let query = QUERY_KEYS.iter().find_map(|(key, language)| {
-        let text = context?.get(*key)?.as_str()?.trim();
-        (!text.is_empty()).then_some((*language, text))
-    });
-    if let Some((language, text)) = query {
-        let language = if language.is_empty() && tool.starts_with("Prometheus") {
-            "promql"
-        } else {
-            language
-        };
+    // A query tool's text is the one that ran: base64 SQL decoded, a traces `filter` included.
+    let query = if is_query_tool(tool) {
+        typed_query(tool, context).and_then(|typed| {
+            let language = match typed["language"].as_str()? {
+                "traces" => "",
+                other => other,
+            };
+            Some((
+                language.to_string(),
+                typed["text"].as_str()?.trim().to_string(),
+            ))
+        })
+    } else {
+        QUERY_KEYS.iter().find_map(|(key, language)| {
+            let text = context?.get(*key)?.as_str()?.trim();
+            (!text.is_empty()).then(|| (language.to_string(), text.to_string()))
+        })
+    };
+    if let Some((language, text)) = query.filter(|(_, text)| !text.is_empty()) {
         out.push_str(&format!("```{language}\n{text}\n```\n"));
     }
     out
@@ -310,5 +393,126 @@ mod tests {
         assert!(out.text.ends_with(&format!(
             "Assistant: (no answer: timed out)\n{TRANSCRIPT_CLOSE}\n"
         )));
+    }
+
+    #[test]
+    fn a_base64_sql_step_reaches_the_transcript_decoded_and_redacted() {
+        use base64::Engine;
+        let sql = "SELECT * FROM logs WHERE password = 'hunter22'";
+        let encoded = base64::engine::general_purpose::STANDARD.encode(sql);
+        let mut turns = vec![turn(
+            "q",
+            json!([{"type": "tool_call", "tool": "SearchSQL", "call_id": "c1",
+                    "context": {"sql": encoded, "request_body":
+                        {"query": {"sql": encoded}, "encoding": "base64"}}}]),
+        )];
+        let out = handoff_transcript(&mut turns, "acme", HANDOFF_INPUT_CHARS);
+        assert!(!out.text.contains(&encoded), "{}", out.text);
+        assert!(!out.text.contains("hunter22"), "{}", out.text);
+        assert!(
+            out.text
+                .contains("```sql\nSELECT * FROM logs WHERE password = [redacted]\n```"),
+            "{}",
+            out.text
+        );
+    }
+
+    #[test]
+    fn a_traces_step_keeps_its_filter_query() {
+        let mut turns = vec![turn(
+            "q",
+            json!([{"type": "tool_call", "tool": "SearchTraces", "call_id": "c1",
+                    "context": {"filter": "service_name = 'checkout'"}}]),
+        )];
+        let out = handoff_transcript(&mut turns, "acme", HANDOFF_INPUT_CHARS);
+        assert!(
+            out.text
+                .contains("Step 1 (SearchTraces)\n```\nservice_name = 'checkout'\n```\n"),
+            "{}",
+            out.text
+        );
+    }
+
+    #[test]
+    fn a_findings_only_answer_reaches_the_transcript_redacted() {
+        let mut turns = vec![turn(
+            "why 502s?",
+            json!([{"type": "findings", "likely_cause": "payments times out after 2 s",
+                    "confidence": "high",
+                    "evidence": [{"text": "412 of 9,310 calls failed; token=abc123", "kind": "verified"}],
+                    "ruled_out": ["DNS"], "unknowns": ["deploy time"],
+                    "next_steps": ["raise the client timeout"]},
+                   {"type": "complete"}]),
+        )];
+        let out = handoff_transcript(&mut turns, "acme", HANDOFF_INPUT_CHARS);
+        for part in [
+            "Findings (confidence: high): payments times out after 2 s",
+            "- Evidence: 412 of 9,310 calls failed; token=[redacted]",
+            "- Ruled out: DNS",
+            "- Unknown: deploy time",
+            "- Next step: raise the client timeout",
+        ] {
+            assert!(out.text.contains(part), "{part} in {}", out.text);
+        }
+        assert!(!out.text.contains("abc123"));
+    }
+
+    #[test]
+    fn an_oversized_single_turn_keeps_its_answer_and_reports_the_cut() {
+        let mut turns = vec![turn(
+            &"pasted log line ".repeat(200),
+            json!([{"type": "message_delta", "content": "Diagnosis: payments times out."}]),
+        )];
+        let out = handoff_transcript(&mut turns, "acme", 600);
+        assert!(
+            out.text.chars().count() <= 600,
+            "{}",
+            out.text.chars().count()
+        );
+        assert!(
+            out.text.contains("Diagnosis: payments times out."),
+            "{}",
+            out.text
+        );
+        assert!(out.text.contains("## Turn 1\nUser: pasted log line"));
+        assert!(out.cut);
+        assert_eq!((out.turns_used, out.turns_total), (1, 1));
+    }
+
+    #[test]
+    fn answers_from_before_the_sharing_level_changed_are_withheld() {
+        let mut turns = vec![
+            json!({"user": {"text": "old q"}, "created": 1_000, "error": "row bob@x failed",
+                   "frames": [
+                       {"type": "tool_call", "tool": "SearchSQL", "call_id": "c1",
+                        "context": {"sql": "SELECT count(*) FROM logs"}},
+                       {"type": "message_delta", "content": "The row says user=bob@x"},
+                       {"type": "findings", "likely_cause": "bob@x", "confidence": "high",
+                        "evidence": [], "ruled_out": [], "unknowns": [], "next_steps": []}]}),
+            json!({"user": {"text": "undated q"},
+                   "frames": [{"type": "message_delta", "content": "undated answer"}]}),
+            json!({"user": {"text": "new q"}, "created": 3_000.5,
+                   "frames": [{"type": "message_delta", "content": "new answer"}]}),
+        ];
+        withhold_answers_before(&mut turns, Some(2_000.0));
+        let out = handoff_transcript(&mut turns, "acme", HANDOFF_INPUT_CHARS);
+        for gone in ["bob@x", "undated answer"] {
+            assert!(!out.text.contains(gone), "{gone} in {}", out.text);
+        }
+        for kept in [
+            "old q",
+            "SELECT count(*) FROM logs",
+            "undated q",
+            "new answer",
+        ] {
+            assert!(out.text.contains(kept), "{kept} in {}", out.text);
+        }
+        assert_eq!(out.text.matches(WITHHELD_ANSWER).count(), 2, "{}", out.text);
+
+        let mut unknown = vec![json!({"user": {"text": "q"}, "created": 9_999,
+            "frames": [{"type": "message_delta", "content": "secret answer"}]})];
+        withhold_answers_before(&mut unknown, None);
+        let out = handoff_transcript(&mut unknown, "acme", HANDOFF_INPUT_CHARS);
+        assert!(!out.text.contains("secret answer"));
     }
 }

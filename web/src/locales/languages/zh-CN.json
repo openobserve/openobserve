@@ -38405,6 +38405,7 @@
       "full": "完整对话",
       "generating": "正在生成摘要…",
       "partial": "已摘要 {total} 轮中最近的 {used} 轮",
+      "partialCut": "已总结最新一轮的部分内容；该轮内容过长，无法完整包含",
       "disclaimer": "实验性功能。粘贴前请检查文本。密钥显示为 [redacted]。",
       "copy": "复制到剪贴板",
       "copied": "已复制",

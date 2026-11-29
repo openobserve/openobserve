@@ -26,5 +26,14 @@
   [
     "SELECT count(*) FROM \"default\" WHERE http_status = 502",
     "SELECT count(*) FROM \"default\" WHERE http_status = 502"
-  ]
+  ],
+  ["{\"Authorization\": \"opaque0paque\"}", "{\"Authorization\": [redacted]}"],
+  ["{'authorization': 'Bearer abc.def.ghi-123'}", "{'authorization': [redacted]}"],
+  [
+    "{\"password\": \"p\\\"ss word\", \"user\": \"bob\"}",
+    "{\"password\": [redacted], \"user\": \"bob\"}"
+  ],
+  ["password='it\\'s secret' ok", "password=[redacted] ok"],
+  ["用户token=abc123 ok", "用户token=[redacted] ok"],
+  ["错误Authorization: Bearer abc.def.ghi-123", "错误Authorization: [redacted]"]
 ]

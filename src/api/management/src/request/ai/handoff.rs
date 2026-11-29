@@ -23,6 +23,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use common::meta::organization::{AiDataSharingLevel, OrgAiSettings};
 use config::utils::redact::redact_secrets;
 use infra::table::ai_chat_turns;
 use o2_enterprise::enterprise::{
@@ -31,7 +32,7 @@ use o2_enterprise::enterprise::{
 };
 use openobserve_core::ai_chat::{
     admission::resolve_owner,
-    handoff::{HANDOFF_INPUT_CHARS, handoff_transcript},
+    handoff::{HANDOFF_INPUT_CHARS, handoff_transcript, withhold_answers_before},
     projection::scrub_model_names,
 };
 use serde::{Deserialize, Serialize};
@@ -52,6 +53,8 @@ const MAX_BODY_BYTES: usize = 4 * 1024;
 const MAX_TURN_ID_CHARS: usize = 128;
 // Above the agent client's own read deadline, so its error names the cause first.
 const SUMMARY_TIMEOUT: Duration = Duration::from_secs(180);
+// o2-ai's `_EMPTY_TURN_NOTICE` (src/server/app.py): an empty completion, never a summary.
+const EMPTY_TURN_NOTICE: &str = "I wasn't able to produce an answer for that.";
 
 /// `POST` body: the newest answer the summary covers.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -66,6 +69,8 @@ pub struct HandoffSummaryResponse {
     /// How many of the newest turns fit the summary's input.
     pub turns_used: usize,
     pub turns_total: usize,
+    /// The oldest turn used was cut in the middle to fit.
+    pub truncated: bool,
 }
 
 /// Who a summary is for and the credentials its model call runs under.
@@ -92,7 +97,9 @@ impl Summary<'_> {
             &charge_id,
         );
         charge.charge().await.map_err(IntoResponse::into_response)?;
-        let request = QueryRequest::new(transcript, serde_json::json!({"org_id": self.org_id}));
+        let mut request = QueryRequest::new(transcript, serde_json::json!({"org_id": self.org_id}));
+        // The AI service keeps no session, transcript or reply for this turn.
+        request.ephemeral = true;
         let headers = trace_headers(&trace_id);
         let call =
             client.query_with_headers(HANDOFF_AGENT_TYPE, request, self.auth, Some(&headers));
@@ -212,6 +219,9 @@ pub async fn handoff_summary(
         Ok(turns) => turns,
         Err(e) => return cut_error_response(e),
     };
+    if let Some(changed_at_ms) = withhold_since(&super::settings::org_ai(&org_id).await) {
+        withhold_answers_before(&mut turns, changed_at_ms);
+    }
     let transcript = handoff_transcript(&mut turns, &org_id, HANDOFF_INPUT_CHARS);
     let summary = Summary {
         org_id: &org_id,
@@ -224,6 +234,7 @@ pub async fn handoff_summary(
             text,
             turns_used: transcript.turns_used,
             turns_total: transcript.turns_total,
+            truncated: transcript.cut,
         })
         .into_response(),
         Err(resp) => resp,
@@ -256,9 +267,20 @@ async fn read_request(in_req: axum::extract::Request) -> Result<HandoffSummaryRe
     Ok(req)
 }
 
+/// `Some(since)` when the org's level is tighter than raw: answers not dated after the last
+/// settings change may hold data it no longer allows (`None` inside: the change time is unknown).
+fn withhold_since(ai: &OrgAiSettings) -> Option<Option<f64>> {
+    (ai.data_sharing_level != AiDataSharingLevel::Raw)
+        .then(|| ai.updated_at.map(|micros| micros as f64 / 1000.0))
+}
+
 /// The reply as the user may see it; `None` when nothing is left to copy.
 fn summary_text(reply: &str) -> Option<String> {
-    let text = redact_secrets(&scrub_model_names(reply.trim()));
+    let reply = reply.trim();
+    if reply.starts_with(EMPTY_TURN_NOTICE) {
+        return None;
+    }
+    let text = redact_secrets(&scrub_model_names(reply));
     (!text.trim().is_empty()).then_some(text)
 }
 
@@ -306,6 +328,35 @@ mod tests {
             Some("fix token=[redacted]")
         );
         assert_eq!(empty_summary().status(), StatusCode::BAD_GATEWAY);
+    }
+
+    #[test]
+    fn the_ai_services_empty_turn_notice_is_no_summary() {
+        let notice = "I wasn't able to produce an answer for that. Please try again, or rephrase \
+                      the question.";
+        assert_eq!(summary_text(notice), None);
+        assert_eq!(summary_text(&format!("\n {notice}\n")), None);
+    }
+
+    #[test]
+    fn answers_are_withheld_only_below_raw_sharing() {
+        let at = |level, updated_at| OrgAiSettings {
+            data_sharing_level: level,
+            updated_at,
+            ..OrgAiSettings::default()
+        };
+        assert_eq!(
+            withhold_since(&at(AiDataSharingLevel::Raw, Some(5_000))),
+            None
+        );
+        assert_eq!(
+            withhold_since(&at(AiDataSharingLevel::Schema, Some(5_000_000))),
+            Some(Some(5_000.0))
+        );
+        assert_eq!(
+            withhold_since(&at(AiDataSharingLevel::Aggregates, None)),
+            Some(None)
+        );
     }
 
     #[test]

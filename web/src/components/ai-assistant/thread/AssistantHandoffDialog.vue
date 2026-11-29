@@ -150,8 +150,10 @@ const state = computed(() => {
 const errorText = computed(() => error.value ?? "");
 const partial = computed<I18nText | null>(() => {
   const s = summary.value;
-  if (mode.value !== "summary" || !s || s.turnsUsed >= s.turnsTotal) return null;
-  return t("assistant.codingAgent.partial", { used: s.turnsUsed, total: s.turnsTotal });
+  if (mode.value !== "summary" || !s) return null;
+  if (s.turnsUsed < s.turnsTotal)
+    return t("assistant.codingAgent.partial", { used: s.turnsUsed, total: s.turnsTotal });
+  return s.truncated ? t("assistant.codingAgent.partialCut") : null;
 });
 const note = computed<I18nText>(() =>
   copyFailed.value
