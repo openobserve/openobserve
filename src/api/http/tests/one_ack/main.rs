@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! One acknowledge across alerts, incidents and pages, through the router over the sqlite store.
+//! One acknowledge across alerts, incidents and pages, through the router over the meta store.
 //! Own test binary: other tests' runtimes must not open connections in the meta-store pools.
 
 #![cfg(feature = "enterprise")]
@@ -82,6 +82,66 @@ static ORG: LazyLock<String> = LazyLock::new(|| format!("acme{}", now_micros()))
 static USERS: LazyLock<[String; 5]> = LazyLock::new(|| {
     ["admin", "taker", "member", "stranger", "root"].map(|name| format!("{name}@{}.test", org()))
 });
+
+/// A fault a trigger injects on the rows it matches.
+#[derive(Clone, Copy)]
+enum Fault {
+    FailUpdate,
+    IgnoreUpdate,
+    FailInsert,
+}
+
+impl Fault {
+    fn event(self) -> &'static str {
+        match self {
+            Fault::FailUpdate | Fault::IgnoreUpdate => "UPDATE",
+            Fault::FailInsert => "INSERT",
+        }
+    }
+
+    fn row(self) -> &'static str {
+        match self {
+            Fault::FailUpdate | Fault::IgnoreUpdate => "OLD",
+            Fault::FailInsert => "NEW",
+        }
+    }
+
+    /// Arms trigger `name` on the rows of `table` whose `column` is `id`.
+    async fn arm(self, name: &str, table: &str, column: &str, id: &str) {
+        use sea_orm::{ConnectionTrait, DbBackend};
+        let db = infra::db::get_orm_client_rw().await;
+        unfail(name).await;
+        let (event, row) = (self.event(), self.row());
+        if db.get_database_backend() == DbBackend::Postgres {
+            let body = match self {
+                Fault::IgnoreUpdate => "RETURN NULL",
+                Fault::FailUpdate | Fault::FailInsert => "RAISE EXCEPTION 'write fails'",
+            };
+            db.execute_unprepared(&format!(
+                "CREATE FUNCTION {name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN {body}; END $$"
+            ))
+            .await
+            .expect("fault");
+            db.execute_unprepared(&format!(
+                "CREATE TRIGGER {name} BEFORE {event} ON {table} FOR EACH ROW \
+                 WHEN ({row}.{column} = '{id}') EXECUTE FUNCTION {name}()"
+            ))
+            .await
+            .expect("fault");
+        } else {
+            let raise = match self {
+                Fault::IgnoreUpdate => "IGNORE",
+                Fault::FailUpdate | Fault::FailInsert => "ABORT, 'write fails'",
+            };
+            db.execute_unprepared(&format!(
+                "CREATE TRIGGER {name} BEFORE {event} ON {table} WHEN {row}.{column} = '{id}' \
+                 BEGIN SELECT RAISE({raise}); END"
+            ))
+            .await
+            .expect("fault");
+        }
+    }
+}
 
 fn org() -> &'static str {
     &ORG
@@ -281,26 +341,16 @@ async fn quiet_alert(name: &str) -> String {
     alert.id.unwrap().to_string()
 }
 
-/// Makes every UPDATE of one row of `table` fail, as a lost database write would.
-async fn fail_updates(name: &str, table: &str, key_column: &str, id: &str) {
-    use sea_orm::ConnectionTrait;
-    let db = infra::db::get_orm_client_rw().await;
-    unfail(name).await;
-    db.execute_unprepared(&format!(
-        "CREATE TRIGGER {name} BEFORE UPDATE ON {table} WHEN OLD.{key_column} = '{id}' \
-         BEGIN SELECT RAISE(ABORT, 'update fails'); END"
-    ))
-    .await
-    .expect("fault");
-}
-
 async fn unfail(name: &str) {
-    use sea_orm::ConnectionTrait;
-    infra::db::get_orm_client_rw()
-        .await
-        .execute_unprepared(&format!("DROP TRIGGER IF EXISTS {name}"))
-        .await
-        .expect("unfault");
+    use sea_orm::{ConnectionTrait, DbBackend};
+    let db = infra::db::get_orm_client_rw().await;
+    // Postgres names a trigger per table; dropping its function drops the trigger with it.
+    let sql = if db.get_database_backend() == DbBackend::Postgres {
+        format!("DROP FUNCTION IF EXISTS {name}() CASCADE")
+    } else {
+        format!("DROP TRIGGER IF EXISTS {name}")
+    };
+    db.execute_unprepared(&sql).await.expect("unfault");
 }
 
 async fn incident_of(alert_id: &str, title: &str) -> String {
@@ -899,7 +949,9 @@ async fn a_failed_page_step_is_finished_by_the_next_press() {
     let ack = format!("/api/v2/{}/alerts/{alert_id}/ack", org());
     let stuck = "weak_page_step_fails";
 
-    fail_updates(stuck, "oncall_responses", "id", &response.id).await;
+    Fault::FailUpdate
+        .arm(stuck, "oncall_responses", "id", &response.id)
+        .await;
     let (status, body) = post(admin(), &ack, json!({})).await;
     unfail(stuck).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -918,7 +970,9 @@ async fn a_failed_page_step_is_finished_by_the_next_press() {
         "finished as the holder"
     );
 
-    fail_updates(stuck, "oncall_responses", "id", &response.id).await;
+    Fault::FailUpdate
+        .arm(stuck, "oncall_responses", "id", &response.id)
+        .await;
     let (status, body) = post(taker(), &ack, json!({"take_over": true})).await;
     unfail(stuck).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -936,7 +990,9 @@ async fn a_failed_page_step_is_finished_by_the_next_press() {
     );
 
     let unack = format!("/api/v2/{}/alerts/{alert_id}/unack", org());
-    fail_updates(stuck, "oncall_responses", "id", &response.id).await;
+    Fault::FailUpdate
+        .arm(stuck, "oncall_responses", "id", &response.id)
+        .await;
     let (status, body) = post(taker(), &unack, json!({})).await;
     unfail(stuck).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -989,7 +1045,9 @@ async fn a_failed_release_stops_the_hand_off() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let to = team("release-fails-target", &[taker()]).await;
     let stuck = "release_fails";
-    fail_updates(stuck, "alert_acks", "alert_id", &alert_id).await;
+    Fault::FailUpdate
+        .arm(stuck, "alert_acks", "alert_id", &alert_id)
+        .await;
     let (status, body) = post(
         admin(),
         &format!("/api/{}/oncall/responses/{}/handoff", org(), response.id),
@@ -1253,20 +1311,12 @@ async fn a_leftover_pages_team_is_a_responder() {
 
 /// N2: a page step that took no effect does not report a change.
 async fn a_press_that_changes_nothing_says_so() {
-    use sea_orm::ConnectionTrait;
     let alert_id = quiet_alert("n2").await;
     let response = alert_page(&alert_id, Some(&team("n2", &[admin()]).await)).await;
     let name = "n2_page_update_ignored";
-    unfail(name).await;
-    infra::db::get_orm_client_rw()
-        .await
-        .execute_unprepared(&format!(
-            "CREATE TRIGGER {name} BEFORE UPDATE ON oncall_responses WHEN OLD.id = '{}' \
-             BEGIN SELECT RAISE(IGNORE); END",
-            response.id
-        ))
-        .await
-        .unwrap();
+    Fault::IgnoreUpdate
+        .arm(name, "oncall_responses", "id", &response.id)
+        .await;
     let (status, body) = post(
         admin(),
         &format!(
@@ -1284,23 +1334,15 @@ async fn a_press_that_changes_nothing_says_so() {
 
 /// OSS-N3: a restart whose trigger is not armed still took effect, and the unack says so.
 async fn an_unack_whose_restart_lost_its_trigger_still_reports_it() {
-    use sea_orm::ConnectionTrait;
     let alert_id = quiet_alert("n3").await;
     let response = alert_page(&alert_id, Some(&team("n3", &[admin()]).await)).await;
     escalation::acknowledge_as(org(), &response.id, admin())
         .await
         .unwrap();
     let name = "n3_trigger_insert_fails";
-    unfail(name).await;
-    infra::db::get_orm_client_rw()
-        .await
-        .execute_unprepared(&format!(
-            "CREATE TRIGGER {name} BEFORE INSERT ON scheduled_jobs WHEN NEW.module_key = '{}' \
-             BEGIN SELECT RAISE(ABORT, 'insert fails'); END",
-            response.id
-        ))
-        .await
-        .unwrap();
+    Fault::FailInsert
+        .arm(name, "scheduled_jobs", "module_key", &response.id)
+        .await;
     let (status, body) = post(
         admin(),
         &format!(
@@ -1599,7 +1641,9 @@ async fn a_failed_clear_is_an_error_and_a_retried_resolve_clears_it() {
         assert_eq!(status, StatusCode::OK, "{body}");
         let uri = format!("/api/{}/oncall/responses/{}/resolve", org(), response.id);
         let stuck = "r7_clear_fails";
-        fail_updates(stuck, "alert_acks", "alert_id", &alert_id).await;
+        Fault::FailUpdate
+            .arm(stuck, "alert_acks", "alert_id", &alert_id)
+            .await;
         let (status, body) = post(admin(), &uri, json!({})).await;
         unfail(stuck).await;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
@@ -1651,7 +1695,9 @@ async fn a_failed_incident_clear_is_finished_by_resolving_again() {
         )
     };
     let stuck = "r7_incident_clear_fails";
-    fail_updates(stuck, "alert_acks", "alert_id", &f.alert_id).await;
+    Fault::FailUpdate
+        .arm(stuck, "alert_acks", "alert_id", &f.alert_id)
+        .await;
     let (status, body) = resolve().await;
     unfail(stuck).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
@@ -1733,7 +1779,6 @@ async fn a_resolve_ends_the_firings_its_page_covered_up_to_its_close() {
 
 /// N2: a re-sent incident Resolve re-runs the on-call repair a first failure only logged.
 async fn a_resent_incident_resolve_repairs_its_pages() {
-    use sea_orm::ConnectionTrait;
     let f = incident_with_owner_and_impacted_pages("n2-repair").await;
     let patch = format!(
         "/api/v2/{}/alerts/incidents/{}/update",
@@ -1756,16 +1801,9 @@ async fn a_resent_incident_resolve_repairs_its_pages() {
             .any(|e| e.kind == ResponseEventKind::Recovery)
     };
     let stuck = "n2_recovery_fails";
-    unfail(stuck).await;
-    infra::db::get_orm_client_rw()
-        .await
-        .execute_unprepared(&format!(
-            "CREATE TRIGGER {stuck} BEFORE INSERT ON oncall_response_events \
-             WHEN NEW.response_id = '{}' BEGIN SELECT RAISE(ABORT, 'insert fails'); END",
-            f.owner
-        ))
-        .await
-        .expect("fault");
+    Fault::FailInsert
+        .arm(stuck, "oncall_response_events", "response_id", &f.owner)
+        .await;
     let (status, body) = resolve().await;
     unfail(stuck).await;
     assert_eq!(status, StatusCode::OK, "{body}");
