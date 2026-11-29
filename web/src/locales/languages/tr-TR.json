@@ -38299,6 +38299,23 @@
       "copied": "Kopyalandı",
       "copyManually": "Kopyalanamadı. Metni seçip {keys} tuşlarına basın.",
       "unsaved": "Yalnızca kaydedilmiş sohbetler özetlenebilir. Bunun yerine Tüm konuşma'yı seçin."
+    },
+    "walkthrough": {
+      "show": "Ajan adımlarını göster",
+      "hide": "Ajan adımlarını gizle",
+      "title": "Ajan adımları",
+      "close": "Ajan adımlarını kapat",
+      "results": "Sonuçlar",
+      "items": "{count} öğe | {count} öğe",
+      "showAll": "Tümünü göster ({count})",
+      "openStreams": "Akışlarda aç",
+      "openAlert": "Uyarıyı aç",
+      "openDashboard": "Panoyu aç",
+      "openIncident": "Olayı aç",
+      "alert": "Uyarı",
+      "dashboard": "Pano",
+      "incident": "Olay",
+      "details": "Ayrıntılar"
     }
   },
   "llmObservability": {

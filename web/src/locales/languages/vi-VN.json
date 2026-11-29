@@ -38299,6 +38299,23 @@
       "copied": "Đã sao chép",
       "copyManually": "Không sao chép được. Hãy chọn văn bản và nhấn {keys}.",
       "unsaved": "Chỉ có thể tóm tắt các cuộc trò chuyện đã lưu. Hãy chọn Toàn bộ cuộc trò chuyện."
+    },
+    "walkthrough": {
+      "show": "Hiện các bước của tác tử",
+      "hide": "Ẩn các bước của tác tử",
+      "title": "Các bước của tác tử",
+      "close": "Đóng các bước của tác tử",
+      "results": "Kết quả",
+      "items": "{count} mục | {count} mục",
+      "showAll": "Hiện tất cả {count}",
+      "openStreams": "Mở trong Luồng",
+      "openAlert": "Mở cảnh báo",
+      "openDashboard": "Mở bảng điều khiển",
+      "openIncident": "Mở sự cố",
+      "alert": "Cảnh báo",
+      "dashboard": "Bảng điều khiển",
+      "incident": "Sự cố",
+      "details": "Chi tiết"
     }
   },
   "llmObservability": {

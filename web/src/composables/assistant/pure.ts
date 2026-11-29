@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import type { ComputedRef, InjectionKey } from "vue";
+import type { ComputedRef, InjectionKey, ShallowRef } from "vue";
 
 import type { ChatMessage, TurnOutcomeRecord } from "@/ts/interfaces/chat";
 import type { I18nText } from "@/types/i18n";
@@ -183,6 +183,7 @@ export type {
   StepFacts,
   StepKind,
   StepResult,
+  StepStateName,
 } from "./evidence";
 export type { QueryRun } from "./actions/appliers/query";
 export { approvalCardOf, canAlwaysAllow, recordedLedger } from "./actions/appliers/approval";
@@ -242,6 +243,26 @@ export const assistantSessionSourceKey: InjectionKey<(sid: Sid) => ComputedRef<C
 /** The live half of a transcript: the session's turn, view state and actions, provided by the shell. */
 export const assistantTranscriptHostKey: InjectionKey<AssistantTranscriptHost> =
   /* @__PURE__ */ Symbol("assistantTranscriptHost");
+
+/** The full page's walkthrough pane; side and floating containers provide none (D5). */
+export const assistantWalkthroughKey: InjectionKey<AssistantWalkthroughHost> =
+  /* @__PURE__ */ Symbol("assistantWalkthrough");
+
+/** Which answer's steps the pane shows; the transcript fills `entry` from the turn it names. */
+export interface AssistantWalkthroughHost {
+  turnId: ComputedRef<string | null>;
+  entry: ShallowRef<AssistantWalkthroughEntry | null>;
+  toggle(turnId: string): void;
+  /** Moves an open pane to the running answer; a closed pane stays closed. */
+  follow(turnId: string): void;
+  close(): void;
+}
+
+export interface AssistantWalkthroughEntry {
+  message: ChatMessage;
+  turn: AssistantTurnView | null;
+  live: boolean;
+}
 
 /** What a live transcript reads of its session and asks of the store; a shared page provides none (constraint 29). */
 export interface AssistantTranscriptHost {

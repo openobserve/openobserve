@@ -38299,6 +38299,23 @@
       "copied": "Copiado",
       "copyManually": "No se pudo copiar. Selecciona el texto y pulsa {keys}.",
       "unsaved": "Solo se pueden resumir los chats guardados. Elige Conversación completa."
+    },
+    "walkthrough": {
+      "show": "Mostrar pasos del agente",
+      "hide": "Ocultar pasos del agente",
+      "title": "Pasos del agente",
+      "close": "Cerrar pasos del agente",
+      "results": "Resultados",
+      "items": "{count} elemento | {count} elementos",
+      "showAll": "Mostrar los {count}",
+      "openStreams": "Abrir en Streams",
+      "openAlert": "Abrir alerta",
+      "openDashboard": "Abrir panel",
+      "openIncident": "Abrir incidente",
+      "alert": "Alerta",
+      "dashboard": "Panel",
+      "incident": "Incidente",
+      "details": "Detalles"
     }
   },
   "llmObservability": {

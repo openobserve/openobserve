@@ -20,9 +20,11 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { computed, reactive } from "vue";
 
+import { createWalkthroughHost } from "@/composables/assistant";
 import {
   assistantSessionSourceKey,
   assistantTranscriptHostKey,
+  assistantWalkthroughKey,
   projectRecord,
   type AssistantSession,
   type AssistantTranscriptHost,
@@ -105,7 +107,11 @@ function liveSession(
   }) as unknown as AssistantSession;
 }
 
-function mountLive(session: AssistantSession, over: Partial<AssistantTranscriptHost> = {}) {
+function mountLive(
+  session: AssistantSession,
+  over: Partial<AssistantTranscriptHost> = {},
+  extra: Record<symbol, unknown> = {},
+) {
   const host: AssistantTranscriptHost = {
     session: () => session,
     setFollow: vi.fn(),
@@ -126,6 +132,7 @@ function mountLive(session: AssistantSession, over: Partial<AssistantTranscriptH
       provide: {
         [assistantSessionSourceKey as symbol]: () => computed(() => session.messages),
         [assistantTranscriptHostKey as symbol]: host,
+        ...extra,
       },
     },
     attachTo: document.body,
@@ -586,6 +593,69 @@ describe("AssistantTranscript", () => {
     expect(wrapper.get('[data-test="assistant-turn-outcome"]').text()).toBe(
       `Failed: ${brandNames.autobot} didn't respond. Nothing was changed.`,
     );
+  });
+
+  it("puts one walkthrough chip at the top of each answer with steps in the full page, and no trail line", async () => {
+    const step = {
+      type: "tool_call" as const,
+      tool: "StreamList",
+      call_id: "c1",
+      stepState: "done" as const,
+    };
+    const session = liveSession([
+      prompt("q", "t1"),
+      reply("a", [step]),
+      prompt("q2", "t2"),
+      reply("b"),
+    ]);
+    const walkthrough = createWalkthroughHost({
+      sid: () => "s1" as never,
+      userOrgKey: () => "u:o",
+    });
+    const { wrapper } = mountLive(
+      session,
+      {},
+      { [assistantWalkthroughKey as symbol]: walkthrough },
+    );
+    await flushPromises();
+    const chips = wrapper.findAll('[data-test="assistant-walkthrough-chip"]');
+    expect(chips).toHaveLength(1);
+    expect(wrapper.find('[data-test="assistant-queries-line"]').exists()).toBe(false);
+    const answer = wrapper.get('[data-test="assistant-message-assistant"]');
+    expect(answer.element.firstElementChild?.contains(chips[0].element)).toBe(true);
+    await chips[0].trigger("click");
+    expect(walkthrough.turnId.value).toBe("t1");
+    expect(walkthrough.entry.value?.message.contentBlocks?.[1]).toMatchObject({ call_id: "c1" });
+    expect(chips[0].text()).toContain("Hide agent walkthrough");
+  });
+
+  it("carries a running turn's status in its chip instead of a second status line", async () => {
+    const running: TurnState = {
+      state: "running_tool",
+      tool: "StreamList",
+      target: null,
+      callId: "c1",
+    };
+    const step = {
+      type: "tool_call" as const,
+      tool: "StreamList",
+      call_id: "c1",
+      stepState: "running" as const,
+    };
+    const session = liveSession([prompt("q", "t1"), reply("", [step])], running);
+    const walkthrough = createWalkthroughHost({
+      sid: () => "s1" as never,
+      userOrgKey: () => "u:o",
+    });
+    const { wrapper } = mountLive(
+      session,
+      {},
+      { [assistantWalkthroughKey as symbol]: walkthrough },
+    );
+    await flushPromises();
+    const chip = wrapper.get('[data-test="assistant-walkthrough-chip"]');
+    expect(chip.find('[data-test="assistant-turn-status"]').exists()).toBe(true);
+    expect(wrapper.findAll('[data-test="assistant-turn-status"]')).toHaveLength(1);
   });
 
   it("offers Jump to latest only while the reader has scrolled up, and jumps through the scroll model", async () => {

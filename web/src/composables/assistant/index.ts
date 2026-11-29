@@ -223,6 +223,7 @@ export type { TurnStatusText } from "./turnStateMachine";
 export type { AssistantContextView } from "./context/useAssistantContext";
 export type { ChipState, SeesRow, TimeWindow } from "./context/contextChips";
 export type { RecallEntry } from "./prefs";
+export { createWalkthroughHost } from "./walkthrough";
 export type { DashboardDraft } from "./actions/registry";
 export type {
   AssistantDockHost,

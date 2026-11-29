@@ -38299,6 +38299,23 @@
       "copied": "Copié",
       "copyManually": "Copie impossible. Sélectionnez le texte et appuyez sur {keys}.",
       "unsaved": "Seules les conversations enregistrées peuvent être résumées. Choisissez Conversation complète."
+    },
+    "walkthrough": {
+      "show": "Afficher les étapes de l'agent",
+      "hide": "Masquer les étapes de l'agent",
+      "title": "Étapes de l'agent",
+      "close": "Fermer les étapes de l'agent",
+      "results": "Résultats",
+      "items": "{count} élément | {count} éléments",
+      "showAll": "Tout afficher ({count})",
+      "openStreams": "Ouvrir dans Streams",
+      "openAlert": "Ouvrir l'alerte",
+      "openDashboard": "Ouvrir le tableau de bord",
+      "openIncident": "Ouvrir l'incident",
+      "alert": "Alerte",
+      "dashboard": "Tableau de bord",
+      "incident": "Incident",
+      "details": "Détails"
     }
   },
   "llmObservability": {
