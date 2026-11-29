@@ -117,6 +117,9 @@ const JSON_KINDS: ReadonlySet<string> = new Set(["string", "number", "boolean", 
 
 const DELETE_TOOL = /delete/i;
 
+// The server caps what it relays at 2,000 characters.
+const MAX_STEER_CHARS = 2_000;
+
 const UNSAFE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
 // Until the server enforces a review step, a change made by one of these tools with no card before it is surfaced.
@@ -138,6 +141,7 @@ declare module "@/ts/interfaces/chat" {
     chartSeries?: ChartSeries;
     policy?: PolicyBlockData;
     consentNote?: ConsentNoteData;
+    steer?: SteerBlockData;
   }
 }
 
@@ -240,6 +244,13 @@ export interface ConsentNoteData {
   /** The email of whoever enabled it in this tab; a share shows "a member". */
   by: string;
   at: number;
+}
+
+/** A message the user added to the running turn, and whether a step read it. */
+export interface SteerBlockData {
+  id: string;
+  text: string;
+  state: "sent" | "read" | "unread";
 }
 
 /** `live` and `replay` are the turn engine's and the record's phases; the legacy chat passes `stream`/`tailFlush`. */
@@ -779,6 +790,11 @@ function reduceTyped(state: StreamState, frame: any, ctx: ReducerCtx): StreamEff
     case "follow_ups":
       typedFollowUps(state, data);
       return [];
+    case "steer":
+    case "steer_read":
+    case "steer_unread":
+      typedSteer(state, data);
+      return [];
     case "confirmation_resolved":
       return typedResolved(state, data, ctx.phase);
     case "resource_changed":
@@ -1123,6 +1139,25 @@ function typedFollowUps(state: StreamState, data: any): void {
     .slice(0, MAX_FOLLOW_UPS)
     .map((item: string) => item.slice(0, MAX_LINE_CHARS));
   if (followUps.length) appendBlock(state, { type: "follow_ups", followUps });
+}
+
+// A repeated `steer` (a tail replay) keeps the one block; a read mark never goes back to sent.
+function typedSteer(state: StreamState, data: any): void {
+  const blocks = lastMessageOf(state)?.contentBlocks ?? [];
+  const find = (id: unknown) =>
+    blocks.find((block) => block.type === "steer" && block.steer?.id === boundedId(id))?.steer;
+  if (data.type === "steer") {
+    const id = boundedId(data.steer_id);
+    if (!id || find(id)) return;
+    const text = String(data.text ?? "").slice(0, MAX_STEER_CHARS);
+    return appendBlock(state, { type: "steer", steer: { id, text, state: "sent" } });
+  }
+  const ids: unknown[] = data.type === "steer_read" ? [data.steer_id] : (data.steer_ids ?? []);
+  for (const id of Array.isArray(ids) ? ids : []) {
+    const steer = find(id);
+    if (steer && steer.state === "sent")
+      steer.state = data.type === "steer_read" ? "read" : "unread";
+  }
 }
 
 function typedResolved(state: StreamState, data: any, phase: StreamPhase): StreamEffect[] {

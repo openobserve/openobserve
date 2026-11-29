@@ -22,6 +22,7 @@ import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import type { ContextChip, PendingApproval } from "@/composables/assistant";
 import { registerAssistantFocusTarget, runEscapeLadder } from "@/composables/assistant/shortcuts";
 import { trackAssistant } from "@/services/assistantAnalytics";
+import assistantService from "@/services/assistant";
 import { raw } from "@/types/i18n";
 
 import { fakeAssistant, fakeRouter, fakeVuex, fakeVoiceEngine } from "../__tests__/fakeAssistant";
@@ -828,32 +829,31 @@ describe("keys (`40` §1.4, CT-09)", () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
-  it("queues one message on Enter while answering, then refuses a second with both kept (CT-09 AC 4, B-composer-12)", async () => {
+  it("queues each Enter while answering as a numbered row, Edit and Remove on each (CT-09 AC 4, F1 AC 1)", async () => {
     const { wrapper, send, store, sid, textarea, status } = setup();
     store.state.sessions[sid].turn = { state: "responding" } as never;
     await type(textarea(), "next");
-    expect(wrapper.get('[data-notice="answering"]').attributes("title")).toBe(
-      "Answer running · Enter queues this",
+    expect(wrapper.get('[data-notice="answering"]').attributes("title")).toMatch(
+      /^Answer running · Enter queues · (⌘|Ctrl) Enter sends now$/,
     );
     await textarea().trigger("keydown", { key: "Enter" });
     await flushPromises();
     expect(send).not.toHaveBeenCalled();
     expect(store.state.sessions[sid].composer.text).toBe("");
-    expect(wrapper.get('[data-notice="queued"]').text()).toContain("1 queued");
     expect(status()).toBe("1 queued");
     await type(textarea(), "and another");
     await textarea().trigger("keydown", { key: "Enter" });
     await flushPromises();
+    expect(status()).toBe("2 queued");
+    const rows = wrapper.findAll('[data-test="assistant-composer-queue-item"]');
+    expect(rows.map((row) => row.text())).toEqual(["1next", "2and another"]);
+    expect(wrapper.get('[data-test="assistant-composer-queue-header"]').text()).toBe(
+      "Queued · sent when this answer finishes",
+    );
+    expect(wrapper.find('[data-test="assistant-composer-queue-send"]').exists()).toBe(false);
+    await wrapper.findAll('[data-test="assistant-composer-queue-remove"]')[0]!.trigger("click");
+    expect(queuedOf(sid).map((item) => item.text)).toEqual(["and another"]);
     expect(send).not.toHaveBeenCalled();
-    expect(store.state.sessions[sid].composer.text).toBe("and another");
-    const notice = wrapper.get(NOTICE);
-    expect(notice.attributes("data-notice")).toBe("queued");
-    expect(wrapper.get('[data-test="assistant-composer-notice-title"]').text()).toBe("1 queued");
-    expect(notice.attributes("title")).toMatch(/already queued|queuedAlreadySentence/);
-    expect(wrapper.find('[data-test="assistant-composer-notice-editQueued"]').exists()).toBe(true);
-    expect(wrapper.find('[data-notice="blocked"]').exists()).toBe(false);
-    expect(status()).toMatch(/already queued|queuedAlreadySentence/);
-    expect(trackAssistant).toHaveBeenCalledWith("ai_composer_enter_blocked", { reason: "running" });
   });
 
   it("Edit with text in the field swaps it with the queued message, never joining them (B-composer-12)", async () => {
@@ -862,27 +862,25 @@ describe("keys (`40` §1.4, CT-09)", () => {
     await type(textarea(), "AAA first queued");
     await textarea().trigger("keydown", { key: "Enter" });
     await type(textarea(), "BBB second");
-    await textarea().trigger("keydown", { key: "Enter" });
     await flushPromises();
-    await wrapper.get('[data-test="assistant-composer-notice-editQueued"]').trigger("click");
+    await wrapper.get('[data-test="assistant-composer-queue-edit"]').trigger("click");
     await flushPromises();
     expect(store.state.sessions[sid].composer.text).toBe("AAA first queued");
-    expect(queuedOf(sid)?.text).toBe("BBB second");
-    expect(wrapper.get('[data-notice="queued"]').attributes("title")).not.toMatch(/already/);
+    expect(queuedOf(sid).map((item) => item.text)).toEqual(["BBB second"]);
     expect(send).not.toHaveBeenCalled();
   });
 
-  it("the queue stays one message: a refused Enter with an empty field changes nothing (B-composer-12)", async () => {
+  it("a sixth Enter leaves the text in the field and says the queue is full (D11)", async () => {
     const { wrapper, store, sid, textarea } = setup();
     store.state.sessions[sid].turn = { state: "responding" } as never;
-    await type(textarea(), "only one");
-    await textarea().trigger("keydown", { key: "Enter" });
-    await textarea().trigger("keydown", { key: "Enter" });
+    for (const text of ["1", "2", "3", "4", "5", "6"]) {
+      await type(textarea(), text);
+      await textarea().trigger("keydown", { key: "Enter" });
+    }
     await flushPromises();
-    expect(queuedOf(sid)?.text).toBe("only one");
-    expect(store.state.sessions[sid].composer.text).toBe("");
-    expect(wrapper.find('[data-notice="blocked"]').exists()).toBe(false);
-    expect(wrapper.find('[data-test="assistant-composer-notice-editQueued"]').exists()).toBe(true);
+    expect(queuedOf(sid)).toHaveLength(5);
+    expect(store.state.sessions[sid].composer.text).toBe("6");
+    expect(wrapper.get('[data-notice="blocked"]').attributes("title")).toMatch(/holds 5 messages/);
   });
 
   it("recalls with ↑ from the first line, announces it, and ↓ brings the draft back (CT-11 AC 1)", async () => {
@@ -1477,7 +1475,7 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
     expect(sent).toEqual(["next"]);
     expect(resend).not.toHaveBeenCalled();
     expect(store.state.sessions[sid].composer.text).toBe("");
-    expect(wrapper.find('[data-notice="queued"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="assistant-composer-queue"]').exists()).toBe(false);
     expect(wrapper.find('[data-notice="blocked"]').exists()).toBe(false);
   });
 
@@ -1497,7 +1495,7 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
     await textarea().trigger("keydown", { key: "Enter" });
     await flushPromises();
     expect(store.state.sessions[sid].composer.chips.map((chip) => chip.id)).not.toContain("row-1");
-    expect(queuedOf(sid)?.snapshot.chips.map((chip) => chip.id)).toContain("row-1");
+    expect(queuedOf(sid)[0]?.snapshot.chips.map((chip) => chip.id)).toContain("row-1");
     store.state.sessions[sid].turn = { state: "done", saved: "server" };
     await flushPromises();
     expect(sent).toEqual([
@@ -1505,7 +1503,7 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
     ]);
   });
 
-  it("Q3: a queued message waits in the field instead of sending while the chat's access is lost", async () => {
+  it("Q3: a queued message is held instead of sending while the chat's access is lost", async () => {
     const { store, sid, textarea, send, wrapper } = setup();
     store.state.sessions[sid].turn = { state: "responding" } as never;
     await type(textarea(), "next");
@@ -1514,7 +1512,116 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
     store.state.sessions[sid].turn = { state: "done", saved: "server" };
     await flushPromises();
     expect(send).not.toHaveBeenCalled();
-    expect(store.state.sessions[sid].composer.text).toBe("next");
+    expect(queuedOf(sid)).toMatchObject([{ text: "next", held: true }]);
+  });
+
+  it("E1: after a stop the queue is held with Send n, and Send goes as one message (F1 AC 3)", async () => {
+    const { wrapper, store, sid, textarea, send } = setup();
+    const sent: string[] = [];
+    send.mockImplementation(async (id) => {
+      sent.push(store.state.sessions[id].composer.text);
+      return { state: "done", saved: "server" };
+    });
+    store.state.sessions[sid].turn = { state: "responding" } as never;
+    for (const text of ["draft an alert", "keep it to 6 h"]) {
+      await type(textarea(), text);
+      await textarea().trigger("keydown", { key: "Enter" });
+    }
+    store.state.sessions[sid].turn = { state: "stopped", steps: 1, partial: true } as never;
+    await flushPromises();
+    expect(send).not.toHaveBeenCalled();
+    expect(wrapper.get('[data-test="assistant-composer-queue-header"]').text()).toBe(
+      "Held · you stopped the answer",
+    );
+    await wrapper.get('[data-test="assistant-composer-queue-send"]').trigger("click");
+    await flushPromises();
+    expect(sent).toEqual(["draft an alert\n\nkeep it to 6 h"]);
+  });
+
+  describe("⌘/Ctrl+Enter sends into the running answer (F1)", () => {
+    const steerKey = { key: "Enter", ctrlKey: true };
+    const running = (store: ReturnType<typeof setup>["store"], sid: string) => {
+      store.state.sessions[sid].turn = { state: "responding" } as never;
+      store.state.sessions[sid].turnMeta.serverTurnId = "0199e7b2-6f0c-7a3e-a1b2-c3d4e5f60718";
+    };
+
+    it("AC 4: posts the text into the running turn and clears the field", async () => {
+      const steer = vi
+        .spyOn(assistantService, "steerTurn")
+        .mockResolvedValue({ steer_id: "stg_a", delivered_at: 1 });
+      const { store, sid, textarea, send } = setup();
+      running(store, sid);
+      await type(textarea(), "  also check the deploy ");
+      await textarea().trigger("keydown", steerKey);
+      await flushPromises();
+      expect(steer).toHaveBeenCalledWith(
+        store.state.sessions[sid].org,
+        sid,
+        "0199e7b2-6f0c-7a3e-a1b2-c3d4e5f60718",
+        "also check the deploy",
+      );
+      expect(store.state.sessions[sid].composer.text).toBe("");
+      expect(queuedOf(sid)).toEqual([]);
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it("E4: a refused injection goes first in the queue and says so", async () => {
+      vi.spyOn(assistantService, "steerTurn").mockRejectedValue({ response: { status: 409 } });
+      const { store, sid, textarea, status } = setup();
+      running(store, sid);
+      await type(textarea(), "queued first");
+      await textarea().trigger("keydown", { key: "Enter" });
+      await type(textarea(), "injected");
+      await textarea().trigger("keydown", steerKey);
+      await flushPromises();
+      expect(queuedOf(sid).map((item) => item.text)).toEqual(["injected", "queued first"]);
+      expect(queuedOf(sid)[0]?.held).toBeUndefined();
+      expect(status()).toMatch(/Queued instead/);
+    });
+
+    it("E8: the flood limit leaves the text in the field", async () => {
+      vi.spyOn(assistantService, "steerTurn").mockRejectedValue({ response: { status: 429 } });
+      const { store, sid, textarea } = setup();
+      running(store, sid);
+      await type(textarea(), "again");
+      await textarea().trigger("keydown", steerKey);
+      await flushPromises();
+      expect(store.state.sessions[sid].composer.text).toBe("again");
+      expect(queuedOf(sid)).toEqual([]);
+    });
+
+    it("AC 6: a message no step read goes first in the queue, held once the answer ended", async () => {
+      vi.spyOn(assistantService, "steerTurn").mockResolvedValue({
+        steer_id: "stg_a",
+        delivered_at: 1,
+      });
+      const { store, sid, textarea } = setup();
+      running(store, sid);
+      await type(textarea(), "too late");
+      await textarea().trigger("keydown", steerKey);
+      await flushPromises();
+      store.state.sessions[sid].messages.push({
+        role: "assistant",
+        content: raw(""),
+        contentBlocks: [
+          { type: "steer", steer: { id: "stg_a", text: "too late", state: "unread" } },
+        ],
+      } as never);
+      store.state.sessions[sid].turn = { state: "done", saved: "server" };
+      await flushPromises();
+      expect(queuedOf(sid)).toMatchObject([{ text: "too late", held: true }]);
+    });
+
+    it("AC 7: with no running answer it sends like Enter", async () => {
+      const steer = vi.spyOn(assistantService, "steerTurn");
+      steer.mockClear();
+      const { sid, textarea, send } = setup();
+      await type(textarea(), "why?");
+      await textarea().trigger("keydown", steerKey);
+      await flushPromises();
+      expect(send).toHaveBeenCalledWith(sid);
+      expect(steer).not.toHaveBeenCalled();
+    });
   });
 
   it("Edit takes the queued message back into the field", async () => {
@@ -1523,7 +1630,7 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
     await type(textarea(), "next");
     await textarea().trigger("keydown", { key: "Enter" });
     await flushPromises();
-    await wrapper.get('[data-test="assistant-composer-notice-editQueued"]').trigger("click");
+    await wrapper.get('[data-test="assistant-composer-queue-edit"]').trigger("click");
     await flushPromises();
     expect(store.state.sessions[sid].composer.text).toBe("next");
     store.state.sessions[sid].turn = { state: "done", saved: "server" };

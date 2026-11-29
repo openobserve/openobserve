@@ -36242,10 +36242,25 @@
         "offline": "Offline · concept bewaard",
         "busyFor": "Bezet · opnieuw verzenden over {s} s",
         "pasteInline": "In het bericht plakken",
-        "enterQueues": "Antwoord loopt · Enter zet dit in de wachtrij"
+        "enterQueues": "Antwoord loopt · Enter zet in de wachtrij · {mod} Enter verstuurt nu",
+        "steerOff": "Beslis hierboven om verder te gaan · {mod} Enter staat uit zolang een beslissing wacht"
       },
       "queuedSentence": "Je volgende bericht wordt verzonden zodra dit antwoord klaar is.",
-      "queuedAlreadySentence": "Er staat al één bericht in de wachtrij."
+      "queuedAlreadySentence": "Er staat al één bericht in de wachtrij.",
+      "queue": {
+        "waiting": "In de wachtrij · verstuurd als dit antwoord klaar is",
+        "held": "Vastgehouden · je hebt het antwoord gestopt",
+        "send": "{count} versturen",
+        "editItem": "Bericht {n} in de wachtrij bewerken",
+        "removeItem": "Bericht {n} uit de wachtrij verwijderen",
+        "removed": "Uit de wachtrij verwijderd",
+        "full": "De wachtrij bevat maximaal 5 berichten. Verwijder er een of wacht op dit antwoord.",
+        "tooLong": "Een bericht hier bevat maximaal 2.000 tekens."
+      },
+      "steer": {
+        "queuedInstead": "In plaats daarvan in de wachtrij gezet. Het gaat als dit antwoord klaar is.",
+        "limit": "Te veel berichten voor dit antwoord. Probeer het zo opnieuw."
+      }
     },
     "consent": {
       "aMember": "een lid",
@@ -38261,6 +38276,11 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Reeksen"
+    },
+    "steer": {
+      "sent": "Verstuurd · de agent leest het bij de volgende stap",
+      "read": "Gelezen door de agent",
+      "unread": "Niet gelezen · naar de wachtrij verplaatst"
     }
   },
   "llmObservability": {

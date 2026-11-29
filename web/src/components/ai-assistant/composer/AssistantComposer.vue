@@ -21,6 +21,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-dd-privacy="mask"
     class="flex shrink-0 flex-col px-3 pt-1.5 pb-2"
   >
+    <AssistantComposerQueue
+      v-if="queue.queued.value.length"
+      :items="queue.queued.value"
+      :held="queue.held.value"
+      :sendable="!running"
+      @edit="editQueued"
+      @remove="removeQueued"
+      @send="sendHeldQueue"
+    />
     <div class="relative">
       <AssistantMentionMenu
         ref="mention"
@@ -180,6 +189,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 import type {
   AssistantHostAdapter,
+  ComposerSnapshot,
   ContextChip,
   CreditThreshold,
   Sid,
@@ -282,10 +292,12 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OFile from "@/lib/forms/File/OFile.vue";
 import type { FileRejection, FileValue } from "@/lib/forms/File/OFile.types";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import assistantService from "@/services/assistant";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import { MAX_IMAGE_SIZE_BYTES } from "@/ts/interfaces/chat";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { formatBytes, formatOrgDay } from "@/utils/formatters";
+import { isMacOS } from "@/utils/keyboardShortcuts";
 import { getUUIDv7 } from "@/utils/uuid";
 
 import AssistantComposerBottomRow, {
@@ -294,6 +306,7 @@ import AssistantComposerBottomRow, {
 } from "./AssistantComposerBottomRow.vue";
 import { attachImageFiles, imageTooBigLine, type ImageCap } from "./composerImages";
 import AssistantComposerFrame from "./AssistantComposerFrame.vue";
+import AssistantComposerQueue from "./AssistantComposerQueue.vue";
 import AssistantComposerPlusMenu, {
   type ComposerPlusAction,
 } from "./AssistantComposerPlusMenu.vue";
@@ -324,7 +337,7 @@ import {
   useComposerWidth,
 } from "./composerUi";
 import { useAssistantVoice } from "./useAssistantVoice";
-import { useComposerQueue } from "./useComposerQueue";
+import { QUEUED_MAX_CHARS, queueFirst, useComposerQueue } from "./useComposerQueue";
 import { helpBrand } from "./voiceEngine";
 
 const props = withDefaults(defineProps<AssistantComposerProps>(), {
@@ -357,7 +370,17 @@ const storageHintId = `assistant-composer-storage-${uid}`;
 
 // View state only; every draft write is a store action.
 const blockedLine = ref<I18nText | null>(null);
-const queueRefused = ref(false);
+// Messages sent into the running answer from this tab, until a step reads them or the answer ends.
+const steersInFlight = new Map<string, { sid: Sid; snapshot: ComposerSnapshot }>();
+let steering = false;
+
+function steerStates(): Map<string, string> {
+  const states = new Map<string, string>();
+  const last = session.value?.messages.at(-1);
+  for (const block of last?.contentBlocks ?? [])
+    if (block.type === "steer" && block.steer) states.set(block.steer.id, block.steer.state);
+  return states;
+}
 const droppedImages = ref(0);
 const mentionAt = ref<number | null>(null);
 const mentionQuery = ref("");
@@ -590,10 +613,12 @@ const queue = useComposerQueue({
 });
 
 // A followed turn speaks once, in the shell's elsewhere row, which also knows a run this tab started before a reload (B1).
+const modKey = isMacOS() ? "⌘" : "Ctrl";
 const answeringLine = computed<I18nText | null>(() => {
-  if (elsewhere.value || queue.queued.value) return null;
-  return running.value && hasContent.value && !stalled.value && state.value !== "stopping"
-    ? t("assistant.composer.strip.enterQueues")
+  if (elsewhere.value) return null;
+  const typing = hasContent.value || queue.queued.value.length > 0;
+  return running.value && typing && !stalled.value && state.value !== "stopping"
+    ? t("assistant.composer.strip.enterQueues", { mod: raw(modKey) })
     : null;
 });
 
@@ -669,7 +694,9 @@ const holdNotice = computed<ComposerNotice | null>(() => {
     const title =
       inertKind.value === "asking"
         ? t("assistant.composer.inertAnswer")
-        : t("assistant.composer.strip.decideAbove");
+        : running.value
+          ? t("assistant.composer.strip.steerOff", { mod: raw(modKey) })
+          : t("assistant.composer.strip.decideAbove");
     const links = cardAway.value
       ? [{ action: "goToRequest" as const, label: t("assistant.composer.goToRequest") }]
       : [];
@@ -820,16 +847,6 @@ const draftNotice = computed<ComposerNotice | null>(() => {
         : [];
     return sentenceNotice("cleared", clearedText.value, "info", links);
   }
-  if (queue.queued.value)
-    return {
-      id: "queued",
-      tone: "info",
-      title: t("assistant.composer.queued", { count: 1 }),
-      sentence: queueRefused.value
-        ? t("assistant.composer.queuedAlreadySentence")
-        : t("assistant.composer.queuedSentence"),
-      links: [{ action: "editQueued", label: t("assistant.composer.queuedEdit") }],
-    };
   const entry = liveSid.value ? store.entryNotice(liveSid.value) : null;
   if (entry) return sentenceNotice("entry", t(entry), "info");
   return null;
@@ -1071,6 +1088,10 @@ function onKeydown(event: KeyboardEvent): void {
   if (mentionAt.value !== null && mentionKey(event)) return;
   const target = el();
   if (!target) return;
+  if (event.key === "Enter" && !event.shiftKey && (event.metaKey || event.ctrlKey)) {
+    event.preventDefault();
+    return void steerNow();
+  }
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     return void trySend();
@@ -1171,6 +1192,7 @@ function trySend(): void {
   }
   if (running.value) return queueOrHold();
   if (creditsOut.value && hasContent.value) return say(creditsSentence.value);
+  if (!hasContent.value && queue.held.value) return sendHeldQueue();
   if (!hasContent.value) {
     trackAssistant("ai_composer_enter_blocked", { reason: "empty" });
     // Once per run of empty Enters, so a held key does not repeat it (CT-09 AC 10).
@@ -1191,21 +1213,94 @@ function trySend(): void {
   });
 }
 
-// Enter while this tab's answer streams queues one message; a second one is refused with both texts kept as they are.
+// Enter while this tab's answer streams adds the draft to the queue; a full queue or a long text stays in the field.
 function queueOrHold(): void {
-  if (!elsewhere.value && queue.queued.value) {
-    trackAssistant("ai_composer_enter_blocked", { reason: "running" });
-    queueRefused.value = true;
-    return say(t("assistant.composer.queuedAlreadySentence"));
-  }
-  if (!elsewhere.value && hasContent.value && queue.enqueue())
-    return say(t("assistant.composer.queued", { count: 1 }));
+  const result = !elsewhere.value && hasContent.value ? queue.enqueue() : "empty";
+  if (result === "queued")
+    return say(t("assistant.composer.queued", { count: queue.queued.value.length }));
   trackAssistant("ai_composer_enter_blocked", {
     reason: elsewhere.value ? "elsewhere" : "running",
   });
-  const line = t("assistant.composer.running");
+  const line =
+    result === "full"
+      ? t("assistant.composer.queue.full")
+      : result === "too_long"
+        ? t("assistant.composer.queue.tooLong")
+        : t("assistant.composer.running");
   if (blockedLine.value !== line) say(line);
   emphasise(line);
+}
+
+// ⌘/Ctrl+Enter posts the text into the running answer; anything it cannot take waits first in the queue.
+async function steerNow(): Promise<void> {
+  const id = liveSid.value;
+  const current = session.value;
+  if (!id || !current || !composer.value) return;
+  if (inertKind.value || replying.value) {
+    const line = t("assistant.composer.strip.steerOff", { mod: raw(modKey) });
+    return say(line);
+  }
+  if (!running.value || attached.value) return running.value ? queueOrHold() : trySend();
+  if (!hasContent.value || steering) return;
+  if (text.value.trim().length > QUEUED_MAX_CHARS) {
+    say(t("assistant.composer.queue.tooLong"));
+    return emphasise(t("assistant.composer.queue.tooLong"));
+  }
+  const snapshot = steerSnapshot();
+  const turnId = current.turnMeta.serverTurnId ?? current.turnMeta.turnId;
+  steering = true;
+  store.setDraft(id, { text: "", recallIndex: -1, recallDraft: null });
+  try {
+    if (!turnId) throw new Error("no running turn id");
+    const { steer_id } = await assistantService.steerTurn(current.org, id, turnId, snapshot.text);
+    steersInFlight.set(steer_id, { sid: id, snapshot });
+    trackAssistant("ai_composer_steer", { outcome: "sent" });
+  } catch (error) {
+    onSteerRefused(id, snapshot, error);
+  } finally {
+    steering = false;
+  }
+}
+
+function steerSnapshot(): ComposerSnapshot {
+  return {
+    text: text.value.trim(),
+    chips: [],
+    images: [],
+    mentions: [],
+    timeOverride: null,
+    removedPageKeys: [],
+  };
+}
+
+// A flood refusal leaves the text in an empty field to send later; any other refusal queues it first.
+function onSteerRefused(id: Sid, snapshot: ComposerSnapshot, error: unknown): void {
+  const status = (error as { response?: { status?: number } })?.response?.status;
+  if (status === 429) {
+    if (!store.state.sessions[id]?.composer.text) store.setDraft(id, { text: snapshot.text });
+    trackAssistant("ai_composer_steer", { outcome: "limit" });
+    const line = t("assistant.composer.steer.limit");
+    say(line);
+    return emphasise(line);
+  }
+  const ended = !isRunning(store.state.sessions[id]?.turn ?? { state: "idle" });
+  queueFirst(id, snapshot, ended);
+  trackAssistant("ai_composer_steer", { outcome: "queued" });
+  say(t("assistant.composer.steer.queuedInstead"));
+}
+
+function editQueued(index: number): void {
+  queue.edit(index);
+}
+
+function removeQueued(index: number): void {
+  queue.remove(index);
+  say(t("assistant.composer.queue.removed"));
+}
+
+function sendHeldQueue(): void {
+  if (props.accessLost || props.cooldownReason || creditsOut.value) return;
+  queue.sendHeld();
 }
 
 // A cross-tab lock that landed between render and click refuses the send; the draft stays and the same click works once it lifts.
@@ -1464,12 +1559,6 @@ function openHref(href: string | null): void {
   if (href) openTabWithoutOpener(href);
 }
 
-// With text in the field, Edit swaps it with the queued message, so neither is lost and nothing is joined.
-function editQueued(): void {
-  queueRefused.value = false;
-  queue.edit();
-}
-
 function retryRefused(): void {
   if (liveSid.value) void store.retry(liveSid.value);
 }
@@ -1493,7 +1582,7 @@ const NOTICE_HANDLERS: Record<NoticeAction, () => void> = {
   dismissCredits: () => emit("low-credits", "dismiss"),
   undo: () => undoClear(),
   bringDraft: () => undoClear(),
-  editQueued,
+  editQueued: () => editQueued(0),
   pasteInline: () => pasteInline(),
   startNew: () => startNew(),
 };
@@ -1599,10 +1688,19 @@ watch(
   { immediate: true },
 );
 
+// A message this tab sent into the answer that no step read goes first in the queue, held once the answer ended (AC 6).
 watch(
-  () => queue.queued.value,
-  (item) => {
-    if (!item) queueRefused.value = false;
+  () => [steerStates(), running.value] as const,
+  ([states, live]) => {
+    for (const [steerId, pending] of steersInFlight) {
+      const state = states.get(steerId);
+      if (state === "read") steersInFlight.delete(steerId);
+      else if (state === "unread" || !live) {
+        steersInFlight.delete(steerId);
+        queueFirst(pending.sid, pending.snapshot, !live);
+        say(t("assistant.composer.steer.queuedInstead"));
+      }
+    }
   },
 );
 

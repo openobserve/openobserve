@@ -113,6 +113,7 @@ export const assistantGlyph = {
   thread: "chat",
   checkShield: "verified-user",
   queue: "schedule",
+  queueList: "list",
   chart: "show-chart",
 } as const satisfies Record<string, IconName>;
 

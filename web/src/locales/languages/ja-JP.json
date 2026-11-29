@@ -36242,10 +36242,25 @@
         "offline": "オフライン · 下書きは保持されます",
         "busyFor": "混雑中 · {s} 秒後に再送信",
         "pasteInline": "メッセージに貼り付け",
-        "enterQueues": "回答を実行中 · Enter でキューに追加"
+        "enterQueues": "回答を実行中 · Enter でキューに追加 · {mod} Enter で今すぐ送信",
+        "steerOff": "上で判断して続行 · 判断待ちの間は {mod} Enter は使えません"
       },
       "queuedSentence": "次のメッセージはこの回答の完了後に送信されます。",
-      "queuedAlreadySentence": "1 件のメッセージが既にキューにあります。"
+      "queuedAlreadySentence": "1 件のメッセージが既にキューにあります。",
+      "queue": {
+        "waiting": "キュー済み · この回答の完了後に送信",
+        "held": "保留中 · 回答を停止しました",
+        "send": "{count} 件を送信",
+        "editItem": "キューのメッセージ {n} を編集",
+        "removeItem": "キューのメッセージ {n} を削除",
+        "removed": "キューから削除しました",
+        "full": "キューは 5 件までです。1 件削除するか、この回答を待ってください。",
+        "tooLong": "ここでのメッセージは最大 2,000 文字です。"
+      },
+      "steer": {
+        "queuedInstead": "代わりにキューに追加しました。この回答の完了後に送信されます。",
+        "limit": "この回答へのメッセージが多すぎます。少し待ってから再試行してください。"
+      }
     },
     "consent": {
       "aMember": "メンバー",
@@ -38261,6 +38276,11 @@
       "meta": "{range} · {series}",
       "name": "{title}、{series}",
       "legend": "シリーズ"
+    },
+    "steer": {
+      "sent": "送信済み · エージェントは次のステップで読みます",
+      "read": "エージェントが読みました",
+      "unread": "未読 · キューに移動しました"
     }
   },
   "llmObservability": {

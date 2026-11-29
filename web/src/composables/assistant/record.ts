@@ -126,6 +126,9 @@ export const KNOWN_FRAME_TYPES: ReadonlySet<string> = new Set([
   "findings",
   "ask_user",
   "follow_ups",
+  "steer",
+  "steer_read",
+  "steer_unread",
   "sync",
   "sync_state",
 ]);

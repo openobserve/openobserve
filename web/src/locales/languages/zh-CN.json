@@ -36242,10 +36242,25 @@
         "offline": "离线 · 已保留草稿",
         "busyFor": "繁忙 · {s} 秒后可再次发送",
         "pasteInline": "粘贴到消息中",
-        "enterQueues": "回答运行中 · 按 Enter 将其排队"
+        "enterQueues": "正在回答 · Enter 加入队列 · {mod} Enter 立即发送",
+        "steerOff": "请在上方做出决定以继续 · 等待决定时 {mod} Enter 不可用"
       },
       "queuedSentence": "此回答完成后，将发送你的下一条消息。",
-      "queuedAlreadySentence": "已有一条消息在排队。"
+      "queuedAlreadySentence": "已有一条消息在排队。",
+      "queue": {
+        "waiting": "已排队 · 此回答结束后发送",
+        "held": "已暂留 · 你停止了回答",
+        "send": "发送 {count} 条",
+        "editItem": "编辑排队消息 {n}",
+        "removeItem": "移除排队消息 {n}",
+        "removed": "已从队列移除",
+        "full": "队列最多容纳 5 条消息。请移除一条或等待此回答。",
+        "tooLong": "此处的消息最多 2,000 个字符。"
+      },
+      "steer": {
+        "queuedInstead": "已改为排队。此回答结束后发送。",
+        "limit": "此回答的消息过多。请稍后再试。"
+      }
     },
     "consent": {
       "aMember": "一名成员",
@@ -38261,6 +38276,11 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "序列"
+    },
+    "steer": {
+      "sent": "已发送 · 智能体会在下一步读取",
+      "read": "智能体已读",
+      "unread": "未读 · 已移到队列"
     }
   },
   "llmObservability": {
