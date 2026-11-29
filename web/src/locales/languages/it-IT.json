@@ -36353,7 +36353,8 @@
         "busyFor": "Occupato · invia di nuovo tra {s} s",
         "pasteInline": "Incolla nel messaggio",
         "enterQueues": "Risposta in corso · Invio mette in coda · {mod} Invio invia ora",
-        "steerOff": "Decidi sopra per continuare · {mod} Invio è disattivato mentre una decisione è in attesa"
+        "steerOff": "Decidi sopra per continuare · {mod} Invio è disattivato mentre una decisione è in attesa",
+        "enterQueuesAttached": "Risposta in corso · Con un allegato, anche {mod} Invio mette in coda"
       },
       "queuedSentence": "Il tuo prossimo messaggio verrà inviato al termine di questa risposta.",
       "queuedAlreadySentence": "Un messaggio è già in coda.",
@@ -38392,7 +38393,8 @@
     "steer": {
       "sent": "Inviato · l’agente lo legge al passo successivo",
       "read": "Letto dall’agente",
-      "unread": "Non letto · spostato in coda"
+      "unread": "Non letto · spostato in coda",
+      "pending": "Non ancora letto · l’agente lo vedrà con il tuo prossimo messaggio"
     }
   },
   "llmObservability": {

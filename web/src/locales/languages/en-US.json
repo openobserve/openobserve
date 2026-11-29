@@ -36358,7 +36358,8 @@
         "busyFor": "Busy · send again in {s} s",
         "pasteInline": "Paste into the message",
         "enterQueues": "Answer running · Enter queues · {mod} Enter sends now",
-        "steerOff": "Decide above to continue · {mod} Enter is off while a decision waits"
+        "steerOff": "Decide above to continue · {mod} Enter is off while a decision waits",
+        "enterQueuesAttached": "Answer running · With an attachment, {mod} Enter queues too"
       },
       "queuedSentence": "Your next message is sent when this answer finishes.",
       "queuedAlreadySentence": "One message is already queued.",
@@ -38397,7 +38398,8 @@
     "steer": {
       "sent": "Sent · the agent reads it at its next step",
       "read": "Read by the agent",
-      "unread": "Not read · moved to the queue"
+      "unread": "Not read · moved to the queue",
+      "pending": "Not read yet · the agent sees it with your next message"
     }
   },
   "llmObservability": {

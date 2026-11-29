@@ -36353,7 +36353,8 @@
         "busyFor": "繁忙 · {s} 秒后可再次发送",
         "pasteInline": "粘贴到消息中",
         "enterQueues": "正在回答 · Enter 加入队列 · {mod} Enter 立即发送",
-        "steerOff": "请在上方做出决定以继续 · 等待决定时 {mod} Enter 不可用"
+        "steerOff": "请在上方做出决定以继续 · 等待决定时 {mod} Enter 不可用",
+        "enterQueuesAttached": "正在回答 · 有附件时，{mod} Enter 也会加入队列"
       },
       "queuedSentence": "此回答完成后，将发送你的下一条消息。",
       "queuedAlreadySentence": "已有一条消息在排队。",
@@ -38392,7 +38393,8 @@
     "steer": {
       "sent": "已发送 · 智能体会在下一步读取",
       "read": "智能体已读",
-      "unread": "未读 · 已移到队列"
+      "unread": "未读 · 已移到队列",
+      "pending": "尚未读取 · 智能体会在你的下一条消息中看到"
     }
   },
   "llmObservability": {

@@ -337,7 +337,13 @@ import {
   useComposerWidth,
 } from "./composerUi";
 import { useAssistantVoice } from "./useAssistantVoice";
-import { QUEUED_MAX_CHARS, queueFirst, useComposerQueue } from "./useComposerQueue";
+import {
+  QUEUED_MAX_CHARS,
+  postSteer,
+  queueFirst,
+  snapshotOf,
+  useComposerQueue,
+} from "./useComposerQueue";
 import { helpBrand } from "./voiceEngine";
 
 const props = withDefaults(defineProps<AssistantComposerProps>(), {
@@ -370,17 +376,7 @@ const storageHintId = `assistant-composer-storage-${uid}`;
 
 // View state only; every draft write is a store action.
 const blockedLine = ref<I18nText | null>(null);
-// Messages sent into the running answer from this tab, until a step reads them or the answer ends.
-const steersInFlight = new Map<string, { sid: Sid; snapshot: ComposerSnapshot }>();
 let steering = false;
-
-function steerStates(): Map<string, string> {
-  const states = new Map<string, string>();
-  const last = session.value?.messages.at(-1);
-  for (const block of last?.contentBlocks ?? [])
-    if (block.type === "steer" && block.steer) states.set(block.steer.id, block.steer.state);
-  return states;
-}
 const droppedImages = ref(0);
 const mentionAt = ref<number | null>(null);
 const mentionQuery = ref("");
@@ -613,13 +609,16 @@ const queue = useComposerQueue({
 });
 
 // A followed turn speaks once, in the shell's elsewhere row, which also knows a run this tab started before a reload (B1).
-const modKey = isMacOS() ? "⌘" : "Ctrl";
+const macOS = isMacOS();
+const modKey = macOS ? "⌘" : "Ctrl";
 const answeringLine = computed<I18nText | null>(() => {
   if (elsewhere.value) return null;
   const typing = hasContent.value || queue.queued.value.length > 0;
-  return running.value && typing && !stalled.value && state.value !== "stopping"
-    ? t("assistant.composer.strip.enterQueues", { mod: raw(modKey) })
-    : null;
+  if (!running.value || !typing || stalled.value || state.value === "stopping") return null;
+  // An attachment cannot ride into the running answer, so the steer key queues as well.
+  return attached.value
+    ? t("assistant.composer.strip.enterQueuesAttached", { mod: raw(modKey) })
+    : t("assistant.composer.strip.enterQueues", { mod: raw(modKey) });
 });
 
 const creditsSentence = computed(() =>
@@ -1088,7 +1087,7 @@ function onKeydown(event: KeyboardEvent): void {
   if (mentionAt.value !== null && mentionKey(event)) return;
   const target = el();
   if (!target) return;
-  if (event.key === "Enter" && !event.shiftKey && (event.metaKey || event.ctrlKey)) {
+  if (event.key === "Enter" && !event.shiftKey && (macOS ? event.metaKey : event.ctrlKey)) {
     event.preventDefault();
     return void steerNow();
   }
@@ -1246,40 +1245,41 @@ async function steerNow(): Promise<void> {
     say(t("assistant.composer.queue.tooLong"));
     return emphasise(t("assistant.composer.queue.tooLong"));
   }
-  const snapshot = steerSnapshot();
+  // The page chips and time window go with it, so a queued copy asks about the same thing.
+  const snapshot: ComposerSnapshot = { ...snapshotOf(composer.value), text: text.value.trim() };
   const turnId = current.turnMeta.serverTurnId ?? current.turnMeta.turnId;
+  const followed = elsewhere.value;
   steering = true;
   store.setDraft(id, { text: "", recallIndex: -1, recallDraft: null });
   try {
     if (!turnId) throw new Error("no running turn id");
-    const { steer_id } = await assistantService.steerTurn(current.org, id, turnId, snapshot.text);
-    steersInFlight.set(steer_id, { sid: id, snapshot });
+    await postSteer(id, snapshot, () =>
+      assistantService.steerTurn(current.org, id, turnId, snapshot.text),
+    );
     trackAssistant("ai_composer_steer", { outcome: "sent" });
   } catch (error) {
-    onSteerRefused(id, snapshot, error);
+    onSteerRefused(id, snapshot, error, followed);
   } finally {
     steering = false;
   }
 }
 
-function steerSnapshot(): ComposerSnapshot {
-  return {
-    text: text.value.trim(),
-    chips: [],
-    images: [],
-    mentions: [],
-    timeOverride: null,
-    removedPageKeys: [],
-  };
-}
-
-// A flood refusal leaves the text in an empty field to send later; any other refusal queues it first.
-function onSteerRefused(id: Sid, snapshot: ComposerSnapshot, error: unknown): void {
+// A flood refusal, or one in a tab that does not own the answer, leaves the text in the field; any other queues it first.
+function onSteerRefused(
+  id: Sid,
+  snapshot: ComposerSnapshot,
+  error: unknown,
+  followed: boolean,
+): void {
   const status = (error as { response?: { status?: number } })?.response?.status;
-  if (status === 429) {
-    if (!store.state.sessions[id]?.composer.text) store.setDraft(id, { text: snapshot.text });
-    trackAssistant("ai_composer_steer", { outcome: "limit" });
-    const line = t("assistant.composer.steer.limit");
+  if (status === 429 || followed) {
+    // Anything typed since the send stays too, after the message it refused.
+    const typed = store.state.sessions[id]?.composer.text.trim();
+    store.setDraft(id, { text: typed ? `${snapshot.text}\n\n${typed}` : snapshot.text });
+    if (status === 429) trackAssistant("ai_composer_steer", { outcome: "limit" });
+    else trackAssistant("ai_composer_enter_blocked", { reason: "elsewhere" });
+    const line =
+      status === 429 ? t("assistant.composer.steer.limit") : t("assistant.composer.running");
     say(line);
     return emphasise(line);
   }
@@ -1686,22 +1686,6 @@ watch(
     if (busyLeft.value > 0) busyTimer = setInterval(tick, 1_000);
   },
   { immediate: true },
-);
-
-// A message this tab sent into the answer that no step read goes first in the queue, held once the answer ended (AC 6).
-watch(
-  () => [steerStates(), running.value] as const,
-  ([states, live]) => {
-    for (const [steerId, pending] of steersInFlight) {
-      const state = states.get(steerId);
-      if (state === "read") steersInFlight.delete(steerId);
-      else if (state === "unread" || !live) {
-        steersInFlight.delete(steerId);
-        queueFirst(pending.sid, pending.snapshot, !live);
-        say(t("assistant.composer.steer.queuedInstead"));
-      }
-    }
-  },
 );
 
 // The original chat keeps what was dictated: a switch, a hide or an org change settles there (`40` §1.8.3).

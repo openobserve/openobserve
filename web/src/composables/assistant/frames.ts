@@ -291,6 +291,7 @@ const steerReadFrameSchema = z.looseObject({
 const steerUnreadFrameSchema = z.looseObject({
   type: z.literal("steer_unread"),
   steer_ids: z.array(z.string()),
+  pending_ids: z.array(z.string()).optional(),
 });
 
 const syncFrameSchema = z.looseObject({ type: z.literal("sync") });

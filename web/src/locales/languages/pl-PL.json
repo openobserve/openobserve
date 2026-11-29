@@ -36353,7 +36353,8 @@
         "busyFor": "Zajęte · wyślij ponownie za {s} s",
         "pasteInline": "Wklej do wiadomości",
         "enterQueues": "Odpowiedź trwa · Enter dodaje do kolejki · {mod} Enter wysyła teraz",
-        "steerOff": "Zdecyduj powyżej, aby kontynuować · {mod} Enter jest wyłączony, gdy czeka decyzja"
+        "steerOff": "Zdecyduj powyżej, aby kontynuować · {mod} Enter jest wyłączony, gdy czeka decyzja",
+        "enterQueuesAttached": "Odpowiedź trwa · Z załącznikiem {mod} Enter też dodaje do kolejki"
       },
       "queuedSentence": "Twoja następna wiadomość zostanie wysłana po zakończeniu tej odpowiedzi.",
       "queuedAlreadySentence": "Jedna wiadomość jest już w kolejce.",
@@ -38392,7 +38393,8 @@
     "steer": {
       "sent": "Wysłano · agent przeczyta ją w następnym kroku",
       "read": "Przeczytane przez agenta",
-      "unread": "Nieprzeczytane · przeniesione do kolejki"
+      "unread": "Nieprzeczytane · przeniesione do kolejki",
+      "pending": "Jeszcze nieprzeczytane · agent zobaczy to z następną wiadomością"
     }
   },
   "llmObservability": {

@@ -667,6 +667,31 @@ describe("reduce: steer frames (F1)", () => {
     expect(lastBlocks(state).map((block) => block.type)).toEqual(["text", "steer"]);
   });
 
+  it("moves a settled steer to where the answer then was, the place a reload shows it", () => {
+    const state = makeState();
+    reduce(state, { type: "message_delta", content: "Looking at " }, live());
+    reduce(state, { type: "steer", steer_id: "stg_a", text: "check the deploy" }, live());
+    reduce(state, { type: "message_delta", content: "checkout." }, live());
+    reduce(state, { type: "steer_read", steer_id: "stg_a" }, live());
+    reduce(state, { type: "message_delta", content: " The deploy changed timeouts." }, live());
+    const blocks = lastBlocks(state);
+    expect(blocks.map((block) => block.type)).toEqual(["text", "text", "steer", "text"]);
+    expect(blocks.filter((block) => block.type === "text").map((block) => block.text)).toEqual([
+      "Looking at ",
+      "checkout.",
+      " The deploy changed timeouts.",
+    ]);
+  });
+
+  it("a steer that may still reach the agent is pending, and so is one still sent at the end", () => {
+    const state = makeState();
+    reduce(state, { type: "steer", steer_id: "stg_a", text: "a" }, live());
+    reduce(state, { type: "steer", steer_id: "stg_b", text: "b" }, live());
+    reduce(state, { type: "steer_unread", steer_ids: [], pending_ids: ["stg_a"] }, live());
+    reduce(state, { type: "cancelled" }, live());
+    expect(steers(state).map((steer) => steer?.state)).toEqual(["pending", "pending"]);
+  });
+
   it("marks the ones no step read, and never takes a read mark back", () => {
     const state = makeState();
     reduce(state, { type: "steer", steer_id: "stg_a", text: "a" }, live());

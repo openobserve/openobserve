@@ -36348,7 +36348,8 @@
         "busyFor": "忙碌 · 請在 {s} 秒後再傳送",
         "pasteInline": "貼到訊息中",
         "enterQueues": "正在回答 · Enter 加入佇列 · {mod} Enter 立即傳送",
-        "steerOff": "請在上方做出決定以繼續 · 等待決定時 {mod} Enter 無法使用"
+        "steerOff": "請在上方做出決定以繼續 · 等待決定時 {mod} Enter 無法使用",
+        "enterQueuesAttached": "正在回答 · 有附件時，{mod} Enter 也會加入佇列"
       },
       "queuedSentence": "此回答完成後，您的下一則訊息就會送出。",
       "queuedAlreadySentence": "已有一則訊息在佇列中。",
@@ -38387,7 +38388,8 @@
     "steer": {
       "sent": "已傳送 · 代理程式會在下一步讀取",
       "read": "代理程式已讀",
-      "unread": "未讀 · 已移到佇列"
+      "unread": "未讀 · 已移到佇列",
+      "pending": "尚未讀取 · 代理會在你的下一則訊息中看到"
     }
   },
   "llmObservability": {
