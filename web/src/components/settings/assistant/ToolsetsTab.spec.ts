@@ -98,6 +98,10 @@ async function mountTab(rows: unknown[] = ROWS, zoConfig: Record<string, unknown
 
 let wrapper: ReturnType<typeof mount> | null = null;
 
+// An action past the first two sits in the row's More menu; its hidden proxy runs it.
+const menuAction = (w: ReturnType<typeof mount>, id: string) =>
+  w.find(`[data-row-action-proxy][data-row-action="${id}"]`);
+
 beforeEach(() => {
   fake.current = fakeAssistant("available");
   vi.mocked(assistant.capabilities).mockResolvedValue({ health: { status: "ok" } });
@@ -132,18 +136,33 @@ describe("ToolsetsTab", () => {
     expect(w.find('[data-test="ai-toolsets-health-unsupported"]').exists()).toBe(true);
     expect(w.find('[data-test="ai-toolset-pagerduty-enabled"]').exists()).toBe(false);
     expect(w.find('[data-test="ai-toolset-pagerduty-test"]').exists()).toBe(false);
-    expect(w.find('[data-test="ai-toolsets-footer-note"]').text()).toContain(
-      `Used by ${en.brand.autobot} and incident analysis`,
-    );
-    expect(w.find('[data-test="settings-assistant-mcp-link"]').exists()).toBe(true);
   });
 
-  it("draws the MCP link in the darker link step, which keeps AA on any theme colour", async () => {
-    const { w } = await mountTab();
+  it("keeps the footer to the pager, like every other list", async () => {
+    const { w } = await mountTab([{ ...ROWS[0], enabled: true, status: { state: "ok" } }]);
     wrapper = w;
-    const link = w.get('[data-test="settings-assistant-mcp-link"]').classes();
-    expect(link).toContain("text-text-link-hover");
-    expect(link).not.toContain("text-text-link");
+    expect(w.find('[data-test="ai-toolsets-health-unsupported"]').exists()).toBe(false);
+    expect(w.text()).not.toContain(`Used by ${en.brand.autobot}`);
+    expect(w.find('[data-test="settings-assistant-mcp-link"]').exists()).toBe(false);
+  });
+
+  it("shows the on/off state in Status and switches it from a row action, not a column", async () => {
+    vi.mocked(assistantSettings.setToolsetEnabled).mockResolvedValue(undefined as never);
+    const { w } = await mountTab([
+      { ...ROWS[0], enabled: false, status: { state: "ok" }, last_used_at: 1 },
+    ]);
+    wrapper = w;
+    expect(w.find('[data-test="o2-table-th-enabled"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-toolset-pagerduty-status"]').text()).toBe("Disabled");
+    const button = w.get('[data-test="ai-toolset-pagerduty-enabled"]');
+    expect(button.attributes("aria-label")).toBe("Enable");
+    expect(button.attributes("data-row-action")).toBe("resume");
+    await button.trigger("click");
+    await settle();
+    expect(assistantSettings.setToolsetEnabled).toHaveBeenCalledWith("acme", "1", true);
+    expect(w.get('[data-test="ai-toolset-pagerduty-enabled"]').attributes("aria-label")).toBe(
+      "Disable",
+    );
   });
 
   it("marks both rows of a name clash", async () => {
@@ -154,20 +173,20 @@ describe("ToolsetsTab", () => {
     expect(w.find('[data-test="ai-toolset-pagerduty-clash"]').exists()).toBe(false);
   });
 
-  it("rolls the switch back and toasts when enabling fails", async () => {
+  it("rolls the toggle back and toasts when enabling fails", async () => {
     vi.mocked(assistantSettings.setToolsetEnabled).mockRejectedValue(new Error("boom"));
     const { w } = await mountTab([
       { ...ROWS[0], enabled: true, status: { state: "ok" }, last_used_at: 1 },
     ]);
     wrapper = w;
-    const button = w.find('[data-test="ai-toolset-pagerduty-enabled-btn"]');
-    expect(button.attributes("aria-checked")).toBe("true");
+    const button = w.get('[data-test="ai-toolset-pagerduty-enabled"]');
+    expect(button.attributes("aria-label")).toBe("Disable");
     await button.trigger("click");
     await settle();
     expect(assistantSettings.setToolsetEnabled).toHaveBeenCalledWith("acme", "1", false);
-    expect(
-      w.find('[data-test="ai-toolset-pagerduty-enabled-btn"]').attributes("aria-checked"),
-    ).toBe("true");
+    expect(w.get('[data-test="ai-toolset-pagerduty-enabled"]').attributes("aria-label")).toBe(
+      "Disable",
+    );
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
   });
 
@@ -175,7 +194,8 @@ describe("ToolsetsTab", () => {
     vi.mocked(assistantSettings.testToolset).mockResolvedValue({ ok: true, duration_ms: 180 });
     const { w } = await mountTab([{ ...ROWS[0], enabled: true, status: { state: "never_used" } }]);
     wrapper = w;
-    await w.find('[data-test="ai-toolset-pagerduty-test"]').trigger("click");
+    expect(w.find('[data-test="ai-toolsets-row-more-actions"]').exists()).toBe(true);
+    await menuAction(w, "test").trigger("click");
     await settle();
     expect(w.find('[data-test="ai-toolset-status"]').text()).toContain("OK · 180 ms");
     expect(w.find('[data-test="ai-toolsets-announce"]').text()).toBe(
@@ -240,7 +260,21 @@ describe("ToolsetsTab", () => {
     await settle();
     await vi.waitFor(() => expect(w.find('[data-test="o2-table-row-0"]').exists()).toBe(true));
     expect(w.find('[data-test="ai-toolsets-add-btn"]').exists()).toBe(false);
-    expect(w.find('[data-test="ai-toolset-pagerduty-delete"]').exists()).toBe(true);
+    expect(w.find('[data-test="ai-toolset-pagerduty-edit"]').exists()).toBe(true);
+    expect(menuAction(w, "delete").exists()).toBe(true);
+  });
+
+  it("drops a create link the caller may not use, so the page never titles a missing form", async () => {
+    vi.mocked(aiToolsets.list).mockResolvedValue({
+      data: { toolsets: ROWS, can_create: false },
+    } as never);
+    const h = settingsHarness({});
+    await h.router.push("/settings/assistant/toolsets?action=add&kind=mcp");
+    const w = mount(ToolsetsTab, { global: { plugins: h.plugins }, attachTo: document.body });
+    wrapper = w;
+    await settle();
+    await vi.waitFor(() => expect(h.router.currentRoute.value.query).toEqual({}));
+    expect(w.find('[data-test="ai-toolset-form"]').exists()).toBe(false);
   });
 
   it("leaves editing to the server's Toolsets permission, then turns read-only on a 403", async () => {
@@ -250,14 +284,14 @@ describe("ToolsetsTab", () => {
     wrapper = w;
     expect(w.find('[data-test="ai-toolsets-add-btn"]').exists()).toBe(true);
     expect(w.find('[data-test="ai-toolsets-view-only"]').exists()).toBe(false);
-    await w.find('[data-test="ai-toolset-pagerduty-enabled-btn"]').trigger("click");
+    await w.find('[data-test="ai-toolset-pagerduty-enabled"]').trigger("click");
     await settle();
     expect(toast).not.toHaveBeenCalled();
     expect(w.find('[data-test="ai-toolsets-view-only"]').text()).toBe(
       "View only. Editing needs the Toolsets permission.",
     );
     expect(w.find('[data-test="ai-toolsets-add-btn"]').exists()).toBe(false);
-    expect(w.find('[data-test="ai-toolset-pagerduty-delete"]').exists()).toBe(false);
+    expect(w.find('[data-test="o2-table-row-actions"]').exists()).toBe(false);
   });
 
   it("names the icon-only refresh button on a phone and keeps the kind tag neutral", async () => {
@@ -283,7 +317,7 @@ describe("ToolsetsTab", () => {
     vi.mocked(assistantSettings.testToolset).mockResolvedValue({ ok: false });
     const { w } = await mountTab([{ ...ROWS[0], enabled: true, status: { state: "ok" } }]);
     wrapper = w;
-    await w.find('[data-test="ai-toolset-pagerduty-test"]').trigger("click");
+    await menuAction(w, "test").trigger("click");
     await settle();
     expect(w.find('[data-test="ai-toolsets-announce"]').text()).toBe("Test failed for pagerduty");
     expect(w.find('[data-test="ai-toolset-status"]').text()).toContain("Failing since just now");

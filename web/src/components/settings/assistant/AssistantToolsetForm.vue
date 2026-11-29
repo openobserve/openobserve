@@ -15,32 +15,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <section class="flex max-w-2xl flex-col gap-4" data-test="ai-toolset-form">
-    <div class="flex flex-wrap items-center gap-2">
-      <OButton
-        variant="ghost"
-        size="sm"
-        class="max-md:min-h-11"
-        data-test="ai-toolset-back-btn"
-        @click="close"
-        >{{ t("assistant.toolsets.form.back") }}</OButton
-      >
-      <h2 class="text-text-heading text-base font-semibold" data-test="ai-toolset-form-title">
-        {{
-          isEdit ? t("assistant.toolsets.form.editTitle") : t("assistant.toolsets.form.newTitle")
-        }}
-      </h2>
-    </div>
+  <section class="flex min-h-0 flex-1 flex-col" data-test="ai-toolset-form">
     <div
       v-if="editId && record.isPending.value"
-      class="flex flex-col gap-3"
+      class="px-page-edge flex max-w-5xl flex-col gap-3 pt-3"
       data-test="ai-toolset-form-loading"
     >
       <OSkeleton v-for="n in 5" :key="n" type="rect" class="h-9 w-full" />
     </div>
     <div
       v-else-if="isEdit && (!editId || record.isError.value)"
-      class="flex flex-col items-start gap-3"
+      class="px-page-edge flex flex-col items-start gap-3 pt-3"
       data-test="ai-toolset-form-load-error"
     >
       <p class="text-text-body text-sm">{{ t("assistant.toolsets.form.loadFailed") }}</p>
@@ -59,278 +44,299 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
       </div>
     </div>
-    <div v-else-if="step === 1" class="flex flex-col gap-4" data-test="ai-toolset-type-step">
-      <AiToolsetTypeTiles
-        v-model="pickedTile"
-        :tiles="typeTiles"
-        :label="t('aiToolset.selectType')"
-      />
-      <div class="flex flex-wrap gap-2">
-        <OButton
-          variant="primary"
-          size="sm-action"
-          class="max-md:min-h-11"
-          :disabled="!pickedTile"
-          data-test="ai-toolset-continue-btn"
-          @click="continueToForm"
-          >{{ t("alerts.continue") }}</OButton
-        >
-        <OButton
-          variant="outline"
-          size="sm-action"
-          class="max-md:min-h-11"
-          data-test="ai-toolset-step1-cancel-btn"
-          @click="close"
-          >{{ t("common.cancel") }}</OButton
-        >
-      </div>
-    </div>
-    <OForm v-else :form="form" class="flex flex-col gap-4" v-slot="{ isSubmitting }">
-      <p v-if="needsRetype" class="text-text-body text-sm" data-test="ai-toolset-retype-notice">
-        {{ t("assistant.toolsets.form.retypeNotice") }}
-      </p>
-      <p
-        v-if="reenter"
-        role="status"
-        class="text-status-warning-text text-sm"
-        data-test="ai-toolset-reenter-notice"
-      >
-        {{ t(REENTER_COPY[reenter]) }}
-      </p>
-      <OBanner v-if="formError" variant="error" data-test="ai-toolset-form-error">{{
-        formError
-      }}</OBanner>
-      <div class="flex flex-col gap-1">
-        <OFormInput
-          name="name"
-          :label="t('aiToolset.name')"
-          required
-          :readonly="isEdit"
-          :disabled="isEdit"
-          data-test="ai-toolset-name-input"
-        />
-        <p v-if="agentName" class="text-text-secondary text-xs" data-test="ai-toolset-agent-name">
-          {{ t("assistant.toolsets.form.agentName", { agent: agentName }) }}
-        </p>
-      </div>
-      <OFormSelect
-        v-if="isEdit"
-        name="kind"
-        :label="t('aiToolset.kind')"
-        required
-        :options="kindOptions"
-        label-key="label"
-        value-key="value"
-        :aria-label="t('aiToolset.kind')"
-        :disabled="isEdit"
-        :help-text="isEdit ? t('assistant.toolsets.form.kindLocked') : undefined"
-        data-test="ai-toolset-kind-select"
-      />
-      <OFormTextarea
-        name="description"
-        :label="t('assistant.toolsets.form.descriptionLabel')"
-        :help-text="t('assistant.toolsets.form.descriptionHelp')"
-        data-test="ai-toolset-description-input"
-      />
-      <div v-if="superCluster" class="flex flex-col gap-1">
-        <OFormSwitch
-          name="region_only"
-          :label="t('aiToolset.regionOnly')"
-          data-test="ai-toolset-region-only"
-        />
-        <p class="text-text-secondary text-xs">{{ t("aiToolset.regionOnlyHint") }}</p>
-      </div>
-
-      <template v-if="kind === 'mcp'">
-        <h3 class="text-text-heading text-sm font-semibold">
-          {{ t("assistant.toolsets.form.mcpSection") }}
-        </h3>
-        <p v-if="preset?.help" class="text-text-secondary text-xs">{{ raw(preset.help) }}</p>
-        <template v-for="param in preset?.params ?? []" :key="param.name">
-          <OFormSelect
-            v-if="param.options?.length"
-            :name="`mcp.preset_params.${param.name}`"
-            :label="raw(param.label)"
-            required
-            :options="param.options"
-            :data-test="`ai-toolset-preset-param-${param.name}`"
-            @update:model-value="(v: string) => setPresetParam(param.name, v)"
-          />
-          <OFormInput
-            v-else
-            :name="`mcp.preset_params.${param.name}`"
-            :label="raw(param.label)"
-            required
-            :placeholder="param.placeholder ? raw(param.placeholder) : undefined"
-            data-o2-privacy="mask"
-            :data-test="`ai-toolset-preset-param-${param.name}`"
-            @update:model-value="(v: string) => setPresetParam(param.name, v)"
-          />
-        </template>
-        <OFormInput
-          name="mcp.url"
-          :label="t('aiToolset.mcpUrl')"
-          required
-          data-test="ai-toolset-mcp-url"
-        />
-        <OFormInput
-          name="mcp.timeout_seconds"
-          type="number"
-          min="1"
-          :label="t('aiToolset.timeoutSeconds')"
-          data-test="ai-toolset-mcp-timeout"
-        />
-        <AssistantToolsetSecretRows :form="form" :rows="headers" />
-        <fieldset
-          ref="connectionAnchor"
-          class="flex flex-col gap-3"
-          aria-describedby="ai-toolset-oauth-hint"
-          data-test="ai-toolset-oauth"
-        >
-          <legend class="text-text-heading mb-1 text-sm font-medium">
-            {{ t("aiToolset.oauthClientCredentials") }}
-          </legend>
-          <p id="ai-toolset-oauth-hint" class="text-text-secondary text-xs">
-            {{ t("aiToolset.oauthHint") }}
-          </p>
-          <OFormInput
-            name="mcp.auth.token_url"
-            :label="t('aiToolset.tokenUrl')"
-            data-o2-privacy="mask"
-            data-test="ai-toolset-token-url"
-          />
-          <OFormInput
-            name="mcp.auth.client_id"
-            :label="t('aiToolset.clientId')"
-            autocomplete="off"
-            data-test="ai-toolset-client-id"
-          />
-          <OFormSecretInput
-            name="mcp.auth.secret.value"
-            :state="clientSecret.state"
-            :label="t('aiToolset.clientSecret')"
-            :unchanged-label="t('assistant.toolsets.secret.unchanged')"
-            :replace-label="t('assistant.toolsets.secret.replace')"
-            :keep-label="t('assistant.toolsets.secret.keep')"
-            :will-replace-label="t('assistant.toolsets.secret.willReplace')"
-            :show-label="t('assistant.toolsets.secret.show')"
-            :hide-label="t('assistant.toolsets.secret.hide')"
-            data-test="ai-toolset-client-secret"
-            @update:state="(state) => form.setFieldValue('mcp.auth.secret.state', state)"
-          />
-          <OFormInput
-            name="mcp.auth.scope"
-            :label="t('aiToolset.scope')"
-            data-test="ai-toolset-scope"
-          />
-        </fieldset>
-        <section
-          ref="toolPickerAnchor"
-          class="flex flex-col gap-2"
-          data-test="ai-toolset-section-tools"
-        >
-          <h3 class="text-text-heading text-sm font-semibold">{{ t("aiToolset.tools") }}</h3>
-          <AiToolsetToolPicker
-            :lists="tools.lists.value"
-            :tools="tools.tools.value"
-            :status="tools.status.value"
-            :error="tools.error.value"
-            :can-refresh="!!mcpValues.url.trim()"
-            :preset-tools="preset ? (tools.lists.value.allowed ?? []).length : undefined"
-            :preset-name="preset?.label"
-            @update:lists="setToolLists"
-            @remove="tools.remove"
-            @refresh="connect"
-            @go-connection="focusConnection"
-          />
-        </section>
-        <div
-          v-if="writeHeadersOn"
-          class="flex flex-col gap-2"
-          data-test="ai-toolset-autoresolve-section"
-        >
-          <div class="flex items-center gap-2">
-            <h3 class="text-text-heading text-sm font-semibold">{{ t("autoresolve.title") }}</h3>
-            <BetaBadge stage="alpha" />
-          </div>
-          <p class="text-text-secondary text-xs">
-            {{ t("autoresolve.connection.writeCredentialHelp") }}
-          </p>
-          <AssistantToolsetSecretRows
-            :form="form"
-            :rows="writeHeaders"
-            field="writeHeaders"
-            :legend="t('autoresolve.connection.writeCredential')"
-            :add-label="t('autoresolve.connection.addWriteHeader')"
-            test-id="ai-toolset-write-header"
-          />
-        </div>
-      </template>
-
-      <template v-if="kind === 'skill'">
-        <div class="flex flex-wrap items-center gap-2">
-          <h3 class="text-text-heading text-sm font-semibold">{{ t("aiToolset.skillContent") }}</h3>
-          <OButton
-            v-if="!skillContent.trim()"
-            variant="ghost-primary"
-            size="xs"
-            data-test="ai-toolset-skill-template"
-            @click="setSkill(t('assistant.toolsets.form.skillTemplate'))"
-            >{{ t("assistant.toolsets.form.insertTemplate") }}</OButton
+    <OForm v-else :form="form" class="flex min-h-0 flex-1 flex-col" v-slot="{ isSubmitting }">
+      <div class="px-page-edge min-h-0 flex-1 overflow-auto pt-3">
+        <div class="w-full max-w-5xl">
+          <!-- Edit skips the type step, so its header would be noise. -->
+          <OStepper
+            :model-value="step"
+            animated
+            :hide-header="isEdit"
+            @update:model-value="goToStep"
           >
-        </div>
-        <QueryEditor
-          data-test="ai-toolset-skill-content"
-          editor-id="assistant-skill-content-editor"
-          class="rounded-default border-border-default min-h-80 w-full resize-y overflow-auto border"
-          language="markdown"
-          :query="skillContent"
-          @update:query="setSkill"
-        />
-        <p v-if="skillError" class="text-status-error-text text-xs">
-          {{ t("aiToolset.skillContentRequired") }}
-        </p>
-        <p
-          v-else-if="skillLong"
-          class="text-status-warning-text text-xs"
-          data-test="ai-toolset-skill-long"
-        >
-          {{ t("aiToolset.skillContentLong", { chars: skillContent.length }) }}
-        </p>
-      </template>
+            <OStep
+              :name="1"
+              :title="t('aiToolset.chooseTypeTitle')"
+              icon="edit"
+              :done="step > 1"
+              :navigable="step > 1"
+            >
+              <OFormSection variant="plain" required :title="t('aiToolset.selectType')">
+                <div data-test="ai-toolset-type-step">
+                  <AiToolsetTypeTiles
+                    v-model="pickedTile"
+                    :tiles="typeTiles"
+                    :label="t('aiToolset.selectType')"
+                  />
+                </div>
+              </OFormSection>
+            </OStep>
+            <OStep :name="2" :title="t('aiToolset.configureStepTitle')" icon="compare-arrows">
+              <div class="flex flex-col gap-4">
+                <p
+                  v-if="needsRetype"
+                  class="text-text-body text-sm"
+                  data-test="ai-toolset-retype-notice"
+                >
+                  {{ t("assistant.toolsets.form.retypeNotice") }}
+                </p>
+                <p
+                  v-if="reenter"
+                  role="status"
+                  class="text-status-warning-text text-sm"
+                  data-test="ai-toolset-reenter-notice"
+                >
+                  {{ t(REENTER_COPY[reenter]) }}
+                </p>
+                <OBanner v-if="formError" variant="error" data-test="ai-toolset-form-error">{{
+                  formError
+                }}</OBanner>
+                <div class="flex flex-col gap-1">
+                  <OFormInput
+                    name="name"
+                    :label="t('aiToolset.name')"
+                    required
+                    :readonly="isEdit"
+                    :disabled="isEdit"
+                    data-test="ai-toolset-name-input"
+                  />
+                  <p
+                    v-if="agentName"
+                    class="text-text-secondary text-xs"
+                    data-test="ai-toolset-agent-name"
+                  >
+                    {{ t("assistant.toolsets.form.agentName", { agent: agentName }) }}
+                  </p>
+                </div>
+                <OFormSelect
+                  v-if="isEdit"
+                  name="kind"
+                  :label="t('aiToolset.kind')"
+                  required
+                  :options="kindOptions"
+                  label-key="label"
+                  value-key="value"
+                  :aria-label="t('aiToolset.kind')"
+                  :disabled="isEdit"
+                  :help-text="isEdit ? t('assistant.toolsets.form.kindLocked') : undefined"
+                  data-test="ai-toolset-kind-select"
+                />
+                <OFormTextarea
+                  name="description"
+                  :label="t('assistant.toolsets.form.descriptionLabel')"
+                  :help-text="t('assistant.toolsets.form.descriptionHelp')"
+                  data-test="ai-toolset-description-input"
+                />
+                <div v-if="superCluster" class="flex flex-col gap-1">
+                  <OFormSwitch
+                    name="region_only"
+                    :label="t('aiToolset.regionOnly')"
+                    data-test="ai-toolset-region-only"
+                  />
+                  <p class="text-text-secondary text-xs">{{ t("aiToolset.regionOnlyHint") }}</p>
+                </div>
 
-      <div
-        class="border-border-default bg-surface-base sticky bottom-0 flex flex-wrap gap-2 border-t py-3"
-      >
-        <OButton
-          type="submit"
-          variant="primary"
-          size="sm-action"
-          class="max-md:min-h-11"
-          :loading="isSubmitting"
-          data-test="ai-toolset-save-btn"
-          >{{ t("common.save") }}</OButton
-        >
-        <OButton
-          variant="outline"
-          size="sm-action"
-          class="max-md:min-h-11"
-          :disabled="isSubmitting"
-          data-test="ai-toolset-cancel-btn"
-          @click="close"
-          >{{ t("common.cancel") }}</OButton
-        >
-        <OButton
-          v-if="!isEdit"
-          variant="ghost"
-          size="sm-action"
-          class="max-md:min-h-11"
-          :disabled="isSubmitting"
-          data-test="ai-toolset-step-back-btn"
-          @click="backToTypes"
-          >{{ t("common.back") }}</OButton
-        >
+                <template v-if="kind === 'mcp'">
+                  <h3 class="text-text-heading text-sm font-semibold">
+                    {{ t("assistant.toolsets.form.mcpSection") }}
+                  </h3>
+                  <p v-if="preset?.help" class="text-text-secondary text-xs">
+                    {{ raw(preset.help) }}
+                  </p>
+                  <template v-for="param in preset?.params ?? []" :key="param.name">
+                    <OFormSelect
+                      v-if="param.options?.length"
+                      :name="`mcp.preset_params.${param.name}`"
+                      :label="raw(param.label)"
+                      required
+                      :options="param.options"
+                      :data-test="`ai-toolset-preset-param-${param.name}`"
+                      @update:model-value="(v: string) => setPresetParam(param.name, v)"
+                    />
+                    <OFormInput
+                      v-else
+                      :name="`mcp.preset_params.${param.name}`"
+                      :label="raw(param.label)"
+                      required
+                      :placeholder="param.placeholder ? raw(param.placeholder) : undefined"
+                      data-o2-privacy="mask"
+                      :data-test="`ai-toolset-preset-param-${param.name}`"
+                      @update:model-value="(v: string) => setPresetParam(param.name, v)"
+                    />
+                  </template>
+                  <OFormInput
+                    name="mcp.url"
+                    :label="t('aiToolset.mcpUrl')"
+                    required
+                    data-test="ai-toolset-mcp-url"
+                  />
+                  <OFormInput
+                    name="mcp.timeout_seconds"
+                    type="number"
+                    min="1"
+                    :label="t('aiToolset.timeoutSeconds')"
+                    data-test="ai-toolset-mcp-timeout"
+                  />
+                  <AssistantToolsetSecretRows :form="form" :rows="headers" />
+                  <fieldset
+                    ref="connectionAnchor"
+                    class="flex flex-col gap-3"
+                    aria-describedby="ai-toolset-oauth-hint"
+                    data-test="ai-toolset-oauth"
+                  >
+                    <legend class="text-text-heading mb-1 text-sm font-medium">
+                      {{ t("aiToolset.oauthClientCredentials") }}
+                    </legend>
+                    <p id="ai-toolset-oauth-hint" class="text-text-secondary text-xs">
+                      {{ t("aiToolset.oauthHint") }}
+                    </p>
+                    <OFormInput
+                      name="mcp.auth.token_url"
+                      :label="t('aiToolset.tokenUrl')"
+                      data-o2-privacy="mask"
+                      data-test="ai-toolset-token-url"
+                    />
+                    <OFormInput
+                      name="mcp.auth.client_id"
+                      :label="t('aiToolset.clientId')"
+                      autocomplete="off"
+                      data-test="ai-toolset-client-id"
+                    />
+                    <OFormSecretInput
+                      name="mcp.auth.secret.value"
+                      :state="clientSecret.state"
+                      :label="t('aiToolset.clientSecret')"
+                      :unchanged-label="t('assistant.toolsets.secret.unchanged')"
+                      :replace-label="t('assistant.toolsets.secret.replace')"
+                      :keep-label="t('assistant.toolsets.secret.keep')"
+                      :will-replace-label="t('assistant.toolsets.secret.willReplace')"
+                      :show-label="t('assistant.toolsets.secret.show')"
+                      :hide-label="t('assistant.toolsets.secret.hide')"
+                      data-test="ai-toolset-client-secret"
+                      @update:state="(state) => form.setFieldValue('mcp.auth.secret.state', state)"
+                    />
+                    <OFormInput
+                      name="mcp.auth.scope"
+                      :label="t('aiToolset.scope')"
+                      data-test="ai-toolset-scope"
+                    />
+                  </fieldset>
+                  <section
+                    ref="toolPickerAnchor"
+                    class="flex flex-col gap-2"
+                    data-test="ai-toolset-section-tools"
+                  >
+                    <h3 class="text-text-heading text-sm font-semibold">
+                      {{ t("aiToolset.tools") }}
+                    </h3>
+                    <AiToolsetToolPicker
+                      :lists="tools.lists.value"
+                      :tools="tools.tools.value"
+                      :status="tools.status.value"
+                      :error="tools.error.value"
+                      :can-refresh="!!mcpValues.url.trim()"
+                      :preset-tools="preset ? (tools.lists.value.allowed ?? []).length : undefined"
+                      :preset-name="preset?.label"
+                      @update:lists="setToolLists"
+                      @remove="tools.remove"
+                      @refresh="connect"
+                      @go-connection="focusConnection"
+                    />
+                  </section>
+                  <div
+                    v-if="writeHeadersOn"
+                    class="flex flex-col gap-2"
+                    data-test="ai-toolset-autoresolve-section"
+                  >
+                    <div class="flex items-center gap-2">
+                      <h3 class="text-text-heading text-sm font-semibold">
+                        {{ t("autoresolve.title") }}
+                      </h3>
+                      <BetaBadge stage="alpha" />
+                    </div>
+                    <p class="text-text-secondary text-xs">
+                      {{ t("autoresolve.connection.writeCredentialHelp") }}
+                    </p>
+                    <AssistantToolsetSecretRows
+                      :form="form"
+                      :rows="writeHeaders"
+                      field="writeHeaders"
+                      :legend="t('autoresolve.connection.writeCredential')"
+                      :add-label="t('autoresolve.connection.addWriteHeader')"
+                      test-id="ai-toolset-write-header"
+                    />
+                  </div>
+                </template>
+
+                <template v-if="kind === 'skill'">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <h3 class="text-text-heading text-sm font-semibold">
+                      {{ t("aiToolset.skillContent") }}
+                    </h3>
+                    <OButton
+                      v-if="!skillContent.trim()"
+                      variant="ghost-primary"
+                      size="xs"
+                      data-test="ai-toolset-skill-template"
+                      @click="setSkill(t('assistant.toolsets.form.skillTemplate'))"
+                      >{{ t("assistant.toolsets.form.insertTemplate") }}</OButton
+                    >
+                  </div>
+                  <QueryEditor
+                    data-test="ai-toolset-skill-content"
+                    editor-id="assistant-skill-content-editor"
+                    class="rounded-default border-border-default min-h-80 w-full resize-y overflow-auto border"
+                    language="markdown"
+                    :query="skillContent"
+                    @update:query="setSkill"
+                  />
+                  <p v-if="skillError" class="text-status-error-text text-xs">
+                    {{ t("aiToolset.skillContentRequired") }}
+                  </p>
+                  <p
+                    v-else-if="skillLong"
+                    class="text-status-warning-text text-xs"
+                    data-test="ai-toolset-skill-long"
+                  >
+                    {{ t("aiToolset.skillContentLong", { chars: skillContent.length }) }}
+                  </p>
+                </template>
+              </div>
+            </OStep>
+          </OStepper>
+        </div>
       </div>
+      <OSaveBar
+        v-if="step === 1"
+        mode="create"
+        :submit="false"
+        class="px-page-edge shrink-0"
+        :save-label="t('alerts.continue')"
+        :save-disabled="!pickedTile"
+        save-data-test="ai-toolset-continue-btn"
+        cancel-data-test="ai-toolset-step1-cancel-btn"
+        @save="continueToForm"
+        @cancel="close"
+      />
+      <OSaveBar
+        v-else
+        mode="create"
+        class="px-page-edge shrink-0"
+        save-data-test="ai-toolset-save-btn"
+        cancel-data-test="ai-toolset-cancel-btn"
+        @cancel="close"
+      >
+        <template v-if="!isEdit" #actions>
+          <OButton
+            variant="outline"
+            size="sm-action"
+            :disabled="isSubmitting"
+            data-test="ai-toolset-step-back-btn"
+            @click="backToTypes"
+            >{{ t("common.back") }}</OButton
+          >
+        </template>
+      </OSaveBar>
     </OForm>
     <EditorDraftDialogs :draft="toolsetDraft" />
   </section>
@@ -338,7 +344,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { useMutation, useQuery } from "@tanstack/vue-query";
-import { computed, defineAsyncComponent, nextTick, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, ref, toRaw, watch } from "vue";
 import { useRouter, type LocationQuery } from "vue-router";
 import { useStore } from "vuex";
 
@@ -365,6 +371,7 @@ import { useAssistantLeaveGuard, type LeaveGuard } from "@/composables/assistant
 import { useEditorDraft } from "@/composables/useEditorDraft";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import OFormSection from "@/lib/core/FormSection/OFormSection.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import OForm from "@/lib/forms/Form/OForm.vue";
@@ -373,7 +380,10 @@ import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormTextarea from "@/lib/forms/Input/OFormTextarea.vue";
 import OFormSecretInput from "@/lib/forms/SecretInput/OFormSecretInput.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
+import OSaveBar from "@/lib/forms/SaveBar/OSaveBar.vue";
 import OFormSwitch from "@/lib/forms/Switch/OFormSwitch.vue";
+import OStep from "@/lib/navigation/Stepper/OStep.vue";
+import OStepper from "@/lib/navigation/Stepper/OStepper.vue";
 import { aiToolsetPresetsQuery } from "@/services/ai_toolsets.queries";
 import {
   createToolsetMutation,
@@ -536,13 +546,11 @@ const preset = ref<Preset | null>(null);
 const typeTiles = computed<ToolsetTypeTile[]>(() => [
   ...mcpPresets.value.map((p) => {
     const full = p.description ? stripPresetName(p.description, p.label) : "";
-    const short = full.split(/(?<=\.)\s/)[0];
     const fallback = t("aiToolset.addMcpDesc", { name: p.label });
     const logo = PRESET_LOGOS[p.id];
     return {
       id: p.id,
       name: raw(p.label),
-      short: short ? raw(short) : fallback,
       tip: full ? raw(full) : fallback,
       // Without a logo the theme-coloured MCP icon stands in, so it reads in dark mode too.
       ...(logo
@@ -553,14 +561,12 @@ const typeTiles = computed<ToolsetTypeTile[]>(() => [
   {
     id: CUSTOM_MCP,
     name: t("aiToolset.addCustomMcp"),
-    short: t("aiToolset.addCustomMcpDesc"),
     tip: t("aiToolset.addCustomMcpDesc"),
     icon: "mcp",
   },
   {
     id: SKILL,
     name: t("aiToolset.addCustomSkill"),
-    short: t("aiToolset.addSkillDesc"),
     tip: t("aiToolset.addSkillDesc"),
     icon: "menu-book",
   },
@@ -606,7 +612,8 @@ watch(
   () => record.data.value,
   async (data) => {
     if (!data) return;
-    const next = toolsetFormOf(data, props.mergeSecrets);
+    // The cached record is reactive, and structuredClone throws on a proxied array (tool_classes).
+    const next = toolsetFormOf(structuredClone(toRaw(data)), props.mergeSecrets);
     needsCredentials.value = (data as { needs_credentials?: unknown }).needs_credentials === true;
     preset.value = presetById((next.mcp.extra.preset as { id?: unknown } | undefined)?.id);
     loaded.value = structuredClone(next);
@@ -787,6 +794,11 @@ function continueToForm() {
   applyTile(tile);
   appliedTile.value = tile;
   void router.push({ query: queryWithTile(tile) });
+}
+
+/** The stepper header only goes back, to the type step. */
+function goToStep(target: number) {
+  if (target === 1 && step.value > 1) backToTypes();
 }
 
 function backToTypes() {

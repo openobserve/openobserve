@@ -188,6 +188,25 @@ describe("AssistantSettingsView", () => {
     expect(router.currentRoute.value.params.tab).toBe("status");
   });
 
+  it("gives a toolset form the page header, with a back link to the list instead of the tabs", async () => {
+    const { w, router } = await mountView("/settings/assistant/toolsets?action=edit&id=ts_1");
+    wrapper = w;
+    expect(w.find('[data-test="ai-toolset-form-title"]').text()).toBe("Edit toolset");
+    expect(w.find('[data-test="settings-assistant-tabs"]').exists()).toBe(false);
+    expect(w.find('[data-test="settings-assistant-refresh"]').exists()).toBe(false);
+    await w.get('[data-test="ai-toolset-back-btn"]').trigger("click");
+    await settle();
+    expect(router.currentRoute.value.query.action).toBeUndefined();
+    expect(w.find('[data-test="settings-assistant-page-title"]').text()).toBe(en.brand.autobot);
+    expect(w.find('[data-test="settings-assistant-tabs"]').exists()).toBe(true);
+  });
+
+  it("titles a new toolset's page", async () => {
+    const { w } = await mountView("/settings/assistant/toolsets?action=add");
+    wrapper = w;
+    expect(w.find('[data-test="ai-toolset-form-title"]').text()).toBe("New toolset");
+  });
+
   it("deep-links the AI Memory tab", async () => {
     const { w } = await mountView("/settings/assistant/memory");
     wrapper = w;

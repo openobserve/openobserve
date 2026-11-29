@@ -234,20 +234,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <div
                   v-for="c in group.cells"
                   :key="c.key"
-                  :class="c.wide ? WIDE : CELL"
+                  :class="CELL"
                   class="flex flex-col items-center gap-0.5"
                 >
                   <template v-if="c.level">
-                    <ORadio
-                      :value="c.level"
-                      size="sm"
-                      data-test="ai-toolset-group-level"
-                      :data-test-value="c.level"
-                    >
-                      <template #label>
-                        <span class="sr-only">{{ c.label }}</span>
-                      </template>
-                    </ORadio>
+                    <OTooltip :content="c.reason" :disabled="!c.reason">
+                      <span
+                        class="-me-2 inline-flex"
+                        :data-test="c.reason ? 'ai-toolset-level-reason' : undefined"
+                      >
+                        <ORadio
+                          :value="c.level"
+                          size="sm"
+                          :disabled="c.disabled"
+                          data-test="ai-toolset-group-level"
+                          :data-test-value="c.level"
+                        >
+                          <template #label>
+                            <span class="sr-only">{{ c.label }}</span>
+                          </template>
+                        </ORadio>
+                      </span>
+                    </OTooltip>
                     <span
                       class="text-text-secondary text-2xs"
                       aria-hidden="true"
@@ -307,23 +315,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 class="shrink-0"
                 @update:model-value="(v) => pick(row, v as Choice)"
               >
-                <div
-                  v-for="c in row.cells"
-                  :key="c.key"
-                  :class="c.wide ? WIDE : CELL"
-                  class="flex justify-center"
-                >
-                  <ORadio
-                    v-if="c.level"
-                    :value="c.level"
-                    size="sm"
-                    data-test="ai-toolset-tool-level"
-                    :data-test-value="c.level"
-                  >
-                    <template #label>
-                      <span class="sr-only">{{ c.label }}</span>
-                    </template>
-                  </ORadio>
+                <div v-for="c in row.cells" :key="c.key" :class="CELL" class="flex justify-center">
+                  <OTooltip :content="c.reason" :disabled="!c.reason">
+                    <span
+                      class="-me-2 inline-flex"
+                      :data-test="c.reason ? 'ai-toolset-level-reason' : undefined"
+                    >
+                      <ORadio
+                        :value="c.level"
+                        size="sm"
+                        :disabled="c.disabled"
+                        data-test="ai-toolset-tool-level"
+                        :data-test-value="c.level"
+                      >
+                        <template #label>
+                          <span class="sr-only">{{ c.label }}</span>
+                        </template>
+                      </ORadio>
+                    </span>
+                  </OTooltip>
                 </div>
               </ORadioGroup>
             </div>
@@ -376,6 +386,7 @@ import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import ORadio from "@/lib/forms/Radio/ORadio.vue";
 import ORadioGroup from "@/lib/forms/Radio/ORadioGroup.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
@@ -387,7 +398,6 @@ import {
   globPrefix,
   mayWrite,
   otherEntries,
-  removeEntry,
   setGroupLevel,
   setToolLevel,
   toolLevel,
@@ -397,16 +407,17 @@ import {
   type ToolLists,
 } from "./toolPicker";
 
-/** A row's radio value; a saved entry the server didn't list is only on or off. */
-type Choice = ToolLevel | "on";
+/** A row's radio value. */
+type Choice = ToolLevel;
 type View = "all" | "on" | "off" | "changes";
 
 interface Cell {
   key: string;
-  level?: Choice;
+  level: Choice;
   label?: I18nText;
-  /** Spans the Chat and Everywhere columns. */
-  wide?: boolean;
+  /** A level the row cannot take stays visible but off limits, with the reason on hover. */
+  disabled?: boolean;
+  reason?: I18nText;
 }
 
 interface Row {
@@ -425,7 +436,7 @@ interface Row {
   cells: Cell[];
   /** A listed tool, or else the stored entry the row stands for. */
   tool?: DiscoveredTool;
-  other?: OtherEntry;
+  saved?: boolean;
 }
 
 interface Group {
@@ -491,7 +502,6 @@ watch(
 onBeforeUnmount(stopTimer);
 
 const CELL = "w-26 max-md:w-14";
-const WIDE = "w-54 max-md:w-30";
 
 const columns = computed(() => [
   { level: "off", label: t("aiToolset.levelOff"), hint: t("aiToolset.levelOffHint") },
@@ -506,12 +516,13 @@ const columns = computed(() => [
 const cell = (level: Choice): Cell => ({
   key: level,
   level,
-  label:
-    level === "on" ? t("aiToolset.levelOn") : columns.value.find((c) => c.level === level)?.label,
-  wide: level === "on",
+  label: columns.value.find((c) => c.level === level)?.label,
 });
-const EMPTY: Cell = { key: "none" };
-const EMPTY_WIDE: Cell = { key: "none", wide: true };
+const noEverywhere = (): Cell => ({
+  ...cell("everywhere"),
+  disabled: true,
+  reason: t("aiToolset.everywhereReadsOnly"),
+});
 
 // The level each tool had when it was listed, so a changed row stands out until the tools reload.
 const baseline = new Map<string, ToolLevel>();
@@ -550,11 +561,11 @@ const toolRows = computed<Row[]>(() =>
       destructive: tool.destructive_hint === true,
       writes,
       changed: before !== undefined && before !== level,
-      // A write tool is never offered Everywhere, unless its saved lists already put it there.
+      // A write tool can't take Everywhere, unless its saved lists already put it there.
       cells: [
         cell("off"),
         cell("chat"),
-        writes && level !== "everywhere" ? EMPTY : cell("everywhere"),
+        writes && level !== "everywhere" ? noEverywhere() : cell("everywhere"),
       ],
       tool,
     };
@@ -562,33 +573,78 @@ const toolRows = computed<Row[]>(() =>
 );
 
 // Saved entries no listed tool owns. After a refresh a glob shows through the tools it matches, unless it matches none.
+// Every saved name the table has shown this session, so Off keeps its row and it can come back on.
+const seen = ref<string[]>([]);
+watch(
+  others,
+  (list) => {
+    for (const { list: from, entry } of list) {
+      if (from !== "write" && !seen.value.includes(entry)) seen.value.push(entry);
+    }
+  },
+  { immediate: true },
+);
+
+const isPattern = (entry: string) => entry.includes("*");
+
+// A saved name takes the level the lists give it; a pattern is chat when write_tools lists it, or lists nothing.
+const savedLevel = (entry: string): ToolLevel => {
+  if (!isPattern(entry)) return toolLevel(props.lists, { name: entry });
+  const { allowed, blocked, write } = props.lists;
+  if (blocked?.includes(entry) || !allowed?.includes(entry)) return "off";
+  return write === null || write.includes(entry) ? "chat" : "everywhere";
+};
+
+// Everywhere on a pattern needs write_tools, which says what stays in chat; without it the pattern stays in chat.
+const canSetSaved = (entry: string, level: ToolLevel) =>
+  !(level === "everywhere" && isPattern(entry) && props.lists.write === null);
+
+const setSaved = (lists: ToolLists, entry: string, level: ToolLevel): ToolLists => {
+  if (!isPattern(entry)) {
+    const next = setToolLevel(lists, { name: entry }, level, props.tools ?? []);
+    // Off alone must not turn an absent write_tools into a list.
+    return level === "off" && lists.write === null ? { ...next, write: null } : next;
+  }
+  const drop = (list: string[] | null) => list && list.filter((e) => e !== entry);
+  const write =
+    level === "chat" && lists.write ? [...drop(lists.write)!, entry] : drop(lists.write);
+  if (level === "off") return { ...lists, allowed: drop(lists.allowed), write: drop(lists.write) };
+  const allowed = lists.allowed?.includes(entry)
+    ? lists.allowed
+    : lists.allowed && [...lists.allowed, entry];
+  return { allowed, blocked: drop(lists.blocked), write };
+};
+
+// Saved entries no listed tool owns. After a refresh a glob shows through the tools it matches, unless it matches none.
 const savedRows = computed<Row[]>(() => {
   const found = props.tools;
-  const savedCells = [cell("off"), cell("on")];
-  const allowed = others.value
-    .filter(({ list }) => list === "allowed")
-    .filter(({ entry }) => !found?.some((tool) => globMatches(entry, tool.name)))
-    .map((other) => ({
-      name: other.entry,
-      dataTest: `ai-toolset-tool-${other.entry}`,
-      note:
-        found && !other.entry.includes("*") ? t("aiToolset.notOnServer") : patternText(other.entry),
-      level: "on" as const,
-      cells: savedCells,
-      other,
-    }));
-  // Turning one of these on lifts the block.
-  const blocked = others.value
-    .filter(({ list }) => list === "blocked")
-    .map((other) => ({
-      name: other.entry,
-      dataTest: `ai-toolset-blocked-${other.entry}`,
-      note: t("aiToolset.blockedEntry"),
-      level: "off" as const,
-      cells: savedCells,
-      other,
-    }));
-  return [...allowed, ...blocked];
+  const cells = (entry: string) => [
+    cell("off"),
+    cell("chat"),
+    canSetSaved(entry, "everywhere")
+      ? cell("everywhere")
+      : { ...cell("everywhere"), disabled: true, reason: t("aiToolset.savedPatternFixed") },
+  ];
+  return seen.value
+    .filter((entry) => {
+      if (props.lists.blocked?.includes(entry) && isPattern(entry)) return true;
+      return !found?.some((tool) => globMatches(entry, tool.name));
+    })
+    .map((entry) => {
+      const blocked = props.lists.blocked?.includes(entry);
+      return {
+        name: entry,
+        dataTest: blocked ? `ai-toolset-blocked-${entry}` : `ai-toolset-tool-${entry}`,
+        note: blocked
+          ? t("aiToolset.blockedEntry")
+          : found && !isPattern(entry)
+            ? t("aiToolset.notOnServer")
+            : patternText(entry),
+        level: savedLevel(entry),
+        cells: cells(entry),
+        saved: true,
+      };
+    });
 });
 
 const allRows = computed(() => [...toolRows.value, ...savedRows.value]);
@@ -602,6 +658,12 @@ const matches = (row: Row) => {
   if (view.value === "changes") return !!row.writes;
   return true;
 };
+
+// Set-all on saved entries skips the patterns that can't take the level; it is off limits only when none can.
+const savedAll = (level: "chat" | "everywhere"): Cell =>
+  savedRows.value.some((row) => canSetSaved(row.name, level))
+    ? cell(level)
+    : { ...cell(level), disabled: true, reason: t("aiToolset.savedPatternFixed") };
 
 const groups = computed<Group[]>(() => {
   const make = (
@@ -636,11 +698,12 @@ const groups = computed<Group[]>(() => {
       t("aiToolset.groupChanges"),
       t("aiToolset.groupChangesHelp"),
       toolRows.value.filter((row) => row.writes),
-      [cell("off"), cell("chat"), EMPTY],
+      [cell("off"), cell("chat"), noEverywhere()],
     ),
     make("saved", t("aiToolset.groupSaved"), t("aiToolset.groupSavedHelp"), savedRows.value, [
       cell("off"),
-      EMPTY_WIDE,
+      savedAll("chat"),
+      savedAll("everywhere"),
     ]),
   ].filter((group) => group.rows.length);
 });
@@ -667,8 +730,7 @@ const pending = ref<Row | null>(null);
 
 const pick = (row: Row, choice: Choice) => {
   if (choice === row.level) return;
-  // A lone entry is removed as stored, so the lists a discovery only spelled out stay unsaved.
-  if (row.other) return emit("remove", row.other);
+  if (row.saved) return emit("update:lists", setSaved(props.lists, row.name, choice));
   if (!row.tool) return;
   if (row.destructive && row.level === "off") {
     pending.value = row;
@@ -685,11 +747,12 @@ const confirmPending = () => {
 
 const setGroup = (group: Group, choice: Choice) => {
   if (group.id === "saved") {
-    // Only Off is offered: it removes every saved entry that is on.
-    const on = group.rows.filter((row) => row.level === "on" && row.other);
     emit(
       "update:lists",
-      on.reduce((acc, row) => removeEntry(acc, row.other!), props.lists),
+      group.rows.reduce(
+        (acc, row) => (canSetSaved(row.name, choice) ? setSaved(acc, row.name, choice) : acc),
+        props.lists,
+      ),
     );
     return;
   }

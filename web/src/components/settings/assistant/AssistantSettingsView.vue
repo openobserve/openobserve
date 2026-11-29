@@ -16,15 +16,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <FeatureLockBoundary :feature="lockedFeature">
+    <!-- A toolset form takes the page header, with a back link to the list, as Settings editors do. -->
     <OPageLayout
-      :title="t('assistant.settings.pageTitle', name)"
-      :icon="assistantGlyph.assistant"
-      title-data-test="settings-assistant-page-title"
+      :title="pageTitle"
+      :icon="toolsetForm ? undefined : assistantGlyph.assistant"
+      :back="toolsetForm ? toolsetBack : undefined"
+      :title-data-test="toolsetForm ? 'ai-toolset-form-title' : 'settings-assistant-page-title'"
       data-assistant-surface
-      tabs-below
+      :tabs-below="!toolsetForm"
       bleed
     >
-      <template #header-tabs>
+      <template v-if="!toolsetForm" #header-tabs>
         <FeatureLockExempt>
           <OTabs :model-value="activeTab" align="left" data-test="settings-assistant-tabs">
             <ORouteTab
@@ -42,7 +44,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </OTabs>
         </FeatureLockExempt>
       </template>
-      <template #actions>
+      <template v-if="!toolsetForm" #actions>
         <ORefreshButton
           :loading="refreshing"
           data-test="settings-assistant-refresh"
@@ -198,7 +200,10 @@ const name = useAssistantName();
 const router = useRouter();
 const page = useAssistantSettingsPage();
 
-const panel = ref<{ refresh?: () => Promise<unknown> | undefined } | null>(null);
+const panel = ref<{
+  refresh?: () => Promise<unknown> | undefined;
+  closeForm?: () => void;
+} | null>(null);
 const refreshing = ref(false);
 
 const known = computed(() => TABS.find((entry) => entry.id === props.tab));
@@ -211,6 +216,20 @@ const lockedFeature = computed(() =>
 const adminHelper = computed(() => !page.isAdmin.value && (known.value?.writes ?? true));
 const offInDeployment = computed(() => !page.aiEnabled.value && activeTab.value !== "status");
 const listTab = computed(() => known.value?.list ?? false);
+const toolsetForm = computed(() => {
+  const action = router.currentRoute.value.query.action;
+  return activeTab.value === "toolsets" && (action === "add" || action === "edit") ? action : null;
+});
+const pageTitle = computed(() => {
+  if (toolsetForm.value === "edit") return t("assistant.toolsets.form.editTitle");
+  if (toolsetForm.value === "add") return t("assistant.toolsets.form.newTitle");
+  return t("assistant.settings.pageTitle", name);
+});
+const toolsetBack = computed(() => ({
+  label: t("assistant.settings.tabs.toolsets"),
+  onClick: () => panel.value?.closeForm?.(),
+  dataTest: "ai-toolset-back-btn",
+}));
 
 watch(
   () => props.tab,
