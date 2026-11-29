@@ -130,7 +130,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :turn="views.get(turn.turnId)"
             :agent="turnAgent(turn)"
           >
-            <template v-if="walkthrough && chipShown(turn)" #status>
+            <template v-if="walkthrough && chipTurns.has(turn.turnId)" #status>
               <div class="flex min-w-0" :data-status-row="statusShown(turn) ? '' : undefined">
                 <AssistantWalkthroughChip
                   :open="walkthrough.turnId.value === turn.turnId"
@@ -380,6 +380,7 @@ import {
   onBeforeUnmount,
   onMounted,
   ref,
+  toRaw,
   watch,
 } from "vue";
 
@@ -528,6 +529,18 @@ const turns = computed<TranscriptTurn[]>(() => {
 
 const views = computed(() => new Map(turns.value.map((turn) => [turn.turnId, turnView(turn)])));
 
+// The chip stands for the answer's steps; a running answer without any carries the status alone.
+const chipTurns = computed(
+  () =>
+    new Set(
+      walkthrough
+        ? mounted.value
+            .filter((turn) => statusShown(turn) || stepCountOf(turn) > 0)
+            .map((turn) => turn.turnId)
+        : [],
+    ),
+);
+
 const blockCount = computed(() =>
   messages.value.reduce((sum, message) => sum + (message.contentBlocks?.length ?? 1), 0),
 );
@@ -627,13 +640,18 @@ function statusShown(turn: TranscriptTurn): boolean {
   );
 }
 
-// The chip stands for the answer's steps, so an answer without any shows none until it runs.
-function chipShown(turn: TranscriptTurn): boolean {
-  return statusShown(turn) || (!turn.live && stepCountOf(turn) > 0);
-}
+// A finished answer's blocks never change, so its step count is read once per message.
+const stepCounts = new WeakMap<ChatMessage, number>();
 
 function stepCountOf(turn: TranscriptTurn): number {
-  return stepsOf(turn.answer, "").length;
+  if (!turn.answer) return 0;
+  if (turn.live) return stepsOf(turn.answer, "").length;
+  const key = toRaw(turn.answer);
+  const known = stepCounts.get(key);
+  if (known !== undefined) return known;
+  const count = stepsOf(turn.answer, "").length;
+  stepCounts.set(key, count);
+  return count;
 }
 
 function liveStatus(turn: TranscriptTurn): WalkthroughLiveStatus {
@@ -939,21 +957,30 @@ watch(
   },
 );
 
-// The pane reads its answer from here, so it shows what this transcript shows, version and all.
+// The pane reads its answer from here; a delta changes neither the message nor the view it reads.
+const paneTurn = computed(() => {
+  const id = walkthrough?.turnId.value;
+  return id ? (turns.value.find((candidate) => candidate.turnId === id) ?? null) : null;
+});
+
+const paneView = computed(() => (paneTurn.value ? views.value.get(paneTurn.value.turnId) : null));
+
 watch(
+  [
+    () => paneTurn.value?.turnId,
+    () => (paneTurn.value ? toRaw(paneTurn.value.answer ?? pendingAnswer) : null),
+    () => paneTurn.value?.live,
+    () => paneView.value?.outcome,
+    () => paneView.value?.org,
+    () => paneView.value?.openable,
+    () => paneView.value?.hiddenByOwner,
+  ],
   () => {
-    const id = walkthrough?.turnId.value;
-    const turn = id ? turns.value.find((candidate) => candidate.turnId === id) : null;
-    return turn
-      ? {
-          message: turn.answer ?? pendingAnswer,
-          turn: views.value.get(turn.turnId) ?? null,
-          live: turn.live,
-        }
+    const turn = paneTurn.value;
+    if (!walkthrough) return;
+    walkthrough.entry.value = turn
+      ? { message: turn.answer ?? pendingAnswer, turn: paneView.value ?? null, live: turn.live }
       : null;
-  },
-  (entry) => {
-    if (walkthrough) walkthrough.entry.value = entry;
   },
   { immediate: true },
 );

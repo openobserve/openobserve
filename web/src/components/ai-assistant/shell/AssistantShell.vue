@@ -260,7 +260,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
     </AssistantHistoryList>
     <div v-show="!chatsOpen" class="relative flex min-h-0 flex-1" data-test="assistant-shell-main">
-      <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div ref="paneCovers" class="flex min-h-0 min-w-0 flex-1 flex-col">
         <div
           v-show="!chatsOpen"
           :class="[
@@ -544,6 +544,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <AssistantWalkthroughPane
         v-if="walkthrough?.entry.value && state === 'conversation'"
         :entry="walkthrough.entry.value"
+        :covers="paneCovers"
         @close="walkthrough.close()"
       />
     </div>
@@ -1195,6 +1196,7 @@ const walkthrough =
       })
     : null;
 if (walkthrough) provide(assistantWalkthroughKey, walkthrough);
+const paneCovers = ref<HTMLElement | null>(null);
 
 const role = computed(() => (capability.value.isAdmin ? "admin" : "member"));
 
