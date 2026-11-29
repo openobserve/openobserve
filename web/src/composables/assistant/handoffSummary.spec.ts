@@ -57,4 +57,13 @@ describe("handoffSummary", () => {
     summary.mockReturnValue(answer("ok"));
     await expect(handoffSummary("org", "s1", "t1")).resolves.toMatchObject({ text: "ok" });
   });
+
+  it("treats an empty summary as a failure, never cached", async () => {
+    summary.mockReturnValueOnce(answer(" \n "));
+    await expect(handoffSummary("org", "s1", "t1")).rejects.toThrow();
+    expect(cachedHandoffSummary("org", "s1", "t1")).toBe(false);
+    summary.mockReturnValue(answer("ok"));
+    await expect(handoffSummary("org", "s1", "t1")).resolves.toMatchObject({ text: "ok" });
+    expect(summary).toHaveBeenCalledTimes(2);
+  });
 });

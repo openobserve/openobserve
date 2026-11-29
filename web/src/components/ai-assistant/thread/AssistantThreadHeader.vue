@@ -541,7 +541,7 @@ const downloading = computed(() => !!props.sid && exporter.busy.value.has(props.
 const lastTurnId = computed(() => {
   const answers = (session.value?.messages ?? []).filter((m) => m.role === "assistant");
   const last = answers.at(-1);
-  return footerOf(last)?.serverTurnId ?? last?.turnId ?? null;
+  return footerOf(last)?.serverTurnId ?? null;
 });
 
 function startRename(): void {

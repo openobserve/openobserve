@@ -206,8 +206,8 @@ export function chatMarkdown(
       }),
     ),
   ];
-  const queries = options.withQueries && source.turns.length ? turnQueries(source.turns, ctx) : [];
-  const md = `${[...header, markdownOf(messages, ctx, queries)].join("\n\n").trim()}\n`;
+  const withQueries = !!options.withQueries && source.turns.length > 0;
+  const md = `${[...header, markdownOf(messages, ctx, withQueries)].join("\n\n").trim()}\n`;
   return options.withQueries ? redactText(md) : md;
 }
 
@@ -222,16 +222,14 @@ export function fileStem(title: string, ctx: Pick<ExportContext, "now" | "timezo
   return `o2-assistant-${slug || "chat"}-${stamp(ctx)}`;
 }
 
-function markdownOf(messages: ChatMessage[], ctx: ExportContext, queries: string[][]): string {
+function markdownOf(messages: ChatMessage[], ctx: ExportContext, withQueries: boolean): string {
   let turnAt = ctx.now;
-  let turn = -1;
   const parts: string[] = [];
   for (const message of messages) {
     if (message.role === "user") {
-      turn += 1;
       turnAt = message.sentAt ?? turnAt;
       parts.push(`**${ctx.t("assistant.export.you")}**`, userText(message, ctx));
-    } else parts.push(`**${ctx.product}**`, answerText(message, turnAt, ctx, queries[turn] ?? []));
+    } else parts.push(`**${ctx.product}**`, answerText(message, turnAt, ctx, withQueries));
   }
   return parts.filter(Boolean).join("\n\n");
 }
@@ -253,10 +251,13 @@ function answerText(
   message: ChatMessage,
   turnAt: number,
   ctx: ExportContext,
-  queries: string[],
+  withQueries: boolean,
 ): string {
   const blocks = message.contentBlocks ?? [];
   const steps = blocks.filter((block) => block.type === "tool_call");
+  const queries = withQueries
+    ? steps.flatMap((step) => queryFence(String(step.tool ?? ""), step.context) ?? [])
+    : [];
   const lines: string[] = [];
   if (steps.length)
     lines.push(
@@ -280,22 +281,6 @@ function answerText(
   const evaluated = evaluatedLine(message, ctx);
   if (evaluated) lines.push(evaluated);
   return lines.join("\n\n");
-}
-
-// The export projection drops step inputs, so the queries come from the stored frames, one list per turn.
-function turnQueries(turns: StoredTurn[], ctx: ExportContext): string[][] {
-  const prepared = prepareTurns(turns, "export", {
-    timezone: ctx.timezone,
-    scrubModels: true,
-    t: ctx.t,
-  });
-  return prepared.map((turn) =>
-    turn.frames.flatMap((frame) => {
-      if (frame.type !== "tool_call") return [];
-      const fence = queryFence(String(frame.tool ?? ""), frame.context);
-      return fence ? [fence] : [];
-    }),
-  );
 }
 
 function queryFence(tool: string, context: unknown): string | null {
