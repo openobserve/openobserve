@@ -27,7 +27,7 @@ import {
 import {
   QUEUE_LIMIT,
   isRunning,
-  queuedDraftSid,
+  queuedDraftSids,
   useAssistantStore,
   type ComposerSnapshot,
   type ComposerState,
@@ -47,6 +47,15 @@ const guards = new Map<string, () => boolean>();
 // One drain for the app's store, outside any component, so a chat's queue goes when its turn ends wherever the user is.
 let drain: { store: QueueStore; scope: EffectScope } | null = null;
 
+// Messages this tab posted into a running answer, by steer id, until the answer settles them.
+const steersInFlight = new Map<string, { sid: Sid; snapshot: ComposerSnapshot }>();
+
+// Steer ids this tab already queued or let go, so a replayed `unread` queues each once.
+const settledSteers = new Set<string>();
+
+// Posts still waiting for their steer id, per chat; until they answer, an unread steer may be theirs.
+const steersPosting = reactive(new Map<Sid, number>());
+
 export interface QueuedMessage {
   text: string;
   at: number;
@@ -54,6 +63,8 @@ export interface QueuedMessage {
   snapshot: ComposerSnapshot;
   /** Never sent on its own: the answer stopped, a send was refused, or it came back from a reload. */
   held?: true;
+  /** The steers it carries that a running answer did not read. */
+  steerIds?: string[];
 }
 
 export type EnqueueResult = "queued" | "empty" | "full" | "too_long";
@@ -76,7 +87,13 @@ type QueueComposer = Pick<
 type StoredQueue = Pick<
   ComposerState,
   "text" | "chips" | "timeOverride" | "removedPageKeys" | "homeStarter"
->;
+> & { steerIds?: string[] };
+
+type SteerState = "sent" | "read" | "unread" | "pending";
+
+interface QueueMessage {
+  contentBlocks?: { type: string; steer?: { id: string; text: string; state: SteerState } }[];
+}
 
 /** The slice of the assistant store the background drain reads and drives. */
 export interface QueueStore {
@@ -88,6 +105,7 @@ export interface QueueStore {
           composer: QueueComposer;
           userOrgKey: string;
           record?: { ephemeral?: boolean };
+          messages?: QueueMessage[];
         }
       | undefined
     >;
@@ -130,9 +148,54 @@ export function takeQueued(sid: Sid): QueuedMessage[] {
 }
 
 /** A message the running answer did not take goes first; held when no answer runs to end. */
-export function queueFirst(sid: Sid, snapshot: ComposerSnapshot, held: boolean): void {
-  const item: QueuedMessage = { text: snapshot.text, at: Date.now(), snapshot };
-  putQueued(sid, [held ? { ...item, held: true } : item, ...queuedOf(sid)]);
+export function queueFirst(
+  sid: Sid,
+  snapshot: ComposerSnapshot,
+  held: boolean,
+  steerId?: string,
+): void {
+  const item: QueuedMessage = {
+    text: snapshot.text,
+    at: Date.now(),
+    snapshot,
+    ...(held && { held: true as const }),
+    ...(steerId && { steerIds: [steerId] }),
+  };
+  const items = queuedOf(sid);
+  if (items.length < QUEUE_LIMIT) return putQueued(sid, [item, ...items]);
+  // A full queue takes it into its first message: the queue is sent joined anyway, so nothing is lost.
+  const [first, ...rest] = items;
+  const merged = joined([item, first!]);
+  const steerIds = [...(item.steerIds ?? []), ...(first!.steerIds ?? [])];
+  putQueued(sid, [
+    {
+      text: merged.text,
+      at: first!.at,
+      snapshot: merged,
+      ...((held || first!.held) && { held: true as const }),
+      ...(steerIds.length && { steerIds }),
+    },
+    ...rest,
+  ]);
+}
+
+/** Posts a message into a running answer, then watches it until a step reads it or the answer ends. */
+export async function postSteer(
+  sid: Sid,
+  snapshot: ComposerSnapshot,
+  post: () => Promise<{ steer_id: string }>,
+): Promise<void> {
+  steersPosting.set(sid, (steersPosting.get(sid) ?? 0) + 1);
+  try {
+    const { steer_id } = await post();
+    steersInFlight.set(steer_id, { sid, snapshot });
+  } finally {
+    const left = (steersPosting.get(sid) ?? 1) - 1;
+    if (left > 0) steersPosting.set(sid, left);
+    else steersPosting.delete(sid);
+    // The answer may have settled it before this tab heard back.
+    if (drain) settleSteers(drain.store);
+  }
 }
 
 /** Messages queued while an answer runs; together they send as one message when it ends (D1). */
@@ -236,6 +299,11 @@ export function installQueueDrain(store: QueueStore): void {
       (ended) => ended.forEach((sid) => drainOne(store, sid)),
       { flush: "post", immediate: true },
     );
+    watch(
+      () => steerWatchKey(store),
+      () => settleSteers(store),
+      { flush: "post", immediate: true },
+    );
     // A deleted chat or a sign-out's reset takes the session away, so its queued messages go with it.
     watch(
       () => [...queues.keys()].filter((sid) => !store.state.sessions[sid]),
@@ -249,6 +317,9 @@ export function installQueueDrain(store: QueueStore): void {
 export function resetComposerQueueForTests(): void {
   queues.clear();
   guards.clear();
+  steersInFlight.clear();
+  settledSteers.clear();
+  steersPosting.clear();
   drain?.scope.stop();
   drain = null;
 }
@@ -272,13 +343,19 @@ function drainOne(store: QueueStore, sid: Sid): void {
   );
 }
 
-// One message: the texts joined by a blank line, with the first one's chips and time window (D1).
+// One message: the texts joined by a blank line, with every item's chips and the first time window set.
 function joined(items: QueuedMessage[]): ComposerSnapshot {
   const [first] = items;
+  const chips = new Map<string, ComposerSnapshot["chips"][number]>();
+  for (const item of items) for (const chip of item.snapshot.chips) chips.set(chip.id, chip);
+  const removed = new Set(items.flatMap((item) => item.snapshot.removedPageKeys ?? []));
   return {
     ...first!.snapshot,
     text: items.map((item) => item.snapshot.text.trim()).join("\n\n"),
+    chips: [...chips.values()],
     images: items.flatMap((item) => item.snapshot.images),
+    timeOverride: items.find((item) => item.snapshot.timeOverride)?.snapshot.timeOverride ?? null,
+    removedPageKeys: [...removed],
   };
 }
 
@@ -324,13 +401,9 @@ function writeStored(sid: Sid, items: QueuedMessage[]): void {
   const store = drain?.store;
   const session = store?.state.sessions[sid];
   if (!store || !session?.userOrgKey || session.record?.ephemeral) return;
-  for (let index = 0; index <= QUEUE_LIMIT; index++) {
+  queuedDraftSids(sid).forEach((key, index) => {
     const item = items[index];
-    const key = queuedDraftSid(sid, index);
-    if (!item) {
-      store.drafts.remove(session.userOrgKey, key);
-      continue;
-    }
+    if (!item) return store.drafts.remove(session.userOrgKey, key);
     const { text, chips, timeOverride, removedPageKeys, homeStarter } = item.snapshot;
     store.drafts.schedule(session.userOrgKey, key, {
       text,
@@ -338,8 +411,9 @@ function writeStored(sid: Sid, items: QueuedMessage[]): void {
       timeOverride,
       removedPageKeys: removedPageKeys ?? [],
       ...(homeStarter && { homeStarter }),
+      ...(item.steerIds?.length && { steerIds: item.steerIds }),
     });
-  }
+  });
 }
 
 // Messages queued before a reload are held: their answer is gone, so they wait for the user to send them.
@@ -347,8 +421,8 @@ function restoreStored(store: QueueStore, sid: Sid): void {
   const session = store.state.sessions[sid];
   if (queues.has(sid) || !session?.userOrgKey || session.record?.ephemeral) return;
   const items: QueuedMessage[] = [];
-  for (let index = 0; index <= QUEUE_LIMIT; index++) {
-    const stored = store.drafts.read(session.userOrgKey, queuedDraftSid(sid, index));
+  for (const key of queuedDraftSids(sid)) {
+    const stored = store.drafts.read(session.userOrgKey, key);
     if (!stored || !holdsDraft({ ...stored, images: [] })) continue;
     const snapshot: ComposerSnapshot = {
       text: stored.text,
@@ -359,9 +433,69 @@ function restoreStored(store: QueueStore, sid: Sid): void {
       removedPageKeys: stored.removedPageKeys,
       ...(stored.homeStarter && { homeStarter: true }),
     };
-    items.push({ text: stored.text, at: Date.now(), snapshot, held: true });
+    items.push({
+      text: stored.text,
+      at: Date.now(),
+      snapshot,
+      held: true,
+      ...(stored.steerIds?.length && { steerIds: stored.steerIds }),
+    });
   }
   if (items.length) queues.set(sid, items);
+}
+
+// What decides an in-flight or replayed steer: each chat's last steer states and whether its answer runs.
+function steerWatchKey(store: QueueStore): string {
+  const parts: string[] = [];
+  for (const [sid, session] of Object.entries(store.state.sessions)) {
+    const steers = session ? lastSteers(session) : [];
+    if (!session || (!steers.length && !inFlightOf(sid).length)) continue;
+    const states = steers.map((steer) => `${steer.id}=${steer.state}`).join(",");
+    parts.push(`${sid}:${isRunning(session.turn)}:${states}:${inFlightOf(sid).join(",")}`);
+  }
+  return parts.join("|");
+}
+
+// A steer no step read goes first in the queue once; one read, pending or never heard of is let go.
+function settleSteers(store: QueueStore): void {
+  for (const [sid, session] of Object.entries(store.state.sessions)) {
+    if (!session) continue;
+    const ended = !isRunning(session.turn);
+    const steers = new Map(lastSteers(session).map((steer) => [steer.id, steer]));
+    for (const steerId of inFlightOf(sid)) {
+      const state = steers.get(steerId)?.state;
+      if (state !== "unread" && state !== "read" && state !== "pending" && !ended) continue;
+      const entry = steersInFlight.get(steerId)!;
+      steersInFlight.delete(steerId);
+      settledSteers.add(steerId);
+      if (state === "unread") queueFirst(sid, entry.snapshot, ended, steerId);
+    }
+    // After a reload no tab holds it in flight; only the last answer's unread steers can still be queued.
+    if (!ended || steersPosting.has(sid)) continue;
+    const queued = new Set(queuedOf(sid).flatMap((item) => item.steerIds ?? []));
+    for (const steer of steers.values()) {
+      if (steer.state !== "unread" || settledSteers.has(steer.id)) continue;
+      settledSteers.add(steer.id);
+      if (!queued.has(steer.id)) queueFirst(sid, textSnapshot(steer.text), true, steer.id);
+    }
+  }
+}
+
+function lastSteers(session: { messages?: QueueMessage[] }): {
+  id: string;
+  text: string;
+  state: SteerState;
+}[] {
+  const blocks = session.messages?.at(-1)?.contentBlocks ?? [];
+  return blocks.flatMap((block) => (block.type === "steer" && block.steer ? [block.steer] : []));
+}
+
+function inFlightOf(sid: Sid): string[] {
+  return [...steersInFlight].filter(([, entry]) => entry.sid === sid).map(([steerId]) => steerId);
+}
+
+function textSnapshot(text: string): ComposerSnapshot {
+  return { text, chips: [], images: [], mentions: [], timeOverride: null, removedPageKeys: [] };
 }
 
 // Page chips come with the page, so they alone are not a draft.
@@ -373,7 +507,8 @@ function holdsDraft(composer: QueueComposer): boolean {
   );
 }
 
-function snapshotOf(composer: QueueComposer): ComposerSnapshot {
+/** Everything staged in a composer, copied so later edits there leave it alone. */
+export function snapshotOf(composer: QueueComposer): ComposerSnapshot {
   const raw = toRaw(composer);
   return {
     text: raw.text,

@@ -25,7 +25,7 @@ import type {
   TurnState,
   TurnTerminal,
 } from "@/composables/assistant";
-import { queuedDraftSid } from "@/composables/assistant";
+import { QUEUE_LIMIT, queuedDraftSid } from "@/composables/assistant";
 import { raw } from "@/types/i18n";
 
 import { fakeAssistant } from "../__tests__/fakeAssistant";
@@ -34,6 +34,7 @@ import {
   queueFirst,
   queuedOf,
   resetComposerQueueForTests,
+  postSteer,
   takeQueued,
   useComposerQueue,
   type ComposerQueue,
@@ -570,5 +571,109 @@ describe("useComposerQueue: a queued message survives a reload (Q2)", () => {
     expect(store.send).not.toHaveBeenCalled();
     expect(store.resend).not.toHaveBeenCalled();
     expect(queuedOf("s1")).toMatchObject([{ text: "next", held: true }]);
+  });
+});
+
+describe("useComposerQueue: a message posted into the answer that no step read (F1)", () => {
+  const steerBlock = (id: string, text: string, state: string) => ({
+    type: "steer",
+    steer: { id, text, state },
+  });
+  const answer = (store: Store, ...blocks: ReturnType<typeof steerBlock>[]) => {
+    (store.state.sessions.s1 as Record<string, unknown>).messages = [
+      { role: "assistant", contentBlocks: blocks },
+    ];
+  };
+
+  it("a full queue takes a refused message into its first one, so the cap and the stored keys agree", async () => {
+    const { queue, store } = harness();
+    for (const text of ["one", "two", "three", "four", "five"]) {
+      type(store, text);
+      queue().enqueue();
+    }
+    queueFirst("s1", { ...SNAPSHOT, text: "injected", chips: [ROW] }, false);
+    expect(queuedOf("s1")).toHaveLength(QUEUE_LIMIT);
+    expect(queuedOf("s1")[0]).toMatchObject({
+      text: "injected\n\none",
+      snapshot: { chips: [ROW] },
+    });
+    await flushPromises();
+    const keys = [...store.drafts.saved.keys()].filter((key) => key.includes(":queued"));
+    expect(keys).toHaveLength(QUEUE_LIMIT);
+    expect(keys).not.toContain(`u1:default|${queuedDraftSid("s1", QUEUE_LIMIT)}`);
+  });
+
+  it("D1: the joined message keeps every item's chips and the first time window set", async () => {
+    const { queue, store } = harness();
+    type(store, "first");
+    queue().enqueue();
+    Object.assign(composer(store), { text: "second", chips: [ROW], timeOverride: WINDOW });
+    queue().enqueue();
+    store.state.sessions.s1!.turn = DONE;
+    await flushPromises();
+    expect(store.sentComposer[0]).toMatchObject({
+      text: "first\n\nsecond",
+      chips: [ROW],
+      timeOverride: WINDOW,
+    });
+  });
+
+  it("a 200 that lands after the answer named the steer unread still queues it, with its chips", async () => {
+    const { store } = harness();
+    let answered!: (body: { steer_id: string }) => void;
+    const posted = postSteer(
+      "s1",
+      { ...SNAPSHOT, text: "check the deploy", chips: [PAGE] },
+      () => new Promise((resolve) => (answered = resolve)),
+    );
+    answer(store, steerBlock("stg_a", "check the deploy", "unread"));
+    store.state.sessions.s1!.turn = STOPPED;
+    await flushPromises();
+    expect(queuedOf("s1")).toEqual([]);
+    answered({ steer_id: "stg_a" });
+    await posted;
+    await flushPromises();
+    expect(queuedOf("s1")).toMatchObject([
+      { text: "check the deploy", held: true, steerIds: ["stg_a"], snapshot: { chips: [PAGE] } },
+    ]);
+  });
+
+  it("keeps watching a posted message after its composer is gone", async () => {
+    const { store, wrapper } = harness();
+    await postSteer("s1", { ...SNAPSHOT, text: "check the deploy" }, async () => ({
+      steer_id: "stg_a",
+    }));
+    wrapper.unmount();
+    answer(store, steerBlock("stg_a", "check the deploy", "unread"));
+    store.state.sessions.s1!.turn = STOPPED;
+    await flushPromises();
+    expect(texts()).toEqual(["check the deploy"]);
+  });
+
+  it("a steer that was read, or may still reach the agent, is never queued", async () => {
+    const { store } = harness();
+    for (const id of ["stg_a", "stg_b", "stg_c"])
+      await postSteer("s1", { ...SNAPSHOT, text: id }, async () => ({ steer_id: id }));
+    answer(store, steerBlock("stg_a", "a", "read"), steerBlock("stg_b", "b", "pending"));
+    store.state.sessions.s1!.turn = STOPPED;
+    await flushPromises();
+    expect(queuedOf("s1")).toEqual([]);
+  });
+
+  it("E5: after a reload, the last answer's unread steer is queued once, not again on the next reload", async () => {
+    const { store } = harness();
+    answer(store, steerBlock("stg_a", "check the deploy", "unread"));
+    store.state.sessions.s1!.turn = STOPPED;
+    await flushPromises();
+    expect(queuedOf("s1")).toMatchObject([{ text: "check the deploy", held: true }]);
+    resetComposerQueueForTests();
+    const reloaded = fakeStore(fakeDrafts(store.drafts.saved));
+    (reloaded.state.sessions.s1 as Record<string, unknown>).messages = (
+      store.state.sessions.s1 as Record<string, unknown>
+    ).messages;
+    reloaded.state.sessions.s1!.turn = STOPPED;
+    harness("s1", reloaded);
+    await flushPromises();
+    expect(texts()).toEqual(["check the deploy"]);
   });
 });

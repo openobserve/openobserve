@@ -1538,6 +1538,21 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
       expect(queuedOf(sid)).toEqual([]);
     });
 
+    it("E8: text typed while the refused message was posting stays after it", async () => {
+      let refuse!: (error: unknown) => void;
+      vi.spyOn(assistantService, "steerTurn").mockReturnValue(
+        new Promise((_, reject) => (refuse = reject)),
+      );
+      const { store, sid, textarea } = setup();
+      running(store, sid);
+      await type(textarea(), "again");
+      await textarea().trigger("keydown", steerKey);
+      await type(textarea(), "typed since");
+      refuse({ response: { status: 429 } });
+      await flushPromises();
+      expect(store.state.sessions[sid].composer.text).toBe("again\n\ntyped since");
+    });
+
     it("AC 6: a message no step read goes first in the queue, held once the answer ended", async () => {
       vi.spyOn(assistantService, "steerTurn").mockResolvedValue({
         steer_id: "stg_a",
@@ -1558,6 +1573,88 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
       store.state.sessions[sid].turn = { state: "done", saved: "server" };
       await flushPromises();
       expect(queuedOf(sid)).toMatchObject([{ text: "too late", held: true }]);
+    });
+
+    it("keeps the page chips and time window with a refused message", async () => {
+      vi.spyOn(assistantService, "steerTurn").mockRejectedValue({ response: { status: 503 } });
+      const { store, sid, textarea } = setup();
+      running(store, sid);
+      const page = { ...ROW, id: "page-1", provenance: "page" as const };
+      const window = { from: 1, to: 2, period: "15m" };
+      Object.assign(store.state.sessions[sid].composer, { chips: [page], timeOverride: window });
+      await type(textarea(), "injected");
+      await textarea().trigger("keydown", steerKey);
+      await flushPromises();
+      expect(queuedOf(sid)).toMatchObject([
+        { text: "injected", snapshot: { chips: [page], timeOverride: window } },
+      ]);
+    });
+
+    it("E6: a refusal in a tab that does not own the answer keeps the text in the field, as Enter does", async () => {
+      vi.spyOn(assistantService, "steerTurn").mockRejectedValue({ response: { status: 409 } });
+      const { store, sid, textarea } = setup();
+      running(store, sid);
+      store.state.sessions[sid].turnMeta.ownedByThisTab = false;
+      await type(textarea(), "from the other tab");
+      await textarea().trigger("keydown", steerKey);
+      await flushPromises();
+      expect(queuedOf(sid)).toEqual([]);
+      expect(store.state.sessions[sid].composer.text).toBe("from the other tab");
+    });
+
+    it("with an image staged the strip says the steer key queues, and it does", async () => {
+      const steer = vi.spyOn(assistantService, "steerTurn");
+      steer.mockClear();
+      const { wrapper, store, sid, textarea } = setup();
+      running(store, sid);
+      store.state.sessions[sid].composer.images = [
+        { data: "AAAA", mimeType: "image/png", filename: "a.png", size: 4 },
+      ];
+      await type(textarea(), "look at this");
+      expect(wrapper.get('[data-notice="answering"]').attributes("title")).toMatch(
+        /^Answer running · With an attachment, (⌘|Ctrl) Enter queues too$/,
+      );
+      await textarea().trigger("keydown", steerKey);
+      await flushPromises();
+      expect(steer).not.toHaveBeenCalled();
+      expect(queuedOf(sid).map((item) => item.text)).toEqual(["look at this"]);
+    });
+
+    it("on macOS only ⌘ Enter steers; Ctrl Enter there is a plain Enter", async () => {
+      const platform = Object.getOwnPropertyDescriptor(Navigator.prototype, "platform");
+      Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
+      try {
+        const steer = vi
+          .spyOn(assistantService, "steerTurn")
+          .mockResolvedValue({ steer_id: "stg_a", delivered_at: 1 });
+        steer.mockClear();
+        const { store, sid, textarea } = setup();
+        running(store, sid);
+        await type(textarea(), "queued by ctrl");
+        await textarea().trigger("keydown", { key: "Enter", ctrlKey: true });
+        await flushPromises();
+        expect(steer).not.toHaveBeenCalled();
+        expect(queuedOf(sid).map((item) => item.text)).toEqual(["queued by ctrl"]);
+        await type(textarea(), "steered");
+        await textarea().trigger("keydown", { key: "Enter", metaKey: true });
+        await flushPromises();
+        expect(steer).toHaveBeenCalledTimes(1);
+      } finally {
+        delete (navigator as { platform?: string }).platform;
+        if (platform) Object.defineProperty(Navigator.prototype, "platform", platform);
+      }
+    });
+
+    it("elsewhere ⌘ Enter is a plain Enter; only Ctrl Enter steers", async () => {
+      const steer = vi.spyOn(assistantService, "steerTurn");
+      steer.mockClear();
+      const { store, sid, textarea } = setup();
+      running(store, sid);
+      await type(textarea(), "queued by cmd");
+      await textarea().trigger("keydown", { key: "Enter", metaKey: true });
+      await flushPromises();
+      expect(steer).not.toHaveBeenCalled();
+      expect(queuedOf(sid).map((item) => item.text)).toEqual(["queued by cmd"]);
     });
 
     it("AC 7: with no running answer it sends like Enter", async () => {

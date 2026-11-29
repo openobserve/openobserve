@@ -808,7 +808,10 @@ async fn relay(deps: &impl SteerDeps, row: &mut SteerRecord) {
                 reject(row, SteerStatusReason::Finalizing).await;
                 return;
             }
-            SteerRelayResult::OwnerUnavailable | SteerRelayResult::Unreachable => {
+            // o2-ai caps chat steers only, so an RCA relay never meets the limit.
+            SteerRelayResult::OwnerUnavailable
+            | SteerRelayResult::Unreachable
+            | SteerRelayResult::SteerLimit => {
                 reject(row, SteerStatusReason::AgentUnreachable).await;
                 return;
             }

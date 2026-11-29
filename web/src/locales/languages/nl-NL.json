@@ -35629,7 +35629,8 @@
         "busyFor": "Bezet · opnieuw verzenden over {s} s",
         "pasteInline": "In het bericht plakken",
         "enterQueues": "Antwoord loopt · Enter zet in de wachtrij · {mod} Enter verstuurt nu",
-        "steerOff": "Beslis hierboven om verder te gaan · {mod} Enter staat uit zolang een beslissing wacht"
+        "steerOff": "Beslis hierboven om verder te gaan · {mod} Enter staat uit zolang een beslissing wacht",
+        "enterQueuesAttached": "Antwoord loopt · Met een bijlage zet ook {mod} Enter in de wachtrij"
       },
       "queuedSentence": "Je volgende bericht wordt verzonden zodra dit antwoord klaar is.",
       "queuedAlreadySentence": "Er staat al één bericht in de wachtrij.",
@@ -37672,7 +37673,8 @@
     "steer": {
       "sent": "Verstuurd · de agent leest het bij de volgende stap",
       "read": "Gelezen door de agent",
-      "unread": "Niet gelezen · naar de wachtrij verplaatst"
+      "unread": "Niet gelezen · naar de wachtrij verplaatst",
+      "pending": "Nog niet gelezen · de agent ziet het bij je volgende bericht"
     }
   },
   "llmObservability": {

@@ -63,13 +63,7 @@ import type {
   WindowGeometry,
 } from "./assistantStore.types";
 import type { ContextChip } from "./context/types";
-import {
-  QUEUE_LIMIT,
-  createDraftStore,
-  queuedDraftSid,
-  type DraftPayload,
-  type DraftStore,
-} from "./drafts";
+import { createDraftStore, queuedDraftSids, type DraftPayload, type DraftStore } from "./drafts";
 import {
   forgetTabs,
   markedUserOrgKeys,
@@ -771,9 +765,7 @@ function createSessionSlice(core: StoreCore) {
       const session = core.session(sid);
       if (!session) return;
       core.drafts.remove(session.userOrgKey, sid);
-      // A refused injection can put one message ahead of a full queue.
-      for (let index = 0; index <= QUEUE_LIMIT; index++)
-        core.drafts.remove(session.userOrgKey, queuedDraftSid(sid, index));
+      for (const key of queuedDraftSids(sid)) core.drafts.remove(session.userOrgKey, key);
       deps.engine.forget?.(sid);
       delete state.sessions[sid];
       delete core.notices[sid];

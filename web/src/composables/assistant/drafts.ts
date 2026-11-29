@@ -32,6 +32,8 @@ export type DraftPayload = Pick<
   agentId?: AgentId;
   /** The chat never sent anything, so there is no history to read it back from. */
   unsent?: true;
+  /** A queued message that a running answer did not read: the steers it carries. */
+  steerIds?: string[];
 };
 
 export interface DraftStoreOptions {
@@ -62,6 +64,11 @@ export const QUEUE_LIMIT = 5;
 /** The key a chat's queued message is stored under, beside the chat's own draft; the first keeps the one-message key. */
 export function queuedDraftSid(sid: Sid, index = 0): Sid {
   return index === 0 ? `${sid}:queued` : `${sid}:queued:${index}`;
+}
+
+/** Every key a chat's queue may be stored under, one per place in it. */
+export function queuedDraftSids(sid: Sid): Sid[] {
+  return Array.from({ length: QUEUE_LIMIT }, (_, index) => queuedDraftSid(sid, index));
 }
 
 export function createDraftStore(options: DraftStoreOptions = {}): DraftStore {
@@ -173,6 +180,8 @@ function toPayload(draft: DraftPayload): DraftPayload {
       draft.imageCount > 0 && { imageCount: draft.imageCount }),
     ...(agentIdOf(draft.agentId) && { agentId: agentIdOf(draft.agentId)! }),
     ...(draft.unsent === true && { unsent: true }),
+    ...(Array.isArray(draft.steerIds) &&
+      draft.steerIds.length > 0 && { steerIds: draft.steerIds.map(String) }),
   };
 }
 

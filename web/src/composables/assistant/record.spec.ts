@@ -47,6 +47,62 @@ const turn = (text: string, frames: any[], extra: Partial<StoredTurn> = {}): Sto
 });
 
 describe("messagesFromTurns", () => {
+  it("F1: a stopped turn with steers looks the same live (o2-ai frames) and reloaded (OSS projection)", () => {
+    const here = join(__dirname, "../../../../src/core/src/ai_chat/testdata/chat_steers.json");
+    const golden = JSON.parse(readFileSync(here, "utf8"));
+    const fixture = (kind: string) =>
+      JSON.parse(readFileSync(join(__dirname, "__fixtures__/frames", `${kind}.json`), "utf8"))
+        .frame;
+    const [A, B, C] = ["1", "2", "3"].map((n) => `stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ${n}`);
+    const steer = (steer_id: string, text: string) => ({ ...fixture("steer"), steer_id, text });
+    // As o2-ai streams it: shown on entering the inbox, read at the next step, settled at the stop.
+    const live = [
+      { type: "message_delta", content: "Looking at " },
+      steer(A!, "also check the 13:55 deploy"),
+      { type: "message_delta", content: "checkout." },
+      { ...fixture("steer_read"), steer_id: A },
+      { type: "message_delta", content: "The deploy changed timeouts." },
+      steer(B!, "keep it to 6 h"),
+      steer(C!, "and the 14:00 one"),
+      { ...fixture("steer_unread"), steer_ids: [C], pending_ids: [B] },
+      { type: "cancelled" },
+    ];
+    const flatten = (answer: { contentBlocks?: any[] }) => {
+      const out: unknown[] = [];
+      for (const block of answer.contentBlocks ?? []) {
+        // Only text and steers are compared; the stop marker is outside this check.
+        if (block.type === "steer") out.push(block.steer);
+        else if (block.type !== "text") continue;
+        else if (typeof out.at(-1) === "string") out[out.length - 1] += block.text ?? "";
+        else out.push(block.text ?? "");
+      }
+      return out;
+    };
+    const reloaded = flatten(messagesFromTurns(golden.expected.turns, t, "owner", "replay")[1]!);
+    expect(reloaded).toEqual([
+      "Looking at checkout.",
+      { id: A, text: "also check the 13:55 deploy", state: "read" },
+      "The deploy changed timeouts.",
+      { id: C, text: "and the 14:00 one", state: "unread" },
+      { id: B, text: "keep it to 6 h", state: "pending" },
+    ]);
+    const state: StreamState = {
+      messages: [{ role: "user", content: "why 502?" } as any],
+      activeToolCall: null,
+      textSegment: "",
+      streamingMsg: "",
+      title: undefined,
+      lastTraceId: null,
+      ownerUnavailable: false,
+      pendingConfirmation: null,
+      messageComplete: false,
+      halted: false,
+    };
+    const ctx = { isActive: true, phase: "live", t } as ReducerCtx;
+    for (const frame of live) reduce(state, frame, ctx);
+    expect(flatten(state.messages[1]!)).toEqual(reloaded);
+  });
+
   it("E5: a reloaded turn keeps the messages added mid-answer inside it, with their read state", () => {
     const messages = messagesFromTurns(
       [

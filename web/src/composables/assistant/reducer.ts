@@ -249,7 +249,8 @@ export interface ConsentNoteData {
 export interface SteerBlockData {
   id: string;
   text: string;
-  state: "sent" | "read" | "unread";
+  /** `pending`: it reached the chat but no step read it, so the next answer may. */
+  state: "sent" | "read" | "unread" | "pending";
 }
 
 /** `live` and `replay` are the turn engine's and the record's phases; the legacy chat passes `stream`/`tailFlush`. */
@@ -775,6 +776,7 @@ function reduceTyped(state: StreamState, data: any, ctx: ReducerCtx): StreamEffe
       return typedComplete(state, data, extras);
     case "cancelled":
       interruptSteps(state);
+      settleSentSteers(state);
       state.halted = true;
       return [];
     case "permission_denied":
@@ -789,8 +791,7 @@ function reduceTyped(state: StreamState, data: any, ctx: ReducerCtx): StreamEffe
     case "steer":
     case "steer_read":
     case "steer_unread":
-      typedSteer(state, data);
-      return [];
+      return typedSteer(state, data, live);
     case "confirmation_resolved":
       return typedResolved(state, data, ctx.phase);
     case "resource_changed":
@@ -944,6 +945,7 @@ function typedError(state: StreamState, data: any, ctx: ReducerCtx): StreamEffec
   if (data.code === "persistence_failed") return [];
   state.textSegment = "";
   interruptSteps(state);
+  settleSentSteers(state);
   state.halted = true;
   // A replayed failure has no live turn to carry its outcome, so the block names the code (never the server text).
   if (ctx.phase === "replay") {
@@ -959,6 +961,7 @@ function typedComplete(state: StreamState, data: any, extras: StreamExtras): Str
   extras.compacted = data.compacted === true;
   state.textSegment = "";
   interruptSteps(state);
+  settleSentSteers(state);
   appendFooter(state, data, extras);
   return [];
 }
@@ -1128,23 +1131,48 @@ function typedFollowUps(state: StreamState, data: any): void {
   if (followUps.length) appendBlock(state, { type: "follow_ups", followUps });
 }
 
-// A repeated `steer` (a tail replay) keeps the one block; a read mark never goes back to sent.
-function typedSteer(state: StreamState, data: any): void {
+// A repeated `steer` (a tail replay) keeps the one block; once settled it moves to where the answer then was,
+// the place a reload puts it too, and never goes back to sent.
+function typedSteer(state: StreamState, data: any, ctx: ReducerCtx): StreamEffect[] {
+  const effects: StreamEffect[] = [];
   const blocks = lastMessageOf(state)?.contentBlocks ?? [];
   const find = (id: unknown) =>
-    blocks.find((block) => block.type === "steer" && block.steer?.id === boundedId(id))?.steer;
+    blocks.findIndex((block) => block.type === "steer" && block.steer?.id === boundedId(id));
   if (data.type === "steer") {
     const id = boundedId(data.steer_id);
-    if (!id || find(id)) return;
+    if (!id || find(id) >= 0) return effects;
     const text = String(data.text ?? "").slice(0, MAX_STEER_CHARS);
-    return appendBlock(state, { type: "steer", steer: { id, text, state: "sent" } });
+    finalizeTextBlock(state, ctx, effects);
+    appendBlock(state, { type: "steer", steer: { id, text, state: "sent" } });
+    return effects;
   }
-  const ids: unknown[] = data.type === "steer_read" ? [data.steer_id] : (data.steer_ids ?? []);
-  for (const id of Array.isArray(ids) ? ids : []) {
-    const steer = find(id);
-    if (steer && steer.state === "sent")
-      steer.state = data.type === "steer_read" ? "read" : "unread";
+  const marks: [unknown, SteerBlockData["state"]][] =
+    data.type === "steer_read"
+      ? [[data.steer_id, "read"]]
+      : [
+          ...listOf(data.steer_ids).map((id): [unknown, "unread"] => [id, "unread"]),
+          ...listOf(data.pending_ids).map((id): [unknown, "pending"] => [id, "pending"]),
+        ];
+  for (const [id, mark] of marks) {
+    const at = find(id);
+    const block = blocks[at];
+    if (!block?.steer || block.steer.state !== "sent") continue;
+    finalizeTextBlock(state, ctx, effects);
+    blocks.splice(at, 1);
+    blocks.push(block);
+    block.steer.state = mark;
   }
+  return effects;
+}
+
+// A steer still `sent` when the answer ends was never settled by the agent: it may reach the next answer.
+function settleSentSteers(state: StreamState): void {
+  for (const block of lastMessageOf(state)?.contentBlocks ?? [])
+    if (block.type === "steer" && block.steer?.state === "sent") block.steer.state = "pending";
+}
+
+function listOf(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
 }
 
 function typedResolved(state: StreamState, data: any, phase: StreamPhase): StreamEffect[] {

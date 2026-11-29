@@ -77,6 +77,8 @@ const tag = computed(() => {
       return t("assistant.steer.read");
     case "unread":
       return t("assistant.steer.unread");
+    case "pending":
+      return t("assistant.steer.pending");
     default:
       return t("assistant.steer.sent");
   }

@@ -35629,7 +35629,8 @@
         "busyFor": "Ausgelastet · erneut senden in {s} s",
         "pasteInline": "In die Nachricht einfügen",
         "enterQueues": "Antwort läuft · Eingabetaste stellt in Warteschlange · {mod} Eingabetaste sendet sofort",
-        "steerOff": "Oben entscheiden, um fortzufahren · {mod} Eingabetaste ist aus, solange eine Entscheidung wartet"
+        "steerOff": "Oben entscheiden, um fortzufahren · {mod} Eingabetaste ist aus, solange eine Entscheidung wartet",
+        "enterQueuesAttached": "Antwort läuft · Mit Anhang reiht auch {mod} Eingabetaste ein"
       },
       "queuedSentence": "Ihre nächste Nachricht wird gesendet, wenn diese Antwort abgeschlossen ist.",
       "queuedAlreadySentence": "Eine Nachricht ist bereits in der Warteschlange.",
@@ -37672,7 +37673,8 @@
     "steer": {
       "sent": "Gesendet · der Agent liest sie beim nächsten Schritt",
       "read": "Vom Agenten gelesen",
-      "unread": "Nicht gelesen · in die Warteschlange verschoben"
+      "unread": "Nicht gelesen · in die Warteschlange verschoben",
+      "pending": "Noch nicht gelesen · der Agent sieht sie mit Ihrer nächsten Nachricht"
     }
   },
   "llmObservability": {
