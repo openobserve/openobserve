@@ -1060,9 +1060,17 @@
 :root.dark,
 .dark :root,
 .dark {
-  --color-assistant-spark-from: #5bb2f6;
-  --color-assistant-spark-via: #8c95f0;
-  --color-assistant-spark-to: #ff7866;
+  --color-assistant-aurora-1: #4fd69c;
+  --color-assistant-aurora-2: #8189f2;
+  --color-assistant-aurora-3: #b087ff;
+  --color-assistant-aurora-4: #ff7a59;
+  --color-assistant-aurora-5: #ffb547;
+  --color-assistant-core: rgb(255 255 255 / 0.88);
+  --color-assistant-solid: #8189f2;
+  --assistant-bloom-near: 0.95;
+  --assistant-bloom-far: 1;
+  --assistant-ring-rest: 0.8;
+  --assistant-ring-tint: 10%;
   --color-assistant-link: var(--color-primary-400);
   --color-assistant-link-hover: var(--color-primary-300);
   --color-assistant-primary: var(--color-primary-600);
