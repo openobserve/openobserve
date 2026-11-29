@@ -47,6 +47,13 @@ const QUERY_KEYS: readonly (readonly [string, string])[] = [
   ["promql", "promql"],
   ["query", ""],
 ];
+// Query tools read like the server's `typed_query`: [fence language, argument keys].
+const TYPED_QUERY_TOOLS: Readonly<Record<string, readonly [string, readonly string[]]>> = {
+  PrometheusQuery: ["promql", ["query", "promql"]],
+  PrometheusRangeQuery: ["promql", ["query", "promql"]],
+  SearchTraces: ["", ["filter", "query", "sql"]],
+  GetLatestTraces: ["", ["filter", "query", "sql"]],
+};
 
 // One per page, so every trigger of the same download shows it building.
 const building = /* @__PURE__ */ ref<ReadonlySet<string>>(new Set());
@@ -206,7 +213,7 @@ export function chatMarkdown(
       }),
     ),
   ];
-  const withQueries = !!options.withQueries && source.turns.length > 0;
+  const withQueries = !!options.withQueries;
   const md = `${[...header, markdownOf(messages, ctx, withQueries)].join("\n\n").trim()}\n`;
   return options.withQueries ? redactText(md) : md;
 }
@@ -285,14 +292,52 @@ function answerText(
 
 function queryFence(tool: string, context: unknown): string | null {
   if (!context || typeof context !== "object") return null;
-  const args = context as Record<string, unknown>;
+  const query = stepQuery(tool, context as Record<string, unknown>);
+  return query ? `\`\`\`${query[0]}\n${query[1]}\n\`\`\`` : null;
+}
+
+function stepQuery(tool: string, args: Record<string, unknown>): [string, string] | null {
+  if (tool === "SearchSQL") {
+    const body = objectOf(args.request_body);
+    const text = firstText(objectOf(body?.query), ["sql"]) ?? firstText(args, ["sql", "query"]);
+    const encoding = firstText(body ?? {}, ["encoding"]) ?? firstText(args, ["encoding"]);
+    if (!text) return null;
+    if (encoding?.toLowerCase() !== "base64") return ["sql", text];
+    const decoded = decodeBase64(text);
+    return decoded ? ["sql", decoded] : null;
+  }
+  const typed = TYPED_QUERY_TOOLS[tool];
+  if (typed) {
+    const text = firstText(args, typed[1]);
+    return text ? [typed[0], text] : null;
+  }
   for (const [key, language] of QUERY_KEYS) {
-    const text = typeof args[key] === "string" ? (args[key] as string).trim() : "";
-    if (!text) continue;
-    const fenced = language || (tool.startsWith("Prometheus") ? "promql" : "");
-    return `\`\`\`${fenced}\n${text}\n\`\`\``;
+    const text = firstText(args, [key]);
+    if (text) return [language, text];
   }
   return null;
+}
+
+function objectOf(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : undefined;
+}
+
+function firstText(source: Record<string, unknown> | undefined, keys: readonly string[]) {
+  for (const key of keys) {
+    const value = source?.[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return null;
+}
+
+// The SQL as it ran; an undecodable one is left out rather than shown encoded.
+function decodeBase64(text: string): string | null {
+  try {
+    const bytes = Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes).trim() || null;
+  } catch {
+    return null;
+  }
 }
 
 // The footer's evaluated window, as the screen shows it under the answer.

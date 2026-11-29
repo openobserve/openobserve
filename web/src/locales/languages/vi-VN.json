@@ -37663,6 +37663,7 @@
       "full": "Toàn bộ cuộc trò chuyện",
       "generating": "Đang tạo bản tóm tắt…",
       "partial": "Đã tóm tắt {used} lượt gần nhất trong {total} lượt",
+      "partialCut": "Đã tóm tắt một phần lượt mới nhất; lượt này quá dài để đưa vào đầy đủ",
       "disclaimer": "Thử nghiệm. Hãy kiểm tra văn bản trước khi dán. Bí mật hiển thị là [redacted].",
       "copy": "Sao chép vào bộ nhớ tạm",
       "copied": "Đã sao chép",

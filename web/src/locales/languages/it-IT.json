@@ -37663,6 +37663,7 @@
       "full": "Conversazione completa",
       "generating": "Generazione del riepilogo…",
       "partial": "Riepilogati gli ultimi {used} turni su {total}",
+      "partialCut": "È stata riassunta parte del turno più recente; è troppo lungo per includerlo per intero",
       "disclaimer": "Sperimentale. Controlla il testo prima di incollarlo. I segreti appaiono come [redacted].",
       "copy": "Copia negli appunti",
       "copied": "Copiato",

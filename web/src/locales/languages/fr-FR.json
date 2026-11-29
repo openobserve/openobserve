@@ -37663,6 +37663,7 @@
       "full": "Conversation complète",
       "generating": "Génération du résumé…",
       "partial": "Résumé des {used} derniers tours sur {total}",
+      "partialCut": "Une partie du dernier tour a été résumée ; il est trop long pour être inclus en entier",
       "disclaimer": "Expérimental. Vérifiez le texte avant de le coller. Les secrets apparaissent comme [redacted].",
       "copy": "Copier dans le presse-papiers",
       "copied": "Copié",

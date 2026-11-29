@@ -20,6 +20,7 @@ export interface HandoffSummary {
   text: string;
   turnsUsed: number;
   turnsTotal: number;
+  truncated?: boolean;
 }
 
 // Each summary is a charged model call, so this tab asks once per chat and newest answer.
@@ -55,5 +56,6 @@ function fromResponse(data: HandoffSummaryResponse): HandoffSummary {
     text: redactText(String(data.text ?? "")),
     turnsUsed: Number(data.turns_used) || 0,
     turnsTotal: Number(data.turns_total) || 0,
+    truncated: data.truncated === true,
   };
 }

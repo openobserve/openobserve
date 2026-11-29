@@ -37663,6 +37663,7 @@
       "full": "Volledig gesprek",
       "generating": "Samenvatting maken…",
       "partial": "Laatste {used} van {total} beurten samengevat",
+      "partialCut": "Een deel van de nieuwste beurt is samengevat; die is te lang om volledig op te nemen",
       "disclaimer": "Experimenteel. Controleer de tekst voordat je hem plakt. Geheimen staan er als [redacted].",
       "copy": "Naar klembord kopiëren",
       "copied": "Gekopieerd",

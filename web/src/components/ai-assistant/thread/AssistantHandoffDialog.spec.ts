@@ -90,6 +90,15 @@ describe("AssistantHandoffDialog", () => {
     );
   });
 
+  it("says when the only turn was cut to fit", async () => {
+    summary.mockResolvedValue({ text: SUMMARY, turnsUsed: 1, turnsTotal: 1, truncated: true });
+    const wrapper = mountDialog();
+    await flushPromises();
+    expect(wrapper.get('[data-test="assistant-handoff-partial"]').text()).toBe(
+      "Summarised part of the newest turn; it is too long to include whole",
+    );
+  });
+
   it("builds the full conversation locally, with no model call", async () => {
     summary.mockResolvedValue({ text: SUMMARY, turnsUsed: 1, turnsTotal: 1 });
     fullMarkdown.mockResolvedValue("# Checkout\n\n```sql\nSELECT 1\n```\n");

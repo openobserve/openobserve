@@ -37658,6 +37658,7 @@
       "full": "完整對話",
       "generating": "正在產生摘要…",
       "partial": "已摘要 {total} 輪中最近的 {used} 輪",
+      "partialCut": "已摘要最新一輪的部分內容；該輪內容過長，無法完整納入",
       "disclaimer": "實驗性功能。貼上前請檢查文字。機密會顯示為 [redacted]。",
       "copy": "複製到剪貼簿",
       "copied": "已複製",

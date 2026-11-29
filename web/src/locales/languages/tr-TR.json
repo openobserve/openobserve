@@ -37663,6 +37663,7 @@
       "full": "Tüm konuşma",
       "generating": "Özet oluşturuluyor…",
       "partial": "{total} turdan son {used} tanesi özetlendi",
+      "partialCut": "En yeni turun bir kısmı özetlendi; tamamını eklemek için çok uzun",
       "disclaimer": "Deneysel. Yapıştırmadan önce metni kontrol edin. Gizli bilgiler [redacted] olarak görünür.",
       "copy": "Panoya kopyala",
       "copied": "Kopyalandı",

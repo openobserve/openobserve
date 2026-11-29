@@ -33,10 +33,24 @@ afterEach(() => {
 });
 
 describe("handoffSummary", () => {
+  it("says when the server cut the newest turn to fit", async () => {
+    summary.mockReturnValue(
+      Promise.resolve({
+        data: { text: "x", turns_used: 1, turns_total: 1, truncated: true },
+      }) as ReturnType<typeof aiChatHandoff.summary>,
+    );
+    await expect(handoffSummary("org", "s1", "t-cut")).resolves.toMatchObject({ truncated: true });
+  });
+
   it("asks the server once per chat and newest answer, and redacts what comes back", async () => {
     summary.mockReturnValue(answer("use token=abc123 to call"));
     const first = await handoffSummary("org", "s1", "t1");
-    expect(first).toEqual({ text: "use token=[redacted] to call", turnsUsed: 2, turnsTotal: 5 });
+    expect(first).toEqual({
+      text: "use token=[redacted] to call",
+      turnsUsed: 2,
+      turnsTotal: 5,
+      truncated: false,
+    });
     expect(cachedHandoffSummary("org", "s1", "t1")).toBe(true);
     await expect(handoffSummary("org", "s1", "t1")).resolves.toBe(first);
     expect(summary).toHaveBeenCalledTimes(1);
