@@ -346,6 +346,43 @@ describe("TracesGroupsTable", () => {
     return wrapper;
   };
 
+  const keyboardMenuOn = async (wrapper: any, testId: string) => {
+    const tr = document.createElement("tr");
+    tr.setAttribute("data-test", testId);
+    wrapper.find(".contents").element.appendChild(tr);
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    tr.dispatchEvent(event);
+    await flushPromises();
+    return event;
+  };
+
+  it("opens the menu for a focused row from the keyboard (Shift+F10)", async () => {
+    respond([hit("cart", 200, 10), hit("checkout", 100, 0)], []);
+    const wrapper = await mountTable({ request: request({ textKey: true }) });
+    const event = await keyboardMenuOn(wrapper, "o2-table-row-1");
+    expect(event.defaultPrevented).toBe(false);
+    await wrapper.find('[data-test="traces-groups-context-include-term"]').trigger("click");
+    expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name = 'checkout'");
+  });
+
+  it("opens no keyboard menu on a kept row while the groups reload", async () => {
+    respond([hit("cart", 200, 10)], []);
+    const wrapper = await mountTable({ request: request({ textKey: true }) });
+    mockSearch.mockReturnValueOnce(new Promise(() => {}));
+    await wrapper.setProps({ request: request({ textKey: true, runId: 2 }) });
+    const event = await keyboardMenuOn(wrapper, "o2-table-row-0");
+    expect(event.defaultPrevented).toBe(true);
+    expect(wrapper.find('[data-test="traces-groups-context-include-term"]').exists()).toBe(false);
+  });
+
+  it("still suppresses the menu outside a row or a data cell", async () => {
+    respond([hit("cart", 200, 10)], []);
+    const wrapper = await mountTable({ request: request({ textKey: true }) });
+    const event = await keyboardMenuOn(wrapper, "something-else");
+    expect(event.defaultPrevented).toBe(true);
+    expect(wrapper.find('[data-test="traces-groups-context-include-term"]').exists()).toBe(false);
+  });
+
   it("right-click Include term filters and stays in Groups", async () => {
     const wrapper = await openMenu("cart");
     await wrapper.find('[data-test="traces-groups-context-include-term"]').trigger("click");

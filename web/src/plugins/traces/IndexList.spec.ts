@@ -279,6 +279,7 @@ function mountIndexList(props: Record<string, unknown> = {}) {
             "showQuickMode",
             "showVisibilityToggle",
             "showGroupBy",
+            "showFilterIcon",
             "grouped",
           ],
           emits: ["group-by"],
@@ -1046,6 +1047,16 @@ describe("IndexList Component", () => {
   describe("value include/exclude in SQL mode", () => {
     afterEach(() => {
       mockSearchObj.meta.sqlMode = false;
+    });
+
+    it("hides the plain field rows' filter plus in SQL mode only", async () => {
+      for (const sqlMode of [true, false]) {
+        mockSearchObj.meta.sqlMode = sqlMode;
+        const w = mountIndexList();
+        await flushPromises();
+        expect(w.findComponent({ name: "FieldRow" }).props("showFilterIcon")).toBe(!sqlMode);
+        w.unmount();
+      }
     });
 
     it("offers the value include/exclude checkboxes without the put-it-in-WHERE hint", async () => {

@@ -378,6 +378,27 @@ describe("FieldRow", () => {
       expect(filterBtn.exists()).toBe(false);
     });
 
+    it("does not render filter button when showFilterIcon is false", () => {
+      const wrapper = createWrapper({
+        field: { ...defaultField, isSchemaField: true, showValues: false },
+        showFilterIcon: false,
+      });
+      const filterBtn = wrapper.find(
+        `[data-test="log-search-index-list-filter-${defaultField.name}-field-btn"]`,
+      );
+      expect(filterBtn.exists()).toBe(false);
+    });
+
+    it("renders filter button by default when showFilterIcon is not passed", () => {
+      const wrapper = createWrapper({
+        field: { ...defaultField, isSchemaField: true, showValues: false },
+      });
+      const filterBtn = wrapper.find(
+        `[data-test="log-search-index-list-filter-${defaultField.name}-field-btn"]`,
+      );
+      expect(filterBtn.exists()).toBe(true);
+    });
+
     it("does not render filter button when field name is the timestamp column", () => {
       const wrapper = createWrapper({
         field: {

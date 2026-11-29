@@ -40,8 +40,12 @@ export interface TracesSqlInfo {
   /** The WITH clause in front of the main SELECT, as typed; empty without one. */
   withClause: string;
   fromSubquery: boolean;
+  /** The outer FROM names a CTE of this statement, not the stream. */
+  fromCte: boolean;
   explain: boolean;
   selectNames: string[];
+  /** Computed select names that read no duration or span time column, so a time name on them is not shown as time. */
+  notDurationNames: string[];
   /** Every select item has a name and none is a star, so the result has exactly `selectNames`. */
   selectExplicit: boolean;
 }
@@ -210,6 +214,9 @@ export const MATCH_ALL_FALLBACK_FIELD = "operation_name";
 
 const FIELD_UNITS: Record<string, string> = { duration: "µs", start_time: "ns", end_time: "ns" };
 
+// A plain column may carry a duration up from a subquery or CTE, so only computed items read none of these.
+const TIME_SOURCE_COLUMNS = new Set(["duration", "start_time", "end_time"]);
+
 // Exact-ns copies the client adds and the server's _timestamp; shown only when the query names them.
 const SHADOW_RESULT_KEYS = new Set(["_start_time_ns", "_end_time_ns", "_timestamp"]);
 
@@ -300,8 +307,17 @@ export function analyzeTracesSql(sql: string, parser: any): TracesSqlInfo {
     qualify: hasTop("qualify"),
     withClause,
     fromSubquery,
+    fromCte:
+      stream !== null &&
+      cteHeads(top, selectIdx).some((head) => head.name.toLowerCase() === stream.toLowerCase()),
     explain,
     selectNames,
+    notDurationNames: selectNamesOf(
+      columns.filter(
+        (col) =>
+          col?.expr?.type !== "column_ref" && !readsAnyColumn(col?.expr, TIME_SOURCE_COLUMNS),
+      ),
+    ),
     selectExplicit: !selectAll && columns.length > 0 && selectNames.length === columns.length,
   };
 }
@@ -378,7 +394,17 @@ export function buildTracesSql(stream: string, filter: string): string {
 
 /** "Add trace_id" only makes sense where trace_id can sit next to the other columns. */
 export function canAddTraceId(info: TracesSqlInfo): boolean {
-  return info.isStatement && !info.groupBy && !info.aggregate && !info.union && !info.distinct;
+  return (
+    info.isStatement &&
+    !info.explain &&
+    !info.groupBy &&
+    !info.aggregate &&
+    !info.union &&
+    !info.distinct &&
+    !info.join &&
+    !info.fromCte &&
+    info.stream !== null
+  );
 }
 
 /** Puts trace_id first in the top-level select list, or returns null for text that is not a SELECT. */
@@ -897,6 +923,16 @@ function selectNamesOf(columns: any[]): string[] {
     if (name && name !== "*") names.push(name);
   }
   return names;
+}
+
+function readsAnyColumn(node: any, columns: Set<string>): boolean {
+  if (!node || typeof node !== "object") return false;
+  if (Array.isArray(node)) return node.some((item) => readsAnyColumn(item, columns));
+  if (node.type === "column_ref") {
+    const ref = typeof node.column === "string" ? node.column : node.column?.expr?.value;
+    if (typeof ref === "string" && columns.has(ref.toLowerCase())) return true;
+  }
+  return Object.values(node).some((value) => readsAnyColumn(value, columns));
 }
 
 function astOf(text: string, parser: any): ParsedSQLResult & Record<string, any> {

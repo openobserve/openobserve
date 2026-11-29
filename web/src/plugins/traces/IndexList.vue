@@ -91,6 +91,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :show-quick-mode="false"
             :show-visibility-toggle="row.enableVisibility"
             :show-group-by="groupByOffered(row)"
+            :show-filter-icon="!searchObj.meta.sqlMode"
             :grouped="groupByOffered(row) && searchObj.meta.groupBy === row.name"
             @add-to-filter="addToFilter(`${row.name}=''`)"
             @toggle-field="toggleField"

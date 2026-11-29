@@ -213,8 +213,9 @@ const { searchObj } = useTraces();
 const { executeQuery, cancelAll } = useLLMStreamQuery();
 
 const PERCENTILES = ["p50", "p95", "p99"] as const;
-// Matches the span list's context menu: a right-click outside a data cell opens no menu.
+// Outside a data cell only a focused row's keyboard menu opens, so a right-click on empty space shows no empty menu.
 const DATA_CELL_SELECTOR = "td[data-test^='o2-table-cell-']";
+const ROW_SELECTOR = "tr[data-test^='o2-table-row-']";
 // Error % turns red from here; lower rates stay neutral so a red cell means something.
 const ERROR_PCT_ALERT = 5;
 
@@ -344,7 +345,13 @@ const onSortChange = (params: { column: string; order: "asc" | "desc" }) => {
 const onTableContextMenu = (event: MouseEvent) => {
   contextRow.value = null;
   const target = event.target;
-  if (!(target instanceof Element) || !target.closest?.(DATA_CELL_SELECTOR)) event.preventDefault();
+  if (!(target instanceof Element)) return event.preventDefault();
+  if (target.closest(DATA_CELL_SELECTOR)) return;
+  // Shift+F10 fires on the focused <tr>, not a cell; its test id holds the row's index in `rows`.
+  const rowTestId = target.closest(ROW_SELECTOR)?.getAttribute("data-test") ?? "";
+  const row = rows.value[Number(rowTestId.slice("o2-table-row-".length))];
+  if (rowTestId && row) contextRow.value = row;
+  else event.preventDefault();
 };
 
 const onContextMenuOpenChange = (open: boolean) => {
