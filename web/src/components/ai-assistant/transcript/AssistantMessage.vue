@@ -269,6 +269,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :readonly="readonly"
       :turn="turn"
       :unavailable="unavailableClaims"
+      :in-pane="inPane"
     >
       <template #line-end>
         <div
@@ -430,6 +431,7 @@ import {
   DEFAULT_AGENT,
   agentName,
   assistantEvidenceHostKey,
+  assistantWalkthroughKey,
   claimNumbers,
   fenceQuery,
   rebuildMarkdownTarget,
@@ -491,6 +493,8 @@ const { t } = useI18nTyped();
 const router = useRouter();
 
 const evidence = props.readonly ? null : inject(assistantEvidenceHostKey, null);
+// The full page lists the steps in its walkthrough pane; side and floating keep the line (D5).
+const inPane = !props.readonly && !!inject(assistantWalkthroughKey, null);
 
 const renderMarkdown = useRenderedMarkdown();
 

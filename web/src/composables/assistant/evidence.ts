@@ -81,6 +81,11 @@ export interface FooterUsage {
 /** A tool result cut to what the trail shows: the first rows, counts and CLI output. */
 export interface StepResult {
   hits?: Record<string, string>[];
+  /** A listing tool's first rows, in the column order its preview names. */
+  items?: Record<string, string>[];
+  columns?: string[];
+  /** An object read's scalar fields, in order. */
+  fields?: [string, string][];
   total?: number;
   took?: number;
   scannedBytes?: number;
@@ -137,6 +142,8 @@ export interface StepFacts {
   command: string | null;
   /** An `update_memory` call's own one-line outcome, which the trail shows as is. */
   memory?: MemoryLine | null;
+  /** The resource a read or write named, as the reducer routed it; null when it named none. */
+  link: NavigationAction | null;
 }
 
 /** A fence of the answer as a runnable query. */
@@ -151,6 +158,8 @@ export const MAX_HIT_ROWS = 10;
 export const MAX_RESULT_ROWS = 50;
 
 const MAX_HIT_COLUMNS = 20;
+
+const MAX_PREVIEW_FIELDS = 12;
 
 const MAX_CELL_CHARS = 500;
 
@@ -224,6 +233,13 @@ export function boundedResult(raw: unknown): StepResult | undefined {
   const source = raw as Record<string, unknown>;
   const out: StepResult = {};
   if (Array.isArray(source.hits)) out.hits = source.hits.slice(0, MAX_HIT_ROWS).map(boundedRow);
+  if (Array.isArray(source.items)) out.items = source.items.slice(0, MAX_HIT_ROWS).map(boundedRow);
+  if (Array.isArray(source.columns))
+    out.columns = source.columns
+      .filter((column): column is string => typeof column === "string")
+      .slice(0, MAX_HIT_COLUMNS)
+      .map((column) => column.slice(0, 100));
+  if (Array.isArray(source.fields)) out.fields = boundedFields(source.fields);
   const total = finite(source.total);
   if (total !== null) out.total = total;
   const took = finite(source.took);
@@ -241,6 +257,17 @@ export function boundedResult(raw: unknown): StepResult | undefined {
   if (exit !== null) out.exitCode = exit;
   if (source.truncated === true || (stdout?.length ?? 0) > MAX_OUTPUT_CHARS) out.truncated = true;
   return Object.keys(out).length ? out : undefined;
+}
+
+// Each field is a `[name, value]` pair; anything else on the wire is dropped.
+function boundedFields(raw: unknown[]): [string, string][] {
+  return raw
+    .filter(
+      (pair): pair is [string, unknown] =>
+        Array.isArray(pair) && pair.length === 2 && typeof pair[0] === "string",
+    )
+    .slice(0, MAX_PREVIEW_FIELDS)
+    .map(([key, value]) => [key.slice(0, 100), cellText(value)]);
 }
 
 /** One result row as display strings, at most 20 columns of 500 characters. */
@@ -625,6 +652,10 @@ function stepFacts(block: ContentBlock, n: number, org: string): StepFacts {
     result,
     command: kind === "cli" ? (text(args.command) ?? null) : null,
     memory: tool === "update_memory" && !failed ? memoryLine(block.resultMessage) : null,
+    link:
+      block.navigationAction?.action === "navigate_direct" && isFirstPartyTool(tool)
+        ? block.navigationAction
+        : null,
   };
 }
 

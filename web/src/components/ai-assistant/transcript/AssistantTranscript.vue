@@ -130,6 +130,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :turn="views.get(turn.turnId)"
             :agent="turnAgent(turn)"
           >
+            <template v-if="walkthrough && chipShown(turn)" #status>
+              <div class="flex min-w-0" :data-status-row="statusShown(turn) ? '' : undefined">
+                <AssistantWalkthroughChip
+                  :open="walkthrough.turnId.value === turn.turnId"
+                  :live="statusShown(turn) ? liveStatus(turn) : null"
+                  @toggle="walkthrough.toggle(turn.turnId)"
+                />
+              </div>
+            </template>
             <template v-if="turn.version.count > 1 && !answerActionsFor(turn)" #versions>
               <AssistantVersionPicker
                 :current="turn.version.current"
@@ -190,7 +199,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </template>
           </AssistantMessage>
           <!-- The live line closes the turn, so an answered record never sits under it (A3) -->
-          <div v-if="statusShown(turn)" data-status-row>
+          <div v-if="statusShown(turn) && !walkthrough" data-status-row>
             <AssistantTurnStatus
               variant="block"
               :turn="session!.turn"
@@ -382,6 +391,9 @@ import AssistantTurnOutcome, {
   type OutcomeAction,
 } from "@/components/ai-assistant/turn/AssistantTurnOutcome.vue";
 import AssistantTurnStatus from "@/components/ai-assistant/turn/AssistantTurnStatus.vue";
+import AssistantWalkthroughChip, {
+  type WalkthroughLiveStatus,
+} from "@/components/ai-assistant/evidence/AssistantWalkthroughChip.vue";
 import {
   ERROR_LEDGER,
   agentName,
@@ -391,6 +403,7 @@ import {
   assistantEvidenceHostKey,
   assistantSessionSourceKey,
   assistantTranscriptHostKey,
+  assistantWalkthroughKey,
   isStaleAnswer,
   manualRouteOf,
   outcomeError,
@@ -460,6 +473,7 @@ const { product } = useAssistantName();
 const source = inject(assistantSessionSourceKey, null);
 const live = props.readonly || props.messages ? null : inject(assistantTranscriptHostKey, null);
 const evidence = live ? inject(assistantEvidenceHostKey, null) : null;
+const walkthrough = live ? inject(assistantWalkthroughKey, null) : null;
 
 // Before the first frame the running turn has no answer yet; its live line still sits where the answer will grow.
 const pendingAnswer: ChatMessage = { role: "assistant", content: raw(""), contentBlocks: [] };
@@ -613,6 +627,25 @@ function statusShown(turn: TranscriptTurn): boolean {
     !current.pendingApproval &&
     current.turnMeta.ownedByThisTab
   );
+}
+
+// The chip stands for the answer's steps, so an answer without any shows none until it runs.
+function chipShown(turn: TranscriptTurn): boolean {
+  return statusShown(turn) || (!turn.live && stepCountOf(turn) > 0);
+}
+
+function stepCountOf(turn: TranscriptTurn): number {
+  return stepsOf(turn.answer, "").length;
+}
+
+function liveStatus(turn: TranscriptTurn): WalkthroughLiveStatus {
+  const current = session.value!;
+  return {
+    turn: current.turn,
+    meta: current.turnMeta,
+    ownedByThisTab: current.turnMeta.ownedByThisTab,
+    answer: turn.answer,
+  };
 }
 
 function turnName(turn: TranscriptTurn): I18nText {
@@ -908,6 +941,33 @@ watch(
   },
 );
 
+// The pane reads its answer from here, so it shows what this transcript shows, version and all.
+watch(
+  () => {
+    const id = walkthrough?.turnId.value;
+    const turn = id ? turns.value.find((candidate) => candidate.turnId === id) : null;
+    return turn
+      ? {
+          message: turn.answer ?? pendingAnswer,
+          turn: views.value.get(turn.turnId) ?? null,
+          live: turn.live,
+        }
+      : null;
+  },
+  (entry) => {
+    if (walkthrough) walkthrough.entry.value = entry;
+  },
+  { immediate: true },
+);
+
+// An open pane follows the answer that starts running; a closed one stays closed.
+watch(
+  () => turns.value.find((turn) => turn.live)?.turnId ?? null,
+  (id) => {
+    if (id) walkthrough?.follow(id);
+  },
+);
+
 onMounted(() => {
   observeStatusRow();
   observeLatestAnswer();
@@ -916,6 +976,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   observer?.disconnect();
   answerObserver?.disconnect();
+  if (walkthrough) walkthrough.entry.value = null;
 });
 
 defineExpose({ jumpToLatest: scroll.jumpToLatest, focusLatestAnswer, root });

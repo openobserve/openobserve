@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <component
-    :is="variant === 'card' ? OCard : 'div'"
+    :is="variant === 'card' ? OCard : variant === 'chip' ? 'span' : 'div'"
     v-if="status"
     aria-live="off"
     data-test="assistant-turn-status"
@@ -26,12 +26,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :class="[
       'flex min-w-0 gap-2 text-xs',
       variant === 'card' ? 'flex-col p-3' : 'items-center',
-      status.tone === 'warning' ? 'text-status-warning-text' : 'text-text-secondary',
+      status.tone === 'warning'
+        ? 'text-status-warning-text'
+        : variant === 'chip'
+          ? 'text-inherit'
+          : 'text-text-secondary',
     ]"
   >
-    <div class="flex min-w-0 flex-1 items-center gap-2">
+    <component
+      :is="variant === 'chip' ? 'span' : 'div'"
+      class="flex min-w-0 flex-1 items-center gap-2"
+    >
       <span
-        class="flex w-5 shrink-0 items-center justify-center motion-reduce:**:animate-none"
+        :class="[
+          'flex shrink-0 items-center justify-center motion-reduce:**:animate-none',
+          variant === 'chip' ? 'w-3.5' : 'w-5',
+        ]"
         aria-hidden="true"
       >
         <OIcon v-if="glyph" :name="glyph" size="xs" data-test="assistant-turn-status-glyph" />
@@ -47,9 +57,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="assistant-turn-status-elapsed"
         ><span aria-hidden="true">· </span>{{ status.elapsed }}</OText
       >
-    </div>
+    </component>
     <OButton
-      v-if="variant !== 'block' && stoppable"
+      v-if="variant !== 'block' && variant !== 'chip' && stoppable"
       :variant="status.tone === 'warning' ? 'secondary' : 'outline'"
       size="sm"
       :disabled="turn.state === 'stopping'"
@@ -70,8 +80,8 @@ import type { I18nText } from "@/types/i18n";
 export interface AssistantTurnStatusProps {
   turn: TurnState;
   meta: TurnMeta;
-  /** `block` under the running message (no Stop: the composer owns it); `line` the helper, `card` the RCA drawer. */
-  variant: "block" | "line" | "card";
+  /** `block` under the running message (no Stop: the composer owns it); `line` the helper, `card` the RCA drawer; `chip` inside the full page's walkthrough chip. */
+  variant: "block" | "line" | "card" | "chip";
   ownedByThisTab: boolean;
   /** The running answer; its steps give the line its step number and result count. */
   answer?: ChatMessage | null;

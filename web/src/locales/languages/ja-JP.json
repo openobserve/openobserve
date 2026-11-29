@@ -38411,6 +38411,23 @@
       "copied": "コピーしました",
       "copyManually": "コピーできませんでした。テキストを選択して {keys} を押してください。",
       "unsaved": "要約できるのは保存済みのチャットのみです。代わりに「会話全体」を選んでください。"
+    },
+    "walkthrough": {
+      "show": "エージェントの手順を表示",
+      "hide": "エージェントの手順を非表示",
+      "title": "エージェントの手順",
+      "close": "エージェントの手順を閉じる",
+      "results": "結果",
+      "items": "{count} 件 | {count} 件",
+      "showAll": "{count} 件すべて表示",
+      "openStreams": "ストリームで開く",
+      "openAlert": "アラートを開く",
+      "openDashboard": "ダッシュボードを開く",
+      "openIncident": "インシデントを開く",
+      "alert": "アラート",
+      "dashboard": "ダッシュボード",
+      "incident": "インシデント",
+      "details": "詳細"
     }
   },
   "llmObservability": {

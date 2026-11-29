@@ -38411,6 +38411,23 @@
       "copied": "Kopiert",
       "copyManually": "Kopieren nicht möglich. Markieren Sie den Text und drücken Sie {keys}.",
       "unsaved": "Nur gespeicherte Chats können zusammengefasst werden. Wählen Sie stattdessen Gesamte Unterhaltung."
+    },
+    "walkthrough": {
+      "show": "Agentenschritte anzeigen",
+      "hide": "Agentenschritte ausblenden",
+      "title": "Agentenschritte",
+      "close": "Agentenschritte schließen",
+      "results": "Ergebnisse",
+      "items": "{count} Eintrag | {count} Einträge",
+      "showAll": "Alle {count} anzeigen",
+      "openStreams": "In Streams öffnen",
+      "openAlert": "Alarm öffnen",
+      "openDashboard": "Dashboard öffnen",
+      "openIncident": "Vorfall öffnen",
+      "alert": "Alarm",
+      "dashboard": "Dashboard",
+      "incident": "Vorfall",
+      "details": "Details"
     }
   },
   "llmObservability": {

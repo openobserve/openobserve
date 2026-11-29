@@ -85,6 +85,12 @@ describe("AssistantQueriesGroup", () => {
     return { wrapper, ...evidence };
   };
 
+  it("leaves the steps to the walkthrough pane in the full page, keeping the line's actions", () => {
+    const { wrapper } = mountGroup([query("a", "default")], { inPane: true });
+    expect(wrapper.find('[data-test="assistant-queries-line"]').exists()).toBe(false);
+    expect(wrapper.get('[data-test="assistant-queries-group"]').attributes("role")).toBeUndefined();
+  });
+
   it("shows one closed line counting the queries, their window only inside the open trail", async () => {
     const { wrapper } = mountGroup([query("a", "default"), query("b", "default")]);
     const line = wrapper.get('[data-test="assistant-queries-line"]');

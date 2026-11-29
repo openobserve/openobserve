@@ -38411,6 +38411,23 @@
       "copied": "Copiado",
       "copyManually": "Não foi possível copiar. Selecione o texto e prima {keys}.",
       "unsaved": "Só é possível resumir conversas guardadas. Escolha Conversa completa."
+    },
+    "walkthrough": {
+      "show": "Mostrar passos do agente",
+      "hide": "Ocultar passos do agente",
+      "title": "Passos do agente",
+      "close": "Fechar passos do agente",
+      "results": "Resultados",
+      "items": "{count} item | {count} itens",
+      "showAll": "Mostrar todos ({count})",
+      "openStreams": "Abrir em Streams",
+      "openAlert": "Abrir alerta",
+      "openDashboard": "Abrir painel",
+      "openIncident": "Abrir incidente",
+      "alert": "Alerta",
+      "dashboard": "Painel",
+      "incident": "Incidente",
+      "details": "Detalhes"
     }
   },
   "llmObservability": {
