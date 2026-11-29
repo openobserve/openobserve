@@ -144,7 +144,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
       <template #cell-name="{ row }">
         <span class="flex min-w-0 items-center gap-1">
-          <OTruncatedText class="block">{{ raw(row.name) }}</OTruncatedText>
+          <ONameLinkCell
+            class="min-w-0 truncate"
+            :to="canEdit ? () => openForm('edit', row.id) : undefined"
+            :data-test="`ai-toolset-${row.name}-name`"
+            >{{ raw(row.name) }}</ONameLinkCell
+          >
           <EditorDraftDot
             v-if="toolsetDrafts.ids.has(row.id)"
             :saved-at="toolsetDrafts.savedAt(row.id)"
@@ -232,8 +237,8 @@ import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import { COL, type OTableColumnDef, type OTableRowAction } from "@/lib/core/Table/OTable.types";
+import ONameLinkCell from "@/lib/core/Table/cells/ONameLinkCell.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
-import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";

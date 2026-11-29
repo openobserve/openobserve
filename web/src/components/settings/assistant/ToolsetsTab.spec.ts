@@ -303,6 +303,19 @@ describe("ToolsetsTab", () => {
     );
     expect(w.find('[data-test="ai-toolsets-add-btn"]').exists()).toBe(false);
     expect(w.find('[data-test="o2-table-row-actions"]').exists()).toBe(false);
+    const name = w.get('[data-test="ai-toolset-pagerduty-name"]');
+    expect(name.element.tagName).toBe("SPAN");
+    expect(name.text()).toBe("pagerduty");
+  });
+
+  it("opens the edit form from the toolset name, as the Edit row action does", async () => {
+    const { w, router } = await mountTab();
+    wrapper = w;
+    const name = w.get('[data-test="ai-toolset-pagerduty-name"]');
+    expect(name.element.tagName).toBe("BUTTON");
+    await name.trigger("click");
+    await settle();
+    expect(router.currentRoute.value.query).toMatchObject({ action: "edit", id: ROWS[0].id });
   });
 
   it("names the icon-only refresh button on a phone and keeps the kind tag neutral", async () => {
