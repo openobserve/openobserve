@@ -166,8 +166,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ t("aiToolset.presetNote") }}
       </p>
-      <!-- ponytail: max-h-130 fits the column and group headers plus eight min-h-13 rows; a row with a note line is taller. -->
-      <div class="max-h-130 overflow-x-hidden overflow-y-auto" data-test="ai-toolset-tools-grid">
+      <!-- ponytail: h-130 is fixed so no filter moves the page; it fits the column and group headers plus eight min-h-13 rows; a row with a note line is taller. -->
+      <div class="h-130 overflow-x-hidden overflow-y-auto" data-test="ai-toolset-tools-grid">
         <div
           class="bg-surface-subtle border-border-default text-text-secondary sticky top-0 z-10 flex items-end gap-3 border-b px-3 py-2 text-xs"
           data-test="ai-toolset-tools-columns"
@@ -177,8 +177,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
           <div class="flex shrink-0 gap-2">
             <div v-for="col in columns" :key="col.level" :class="CELL" class="text-center">
-              <div class="text-text-heading font-semibold">{{ col.label }}</div>
-              <div class="max-md:hidden">{{ col.hint }}</div>
+              <OTooltip v-if="col.tip" :content="col.tip">
+                <div
+                  class="text-text-heading font-semibold"
+                  data-test="ai-toolset-tools-col-everywhere"
+                >
+                  {{ col.label }}
+                </div>
+              </OTooltip>
+              <div v-else class="text-text-heading font-semibold">{{ col.label }}</div>
+              <div class="whitespace-nowrap max-md:hidden">{{ col.hint }}</div>
             </div>
           </div>
         </div>
@@ -222,50 +230,35 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </div>
                 <div class="text-text-secondary text-xs">{{ group.help }}</div>
               </div>
-              <ORadioGroup
-                :model-value="group.level"
-                orientation="horizontal"
-                :label="t('aiToolset.setAll', { group: group.title })"
-                class="shrink-0"
-                data-test="ai-toolset-group-levels"
-                @update:model-value="(v) => setGroup(group, v as Choice)"
-              >
-                <!-- The caption sits under the radio so it stays in line with the row radios. -->
-                <div
+              <ODropdown align="end">
+                <template #trigger>
+                  <OButton
+                    variant="outline"
+                    size="sm-action"
+                    icon-right="expand-more"
+                    class="shrink-0"
+                    :data-test="`ai-toolset-group-${group.id}-set-all`"
+                  >
+                    {{ t("aiToolset.setAll") }}
+                  </OButton>
+                </template>
+                <OTooltip
                   v-for="c in group.cells"
                   :key="c.key"
-                  :class="CELL"
-                  class="flex flex-col items-center gap-0.5"
+                  :content="c.reason"
+                  :disabled="!c.reason"
                 >
-                  <template v-if="c.level">
-                    <OTooltip :content="c.reason" :disabled="!c.reason">
-                      <span
-                        class="-me-2 inline-flex"
-                        :data-test="c.reason ? 'ai-toolset-level-reason' : undefined"
-                      >
-                        <ORadio
-                          :value="c.level"
-                          size="sm"
-                          :disabled="c.disabled"
-                          data-test="ai-toolset-group-level"
-                          :data-test-value="c.level"
-                        >
-                          <template #label>
-                            <span class="sr-only">{{ c.label }}</span>
-                          </template>
-                        </ORadio>
-                      </span>
-                    </OTooltip>
-                    <span
-                      class="text-text-secondary text-2xs"
-                      aria-hidden="true"
-                      data-test="ai-toolset-group-level-caption"
+                  <span class="block" :data-test="c.reason ? 'ai-toolset-level-reason' : undefined">
+                    <ODropdownItem
+                      :disabled="c.disabled"
+                      :data-test="`ai-toolset-group-${group.id}-set-all-${c.level}`"
+                      @select="setGroup(group, c.level)"
                     >
-                      {{ t("aiToolset.setAllShort") }}
-                    </span>
-                  </template>
-                </div>
-              </ORadioGroup>
+                      {{ c.label }}
+                    </ODropdownItem>
+                  </span>
+                </OTooltip>
+              </ODropdown>
             </div>
             <div
               v-for="row in group.shown"
@@ -340,7 +333,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </section>
           <div
             v-if="!shownGroups.length"
-            class="text-text-secondary px-3 py-3 text-xs"
+            class="text-text-secondary flex h-100 items-center justify-center px-3 text-center text-xs"
             data-test="ai-toolset-tools-empty"
           >
             {{
@@ -379,6 +372,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
+import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
@@ -446,8 +441,6 @@ interface Group {
   rows: Row[];
   shown: Row[];
   on: number;
-  /** The level every row shares, or "mixed", which no radio carries. */
-  level: Choice | "mixed";
   cells: Cell[];
 }
 
@@ -510,6 +503,7 @@ const columns = computed(() => [
     level: "everywhere",
     label: t("aiToolset.levelEverywhere"),
     hint: t("aiToolset.levelEverywhereHint"),
+    tip: t("aiToolset.levelEverywhereTip"),
   },
 ]);
 
@@ -673,7 +667,6 @@ const groups = computed<Group[]>(() => {
     rows: Row[],
     cells: Cell[],
   ): Group => {
-    const levels = new Set(rows.map((row) => row.level));
     return {
       id,
       title,
@@ -681,7 +674,6 @@ const groups = computed<Group[]>(() => {
       rows,
       shown: rows.filter(matches),
       on: rows.filter((row) => row.level !== "off").length,
-      level: levels.size === 1 ? rows[0].level : "mixed",
       cells,
     };
   };
