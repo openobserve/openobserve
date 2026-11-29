@@ -15,7 +15,7 @@
 
 //! A prompt for a coding agent, summarised from one of the caller's chats.
 
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use axum::{
     Json,
@@ -93,7 +93,9 @@ impl Summary<'_> {
         );
         charge.charge().await.map_err(IntoResponse::into_response)?;
         let request = QueryRequest::new(transcript, serde_json::json!({"org_id": self.org_id}));
-        let call = client.query(HANDOFF_AGENT_TYPE, request, self.auth);
+        let headers = trace_headers(&trace_id);
+        let call =
+            client.query_with_headers(HANDOFF_AGENT_TYPE, request, self.auth, Some(&headers));
         let reply = match tokio::time::timeout(SUMMARY_TIMEOUT, call).await {
             Ok(Ok(reply)) => reply,
             Ok(Err(e)) => {
@@ -115,8 +117,17 @@ impl Summary<'_> {
                 .into_response());
             }
         };
+        let Some(text) = summary_text(&reply.response) else {
+            log::warn!(
+                "[AI-CHAT] handoff summary of {}/{} came back empty",
+                self.org_id,
+                self.session_id
+            );
+            charge.refund().await;
+            return Err(empty_summary());
+        };
         charge.settle();
-        Ok(redact_secrets(&scrub_model_names(reply.response.trim())))
+        Ok(text)
     }
 }
 
@@ -201,7 +212,7 @@ pub async fn handoff_summary(
         Ok(turns) => turns,
         Err(e) => return cut_error_response(e),
     };
-    let transcript = handoff_transcript(&mut turns, HANDOFF_INPUT_CHARS);
+    let transcript = handoff_transcript(&mut turns, &org_id, HANDOFF_INPUT_CHARS);
     let summary = Summary {
         org_id: &org_id,
         session_id: &row.session_id,
@@ -245,6 +256,27 @@ async fn read_request(in_req: axum::extract::Request) -> Result<HandoffSummaryRe
     Ok(req)
 }
 
+/// The reply as the user may see it; `None` when nothing is left to copy.
+fn summary_text(reply: &str) -> Option<String> {
+    let text = redact_secrets(&scrub_model_names(reply.trim()));
+    (!text.trim().is_empty()).then_some(text)
+}
+
+fn empty_summary() -> Response {
+    AiErrorEnvelope::new(
+        AiErrorCode::AgentUnavailable,
+        "The summary came back empty; please retry",
+    )
+    .status(StatusCode::BAD_GATEWAY)
+    .into_response()
+}
+
+// The charge's trace id, so the agent's spans join the trace the credit was billed under.
+fn trace_headers(trace_id: &str) -> HashMap<String, String> {
+    let traceparent = format!("00-{trace_id}-{}-01", config::ider::generate_span_id());
+    HashMap::from([("traceparent".to_string(), traceparent)])
+}
+
 fn turn_busy(running: String) -> Response {
     AiErrorEnvelope::new(
         AiErrorCode::TurnBusy,
@@ -263,5 +295,29 @@ mod tests {
     fn a_running_answer_is_a_409_turn_busy() {
         let resp = turn_busy("t1".into());
         assert_eq!(resp.status(), StatusCode::CONFLICT);
+    }
+
+    #[test]
+    fn an_empty_reply_is_no_summary() {
+        assert_eq!(summary_text(" \n\t "), None);
+        assert_eq!(summary_text(""), None);
+        assert_eq!(
+            summary_text("  fix token=abc123\n").as_deref(),
+            Some("fix token=[redacted]")
+        );
+        assert_eq!(empty_summary().status(), StatusCode::BAD_GATEWAY);
+    }
+
+    #[test]
+    fn the_charge_trace_rides_on_the_traceparent() {
+        let trace_id = config::ider::generate_trace_id();
+        let headers = trace_headers(&trace_id);
+        let parts: Vec<&str> = headers["traceparent"].split('-').collect();
+        assert_eq!(parts.len(), 4);
+        assert_eq!(
+            (parts[0], parts[1], parts[3]),
+            ("00", trace_id.as_str(), "01")
+        );
+        assert_eq!(parts[2].len(), 16);
     }
 }

@@ -422,6 +422,16 @@ describe("AssistantThreadHeader", () => {
     expect(dialog.props()).toMatchObject({ open: true, sid, turnId: "srv-1" });
   });
 
+  it("opens Copy for coding agent as unsaved when the newest answer has no server turn", async () => {
+    const { wrapper, store, sid } = await setup();
+    store.state.sessions[sid].messages.push({ role: "assistant", content: raw("a"), turnId: "t1" });
+    await flushPromises();
+    await wrapper.get('[data-test="assistant-thread-menu-copy-for-agent"]').trigger("click");
+    await flushPromises();
+    const dialog = wrapper.findComponent({ name: "AssistantHandoffDialog" });
+    expect(dialog.props()).toMatchObject({ open: true, sid, turnId: null });
+  });
+
   it("keeps Copy for coding agent unavailable while an answer runs", async () => {
     const { wrapper, store, sid } = await setup();
     store.state.sessions[sid].turn = { ...store.state.sessions[sid].turn, state: "streaming" };
