@@ -121,6 +121,30 @@ describe("chatMarkdown withQueries", () => {
     expect(md).not.toContain("abc.def.ghi-123");
     expect(md).toContain("[redacted]");
   });
+
+  it("puts each turn's queries under that turn's answer when a turn has no user text", () => {
+    const step = (callId: string, sql: string, answer: string) => [
+      { type: "tool_call", tool: "SearchSQL", context: { sql }, call_id: callId },
+      { type: "tool_result", tool: "SearchSQL", success: true, call_id: callId },
+      { type: "message_delta", content: answer },
+      { type: "complete" },
+    ];
+    const turns = [
+      ...structuredClone(toolRedaction.turns),
+      { turn_id: "t-cont", created: 1772418720000000, frames: step("c2", "SELECT 2", "a2") },
+      {
+        turn_id: "t-3",
+        created: 1772418780000000,
+        user: { text: "q3" },
+        frames: step("c3", "SELECT 3", "a3"),
+      },
+    ];
+    const md = chatMarkdown(source(turns), ctx, { withQueries: true });
+    expect(md.split("FROM checkout WHERE level='error'").length).toBe(2);
+    expect(md.indexOf("SELECT 2")).toBeLessThan(md.indexOf("a2"));
+    expect(md.indexOf("a2")).toBeLessThan(md.indexOf("q3"));
+    expect(md.indexOf("q3")).toBeLessThan(md.indexOf("SELECT 3"));
+  });
 });
 
 describe("chatJson", () => {

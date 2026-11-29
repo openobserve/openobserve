@@ -30,13 +30,17 @@ export function handoffSummary(org: string, sid: string, turnId: string): Promis
   const key = JSON.stringify([org, sid, turnId]);
   const cached = summaries.get(key);
   if (cached) return cached;
-  const pending = aiChatHandoff.summary(org, sid, turnId).then(({ data }) => fromResponse(data));
+  const pending = aiChatHandoff.summary(org, sid, turnId).then(({ data }) => {
+    const summary = fromResponse(data);
+    if (!summary.text.trim()) throw new Error("The summary came back empty");
+    return summary;
+  });
   summaries.set(key, pending);
   pending.catch(() => summaries.delete(key));
   return pending;
 }
 
-/** The cached summary, if this tab already has it, so a reopened dialog shows it at once. */
+/** Whether this tab holds a summary for that answer, settled or still being asked for. */
 export function cachedHandoffSummary(org: string, sid: string, turnId: string): boolean {
   return summaries.has(JSON.stringify([org, sid, turnId]));
 }
