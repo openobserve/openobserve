@@ -201,4 +201,91 @@ describe("AiMemoryEditor", () => {
     expect(w.find('[data-test="ai-memory-view"]').text()).toBe("old");
     expect(text(w).exists()).toBe(false);
   });
+  describe("compact (chat popover)", () => {
+    const user = { target: { scope: "user" }, title: "My notes", compact: true };
+
+    it("hides the revision and counter while empty, keeps Save as an enabled outline button", async () => {
+      vi.mocked(aiMemory.get).mockResolvedValue({
+        data: memory({ scope: "user", content: "", rev: 0 }),
+      } as any);
+      const w = await mountEditor(user);
+      expect(w.find('[data-test="ai-memory-rev"]').exists()).toBe(false);
+      expect(w.find('[data-test="ai-memory-saved-at"]').exists()).toBe(false);
+      expect(w.find('[data-test="ai-memory-size"]').classes()).toContain("invisible");
+      expect(w.find('[data-test="ai-memory-save"]').exists()).toBe(true);
+      expect(w.find('[data-test="ai-memory-description"]').text()).toBe(
+        "Only you see these. The AI reads them in every chat you start.",
+      );
+      const footer = w.find('[data-test="ai-memory-save"]').element.parentElement!;
+      expect(footer.classList.contains("justify-between")).toBe(true);
+      expect(footer.querySelector('[data-test="ai-memory-user-switch"]')).not.toBeNull();
+      expect(w.text()).toContain("AI can edit");
+      await text(w).setValue("hello");
+      await flushPromises();
+      const save = w.find('[data-test="ai-memory-save"]');
+      expect(save.exists()).toBe(true);
+      expect(save.attributes("disabled")).toBeUndefined();
+    });
+
+    it("shows Saved time from updated_at and the counter at 80% of the limit", async () => {
+      vi.mocked(aiMemory.get).mockResolvedValue({
+        data: memory({ scope: "user", max_bytes: 10, updated_at: Date.now() * 1000 }),
+      } as any);
+      const w = await mountEditor(user);
+      expect(w.find('[data-test="ai-memory-saved-at"]').text()).toContain("Saved");
+      await text(w).setValue("123456789");
+      await flushPromises();
+      expect(w.find('[data-test="ai-memory-size"]').classes()).not.toContain("invisible");
+    });
+
+    it("describes org memory", async () => {
+      const w = await mountEditor({ readonly: true, compact: true });
+      expect(w.find('[data-test="ai-memory-description"]').text()).toBe(
+        "Everyone in this org shares these. The AI reads them in every chat.",
+      );
+    });
+    it("shows long text in a fixed-height wrapping scroll box with no toggle", async () => {
+      const long = `${"line\n".repeat(40)}${"x".repeat(300)}`;
+      vi.mocked(aiMemory.get).mockResolvedValue({ data: memory({ content: long }) } as any);
+      const w = await mountEditor({ readonly: true, compact: true });
+      const view = w.find('[data-test="ai-memory-view"]');
+      expect(view.classes()).toEqual(
+        expect.arrayContaining(["whitespace-pre-wrap", "break-words"]),
+      );
+      const box = view.element.parentElement!;
+      ["h-28", "overflow-y-auto", "overflow-x-hidden"].forEach((c) =>
+        expect(box.classList.contains(c)).toBe(true),
+      );
+      expect(w.find('[data-test="ai-memory-toggle"]').exists()).toBe(false);
+    });
+
+    it("keeps the same fixed box for short and empty text", async () => {
+      const w = await mountEditor({ readonly: true, compact: true });
+      expect(w.find('[data-test="ai-memory-view"]').element.parentElement!.classList).toContain(
+        "h-28",
+      );
+      vi.mocked(aiMemory.get).mockResolvedValue({ data: memory({ content: "", rev: 0 }) } as any);
+      const e = await mountEditor({ readonly: true, compact: true });
+      expect(e.find('[data-test="ai-memory-view"]').element.parentElement!.classList).toContain(
+        "h-28",
+      );
+    });
+
+    it("shows the saved time inline after the title with a separator", async () => {
+      vi.mocked(aiMemory.get).mockResolvedValue({
+        data: memory({ updated_at: Date.now() * 1000 }),
+      } as any);
+      const w = await mountEditor({ readonly: true, compact: true });
+      expect(w.find('[data-test="ai-memory-saved-at"]').text()).toMatch(/^· Saved/);
+    });
+
+    it("lets the notes textarea wrap a long unbroken token", async () => {
+      vi.mocked(aiMemory.get).mockResolvedValue({
+        data: memory({ scope: "user", content: "y".repeat(300) }),
+      } as any);
+      const w = await mountEditor(user);
+      expect((text(w).element as HTMLTextAreaElement).value).toHaveLength(300);
+      expect(w.classes()).toContain("min-w-0");
+    });
+  });
 });

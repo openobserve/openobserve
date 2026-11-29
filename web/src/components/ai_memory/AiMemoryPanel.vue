@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <OPopover
     side="bottom"
     align="end"
-    content-class="w-[min(26rem,calc(100vw-1.5rem))] max-h-[70vh] overflow-auto p-3"
+    content-class="w-[min(26rem,calc(100vw-1.5rem))] max-h-[70vh] overflow-x-hidden overflow-y-auto p-3"
   >
     <template #trigger>
       <OButton
@@ -31,17 +31,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OTooltip :content="t('aiMemory.header')" />
       </OButton>
     </template>
-    <div data-test="ai-memory-panel">
-      <AiMemoryEditor :target="{ scope: 'org' }" :title="t('aiMemory.orgMemory')" readonly />
-      <router-link
-        v-if="hasPage"
-        :to="{ name: 'aiMemory', query: { org_identifier: org } }"
-        class="text-primary mb-4 block text-xs"
-        data-test="ai-memory-panel-link"
-      >
-        {{ t("aiMemory.openPage") }}
-      </router-link>
-      <AiMemoryEditor :target="{ scope: 'user' }" :title="t('aiMemory.myNotes')" />
+    <div class="flex min-w-0 flex-col gap-4" data-test="ai-memory-panel">
+      <AiMemoryEditor :target="{ scope: 'user' }" :title="t('aiMemory.yourNotes')" compact />
+      <OSeparator />
+      <AiMemoryEditor :target="{ scope: 'org' }" :title="t('aiMemory.orgMemory')" readonly compact>
+        <template #actions>
+          <OButton
+            v-if="hasPage"
+            @click="openPage"
+            variant="ghost"
+            size="icon-xs"
+            icon-left="open-in-new"
+            :aria-label="t('aiMemory.editInSettings')"
+            data-test="ai-memory-panel-link"
+          >
+            <OTooltip :content="t('aiMemory.editInSettings')" />
+          </OButton>
+        </template>
+      </AiMemoryEditor>
     </div>
   </OPopover>
 </template>
@@ -52,6 +59,7 @@ import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import { useI18nTyped } from "@/types/i18n";
 import AiMemoryEditor from "./AiMemoryEditor.vue";
@@ -68,5 +76,10 @@ const { t } = useI18nTyped();
 const store = useStore();
 const org = computed(() => store.state.selectedOrganization?.identifier);
 // The page is registered only where its feature is offered (`useManagementRoutes`).
-const hasPage = !!getCurrentInstance()?.proxy?.$router?.hasRoute("aiMemory");
+const router = getCurrentInstance()?.proxy?.$router;
+const hasPage = !!router?.hasRoute("aiMemory");
+
+function openPage() {
+  void router?.push({ name: "aiMemory", query: { org_identifier: org.value } });
+}
 </script>

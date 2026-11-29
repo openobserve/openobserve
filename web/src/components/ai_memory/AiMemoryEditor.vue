@@ -15,20 +15,46 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="flex flex-col gap-3" :data-test="`ai-memory-editor-${testKey}`">
-    <div class="flex flex-wrap items-center gap-2">
-      <span v-if="!embedded" class="text-sm font-medium">{{ title }}</span>
-      <span v-if="memory" class="text-text-secondary text-xs" data-test="ai-memory-rev">
-        {{ t("aiMemory.rev", { rev: memory.rev }) }}
+  <div
+    class="flex min-w-0 flex-col"
+    :class="compact ? 'gap-2' : 'gap-3'"
+    :data-test="`ai-memory-editor-${testKey}`"
+  >
+    <div
+      class="flex min-h-6 flex-wrap items-center gap-x-2"
+      :class="{ 'justify-between': compact }"
+    >
+      <span class="flex min-w-0 flex-wrap items-center gap-x-2">
+        <span v-if="!embedded" class="text-sm font-medium">{{ title }}</span>
+        <span
+          v-if="memory && compact && memory.rev && memory.updated_at"
+          class="text-text-secondary text-xs"
+          data-test="ai-memory-saved-at"
+        >
+          <span v-if="!embedded" aria-hidden="true">·</span>
+          {{ t("aiMemory.savedAt") }}
+          <OTimeCell :value="memory.updated_at" unit="us" />
+        </span>
+        <span
+          v-else-if="memory && !compact"
+          class="text-text-secondary text-xs"
+          data-test="ai-memory-rev"
+        >
+          {{ t("aiMemory.rev", { rev: memory.rev }) }}
+        </span>
+        <span
+          v-if="memory?.pending_count"
+          class="text-status-warning-text text-xs"
+          data-test="ai-memory-pending"
+        >
+          {{ t("aiMemory.pendingCount", { count: memory.pending_count }) }}
+        </span>
       </span>
-      <span
-        v-if="memory?.pending_count"
-        class="text-status-warning-text text-xs"
-        data-test="ai-memory-pending"
-      >
-        {{ t("aiMemory.pendingCount", { count: memory.pending_count }) }}
-      </span>
+      <slot name="actions" />
     </div>
+    <p v-if="compact" class="text-text-secondary text-xs" data-test="ai-memory-description">
+      {{ t(target.scope === "org" ? "aiMemory.orgDescription" : "aiMemory.userDescription") }}
+    </p>
 
     <div v-if="loading" class="flex flex-col gap-2" data-test="ai-memory-loading">
       <OSkeleton class="rounded-default h-6 w-1/2" />
@@ -45,10 +71,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     />
     <div
       v-else-if="readonly && memory"
-      class="text-sm whitespace-pre-wrap"
-      data-test="ai-memory-view"
+      class="min-w-0"
+      :class="{
+        'rounded-default border-border-default bg-surface-subtle h-28 overflow-x-hidden overflow-y-auto border p-2':
+          compact,
+      }"
     >
-      {{ memory.content || t("aiMemory.empty") }}
+      <div
+        class="min-w-0 text-sm [overflow-wrap:anywhere] break-words whitespace-pre-wrap"
+        :class="{ 'text-text-secondary': compact && !memory.content }"
+        data-test="ai-memory-view"
+      >
+        {{ memory.content || t(compact ? "aiMemory.noOrgMemory" : "aiMemory.empty") }}
+      </div>
     </div>
     <OForm
       v-else-if="memory"
@@ -57,7 +92,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :default-values="aiMemoryDefaults(memory)"
       data-test="ai-memory-form"
     >
-      <div class="flex flex-col gap-4">
+      <div class="flex min-w-0 flex-col" :class="compact ? 'gap-2' : 'gap-4'">
         <OBanner
           v-if="conflict"
           variant="warning"
@@ -92,20 +127,31 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
         <OFormTextarea
           name="content"
-          :label="t('aiMemory.notes')"
+          :label="compact ? undefined : t('aiMemory.notes')"
+          :aria-label="t('aiMemory.notes')"
           :placeholder="t('aiMemory.placeholder')"
-          :rows="8"
-          :help-text="sizeHint"
+          :rows="compact ? 5 : 8"
+          :autogrow="compact"
+          :help-text="compact ? undefined : sizeHint"
           data-test="ai-memory-text"
         />
+        <p
+          v-if="compact"
+          class="text-text-secondary -mt-1 text-xs"
+          :class="{ invisible: !showSizeHint }"
+          data-test="ai-memory-size"
+        >
+          {{ sizeHint }}
+        </p>
 
-        <OFormSwitch
-          v-if="target.scope === 'user'"
-          name="user_writes"
-          :label="t('aiMemory.userWrites')"
-          data-test="ai-memory-user-switch"
-        />
-        <template v-else>
+        <div v-if="target.scope === 'user' && !compact" class="flex flex-col gap-1">
+          <OFormSwitch
+            name="user_writes"
+            :label="t('aiMemory.userWrites')"
+            data-test="ai-memory-user-switch"
+          />
+        </div>
+        <template v-else-if="target.scope !== 'user'">
           <OFormSelect
             name="agent_memory_writes"
             :label="t('aiMemory.writeMode')"
@@ -131,8 +177,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
         </template>
 
-        <div v-if="!embedded" class="flex items-center gap-2">
-          <OButton size="sm" variant="primary" type="submit" data-test="ai-memory-save">
+        <div
+          v-if="!embedded || (compact && target.scope === 'user')"
+          class="flex items-center gap-2"
+          :class="{ 'justify-between': compact }"
+        >
+          <span v-if="compact && target.scope === 'user'" class="inline-flex">
+            <OFormSwitch
+              name="user_writes"
+              :label="t('aiMemory.userWritesShort')"
+              data-test="ai-memory-user-switch"
+            />
+            <OTooltip :content="t('aiMemory.userWritesHint')" />
+          </span>
+          <OButton
+            v-if="!embedded"
+            size="sm"
+            :variant="compact ? 'outline' : 'primary'"
+            type="submit"
+            data-test="ai-memory-save"
+          >
             {{ saveLabel }}
           </OButton>
         </div>
@@ -147,6 +211,8 @@ import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { useOForm } from "@/lib/forms/Form/useOForm";
@@ -174,6 +240,8 @@ const props = defineProps<{
   embedded?: boolean;
   /** The `<form>` id a host Save button points at; defaults to one per memory. */
   formId?: string;
+  /** The chat popover: no field label, a saved-time instead of the revision, hints, outline Save. */
+  compact?: boolean;
 }>();
 
 const emit = defineEmits<{ (_e: "saved"): void }>();
@@ -230,6 +298,12 @@ const sizeHint = computed(() =>
     max: formatBytes(shownMax.value),
   }),
 );
+// The counter only matters near the limit (or past it, where the save error shows too).
+const showSizeHint = computed(() => {
+  if (!props.compact) return true;
+  const used = new TextEncoder().encode(draft.value ?? "").length;
+  return shownMax.value > 0 && used >= shownMax.value * 0.8;
+});
 const modeHint = computed(() => {
   const unset = !mode.value || mode.value === "inherit";
   const key = unset ? (props.target.scope === "toolset" ? "inherit" : "default") : mode.value;
