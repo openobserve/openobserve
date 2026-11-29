@@ -606,7 +606,12 @@ describe("the walkthrough reads what o2-ai and the server projection send", () =
   })[1];
 
   it("shows a list step's first 10 rows of 42 and an object step's fields and link", () => {
-    const [streams, alert] = stepsOf(reloaded, "default");
+    const [streams, alert, destination] = stepsOf(reloaded, "default");
+    expect(destination.result?.fields).toContainEqual([
+      "url",
+      "https://hooks.slack.com/[redacted]",
+    ]);
+    expect(JSON.stringify(destination.result)).not.toContain("tok-123");
     expect(streams.tool).toBe("StreamList");
     expect(streams.result?.total).toBe(42);
     expect(streams.result?.items).toHaveLength(10);

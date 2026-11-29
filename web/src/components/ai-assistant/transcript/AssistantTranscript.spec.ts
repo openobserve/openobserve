@@ -645,7 +645,7 @@ describe("AssistantTranscript", () => {
     const session = liveSession([prompt("q", "t1"), reply("", [step])], running);
     const walkthrough = createWalkthroughHost({
       sid: () => "s1" as never,
-      userOrgKey: () => "u:o",
+      userOrgKey: () => null,
     });
     const { wrapper } = mountLive(
       session,
@@ -656,6 +656,69 @@ describe("AssistantTranscript", () => {
     const chip = wrapper.get('[data-test="assistant-walkthrough-chip"]');
     expect(chip.find('[data-test="assistant-turn-status"]').exists()).toBe(true);
     expect(wrapper.findAll('[data-test="assistant-turn-status"]')).toHaveLength(1);
+    expect(chip.attributes("aria-label")).toBe("Show agent walkthrough");
+  });
+
+  it.each([
+    ["an approval is pending", { pendingApproval: { id: "q1" } }],
+    ["another tab owns the turn", { turnMeta: { ownedByThisTab: false } }],
+  ])("keeps a running turn's chip with its steps while %s", async (_name, over) => {
+    const running: TurnState = {
+      state: "running_tool",
+      tool: "GetAlert",
+      target: null,
+      callId: "c2",
+    };
+    const step = {
+      type: "tool_call" as const,
+      tool: "StreamList",
+      call_id: "c1",
+      stepState: "done" as const,
+    };
+    const session = liveSession([prompt("q", "t1"), reply("", [step])], running);
+    session.turnMeta.turnId = "t1";
+    const { turnMeta, ...rest } = over as { turnMeta?: object };
+    Object.assign(session, rest);
+    if (turnMeta) Object.assign(session.turnMeta, turnMeta);
+    const walkthrough = createWalkthroughHost({ sid: () => "s1" as never, userOrgKey: () => null });
+    const { wrapper } = mountLive(
+      session,
+      {},
+      { [assistantWalkthroughKey as symbol]: walkthrough },
+    );
+    await flushPromises();
+    const chip = wrapper.get('[data-test="assistant-walkthrough-chip"]');
+    expect(chip.find('[data-test="assistant-turn-status"]').exists()).toBe(false);
+    await chip.trigger("click");
+    expect(walkthrough.turnId.value).toBe("t1");
+  });
+
+  it("hands the pane a new entry only when its turn, message or state changes, not on each delta", async () => {
+    const running: TurnState = { state: "responding.writing" };
+    const step = {
+      type: "tool_call" as const,
+      tool: "StreamList",
+      call_id: "c1",
+      stepState: "done" as const,
+    };
+    const session = liveSession([prompt("q", "t1"), reply("a", [step])], running);
+    session.turnMeta.turnId = "t1";
+    const walkthrough = createWalkthroughHost({ sid: () => "s1" as never, userOrgKey: () => null });
+    walkthrough.toggle("t1");
+    mountLive(session, {}, { [assistantWalkthroughKey as symbol]: walkthrough });
+    await flushPromises();
+    const first = walkthrough.entry.value;
+    expect(first?.live).toBe(true);
+    const answer = session.messages[1];
+    answer.content = raw("a and more");
+    const text = answer.contentBlocks?.find((block) => block.type === "text");
+    if (text) text.text = "a and more";
+    await flushPromises();
+    expect(walkthrough.entry.value).toBe(first);
+    Object.assign(session, { turn: { state: "done", saved: "server" } });
+    await flushPromises();
+    expect(walkthrough.entry.value).not.toBe(first);
+    expect(walkthrough.entry.value?.live).toBe(false);
   });
 
   it("offers Jump to latest only while the reader has scrolled up, and jumps through the scroll model", async () => {
