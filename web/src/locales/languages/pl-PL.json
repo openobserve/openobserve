@@ -38008,7 +38008,9 @@
         "openAs": "Otwórz jako"
       },
       "autoresolveRun": "Ten czat to uruchomienie AutoResolve. Śledź je lub odpowiadaj na stronie uruchomienia.",
-      "openAutoresolveRun": "Otwórz uruchomienie"
+      "openAutoresolveRun": "Otwórz uruchomienie",
+      "copyForAgent": "Kopiuj dla agenta kodującego",
+      "copyForAgentBusy": "Poczekaj, aż odpowiedź się zakończy"
     },
     "toolsets": {
       "add": "Nowy zestaw narzędzi",
@@ -38395,6 +38397,19 @@
       "read": "Przeczytane przez agenta",
       "unread": "Nieprzeczytane · przeniesione do kolejki",
       "pending": "Jeszcze nieprzeczytane · agent zobaczy to z następną wiadomością"
+    },
+    "codingAgent": {
+      "title": "Kopiuj dla agenta kodującego",
+      "mode": "Co skopiować",
+      "summary": "Prompt podsumowania",
+      "full": "Cała rozmowa",
+      "generating": "Generowanie podsumowania…",
+      "partial": "Podsumowano ostatnie {used} z {total} tur",
+      "disclaimer": "Funkcja eksperymentalna. Sprawdź tekst przed wklejeniem. Sekrety są widoczne jako [redacted].",
+      "copy": "Kopiuj do schowka",
+      "copied": "Skopiowano",
+      "copyManually": "Nie udało się skopiować. Zaznacz tekst i naciśnij {keys}.",
+      "unsaved": "Podsumować można tylko zapisane czaty. Wybierz Cała rozmowa."
     }
   },
   "llmObservability": {

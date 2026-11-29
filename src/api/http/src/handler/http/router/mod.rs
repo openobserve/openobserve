@@ -1632,6 +1632,10 @@ fn ai_chat_routes(router: Router) -> Router {
             post(ai::branch::branch),
         )
         .route(
+            "/{org_id}/ai/chats/{session_id}/handoff_summary",
+            post(ai::handoff::handoff_summary),
+        )
+        .route(
             "/{org_id}/ai/chats/{session_id}/turns/{turn_id}/stream",
             get(ai::chats::stream_turn),
         )

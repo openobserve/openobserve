@@ -13,11 +13,15 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Scrubbing of internal-architecture details from text that leaves the server.
+//! Scrubbing of internal-architecture details and secrets from text that leaves the server.
 
 use std::sync::LazyLock;
 
-use regex::{NoExpand, Regex};
+use base64::Engine;
+use regex::{Captures, NoExpand, Regex};
+
+/// What every secret-shaped value becomes, as in the web client's redactor.
+pub const REDACTED: &str = "[redacted]";
 
 // Order matters: paths collapse before the bare-word runtime rule rewrites them.
 static INTERNAL_PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
@@ -48,6 +52,37 @@ static INTERNAL_PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|
     .collect()
 });
 
+// Each pattern keeps its label in group 1 and replaces only the value after it.
+static SECRET_TEXT: LazyLock<[Regex; 5]> = LazyLock::new(|| {
+    [
+        r#"(?i)(\bauthorization\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+(?:\s+[^\s,;]+)?)"#,
+        r#"(?i)(\b[a-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[-_]?key|access[-_]?key)[a-z0-9_.-]*["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s&,;"']+)"#,
+        r"()\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
+        r"()\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|glpat-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35})",
+        r"(?i)()\beyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}",
+    ]
+    .map(|pattern| Regex::new(pattern).expect("valid pattern"))
+});
+
+static SCHEME_CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(\b(?:bearer|basic)\s+)([a-z0-9._~+/=-]{8,})").expect("valid pattern")
+});
+
+static URL_PASSWORD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(://[^:/@\s]+:)[^@/\s]+@").expect("valid pattern"));
+
+static BASIC_WORD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)(\bbasic\s+)([a-z0-9+/]{8,}=*)").expect("valid pattern"));
+
+static BASE64_LENIENT: LazyLock<base64::engine::GeneralPurpose> = LazyLock::new(|| {
+    base64::engine::GeneralPurpose::new(
+        &base64::alphabet::STANDARD,
+        base64::engine::GeneralPurposeConfig::new()
+            .with_decode_padding_mode(base64::engine::DecodePaddingMode::Indifferent)
+            .with_decode_allow_trailing_bits(true),
+    )
+});
+
 static URL_AUTHORITY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"\bhttps?://[^\s/?#'"<>(),;]+"#).expect("valid pattern"));
 
@@ -64,6 +99,38 @@ pub fn redact_rca_details(text: &str, agent_url: &str) -> String {
         .collect()
 }
 
+/// `text` with every secret shape replaced by `[redacted]`, the same patterns as the web client.
+pub fn redact_secrets(text: &str) -> String {
+    let labelled = |c: &Captures| format!("{}{REDACTED}", &c[1]);
+    let [authorization, keyed, aws, tokens, jwt] = &*SECRET_TEXT;
+    let mut out = authorization.replace_all(text, labelled).into_owned();
+    // A scheme word followed by prose ("Basic authentication failed") is not a credential.
+    out = SCHEME_CREDENTIAL
+        .replace_all(&out, |c: &Captures| {
+            if c[2].bytes().any(|b| !b.is_ascii_alphabetic()) {
+                format!("{}{REDACTED}", &c[1])
+            } else {
+                c[0].to_string()
+            }
+        })
+        .into_owned();
+    for pattern in [keyed, aws, tokens, jwt] {
+        out = pattern.replace_all(&out, labelled).into_owned();
+    }
+    out = URL_PASSWORD
+        .replace_all(&out, |c: &Captures| format!("{}{REDACTED}@", &c[1]))
+        .into_owned();
+    BASIC_WORD
+        .replace_all(&out, |c: &Captures| {
+            if is_basic_credential(&c[2]) {
+                format!("{}{REDACTED}", &c[1])
+            } else {
+                c[0].to_string()
+            }
+        })
+        .into_owned()
+}
+
 /// Scrub internal-architecture details (runtime, paths, endpoints) from outbound text.
 pub fn redact_internal_details(text: &str) -> String {
     let mut text = text.to_string();
@@ -77,9 +144,43 @@ pub fn redact_internal_details(text: &str) -> String {
     text
 }
 
+// A letters-only Basic credential still decodes to "user:pass", which prose never does.
+fn is_basic_credential(value: &str) -> bool {
+    if value.bytes().filter(|b| *b == b'=').count() > 2 {
+        return false;
+    }
+    let Ok(decoded) = BASE64_LENIENT.decode(value) else {
+        return false;
+    };
+    let printable = decoded.iter().all(|b| (0x20..=0x7e).contains(b));
+    printable
+        && decoded
+            .iter()
+            .position(|b| *b == b':')
+            .is_some_and(|at| at > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The web client's redactor (web/src/utils/assistant/prompts/redact.ts) reads the same cases.
+    const SHARED_CASES: &str =
+        include_str!("../../../../web/src/utils/assistant/prompts/__fixtures__/redact-cases.json");
+
+    #[test]
+    fn secrets_are_redacted_like_the_web_client() {
+        let cases: Vec<(String, String)> = serde_json::from_str(SHARED_CASES).unwrap();
+        assert!(cases.len() >= 10);
+        for (input, output) in cases {
+            assert_eq!(redact_secrets(&input), output, "{input}");
+        }
+    }
+
+    #[test]
+    fn a_basic_word_that_does_not_decode_to_a_credential_stays() {
+        assert_eq!(redact_secrets("basic abcdefgh"), "basic abcdefgh");
+    }
 
     #[test]
     fn internal_runtime_paths_and_endpoints_are_scrubbed() {

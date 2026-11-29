@@ -38008,7 +38008,9 @@
         "openAs": "開く形式"
       },
       "autoresolveRun": "このチャットは AutoResolve の実行です。実行ページでフォローするか回答してください。",
-      "openAutoresolveRun": "実行を開く"
+      "openAutoresolveRun": "実行を開く",
+      "copyForAgent": "コーディングエージェント用にコピー",
+      "copyForAgentBusy": "回答が終わるまでお待ちください"
     },
     "toolsets": {
       "add": "新しいツールセット",
@@ -38395,6 +38397,19 @@
       "read": "エージェントが読みました",
       "unread": "未読 · キューに移動しました",
       "pending": "未読 · 次のメッセージでエージェントが読みます"
+    },
+    "codingAgent": {
+      "title": "コーディングエージェント用にコピー",
+      "mode": "コピーする内容",
+      "summary": "要約プロンプト",
+      "full": "会話全体",
+      "generating": "要約を生成中…",
+      "partial": "{total} 件中最新 {used} 件のターンを要約しました",
+      "disclaimer": "試験的な機能です。貼り付ける前にテキストを確認してください。シークレットは [redacted] と表示されます。",
+      "copy": "クリップボードにコピー",
+      "copied": "コピーしました",
+      "copyManually": "コピーできませんでした。テキストを選択して {keys} を押してください。",
+      "unsaved": "要約できるのは保存済みのチャットのみです。代わりに「会話全体」を選んでください。"
     }
   },
   "llmObservability": {

@@ -1,0 +1,30 @@
+[
+  ["Authorization: Bearer abc.def.ghi-123", "Authorization: [redacted]"],
+  ["authorization=Basic dXNlcjpwYXNzd29yZA==", "authorization=[redacted]"],
+  ["curl -H 'x' Bearer eyJhbGciOiJIUzI1NiJ9xyz", "curl -H 'x' Bearer [redacted]"],
+  ["login failed password=hunter22 for bob", "login failed password=[redacted] for bob"],
+  [
+    "{\"db_password\": \"s3cr3t\", \"user\": \"bob\"}",
+    "{\"db_password\": [redacted], \"user\": \"bob\"}"
+  ],
+  ["?api_key=AbC123&page=2", "?api_key=[redacted]&page=2"],
+  ["key AKIAIOSFODNN7EXAMPLE used", "key [redacted] used"],
+  ["jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N", "jwt [redacted]"],
+  ["https://bob:hunter22@db.example.com/x", "https://bob:[redacted]@db.example.com/x"],
+  ["sent basic dXNlcjpwYXNz upstream", "sent basic [redacted] upstream"],
+  ["token ghp_abcdefghijklmnopqrstuvwxyz0123456789 leaked", "token [redacted] leaked"],
+  ["key sk-abcdefghijklmnopqrstuvwx in env", "key [redacted] in env"],
+  [
+    "Basic authentication failed for basic plan users",
+    "Basic authentication failed for basic plan users"
+  ],
+  ["Bearer authentication is required", "Bearer authentication is required"],
+  [
+    "upstream payments returned 502: connection reset after 3 retries",
+    "upstream payments returned 502: connection reset after 3 retries"
+  ],
+  [
+    "SELECT count(*) FROM \"default\" WHERE http_status = 502",
+    "SELECT count(*) FROM \"default\" WHERE http_status = 502"
+  ]
+]

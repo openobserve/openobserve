@@ -1,0 +1,60 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import aiChatHandoff from "@/services/ai_chat_handoff";
+
+import { cachedHandoffSummary, clearHandoffSummaries, handoffSummary } from "./handoffSummary";
+
+vi.mock("@/services/ai_chat_handoff", () => ({ default: { summary: vi.fn() } }));
+
+const summary = vi.mocked(aiChatHandoff.summary);
+const answer = (text: string) =>
+  Promise.resolve({ data: { text, turns_used: 2, turns_total: 5 } }) as ReturnType<
+    typeof aiChatHandoff.summary
+  >;
+
+afterEach(() => {
+  clearHandoffSummaries();
+  summary.mockReset();
+});
+
+describe("handoffSummary", () => {
+  it("asks the server once per chat and newest answer, and redacts what comes back", async () => {
+    summary.mockReturnValue(answer("use token=abc123 to call"));
+    const first = await handoffSummary("org", "s1", "t1");
+    expect(first).toEqual({ text: "use token=[redacted] to call", turnsUsed: 2, turnsTotal: 5 });
+    expect(cachedHandoffSummary("org", "s1", "t1")).toBe(true);
+    await expect(handoffSummary("org", "s1", "t1")).resolves.toBe(first);
+    expect(summary).toHaveBeenCalledTimes(1);
+    expect(summary).toHaveBeenCalledWith("org", "s1", "t1");
+  });
+
+  it("asks again after a new answer", async () => {
+    summary.mockReturnValue(answer("x"));
+    await handoffSummary("org", "s1", "t1");
+    await handoffSummary("org", "s1", "t2");
+    expect(summary).toHaveBeenCalledTimes(2);
+  });
+
+  it("forgets a failed request so Retry asks again", async () => {
+    summary.mockReturnValueOnce(Promise.reject(new Error("402")) as never);
+    await expect(handoffSummary("org", "s1", "t1")).rejects.toThrow("402");
+    expect(cachedHandoffSummary("org", "s1", "t1")).toBe(false);
+    summary.mockReturnValue(answer("ok"));
+    await expect(handoffSummary("org", "s1", "t1")).resolves.toMatchObject({ text: "ok" });
+  });
+});

@@ -38008,7 +38008,9 @@
         "openAs": "Şu şekilde aç"
       },
       "autoresolveRun": "Bu sohbet bir AutoResolve çalıştırmasıdır. Çalıştırma sayfasından takip edin veya yanıtlayın.",
-      "openAutoresolveRun": "Çalıştırmayı aç"
+      "openAutoresolveRun": "Çalıştırmayı aç",
+      "copyForAgent": "Kodlama ajanı için kopyala",
+      "copyForAgentBusy": "Yanıtın bitmesini bekleyin"
     },
     "toolsets": {
       "add": "Yeni araç seti",
@@ -38395,6 +38397,19 @@
       "read": "Ajan tarafından okundu",
       "unread": "Okunmadı · sıraya taşındı",
       "pending": "Henüz okunmadı · ajan bunu bir sonraki mesajınızla görür"
+    },
+    "codingAgent": {
+      "title": "Kodlama ajanı için kopyala",
+      "mode": "Ne kopyalanacak",
+      "summary": "Özet istemi",
+      "full": "Tüm konuşma",
+      "generating": "Özet oluşturuluyor…",
+      "partial": "{total} turdan son {used} tanesi özetlendi",
+      "disclaimer": "Deneysel. Yapıştırmadan önce metni kontrol edin. Gizli bilgiler [redacted] olarak görünür.",
+      "copy": "Panoya kopyala",
+      "copied": "Kopyalandı",
+      "copyManually": "Kopyalanamadı. Metni seçip {keys} tuşlarına basın.",
+      "unsaved": "Yalnızca kaydedilmiş sohbetler özetlenebilir. Bunun yerine Tüm konuşma'yı seçin."
     }
   },
   "llmObservability": {

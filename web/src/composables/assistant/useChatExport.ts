@@ -19,6 +19,7 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import type { ChatMessage, ContentBlock } from "@/ts/interfaces/chat";
 import { gt, raw, type I18nKey, type TranslateFn } from "@/types/i18n";
+import { redactText } from "@/utils/assistant/prompts/redact";
 import { downloadFile } from "@/utils/dom";
 import { formatOrgRange, orgTimeZone } from "@/utils/formatters";
 
@@ -39,6 +40,13 @@ const DONE_KEYS: Partial<Record<string, I18nKey>> = {
   update: "assistant.export.doneOf.update",
   create: "assistant.export.doneOf.create",
 };
+
+// The arguments a query step names its text under, as the server's handoff transcript reads them.
+const QUERY_KEYS: readonly (readonly [string, string])[] = [
+  ["sql", "sql"],
+  ["promql", "promql"],
+  ["query", ""],
+];
 
 // One per page, so every trigger of the same download shows it building.
 const building = /* @__PURE__ */ ref<ReadonlySet<string>>(new Set());
@@ -63,6 +71,8 @@ export interface ExportContext {
 
 export interface ChatExport {
   exportChat(sid: Sid, format: "markdown" | "json"): Promise<void>;
+  /** The download's Markdown plus each step's query, secrets redacted; `null` when the chat cannot be read. */
+  fullMarkdown(sid: Sid): Promise<string | null>;
   /** `browser`: only the chats this browser holds that the server never had. */
   exportAll(format: "json", options?: { scope?: "all" | "browser" }): Promise<void>;
   /** Downloads being built, by chat id or `"all"`, so their triggers show `loading`. */
@@ -111,6 +121,12 @@ export function useChatExport(): ChatExport {
       }
       done();
       trackAssistant("ai_thread_action", { action: "download", format });
+    },
+    async fullMarkdown(sid) {
+      const source = await getAssistantRuntime()
+        .history.recordOf(sid)
+        .catch(() => null);
+      return source ? chatMarkdown(source, context(), { withQueries: true }) : null;
     },
     async exportAll(format, options = {}) {
       if (building.value.has("all")) return;
@@ -165,8 +181,17 @@ export function chatJson(source: ExportSource, ctx: ExportContext) {
   };
 }
 
+export interface MarkdownOptions {
+  /** Each step's query in a fence after the steps line, never its rows; secrets redacted. */
+  withQueries?: boolean;
+}
+
 /** A readable transcript: heading, the export line, then each turn as **You** and the assistant. */
-export function chatMarkdown(source: ExportSource, ctx: ExportContext): string {
+export function chatMarkdown(
+  source: ExportSource,
+  ctx: ExportContext,
+  options: MarkdownOptions = {},
+): string {
   const messages = source.turns.length
     ? projectRecord(source.turns, "export", { timezone: ctx.timezone, scrubModels: true, t: ctx.t })
     : source.messages;
@@ -181,7 +206,9 @@ export function chatMarkdown(source: ExportSource, ctx: ExportContext): string {
       }),
     ),
   ];
-  return `${[...header, markdownOf(messages, ctx)].join("\n\n").trim()}\n`;
+  const queries = options.withQueries && source.turns.length ? turnQueries(source.turns, ctx) : [];
+  const md = `${[...header, markdownOf(messages, ctx, queries)].join("\n\n").trim()}\n`;
+  return options.withQueries ? redactText(md) : md;
 }
 
 /** File names carry the title's slug and the minute, so two downloads never collide in one listing. */
@@ -195,14 +222,16 @@ export function fileStem(title: string, ctx: Pick<ExportContext, "now" | "timezo
   return `o2-assistant-${slug || "chat"}-${stamp(ctx)}`;
 }
 
-function markdownOf(messages: ChatMessage[], ctx: ExportContext): string {
+function markdownOf(messages: ChatMessage[], ctx: ExportContext, queries: string[][]): string {
   let turnAt = ctx.now;
+  let turn = -1;
   const parts: string[] = [];
   for (const message of messages) {
     if (message.role === "user") {
+      turn += 1;
       turnAt = message.sentAt ?? turnAt;
       parts.push(`**${ctx.t("assistant.export.you")}**`, userText(message, ctx));
-    } else parts.push(`**${ctx.product}**`, answerText(message, turnAt, ctx));
+    } else parts.push(`**${ctx.product}**`, answerText(message, turnAt, ctx, queries[turn] ?? []));
   }
   return parts.filter(Boolean).join("\n\n");
 }
@@ -220,7 +249,12 @@ function userText(message: ChatMessage, ctx: ExportContext): string {
   return lines.filter(Boolean).join("\n\n");
 }
 
-function answerText(message: ChatMessage, turnAt: number, ctx: ExportContext): string {
+function answerText(
+  message: ChatMessage,
+  turnAt: number,
+  ctx: ExportContext,
+  queries: string[],
+): string {
   const blocks = message.contentBlocks ?? [];
   const steps = blocks.filter((block) => block.type === "tool_call");
   const lines: string[] = [];
@@ -234,6 +268,7 @@ function answerText(message: ChatMessage, turnAt: number, ctx: ExportContext): s
         ),
       ),
     );
+  lines.push(...queries);
   let wrote = false;
   for (const block of blocks) {
     const line = blockLine(block, blocks, turnAt, ctx);
@@ -241,10 +276,38 @@ function answerText(message: ChatMessage, turnAt: number, ctx: ExportContext): s
     if (block.type === "text" && block.text) wrote = true;
   }
   if (!wrote && String(message.content).trim())
-    lines.splice(steps.length ? 1 : 0, 0, String(message.content));
+    lines.splice((steps.length ? 1 : 0) + queries.length, 0, String(message.content));
   const evaluated = evaluatedLine(message, ctx);
   if (evaluated) lines.push(evaluated);
   return lines.join("\n\n");
+}
+
+// The export projection drops step inputs, so the queries come from the stored frames, one list per turn.
+function turnQueries(turns: StoredTurn[], ctx: ExportContext): string[][] {
+  const prepared = prepareTurns(turns, "export", {
+    timezone: ctx.timezone,
+    scrubModels: true,
+    t: ctx.t,
+  });
+  return prepared.map((turn) =>
+    turn.frames.flatMap((frame) => {
+      if (frame.type !== "tool_call") return [];
+      const fence = queryFence(String(frame.tool ?? ""), frame.context);
+      return fence ? [fence] : [];
+    }),
+  );
+}
+
+function queryFence(tool: string, context: unknown): string | null {
+  if (!context || typeof context !== "object") return null;
+  const args = context as Record<string, unknown>;
+  for (const [key, language] of QUERY_KEYS) {
+    const text = typeof args[key] === "string" ? (args[key] as string).trim() : "";
+    if (!text) continue;
+    const fenced = language || (tool.startsWith("Prometheus") ? "promql" : "");
+    return `\`\`\`${fenced}\n${text}\n\`\`\``;
+  }
+  return null;
 }
 
 // The footer's evaluated window, as the screen shows it under the answer.
