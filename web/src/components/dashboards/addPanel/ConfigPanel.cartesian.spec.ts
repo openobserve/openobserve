@@ -259,6 +259,25 @@ describe("ConfigPanel cartesian settings", { timeout: 30_000 }, () => {
     }
   });
 
+  it("a stored value the app does not support selects no option, so picking Default drops it", async () => {
+    const panel = mountPanel("line", {
+      tooltip_sort: "random",
+      y_axis_scale: "log",
+      y_axis_log_base: 3,
+    });
+    await flushPromises();
+    for (const [test, key, stored] of [
+      ["dashboard-config-tooltip_sort", "tooltip_sort", "random"],
+      ["dashboard-config-y_axis_log_base", "y_axis_log_base", 3],
+    ] as const) {
+      const select = selectFor(test);
+      expect(select.props("modelValue"), test).toBe(stored);
+      select.vm.$emit("update:modelValue", select.props("options")[0].value);
+      await flushPromises();
+      expect(key in panel.data.config, test).toBe(false);
+    }
+  });
+
   it("number and text fields show their default in the placeholder", async () => {
     mountPanel("bar");
     await flushPromises();

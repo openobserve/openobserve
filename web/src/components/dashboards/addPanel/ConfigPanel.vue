@@ -3571,7 +3571,7 @@ import {
   DISTRIBUTION_DEFAULT_BUCKETS,
   DISTRIBUTION_DEFAULT_OFFSET,
 } from "@/utils/dashboard/convertDistributionData";
-import { panelConfigRangeError } from "@/utils/dashboard/panelValidation";
+import { isUnsupportedPanelChoice, panelConfigRangeError } from "@/utils/dashboard/panelValidation";
 import { DEFAULT_TABLE_DENSITY, TABLE_DENSITIES } from "@/utils/dashboard/tableOptions";
 import { isExemplarEligible } from "@/utils/dashboard/exemplars/exemplarEligibility";
 import { LEGEND_VALUE_KEYS } from "@/utils/dashboard/legendConfiguration";
@@ -3877,10 +3877,13 @@ export default defineComponent({
       if (text) config()[key] = text;
       else delete config()[key];
     };
+    // An unsupported stored value selects no option, so picking Default is a change and clears it.
+    const unlistedChoice = (key: string) =>
+      isUnsupportedPanelChoice(dashboardPanelData.data, key) ? config()[key] : TOGGLE_AUTO;
     // Default drops the key, so a panel left on it follows whatever the default behaviour is at render time.
     const choiceModel = <T extends string>(key: string, allowed: readonly T[]) =>
       computed({
-        get: (): string => (allowed.includes(config()[key]) ? config()[key] : TOGGLE_AUTO),
+        get: (): string => (allowed.includes(config()[key]) ? config()[key] : unlistedChoice(key)),
         set: (v: string) => {
           if (allowed.includes(v as T)) config()[key] = v;
           else delete config()[key];
@@ -3948,7 +3951,7 @@ export default defineComponent({
       get: (): number | string =>
         [2, 10].includes(Number(config().y_axis_log_base))
           ? Number(config().y_axis_log_base)
-          : TOGGLE_AUTO,
+          : unlistedChoice("y_axis_log_base"),
       set: (v: number | string) => {
         if ([2, 10].includes(Number(v))) config().y_axis_log_base = Number(v);
         else delete config().y_axis_log_base;
