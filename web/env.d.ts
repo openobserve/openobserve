@@ -5,10 +5,10 @@ declare const __COMMIT_HASH__: string;
 declare const __BUILD_TIME__: number;
 
 // en-US.json minus the lazily loaded blocks, and each such block (locale-blocks plugin in vite.config.ts).
-declare module "*en-US.json?without=serviceVersions,autoresolve,starterPacks,aiToolset,aiMemory,alerts.incidents" {
+declare module "*en-US.json?without=serviceVersions,autoresolve,starterPacks,aiToolset,aiMemory,alerts.incidents,alertCalibration" {
   const messages: Omit<
     typeof import("./src/locales/languages/en-US.json"),
-    "serviceVersions" | "autoresolve" | "starterPacks" | "aiToolset" | "aiMemory"
+    "serviceVersions" | "autoresolve" | "starterPacks" | "aiToolset" | "aiMemory" | "alertCalibration"
   >;
   export default messages;
 }
@@ -34,6 +34,10 @@ declare module "*en-US.json?block=aiMemory" {
 }
 declare module "*en-US.json?block=alerts.incidents" {
   const block: (typeof import("./src/locales/languages/en-US.json"))["alerts"]["incidents"];
+  export default block;
+}
+declare module "*en-US.json?block=alertCalibration" {
+  const block: (typeof import("./src/locales/languages/en-US.json"))["alertCalibration"];
   export default block;
 }
 
