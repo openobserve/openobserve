@@ -32,7 +32,7 @@ use openobserve_api_common::extractors::Headers;
 use openobserve_api_common::extractors::ValidatedJson;
 #[cfg(feature = "enterprise")]
 use openobserve_core::alerts::incidents::declare::{
-    self as service, DeclareError, DeclarePreview, DeclareResponse,
+    self as service, DeclareError, DeclarePreview, DeclareResponse, PageableTeams,
 };
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
@@ -94,7 +94,7 @@ struct IncidentContextDetail {
     responses(
         (status = 200, description = "Candidate, routing, downtime and onset", body = DeclarePreview),
         (status = 400, description = "Invalid request"),
-        (status = 403, description = "Insufficient permissions"),
+        (status = 403, description = "Insufficient permissions", body = MetaHttpResponse),
         (status = 409, description = "Incidents v2 is off"),
         (status = 422, description = "Invalid JSON fields"),
     ),
@@ -164,7 +164,7 @@ pub async fn preview(
         (status = 200, description = "Attached to an incident", body = DeclareResponse),
         (status = 201, description = "Declared an incident", body = DeclareResponse),
         (status = 400, description = "Invalid request or Idempotency-Key"),
-        (status = 403, description = "Insufficient permissions"),
+        (status = 403, description = "Insufficient permissions", body = MetaHttpResponse),
         (status = 409, description = "Incidents v2 is off or attachment limit reached"),
         (status = 422, description = "No team to page or invalid JSON fields"),
     ),
@@ -226,6 +226,65 @@ pub async fn declare(
     {
         let _ = (org, user);
         MetaHttpResponse::forbidden("Not Supported")
+    }
+}
+
+#[cfg_attr(feature = "enterprise", utoipa::path(
+    get,
+    path = "/v2/{org_id}/alerts/incidents/declare/pageable_teams",
+    context_path = "/api",
+    tag = "Incidents",
+    operation_id = "ListIncidentPageableTeams",
+    summary = "List teams the caller can page when declaring an incident",
+    security(("Authorization" = [])),
+    params(("org_id" = String, Path)),
+    responses(
+        (status = 200, description = "Pageable teams", body = PageableTeams),
+        (status = 403, description = "Caller cannot declare incidents", body = MetaHttpResponse),
+        (status = 409, description = "Incidents v2 is off", body = MetaHttpResponse),
+    ),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+))]
+#[cfg_attr(not(feature = "enterprise"), utoipa::path(
+    get,
+    path = "/v2/{org_id}/alerts/incidents/declare/pageable_teams",
+    context_path = "/api",
+    tag = "Incidents",
+    operation_id = "ListIncidentPageableTeams",
+    summary = "List teams the caller can page when declaring an incident",
+    security(("Authorization" = [])),
+    params(("org_id" = String, Path)),
+    responses((status = 409, description = "Incidents v2 is off", body = MetaHttpResponse)),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+))]
+pub async fn pageable_teams(
+    Path(org): Path<String>,
+    Headers(user): Headers<UserEmail>,
+    #[cfg(feature = "enterprise")] request: Request,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if let Some(response) = refuse_write(&org, &user.user_id, &request) {
+            return response;
+        }
+        if let Err(response) = require_permission(&org, &user.user_id, "POST").await {
+            return response;
+        }
+        match service::pageable_teams(&org, &user.user_id).await {
+            Ok(teams) => MetaHttpResponse::json(teams),
+            Err(error) => error_response(error),
+        }
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (org, user);
+        common::meta::incidents_v2::incidents_v2_off_response()
     }
 }
 
@@ -297,6 +356,7 @@ pub async fn add_context(
         }
         match service::add_context(&org, &incident, &user.user_id, key.as_deref(), body).await {
             Ok(context_id) => MetaHttpResponse::json(AddedContext { context_id }),
+            Err(DeclareError::SourceForbidden(_)) => error_response(DeclareError::Forbidden),
             Err(error) => error_response(error),
         }
     }
@@ -505,6 +565,14 @@ fn error_response(error: DeclareError) -> Response {
     match error {
         DeclareError::BadRequest(message) => MetaHttpResponse::bad_request(message),
         DeclareError::Forbidden => MetaHttpResponse::forbidden("Unauthorized Access"),
+        DeclareError::SourceForbidden(streams) => {
+            let noun = if streams.len() == 1 {
+                "stream"
+            } else {
+                "streams"
+            };
+            MetaHttpResponse::forbidden(format!("You cannot read {noun} {}", streams.join(", ")))
+        }
         DeclareError::NotFound => MetaHttpResponse::not_found("Incident or context not found"),
         DeclareError::Conflict(message) => MetaHttpResponse::conflict(message),
         DeclareError::NoTeam => {
@@ -524,19 +592,21 @@ mod tests {
         body::{Body, to_bytes},
         http::{Request, StatusCode, header, request::Builder},
         response::Response,
-        routing::post,
+        routing::{get, post},
     };
     use config::{
         meta::user::{SRE_AGENT_EMAIL_PREFIX, SRE_AGENT_EMAIL_SUFFIX},
         utils::delegation::SCOPE_ASSISTANT,
     };
     use o2_enterprise::enterprise::common::config::with_incidents_v2;
+    use serde_json::json;
     use tower::ServiceExt;
 
     use super::*;
 
     const DECLARE: &str = "/acme/declare";
     const PREVIEW: &str = "/acme/declare/preview";
+    const PAGEABLE_TEAMS: &str = "/acme/declare/pageable_teams";
     const CONTEXTS: &str = "/acme/inc-1/contexts";
     const REQUEST: &str = r#"{"title":"Checkout errors","severity":"P3"}"#;
 
@@ -544,6 +614,7 @@ mod tests {
         Router::new()
             .route("/{org_id}/declare", post(declare))
             .route("/{org_id}/declare/preview", post(preview))
+            .route("/{org_id}/declare/pageable_teams", get(pageable_teams))
             .route("/{org_id}/{incident_id}/contexts", post(add_context))
     }
 
@@ -582,6 +653,76 @@ mod tests {
                 "Incidents v2 is off on this deployment"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn gaps_b3_pageable_teams_uses_the_declare_guards() {
+        let read = || Request::get(PAGEABLE_TEAMS).header("user_id", "alice@acme.example");
+        let off = with_incidents_v2(false, send(read(), "")).await;
+        assert_eq!(off.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            response_message(off).await,
+            common::meta::incidents_v2::INCIDENTS_V2_OFF_MESSAGE
+        );
+
+        let assistant = read().header("x-o2-mcp", "loopback");
+        let forbidden = with_incidents_v2(true, send(assistant, "")).await;
+        assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            response_message(forbidden).await,
+            "Only a person can declare an incident or add a context"
+        );
+    }
+
+    #[tokio::test]
+    async fn gaps_b3_preview_and_declare_name_unreadable_streams() {
+        use common::infra::config::ORG_USERS;
+        use config::{DEFAULT_ORG, meta::user::UserRole};
+        use infra::table::org_users::OrgUserRecord;
+
+        let user = format!("declare-denial-{}@example.test", config::ider::generate());
+        let root_key = format!("{DEFAULT_ORG}/{user}");
+        ORG_USERS.insert(
+            root_key.clone(),
+            OrgUserRecord::new(DEFAULT_ORG, &user, UserRole::Root, "", None),
+        );
+        openobserve_core::authz::fake_checker();
+
+        for (sql, message) in [
+            ("SELECT * FROM orders", "You cannot read stream logs/orders"),
+            (
+                "SELECT * FROM z JOIN a ON a.id = z.id",
+                "You cannot read streams logs/a, logs/z",
+            ),
+        ] {
+            let body = json!({
+                "title": "Checkout errors",
+                "severity": "P3",
+                "source": {
+                    "kind": "logs",
+                    "title": "Checkout errors",
+                    "target": {
+                        "signal": "logs",
+                        "stream_type": "logs",
+                        "sql": sql,
+                        "start_us": 1,
+                        "end_us": 2,
+                    },
+                    "origin": {"route": "/logs"},
+                },
+            });
+            for path in [DECLARE, PREVIEW] {
+                let write = request(path, &user, Some("k"));
+                let response = with_incidents_v2(true, send(write, &body.to_string())).await;
+                assert_eq!(response.status(), StatusCode::FORBIDDEN);
+                let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+                    json!({"code": 403, "message": message})
+                );
+            }
+        }
+        ORG_USERS.remove(&root_key);
     }
 
     #[tokio::test]

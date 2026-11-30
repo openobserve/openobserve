@@ -1888,6 +1888,11 @@ pub async fn get_incident_rca_run(
                 Err(error) => return MetaHttpResponse::internal_error(error),
             };
             let mut run = infra::table::rca_runs::to_run(run);
+            if !common::meta::incidents_v2::incidents_v2_enabled()
+                && let Some(result) = run.result.as_mut()
+            {
+                strip_run_result_citations(result);
+            }
             if fenced
                 && let Some(used) = run
                     .context_used
@@ -2746,51 +2751,23 @@ pub async fn get_incident_events(
     let if_none_match = headers
         .get(axum::http::header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok());
-    let (events, seq) = match infra::table::incident_events::get_page(&org_id, &incident_id).await {
+    let (mut events, mut seq) = match infra::table::incident_events::get_page(&org_id, &incident_id)
+        .await
+    {
         Ok(page) => page,
         Err(e) => return MetaHttpResponse::internal_error(format!("Failed to get events: {e}")),
     };
-    if seq_complete(&events) && events_etag_matches(if_none_match, seq) {
-        return events_not_modified(seq);
-    }
-
-    // Self-heal timelines emptied by the pre-fix read/write cycle (releases up to v0.91.x).
-    // Repairing lazily on read avoids a migration that would rewrite every incident row;
-    // an empty timeline is cheap to inspect and, for healthy incidents, is a normal state
-    // that reconstruct_if_empty leaves alone once there is nothing to rebuild.
+    let mut partial_reconstruction = false;
+    // Timelines lost in older releases are rebuilt lazily to avoid a migration.
     if events.is_empty() {
         match infra::table::incident_events::reconstruct_if_empty(&org_id, &incident_id).await {
             Ok(Some(_)) => match infra::table::incident_events::get_page(&org_id, &incident_id)
                 .await
             {
-                Ok((rebuilt, seq)) => {
-                    let since = query.since.filter(|_| seq_complete(&rebuilt));
-                    // Flags that the timeline was rebuilt from incident/alert rows and is
-                    // missing anything that lived only in the lost blob (comments,
-                    // acknowledgements, RCA activity).
-                    let mut rebuilt = if project_timeline {
-                        security::rca_scope::project_timeline(rebuilt)
-                    } else {
-                        rebuilt
-                    };
-                    if !project_timeline
-                        && !security::rca_scope::record_timeline_response(
-                            &org_id,
-                            &rca,
-                            &incident_id,
-                            &rebuilt,
-                            since,
-                        )
-                        .await
-                    {
-                        if rca.own_incident() != Some(incident_id.as_str()) {
-                            return MetaHttpResponse::forbidden(
-                                "This analysis cannot read that incident",
-                            );
-                        }
-                        rebuilt = security::rca_scope::project_timeline(rebuilt);
-                    }
-                    return events_page(rebuilt, seq, since, true);
+                Ok(page) => {
+                    (events, seq) = page;
+                    // The rebuilt page is missing events that lived only in the lost blob.
+                    partial_reconstruction = true;
                 }
                 Err(e) => {
                     return MetaHttpResponse::internal_error(format!("Failed to get events: {e}"));
@@ -2804,7 +2781,23 @@ pub async fn get_incident_events(
         }
     }
 
-    let since = query.since.filter(|_| seq_complete(&events));
+    let v2_enabled = common::meta::incidents_v2::incidents_v2_enabled();
+    let incremental = match project_timeline_events(
+        &org_id,
+        &incident_id,
+        &user_email.user_id,
+        &mut events,
+        v2_enabled,
+    )
+    .await
+    {
+        Ok(incremental) => incremental,
+        Err(response) => return response,
+    };
+    if incremental && !partial_reconstruction && events_etag_matches(if_none_match, seq) {
+        return events_not_modified(seq);
+    }
+    let since = query.since.filter(|_| incremental);
     let mut events = if project_timeline {
         security::rca_scope::project_timeline(events)
     } else {
@@ -2825,7 +2818,7 @@ pub async fn get_incident_events(
         }
         events = security::rca_scope::project_timeline(events);
     }
-    events_page(events, seq, since, false)
+    events_page(events, seq, since, partial_reconstruction)
 }
 
 /// Get incident events timeline (OSS)
@@ -3475,6 +3468,68 @@ pub async fn resume_incident_rca_run(
     _headers: Headers<UserEmail>,
 ) -> Response {
     MetaHttpResponse::forbidden("Resuming an analysis is only available in enterprise")
+}
+
+#[cfg(feature = "enterprise")]
+async fn project_timeline_events(
+    org_id: &str,
+    incident_id: &str,
+    viewer: &str,
+    events: &mut Vec<config::meta::alerts::incidents::IncidentEvent>,
+    v2_enabled: bool,
+) -> Result<bool, Response> {
+    use config::meta::alerts::incidents::IncidentEventType;
+
+    let is_revision = |event: &config::meta::alerts::incidents::IncidentEvent| {
+        matches!(
+            event.event_type,
+            IncidentEventType::CauseTheoryChanged { .. }
+        ) || matches!(&event.event_type, IncidentEventType::Unknown(raw)
+            if raw["type"] == "CauseTheoryChanged")
+    };
+    if !events.iter().any(is_revision) {
+        return Ok(seq_complete(events));
+    }
+    events.retain(|event| {
+        !is_revision(event)
+            || (v2_enabled
+                && matches!(
+                    event.event_type,
+                    IncidentEventType::CauseTheoryChanged { .. }
+                ))
+    });
+    if v2_enabled {
+        let case = infra::table::incident_events::retain_visible_cause_theory_changes(
+            org_id,
+            incident_id,
+            events,
+        )
+        .await
+        .map_err(MetaHttpResponse::internal_error)?;
+        security::guard_siem_case(org_id, viewer, "GET", case).await?;
+    }
+    // A flag or fence can change the projection without a seq increment.
+    Ok(false)
+}
+
+#[cfg(feature = "enterprise")]
+fn strip_run_result_citations(result: &mut serde_json::Value) {
+    use serde_json::Value;
+
+    let Some(verdict) = result.get_mut("verdict") else {
+        return;
+    };
+    if let Some(actions) = verdict
+        .get_mut("proposed_actions")
+        .and_then(Value::as_array_mut)
+    {
+        for action in actions.iter_mut().filter_map(Value::as_object_mut) {
+            action.remove("evidence_ids");
+        }
+    }
+    if let Some(step) = verdict.get_mut("next_step").and_then(Value::as_object_mut) {
+        step.remove("evidence_ids");
+    }
 }
 
 fn list_v2_refused(query: &ListIncidentsQuery) -> bool {
@@ -5169,18 +5224,21 @@ mod tests {
         let calls = [
             LedgerCall {
                 seq: 3,
+                part_id: String::new(),
                 at_us: 1_000,
                 tool: LedgerTool::Hypothesis,
                 input: json!({"id": "h1", "statement": "The pool ran dry", "status": "testing", "reason": "r1", "evidence": [e1.clone()]}),
             },
             LedgerCall {
                 seq: 7,
+                part_id: String::new(),
                 at_us: 2_000,
                 tool: LedgerTool::Hypothesis,
                 input: json!({"id": "h1", "statement": "The pool ran dry", "status": "root_cause", "reason": "r2", "evidence": [e1, e9], "trigger_steer_id": "stg_1"}),
             },
             LedgerCall {
                 seq: 9,
+                part_id: String::new(),
                 at_us: 3_000,
                 tool: LedgerTool::BlindSpot,
                 input: json!({"id": "b1", "axis": "other", "title": "Feature-flag history", "why": "w", "fix": "connect_toolset"}),
@@ -5217,6 +5275,10 @@ mod tests {
                 "claimed_outcome": "root_cause_identified",
                 "page_recommendation": {"action": "page", "reason": "r"},
                 "report_ref": "report",
+                "proposed_actions": [
+                    {"title": "Scale", "kind": "scale", "detail": "Add capacity", "evidence_ids": ["e1"]}
+                ],
+                "next_step": {"leads": ["B1"], "why": "Check the pool", "evidence_ids": ["e1"]},
             },
             "timeline": [{"at": 500, "text": "Errors began", "status": "confirmed", "evidence_ids": ["e1"]}],
         }))
@@ -7616,6 +7678,148 @@ mod tests {
         assert_eq!(body["events"].as_array().unwrap().len(), 2);
         assert!(body.get("delta").is_none());
     }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn gaps_b3_timeline_hides_stored_cause_theory_changes_with_v2_off() {
+        use axum::http::{HeaderMap, StatusCode, header};
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+        let Some((org, _)) = s19_guard_fixture().await else {
+            return;
+        };
+        let incident = sid(&org, "incident");
+        let run_id = sid(&org, "run");
+        add_test_cause_revision(&org, &run_id).await;
+        let viewer = format!("timeline-reader-{org}@example.test");
+        security::tests::grant(&viewer, &["GET"]);
+        let mut headers = HeaderMap::new();
+        let mut since = None;
+        for (enabled, reclassified) in [(true, false), (false, false), (true, false), (true, true)]
+        {
+            if reclassified {
+                infra::table::alert_incidents::mark_security_case(&org, &incident)
+                    .await
+                    .unwrap();
+            }
+            let response = with_incidents_v2(
+                enabled,
+                get_incident_events(
+                    Path((org.clone(), incident.clone())),
+                    Query(IncidentEventsQuery { since }),
+                    Headers(UserEmail {
+                        user_id: viewer.clone(),
+                    }),
+                    headers.clone(),
+                ),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::OK);
+            headers.insert(
+                header::IF_NONE_MATCH,
+                response.headers()[header::ETAG].clone(),
+            );
+            let body = events_body(response).await;
+            since = body["seq"].as_i64();
+            assert!(body.get("delta").is_none());
+            assert_eq!(timeline_has_cause_revision(&body), enabled && !reclassified);
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn gaps_b3_case_timeline_withholds_completed_history_through_pruning() {
+        use axum::http::{HeaderMap, StatusCode};
+        use config::meta::alerts::rca_runs::RunState;
+        use infra::table::{entity::rca_runs, rca_runs::RunUpdate};
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+        use sea_orm::EntityTrait;
+
+        for read_history in [true, false] {
+            let Some((org, _)) = s19_history_fixture(read_history).await else {
+                return;
+            };
+            let incident = sid(&org, "incident");
+            let run_id = sid(&org, "run");
+            add_test_cause_revision(&org, &run_id).await;
+            assert!(
+                infra::table::rca_runs::update_run(
+                    &org,
+                    &run_id,
+                    RunUpdate {
+                        state: Some(RunState::Completed),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+            );
+            let viewer = format!("case-timeline-reader-{org}@example.test");
+            security::tests::grant(&viewer, &["GET"]);
+            let contains_revision = async || {
+                let response = with_incidents_v2(
+                    true,
+                    get_incident_events(
+                        Path((org.clone(), incident.clone())),
+                        Query(IncidentEventsQuery { since: None }),
+                        Headers(UserEmail {
+                            user_id: viewer.clone(),
+                        }),
+                        HeaderMap::new(),
+                    ),
+                )
+                .await;
+                assert_eq!(response.status(), StatusCode::OK);
+                timeline_has_cause_revision(&events_body(response).await)
+            };
+            assert!(contains_revision().await);
+
+            infra::table::alert_incidents::mark_security_case(&org, &incident)
+                .await
+                .unwrap();
+            assert_eq!(contains_revision().await, !read_history);
+
+            let deleted = rca_runs::Entity::delete_by_id(run_id)
+                .exec(infra::db::get_orm_client_rw().await)
+                .await
+                .unwrap();
+            assert_eq!(deleted.rows_affected, 1);
+            assert!(!contains_revision().await);
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    async fn add_test_cause_revision(org: &str, run_id: &str) {
+        use config::meta::alerts::incidents::{IncidentEvent, IncidentEventType};
+
+        infra::table::incident_events::append_cause_theory_changes(
+            org,
+            run_id,
+            &[IncidentEvent {
+                timestamp: 1,
+                seq: 0,
+                event_type: IncidentEventType::CauseTheoryChanged {
+                    run_id: run_id.to_owned(),
+                    was: "Old theory".into(),
+                    theory: "New theory".into(),
+                    part_id: "part".into(),
+                    unconfirmed: true,
+                },
+            }],
+        )
+        .await
+        .unwrap();
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn timeline_has_cause_revision(body: &serde_json::Value) -> bool {
+        body["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|event| event["type"] == "CauseTheoryChanged")
+    }
+
     #[cfg(feature = "enterprise")]
     async fn s19_guard_fixture() -> Option<(String, String)> {
         s19_history_fixture(true).await
@@ -7845,6 +8049,53 @@ mod tests {
         let (_, human_detail) =
             status_and_body(get_incident(path(), human, axum::http::HeaderMap::new()).await).await;
         assert!(human_detail.get("rca").is_some());
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn gaps_b3_rca_run_detail_hides_stored_citations_with_v2_off() {
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+        use serde_json::json;
+
+        let Some((org, _)) = s19_guard_fixture().await else {
+            return;
+        };
+        let incident_id = sid(&org, "incident");
+        let run_id = sid(&org, "run");
+        infra::table::rca_runs::update_run(
+            &org,
+            &run_id,
+            infra::table::rca_runs::RunUpdate {
+                result: Some(stored_record()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        for enabled in [true, false, true] {
+            let response = with_incidents_v2(
+                enabled,
+                get_incident_rca_run(
+                    Path((org.clone(), incident_id.clone(), run_id.clone())),
+                    Headers(UserEmail {
+                        user_id: "citation_reader".into(),
+                    }),
+                    axum::http::HeaderMap::new(),
+                ),
+            )
+            .await;
+            let (status, body) = status_and_body(response).await;
+            assert_eq!(status, axum::http::StatusCode::OK);
+            let verdict = &body["result"]["verdict"];
+            let ids = enabled.then(|| json!(["e1"]));
+            assert_eq!(
+                verdict["proposed_actions"][0].get("evidence_ids"),
+                ids.as_ref()
+            );
+            assert_eq!(verdict["next_step"].get("evidence_ids"), ids.as_ref());
+            assert_eq!(verdict["proposed_actions"][0]["title"], "Scale");
+            assert_eq!(verdict["next_step"]["leads"], json!(["B1"]));
+        }
     }
 
     #[cfg(feature = "enterprise")]

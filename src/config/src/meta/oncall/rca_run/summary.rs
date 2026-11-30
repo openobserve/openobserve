@@ -28,7 +28,7 @@ use super::{
 use crate::meta::{
     alerts::{rca_runs::RunState, rca_steering::STEER_ID_PREFIX},
     oncall::{
-        agent::{ChangeKind, Confidence},
+        agent::{ActionKind, ChangeKind, Confidence},
         confidence::{
             ConfidenceBreakdown, DATA_WINDOW_SLACK_US, SignalClass, ToolCallRecord,
             UnverifiedCitation, min_band, names_change,
@@ -95,9 +95,21 @@ pub struct SummaryCard {
     pub needs: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_check: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub next_check_evidence: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proposed_actions: Vec<SummaryAction>,
     /// `multiple_root_causes` only: each root cause, in first-seen order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub causes: Vec<SummaryCause>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct SummaryAction {
+    pub title: String,
+    pub kind: ActionKind,
+    pub detail: String,
+    pub evidence: Vec<u32>,
 }
 
 /// One root cause of a run with several.
@@ -457,6 +469,27 @@ pub fn summary_from_record(
             ),
             lead_author: steering_lead(ledger, &record.steer_authors),
         });
+    let finished_verdict = record.verdict.as_ref().filter(|_| state.is_terminal());
+    let (next_check, next_check_evidence) = finished_verdict
+        .and_then(|v| v.next_step.as_ref())
+        .filter(|step| step.action.is_none() && !step.why.trim().is_empty())
+        .map(|step| {
+            (
+                Some(step.why.trim().to_owned()),
+                numbers_of(&step.evidence_ids, &record.evidence),
+            )
+        })
+        .unwrap_or_default();
+    let proposed_actions = finished_verdict
+        .into_iter()
+        .flat_map(|v| &v.proposed_actions)
+        .map(|action| SummaryAction {
+            title: action.title.clone(),
+            kind: action.kind,
+            detail: action.detail.clone(),
+            evidence: numbers_of(&action.evidence_ids, &record.evidence),
+        })
+        .collect();
     let card = SummaryCard {
         outcome: record.outcome,
         outcome_reason: record.outcome_reason,
@@ -490,14 +523,9 @@ pub fn summary_from_record(
                 }
             })
             .flatten(),
-        next_check: record
-            .verdict
-            .as_ref()
-            .and_then(|v| v.next_step.as_ref())
-            .filter(|step| state.is_terminal() && step.action.is_none())
-            .map(|step| step.why.trim())
-            .filter(|why| !why.is_empty())
-            .map(str::to_owned),
+        next_check,
+        next_check_evidence,
+        proposed_actions,
         causes,
     };
     RcaRunSummary {
@@ -707,6 +735,7 @@ mod tests {
                 action: action.map(str::to_owned),
                 leads: vec!["B1".into()],
                 why: why.into(),
+                evidence_ids: Vec::new(),
             });
             let record = record(&[], Some(verdict), true);
             let summary = summary_from_record("r", state, "v".into(), &record);
@@ -720,6 +749,52 @@ mod tests {
         let empty = record(&[], None, false);
         let summary = summary_from_record("r", RunState::Failed, "v".into(), &empty);
         assert_eq!(summary.card.next_check, None);
+    }
+
+    #[test]
+    fn gaps_b3_finished_summary_maps_action_and_check_ids_to_evidence_numbers() {
+        let calls = [hyp(
+            1,
+            "h1",
+            "testing",
+            vec![
+                item("e3", PROM, "pool_active", "supports", "decisive"),
+                item("e7", SQL, "SELECT * FROM app", "supports", "decisive"),
+            ],
+        )];
+        let mut payload = json!({
+            "markdown": "report",
+            "verdict": {
+                "probable_cause": "pool exhausted",
+                "proposed_actions": [
+                    {"title": "Scale", "kind": "scale", "detail": "Add capacity", "evidence_ids": ["e7"]},
+                    {"title": "Review", "kind": "other", "detail": "Check capacity"}
+                ],
+                "next_step": {"leads": ["B1"], "why": "Check the pool", "evidence_ids": ["e7", "e3"]}
+            }
+        });
+        let project = |input: &serde_json::Value, state| {
+            let verdict = super::super::parse_submit(input).unwrap().verdict;
+            let record = record(&calls, verdict, true);
+            let summary = summary_from_record("run", state, "v".into(), &record);
+            serde_json::to_value(summary.card).unwrap()
+        };
+        let finished = project(&payload, RunState::Completed);
+        assert_eq!(finished["next_check_evidence"], json!([1, 2]));
+        assert_eq!(
+            finished["proposed_actions"],
+            json!([
+                {"title": "Scale", "kind": "scale", "detail": "Add capacity", "evidence": [2]},
+                {"title": "Review", "kind": "other", "detail": "Check capacity", "evidence": []}
+            ])
+        );
+        let live = project(&payload, RunState::Running);
+        assert!(live.get("proposed_actions").is_none());
+        assert!(live.get("next_check_evidence").is_none());
+
+        payload["verdict"]["next_step"]["action"] = json!("A1");
+        let action_step = project(&payload, RunState::Completed);
+        assert!(action_step.get("next_check_evidence").is_none());
     }
 
     /// An inconclusive card shows the subject statement; with no subject, none.

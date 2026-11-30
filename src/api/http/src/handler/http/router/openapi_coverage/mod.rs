@@ -508,6 +508,12 @@ const UNAVAILABLE_STUBS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "oss",
+        "GET",
+        "/api/v2/{org_id}/alerts/incidents/declare/pageable_teams",
+        "409",
+    ),
+    (
+        "oss",
         "POST",
         "/api/v2/{org_id}/alerts/incidents/changes",
         "403",

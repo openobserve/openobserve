@@ -447,6 +447,8 @@ impl<'a, R: TranscriptReader> RunParts<'a, R> {
                 verdict.changed_at_us = None;
             }
             summary.card.next_check = None;
+            summary.card.next_check_evidence.clear();
+            summary.card.proposed_actions.clear();
         }
         Ok(summary)
     }

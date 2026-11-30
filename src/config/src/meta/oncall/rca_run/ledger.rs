@@ -240,6 +240,8 @@ pub enum LedgerTool {
 pub struct LedgerCall {
     /// `seq` of the persisted event.
     pub seq: i64,
+    #[serde(skip)]
+    pub part_id: String,
     /// `state.time.start` of the tool part, microseconds.
     pub at_us: i64,
     pub tool: LedgerTool,
@@ -734,8 +736,15 @@ pub fn subject(ledger: &EvidenceLedger) -> Option<&Hypothesis> {
 }
 
 pub fn leading_history(calls: &[LedgerCall]) -> Vec<LeadingEntry> {
+    leading_history_with_calls(calls)
+        .into_iter()
+        .map(|(entry, _)| entry)
+        .collect()
+}
+
+pub fn leading_history_with_calls(calls: &[LedgerCall]) -> Vec<(LeadingEntry, &LedgerCall)> {
     let mut b = Builder::default();
-    let mut history: Vec<LeadingEntry> = Vec::new();
+    let mut history: Vec<(LeadingEntry, &LedgerCall)> = Vec::new();
     for call in calls {
         if !b.apply(call) {
             continue;
@@ -745,13 +754,16 @@ pub fn leading_history(calls: &[LedgerCall]) -> Vec<LeadingEntry> {
         };
         let repeat = history
             .last()
-            .is_some_and(|last| last.id == lead.id && last.statement == lead.statement);
+            .is_some_and(|(last, _)| last.id == lead.id && last.statement == lead.statement);
         if !repeat {
-            history.push(LeadingEntry {
-                id: lead.id.clone(),
-                statement: lead.statement.clone(),
-                since_us: Some(call.at_us),
-            });
+            history.push((
+                LeadingEntry {
+                    id: lead.id.clone(),
+                    statement: lead.statement.clone(),
+                    since_us: Some(call.at_us),
+                },
+                call,
+            ));
         }
     }
     history

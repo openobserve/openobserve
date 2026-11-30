@@ -423,6 +423,9 @@ fn reused(newest: &RcaRunRecord, runs: usize) -> RcaRunRecord {
     if let Some(v) = verdict.as_mut() {
         v.probable_cause = format!("{}: {}", same_as_title(runs), v.probable_cause);
         v.evidence.clear();
+        for action in &mut v.proposed_actions {
+            action.evidence_ids.clear();
+        }
         v.next_step = None;
     }
     RcaRunRecord {

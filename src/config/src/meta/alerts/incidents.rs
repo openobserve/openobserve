@@ -1307,6 +1307,14 @@ pub enum IncidentEventType {
         deadline_at: i64,
     },
 
+    CauseTheoryChanged {
+        run_id: String,
+        was: String,
+        theory: String,
+        part_id: String,
+        unconfirmed: bool,
+    },
+
     /// An automatic page started no run because another run covered it.
     AnalysisSkipped {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1495,6 +1503,7 @@ impl IncidentEventType {
         "ai_analysis_cancelled",
         "ai_analysis_steered",
         "ai_analysis_needs_input",
+        "CauseTheoryChanged",
         "AnalysisSkipped",
         "SplitFrom",
         "Declared",
@@ -2592,6 +2601,13 @@ mod tests {
                 cause_text: "cause".into(),
                 actor: "actor".into(),
                 transition_id: "transition".into(),
+            },
+            IncidentEventType::CauseTheoryChanged {
+                run_id: "run".into(),
+                was: "old".into(),
+                theory: "new".into(),
+                part_id: "part".into(),
+                unconfirmed: true,
             },
             IncidentEventType::FeedbackGiven {
                 run_id: "run".into(),

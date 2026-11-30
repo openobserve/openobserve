@@ -712,6 +712,24 @@ pub async fn advance_watermark_with<C: ConnectionTrait>(
     Ok(result.rows_affected == 1)
 }
 
+pub async fn set_run_fork_seed(
+    org_id: &str,
+    session_id: &str,
+    seq: i64,
+) -> Result<bool, errors::Error> {
+    let result = Entity::update_many()
+        .col_expr(Column::ForkSeedSeq, Expr::value(seq))
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::SessionId.eq(session_id))
+        .filter(Column::Status.eq(STATUS_ACTIVE))
+        .filter(Column::LastCommittedSeq.eq(NO_SEQ))
+        .filter(Column::ForkSeedSeq.is_null())
+        .exec(get_orm_client_rw().await)
+        .await
+        .map_err(db_err)?;
+    Ok(result.rows_affected == 1)
+}
+
 /// A provisional title from the first prompt, only while the chat has none.
 pub async fn set_prompt_title(
     org_id: &str,

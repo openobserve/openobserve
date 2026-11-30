@@ -26,8 +26,9 @@ use config::{
     utils::time::now_micros,
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
-    TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, Select, Set, TransactionTrait,
+    sea_query::{Expr, Func, SimpleExpr},
 };
 
 use super::{
@@ -412,6 +413,19 @@ pub async fn add_member(team_id: &str, user_email: &str) -> Result<TeamMember, e
     Ok(member)
 }
 
+pub async fn has_member_ignore_ascii_case(
+    team_id: &str,
+    user_email: &str,
+) -> Result<bool, errors::Error> {
+    let client = get_orm_client_rw().await;
+    Ok(oncall_team_members::Entity::find()
+        .filter(oncall_team_members::Column::TeamId.eq(team_id))
+        .filter(membership_email(client.get_database_backend(), user_email))
+        .one(client)
+        .await?
+        .is_some())
+}
+
 /// Members in the order they were added, which is the order the client sent.
 ///
 /// This list seeds a new team's rotation roster, so its order decides who holds
@@ -494,17 +508,23 @@ pub async fn list_members_cached(team_id: &str) -> Result<Vec<TeamMember>, error
 /// team in another tenant would be reported here.
 pub async fn list_for_user(org_id: &str, user_email: &str) -> Result<Vec<Team>, errors::Error> {
     let client = get_orm_client_rw().await;
-    Ok(oncall_teams::Entity::find()
-        .filter(oncall_teams::Column::OrgId.eq(org_id))
-        .join(
-            sea_orm::JoinType::InnerJoin,
-            oncall_teams::Entity::belongs_to(oncall_team_members::Entity)
-                .from(oncall_teams::Column::Id)
-                .to(oncall_team_members::Column::TeamId)
-                .into(),
-        )
+    Ok(member_teams(org_id)
         .filter(oncall_team_members::Column::UserEmail.eq(user_email))
-        .order_by_asc(oncall_teams::Column::Name)
+        .all(client)
+        .await?
+        .into_iter()
+        .map(to_team)
+        .collect())
+}
+
+pub async fn list_for_user_ignore_ascii_case(
+    org_id: &str,
+    user_email: &str,
+) -> Result<Vec<Team>, errors::Error> {
+    let client = get_orm_client_rw().await;
+    Ok(member_teams(org_id)
+        .filter(membership_email(client.get_database_backend(), user_email))
+        .distinct()
         .all(client)
         .await?
         .into_iter()
@@ -677,6 +697,33 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), errors::Error> {
     }
     invalidate_org(org_id);
     crate::coordinator::oncall::emit_org_deleted(org_id).await
+}
+
+fn member_teams(org_id: &str) -> Select<oncall_teams::Entity> {
+    oncall_teams::Entity::find()
+        .filter(oncall_teams::Column::OrgId.eq(org_id))
+        .join(
+            sea_orm::JoinType::InnerJoin,
+            oncall_teams::Entity::belongs_to(oncall_team_members::Entity)
+                .from(oncall_teams::Column::Id)
+                .to(oncall_team_members::Column::TeamId)
+                .into(),
+        )
+        .order_by_asc(oncall_teams::Column::Name)
+}
+
+fn membership_email(backend: DatabaseBackend, user_email: &str) -> SimpleExpr {
+    let email = Expr::column((
+        oncall_team_members::Entity,
+        oncall_team_members::Column::UserEmail,
+    ));
+    let email = if backend == DatabaseBackend::Postgres {
+        // Match SQLite's ASCII-only LOWER regardless of the database's locale.
+        Expr::cust_with_expr(r#"$1 COLLATE "C""#, email)
+    } else {
+        email
+    };
+    Expr::expr(Func::lower(email)).eq(user_email.to_ascii_lowercase())
 }
 
 #[cfg(test)]

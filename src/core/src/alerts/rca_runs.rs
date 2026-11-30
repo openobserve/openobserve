@@ -223,7 +223,16 @@ async fn start_run_after(
         first_run,
     };
 
-    match runs_table::start_run(new, guards, begin_event.clone(), guidance_row).await? {
+    match runs_table::start_run_with_repair(
+        infra::db::get_orm_client_rw().await,
+        new,
+        guards,
+        begin_event.clone(),
+        guidance_row,
+        common::meta::incidents_v2::incidents_v2_enabled(),
+    )
+    .await?
+    {
         StartResult::Started {
             run_id,
             replaced_stale,
