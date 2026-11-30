@@ -135,10 +135,13 @@ function queuedSteersOf(
   snapshot: ComposerSnapshot,
   typedText: string,
 ): { text: string; steer_id?: string }[] | null {
-  const parts = snapshot.queuedParts?.map((part) => ({
-    text: neutralizeBlockSyntax(part.text.trim()),
-    ...(part.steerId && { steer_id: part.steerId }),
-  }));
+  // An attachment-only item adds no text, so it is no part of the message's start.
+  const parts = snapshot.queuedParts
+    ?.map((part) => ({
+      text: neutralizeBlockSyntax(part.text.trim()),
+      ...(part.steerId && { steer_id: part.steerId }),
+    }))
+    .filter((part) => part.text || part.steer_id);
   if (!parts?.some((part) => part.steer_id)) return null;
   return parts.map((part) => part.text).join("\n\n") === typedText ? parts : null;
 }
