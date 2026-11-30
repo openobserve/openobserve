@@ -45,7 +45,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="flex min-w-0 flex-1 items-center gap-2 text-start"
           data-test="assistant-dock-sheet-status"
         >
-          <AssistantMark size="sm" :working="peekRunning" />
+          <AssistantMark size="sm" :working="peekRunning" glow />
           <OTruncatedText class="text-text-heading min-w-0 flex-1 text-sm font-medium">{{
             peekTitle
           }}</OTruncatedText>
