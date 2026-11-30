@@ -10915,7 +10915,7 @@
       "changedAt": "Zmieniono {time}",
       "investigate": "Zbadaj",
       "investigateName": "Zbadaj {row}",
-      "investigateFallback": "Kredyty asystenta zostały wyczerpane. Zbadaj otwiera {target}",
+      "investigateFallback": "Kredyty @:{'brand.autobot'} zostały wyczerpane. Zbadaj otwiera {target}",
       "notSent": {
         "runCap": "Nie wysłano: {n} trwających czatów",
         "generic": "Nie wysłano"
@@ -18704,7 +18704,7 @@
       "pageEmpty": "Strona {page} nie zawiera wyników"
     },
     "assistantSet": {
-      "label": "Ustawione przez asystenta",
+      "label": "Ustawione przez @:{'brand.autobot'}",
       "name": "{field} was set by @:{'brand.autobot'}",
       "field": {
         "query": "Zapytanie",
@@ -36634,10 +36634,10 @@
         "title": "Twoja rola nie może już korzystać z {product}. Wiadomość nie została wysłana."
       },
       "permission_denied_tool": {
-        "action": "Otwórz uprawnienia asystenta",
-        "actionAdmin": "Otwórz uprawnienia asystenta",
+        "action": "Otwórz uprawnienia @:{'brand.autobot'}",
+        "actionAdmin": "Otwórz uprawnienia @:{'brand.autobot'}",
         "actionMember": "Poproś administratora",
-        "body": "Blokuje to polityka asystenta Twojej organizacji.",
+        "body": "Blokuje to polityka @:{'brand.autobot'} Twojej organizacji.",
         "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
       },
       "persistence_failed": {
@@ -37162,7 +37162,7 @@
       "revert": "Przywróć",
       "revertAi": "Revert to the version from @:{'brand.autobot'}",
       "revertMine": "Przywróć moją wersję oryginalną",
-      "revertName": "Przywróć zmianę asystenta",
+      "revertName": "Przywróć zmianę @:{'brand.autobot'}",
       "short": "AI",
       "shortName": "AI, {label}",
       "written": "Napisane przez {product}"
@@ -37262,7 +37262,7 @@
         "changeLevel": "Zmień poziom",
         "managePaidUsage": "Zarządzaj płatnym wykorzystaniem",
         "openIamRoles": "Otwórz role IAM",
-        "openSettings": "Otwórz ustawienia asystenta",
+        "openSettings": "Otwórz ustawienia @:{'brand.autobot'}",
         "reloadChat": "Odśwież czat",
         "sendAgain": "Wyślij ponownie",
         "signIn": "Zaloguj się",
@@ -37701,7 +37701,7 @@
       "refresh": "Odśwież",
       "reload": "Przeładuj",
       "resetWidth": "Przywróć szerokość",
-      "resizeHandle": "Zmień rozmiar asystenta",
+      "resizeHandle": "Zmień rozmiar @:{'brand.autobot'}",
       "resizeHandleValue": "{width} rem",
       "sheetExpand": "Pokaż więcej",
       "sheetPeek": "Pokaż mniej",

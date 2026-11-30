@@ -16,6 +16,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import CodeQueryEditor from "./CodeQueryEditor.vue";
+import en from "@/locales/languages/en-US.json";
 import { createStore } from "vuex";
 
 // Stable model instance. CodeQueryEditor's completion provider answers only for
@@ -199,9 +200,10 @@ vi.mock("@/composables/useNLQuery", async () => {
   };
 });
 
+const i18nT = vi.hoisted(() => vi.fn((key: string, _params?: unknown) => key));
 vi.mock("vue-i18n", () => ({
   useI18n: () => ({
-    t: (key: string) => key,
+    t: i18nT,
   }),
 }));
 
@@ -923,6 +925,14 @@ describe("CodeQueryEditor", () => {
       action.run();
       expect(chord).toHaveBeenCalled();
       expect(mockEditorObj.trigger).not.toHaveBeenCalled();
+    });
+
+    it("names the product in the assistant chord's command palette label", async () => {
+      await mountAndSetup({ assistantChord: vi.fn(() => true) });
+      expect(assistantAction()).toBeDefined();
+      expect(i18nT).toHaveBeenCalledWith("shortcuts.actions.assistantOpen", {
+        product: en.brand.autobot,
+      });
     });
 
     it("keeps Monaco's suggest on the chord where the door does not render", async () => {

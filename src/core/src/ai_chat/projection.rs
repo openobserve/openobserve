@@ -48,7 +48,7 @@ const INJECTED_KEY: &str = "o2_injected";
 const ASKED_WINDOW_KEY: &str = "o2_window";
 const ASKED_ENTRY_KEY: &str = "o2_entry_kind";
 const ABORTED_ERROR: &str = "MessageAbortedError";
-const DEFAULT_TURN_ERROR: &str = "The assistant failed to respond";
+const DEFAULT_TURN_ERROR: &str = "Autobot failed to respond";
 /// The 2.x tool error type of a permission o2-ai denied.
 const PERMISSION_REJECTED: &str = "permission.rejected";
 

@@ -379,7 +379,7 @@ import { useTheme } from "@/composables/useTheme";
 import { debounce } from "lodash-es";
 import searchState from "@/composables/useLogs/searchState";
 import { useNLQuery } from "@/composables/useNLQuery";
-import { HELPER_PREFIXES } from "@/composables/assistant/pure";
+import { HELPER_PREFIXES, useAssistantName } from "@/composables/assistant/pure";
 import { type I18nText, useI18nTyped, raw } from "@/types/i18n";
 import useNotifications from "@/composables/useNotifications";
 import { isAuthError } from "@/utils/authErrors";
@@ -1158,7 +1158,7 @@ export default defineComponent({
       if (props.assistantChord)
         chordAction = editorObj.addAction({
           id: "o2.assistantOpen",
-          label: t("shortcuts.actions.assistantOpen"),
+          label: t("shortcuts.actions.assistantOpen", useAssistantName()),
           keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyI],
           // With no card or dock to focus, the chord stays Monaco's own suggest.
           run: () => {

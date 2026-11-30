@@ -1019,7 +1019,7 @@ pub(super) fn turn_limit_response(limited: TurnLimited) -> Response {
     // later.
     let admission = refusal.scope == "admission";
     let message = if admission {
-        "The assistant is busy starting another response; please retry in a moment"
+        "Autobot is busy starting another response; please retry in a moment"
     } else {
         "Too many AI responses are running at once; please wait for one to finish"
     };
