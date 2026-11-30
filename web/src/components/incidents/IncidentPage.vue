@@ -137,6 +137,35 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="incident-working-evidence"
           class="flex min-w-0 flex-col gap-2 px-4 py-3 max-sm:px-3"
         >
+          <IncidentRespondPanel
+            v-if="attachedContextId"
+            panel="started"
+            :layout="{ state: 'expanded', held: false }"
+            :title-override="t('alerts.incidents.declare.attachedContext')"
+            :timezone="timezone"
+            :phone="phone"
+            hide-toggle
+            data-respond-panel="attached-context"
+            data-test="incident-attached-context"
+          >
+            <p
+              v-if="attachment.data.value?.note"
+              class="text-text-body text-compact mb-2 wrap-anywhere"
+            >
+              {{ attachment.data.value.note }}
+            </p>
+            <StartedHerePanel
+              :source="attachedSource"
+              :org="org"
+              :timezone="timezone"
+              :impact-start="impactStart"
+              :run-now="false"
+              :loading="attachment.isLoading.value"
+              :error="attachment.isError.value"
+              :restricted="!!attachment.data.value && !attachment.data.value.target"
+              @retry="attachment.refetch()"
+            />
+          </IncidentRespondPanel>
           <template v-if="applied">
             <template v-for="panel in evidencePanels" :key="panel">
               <div v-if="panel === 'changed'" :id="phoneActionId" class="contents" />
@@ -473,7 +502,7 @@ import type {
   RespondPanel,
 } from "@/utils/incidents/respondRules.types";
 import { changeRowKey, rankNextActions } from "@/utils/incidents/nextActions";
-import { rcaEvidenceLink } from "@/utils/incidents/rcaEvidenceLinks";
+import { incidentLinkQuery, rcaEvidenceLink } from "@/utils/incidents/rcaEvidenceLinks";
 import {
   eventText,
   firstFiring,
@@ -781,11 +810,18 @@ const declared = computed(() => events.data.value?.find((event) => event.type ==
 const { nameOf } = useOrgUserNames(() => !!declared.value);
 const contexts = useQuery(() => ({
   ...incidentContextsQuery(org.value, id.value),
-  enabled: ready.value && Boolean(declared.value || brief.data.value?.declared_no_alert),
+  enabled:
+    ready.value &&
+    Boolean(state.value.context || declared.value || brief.data.value?.declared_no_alert),
 }));
-const declaredContext = computed(() =>
-  contexts.data.value?.find((context) => context.role === "declared"),
-);
+const declaredContext = computed(() => {
+  const entries = contexts.data.value;
+  const selected = state.value.context;
+  return (
+    entries?.find((context) => context.id === selected && context.role === "declared") ??
+    entries?.find((context) => context.role === "declared")
+  );
+});
 const context = useQuery(() => ({
   queryKey: [...incidentKeys.contexts(org.value, id.value), declaredContext.value?.id],
   enabled: ready.value && Boolean(declaredContext.value?.id),
@@ -796,6 +832,32 @@ const context = useQuery(() => ({
       : undefined;
   },
 }));
+const attachedContextId = computed(() => {
+  const selected = state.value.context;
+  return !contexts.isPending.value &&
+    selected &&
+    /^[\w-]+$/.test(selected) &&
+    selected !== declaredContext.value?.id
+    ? selected
+    : "";
+});
+const attachment = useQuery(() => {
+  const contextId = attachedContextId.value;
+  const orgId = org.value;
+  const incidentId = id.value;
+  return {
+    queryKey: [...incidentKeys.contexts(orgId, incidentId), contextId],
+    enabled: ready.value && !!contextId,
+    queryFn: async ({ signal }) =>
+      (await incidents.getContext(orgId, incidentId, contextId, signal)).data,
+    retry: false,
+  };
+});
+const attachedSource = computed(() => {
+  const detail = incident.value;
+  const data = attachment.data.value;
+  return detail && data ? startedHereSource(detail, data, true) : undefined;
+});
 const isDeclared = computed(() => Boolean(declared.value || brief.data.value?.declared_no_alert));
 const restrictedDeclaration = computed(
   () =>
@@ -808,7 +870,9 @@ const useDeclaredSource = computed(
     isDeclared.value &&
     Boolean(declaredContext.value || restrictedDeclaration.value || contexts.isError.value),
 );
-const declarationPending = computed(() => isDeclared.value && contexts.isLoading.value);
+const declarationPending = computed(
+  () => (isDeclared.value || !!state.value.context) && contexts.isLoading.value,
+);
 const firstAlert = computed(() => (incident.value ? firstFiring(incident.value).alert : undefined));
 const builderAlert = computed(() => {
   const alert = firstAlert.value;
@@ -878,6 +942,12 @@ const startedOpen = computed(() => {
       ? { start_us: Math.max(0, impactStart.value - 3_600_000_000), end_us: runEnd.value }
       : undefined;
   const origin = source?.origin;
+  const incidentContext = {
+    incident: id.value,
+    back: incidentBack.value,
+    original: target,
+    runNow: !!nowRange,
+  };
   if (
     source?.kind === "panel" &&
     origin?.dashboard_id &&
@@ -900,11 +970,10 @@ const startedOpen = computed(() => {
           dashboard: origin.dashboard_id,
           folder: origin.folder_id,
           tab: origin.tab_id,
-          from: target.start_us === undefined ? undefined : Math.floor(target.start_us / 1_000),
-          to: target.end_us === undefined ? undefined : Math.floor(target.end_us / 1_000),
+          from: target.start_us,
+          to: target.end_us,
           org_identifier: org.value,
-          incident: id.value,
-          incident_back: incidentBack.value,
+          ...incidentLinkQuery(incidentContext),
         },
       }).href,
       label: t("alerts.incidents.v2.respond.started.open.panel"),
@@ -913,35 +982,26 @@ const startedOpen = computed(() => {
   const link = rcaEvidenceLink(
     { ...target, signal: target.stream_type ?? target.signal, ...nowRange },
     org.value,
+    incidentContext,
+    origin,
   );
   if (!link) return undefined;
-  const destination = router.resolve(link.route);
   return {
-    href: router.resolve({
-      path: destination.path,
-      query: {
-        ...destination.query,
-        incident: id.value,
-        incident_back: incidentBack.value,
-      },
-    }).href,
+    href: router.resolve(link.route).href,
     label: t(`alerts.incidents.v2.respond.started.open.${link.page}`),
   };
 });
 const nextCheckUrl = computed(() => {
   const evidence = respondWireGaps.nextCheckEvidence;
-  const link = evidence && rcaEvidenceLink(evidence, org.value);
+  const link =
+    evidence &&
+    rcaEvidenceLink(evidence, org.value, {
+      incident: id.value,
+      back: incidentBack.value,
+    });
   if (!link) return undefined;
-  const destination = router.resolve(link.route);
   return {
-    href: router.resolve({
-      path: destination.path,
-      query: {
-        ...destination.query,
-        incident: id.value,
-        incident_back: incidentBack.value,
-      },
-    }).href,
+    href: router.resolve(link.route).href,
     label: t(`alerts.incidents.v2.respond.started.open.${link.page}`),
   };
 });

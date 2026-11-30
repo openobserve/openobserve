@@ -392,7 +392,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
 
         <!-- Only in viewOnly, so it can never sit beside the panel's own Create alert. -->
-        <ODropdown v-if="viewOnly && exploreActions" side="bottom" align="end">
+        <ODropdown
+          v-if="viewOnly && exploreActions"
+          side="bottom"
+          align="end"
+          @update:open="incidentPanelMenuOpen = $event"
+        >
           <template #trigger>
             <OButton
               :aria-label="t('dashboard.moreActions')"
@@ -410,6 +415,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             {{ t("dashboard.panelContainer.exploreCreateAlert") }}
           </ODropdownItem>
+          <AddToIncidentAction
+            v-if="canDeclare"
+            source="panel"
+            :build="buildIncidentCapture"
+            :disabled-reason="incidentDisabledReason"
+            :anchor-test="incidentAnchorTest"
+            data-test="dashboard-add-to-incident-btn"
+          />
+          <DeclareIncidentAction
+            v-if="canDeclare"
+            source="panel"
+            :build="buildIncidentCapture"
+            :disabled-reason="incidentDisabledReason"
+            :anchor-test="incidentAnchorTest"
+            data-test="dashboard-declare-incident-from-panel"
+          />
           <ODropdownItem
             data-test="panel-explore-add-to-dashboard"
             icon-left="dashboard"
@@ -419,7 +440,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </ODropdownItem>
         </ODropdown>
         <!-- Dropdown menu (shown when simplifiedPanelView is false) -->
-        <ODropdown side="bottom" align="end" v-if="!viewOnly && !simplifiedPanelView">
+        <ODropdown
+          v-if="!viewOnly && !simplifiedPanelView"
+          side="bottom"
+          align="end"
+          @update:open="incidentPanelMenuOpen = $event"
+        >
           <template #trigger>
             <OButton
               :aria-label="
@@ -573,6 +599,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :disabled-reason="alertDisabledReason"
               data-test="dashboard-create-alert-from-panel"
             />
+            <AddToIncidentAction
+              v-if="canDeclare"
+              source="panel"
+              :build="buildIncidentCapture"
+              :disabled-reason="incidentDisabledReason"
+              :anchor-test="incidentAnchorTest"
+              data-test="dashboard-add-to-incident-btn"
+            />
+            <DeclareIncidentAction
+              v-if="canDeclare"
+              source="panel"
+              :build="buildIncidentCapture"
+              :disabled-reason="incidentDisabledReason"
+              :anchor-test="incidentAnchorTest"
+              data-test="dashboard-declare-incident-from-panel"
+            />
           </template>
         </ODropdown>
       </PanelBar>
@@ -629,7 +671,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @is-cached-data-differ-with-current-time-range-update="
           handleIsCachedDataDifferWithCurrentTimeRangeUpdate
         "
-        @updated:data-zoom="$emit('updated:data-zoom', $event)"
+        :incident-selection="canDeclare && incidentPanelMenuOpen ? incidentSelection : undefined"
+        @updated:data-zoom="onIncidentDataZoom"
         @update:initial-variable-values="
           (...args) => $emit('update:initial-variable-values', ...args)
         "
@@ -790,6 +833,8 @@ import { usePanelTitle } from "@/composables/dashboard/usePanelTitle";
 import { toPanelFileName } from "@/utils/dashboard/panelTitle";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { isInputFocused } from "@/utils/keyboardShortcuts";
+import { useIncidentDeclare } from "@/composables/incidents/useIncidentDeclare";
+import type { CaptureInput, PanelExecution } from "@/utils/incidents/declare/capture";
 import CreateAlertAction from "@/components/alerts/CreateAlertAction.vue";
 import {
   buildPrefillFromPanel,
@@ -826,6 +871,13 @@ const PanelErrorButtons = defineAsyncComponent(() => {
   return import("@/components/dashboards/PanelErrorButtons.vue");
 });
 
+const DeclareIncidentAction = defineAsyncComponent(
+  () => import("@/components/incidents/declare/DeclareIncidentAction.vue"),
+);
+const AddToIncidentAction = defineAsyncComponent(
+  () => import("@/components/incidents/declare/AddToIncidentAction.vue"),
+);
+
 export default defineComponent({
   name: "PanelContainer",
   emits: [
@@ -850,6 +902,7 @@ export default defineComponent({
     "height",
     "variablesData",
     "dashboardId",
+    "dashboardHash",
     "forceLoad",
     "searchType",
     "folderId",
@@ -892,6 +945,8 @@ export default defineComponent({
     OTooltip,
     OTruncatedText,
     CreateAlertAction,
+    DeclareIncidentAction,
+    AddToIncidentAction,
     ExemplarToggle,
     ShowLegendsPopup: defineAsyncComponent(() => {
       return import("@/components/dashboards/addPanel/ShowLegendsPopup.vue");
@@ -901,6 +956,30 @@ export default defineComponent({
     const store = useStore();
     const router = useRouter();
     const route = useRoute();
+    const { canDeclare: incidentWriteEnabled } = useIncidentDeclare();
+    const canDeclare = computed(
+      () =>
+        incidentWriteEnabled.value &&
+        !props.kiosk &&
+        (!!props.dashboardId || (props.exploreActions && route.name === "traces")),
+    );
+    const incidentSelection = ref<{ start: number; end: number; timezone: string }>();
+    const incidentPanelMenuOpen = ref(false);
+    const incidentAnchorTest = computed(() =>
+      props.viewOnly
+        ? "panel-explore-actions-btn"
+        : `dashboard-edit-panel-${props.data.title}-dropdown`,
+    );
+    const onIncidentDataZoom = (event: { start: number; end: number }) => {
+      if (canDeclare.value && event.start > 0 && event.end > event.start) {
+        incidentSelection.value = {
+          start: Number(event.start),
+          end: Number(event.end),
+          timezone: store.state.timezone || "UTC",
+        };
+      }
+      emit("updated:data-zoom", event);
+    };
     const { t } = useI18nTyped();
     const panelTitle = usePanelTitle({
       title: () => props.data?.title,
@@ -1693,7 +1772,49 @@ export default defineComponent({
       return null;
     });
 
+    const incidentDisabledReason = computed(() => {
+      const executed: PanelExecution[] = metaData.value?.queries ?? [];
+      const hasQuery = executed.some((entry, index) => {
+        const query = props.data?.queries?.[entry?.panelQueryIndex ?? index];
+        return (
+          entry?.query &&
+          !entry.notSent &&
+          !entry.timeRangeGap?.seconds &&
+          !query?.config?.hide &&
+          !query?.config?.formula
+        );
+      });
+      return hasQuery ? null : alertDisabledReason.value || t("search.queryActions.runFirst");
+    });
+
+    const buildIncidentCapture = (): CaptureInput => [
+      "panel",
+      {
+        route: route.path,
+        title: panelTitle.value,
+        queryType: props.data.queryType,
+        queries: props.data.queries,
+        executed: metaData.value?.queries,
+        variables: props.variablesData?.values,
+        brush: incidentSelection.value,
+        origin: {
+          dashboard_id: props.dashboardId,
+          folder_id: props.folderId,
+          tab_id: props.tabId,
+          panel_id: props.data.id,
+          dashboard_hash: props.dashboardHash,
+        },
+      },
+    ];
+
     return {
+      canDeclare,
+      incidentAnchorTest,
+      incidentPanelMenuOpen,
+      incidentSelection,
+      incidentDisabledReason,
+      onIncidentDataZoom,
+      buildIncidentCapture,
       panelDoor,
       aiMenuShown,
       props,

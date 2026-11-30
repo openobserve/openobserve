@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { incidentReturnQuery } from "@/composables/incidents/useIncidentDeclare";
 import { isOffsetOnlyLimit } from "@/utils/logs/sqlOffset";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
@@ -691,7 +692,10 @@ export const logsUtils = () => {
     }
 
     writeGridViewState(query, inputs);
-    if (!isShareLink) writeLineLinkState(query);
+    if (!isShareLink) {
+      writeLineLinkState(query);
+      Object.assign(query, incidentReturnQuery(router.currentRoute.value?.query));
+    }
     copyAnomalyLinkParams(router.currentRoute.value?.query, query);
 
     return query;

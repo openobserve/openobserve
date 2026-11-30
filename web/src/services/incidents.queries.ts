@@ -17,6 +17,8 @@ import { mutationOptions, queryOptions } from "@tanstack/vue-query";
 import incidents, {
   type Incident,
   type IncidentBrief,
+  type AddContextRequest,
+  type DeclareRequest,
   type IncidentEvent,
   type IncidentListParams,
   type IncidentRecoveryChecks,
@@ -43,10 +45,12 @@ export const incidentListQuery = (org: string, params: IncidentListParams) =>
     staleTime: LIVE_STALE_TIME,
   });
 
-export const incidentQuery = (org: string, id: string) =>
+export const incidentQuery = (org: string, id: string, quiet = false) =>
   queryOptions({
     queryKey: incidentKeys.detail(org, id),
-    queryFn: async ({ signal }) => (await incidents.get(org, id, signal)).data,
+    queryFn: async ({ signal }) =>
+      (quiet ? await incidents.get(org, id, signal, true) : await incidents.get(org, id, signal))
+        .data,
     staleTime: LIVE_STALE_TIME,
   });
 
@@ -139,10 +143,20 @@ export const incidentLinksQuery = (org: string, id: string) =>
     staleTime: LIVE_STALE_TIME,
   });
 
-export const incidentContextsQuery = (org: string, id: string) =>
+export const declarePreviewQuery = (org: string, body: DeclareRequest) =>
+  queryOptions({
+    queryKey: [...incidentKeys.all(org), "declare-preview", body] as const,
+    queryFn: async ({ signal }) => (await incidents.declarePreview(org, body, signal)).data,
+    retry: false,
+    gcTime: 0,
+  });
+
+export const incidentContextsQuery = (org: string, id: string, quiet = false) =>
   queryOptions({
     queryKey: incidentKeys.contexts(org, id),
-    queryFn: async () => (await incidents.getContexts(org, id)).data,
+    queryFn: async () =>
+      (quiet ? await incidents.getContexts(org, id, true) : await incidents.getContexts(org, id))
+        .data,
     staleTime: LIVE_STALE_TIME,
   });
 
@@ -181,8 +195,14 @@ export const dismissDuplicateIncidentMutation = (org: string, id: string) =>
         const related_active = cached.body.related_active.filter((other) => other !== duplicateId);
         return { body: { ...cached.body, related_active } };
       });
-      void client.invalidateQueries({ queryKey: incidentKeys.brief(org, duplicateId), exact: true });
-      void client.invalidateQueries({ queryKey: incidentKeys.links(org, duplicateId), exact: true });
+      void client.invalidateQueries({
+        queryKey: incidentKeys.brief(org, duplicateId),
+        exact: true,
+      });
+      void client.invalidateQueries({
+        queryKey: incidentKeys.links(org, duplicateId),
+        exact: true,
+      });
       return data;
     },
     meta: {
@@ -193,15 +213,17 @@ export const dismissDuplicateIncidentMutation = (org: string, id: string) =>
 
 export const declareIncidentMutation = (org: string) =>
   mutationOptions({
-    mutationFn: (vars: {
-      title: string;
-      severity: Incident["severity"];
-      page_team_id?: string;
-      requestKey: string;
-    }) => {
+    mutationFn: (vars: DeclareRequest & { requestKey: string }) => {
       const { requestKey, ...body } = vars;
       return incidents.declare(org, body, requestKey);
     },
+    meta: { invalidates: [incidentKeys.all(org)], silentError: true },
+  });
+
+export const addIncidentContextMutation = (org: string, id: string) =>
+  mutationOptions({
+    mutationFn: async ({ body, key }: { body: AddContextRequest; key: string }) =>
+      (await incidents.addContext(org, id, body, key)).data,
     meta: { invalidates: [incidentKeys.all(org)], silentError: true },
   });
 

@@ -23,8 +23,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :subtitle="showDayOne || v2 ? undefined : t('alerts.incidents.subtitle')"
       :header-class="showDayOne ? '[&_.app-page-header]:px-4!' : undefined"
     >
-      <template v-if="showDayOne" #actions>
-        <IncidentDayOneActions :key="orgIdForList" :is-admin="isSetupAdmin" />
+      <template v-if="showDayOne || canDeclare" #actions>
+        <IncidentDayOneActions v-if="showDayOne" :key="orgIdForList" :is-admin="isSetupAdmin" />
+        <DeclareIncidentAction
+          v-if="canDeclare"
+          variant="button"
+          data-test="incident-list-declare-btn"
+        />
       </template>
       <IncidentDayOne v-if="showDayOne" :key="orgIdForList" :is-admin="isSetupAdmin" />
       <component
@@ -429,6 +434,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script lang="ts">
 import { useDowntimeLookup } from "@/composables/downtimes/useDowntimeLookup";
+import { useIncidentDeclare } from "@/composables/incidents/useIncidentDeclare";
 import { useOrgId } from "@/composables/query/useOrgId";
 import { fullConfigLoad } from "@/composables/useFullConfigLoad";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/vue-query";
@@ -530,9 +536,13 @@ const URL_KEYS = [
 ] as const;
 const IncidentListV2 = defineAsyncComponent(() => import("./incidents/IncidentListV2.vue"));
 
+const DeclareIncidentAction = defineAsyncComponent(
+  () => import("@/components/incidents/declare/DeclareIncidentAction.vue"),
+);
 export default defineComponent({
   name: "IncidentList",
   components: {
+    DeclareIncidentAction,
     IncidentMutedTag,
     IncidentDayOne,
     IncidentDayOneActions,
@@ -561,6 +571,7 @@ export default defineComponent({
     const store = useStore();
     const router = useRouter();
     const route = useRoute();
+    const { canDeclare } = useIncidentDeclare();
     const { confirm } = useConfirmDialog();
 
     const qTableRef: any = ref(null);
@@ -1520,6 +1531,7 @@ export default defineComponent({
       t,
       loading,
       showDayOne,
+      canDeclare,
       orgIdForList,
       isSetupAdmin,
       fetching,

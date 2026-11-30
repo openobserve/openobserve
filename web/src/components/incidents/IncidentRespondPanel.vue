@@ -146,6 +146,7 @@ const props = defineProps<{
   panel: RespondPanel;
   layout: RespondPanelLayout;
   timezone: string;
+  titleOverride?: I18nText;
   hideToggle?: boolean;
   phone?: boolean;
   phoneMeta?: I18nText;
@@ -170,7 +171,9 @@ const icons: Partial<Record<RespondPanel, IconName>> = {
 const icon = computed(() =>
   props.phone && props.panel === "timeline" ? "history" : icons[props.panel],
 );
-const title = computed(() => t(`alerts.incidents.v2.respond.panels.${props.panel}`));
+const title = computed(
+  () => props.titleOverride ?? t(`alerts.incidents.v2.respond.panels.${props.panel}`),
+);
 const line = computed(() => isRespondLine(props.layout.state));
 const railLine = computed(() => props.panel === "alerts" && line.value);
 const text = (message?: RespondMessage) =>

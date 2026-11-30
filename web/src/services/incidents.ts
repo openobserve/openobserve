@@ -188,15 +188,78 @@ export interface IncidentContextMetadata {
   end_at?: number;
 }
 
-export interface IncidentContext extends IncidentContextMetadata {
-  target?: RcaEvidenceTarget & { stream_type?: "logs" | "metrics" | "traces"; function?: string };
-  origin?: {
-    dashboard_id?: string;
-    folder_id?: string;
-    tab_id?: string;
-    panel_id?: string;
-    variables?: Record<string, unknown>;
+export interface ContextOrigin {
+  route?: string;
+  dashboard_id?: string;
+  folder_id?: string;
+  tab_id?: string;
+  panel_id?: string;
+  dashboard_hash?: string;
+  variables?: Record<string, unknown>;
+  selection_start_us?: number;
+  selection_end_us?: number;
+  trace_id?: string;
+  span_id?: string;
+}
+
+export interface ContextSource {
+  kind: IncidentContextMetadata["kind"];
+  title: string;
+  target: RcaEvidenceTarget & {
+    stream_type?: string;
+    function?: string;
+    start_us: number;
+    end_us: number;
   };
+  origin: ContextOrigin & { route: string };
+}
+
+export interface AddContextRequest extends ContextSource {
+  note?: string;
+}
+
+export interface DeclareRequest {
+  title: string;
+  severity: Incident["severity"];
+  service?: string;
+  env?: string;
+  region?: string;
+  note?: string;
+  source?: ContextSource;
+  impact_start_at?: number;
+  page_team_id?: string;
+  page_through_downtime?: boolean;
+}
+
+export interface DeclareCandidate {
+  incident_id: string;
+  title?: string | null;
+  reason: string;
+  scope_match: "exact" | "possible";
+}
+
+export interface DeclarePreview {
+  candidate?: DeclareCandidate;
+  routing: {
+    team?: string;
+    responders: { user_email: string; would_a_page_land: boolean }[];
+    no_route: boolean;
+  };
+  oncall_enabled: boolean;
+  downtime?: { id: string; name: string; ends_at: number };
+  onset?: { at: number; method: "selection" | "detected" | "window_start" };
+}
+
+export interface DeclareResponse {
+  incident_id: string;
+  created: boolean;
+  context_id?: string;
+}
+
+export interface IncidentContext extends IncidentContextMetadata {
+  note?: string | null;
+  target?: RcaEvidenceTarget & { stream_type?: "logs" | "metrics" | "traces"; function?: string };
+  origin?: ContextOrigin;
   result_summary?: { rows: number; buckets?: [number, number][] };
 }
 
@@ -1095,11 +1158,19 @@ const incidents = {
   /**
    * Get incident details with all correlated alerts
    */
-  get: (org_identifier: string, incident_id: string, signal?: AbortSignal) => {
+  get: (
+    org_identifier: string,
+    incident_id: string,
+    signal?: AbortSignal,
+    skipAccessToast?: boolean,
+  ) => {
     const url = `/api/v2/${org_identifier}/alerts/incidents/${incident_id}`;
     const client = http();
-    return signal
-      ? client.get<IncidentWithAlerts>(url, { signal })
+    return signal || skipAccessToast
+      ? client.get<IncidentWithAlerts>(url, {
+          signal,
+          ...(skipAccessToast ? { skipAccessToast } : {}),
+        })
       : client.get<IncidentWithAlerts>(url);
   },
 
@@ -1433,8 +1504,29 @@ const incidents = {
       skipAccessToast: true,
     }),
 
-  getContexts: (org: string, id: string) =>
-    http().get<IncidentContextMetadata[]>(`/api/v2/${org}/alerts/incidents/${id}/contexts`),
+  declarePreview: (org: string, body: DeclareRequest, signal?: AbortSignal) =>
+    http().post<DeclarePreview>(`/api/v2/${org}/alerts/incidents/declare/preview`, body, {
+      signal,
+      skipAccessToast: true,
+    }),
+
+  addContext: (org: string, id: string, body: AddContextRequest, key: string) =>
+    http()
+      .post<{ context_id: string }>(`/api/v2/${org}/alerts/incidents/${id}/contexts`, body, {
+        headers: { "Idempotency-Key": key },
+        skipAccessToast: true,
+      })
+      .then((response) => {
+        analytics.track("incident_context_added", { source: body.kind });
+        return response;
+      }),
+
+  getContexts: (org: string, id: string, quiet?: boolean) => {
+    const url = `/api/v2/${org}/alerts/incidents/${id}/contexts`;
+    return quiet
+      ? http().get<IncidentContextMetadata[]>(url, { skipAccessToast: true })
+      : http().get<IncidentContextMetadata[]>(url);
+  },
 
   getContext: (org: string, id: string, context: string, signal?: AbortSignal) =>
     http().get<IncidentContext>(`/api/v2/${org}/alerts/incidents/${id}/contexts/${context}`, {
@@ -1452,17 +1544,12 @@ const incidents = {
       { target_kind: "run", target_id: "", verdict: "wrong", actual_cause: cause },
     ),
 
-  declare: (
-    org: string,
-    body: { title: string; severity: Incident["severity"]; page_team_id?: string },
-    requestKey: string,
-  ) =>
+  declare: (org: string, body: DeclareRequest, requestKey: string) =>
     http()
-      .post<{ incident_id: string; created: boolean }>(
-        `/api/v2/${org}/alerts/incidents/declare`,
-        body,
-        { headers: { "Idempotency-Key": requestKey } },
-      )
+      .post<DeclareResponse>(`/api/v2/${org}/alerts/incidents/declare`, body, {
+        headers: { "Idempotency-Key": requestKey },
+        skipAccessToast: true,
+      })
       .then((response) => {
         if (response.data.created) analytics.track("incident_declared");
         return response;

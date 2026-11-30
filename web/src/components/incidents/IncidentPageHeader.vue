@@ -342,11 +342,9 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { copyToClipboard } from "@/utils/clipboard";
 import { downtimeLink } from "@/utils/downtimes/link";
 import { incidentDisplayId } from "@/utils/incidents/incidentNumber";
-import {
-  currentFailure,
-  formatRespondMessage,
-  respondMessage,
-} from "@/utils/incidents/respondRules";
+import { incidentZoneLabel } from "@/utils/incidents/incidentClock";
+import { incidentPhase } from "@/utils/incidents/incidentPhase";
+import { formatRespondMessage, respondMessage } from "@/utils/incidents/respondRules";
 import type {
   RespondLayout,
   RespondMessage,
@@ -397,35 +395,13 @@ const ownerBelow = computed(() => !props.phone && tabletWidth.value);
 const header = ref<HTMLElement | null>(null);
 const severities = ["P1", "P2", "P3", "P4"] as const;
 
-const phase = computed(() => {
-  const incident = props.incident;
-  if (!incident) return "open";
-  const status = props.respondLayout?.statusLine?.kind;
-  if (status === "relapse") return incident.fix_attempt_id ? "fixApplied" : "open";
-  if (incident.phase !== "open") return incident.phase;
-  if (typeof incident.mitigated_at === "number") return "open";
-  if (
-    status === "notRecovering" ||
-    currentFailure({
-      phase: incident.phase,
-      fixApplied: incident.fix_attempt_id,
-      mitigatedAt: incident.mitigated_at,
-      notRecoveringAt: incident.not_recovering_at,
-    }) !== undefined
-  )
-    return "notRecovering";
-  if (incident.fix_attempt_id) return "fixApplied";
-  return "open";
-});
+const phase = computed(() => incidentPhase(props.incident, props.respondLayout?.statusLine?.kind));
 const phaseLabel = computed(() => t(`alerts.incidents.v2.phase.${phase.value}`));
 const clock = (us: number) =>
   DateTime.fromMillis(us / 1_000, { zone: props.timezone }).toFormat("HH:mm");
 const updatedClock = (ms: number) => {
   const time = DateTime.fromMillis(ms, { zone: props.timezone });
-  const zone =
-    time.zoneName === "Asia/Kolkata" || time.zoneName === "Asia/Calcutta"
-      ? t("alerts.incidents.v2.indiaStandardTime")
-      : time.offsetNameShort;
+  const zone = incidentZoneLabel(time, t);
   return [time.toFormat("HH:mm"), zone].filter(Boolean).join(" ");
 };
 const utc = (us: number) =>
