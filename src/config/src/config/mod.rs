@@ -183,6 +183,7 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 175: create ai_memory and ai_memory_revisions.
 // 176: add ai_memory_revisions.flags, why a pending edit needs a closer look.
 // 177: add ai_memory.settings_at/settings_region and ai_memory_tombstones for replication.
+// 178: add llm_annotation_queue_items.source_stream.
 // 179: create ai_chat_user_versions, the per-user AI chat list version.
 pub const DB_SCHEMA_VERSION: u64 = 179;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
