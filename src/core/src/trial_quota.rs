@@ -2004,7 +2004,8 @@ pub async fn get_usage(org_id: &str) -> AiUsageResponse {
                     total.max(0) as u64
                 };
                 AiCreditCosts {
-                    chat: used(TrialQuotaFeature::AiChat),
+                    // A handoff summary is priced as a chat turn, so it shows as chat usage.
+                    chat: used(TrialQuotaFeature::AiChat) + used(TrialQuotaFeature::HandoffSummary),
                     incident: used(TrialQuotaFeature::NewIncident),
                     incident_reanalysis: used(TrialQuotaFeature::IncidentReAnalysis),
                 }
