@@ -367,6 +367,8 @@ export function usePrebuiltDestinations() {
       alert_trigger_time: String(now),
       alert_trigger_time_millis: String(now / 1000),
       alert_trigger_time_seconds: String(Math.floor(now / 1000 / 1000)),
+      // Slack's named red, so a test send shows a firing bar without a UI hex literal.
+      status_color: "danger",
     };
 
     // Override with actual credentials if provided

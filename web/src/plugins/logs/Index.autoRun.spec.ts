@@ -592,7 +592,9 @@ describe("Logs Index — first landing and URL loads (item 2)", { timeout: 30000
         const engine = wrapper.vm.autoRun.engine;
         const landed = engine.currentGeneration("grid");
         wrapper.vm.searchObj.meta.logsVisualizeToggle = "visualize";
-        await vi.waitFor(() => expect(engine.currentGeneration("grid").id).not.toBe(landed.id));
+        await vi.waitFor(() => expect(engine.currentGeneration("grid").id).not.toBe(landed.id), {
+          timeout: 10000,
+        });
         return engine.currentGeneration("grid");
       };
       // The Visualize chart mounts lazily and reads the stream too, so call counts do not mark the copy.

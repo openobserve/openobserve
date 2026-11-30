@@ -245,8 +245,8 @@ impl Recorder for LedgerRecorder {
     context_path = "/api",
     tag = "AI",
     operation_id = "ListAiActivity",
-    summary = "What the assistant changed",
-    description = "Rows of the assistant's action ledger, newest first: every change it made \
+    summary = "What Autobot changed",
+    description = "Rows of Autobot's action ledger, newest first: every change it made \
                    through the MCP tools for a member, and what `/confirm` relayed. Org admins \
                    read the org's rows and may filter by `actor`; other members read their \
                    own. History starts when this server version was deployed; older changes \
@@ -293,7 +293,7 @@ pub async fn list_activity(
     context_path = "/api",
     tag = "AI",
     operation_id = "UndoAiAction",
-    summary = "Undo one change the assistant made",
+    summary = "Undo one change Autobot made",
     description = "The member it was made for, or an org admin, within 24 h. A delete is \
                    re-created from the stored copy, an update reverted to it, a create \
                    deleted, an alert's quick mute cancelled. The reverse call runs as the caller through the same permission \
@@ -697,7 +697,7 @@ fn text(item: &Value, key: &str) -> Option<String> {
 /// `stored` says whether Activity holds the row, so a missing one is explained in the audit.
 async fn audit_row(row: &ai_actions::Model, stored: bool) {
     let body = serde_json::json!({
-        "message": format!("changed by O2 Assistant on behalf of {}", row.user_email),
+        "message": format!("changed by Autobot on behalf of {}", row.user_email),
         "ledger": if stored { "stored" } else { "not_stored" },
         "tool": row.tool,
         "op": row.op,
@@ -908,7 +908,7 @@ async fn finish_undo(
         }
         UndoOutcome::ChangedSince { changed_by, at } => AiErrorEnvelope::new(
             AiErrorCode::ChangedSince,
-            "The object changed after the assistant's change, so it was not overwritten",
+            "The object changed after Autobot's change, so it was not overwritten",
         )
         .with("changed_by", changed_by)
         .with("at", at)

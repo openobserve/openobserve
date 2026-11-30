@@ -118,6 +118,4 @@ function openAccess() {
     query: { org_identifier: page.org.value },
   });
 }
-
-defineExpose({ refresh });
 </script>

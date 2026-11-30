@@ -184,13 +184,21 @@ describe("AssistantHeaderButton gates", () => {
     wrapper.unmount();
   });
 
-  it("reserves the button's phone-sized slot while loading", () => {
+  it("reserves the button's slot while loading", () => {
     const classes = setup("loading")
       .wrapper.get('[data-test="assistant-header-skeleton"]')
       .classes();
+    expect(classes).toContain("size-7");
+    expect(classes).not.toContain("max-md:size-11");
+  });
+
+  // The button matches the 28px header controls; the touch target grows through ::after to 44px.
+  it("grows only its touch target on phones", () => {
+    const classes = button(setup("idle").wrapper).classes();
     expect(classes).toEqual(
-      expect.arrayContaining(["size-7.5", "max-md:size-11", "pointer-coarse:size-11"]),
+      expect.arrayContaining(["h-7", "max-md:after:-inset-2", "pointer-coarse:after:-inset-2"]),
     );
+    expect(classes).not.toContain("max-md:min-h-11");
   });
 
   it("anchors the locked gate popover on the button and hands focus back on Escape", async () => {
