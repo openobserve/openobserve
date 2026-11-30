@@ -12778,7 +12778,7 @@
       "reopenConfirmMessage": "Spowoduje to przywrócenie incydentu do stanu otwartego i wyczyszczenie jego rozwiązania i potwierdzenia.",
       "acknowledgeAriaLabel": "Potwierdź incydent",
       "acknowledgedBy": "Potwierdzone przez",
-      "resolve": "Rozwiąż",
+      "resolve": { "submit": "Rozwiąż" },
       "reopen": "Otwórz ponownie",
       "statusOpen": "Otwarty",
       "statusAcknowledged": "Potwierdzone",

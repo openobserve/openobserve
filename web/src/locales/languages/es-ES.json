@@ -12778,7 +12778,7 @@
       "reopenConfirmMessage": "Esto devuelve el incidente al estado abierto y borra su resolución y reconocimiento.",
       "acknowledgeAriaLabel": "Reconocer incidente",
       "acknowledgedBy": "Reconocido por",
-      "resolve": "Resolver",
+      "resolve": { "submit": "Resolver" },
       "reopen": "Reabrir",
       "statusOpen": "Abierto",
       "statusAcknowledged": "Reconocido",

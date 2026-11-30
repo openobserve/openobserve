@@ -12778,7 +12778,7 @@
       "reopenConfirmMessage": "インシデントをオープン状態に戻し、解決と確認済みの情報をクリアします。",
       "acknowledgeAriaLabel": "インシデントを確認済みにする",
       "acknowledgedBy": "確認者",
-      "resolve": "解決",
+      "resolve": { "submit": "解決" },
       "reopen": "再オープン",
       "statusOpen": "未解決",
       "statusAcknowledged": "確認済み",

@@ -12778,7 +12778,7 @@
       "reopenConfirmMessage": "这会将事件恢复为打开状态，并清除其解决和确认信息。",
       "acknowledgeAriaLabel": "确认事件",
       "acknowledgedBy": "确认人",
-      "resolve": "解决",
+      "resolve": { "submit": "解决" },
       "reopen": "重新打开",
       "statusOpen": "未解决",
       "statusAcknowledged": "已确认",

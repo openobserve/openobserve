@@ -63,7 +63,12 @@
           </p>
         </template>
         <template v-else>
-          <div v-if="impact.series?.length" ref="chartArea" class="mt-1 h-24 min-w-0">
+          <div
+            v-if="impact.series?.length"
+            ref="chartArea"
+            class="mt-1 h-24 min-w-0 text-xs"
+            :style="{ minHeight: markers.minHeight }"
+          >
             <ChartRenderer :data="{ options: chart }" :label="chartLabel" />
           </div>
           <p v-if="source" class="text-text-secondary text-xs">{{ source }}</p>
@@ -125,6 +130,7 @@ import {
 import { formatRespondMessage } from "@/utils/incidents/respondRules";
 import type { RespondLayout } from "@/utils/incidents/respondRules.types";
 import RespondCardState from "./RespondCardState.vue";
+import { incidentChartMarkers } from "./incidentChartMarkers";
 
 const ChartRenderer = defineAsyncComponent(
   () => import("@/components/dashboards/panels/ChartRenderer.vue"),
@@ -226,38 +232,64 @@ const chartLabel = computed(() => {
 
 const chartArea = useTemplateRef("chartArea");
 const { width: chartWidth } = useElementSize(chartArea);
-const chartGrid = { top: 20, right: 12, bottom: 20, left: 36 };
+const chartGrid = { top: 20, right: 18, bottom: 20, left: 36 };
 const horizontalTickCount = computed(() =>
   Math.max(1, Math.floor((chartWidth.value - chartGrid.left - chartGrid.right) / 64)),
 );
+const chartTime = computed(() => {
+  const series = impact.value?.series ?? [];
+  const first = (series[0]?.[0] ?? 0) / 1_000;
+  const last = (series.at(-1)?.[0] ?? 0) / 1_000;
+  return {
+    start: first === last ? first - 30_000 : first,
+    end: first === last ? last + 30_000 : last,
+    first,
+    last,
+  };
+});
+const markers = computed(() => {
+  const { start, end, first, last } = chartTime.value;
+  const marks: { at: number; kind: "recorded" | "observed" | "began" }[] = [];
+  for (const event of props.events ?? []) {
+    if (event.type === "FixApplied") marks.push({ at: event.timestamp, kind: "recorded" });
+    if (event.type === "RollbackObserved") {
+      const at = event.data?.at;
+      marks.push({ at: typeof at === "number" ? at : event.timestamp, kind: "observed" });
+    }
+  }
+  marks.sort((left, right) => Number(left.kind === "observed") - Number(right.kind === "observed"));
+  const onset = props.brief?.onset?.at;
+  if (onset !== undefined) marks.push({ at: onset, kind: "began" });
+  const labels = marks.flatMap(({ at, kind }) => {
+    const time = at / 1_000;
+    if (time < first || time > last) return [];
+    return [
+      {
+        at: time,
+        side: kind === "began" ? ("left" as const) : ("right" as const),
+        label: t(`alerts.incidents.v2.respond.impact.${kind}`, {
+          time: respondTime(at, props.timezone),
+        }),
+      },
+    ];
+  });
+  return incidentChartMarkers(chartArea.value, chartWidth.value, chartGrid, { start, end }, labels);
+});
 const chart = computed<EChartsOption>(() => {
   const series = impact.value?.series ?? [];
   const colors = getComputedStyle(document.body);
   const errorColor = colors.getPropertyValue("--color-badge-error-soft-text").trim();
   const textColor = colors.getPropertyValue("--color-text-secondary").trim();
   const borderColor = colors.getPropertyValue("--color-border-subtle").trim();
-  const first = series[0]?.[0];
-  const last = series.at(-1)?.[0];
-  const marks = [];
-  const onset = props.brief?.onset?.at;
-  const onsetOnLeft =
-    onset !== undefined && first !== undefined && last !== undefined && onset < (first + last) / 2;
-  if (onset !== undefined) marks.push({ at: onset, label: "began" as const });
-  for (const event of props.events ?? []) {
-    if (event.type === "FixApplied")
-      marks.push({ at: event.timestamp, label: "recorded" as const });
-    if (event.type === "RollbackObserved") {
-      const at = event.data?.at;
-      marks.push({ at: typeof at === "number" ? at : event.timestamp, label: "observed" as const });
-    }
-  }
   return {
     animation: false,
     backgroundColor: "transparent",
     textStyle: { color: textColor },
-    grid: chartGrid,
+    grid: markers.value.grid,
     xAxis: {
       type: "time",
+      min: chartTime.value.start,
+      max: chartTime.value.end,
       splitNumber: Math.min(6, horizontalTickCount.value),
       axisLabel: {
         color: textColor,
@@ -297,24 +329,7 @@ const chart = computed<EChartsOption>(() => {
                     label: { show: false },
                   },
                 ]),
-            ...marks
-              .filter(
-                ({ at }) => first !== undefined && last !== undefined && at >= first && at <= last,
-              )
-              .map(({ at, label }) => ({
-                xAxis: at / 1_000,
-                label: {
-                  position: label === "began" ? ("end" as const) : ("insideEndTop" as const),
-                  ...(label === "began" && {
-                    align: onsetOnLeft ? ("left" as const) : ("right" as const),
-                    distance: 5,
-                    padding: onsetOnLeft ? [0, 0, 0, 4] : [0, 4, 0, 0],
-                  }),
-                  formatter: t(`alerts.incidents.v2.respond.impact.${label}`, {
-                    time: respondTime(at, props.timezone),
-                  }),
-                },
-              })),
+            ...markers.value.lines,
           ],
         },
       },

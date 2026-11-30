@@ -12778,7 +12778,7 @@
       "reopenConfirmMessage": "Dadurch wird der Vorfall wieder auf offen gesetzt und seine Auflösung und Bestätigung werden entfernt.",
       "acknowledgeAriaLabel": "Vorfall bestätigen",
       "acknowledgedBy": "Bestätigt von",
-      "resolve": "Auflösen",
+      "resolve": { "submit": "Auflösen" },
       "reopen": "Erneut öffnen",
       "statusOpen": "Offen",
       "statusAcknowledged": "Bestätigt",

@@ -185,6 +185,11 @@ function description(event: IncidentEvent) {
         actor,
         summary: eventText(event, "summary") ?? "",
       });
+    case "FixClaimed":
+      return t("alerts.incidents.record.claimTimeline", {
+        actor,
+        summary: eventText(event, "summary") ?? "",
+      });
     case "RollbackObserved":
       return t("alerts.incidents.v2.respond.timeline.rollback");
     case "RecoveryVerified":
