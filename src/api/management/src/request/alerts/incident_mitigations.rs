@@ -379,8 +379,26 @@ async fn record_request(
 
 #[cfg(all(test, feature = "enterprise"))]
 mod tests {
-    use serde_json::json;
+    use axum::body::{Body, to_bytes};
+    use o2_enterprise::enterprise::common::config::with_incidents_v2;
+    use serde_json::{Value, json};
     use utoipa::Path as _;
+
+    use super::*;
+
+    fn mitigation_body(body: Value) -> Request {
+        Request::builder()
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    async fn response_message(response: Response) -> String {
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        serde_json::from_slice::<MetaHttpResponse>(&bytes)
+            .unwrap()
+            .message
+    }
 
     #[test]
     fn mitigation_operations_are_disabled_for_mcp() {
@@ -392,5 +410,70 @@ mod tests {
             let document = serde_json::to_value(operation).unwrap();
             assert_eq!(document["x-o2-mcp"], json!({"enabled": false}));
         }
+    }
+
+    #[tokio::test]
+    async fn gaps_b4_observed_rollout_rejects_malformed_and_oversized_option_keys() {
+        with_incidents_v2(true, async {
+            for (key, message) in [
+                (
+                    r#"deploy-scope:["checkout","v2",null]"#.to_owned(),
+                    "Unreadable rollback option key",
+                ),
+                (
+                    "x".repeat(1025),
+                    "A summary is at most 2000 characters, a kind 64, an option key 1024, a ref 512 and a command 4096",
+                ),
+            ] {
+                let response = record(
+                    Path(("acme".to_owned(), "incident".to_owned())),
+                    Headers(UserEmail {
+                        user_id: "responder@example.test".to_owned(),
+                    }),
+                    mitigation_body(json!({
+                        "summary": "Rolled back checkout",
+                        "kind": "rollback",
+                        "option_key": key,
+                        "observed_ref": "v2",
+                    })),
+                )
+                .await;
+                assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+                assert_eq!(response_message(response).await, message);
+            }
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn gaps_b4_record_and_claim_return_the_v2_off_response() {
+        with_incidents_v2(false, async {
+            let path = || Path(("acme".to_owned(), "incident".to_owned()));
+            let user = || {
+                Headers(UserEmail {
+                    user_id: "responder@example.test".to_owned(),
+                })
+            };
+            let key = r#"deploy-scope:["checkout","v2","prod","east"]"#;
+            let record_body = mitigation_body(json!({
+                "summary": "Rolled back checkout",
+                "kind": "rollback",
+                "option_key": key,
+                "observed_ref": "v2",
+            }));
+            let claim_body =
+                mitigation_body(json!({"summary": "Investigating", "option_key": key}));
+            for response in [
+                record(path(), user(), record_body).await,
+                claim(path(), user(), claim_body).await,
+            ] {
+                assert_eq!(response.status(), StatusCode::CONFLICT);
+                assert_eq!(
+                    response_message(response).await,
+                    common::meta::incidents_v2::INCIDENTS_V2_OFF_MESSAGE,
+                );
+            }
+        })
+        .await;
     }
 }

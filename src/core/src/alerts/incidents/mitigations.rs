@@ -50,11 +50,11 @@ const MAX_PER_ATTEMPT: usize = 5;
 const DEFAULT_VOLUME_FLOOR_PCT: i32 = 50;
 // Each value lands in the incident timeline, which every read of the incident returns.
 const MAX_SUMMARY_CHARS: usize = 2000;
-const MAX_KEY_CHARS: usize = 64;
+const MAX_KIND_CHARS: usize = 64;
+const MAX_OPTION_KEY_CHARS: usize = 1024;
 const MAX_REF_CHARS: usize = 512;
 const MAX_COMMAND_CHARS: usize = 4096;
-const TOO_LONG: &str =
-    "A summary is at most 2000 characters, a kind or option key 64, a ref 512 and a command 4096";
+const TOO_LONG: &str = "A summary is at most 2000 characters, a kind 64, an option key 1024, a ref 512 and a command 4096";
 
 #[derive(Clone, Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -86,19 +86,67 @@ impl RecordRequest {
             return Err(MitigationError::BadRequest("Provide summary and kind"));
         }
         if too_long(Some(&self.summary), MAX_SUMMARY_CHARS)
-            || too_long(Some(&self.kind), MAX_KEY_CHARS)
-            || too_long(self.option_key.as_deref(), MAX_KEY_CHARS)
+            || too_long(Some(&self.kind), MAX_KIND_CHARS)
+            || too_long(self.option_key.as_deref(), MAX_OPTION_KEY_CHARS)
             || too_long(self.command.as_deref(), MAX_COMMAND_CHARS)
             || too_long(self.source_ref.as_deref(), MAX_REF_CHARS)
             || too_long(self.observed_ref.as_deref(), MAX_REF_CHARS)
         {
             return Err(MitigationError::BadRequest(TOO_LONG));
         }
+        #[cfg(feature = "enterprise")]
+        if self.observed_ref.is_some()
+            && let Some(key) = self.option_key.as_deref()
+        {
+            let _ = RollbackKey::parse_observed(key)?;
+        }
         validate_effect_secs(self.expect_effect_secs)?;
         if let Some(watch) = &self.watch {
             watch.validate()?;
         }
         Ok(())
+    }
+}
+
+#[cfg(feature = "enterprise")]
+pub(crate) struct RollbackKey {
+    pub(crate) service: String,
+    pub(crate) reference: String,
+    pub(crate) env: Option<String>,
+    pub(crate) region: Option<String>,
+}
+
+#[cfg(feature = "enterprise")]
+impl RollbackKey {
+    const SCOPE_PREFIX: &str = "deploy-scope:";
+
+    fn parse(key: &str) -> Option<Self> {
+        if let Some(scope) = key.strip_prefix(Self::SCOPE_PREFIX) {
+            let (service, reference, env, region) = serde_json::from_str(scope).ok()?;
+            return Some(Self {
+                service,
+                reference,
+                env,
+                region,
+            });
+        }
+        let (service, reference) = key.strip_prefix("deploy:")?.split_once(':')?;
+        Some(Self {
+            service: service.to_owned(),
+            reference: reference.to_owned(),
+            env: None,
+            region: None,
+        })
+    }
+
+    pub(crate) fn parse_observed(key: &str) -> Result<Option<Self>, MitigationError> {
+        let target = Self::parse(key);
+        if key.starts_with(Self::SCOPE_PREFIX) && target.is_none() {
+            return Err(MitigationError::BadRequest(
+                "Unreadable rollback option key",
+            ));
+        }
+        Ok(target)
     }
 }
 
@@ -154,9 +202,13 @@ pub struct CurrentAttempt {
     pub applied_by: Option<String>,
     pub at: Option<i64>,
     pub summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     pub check_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value_at: Option<i64>,
     #[serde(skip)]
@@ -179,10 +231,22 @@ impl CurrentAttempt {
             if signals::may_read(viewer, &row).await {
                 self.value = row.last_value;
                 self.value_at = measured_at;
+                self.unit = serde_json::from_str::<StoredMeasureUnit>(&row.measure)
+                    .map(|measure| measure.unit)
+                    .unwrap_or_else(|error| {
+                        log::warn!("Invalid recovery measure for check {}: {error}", row.id);
+                        None
+                    });
                 return;
             }
         }
     }
+}
+
+#[cfg(feature = "enterprise")]
+#[derive(Deserialize)]
+struct StoredMeasureUnit {
+    unit: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -474,8 +538,7 @@ async fn record_with(
                 reference,
                 request.option_key.as_deref(),
             )
-            .await?
-            .map_err(|current| MitigationError::ObservedChange(Box::new(current)))?,
+            .await?,
         ),
         #[cfg(not(feature = "enterprise"))]
         Some(_) => return Err(MitigationError::BadRequest("observed_ref is unavailable")),
@@ -592,7 +655,7 @@ fn record_guard(
         .fix_attempt_id
         .as_deref()
         .and_then(|id| applied(events, id));
-    let (summary, same_mitigation, watch_refused) = match applied.map(|e| &e.event_type) {
+    let (summary, kind, same_mitigation, watch_refused) = match applied.map(|e| &e.event_type) {
         Some(IncidentEventType::FixApplied {
             summary,
             kind,
@@ -603,7 +666,8 @@ fn record_guard(
             watch_refused,
             ..
         }) => (
-            Some(summary.clone()),
+            Some(summary),
+            Some(kind),
             match (option_key, &request.option_key) {
                 (Some(applied), Some(requested)) => applied == requested,
                 (None, None) => {
@@ -615,9 +679,9 @@ fn record_guard(
                 }
                 _ => false,
             },
-            watch_refused.clone(),
+            watch_refused.as_ref(),
         ),
-        _ => (None, false, None),
+        _ => (None, None, false, None),
     };
     let same_actor = row.fix_applied_by.as_deref() == Some(actor);
     let at = row.fix_applied_at.or_else(|| applied.map(|e| e.timestamp));
@@ -640,7 +704,7 @@ fn record_guard(
             attempt_id,
             fix_applied_at,
             check_ids: current.into_iter().map(|c| c.id).collect(),
-            watch_refused,
+            watch_refused: watch_refused.cloned(),
         }));
     }
     let guarded = row.fix_attempt_id.is_some()
@@ -657,9 +721,11 @@ fn record_guard(
             attempt_id: row.fix_attempt_id.clone(),
             applied_by: row.fix_applied_by.clone(),
             at,
-            summary,
+            summary: summary.cloned(),
+            kind: kind.cloned(),
             check_at: row.recovery_due_at,
             value: None,
+            unit: None,
             value_at: None,
             targets: current,
         })));
@@ -762,7 +828,7 @@ async fn claim_with(
             "Provide option_key and summary",
         ));
     }
-    if too_long(Some(&request.option_key), MAX_KEY_CHARS)
+    if too_long(Some(&request.option_key), MAX_OPTION_KEY_CHARS)
         || too_long(Some(&request.summary), MAX_SUMMARY_CHARS)
     {
         return Err(MitigationError::BadRequest(TOO_LONG));

@@ -638,6 +638,14 @@ pub struct IncidentWithAlerts {
     /// Live composite definitions for incident members (`alert_type="composite"`).
     #[serde(default)]
     pub composite_alerts: Vec<CompositeAlertSummary>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub no_impact_resolutions: Vec<AlertNoImpactCount>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AlertNoImpactCount {
+    pub alert_id: String,
+    pub count: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -764,6 +772,8 @@ impl ContextTarget {
 #[serde(deny_unknown_fields)]
 pub struct ContextOrigin {
     pub route: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alert_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dashboard_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

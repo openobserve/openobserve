@@ -48,7 +48,7 @@ use tokio::time::Instant;
 
 use crate::authz::{TypedStream, resolve_sql_tables};
 
-const CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
 const MINUTE_US: i64 = 60_000_000;
 const LOOKBACK_US: i64 = 60 * MINUTE_US;
 const SUMMARY_MAX_BYTES: usize = 4096;
@@ -56,6 +56,22 @@ const SUMMARY_MAX_BUCKETS: i64 = 120;
 const SUMMARY_MAX_SAMPLES: usize = 5;
 const BUCKET_OFFSET: &str = "zo_context_minute";
 const BUCKET_COUNT: &str = "zo_context_count";
+
+#[derive(Clone, Copy)]
+pub(super) enum CaptureMode {
+    Declare,
+    Alert,
+}
+
+impl CaptureMode {
+    fn raw_streams(self) -> Option<search::RawStreams> {
+        match self {
+            Self::Declare => None,
+            // Incident viewers may lack the alert owner's unredacted stream access.
+            Self::Alert => Some(search::RawStreams::default()),
+        }
+    }
+}
 
 struct OnsetSeries {
     buckets: Vec<(i64, f64)>,
@@ -76,39 +92,7 @@ impl QueryRunner<'_> {
         window: (i64, i64),
         function: Option<String>,
     ) -> anyhow::Result<search::Response> {
-        self.check_sql_window(&sql, window).await?;
-        let req = search::Request {
-            query: search::Query {
-                sql,
-                start_time: window.0,
-                end_time: window.1,
-                size: QUERY_WITH_NO_LIMIT,
-                query_fn: function,
-                ..Default::default()
-            },
-            timeout: self.timeout_secs,
-            search_type: Some(search::SearchEventType::UI),
-            ..Default::default()
-        };
-        let trace = config::ider::generate_trace_id();
-        let response = search_service::cache::search(
-            &trace,
-            self.org,
-            self.target.stream_type(),
-            Some(self.user.to_string()),
-            &req,
-            String::new(),
-            false,
-            None,
-            false,
-        )
-        .await?;
-        anyhow::ensure!(!response.is_partial, "partial context query result");
-        anyhow::ensure!(
-            response.function_error.is_empty(),
-            "context query function failed"
-        );
-        Ok(response)
+        self.search_sql(sql, window, function, None).await
     }
 
     pub(in crate::alerts::incidents) async fn check_sql_window(
@@ -131,13 +115,6 @@ impl QueryRunner<'_> {
             enforce_query_window(window, &stream, effective_max)?;
         }
         Ok(())
-    }
-
-    async fn promql(&self, query: &str, window: (i64, i64)) -> anyhow::Result<Vec<Sample>> {
-        Ok(metric_samples(
-            self.promql_value(query, window).await?,
-            window.0,
-        ))
     }
 
     pub(in crate::alerts::incidents) async fn promql_value(
@@ -177,9 +154,64 @@ impl QueryRunner<'_> {
         );
         Ok(response.value)
     }
+
+    async fn search_sql(
+        &self,
+        sql: String,
+        window: (i64, i64),
+        function: Option<String>,
+        raw_streams: Option<search::RawStreams>,
+    ) -> anyhow::Result<search::Response> {
+        self.check_sql_window(&sql, window).await?;
+        let req = search::Request {
+            query: search::Query {
+                sql,
+                start_time: window.0,
+                end_time: window.1,
+                size: QUERY_WITH_NO_LIMIT,
+                query_fn: function,
+                ..Default::default()
+            },
+            timeout: self.timeout_secs,
+            search_type: Some(search::SearchEventType::UI),
+            raw_streams,
+            ..Default::default()
+        };
+        let trace = config::ider::generate_trace_id();
+        let response = search_service::cache::search(
+            &trace,
+            self.org,
+            self.target.stream_type(),
+            Some(self.user.to_string()),
+            &req,
+            String::new(),
+            false,
+            None,
+            false,
+        )
+        .await?;
+        anyhow::ensure!(!response.is_partial, "partial context query result");
+        anyhow::ensure!(
+            response.function_error.is_empty(),
+            "context query function failed"
+        );
+        Ok(response)
+    }
+
+    async fn promql(&self, query: &str, window: (i64, i64)) -> anyhow::Result<Vec<Sample>> {
+        Ok(metric_samples(
+            self.promql_value(query, window).await?,
+            window.0,
+        ))
+    }
 }
 
-pub(super) async fn capture(org: &str, user: &str, source: &ContextSource) -> ResultSummary {
+pub(super) async fn capture(
+    org: &str,
+    user: &str,
+    source: &ContextSource,
+    mode: CaptureMode,
+) -> anyhow::Result<ResultSummary> {
     let target = &source.target;
     let runner = QueryRunner {
         org,
@@ -199,7 +231,15 @@ pub(super) async fn capture(org: &str, user: &str, source: &ContextSource) -> Re
         .await;
     }
     let deadline = Instant::now() + CAPTURE_TIMEOUT;
-    bounded_summary(capture_sql_summary(&runner, window, deadline).await)
+    bounded_summary(capture_sql_summary(&runner, window, deadline, mode).await?)
+}
+
+pub(super) async fn capture_for_declare(
+    org: &str,
+    user: &str,
+    source: &ContextSource,
+) -> ResultSummary {
+    declare_summary(capture(org, user, source, CaptureMode::Declare).await)
 }
 
 pub(super) async fn onset(org: &str, user: &str, source: &ContextSource) -> Option<i64> {
@@ -281,39 +321,30 @@ fn source_sql(target: &ContextTarget) -> anyhow::Result<String> {
 async fn capture_within(
     capture: impl Future<Output = anyhow::Result<ResultSummary>>,
     timeout: Duration,
-) -> ResultSummary {
-    match tokio::time::timeout(timeout, capture).await {
-        Ok(result) => bounded_summary(result),
-        Err(_) => uncaptured(),
-    }
+) -> anyhow::Result<ResultSummary> {
+    bounded_summary(tokio::time::timeout(timeout, capture).await??)
 }
 
-fn bounded_summary(result: anyhow::Result<ResultSummary>) -> ResultSummary {
-    let mut summary = match result {
-        Ok(summary) => summary,
-        Err(error) => {
-            log::warn!("[incident declare] could not capture query summary: {error}");
-            return uncaptured();
-        }
-    };
+fn bounded_summary(mut summary: ResultSummary) -> anyhow::Result<ResultSummary> {
     loop {
-        let Ok(bytes) = serde_json::to_vec(&summary) else {
-            return uncaptured();
-        };
-        if bytes.len() <= SUMMARY_MAX_BYTES {
-            return summary;
+        if serde_json::to_vec(&summary)?.len() <= SUMMARY_MAX_BYTES {
+            return Ok(summary);
         }
-        if summary.sample.pop().is_none() && summary.columns.pop().is_none() {
-            return uncaptured();
-        }
+        anyhow::ensure!(
+            summary.sample.pop().is_some() || summary.columns.pop().is_some(),
+            "context summary exceeds the storage limit"
+        );
     }
 }
 
-fn uncaptured() -> ResultSummary {
-    ResultSummary {
-        message: Some("Summary not captured".to_string()),
-        ..Default::default()
-    }
+fn declare_summary(result: anyhow::Result<ResultSummary>) -> ResultSummary {
+    result.unwrap_or_else(|error| {
+        log::warn!("[incident declare] could not capture query summary: {error}");
+        ResultSummary {
+            message: Some("Summary not captured".to_string()),
+            ..Default::default()
+        }
+    })
 }
 
 fn range_limited_sql_streams(
@@ -351,22 +382,36 @@ async fn capture_sql_summary(
     runner: &QueryRunner<'_>,
     window: (i64, i64),
     deadline: Instant,
+    mode: CaptureMode,
 ) -> anyhow::Result<ResultSummary> {
     let (sql, timestamp) = capture_sql(runner.target)?;
     let function = runner.target.function.clone();
-    let response =
-        tokio::time::timeout_at(deadline, runner.sql(sql.clone(), window, function)).await??;
+    let response = tokio::time::timeout_at(
+        deadline,
+        runner.search_sql(sql.clone(), window, function, mode.raw_streams()),
+    )
+    .await??;
     let mut summary = summarize_sql(response, &timestamp, window);
     if summary.rows > 0
         && summary.buckets.is_empty()
         && runner.target.function.is_none()
-        && let Some(sql) = capture_bucket_query(&sql, window)
+        && let Some(sql) = capture_bucket_query(&sql, window, mode)
     {
-        let result = tokio::time::timeout_at(deadline, runner.sql(sql, window, None)).await;
+        let result = tokio::time::timeout_at(
+            deadline,
+            runner.search_sql(sql, window, None, mode.raw_streams()),
+        )
+        .await
+        .map_err(anyhow::Error::from)
+        .flatten();
         match result {
-            Ok(Ok(response)) => summary.buckets = bucket_query_rows(response),
-            Ok(Err(error)) => log::warn!("[incident declare] could not capture buckets: {error}"),
-            Err(_) => log::warn!("[incident declare] bucket query timed out"),
+            Ok(response) => summary.buckets = bucket_query_rows(response),
+            Err(error) => match mode {
+                CaptureMode::Declare => {
+                    log::warn!("[incident declare] could not capture buckets: {error}");
+                }
+                CaptureMode::Alert => return Err(error),
+            },
         }
     }
     Ok(summary)
@@ -381,7 +426,7 @@ fn capture_statement(sql: &str) -> Option<Box<sqlparser::ast::Query>> {
     Some(query.clone())
 }
 
-fn capture_bucket_query(sql: &str, window: (i64, i64)) -> Option<String> {
+fn capture_bucket_query(sql: &str, window: (i64, i64), mode: CaptureMode) -> Option<String> {
     let query = capture_statement(sql)?;
     let SetExpr::Select(select) = query.body.as_ref() else {
         return None;
@@ -392,6 +437,13 @@ fn capture_bucket_query(sql: &str, window: (i64, i64)) -> Option<String> {
     if select.distinct.is_some()
         || ((query.fetch.is_some() || query.limit_clause.is_some())
             && !incident_fields::has_grouped_projection(select))
+    {
+        return None;
+    }
+    // A derived relation can omit _timestamp and turn a successful capture into a failure.
+    if matches!(mode, CaptureMode::Alert)
+        && (query.with.is_some()
+            || !matches!(source.relation, TableFactor::Table { args: None, .. }))
     {
         return None;
     }
@@ -772,7 +824,7 @@ mod tests {
         assert!(summary.buckets.is_empty());
         assert_eq!(summary.sample, [serde_json::json!({"errors":3})]);
 
-        let buckets_sql = capture_bucket_query(&sample_sql, window).unwrap();
+        let buckets_sql = capture_bucket_query(&sample_sql, window, CaptureMode::Declare).unwrap();
         summary.buckets = bucket_query_rows(query_response(&ctx, &buckets_sql).await);
         assert_eq!(summary.buckets, [(0, 1), (1, 1), (2, 1)]);
         assert_eq!(summary.sample, [serde_json::json!({"errors":3})]);
@@ -791,7 +843,7 @@ mod tests {
         let summary = summarize_sql(query_response(&ctx, &sql).await, "_timestamp", window);
         assert_eq!(summary.sample, [serde_json::json!({"total": 2})]);
 
-        let bucket_sql = capture_bucket_query(&sql, window).unwrap();
+        let bucket_sql = capture_bucket_query(&sql, window, CaptureMode::Declare).unwrap();
         assert_eq!(
             bucket_query_rows(query_response(&ctx, &bucket_sql).await),
             [(1, 1), (2, 1)]
@@ -805,8 +857,29 @@ mod tests {
             "SELECT sum(duration) OVER () AS total FROM logs LIMIT 1",
             "SELECT (SELECT count(*) FROM metrics) AS total FROM logs LIMIT 1",
         ] {
-            assert!(capture_bucket_query(sql, window).is_none(), "{sql}");
+            assert!(
+                capture_bucket_query(sql, window, CaptureMode::Declare).is_none(),
+                "{sql}"
+            );
         }
+    }
+
+    #[test]
+    fn gaps_b4_alert_capture_skips_histogram_when_source_omits_timestamp() {
+        let window = (LOOKBACK_US, 2 * LOOKBACK_US);
+        for sql in [
+            "SELECT count(*) FROM (SELECT status FROM orders) AS by_status",
+            "WITH By_Status AS (SELECT status FROM orders) SELECT count(*) FROM by_status",
+        ] {
+            assert!(
+                capture_bucket_query(sql, window, CaptureMode::Alert).is_none(),
+                "{sql}"
+            );
+        }
+        assert!(
+            capture_bucket_query("SELECT count(*) FROM orders", window, CaptureMode::Alert)
+                .is_some()
+        );
     }
 
     async fn query_response(ctx: &SessionContext, sql: &str) -> search::Response {
@@ -839,7 +912,8 @@ mod tests {
             },
             CAPTURE_TIMEOUT,
         )
-        .await;
+        .await
+        .unwrap();
 
         assert_eq!(summary.rows, 240);
         assert_eq!(summary.columns, ["_timestamp", "message"]);
@@ -853,7 +927,8 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn declare_capture_times_out_with_the_stored_message() {
         let started = tokio::time::Instant::now();
-        let summary = capture_within(std::future::pending(), CAPTURE_TIMEOUT).await;
+        let summary =
+            declare_summary(capture_within(std::future::pending(), CAPTURE_TIMEOUT).await);
 
         assert_eq!(started.elapsed(), Duration::from_secs(10));
         assert_eq!(summary.message.as_deref(), Some("Summary not captured"));

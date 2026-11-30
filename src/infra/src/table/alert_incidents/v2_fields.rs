@@ -30,6 +30,7 @@ pub enum FieldEdit {
     OwnerTeam(Option<String>),
     CommsOwner(Option<String>),
     ImpactWindow { start: i64, end: Option<i64> },
+    ClearImpactWindow,
     CustomerImpact(String),
 }
 
@@ -52,18 +53,10 @@ impl FieldEdit {
                 let from = row.comms_owner.clone();
                 Some(Some(IncidentEvent::comms_owner_changed(from, to, user_id)))
             }
-            Self::ImpactWindow { start, end }
-                if (Some(start), end) != (row.impact_start_at, row.impact_end_at) =>
-            {
-                active.impact_start_at = Set(Some(start));
-                active.impact_end_at = Set(end);
-                let from = (row.impact_start_at, row.impact_end_at);
-                Some(Some(IncidentEvent::impact_window_changed(
-                    from,
-                    (Some(start), end),
-                    user_id,
-                )))
+            Self::ImpactWindow { start, end } => {
+                apply_impact_window(row, active, (Some(start), end), user_id)
             }
+            Self::ClearImpactWindow => apply_impact_window(row, active, (None, None), user_id),
             Self::CustomerImpact(to) if Some(&to) != row.customer_impact.as_ref() => {
                 active.customer_impact = Set(Some(to));
                 Some(None)
@@ -246,6 +239,27 @@ pub async fn move_impact_start_to_onset_with<C: TransactionTrait>(
     active.update(&txn).await?;
     txn.commit().await?;
     Ok(true)
+}
+
+fn apply_impact_window(
+    row: &alert_incidents::Model,
+    active: &mut alert_incidents::ActiveModel,
+    to: (Option<i64>, Option<i64>),
+    user_id: &str,
+) -> Option<Option<IncidentEvent>> {
+    let clear_source = to.0.is_none() && row.impact_source.is_some();
+    if clear_source {
+        active.impact_source = Set(None);
+    }
+    let from = (row.impact_start_at, row.impact_end_at);
+    if from == to {
+        return clear_source.then_some(None);
+    }
+    active.impact_start_at = Set(to.0);
+    active.impact_end_at = Set(to.1);
+    Some(Some(IncidentEvent::impact_window_changed(
+        from, to, user_id,
+    )))
 }
 
 #[cfg(test)]

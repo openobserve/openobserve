@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+pub(super) mod alert_capture;
 mod candidate;
 pub(super) mod capture;
 mod effects;
@@ -334,7 +335,7 @@ struct Live;
 
 impl DeclareRuntime for Live {
     async fn capture(&self, org: &str, user: &str, source: &ContextSource) -> ResultSummary {
-        capture::capture(org, user, source).await
+        capture::capture_for_declare(org, user, source).await
     }
 
     async fn onset(&self, org: &str, user: &str, source: &ContextSource) -> Option<i64> {
@@ -524,7 +525,11 @@ async fn list_contexts_with(
         .await?
         .ok_or(DeclareError::NotFound)?;
     let mut contexts = Vec::new();
-    for row in incident_contexts::list_metadata(conn, org, id).await? {
+    let rows = incident_contexts::list_metadata(conn, org, id).await?;
+    for row in rows
+        .into_iter()
+        .filter(|row| context_role_visible(&row.role))
+    {
         let readable = source::readable(org, user, &row.target, &row.kind, runtime).await;
         contexts.push(metadata(
             Metadata {
@@ -550,6 +555,7 @@ async fn get_context_with(
 ) -> Result<Value, DeclareError> {
     let row = incident_contexts::get(get_orm_client_ro().await, org, id, cid)
         .await?
+        .filter(|row| context_role_visible(&row.role))
         .ok_or(DeclareError::NotFound)?;
     let readable = source::readable(org, user, &row.target, &row.kind, runtime).await;
     let mut value = metadata(
@@ -572,6 +578,10 @@ async fn get_context_with(
         }
     }
     Ok(value)
+}
+
+fn context_role_visible(role: &str) -> bool {
+    role != incident_contexts::ALERT_ROLE || common::meta::incidents_v2::incidents_v2_enabled()
 }
 
 fn metadata(row: Metadata<'_>, readable: bool) -> Value {

@@ -15,8 +15,10 @@
 
 use std::collections::BTreeSet;
 
+use common::meta::incidents_v2::recovery_settings;
 use config::meta::stream::StreamType;
 use infra::table::alert_incidents::{self, FieldEdit};
+use o2_enterprise::enterprise::common::config::with_incidents_v2;
 use serde_json::{Value, json};
 
 use super::{
@@ -35,6 +37,20 @@ use crate::{
 
 async fn fixture(db: &DatabaseConnection, scope_count: usize) -> Fixture {
     let org = config::ider::generate();
+    let sources = [QuerySource::Stream {
+        org_id: org.clone(),
+        stream_type: StreamType::Logs,
+        name: "requests".to_owned(),
+    }];
+    fixture_with_sources(db, org, scope_count, &sources).await
+}
+
+async fn fixture_with_sources(
+    db: &DatabaseConnection,
+    org: String,
+    scope_count: usize,
+    sources: &[QuerySource],
+) -> Fixture {
     let (incident, recorded) = record_recovery_fixture_with_sources(
         db,
         &org,
@@ -44,11 +60,7 @@ async fn fixture(db: &DatabaseConnection, scope_count: usize) -> Fixture {
             soak_secs: SOAK_SECS,
             missing_slo_id: None,
         },
-        &[QuerySource::Stream {
-            org_id: org.clone(),
-            stream_type: StreamType::Logs,
-            name: "requests".to_owned(),
-        }],
+        sources,
     )
     .await;
     assert_eq!(recorded.watch_refused, None);
@@ -343,7 +355,7 @@ async fn t16_cancel_last_watch_marks_unverified_and_keeps_mitigated() {
 }
 
 #[tokio::test]
-async fn recovery_checks_get_returns_hidden_form_without_source_access() {
+async fn gaps_b4_recovery_checks_hide_v2_fields_while_disabled() {
     for db in backends("recovery_checks_hidden").await {
         let fixture = fixture(&db, 1).await;
         let check = fixture.check().await;
@@ -352,9 +364,13 @@ async fn recovery_checks_get_returns_hidden_form_without_source_access() {
             .await;
         let viewer = config::ider::generate();
         fake_checker();
-        let read = list_with(&db, &fixture.org, &fixture.id, &viewer)
+        let read = with_incidents_v2(false, list_with(&db, &fixture.org, &fixture.id, &viewer))
             .await
             .unwrap();
+        let enabled = with_incidents_v2(true, list_with(&db, &fixture.org, &fixture.id, &viewer))
+            .await
+            .unwrap();
+        assert!(!read.matches_etag([enabled.etag.as_str()]));
         let body = serde_json::to_value(read.into_body().unwrap()).unwrap();
         let hidden = body["checks"][0].as_object().unwrap();
         let keys: BTreeSet<_> = hidden.keys().map(String::as_str).collect();
@@ -373,6 +389,100 @@ async fn recovery_checks_get_returns_hidden_form_without_source_access() {
             fixture.incident().await.recovery_due_at.unwrap()
         );
     }
+}
+
+#[tokio::test]
+async fn gaps_b4_recovery_checks_name_denied_streams() {
+    for db in backends("gaps_b4_check_denials").await {
+        with_incidents_v2(true, assert_read_denials(&db)).await;
+    }
+}
+
+async fn assert_read_denials(db: &DatabaseConnection) {
+    let org = config::ider::generate();
+    let sources = [
+        QuerySource::Sql {
+            org_id: org.clone(),
+            sql: "SELECT * FROM requests JOIN orders ON requests.id = orders.id".to_owned(),
+            default_type: StreamType::Logs,
+        },
+        QuerySource::Dashboard {
+            org_id: org.clone(),
+            folder: "folder".to_owned(),
+            dashboard_id: "dashboard".to_owned(),
+        },
+    ];
+    let fixture = fixture_with_sources(db, org, 1, &sources).await;
+    let viewer = config::ider::generate();
+    let checker = fake_checker();
+    let hidden = read_check(&fixture, &viewer).await;
+    assert_eq!(
+        hidden["denied_streams"],
+        json!(["logs/orders", "logs/requests"])
+    );
+
+    grant_read(&fixture, &viewer);
+    let hidden = read_check(&fixture, &viewer).await;
+    assert_eq!(hidden["denied_streams"], json!(["logs/orders"]));
+    assert!(hidden.get("target").is_none());
+    assert!(hidden.get("measure").is_none());
+    assert!(hidden.get("recent_samples").is_none());
+
+    checker.grant_read(
+        &viewer,
+        &TypedStream {
+            name: "orders".to_owned(),
+            ..stream(&fixture)
+        },
+    );
+    let dashboard_denied = read_check(&fixture, &viewer).await;
+    assert!(dashboard_denied.get("denied_streams").is_none());
+    assert!(dashboard_denied.get("measure").is_none());
+
+    checker.grant_dashboard(&fixture.org, &viewer, "folder", "dashboard");
+    let visible = read_check(&fixture, &viewer).await;
+    assert!(visible.get("denied_streams").is_none());
+    assert!(visible.get("measure").is_some());
+}
+
+#[tokio::test]
+async fn gaps_b4_recovery_checks_report_the_state_sample_interval() {
+    let settings = recovery_settings();
+    for db in backends("gaps_b4_check_interval").await {
+        let fixture = fixture(&db, 1).await;
+        let actor = actor(&fixture);
+        with_incidents_v2(true, async {
+            let checking = read_check(&fixture, &actor).await;
+            assert_eq!(checking["state"], "checking");
+            assert_eq!(checking["sample_interval_secs"], settings.grid_secs);
+
+            let verified = fixture.verify().await;
+            let soaking = read_check(&fixture, &actor).await;
+            assert_eq!(soaking["state"], "soaking");
+            assert_eq!(soaking["sample_interval_secs"], settings.grid_secs);
+
+            fixture.finish_soak(&verified).await;
+            let held = read_check(&fixture, &actor).await;
+            assert_eq!(held["state"], "held");
+            assert_eq!(held["sample_interval_secs"], settings.held_interval_secs);
+
+            let held = fixture.check().await;
+            cancel_with(&db, key(&fixture, &held), &actor)
+                .await
+                .unwrap();
+            let unverified = read_check(&fixture, &actor).await;
+            assert_eq!(unverified["state"], "unverified");
+            assert!(unverified.get("sample_interval_secs").is_none());
+        })
+        .await;
+    }
+}
+
+async fn read_check(fixture: &Fixture, viewer: &str) -> Value {
+    let read = list_with(&fixture.db, &fixture.org, &fixture.id, viewer)
+        .await
+        .unwrap();
+    serde_json::to_value(read.into_body().unwrap()).unwrap()["checks"][0].clone()
 }
 
 #[tokio::test]

@@ -76,6 +76,23 @@ enum ContextSize {
     Large,
 }
 
+struct StoredCapture;
+
+impl super::alert_capture::CaptureRuntime for StoredCapture {
+    async fn capture(
+        &self,
+        _org: &str,
+        _user: &str,
+        _source: &ContextSource,
+    ) -> anyhow::Result<ResultSummary> {
+        Ok(ResultSummary {
+            rows: 3,
+            buckets: vec![(0, 3)],
+            ..Default::default()
+        })
+    }
+}
+
 struct Runtime {
     checker: FakeStreamChecker,
     pages: AtomicUsize,
@@ -947,6 +964,79 @@ async fn incident_contexts_restrict_metadata_and_payload_without_source_read() {
     .unwrap();
     assert_eq!(full["target"]["streams"], json!([STREAM]));
     assert_eq!(full["note"], "Author's detail");
+}
+
+#[tokio::test]
+async fn gaps_b4_alert_capture_context_reads_use_viewer_permissions_and_v2_gate() {
+    use config::meta::alerts::{QueryType, alert::Alert};
+    use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+    use super::{alert_capture, get_context_with, list_contexts_with};
+
+    if !initialize_meta_store().await {
+        return;
+    }
+    let fixture = Fixture::new();
+    fixture.grant_read();
+    let fired_at = fixture.window_start + MINUTE_US;
+    let incident =
+        alert_incidents::create(&fixture.org, "P3", json!({}), "alert_id", fired_at, None)
+            .await
+            .unwrap();
+    let mut alert = Alert::default();
+    alert.org_id = fixture.org.clone();
+    alert.name = "Checkout errors".to_owned();
+    alert.stream_name = STREAM.to_owned();
+    alert.query_condition.query_type = QueryType::SQL;
+    alert.query_condition.sql = Some(format!("SELECT * FROM {STREAM}"));
+    alert.trigger_condition.period = 1;
+    let id = &incident.id;
+    let context = with_incidents_v2(true, async {
+        alert_capture::spawn(&incident, &alert, fired_at, StoredCapture)
+            .unwrap()
+            .await
+            .unwrap();
+        let list = list_contexts_with(&fixture.org, id, &fixture.user, &fixture.runtime)
+            .await
+            .unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0]["role"], "alert");
+        let context = list[0]["id"].as_str().unwrap().to_owned();
+        let detail = get_context_with(&fixture.org, id, &context, &fixture.user, &fixture.runtime)
+            .await
+            .unwrap();
+        assert_eq!(detail["created_by"], "system");
+        assert_eq!(
+            detail["result_summary"],
+            json!({"rows": 3, "buckets": [[0, 3]]})
+        );
+
+        let viewer = "cannot-read@example.test";
+        let list = list_contexts_with(&fixture.org, id, viewer, &fixture.runtime)
+            .await
+            .unwrap();
+        let detail = get_context_with(&fixture.org, id, &context, viewer, &fixture.runtime)
+            .await
+            .unwrap();
+        assert_eq!(list.as_slice(), std::slice::from_ref(&detail));
+        assert_eq!(detail["title"], "Restricted context");
+        for field in ["id", "role", "target", "origin", "result_summary"] {
+            assert!(detail.get(field).is_none(), "{field}");
+        }
+        context
+    })
+    .await;
+    with_incidents_v2(false, async {
+        let list = list_contexts_with(&fixture.org, id, &fixture.user, &fixture.runtime)
+            .await
+            .unwrap();
+        assert!(list.is_empty());
+        assert!(matches!(
+            get_context_with(&fixture.org, id, &context, &fixture.user, &fixture.runtime).await,
+            Err(DeclareError::NotFound)
+        ));
+    })
+    .await;
 }
 
 #[tokio::test]

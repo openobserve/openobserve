@@ -22,6 +22,8 @@ use std::{
     time::Duration,
 };
 
+#[cfg(feature = "enterprise")]
+use config::meta::alerts::alert::Alert;
 use config::meta::alerts::incidents::KeyType;
 use infra::{
     errors::{DbError, Error},
@@ -35,6 +37,8 @@ use infra::{
 use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
 use tokio::sync::{Mutex, MutexGuard};
 
+#[cfg(feature = "enterprise")]
+use super::declare::alert_capture;
 use super::{Correlation, CorrelationSubject};
 
 const CORRELATION_LOCK_STRIPES: usize = 1024;
@@ -140,39 +144,21 @@ pub(super) async fn open_rechecked(
     recheck: Recheck<'_>,
     service_name: &str,
 ) -> Result<Opened, anyhow::Error> {
-    let db = infra::db::get_orm_client_rw().await;
-    let key = recheck.lane.lock_key(new.org_id, &new.subject.id);
-    // Wait before checkout so a hot key cannot fill the pool with advisory-lock waiters.
-    let local_lock = if db.get_database_backend() == DbBackend::Postgres {
-        Some(lock_local(&key).await?)
-    } else {
-        None
-    };
-    let txn = db.begin().await?;
-    table::lock_correlation(&txn, &key).await?;
-    let (subject, pairs) = (new.subject, PairRead::OnConnection);
-    let found = look(
-        &txn,
-        new.org_id,
-        new.group_values,
-        subject,
-        new.triggered_at,
-        recheck.lane,
-        pairs,
-    );
-    let refused = |f: &Found| recheck.rejected.iter().any(|id| id == f.id());
-    if let Some(found) = found.await?.filter(|f| !refused(f)) {
-        txn.rollback().await?;
-        return Ok(Opened::Found(found));
-    }
-    let opening = insert_in(&txn, new).await?;
-    match opening {
-        Opening::Opened(_) => txn.commit().await?,
-        _ => txn.rollback().await?,
-    }
-    drop(local_lock);
-    let outcome = super::settle_opening(new, opening, service_name).await?;
-    Ok(Opened::Correlated(Correlation::opened(outcome)))
+    open_rechecked_with(
+        new,
+        recheck,
+        service_name,
+        #[cfg(feature = "enterprise")]
+        |incident, alert, fired_at| {
+            drop(alert_capture::spawn(
+                incident,
+                alert,
+                fired_at,
+                alert_capture::Live,
+            ));
+        },
+    )
+    .await
 }
 
 /// Opens the incident with no lock and no second look, in its own transaction.
@@ -217,6 +203,53 @@ pub(super) async fn look<C: sea_orm::ConnectionTrait>(
         }
     };
     Ok(exact.map(|incident| Found::Exact(Box::new(incident))))
+}
+
+async fn open_rechecked_with(
+    new: &NewIncident<'_, '_>,
+    recheck: Recheck<'_>,
+    service_name: &str,
+    #[cfg(feature = "enterprise")] capture: impl FnOnce(&Model, &Alert, i64),
+) -> Result<Opened, anyhow::Error> {
+    let db = infra::db::get_orm_client_rw().await;
+    let key = recheck.lane.lock_key(new.org_id, &new.subject.id);
+    // Wait before checkout so a hot key cannot fill the pool with advisory-lock waiters.
+    let local_lock = if db.get_database_backend() == DbBackend::Postgres {
+        Some(lock_local(&key).await?)
+    } else {
+        None
+    };
+    let txn = db.begin().await?;
+    table::lock_correlation(&txn, &key).await?;
+    let (subject, pairs) = (new.subject, PairRead::OnConnection);
+    let found = look(
+        &txn,
+        new.org_id,
+        new.group_values,
+        subject,
+        new.triggered_at,
+        recheck.lane,
+        pairs,
+    );
+    let refused = |f: &Found| recheck.rejected.iter().any(|id| id == f.id());
+    if let Some(found) = found.await?.filter(|f| !refused(f)) {
+        txn.rollback().await?;
+        return Ok(Opened::Found(found));
+    }
+    let opening = insert_in(&txn, new).await?;
+    match opening {
+        Opening::Opened(_) => txn.commit().await?,
+        _ => txn.rollback().await?,
+    }
+    drop(local_lock);
+    #[cfg(feature = "enterprise")]
+    if let Opening::Opened(incident) = &opening
+        && let Some(inputs) = &subject.title_inputs
+    {
+        capture(incident, inputs.alert, new.triggered_at);
+    }
+    let outcome = super::settle_opening(new, opening, service_name).await?;
+    Ok(Opened::Correlated(Correlation::opened(outcome)))
 }
 
 async fn lock_local(key: &str) -> Result<MutexGuard<'static, ()>, Error> {
@@ -289,16 +322,33 @@ async fn insert_in(
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    #[cfg(feature = "enterprise")]
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use config::meta::alerts::incidents::{AlertKind, IncidentEventType};
+    #[cfg(feature = "enterprise")]
+    use config::meta::alerts::{
+        QueryType,
+        incidents::{ContextSource, ResultSummary},
+    };
     use infra::table::entity::{alert_incident_alerts, alert_incidents};
+    #[cfg(feature = "enterprise")]
+    use infra::table::{entity::incident_contexts, incident_contexts::ALERT_ROLE};
+    #[cfg(feature = "enterprise")]
+    use o2_enterprise::enterprise::common::config::with_incidents_v2;
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    #[cfg(feature = "enterprise")]
+    use svix_ksuid::{Ksuid, KsuidLike};
     use tokio::sync::{Barrier, Notify};
+    #[cfg(feature = "enterprise")]
+    use tokio::task::JoinHandle;
 
     use super::{
         super::{FenceStep, TurnFence, find_or_create_incident},
         *,
     };
+    #[cfg(feature = "enterprise")]
+    use crate::alerts::incident_title::TitleInputs;
 
     const HOUR: i64 = 3_600_000_000;
 
@@ -339,6 +389,119 @@ mod tests {
         Together,
         FirstThenSecond,
         SecondThenFirst,
+    }
+
+    #[cfg(feature = "enterprise")]
+    struct CaptureStub {
+        summary: Option<ResultSummary>,
+        release: Notify,
+        calls: AtomicUsize,
+    }
+
+    #[cfg(feature = "enterprise")]
+    impl alert_capture::CaptureRuntime for Arc<CaptureStub> {
+        async fn capture(
+            &self,
+            _org: &str,
+            _user: &str,
+            _source: &ContextSource,
+        ) -> anyhow::Result<ResultSummary> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            self.release.notified().await;
+            self.summary
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("capture failed"))
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    struct CaptureFixture {
+        alert: Alert,
+        runtime: Arc<CaptureStub>,
+    }
+
+    #[cfg(feature = "enterprise")]
+    impl CaptureFixture {
+        fn new(summary: Option<ResultSummary>) -> Self {
+            let mut alert = Alert::default();
+            alert.id = Some(Ksuid::new(None, None));
+            alert.org_id = format!("capture_{}", config::ider::uuid());
+            alert.name = "Checkout errors".to_string();
+            alert.stream_name = "checkout".to_string();
+            alert.owner = Some("owner@example.test".to_string());
+            alert.query_condition.query_type = QueryType::SQL;
+            alert.query_condition.sql =
+                Some("SELECT * FROM checkout WHERE status >= 500".to_string());
+            alert.trigger_condition.period = 5;
+            Self {
+                alert,
+                runtime: Arc::new(CaptureStub {
+                    summary,
+                    release: Notify::new(),
+                    calls: AtomicUsize::new(0),
+                }),
+            }
+        }
+
+        async fn open(&self, fired_at: i64) -> (Opened, Option<JoinHandle<()>>) {
+            let org = &self.alert.org_id;
+            let lane = Lane::Alert;
+            let labels = HashMap::new();
+            let groups = HashMap::new();
+            let result_row = config::utils::json::Map::new();
+            let firing = CorrelationSubject {
+                org_id: org.clone(),
+                name: self.alert.name.clone(),
+                title_inputs: Some(TitleInputs {
+                    alert: &self.alert,
+                    result_row: &result_row,
+                    notify_rows: &[],
+                    labels: &labels,
+                }),
+                fence: None,
+                ..subject(
+                    lane,
+                    &self.alert.get_unique_key(),
+                    fired_at,
+                    Arc::new(Gate::open()),
+                )
+            };
+            let new = NewIncident {
+                org_id: org,
+                group_values: &groups,
+                key_type: KeyType::AlertId,
+                subject: &firing,
+                triggered_at: fired_at,
+                correlation_reason: "alert_id",
+                muted_by: None,
+                severity: "P2".to_string(),
+                title: self.alert.name.clone(),
+            };
+            let mut capture = None;
+            let opened = open_rechecked_with(
+                &new,
+                Recheck {
+                    lane,
+                    rejected: &[],
+                },
+                "checkout",
+                |row, alert, at| {
+                    capture = alert_capture::spawn(row, alert, at, self.runtime.clone());
+                },
+            )
+            .await
+            .unwrap();
+            (opened, capture)
+        }
+
+        async fn rows(&self, incident: &str) -> Vec<incident_contexts::Model> {
+            incident_contexts::Entity::find()
+                .filter(incident_contexts::Column::OrgId.eq(&self.alert.org_id))
+                .filter(incident_contexts::Column::IncidentId.eq(incident))
+                .all(infra::db::get_orm_client_rw().await)
+                .await
+                .unwrap()
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -652,5 +815,98 @@ mod tests {
             moved_into_existing.is_empty(),
             "the refused incident never takes it"
         );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn gaps_b4_alert_open_captures_once_and_later_firings_skip_capture() {
+        if !meta_store().await {
+            return;
+        }
+        let summary = ResultSummary {
+            rows: 7,
+            buckets: vec![(0, 2), (1, 5)],
+            ..Default::default()
+        };
+        let captured = ResultSummary {
+            columns: vec!["errors".into()],
+            sample: vec![serde_json::json!({"errors": 3})],
+            ..summary.clone()
+        };
+        let fixture = CaptureFixture::new(Some(captured));
+        let (opened, task) = with_incidents_v2(true, fixture.open(HOUR)).await;
+        let incident = created_id(opened);
+        assert!(fixture.rows(&incident).await.is_empty());
+        fixture.runtime.release.notify_one();
+        task.unwrap().await.unwrap();
+
+        let rows = fixture.rows(&incident).await;
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row.role, ALERT_ROLE);
+        assert_eq!(row.created_by, "owner@example.test");
+        let stored: serde_json::Value =
+            serde_json::from_str(row.result_summary.as_deref().unwrap()).unwrap();
+        assert_eq!(stored, serde_json::to_value(summary).unwrap());
+
+        let (later, task) = with_incidents_v2(true, fixture.open(HOUR + 1)).await;
+        let Opened::Found(found) = later else {
+            panic!("later firing should find the existing incident");
+        };
+        assert_eq!(found.id(), incident);
+        assert!(task.is_none());
+
+        let row = table::get_rw(&fixture.alert.org_id, &incident)
+            .await
+            .unwrap()
+            .unwrap();
+        fixture.runtime.release.notify_one();
+        let retry = with_incidents_v2(true, async {
+            alert_capture::spawn(&row, &fixture.alert, HOUR, fixture.runtime.clone())
+        })
+        .await;
+        if let Some(task) = retry {
+            task.await.unwrap();
+        }
+        assert_eq!(fixture.runtime.calls.load(Ordering::Relaxed), 1);
+        assert_eq!(fixture.rows(&incident).await.len(), 1);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn gaps_b4_alert_capture_error_preserves_creation_and_writes_no_context() {
+        if !meta_store().await {
+            return;
+        }
+        let fixture = CaptureFixture::new(None);
+        fixture.runtime.release.notify_one();
+        let (opened, task) = with_incidents_v2(true, fixture.open(HOUR)).await;
+        let incident = created_id(opened);
+        task.unwrap().await.unwrap();
+        assert_eq!(fixture.runtime.calls.load(Ordering::Relaxed), 1);
+        assert!(fixture.rows(&incident).await.is_empty());
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn gaps_b4_alert_open_skips_capture_with_v2_off() {
+        if !meta_store().await {
+            return;
+        }
+        let fixture = CaptureFixture::new(Some(ResultSummary::default()));
+        let (opened, task) = with_incidents_v2(false, fixture.open(HOUR)).await;
+        let incident = created_id(opened);
+        assert!(task.is_none());
+        assert_eq!(fixture.runtime.calls.load(Ordering::Relaxed), 0);
+        assert!(fixture.rows(&incident).await.is_empty());
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn created_id(opened: Opened) -> String {
+        let Opened::Correlated(correlation) = opened else {
+            panic!("first firing should open a new incident");
+        };
+        assert!(correlation.created);
+        correlation.outcome.incident_id().to_string()
     }
 }

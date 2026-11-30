@@ -25,6 +25,8 @@ use axum::{
 use config::meta::alerts::incident_fields::ImpactWindow;
 #[cfg(feature = "enterprise")]
 use config::meta::alerts::incident_fields::ResolutionDetails;
+#[cfg(feature = "enterprise")]
+use config::meta::alerts::incidents::{AlertNoImpactCount, IncidentWithAlerts};
 use config::meta::{
     alerts::{incident_fields::CustomerImpact, incidents::ListViewCounts, reviews::ReviewState},
     oncall::response::ResolutionCause,
@@ -41,6 +43,10 @@ use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 use crate::request::security;
 
 const MAX_LIST_LIMIT: u64 = 200;
+#[cfg(feature = "enterprise")]
+const MAX_NO_IMPACT_ALERT_IDS: usize = 50;
+#[cfg(feature = "enterprise")]
+const NO_IMPACT_LOOKBACK_MICROS: i64 = 90 * 24 * 60 * 60 * 1_000_000;
 
 /// Query parameters for listing incidents
 #[derive(Debug, Deserialize, IntoParams, ToSchema)]
@@ -570,7 +576,13 @@ pub async fn get_incident(
             }
             let history_allowed =
                 security::rca_scope::may_read_run_history(&org_id, &rca, &incident_id).await;
-            let has_history = security::rca_scope::incident_has_history(&rca, &incident.incident);
+            let counts = if history_allowed {
+                no_impact_resolution_counts(&org_id, &incident).await
+            } else {
+                Vec::new()
+            };
+            let has_history = !counts.is_empty()
+                || security::rca_scope::incident_has_history(&rca, &incident.incident);
             let history_allowed = history_allowed
                 && security::rca_scope::record_history_response(&org_id, &rca, has_history).await;
             if rca.is_rca() && !history_allowed {
@@ -585,6 +597,7 @@ pub async fn get_incident(
                     Err(error) => MetaHttpResponse::internal_error(error),
                 };
             }
+            incident.no_impact_resolutions = counts;
             MetaHttpResponse::json(incident)
         }
         Ok(None) => MetaHttpResponse::not_found("Incident not found"),
@@ -744,21 +757,11 @@ pub async fn update_incident(
             impact_start_at,
             impact_end_at,
         } => {
-            let impact_window = match (impact_start_at, impact_end_at) {
-                (Some(Some(start)), end) => match impact_window(start, end.flatten()) {
-                    Ok(window) => Some(window),
-                    Err(e) => return MetaHttpResponse::bad_request(e),
-                },
-                (Some(None), _) => {
-                    return MetaHttpResponse::bad_request(
-                        "impact_start_at must be a time in microseconds",
-                    );
-                }
-                (None, Some(_)) => {
-                    return MetaHttpResponse::bad_request("impact_end_at requires impact_start_at");
-                }
-                (None, None) => None,
-            };
+            let impact_window =
+                match resolution_window(customer_impact, impact_start_at, impact_end_at) {
+                    Ok(window) => window,
+                    Err(message) => return MetaHttpResponse::bad_request(message),
+                };
             let details = ResolutionDetails {
                 resolution_cause,
                 resolution_note,
@@ -1433,6 +1436,39 @@ fn case_changed_response(error: &anyhow::Error) -> Option<Response> {
 }
 
 #[cfg(feature = "enterprise")]
+async fn no_impact_resolution_counts(
+    org_id: &str,
+    incident: &IncidentWithAlerts,
+) -> Vec<AlertNoImpactCount> {
+    if !common::meta::incidents_v2::incidents_v2_enabled() {
+        return Vec::new();
+    }
+    let alert_ids: Vec<_> = incident
+        .alerts
+        .iter()
+        .filter_map(|alert| alert.id.map(|id| id.to_string()))
+        .take(MAX_NO_IMPACT_ALERT_IDS)
+        .collect();
+    if alert_ids.is_empty() {
+        return Vec::new();
+    }
+    let since = config::utils::time::now_micros() - NO_IMPACT_LOOKBACK_MICROS;
+    let db = infra::db::get_orm_client_rw().await;
+    match infra::table::alert_incidents::count_no_impact_resolutions(db, org_id, alert_ids, since)
+        .await
+    {
+        Ok(counts) => counts,
+        Err(e) => {
+            log::warn!(
+                "[incidents] Failed to count no-impact resolutions for {org_id}/{}: {e}",
+                incident.incident.id
+            );
+            Vec::new()
+        }
+    }
+}
+
+#[cfg(feature = "enterprise")]
 fn incident_update_error(error: anyhow::Error) -> Response {
     if let Some(response) = case_changed_response(&error) {
         return response;
@@ -1521,6 +1557,25 @@ fn impact_window(start: i64, end: Option<i64>) -> Result<ImpactWindow, String> {
         return Err("impact_start_at must not be after impact_end_at".to_string());
     }
     Ok(ImpactWindow { start, end })
+}
+
+#[cfg(feature = "enterprise")]
+fn resolution_window(
+    customer_impact: Option<CustomerImpact>,
+    start: Option<Option<i64>>,
+    end: Option<Option<i64>>,
+) -> Result<Option<ImpactWindow>, String> {
+    let no_impact = customer_impact == Some(CustomerImpact::None);
+    if no_impact && (start.flatten().is_some() || end.flatten().is_some()) {
+        return Err("A window needs customer impact confirmed or unknown".to_owned());
+    }
+    match (start, end) {
+        (Some(Some(start)), end) => impact_window(start, end.flatten()).map(Some),
+        (Some(None), _) if no_impact => Ok(None),
+        (Some(None), _) => Err("impact_start_at must be a time in microseconds".to_owned()),
+        (None, Some(_)) => Err("impact_end_at requires impact_start_at".to_owned()),
+        (None, None) => Ok(None),
+    }
 }
 
 /// Requires the field to be present, while still accepting `null`.
@@ -4281,6 +4336,13 @@ mod tests {
         }
 
         impl Fixture {
+            async fn new_on_postgres() -> Option<Self> {
+                if config::get_config().common.meta_store != "postgres" {
+                    return None;
+                }
+                Some(Self::new().await)
+            }
+
             async fn new() -> Self {
                 use crate::request::security::tests::{grant, meta_store};
 
@@ -4339,6 +4401,25 @@ mod tests {
 
             async fn events(&self) -> Vec<IncidentEvent> {
                 incident_events::get_rw(&self.org, &self.id).await.unwrap()
+            }
+
+            async fn set_impact_window(&self) {
+                assert_eq!(
+                    self.patch(json!({"impact_start_at": 10, "impact_end_at": 20}))
+                        .await
+                        .status(),
+                    StatusCode::OK
+                );
+                assert!(
+                    alert_incidents::set_impact_snapshot(
+                        &self.org,
+                        &self.id,
+                        "Impact estimate",
+                        alert_incidents::ImpactSource::Slo,
+                    )
+                    .await
+                    .unwrap()
+                );
             }
         }
 
@@ -4486,6 +4567,187 @@ mod tests {
                         "{body}"
                     );
                 }
+            })
+            .await;
+            assert_eq!(fixture.row().await, before);
+            assert_eq!(json!(fixture.events().await), json!(events));
+        }
+
+        #[tokio::test]
+        async fn gaps_b4_resolve_none_clears_the_stored_window_once() {
+            let Some(fixture) = Fixture::new_on_postgres().await else {
+                return;
+            };
+            with_incidents_v2(true, async {
+                fixture.set_impact_window().await;
+                assert_eq!(
+                    fixture.patch(json!({"customer_impact": "none"})).await.status(),
+                    StatusCode::OK
+                );
+                let before = fixture.row().await;
+                assert_eq!((before.impact_start_at, before.impact_end_at), (Some(10), Some(20)));
+                assert_eq!(before.impact_source.as_deref(), Some("slo"));
+
+                let body = json!({
+                    "status": "resolved", "customer_impact": "none", "resolution_note": "False alarm",
+                });
+                assert_eq!(fixture.patch(body.clone()).await.status(), StatusCode::OK);
+                let resolved = fixture.row().await;
+                assert_eq!(resolved.status, "resolved");
+                assert_eq!(resolved.customer_impact.as_deref(), Some("none"));
+                assert_eq!((resolved.impact_start_at, resolved.impact_end_at), (None, None));
+                assert_eq!(resolved.impact_source, None);
+                let events = fixture.events().await;
+                let clears: Vec<_> = events
+                    .iter()
+                    .filter_map(|event| match &event.event_type {
+                        IncidentEventType::ImpactWindowChanged {
+                            from_start, from_end, to_start: None, to_end: None, user_id,
+                        } => Some((*from_start, *from_end, user_id.as_deref())),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(clears, [(Some(10), Some(20), Some(fixture.actor.as_str()))]);
+
+                assert_eq!(fixture.patch(body).await.status(), StatusCode::OK);
+                assert_eq!(fixture.row().await, resolved);
+                assert_eq!(json!(fixture.events().await), json!(events));
+            })
+            .await;
+        }
+
+        #[tokio::test]
+        async fn gaps_b4_resolve_none_accepts_explicit_null_window() {
+            with_incidents_v2(true, async {
+                for explicit_end in [false, true] {
+                    let Some(fixture) = Fixture::new_on_postgres().await else {
+                        return;
+                    };
+                    fixture.set_impact_window().await;
+                    let omitted = json!({"status": "resolved", "customer_impact": "none"});
+                    let mut explicit = omitted.clone();
+                    explicit["impact_start_at"] = Value::Null;
+                    if explicit_end {
+                        explicit["impact_end_at"] = Value::Null;
+                    }
+                    assert_eq!(fixture.patch(explicit).await.status(), StatusCode::OK);
+                    let resolved = fixture.row().await;
+                    let events = fixture.events().await;
+                    assert_eq!(
+                        (resolved.impact_start_at, resolved.impact_end_at),
+                        (None, None)
+                    );
+                    assert_eq!(resolved.impact_source, None);
+                    assert_eq!(fixture.patch(omitted).await.status(), StatusCode::OK);
+                    assert_eq!(fixture.row().await, resolved);
+                    assert_eq!(json!(fixture.events().await), json!(events));
+                }
+            })
+            .await;
+        }
+
+        #[tokio::test]
+        async fn gaps_b4_resolve_none_without_a_stored_window_emits_no_window_event() {
+            use sea_orm::{ActiveModelTrait, Set};
+
+            let Some(fixture) = Fixture::new_on_postgres().await else {
+                return;
+            };
+            infra::table::entity::alert_incidents::ActiveModel {
+                id: Set(fixture.id.clone()),
+                impact_start_at: Set(None),
+                impact_source: Set(Some("slo".to_owned())),
+                ..Default::default()
+            }
+            .update(infra::db::get_orm_client_rw().await)
+            .await
+            .unwrap();
+            with_incidents_v2(true, async {
+                let body = json!({"status": "resolved", "customer_impact": "none"});
+                assert_eq!(fixture.patch(body).await.status(), StatusCode::OK);
+                assert_eq!(fixture.row().await.impact_source, None);
+                assert!(!fixture.events().await.iter().any(|event| matches!(
+                    event.event_type,
+                    IncidentEventType::ImpactWindowChanged { .. }
+                )));
+            })
+            .await;
+        }
+
+        #[tokio::test]
+        async fn gaps_b4_resolve_none_rejects_non_null_window_fields() {
+            let Some(fixture) = Fixture::new_on_postgres().await else {
+                return;
+            };
+            with_incidents_v2(true, async {
+                let before = fixture.row().await;
+                let events = fixture.events().await;
+                for (body, message) in [
+                    (
+                        r#"{"status":"resolved","customer_impact":"none","impact_start_at":10}"#,
+                        "A window needs customer impact confirmed or unknown",
+                    ),
+                    (
+                        r#"{"status":"resolved","customer_impact":"none","impact_start_at":null,"impact_end_at":20}"#,
+                        "A window needs customer impact confirmed or unknown",
+                    ),
+                    (
+                        r#"{"status":"resolved","impact_start_at":null}"#,
+                        "impact_start_at must be a time in microseconds",
+                    ),
+                ] {
+                    let response = fixture.patch_raw(body).await;
+                    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+                    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+                    let body: Value = serde_json::from_slice(&body).unwrap();
+                    assert_eq!(body["message"], message);
+                }
+                assert_eq!(fixture.row().await, before);
+                assert_eq!(json!(fixture.events().await), json!(events));
+            })
+            .await;
+        }
+
+        #[tokio::test]
+        async fn gaps_b4_resolve_confirmed_or_unknown_preserves_the_stored_window() {
+            with_incidents_v2(true, async {
+                for impact in ["confirmed", "unknown"] {
+                    let Some(fixture) = Fixture::new_on_postgres().await else {
+                        return;
+                    };
+                    fixture.set_impact_window().await;
+                    let body = json!({"status": "resolved", "customer_impact": impact});
+                    assert_eq!(fixture.patch(body).await.status(), StatusCode::OK);
+                    let resolved = fixture.row().await;
+                    assert_eq!(resolved.customer_impact.as_deref(), Some(impact));
+                    assert_eq!(
+                        (resolved.impact_start_at, resolved.impact_end_at),
+                        (Some(10), Some(20))
+                    );
+                    assert_eq!(resolved.impact_source.as_deref(), Some("slo"));
+                }
+            })
+            .await;
+        }
+
+        #[tokio::test]
+        async fn gaps_b4_resolve_none_is_gated_while_incidents_v2_is_off() {
+            let Some(fixture) = Fixture::new_on_postgres().await else {
+                return;
+            };
+            with_incidents_v2(true, fixture.set_impact_window()).await;
+            let before = fixture.row().await;
+            let events = fixture.events().await;
+            with_incidents_v2(false, async {
+                let body = json!({"status": "resolved", "customer_impact": "none"});
+                assert_eq!(
+                    fixture.patch(body.clone()).await.status(),
+                    StatusCode::CONFLICT
+                );
+                let mut body = body;
+                body["impact_start_at"] = Value::Null;
+                body["impact_end_at"] = Value::Null;
+                assert_eq!(fixture.patch(body).await.status(), StatusCode::CONFLICT);
             })
             .await;
             assert_eq!(fixture.row().await, before);
@@ -7818,6 +8080,207 @@ mod tests {
             .unwrap()
             .iter()
             .any(|event| event["type"] == "CauseTheoryChanged")
+    }
+
+    #[cfg(feature = "enterprise")]
+    async fn seed_no_impact_history() -> Option<(String, String, String)> {
+        use config::meta::folder::FolderType;
+        use infra::table::entity::{alert_incident_alerts, alert_incidents, alerts, folders};
+        use sea_orm::{ActiveModelTrait, Set};
+
+        if config::get_config().common.meta_store != "postgres" {
+            return None;
+        }
+        security::tests::meta_store().await;
+        let db = infra::db::get_orm_client_rw().await;
+        let org = steering_org("impact_counts");
+        let other_org = steering_org("impact_counts_other");
+        let folder = folders::ActiveModel {
+            id: Set(config::ider::uuid()),
+            org: Set(org.clone()),
+            folder_id: Set("ops".to_owned()),
+            name: Set("Ops".to_owned()),
+            r#type: Set(FolderType::Alerts as i16),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .unwrap();
+        let alert = alerts::ActiveModel {
+            id: Set(config::ider::uuid()),
+            org: Set(org.clone()),
+            folder_id: Set(folder.id),
+            name: Set("Checkout errors".to_owned()),
+            stream_type: Set("logs".to_owned()),
+            stream_name: Set("checkout".to_owned()),
+            is_real_time: Set(false),
+            destinations: Set(serde_json::json!([])),
+            row_template_type: Set(0),
+            enabled: Set(false),
+            tz_offset: Set(0),
+            query_type: Set(0),
+            trigger_threshold_operator: Set(">".to_owned()),
+            trigger_period_seconds: Set(60),
+            trigger_threshold_count: Set(1),
+            trigger_frequency_type: Set(1),
+            trigger_frequency_seconds: Set(300),
+            trigger_silence_seconds: Set(600),
+            align_time: Set(false),
+            dedup_enabled: Set(false),
+            creates_incident: Set(false),
+            workflows: Set(serde_json::json!([])),
+            pending_period_sec: Set(0),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .unwrap();
+        let alert_id = alert.id;
+        let now = config::utils::time::now_micros();
+        let older = now - chrono::Duration::days(91).num_seconds() * 1_000_000;
+        for (owner, name, impact, at, security_case) in [
+            (&org, "current", "none", now, false),
+            (&org, "previous", "none", now, false),
+            (&org, "confirmed", "confirmed", now, false),
+            (&org, "security", "none", now, true),
+            (&org, "old", "none", older, false),
+            (&other_org, "other", "none", now, false),
+        ] {
+            steering_incident(db, owner, name, None).await;
+            let id = sid(owner, name);
+            alert_incidents::ActiveModel {
+                id: Set(id.clone()),
+                status: Set("resolved".to_owned()),
+                resolved_at: Set(Some(at)),
+                customer_impact: Set(Some(impact.to_owned())),
+                security_case: Set(security_case),
+                alert_count: Set(2),
+                ..Default::default()
+            }
+            .update(db)
+            .await
+            .unwrap();
+            for fired_at in [at - 2, at - 1] {
+                alert_incident_alerts::ActiveModel {
+                    incident_id: Set(id.clone()),
+                    alert_id: Set(alert_id.clone()),
+                    alert_fired_at: Set(fired_at),
+                    alert_name: Set(alert.name.clone()),
+                    alert_kind: Set("internal".to_owned()),
+                    created_at: Set(fired_at),
+                    resolved_at: Set(Some(at)),
+                    ..Default::default()
+                }
+                .insert(db)
+                .await
+                .unwrap();
+            }
+        }
+        let incident_id = sid(&org, "current");
+        Some((org, incident_id, alert_id))
+    }
+
+    #[cfg(feature = "enterprise")]
+    async fn no_impact_history_response(
+        org: String,
+        incident_id: String,
+        enabled: bool,
+    ) -> serde_json::Value {
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+        let response = with_incidents_v2(
+            enabled,
+            get_incident(
+                Path((org, incident_id)),
+                Headers(UserEmail {
+                    user_id: "ops@example.com".to_owned(),
+                }),
+                axum::http::HeaderMap::new(),
+            ),
+        )
+        .await;
+        let (status, body) = status_and_body(response).await;
+        assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+        body
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn gaps_b4_incident_detail_counts_distinct_recent_no_impact_resolutions() {
+        let Some((org, incident_id, alert_id)) = seed_no_impact_history().await else {
+            return;
+        };
+        let body = no_impact_history_response(org, incident_id, true).await;
+        assert_eq!(body["alerts"][0]["id"], alert_id);
+        assert_eq!(
+            body["no_impact_resolutions"],
+            serde_json::json!([{"alert_id": alert_id, "count": 2}])
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn gaps_b4_incident_detail_omits_no_impact_history_with_v2_off() {
+        let Some((org, incident_id, alert_id)) = seed_no_impact_history().await else {
+            return;
+        };
+        let body = no_impact_history_response(org, incident_id, false).await;
+        assert_eq!(body["alerts"][0]["id"], alert_id);
+        assert!(body.get("no_impact_resolutions").is_none());
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn gaps_b4_incident_detail_records_and_fences_no_impact_history() {
+        use axum::http::StatusCode;
+        use infra::table::{alert_incidents, entity::rca_runs as run_rows, rca_fence, rca_runs};
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+        use sea_orm::ActiveModelTrait;
+        use serde_json::json;
+
+        let Some((org, incident_id, alert_id)) = seed_no_impact_history().await else {
+            return;
+        };
+        let db = infra::db::get_orm_client_rw().await;
+        let run_id = sid(&org, "run");
+        let session_id = sid(&org, "session");
+        let run = run_rows::Model {
+            state: "running".to_owned(),
+            ended_at: None,
+            report: None,
+            ..thread_run(&org, &run_id, &incident_id, Some(&session_id))
+        };
+        let active: run_rows::ActiveModel = run.into();
+        let run = active.reset_all().insert(db).await.unwrap();
+        assert!(!rca_fence::read_history(&run));
+        let agent = format!("o2-sre-agent.org-{org}@openobserve.internal");
+        security::tests::grant(&agent, &["GET"]);
+        let get = || {
+            get_incident(
+                Path((org.clone(), incident_id.clone())),
+                Headers(UserEmail {
+                    user_id: agent.clone(),
+                }),
+                s19_headers(&org),
+            )
+        };
+
+        let (status, body) = status_and_body(with_incidents_v2(true, get()).await).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            body["no_impact_resolutions"],
+            json!([{"alert_id": alert_id, "count": 2}])
+        );
+        let run = rca_runs::get_rw(&org, &run_id).await.unwrap().unwrap();
+        assert!(rca_fence::read_history(&run));
+
+        alert_incidents::mark_security_case(&org, &incident_id)
+            .await
+            .unwrap();
+        let (status, body) = status_and_body(with_incidents_v2(true, get()).await).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["alerts"][0]["id"], alert_id);
+        assert!(body.get("no_impact_resolutions").is_none());
     }
 
     #[cfg(feature = "enterprise")]
