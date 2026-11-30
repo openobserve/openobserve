@@ -6783,6 +6783,19 @@ export class LogsPage {
         return await btn.click({ force: true });
     }
 
+    /** A Visualize panel load disables the picker trigger and can close the open menu, so retry until the label shows the pick. */
+    async pickRelativeTimeUntilApplied(suffix, label, timeout = 30000) {
+        const btn = this.page.locator(this.dateTimeButton);
+        const menu = this.page.locator('#date-time-menu');
+        const chip = this.page.locator(`[data-test="date-time-relative-${suffix}-btn"]`);
+        await expect(async () => {
+            if (!(await menu.isVisible())) await btn.click({ timeout: 5000 });
+            await chip.click({ timeout: 2000 });
+            await expect(btn).toContainText(label, { timeout: 2000 });
+        }).toPass({ timeout });
+        await this.closeDateTimePickerIfOpen();
+    }
+
     async selectRelative6Hours() {
         return await this.page.locator('[data-test="date-time-relative-6-h-btn"]').click();
     }

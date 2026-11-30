@@ -63,8 +63,7 @@ test.describe("Search re-runs after a tab switch and during a histogram load (#1
       ).toBe(RECENT + OLDER);
 
       await pm.logsPage.clickBuildToggle();
-      await pm.logsPage.clickDateTimeButton();
-      await pm.logsPage.clickRelative15MinButton();
+      await pm.logsPage.pickRelativeTimeUntilApplied("15-m", "Past 15 Minutes");
       await pm.logsPage.expectNoQueryInFlight(60000);
 
       const sent = pm.logsPage.trackSearchRequests({ stream: STREAM });
