@@ -53,6 +53,7 @@ async function mountLayout() {
         deferred = useDeferredLayout(target, main, { onWithheld: report });
         return () =>
           h("main", { ref: main }, [
+            h("section", { "data-respond-panel": "cause" }),
             h("section", { "data-respond-panel": "next" }, h("button", { id: "hold-target" })),
             h("section", { "data-respond-panel": "recovery" }, h("button", { id: "later-target" })),
             h("div", { id: "outside-panel" }),
@@ -285,15 +286,20 @@ describe("G2 Respond layout deferral", () => {
     const view = await mountLayout();
     try {
       pointer(view.main, "pointerenter");
-      const rollback = { at: AT, target: "checkout", restartCheck: false };
-      view.target.value = { ...withFix, rollbackConfirmation: rollback };
+      const rollback = {
+        at: AT,
+        target: "checkout",
+        optionKey: "rollback-checkout",
+        restartCheck: false,
+      };
+      view.target.value = { ...withFix, rollbackConfirmations: [rollback] };
       const before = view.pendingIdentity.value;
       expect(before).not.toBe("");
-      view.target.value = { ...withFix, rollbackConfirmation: { ...rollback } };
+      view.target.value = { ...withFix, rollbackConfirmations: [{ ...rollback }] };
       expect(view.pendingIdentity.value).toBe(before);
       view.target.value = {
         ...withFix,
-        rollbackConfirmation: { ...rollback, target: "payments" },
+        rollbackConfirmations: [{ ...rollback, target: "payments" }],
       };
       expect(view.pendingCount.value).toBe(1);
       expect(view.pendingIdentity.value).not.toBe(before);
@@ -335,12 +341,78 @@ describe("G2 Respond layout deferral", () => {
       pointer(view.main, "pointerenter");
       view.target.value = {
         ...withFix,
-        rollbackConfirmation: { at: AT, target: "checkout", restartCheck: false },
+        rollbackConfirmations: [
+          { at: AT, target: "checkout", optionKey: "rollback-checkout", restartCheck: false },
+        ],
       };
       expect(view.pendingCount.value).toBe(1);
-      expect(view.applied.value?.rollbackConfirmation).toBeUndefined();
+      expect(view.applied.value?.rollbackConfirmations).toBeUndefined();
       view.target.value = withFix;
       expect(view.pendingCount.value).toBe(0);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it.each(["observed", "scope changed"] as const)(
+    "revokes a focused Copy immediately when rollback is %s",
+    async (change) => {
+      const view = await mountLayout();
+      try {
+        const option = {
+          key: "rollback-checkout",
+          label: respondMessage("next.openChange"),
+          tier: 1 as const,
+          filled: true,
+          command: "kubectl set image deployment/checkout checkout=checkout:v1",
+        };
+        const showing = {
+          ...withFix,
+          structural: { ...withFix.structural, nextOptions: true },
+          nextOptions: [option],
+        };
+        view.target.value = showing;
+        view.show();
+        view.button.focus();
+        expect(view.canCopy(option.key, option.command)).toBe(true);
+
+        view.target.value =
+          change === "observed"
+            ? {
+                ...showing,
+                rollbackConfirmations: [
+                  {
+                    at: AT,
+                    target: "checkout",
+                    optionKey: option.key,
+                    restartCheck: false,
+                  },
+                ],
+              }
+            : { ...showing, nextOptions: [{ ...option, command: undefined }] };
+
+        expect(view.canCopy(option.key, option.command)).toBe(false);
+        expect(view.applied.value?.nextOptions?.[0].command).toBe(option.command);
+        expect(view.applied.value?.rollbackConfirmations).toBeUndefined();
+        expect(view.pendingCount.value).toBe(1);
+        expect(document.activeElement).toBe(view.button);
+      } finally {
+        view.unmount();
+      }
+    },
+  );
+
+  it("holds the live Cause presentation while a later control has focus", async () => {
+    const view = await mountLayout();
+    try {
+      view.target.value = { ...withFix, causeCard: { state: "theory" } };
+      view.show();
+      view.button.focus();
+      view.target.value = { ...withFix, causeCard: { state: "verdict" } };
+      expect(view.applied.value?.causeCard?.state).toBe("theory");
+      expect(view.pendingCount.value).toBe(1);
+      expect(view.show()).toEqual(["cause"]);
+      expect(view.applied.value?.causeCard?.state).toBe("verdict");
     } finally {
       view.unmount();
     }

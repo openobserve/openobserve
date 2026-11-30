@@ -232,6 +232,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ t("alerts.incidents.v2.respond.show") }}
           </OButton>
         </template>
+        <span v-else-if="rankChangedText" class="text-text-secondary text-xs">{{
+          rankChangedText
+        }}</span>
       </div>
       <div
         v-if="staleInFreshness"
@@ -286,7 +289,11 @@ import { raw, useI18nTyped } from "@/types/i18n";
 import { copyToClipboard } from "@/utils/clipboard";
 import { downtimeLink } from "@/utils/downtimes/link";
 import { incidentDisplayId } from "@/utils/incidents/incidentNumber";
-import { currentFailure, formatRespondMessage } from "@/utils/incidents/respondRules";
+import {
+  currentFailure,
+  formatRespondMessage,
+  respondMessage,
+} from "@/utils/incidents/respondRules";
 import type {
   RespondLayout,
   RespondMessage,
@@ -304,6 +311,7 @@ const props = defineProps<{
   respondLayout?: RespondLayout;
   pendingCount?: number;
   pendingIdentity?: string;
+  changedRankAt?: number;
   onCall?: RouteLocationRaw;
   declaredAt?: number;
   declaredBy?: string;
@@ -499,6 +507,11 @@ const newChangesText = computed(() => {
   const reason = props.respondLayout?.panels.changed.reason;
   return reason?.key === "alerts.incidents.v2.respond.why.newChanges" ? formatMessage(reason) : "";
 });
+const rankChangedText = computed(() =>
+  props.changedRankAt === undefined
+    ? ""
+    : formatMessage(respondMessage("next.rankChanged", { times: { time: props.changedRankAt } })),
+);
 const findingsText = computed(() =>
   t("alerts.incidents.v2.respond.findings", props.pendingCount ?? 0),
 );
@@ -512,10 +525,20 @@ watch(
     () => announcementIdentity(otherStatus.value),
     newChangesText,
     () => props.pendingIdentity,
+    rankChangedText,
   ],
   (
-    [nextPhase, stale, urgent, recovery, other, newChanges, findings],
-    [previousPhase, wasStale, , previousRecovery, previousOther, previousChanges, previousFindings],
+    [nextPhase, stale, urgent, recovery, other, newChanges, findings, rankChanged],
+    [
+      previousPhase,
+      wasStale,
+      ,
+      previousRecovery,
+      previousOther,
+      previousChanges,
+      previousFindings,
+      previousRankChanged,
+    ],
   ) => {
     const messages: string[] = [];
     if (nextPhase !== previousPhase && !urgent) {
@@ -531,6 +554,7 @@ watch(
       messages.push(formatMessage(otherStatus.value.message));
     }
     if (newChanges && newChanges !== previousChanges) messages.push(newChanges);
+    if (rankChanged && rankChanged !== previousRankChanged) messages.push(rankChanged);
     if (findings && findings !== previousFindings && props.pendingCount) {
       messages.push(
         t("alerts.incidents.v2.respond.findingsAnnouncement", {

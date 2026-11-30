@@ -57,6 +57,24 @@ it("preserves warning words on the held Recovery footer", () => {
   wrapper.unmount();
 });
 
+it("shows Impact deterioration only on the line", async () => {
+  const layout = {
+    state: "expanded" as const,
+    held: false,
+    reason: respondMessage("why.dataMissing"),
+    deterioration: respondMessage("summary.impactMissing"),
+  };
+  const wrapper = mount(IncidentRespondPanel, {
+    props: { panel: "impact", layout, timezone: "UTC" },
+    slots: { default: "<p>Body</p>", right: "<span>Lenses</span>" },
+  });
+  expect(wrapper.text()).toContain("Lenses");
+  expect(wrapper.text()).not.toContain("Not measured: data missing");
+  await wrapper.setProps({ layout: { ...layout, state: "line" } });
+  expect(wrapper.text()).toContain("Not measured: data missing");
+  wrapper.unmount();
+});
+
 it("renders Alerts as a line with a trailing disclosure and Timeline without one", async () => {
   const wrapper = mount(IncidentRespondPanel, {
     props: {

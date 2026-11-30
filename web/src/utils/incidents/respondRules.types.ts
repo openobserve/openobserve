@@ -16,6 +16,9 @@
 import type { IncidentLayout } from "@/components/incidents/incidentLayout";
 import type { I18nKey } from "@/types/i18n";
 
+import type { NextActionOption, RollbackOptionTarget } from "./nextActions";
+import type { RespondCauseCard } from "./respondCause";
+
 export type RespondArm = "dynamic" | "static";
 export type RespondPhase = "open" | "mitigated" | "resolved";
 export type RespondPanel =
@@ -78,6 +81,7 @@ export interface RespondInput {
     commsOwner?: string;
     lead?: string;
     downtimeId?: string;
+    causeOff?: boolean;
     analysisOff?: "quota_exceeded" | "rca_disabled" | "ai_unavailable";
   };
   brief?: {
@@ -93,7 +97,7 @@ export interface RespondInput {
     similarFixesAllListed?: boolean;
     similarCount?: number;
     causeLeadsAlreadyShown?: boolean;
-    rollbackObserved?: { at: number; target: string; ref?: string };
+    rollbackObserved?: { at: number; target: string; ref?: string; env?: string; region?: string };
   };
   timeline?: {
     disprovedChangeLead?: { by?: string };
@@ -114,6 +118,9 @@ export interface RespondInput {
     admin?: boolean;
     changedWasLine?: boolean;
   };
+  optionTargets?: readonly RollbackOptionTarget[];
+  startedSummary?: RespondMessage;
+  defaultRecoveryCondition?: RespondMessage;
   overrides: IncidentLayout;
   showAll?: boolean;
   stale?: boolean;
@@ -137,7 +144,8 @@ export type RespondChange =
   | "scopeRows"
   | "hideCauseLead"
   | "stakeholderUpdate"
-  | "rollbackConfirmation"
+  | "nextOptions"
+  | "rollbackConfirmations"
   | "retract"
   | "phase"
   | "statusLine"
@@ -169,6 +177,14 @@ export interface RespondLayout {
   resolvePrimary?: "outline" | "filled";
   supersedeAttemptId?: string;
   stakeholderUpdate?: { reason: RespondMessage; recipient?: string };
-  rollbackConfirmation?: { at: number; target: string; ref?: string; restartCheck: boolean };
+  causeCard?: RespondCauseCard;
+  nextOptions?: readonly NextActionOption[];
+  rollbackConfirmations?: readonly {
+    at: number;
+    target: string;
+    ref?: string;
+    optionKey: string;
+    restartCheck: boolean;
+  }[];
   retract?: { touchDescription?: RespondMessage };
 }

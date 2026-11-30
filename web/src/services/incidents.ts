@@ -83,17 +83,19 @@ export interface Incident {
 export interface IncidentBrief {
   computed_at: number;
   onset?: { at: number; precision_secs: number };
-  impact?: { availability: "measured" | "no_data" | "error" };
-  changes?: {
-    at_us: number;
-    onset_relation: "before" | "about" | "after";
-    kind: "deploy" | "rollback" | "redeploy" | "config" | "flag" | "infra" | "schema" | "other";
-    service: string;
-    env?: string;
-    region?: string;
-    ref?: string;
-    from_ref?: string;
-  }[];
+  impact?: {
+    availability: "measured" | "no_data" | "error";
+    value?: number;
+    baseline?: number;
+    trend?: "rising" | "falling" | "steady";
+    series?: [number, number][];
+    source?: IncidentImpactSource | null;
+    scope?: { services: string[]; envs: string[]; regions: string[] };
+  };
+  evidence_against_impact?: { source: IncidentImpactSource; value: number; baseline: number }[];
+  hidden?: { section: string; stream_type: string; stream: string }[];
+  changes?: ChangeRow[];
+  grouping?: { reason: IncidentAlert["correlation_reason"]; alert_count: number };
   change_coverage?: {
     detected_deploys: boolean;
     change_events: boolean;
@@ -104,6 +106,31 @@ export interface IncidentBrief {
   declared_no_alert?: boolean;
   owner?: { lead?: string; comms?: string };
   responders?: { responder?: string }[];
+}
+
+export type IncidentImpactSource =
+  | { kind: "slo"; id: string; name: string }
+  | { kind: "alert" }
+  | { kind: "traces_red"; service: string; stream: string };
+
+export interface ChangeRow {
+  at_us: number;
+  precision_secs?: number;
+  onset_relation: "before" | "about" | "after";
+  kind: "deploy" | "rollback" | "redeploy" | "config" | "flag" | "infra" | "schema" | "other";
+  service: string;
+  env?: string;
+  region?: string;
+  ref?: string;
+  from_ref?: string;
+  from_image?: string;
+  to_image?: string;
+  verdict?: string;
+  source?: "detected" | "ci" | "detected_ci";
+  summary?: string;
+  url?: string;
+  rollback?: string;
+  integration_name?: string;
 }
 
 export interface IncidentRecoveryChecks {
@@ -125,9 +152,33 @@ interface IncidentEventsResponse {
   partial_reconstruction?: boolean;
 }
 
-interface IncidentContextMetadata {
+export interface IncidentContextMetadata {
   kind: "logs" | "panel" | "traces" | "metrics" | "page";
   role?: string;
+  id?: string;
+  title?: string;
+  start_at?: number;
+  end_at?: number;
+}
+
+export interface IncidentContext extends IncidentContextMetadata {
+  target?: RcaEvidenceTarget & { stream_type?: "logs" | "metrics" | "traces"; function?: string };
+  origin?: {
+    dashboard_id?: string;
+    folder_id?: string;
+    tab_id?: string;
+    panel_id?: string;
+    variables?: Record<string, unknown>;
+  };
+  result_summary?: { rows: number; buckets?: [number, number][] };
+}
+
+export interface RcaRunFeedback {
+  target_kind: string;
+  verdict: string;
+  actual_cause?: string | null;
+  author_email: string;
+  updated_at: number;
 }
 
 export type RcaRunState = "running" | "waiting_input" | "completed" | "failed" | "cancelled";
@@ -610,6 +661,13 @@ export interface RcaSummaryHypothesis {
   /** Microseconds since epoch; the agent's claim. */
   onset_us?: number;
   history: RcaSummaryStatusChange[];
+  checks?: RcaDisproofCheck[];
+}
+
+export interface RcaDisproofCheck {
+  check: "temporal_precedence" | "path" | "amplifier" | "silence";
+  result: "pass" | "fail" | "n_a" | "unchecked";
+  evidence_ids: string[];
 }
 
 /** Where an evidence entry's query ran; the UI builds the link. */
@@ -644,6 +702,15 @@ export interface RcaEvidenceEntry {
   result_summary: string;
   duration_ms: number;
   decisive: boolean;
+  coverage?: {
+    is_partial?: boolean;
+    has_more?: boolean;
+    insufficient?: boolean;
+    next_after?: unknown;
+    page_offset?: number;
+    requested_window?: { start_us?: number; end_us?: number };
+    effective_window?: { start: number; end: number };
+  };
   citations: RcaCitation[];
 }
 
@@ -765,7 +832,8 @@ export interface IncidentAlert {
   alert_name: string;
   alert_kind?: "internal" | "external" | "autoobserve";
   alert_fired_at: number;
-  correlation_reason: "service_discovery" | "primary_match" | "secondary_match" | "alert_id";
+  correlation_reason:
+    "service_discovery" | "primary_match" | "secondary_match" | "alert_id" | "entity";
   created_at: number;
   source_url?: string | null;
   labels?: Record<string, string> | null;
@@ -1303,6 +1371,22 @@ const incidents = {
 
   getContexts: (org: string, id: string) =>
     http().get<IncidentContextMetadata[]>(`/api/v2/${org}/alerts/incidents/${id}/contexts`),
+
+  getContext: (org: string, id: string, context: string, signal?: AbortSignal) =>
+    http().get<IncidentContext>(`/api/v2/${org}/alerts/incidents/${id}/contexts/${context}`, {
+      signal,
+    }),
+
+  getRunFeedback: (org: string, id: string, run: string, signal?: AbortSignal) =>
+    http().get<RcaRunFeedback[]>(`/api/v2/${org}/alerts/incidents/${id}/rca/runs/${run}/feedback`, {
+      signal,
+    }),
+
+  markRunWrong: (org: string, id: string, run: string, cause?: string) =>
+    http().post<RcaRunFeedback[]>(
+      `/api/v2/${org}/alerts/incidents/${id}/rca/runs/${run}/feedback`,
+      { target_kind: "run", target_id: "", verdict: "wrong", actual_cause: cause },
+    ),
 
   declare: (
     org: string,

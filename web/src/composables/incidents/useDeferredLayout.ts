@@ -33,7 +33,8 @@ const CONTENT_PANELS = {
   scopeRows: "recovery",
   hideCauseLead: "cause",
   stakeholderUpdate: "timeline",
-  rollbackConfirmation: "next",
+  nextOptions: "next",
+  rollbackConfirmations: "next",
   retract: "next",
 } satisfies Partial<Record<RespondChange, RespondPanel>>;
 const CONTENT_CHANGES = Object.keys(CONTENT_PANELS) as (keyof typeof CONTENT_PANELS)[];
@@ -49,9 +50,26 @@ function contentSignature(layout: RespondLayout, change: keyof typeof CONTENT_PA
   return JSON.stringify(layout[change] ?? null);
 }
 
+function fillsEmptySlots(
+  previous: RespondLayout["nextOptions"],
+  next: RespondLayout["nextOptions"],
+) {
+  const occupied = previous?.length ?? 0;
+  return (
+    next !== undefined &&
+    next.length > occupied &&
+    next.slice(occupied).every((option) => option.tier === 5) &&
+    JSON.stringify(next.slice(0, occupied)) === JSON.stringify(previous ?? [])
+  );
+}
+
 function panelForChange(change: RespondChange) {
   const content = CONTENT_CHANGES.find((key) => key === change);
   return content ? CONTENT_PANELS[content] : PANELS.find((panel) => panel === change);
+}
+
+function causePresentation({ causeCard }: RespondLayout) {
+  return causeCard?.loading ? "loading" : causeCard?.error ? "error" : causeCard?.state;
 }
 
 function hasReasonChip(panel: RespondPanel, { state, reason }: RespondPanelLayout) {
@@ -107,10 +125,13 @@ export function useDeferredLayout(
         const incoming = next.panels[panel];
         const stateChanged = previous.state !== incoming.state;
         const chipChanged = hasReasonChip(panel, previous) !== hasReasonChip(panel, incoming);
-        if (!stateChanged && !chipChanged) continue;
+        const incomingCause = panel === "cause" ? causePresentation(next) : undefined;
+        const causeChanged = panel === "cause" && incomingCause !== causePresentation(old);
+        if (!stateChanged && !chipChanged && !causeChanged) continue;
         const signature = JSON.stringify([
           stateChanged ? incoming.state : null,
           chipChanged ? (incoming.reason?.key ?? false) : null,
+          causeChanged ? incomingCause : null,
         ]);
         if (defer(panel, signature, chipChanged)) {
           result.panels[panel] = {
@@ -118,13 +139,19 @@ export function useDeferredLayout(
             state: previous.state,
             held: stateChanged ? previous.held : incoming.held,
             reason: chipChanged ? previous.reason : incoming.reason,
+            summary: causeChanged ? previous.summary : incoming.summary,
           };
+          if (causeChanged) result.causeCard = old.causeCard;
         }
       }
       for (const key of CONTENT_CHANGES) {
         const signature = contentSignature(next, key);
+        if (key === "nextOptions" && fillsEmptySlots(old.nextOptions, next.nextOptions)) continue;
         if (signature !== contentSignature(old, key) && defer(key, signature)) {
           Object.assign(result, { [key]: old[key] });
+          if (key === "nextOptions" && isRespondLine(result.panels.next.state)) {
+            result.panels.next = { ...result.panels.next, summary: old.panels.next.summary };
+          }
         }
       }
       const nextTone = next.statusLine?.tone;
@@ -351,5 +378,14 @@ export function useDeferredLayout(
     window.removeEventListener("blur", onBlur);
   });
 
-  return { applied, pendingCount, pendingIdentity, show, withheldOver20s };
+  function canCopy(key: string, command: string) {
+    const latest = target.value;
+    if (!latest || !command) return false;
+    return (
+      latest.nextOptions?.some((option) => option.key === key && option.command === command) ===
+        true && !latest.rollbackConfirmations?.some((item) => item.optionKey === key)
+    );
+  }
+
+  return { applied, canCopy, pendingCount, pendingIdentity, show, withheldOver20s };
 }
