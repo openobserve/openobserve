@@ -1638,6 +1638,27 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
       ]);
     });
 
+    it("E6: a 200 that arrives after the next answer started leaves that answer alone", async () => {
+      let reply!: (value: unknown) => void;
+      vi.spyOn(assistantService, "steerTurn").mockReturnValue(
+        new Promise((resolve) => (reply = resolve)) as never,
+      );
+      const { store, sid, textarea } = setup();
+      running(store, sid);
+      store.state.sessions[sid].turnMeta.ownedByThisTab = false;
+      await type(textarea(), "from the other tab");
+      await textarea().trigger("keydown", steerKey);
+      store.state.sessions[sid].turnMeta.serverTurnId = "turn-next";
+      store.state.sessions[sid].messages.push({
+        role: "assistant",
+        content: raw(""),
+        contentBlocks: [],
+      } as never);
+      reply({ steer_id: "x", delivered_at: 1 });
+      await flushPromises();
+      expect(store.state.sessions[sid].messages.at(-1)?.contentBlocks).toEqual([]);
+    });
+
     it("an open mention menu leaves the steer key to steer", async () => {
       const steer = vi
         .spyOn(assistantService, "steerTurn")

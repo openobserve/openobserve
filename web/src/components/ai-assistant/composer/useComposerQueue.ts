@@ -169,9 +169,9 @@ export function queueFirst(
   held: boolean,
   steerId?: string,
 ): void {
+  // Stop and a late refusal of the same post can both hand it back; it waits once, and not after Remove.
+  if (steerId && settled(sid, steerId)) return;
   if (steerId) settle(sid, steerId);
-  // Stop and a late refusal of the same post can both hand it back; it waits once.
-  if (steerId && queuedOf(sid).some((queued) => queued.steerIds?.includes(steerId))) return;
   const item: QueuedMessage = {
     text: snapshot.text,
     at: Date.now(),

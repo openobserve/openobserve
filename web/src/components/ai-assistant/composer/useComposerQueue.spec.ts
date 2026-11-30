@@ -742,6 +742,27 @@ describe("useComposerQueue: a message posted into the answer that no step read (
     expect(queuedOf("s1")).toMatchObject([{ text: "check the deploy", steerIds: ["stg_a"] }]);
   });
 
+  it("a late refusal of a steer the user removed after Stop does not queue it again", async () => {
+    const { queue, store } = harness();
+    let refuse!: (error: unknown) => void;
+    const posted = postSteer(
+      "s1",
+      "stg_a",
+      { ...SNAPSHOT, text: "check the deploy" },
+      () => new Promise((_, reject) => (refuse = reject)),
+    );
+    answer(store, steerBlock("stg_a", "check the deploy", "unread"));
+    store.state.sessions.s1!.turn = STOPPED;
+    await flushPromises();
+    queue().remove(0);
+    refuse({ response: { status: 503 } });
+    await posted.catch(() =>
+      queueFirst("s1", { ...SNAPSHOT, text: "check the deploy" }, true, "stg_a"),
+    );
+    await flushPromises();
+    expect(texts()).toEqual([]);
+  });
+
   it("a steer merged into a full queue keeps its own part across a reload and leaves alone once read", async () => {
     const { queue, store } = harness();
     for (const text of ["one", "two", "three", "four", "five"]) {
