@@ -47,11 +47,27 @@ const ID_KEY = /^(id|name|folder|.+_id|.+Id)$/;
 // Beyond the shared secret keys: a webhook, passcode or access key is a credential whatever it holds.
 const PREVIEW_SECRET_KEY = /webhook|passcode|access[-_]?key/i;
 
-// A credential under a quoted key, as a JSON string holds it, and a signed URL's query parameters.
+// A credential under a key: a JSON string, a string inside one, or a list, each to its unescaped end.
 const PREVIEW_SECRET_SHAPES: readonly RegExp[] = [
-  /((?:authorization|cookie|private[-_]?key|passcode|access[-_]?key|credential)[a-z0-9_.-]*\\?["']?\s*[:=]\s*)(?:\\?"[^"]*(?:"|$)|\\?'[^']*(?:'|$)|[^\s&,;"'\\]+)/gi,
-  /([?&][a-z0-9_.-]*(?:sig|signature|credential|token|key|auth|secret|session)[a-z0-9_.-]*=)[^&#\s"']+/gi,
+  new RegExp(
+    String.raw`((?:authorization|cookie|private[-_]?key|passcode|access[-_]?key|credential|passw(?:or)?d|pwd|secret|token|api[-_]?key)[a-z0-9_.-]{0,64}\\?["']?\s*[:=]\s*)` +
+      String.raw`(?:\\"(?:[^\\"]|\\[^"\\]|\\\\(?:[^\\]|\\[\s\S]))*(?:\\")?` +
+      String.raw`|"(?:[^"\\]|\\[\s\S])*"?|'(?:[^'\\]|\\[\s\S])*'?` +
+      String.raw`|\[(?:[^\]"\\]|"(?:[^"\\]|\\[\s\S])*"?` +
+      String.raw`|\\"(?:[^\\"]|\\[^"\\]|\\\\(?:[^\\]|\\[\s\S]))*(?:\\")?|\\[^"])*\]?` +
+      String.raw`|[^\s&,;"'\\\[]+)`,
+    "gi",
+  ),
+  // A JWT the scan cut before its last segment is still a JWT.
+  /()\beyJ[a-z0-9_-]{8,}(?:\.[a-z0-9_-]*){0,2}$/i,
 ];
+
+// A signed URL's query parameter, whose name and separators may be percent-encoded.
+const SIGNED_PARAM =
+  /(?:[?&]|%3[fF]|%26)((?:[A-Za-z0-9_.-]|%(?:[014-9A-Fa-f][0-9A-Fa-f]|2[0-57-9A-Fa-f]|3[0-9A-Ca-cEe])){1,128})(?:=|%3[dD])/g;
+const SIGNED_VALUE = /(?:[^&#\s"'%]|%(?:[013-9A-Fa-f][0-9A-Fa-f]|2[0-57-9A-Fa-f]))+/y;
+const SIGNED_NAME = /sig|credential|token|key|auth|secret|session/;
+const PERCENT = /%([0-9A-Fa-f]{2})/g;
 
 // The redactor reads this far past the display cut, so a secret straddling the cut is seen whole.
 const SCAN_CHARS = 2 * MAX_CHARS;
@@ -63,6 +79,10 @@ const HIT_CHARS = 500;
 const URL_KEY = /url|uri|endpoint|dsn/i;
 
 const URL_PARTS = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#@\s]*@)?([^/?#\s]*)([\s\S]*)$/i;
+
+// An older agent's SearchSQL body, even one with no hits, is its count and timing, not an object.
+const SQL_TOOL = /^(o2_)?SearchSQL$/;
+const SQL_BODY_KEYS = ["hits", "total", "took"];
 
 // Shapes a current agent already sends: a query's hits, a preview, or a CLI or VRL result.
 const SENT_SHAPES = ["hits", "items", "fields", "stdout", "output", "input", "exit_code"];
@@ -88,7 +108,8 @@ export function previewResponse(tool: string, body: unknown): Body | null {
 /** A tool response as the walkthrough reads it: always bounded and redacted, whichever agent sent it. */
 export function previewOrRaw(tool: string, raw: unknown): unknown {
   if (!raw || typeof raw !== "object") return raw;
-  if (Array.isArray(raw) || !SENT_SHAPES.some((key) => key in raw))
+  const sqlBody = SQL_TOOL.test(tool) && SQL_BODY_KEYS.some((key) => key in raw);
+  if (Array.isArray(raw) || !(sqlBody || SENT_SHAPES.some((key) => key in raw)))
     return previewResponse(tool, raw) ?? raw;
   const sent = raw as Body;
   const out: Body = { ...sent };
@@ -115,7 +136,13 @@ function listedRows(body: object): unknown[] | null {
 function listPreview(body: object, rows: unknown[]): Body {
   const flat = rows.slice(0, MAX_ITEMS).map(rowCells);
   const columns = leadFirst(flat.flatMap((row) => [...row.keys()])).slice(0, MAX_COLUMNS);
-  return { columns, items: keptItems(flat, columns), total: totalOf(body, rows.length) };
+  const took = Array.isArray(body) ? undefined : (body as Body).took;
+  return {
+    columns,
+    items: keptItems(flat, columns),
+    total: totalOf(body, rows.length),
+    ...(typeof took === "number" && Number.isFinite(took) && { took }),
+  };
 }
 
 // A current agent's rows keep the columns it named; an older agent's are chosen here.
@@ -253,10 +280,31 @@ function redactPreviewText(key: string, text: string): string {
     url && (URL_KEY.test(key) || url[2] || url[4].includes("?"))
       ? `${url[1]}${url[3]}${url[4] === "" || url[4] === "/" ? "" : `/${REDACTED}`}`
       : text;
-  return PREVIEW_SECRET_SHAPES.reduce(
-    (out, pattern) => out.replace(pattern, `$1${REDACTED}`),
-    redactText(kept),
+  return maskSignedParams(
+    PREVIEW_SECRET_SHAPES.reduce(
+      (out, pattern) => out.replace(pattern, `$1${REDACTED}`),
+      redactText(kept),
+    ),
   );
+}
+
+function maskSignedParams(text: string): string {
+  let out = "";
+  let at = 0;
+  for (const param of text.matchAll(SIGNED_PARAM)) {
+    const end = param.index + param[0].length;
+    if (param.index < at) continue;
+    const name = param[1]
+      .replace(PERCENT, (_, hex: string) => String.fromCharCode(parseInt(hex, 16) & 0x7f))
+      .toLowerCase();
+    SIGNED_VALUE.lastIndex = end;
+    const value = SIGNED_VALUE.exec(text);
+    if (value && SIGNED_NAME.test(name)) {
+      out += `${text.slice(at, end)}${REDACTED}`;
+      at = end + value[0].length;
+    }
+  }
+  return out + text.slice(at);
 }
 
 function cut(text: string, max: number): string {

@@ -26,5 +26,11 @@
   [
     "SELECT count(*) FROM \"default\" WHERE http_status = 502",
     "SELECT count(*) FROM \"default\" WHERE http_status = 502"
-  ]
+  ],
+  [
+    "{\"password\": \"pa\\\"SECRETTAIL\", \"user\": \"bob\"}",
+    "{\"password\": [redacted], \"user\": \"bob\"}"
+  ],
+  ["Authorization: \"Bearer ab\\\"SECRETTAIL\" ok", "Authorization: [redacted] ok"],
+  ["éBearer abc123.def456x sent", "éBearer [redacted] sent"]
 ]

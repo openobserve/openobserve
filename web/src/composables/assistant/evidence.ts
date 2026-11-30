@@ -21,6 +21,8 @@ import {
   streamTypeOf,
 } from "@/utils/assistant/explorerRoutes";
 
+import { redactText } from "@/utils/assistant/prompts/redact";
+
 import type { QueryRef } from "./actions/types";
 import type { ContextChip } from "./context/types";
 import { isFirstPartyTool } from "./navigationRoutes";
@@ -140,6 +142,8 @@ export interface StepFacts {
   command: string | null;
   /** The resource a read or write named, as the reducer routed it; null when it named none. */
   link: NavigationAction | null;
+  /** The folder a listing step was scoped to. */
+  folder?: string;
 }
 
 /** A fence of the answer as a runnable query. */
@@ -643,14 +647,15 @@ function stepFacts(block: ContentBlock, n: number, org: string): StepFacts {
     rows,
     count: QUERY_KINDS.has(kind) ? null : summaryCount,
     tookMs: (summaryRecord ? finite(summaryRecord.took) : null) ?? result?.took ?? null,
-    error: failed ? bounded(block.resultMessage) : null,
-    suggestion: failed ? bounded(block.suggestion) : null,
+    error: failed ? redactedText(block.resultMessage) : null,
+    suggestion: failed ? redactedText(block.suggestion) : null,
     result,
     command: kind === "cli" ? (text(args.command) ?? null) : null,
     link:
       block.navigationAction?.action === "navigate_direct" && isFirstPartyTool(tool)
         ? block.navigationAction
         : null,
+    ...(folderOf(args) && { folder: folderOf(args) }),
   };
 }
 
@@ -737,11 +742,21 @@ function flatContext(context: Record<string, any> | undefined): Record<string, u
   return { sql: query.sql, start_time: query.start_time, end_time: query.end_time };
 }
 
+// A tool's error can echo the credential it was sent, so every view reads it redacted.
+function redactedText(value: unknown): string | null {
+  const text = bounded(value);
+  return text === null ? null : redactText(text);
+}
+
+function folderOf(args: Record<string, unknown>): string | undefined {
+  return text(args.folder) ?? text(args.folder_id) ?? undefined;
+}
+
 function kindOf(tool: string, args: Record<string, unknown>): StepKind {
   const name = tool.replace(/^o2_/, "");
   if (/^searchsql$/i.test(name)) return "query";
   if (/promql|prometheus/i.test(name)) return "promql";
-  if (/trace/i.test(name) && /search/i.test(name)) return "traces";
+  if (/trace/i.test(name) && /search|latest/i.test(name)) return "traces";
   if (/^streamlist$/i.test(name)) return "stream_list";
   if (/^streamschema$/i.test(name)) return "schema";
   if (/^delete/i.test(name)) return "delete";

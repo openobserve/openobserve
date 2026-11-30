@@ -64,6 +64,8 @@ const props = defineProps<{
   headers?: Record<string, I18nText>;
   label: I18nText;
   dataTest: string;
+  /** Moves the last count column first once the rows scroll; only the walkthrough pane asks. */
+  countFirst?: boolean;
 }>();
 
 const root = ref<HTMLElement | null>(null);
@@ -90,7 +92,7 @@ const numeric = computed(
 
 // Once the rows scroll, the last count moves first so it stays in view; the first text column takes the slack.
 const countKey = computed(() =>
-  overflowing.value && keys.value.length > 1
+  props.countFirst && overflowing.value && keys.value.length > 1
     ? ([...keys.value].reverse().find((key) => numeric.value.has(key)) ?? null)
     : null,
 );

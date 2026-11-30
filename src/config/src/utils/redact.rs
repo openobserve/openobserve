@@ -52,27 +52,29 @@ static INTERNAL_PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|
     .collect()
 });
 
-// Each pattern keeps its label in group 1 and replaces only the value after it.
+// Each pattern keeps its label in group 1 and replaces only the value after it. `(?-u:\b)` is
+// the web client's ASCII word boundary, so a label right after `é` still counts.
 static SECRET_TEXT: LazyLock<[Regex; 5]> = LazyLock::new(|| {
     [
-        r#"(?i)(\bauthorization\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+(?:\s+[^\s,;]+)?)"#,
-        r#"(?i)((?:password|passwd|pwd|secret|token|api[-_]?key|access[-_]?key)[a-z0-9_.-]*["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s&,;"']+)"#,
-        r"()\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
-        r"()\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|glpat-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35})",
-        r"(?i)()\beyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}",
+        r#"(?i)((?-u:\b)authorization\s*[:=]\s*)(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|[^\s,;]+(?:\s+[^\s,;]+)?)"#,
+        r#"(?i)((?:password|passwd|pwd|secret|token|api[-_]?key|access[-_]?key)[a-z0-9_.-]{0,64}["']?\s*[:=]\s*)(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|[^\s&,;"']+)"#,
+        r"()(?-u:\b)(?:AKIA|ASIA)[0-9A-Z]{16}(?-u:\b)",
+        r"()(?-u:\b)(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|glpat-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35})",
+        r"(?i)()(?-u:\b)eyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}",
     ]
     .map(|pattern| Regex::new(pattern).expect("valid pattern"))
 });
 
 static SCHEME_CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(\b(?:bearer|basic)\s+)([a-z0-9._~+/=-]{8,})").expect("valid pattern")
+    Regex::new(r"(?i)((?-u:\b)(?:bearer|basic)\s+)([a-z0-9._~+/=-]{8,})").expect("valid pattern")
 });
 
 static URL_PASSWORD: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(://[^:/@\s]+:)[^@/\s]+@").expect("valid pattern"));
 
-static BASIC_WORD: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)(\bbasic\s+)([a-z0-9+/]{8,}=*)").expect("valid pattern"));
+static BASIC_WORD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)((?-u:\b)basic\s+)([a-z0-9+/]{8,}=*)").expect("valid pattern")
+});
 
 static BASE64_LENIENT: LazyLock<base64::engine::GeneralPurpose> = LazyLock::new(|| {
     base64::engine::GeneralPurpose::new(
