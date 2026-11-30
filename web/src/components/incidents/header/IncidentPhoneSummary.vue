@@ -26,6 +26,7 @@
       </OPopover>
       <slot name="duplicates" />
     </div>
+    <slot name="primary" />
   </section>
 </template>
 
@@ -71,7 +72,11 @@ const impact = computed(() => {
       ? undefined
       : (incident.impact_end_at ?? incident.mitigated_at ?? incident.resolved_at);
   const age = formatIncidentElapsed(((end ?? props.now * 1000) - start) / 1000, t);
-  if (incident.phase === "resolved") return t("alerts.incidents.v2.lasted", { age });
+  if (incident.phase === "resolved") {
+    return incident.customer_impact === "none"
+      ? t("alerts.incidents.record.noCustomerImpact")
+      : t("alerts.incidents.v2.lasted", { age });
+  }
   if (end != null)
     return t("alerts.incidents.v2.impactEnded", { age, time: respondTime(end, props.timezone) });
   return t("alerts.incidents.v2.impact", { age });
