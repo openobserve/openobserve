@@ -58,7 +58,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         {{
           duplicates.length === 1
             ? t("alerts.incidents.v2.respond.keepDuplicateSeparate")
-            : t("alerts.incidents.v2.respond.keepDuplicateSeparateFrom", { id: duplicate.displayId })
+            : t("alerts.incidents.v2.respond.keepDuplicateSeparateFrom", {
+                id: duplicate.displayId,
+              })
         }}
       </ODropdownItem>
     </template>
@@ -86,12 +88,9 @@ const { t } = useI18nTyped();
 const menuOpen = ref(false);
 // A poll must not pull a focused item out from under an open menu.
 const shownIds = ref<readonly string[]>(props.ids);
-watch(
-  [() => props.ids, menuOpen],
-  ([ids, open]) => {
-    if (!open) shownIds.value = ids;
-  },
-);
+watch([() => props.ids, menuOpen], ([ids, open]) => {
+  if (!open) shownIds.value = ids;
+});
 const details = useQueries({
   queries: () => shownIds.value.map((id) => incidentQuery(props.org, id)),
 });

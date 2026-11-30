@@ -8,7 +8,12 @@ declare const __BUILD_TIME__: number;
 declare module "*en-US.json?without=serviceVersions,autoresolve,starterPacks,aiToolset,aiMemory,alerts.incidents,alertCalibration" {
   const messages: Omit<
     typeof import("./src/locales/languages/en-US.json"),
-    "serviceVersions" | "autoresolve" | "starterPacks" | "aiToolset" | "aiMemory" | "alertCalibration"
+    | "serviceVersions"
+    | "autoresolve"
+    | "starterPacks"
+    | "aiToolset"
+    | "aiMemory"
+    | "alertCalibration"
   >;
   export default messages;
 }
