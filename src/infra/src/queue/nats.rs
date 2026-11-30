@@ -24,10 +24,10 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use config::{get_cluster_name, get_config};
 use futures::TryStreamExt;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::{
-    db::nats::{get_nats_client, try_get_nats_client},
+    db::nats::{get_nats_client, reconnect_signal, try_get_nats_client},
     errors::*,
     queue,
     queue::format_key,
@@ -221,7 +221,12 @@ impl super::Queue for NatsQueue {
         let (tx, rx) = mpsc::channel(1024);
         tokio::task::spawn(async move {
             loop {
-                let message = match messages.try_next().await {
+                let next = tokio::select! {
+                    biased;
+                    () = tx.closed() => break,
+                    next = messages.try_next() => next,
+                };
+                let message = match next {
                     Ok(Some(message)) => message,
                     Ok(None) => {
                         log::warn!(
@@ -240,13 +245,36 @@ impl super::Queue for NatsQueue {
                     }
                 };
                 let message = super::Message::from_nats(message);
-                if let Err(error) = tx.send(message).await {
-                    log::error!("Failed to send NATS message for {stream_name}: {error}");
+                if tx.send(message).await.is_err() {
                     break;
                 }
             }
         });
         Ok(Arc::new(rx))
+    }
+
+    fn reconnects(&self) -> Option<watch::Receiver<u64>> {
+        Some(reconnect_signal())
+    }
+
+    async fn consumer_pending(&self, topic: &str) -> Result<Option<u64>> {
+        let stream_name = format!("{}{}", self.prefix, format_key(topic));
+        let client = try_get_nats_client().await?.clone();
+        let jetstream = jetstream::new(client);
+        let stream = jetstream
+            .get_stream(&stream_name)
+            .await
+            .map_err(|e| Error::Message(format!("failed to get NATS stream {stream_name}: {e}")))?;
+        let consumer = stream
+            .get_consumer::<jetstream::consumer::pull::Config>(&self.consumer_name)
+            .await
+            .map_err(|e| {
+                Error::Message(format!(
+                    "failed to get NATS consumer {} for stream {stream_name}: {e}",
+                    self.consumer_name
+                ))
+            })?;
+        Ok(Some(consumer.cached_info().num_pending))
     }
 
     async fn pull_consume(

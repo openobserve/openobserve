@@ -66,6 +66,8 @@ mod system_settings;
 mod templates;
 mod user;
 
+use std::time::Duration;
+
 use config::cluster::{LOCAL_NODE, is_offline};
 use o2_enterprise::enterprise::super_cluster::queue::{
     AlertsQueue, DashboardsQueue, DestinationsQueue, EvalAnnotationQueuesQueue, EvalDatasetsQueue,
@@ -276,6 +278,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
                     }
                     if let Err(e) = queue.subscribe().await {
                         log::error!("[SUPER_CLUSTER:sync] failed to subscribe: {e}");
+                        tokio::time::sleep(Duration::from_secs(1)).await;
                     }
                 }
             });
