@@ -5743,7 +5743,7 @@ mod tests {
 
         let (headers, body) = ok_body(list_req(&org, &email, active, None).await).await;
         let tag = headers[header::ETAG].to_str().unwrap().to_string();
-        assert!(tag.starts_with("W/\"v2-o"), "{tag}");
+        assert!(tag.starts_with("W/\"v3-o"), "{tag}");
         assert_eq!(headers[header::CACHE_CONTROL], "no-store");
         assert_eq!(body["chats"][0]["session_id"], serde_json::json!(sid));
         assert!(body["valid_for_ms"].as_i64().is_some_and(|ms| ms > 0));
@@ -5751,7 +5751,7 @@ mod tests {
         let same = list_req(&org, &email, active, Some(&tag)).await;
         assert_eq!(same.status(), StatusCode::NOT_MODIFIED);
         assert_eq!(etag_of(&same), tag);
-        let hinted = list_req(&org, &email, &format!("{active}&min_v=2"), Some(&tag)).await;
+        let hinted = list_req(&org, &email, &format!("{active}&min_v=3"), Some(&tag)).await;
         assert_eq!(
             hinted.status(),
             StatusCode::NOT_MODIFIED,
@@ -5793,7 +5793,7 @@ mod tests {
             headers[header::ETAG]
                 .to_str()
                 .unwrap()
-                .starts_with("W/\"v4-o")
+                .starts_with("W/\"v5-o")
         );
         assert_eq!(
             body["chats"][0]["last_turn_status"],
@@ -5801,11 +5801,11 @@ mod tests {
         );
         FORCE_BUILD_GATE.store(false, std::sync::atomic::Ordering::Relaxed);
 
-        let history = list_req(&org, &email, "limit=50&min_v=4", None).await;
+        let history = list_req(&org, &email, "limit=50&min_v=5", None).await;
         assert_eq!(history.status(), StatusCode::OK);
         assert_eq!(
             etag_of(&history),
-            "W/\"v4\"",
+            "W/\"v5\"",
             "a hinted history read names its version"
         );
         let later = list_req(&org, &email, "limit=50", None).await;
