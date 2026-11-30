@@ -22,6 +22,11 @@ use {
 };
 
 pub mod agent_signals;
+pub mod ai_memory;
+#[cfg(feature = "enterprise")]
+pub mod ai_memory_replication;
+#[cfg(feature = "enterprise")]
+pub mod ai_toolsets;
 pub mod alerts;
 pub mod authz;
 pub mod backfill;
@@ -52,8 +57,9 @@ pub mod organization;
 pub mod password_policy;
 pub mod pipeline_errors;
 pub mod prompt_settings;
-#[cfg(feature = "vectorscan")]
+#[cfg(feature = "enterprise")]
 pub mod re_pattern;
+pub mod resources;
 pub mod saved_view;
 pub mod scheduler;
 pub mod schema;

@@ -53,6 +53,7 @@ import {
   getLoadedDashboardVersion,
   hasUnsavedDashboardEdits,
   isDashboardStoredAtOldVersion,
+  findDashboardFolderId,
 } from "./commons";
 import { convertDashboardSchemaVersion } from "./dashboard/convertDashboardSchemaVersion";
 import { gt } from "@/types/i18n";
@@ -134,6 +135,15 @@ const settingsDraftScope = (entityId: string) => ({
   entityId,
   userEmail: "me@x.io",
 });
+
+const serveDashboard = (dashboard: object) => {
+  vi.mocked(dashboardService.save).mockResolvedValue({
+    data: { success: true },
+  } as unknown as AxiosResponse);
+  vi.mocked(dashboardService.get_Dashboard).mockResolvedValue({
+    data: { version: 1, v1: dashboard, hash: 123 },
+  } as unknown as AxiosResponse);
+};
 
 describe("Commons Utility Functions", () => {
   let mockStore: any;
@@ -795,6 +805,34 @@ describe("Commons Utility Functions", () => {
   });
 
   describe("addPanel", () => {
+    it("adds a duplicated panel to the panel-scoped variables of its source", async () => {
+      const mockDashboard = {
+        tabs: [
+          { tabId: "tab-1", panels: [{ id: "p1", layout: { x: 0, y: 0, w: 24, h: 9, i: 1 } }] },
+        ],
+        variables: {
+          list: [
+            { name: "svc", type: "custom", scope: "panels", panels: ["p1", "p9"] },
+            { name: "other", type: "custom", scope: "panels", panels: ["p9"] },
+            { name: "env", type: "constant", scope: "global" },
+          ],
+        },
+      };
+      mockStore.state.organizationData.allDashboardData["dash-dup"] = mockDashboard;
+      serveDashboard(mockDashboard);
+
+      await addPanel(mockStore, "dash-dup", { id: "p2" }, "f", "tab-1", {
+        variableNames: [],
+        newPanelId: "p2",
+        sourcePanelId: "p1",
+      });
+
+      const [svc, other, env] = mockDashboard.variables.list;
+      expect(svc.panels).toEqual(["p1", "p9", "p2"]);
+      expect(other.panels).toEqual(["p9"]);
+      expect(env).toEqual({ name: "env", type: "constant", scope: "global" });
+    });
+
     it("should add panel with correct layout to empty tab", async () => {
       const dashboardId = "dashboard-1";
       const panelData = { id: "panel-1", title: "Test Panel" };
@@ -1554,6 +1592,93 @@ describe("Commons Utility Functions", () => {
       expect(mockDashboard.tabs[0].panels[1].layout.i).toBe(2);
       expect(mockDashboard.tabs[0].panels[1].layout.y).toBe(20);
     });
+
+    it("moves the deleted tab's variables the moved panels use to the target tab", async () => {
+      const mockDashboard = {
+        tabs: [
+          { tabId: "tab-1", panels: [] },
+          {
+            tabId: "tab-2",
+            panels: [
+              {
+                id: "p1",
+                queries: [{ query: "svc = $svc" }],
+                layout: { x: 0, y: 0, w: 24, h: 9, i: 1 },
+              },
+            ],
+          },
+        ],
+        variables: {
+          list: [
+            { name: "svc", type: "custom", scope: "tabs", tabs: ["tab-2"] },
+            { name: "unused", type: "custom", scope: "tabs", tabs: ["tab-2"] },
+            { name: "pv", type: "custom", scope: "panels", tabs: ["tab-2"], panels: ["p1"] },
+            { name: "env", type: "constant", scope: "global" },
+          ],
+        },
+      };
+      mockStore.state.organizationData.allDashboardData["dash-del-var"] = mockDashboard;
+      serveDashboard(mockDashboard);
+
+      await deleteTab(mockStore, "dash-del-var", "f", "tab-2", "tab-1");
+
+      const [svc, unused, pv, env] = mockDashboard.variables.list;
+      expect(svc.tabs).toEqual(["tab-1"]);
+      expect(unused.tabs).toEqual(["tab-2"]);
+      expect(pv.tabs).toEqual(["tab-1"]);
+      expect(env).toEqual({ name: "env", type: "constant", scope: "global" });
+    });
+
+    it("moves the tab-scoped parents of a panel-scoped variable listing a moved panel", async () => {
+      const mockDashboard = {
+        tabs: [
+          { tabId: "tab-1", panels: [] },
+          { tabId: "tab-2", panels: [{ id: "p1", layout: { x: 0, y: 0, w: 24, h: 9, i: 1 } }] },
+        ],
+        variables: {
+          list: [
+            { name: "t", type: "custom", scope: "tabs", tabs: ["tab-2"] },
+            {
+              name: "p",
+              type: "query_values",
+              scope: "panels",
+              tabs: ["tab-2"],
+              panels: ["p1"],
+              query_data: { filter: [{ value: "$t" }] },
+            },
+            { name: "unrelated", type: "custom", scope: "tabs", tabs: ["tab-2"] },
+          ],
+        },
+      };
+      mockStore.state.organizationData.allDashboardData["dash-del-pv-parent"] = mockDashboard;
+      serveDashboard(mockDashboard);
+
+      await deleteTab(mockStore, "dash-del-pv-parent", "f", "tab-2", "tab-1");
+
+      expect(mockDashboard.variables.list.map((v) => v.tabs)).toEqual([
+        ["tab-1"],
+        ["tab-1"],
+        ["tab-2"],
+      ]);
+    });
+
+    it("drops the deleted tab from variables when its panels are deleted too", async () => {
+      const mockDashboard = {
+        tabs: [
+          { tabId: "tab-1", panels: [] },
+          { tabId: "tab-2", panels: [] },
+        ],
+        variables: {
+          list: [{ name: "svc", type: "custom", scope: "tabs", tabs: ["tab-1", "tab-2"] }],
+        },
+      };
+      mockStore.state.organizationData.allDashboardData["dash-del-drop"] = mockDashboard;
+      serveDashboard(mockDashboard);
+
+      await deleteTab(mockStore, "dash-del-drop", "f", "tab-2");
+
+      expect(mockDashboard.variables.list[0].tabs).toEqual(["tab-1"]);
+    });
   });
 
   describe("editTab", () => {
@@ -1648,6 +1773,187 @@ describe("Commons Utility Functions", () => {
       // maxY = max(all panel y values) = 0, then y = maxY + 20 → 20
       expect(mockDashboard.tabs[1].panels[1].layout.i).toBe(2);
       expect(mockDashboard.tabs[1].panels[1].layout.y).toBe(20);
+    });
+
+    it("widens the source tab's variables the moved panel uses to the target tab", async () => {
+      const mockDashboard = {
+        tabs: [
+          {
+            tabId: "tab-a",
+            panels: [
+              {
+                id: "p1",
+                queries: [{ query: "SELECT * FROM t WHERE svc = '${svc}' AND env = '$env'" }],
+                layout: { x: 0, y: 0, w: 24, h: 9, i: 1 },
+              },
+            ],
+          },
+          { tabId: "tab-b", panels: [] },
+        ],
+        variables: {
+          list: [
+            { name: "svc", type: "query_values", scope: "tabs", tabs: ["tab-a"] },
+            {
+              name: "pod",
+              type: "query_values",
+              scope: "tabs",
+              tabs: ["tab-a"],
+              query_data: { filter: [{ value: "$svc" }] },
+            },
+            { name: "unused", type: "custom", scope: "tabs", tabs: ["tab-a"] },
+            { name: "env", type: "constant", scope: "global" },
+            { name: "other", type: "custom", scope: "tabs", tabs: ["tab-c"] },
+          ],
+        },
+      };
+      mockStore.state.organizationData.allDashboardData["dash-move-var"] = mockDashboard;
+      serveDashboard(mockDashboard);
+
+      await movePanelToAnotherTab(mockStore, "dash-move-var", "p1", "f", "tab-a", "tab-b");
+
+      const [svc, pod, unused, env, other] = mockDashboard.variables.list;
+      expect(svc.tabs).toEqual(["tab-a", "tab-b"]);
+      expect(pod.tabs).toEqual(["tab-a"]);
+      expect(unused.tabs).toEqual(["tab-a"]);
+      expect(env).toEqual({ name: "env", type: "constant", scope: "global" });
+      expect(other.tabs).toEqual(["tab-c"]);
+    });
+
+    it("widens the parent variables a used tab-scoped variable depends on", async () => {
+      const mockDashboard = {
+        tabs: [
+          {
+            tabId: "tab-a",
+            panels: [
+              {
+                id: "p1",
+                queries: [{ query: "x = $pod" }],
+                layout: { x: 0, y: 0, w: 24, h: 9, i: 1 },
+              },
+            ],
+          },
+          { tabId: "tab-b", panels: [] },
+        ],
+        variables: {
+          list: [
+            { name: "svc", type: "query_values", scope: "tabs", tabs: ["tab-a"] },
+            {
+              name: "pod",
+              type: "query_values",
+              scope: "tabs",
+              tabs: ["tab-a"],
+              query_data: { filter: [{ value: "$svc" }] },
+            },
+          ],
+        },
+      };
+      mockStore.state.organizationData.allDashboardData["dash-move-parent"] = mockDashboard;
+      serveDashboard(mockDashboard);
+
+      await movePanelToAnotherTab(mockStore, "dash-move-parent", "p1", "f", "tab-a", "tab-b");
+
+      expect(mockDashboard.variables.list.map((v) => v.tabs)).toEqual([
+        ["tab-a", "tab-b"],
+        ["tab-a", "tab-b"],
+      ]);
+    });
+
+    it.each([
+      ["title", { title: "Latency for $svc" }],
+      ["no data text", { config: { no_data_text: "No traffic for $svc" } }],
+      ["drilldown url", { config: { drilldown: [{ data: { url: "https://x.io/?s=${svc}" } }] } }],
+      [
+        "drilldown logs query",
+        { config: { drilldown: [{ data: { logsQuery: "svc = '{{svc}}'" } }] } },
+      ],
+      [
+        "drilldown variable",
+        { config: { drilldown: [{ data: { variables: [{ name: "s", value: "${svc}" }] } }] } },
+      ],
+      ["markdown", { markdownContent: "Service: {{svc}}" }],
+      ["html", { htmlContent: "<b>${svc}</b>" }],
+    ])("widens the variables a moved panel's %s uses", async (_type, content) => {
+      const mockDashboard = {
+        tabs: [
+          {
+            tabId: "tab-a",
+            panels: [{ id: "p1", ...content, layout: { x: 0, y: 0, w: 24, h: 9, i: 1 } }],
+          },
+          { tabId: "tab-b", panels: [] },
+        ],
+        variables: {
+          list: [
+            { name: "svc", type: "custom", scope: "tabs", tabs: ["tab-a"] },
+            { name: "unused", type: "custom", scope: "tabs", tabs: ["tab-a"] },
+          ],
+        },
+      };
+      mockStore.state.organizationData.allDashboardData["dash-move-text"] = mockDashboard;
+      serveDashboard(mockDashboard);
+
+      await movePanelToAnotherTab(mockStore, "dash-move-text", "p1", "f", "tab-a", "tab-b");
+
+      expect(mockDashboard.variables.list.map((v) => v.tabs)).toEqual([
+        ["tab-a", "tab-b"],
+        ["tab-a"],
+      ]);
+    });
+
+    it("widens the tab-scoped parents of a panel-scoped variable the moved panel never references", async () => {
+      const mockDashboard = {
+        tabs: [
+          { tabId: "tab-a", panels: [{ id: "p1", layout: { x: 0, y: 0, w: 24, h: 9, i: 1 } }] },
+          { tabId: "tab-b", panels: [] },
+        ],
+        variables: {
+          list: [
+            { name: "t", type: "custom", scope: "tabs", tabs: ["tab-a"] },
+            {
+              name: "p",
+              type: "query_values",
+              scope: "panels",
+              tabs: ["tab-a"],
+              panels: ["p1"],
+              query_data: { filter: [{ value: "$t" }] },
+            },
+            { name: "unrelated", type: "custom", scope: "tabs", tabs: ["tab-a"] },
+          ],
+        },
+      };
+      mockStore.state.organizationData.allDashboardData["dash-move-pv-parent"] = mockDashboard;
+      serveDashboard(mockDashboard);
+
+      await movePanelToAnotherTab(mockStore, "dash-move-pv-parent", "p1", "f", "tab-a", "tab-b");
+
+      expect(mockDashboard.variables.list.map((v) => v.tabs)).toEqual([
+        ["tab-a", "tab-b"],
+        ["tab-a", "tab-b"],
+        ["tab-a"],
+      ]);
+    });
+
+    it("adds the target tab to panel-scoped variables listing the moved panel", async () => {
+      const mockDashboard = {
+        tabs: [
+          { tabId: "tab-a", panels: [{ id: "p1", layout: { x: 0, y: 0, w: 24, h: 9, i: 1 } }] },
+          { tabId: "tab-b", panels: [] },
+        ],
+        variables: {
+          list: [
+            { name: "pv", type: "custom", scope: "panels", tabs: ["tab-a"], panels: ["p1"] },
+            { name: "other", type: "custom", scope: "panels", tabs: ["tab-a"], panels: ["p9"] },
+          ],
+        },
+      };
+      mockStore.state.organizationData.allDashboardData["dash-move-pv"] = mockDashboard;
+      serveDashboard(mockDashboard);
+
+      await movePanelToAnotherTab(mockStore, "dash-move-pv", "p1", "f", "tab-a", "tab-b");
+
+      expect(mockDashboard.variables.list.map((v) => v.tabs)).toEqual([
+        ["tab-a", "tab-b"],
+        ["tab-a"],
+      ]);
     });
   });
 
@@ -2067,5 +2373,107 @@ describe("Commons Utility Functions", () => {
         expect((Object.prototype.toString as any).variables).toBeUndefined();
       },
     );
+  });
+
+  describe("findDashboardFolderId", () => {
+    beforeEach(() => {
+      vi.mocked(dashboardService.get_Dashboard).mockRejectedValue(new Error("403"));
+    });
+
+    it("finds the folder through the dashboard's title search before scanning folders", async () => {
+      vi.mocked(dashboardService.get_Dashboard).mockResolvedValue({
+        data: { version: 8, v8: { title: "Checkout" } },
+      } as unknown as AxiosResponse);
+      vi.mocked(dashboardService.list).mockResolvedValue({
+        data: {
+          dashboards: [
+            { dashboard_id: "other", folder_id: "f1" },
+            { dashboard_id: "d1", folder_id: "f2" },
+          ],
+        },
+      } as unknown as AxiosResponse);
+
+      await expect(findDashboardFolderId("test-org", "d1")).resolves.toBe("f2");
+      expect(dashboardService.list).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(dashboardService.list).mock.calls[0][7]).toBe("Checkout");
+      expect(commonService.list_Folders).not.toHaveBeenCalled();
+    });
+
+    const serveFolders = (rowsByFolder: Record<string, { dashboard_id: string }[]>) => {
+      vi.mocked(commonService.list_Folders).mockResolvedValue({
+        data: { list: Object.keys(rowsByFolder).map((folderId) => ({ folderId, name: folderId })) },
+      } as unknown as AxiosResponse);
+      vi.mocked(dashboardService.list).mockImplementation(async (...args) => {
+        const rows = rowsByFolder[args[6]];
+        if (!rows) throw new Error("403");
+        return { data: { dashboards: rows } } as unknown as AxiosResponse;
+      });
+    };
+
+    it("scans folder by folder when the dashboard cannot be read from the default folder", async () => {
+      serveFolders({ f1: [{ dashboard_id: "other" }], f2: [{ dashboard_id: "d1" }] });
+
+      await expect(findDashboardFolderId("test-org", "d1")).resolves.toBe("f2");
+      expect(vi.mocked(dashboardService.list).mock.calls.map((call) => call[6])).not.toContain(
+        "default",
+      );
+      expect(commonService.list_Folders).toHaveBeenCalledWith("test-org", "dashboards", {
+        silentForbidden: true,
+      });
+      expect(dashboardService.list).toHaveBeenCalledWith(
+        0,
+        1000,
+        "name",
+        false,
+        "",
+        "test-org",
+        "f2",
+        "",
+        {
+          silentForbidden: true,
+        },
+      );
+    });
+
+    it("skips a folder the user may not list and keeps looking", async () => {
+      vi.mocked(commonService.list_Folders).mockResolvedValue({
+        data: {
+          list: [
+            { folderId: "barred", name: "barred" },
+            { folderId: "f2", name: "f2" },
+          ],
+        },
+      } as unknown as AxiosResponse);
+      vi.mocked(dashboardService.list).mockImplementation(async (...args) => {
+        if (args[6] === "barred") throw new Error("403");
+        return { data: { dashboards: [{ dashboard_id: "d1" }] } } as unknown as AxiosResponse;
+      });
+
+      await expect(findDashboardFolderId("test-org", "d1")).resolves.toBe("f2");
+    });
+
+    it("finds a dashboard past the first 100 of many folders' dashboards", async () => {
+      const many = Array.from({ length: 150 }, (_, i) => ({ dashboard_id: `x${i}` }));
+      const folders: Record<string, { dashboard_id: string }[]> = {};
+      for (let i = 0; i < 10; i++) folders[`f${i}`] = many;
+      folders.f10 = [...many, { dashboard_id: "d1" }];
+      serveFolders(folders);
+
+      await expect(findDashboardFolderId("test-org", "d1")).resolves.toBe("f10");
+    });
+
+    it("reads the folders again on every lookup, so a moved dashboard is found where it is now", async () => {
+      serveFolders({ f1: [{ dashboard_id: "d1" }] });
+      await expect(findDashboardFolderId("test-org", "d1")).resolves.toBe("f1");
+
+      serveFolders({ f1: [], f2: [{ dashboard_id: "d1" }] });
+      await expect(findDashboardFolderId("test-org", "d1")).resolves.toBe("f2");
+    });
+
+    it("gives null when no folder holds the dashboard", async () => {
+      serveFolders({ f1: [{ dashboard_id: "other" }] });
+
+      await expect(findDashboardFolderId("test-org", "d1")).resolves.toBeNull();
+    });
   });
 });

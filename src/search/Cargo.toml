@@ -8,7 +8,6 @@ publish = false
 [features]
 default = []
 enterprise = ["dep:openobserve-cipher", "openobserve-cipher/enterprise", "dep:o2_enterprise"]
-vectorscan = ["dep:o2_enterprise", "o2_enterprise/vectorscan"]
 
 [dependencies]
 anyhow.workspace = true
@@ -44,6 +43,7 @@ o2_enterprise = { workspace = true, optional = true, default-features = false }
 opentelemetry.workspace = true
 parking_lot.workspace = true
 parquet.workspace = true
+prometheus.workspace = true
 prost.workspace = true
 proto.workspace = true
 rand.workspace = true

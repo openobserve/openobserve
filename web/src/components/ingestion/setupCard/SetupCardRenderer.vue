@@ -47,6 +47,7 @@ import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import type { CodeBlockCopyPayload } from "@/lib/core/Code/OCodeBlock.types";
 import { OPEN_TOKEN_PICKER } from "@/composables/useCredentialSnippet";
+import { PAGE_HEADING_OWNED_KEY } from "@/lib/core/PageHeader/pageHeading";
 import type {
   FirstEventResult,
   FirstEventState,
@@ -94,6 +95,10 @@ const props = withDefaults(
   }>(),
   { tokenState: "ready" },
 );
+
+// The provider name is the page title in the onboarding guide, but a section title inside a page that has one.
+const pageHeadingOwned = inject(PAGE_HEADING_OWNED_KEY, null);
+const headingTag = computed(() => (pageHeadingOwned?.value ? "h2" : "h1"));
 
 const emit = defineEmits<{
   /** A step's action button was clicked; carries RichCardStepAction.id. */
@@ -267,6 +272,12 @@ const barSourceLabel = computed(() => {
     if (value && value !== fallback) return value;
   }
   return undefined;
+});
+// Only a typed name: the input's default is a placeholder, not a cluster that exists.
+const barClusterName = computed(() => {
+  const value = inputValues.value.cluster?.trim();
+  const fallback = allInputs.value.find((inp) => inp.id === "cluster")?.default.trim();
+  return value && value !== fallback ? value : undefined;
 });
 const barState = ref<FirstEventState>("waiting");
 watch(barState, (next) => emit("state", next));
@@ -635,7 +646,7 @@ function fireConfetti() {
             />
             <template v-else>{{ content.provider.name.charAt(0) }}</template>
           </span>
-          <h1 class="c-h1">{{ content.provider.name }}</h1>
+          <component :is="headingTag" class="c-h1">{{ content.provider.name }}</component>
         </div>
         <!-- Optional control on its own row directly under the title, ahead of the
              tagline and meta chips (e.g. RUM's Browser / React Native / Android /
@@ -962,6 +973,8 @@ function fireConfetti() {
                 :guide-name="content.provider.name"
                 :doc-url="content.docUrl ? safeHttpUrl(content.docUrl) : undefined"
                 :source-label="barSourceLabel"
+                :cluster-name="barClusterName"
+                :offers-pack="content.offersStarterPack"
                 @detected="onBarDetected"
                 @copy-command="copyFirstSnippet"
                 @state="(s) => (barState = s)"

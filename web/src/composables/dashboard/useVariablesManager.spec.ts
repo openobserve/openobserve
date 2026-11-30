@@ -306,6 +306,69 @@ describe("useVariablesManager", () => {
       }).rejects.toThrow(/circular dependency/i);
     });
 
+    const customQueryVar = (name: string, query: string): VariableConfig => ({
+      name,
+      type: "query_values",
+      scope: "global",
+      value: null,
+      query_data: { stream_type: "logs", stream: "app", field: "", query, filter: [] },
+    });
+    const cycleErrors = (manager: ReturnType<typeof useVariablesManager>) =>
+      Object.fromEntries(manager.variablesData.global.map((v) => [v.name, v.cycleError]));
+
+    it("names both variables of a two-variable loop on each of them", async () => {
+      const manager = useVariablesManager(gt);
+      await expect(
+        manager.initialize(
+          [
+            customQueryVar("a", "SELECT x FROM app WHERE y = '$b'"),
+            customQueryVar("b", "SELECT y FROM app WHERE x = '$a'"),
+          ],
+          {},
+        ),
+      ).rejects.toThrow(/circular dependency/i);
+      expect(cycleErrors(manager)).toEqual({
+        a: "a and b depend on each other.",
+        b: "a and b depend on each other.",
+      });
+    });
+
+    it("names a variable that uses itself", async () => {
+      const manager = useVariablesManager(gt);
+      await expect(
+        manager.initialize([customQueryVar("a", "SELECT x FROM app WHERE x != '$a'")], {}),
+      ).rejects.toThrow(/circular dependency/i);
+      expect(cycleErrors(manager)).toEqual({ a: "a can't depend on itself." });
+    });
+
+    it("leaves a variable that only leads into a loop unmarked", async () => {
+      const manager = useVariablesManager(gt);
+      await expect(
+        manager.initialize(
+          [
+            customQueryVar("lead", "SELECT x FROM app WHERE y = '$a'"),
+            customQueryVar("a", "SELECT x FROM app WHERE y = '$b'"),
+            customQueryVar("b", "SELECT y FROM app WHERE x = '$a'"),
+          ],
+          {},
+        ),
+      ).rejects.toThrow(/circular dependency/i);
+      expect(cycleErrors(manager)).toEqual({
+        lead: undefined,
+        a: "a and b depend on each other.",
+        b: "a and b depend on each other.",
+      });
+    });
+
+    it("clears the loop message once the loop is fixed", async () => {
+      const manager = useVariablesManager(gt);
+      await manager
+        .initialize([customQueryVar("a", "SELECT x FROM app WHERE x != '$a'")], {})
+        .catch(() => undefined);
+      await manager.initialize([customQueryVar("a", "SELECT x FROM app")], {});
+      expect(cycleErrors(manager)).toEqual({ a: undefined });
+    });
+
     it("should ignore invalid cross-scope dependencies when parent not found", async () => {
       const manager = useVariablesManager(gt);
       const config: VariableConfig[] = [
@@ -1382,5 +1445,122 @@ describe("useVariablesManager live apply and commit-once", () => {
     expect(commits).toHaveBeenCalledTimes(1);
     expect(manager.committedVariablesData.tabs.t1[0].value).toBe("b");
     expect(manager.committedVariablesData.panels.p1[0].value).toBe("y");
+  });
+});
+
+describe("useVariablesManager — query variables", () => {
+  const queryVar = (overrides: Record<string, unknown> = {}): VariableConfig =>
+    ({
+      name: "svc",
+      type: "query_values",
+      scope: "global",
+      multiSelect: true,
+      query_data: { query: "SELECT svc FROM logs" },
+      options: [{ label: "", value: "", selected: true }],
+      ...overrides,
+    }) as any;
+
+  it("drops saved options and fetches the options behind an 'All' default", async () => {
+    const manager = useVariablesManager(gt);
+    await manager.initialize([queryVar({ selectAllValueForMultiSelect: "all" })], { tabs: [] });
+    const svc = manager.getVariable("svc", "global") as any;
+    expect(svc.options).toEqual([]);
+    expect(svc.value).toEqual(["_o2_all_"]);
+    expect(svc.isVariablePartialLoaded).toBe(false);
+    expect(svc.isVariableLoadingPending).toBe(true);
+  });
+
+  it("still fetches a URL-restored query variable, holding panels only for 'All'", async () => {
+    const manager = useVariablesManager(gt);
+    await manager.initialize(
+      [
+        queryVar(),
+        queryVar({ name: "env", multiSelect: false }),
+        {
+          name: "zone",
+          type: "query_values",
+          scope: "global",
+          query_data: { stream: "s", field: "zone" },
+        } as any,
+      ],
+      { tabs: [] },
+    );
+    manager.loadFromUrl({ query: { "var-svc": "_o2_all_", "var-env": "prod", "var-zone": "z1" } });
+
+    const svc = manager.getVariable("svc", "global") as any;
+    const env = manager.getVariable("env", "global") as any;
+    const zone = manager.getVariable("zone", "global") as any;
+    expect(svc.isVariablePartialLoaded).toBe(false);
+    expect(svc.isVariableLoadingPending).toBe(true);
+    expect(env.value).toBe("prod");
+    expect(env.isVariablePartialLoaded).toBe(true);
+    expect(env.isVariableLoadingPending).toBe(true);
+    expect(zone.isVariableLoadingPending).toBe(false);
+  });
+
+  // A value that arrived without a fetch (URL, adopted state) leaves the options its labels come from unloaded.
+  const settledWithoutOptions = (v: any, value: unknown) =>
+    Object.assign(v, {
+      value,
+      options: [],
+      isVariablePartialLoaded: true,
+      isVariableLoadingPending: false,
+      isLoading: false,
+    });
+
+  it("fetches a custom query variable's options when its tab shows, but not an auto one's", async () => {
+    const manager = useVariablesManager(gt);
+    await manager.initialize(
+      [
+        queryVar({ scope: "tabs", tabs: ["t1"], multiSelect: false }),
+        {
+          name: "zone",
+          type: "query_values",
+          scope: "tabs",
+          tabs: ["t1"],
+          query_data: { stream: "s", field: "zone" },
+        } as any,
+      ],
+      { tabs: [] },
+    );
+    const svc = settledWithoutOptions(manager.getVariable("svc", "tabs", "t1"), "checkout");
+    const zone = settledWithoutOptions(manager.getVariable("zone", "tabs", "t1"), "z1");
+
+    manager.setTabVisibility("t1", true);
+
+    expect(svc.isVariableLoadingPending).toBe(true);
+    expect(zone.isVariableLoadingPending).toBe(false);
+  });
+
+  it("fetches a kept custom query child's options when its parent settles on the same value", async () => {
+    const manager = useVariablesManager(gt);
+    await manager.initialize(
+      [
+        {
+          name: "region",
+          type: "custom",
+          scope: "global",
+          options: [{ label: "EU", value: "eu", selected: true }],
+        } as any,
+        queryVar({
+          multiSelect: false,
+          query_data: { query: "SELECT svc FROM logs WHERE region = '$region'" },
+        }),
+      ],
+      { tabs: [] },
+    );
+    const region = manager.getVariable("region", "global") as any;
+    region.value = "eu";
+    manager.onVariablePartiallyLoaded("region@global");
+    const svc = settledWithoutOptions(manager.getVariable("svc", "global"), "checkout");
+
+    manager.onVariablePartiallyLoaded("region@global");
+    expect(svc.value).toBe("checkout");
+    expect(svc.isVariableLoadingPending).toBe(true);
+
+    Object.assign(svc, { options: [{ label: "checkout", value: "checkout" }] });
+    svc.isVariableLoadingPending = false;
+    manager.onVariablePartiallyLoaded("region@global");
+    expect(svc.isVariableLoadingPending).toBe(false);
   });
 });

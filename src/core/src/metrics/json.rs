@@ -443,6 +443,7 @@ pub async fn ingest(
                 error: Some(e.to_string()),
                 write_failed: false,
                 stream_skipped: false,
+                write_status: None,
             });
         } else {
             log::error!("[METRICS:JSON] Metrics ingestion error: org_id: {org_id}, error: {e}");
@@ -452,6 +453,7 @@ pub async fn ingest(
                 error: Some(e.to_string()),
                 write_failed: false,
                 stream_skipped: false,
+                write_status: None,
             });
         }
     }
@@ -539,7 +541,7 @@ pub async fn ingest(
     let mut stream_trigger_map: HashMap<String, Option<ingest::StreamTriggers>> = HashMap::new();
     for (stream_name, records) in records_by_stream {
         // redacted before finish_rows, so the series hash covers the stored values
-        #[cfg(feature = "vectorscan")]
+        #[cfg(feature = "enterprise")]
         let records = {
             let mut records = records;
             ingest::apply_redaction(org_id, &stream_name, &mut records).await;
@@ -730,6 +732,78 @@ mod tests {
     fn test_parse_metric_value_rejects_a_non_number() {
         assert!(parse_metric_value(&json!("42.5")).is_err());
         assert!(parse_metric_value(&json!(null)).is_err());
+    }
+
+    // The series hash reads a non-string label as empty, so the self-metric encoder has to hand
+    // `le` over as a string, or every finite bucket of a histogram lands in one series.
+    #[test]
+    fn test_self_metric_histogram_buckets_each_get_their_own_series_hash() {
+        use prometheus::{Histogram, HistogramOpts, core::Collector};
+
+        // the default buckets, which `zo_http_response_time` uses: 11 finite bounds and `+Inf`
+        let histogram =
+            Histogram::with_opts(HistogramOpts::new("zo_http_response_time", "help")).unwrap();
+        histogram.observe(0.03);
+        let records = config::utils::prom_json_encoder::JsonEncoder::new()
+            .encode_to_json(&histogram.collect())
+            .into_iter()
+            .filter(|record| record[NAME_LABEL] == "zo_http_response_time_bucket")
+            .map(|record| {
+                let json::Value::Object(row) = flatten::flatten(record).unwrap() else {
+                    unreachable!("the encoder emits objects")
+                };
+                (row, "counter")
+            })
+            .collect();
+
+        let (rows, _) = finish_rows(records).unwrap();
+        let hashes: HashSet<u64> = rows
+            .iter()
+            .map(|(row, _)| row[HASH_LABEL].as_u64().unwrap())
+            .collect();
+        assert_eq!((rows.len(), hashes.len()), (12, 12));
+    }
+
+    #[test]
+    fn test_self_metric_summary_quantiles_each_get_their_own_series_hash() {
+        use prometheus::proto::{Metric, MetricFamily, MetricType, Quantile, Summary};
+
+        let quantiles = [0.5, 0.9, 0.99]
+            .into_iter()
+            .map(|q| {
+                let mut quantile = Quantile::new();
+                quantile.set_quantile(q);
+                quantile.set_value(1.0);
+                quantile
+            })
+            .collect();
+        let mut summary = Summary::new();
+        summary.set_quantile(quantiles);
+        let mut metric = Metric::new();
+        metric.set_summary(summary);
+        let mut family = MetricFamily::new();
+        family.set_name("zo_summary_time".to_string());
+        family.set_field_type(MetricType::SUMMARY);
+        family.mut_metric().push(metric);
+
+        let records = config::utils::prom_json_encoder::JsonEncoder::new()
+            .encode_to_json(&[family])
+            .into_iter()
+            .filter(|record| record.get("quantile").is_some())
+            .map(|record| {
+                let json::Value::Object(row) = flatten::flatten(record).unwrap() else {
+                    unreachable!("the encoder emits objects")
+                };
+                (row, "counter")
+            })
+            .collect();
+
+        let (rows, _) = finish_rows(records).unwrap();
+        let hashes: HashSet<u64> = rows
+            .iter()
+            .map(|(row, _)| row[HASH_LABEL].as_u64().unwrap())
+            .collect();
+        assert_eq!((rows.len(), hashes.len()), (3, 3));
     }
 
     fn create_test_metric_record(

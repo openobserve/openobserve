@@ -28,6 +28,8 @@ export interface SqlFilterBuilderProps {
   extraSuggestions?: FilterBarExtraSection;
   /** Lines of chips shown before the bar scrolls; 0 lifts the cap. */
   maxRows?: number;
+  /** `plain` blends the bar into the editor surface it replaces; `field` draws its own border. */
+  appearance?: "field" | "plain";
   dataTest?: string;
 }
 
@@ -39,6 +41,8 @@ export interface SqlFilterBuilderExpose {
 export interface SqlFilterBuilderEmits {
   (_e: "update:query", _value: string): void;
   (_e: "submit"): void;
+  /** Enter turned the typed text into a chip; fires after `update:query`. */
+  (_e: "enter-commit"): void;
   /** The user chose to keep editing an unparsable query as text. */
   (_e: "exit"): void;
   /** The field list is about to be shown. */

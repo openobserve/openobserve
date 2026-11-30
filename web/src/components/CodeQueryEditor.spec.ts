@@ -28,6 +28,7 @@ const mockModel = {
   setValue: vi.fn(),
   getLineCount: vi.fn(() => 1),
   getLineLength: vi.fn(() => 0),
+  getLineMaxColumn: vi.fn(() => 1),
   pushEditOperations: vi.fn(),
   getOffsetAt: vi.fn(() => 0),
   getPositionAt: vi.fn(() => ({ lineNumber: 1, column: 1 })),
@@ -42,8 +43,10 @@ const mockEditorObj = {
   onDidChangeModelContent: vi.fn(),
   createContextKey: vi.fn(),
   addCommand: vi.fn(),
+  addAction: vi.fn(() => ({ dispose: vi.fn() })),
   onKeyDown: vi.fn(),
   onDidFocusEditorWidget: vi.fn(),
+  onDidChangeCursorSelection: vi.fn(),
   onDidBlurEditorWidget: vi.fn(),
   onDidBlurEditorText: vi.fn(),
   onDidChangeCursorPosition: vi.fn(),
@@ -58,6 +61,22 @@ const mockEditorObj = {
   getRawOptions: vi.fn(() => ({ readOnly: false })),
   deltaDecorations: vi.fn(() => []),
   getPosition: vi.fn(() => ({ lineNumber: 1, column: 1 })),
+  getSelection: vi.fn(() => ({
+    startLineNumber: 1,
+    startColumn: 1,
+    endLineNumber: 1,
+    endColumn: 1,
+  })),
+  executeEdits: vi.fn<
+    (
+      source: string,
+      edits: unknown[],
+      endCursor: (inverse: { range: { endLineNumber: number; endColumn: number } }[]) => {
+        args: number[];
+      }[],
+    ) => void
+  >(),
+  pushUndoStop: vi.fn(),
   trigger: vi.fn(),
   getAction: vi.fn(() => ({ run: vi.fn(() => Promise.resolve()) })),
 };
@@ -121,11 +140,17 @@ vi.mock("monaco-editor/esm/vs/editor/editor.api", () => ({
     UpArrow: 16,
     DownArrow: 18,
     KeyI: 39,
+    KeyK: 41,
     KeyN: 44,
     KeyP: 46,
     KeyZ: 56,
   },
   Range: class {
+    constructor(...args: number[]) {
+      Object.assign(this, { args });
+    }
+  },
+  Selection: class {
     constructor(...args: number[]) {
       Object.assign(this, { args });
     }
@@ -268,6 +293,137 @@ describe("CodeQueryEditor", () => {
       expect(monacoApi.editor.setModelLanguage.mock.calls[0][1]).toBe("hcl");
       // No second editor: the same instance was retokenized.
       expect(monacoApi.editor.create.mock.calls.length).toBe(createdBefore);
+      wrapper.unmount();
+    });
+  });
+
+  describe("insertAtCursor", () => {
+    it("inserts at the live selection, the start of the line included, and leaves the caret after the text", async () => {
+      attachEditorHost();
+      const { editor } = await import("monaco-editor/esm/vs/editor/editor.api");
+      const wrapper = createWrapper({ query: "foo{}" });
+      await vi.waitFor(() => expect(editor.create).toHaveBeenCalled());
+      mockEditorObj.executeEdits.mockClear();
+      const vm = wrapper.vm as unknown as { insertAtCursor: (text: string) => boolean };
+      const onFocus = mockEditorObj.onDidFocusEditorWidget.mock.calls.at(-1)![0] as () => void;
+      onFocus();
+
+      expect(vm.insertAtCursor(" service ")).toBe(true);
+
+      const [, edits, endCursor] = mockEditorObj.executeEdits.mock.calls[0];
+      expect(edits).toEqual([
+        {
+          range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 1 },
+          text: " service ",
+        },
+      ]);
+      const caret = endCursor([{ range: { endLineNumber: 1, endColumn: 10 } }]);
+      expect(caret[0].args).toEqual([1, 10, 1, 10]);
+      wrapper.unmount();
+    });
+
+    it("inserts after a selection instead of replacing the selected text", async () => {
+      attachEditorHost();
+      const { editor } = await import("monaco-editor/esm/vs/editor/editor.api");
+      const wrapper = createWrapper({ query: "SELECT * FROM t" });
+      await vi.waitFor(() => expect(editor.create).toHaveBeenCalled());
+      mockEditorObj.executeEdits.mockClear();
+      mockEditorObj.getSelection.mockReturnValueOnce({
+        startLineNumber: 1,
+        startColumn: 8,
+        endLineNumber: 1,
+        endColumn: 9,
+      });
+      const vm = wrapper.vm as unknown as { insertAtCursor: (text: string) => boolean };
+      const onFocus = mockEditorObj.onDidFocusEditorWidget.mock.calls.at(-1)![0] as () => void;
+      onFocus();
+
+      expect(vm.insertAtCursor(" service ")).toBe(true);
+
+      expect(mockEditorObj.executeEdits.mock.calls[0][1]).toEqual([
+        {
+          range: { startLineNumber: 1, startColumn: 9, endLineNumber: 1, endColumn: 9 },
+          text: " service ",
+        },
+      ]);
+      wrapper.unmount();
+    });
+
+    it("appends at the end once the text was rewritten, since the caret went back to the start", async () => {
+      attachEditorHost();
+      const { editor } = await import("monaco-editor/esm/vs/editor/editor.api");
+      const wrapper = createWrapper({ query: "SELECT * FROM t" });
+      await vi.waitFor(() => expect(editor.create).toHaveBeenCalled());
+      const vm = wrapper.vm as unknown as {
+        insertAtCursor: (text: string) => boolean;
+        setValue: (value: string) => void;
+      };
+      const onFocus = mockEditorObj.onDidFocusEditorWidget.mock.calls.at(-1)![0] as () => void;
+      onFocus();
+      vm.setValue("SELECT * FROM t WHERE a = 1");
+      mockModel.getLineMaxColumn.mockReturnValue(28);
+      mockEditorObj.executeEdits.mockClear();
+
+      expect(vm.insertAtCursor(" b ")).toBe(true);
+
+      expect(mockEditorObj.executeEdits.mock.calls[0][1]).toEqual([
+        {
+          range: { startLineNumber: 1, startColumn: 28, endLineNumber: 1, endColumn: 28 },
+          text: " b ",
+        },
+      ]);
+      mockModel.getLineMaxColumn.mockReturnValue(1);
+      wrapper.unmount();
+    });
+
+    it("inserts at the caret again once the user moves it after a rewrite", async () => {
+      attachEditorHost();
+      const { editor } = await import("monaco-editor/esm/vs/editor/editor.api");
+      const wrapper = createWrapper({ query: "SELECT * FROM t" });
+      await vi.waitFor(() => expect(editor.create).toHaveBeenCalled());
+      const vm = wrapper.vm as unknown as {
+        insertAtCursor: (text: string) => boolean;
+        setValue: (value: string) => void;
+      };
+      vm.setValue("SELECT * FROM t");
+      const onCursor = mockEditorObj.onDidChangeCursorSelection.mock.calls.at(-1)![0] as (e: {
+        source: string;
+      }) => void;
+      onCursor({ source: "mouse" });
+      mockEditorObj.executeEdits.mockClear();
+
+      expect(vm.insertAtCursor(" b ")).toBe(true);
+
+      expect(mockEditorObj.executeEdits.mock.calls[0][1][0].range).toEqual({
+        startLineNumber: 1,
+        startColumn: 1,
+        endLineNumber: 1,
+        endColumn: 1,
+      });
+      wrapper.unmount();
+    });
+
+    it("appends at the end of the text when the editor was never focused", async () => {
+      attachEditorHost();
+      const { editor } = await import("monaco-editor/esm/vs/editor/editor.api");
+      mockModel.getLineCount.mockReturnValue(2);
+      mockModel.getLineMaxColumn.mockReturnValue(9);
+      const wrapper = createWrapper({ query: "foo\nmetric{}" });
+      await vi.waitFor(() => expect(editor.create).toHaveBeenCalled());
+      mockEditorObj.executeEdits.mockClear();
+      const vm = wrapper.vm as unknown as { insertAtCursor: (text: string) => boolean };
+
+      expect(vm.insertAtCursor(" job ")).toBe(true);
+
+      expect(mockEditorObj.executeEdits.mock.calls[0][1]).toEqual([
+        {
+          range: { startLineNumber: 2, startColumn: 9, endLineNumber: 2, endColumn: 9 },
+          text: " job ",
+        },
+      ]);
+      expect(mockModel.getLineMaxColumn).toHaveBeenCalledWith(2);
+      mockModel.getLineCount.mockReturnValue(1);
+      mockModel.getLineMaxColumn.mockReturnValue(1);
       wrapper.unmount();
     });
   });
@@ -754,6 +910,54 @@ describe("CodeQueryEditor", () => {
     // The shortcut is bound via onKeyDown rather than addCommand: monaco's
     // addCommand discards the disposable it gets back, so its CommandsRegistry
     // entry outlives the editor and retains this component.
+    const assistantAction = () =>
+      (mockEditorObj.addAction.mock.calls as unknown as [any][])
+        .map(([action]) => action)
+        .find((action) => action.id === "o2.assistantOpen");
+
+    it("binds the assistant chord as an editor action that wins over Monaco's own Ctrl+I", async () => {
+      const chord = vi.fn(() => true);
+      await mountAndSetup({ assistantChord: chord });
+      const action = assistantAction();
+      expect(action.keybindings).toEqual([2048 | 39]);
+      action.run();
+      expect(chord).toHaveBeenCalled();
+      expect(mockEditorObj.trigger).not.toHaveBeenCalled();
+    });
+
+    it("keeps Monaco's suggest on the chord where the door does not render", async () => {
+      await mountAndSetup({ assistantChord: () => false });
+      const action = assistantAction();
+      action.run();
+      expect(mockEditorObj.trigger).toHaveBeenCalledWith(
+        "keyboard",
+        "editor.action.triggerSuggest",
+        {},
+      );
+    });
+
+    it("leaves Ctrl+Space to Monaco's suggest when the assistant chord is bound", async () => {
+      await mountAndSetup({ assistantChord: vi.fn(() => true) });
+      const action = assistantAction();
+      expect(action.keybindings).toEqual([2048 | 39]);
+      const handler = mockEditorObj.onKeyDown.mock.calls[0][0];
+      const preventDefault = vi.fn();
+      handler({
+        keyCode: 10,
+        ctrlKey: true,
+        metaKey: false,
+        preventDefault,
+        stopPropagation: vi.fn(),
+      });
+      expect(preventDefault).not.toHaveBeenCalled();
+      expect(mockEditorObj.trigger).not.toHaveBeenCalled();
+    });
+
+    it("binds no assistant action without a chord", async () => {
+      await mountAndSetup();
+      expect(assistantAction()).toBeUndefined();
+    });
+
     it("should bind the shortcut through onKeyDown, not addCommand", async () => {
       await mountAndSetup();
       expect(mockEditorObj.onKeyDown).toHaveBeenCalled();

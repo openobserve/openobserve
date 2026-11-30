@@ -15,6 +15,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import {
+  keepLoadedPanelChoices,
   panelConfigRangeError,
   validateConditions,
   validateDashboardJson,
@@ -1605,6 +1606,60 @@ describe("validatePanel on box plot", () => {
     expect(run({ y: [field("v")] }, { boxplot_whisker: "p99" })).toHaveLength(1);
   });
 
+  describe("value type", () => {
+    const column = (name: string) => ({
+      alias: "y_axis_1",
+      column: name,
+      functionName: null,
+      isDerived: false,
+      args: [{ type: "field", value: { field: name } }],
+    });
+    const schema = [
+      { name: "status_text", type: "Utf8" },
+      { name: "latency_ms", type: "Float64" },
+      { name: "bytes", type: "Int64" },
+      { name: "untyped" },
+    ];
+    const check = (y: any, customQuery = false) => {
+      const errors: string[] = [];
+      validatePanel(
+        gt,
+        {
+          data: {
+            type: "boxplot",
+            queryType: "sql",
+            config: {},
+            queries: [{ customQuery, query: "", fields: { x: [], y: [y], z: [], breakdown: [] } }],
+          },
+          layout: { currentQueryIndex: 0 },
+          meta: { streamFields: { groupedFields: [{ stream_alias: null, schema }] } },
+        },
+        errors,
+        false,
+        [],
+        "dashboard",
+        { state: { zoConfig: {} } },
+        () => true,
+      );
+      return errors;
+    };
+
+    it("blocks a builder value the stream types as text", () => {
+      expect(check(column("status_text"))).toEqual([gt("dashboard.utils.boxplotValueNotNumeric")]);
+    });
+
+    it("accepts numeric, untyped and custom SQL values", () => {
+      expect(check(column("latency_ms"))).toEqual([]);
+      expect(check(column("bytes"))).toEqual([]);
+      expect(check(column("untyped"))).toEqual([]);
+      expect(check(column("status_text"), true)).toEqual([]);
+    });
+
+    it("accepts a text column wrapped in a function, whose result type is unknown here", () => {
+      expect(check({ ...column("status_text"), functionName: "length" })).toEqual([]);
+    });
+  });
+
   it("lists box plot as an importable panel type", () => {
     const errors = validateDashboardJson(gt, {
       dashboardId: "d",
@@ -1699,7 +1754,10 @@ describe("validatePanel on logs", () => {
   });
 });
 
-describe("validatePanel on a treemap with more than one query", () => {
+describe.each([
+  ["treemap", "dashboard.utils.treemapOneQuery"],
+  ["funnel", "dashboard.utils.funnelOneQuery"],
+] as const)("validatePanel on a %s with more than one query", (type, messageKey) => {
   const field = (alias: string) => ({
     alias,
     column: alias,
@@ -1717,7 +1775,7 @@ describe("validatePanel on a treemap with more than one query", () => {
     const errors: string[] = [];
     validatePanel(
       gt,
-      { data: { type: "treemap", queryType: "sql", config: {}, queries }, layout: {} },
+      { data: { type, queryType: "sql", config: {}, queries }, layout: {} },
       errors,
       true,
       [],
@@ -1727,7 +1785,7 @@ describe("validatePanel on a treemap with more than one query", () => {
     );
     return errors;
   };
-  const oneQuery = gt("dashboard.utils.treemapOneQuery");
+  const oneQuery = gt(messageKey);
 
   it("rejects two visible queries and accepts one visible beside a hidden one", () => {
     expect(run([query(), query()])).toContain(oneQuery);
@@ -1735,7 +1793,7 @@ describe("validatePanel on a treemap with more than one query", () => {
     expect(run([query()])).toEqual([]);
   });
 
-  it("still imports a saved multi-query treemap, which draws its first visible query", () => {
+  it("still imports a saved multi-query panel, which draws its first visible query", () => {
     const errors = validateDashboardJson(gt, {
       dashboardId: "d",
       title: "t",
@@ -1746,7 +1804,7 @@ describe("validatePanel on a treemap with more than one query", () => {
           name: "Default",
           panels: [
             {
-              type: "treemap",
+              type,
               id: "p-tree",
               title: "t",
               layout: { x: 0, y: 0, w: 1, h: 1, i: "tree" },
@@ -1756,6 +1814,47 @@ describe("validatePanel on a treemap with more than one query", () => {
         },
       ],
     });
-    expect(errors.some((error) => error.includes(oneQuery))).toBe(false);
+    expect(errors).toEqual([]);
+  });
+});
+
+describe("keepLoadedPanelChoices", () => {
+  const errorsFor = (data: any) => {
+    const errors: string[] = [];
+    validatePanel(
+      gt,
+      { data, layout: { currentQueryIndex: 0 } },
+      errors,
+      true,
+      [],
+      "dashboard",
+      { state: { zoConfig: {} } },
+      () => true,
+    );
+    return errors;
+  };
+  const logsPanel = (config: any) => ({
+    type: "logs",
+    queryType: "sql",
+    config,
+    queries: [{ query: 'SELECT * FROM "s"', customQuery: true, fields: {} }],
+  });
+
+  it("lets a loaded unknown choice save unchanged, without removing it", () => {
+    const panel = logsPanel({ logs_order: "sideways", logs_wrap: true });
+    keepLoadedPanelChoices(panel);
+    expect(errorsFor(panel)).toEqual([]);
+    expect(panel.config).toEqual({ logs_order: "sideways", logs_wrap: true });
+  });
+
+  it("still rejects an unknown value the panel did not load with", () => {
+    const panel = logsPanel({ logs_order: "sideways" });
+    keepLoadedPanelChoices(panel);
+    panel.config.logs_order = "random";
+    expect(errorsFor(panel)).toEqual([
+      gt("dashboard.utils.unsupportedConfigValue", { setting: "logs_order", value: "random" }),
+    ]);
+    expect(errorsFor(logsPanel({ logs_order: "sideways" }))).toHaveLength(1);
+    keepLoadedPanelChoices({ type: "logs" });
   });
 });

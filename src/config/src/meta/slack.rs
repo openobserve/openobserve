@@ -32,6 +32,12 @@ pub const ANOMALY_GROUP_KEY: &str = "anomaly";
 /// Group key of the per destination and detector order watermark row.
 pub const ANOMALY_MARK_GROUP_KEY: &str = "anomaly-mark";
 
+/// Every title marker `status_dot` writes; a message with a color bar drops it from its title.
+pub const STATUS_DOTS: [&str; 4] = ["🔴", "🟠", "🟢", "🔵"];
+
+/// The prefix a test send puts in front of the title.
+pub const TEST_MARKER: &str = "[TEST] ";
+
 /// Consumer email domains: never a link domain, and they turn automatic linking off at install.
 pub const PUBLIC_EMAIL_DOMAINS: &[&str] = &[
     "gmail.com",
@@ -178,11 +184,20 @@ pub enum ConnectionSource {
     Instance,
 }
 
+/// A missing field reads as the wizard's default, so the column default `{}` still loads; an
+/// empty name and command then mean `OpenObserve` and `/o2` (issue 3608).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct ManifestOptions {
+    #[serde(default)]
     pub app_name: String,
+    #[serde(default = "default_channel_history")]
     pub channel_history: bool,
+    #[serde(default)]
     pub command: String,
+}
+
+fn default_channel_history() -> bool {
+    true
 }
 
 /// A `slack_installations` row; secrets are plaintext here and encrypted only inside the table ops.
@@ -275,6 +290,9 @@ pub struct InstallationView {
     pub created_at: i64,
     pub scope: InstallScope,
     pub managed: bool,
+    /// The slash command the app registered, such as `/o2`; the web names it in its Slack hints.
+    #[serde(default)]
+    pub command: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub org_access: Option<OrgAccess>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -685,9 +703,68 @@ pub struct HeldAction {
     pub firing_started_at: i64,
 }
 
+/// The title without one leading severity dot, for a message whose color bar shows the severity.
+pub fn without_status_dot(title: &str) -> String {
+    let (marker, rest) = match title.strip_prefix(TEST_MARKER) {
+        Some(rest) => (TEST_MARKER, rest),
+        None => ("", title),
+    };
+    let trimmed = rest.trim_start();
+    STATUS_DOTS
+        .iter()
+        .find_map(|dot| trimmed.strip_prefix(dot))
+        .map(str::trim_start)
+        // A title that is only the dot keeps it; Slack refuses an empty text object.
+        .filter(|left| !left.is_empty())
+        .map_or_else(|| title.to_string(), |left| format!("{marker}{left}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_status_dot_drops_one_leading_dot_only() {
+        for (title, want) in [
+            ("🔴 cpu firing", "cpu firing"),
+            ("🟠  cpu no data", "cpu no data"),
+            (" 🟢 cpu recovered", "cpu recovered"),
+            ("🔵notice", "notice"),
+            ("🔴 🔴 twice", "🔴 twice"),
+            ("cpu 🔴 firing", "cpu 🔴 firing"),
+            ("⚪ cpu", "⚪ cpu"),
+            ("🔴 ", "🔴 "),
+            ("[TEST] 🔴 cpu", "[TEST] cpu"),
+            ("[TEST] cpu", "[TEST] cpu"),
+            ("[TEST] 🔴", "[TEST] 🔴"),
+            ("", ""),
+        ] {
+            assert_eq!(without_status_dot(title), want, "{title:?}");
+        }
+    }
+
+    #[test]
+    fn manifest_options_read_missing_fields_as_defaults() {
+        let empty: ManifestOptions = serde_json::from_str("{}").unwrap();
+        assert_eq!(
+            (
+                empty.app_name.as_str(),
+                empty.channel_history,
+                empty.command.as_str()
+            ),
+            ("", true, "")
+        );
+        let old: ManifestOptions =
+            serde_json::from_str(r#"{"app_name":"Acme","channel_history":false}"#).unwrap();
+        assert_eq!(
+            (
+                old.app_name.as_str(),
+                old.channel_history,
+                old.command.as_str()
+            ),
+            ("Acme", false, "")
+        );
+    }
 
     #[test]
     fn instance_scope_and_access_serialize_as_the_columns_store_them() {

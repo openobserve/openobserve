@@ -32,6 +32,7 @@ import {
   writePanelDraft,
 } from "@/composables/dashboard/usePanelDraft";
 import { KIOSK_PANEL_HEALTH_KEY } from "@/composables/dashboard/useKioskRefresh";
+import { addPanel } from "@/utils/commons";
 
 // Mock shortURL service
 vi.mock("@/services/short_url", () => ({
@@ -40,6 +41,13 @@ vi.mock("@/services/short_url", () => ({
       data: { short_url: "http://short.url/abc123" },
     }),
   },
+}));
+
+// Gate is "available" by default so the view-only AI menu renders; one case flips it.
+const assistantGate = vi.hoisted(() => ({ value: "available" }));
+vi.mock("@/composables/assistant/pure", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/composables/assistant/pure")>()),
+  useAssistantGate: () => assistantGate,
 }));
 
 // Mock addPanel utility
@@ -808,11 +816,31 @@ describe("PanelContainer", () => {
       expect(dropdown.exists()).toBe(true);
     });
 
-    it("should hide dropdown menu in view-only mode", () => {
+    it("should keep only the assistant door menu in view-only mode", () => {
       wrapper = createWrapper({ viewOnly: true });
 
       const dropdown = wrapper.findComponent({ name: "ODropdown" });
-      expect(dropdown.exists()).toBe(false);
+      expect(dropdown.exists()).toBe(true);
+      expect(wrapper.find('[data-test="dashboard-edit-panel"]').exists()).toBe(false);
+    });
+  });
+
+  describe("AI menu gate", () => {
+    afterEach(() => {
+      assistantGate.value = "available";
+    });
+
+    it("shows no AI menu trigger in view-only mode when the assistant is not configured", () => {
+      assistantGate.value = "not_configured";
+      wrapper = createWrapper({ viewOnly: true });
+
+      expect(wrapper.find('[data-test$="-ai-menu"]').exists()).toBe(false);
+    });
+
+    it("shows the AI menu trigger in view-only mode when the assistant is available", () => {
+      wrapper = createWrapper({ viewOnly: true });
+
+      expect(wrapper.find('[data-test$="-ai-menu"]').exists()).toBe(true);
     });
   });
 
@@ -1028,6 +1056,21 @@ describe("PanelContainer", () => {
       await flushPromises();
 
       expect(routerPushSpy).toHaveBeenCalled();
+    });
+
+    it("passes the source panel id so the copy joins its panel-scoped variables", async () => {
+      wrapper = createWrapper();
+
+      await wrapper.vm.onDuplicatePanel(mockPanelData);
+      await flushPromises();
+
+      const [, , copy, , , variablesToUpdate] = vi.mocked(addPanel).mock.calls.at(-1)!;
+      expect(variablesToUpdate).toEqual({
+        variableNames: [],
+        newPanelId: copy.id,
+        sourcePanelId: mockPanelData.id,
+      });
+      expect(copy.id).not.toBe(mockPanelData.id);
     });
 
     it("should show loading notification during duplication", async () => {
@@ -2346,10 +2389,11 @@ describe("PanelContainer", () => {
       expect(wrapper.find('[data-test="dashboard-panel-drag"]').exists()).toBe(true);
     });
 
-    it("should hide dropdown menu when simplifiedPanelView is true", () => {
+    it("should keep only the assistant door menu when simplifiedPanelView is true", () => {
       wrapper = createWrapper({ simplifiedPanelView: true });
 
-      expect(wrapper.findComponent({ name: "ODropdown" }).exists()).toBe(false);
+      expect(wrapper.findComponent({ name: "ODropdown" }).exists()).toBe(true);
+      expect(wrapper.find('[data-test="dashboard-edit-panel"]').exists()).toBe(false);
     });
 
     it("should show dropdown menu when simplifiedPanelView is false", () => {
@@ -2556,6 +2600,15 @@ describe("PanelContainer", () => {
       const body = wrapper.find('[data-test="dashboard-panel-body"]');
       expect(body.exists()).toBe(true);
       expect(body.attributes("data-curated-stale")).toBe("true");
+    });
+
+    it("offers the point menu on a dashboard panel, never on an injected result", () => {
+      const pointExplore = () =>
+        wrapper.findComponent({ name: "PanelSchemaRenderer" }).vm.$attrs.allowPointExplore;
+      wrapper = createWrapper({ viewOnly: true });
+      expect(pointExplore()).toBe(true);
+      wrapper = createWrapper({ viewOnly: true, injectedPanelData: { data: [] } });
+      expect(pointExplore()).toBe(false);
     });
 
     it("shows an injected result's own note and dims it only when it asks to be", () => {

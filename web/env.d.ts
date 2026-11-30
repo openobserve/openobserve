@@ -4,13 +4,32 @@
 declare const __COMMIT_HASH__: string;
 declare const __BUILD_TIME__: number;
 
-// en-US.json minus the lazily loaded blocks, and one such block (locale-blocks plugin in vite.config.ts).
-declare module "*en-US.json?without=serviceVersions" {
-  const messages: Omit<typeof import("./src/locales/languages/en-US.json"), "serviceVersions">;
+// en-US.json minus the lazily loaded blocks, and each such block (locale-blocks plugin in vite.config.ts).
+declare module "*en-US.json?without=serviceVersions,autoresolve,starterPacks,aiToolset,aiMemory" {
+  const messages: Omit<
+    typeof import("./src/locales/languages/en-US.json"),
+    "serviceVersions" | "autoresolve" | "starterPacks" | "aiToolset" | "aiMemory"
+  >;
   export default messages;
 }
 declare module "*en-US.json?block=serviceVersions" {
   const block: (typeof import("./src/locales/languages/en-US.json"))["serviceVersions"];
+  export default block;
+}
+declare module "*en-US.json?block=autoresolve" {
+  const block: (typeof import("./src/locales/languages/en-US.json"))["autoresolve"];
+  export default block;
+}
+declare module "*en-US.json?block=starterPacks" {
+  const block: (typeof import("./src/locales/languages/en-US.json"))["starterPacks"];
+  export default block;
+}
+declare module "*en-US.json?block=aiToolset" {
+  const block: (typeof import("./src/locales/languages/en-US.json"))["aiToolset"];
+  export default block;
+}
+declare module "*en-US.json?block=aiMemory" {
+  const block: (typeof import("./src/locales/languages/en-US.json"))["aiMemory"];
   export default block;
 }
 
