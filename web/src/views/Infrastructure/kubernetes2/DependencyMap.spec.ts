@@ -405,4 +405,22 @@ describe("DependencyMap", () => {
     expect(wrapper.emitted("open")).toEqual([["a"]]);
     expect(wrapper.emitted("select")).toEqual([["a-net"]]);
   });
+
+  describe("full screen button", () => {
+    const button = () => wrapper.find('[data-test="dependency-map-fullscreen"]');
+
+    it("renders and emits toggleFullscreen on click", async () => {
+      await mountMap([node("a", 0)], []);
+      expect(button().exists()).toBe(true);
+      await button().trigger("click");
+      expect(wrapper.emitted("toggleFullscreen")).toHaveLength(1);
+    });
+
+    it("switches its label with the fullscreen prop", async () => {
+      await mountMap([node("a", 0)], []);
+      expect(button().attributes("aria-label")).toBe("Full screen");
+      await wrapper.setProps({ fullscreen: true });
+      expect(button().attributes("aria-label")).toBe("Exit full screen");
+    });
+  });
 });

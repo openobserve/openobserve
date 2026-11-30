@@ -18,6 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { useRouter } from "vue-router";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
+import { useFullscreenBox } from "@/composables/useFullscreenBox";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import type { EmptyStateAction } from "@/lib/core/EmptyState/presets";
@@ -413,6 +414,8 @@ function openEnd(end: FlowEnd) {
 }
 
 const edgePanel = ref<HTMLElement | null>(null);
+const depsArea = ref<HTMLElement | null>(null);
+const { fullscreenEl, toggle: toggleFullscreen } = useFullscreenBox();
 
 // The keyboard list's button that opened the panel, so closing it returns there.
 let openedFrom: HTMLElement | null = null;
@@ -704,7 +707,12 @@ function clearFilters() {
           {{ t("infra.k8s2.depsGroupCollapse", { namespace: namespaceOfId(id) }) }}
         </OButton>
       </div>
-      <div class="relative flex min-h-0 flex-1 max-md:min-h-96" data-test="k8s2-deps-area">
+      <div
+        ref="depsArea"
+        class="relative flex min-h-0 flex-1 max-md:min-h-96"
+        :class="fullscreenEl === depsArea ? 'bg-surface-base p-3' : ''"
+        data-test="k8s2-deps-area"
+      >
         <!-- Before the map, so keyboard users reach the edge list without tabbing through every card. not-sr-only
              resets position to static, so this wrapper does the overlay positioning. -->
         <div
@@ -733,7 +741,9 @@ function clearFilters() {
           :selected-edge-id="selectedEdgeId"
           :label="ariaLabel"
           :legend="legend"
+          :fullscreen="fullscreenEl === depsArea"
           data-test="k8s2-deps-chart"
+          @toggle-fullscreen="toggleFullscreen(depsArea)"
           @open="openNode"
           @select="selectEdge"
         />

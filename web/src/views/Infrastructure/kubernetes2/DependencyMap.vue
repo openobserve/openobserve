@@ -97,15 +97,20 @@ const props = defineProps<{
   selectedEdgeId: string | null;
   label: I18nText;
   legend?: MapLegendItem[];
+  fullscreen?: boolean;
 }>();
 
 const emit = defineEmits<{
   open: [id: string];
   // null when the selection is dismissed on the map.
   select: [id: string | null];
+  toggleFullscreen: [];
 }>();
 
 const { t } = useI18nTyped();
+const fullscreenLabel = computed(() =>
+  props.fullscreen ? t("infra.k8s2.depsExitFullscreen") : t("infra.k8s2.depsFullscreen"),
+);
 const { setViewport, dimensions, zoomIn, zoomOut, areNodesInitialized } = useVueFlow();
 
 // No rate at rest: edge width already shows volume, and a card's summary its total. Hovering a card labels up to
@@ -606,6 +611,18 @@ function onKeydown(event: KeyboardEvent) {
           @click="fit(150, MIN_ZOOM)"
         >
           <OTooltip side="left" :content="t('fleet.flow.fitView')" />
+        </OButton>
+        <OSeparator />
+        <OButton
+          variant="ghost"
+          size="icon-sm"
+          :icon-left="fullscreen ? 'close-fullscreen' : 'open-in-full'"
+          class="rounded-none"
+          :aria-label="fullscreenLabel"
+          data-test="dependency-map-fullscreen"
+          @click="emit('toggleFullscreen')"
+        >
+          <OTooltip side="left" :content="fullscreenLabel" />
         </OButton>
       </div>
     </div>

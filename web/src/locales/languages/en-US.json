@@ -26998,6 +26998,8 @@
       "depsApprox": "~{rate}",
       "depsAria": "Dependency map of {count} connection | Dependency map of {count} connections",
       "depsConnections": "Connections",
+      "depsFullscreen": "Full screen",
+      "depsExitFullscreen": "Exit full screen",
       "depsEdgeWay": "{from} to {to}: approximately {rate}",
       "depsEdgeSplit": "Request {request}, response {response}, unknown direction {unknown}",
       "depsEdgeUndirected": "Client and server are unknown: most of these bytes were counted without seeing the connection open.",
