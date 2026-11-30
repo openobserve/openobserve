@@ -35,7 +35,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="assistant-welcome-greeting"
     >
       <AssistantSpark
-        glow
         :size="variant === 'roomy' ? 32 : 20"
         :class="variant === 'roomy' && 'max-md:size-6'"
       />
