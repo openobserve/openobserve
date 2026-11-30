@@ -455,6 +455,7 @@ export function fakeRuns(initial: RunRow[] = []) {
     openRequested: requested,
     requestOpen: vi.fn(async () => void (requested.value = true)),
     takeOpenRequest: vi.fn(() => void (requested.value = false)),
+    follow: vi.fn(() => () => undefined),
     stop: vi.fn(async () => undefined),
     open: vi.fn(async () => undefined),
     light: () => null,

@@ -242,6 +242,34 @@ pub async fn list_waiting_with<C: ConnectionTrait>(
         .map_err(db_err)
 }
 
+/// [`list_waiting`] of these sessions only; no session reads nothing.
+pub async fn list_waiting_in(
+    org_id: &str,
+    session_ids: &[String],
+    now: i64,
+) -> Result<Vec<Model>, errors::Error> {
+    list_waiting_in_with(get_orm_client_ro().await, org_id, session_ids, now).await
+}
+
+pub async fn list_waiting_in_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    session_ids: &[String],
+    now: i64,
+) -> Result<Vec<Model>, errors::Error> {
+    if session_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::SessionId.is_in(session_ids.iter().cloned()))
+        .filter(Column::Status.eq(STATUS_PENDING))
+        .filter(Column::ExpiresAt.gt(now))
+        .all(conn)
+        .await
+        .map_err(db_err)
+}
+
 /// Expires unanswered cards past `expires_at` and deletes decided ones past retention.
 pub async fn purge(now: i64) -> Result<u64, errors::Error> {
     purge_with(get_orm_client_rw().await, now).await
@@ -432,6 +460,42 @@ mod tests {
         let row = get_with(&db, ORG, "apr_2").await.unwrap().unwrap();
         assert_eq!(row.status, STATUS_PENDING);
         assert!(waiting(row.expires_at).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_waiting_cards_of_listed_sessions_leave_out_every_other_chat() {
+        let db = db().await;
+        insert_pending_with(&db, &card("apr_1"), NOW).await.unwrap();
+        let elsewhere = NewApproval {
+            session_id: "0199e7b2-6f0c-7a3e-a1b2-c3d4e5f60719",
+            ..card("apr_2")
+        };
+        insert_pending_with(&db, &elsewhere, NOW).await.unwrap();
+        let listed = [SESSION.to_string()];
+        let rows = list_waiting_in_with(&db, ORG, &listed, NOW).await.unwrap();
+        assert_eq!(
+            rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["apr_1"]
+        );
+        assert!(
+            list_waiting_in_with(&db, ORG, &[], NOW)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            list_waiting_in_with(&db, "globex", &listed, NOW)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        decide_with(&db, ORG, "apr_1", &APPROVE, NOW).await.unwrap();
+        assert!(
+            list_waiting_in_with(&db, ORG, &listed, NOW)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]

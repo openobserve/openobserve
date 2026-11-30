@@ -13,11 +13,14 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { QueryClient, QueryObserver } from "@tanstack/vue-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick, ref } from "vue";
 
 import { fakeAssistant, hintBus } from "@/components/ai-assistant/__tests__/fakeAssistant";
-import assistantService, { type ChatSummaryWire } from "@/services/assistant";
+import assistantService, { type ChatSummaryWire, type ChatsPage } from "@/services/assistant";
+import { assistantActiveChatsQuery } from "@/services/assistant.queries";
+import { assistantKeys } from "@/services/assistant.querykeys";
 import { raw } from "@/types/i18n";
 
 import type { AssistantSession, TurnState } from "./assistantStore.types";
@@ -25,7 +28,9 @@ import type { RemoteTurn } from "./lifecycle";
 import {
   RUNS_CLEARED_PREFIX,
   UNSEEN_RUN_MS,
+  activeReadPolls,
   createRuns,
+  followsActiveChats,
   otherOrgRuns,
   readRunsCleared,
   runAgentKey,
@@ -639,5 +644,151 @@ describe("createRuns", () => {
     expect(store.state.sessions.wait.turnMeta.ownedByThisTab).toBe(true);
     expect(runs.rows.value.find((row) => row.sid === "wait")?.group).toBe("needs_you");
     expect(runs.light()).toEqual({ state: "needs_you", sid: "wait" });
+  });
+});
+
+describe("activeReadPolls", () => {
+  const idle = { open: false, sessions: [], remote: [], chats: [] };
+
+  it("repeats only while something shows the list or a chat is live", () => {
+    expect(activeReadPolls(idle)).toBe(false);
+    expect(activeReadPolls({ ...idle, open: true })).toBe(true);
+    expect(activeReadPolls({ ...idle, sessions: [answering("a")] })).toBe(true);
+    expect(
+      activeReadPolls({ ...idle, sessions: [session("w", { pendingApproval: { id: "c" } })] }),
+    ).toBe(true);
+    expect(activeReadPolls({ ...idle, remote: [{ sid: "r" } as RemoteTurn] })).toBe(true);
+    expect(activeReadPolls({ ...idle, chats: [chat("s", { active_turn: true })] })).toBe(true);
+    expect(activeReadPolls({ ...idle, chats: [chat("s", { pending_approval: true })] })).toBe(true);
+  });
+
+  it("lets an idle chat or an unseen finished one stop the polling", () => {
+    expect(activeReadPolls({ ...idle, sessions: [session("i")] })).toBe(false);
+    expect(activeReadPolls({ ...idle, chats: [chat("u", { seen: false })] })).toBe(false);
+  });
+});
+
+describe("followsActiveChats", () => {
+  it("reads the server list only where chats persist and the assistant is available", () => {
+    expect(followsActiveChats({ persistence: true, gate: "available" })).toBe(true);
+    expect(followsActiveChats({ persistence: false, gate: "available" })).toBe(false);
+    for (const gate of ["loading", "not_entitled", "disabled", "unhealthy", "no_permission"])
+      expect(followsActiveChats({ persistence: true, gate })).toBe(false);
+  });
+});
+
+describe("createRuns active read requests", () => {
+  const POLL_MS = 15_000;
+  let client: QueryClient;
+  let dispose: () => void = () => undefined;
+  let served: ChatSummaryWire[] = [];
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    client = new QueryClient();
+    served = [];
+    vi.spyOn(assistantService, "listActiveChats").mockImplementation(async () => ({
+      chats: served,
+    }));
+  });
+
+  afterEach(() => {
+    dispose();
+    client.clear();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  function setup() {
+    const fake = fakeAssistant();
+    const store = fake.store;
+    store.state.shell.placement = { kind: "hidden" } as never;
+    const deps = {
+      store: () => store,
+      hints: hintBus(),
+      remote: () => [],
+      now: () => Date.now(),
+      org: () => "default",
+      clientId: () => "me",
+      serverMode: () => true,
+      watchActive: (org: string, onChats: (chats: ChatSummaryWire[]) => void, poll: boolean) => {
+        const observer = new QueryObserver(client, assistantActiveChatsQuery(org, poll) as never);
+        return observer.subscribe((result) => {
+          if (result.data) onChats((result.data as ChatsPage).chats);
+        });
+      },
+      invalidateActive: (org: string) =>
+        void client.invalidateQueries({ queryKey: assistantKeys.activeChats(org) }),
+      reveal: vi.fn(async () => undefined),
+      focusCard: vi.fn(() => true),
+      stopElsewhere: vi.fn(async () => undefined),
+      approvalElsewhere: vi.fn(() => false),
+      cachedLapsedAt: () => null,
+      viewed: () => new Set(shownSids(store.state)),
+      pageVisible: () => true,
+      onSeen: vi.fn(),
+    };
+    const runs = createRuns(deps as RunsDeps);
+    dispose = () => runs.dispose();
+    return { store, runs };
+  }
+
+  const calls = () => vi.mocked(assistantService.listActiveChats).mock.calls.length;
+
+  it("reads once in five idle minutes with the panel closed and nothing in progress", async () => {
+    setup();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(calls()).toBeLessThanOrEqual(1);
+  });
+
+  it("keeps a running chat moving: it polls while the server lists one, and stops after", async () => {
+    served = [chat("far", { active_turn: true })];
+    const { runs } = setup();
+    await vi.advanceTimersByTimeAsync(0);
+    await settle();
+    expect(runs.rows.value.map((row) => row.sid)).toContain("far");
+    await vi.advanceTimersByTimeAsync(4 * POLL_MS);
+    const whileRunning = calls();
+    expect(whileRunning).toBeGreaterThanOrEqual(4);
+    served = [];
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    await settle();
+    expect(runs.rows.value.map((row) => row.sid)).not.toContain("far");
+    const settled = calls();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(calls()).toBe(settled);
+  });
+
+  it("shows a turn started elsewhere as soon as the panel opens, and polls while it is open", async () => {
+    const { store, runs } = setup();
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    const idleCalls = calls();
+    served = [chat("elsewhere", { active_turn: true, active_turn_client_id: "tab2" })];
+    store.state.shell.placement = { kind: "sidebar" } as never;
+    await settle();
+    await vi.advanceTimersByTimeAsync(0);
+    await settle();
+    expect(calls()).toBe(idleCalls + 1);
+    expect(runs.rows.value.map((row) => row.sid)).toContain("elsewhere");
+    served = [];
+    await vi.advanceTimersByTimeAsync(3 * POLL_MS);
+    expect(calls()).toBeGreaterThanOrEqual(idleCalls + 4);
+  });
+
+  it("re-reads when the threads bar opens and polls until it is released", async () => {
+    const { runs } = setup();
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    const idleCalls = calls();
+    const release = runs.follow();
+    await settle();
+    await vi.advanceTimersByTimeAsync(2 * POLL_MS);
+    expect(calls()).toBeGreaterThanOrEqual(idleCalls + 3);
+    release();
+    await settle();
+    const released = calls();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(calls()).toBe(released);
   });
 });

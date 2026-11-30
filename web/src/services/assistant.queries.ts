@@ -56,13 +56,13 @@ export const assistantChatsQuery = (org: string, cursor?: string, q?: string) =>
     enabled: !!org,
   });
 
-/** The chats-in-progress read; it polls only while the page is visible (`00` §12.2). */
-export const assistantActiveChatsQuery = (org: string) =>
+/** The chats-in-progress read; with `poll` it repeats while the page is visible (`00` §12.2). */
+export const assistantActiveChatsQuery = (org: string, poll = true) =>
   queryOptions({
     queryKey: assistantKeys.activeChats(org),
     queryFn: () => assistant.listActiveChats(org),
     staleTime: LIVE_STALE_TIME,
-    refetchInterval: ACTIVE_CHATS_POLL_MS,
+    refetchInterval: poll ? ACTIVE_CHATS_POLL_MS : false,
     refetchOnWindowFocus: true,
     retry: false,
     enabled: !!org,

@@ -93,7 +93,13 @@ import { forgetHistoryKeys, historyKeysOf, markKeptOnSignOut, readClearOnSignOut
 import { createOpenAssistant, type OpenAssistantCall } from "./openAssistant";
 import { openTabWithoutOpener, viewedChatSids } from "./uiHelpers";
 import type { ApprovalBlockData } from "./reducer";
-import { createRuns, shownSids, type AssistantRuns, type RunsDeps } from "./runs";
+import {
+  createRuns,
+  followsActiveChats,
+  shownSids,
+  type AssistantRuns,
+  type RunsDeps,
+} from "./runs";
 import { setRuntimeHandle } from "./runtimeHandle";
 import { assistantFocusCard } from "./shortcuts";
 import { createTurnEngine, type TurnEngineDeps } from "./turnEngine";
@@ -417,8 +423,12 @@ async function readCard(
 }
 
 // The runtime outlives every container, so the list follows the active read on its own observer.
-function watchActiveChats(org: string, onChats: (chats: ChatSummaryWire[]) => void): () => void {
-  return observe<ChatsPage>(assistantActiveChatsQuery(org), (result) => {
+function watchActiveChats(
+  org: string,
+  onChats: (chats: ChatSummaryWire[]) => void,
+  poll: boolean,
+): () => void {
+  return observe<ChatsPage>(assistantActiveChatsQuery(org, poll), (result) => {
     if (result.data) onChats(result.data.chats);
   });
 }
@@ -440,7 +450,7 @@ function runsDeps(
     now: () => Date.now(),
     org: () => context.value?.getOrg()?.identifier ?? null,
     clientId: assistantClientId,
-    serverMode: () => capability().capability.value.persistence,
+    serverMode: () => followsActiveChats(capability().capability.value),
     watchActive: watchActiveChats,
     invalidateActive: (org) =>
       void queryClient.invalidateQueries({ queryKey: assistantKeys.activeChats(org) }),

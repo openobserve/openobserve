@@ -269,6 +269,12 @@ watch(hasItems, (has) => {
   if (!has) expanded.value = false;
 });
 
+let releaseFollow: (() => void) | null = null;
+watch(expanded, (open) => {
+  releaseFollow?.();
+  releaseFollow = open ? runs.follow() : null;
+});
+
 useShortcuts([{ id: "threadsBarOpen", handler: () => (expanded.value ? collapse() : expand()) }]);
 
 // The dialog is not a control itself, so its arrow and Escape keys are bound on the element, not in the template.
@@ -294,6 +300,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  releaseFollow?.();
   chipRowObserver?.disconnect();
   liftToasts(null);
 });

@@ -24,6 +24,7 @@ import type {
   AssistantState,
   HintChannel,
   PendingApproval,
+  ShellState,
   Sid,
 } from "./assistantStore.types";
 import { isHelperChat } from "./historyContext";
@@ -116,8 +117,8 @@ export interface RunsDeps {
   org(): string | null;
   clientId(): string;
   serverMode(): boolean;
-  /** Follows the `state=active` read; returns its stop. */
-  watchActive(org: string, onChats: (chats: ChatSummaryWire[]) => void): () => void;
+  /** Follows the `state=active` read, repeating it only with `poll`; returns its stop. */
+  watchActive(org: string, onChats: (chats: ChatSummaryWire[]) => void, poll: boolean): () => void;
   invalidateActive(org: string): void;
   /** Shows the container on the active chat, wherever it lives. */
   reveal(invoker: HTMLElement | null): Promise<unknown>;
@@ -148,6 +149,8 @@ export interface AssistantRuns {
   /** Shows the container and asks it for All chats, In progress leading. */
   requestOpen(invoker?: HTMLElement | null): Promise<void>;
   takeOpenRequest(): void;
+  /** Keeps the server list polling while a surface that shows it is open; returns its release. */
+  follow(): () => void;
   stop(row: RunRow): Promise<void>;
   open(
     row: RunRow,
@@ -285,6 +288,34 @@ export function writeRunsCleared(
   return next;
 }
 
+/** The server list is read only where chats persist and the assistant is available to the user. */
+export function followsActiveChats(capability: { persistence: boolean; gate: string }): boolean {
+  return capability.persistence && capability.gate === "available";
+}
+
+/** Whether a container shows chats here; a minimised tray window does not. */
+export function containerOpen(shell: ShellState): boolean {
+  return shell.placement.kind !== "hidden" || openWindowsOf(shell).length > 0;
+}
+
+/** Whether the server list must repeat: something shows it, or a chat is live here or there. */
+export function activeReadPolls(input: {
+  open: boolean;
+  sessions: readonly AssistantSession[];
+  remote: readonly RemoteTurn[];
+  chats: readonly ChatSummaryWire[];
+}): boolean {
+  if (input.open || input.remote.length > 0) return true;
+  const live = (session: AssistantSession) =>
+    isRunning(session.turn) ||
+    !!session.pendingApproval ||
+    session.turn.state === "awaiting_consent";
+  return (
+    input.sessions.some(live) ||
+    input.chats.some((chat) => chat.active_turn || chat.pending_approval)
+  );
+}
+
 /** Builds the runtime's one list; the store and the hints exist by the time anything reads it. */
 export function createRuns(deps: RunsDeps): AssistantRuns {
   const state = () => deps.store().state;
@@ -411,13 +442,30 @@ export function createRuns(deps: RunsDeps): AssistantRuns {
     { immediate: true },
   );
 
+  const holds = ref(0);
+  const followedOrg = () => (deps.serverMode() ? deps.org() : null);
+  const open = computed(() => holds.value > 0 || containerOpen(state().shell));
+  const polls = computed(() =>
+    activeReadPolls({
+      open: open.value,
+      sessions: Object.values(state().sessions),
+      remote: deps.remote(),
+      chats: chats.value,
+    }),
+  );
+  // An idle tab reads once; opening the list re-reads it, so another device's turn shows at once.
+  const stopOpen = watch(open, (isOpen) => {
+    const org = followedOrg();
+    if (isOpen && org) deps.invalidateActive(org);
+  });
+
   let stopActive: (() => void) | null = null;
   const stopFollow = watch(
-    () => (deps.serverMode() ? deps.org() : null),
-    (org) => {
+    [followedOrg, polls],
+    ([org, poll]) => {
       stopActive?.();
       stopActive = null;
-      if (org) stopActive = deps.watchActive(org, (next) => (chats.value = withMarks(next)));
+      if (org) stopActive = deps.watchActive(org, (next) => (chats.value = withMarks(next)), poll);
     },
     { immediate: true },
   );
@@ -474,6 +522,14 @@ export function createRuns(deps: RunsDeps): AssistantRuns {
       openRequested.value = true;
     },
     takeOpenRequest: () => void (openRequested.value = false),
+    follow() {
+      holds.value += 1;
+      let held = true;
+      return () => {
+        if (held) holds.value -= 1;
+        held = false;
+      };
+    },
     stop: stopRow,
     open: openRow,
     light() {
@@ -505,6 +561,7 @@ export function createRuns(deps: RunsDeps): AssistantRuns {
         stopServerSeen,
         stopLimit,
         stopKey,
+        stopOpen,
         stopFollow,
         stopTick,
         stopCleared,
@@ -532,6 +589,7 @@ function emptyRuns(): AssistantRuns {
     openRequested: ref(false),
     requestOpen: async () => undefined,
     takeOpenRequest: () => undefined,
+    follow: () => () => undefined,
     stop: async () => undefined,
     open: async () => undefined,
     light: () => null,

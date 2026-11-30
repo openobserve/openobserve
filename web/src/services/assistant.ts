@@ -739,9 +739,9 @@ const assistant = {
       });
       const parsed = parseChatsPage(res.data);
       chats.push(...parsed.chats);
-      // The server pages its recent rows before it filters them, so an empty page can still have a next one and a live chat may sit behind any number of them.
       cursor = parsed.next_cursor ?? undefined;
-      if (!parsed.chats.every(inProgress)) break;
+      // A turn moves its chat to the top, so a page with nothing in progress ends the walk.
+      if (!parsed.chats.length || !parsed.chats.every(inProgress)) break;
     } while (cursor && !visited.has(cursor));
     return { chats };
   },

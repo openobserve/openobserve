@@ -315,15 +315,15 @@ describe("listChats pinned", () => {
 describe("listActiveChats pages", () => {
   const live = (session_id: string) => ({ session_id, active_turn: true });
 
-  it("follows every cursor, through an empty page, to a chat past the first page", async () => {
+  it("follows every cursor while each page lists a chat in progress", async () => {
     const get = vi
       .fn()
       .mockResolvedValueOnce({ data: { chats: [live("s1")], next_cursor: "c1" } })
-      .mockResolvedValueOnce({ data: { chats: [], next_cursor: "c2" } })
+      .mockResolvedValueOnce({ data: { chats: [live("s2")], next_cursor: "c2" } })
       .mockResolvedValueOnce({ data: { chats: [live("s3")] } });
     (http as any).mockReturnValue({ get });
     const page = await assistant.listActiveChats("o");
-    expect(page.chats.map((chat) => chat.session_id)).toEqual(["s1", "s3"]);
+    expect(page.chats.map((chat) => chat.session_id)).toEqual(["s1", "s2", "s3"]);
     expect(get.mock.calls.map(([, config]) => config.params.cursor)).toEqual([
       undefined,
       "c1",
@@ -340,22 +340,20 @@ describe("listActiveChats pages", () => {
     expect(get).toHaveBeenCalledTimes(1);
   });
 
-  it("reaches a live chat behind more than 2000 recently touched rows", async () => {
-    const pages = 25;
-    const get = vi.fn(async (_url: string, config: { params: { cursor?: string } }) => {
-      const page = Number(config.params.cursor ?? 0) + 1;
-      return page === pages
-        ? { data: { chats: [live("late")] } }
-        : { data: { chats: [], next_cursor: String(page) } };
-    });
+  it("stops at an empty page even when the server names a next one", async () => {
+    const get = vi
+      .fn()
+      .mockResolvedValueOnce({ data: { chats: [live("s1")], next_cursor: "c1" } })
+      .mockResolvedValueOnce({ data: { chats: [], next_cursor: "c2" } })
+      .mockResolvedValueOnce({ data: { chats: [live("s3")] } });
     (http as any).mockReturnValue({ get });
     const page = await assistant.listActiveChats("o");
-    expect(page.chats.map((chat) => chat.session_id)).toEqual(["late"]);
-    expect(get).toHaveBeenCalledTimes(pages);
+    expect(page.chats.map((chat) => chat.session_id)).toEqual(["s1"]);
+    expect(get).toHaveBeenCalledTimes(2);
   });
 
   it("stops at a cursor it has already followed", async () => {
-    const get = vi.fn(async () => ({ data: { chats: [], next_cursor: "c" } }));
+    const get = vi.fn(async () => ({ data: { chats: [live("s1")], next_cursor: "c" } }));
     (http as any).mockReturnValue({ get });
     await assistant.listActiveChats("o");
     expect(get).toHaveBeenCalledTimes(2);

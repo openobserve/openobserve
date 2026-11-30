@@ -671,6 +671,7 @@ struct Cut<'a> {
 }
 
 /// What the list read about each chat's turns, by session.
+#[derive(Default)]
 struct ListMarkers {
     running: HashMap<String, TurnRecord>,
     pending: HashMap<String, String>,
@@ -682,8 +683,7 @@ struct ListMarkers {
 impl ListMarkers {
     /// A turn older than the marks' life predates them or outlived them, so it is settled.
     fn seen_by_caller(&self, last: &TurnRecord, now: i64) -> bool {
-        let settled = last.ended_at.unwrap_or(last.started_at) < now - PENDING_APPROVAL_MAX_AGE;
-        settled
+        settled_turn(last, now)
             || self
                 .seen
                 .get(&last.session_id)
@@ -1115,31 +1115,29 @@ pub async fn list(
     } else {
         None
     };
-    let markers = list_markers(&org_id, &user_email, &rows, running_since).await;
-    let clients = if in_progress {
-        registry::active_client_ids(&org_id).await
-    } else {
-        HashMap::new()
-    };
-    let chats = rows
+    let markers = list_markers(&org_id, &user_email, &rows, (running_since, now)).await;
+    let mut chats: Vec<ChatSummary> = rows
         .into_iter()
         .map(|row| {
             let session_id = row.session_id.clone();
             let last = markers.newest.get(&session_id);
             let seen = last.is_some_and(|last| markers.seen_by_caller(last, now));
-            let mut chat = ChatSummary::from(row)
+            ChatSummary::from(row)
                 .with_markers(
                     markers.running.get(&session_id),
                     markers.pending.get(&session_id),
                 )
-                .with_last_turn(last, seen, running_since);
-            if chat.active_turn {
-                chat.active_turn_client_id = clients.get(&session_id).cloned();
-            }
-            chat
+                .with_last_turn(last, seen, running_since)
         })
         .filter(|chat| !in_progress || chat.in_progress())
         .collect();
+    // The registry read can cross the cluster, so only a page with a running turn pays for it.
+    if in_progress && chats.iter().any(|chat| chat.active_turn) {
+        let clients = registry::active_client_ids(&org_id).await;
+        for chat in chats.iter_mut().filter(|chat| chat.active_turn) {
+            chat.active_turn_client_id = clients.get(&chat.session_id).cloned();
+        }
+    }
     Json(ChatListResponse { chats, next_cursor }).into_response()
 }
 
@@ -2130,8 +2128,11 @@ async fn list_markers(
     org_id: &str,
     user_email: &str,
     rows: &[Model],
-    running_since: i64,
+    (running_since, now): (i64, i64),
 ) -> ListMarkers {
+    if rows.is_empty() {
+        return ListMarkers::default();
+    }
     let session_ids: Vec<String> = rows.iter().map(|r| r.session_id.clone()).collect();
     let keys: Vec<(String, String)> = rows
         .iter()
@@ -2144,10 +2145,11 @@ async fn list_markers(
             log::warn!("[AI-CHAT] cannot read the newest turns of {org_id}: {e}");
             Vec::new()
         });
+    let unsettled = unsettled_sessions(&newest, now);
     let (running, pending, seen) = tokio::join!(
         ai_chat_turns::running_for_sessions(org_id, &session_ids, running_since),
         list_pending(org_id, user_email, rows, &newest),
-        super::turn_marks::seen_turns(org_id, user_email, &session_ids),
+        seen_marks(org_id, user_email, &unsettled),
     );
     let running = running
         .unwrap_or_else(|e| {
@@ -2189,9 +2191,10 @@ async fn list_pending(
             Some((row, turn.turn_id.as_str(), turn.started_at))
         })
         .collect();
+    let session_ids: Vec<String> = rows.iter().map(|r| r.session_id.clone()).collect();
     let (pending, cards) = tokio::join!(
         openobserve_core::ai_chat::pending_confirmations(org_id, &chats),
-        ai_approvals::list_waiting(org_id, now),
+        ai_approvals::list_waiting_in(org_id, &session_ids, now),
     );
     let mut pending: HashMap<String, String> = pending?
         .into_iter()
@@ -2295,6 +2298,32 @@ fn still_pending(known: bool, newest: Option<&TurnRecord>, now: i64) -> bool {
 /// Whether a newest turn is young enough for its confirmation request to be reported.
 fn recent_turn(record: &TurnRecord, now: i64) -> bool {
     record.started_at >= now - PENDING_APPROVAL_MAX_AGE
+}
+
+/// A turn older than the seen marks' life predates them or outlived them, so it reads as seen.
+fn settled_turn(record: &TurnRecord, now: i64) -> bool {
+    record.ended_at.unwrap_or(record.started_at) < now - PENDING_APPROVAL_MAX_AGE
+}
+
+/// The chats whose newest turn is not settled yet, the only ones a seen mark can change.
+fn unsettled_sessions(newest: &[TurnRecord], now: i64) -> Vec<String> {
+    newest
+        .iter()
+        .filter(|turn| !settled_turn(turn, now))
+        .map(|turn| turn.session_id.clone())
+        .collect()
+}
+
+/// The caller's seen marks of these chats; none asked reads nothing.
+async fn seen_marks(
+    org_id: &str,
+    user_email: &str,
+    session_ids: &[String],
+) -> HashMap<String, Vec<String>> {
+    if session_ids.is_empty() {
+        return HashMap::new();
+    }
+    super::turn_marks::seen_turns(org_id, user_email, session_ids).await
 }
 
 /// The oldest undecided, unexpired card `user_email` raised in each chat, by session.
@@ -3414,6 +3443,32 @@ mod tests {
         assert!(!markers(vec!["older".to_string()]).seen_by_caller(&last, now));
         assert!(markers(vec!["t1".to_string()]).seen_by_caller(&last, now));
         assert!(markers(Vec::new()).seen_by_caller(&last, now + 1));
+    }
+
+    #[test]
+    fn only_a_chat_whose_newest_turn_is_unsettled_needs_its_seen_marks() {
+        let now = 2 * PENDING_APPROVAL_MAX_AGE;
+        let turn = |sid: &str, started_at: i64, ended_at: Option<i64>| TurnRecord {
+            session_id: sid.into(),
+            ended_at,
+            ..record("t1", "completed", (Some(0), Some(1)), started_at)
+        };
+        let newest = [
+            turn("old", 0, Some(1)),
+            turn("long", 0, Some(now - 10)),
+            turn("fresh", now - 10, None),
+        ];
+        assert_eq!(unsettled_sessions(&newest, now), ["long", "fresh"]);
+        assert!(unsettled_sessions(&newest[..1], now).is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_empty_page_reads_no_markers() {
+        let markers = list_markers("org", "alice@acme.io", &[], (0, 1)).await;
+        assert!(markers.running.is_empty());
+        assert!(markers.pending.is_empty());
+        assert!(markers.newest.is_empty());
+        assert!(markers.seen.is_empty());
     }
 
     fn cut(cutoff: i64, known_seq: Option<i64>, limit: Option<usize>) -> Cut<'static> {

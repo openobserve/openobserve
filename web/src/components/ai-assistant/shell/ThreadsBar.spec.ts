@@ -35,6 +35,8 @@ const mocks = vi.hoisted(() => ({
   open: vi.fn(),
   route: { name: "logs" as string, query: {} as Record<string, string> },
   shortcut: null as null | (() => void),
+  release: vi.fn(),
+  follow: vi.fn(),
 }));
 
 vi.mock("@tanstack/vue-query", async () => {
@@ -55,7 +57,11 @@ vi.mock("@/composables/assistant", async () => {
   return {
     historyTargetAbove: shortcuts.historyTargetAbove,
     setLauncherDismissed: prefs.setLauncherDismissed,
-    useAssistantRuns: () => ({ rows: computed(() => rows.value), open: vi.fn() }),
+    useAssistantRuns: () => ({
+      rows: computed(() => rows.value),
+      open: vi.fn(),
+      follow: mocks.follow,
+    }),
     useAssistantStore: () => ({
       state: { sessions: { s1: { sid: "s1", turn: { state: "idle" } } }, userOrgKey: "u1:o1" },
       floatChat: mocks.floatChat,
@@ -317,6 +323,22 @@ describe("ThreadsBar", () => {
     await flushPromises();
     await wrapper.get('[data-test="assistant-launcher-toggle"]').trigger("click");
     expect(wrapper.find('[data-test="threads-bar-panel"]').exists()).toBe(true);
+  });
+
+  it("keeps the chats list fresh only while the panel is open", async () => {
+    mocks.release.mockReset();
+    mocks.follow.mockReset().mockReturnValue(mocks.release);
+    const wrapper = mountBar();
+    await flushPromises();
+    expect(mocks.follow).not.toHaveBeenCalled();
+    const toggle = wrapper.get('[data-test="assistant-launcher-toggle"]');
+    await toggle.trigger("click");
+    await flushPromises();
+    expect(mocks.follow).toHaveBeenCalledTimes(1);
+    expect(mocks.release).not.toHaveBeenCalled();
+    await toggle.trigger("click");
+    await flushPromises();
+    expect(mocks.release).toHaveBeenCalledTimes(1);
   });
 
   it("hides the whole icon when there is nothing to list", async () => {

@@ -54,6 +54,10 @@ describe("assistantActiveChatsQuery", () => {
     expect(options.retry).toBe(false);
     expect(assistantActiveChatsQuery("").enabled).toBe(false);
   });
+
+  it("reads once without an interval when it is not asked to poll", () => {
+    expect(assistantActiveChatsQuery("org1", false).refetchInterval).toBe(false);
+  });
 });
 
 describe("assistantKeys", () => {
