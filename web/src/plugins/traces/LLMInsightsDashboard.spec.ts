@@ -41,7 +41,9 @@ const mockRouterPush = vi.fn();
 const mockRouterReplace = vi.fn(() => Promise.resolve());
 const mockListAgents = vi.fn();
 const mockListVersionsForCompare = vi.fn();
-const mockRouterResolve = vi.fn(() => ({ href: "/traces" }));
+const mockRouterResolve = vi.fn((_location: { query: { query: string; tab: string } }) => ({
+  href: "/traces",
+}));
 // Mutable per test; the default (set in beforeEach) is `?type=stream`.
 const mockRouteQuery: Record<string, string> = {};
 
@@ -264,6 +266,11 @@ function mountDashboard(
         },
         KpiSparkline: { template: '<div data-test="kpi-sparkline" />' },
         LLMDataHealthStrip: { template: '<div data-test="llm-data-health-strip" />' },
+        LLMSkillMcpUsage: {
+          props: ["dim", "sort"],
+          emits: ["drill", "update:dim", "update:sort"],
+          template: '<div data-test="llm-skill-mcp-usage" :data-dim="dim" :data-sort="sort" />',
+        },
         LLMInsightsSkeleton: { template: '<div data-test="llm-insights-skeleton" />' },
         ReleaseWatchCard: {
           props: ["variants"],
@@ -1579,6 +1586,117 @@ describe("LLMInsightsDashboard — traces chart drill", () => {
     };
     expect(drill("top-errors")).toMatchObject({ seriesValue: "timeout", llmSpans: true });
     expect(drill("failing-tools")).toMatchObject({ seriesValue: "timeout", llmSpans: undefined });
+  });
+});
+
+describe("LLMInsightsDashboard — Skills & MCP drill", () => {
+  const drill = { spanSql: "gen_ai_skill_name = 'alpha'", title: "Skill alpha" };
+
+  it("opens the trace list on the row's span predicate", async () => {
+    // A window with requests, so the panels render rather than the empty state.
+    mockKpi.value = { ...mockKpi.value, requestCount: 10, traceCount: 5 };
+    mockHasLoadedOnce.value = true;
+    const wrapper = mountDashboard();
+    await (wrapper.vm as any).refresh(undefined, undefined, false);
+    await flushPromises();
+    wrapper.findComponent('[data-test="llm-skill-mcp-usage"]').vm.$emit("drill", drill);
+    await flushPromises();
+
+    const state = (wrapper.vm as any).$.setupState;
+    expect(state.traceListOpen).toBe(true);
+    expect(state.traceListSelection).toMatchObject({
+      spanSql: drill.spanSql,
+      startTime: 1_700_000_000_000_000,
+      endTime: 1_700_001_000_000_000,
+    });
+    expect(state.traceListTitle).toBe("Skill alpha");
+  });
+
+  // MCP calls need no GenAI operation, so a window of only MCP calls has no GenAI requests.
+  describe("with no GenAI requests in the window", () => {
+    async function mountEmptyWindow(llmStreams = ["default"]) {
+      mockKpi.value = { ...mockKpi.value, requestCount: 0, traceCount: 0 };
+      mockHasLoadedOnce.value = true;
+      mockGetStreams.mockResolvedValue({
+        list: llmStreams.map((name) => ({ name, settings: { is_llm_stream: true } })),
+      });
+      mockStreamsLoaded.value = true;
+      const wrapper = mountDashboard();
+      await (wrapper.vm as any).refresh(undefined, undefined, false);
+      await flushPromises();
+      return wrapper;
+    }
+
+    it("keeps the card under the empty state and its rows drillable", async () => {
+      const wrapper = await mountEmptyWindow();
+      expect(wrapper.find("[data-test='llm-insights-empty']").exists()).toBe(true);
+      expect(wrapper.find("[data-test='llm-insights-kpi-cost']").exists()).toBe(false);
+
+      wrapper.findComponent('[data-test="llm-skill-mcp-usage"]').vm.$emit("drill", drill);
+      await flushPromises();
+      expect((wrapper.vm as any).$.setupState.traceListSelection).toMatchObject({
+        spanSql: drill.spanSql,
+      });
+    });
+
+    it("keeps the selected dimension and sort across a refresh", async () => {
+      const wrapper = await mountEmptyWindow();
+      const card = () => wrapper.find('[data-test="llm-skill-mcp-usage"]');
+      const instance = wrapper.findComponent('[data-test="llm-skill-mcp-usage"]');
+      instance.vm.$emit("update:dim", "mcpTool");
+      instance.vm.$emit("update:sort", "tokens");
+      await flushPromises();
+      expect(card().attributes()).toMatchObject({ "data-dim": "mcpTool", "data-sort": "tokens" });
+
+      mockLoading.value = true;
+      await flushPromises();
+      expect(wrapper.find("[data-test='llm-insights-empty']").exists()).toBe(false);
+      expect(card().attributes()).toMatchObject({ "data-dim": "mcpTool", "data-sort": "tokens" });
+      expect(wrapper.findComponent('[data-test="llm-skill-mcp-usage"]').vm).toBe(instance.vm);
+
+      mockLoading.value = false;
+      await flushPromises();
+      expect(wrapper.find("[data-test='llm-insights-empty']").exists()).toBe(true);
+      expect(card().attributes()).toMatchObject({ "data-dim": "mcpTool", "data-sort": "tokens" });
+      expect(wrapper.findComponent('[data-test="llm-skill-mcp-usage"]').vm).toBe(instance.vm);
+    });
+
+    it("shows no card when the org has no LLM stream", async () => {
+      const wrapper = await mountEmptyWindow([]);
+      expect(wrapper.find("[data-test='llm-insights-empty']").exists()).toBe(true);
+      expect(wrapper.find('[data-test="llm-skill-mcp-usage"]').exists()).toBe(false);
+    });
+  });
+
+  it("carries the span predicate into Open in Traces", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const wrapper = mountDashboard();
+    await flushPromises();
+    const state = (wrapper.vm as any).$.setupState;
+    state.traceListSelection = { startTime: 1, endTime: 2, spanSql: drill.spanSql };
+    state.openTraceListInTraces();
+
+    const query = (mockRouterResolve.mock.calls.at(-1) as any[])[0].query.query;
+    expect(b64DecodeUnicode(query)).toBe(drill.spanSql);
+    open.mockRestore();
+  });
+
+  it("opens scoped usage in Spans so the trace-level scope subquery can run", async () => {
+    mockRouteQuery.q = "user_id = 'demo'";
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const wrapper = mountDashboard();
+    await wrapper.vm.refresh(undefined, undefined, false);
+    await flushPromises();
+    wrapper.findComponent('[data-test="llm-skill-mcp-usage"]').vm.$emit("drill", drill);
+    await flushPromises();
+    wrapper.findComponent({ name: "LLMTraceListDrawer" }).vm.$emit("open-in-traces");
+
+    const { query } = mockRouterResolve.mock.lastCall![0];
+    expect(query.tab).toBe("spans");
+    expect(b64DecodeUnicode(query.query)).toBe(
+      `trace_id IN (SELECT trace_id FROM "default" WHERE (user_id = 'demo')) AND ${drill.spanSql}`,
+    );
+    open.mockRestore();
   });
 });
 
