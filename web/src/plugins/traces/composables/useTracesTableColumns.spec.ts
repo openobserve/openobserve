@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeAll } from "vitest";
 
 // vi.mock calls are hoisted — must appear before any imports of the tested module.
 
@@ -45,6 +45,7 @@ vi.mock("@/utils/traces/constants", () => ({
   },
 }));
 
+import { analyzeTracesSql } from "@/utils/traces/tracesSql";
 import {
   buildResultColumns,
   resultColumnFormat,
@@ -517,6 +518,14 @@ describe("useTracesTableColumns", () => {
       );
     });
 
+    it("leaves the cell empty for a row with no timestamp", () => {
+      const col = buildCols(false, "spans", []).find((c) => c.id === "_timestamp");
+      const accessorFn = (col as any)?.accessorFn as (row: any) => string;
+
+      expect(accessorFn({ trace_id: "t", span_id: "s" })).toBe("");
+      expect(vi.mocked(timestampToTimezoneDate)).not.toHaveBeenCalled();
+    });
+
     it("should return the formatted string from timestampToTimezoneDate", () => {
       const col = buildCols(false, "spans", []).find((c) => c.id === "_timestamp");
       const accessorFn = (col as any)?.accessorFn as (row: any) => string;
@@ -655,6 +664,25 @@ describe("useTracesTableColumns", () => {
       expect((nested as any).accessorFn({ attrs: { a: 1 } })).toBe('{"a":1}');
     });
 
+    it("reads start_time and end_time from their exact-ns string copies when present", () => {
+      const [start, end] = buildResultColumns(["start_time", "end_time"]);
+      const row = {
+        start_time: 1795633053997604900,
+        _start_time_ns: "1795633053997604901",
+        end_time: 1795633053997604900,
+        _end_time_ns: "1795633053997604922",
+      };
+      expect((start as any).accessorFn(row)).toBe("1795633053997604901");
+      expect((end as any).accessorFn(row)).toBe("1795633053997604922");
+      expect((end as any).accessorFn({ end_time: 5 })).toBe(5);
+    });
+
+    it("marks the columns whose expression does not read duration", () => {
+      const [count, p95] = buildResultColumns(["duration", "p95"], {}, ["duration"]);
+      expect(count.meta?.notDuration).toBe(true);
+      expect(p95.meta?.notDuration).toBeUndefined();
+    });
+
     it("adds a hint icon and tooltip to the hinted columns only", () => {
       const [plain, hinted] = buildResultColumns(["a", "b"], { b: raw("tip") });
       expect(plain.meta?.headerTooltip).toBeUndefined();
@@ -673,6 +701,77 @@ describe("useTracesTableColumns", () => {
       for (const key of ["duration", "trace_duration", "p95", "p99_duration"])
         expect(resultColumnFormat(key, "UTC")?.(854178798)).toBe("14.24m");
       expect(resultColumnFormat("p95", "UTC")?.(2500)).toBe("2.50ms");
+    });
+
+    it("does not show a duration-named column as time when it does not read duration", () => {
+      expect(resultColumnFormat("duration", "UTC", true)).toBeUndefined();
+      expect(resultColumnFormat("first_seen", "UTC", true)?.(1795024510361017)).toBe(
+        "formatted:1795024510361.017",
+      );
+    });
+
+    describe("from a real query", () => {
+      let parser: unknown;
+      beforeAll(async () => {
+        const mod = await import("@openobserve/node-sql-parser/build/datafusionsql");
+        parser = new mod.default.Parser();
+      });
+      // The columns and formatters a query's result table gets, by result key.
+      const formatOf = (sql: string, keys: string[]) => {
+        const info = analyzeTracesSql(sql, parser);
+        const cols = buildResultColumns(keys, {}, info.notDurationNames);
+        return Object.fromEntries(
+          cols.map((col) => [
+            col.id,
+            resultColumnFormat(String(col.id), "UTC", col.meta?.notDuration === true),
+          ]),
+        );
+      };
+
+      it("shows a trace duration computed from end_time and start_time as time", () => {
+        const perTrace =
+          "SELECT trace_id, min(_timestamp) AS first_seen, count(*) AS spans, " +
+          "sum(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) AS errors, " +
+          "(max(end_time) - min(start_time)) / 1000 AS trace_duration " +
+          'FROM "default" GROUP BY trace_id HAVING count(*) > 0 ORDER BY spans DESC LIMIT 100';
+        const format = formatOf(perTrace, [
+          "trace_id",
+          "first_seen",
+          "spans",
+          "errors",
+          "trace_duration",
+        ]);
+        expect(format.trace_duration?.(854178798)).toBe("14.24m");
+        expect(format.first_seen?.(1795024510361017)).toBe("formatted:1795024510361.017");
+        expect(format.spans).toBeUndefined();
+      });
+
+      it("shows a percentile passed up from a subquery as time", () => {
+        const format = formatOf(
+          `SELECT service_name, p95 FROM (SELECT service_name, approx_percentile_cont(duration, 0.95) AS p95 FROM "s" GROUP BY 1)`,
+          ["service_name", "p95"],
+        );
+        expect(format.p95?.(2500)).toBe("2.50ms");
+      });
+
+      it("shows an aggregate over a subquery or CTE duration as time", () => {
+        const inner = `SELECT service_name, approx_percentile_cont(duration, 0.95) AS p95 FROM "s" GROUP BY 1`;
+        for (const sql of [
+          `SELECT max(p95) AS p95 FROM (${inner})`,
+          `WITH x AS (${inner}) SELECT max(p95) AS p95 FROM x`,
+        ])
+          expect(formatOf(sql, ["p95"]).p95?.(2500)).toBe("2.50ms");
+      });
+
+      it("shows a count aliased duration as a plain number, whatever the alias case", () => {
+        for (const alias of ["duration", "Duration"])
+          expect(
+            formatOf(`SELECT service_name, count(*) AS ${alias} FROM "s" GROUP BY service_name`, [
+              "service_name",
+              "duration",
+            ]).duration,
+          ).toBeUndefined();
+      });
     });
 
     it("shows µs epoch timestamps as a date in the given timezone", () => {

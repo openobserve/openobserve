@@ -29,8 +29,10 @@ vi.mock("./http", () => ({
 
 import http from "./http";
 import analytics from "./product_analytics";
+import { refreshOrgSummarySoon } from "./orgSummaryRefresh";
 
 vi.mock("./product_analytics", () => ({ default: { track: vi.fn() } }));
+vi.mock("./orgSummaryRefresh", () => ({ refreshOrgSummarySoon: vi.fn() }));
 
 describe("Dashboards Service", () => {
   let mockHttp: any;
@@ -282,6 +284,7 @@ describe("Dashboards Service", () => {
 
       expect(mockHttp.get).toHaveBeenCalledWith(
         "/api/test-org/dashboards/dashboard-123?folder=default",
+        undefined,
       );
     });
 
@@ -290,7 +293,16 @@ describe("Dashboards Service", () => {
 
       expect(mockHttp.get).toHaveBeenCalledWith(
         "/api/test-org/dashboards/dashboard-456?folder=custom-folder",
+        undefined,
       );
+    });
+
+    it("passes the request config through, so a caller can silence a 403", async () => {
+      await dashboards.get_Dashboard("test-org", "d1", undefined, { silentForbidden: true });
+
+      expect(mockHttp.get).toHaveBeenCalledWith("/api/test-org/dashboards/d1?folder=default", {
+        silentForbidden: true,
+      });
     });
 
     it("should handle various organizations and dashboard IDs", async () => {
@@ -302,7 +314,10 @@ describe("Dashboards Service", () => {
 
       for (const { org, id, folder } of testCases) {
         await dashboards.get_Dashboard(org, id, folder);
-        expect(mockHttp.get).toHaveBeenCalledWith(`/api/${org}/dashboards/${id}?folder=${folder}`);
+        expect(mockHttp.get).toHaveBeenCalledWith(
+          `/api/${org}/dashboards/${id}?folder=${folder}`,
+          undefined,
+        );
       }
     });
   });
@@ -750,6 +765,20 @@ describe("Dashboards Service", () => {
       await expect(dashboards.move_Dashboard("test-org", ["d1"], "a", "b")).rejects.toThrow("boom");
 
       expect(analytics.track).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("org summary refresh", () => {
+    it("asks for a summary refresh after a create succeeds", async () => {
+      await dashboards.create("test-org", {});
+      expect(refreshOrgSummarySoon).toHaveBeenCalledTimes(1);
+      expect(refreshOrgSummarySoon).toHaveBeenCalledWith("test-org");
+    });
+
+    it("asks for no refresh when a create fails", async () => {
+      mockHttp.post.mockRejectedValue(new Error("boom"));
+      await expect(dashboards.create("test-org", {})).rejects.toThrow("boom");
+      expect(refreshOrgSummarySoon).not.toHaveBeenCalled();
     });
   });
 });

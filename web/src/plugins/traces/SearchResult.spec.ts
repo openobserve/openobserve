@@ -1024,11 +1024,77 @@ describe("SearchResult in a kept-alive page", () => {
       expect(sqlTable().props("offerAddTraceId")).toBe(false);
     });
 
+    it("does not mark a count aliased duration as a time column", async () => {
+      await showResults(
+        `SELECT service_name, count(*) AS duration FROM "default" GROUP BY service_name`,
+        [{ service_name: "a", duration: 6000 }],
+      );
+      const duration = sqlTable()
+        .props("columns")
+        .find((c: any) => c.id === "duration");
+      expect(duration.meta.notDuration).toBe(true);
+    });
+
+    describe("while a rows-only query loads", () => {
+      const groupBy = `SELECT service_name, count(*) AS n FROM "default" GROUP BY service_name`;
+      afterEach(() => {
+        mockSearchObj.loading = false;
+        delete (mockSearchObj.meta.resultGrid as any).showPagination;
+      });
+
+      it("shows a loading placeholder in the rows chip, not 0 rows", async () => {
+        mockSearchObj.loading = true;
+        await showResults(groupBy, []);
+        const chip = wrapper.find('[data-test="traces-sql-rows-count"]');
+        expect(chip.find('[data-test="traces-sql-rows-count-skeleton"]').exists()).toBe(true);
+        expect(chip.text()).not.toContain("0 rows");
+      });
+
+      it("renders the query's own columns, not the span table", async () => {
+        mockSearchObj.loading = true;
+        await showResults(groupBy, []);
+        expect(wrapper.findComponent({ name: "TracesSearchResultList" }).exists()).toBe(false);
+        expect(sqlTable().props("shape")).toBe("rows");
+      });
+
+      it("keeps the span table while a SELECT * loads", async () => {
+        mockSearchObj.loading = true;
+        await showResults(`SELECT * FROM "default"`, []);
+        expect(wrapper.findComponent({ name: "TracesSearchResultList" }).exists()).toBe(true);
+      });
+
+      it("shows no pager for a query that is never paged", async () => {
+        (mockSearchObj.meta.resultGrid as any).showPagination = true;
+        await showResults(groupBy, [{ service_name: "a", n: 1 }]);
+        expect(wrapper.find('[data-test="traces-search-result-pager-group"]').exists()).toBe(false);
+      });
+
+      it("keeps the pager for a paged row query", async () => {
+        (mockSearchObj.meta.resultGrid as any).showPagination = true;
+        await showResults(`SELECT * FROM "default"`, [{ trace_id: "t", span_id: "s" }]);
+        expect(wrapper.find('[data-test="traces-search-result-pager-group"]').exists()).toBe(true);
+      });
+    });
+
     it("keeps the RED charts and the span table for a plain query", async () => {
       await showResults(`SELECT * FROM "default" WHERE a = 1`, [{ trace_id: "t", span_id: "s" }]);
       expect(dashboard().exists()).toBe(true);
       expect(sqlTable().exists()).toBe(false);
       expect(wrapper.findComponent({ name: "TracesSearchResultList" }).exists()).toBe(true);
+    });
+
+    it("shows the selected columns, not the span table, for a non-* query with both ids", async () => {
+      await showResults(
+        `SELECT trace_id, span_id, count(*) AS n FROM "default" GROUP BY trace_id, span_id`,
+        [{ trace_id: "t", span_id: "s", n: 2 }],
+      );
+      expect(wrapper.findComponent({ name: "TracesSearchResultList" }).exists()).toBe(false);
+      expect(sqlTable().props("shape")).toBe("traces");
+      expect(
+        sqlTable()
+          .props("columns")
+          .map((c: any) => c.id),
+      ).toEqual(["trace_id", "span_id", "n"]);
     });
 
     it.each([
@@ -1310,7 +1376,7 @@ describe("SearchResult in a kept-alive page", () => {
 
     it("opens a span row without span times inside the page time range", async () => {
       const push = vi.spyOn(router, "push").mockResolvedValue(undefined as any);
-      await showResults(`SELECT trace_id, span_id FROM "default"`, [
+      await showResults(`SELECT * FROM (SELECT trace_id, span_id FROM "default")`, [
         { trace_id: "t", span_id: "s" },
       ]);
       await wrapper.vm.expandRowDetail({ trace_id: "t", span_id: "s" });

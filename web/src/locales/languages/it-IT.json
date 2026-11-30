@@ -527,7 +527,9 @@
       "linkedDomains": "domini collegati",
       "domainMappings": "mappature dei domini",
       "domainRequests": "richieste di collegamento",
-      "blockedUsers": "utenti bloccati"
+      "blockedUsers": "utenti bloccati",
+      "autoresolveRuns": "esecuzioni",
+      "savedAutoResolve": "AutoResolve salvati"
     },
     "demo": {
       "pageTitle": "Stati vuoti — set completo per la revisione",
@@ -652,6 +654,23 @@
     "noOncallUnrouted": {
       "title": "Niente richiede un proprietario",
       "description": "Ogni avviso attivato ha raggiunto un team."
+    },
+    "noAutoResolveRuns": {
+      "title": "Nessuna esecuzione per ora",
+      "description": "Le esecuzioni avviate da te e dal tuo team compaiono qui."
+    },
+    "noAutoResolveConnections": {
+      "title": "Aggiungi prima un MCP",
+      "description": "Un AutoResolve agisce tramite gli MCP aggiunti dalla tua organizzazione, come un host di codice, uno strumento di deploy o un cluster. Questa organizzazione non ne ha ancora nessuno."
+    },
+    "noUsable": {
+      "mcps": "Nessun MCP che puoi usare",
+      "aiToolsets": "Nessun set di strumenti AI che puoi usare",
+      "askAdmin": "Chiedi a un amministratore l'accesso in IAM › Ruoli."
+    },
+    "noSavedAutoResolve": {
+      "title": "Nessun AutoResolve salvato per ora",
+      "description": "Apri un'esecuzione completata e scegli Salva come AutoResolve per eseguirne di nuovo l'obiettivo o per avviarla quando si attiva un avviso."
     }
   },
   "accessBoundary": {
@@ -681,6 +700,7 @@
       "cipherKeys": "Chiavi di cifratura",
       "announcementBanners": "Banner di annuncio",
       "regexPatterns": "Pattern regex",
+      "keyValues": "Valori chiave",
       "evalJobs": "Job di valutazione online",
       "billingGroup": "Gruppo di fatturazione",
       "syntheticChecks": "Controlli Synthetics",
@@ -738,6 +758,7 @@
       "cipherKeys": "chiavi di cifratura",
       "announcementBanners": "banner di annuncio",
       "regexPatterns": "pattern regex",
+      "keyValues": "valori chiave",
       "unnamed": "questa risorsa",
       "onCall": "reperibilità",
       "incidentIntegrations": "integrazioni degli incidenti",
@@ -962,10 +983,10 @@
     "copySuccess": "Copiato negli appunti",
     "copyError": "Copia negli appunti non riuscita",
     "copyToClipboard": "Copia negli appunti",
-    "includeSearchTerm": "Includi termine di ricerca",
     "addFieldToTable": "Aggiungi campo alla tabella",
     "removeFieldFromTable": "Rimuovi campo dalla tabella",
-    "excludeSearchTerm": "Escludi termine di ricerca",
+    "include": "Includi",
+    "exclude": "Escludi",
     "noOfRecords": "Numero di eventi:",
     "attributes": "Attributi",
     "events": "Eventi",
@@ -1423,6 +1444,7 @@
     "selectOrganization": "Seleziona un'organizzazione"
   },
   "search": {
+    "valueTypesDiffer": "I tipi differiscono tra gli stream selezionati, quindi i valori non possono essere filtrati",
     "queryFailed": "Query non riuscita",
     "unknownError": "Errore sconosciuto",
     "selectedLabel": "selezionati",
@@ -1430,9 +1452,10 @@
     "clearSelection": "Cancella selezione",
     "includeModeHint": "Modalità di inclusione (=)",
     "excludeModeHint": "Modalità di esclusione (≠)",
+    "groupFieldMatches": "{name} ({matched} di {total})",
     "fetchingValues": "Recupero valori...",
     "noDataInRangeHint": "Nessun dato nell'intervallo — valori dal filtro attivo",
-    "viewMoreValues": "Visualizza più valori",
+    "loadingMoreValues": "Caricamento di altri…",
     "aiModeIconAlt": "Modalità AI",
     "firstPage": "Prima pagina",
     "lastPage": "Ultima pagina",
@@ -1950,7 +1973,7 @@
     "startTimeGreaterThanEndTime": "L'ora di inizio non può essere successiva all'ora di fine",
     "unknownErrorOccurred": "Si è verificato un errore sconosciuto",
     "aliasNotAllowed": "L'alias '{alias}' non è consentito.",
-    "commonGroupFields": "Campi di gruppo comuni",
+    "commonGroupFields": "Campi comuni",
     "queryRangeHours": "{count} ora | {count} ore",
     "menuGroupAlerts": "Avvisi",
     "runQueryPendingLabel": "Esegui query, modifiche non ancora applicate",
@@ -2075,6 +2098,7 @@
   },
   "menu": {
     "alertCalibration": "Calibrazione avvisi",
+    "autoresolve": "AutoResolve",
     "autoobserve": "AutoObserve",
     "upgradeToProPlan": "Passa al piano PRO",
     "home": "Home",
@@ -6488,7 +6512,6 @@
     "deleteStreamAssociationConfirm": "Sei sicuro di voler eliminare l'associazione dello stream?",
     "cancelConditionChangesConfirm": "Sei sicuro di voler annullare le modifiche alle condizioni?",
     "cancelRoutingChangesConfirm": "Sei sicuro di voler annullare le modifiche al routing?",
-    "percentileMax": "Massimo",
     "invalidStartTime": "L'ora di inizio selezionata non è valida. Scegli un'ora valida.",
     "invalidEndTime": "L'ora di fine selezionata non è valida. Scegli un'ora valida.",
     "updatePipelineStateError": "Errore nell'aggiornamento dello stato della pipeline",
@@ -9224,6 +9247,9 @@
     "logsMessageField": "Campo messaggio",
     "logsLevelField": "Campo livello",
     "logsTimeField": "Campo ora",
+    "logsTimeFieldNoValues": "Il campo temporale \"{field}\" non contiene timestamp validi",
+    "logsLevelFieldNoValues": "Il campo livello \"{field}\" non contiene valori nei risultati",
+    "logsMessageFieldNoValues": "Il campo messaggio \"{field}\" non contiene valori nei risultati",
     "htmlPanelFieldTooltip": "Lascia vuoto per rilevare la colonna dai risultati della query",
     "logsOrder": "Ordine",
     "logsOrderNewest": "Più recenti prima",
@@ -9613,6 +9639,7 @@
       "promqlFiltersAndOnly": "I filtri PromQL supportano solo AND. Rimuovi OR e i gruppi, oppure passa a SQL.",
       "cappedHint": "Vengono mostrati i primi {count} valori",
       "cappedAllHint": "«Tutto» include anche i valori non elencati",
+      "metricsTruncatedHint": "Alcune metriche non sono state controllate. Indica il nome di una metrica per vedere tutti i valori.",
       "metric": "Metrica",
       "label": "Etichetta",
       "metricSelectTooltip": "Seleziona una metrica o usa una variabile come $metricVariable per sceglierla in base a un altro valore.",
@@ -10410,11 +10437,15 @@
     }
   },
   "panel": {
+    "dragToAxis": "Trascina su un asse",
     "saveAndStay": "Salva e continua a modificare",
     "addPivotShort": "+P",
     "addBreakdownShort": "+B",
     "addZAxisShort": "+Z",
     "addFilterShort": "+F",
+    "chipFullReason": "{target} è pieno per questo grafico",
+    "chipUnusedReason": "{target} non è usato da questo grafico",
+    "chipFilterVrlReason": "Un campo di funzione VRL non può essere filtrato prima dell’esecuzione della funzione",
     "addLatitudeShort": "+Lat",
     "addLongitudeShort": "+Lng",
     "addWeightShort": "+W",
@@ -10513,11 +10544,47 @@
     "showChart": "Mostra grafico",
     "dataViewEmpty": "Nessuna riga restituita",
     "dataViewCapped": "Visualizzazione delle prime {shown} righe su {total}",
+    "pointExplore": {
+      "viewLogs": "Visualizza log",
+      "viewTraces": "Visualizza tracce",
+      "viewMetrics": "Visualizza metriche",
+      "slice": "{start}–{end}",
+      "wholeRange": "Intero intervallo {start}–{end}",
+      "detail": "{slice} · {filters}",
+      "withNote": "{detail} · {note}",
+      "seriesNotFiltered": "serie non filtrate",
+      "panelFilterNotApplied": "filtro del pannello non applicato",
+      "tracesForService": "Tracce per il servizio {service} · {slice}",
+      "metricsForService": "Metriche per il servizio {service} · {slice}",
+      "findingService": "Ricerca del servizio per questo punto…"
+    },
+    "traceExplorer": {
+      "title": "Esplora tracce",
+      "filter": "Filtro",
+      "openInTraces": "Apri in Tracce",
+      "noTraces": "Nessuna traccia in questa slice",
+      "pageRange": "{from}–{to}",
+      "prevTrace": "Traccia precedente",
+      "nextTrace": "Traccia successiva"
+    },
+    "metricsExplorer": {
+      "title": "Esplora metriche",
+      "openInMetrics": "Apri in Metriche",
+      "openSample": "Apri campione",
+      "prevSample": "Campione precedente",
+      "nextSample": "Campione successivo",
+      "noSamples": "Nessun campione corrisponde a questo filtro"
+    },
     "logExplorer": {
       "title": "Esplora log",
       "openInLogs": "Apri nei log",
       "invalidParams": "Parametri di drilldown non validi",
       "noEvents": "Nessun evento corrisponde a questo filtro",
+      "pagerCounting": "{start}-{end} di …",
+      "pagerRange": "{start}-{end}",
+      "pagerEmptyPage": "Nulla in questa pagina",
+      "searchFailed": "Ricerca non riuscita",
+      "queryFailed": "Impossibile eseguire la query",
       "filterHint": "Clicca per esplorare i log correlati",
       "timestamp": "Timestamp",
       "queryMode": "SQL",
@@ -14566,6 +14633,7 @@
         "noSyntheticsFolderAccess": "Non hai accesso alle cartelle di Synthetics.",
         "tags": "Tag",
         "tagPlaceholder": "chiave:valore",
+        "alertTagsHint": "Ogni tag deve essere presente sull'avviso.",
         "tagsHint": "Ogni tag deve essere presente sul controllo.",
         "removeBlock": "Rimuovi questo blocco",
         "specificItems": "Elementi specifici",
@@ -15075,6 +15143,387 @@
     "countIncidentIntegration": "{count} integrazione di incidenti | {count} integrazioni di incidenti",
     "sectionOtherConsumers": "Utilizzato anche da",
     "countDowntime": "{count} downtime | {count} downtime"
+  },
+  "starterPacks": {
+    "packs": {
+      "kubernetes": {
+        "title": "Kubernetes",
+        "fields": {
+          "k8s_cluster": "Nome cluster",
+          "k8s_namespace_name": "Namespace",
+          "k8s_pod_name": "Nome pod",
+          "k8s_node_name": "Nome nodo",
+          "k8s_container_name": "Nome container",
+          "kind": "Tipo di evento",
+          "reason": "Motivo dell'evento",
+          "message": "Messaggio dell'evento"
+        },
+        "roles": {
+          "events": "Eventi Kubernetes"
+        },
+        "flavours": {
+          "opentelemetry": "OpenTelemetry"
+        }
+      },
+      "hosts": {
+        "title": "Host"
+      },
+      "traces": {
+        "title": "Tracce (APM)"
+      },
+      "postgresql": {
+        "title": "PostgreSQL"
+      },
+      "docker": {
+        "title": "Docker"
+      },
+      "aws-cloudwatch": {
+        "title": "AWS CloudWatch",
+        "roles": {
+          "metrics": "Metriche CloudWatch"
+        }
+      },
+      "genai": {
+        "title": "AI (app LLM)"
+      },
+      "github": {
+        "title": "GitHub (Actions)",
+        "roles": {
+          "job_logs": "Log dei job di GitHub Actions"
+        }
+      },
+      "argocd": {
+        "title": "Argo CD"
+      }
+    },
+    "retryCheck": "Riprova la verifica del pacchetto",
+    "countAlerts": "{count} avviso | {count} avvisi",
+    "scope": "Ambito dell'avviso: {value}",
+    "scopeAll": "Tutti i cluster",
+    "scopeSeen": "Tutti i cluster · {count} visualizzati finora: {clusters}",
+    "noPermission": "Non puoi configurare questo pacchetto in questa organizzazione. Chiedi a un amministratore.",
+    "askAdmin": "Chiedi a un amministratore di configurarlo",
+    "busyBy": "{who} sta configurando questo pacchetto in questo momento. Riprova tra un minuto.",
+    "busySomeone": "Qualcun altro sta configurando questo pacchetto in questo momento. Riprova tra un minuto.",
+    "busyYou": "Stai configurando questo pacchetto in un'altra scheda. Riprova tra un minuto.",
+    "startedBy": "{who} ha iniziato a configurare questo pacchetto.",
+    "startedBySomeone": "Qualcun altro ha iniziato a configurare questo pacchetto.",
+    "card": {
+      "dashboards": "{count} dashboard | {count} dashboard"
+    },
+    "manifest": {
+      "leftOut": "{count} elemento escluso | {count} elementi esclusi",
+      "tagEnterprise": "Enterprise",
+      "tagNeedsData": "Richiede dati",
+      "tagHaveIt": "Disponibile",
+      "tagUnavailable": "Non disponibile",
+      "adapted": "Adattato ai tuoi dati"
+    },
+    "installDialog": {
+      "title": "{made} di {total} elementi creati",
+      "attention": "{title} · {count} richiede la tua attenzione | {title} · {count} richiedono la tua attenzione",
+      "failedReason": "Non è stato possibile crearlo. Riprova.",
+      "kindDashboards": "Dashboard",
+      "kindAlerts": "Avvisi",
+      "rowFailed": "Non riuscito · {name}"
+    },
+    "home": {
+      "label": "Pacchetti iniziali",
+      "error": "Impossibile verificare i tuoi dati per i pacchetti",
+      "fromClusters": "da {clusters}",
+      "moreStreams": "+{count} stream | +{count} stream",
+      "moreStreamsLabel": "Altri stream corrispondenti",
+      "interrupted": "Configurazione di {title} interrotta a metà · {made} di {total} completati",
+      "startedBy": "{who} ha iniziato a configurare {title}.",
+      "startedBySomeone": "Qualcun altro ha iniziato a configurare {title}.",
+      "busyBy": "{who} sta configurando {title} in questo momento.",
+      "busySomeone": "Qualcun altro sta configurando {title} in questo momento.",
+      "busyYou": "Stai configurando {title} in un'altra scheda.",
+      "askAdminLine": "I pacchetti iniziali sono adatti ai tuoi dati. Chiedi a un amministratore di aggiungerli.",
+      "noAccessLine": "Non hai accesso ai pacchetti iniziali in questa organizzazione. Chiedi a un amministratore.",
+      "heroTitle": "I dati sono live. Configura dashboard e avvisi già pronti in circa un minuto",
+      "heroLead": "da {count} pacchetto adatto ai tuoi dati | da {count} pacchetti adatti ai tuoi dati",
+      "readyToAdd": "Pronto da aggiungere",
+      "clusterKind": "cluster",
+      "connected": "Connesso",
+      "moreClusters": "+{count} cluster | +{count} cluster",
+      "railClusters": "{count} cluster | {count} cluster",
+      "railCounts": "{clusters} · {streams}",
+      "streamsUses": "Stream usati da questo pacchetto · {count}",
+      "moreStreamsChip": "+{count} altri",
+      "streamTypeLogs": "log",
+      "streamTypeMetrics": "metriche",
+      "streamTypeTraces": "tracce",
+      "reviewSetUp": "Esamina pacchetto",
+      "reviewSetUpLabel": "Esamina il pacchetto {title}",
+      "bestStart": "Il punto di partenza migliore",
+      "cards": {
+        "andMore": "{list} e altri {count}",
+        "panels": "{count} pannello | {count} pannelli",
+        "kubernetes": {
+          "dashboards": {
+            "template": "{title}: {panels} per {clusters}. | {title}: {panels} per {clusters} cluster.",
+            "fallback": "{title}: ogni nodo, pod e workload."
+          },
+          "alerts": {
+            "template": "{alert_names}. Si attivano per ogni cluster ({clusters}). Disattivati finché non li attivi.",
+            "fallback": "{alert_names}. Si attivano per ogni cluster. Disattivati finché non li attivi.",
+            "plain": "Si attivano per ogni cluster. Disattivati finché non li attivi."
+          },
+          "savedViews": {
+            "template": "Eventi Kubernetes: ogni evento in {stream}, a un clic da Log.",
+            "fallback": "Eventi Kubernetes, a un clic da Log."
+          }
+        },
+        "hosts": {
+          "dashboards": {
+            "template": "Metriche host: CPU, memoria e disco per ogni host."
+          },
+          "alerts": {
+            "template": "{alert_names}. Si attivano per ogni host. Disattivati finché non li attivi.",
+            "fallback": "Si attivano per ogni host. Disattivati finché non li attivi."
+          }
+        },
+        "default": {
+          "dashboards": {
+            "template": "{title}: {panels} per i tuoi dati.",
+            "fallback": "{title}, creati per i tuoi stream."
+          },
+          "alerts": {
+            "template": "{alert_names}. Scattano su tutti i tuoi dati corrispondenti. Disattivati finché non li attivi.",
+            "fallback": "Scattano su tutti i tuoi dati corrispondenti. Disattivati finché non li attivi."
+          },
+          "savedViews": {
+            "template": "{stream} nei Log, a portata di clic.",
+            "fallback": "A un clic dai Log."
+          }
+        }
+      },
+      "previewFailed": "Impossibile caricare ciò che configura questo pacchetto. Controllalo e riprova.",
+      "nothingFitsYet": "Nessun elemento di questo pacchetto si adatta ancora ai tuoi dati. I suoi elementi compariranno qui quando arriveranno i loro dati."
+    },
+    "whatGetsCreated": {
+      "subtitle": "Pacchetto starter {title}",
+      "subtitleScoped": "Pacchetto starter {title} · creato per {scope}",
+      "savedIn": "Salvato nella cartella {folder}",
+      "skippedNote": "{count} elemento saltato · quello già esistente viene mantenuto | {count} elementi saltati · quelli già esistenti vengono mantenuti",
+      "nameInUse": "{name} esiste già · il tuo viene mantenuto",
+      "skipped": "Saltato",
+      "notSeenYet": "Non ancora rilevato",
+      "footprint": "Impronta",
+      "reachStarted": "Query in background: ogni avviso avviato segue la propria pianificazione",
+      "reachStartedScoped": "Ambito avvisi: {scope} · Query in background: ogni avviso avviato segue la propria pianificazione",
+      "selectGroup": "Seleziona tutto in {group}",
+      "selectRow": "Seleziona {name}"
+    },
+    "drawer": {
+      "packTitle": "Pacchetto {title}",
+      "view": "Vista Kubernetes",
+      "viewPath": "Infrastruttura › Kubernetes",
+      "dashboard": "Dashboard {title}",
+      "dashboardNote": "Si apre dopo la configurazione",
+      "panelsFit": "{count} pannello si adatta ai tuoi dati. Si apre dopo la configurazione. | {count} pannelli si adattano ai tuoi dati. Si apre dopo la configurazione.",
+      "alerts": "Avvisi, disattivati finché non li attivi",
+      "savedViews": "Viste salvate nei Log",
+      "savedViewsNote": "Condivise con tutti in questa organizzazione",
+      "folder": "Cartella",
+      "folderValue": "{name} (pacchetto starter)",
+      "reach": "Query in background: nessuna per ora",
+      "reachScoped": "Ambito avvisi: {scope} · Query in background: nessuna per ora",
+      "notIncluded": "Non incluso",
+      "reasonAlreadyHave": "{name}: lo hai già",
+      "reasonNoData": "{name}: nessun dato rilevato finora",
+      "reasonUnavailable": "{name}: non disponibile nella Libreria al momento",
+      "reasonNeedsPlan": "{name}: richiede il piano Enterprise",
+      "source": "Dalla Libreria su {host}. Il pacchetto integrato in questa versione funziona offline.",
+      "sourceOffline": "Impossibile raggiungere {host}. Viene usato il pacchetto integrato in questa versione, che funziona offline.",
+      "nothingToCreate": "Hai già tutti gli elementi di questo pacchetto",
+      "openDashboard": "Apri dashboard",
+      "error": "Impossibile caricare ciò che crea questo pacchetto",
+      "reasonNoFlavour": "{name}: non ancora disponibile per i nomi delle tue metriche",
+      "loadingFit": "Verifica degli elementi compatibili con i tuoi dati",
+      "noteForbidden": "{title} · non hai l'accesso per configurare questo pacchetto",
+      "setUp": "Configura",
+      "allExist": "Hai già tutti i {count} elementi di questo pacchetto. Gli avvisi esistenti mantengono le proprie impostazioni.",
+      "continue": "Continua",
+      "setUpCount": "Configura {count} elemento | Configura {count} elementi",
+      "ordinaryNote": "Aggiunge dashboard, avvisi e viste standard, elencati nella pagina del pacchetto. Modificali o eliminali nelle rispettive pagine.",
+      "alertsMetaLine": "{count} · {severity}"
+    },
+    "progress": {
+      "title": "Configurazione del monitoraggio di {title}",
+      "summary": "{made} di {total} creati",
+      "created": "Creato",
+      "creating": "Creazione",
+      "waiting": "In attesa",
+      "rowAlerts": "Avvisi {made} di {total}",
+      "rowViews": "Viste salvate {made} di {total}",
+      "rowDashboards": "Dashboard {made} di {total}",
+      "retry": "Riprova {count} elemento | Riprova {count} elementi",
+      "finish": "Termina",
+      "interrupted": "Configurazione interrotta · {made} di {total} completati",
+      "installError": "La configurazione non è terminata. Riprova.",
+      "comeBack": "{made} di {total} creati · puoi chiudere questa finestra e continuare a lavorare. La trovi di nuovo in Starter packs nell'intestazione.",
+      "alertsOnTo": "Creazione · attivo, invio a {destination}",
+      "emailMe": "Inviami un'email ({email})",
+      "creatingOn": "Creazione · attivo"
+    },
+    "severity": {
+      "critical": "Critico",
+      "warning": "Attenzione",
+      "info": "Info"
+    },
+    "adapted": {
+      "someField": "Un campo",
+      "flavour": "Usa la versione {name}",
+      "change": "Cambia",
+      "streams": "Stream",
+      "fields": "Campi",
+      "version": "Versione",
+      "streamCount": "{count} stream | {count} stream",
+      "fieldCount": "{count} campo | {count} campi",
+      "matchedBoth": "{streams} e {fields} associati ai tuoi dati",
+      "matchedOne": "{what} associato ai tuoi dati",
+      "needsChoiceCount": "{count} richiede una scelta | {count} richiedono una scelta",
+      "notFoundCount": "{count} non trovati",
+      "matchedCount": "{count} associati",
+      "whichStream": "Quale stream è {what}?",
+      "lookRight": "{count} sembra corretto | {count} sembrano corretti",
+      "noneFound": "Nessun {what} trovato",
+      "showMore": "Mostra altri {count}",
+      "needsChoice": "Richiede una scelta",
+      "severalMatch": "{count} stream sembrano {what}",
+      "oneMatch": "{stream} sembra {what}",
+      "sharedAsk": "Quali record sono {what}?",
+      "choose": "Scegli",
+      "dialogFields": "{matched} di {total} campi",
+      "dialogUse": "Usa {stream}",
+      "dialogUseAll": "Usa tutti i {count}",
+      "dialogUseChecked": "Usa questi {count}",
+      "dialogAllNote": "Tutti: la dashboard ottiene un selettore di stream e ogni avviso che legge questo viene configurato una volta per stream.",
+      "dialogPickFive": "Scegli fino a {count} stream.",
+      "dialogPickStream": "Scegli lo stream",
+      "dialogPickPlaceholder": "Scegli uno stream",
+      "dialogFiltersOn": "Legge da {stream}, solo i record in cui {field} è {value}",
+      "dialogNoValues": "Nessun valore trovato per questo campo nelle ultime 24 ore.",
+      "dialogSend": "Oppure inviali a {stream}: imposta questa intestazione nel tuo collector",
+      "dialogFieldTitle": "Scegli il campo per {what}",
+      "dialogFieldLabel": "Campo in {stream}",
+      "values": "Visti: {values}",
+      "or": "oppure",
+      "filterTitle": "Aggiungi un filtro in modo che il pack legga solo {what}",
+      "showFewer": "Mostra meno"
+    },
+    "matchCheck": {
+      "checked": "Verificato {when}",
+      "checkedAt": "Verificato {time} (ora locale)",
+      "justNow": "adesso",
+      "minutesAgo": "{count} min fa",
+      "hoursAgo": "{count} h fa",
+      "daysAgo": "{count} g fa"
+    },
+    "headerChip": {
+      "label": "Pack iniziali",
+      "ariaLabel": "Pack iniziali, {count} si adatta ai tuoi dati | Pack iniziali, {count} si adattano ai tuoi dati",
+      "progress": "{made} di {total}",
+      "ariaLabelRunning": "Pack iniziali, configurazione di {made} su {total}"
+    },
+    "guide": {
+      "rowSavedViews": "{count} vista salvata | {count} viste salvate"
+    },
+    "stepper": {
+      "content": "Scegli i contenuti",
+      "setup": "Configurazione",
+      "settingUp": "Configurazione in corso…",
+      "interrupted": "Interrotto",
+      "ready": "Pronto",
+      "noteRunning": "Configurazione · {made} di {total} creati",
+      "noteAlertsOn": "{made} di {total} creati · {count} avviso attivo | {made} di {total} creati · {count} avvisi attivi",
+      "noteAlertsOff": "{made} di {total} creati · avvisi disattivati",
+      "noteAlreadyHere": "{made} di {total} creati · {count} già presenti"
+    },
+    "alertStep": {
+      "turnOn": "Attiva {count} avviso del pack | Attiva {count} avvisi del pack",
+      "sendTo": "Invia a",
+      "sendToEmail": "Invia a: {icon} Inviami un'email — {email}",
+      "emailCreateNote": "Nessuna destinazione in questa organizzazione. La configurazione aggiunge una destinazione email per te (o ne riutilizza una che invia solo a te).",
+      "noDestination": "Nessuna destinazione. Aggiungine una in Avvisi → Destinazioni.",
+      "destinationsFailed": "Impossibile caricare le destinazioni, quindi Invia a è disattivato. Gli avvisi possono riceverne una in seguito in Avvisi → Destinazioni.",
+      "destinations": "{count} destinazione in questa organizzazione | {count} destinazioni in questa organizzazione",
+      "chooseDestination": "Scegli una destinazione",
+      "pickDestination": "Scegli una destinazione per Invia a, oppure deselezionalo"
+    },
+    "ready": {
+      "title": "Il monitoraggio di {title} è pronto",
+      "emailFailed": "Non è stato possibile creare la tua destinazione email, quindi gli avvisi sono stati aggiunti disattivati.",
+      "emailForbidden": "Non puoi aggiungere destinazioni di avvisi in questa organizzazione, quindi la tua destinazione email non è stata creata e gli avvisi sono stati aggiunti disattivati."
+    },
+    "popup": {
+      "title": "Pack iniziali",
+      "subtitle": "{count} pack si adatta ai dati che già invii | {count} pack si adattano ai dati che già invii",
+      "subtitleAllSetUp": "Tutti i pack che si adattano ai tuoi dati sono configurati",
+      "subtitleNone": "Nessun pack corrisponde ancora",
+      "items": "{count} elemento | {count} elementi",
+      "setUpAgo": "Configurato {when}",
+      "stopped": "Configurazione interrotta a metà",
+      "whatGetsCreated": "Cosa viene creato",
+      "tileDashboards": "{count} Dashboard | {count} Dashboard",
+      "tileAlerts": "{count} Avviso | {count} Avvisi",
+      "tileSavedViews": "{count} Vista salvata | {count} Viste salvate",
+      "noneDashboards": "Dashboard",
+      "noneAlerts": "Avvisi",
+      "noneSavedViews": "Viste salvate",
+      "noneInPack": "Nessuno in questo pacchetto",
+      "sevCritical": "{count} critici",
+      "sevWarning": "{count} avvisi",
+      "sevInfo": "{count} info",
+      "chooseNext": "Scegli quali elementi creare nel passaggio successivo",
+      "reviewSetUp": "Rivedi il pacchetto",
+      "viewPack": "Visualizza pacchetto",
+      "checkAgain": "Controlla di nuovo",
+      "checkFailed": "Impossibile controllare. Riprova",
+      "emptyTitle": "Nessun pacchetto corrisponde ancora ai tuoi dati",
+      "emptyText": "I pacchetti compaiono quando OpenObserve rileva dati da un'origine che conosce, come Kubernetes, host, Docker, PostgreSQL o AWS. Invia dati, poi controlla di nuovo.",
+      "back": "Indietro",
+      "backToPacks": "Torna ai pacchetti",
+      "keepsGoing": "Puoi chiudere questa finestra. La configurazione continua."
+    },
+    "viewPack": {
+      "open": "Apri",
+      "openLabel": "Apri {name}",
+      "dashboard": "Dashboard",
+      "dashboards": "Dashboard",
+      "dashboardsMeta": "{count} dashboard | {count} dashboard",
+      "alerts": "Avvisi",
+      "alertsMeta": "{count} · {on} attivi · {silent} silenziati",
+      "alertsMetaFailed": "{count} · {on} attivi · {silent} silenziati · {failed} non creati",
+      "savedView": "Vista salvata · condivisa con tutti in questa organizzazione",
+      "savedViews": "Viste salvate",
+      "savedViewsMeta": "{count} vista salvata · condivisa con tutti in questa organizzazione | {count} viste salvate · condivise con tutti in questa organizzazione",
+      "on": "Attivo",
+      "silent": "Silenziato",
+      "notCreated": "Non creato",
+      "showMore": "Mostra altri {count}",
+      "showLess": "Mostra meno",
+      "ordinary": "Questi sono normali avvisi, dashboard e viste. Puoi modificarli o eliminarli nelle rispettive pagine.",
+      "setUpByYou": "Configurato da te {when}",
+      "setUpBy": "Configurato da {who} {when}",
+      "setUpWhen": "Configurato {when}",
+      "partialTitle": "Il monitoraggio di {title} è configurato, {count} elemento non è stato creato | Il monitoraggio di {title} è configurato, {count} elementi non sono stati creati",
+      "partialNote": "Il resto è pronto. Riprova un elemento qui sotto oppure riprovali tutti.",
+      "partialSubtitle": "{made} di {total} creati · {failed} non creati"
+    },
+    "offer": {
+      "title": "Pacchetti iniziali per i tuoi dati",
+      "fitCount": "{count} si adatta ai tuoi stream | {count} si adattano ai tuoi stream",
+      "packsFit": "{packs} si adatta ai tuoi dati | {packs} si adattano ai tuoi dati",
+      "totalItems": "{count} dashboard, avviso o vista salvata in totale | {count} dashboard, avvisi e viste salvate in totale",
+      "askWhichFit": "Chiedi quali si adattano meglio",
+      "checking": "Verifica dei tuoi dati per i pacchetti iniziali…",
+      "readyWhenYouAre": "Pronto quando vuoi",
+      "question": "Quali pacchetti iniziali si adattano ai miei dati e cosa creerà ciascuno?",
+      "chipShort": "Pacchetti iniziali"
+    }
   },
   "alert_library": {
     "header": "Libreria di avvisi",
@@ -17264,6 +17713,7 @@
       "actionUnavailable": "Non ancora disponibile in modalità SQL",
       "drillDownDisabled": "Il drill down non è disponibile in modalità SQL",
       "putConditionInWhere": "In modalità SQL, inserisci la condizione nella clausola WHERE",
+      "oneStatement": "È possibile eseguire una sola istruzione. Rimuovi il testo dopo il punto e virgola.",
       "rowsCount": "{count} riga | {count} righe",
       "histogramLossWarning": "Questa forma di query può perdere span tra le partizioni temporali",
       "openInSpans": "Apri nella vista Span",
@@ -17838,6 +18288,7 @@
       "changeStreamMessage": "Questo aggiornerà anche lo stream nella scheda Tracce/Span e reimposterà la query esistente.",
       "errorGettingFunctions": "Errore durante il recupero delle funzioni",
       "errorPullingIndex": "Errore durante il recupero dell'indice per l'organizzazione selezionata{message}",
+      "linkQueryUnreadable": "Impossibile leggere la query in questo link",
       "errorGettingStreams": "Errore durante il recupero degli stream",
       "errorLoadingStreams": "Errore durante il caricamento degli stream",
       "errorConstructingQuery": "Si è verificato un errore durante la costruzione della query di ricerca.",
@@ -18530,7 +18981,16 @@
     "panelTimeSeriesFor": "Serie temporali per {stream}",
     "panelTimeSeriesForWithType": "Serie temporali per {stream} ({type})",
     "logsPanelTitle": "Log - {stream}",
-    "logsPanelDescription": "Log correlati per il servizio {service}"
+    "logsPanelDescription": "Log correlati per il servizio {service}",
+    "noDataInScope": "Nessun dato in questo ambito",
+    "noDataInScopeReason": "Nessuna riga corrisponde a questi filtri in questo intervallo di tempo.",
+    "droppedCount": "+{count} escluso | +{count} esclusi",
+    "droppedTitle": "Non usati come filtri",
+    "droppedNoRows": "Nessuna riga con {value}",
+    "droppedNoField": "Campo non presente in questi stream",
+    "allNoDataTitle": "Nessuna metrica ha dati in questo ambito",
+    "allNoDataScope": "{scope}, {window}",
+    "allNoDataAction": "Mostra metriche senza dati"
   },
   "search_scheduler_job": {
     "title": "Cerca Job Scheduler",
@@ -20596,6 +21056,13 @@
       "sampleExpected": "Output atteso",
       "fromTrace": "Dallo span della traccia {id}",
       "openInPlaygroundFailed": "Impossibile aprire questo span nel Playground."
+    },
+    "largeStream": {
+      "notice": "{stream}: circa {size} in questo intervallo, nessun filtro agente. Potrebbe richiedere minuti.",
+      "pickAgent": "Scegli un agente",
+      "addFilter": "Aggiungi un filtro",
+      "runAnyway": "Esegui comunque",
+      "notRun": "Non eseguito"
     }
   },
   "onlineEvals": {
@@ -21893,7 +22360,10 @@
       "excludeFromQuery": "Escludi",
       "createAlertAction": "Crea avviso",
       "noMatchTerms": "Questo pattern non ha testo distintivo su cui filtrare.",
-      "noDistinctTextTooltip": "Ogni parte di testo fisso di questo pattern compare anche in un altro pattern, quindi un filtro corrisponderebbe anche ai loro log.",
+      "noDistinctTextTooltip": "Il testo di questo pattern compare anche nei log di un altro pattern, spesso lo stesso messaggio a un livello di log diverso, quindi un filtro non può contarlo da solo.",
+      "volumeUnsupported": "Il volume non è disponibile per le ricerche che usano WITH, JOIN, UNION, un alias di tabella o una sottoquery.",
+      "volumeFailedRetry": "Impossibile caricare il volume. Il server potrebbe essere occupato, riprova.",
+      "volumeFailed": "Impossibile caricare il volume di questo pattern.",
       "noStreamSelected": "Nessuno stream selezionato. Seleziona uno stream prima di creare un avviso.",
       "alertBroadMatch": "Questo pattern non ha testo costante distintivo — la query dell'avviso corrisponderà ampiamente. Considera di aggiungere filtri manuali."
     },
@@ -24224,6 +24694,8 @@
       "recordsPerPage": "Record per pagina"
     },
     "select": {
+      "addToSelection": "Aggiungi alla selezione",
+      "removeFromSelection": "Rimuovi dalla selezione",
       "more": "altro",
       "clearSelection": "Cancella selezione",
       "toggleAllOptions": "Attiva/disattiva tutte le opzioni",
@@ -34658,6 +35130,464 @@
     "fixedToNow": "Termina ora, non si sposta",
     "gateOrder": "L'inizio deve precedere la fine.",
     "gateInvalid": "Intervallo non valido."
+  },
+  "autoresolve": {
+    "title": "AutoResolve",
+    "runTitle": "Esecuzione AutoResolve",
+    "runNotFound": "Questa esecuzione non è stata trovata",
+    "runNotFoundHint": "Potrebbe essere stata rimossa oppure il link potrebbe essere errato.",
+    "runForbidden": "Non hai accesso a questa esecuzione",
+    "namesMore": "{count} in più | {count} in più",
+    "mcp": {
+      "count": "{count} MCP | {count} MCP",
+      "the": "l'MCP {names} | gli MCP {names}",
+      "theDescribed": "l'MCP {name} ({description})",
+      "described": "{name} ({description})"
+    },
+    "stage": {
+      "investigate": "Analizza",
+      "ask": "Chiedi",
+      "proceed": "Procedi",
+      "check": "Verifica",
+      "outcome": "Esito"
+    },
+    "state": {
+      "investigating": "In analisi",
+      "waitingApproval": "In attesa di approvazione",
+      "proceeding": "In corso",
+      "checking": "Verifica in corso",
+      "worked": "Ha funzionato",
+      "noChange": "Nessuna modifica",
+      "cantFix": "Impossibile risolvere con questi MCP",
+      "notNeeded": "Non più necessario",
+      "worse": "Peggiorato",
+      "declined": "Rifiutato",
+      "lapsed": "Scaduto",
+      "stepFailed": "Fase non riuscita",
+      "outcomeUnknown": "Esito sconosciuto",
+      "failed": "Non riuscito",
+      "proposed": "Proposto",
+      "approved": "Approvato",
+      "running": "In esecuzione",
+      "done": "Completato",
+      "held": "In sospeso",
+      "notRun": "Non eseguito",
+      "superseded": "Sostituito"
+    },
+    "subtitle": "Scrivi cosa vuoi che venga fatto. Analizza, chiede prima di qualsiasi modifica, procede e verifica.",
+    "tabs": {
+      "home": "Home",
+      "runs": "Esecuzioni",
+      "saved": "Salvati"
+    },
+    "home": {
+      "examplesTitle": "Prova uno di questi",
+      "examples": {
+        "checkout": "Scopri perché il servizio checkout restituisce errori 5xx e correggilo",
+        "payment": "Quali modifiche recenti hanno interessato il servizio di pagamento?",
+        "ingestion": "Perché il ritardo di ingestione è aumentato nell'ultima ora?"
+      },
+      "startFailed": "Impossibile avviare l'esecuzione. Riprova."
+    },
+    "goalBox": {
+      "heading": "Cosa bisogna fare?",
+      "placeholder": "Descrivi il risultato desiderato, ad esempio: scopri perché un servizio sta fallendo e risolvilo",
+      "productData": "Dati di {product}",
+      "canUse": "{mcps} e {data} | {mcps} e {data}",
+      "start": "Avvia",
+      "asksFirst": "Può esaminare liberamente. Chiede il tuo consenso prima di modificare qualsiasi cosa.",
+      "addConnection": "Aggiungi un MCP",
+      "connectionsLabel": "MCP che questa esecuzione può usare"
+    },
+    "connectionPicker": {
+      "chooseOne": "Scegli almeno un MCP.",
+      "upTo": "Fino a {mcps}",
+      "noneYouCanUse": "Nessun MCP utilizzabile. Chiedi a un amministratore l'accesso in IAM › Ruoli.",
+      "noneYet": "Questa organizzazione non ha ancora MCP. Aggiungine uno prima in Impostazioni › Strumenti AI."
+    },
+    "runs": {
+      "regionNote": "Le esecuzioni e gli AutoResolve salvati appartengono alla regione in cui sono stati creati.",
+      "recent": "Esecuzioni recenti",
+      "viewAll": "Visualizza tutte le esecuzioni",
+      "search": "Cerca obiettivi",
+      "stateGroup": {
+        "live": "Live",
+        "waiting": "In attesa",
+        "ended": "Terminate"
+      },
+      "startedBy": "Avviato da",
+      "anyone": "Chiunque",
+      "me": "Io",
+      "connection": "MCP",
+      "column": {
+        "lastRun": "Ultima esecuzione",
+        "goal": "Obiettivo",
+        "state": "Stato",
+        "startedBy": "Avviato da",
+        "connections": "MCP",
+        "took": "Durata"
+      },
+      "tookSoFar": "{time} finora"
+    },
+    "orgAdmins": "Amministratori dell'organizzazione",
+    "approvers": {
+      "roles": "ruolo {names} | ruoli {names}",
+      "groups": "gruppo {names} | gruppi {names}",
+      "separator": "; "
+    },
+    "connection": {
+      "removeConnection": "Rimuovi {name}",
+      "removedChip": "{name} (rimosso)",
+      "moreRemoved": "e {count} altro rimosso | e altri {count} rimossi",
+      "writeCredential": "Credenziale per le modifiche approvate (facoltativa)",
+      "writeCredentialHelp": "Usata solo per i passaggi approvati da una persona. Se vuota, i passaggi approvati usano gli header dell'MCP indicati sopra.",
+      "writeValueSet": "Impostato. Digita un nuovo valore per sostituirlo.",
+      "writeValueRequired": "Inserisci un valore",
+      "addWriteHeader": "Aggiungi header credenziale",
+      "draftWriteHeader": "Intestazione della modifica approvata {name}"
+    },
+    "duration": {
+      "minutesSeconds": "{minutes} min {seconds} s"
+    },
+    "run": {
+      "reconnecting": "Riconnessione…",
+      "working": "In esecuzione…",
+      "investigating": "Analisi in corso",
+      "investigatingNote": "Le chiamate di sola lettura passano direttamente. L'esecuzione chiede il tuo consenso prima della prima modifica.",
+      "investigated": "Analizzato",
+      "investigatedMeta": "{count} chiamata, {duration} | {count} chiamate, {duration}",
+      "investigatedWithEvidence": "{calls} · {cited}",
+      "steps": "Passaggi",
+      "passCorrected": "Corretto da {name} alle {time}",
+      "passNotFixed": "Contrassegnato come non risolto da {name} alle {time}",
+      "passPlannedAgain": "Pianificato di nuovo alle {time}",
+      "calls": "Chiamate",
+      "approvedBy": "Approvato da {name} alle {time}",
+      "stepCount": "{count} passaggio | {count} passaggi",
+      "stepLabel": "passaggio {seq}",
+      "proceedingNote": "Passano solo le chiamate approvate, in ordine, una sola volta ciascuna. Qualsiasi altra modifica mette in pausa l'esecuzione e chiede di nuovo.",
+      "checking": "Verifica del risultato da {elapsed}",
+      "checkingAgain": "Nuova verifica del risultato da {elapsed}",
+      "investigatingFor": "Analisi in corso da {elapsed}",
+      "proceedingFor": "Esecuzione in corso da {elapsed}",
+      "silent": "Il modello AI non risponde da {quiet}. Riproverà o si fermerà alle {time}.",
+      "silentOn": "Il modello AI non risponde da {quiet}. Riproverà o si fermerà il {time}.",
+      "revertHint": "Proporre un ripristino richiede nuovamente l'approvazione prima di qualsiasi modifica.",
+      "raiseRevert": "Proponi un ripristino",
+      "revertNote": "Il controllo indica un peggioramento. Proponi una modifica che annulli i passaggi approvati.",
+      "planChanged": "Il piano è cambiato; controllalo di nuovo",
+      "approveFailed": "Impossibile salvare l'approvazione. Riprova.",
+      "declineFailed": "Impossibile rifiutare la richiesta. Riprova.",
+      "replanFailed": "Impossibile richiedere un nuovo piano. Riprova.",
+      "notice": {
+        "stepFailed": "Il passaggio {step} non è riuscito. Eseguiti: {ran}. Non eseguiti: {notRun}.",
+        "noSteps": "nessuno",
+        "outcomeUnknown": "Un passaggio è stato inviato ma non è arrivata alcuna risposta. Non verrà ritentato.",
+        "failed": "L'esecuzione non è riuscita e si è fermata.",
+        "failedWith": "L'esecuzione non è riuscita e si è fermata. {reason}",
+        "stepFailedWith": "{reason} Eseguiti: {ran}. Non eseguiti: {notRun}.",
+        "stepFailedAlone": "Il passaggio {step} non è riuscito.",
+        "outcomeUnknownWith": "Un passaggio è stato inviato ma non è arrivata alcuna risposta. Non verrà ritentato. {reason}",
+        "held": "L'esecuzione è in pausa: ha provato a effettuare una chiamata non approvata, quindi la chiamata è stata bloccata."
+      },
+      "outcome": {
+        "checkedAt": "Verificato alle {time}",
+        "endedAt": "Terminato alle {time}",
+        "error": "L'esecuzione ha segnalato un errore: {reason}"
+      },
+      "timeline": {
+        "title": "Cronologia",
+        "planned": "L'agente ha proposto un piano",
+        "optionBand": "{title} ({band})",
+        "correctionOn": "Correzione inviata da {name} su {option}: {kind}",
+        "notFixedOn": "{option} non l'ha risolto: {note}",
+        "attemptEnded": "Terminato: {result}"
+      },
+      "evidence": {
+        "started": "Avviato da {name}",
+        "approved": "{name} ha approvato {option}",
+        "approvedPlan": "{name} ha approvato il piano",
+        "stepSent": "Passo {seq} inviato: {tool}",
+        "stepDone": "Passo {seq} completato: {tool}",
+        "stepDoneWith": "Passo {seq} completato: {detail}",
+        "stepFailed": "Passo {seq} non riuscito: {tool}",
+        "stepFailedWith": "Passo {seq} non riuscito: {detail}",
+        "span": "da {from} a {to}",
+        "ended": "Esecuzione terminata",
+        "correction": "Correzione inviata da {name}: {kind}",
+        "planAgain": "Nuovo piano richiesto da {name}",
+        "notFixedNote": "Non risolto: {note}",
+        "remembered": "{time} · Memorizzato per le esecuzioni future",
+        "connectionAdded": "{name} ha aggiunto {mcp} a questo AutoResolve e ha chiesto un nuovo piano",
+        "connectionAddedRun": "{name} ha aggiunto {mcp} a questa esecuzione e ha chiesto un nuovo piano",
+        "triggerOff": "Il trigger dell'avviso è disattivato finché qualcuno non lo approva di nuovo.",
+        "planningAgain": "Nuova pianificazione in corso",
+        "markedFixed": "Contrassegnato come risolto da {name}"
+      },
+      "facts": {
+        "title": "Questa esecuzione",
+        "startedBy": "Avviata da",
+        "started": "Avviata",
+        "canUse": "Può usare",
+        "canApprove": "Può approvare",
+        "option": "Opzione",
+        "approval": "Approvazione",
+        "check": "Verifica",
+        "outcome": "Esito",
+        "notChosen": "Non ancora scelto",
+        "noneChosen": "Nessuno scelto",
+        "notAsked": "Non ancora chiesto",
+        "notAskedEnded": "Non chiesto",
+        "correctedNotApproved": "Corretto, mai approvato",
+        "waitingForYou": "In attesa di te. Scade alle {time}",
+        "waitingForYouOn": "In attesa di te. Scade {time}",
+        "waitingFor": "In attesa di {names}. Scade alle {time}",
+        "waitingForOn": "In attesa di {names}. Scade {time}",
+        "lapsedAt": "Scaduto alle {time}",
+        "lapsedOn": "Scaduto {time}",
+        "checkNotRun": "Non ancora eseguito",
+        "checkRunning": "In corso",
+        "checkMet": "Soddisfatta",
+        "checkNotMet": "Non soddisfatta",
+        "checkDidNotRun": "Non eseguito",
+        "notKnown": "Non ancora noto",
+        "evidenceNote": "Ogni chiamata viene conservata come prova, con i suoi argomenti e il risultato.",
+        "notInAutoResolve": "Non in questo AutoResolve: {mcps}"
+      }
+    },
+    "approval": {
+      "optionsLabel": "Opzioni",
+      "recommended": "Consigliato",
+      "ruledOut": "Escluso: {list}",
+      "evidenceSummary": "{count} lettura citata, {decisive} decisiva | {count} letture citate, {decisive} decisive",
+      "unverified": "{count} citazione non verificata | {count} citazioni non verificate",
+      "viewEvidence": "Visualizza le prove",
+      "stepSummary": "{count} passaggio tramite {mcps} | {count} passaggi tramite {mcps}",
+      "omitted": "{count} altra opzione è stata omessa: {reason} | {count} altre opzioni sono state omesse: {reason}",
+      "omittedNoReason": "{count} altra opzione è stata omessa. | {count} altre opzioni sono state omesse.",
+      "missingCapability": "Nessuno degli MCP di questa esecuzione può farlo: {capability}",
+      "inFull": "{title} per intero",
+      "changes": "Approvazione delle modifiche a {mcps}.",
+      "canApprove": "Possono approvare: {names}",
+      "lapsesAt": "Scade alle {time}",
+      "lapsesOn": "Scade il {time}",
+      "decline": "Rifiuta",
+      "askDifferent": "Chiedi un piano diverso",
+      "approve": "Approva e procedi",
+      "noteLabel": "Cosa dovrebbe fare diversamente il nuovo piano?",
+      "notePlaceholder": "Ad esempio: mantenere la modifica in una pull request",
+      "sendNote": "Chiedi un nuovo piano",
+      "cannotApprove": "Non puoi approvare modifiche tramite {mcps}. Possono approvare: {approvers}.",
+      "connectionRemoved": "{mcps} è stato rimosso dopo la creazione di questo piano, quindi questa opzione non può essere approvata. | {mcps} sono stati rimossi dopo la creazione di questo piano, quindi questa opzione non può essere approvata.",
+      "connectionRemovedOther": "{mcps} è stato rimosso dopo la creazione di questo piano, quindi questa opzione non può essere approvata. Scegli un'altra opzione o chiedi un piano diverso. | {mcps} sono stati rimossi dopo la creazione di questo piano, quindi questa opzione non può essere approvata. Scegli un'altra opzione o chiedi un piano diverso.",
+      "aRemovedConnection": "Un MCP di questa opzione",
+      "removedNote": "Crea un piano che non utilizzi {mcps}; è stato rimosso. | Crea un piano che non utilizzi {mcps}; sono stati rimossi.",
+      "lapsedAt": "Questa richiesta è scaduta alle {time}.",
+      "lapsedOn": "Questa richiesta è scaduta il {time}.",
+      "lapsed": "Questa richiesta è scaduta.",
+      "lapsedBody": "Nessuno l'ha approvata in tempo, quindi non è stato modificato nulla. La risorsa di destinazione potrebbe essere cambiata nel frattempo; ricomincia per ottenere un piano aggiornato.",
+      "startAgain": "Ricomincia",
+      "startAgainFailed": "Non è stato possibile avviare di nuovo l'esecuzione. Riprova.",
+      "connectionsGone": "L'MCP utilizzato da questa esecuzione è stato rimosso. | Gli MCP utilizzati da questa esecuzione sono stati rimossi.",
+      "chooseConnections": "Scegli gli MCP",
+      "heldCall": "{tool} tramite {mcp}",
+      "changedSincePlan": "Un'altra esecuzione ha modificato {mcps} dopo la creazione di questo piano. Verifica che la modifica sia ancora necessaria prima di approvare. | {count} altre esecuzioni hanno modificato {mcps} dopo la creazione di questo piano. Verifica che la modifica sia ancora necessaria prima di approvare.",
+      "viewChangedRun": "Visualizza quell'esecuzione | Visualizza l'esecuzione più recente",
+      "heldWhilePlanning": "Durante l'analisi ha provato una modifica, quindi quella chiamata è stata trattenuta e non eseguita: {tools}. | Durante l'analisi ha provato {count} modifiche, quindi quelle chiamate sono state trattenute e non eseguite: {tools}.",
+      "declined": "Questa richiesta è stata rifiutata. Non è stato modificato nulla.",
+      "correctPlan": "Correggi questo piano",
+      "partialFix": "Correzione parziale",
+      "partialFixLeaves": "Lascia da fare: {text}"
+    },
+    "step": {
+      "runningFor": "In esecuzione da {elapsed}",
+      "reason": "Motivazione dell'agente",
+      "arguments": "Argomenti",
+      "preview": "Anteprima",
+      "dryRunAfter": "La prova a vuoto viene eseguita dopo l'approvazione; l'esecuzione si interrompe se fallisce.",
+      "result": "Risultato",
+      "error": "Errore",
+      "held": "Non presente nel piano approvato",
+      "showAll": "Mostra tutti gli argomenti",
+      "showFullResult": "Mostra il risultato completo",
+      "showLess": "Mostra meno",
+      "refChip": "{arg} dal passaggio {step}",
+      "refNote": "Compilato dal sistema in base al risultato della fase {steps}, non dall'agente. | Compilato dal sistema in base ai risultati delle fasi {steps}, non dall'agente."
+    },
+    "savedTitle": "AutoResolve salvato",
+    "saved": {
+      "back": "AutoResolve salvati",
+      "newTitle": "Salva come AutoResolve",
+      "saveAsAutoResolve": "Salva come AutoResolve",
+      "runNow": "Esegui ora",
+      "deleteTitle": "Eliminare questo AutoResolve?",
+      "deleteMessage": "Il suo trigger si interrompe e non può più essere eseguito. Le esecuzioni precedenti restano.",
+      "deleted": "AutoResolve eliminato",
+      "deleteFailed": "AutoResolve non è stato eliminato. Riprova.",
+      "runFailed": "Non è stato possibile avviare AutoResolve. Riprova.",
+      "saveFailed": "AutoResolve non è stato salvato. Riprova.",
+      "notFoundHint": "Potrebbe essere stato eliminato.",
+      "runNotLoaded": "Impossibile caricare l'esecuzione da salvare",
+      "field": {
+        "goal": "Obiettivo",
+        "connections": "MCP",
+        "runsWhen": "Eseguito quando",
+        "trigger": "Trigger",
+        "approval": "Approvazione",
+        "savedBy": "Salvato da"
+      },
+      "kind": {
+        "person": "Una persona lo avvia",
+        "alert": "Un avviso si attiva",
+        "incident": "Un incidente si apre"
+      },
+      "runsWhenAlert": "Un avviso si attiva: {alert}",
+      "runsWhenIncident": "Un incidente si apre da {alert}",
+      "runsWhenAlertGone": "Un avviso si attiva, ma l'avviso associato è stato eliminato",
+      "runsWhenIncidentGone": "Un incidente si apre, ma l'avviso associato è stato eliminato",
+      "triggerSwitch": "Avvia le esecuzioni da questo trigger",
+      "triggerApproved": "Approvato da {name} il {time}",
+      "paused": "In pausa fino a nuova approvazione: una modifica ha disattivato questo trigger. Riattivandolo, lo approvi a tuo nome.",
+      "approval": "Approvazioni richieste nel canale {slack}.",
+      "savedBy": "{name} il {time}",
+      "openSourceRun": "Apri l'esecuzione da cui è stato salvato",
+      "regionNotice": "Questa regione non gestisce avvisi e incidenti, quindi questo trigger non si attiverà qui.",
+      "connectionsRemoved": "{mcps} è stato rimosso. Rimuovilo da questo AutoResolve o aggiungilo di nuovo. | {mcps} sono stati rimossi. Rimuovili da questo AutoResolve o aggiungili di nuovo.",
+      "slackUnavailable": "L'approvazione tramite Slack non è disponibile in questa distribuzione, quindi i trigger di avvisi e incidenti non possono essere attivati.",
+      "slackUnavailableOn": "L'approvazione tramite Slack non è disponibile in questa distribuzione, quindi le esecuzioni di questo trigger non possono essere approvate in Slack. Disattivalo o approvale nell'interfaccia.",
+      "lastRuns": "Ultime esecuzioni",
+      "lastRunsMore": "Visualizzazione delle {shown} esecuzioni più recenti su {total}.",
+      "lastRunsEmpty": "Le esecuzioni di questo AutoResolve compaiono qui, indipendentemente dal fatto che siano state avviate da una persona o dal suo trigger.",
+      "triggerState": {
+        "on": "Attivo",
+        "off": "Disattivato",
+        "paused": "In pausa fino a nuova approvazione"
+      },
+      "form": {
+        "name": "Nome",
+        "goal": "Obiettivo",
+        "connections": "MCP",
+        "connectionsHelp": "Le sue esecuzioni possono usare solo questi MCP.",
+        "connectionsPlaceholder": "Aggiungi MCP",
+        "connectionsNotFilled": "Questa esecuzione ha usato {mcps}, che è stato rimosso, quindi non è compilato. | Questa esecuzione ha usato {mcps}, che sono stati rimossi, quindi non sono compilati.",
+        "runsWhen": "Eseguito quando",
+        "alert": "Avviso",
+        "incidentAlert": "Avviso che apre l'incidente",
+        "alertPlaceholder": "Scegli un avviso",
+        "alertGone": "Avviso eliminato",
+        "alertsForbidden": "Non hai accesso agli avvisi, quindi non è possibile elencarne nessuno qui.",
+        "alertsFailed": "Impossibile caricare gli avvisi. Riapri questo modulo per riprovare.",
+        "connectionsFailed": "Impossibile caricare gli MCP. Riapri questo modulo per riprovare.",
+        "alertsNone": "Questa organizzazione non ha ancora avvisi. Creane uno in Avvisi prima.",
+        "createTriggerHelp": "Il salvataggio attiva questo trigger. Ogni esecuzione richiede un'approvazione nel canale {slack} per le approvazioni.",
+        "editPausesHelp": "Modificare l'obiettivo, gli MCP o il trigger disattiva il trigger finché qualcuno che può approvare non lo riattiva.",
+        "nameRequired": "Inserisci un nome.",
+        "goalRequired": "Inserisci un obiettivo.",
+        "tooLong": "Usa al massimo {max} caratteri.",
+        "alertRequired": "Scegli un avviso.",
+        "save": "Salva AutoResolve",
+        "saveChanges": "Salva modifiche"
+      },
+      "list": {
+        "search": "Cerca AutoResolve salvati",
+        "column": {
+          "name": "Nome",
+          "runsWhen": "Si esegue quando",
+          "trigger": "Trigger",
+          "connections": "MCP",
+          "savedBy": "Salvato da",
+          "updated": "Aggiornato"
+        }
+      },
+      "loadFailed": "Impossibile caricare l'AutoResolve"
+    },
+    "andMore": "e {count} in più | e {count} in più",
+    "correction": {
+      "title": "Cosa non va in questo piano?",
+      "kindsLabel": "Cosa non va",
+      "kind": {
+        "wrongCause": "Causa errata",
+        "wrongFix": "Correzione errata",
+        "outOfScope": "Va oltre questo AutoResolve",
+        "notFixed": "Non ha risolto"
+      },
+      "help": {
+        "none": "Scegli cosa non va, poi spiegalo nella nota.",
+        "wrongCause": "Causa errata: l'agente ha attribuito la colpa alla cosa sbagliata, quindi la sua correzione punta al posto sbagliato.",
+        "wrongFix": "Correzione errata: la causa è giusta, ma la modifica non è quella desiderata.",
+        "outOfScope": "Va oltre questo AutoResolve: il piano modifica cose che questo AutoResolve dovrebbe lasciare invariate."
+      },
+      "draft": {
+        "wrongCause": "\"{option}\" punta alla causa sbagliata.",
+        "wrongFix": "\"{option}\" non è la modifica che voglio.",
+        "outOfScope": "\"{option}\" cambia più cose di quante questo AutoResolve dovrebbe."
+      },
+      "noteLabel": "Nota",
+      "noteHelp": "L'agente legge questa nota prima di pianificare di nuovo.",
+      "notePickFirst": "Scegli prima cosa non va",
+      "remember": "Ricorda per le esecuzioni future di \"{name}\"",
+      "rememberHelp": "Le esecuzioni successive vedranno questa nota. Puoi rimuoverla dall'AutoResolve.",
+      "send": "Invia correzione"
+    },
+    "correctionsUsed": {
+      "chip": "Usata {count} correzione | Usate {count} correzioni",
+      "title": "Correzioni usate da questo piano",
+      "thisRun": "{name}, in questa esecuzione, {time}",
+      "earlierRun": "{name}, in un'esecuzione precedente, {time}",
+      "manage": "Gestisci le correzioni sull'AutoResolve"
+    },
+    "missing": {
+      "title": "Questa correzione richiede {mcp}, che questo AutoResolve non ha",
+      "titleRun": "Questa correzione richiede {mcp}, che questa esecuzione non ha",
+      "add": "Aggiungi {mcp} e pianifica di nuovo",
+      "orPartial": "Oppure approva la correzione parziale qui sotto. | Oppure approva una delle correzioni parziali qui sotto.",
+      "cannotAdd": "Solo chi può approvare modifiche tramite {mcp} può aggiungerlo.",
+      "dialogAutoResolve": "AutoResolve",
+      "dialogConnection": "MCP da aggiungere",
+      "dialogTriggerOff": "L'aggiunta di un MCP disattiva il trigger dell'avviso di AutoResolve finché qualcuno non lo riapprova.",
+      "dialogThen": "Questa esecuzione pianificherà quindi di nuovo con {mcp}. Nulla cambia finché qualcuno non approva il nuovo piano.",
+      "dialogConfirm": "Aggiungi e pianifica di nuovo",
+      "addFailed": "Impossibile aggiungere {mcp}. Riprova.",
+      "needs": "Questa correzione richiede {mcp}: {action}"
+    },
+    "verdict": {
+      "question": "Ha risolto il problema?",
+      "yes": "Sì",
+      "no": "No, non l'ha risolto",
+      "noteLabel": "Cosa non va ancora?",
+      "stillFiring": "{trigger} è ancora attivo",
+      "filledFrom": "Compilato da {trigger}.",
+      "planAgain": "Pianifica di nuovo",
+      "agent": "Agente",
+      "fixed": "Risolto",
+      "notFixed": "Non risolto",
+      "byAt": "{name}, {time}",
+      "noteAt": "{note} · {time}",
+      "failed": "La tua risposta non è stata salvata. Riprova."
+    },
+    "corrections": {
+      "title": "Correzioni",
+      "help": "Ogni nuova esecuzione di questo AutoResolve le legge. Non approvano mai nulla.",
+      "source": "Da {run} di {name}",
+      "runOf": "esecuzione di {time}",
+      "sourceGone": "Da un'esecuzione non più esistente, {time} di {name}",
+      "removeFailed": "La correzione non è stata rimossa. Riprova."
+    },
+    "incident": {
+      "title": "AutoResolve",
+      "note": "Un'esecuzione per incidente. Chiede prima di modificare qualsiasi cosa.",
+      "loading": "Caricamento di AutoResolve…",
+      "loadFailed": "Impossibile caricare AutoResolve per questo incidente.",
+      "newRun": "Nuova esecuzione per questo incidente",
+      "liveRun": "Questa è l'esecuzione dell'incidente. Una nuova esecuzione può iniziare quando termina.",
+      "openRun": "Apri esecuzione",
+      "related": "AutoResolve salvati per gli avvisi di questo incidente",
+      "suggestedFor": "Suggerito per gli incidenti da {alert}",
+      "startsOn": "Si avvia su {alert}",
+      "run": "Esecuzione",
+      "runLocked": "{run} è l'esecuzione live di questo incidente. Una nuova esecuzione può iniziare quando termina.",
+      "empty": "Nessun AutoResolve è stato eseguito su questo incidente e nessuno è salvato per i suoi avvisi."
+    }
   },
   "autobotInvestigate": {
     "greeting": "Cosa dovremmo analizzare?",

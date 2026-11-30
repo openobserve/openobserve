@@ -123,7 +123,7 @@ async fn redact_unwritable(org_id: &str, user_id: &str, scorers: &mut [ScorerRes
     responses(
         (status = 200, body = inline(ListScorersResponseBody)),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true})), 
         ("x-o2-ratelimit" = json!({"module": "Scorers", "operation": "list"})),
     ),
 )]
@@ -186,7 +186,7 @@ pub async fn list_scorers(
         (status = 404, description = "Provider not found", body = ()),
         (status = 409, description = "Conflict", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true})), 
         ("x-o2-ratelimit" = json!({"module": "Scorers", "operation": "create"})),
     ),
 )]
@@ -228,7 +228,7 @@ pub async fn create_scorer(
         (status = 200, body = inline(ScorerResponseBody)),
         (status = 404, description = "Not Found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true})), 
         ("x-o2-ratelimit" = json!({"module": "Scorers", "operation": "get"})),
     ),
 )]
@@ -268,7 +268,7 @@ pub async fn get_scorer(
     responses(
         (status = 200, body = inline(ListScorerVersionsResponseBody)),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true})), 
         ("x-o2-ratelimit" = json!({"module": "Scorers", "operation": "list"})),
     ),
 )]
@@ -306,7 +306,7 @@ pub async fn list_scorer_versions(
         (status = 403, description = "Provider not accessible", body = ()),
         (status = 404, description = "Scorer or provider not found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true})), 
         ("x-o2-ratelimit" = json!({"module": "Scorers", "operation": "update"})),
     ),
 )]
@@ -350,7 +350,7 @@ pub async fn update_scorer(
         (status = 404, description = "Not Found", body = ()),
         (status = 409, description = "Conflict", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})), 
         ("x-o2-ratelimit" = json!({"module": "Scorers", "operation": "delete"})),
     ),
 )]
@@ -382,7 +382,7 @@ pub async fn delete_scorer(Path((org_id, entity_id)): Path<(String, String)>) ->
         (status = 403, description = "Provider not accessible", body = ()),
         (status = 404, description = "Not Found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true})), 
         ("x-o2-ratelimit" = json!({"module": "Scorers", "operation": "create"})),
     ),
 )]
@@ -413,7 +413,7 @@ pub async fn test_scorer(
         (status = 200, body = inline(LlmJudgeOutputSchemaResponseBody)),
         (status = 400, description = "Bad Request", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})), 
         ("x-o2-ratelimit" = json!({"module": "Scorers", "operation": "create"})),
     ),
 )]
