@@ -137,6 +137,7 @@ import oncallService from "@/services/oncall";
 import autoobserveService from "@/services/autoobserve";
 import { nextTick } from "vue";
 import i18n from "@/locales";
+import { axiosReply } from "@/test/unit/helpers/mockService";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
 import { labelRows } from "@/components/shared/ServiceNameLabel.fixtures";
@@ -441,6 +442,53 @@ describe("IncidentDetailDrawer.vue", () => {
       // The error is handled internally, incident details remain null
       expect(wrapper.vm.incidentDetails).toBeNull();
     });
+  });
+
+  describe("header runbook", () => {
+    const runbookSelector = '[data-test="incident-detail-runbook-btn"]';
+    const firstFiredAt = 1_700_000_000_000_000;
+    const triggers = [
+      createAlert({ alert_id: "later", alert_fired_at: firstFiredAt + 60_000_000 }),
+      createAlert({ alert_id: "earlier", alert_fired_at: firstFiredAt }),
+    ];
+
+    async function mountWithRunbooks(overrides: Partial<IncidentWithAlerts>) {
+      vi.mocked(incidentsService.get).mockResolvedValue(
+        axiosReply(createIncidentWithAlerts({ id: "test-123", triggers, ...overrides })),
+      );
+      wrapper = await createWrapper({}, {}, "test-123");
+      await flushPromises();
+    }
+
+    it("omits the header link without a runbook", async () => {
+      await mountWithRunbooks({ alerts: [{ id: "earlier", name: "Earlier alert" }] });
+
+      expect(wrapper.find(runbookSelector).exists()).toBe(false);
+    });
+
+    it.each(["open", "acknowledged", "resolved"] as const)(
+      "links to the earliest-fired alert's runbook when the incident is %s",
+      async (status) => {
+        const url = "https://wiki.example.com/runbooks/earlier";
+        await mountWithRunbooks({
+          status,
+          alerts: [
+            {
+              id: "later",
+              name: "Later alert",
+              runbook_url: "https://wiki.example.com/runbooks/later",
+            },
+            { id: "earlier", name: "Earlier alert", runbook_url: url },
+          ],
+        });
+
+        const link = wrapper.get(`a${runbookSelector}`);
+        expect(link.attributes("aria-label")).toBe("Open runbook");
+        expect(link.attributes("href")).toBe(url);
+        expect(link.attributes("target")).toBe("_blank");
+        expect(link.attributes("rel")).toBe("noopener noreferrer");
+      },
+    );
   });
 
   describe("header live state and the Analysis tab's inputs", () => {

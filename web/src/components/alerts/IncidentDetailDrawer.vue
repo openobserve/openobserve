@@ -194,6 +194,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <template #actions>
         <template v-if="incidentDetails">
+          <OTooltip v-if="runbookUrl" side="bottom" max-width="21.25rem">
+            <OButton
+              as="a"
+              variant="outline"
+              size="sm"
+              icon-left="description"
+              class="w-8.5 shrink-0 px-0!"
+              :href="runbookUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+              :aria-label="t('alerts.incidents.openRunbook')"
+              data-test="incident-detail-runbook-btn"
+            />
+            <template #content>
+              <span class="block">{{ t("alerts.incidents.openRunbook") }}</span>
+              <span class="text-text-secondary block wrap-anywhere">{{ raw(runbookUrl) }}</span>
+            </template>
+          </OTooltip>
           <OButton
             v-if="incidentDetails.status === 'open'"
             variant="primary"
@@ -650,7 +668,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </div>
                 <IncidentOverviewAlerts
                   :triggers="triggers"
-                  :definitions="incidentDetails.alerts ?? []"
+                  :definitions="laneDefinitions"
                   :rows="alertListRows"
                   :zone="zone"
                   :now="nowMicros"
@@ -1291,6 +1309,7 @@ import {
   incidentUntil,
   servicesAffected,
 } from "@/utils/incidents/incidentOverview";
+import { runbookOf } from "@/utils/incidents/incidentAlertPanel";
 import { getIntlLocale } from "@/locales";
 import { useOrgId } from "@/composables/query";
 import serviceStreamsApi, {
@@ -1472,6 +1491,13 @@ export default defineComponent({
     // Backend also returns a top-level correlation_reason not declared on IncidentWithAlerts.
     const incidentDetails = ref<(IncidentWithAlerts & { correlation_reason?: string }) | null>(
       null,
+    );
+    const runbookUrl = computed(() =>
+      incidentDetails.value?.id === route.params.id ? runbookOf(incidentDetails.value) : null,
+    );
+    // A failed load after a switch keeps the previous details; their runbooks must not stay clickable.
+    const laneDefinitions = computed(() =>
+      incidentDetails.value?.id === route.params.id ? (incidentDetails.value.alerts ?? []) : [],
     );
     // The downtimes list is read only to name the downtime that mutes this incident.
     const { downtimeOf, nameOf } = useDowntimeLookup(
@@ -2931,6 +2957,8 @@ export default defineComponent({
       loading,
       updating,
       incidentDetails,
+      runbookUrl,
+      laneDefinitions,
       oncallResponse,
       oncallLiaisons,
       oncallTeamName,

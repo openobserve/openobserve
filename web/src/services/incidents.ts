@@ -716,6 +716,7 @@ export interface IncidentAlertDefinition {
   name: string;
   stream_name?: string;
   enabled?: boolean;
+  runbook_url?: string | null;
   [key: string]: unknown;
 }
 
