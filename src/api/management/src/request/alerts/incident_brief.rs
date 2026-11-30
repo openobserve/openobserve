@@ -33,7 +33,7 @@ use config::meta::{
     oncall::ResponseState,
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::UserEmail;
+use openobserve_core::{auth::UserEmail, traces::service_graph::v4::history::Dependency};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -128,6 +128,35 @@ struct Impact {
     source: Option<ImpactSource>,
     availability: Availability,
     scope: ImpactScope,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    traffic: Option<Traffic>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dependency: Option<Dependency>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unit: Option<ImpactUnit>,
+}
+
+#[derive(Clone, Serialize, ToSchema)]
+struct Traffic {
+    source: ImpactSource,
+    series: Vec<(i64, f64)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    baseline: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ratio: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failed_per_min: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failed_total: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum ImpactUnit {
+    Percent,
+    Count,
 }
 
 #[derive(Clone, Serialize, ToSchema)]

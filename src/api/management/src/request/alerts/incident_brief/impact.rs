@@ -16,6 +16,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use arrow_schema::{DataType, Schema};
+use common::meta::incidents_v2::incidents_v2_enabled;
 use config::{
     meta::{
         alerts::{
@@ -35,13 +36,19 @@ use infra::table::entity::{
 };
 use openobserve_core::{
     alerts::{AlertSeries, alert_counts_rows, alert_series_sql},
-    traces::red_insights::{self, StreamColumns, StreamRead},
+    traces::{
+        red_insights::{self, StreamColumns, StreamRead},
+        service_graph::{
+            api::downstream_edge_filter,
+            v4::history::{EdgeFilter, fetch_downstream_edge_errors},
+        },
+    },
 };
 use serde_json::Value;
 
 use super::{
-    Availability, EvidenceAgainstImpact, HiddenSection, Impact, ImpactScope, ImpactSource, Onset,
-    Trend,
+    Availability, EvidenceAgainstImpact, HiddenSection, Impact, ImpactScope, ImpactSource,
+    ImpactUnit, Onset, Traffic, Trend,
 };
 
 const MICROS_PER_SEC: i64 = 1_000_000;
@@ -78,6 +85,8 @@ pub(super) struct ImpactPlan {
     pub readable_slos: Vec<String>,
     pub query_access: Vec<bool>,
     pub hidden: Vec<HiddenSection>,
+    pub incidents_v2: bool,
+    pub dependency_filter: Option<EdgeFilter>,
     org: String,
     principal: String,
     scope: ImpactScope,
@@ -99,17 +108,66 @@ impl ImpactPlan {
             window,
             raw_limit,
         };
-        let mut sources = self.sources.iter();
-        let mut impact = read_primary(&input, sources.next(), self.headline).await;
+        let traffic_source = self.traffic_source();
+        let mut sources = self.sources.iter().enumerate();
+        let primary = sources.next().map(|(_, candidate)| candidate);
+        let mut impact =
+            read_primary(&input, primary, self.headline, traffic_source == Some(0)).await;
         let mut evidence = Vec::new();
-        for source in sources.filter(|candidate| candidate.allowed) {
-            match source.signal.read(&input).await {
-                Ok(reading) => evidence.extend(reading.evidence(source.signal.label())),
+        for (index, source) in sources.filter(|(_, candidate)| candidate.allowed) {
+            match source
+                .signal
+                .read(&input, traffic_source == Some(index))
+                .await
+            {
+                Ok(reading) => {
+                    evidence.extend(reading.evidence(source.signal.label()));
+                    if reading.traffic.is_some() {
+                        impact.traffic = reading.traffic;
+                    }
+                }
                 Err(error) => log::warn!("[incident brief] {} impact evidence: {error}", self.org),
+            }
+        }
+        if self.enrichments_enabled() {
+            impact.unit = primary
+                .filter(|candidate| candidate.allowed)
+                .and_then(|candidate| candidate.signal.unit());
+        }
+        if self.enrichments_enabled()
+            && let Some(signal @ Signal::TracesRed { stream, service }) = traffic_source
+                .and_then(|index| self.sources.get(index))
+                .map(|candidate| &candidate.signal)
+        {
+            match traces_traffic(stream, service, &input).await {
+                Ok(rows) => impact.traffic = build_traffic(signal.label(), window, rows),
+                Err(error) => log::warn!("[incident brief] {} traffic read: {error}", self.org),
+            }
+        }
+        if self.enrichments_enabled()
+            && let Some(filter) = &self.dependency_filter
+        {
+            match fetch_downstream_edge_errors(&self.org, filter, window.onset, window.end).await {
+                Ok(dependency) => impact.dependency = dependency,
+                Err(error) => log::warn!("[incident brief] {} dependency read: {error}", self.org),
             }
         }
         impact.scope = self.scope.clone();
         (impact, evidence)
+    }
+
+    fn traffic_source(&self) -> Option<usize> {
+        if !self.enrichments_enabled() {
+            return None;
+        }
+        self.sources.iter().position(|candidate| {
+            candidate.allowed
+                && matches!(candidate.signal, Signal::Slo(_) | Signal::TracesRed { .. })
+        })
+    }
+
+    fn enrichments_enabled(&self) -> bool {
+        self.incidents_v2 && incidents_v2_enabled()
     }
 }
 
@@ -139,11 +197,37 @@ impl Signal {
         }
     }
 
-    async fn read(&self, input: &ReadInput<'_>) -> anyhow::Result<Reading> {
+    fn unit(&self) -> Option<ImpactUnit> {
+        match self {
+            Self::Slo(_) | Self::TracesRed { .. } => Some(ImpactUnit::Percent),
+            Self::Alert(opening) => {
+                let alert = &opening.alert;
+                (alert.query_condition.query_type == QueryType::Custom && alert_counts_rows(alert))
+                    .then_some(ImpactUnit::Count)
+            }
+        }
+    }
+
+    async fn read(&self, input: &ReadInput<'_>, include_traffic: bool) -> anyhow::Result<Reading> {
         let series = match self {
-            Self::Slo(slo) => slo_series(slo, input.window).await?,
+            Self::Slo(slo) => {
+                let window = ReadingWindow {
+                    bucket_secs: input
+                        .window
+                        .bucket_secs
+                        .max(slo.definition.slice_interval_secs),
+                    ..input.window
+                };
+                let rollup = slo_series(slo, window).await?;
+                let traffic_source =
+                    (include_traffic && incidents_v2_enabled()).then(|| self.label());
+                return Ok(rollup.into_reading(window, traffic_source));
+            }
             Self::Alert(opening) => alert_series(opening, input).await?,
-            Self::TracesRed { stream, service } => traces_series(stream, service, input).await?,
+            Self::TracesRed { stream, service } => {
+                let hits = traces_search(stream, service, input, red_insights::impact_sql).await?;
+                required_series(&hits)?
+            }
         };
         Ok(Reading::from_series(series, input.window.onset))
     }
@@ -192,6 +276,7 @@ struct Reading {
     trend: Option<Trend>,
     series: Vec<(i64, f64)>,
     within_baseline: bool,
+    traffic: Option<Traffic>,
 }
 
 impl Reading {
@@ -226,6 +311,7 @@ impl Reading {
             trend,
             series,
             within_baseline,
+            traffic: None,
         }
     }
 
@@ -247,6 +333,34 @@ impl Reading {
     }
 }
 
+#[derive(Default)]
+struct SloRollup {
+    watermark_end: Option<i64>,
+    buckets: Vec<(i64, f64, f64)>,
+}
+
+impl SloRollup {
+    fn into_reading(
+        self,
+        mut window: ReadingWindow,
+        traffic_source: Option<ImpactSource>,
+    ) -> Reading {
+        let mut reading = Reading::from_series(slo_error_series(&self.buckets), window.onset);
+        if let Some(source) = traffic_source {
+            window.end = self.watermark_end.map_or(window.start, |watermark| {
+                window.end.min(watermark.saturating_mul(MICROS_PER_SEC))
+            });
+            let rows = self
+                .buckets
+                .into_iter()
+                .map(|(at, good, total)| (at, total, total - good))
+                .collect();
+            reading.traffic = build_traffic(source, window, rows);
+        }
+        reading
+    }
+}
+
 pub(super) async fn plan(
     row: &IncidentModel,
     alert: Option<Alert>,
@@ -254,6 +368,13 @@ pub(super) async fn plan(
     scope: ImpactScope,
     principal: &str,
 ) -> anyhow::Result<ImpactPlan> {
+    let incidents_v2 = incidents_v2_enabled();
+    let dependency_filter = match scope.services.first() {
+        Some(client) if incidents_v2 => {
+            downstream_edge_filter(&row.org_id, principal, client).await
+        }
+        _ => None,
+    };
     let mut plan = ImpactPlan {
         onset: Onset {
             at: row.impact_start_at.unwrap_or(row.first_alert_at),
@@ -263,6 +384,8 @@ pub(super) async fn plan(
         readable_slos: Vec::new(),
         query_access: Vec::new(),
         hidden: Vec::new(),
+        incidents_v2,
+        dependency_filter,
         org: row.org_id.clone(),
         principal: principal.to_string(),
         scope,
@@ -569,6 +692,7 @@ async fn read_primary(
     input: &ReadInput<'_>,
     candidate: Option<&Candidate>,
     headline: Option<f64>,
+    include_traffic: bool,
 ) -> Impact {
     let mut impact = Impact {
         value: headline,
@@ -582,6 +706,9 @@ async fn read_primary(
             Availability::NoData
         },
         scope: ImpactScope::default(),
+        traffic: None,
+        dependency: None,
+        unit: None,
     };
     let Some(candidate) = candidate else {
         return impact;
@@ -594,13 +721,14 @@ async fn read_primary(
     }
     let signal = &candidate.signal;
     impact.source = Some(signal.label());
-    match signal.read(input).await {
+    match signal.read(input, include_traffic).await {
         Ok(reading) => {
             impact.availability = reading.availability();
             impact.baseline = reading.baseline;
             impact.trend = reading.trend;
             impact.value = headline.or(reading.value);
             impact.series = Some(reading.series);
+            impact.traffic = reading.traffic;
         }
         Err(error) => {
             log::warn!("[incident brief] {} impact read: {error}", input.org);
@@ -792,11 +920,80 @@ async fn saved_sql_series(
     Ok(series)
 }
 
-async fn traces_series(
+fn build_traffic(
+    source: ImpactSource,
+    window: ReadingWindow,
+    mut rows: Vec<(i64, f64, f64)>,
+) -> Option<Traffic> {
+    let step = window.bucket_secs * MICROS_PER_SEC;
+    let minute = MINUTE_SECS * MICROS_PER_SEC;
+    let onset_offset = match &source {
+        ImpactSource::Slo { .. } => window.onset.rem_euclid(step),
+        ImpactSource::TracesRed { .. } => histogram_bucket_offset(window.onset, step),
+        ImpactSource::Alert => return None,
+    };
+    let onset_bucket = window.onset - onset_offset;
+    rows.sort_unstable_by_key(|&(at, ..)| at);
+    let series = rows
+        .iter()
+        .filter_map(|&(at, requests, _)| {
+            let span = window.end.saturating_sub(at).min(step);
+            (span >= minute).then(|| (at, requests / (span as f64 / minute as f64)))
+        })
+        .collect::<Vec<_>>();
+    let before = &series[..series.partition_point(|&(at, _)| at < window.onset)];
+    let baseline = mean(before.iter().map(|&(_, rate)| rate), before.len());
+    let newest_complete = rows
+        .iter()
+        .rev()
+        .find(|&&(at, ..)| at >= window.onset && window.end.saturating_sub(at) >= step);
+    let bucket_minutes = step as f64 / minute as f64;
+    let value = newest_complete.map(|&(_, requests, _)| requests / bucket_minutes);
+    let failed_per_min = newest_complete.map(|&(_, _, failed)| failed / bucket_minutes);
+    let ratio = value
+        .zip(baseline.filter(|&baseline| baseline > 0.0))
+        .map(|(value, baseline)| value / baseline);
+    let failed_total = rows
+        .iter()
+        .filter(|&&(at, ..)| at >= onset_bucket)
+        .map(|&(_, _, failed)| failed)
+        .reduce(|sum, failed| sum + failed);
+    Some(Traffic {
+        source,
+        series,
+        baseline,
+        value,
+        ratio,
+        failed_per_min,
+        failed_total,
+    })
+}
+
+async fn traces_traffic(
     stream: &str,
     service: &str,
     input: &ReadInput<'_>,
-) -> anyhow::Result<Vec<(i64, f64)>> {
+) -> anyhow::Result<Vec<(i64, f64, f64)>> {
+    traces_search(stream, service, input, red_insights::traffic_sql)
+        .await?
+        .iter()
+        .map(|hit| {
+            Some((
+                hit.get("bucket")?.as_i64()?,
+                hit.get("requests")?.as_f64()?,
+                hit.get("failed")?.as_f64()?,
+            ))
+        })
+        .collect::<Option<_>>()
+        .ok_or_else(|| anyhow::anyhow!("traffic query returned a malformed bucket"))
+}
+
+async fn traces_search(
+    stream: &str,
+    service: &str,
+    input: &ReadInput<'_>,
+    build_sql: fn(&str, &str, &StreamColumns, i64, &str) -> Option<String>,
+) -> anyhow::Result<Vec<Value>> {
     let schema = infra::schema::get(input.org, stream, StreamType::Traces).await?;
     let Some(columns) = trace_columns(stream, &schema) else {
         return Ok(Vec::new());
@@ -805,7 +1002,7 @@ async fn traces_series(
     let Some(scope_filter) = trace_scope_filter(input.scope, &schema, &groups) else {
         return Ok(Vec::new());
     };
-    let Some(sql) = red_insights::impact_sql(
+    let Some(sql) = build_sql(
         stream,
         service,
         &columns,
@@ -814,8 +1011,7 @@ async fn traces_series(
     ) else {
         return Ok(Vec::new());
     };
-    let hits = search_sql(input, StreamType::Traces, sql, None).await?;
-    required_series(&hits)
+    search_sql(input, StreamType::Traces, sql, None).await
 }
 
 fn trace_columns(stream: &str, schema: &arrow_schema::Schema) -> Option<StreamColumns> {
@@ -867,13 +1063,13 @@ fn scope_field<'a>(
         .find(|name| schema.field_with_name(name).is_ok())
 }
 
-async fn slo_series(slo: &Slo, window: ReadingWindow) -> anyhow::Result<Vec<(i64, f64)>> {
+async fn slo_series(slo: &Slo, window: ReadingWindow) -> anyhow::Result<SloRollup> {
     use openobserve_core::slo::{job::trailing_rollup_sql, reconcile};
 
     let Some((current, Some(status))) =
         openobserve_core::slo::service::get_with_status(&slo.org, &slo.id).await?
     else {
-        return Ok(Vec::new());
+        return Ok(SloRollup::default());
     };
     anyhow::ensure!(
         current.folder_id == slo.folder_id
@@ -881,12 +1077,15 @@ async fn slo_series(slo: &Slo, window: ReadingWindow) -> anyhow::Result<Vec<(i64
         "SLO changed during brief computation"
     );
     let Some(watermark) = status.watermark_end else {
-        return Ok(Vec::new());
+        return Ok(SloRollup::default());
     };
     let from = window.start / MICROS_PER_SEC;
     let to = watermark.min(window.end / MICROS_PER_SEC);
     if to <= from {
-        return Ok(Vec::new());
+        return Ok(SloRollup {
+            watermark_end: Some(watermark),
+            ..Default::default()
+        });
     }
     let sql = trailing_rollup_sql(
         &slo.id,
@@ -905,17 +1104,26 @@ async fn slo_series(slo: &Slo, window: ReadingWindow) -> anyhow::Result<Vec<(i64
         ) else {
             anyhow::bail!("SLO series returned a malformed slice");
         };
-        let step = window.bucket_secs.max(slo.definition.slice_interval_secs);
+        let step = window.bucket_secs;
         let (bucket_good, bucket_total) = buckets.entry(at - at.rem_euclid(step)).or_default();
         *bucket_good += good;
         *bucket_total += total;
     }
-    Ok(buckets
-        .into_iter()
-        .filter_map(|(at, (good, total))| {
-            (total > 0.0).then_some((at * MICROS_PER_SEC, 100.0 * (1.0 - good / total)))
-        })
-        .collect())
+    Ok(SloRollup {
+        watermark_end: Some(watermark),
+        buckets: buckets
+            .into_iter()
+            .map(|(at, (good, total))| (at * MICROS_PER_SEC, good, total))
+            .collect(),
+    })
+}
+
+fn slo_error_series(buckets: &[(i64, f64, f64)]) -> Vec<(i64, f64)> {
+    buckets
+        .iter()
+        .filter(|&&(_, _, total)| total > 0.0)
+        .map(|&(at, good, total)| (at, 100.0 * (1.0 - good / total)))
+        .collect()
 }
 
 async fn promql_series(input: &ReadInput<'_>, query: &str) -> anyhow::Result<Vec<(i64, f64)>> {
@@ -1078,6 +1286,146 @@ fn mean(values: impl Iterator<Item = f64>, len: usize) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gaps_b2_traffic_uses_complete_current_buckets_and_counts_partial_failures() {
+        let minute = MINUTE_SECS * MICROS_PER_SEC;
+        let window = ReadingWindow {
+            start: minute,
+            onset: 5 * minute,
+            end: 8 * minute + minute / 2,
+            bucket_secs: 120,
+        };
+        let source = ImpactSource::Slo {
+            id: "slo".into(),
+            name: "Availability".into(),
+        };
+        let buckets = vec![
+            (8 * minute, 15.0, 3.0),
+            (2 * minute, 20.0, 1.0),
+            (4 * minute, 40.0, 4.0),
+            (6 * minute, 60.0, 6.0),
+        ];
+        let traffic = build_traffic(source.clone(), window, buckets.clone()).unwrap();
+        assert_eq!(
+            traffic.series,
+            vec![(2 * minute, 10.0), (4 * minute, 20.0), (6 * minute, 30.0)]
+        );
+        assert_eq!(traffic.baseline, Some(15.0));
+        assert_eq!(traffic.value, Some(30.0));
+        assert_eq!(traffic.ratio, Some(2.0));
+        assert_eq!(traffic.failed_per_min, Some(3.0));
+        assert_eq!(traffic.failed_total, Some(13.0));
+
+        let window = ReadingWindow {
+            end: 9 * minute,
+            ..window
+        };
+        let traffic = build_traffic(source.clone(), window, buckets).unwrap();
+        assert_eq!(traffic.series.last(), Some(&(8 * minute, 15.0)));
+        assert_eq!(traffic.value, Some(30.0));
+        let traffic = build_traffic(
+            source,
+            window,
+            vec![(2 * minute, 0.0, 0.0), (6 * minute, 20.0, 0.0)],
+        )
+        .unwrap();
+        assert_eq!(traffic.baseline, Some(0.0));
+        assert_eq!(traffic.value, Some(10.0));
+        assert_eq!(traffic.ratio, None);
+    }
+
+    #[test]
+    fn gaps_b2_slo_bucket_counts_preserve_the_impact_error_series() {
+        let series = slo_error_series(&[(10, 0.0, 0.0), (20, 8.0, 8.0), (30, 3.0, 4.0)]);
+        assert_eq!(series, vec![(20, 0.0), (30, 25.0)]);
+    }
+
+    #[test]
+    fn gaps_b2_slo_traffic_uses_the_watermark_for_partial_buckets() {
+        let minute = MINUTE_SECS * MICROS_PER_SEC;
+        let window = ReadingWindow {
+            start: minute,
+            onset: 4 * minute,
+            end: 10 * minute,
+            bucket_secs: 120,
+        };
+        let rollup = SloRollup {
+            watermark_end: Some(7 * MINUTE_SECS),
+            buckets: vec![(4 * minute, 100.0, 120.0), (6 * minute, 30.0, 60.0)],
+        };
+        let reading = rollup.into_reading(
+            window,
+            Some(ImpactSource::Slo {
+                id: "slo".into(),
+                name: "Availability".into(),
+            }),
+        );
+        assert_eq!(reading.value, Some(50.0));
+        let traffic = reading.traffic.unwrap();
+        assert_eq!(traffic.series, vec![(4 * minute, 60.0), (6 * minute, 60.0)]);
+        assert_eq!(traffic.value, Some(60.0));
+        assert_eq!(traffic.failed_per_min, Some(10.0));
+        assert_eq!(traffic.failed_total, Some(50.0));
+    }
+
+    #[test]
+    fn gaps_b2_impact_unit_follows_the_source_query() {
+        use config::meta::alerts::AggFunction;
+
+        let trace = Signal::TracesRed {
+            stream: "app".into(),
+            service: "checkout".into(),
+        };
+        assert_eq!(trace.unit(), Some(ImpactUnit::Percent));
+        let slo = serde_json::from_value(serde_json::json!({
+            "name": "Availability",
+            "sli_type": "alert",
+            "config": {"alert_id": "alert"},
+            "target": 99,
+            "window_secs": 3600,
+            "slice_interval_secs": 60,
+        }))
+        .unwrap();
+        assert_eq!(Signal::Slo(Box::new(slo)).unit(), Some(ImpactUnit::Percent));
+        for (query_type, expected) in [
+            (QueryType::Custom, Some(ImpactUnit::Count)),
+            (QueryType::SQL, None),
+            (QueryType::PromQL, None),
+            (QueryType::Slo, None),
+        ] {
+            let mut opening = OpeningAlert {
+                alert: Alert::default(),
+                labels: None,
+                group_values: Value::Null,
+            };
+            opening.alert.query_condition.query_type = query_type;
+            assert_eq!(Signal::Alert(Box::new(opening)).unit(), expected);
+        }
+        let mut alert = Alert::default();
+        alert.query_condition.aggregation = Some(config::meta::alerts::Aggregation {
+            group_by: None,
+            function: AggFunction::Avg,
+            having: Condition {
+                column: "latency".into(),
+                operator: Operator::GreaterThan,
+                value: serde_json::json!(500),
+                ignore_case: false,
+                case_insensitive: None,
+            },
+            warning_value: None,
+            multi_alert: false,
+        });
+        assert_eq!(
+            Signal::Alert(Box::new(OpeningAlert {
+                alert,
+                labels: None,
+                group_values: Value::Null,
+            }))
+            .unit(),
+            None,
+        );
+    }
 
     #[test]
     fn baseline_and_trend_use_pre_onset_and_current_samples() {

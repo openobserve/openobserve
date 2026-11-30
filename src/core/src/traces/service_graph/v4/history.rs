@@ -17,10 +17,18 @@
 
 use std::collections::BTreeMap;
 
-use config::meta::{promql::value::RangeValue, service_graph::EdgeTrendDataPoint};
+use config::meta::{
+    promql::value::{InstantValue, RangeValue},
+    service_graph::EdgeTrendDataPoint,
+};
+use serde::Serialize;
+use utoipa::ToSchema;
 
 use super::{
-    read::{QUANTILES, count, label_eq, range, secs_to_ns, selector, visible_matcher},
+    read::{
+        QUANTILES, complete_instant, count, label_eq, label_rows, range, secs_to_ns, selector,
+        visible_matcher,
+    },
     schedule::align_down,
     writer::{LABEL_TRACE_STREAM, M_CLIENT_SECONDS, M_REQUEST_FAILED_TOTAL, M_REQUEST_TOTAL},
 };
@@ -31,7 +39,7 @@ const MAX_POINTS: i64 = 1440;
 const MIN_STEP_SECS: i64 = 60;
 
 /// Which edge to read; an unset side matches every client or server.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct EdgeFilter {
     pub client: Option<String>,
     pub server: Option<String>,
@@ -67,6 +75,22 @@ impl EdgeFilter {
     }
 }
 
+#[derive(Clone, Serialize, ToSchema)]
+pub struct Dependency {
+    service: String,
+    edges: Vec<EdgeErrors>,
+    failed_total: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    top_share: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, ToSchema)]
+struct EdgeErrors {
+    server: String,
+    failed: u64,
+    requests: u64,
+}
+
 /// Reads the edge trend over `[start, end)`; each point covers the step ending at its timestamp.
 pub async fn fetch_edge_history(
     org: &str,
@@ -93,6 +117,80 @@ pub async fn fetch_edge_history(
         results = run(false).await?;
     }
     Ok(assemble(&results))
+}
+
+pub async fn fetch_downstream_edge_errors(
+    org: &str,
+    filter: &EdgeFilter,
+    start: i64,
+    end: i64,
+) -> anyhow::Result<Option<Dependency>> {
+    let Some(client) = filter.client.as_deref() else {
+        return Ok(None);
+    };
+    let run = |v4_only| async move {
+        let matcher = filter.matcher(v4_only).map_err(anyhow::Error::msg)?;
+        let [requests, failed] = downstream_queries(&matcher, start, end);
+        let (requests, failed) = futures::join!(
+            complete_instant(org, &requests, end),
+            complete_instant(org, &failed, end)
+        );
+        Ok::<_, anyhow::Error>((requests?, failed?))
+    };
+    let (mut requests, mut failed) = run(true).await?;
+    if filter.reads_every_stream() && requests.is_empty() {
+        (requests, failed) = run(false).await?;
+    }
+    Ok(dependency_from_rows(client, &requests, &failed))
+}
+
+fn downstream_queries(matcher: &str, start: i64, end: i64) -> [String; 2] {
+    // A left-open range needs the preceding counter sample for increase().
+    let scrape_ms = MIN_STEP_SECS * 1_000;
+    let range_ms = (end.saturating_sub(start) / 1_000 + scrape_ms).max(2 * scrape_ms);
+    [M_REQUEST_TOTAL, M_REQUEST_FAILED_TOTAL].map(|metric| {
+        let selector = selector(metric, matcher);
+        format!("sum by (server) (increase({selector}[{range_ms}ms]))")
+    })
+}
+
+fn dependency_from_rows(
+    client: &str,
+    requests: &[InstantValue],
+    failed: &[InstantValue],
+) -> Option<Dependency> {
+    let failed = label_rows(failed, "server")
+        .into_iter()
+        .collect::<BTreeMap<_, _>>();
+    let mut edges = label_rows(requests, "server")
+        .into_iter()
+        .filter_map(|(server, requests)| {
+            let requests = count(requests).round() as u64;
+            if server.is_empty() || server == client || requests == 0 {
+                return None;
+            }
+            let errors = failed.get(&server).copied().unwrap_or_default();
+            Some(EdgeErrors {
+                server,
+                requests,
+                failed: count(errors).round() as u64,
+            })
+        })
+        .collect::<Vec<_>>();
+    edges.sort_unstable_by(|a, b| {
+        b.failed
+            .cmp(&a.failed)
+            .then_with(|| a.server.cmp(&b.server))
+    });
+    let top = edges.first()?.failed;
+    let failed_total = edges.iter().map(|edge| edge.failed).sum();
+    edges.truncate(10);
+    Some(Dependency {
+        service: client.to_owned(),
+        edges,
+        failed_total,
+        top_share: (failed_total > 0).then(|| top as f64 / failed_total as f64),
+    })
 }
 
 /// Coarser than a minute only when the range would exceed `MAX_POINTS`; always whole minutes.
@@ -158,7 +256,9 @@ fn assemble(results: &[Vec<RangeValue>]) -> Vec<EdgeTrendDataPoint> {
 
 #[cfg(test)]
 mod tests {
-    use config::meta::promql::value::Sample;
+    use std::sync::Arc;
+
+    use config::meta::promql::value::{Label, Sample};
 
     use super::{super::read::V4_ONLY, *};
 
@@ -172,6 +272,105 @@ mod tests {
                 .collect(),
             ..Default::default()
         }]
+    }
+
+    #[test]
+    fn gaps_b2_dependency_queries_aggregate_counters_for_visible_streams() {
+        let filter = EdgeFilter {
+            client: Some("checkout".to_owned()),
+            visible_streams: Some(vec!["app".to_owned()]),
+            ..Default::default()
+        };
+        let matcher = filter.matcher(true).unwrap();
+        let [requests, failed] = downstream_queries(&matcher, MIN, 2 * MIN);
+        assert_eq!(
+            requests,
+            format!(
+                "sum by (server) (increase({M_REQUEST_TOTAL}{{client=\"checkout\",trace_stream=~\"app\"}}[120000ms]))"
+            )
+        );
+        assert_eq!(
+            failed,
+            requests.replace(M_REQUEST_TOTAL, M_REQUEST_FAILED_TOTAL)
+        );
+        assert_eq!(
+            downstream_queries(&matcher, MIN, MIN + MIN / 2),
+            [requests.clone(), failed.clone()]
+        );
+        assert_eq!(
+            downstream_queries(&matcher, MIN, 5 * MIN),
+            [requests, failed].map(|query| query.replace("[120000ms]", "[300000ms]"))
+        );
+    }
+
+    #[test]
+    fn gaps_b2_dependency_client_matcher_keeps_the_placeholder_as_a_literal() {
+        use promql_parser::parser::{Expr, parse};
+
+        let placeholder = &config::get_config().common.dashboard_placeholder;
+        let filter = EdgeFilter {
+            client: Some(placeholder.clone()),
+            ..Default::default()
+        };
+        let matcher = filter.matcher(true).unwrap();
+        let Expr::VectorSelector(vector) = parse(&selector(M_REQUEST_TOTAL, &matcher)).unwrap()
+        else {
+            panic!("expected a vector selector");
+        };
+        let client = vector
+            .matchers
+            .matchers
+            .iter()
+            .find(|matcher| matcher.name == "client")
+            .unwrap();
+        assert_ne!(&client.value, placeholder);
+        assert!(client.is_match(placeholder));
+        assert!(!client.is_match(&format!("{placeholder}-other")));
+    }
+
+    #[test]
+    fn gaps_b2_dependency_ranks_edges_and_uses_all_valid_failures() {
+        let point = |server: &str, value| InstantValue {
+            labels: vec![Arc::new(Label::new("server", server))],
+            sample: Sample {
+                timestamp: MIN,
+                value,
+            },
+        };
+        let servers = (0..12).rev().map(|i| format!("server-{i:02}"));
+        let mut requests = Vec::new();
+        let mut failed = Vec::new();
+        for server in servers {
+            requests.push(point(&server, 100.0));
+            failed.push(point(
+                &server,
+                if server == "server-11" { 20.0 } else { 1.0 },
+            ));
+        }
+        for (server, total) in [("", 100.0), ("checkout", 100.0), ("idle", 0.0)] {
+            requests.push(point(server, total));
+            failed.push(point(server, 100.0));
+        }
+        let result = dependency_from_rows("checkout", &requests, &failed).unwrap();
+        assert_eq!(result.service, "checkout");
+        assert_eq!(result.edges.len(), 10);
+        assert_eq!(
+            result.edges[0],
+            EdgeErrors {
+                server: "server-11".into(),
+                failed: 20,
+                requests: 100,
+            }
+        );
+        for (index, edge) in result.edges[1..].iter().enumerate() {
+            assert_eq!(edge.server, format!("server-{index:02}"));
+        }
+        assert_eq!(result.failed_total, 31);
+        assert_eq!(result.top_share, Some(20.0 / 31.0));
+        let healthy = dependency_from_rows("checkout", &[point("server", 20.0)], &[]).unwrap();
+        assert_eq!(healthy.failed_total, 0);
+        assert!(healthy.top_share.is_none());
+        assert!(dependency_from_rows("checkout", &requests[12..], &failed).is_none());
     }
 
     #[test]

@@ -13,7 +13,12 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{future::Future, time::Duration};
+use std::{
+    cell::Cell,
+    future::{Future, poll_fn},
+    pin::pin,
+    time::Duration,
+};
 
 use arrow_schema::{DataType, Field, Schema};
 use axum::http::{StatusCode, header};
@@ -21,6 +26,7 @@ use config::{
     meta::{
         alerts::{
             alert::Alert,
+            change_events::CHANGE_EVENTS_SOURCE_TYPE,
             incidents::{IncidentEvent, IncidentEventType},
             rca_runs::{RunMode, RunSubjectType, RunTrigger},
         },
@@ -37,10 +43,13 @@ use infra::{
             alert_incidents::Model as Incident, incident_contexts::Model as Context,
             service_version_deploys,
         },
-        incident_contexts, incident_events, rca_fence,
+        incident_contexts, incident_events,
+        incident_integrations::{self, IncidentIntegrationRecord},
+        rca_fence,
         rca_runs::{self, NewRun, RunUpdate, StartGuards, StartResult},
     },
 };
+use o2_enterprise::enterprise::common::config::with_incidents_v2;
 use openobserve_core::authz::{TypedStream, fake_checker};
 use sea_orm::{ActiveModelTrait, IntoActiveModel, Set, TransactionTrait};
 use serde_json::{Value, json};
@@ -740,4 +749,350 @@ async fn gaps_b1_default_recovery_does_not_record_cross_incident_history() {
         .unwrap()
         .unwrap();
     assert_eq!(after, before);
+}
+
+async fn trace_impact_fixture(incident: &Incident, viewer: &str) -> Alert {
+    let stream = "app";
+    let fields = vec![
+        Field::new("_timestamp", DataType::Int64, false),
+        Field::new("service_name", DataType::Utf8, false),
+        Field::new("span_kind", DataType::Utf8, false),
+        Field::new("span_status", DataType::Utf8, false),
+    ];
+    infra::schema::merge(
+        &incident.org_id,
+        stream,
+        StreamType::Traces,
+        &Schema::new(fields),
+        Some(incident.first_alert_at),
+    )
+    .await
+    .unwrap();
+    assert!(infra::schema::exists(&incident.org_id, StreamType::Traces, stream).await);
+    fake_checker().grant_read(
+        viewer,
+        &TypedStream {
+            org_id: incident.org_id.clone(),
+            stream_type: StreamType::Traces,
+            name: stream.into(),
+        },
+    );
+    let mut alert = Alert::default();
+    alert.org_id = incident.org_id.clone();
+    alert.stream_type = StreamType::Traces;
+    alert.stream_name = stream.into();
+    alert
+}
+
+#[tokio::test]
+async fn gaps_b2_traffic_is_read_once_and_omitted_when_disabled_or_unavailable() {
+    let mut incident = incident(json!({"service": "checkout"})).await;
+    let viewer = format!("reader@{}.example", incident.org_id);
+    let alert = trace_impact_fixture(&incident, &viewer).await;
+    let minute = 60_000_000;
+    let onset = incident.first_alert_at.div_euclid(minute) * minute;
+    incident.impact_start_at = Some(onset);
+    let now = onset + 2 * minute;
+    let scope = ImpactScope {
+        services: vec!["checkout".into()],
+        ..ImpactScope::default()
+    };
+    for (planned, enabled, requests) in [
+        (true, true, Some(12)),
+        (false, false, Some(12)),
+        (true, false, Some(12)),
+        (true, true, None),
+    ] {
+        impact::install_search_rows(
+            &incident.org_id,
+            vec![json!({
+                "bucket": onset,
+                "requests": requests,
+                "failed": 3,
+                "zo_onset_at": onset + 1,
+                "zo_onset_value": 25,
+            })],
+        );
+        let mut plan = with_incidents_v2(
+            planned,
+            impact::plan(&incident, Some(alert.clone()), None, scope.clone(), &viewer),
+        )
+        .await
+        .unwrap();
+        plan.dependency_filter = None;
+        let (impact, _) = with_incidents_v2(enabled, plan.read(now, &Default::default())).await;
+        let wire = serde_json::to_value(impact).unwrap();
+        assert_eq!(wire["source"]["kind"], "alert");
+        assert_eq!(wire["availability"], "measured");
+        assert_eq!(wire["series"], json!([[onset + 1, 25.0]]));
+        assert_eq!(
+            impact::search_count(&incident.org_id),
+            if enabled { 3 } else { 2 }
+        );
+        if enabled && requests.is_some() {
+            assert_eq!(wire["traffic"]["source"]["kind"], "traces_red");
+            assert_eq!(wire["traffic"]["series"], json!([[onset, 12.0]]));
+            assert_eq!(wire["traffic"]["failed_total"], 3.0);
+        } else {
+            assert!(wire.get("traffic").is_none());
+        }
+        assert_eq!(
+            wire.get("unit").and_then(Value::as_str),
+            enabled.then_some("count")
+        );
+    }
+}
+
+#[tokio::test]
+async fn gaps_b2_dependency_scope_is_skipped_with_v2_off() {
+    let incident = incident(json!({"service": "checkout"})).await;
+    let viewer = format!("reader@{}.example", incident.org_id);
+    trace_impact_fixture(&incident, &viewer).await;
+    let scope = ImpactScope {
+        services: vec!["checkout".into()],
+        ..ImpactScope::default()
+    };
+    let allowed = with_incidents_v2(
+        true,
+        impact::plan(&incident, None, None, scope.clone(), &viewer),
+    )
+    .await
+    .unwrap();
+    let filter = allowed.dependency_filter.unwrap();
+    assert_eq!(filter.client.as_deref(), Some("checkout"));
+    assert_eq!(filter.visible_streams, Some(vec!["app".to_owned()]));
+    let denied = with_incidents_v2(
+        true,
+        impact::plan(
+            &incident,
+            None,
+            None,
+            scope.clone(),
+            "ungranted@example.com",
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(denied.dependency_filter.is_none());
+    let disabled = with_incidents_v2(false, impact::plan(&incident, None, None, scope, &viewer))
+        .await
+        .unwrap();
+    assert!(disabled.dependency_filter.is_none());
+    let brief =
+        body(with_incidents_v2(false, request(&incident, &viewer, false, HeaderMap::new())).await)
+            .await;
+    assert!(brief["impact"].get("dependency").is_none());
+}
+
+#[tokio::test]
+async fn gaps_b2_dependency_read_refuses_revoked_trace_scope_before_responding() {
+    let incident = incident(json!({"service": "checkout"})).await;
+    let viewer = format!("reader@{}.example", incident.org_id);
+    trace_impact_fixture(&incident, &viewer).await;
+    let stream = TypedStream {
+        org_id: incident.org_id.clone(),
+        stream_type: StreamType::Traces,
+        name: "app".into(),
+    };
+    let response = with_incidents_v2(
+        true,
+        change_before_response(
+            request(&incident, &viewer, false, HeaderMap::new()),
+            async { fake_checker().revoke_read(&viewer, &stream) },
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn gaps_b2_impact_unit_is_omitted_with_v2_off_even_after_a_cached_v2_read() {
+    let incident = incident(json!({})).await;
+    let viewer = format!("reader@{}.example", incident.org_id);
+    opening_alert(&incident).await;
+    fake_checker().grant_read(
+        &viewer,
+        &TypedStream {
+            org_id: incident.org_id.clone(),
+            stream_type: StreamType::Logs,
+            name: "app_a".into(),
+        },
+    );
+    let read = |enabled| {
+        with_incidents_v2(
+            enabled,
+            request(&incident, &viewer, false, HeaderMap::new()),
+        )
+    };
+    let enabled = body(read(true).await).await;
+    assert_eq!(enabled["impact"]["unit"], "count");
+    let disabled = body(read(false).await).await;
+    assert_eq!(enabled["impact"]["value"], disabled["impact"]["value"]);
+    assert!(disabled["impact"].get("unit").is_none());
+}
+
+#[tokio::test]
+async fn gaps_b2_disabling_v2_before_response_strips_prepared_fields_and_changes_etag() {
+    let incident = incident(json!({})).await;
+    let viewer = format!("reader@{}.example", incident.org_id);
+    opening_alert(&incident).await;
+    fake_checker().grant_read(
+        &viewer,
+        &TypedStream {
+            org_id: incident.org_id.clone(),
+            stream_type: StreamType::Logs,
+            name: "app_a".into(),
+        },
+    );
+    let first = with_incidents_v2(true, request(&incident, &viewer, false, HeaderMap::new())).await;
+    let etag = first.headers()[header::ETAG].clone();
+    let first = body(first).await;
+    assert_eq!(first["impact"]["unit"], "count");
+
+    let mut headers = HeaderMap::new();
+    headers.insert(header::IF_NONE_MATCH, etag.clone());
+    let enabled = Cell::new(true);
+    let mut pending = pin!(request(&incident, &viewer, false, headers));
+    let response = change_before_response(
+        poll_fn(|cx| pin!(with_incidents_v2(enabled.get(), pending.as_mut())).poll(cx)),
+        async { enabled.set(false) },
+    )
+    .await;
+    assert_ne!(response.headers()[header::ETAG], etag);
+    let response = body(response).await;
+    assert_eq!(response["computed_at"], first["computed_at"]);
+    assert_eq!(response["impact"]["series"], first["impact"]["series"]);
+    assert!(response["impact"].get("unit").is_none());
+}
+
+fn grant_integration_reader(viewer: &str) -> String {
+    let key = format!("{}/{viewer}", config::DEFAULT_ORG);
+    common::infra::config::ORG_USERS.insert(
+        key.clone(),
+        infra::table::org_users::OrgUserRecord::new(
+            config::DEFAULT_ORG,
+            viewer,
+            config::meta::user::UserRole::Root,
+            "token",
+            None,
+        ),
+    );
+    key
+}
+
+async fn install_change_integration(org: &str, source_type: &str, creator: &str) -> String {
+    let id = config::ider::generate();
+    incident_integrations::add(&IncidentIntegrationRecord {
+        id: id.clone(),
+        org_id: org.to_owned(),
+        name: id.clone(),
+        source_type: source_type.to_owned(),
+        token: incident_integrations::generate_token(),
+        enabled: true,
+        config: json!({}),
+        destinations: Vec::new(),
+        oncall_team: None,
+        created_by: creator.to_owned(),
+        created_at: now_micros(),
+        updated_at: now_micros(),
+    })
+    .await
+    .unwrap();
+    id
+}
+
+fn event_change(integration_id: &str) -> ChangeRow {
+    serde_json::from_value(json!({
+        "at_us": 1,
+        "precision_secs": 60,
+        "onset_relation": "about",
+        "service": "checkout",
+        "kind": "deploy",
+        "source": "ci",
+        "integration_id": integration_id,
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn gaps_b2_change_creators_are_filled_only_for_matching_org_and_source() {
+    let incident = incident(json!({})).await;
+    let org = &incident.org_id;
+    let creator = "creator@example.com";
+    let matching = install_change_integration(org, CHANGE_EVENTS_SOURCE_TYPE, creator).await;
+    let foreign =
+        install_change_integration(&format!("{org}_other"), CHANGE_EVENTS_SOURCE_TYPE, creator)
+            .await;
+    let wrong_type = install_change_integration(org, "auto", creator).await;
+    let mut rows = [
+        event_change(&matching),
+        event_change(&matching),
+        event_change(&foreign),
+        event_change(&wrong_type),
+        event_change("missing"),
+    ];
+    let reader = format!("reader@{org}.example");
+    let root_key = grant_integration_reader(&reader);
+    with_incidents_v2(true, async {
+        let denied = changes::may_read_creators(org, "ungranted@example.com").await;
+        assert!(!denied);
+        changes::fill_creators(org, denied, &mut rows).await;
+        assert!(rows.iter().all(|row| row.integration_created_by.is_none()));
+
+        let allowed = changes::may_read_creators(org, &reader).await;
+        assert!(allowed);
+        changes::fill_creators(org, allowed, &mut rows).await;
+    })
+    .await;
+    common::infra::config::ORG_USERS.remove(&root_key);
+    let creators = rows
+        .each_ref()
+        .map(|row| row.integration_created_by.as_deref());
+    assert_eq!(creators, [Some(creator), Some(creator), None, None, None]);
+}
+
+#[tokio::test]
+async fn gaps_b2_change_creator_access_is_rechecked_and_partitions_the_cache() {
+    let incident = incident(json!({})).await;
+    let viewer = format!("reader@{}.example", incident.org_id);
+    security::tests::grant(&viewer, &[]);
+    let root_key = grant_integration_reader(&viewer);
+    with_incidents_v2(true, async {
+        let first = request(&incident, &viewer, false, HeaderMap::new()).await;
+        assert_eq!(first.status(), StatusCode::OK);
+        let mut headers = HeaderMap::new();
+        headers.insert(header::IF_NONE_MATCH, first.headers()[header::ETAG].clone());
+        let raced =
+            change_before_response(request(&incident, &viewer, false, headers.clone()), async {
+                common::infra::config::ORG_USERS.remove(&root_key);
+            })
+            .await;
+        assert_eq!(raced.status(), StatusCode::FORBIDDEN);
+        let denied = request(&incident, &viewer, false, headers).await;
+        assert_eq!(denied.status(), StatusCode::OK);
+        assert_ne!(
+            denied.headers()[header::ETAG],
+            first.headers()[header::ETAG]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn gaps_b2_change_creator_is_omitted_with_v2_off() {
+    let incident = incident(json!({})).await;
+    let id = install_change_integration(
+        &incident.org_id,
+        CHANGE_EVENTS_SOURCE_TYPE,
+        "creator@example.com",
+    )
+    .await;
+    let mut rows = [event_change(&id)];
+    with_incidents_v2(
+        false,
+        changes::fill_creators(&incident.org_id, true, &mut rows),
+    )
+    .await;
+    let wire = serde_json::to_value(&rows[0]).unwrap();
+    assert!(wire.get("integration_created_by").is_none());
 }

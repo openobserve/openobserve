@@ -15,7 +15,9 @@
 
 use std::collections::BTreeSet;
 
-use config::meta::alerts::what_changed::WhatChanged;
+use common::meta::incidents_v2::incidents_v2_enabled;
+use config::meta::alerts::what_changed::{ChangeRow, WhatChanged};
+use infra::table::incident_integrations;
 use openobserve_core::alerts::what_changed::{
     self, CHANGE_LOOKBACK_US, ChangeScope, ChangeWindow, PreparedRead,
 };
@@ -40,11 +42,14 @@ pub(super) async fn prepare(
 }
 
 pub(super) async fn read(
+    org: &str,
     prepared: PreparedRead,
     hidden: &mut Vec<HiddenSection>,
     raw_limit: &BTreeSet<String>,
+    creators_read: bool,
 ) -> WhatChanged {
-    let changes = prepared.read_with_raw_limit(Some(raw_limit)).await;
+    let mut changes = prepared.read_with_raw_limit(Some(raw_limit)).await;
+    fill_creators(org, creators_read, &mut changes.changes).await;
     hidden.extend(
         changes
             .coverage
@@ -60,4 +65,45 @@ pub(super) async fn read(
             }),
     );
     changes
+}
+
+pub(super) async fn may_read_creators(org: &str, viewer: &str) -> bool {
+    incidents_v2_enabled()
+        && openobserve_core::auth::check_permissions(
+            org,
+            org,
+            viewer,
+            "incident_integrations",
+            "LIST",
+            None,
+            true,
+            false,
+            false,
+        )
+        .await
+}
+
+pub(super) async fn fill_creators(org: &str, creators_read: bool, changes: &mut [ChangeRow]) {
+    if !creators_read || !incidents_v2_enabled() {
+        return;
+    }
+    let ids = changes
+        .iter()
+        .filter_map(|change| change.integration_id.as_deref())
+        .collect::<BTreeSet<_>>();
+    if ids.is_empty() {
+        return;
+    }
+    match incident_integrations::change_event_creators(org, ids).await {
+        Ok(creators) => {
+            for change in changes {
+                change.integration_created_by = change
+                    .integration_id
+                    .as_ref()
+                    .and_then(|id| creators.get(id))
+                    .cloned();
+            }
+        }
+        Err(error) => log::warn!("[incident brief] {org} change creators: {error}"),
+    }
 }

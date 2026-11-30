@@ -27,6 +27,7 @@ use config::meta::{
         EdgeIdentity, MetricEdge, MetricNode, TopologyInput, TopologyMeta, UnresolvedCounts,
     },
 };
+use promql_service::search::SearchResponse;
 
 use super::{
     PROCESSED_TIMESTAMP_STREAM,
@@ -247,15 +248,17 @@ pub async fn instant(
     query: &str,
     at_micros: i64,
 ) -> Result<Vec<InstantValue>, anyhow::Error> {
-    match run_query(org, query, at_micros, at_micros, INSTANT_STEP_MICROS).await? {
-        Value::Vector(v) => Ok(v),
-        Value::Instant(i) => Ok(vec![i]),
-        Value::None => Ok(vec![]),
-        other => anyhow::bail!(
-            "service graph query returned {} instead of a vector: {query}",
-            other.get_type()
-        ),
-    }
+    let response = run_query(org, query, at_micros, at_micros, INSTANT_STEP_MICROS).await?;
+    instant_rows(response.value, query)
+}
+
+pub(super) async fn complete_instant(
+    org: &str,
+    query: &str,
+    at_micros: i64,
+) -> anyhow::Result<Vec<InstantValue>> {
+    let response = run_query(org, query, at_micros, at_micros, INSTANT_STEP_MICROS).await?;
+    complete_instant_rows(response, query)
 }
 
 /// Runs one range query over `[start, end]` evaluated every `step` microseconds.
@@ -266,7 +269,7 @@ pub async fn range(
     end: i64,
     step: i64,
 ) -> Result<Vec<RangeValue>, anyhow::Error> {
-    match run_query(org, query, start, end, step).await? {
+    match run_query(org, query, start, end, step).await?.value {
         Value::Matrix(m) => Ok(m),
         Value::Range(r) => Ok(vec![r]),
         Value::None => Ok(vec![]),
@@ -282,6 +285,12 @@ pub fn scalar_sum(rows: &[InstantValue]) -> f64 {
     rows.iter().map(|r| count(r.sample.value)).sum()
 }
 
+pub(super) fn label_rows(rows: &[InstantValue], label: &str) -> Vec<(String, f64)> {
+    rows.iter()
+        .map(|r| (r.labels.get_value(label), r.sample.value))
+        .collect()
+}
+
 /// Reads the current graph plus the previous same-length range for baselines.
 pub async fn fetch_topology(
     org: &str,
@@ -293,6 +302,30 @@ pub async fn fetch_topology(
         instant(org, &q, at).await
     })
     .await
+}
+
+fn complete_instant_rows(
+    response: SearchResponse,
+    query: &str,
+) -> anyhow::Result<Vec<InstantValue>> {
+    anyhow::ensure!(
+        response.warnings.is_empty(),
+        "incomplete service graph query: {}",
+        response.warnings.join(", ")
+    );
+    instant_rows(response.value, query)
+}
+
+fn instant_rows(value: Value, query: &str) -> anyhow::Result<Vec<InstantValue>> {
+    match value {
+        Value::Vector(v) => Ok(v),
+        Value::Instant(i) => Ok(vec![i]),
+        Value::None => Ok(vec![]),
+        other => anyhow::bail!(
+            "service graph query returned {} instead of a vector: {query}",
+            other.get_type()
+        ),
+    }
 }
 
 async fn fetch_topology_with<F, Fut>(
@@ -445,7 +478,7 @@ async fn run_query(
     start: i64,
     end: i64,
     step: i64,
-) -> Result<Value, anyhow::Error> {
+) -> Result<SearchResponse, anyhow::Error> {
     let req = promql_service::MetricsQueryRequest {
         query: query.to_string(),
         start,
@@ -465,9 +498,7 @@ async fn run_query(
         .super_cluster
         .enabled;
     let trace_id = config::ider::generate_trace_id();
-    let resp =
-        promql_service::search::search(&trace_id, org, &req, "", 0, is_super_cluster).await?;
-    Ok(resp.value)
+    Ok(promql_service::search::search(&trace_id, org, &req, "", 0, is_super_cluster).await?)
 }
 
 /// PromQL string-literal escaping; control characters other than newline are refused.
@@ -486,6 +517,11 @@ fn escape_label_value(v: &str) -> Result<String, String> {
 }
 
 pub(super) fn label_eq(label: &str, value: &str) -> Result<String, String> {
+    if label == "client" && value == config::get_config().common.dashboard_placeholder {
+        // A literal matcher with the placeholder value is removed during PromQL rewriting.
+        let pattern = format!("^(?:{})$", regex::escape(value));
+        return Ok(format!("{label}=~\"{}\"", escape_label_value(&pattern)?));
+    }
     Ok(format!("{label}=\"{}\"", escape_label_value(value)?))
 }
 
@@ -651,12 +687,6 @@ fn inbound_rows(rows: &[InstantValue]) -> Vec<(String, f64)> {
     rows.iter()
         .filter(|r| r.labels.get_value("connection_type").is_empty())
         .map(|r| (r.labels.get_value("server"), r.sample.value))
-        .collect()
-}
-
-fn label_rows(rows: &[InstantValue], label: &str) -> Vec<(String, f64)> {
-    rows.iter()
-        .map(|r| (r.labels.get_value(label), r.sample.value))
         .collect()
 }
 
@@ -872,6 +902,28 @@ mod tests {
     use promql::exec::PromqlContext;
 
     use super::*;
+
+    #[test]
+    fn gaps_b2_complete_instant_rejects_partial_and_truncated_results() {
+        let response = |warnings| SearchResponse {
+            value: Value::Vector(vec![InstantValue {
+                labels: vec![Arc::new(Label::new("server", "db"))],
+                sample: Sample::new(60_000_000, 10.0),
+            }]),
+            warnings,
+        };
+        let query = "dependency counters";
+        assert_eq!(
+            complete_instant_rows(response(vec![]), query).unwrap()[0]
+                .sample
+                .value,
+            10.0
+        );
+        for warning in ["some queriers failed", "PromQL result truncated"] {
+            let error = complete_instant_rows(response(vec![warning.into()]), query).unwrap_err();
+            assert!(error.to_string().contains(warning));
+        }
+    }
 
     #[test]
     fn test_read_filter_validate_refuses_control_chars() {
