@@ -18,7 +18,10 @@ pub(super) mod capture;
 mod effects;
 pub(super) mod source;
 
-use std::{collections::HashMap, future::Future};
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+};
 
 use config::{
     meta::{
@@ -42,7 +45,7 @@ use infra::{
     table::{
         alert_incidents::{self, DeclaredIncident},
         entity::{alert_incidents::Model as Incident, incident_contexts::Model as ContextRow},
-        incident_contexts, incident_declare_keys, incident_events,
+        incident_contexts, incident_declare_keys, incident_events, oncall_teams,
     },
 };
 use o2_enterprise::enterprise::oncall::{self, insight, routing};
@@ -54,7 +57,7 @@ use utoipa::ToSchema;
 
 use crate::{
     alerts::{downtimes, rca_steering},
-    authz::QuerySource,
+    authz::{Denial, QuerySource, StreamAccessDenied},
 };
 
 const ATTACHMENT_LIMIT: &str = "Attachment limit reached";
@@ -66,6 +69,8 @@ pub enum DeclareError {
     BadRequest(String),
     #[error("Forbidden")]
     Forbidden,
+    #[error("Forbidden streams: {0:?}")]
+    SourceForbidden(Vec<String>),
     #[error("Not found")]
     NotFound,
     #[error("{0}")]
@@ -100,10 +105,34 @@ impl From<serde_json::Error> for DeclareError {
     }
 }
 
+impl From<StreamAccessDenied> for DeclareError {
+    fn from(error: StreamAccessDenied) -> Self {
+        let mut streams: Vec<_> = error
+            .denials
+            .into_iter()
+            .filter_map(|denial| match denial {
+                Denial::Stream(stream) => Some(format!("{}/{}", stream.stream_type, stream.name)),
+                Denial::CipherKey(_) | Denial::Dashboard { .. } | Denial::Unparseable { .. } => {
+                    None
+                }
+            })
+            .collect();
+        streams.sort_unstable();
+        streams.dedup();
+        if streams.is_empty() {
+            Self::Forbidden
+        } else {
+            Self::SourceForbidden(streams)
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, ToSchema)]
 pub struct DeclareResponse {
     pub incident_id: String,
     pub created: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub number: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context_id: Option<String>,
 }
@@ -123,6 +152,8 @@ pub struct DeclarePreview {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct DeclareCandidate {
     pub incident_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub number: Option<i64>,
     pub title: Option<String>,
     pub reason: String,
     pub scope_match: ScopeMatch,
@@ -147,6 +178,18 @@ pub struct DeclareRouting {
 pub struct DeclareOnset {
     pub at: i64,
     pub method: &'static str,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PageableTeams {
+    pub teams: Vec<PageableTeam>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PageableTeam {
+    pub team_id: String,
+    pub team_name: String,
+    pub is_member: bool,
 }
 
 struct Subject<'a> {
@@ -231,7 +274,7 @@ trait DeclareRuntime: Sync {
         async move {
             crate::authz::authorize_query_sources(user, sources)
                 .await
-                .map_err(|_| DeclareError::Forbidden)
+                .map_err(DeclareError::from)
         }
     }
 
@@ -375,6 +418,27 @@ pub async fn declare_incident(
     declare_with(org, user, key, request, &Live).await
 }
 
+pub async fn pageable_teams(org: &str, user: &str) -> Result<PageableTeams, DeclareError> {
+    let may_write = may_write_oncall(org, user).await;
+    let memberships = oncall_teams::list_for_user_ignore_ascii_case(org, user).await?;
+    let (teams, member_ids) = if may_write {
+        let member_ids: HashSet<_> = memberships.into_iter().map(|team| team.id).collect();
+        (oncall_teams::list(org).await?, member_ids)
+    } else {
+        (memberships, HashSet::new())
+    };
+    let mut teams: Vec<_> = teams
+        .into_iter()
+        .map(|team| PageableTeam {
+            is_member: !may_write || member_ids.contains(&team.id),
+            team_id: team.id,
+            team_name: team.name,
+        })
+        .collect();
+    teams.sort_by_cached_key(|team| (team.team_name.to_lowercase(), team.team_id.clone()));
+    Ok(PageableTeams { teams })
+}
+
 pub async fn add_context(
     org: &str,
     id: &str,
@@ -399,18 +463,14 @@ pub async fn get_context(
 }
 
 pub(super) async fn team_has_member(team: &str, user: &str) -> Result<bool, DeclareError> {
-    Ok(infra::table::oncall_teams::list_members(team)
+    Ok(oncall_teams::list_members(team)
         .await?
         .iter()
         .any(|entry| entry.user_email.eq_ignore_ascii_case(user)))
 }
 
 pub(super) async fn may_page_team(org: &str, user: &str, team: &str) -> Result<bool, DeclareError> {
-    Ok(team_has_member(team, user).await?
-        || crate::auth::check_permissions(
-            org, org, user, "oncall", "PUT", None, true, false, false,
-        )
-        .await)
+    Ok(team_has_member(team, user).await? || may_write_oncall(org, user).await)
 }
 
 pub(super) async fn context_source_readable(
@@ -723,12 +783,17 @@ fn validate_note(note: Option<&str>) -> Result<Option<String>, DeclareError> {
 }
 
 async fn authorize_team(org: &str, user: &str, team: &str) -> Result<(), DeclareError> {
-    if infra::table::oncall_teams::get(org, team).await?.is_some()
-        && may_page_team(org, user, team).await?
+    if oncall_teams::get(org, team).await?.is_some()
+        && (oncall_teams::has_member_ignore_ascii_case(team, user).await?
+            || may_write_oncall(org, user).await)
     {
         return Ok(());
     }
     Err(DeclareError::Forbidden)
+}
+
+async fn may_write_oncall(org: &str, user: &str) -> bool {
+    crate::auth::check_permissions(org, org, user, "oncall", "PUT", None, true, false, false).await
 }
 
 fn subject<'a>(
@@ -838,10 +903,14 @@ async fn replay<C: ConnectionTrait>(
     let Some(row) = incident_declare_keys::get(db, org, key).await? else {
         return Ok(None);
     };
+    let number = alert_incidents::get_with(db, org, &row.incident_id)
+        .await?
+        .and_then(|incident| incident.number);
     let context_id = incident_contexts::get_id_by_key(db, org, &row.incident_id, key).await?;
     Ok(Some(DeclareResponse {
         incident_id: row.incident_id,
         created: row.created,
+        number,
         context_id,
     }))
 }
@@ -918,6 +987,7 @@ async fn write_declare(
     let response = DeclareResponse {
         incident_id: incident.id.clone(),
         created,
+        number: incident.number,
         context_id,
     };
     effects::record(txn, prepared, &incident, &response, priority, team, runtime).await?;
