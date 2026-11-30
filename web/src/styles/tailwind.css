@@ -398,206 +398,25 @@ html.theme-switching *::after {
     animation: none;
   }
 }
-/* The Aurora mark (AssistantSpark.vue): stops walk the palette by index, so each starts one step along. */
-@keyframes assistant-aurora-cycle {
-  0%,
-  100% {
-    stop-color: var(--color-assistant-aurora-1);
-  }
-  20% {
-    stop-color: var(--color-assistant-aurora-2);
-  }
-  40% {
-    stop-color: var(--color-assistant-aurora-3);
-  }
-  60% {
-    stop-color: var(--color-assistant-aurora-4);
-  }
-  80% {
-    stop-color: var(--color-assistant-aurora-5);
-  }
-}
-@keyframes assistant-glow-breathe {
-  0%,
-  100% {
-    opacity: 0.45;
-    transform: scale(0.94);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.14);
-  }
-}
-@keyframes assistant-glow-swell {
-  50% {
-    transform: scale(1.04);
-  }
-}
-@keyframes assistant-companion-twinkle {
-  0%,
-  100% {
-    transform: scale(0.8);
-  }
-  50% {
-    transform: scale(1.2) rotate(20deg);
-  }
-}
-@keyframes assistant-companion-pop {
-  50% {
-    transform: scale(1.45) rotate(45deg);
-  }
-}
-/* Two 10 s drift passes after load, then rest; the launcher drops the class after the first opened chat. */
-@utility assistant-aurora-intro {
-  @media (prefers-reduced-motion: no-preference) {
-    & .assistant-aurora-stop {
-      animation: assistant-aurora-cycle 10s linear 2;
-      animation-delay: calc(var(--assistant-aurora-index, 0) * -2s);
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    & .assistant-aurora-stop {
-      animation: none;
-    }
-  }
-}
-/* A turn is running: the bloom breathes and the colours flow; reduced motion keeps the bloom full and still. */
-@utility assistant-glow-thinking {
-  & .assistant-spark-bloom {
-    opacity: 1;
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    & .assistant-aurora-stop {
-      animation: assistant-aurora-cycle 3s linear infinite;
-      animation-delay: calc(var(--assistant-aurora-index, 0) * -0.6s);
-    }
-    & .assistant-spark-bloom,
-    & .assistant-spark-main {
-      transform-box: view-box;
-      /* eslint-disable-next-line local/no-hardcoded-px -- SVG user units: the main star's centre in the 24-unit viewBox */
-      transform-origin: 13.6px 13.6px;
-    }
-    & .assistant-spark-bloom {
-      animation: assistant-glow-breathe 1.6s ease-in-out infinite;
-    }
-    & .assistant-spark-main {
-      animation: assistant-glow-swell 1.6s ease-in-out infinite;
-    }
-    & .assistant-spark-mini {
-      transform-box: fill-box;
-      transform-origin: center;
-      animation: assistant-companion-twinkle 1.6s ease-in-out infinite;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    & .assistant-aurora-stop,
-    & .assistant-spark-bloom,
-    & .assistant-spark-main,
-    & .assistant-spark-mini {
-      animation: none;
-    }
-  }
-}
-/* The launcher tile: a mirrored conic ring (amber never meets green) over a faint indigo tint, with a soft ring bloom. */
-@utility assistant-ring {
-  isolation: isolate;
-  background-color: color-mix(
-    in srgb,
-    var(--color-assistant-aurora-2) var(--assistant-ring-tint),
-    transparent
+/* The working spark: the logo-ring colours turn inside the star; reduced motion keeps the still, full-colour star. */
+@utility assistant-spark-working {
+  background: conic-gradient(
+    from var(--assistant-sweep-angle),
+    var(--color-assistant-spark-from),
+    var(--color-assistant-spark-via),
+    var(--color-assistant-spark-to),
+    var(--color-assistant-spark-via),
+    var(--color-assistant-spark-from)
   );
-  &::before,
-  &::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    border-radius: inherit;
-    pointer-events: none;
-    background: conic-gradient(
-      from var(--assistant-sweep-angle),
-      var(--color-assistant-aurora-1),
-      var(--color-assistant-aurora-2),
-      var(--color-assistant-aurora-3),
-      var(--color-assistant-aurora-4),
-      var(--color-assistant-aurora-5),
-      var(--color-assistant-aurora-4),
-      var(--color-assistant-aurora-3),
-      var(--color-assistant-aurora-2),
-      var(--color-assistant-aurora-1)
-    );
-    transition: opacity 0.2s ease;
-  }
-  &::before {
-    /* eslint-disable-next-line local/no-hardcoded-px -- ring width: optical hairline, must not scale with text */
-    padding: 1.5px;
-    opacity: var(--assistant-ring-rest);
-    mask:
-      linear-gradient(#000 0 0) content-box exclude,
-      linear-gradient(#000 0 0);
-  }
-  &::after {
-    inset: 0.125rem;
-    /* eslint-disable-next-line local/no-hardcoded-px -- blur radius is optical, not layout */
-    filter: blur(7px);
-    opacity: 0.22;
-  }
-  &:hover::before {
-    opacity: 1;
-  }
-  &:hover::after {
-    opacity: 0.4;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 1.5C14.34 7.8 17.22 10.32 21 12C17.22 13.68 14.34 16.2 12 22.5C9.66 16.2 6.78 13.68 3 12C6.78 10.32 9.66 7.8 12 1.5Z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  animation: assistant-spark-turn 3.2s linear infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
   }
   @media (forced-colors: active) {
-    &::before,
-    &::after {
-      display: none;
-    }
-  }
-  /* Hover: one quick drift pass, one ring turn and a companion pop, unless a turn is already running. */
-  @media (prefers-reduced-motion: no-preference) {
-    &:hover:not(.assistant-ring-thinking)::before,
-    &:hover:not(.assistant-ring-thinking)::after {
-      animation: assistant-spark-turn 1.2s cubic-bezier(0.5, 0, 0.2, 1) 1;
-    }
-    &:hover:not(.assistant-ring-thinking) .assistant-aurora-stop {
-      animation: assistant-aurora-cycle 2.4s linear 1;
-      animation-delay: calc(var(--assistant-aurora-index, 0) * -0.48s);
-    }
-    &:hover:not(.assistant-ring-thinking) .assistant-spark-mini {
-      transform-box: fill-box;
-      transform-origin: center;
-      animation: assistant-companion-pop 0.5s cubic-bezier(0.3, 1.6, 0.5, 1) 1 both;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    &::before,
-    &::after,
-    & .assistant-aurora-stop,
-    & .assistant-spark-mini {
-      animation: none;
-    }
-  }
-}
-/* A turn is running: the ring lights fully and turns every 2 s; reduced motion keeps it lit and still. */
-@utility assistant-ring-thinking {
-  &::before {
-    opacity: 1;
-  }
-  &::after {
-    opacity: 0.45;
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    &::before,
-    &::after {
-      animation: assistant-spark-turn 2s linear infinite;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    &::before,
-    &::after {
-      animation: none;
-    }
+    forced-color-adjust: none;
+    background: currentColor;
   }
 }
 
