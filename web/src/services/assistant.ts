@@ -62,6 +62,8 @@ export interface AssistantCapabilitiesResponse {
   rca_chat_mode?: boolean;
   data_sharing_level?: string;
   rca_feedback?: boolean;
+  /** `/ai/events` streams chat-list changes; off by default. */
+  live_sync?: boolean;
   gate?: string;
 }
 
@@ -604,6 +606,30 @@ function noteListChange(org: string, history = false): void {
   }
 }
 
+/** A version the server announced: reads ask for it until one returns it; true while this tab is behind. */
+function noteListTarget(org: string, target: number, history = false): boolean {
+  const version = listVersion(org);
+  if (history) {
+    version.historyHinted = true;
+    version.historyHints = (version.historyHints ?? 0) + 1;
+  }
+  if (target <= version.applied) return false;
+  version.target = Math.max(version.target, target);
+  return true;
+}
+
+function appliedListVersion(org: string): number {
+  return listVersions.get(org)?.applied ?? 0;
+}
+
+// Why this tab polls an org instead of following live sync; sent as `lr`, so the server counts it.
+const liveFallbackReasons = new Map<string, string>();
+
+function noteLiveFallback(org: string, reason: string | null): void {
+  if (reason) liveFallbackReasons.set(org, reason);
+  else liveFallbackReasons.delete(org);
+}
+
 // One read beside the first page in the common case; the page loads whatever this does.
 async function listPinnedChats(
   org: string,
@@ -644,6 +670,9 @@ async function listPinnedChats(
 
 const assistant = {
   noteListChange,
+  noteListTarget,
+  appliedListVersion,
+  noteLiveFallback,
 
   /** Whether this browser's session cookie is still signed in; a 401 never logs the page out. */
   sessionAlive: async (): Promise<boolean> => {
@@ -826,6 +855,7 @@ const assistant = {
     let first: unknown = null;
     let pageVersion: number | null | undefined;
     let validUntil = Infinity;
+    const lr = liveFallbackReasons.get(org);
     do {
       if (cursor) visited.add(cursor);
       const asked = performance.now();
@@ -838,6 +868,7 @@ const assistant = {
           state: "active",
           ...(cursor && { cursor }),
           ...minVersion(version),
+          ...(lr && { lr }),
         },
         ...(conditional && {
           headers: { "If-None-Match": conditional.etag },

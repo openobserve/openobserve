@@ -40,6 +40,9 @@ vi.mock("@/services/assistant", () => ({
     capabilities: vi.fn().mockResolvedValue(null),
     probeChatAccess: vi.fn().mockResolvedValue("no"),
     testCapabilities: vi.fn(),
+    noteListTarget: vi.fn(() => false),
+    appliedListVersion: vi.fn(() => 0),
+    noteLiveFallback: vi.fn(),
   },
 }));
 

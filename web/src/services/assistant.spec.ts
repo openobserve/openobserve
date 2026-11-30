@@ -289,6 +289,27 @@ describe("list versions", () => {
     expect(reads()[4][1].params.min_v).toBe("8");
   });
 
+  it("asks for a version the server announced until a read returns it, and names why it polls", async () => {
+    const get = vi.fn(async () => page(3, []));
+    (http as any).mockReturnValue({ get });
+    await assistant.listActiveChats("announced");
+    expect(assistant.appliedListVersion("announced")).toBe(3);
+    expect(assistant.noteListTarget("announced", 2)).toBe(false);
+    expect(assistant.noteListTarget("announced", 9)).toBe(true);
+
+    assistant.noteLiveFallback("announced", "no_hello");
+    await assistant.listActiveChats("announced");
+    expect(get.mock.calls[1][1].params).toMatchObject({ min_v: "9", lr: "no_hello" });
+
+    assistant.noteLiveFallback("announced", null);
+    get.mockResolvedValueOnce(page(12, []));
+    await assistant.listActiveChats("announced");
+    expect(get.mock.calls[2][1].params.min_v).toBe("9");
+    expect(get.mock.calls[2][1].params.lr).toBeUndefined();
+    await assistant.listActiveChats("announced");
+    expect(get.mock.calls[3][1].params.min_v).toBe("12");
+  });
+
   const paged = (version: number, validForMs: number, next?: string) => ({
     status: 200,
     headers: { etag: tag(version) },

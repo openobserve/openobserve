@@ -362,6 +362,7 @@ function resolveCapability(input: CapabilityInput): AssistantCapability {
   if (input.b06?.can_read_history === true) capability.canReadHistory = true;
   if (input.b06?.turn_versions === true) capability.turnVersions = true;
   if (input.b06?.rca_chat_mode === true) capability.rcaChatMode = true;
+  if (input.b06?.live_sync === true) capability.liveSync = true;
   const level = input.b06?.data_sharing_level;
   if (level === "schema" || level === "aggregates" || level === "raw") capability.dataLevel = level;
   if (input.agents) capability.agents = input.agents;

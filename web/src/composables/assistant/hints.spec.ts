@@ -192,6 +192,51 @@ describe("createHintChannel over BroadcastChannel", () => {
     expect(out).toHaveBeenCalledTimes(1);
     expect(turns).toHaveBeenCalledWith(started);
   });
+
+  it("carries live-sync coordination on the user channel only, uncounted, and live changes per org", async () => {
+    const a = channel("k1");
+    const sameOrg = channel("k1");
+    const otherOrg = channel("k2");
+    await Promise.all([a, sameOrg, otherOrg].map((c) => c.bindUser("ada@example.com")));
+    const states = vi.fn();
+    const orgStates = vi.fn();
+    const changes = vi.fn();
+    otherOrg.on("live_state", states);
+    sameOrg.on("live_state", orgStates);
+    otherOrg.on("live", changes);
+    sameOrg.on("live", changes);
+    const state = {
+      v: 1,
+      type: "live_state",
+      org: "o1",
+      mode: "live",
+      reason: null,
+      version: 3,
+      at,
+    } as const;
+    a.post(state);
+    a.postFor("k1", { v: 1, type: "live", org: "o1", version: 4, scope: "list", at });
+    await settle();
+    expect(states).toHaveBeenCalledWith(state);
+    expect(orgStates).toHaveBeenCalledTimes(1);
+    expect(changes).toHaveBeenCalledTimes(1);
+    expect(track).not.toHaveBeenCalled();
+  });
+});
+
+describe("live-sync hints", () => {
+  it("rebuilds live hints field by field and refuses bad versions, scopes and reasons", () => {
+    const live = { v: 1, type: "live", org: "o1", version: 7, sid: "s1", scope: "history", at };
+    expect(toHint({ ...live, extra: "x" })).toEqual(live);
+    expect(toHint({ ...live, version: -1 })).toBeNull();
+    expect(toHint({ ...live, version: 1.5 })).toBeNull();
+    expect(toHint({ ...live, scope: "everything" })).toBeNull();
+    expect(toHint({ v: 1, type: "live_org", org: "o1", visible: "yes", at })).toBeNull();
+    const state = { v: 1, type: "live_state", org: "o1", mode: "fallback", version: 2, at };
+    expect(toHint({ ...state, reason: "h1" })).toEqual({ ...state, reason: "h1" });
+    expect(toHint({ ...state, reason: "because" })).toBeNull();
+    expect(toHint({ v: 1, type: "live_want", at })).toEqual({ v: 1, type: "live_want", at });
+  });
 });
 
 describe("createHintChannel without BroadcastChannel", () => {

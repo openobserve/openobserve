@@ -624,6 +624,8 @@ export interface AssistantCapability {
   dataLevel?: DataLevel;
   /** Absent off Cloud; doors read it for the cost line (`80` §3.3). */
   creditMode?: CreditMode;
+  /** The server pushes chat-list changes on `/ai/events` (`live_sync`). */
+  liveSync?: boolean;
   isAdmin: boolean;
   rcaEnabled: boolean;
   source: "config" | "capabilities" | "heuristic" | "probe" | "cached_403";
@@ -782,6 +784,20 @@ export interface AssistantState {
   runs: { cap: number; cleared: Sid[] };
 }
 
+/** Why a browser polls instead of following `/ai/events`; the server clamps `lr` to these. */
+export type LiveFallbackReason =
+  | "no_hello"
+  | "early_close"
+  | "h1"
+  | "no_locks"
+  | "degraded"
+  | "cap"
+  | "draining"
+  | "disabled"
+  | "old_cluster"
+  | "org_refused"
+  | "errors";
+
 /** Ids, enums and timestamps only; a receiver re-reads and never applies the payload as state. */
 export type AssistantHint =
   | {
@@ -833,7 +849,31 @@ export type AssistantHint =
     }
   | { v: 1; type: "share_changed"; sid: string; at: number }
   /** A row cleared or opened in this browser; receivers re-read the cleared set. */
-  | { v: 1; type: "runs_cleared"; sid: string; at: number };
+  | { v: 1; type: "runs_cleared"; sid: string; at: number }
+  /** A server event the live-sync leader relays; receivers compare `version` with their own reads. */
+  | {
+      v: 1;
+      type: "live";
+      org: string;
+      version: number;
+      sid?: string;
+      scope: "list" | "history" | "detail";
+      at: number;
+    }
+  /** Per-user channel: a tab's org, so the leader streams for every org a tab shows. */
+  | { v: 1; type: "live_org"; org: string; visible: boolean; at: number }
+  /** Per-user channel: the leader's stream health and newest version for one org. */
+  | {
+      v: 1;
+      type: "live_state";
+      org: string;
+      mode: "live" | "fallback";
+      reason: LiveFallbackReason | null;
+      version: number;
+      at: number;
+    }
+  /** Per-user channel: a visible tab asks a hidden leader to hand over the stream. */
+  | { v: 1; type: "live_want"; at: number };
 
 export interface AssistantStoreApi {
   /** Reactive; components read through `computed()`. */
