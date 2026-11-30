@@ -176,7 +176,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <div
         v-if="statusText"
-        class="text-compact flex h-full items-center gap-2 rounded-lg px-2.5 ring-1 ring-inset"
+        class="text-compact rounded-default flex h-full items-center gap-2 px-2.5 ring-1 ring-inset"
         :class="statusClasses"
       >
         <OIcon v-if="statusIcon" :name="statusIcon" size="sm" />

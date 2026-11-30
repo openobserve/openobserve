@@ -102,7 +102,6 @@
 <script setup lang="ts">
 import { useQuery } from "@tanstack/vue-query";
 import { computed, defineAsyncComponent } from "vue";
-import { useStore } from "vuex";
 import type { EChartsOption } from "echarts";
 import type {
   IncidentBrief,
@@ -110,6 +109,7 @@ import type {
   IncidentImpactSource,
   IncidentTopology,
 } from "@/services/incidents";
+import { useTheme } from "@/composables/useTheme";
 import serviceGraph from "@/services/service_graph";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OProgressBar from "@/lib/data/ProgressBar/OProgressBar.vue";
@@ -145,7 +145,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ retry: [] }>();
 const { t } = useI18nTyped();
-const store = useStore();
+const { isDark } = useTheme();
 const impact = computed(() => props.brief?.impact);
 const headline = computed(() => {
   if (!impactHasPercent(impact.value?.source))
@@ -273,7 +273,7 @@ const chart = computed<EChartsOption>(() => {
         showSymbol: series.length === 1,
         itemStyle: { color: errorColor },
         lineStyle: { color: errorColor },
-        areaStyle: { color: errorColor, opacity: store.state.theme === "dark" ? 0.16 : 0.08 },
+        areaStyle: { color: errorColor, opacity: isDark.value ? 0.16 : 0.08 },
         markLine: {
           symbol: "none",
           lineStyle: { color: textColor, type: "dashed" },
