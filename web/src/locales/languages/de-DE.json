@@ -12008,6 +12008,7 @@
       "declinedNotRead": "Nicht gelesen; {required} erforderlich",
       "declinedCandidate": "Vorgeschlagen {candidate}, aktuell {current}",
       "declinedCap": "Abklingzeit {silence}, Limit {cap}",
+      "declinedHeld": "Der Alarm legt „Weiter auslösen für“ bereits fest",
       "routineHeading": "Gezählt, nicht aufgelistet",
       "routineAlerts": "{count} Alarm | {count} Alarme"
     },

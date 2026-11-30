@@ -12008,6 +12008,7 @@
       "declinedNotRead": "未读取；需要 {required}",
       "declinedCandidate": "建议 {candidate}，当前 {current}",
       "declinedCap": "冷却时间 {silence}，上限 {cap}",
+      "declinedHeld": "该告警已设置持续触发时长",
       "routineHeading": "已计数，未列出",
       "routineAlerts": "{count} 个告警 | {count} 个告警"
     },

@@ -12008,6 +12008,7 @@
       "declinedNotRead": "لم تُقرأ؛ المطلوب {required}",
       "declinedCandidate": "المقترح {candidate}، والحالي {current}",
       "declinedCap": "فترة التهدئة {silence}، الحد {cap}",
+      "declinedHeld": "يحدّد التنبيه الاستمرار في الإطلاق لمدة بالفعل",
       "routineHeading": "محتسبة، غير مدرجة",
       "routineAlerts": "{count} تنبيه | {count} تنبيهات"
     },

@@ -44,6 +44,8 @@ const ORG_TOTALS: [&str; 11] = [
     "coverage_error_clusters_unattributed",
     "coverage_error_classes_unassessed",
 ];
+/// Finding evidence counted over the whole org, so a scoped reader's rows drop it (P3-D5).
+const ORG_EVIDENCE: [&str; 1] = ["evidence_sustainedfiring_org_answer_rows"];
 /// The wire mark of every row a reader short of org-wide alert read gets (P3 spec, Scoped totals).
 const SCOPED: &str = "scoped";
 /// Stamped on every version-2 record (ENT `run_identity`); the web reads them off the run row.
@@ -379,6 +381,9 @@ fn drop_sums(row: &mut Map<String, Value>) {
 }
 
 fn mark_scoped(row: &mut Map<String, Value>) {
+    for column in ORG_EVIDENCE {
+        row.remove(column);
+    }
     row.insert("visibility".to_string(), SCOPED.into());
 }
 
@@ -798,6 +803,47 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(org_wide[0]["dismissed_count"], 3);
+    }
+
+    #[tokio::test]
+    async fn a_scoped_reader_gets_no_org_answer_count_in_evidence() {
+        let mut sustained = finding(5, "a0", "noise");
+        sustained["evidence_sustainedfiring_org_answer_rows"] = json!(12);
+        let digest = Digest::new(vec![sustained.clone()]);
+        let rows = records(&digest, &window(None, Some("noise")), &only(&["a0"])).await;
+        let [scoped] = rows.as_slice() else {
+            panic!("one visible finding: {rows:?}");
+        };
+        assert!(
+            scoped
+                .get("evidence_sustainedfiring_org_answer_rows")
+                .is_none()
+        );
+        let search = |visibility| {
+            let hit = sustained.clone();
+            async move {
+                visible_search(
+                    |_| "SELECT *".to_string(),
+                    &visibility,
+                    |_| {
+                        ready(Ok(SearchResponse {
+                            hits: vec![hit],
+                            ..Default::default()
+                        }))
+                    },
+                )
+                .await
+                .unwrap()
+            }
+        };
+        let listed = search(only(&["a0"])).await;
+        assert!(
+            listed[0]
+                .get("evidence_sustainedfiring_org_answer_rows")
+                .is_none()
+        );
+        let org_wide = search(AlertVisibility::Org).await;
+        assert_eq!(org_wide[0]["evidence_sustainedfiring_org_answer_rows"], 12);
     }
 
     #[tokio::test]

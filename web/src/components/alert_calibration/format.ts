@@ -319,7 +319,7 @@ const finiteOf = (fields: Record<string, unknown>, name: string): number | null 
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 };
 
-/** The numbers a noise pattern's decline names (ENT finding.rs `SkipReason`); null for any other. */
+/** What a noise pattern's decline names (ENT finding.rs `SkipReason`); null for any other. */
 function noiseSkipDetail(
   t: TranslateFn,
   reason: string | undefined,
@@ -328,6 +328,10 @@ function noiseSkipDetail(
 ): I18nText | null {
   const num = (name: string) => finiteOf(fields, name);
   const count = (n: number) => raw(n.toLocaleString(locale));
+  if (reason === "unsupported_mode") {
+    // A hold rules out short blips and recovery hold on every alert that sets one (ENT R8 scope).
+    return fields.mode === "recovery_hold" ? t("alertCalibration.detail.declinedHeld") : null;
+  }
   const required = num("required");
   if (reason === "insufficient_short_episodes" || reason === "insufficient_short_clear_gaps") {
     const actual = num("actual");

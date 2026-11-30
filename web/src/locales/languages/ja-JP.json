@@ -12008,6 +12008,7 @@
       "declinedNotRead": "未読み取り。{required}が必要",
       "declinedCandidate": "推奨は{candidate}、現在は{current}",
       "declinedCap": "クールダウン{silence}、上限{cap}",
+      "declinedHeld": "このアラートには発火継続時間がすでに設定されています",
       "routineHeading": "集計のみ、一覧なし",
       "routineAlerts": "{count}件のアラート | {count}件のアラート"
     },

@@ -12008,6 +12008,7 @@
       "declinedNotRead": "Не прочитано; нужно {required}",
       "declinedCandidate": "Рекомендуется {candidate}, сейчас {current}",
       "declinedCap": "Пауза {silence}, предел {cap}",
+      "declinedHeld": "У оповещения уже задано Удерживать срабатывание",
       "routineHeading": "Подсчитаны, не перечислены",
       "routineAlerts": "{count} оповещение | {count} оповещений"
     },

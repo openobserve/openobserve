@@ -12008,6 +12008,7 @@
       "declinedNotRead": "읽지 않음; {required} 필요",
       "declinedCandidate": "제안 {candidate}, 현재 {current}",
       "declinedCap": "쿨다운 {silence}, 한도 {cap}",
+      "declinedHeld": "이 알림에는 발생 유지 시간이 이미 설정되어 있습니다",
       "routineHeading": "집계만, 목록 없음",
       "routineAlerts": "알림 {count}개 | 알림 {count}개"
     },

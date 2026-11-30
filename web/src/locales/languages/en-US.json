@@ -12006,6 +12006,7 @@
       "declinedNotRead": "Not read; {required} needed",
       "declinedCandidate": "Suggested {candidate}, now {current}",
       "declinedCap": "Cooldown {silence}, limit {cap}",
+      "declinedHeld": "The alert already sets Keep firing for",
       "routineHeading": "Counted, not listed",
       "routineAlerts": "{count} alert | {count} alerts"
     },

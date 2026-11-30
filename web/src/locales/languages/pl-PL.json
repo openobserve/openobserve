@@ -12008,6 +12008,7 @@
       "declinedNotRead": "Nie odczytano; wymagane {required}",
       "declinedCandidate": "Sugerowane {candidate}, obecnie {current}",
       "declinedCap": "Wyciszenie {silence}, limit {cap}",
+      "declinedHeld": "Alert ma już ustawione Utrzymuj stan alarmu przez",
       "routineHeading": "Policzone, niewymienione",
       "routineAlerts": "{count} alert | {count} alertów"
     },

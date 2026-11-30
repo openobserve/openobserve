@@ -12008,6 +12008,7 @@
       "declinedNotRead": "Non letto; ne servono {required}",
       "declinedCandidate": "Suggerito {candidate}, ora {current}",
       "declinedCap": "Silenzio {silence}, limite {cap}",
+      "declinedHeld": "L'avviso imposta già Mantieni attivo per",
       "routineHeading": "Contati, non elencati",
       "routineAlerts": "{count} avviso | {count} avvisi"
     },

@@ -242,7 +242,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </div>
           </OCardSection>
         </OCard>
-        <OText v-if="omittedRoutine > 0" variant="meta" as="div">
+        <OText v-if="omittedRoutine > 0 && !routineRows.length" variant="meta" as="div">
           {{
             t("alertCalibration.detail.declinedCounted", { count: omittedRoutine }, omittedRoutine)
           }}

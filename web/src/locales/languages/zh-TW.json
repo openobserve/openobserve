@@ -12003,6 +12003,7 @@
       "declinedNotRead": "未讀取；需要 {required}",
       "declinedCandidate": "建議 {candidate}，目前 {current}",
       "declinedCap": "冷卻時間 {silence}，上限 {cap}",
+      "declinedHeld": "此警示已設定持續觸發時間",
       "routineHeading": "已計數，未列出",
       "routineAlerts": "{count} 個警示 | {count} 個警示"
     },

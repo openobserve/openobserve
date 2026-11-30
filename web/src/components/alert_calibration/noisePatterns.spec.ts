@@ -246,6 +246,16 @@ describe("a noise pattern's decline", () => {
   it("points to Logs when a known reason's numbers are missing", () => {
     expect(skipDetailLabel(gt, "{}", "silence_exceeds_cap")).toBe("More detail in Logs");
   });
+
+  it("says a held alert already sets the hold, and leaves other modes to Logs", () => {
+    const held = JSON.stringify({ mode: "recovery_hold" });
+    expect(skipDetailLabel(gt, held, "unsupported_mode")).toBe(
+      "The alert already sets Keep firing for",
+    );
+    expect(skipDetailLabel(gt, JSON.stringify({ mode: "cron" }), "unsupported_mode")).toBe(
+      "More detail in Logs",
+    );
+  });
 });
 
 describe("a run's routine declines", () => {

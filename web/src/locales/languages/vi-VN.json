@@ -12008,6 +12008,7 @@
       "declinedNotRead": "Chưa đọc; cần {required}",
       "declinedCandidate": "Đề xuất {candidate}, hiện tại {current}",
       "declinedCap": "Thời gian chờ {silence}, giới hạn {cap}",
+      "declinedHeld": "Cảnh báo đã đặt Tiếp tục kích hoạt trong",
       "routineHeading": "Đã đếm, không liệt kê",
       "routineAlerts": "{count} cảnh báo | {count} cảnh báo"
     },

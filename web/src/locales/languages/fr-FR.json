@@ -12152,6 +12152,7 @@
       "declinedNotRead": "Non lu ; {required} nécessaires",
       "declinedCandidate": "Suggéré {candidate}, actuellement {current}",
       "declinedCap": "Délai {silence}, limite {cap}",
+      "declinedHeld": "L'alerte définit déjà Maintenir le déclenchement pendant",
       "routineHeading": "Comptées, non listées",
       "routineAlerts": "{count} alerte | {count} alertes"
     },

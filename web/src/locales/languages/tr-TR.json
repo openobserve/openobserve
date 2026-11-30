@@ -12008,6 +12008,7 @@
       "declinedNotRead": "Okunmadı; {required} gerekli",
       "declinedCandidate": "Önerilen {candidate}, şu an {current}",
       "declinedCap": "Bekleme süresi {silence}, sınır {cap}",
+      "declinedHeld": "Uyarıda Tetiklenmiş kalma süresi zaten ayarlı",
       "routineHeading": "Sayıldı, listelenmedi",
       "routineAlerts": "{count} uyarı | {count} uyarı"
     },

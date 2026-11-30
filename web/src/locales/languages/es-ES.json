@@ -12008,6 +12008,7 @@
       "declinedNotRead": "No leído; se necesitan {required}",
       "declinedCandidate": "Sugerido {candidate}, ahora {current}",
       "declinedCap": "Enfriamiento {silence}, límite {cap}",
+      "declinedHeld": "La alerta ya establece Seguir disparando durante",
       "routineHeading": "Contadas, no listadas",
       "routineAlerts": "{count} alerta | {count} alertas"
     },

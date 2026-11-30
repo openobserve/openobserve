@@ -332,9 +332,21 @@ describe("AlertCalibrationDigestDetail declined list", () => {
       "Noise: Short blipsToo few samples12 alerts",
       "Alert not workingToo little history1 alert",
     ]);
-    expect(wrapper.find('[data-test="alert-calibration-digest-skips"]').text()).toContain(
-      "13 routine declines counted, not listed",
+    expect(wrapper.find('[data-test="alert-calibration-digest-skips"]').text()).not.toContain(
+      "routine declines counted",
     );
+    wrapper.unmount();
+  });
+
+  it("keeps the routine total on a run that has no breakdown", async () => {
+    const wrapper = await mountDetail([
+      { ...runColumns(1), kind: "run", skip_count: 5, omitted_routine_skip_count: 4 },
+      skip(1, 1),
+    ]);
+    expect(wrapper.find('[data-test="alert-calibration-digest-skips"]').text()).toContain(
+      "4 routine declines counted, not listed",
+    );
+    expect(wrapper.find('[data-test="alert-calibration-digest-routine"]').exists()).toBe(false);
     wrapper.unmount();
   });
 

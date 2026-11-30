@@ -12006,6 +12006,7 @@
       "declinedNotRead": "ยังไม่ได้อ่าน ต้องใช้ {required}",
       "declinedCandidate": "แนะนำ {candidate} ปัจจุบัน {current}",
       "declinedCap": "ช่วงพัก {silence} ขีดจำกัด {cap}",
+      "declinedHeld": "การแจ้งเตือนตั้งค่า Keep firing for ไว้แล้ว",
       "routineHeading": "นับแล้ว ไม่ได้แสดงรายการ",
       "routineAlerts": "{count} การแจ้งเตือน | {count} การแจ้งเตือน"
     },

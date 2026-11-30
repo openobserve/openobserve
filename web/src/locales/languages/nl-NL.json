@@ -12008,6 +12008,7 @@
       "declinedNotRead": "Niet gelezen; {required} nodig",
       "declinedCandidate": "Voorgesteld {candidate}, nu {current}",
       "declinedCap": "Afkoelperiode {silence}, limiet {cap}",
+      "declinedHeld": "Het alarm stelt Blijf afgaan gedurende al in",
       "routineHeading": "Geteld, niet vermeld",
       "routineAlerts": "{count} alarm | {count} alarmen"
     },
