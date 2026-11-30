@@ -50,5 +50,19 @@
   [
     "Authorization: opaque0paque\npassword: hunter22",
     "Authorization: [redacted]\npassword: [redacted]"
+  ],
+  ["Cookie: theme=\"dark\"; session=s3ss10nV4lue", "Cookie: [redacted]"],
+  [
+    "Authorization: Digest username=\"bob\", realm=\"x\", response=\"6629fae49393a053\"",
+    "Authorization: [redacted]"
+  ],
+  ["Authorization: Token \"abc123xyz\"", "Authorization: [redacted]"],
+  [
+    "{\"headers\":\"Cookie: pref=\\\"a\\\"; sid=zzz999\", \"user\":\"bob\"}",
+    "{\"headers\":\"Cookie: [redacted]\", \"user\":\"bob\"}"
+  ],
+  [
+    "{\"msg\":\"{\\\\\\\"authorization\\\\\\\":\\\\\\\"Token opaqueV4lue\\\\\\\",\\\\\\\"u\\\\\\\":1}\"}",
+    "{\"msg\":\"{\\\\\\\"authorization\\\\\\\":[redacted]\"}"
   ]
 ]

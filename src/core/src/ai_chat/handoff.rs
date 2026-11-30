@@ -46,6 +46,10 @@ const QUERIES_WITHHELD: &str = "withheld";
 const QUERIES_MASKED: &str = "masked";
 const MASKED_LITERAL: &str = "?";
 
+// A turn reads its policy before the runtime dates its message, so a turn dated this soon after
+// a change may still have run at the old level.
+const POLICY_READ_LAG_MS: f64 = 600_000.0;
+
 // Between the head and the tail of a turn too long for the budget.
 const CUT_MARKER: &str = "\n[... cut to fit ...]\n";
 
@@ -62,6 +66,11 @@ static SINGLE_QUOTED: LazyLock<Regex> =
 // In SQL a double-quoted name is an identifier; elsewhere it is a value.
 static DOUBLE_QUOTED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#""(?:[^"\\]|\\.)*""#).expect("valid regex"));
+
+// A bare number can be a customer ID; `5m` and `col1` are not bare numbers.
+static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?-u:\b)\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?-u:\b)").expect("valid regex")
+});
 
 /// The newest turns that fit the input budget, as plain text with secrets redacted.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,7 +140,7 @@ pub fn handoff_transcript(
     }
 }
 
-/// Withholds what `level` no longer allows from every turn not dated after `changed_at_ms` and
+/// Withholds what `level` no longer allows from every turn not dated well after `changed_at_ms` and
 /// every carried turn: answers, findings, errors and questions; queries as [`QUERIES_KEY`] says.
 pub fn withhold_before(turns: &mut [Value], changed_at_ms: Option<f64>, level: AiDataSharingLevel) {
     let queries = match level {
@@ -142,7 +151,9 @@ pub fn withhold_before(turns: &mut [Value], changed_at_ms: Option<f64>, level: A
     for turn in turns.iter_mut().filter_map(Value::as_object_mut) {
         let carried = turn.get(CARRIED_TURN).and_then(Value::as_bool) == Some(true);
         let created = turn.get("created").and_then(Value::as_f64);
-        if !carried && changed_at_ms.is_some_and(|at| created.is_some_and(|c| c > at)) {
+        let after_change =
+            changed_at_ms.is_some_and(|at| created.is_some_and(|c| c > at + POLICY_READ_LAG_MS));
+        if !carried && after_change {
             continue;
         }
         if let Some(Value::Array(frames)) = turn.get_mut("frames") {
@@ -330,13 +341,15 @@ fn query_scope(query: &Value) -> Option<String> {
 }
 
 fn mask_literals(text: &str, language: &str) -> String {
-    let masked = SINGLE_QUOTED.replace_all(text, format!("'{MASKED_LITERAL}'"));
-    if language == "sql" {
-        return masked.into_owned();
+    let mut masked = SINGLE_QUOTED
+        .replace_all(text, format!("'{MASKED_LITERAL}'"))
+        .into_owned();
+    if language != "sql" {
+        masked = DOUBLE_QUOTED
+            .replace_all(&masked, format!("\"{MASKED_LITERAL}\""))
+            .into_owned();
     }
-    DOUBLE_QUOTED
-        .replace_all(&masked, format!("\"{MASKED_LITERAL}\""))
-        .into_owned()
+    NUMBER.replace_all(&masked, MASKED_LITERAL).into_owned()
 }
 
 #[cfg(test)]
@@ -583,7 +596,7 @@ mod tests {
                         "evidence": [], "ruled_out": [], "unknowns": [], "next_steps": []}]}),
             json!({"user": {"text": "undated q"},
                    "frames": [{"type": "message_delta", "content": "undated answer"}]}),
-            json!({"user": {"text": "new q"}, "created": 3_000.5,
+            json!({"user": {"text": "new q"}, "created": 2_000.5 + POLICY_READ_LAG_MS,
                    "frames": [{"type": "message_delta", "content": "new answer"}]}),
         ];
         withhold_before(&mut turns, Some(2_000.0), AiDataSharingLevel::Schema);
@@ -615,7 +628,7 @@ mod tests {
             "count for bob@x",
             json!([
                 {"type": "tool_call", "tool": "SearchSQL", "call_id": "c1",
-                 "context": {"sql": "SELECT count(*) FROM \"default\" WHERE user = 'bob@x' AND code = 'it''s'"}},
+                 "context": {"sql": "SELECT count(*) FROM \"default\" WHERE user = 'bob@x' AND code = 'it''s' AND customer_id = 48213 AND col1 > 2.5e3"}},
                 {"type": "tool_call", "tool": "PrometheusQuery", "call_id": "c2",
                  "context": {"query": "rate(http_requests_total{user=\"bob@x\"}[5m])"}}
             ]),
@@ -624,8 +637,9 @@ mod tests {
         let out = handoff_transcript(&mut turns, "acme", HANDOFF_INPUT_CHARS);
         assert!(!out.text.contains("bob@x"), "{}", out.text);
         assert!(!out.text.contains("s'"), "{}", out.text);
+        assert!(!out.text.contains("48213"), "{}", out.text);
         for kept in [
-            "SELECT count(*) FROM \"default\" WHERE user = '?' AND code = '?'",
+            "SELECT count(*) FROM \"default\" WHERE user = '?' AND code = '?' AND customer_id = ? AND col1 > ?",
             "rate(http_requests_total{user=\"?\"}[5m])",
             WITHHELD_QUESTION,
         ] {
@@ -646,6 +660,18 @@ mod tests {
             "{}",
             out.text
         );
+    }
+
+    #[test]
+    fn a_turn_dated_just_after_a_change_may_have_read_the_old_level() {
+        let mut turns = vec![
+            json!({"user": {"text": "raced q"}, "created": 2_000.0 + POLICY_READ_LAG_MS,
+            "frames": [{"type": "message_delta", "content": "a raw row: bob@x"}]}),
+        ];
+        withhold_before(&mut turns, Some(2_000.0), AiDataSharingLevel::Schema);
+        let out = handoff_transcript(&mut turns, "acme", HANDOFF_INPUT_CHARS);
+        assert!(!out.text.contains("bob@x"), "{}", out.text);
+        assert!(!out.text.contains("raced q"), "{}", out.text);
     }
 
     #[test]
