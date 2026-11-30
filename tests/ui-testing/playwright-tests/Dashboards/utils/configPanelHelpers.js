@@ -427,11 +427,7 @@ export async function setupFunnelPanelWithConfig(page, pm, dashboardName, {
   testLogger.info("Funnel panel with config ready", { dashboardName, panelName, stageField });
 }
 
-/**
- * Alert list panel: it lists alerts from the alerts API and has no query, so there is no
- * stream or field to pick. Creates the dashboard, picks the type, names it, applies and
- * opens the config sidebar with every section expanded.
- */
+// The alert list reads the alerts API and has no query, so no stream or field is picked.
 export async function setupAlertListPanelWithConfig(page, pm, dashboardName, {
   panelName = "Test Panel",
 } = {}) {

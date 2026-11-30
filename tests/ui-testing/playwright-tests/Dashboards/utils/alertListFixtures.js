@@ -1,11 +1,5 @@
-/**
- * API fixtures for the dashboard alert list panel specs.
- *
- * Each test gets its own alerts folder so the panel (filtered to that folder) never sees
- * alerts created by parallel workers. Everything is named with ALERT_LIST_PREFIX so the
- * pre-test cleanup (cleanup.spec.js / apiCleanup.completeCascadeCleanup) sweeps leftovers.
- */
-
+// One alerts folder per test, so parallel workers never share rows. Every name starts with
+// ALERT_LIST_PREFIX, which the pre-test cleanup (cleanup.spec.js) sweeps.
 const {
   uniq,
   urls,
@@ -21,9 +15,8 @@ const testLogger = require("../../utils/test-logger.js");
 
 export const ALERT_LIST_PREFIX = "e2e_alertlist_";
 
-// None of these alerts ever fires, but an alert needs a destination. example.com passes the
-// destination SSRF guard everywhere, unlike the shared fixture destination that points at the
-// instance's own ingest.
+// example.com passes the destination SSRF guard everywhere; the shared auto_p0_dest (own
+// ingest URL) does not. These alerts never fire, so nothing is ever sent.
 export const ALERT_LIST_DESTINATION = `${ALERT_LIST_PREFIX}dest`;
 const DESTINATION_URL = "https://example.com/e2e-alert-list";
 
@@ -32,7 +25,7 @@ const STREAM = "e2e_automate";
 
 let destinationOnce = null;
 
-/** Create the shared destination once per worker (an existing one is reused). */
+// Once per worker; a create that fails because it already exists is fine.
 export function ensureAlertListDestination(page) {
   if (!destinationOnce) {
     destinationOnce = (async () => {
@@ -51,12 +44,12 @@ export function ensureAlertListDestination(page) {
   return destinationOnce;
 }
 
-/** A disabled scheduled alert: the panel shows it as "paused". */
+// Disabled, so the panel files it under "paused".
 export function pausedAlert(name) {
   return { ...simpleAlert(name), stream_name: STREAM, enabled: false, destinations: [ALERT_LIST_DESTINATION] };
 }
 
-/** An enabled real-time alert whose condition never matches, so it has no outcome ("unknown"). */
+// Enabled but never matches, so it has no outcome ("unknown") and never needs the scheduler.
 export function idleRealtimeAlert(name) {
   const alert = realtimeAlert(name);
   alert.stream_name = STREAM;
@@ -67,7 +60,6 @@ export function idleRealtimeAlert(name) {
   return alert;
 }
 
-/** Create `payload` in the given folder; throws unless the server accepts it. */
 export async function createAlertInFolder(page, folderId, payload) {
   const response = await api(page, "post", `${urls().v2}/alerts?folder=${folderId}`, payload);
   if (!response.ok()) {
@@ -75,19 +67,13 @@ export async function createAlertInFolder(page, folderId, payload) {
   }
 }
 
-/** { alertName: alertId } for every alert in the folder. */
 export async function alertIdsByName(page, folderId) {
   const list = await listAlertsInFolder(page, folderId);
   return Object.fromEntries(list.map((alert) => [alert.name, alert.alert_id]));
 }
 
-/**
- * A fresh folder with two paused alerts and one never-evaluated alert. Names sort as
- * pausedA < pausedM < live, while state order puts live (unknown) before the paused ones.
- *
- * `onCreated(fx)` runs as soon as the folder exists, before any alert is created, so the
- * caller can register it for cleanup even when a later step of the seed fails.
- */
+// Name order (pausedA, pausedM, live) differs from state order (live first). onCreated runs
+// before any alert is created, so a seed that fails halfway is still cleaned up.
 export async function seedAlertListFolder(page, { onCreated } = {}) {
   await ensureAlertListDestination(page);
   // uniq appends "_<random>", so the folder and every alert name start with ALERT_LIST_PREFIX.
@@ -109,7 +95,7 @@ export async function seedAlertListFolder(page, { onCreated } = {}) {
   return fx;
 }
 
-/** Delete every alert in the folder (including ones a test added) and then the folder. */
+// Re-reads the folder so alerts a test added after the seed are deleted too.
 export async function cleanupAlertListFolder(page, fx) {
   if (!fx) return;
   const ids = await alertIdsByName(page, fx.folderId).catch(() => fx.ids);

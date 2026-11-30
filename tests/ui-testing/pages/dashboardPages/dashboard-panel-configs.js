@@ -205,7 +205,6 @@ export default class DashboardPanelConfigs {
     this.funnelOrientOptions = page.locator(`[data-test="${this.funnelOrientId}-option"]`);
     this.funnelShowPercent = page.locator('[data-test="dashboard-config-funnel_show_percent"]');
 
-    //Alert list locators: Folder, States (multiple) and Sort by are OSelects, Maximum alerts an OInput
     this.alertListFolderId = "dashboard-config-alert_list_folder";
     this.alertListFolder = page.locator(`[data-test="${this.alertListFolderId}"]`);
     this.alertListFolderTrigger = page.locator(`[data-test="${this.alertListFolderId}-trigger"]`);
@@ -2416,26 +2415,19 @@ export default class DashboardPanelConfigs {
 
   // ========== Alert list ==========
 
-  /** Pick an alert list Folder by its label: a folder name, or "Default (All folders)". */
   async selectAlertListFolder(label) {
     await this.selectConfigOption(this.alertListFolderId, label);
   }
 
-  /** Pick an alert list Sort by option by its label, e.g. "Name" or "Default (State)". */
   async selectAlertListSort(label) {
     await this.selectConfigOption(this.alertListSortId, label);
   }
 
-  /** Labels of an alert list select's options, the Default entry first. */
   async getAlertListSortOptionLabels() {
     return this.getConfigSelectOptionLabels(this.alertListSortId);
   }
 
-  /**
-   * Make the States multi-select hold exactly these state values ("firing", "error",
-   * "pending", "ok", "paused"); an empty list clears it back to Default (All states).
-   * Options toggle, so only the ones whose selection differs are clicked.
-   */
+  // Options toggle, so only those whose selection differs are clicked; [] means All states.
   async setAlertListStates(values) {
     await this.openConfigSelect(this.alertListStateId);
     await this.alertListStateOptions.first().waitFor({ state: "visible", timeout: 5000 });
@@ -2451,27 +2443,24 @@ export default class DashboardPanelConfigs {
     await expect(this.alertListStateTrigger).not.toHaveAttribute("data-state", "open", { timeout: 5000 });
   }
 
-  /** Assert the label the Folder select shows, e.g. "Default (All folders)". */
   async expectAlertListFolderLabel(label) {
     await this.scrollSidebarToElement(this.alertListFolderTrigger);
     await expect(this.alertListFolderTrigger).toHaveAttribute("data-test-selected-label", label, { timeout: 15000 });
   }
 
-  /** Assert the Maximum alerts field's value and placeholder ("" means left on the default). */
   async expectAlertListMax(value, placeholder) {
     await this.scrollSidebarToElement(this.alertListMax);
     await expect(this.alertListMaxField).toHaveValue(String(value), { timeout: 15000 });
     if (placeholder !== undefined) await expect(this.alertListMaxField).toHaveAttribute("placeholder", placeholder);
   }
 
-  /** Set Maximum alerts; an empty string clears it back to the default. */
+  // An empty string drops the key, so the panel falls back to the default of 20.
   async setAlertListMax(value) {
     await this.scrollSidebarToElement(this.alertListMax);
     await this.alertListMaxField.fill(String(value));
     await this.alertListMaxField.press("Tab");
   }
 
-  /** Assert all four alert list options are rendered (or all absent) in the sidebar. */
   async expectAlertListOptionsVisible(visible = true) {
     for (const option of [this.alertListFolder, this.alertListState, this.alertListSort, this.alertListMax]) {
       if (visible) {

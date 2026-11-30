@@ -68,7 +68,6 @@ test.describe("ConfigPanel — Alert List Settings", () => {
       await expect(actions.dashboardErrorItems).toHaveCount(0);
       await actions.expectAlertListVisible();
 
-      // Every option starts on Default, and each Default names the value it falls back to.
       await configs.expectConfigSelectValue(configs.alertListFolderTrigger, ALL_FOLDERS);
       await configs.expectAlertListFolderLabel("Default (All folders)");
       await configs.expectConfigSelectValue(configs.alertListStateTrigger, "");
@@ -164,7 +163,7 @@ test.describe("ConfigPanel — Alert List Settings", () => {
       await reopenPanelConfig(page, pm);
       await configs.expectConfigSelectValue(configs.alertListStateTrigger, "paused");
 
-      // Nothing in the folder is pending: the table is replaced by the empty state, and Apply reports no error.
+      // Nothing in the folder is pending, so this is the empty state, not an error.
       await configs.setAlertListStates(["pending"]);
       await actions.expectAlertListEmpty(EMPTY_TEXT);
       await actions.applyDashboardBtn();
@@ -318,7 +317,6 @@ test.describe("ConfigPanel — Alert List Settings", () => {
       await pm.chartTypeSelector.selectChartType("alert-list");
       await configs.expandAllConfigSections();
       await configs.expectAlertListOptionsVisible(true);
-      // The folder chosen before the switch is kept.
       await configs.expectConfigSelectValue(configs.alertListFolderTrigger, fx.folderId);
       await actions.expectAlertListRowNames(all);
       await actions.applyDashboardBtn();
