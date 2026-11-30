@@ -1156,7 +1156,10 @@ function typedSteer(state: StreamState, data: any, ctx: ReducerCtx): StreamEffec
   for (const [id, mark] of marks) {
     const at = find(id);
     const block = blocks[at];
-    if (!block?.steer || block.steer.state !== "sent") continue;
+    // A replayed `pending` still turns read once a later snapshot shows a step read it.
+    const open =
+      block?.steer?.state === "sent" || (mark === "read" && block?.steer?.state === "pending");
+    if (!block?.steer || !open) continue;
     finalizeTextBlock(state, ctx, effects);
     blocks.splice(at, 1);
     blocks.push(block);
@@ -1165,10 +1168,11 @@ function typedSteer(state: StreamState, data: any, ctx: ReducerCtx): StreamEffec
   return effects;
 }
 
-// A steer still `sent` when the answer ends was never settled by the agent: it may reach the next answer.
+// A steer still `sent` when the answer ends has no known fate, so it is unread and queued; the server
+// drops the queued copy if it did reach the agent.
 function settleSentSteers(state: StreamState): void {
   for (const block of lastMessageOf(state)?.contentBlocks ?? [])
-    if (block.type === "steer" && block.steer?.state === "sent") block.steer.state = "pending";
+    if (block.type === "steer" && block.steer?.state === "sent") block.steer.state = "unread";
 }
 
 function listOf(value: unknown): unknown[] {

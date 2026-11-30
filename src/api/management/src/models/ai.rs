@@ -294,6 +294,9 @@ pub struct SteerChatRequest {
     pub turn_id: String,
     /// What the user added: 1 to 2000 characters after trimming.
     pub text: String,
+    /// `stg_` + 27 alphanumerics, made when the user typed it; a repeat is delivered once.
+    #[serde(default)]
+    pub steer_id: Option<String>,
 }
 
 /// The running turn holds the message; its next step reads it.

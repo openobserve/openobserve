@@ -742,6 +742,7 @@ async fn relay(deps: &impl SteerDeps, row: &mut SteerRecord) {
     let body = SteerRelay {
         steer_id: row.steer_id.clone(),
         text: render_row(row),
+        turn_id: None,
     };
     // µs of the first `no_active_turn` answer; the retries end TURN_CONNECT_WINDOW_US after it.
     let mut first_no_turn: Option<i64> = None;

@@ -1507,6 +1507,7 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
         sid,
         "0199e7b2-6f0c-7a3e-a1b2-c3d4e5f60718",
         "also check the deploy",
+        expect.stringMatching(/^stg_[0-9A-Za-z]{27}$/),
       );
       expect(store.state.sessions[sid].composer.text).toBe("");
       expect(queuedOf(sid)).toEqual([]);
@@ -1554,25 +1555,42 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
     });
 
     it("AC 6: a message no step read goes first in the queue, held once the answer ended", async () => {
-      vi.spyOn(assistantService, "steerTurn").mockResolvedValue({
+      const steer = vi.spyOn(assistantService, "steerTurn").mockResolvedValue({
         steer_id: "stg_a",
         delivered_at: 1,
       });
+      steer.mockClear();
       const { store, sid, textarea } = setup();
       running(store, sid);
       await type(textarea(), "too late");
       await textarea().trigger("keydown", steerKey);
       await flushPromises();
+      const steerId = steer.mock.calls[0]![4];
       store.state.sessions[sid].messages.push({
         role: "assistant",
         content: raw(""),
         contentBlocks: [
-          { type: "steer", steer: { id: "stg_a", text: "too late", state: "unread" } },
+          { type: "steer", steer: { id: steerId, text: "too late", state: "unread" } },
         ],
       } as never);
       store.state.sessions[sid].turn = { state: "done", saved: "server" };
       await flushPromises();
-      expect(queuedOf(sid)).toMatchObject([{ text: "too late", held: true }]);
+      expect(queuedOf(sid)).toMatchObject([{ text: "too late", held: true, steerIds: [steerId] }]);
+    });
+
+    it("E4: a timed-out post queues the text with the steer id it was posted under", async () => {
+      const steer = vi
+        .spyOn(assistantService, "steerTurn")
+        .mockRejectedValue({ response: { status: 503 } });
+      steer.mockClear();
+      const { store, sid, textarea } = setup();
+      running(store, sid);
+      await type(textarea(), "maybe delivered");
+      await textarea().trigger("keydown", steerKey);
+      await flushPromises();
+      expect(queuedOf(sid)).toMatchObject([
+        { text: "maybe delivered", steerIds: [steer.mock.calls[0]![4]] },
+      ]);
     });
 
     it("keeps the page chips and time window with a refused message", async () => {
@@ -1590,7 +1608,7 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
       ]);
     });
 
-    it("E6: a refusal in a tab that does not own the answer keeps the text in the field, as Enter does", async () => {
+    it("E6: a 409 in a tab that does not own the answer queues the text first", async () => {
       vi.spyOn(assistantService, "steerTurn").mockRejectedValue({ response: { status: 409 } });
       const { store, sid, textarea } = setup();
       running(store, sid);
@@ -1598,8 +1616,55 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
       await type(textarea(), "from the other tab");
       await textarea().trigger("keydown", steerKey);
       await flushPromises();
-      expect(queuedOf(sid)).toEqual([]);
-      expect(store.state.sessions[sid].composer.text).toBe("from the other tab");
+      expect(queuedOf(sid).map((item) => item.text)).toEqual(["from the other tab"]);
+      expect(store.state.sessions[sid].composer.text).toBe("");
+    });
+
+    it("E6: a 200 in a tab that does not own the answer shows the message at once", async () => {
+      vi.spyOn(assistantService, "steerTurn").mockResolvedValue({ steer_id: "x", delivered_at: 1 });
+      const { store, sid, textarea } = setup();
+      running(store, sid);
+      store.state.sessions[sid].turnMeta.ownedByThisTab = false;
+      store.state.sessions[sid].messages.push({
+        role: "assistant",
+        content: raw(""),
+        contentBlocks: [],
+      } as never);
+      await type(textarea(), "from the other tab");
+      await textarea().trigger("keydown", steerKey);
+      await flushPromises();
+      expect(store.state.sessions[sid].messages.at(-1)?.contentBlocks).toMatchObject([
+        { type: "steer", steer: { text: "from the other tab", state: "sent" } },
+      ]);
+    });
+
+    it("an open mention menu leaves the steer key to steer", async () => {
+      const steer = vi
+        .spyOn(assistantService, "steerTurn")
+        .mockResolvedValue({ steer_id: "x", delivered_at: 1 });
+      steer.mockClear();
+      const { store, sid, textarea, wrapper } = setup();
+      running(store, sid);
+      await type(textarea(), "check @");
+      await flushPromises();
+      expect(wrapper.find('[data-test="assistant-mention-menu"]').exists()).toBe(true);
+      await textarea().trigger("keydown", steerKey);
+      await flushPromises();
+      expect(steer).toHaveBeenCalledTimes(1);
+    });
+
+    it("E2: a card waiting in another tab turns the steer key off", async () => {
+      const steer = vi.spyOn(assistantService, "steerTurn");
+      steer.mockClear();
+      const { store, sid, textarea, wrapper } = setup();
+      running(store, sid);
+      store.state.sessions[sid].turnMeta.ownedByThisTab = false;
+      await wrapper.setProps({ approvalElsewhere: true });
+      await type(textarea(), "not now");
+      await textarea().trigger("keydown", steerKey);
+      await flushPromises();
+      expect(steer).not.toHaveBeenCalled();
+      expect(store.state.sessions[sid].composer.text).toBe("not now");
     });
 
     it("with an image staged the strip says the steer key queues, and it does", async () => {

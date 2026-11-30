@@ -194,6 +194,8 @@ export interface AssistantComposerProps {
   cooldownReason?: I18nText;
   /** Access went mid-session: the draft stays readable and nothing can be sent. */
   accessLost?: boolean;
+  /** Another tab or device holds this answer's approval card, so nothing is added to the answer. */
+  approvalElsewhere?: boolean;
   /** The container just opened; the frame plays its one border sweep. */
   opening?: boolean;
   /** The 70 % / 90 % included-credit notice; the shell decides when it shows. */
@@ -318,6 +320,7 @@ import {
 import { useAssistantVoice } from "./useAssistantVoice";
 import {
   QUEUED_MAX_CHARS,
+  newSteerId,
   postSteer,
   queueFirst,
   snapshotOf,
@@ -1060,13 +1063,14 @@ function caretOnLastLine(target: HTMLTextAreaElement): boolean {
 function onKeydown(event: KeyboardEvent): void {
   if (event.isComposing || event.keyCode === 229) return;
   voice.clearHint();
-  if (mentionAt.value !== null && mentionKey(event)) return;
-  const target = el();
-  if (!target) return;
+  // Before the mention menu: its Enter picks a suggestion, the steer key never does.
   if (event.key === "Enter" && !event.shiftKey && (macOS ? event.metaKey : event.ctrlKey)) {
     event.preventDefault();
     return void steerNow();
   }
+  if (mentionAt.value !== null && mentionKey(event)) return;
+  const target = el();
+  if (!target) return;
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     return void trySend();
@@ -1206,7 +1210,8 @@ async function steerNow(): Promise<void> {
   const id = liveSid.value;
   const current = session.value;
   if (!id || !current || !composer.value) return;
-  if (inertKind.value || replying.value) {
+  // A card waiting here or in the tab that owns the answer comes first.
+  if (inertKind.value || replying.value || props.approvalElsewhere) {
     const line = t("assistant.composer.strip.steerOff", { mod: raw(modKey) });
     return say(line);
   }
@@ -1220,42 +1225,51 @@ async function steerNow(): Promise<void> {
   const snapshot: ComposerSnapshot = { ...snapshotOf(composer.value), text: text.value.trim() };
   const turnId = current.turnMeta.serverTurnId ?? current.turnMeta.turnId;
   const followed = elsewhere.value;
+  const steerId = newSteerId();
   steering = true;
   store.setDraft(id, { text: "", recallIndex: -1, recallDraft: null });
   try {
     if (!turnId) throw new Error("no running turn id");
-    await postSteer(id, snapshot, () =>
-      assistantService.steerTurn(current.org, id, turnId, snapshot.text),
+    await postSteer(id, steerId, snapshot, () =>
+      assistantService.steerTurn(current.org, id, turnId, snapshot.text, steerId),
     );
+    // A following tab hears of it only at its next poll, so the note shows now.
+    if (followed) showSentSteer(id, steerId, snapshot.text);
     trackAssistant("ai_composer_steer", { outcome: "sent" });
   } catch (error) {
-    onSteerRefused(id, snapshot, error, followed);
+    onSteerRefused(id, steerId, snapshot, error);
   } finally {
     steering = false;
   }
 }
 
-// A flood refusal, or one in a tab that does not own the answer, leaves the text in the field; any other queues it first.
+function showSentSteer(id: Sid, steerId: string, text: string): void {
+  const blocks = store.state.sessions[id]?.messages.at(-1)?.contentBlocks;
+  if (!blocks || blocks.some((block) => block.type === "steer" && block.steer?.id === steerId))
+    return;
+  blocks.push({ type: "steer", steer: { id: steerId, text, state: "sent" } });
+}
+
+// A flood refusal leaves the text in the field; any other queues it first with its steer id, and the
+// server drops that copy if the message did reach the agent.
 function onSteerRefused(
   id: Sid,
+  steerId: string,
   snapshot: ComposerSnapshot,
   error: unknown,
-  followed: boolean,
 ): void {
   const status = (error as { response?: { status?: number } })?.response?.status;
-  if (status === 429 || followed) {
+  if (status === 429) {
     // Anything typed since the send stays too, after the message it refused.
     const typed = store.state.sessions[id]?.composer.text.trim();
     store.setDraft(id, { text: typed ? `${snapshot.text}\n\n${typed}` : snapshot.text });
-    if (status === 429) trackAssistant("ai_composer_steer", { outcome: "limit" });
-    else trackAssistant("ai_composer_enter_blocked", { reason: "elsewhere" });
-    const line =
-      status === 429 ? t("assistant.composer.steer.limit") : t("assistant.composer.running");
+    trackAssistant("ai_composer_steer", { outcome: "limit" });
+    const line = t("assistant.composer.steer.limit");
     say(line);
     return emphasise(line);
   }
   const ended = !isRunning(store.state.sessions[id]?.turn ?? { state: "idle" });
-  queueFirst(id, snapshot, ended);
+  queueFirst(id, snapshot, ended, steerId);
   trackAssistant("ai_composer_steer", { outcome: "queued" });
   say(t("assistant.composer.steer.queuedInstead"));
 }
