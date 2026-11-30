@@ -958,7 +958,7 @@ async fn incident_rca_context(
             incident_id,
             None,
             None,
-            Some(user_id),
+            openobserve_core::alerts::rca_context::IncidentContextPrincipal::Caller(user_id),
         )
         .await,
     )

@@ -27,6 +27,7 @@ pub mod incident_brief;
 pub mod incident_declare;
 pub mod incident_feedback;
 pub mod incident_integrations;
+pub mod incident_links;
 pub mod incident_mitigations;
 pub mod incident_page_team;
 pub mod incident_recovery_checks;

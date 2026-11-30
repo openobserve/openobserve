@@ -1862,6 +1862,8 @@ fn service_route_table() -> Router {
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/contexts", get(alerts::incident_declare::list_contexts).post(alerts::incident_declare::add_context))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/contexts/{context_id}", get(alerts::incident_declare::get_context))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}", get(alerts::incidents::get_incident))
+        .route("/v2/{org_id}/alerts/incidents/{incident_id}/links", get(alerts::incident_links::get).post(alerts::incident_links::post))
+        .route("/v2/{org_id}/alerts/incidents/{incident_id}/links/{link_id}", patch(alerts::incident_links::patch))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/page_team", post(alerts::incident_page_team::page))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/mitigations", post(alerts::incident_mitigations::record))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/mitigations/claims", post(alerts::incident_mitigations::claim))
@@ -6710,6 +6712,7 @@ mod tests {
             "GET /v2/{org_id}/alerts/incidents/{incident_id}/contexts",
             "GET /v2/{org_id}/alerts/incidents/{incident_id}/contexts/{context_id}",
             "GET /v2/{org_id}/alerts/incidents/{incident_id}/events",
+            "GET /v2/{org_id}/alerts/incidents/{incident_id}/links",
             "GET /v2/{org_id}/alerts/incidents/{incident_id}/rca/runs",
             "GET /v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}",
             "GET /v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/feedback",

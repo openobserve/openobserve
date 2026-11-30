@@ -57,6 +57,51 @@ pub async fn get<C: ConnectionTrait>(
         .await
 }
 
+pub async fn declared<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    incident: &str,
+) -> Result<Option<Model>, DbErr> {
+    live_contexts(org, incident)
+        .filter(Column::Role.eq("declared"))
+        .order_by_asc(Column::CreatedAt)
+        .order_by_asc(Column::Id)
+        .one(conn)
+        .await
+}
+
+pub async fn has_declared<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    incident: &str,
+) -> Result<bool, DbErr> {
+    let id = live_contexts(org, incident)
+        .filter(Column::Role.eq("declared"))
+        .select_only()
+        .column(Column::Id)
+        .into_tuple::<String>()
+        .one(conn)
+        .await?;
+    Ok(id.is_some())
+}
+
+pub async fn fingerprint_targets<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    incidents: &[&str],
+) -> Result<Vec<CandidateContext>, DbErr> {
+    Entity::find()
+        .filter(Column::OrgId.eq(org))
+        .filter(Column::IncidentId.is_in(incidents.iter().copied()))
+        .filter(Column::DeletedAt.is_null())
+        .filter(Column::Role.is_in(["declared", "added"]))
+        .select_only()
+        .columns([Column::IncidentId, Column::Target])
+        .into_model()
+        .all(conn)
+        .await
+}
+
 pub async fn get_id_by_key<C: ConnectionTrait>(
     conn: &C,
     org: &str,

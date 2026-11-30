@@ -24,13 +24,16 @@ use config::{
     meta::{
         alerts::{
             incidents::{
-                AddContextRequest, ContextSource, DeclareRequest, IncidentEvent, IncidentEventType,
-                IncidentSeverity, ResultSummary,
+                AddContextRequest, ContextSource, ContextTarget, DeclareRequest, IncidentEvent,
+                IncidentEventType, IncidentSeverity, ResultSummary,
             },
             priority::AlertPriority,
         },
+        db_normalizer::truncate_at_boundary,
         downtimes::ActiveDowntime,
-        oncall::RoutingDecision,
+        oncall::{
+            DeclaredContext, DeclaredContextWindow, MAX_DECLARED_QUERY_BYTES, RoutingDecision,
+        },
     },
     utils::time::now_micros,
 };
@@ -193,7 +196,11 @@ struct Prepared<'a> {
 enum WriteResult {
     Replay(DeclareResponse),
     KeyTaken,
-    Written(DeclareResponse),
+    Written {
+        response: DeclareResponse,
+        opened: Option<Box<Incident>>,
+        possible: Option<String>,
+    },
 }
 
 struct Attachment<'a> {
@@ -406,6 +413,37 @@ pub(super) async fn may_page_team(org: &str, user: &str, team: &str) -> Result<b
         .await)
 }
 
+pub(crate) async fn declared_rca_context(
+    org: &str,
+    incident: &str,
+    principal: Option<&str>,
+) -> anyhow::Result<Option<DeclaredContext>> {
+    let conn = get_orm_client_rw().await;
+    let Some(row) = incident_contexts::declared(conn, org, incident).await? else {
+        return Ok(None);
+    };
+    let principal = principal.unwrap_or(&row.created_by);
+    if !source::readable(org, principal, &row.target, &row.kind, &Live).await {
+        return Ok(None);
+    }
+    let target: ContextTarget = serde_json::from_str(&row.target)?;
+    let query = target
+        .sql
+        .or(target.promql)
+        .or(target.filter)
+        .unwrap_or_default();
+    Ok(Some(DeclaredContext {
+        kind: row.kind,
+        query: truncate_at_boundary(&query, MAX_DECLARED_QUERY_BYTES).to_owned(),
+        streams: target.streams,
+        window: Some(DeclaredContextWindow {
+            start_us: row.start_at,
+            end_us: row.end_at,
+        }),
+        result_summary: row.result_summary,
+    }))
+}
+
 async fn list_contexts_with(
     org: &str,
     id: &str,
@@ -542,8 +580,15 @@ async fn declare_with(
             txn.rollback().await?;
             replay(db, org, key).await?.ok_or(DeclareError::NotFound)?
         }
-        WriteResult::Written(response) => {
+        WriteResult::Written {
+            response,
+            opened,
+            possible,
+        } => {
             txn.commit().await?;
+            if let Some(incident) = opened {
+                super::duplicates::suggest(&incident, possible.as_deref()).await;
+            }
             infra::race_point!("declare.after_commit");
             response
         }
@@ -827,11 +872,12 @@ async fn write_declare(
     if let Some(response) = replay(txn, org, prepared.key).await? {
         return Ok(WriteResult::Replay(response));
     }
-    let existing = match candidate::find(txn, subject).await? {
+    let candidate = candidate::find(txn, subject).await?;
+    let existing = match candidate.as_ref() {
         Some(candidate) if candidate.scope == ScopeMatch::Exact => {
             alert_incidents::get_locked(txn, org, &candidate.incident.id)
                 .await?
-                .filter(|incident| candidate::still_matches(&candidate, incident, subject))
+                .filter(|incident| candidate::still_matches(candidate, incident, subject))
         }
         _ => None,
     };
@@ -867,7 +913,15 @@ async fn write_declare(
         context_id,
     };
     effects::record(txn, prepared, &incident, &response, priority, team, runtime).await?;
-    Ok(WriteResult::Written(response))
+    let possible = candidate
+        .filter(|candidate| candidate.scope == ScopeMatch::Possible)
+        .map(|candidate| candidate.incident.id);
+    let opened = created.then(|| Box::new(incident));
+    Ok(WriteResult::Written {
+        response,
+        opened,
+        possible,
+    })
 }
 
 async fn open_incident(

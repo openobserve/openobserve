@@ -25,13 +25,22 @@ use super::{
     what_changed::{self, ChangeScope, ChangeWindow},
 };
 
+pub enum IncidentContextPrincipal<'a> {
+    Caller(&'a str),
+    Run(Option<&'a str>),
+}
+
 pub async fn incident_context(
     org_id: &str,
     incident_id: &str,
     previous_analysis: Option<String>,
     evidence: Option<EvidenceBundle>,
-    principal: Option<&str>,
+    principal: IncidentContextPrincipal<'_>,
 ) -> RcaContext {
+    let (change_principal, declared_principal) = match principal {
+        IncidentContextPrincipal::Caller(user) => (Some(user), Some(user)),
+        IncidentContextPrincipal::Run(user) => (None, user),
+    };
     let mut context = o2_enterprise::enterprise::alerts::rca_service::build_incident_context(
         org_id,
         incident_id,
@@ -47,8 +56,22 @@ pub async fn incident_context(
         context.similar_causes.clear();
         context.previous_analysis = None;
     }
+    context.declared_context = match super::incidents::declare::declared_rca_context(
+        org_id,
+        incident_id,
+        declared_principal,
+    )
+    .await
+    {
+        Ok(declared) => declared,
+        Err(error) => {
+            log::warn!("[RCA] cannot read declared context for {org_id}/{incident_id}: {error}");
+            None
+        }
+    };
     context.capabilities = Some(rca_capabilities(org_id));
-    context.recent_changes = Some(incident_changes(org_id, incident_id, &context, principal).await);
+    context.recent_changes =
+        Some(incident_changes(org_id, incident_id, &context, change_principal).await);
     context
 }
 

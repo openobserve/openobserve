@@ -1297,20 +1297,14 @@ pub(crate) mod tests {
         infra::table::alert_incidents::update_topology(
             &org,
             &inc,
-            &config::meta::alerts::incidents::IncidentTopology {
-                related_incident_ids: vec!["inc-2".to_string()],
-                ..Default::default()
-            },
+            &config::meta::alerts::incidents::IncidentTopology::default(),
         )
         .await
         .unwrap();
 
         let row = incident_row(&org, &inc).await;
         let topology = row.topology_context.as_ref().unwrap();
-        assert_eq!(
-            topology["related_incident_ids"],
-            serde_json::json!(["inc-2"])
-        );
+        assert_eq!(topology["related_incident_ids"], serde_json::json!([]));
         assert_eq!(topology["suggested_root_cause"], "current report");
         let v1: Vec<_> = v1_reports_of(&org, &row)
             .await

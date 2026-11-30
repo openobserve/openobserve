@@ -650,6 +650,126 @@ async fn concurrent_incident_declare_keys_replay_across_distinct_lock_keys() {
 }
 
 #[tokio::test]
+async fn declare_links_possible_service_matches_and_equal_stream_fingerprints() {
+    use infra::table::{entity::alert_incidents as rows, incident_links};
+    use sea_orm::sea_query::Expr;
+
+    if !initialize_meta_store().await {
+        return;
+    }
+    let fixture = Fixture::new();
+    fixture.grant_read();
+    let first = fixture
+        .declare("first", fixture.request(Subject::ServiceWithSource))
+        .await
+        .unwrap();
+    let mut second = fixture.request(Subject::ServiceWithSource);
+    second.service = Some("another-service".to_owned());
+    let second = fixture.declare("second", second).await.unwrap();
+    assert!(second.created);
+    let conn = get_orm_client_rw().await;
+    let links = incident_links::list_for(conn, &fixture.org, &second.incident_id)
+        .await
+        .unwrap();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].related_incident_id, first.incident_id);
+    assert_eq!(links[0].reasons, ["same_stream_fingerprint"]);
+
+    rows::Entity::update_many()
+        .filter(rows::Column::Id.eq(&first.incident_id))
+        .col_expr(
+            rows::Column::FirstAlertAt,
+            Expr::value(now_micros() - 40 * MINUTE_US),
+        )
+        .exec(conn)
+        .await
+        .unwrap();
+    let mut third = fixture.request(Subject::Service);
+    third.env = Some("staging".to_owned());
+    let third = fixture.declare("third", third).await.unwrap();
+    assert!(third.created);
+    let links = incident_links::list_for(conn, &fixture.org, &third.incident_id)
+        .await
+        .unwrap();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].related_incident_id, first.incident_id);
+    assert_eq!(links[0].reasons, ["same_service"]);
+}
+
+#[tokio::test]
+async fn rca_reads_the_declared_context_as_the_principal_and_caps_the_query() {
+    use config::meta::oncall::MAX_DECLARED_QUERY_BYTES;
+    use o2_enterprise::enterprise::alerts::rca_service::rca_context_json;
+    use sea_orm::sea_query::Expr;
+
+    if !initialize_meta_store().await {
+        return;
+    }
+    let fixture = Fixture::new();
+    fixture.grant_read();
+    let response = fixture
+        .declare("rca-context", fixture.request(Subject::ServiceWithSource))
+        .await
+        .unwrap();
+    let checker = crate::authz::fake_checker();
+    checker.grant_read(
+        &fixture.user,
+        &TypedStream {
+            org_id: fixture.org.clone(),
+            stream_type: StreamType::Logs,
+            name: STREAM.to_owned(),
+        },
+    );
+    let row = fixture
+        .stored_contexts(&response.incident_id)
+        .await
+        .remove(0);
+    let target: config::meta::alerts::incidents::ContextTarget =
+        serde_json::from_str(&row.target).unwrap();
+    let original = target.sql.as_deref().unwrap();
+    let mut stored = serde_json::to_value(&target).unwrap();
+    let prefix = format!("{original} --");
+    let query = format!(
+        "{prefix}{}é",
+        "x".repeat(MAX_DECLARED_QUERY_BYTES - prefix.len() - 1)
+    );
+    stored["sql"] = json!(query);
+    incident_contexts::Entity::update_many()
+        .filter(incident_contexts::Column::Id.eq(&row.id))
+        .col_expr(
+            incident_contexts::Column::Target,
+            Expr::value(stored.to_string()),
+        )
+        .exec(get_orm_client_rw().await)
+        .await
+        .unwrap();
+
+    let run = |principal| {
+        crate::alerts::rca_context::incident_context(
+            &fixture.org,
+            &response.incident_id,
+            None,
+            None,
+            crate::alerts::rca_context::IncidentContextPrincipal::Run(principal),
+        )
+    };
+    for principal in [None, Some(fixture.user.as_str())] {
+        let context = rca_context_json(&run(principal).await);
+        let declared = &context["declared_context"];
+        assert_eq!(declared["kind"], "logs");
+        assert_eq!(declared["streams"], json!([STREAM]));
+        assert_eq!(declared["query"], query.trim_end_matches('é'));
+        assert_eq!(
+            declared["window"],
+            json!({"start_us": row.start_at, "end_us": row.end_at}),
+        );
+        assert_eq!(declared["result_summary"], json!(row.result_summary));
+    }
+    let restricted = rca_context_json(&run(Some("rca-no-stream-grant@example.test")).await);
+    assert!(restricted.get("declared_context").is_none());
+}
+
+#[tokio::test]
 async fn incident_contexts_restrict_metadata_and_payload_without_source_read() {
     if !initialize_meta_store().await {
         return;
@@ -845,9 +965,10 @@ async fn commit_declare_without_dispatch(
     .await
     .unwrap();
     let txn = get_orm_client_rw().await.begin().await.unwrap();
-    let WriteResult::Written(response) = write_declare(&txn, &mut prepared, &fixture.runtime)
-        .await
-        .unwrap()
+    let WriteResult::Written { response, .. } =
+        write_declare(&txn, &mut prepared, &fixture.runtime)
+            .await
+            .unwrap()
     else {
         panic!("Expected a new declare");
     };

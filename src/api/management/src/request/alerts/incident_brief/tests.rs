@@ -295,6 +295,79 @@ async fn briefs_do_not_share_impact_or_changes_between_different_stream_grants()
 }
 
 #[tokio::test]
+async fn related_active_updates_on_the_next_poll_and_hides_closed_or_restricted_incidents() {
+    use config::meta::alerts::incidents::LinkState;
+    use infra::table::{entity::incident_links::Model as Link, incident_links};
+
+    let anchor = incident(json!({})).await;
+    let viewer = format!("reader@{}.example", anchor.org_id);
+    security::tests::grant(&viewer, &[]);
+    let conn = infra::db::get_orm_client_rw().await;
+    let mut ids = Vec::new();
+    for (index, kind) in ["duplicate", "duplicate", "duplicate", "related"]
+        .into_iter()
+        .enumerate()
+    {
+        let other = alert_incidents::create(
+            &anchor.org_id,
+            "P3",
+            json!({}),
+            "AlertId",
+            now_micros(),
+            None,
+        )
+        .await
+        .unwrap();
+        let id = config::ider::generate();
+        incident_links::insert_suggested_in(
+            conn,
+            vec![Link {
+                id: id.clone(),
+                org_id: anchor.org_id.clone(),
+                incident_id: other.id.clone(),
+                related_incident_id: anchor.id.clone(),
+                kind: kind.into(),
+                score: None,
+                reasons: "[]".into(),
+                merge_record: None,
+                source: "auto".into(),
+                state: "suggested".into(),
+                created_by: "system".into(),
+                created_at: now_micros(),
+                updated_at: now_micros(),
+                deleted_at: None,
+            }],
+        )
+        .await
+        .unwrap();
+        if index == 1 {
+            alert_incidents::update_status(&anchor.org_id, &other.id, "resolved")
+                .await
+                .unwrap();
+        }
+        ids.push((id, other.id));
+    }
+    let response =
+        change_before_response(request(&anchor, &viewer, false, HeaderMap::new()), async {
+            alert_incidents::mark_security_case(&anchor.org_id, &ids[2].1)
+                .await
+                .unwrap();
+        })
+        .await;
+    let etag = response.headers()[header::ETAG].clone();
+    assert_eq!(body(response).await["related_active"], json!([ids[0].1]));
+    incident_links::set_state(conn, &anchor.org_id, &ids[0].0, LinkState::Dismissed)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert(header::IF_NONE_MATCH, etag);
+    let response = request(&anchor, &viewer, false, headers).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body(response).await["related_active"], json!([]));
+}
+
+#[tokio::test]
 async fn the_same_fingerprint_reuses_the_brief_until_refresh_or_an_event() {
     let incident = incident(json!({})).await;
     let viewer = format!("reader@{}.example", incident.org_id);

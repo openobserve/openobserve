@@ -38,6 +38,19 @@ pub(super) async fn prepare(
     {
         return Err(DeclareError::bad("Invalid context title or time window"));
     }
+    let full_query_len = [
+        source.target.sql.as_deref(),
+        source.target.promql.as_deref(),
+        source.target.filter.as_deref(),
+        source.target.function.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::len)
+    .sum::<usize>();
+    if full_query_len > MAX_QUERY_BYTES {
+        return Err(DeclareError::bad("Context query exceeds 8 KiB"));
+    }
     let (queries, canonical) = queries(org, &source.target, source.kind)?;
     runtime.authorize(user, &queries).await?;
     let resolved = resolve_query_sources(&queries);
@@ -81,11 +94,30 @@ pub(super) async fn readable(
     let Ok(kind) = serde_json::from_value(serde_json::Value::String(kind.to_owned())) else {
         return false;
     };
-    let Ok((queries, _)) = queries(org, &target, kind) else {
+    let Ok((mut queries, _)) = queries(org, &target, kind) else {
         return false;
     };
-    resolve_query_sources(&queries).unparseable.is_empty()
-        && runtime.authorize(user, &queries).await.is_ok()
+    let resolved = resolve_query_sources(&queries);
+    if !resolved.unparseable.is_empty() {
+        return false;
+    }
+    queries.extend(
+        target
+            .streams
+            .iter()
+            .filter(|name| {
+                !resolved
+                    .streams
+                    .iter()
+                    .any(|stream| stream.org_id == org && &stream.name == *name)
+            })
+            .map(|name| QuerySource::Stream {
+                org_id: org.to_owned(),
+                stream_type: target.stream_type(),
+                name: name.clone(),
+            }),
+    );
+    runtime.authorize(user, &queries).await.is_ok()
 }
 
 pub(super) fn sha256(input: &str) -> String {
@@ -98,19 +130,6 @@ pub(in crate::alerts::incidents) fn queries(
     kind: ContextKind,
 ) -> Result<(Vec<QuerySource>, Option<String>), DeclareError> {
     let invalid = || DeclareError::bad("Provide one SQL, PromQL or filter query");
-    let full_query_len = [
-        target.sql.as_deref(),
-        target.promql.as_deref(),
-        target.filter.as_deref(),
-        target.function.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .map(str::len)
-    .sum::<usize>();
-    if full_query_len > MAX_QUERY_BYTES {
-        return Err(DeclareError::bad("Context query exceeds 8 KiB"));
-    }
     let sql = |sql: String| QuerySource::Sql {
         org_id: org.to_owned(),
         sql,

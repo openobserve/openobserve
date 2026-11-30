@@ -177,9 +177,9 @@ pub enum Trend {
     ),
     responses(
         (status = 200, description = "Incident brief computed as the caller", body = Brief,
-            headers(("ETag" = String, description = "Quoted computation timestamp"))),
+            headers(("ETag" = String, description = "Quoted version of the brief"))),
         (status = 304, description = "The caller's brief is unchanged",
-            headers(("ETag" = String, description = "Quoted computation timestamp"))),
+            headers(("ETag" = String, description = "Quoted version of the brief"))),
         (status = 403, description = "Insufficient incident or case permission"),
         (status = 404, description = "Incident not found"),
         (status = 500, description = "Could not read the incident brief"),

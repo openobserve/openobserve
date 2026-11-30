@@ -306,6 +306,7 @@ mod m20261227_000001_add_v2_columns_to_alert_incidents;
 mod m20261228_000001_add_autoresolve_run_incident;
 mod m20261228_000001_rca_skipped_pages_and_streams_cut;
 mod m20261229_000001_create_incident_contexts_and_declare_keys;
+mod m20261230_000001_create_incident_links;
 mod m20261231_000001_create_incident_recovery_checks;
 mod m20270101_000001_create_rca_feedback;
 mod m20270102_000001_add_oncall_delivery_claim_token;
@@ -1044,6 +1045,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261227_000001_add_v2_columns_to_alert_incidents::Migration),
             Box::new(m20261228_000001_rca_skipped_pages_and_streams_cut::Migration),
             Box::new(m20261229_000001_create_incident_contexts_and_declare_keys::Migration),
+            Box::new(m20261230_000001_create_incident_links::Migration),
             Box::new(m20261231_000001_create_incident_recovery_checks::Migration),
             Box::new(m20270101_000001_create_rca_feedback::Migration),
             Box::new(m20270102_000001_add_oncall_delivery_claim_token::Migration),
@@ -1215,6 +1217,7 @@ mod tests {
             182,
             "m20261229_000001_create_incident_contexts_and_declare_keys",
         ),
+        (183, "m20261230_000001_create_incident_links"),
         (184, "m20261231_000001_create_incident_recovery_checks"),
         (185, "m20270101_000001_create_rca_feedback"),
         (186, "m20270102_000001_add_oncall_delivery_claim_token"),
@@ -1371,6 +1374,14 @@ mod tests {
             (
                 "m20261016_000001_create_rca_runs",
                 "m20261228_000001_rca_skipped_pages_and_streams_cut",
+            ),
+            (
+                "m20261229_000001_create_incident_contexts_and_declare_keys",
+                "m20261230_000001_create_incident_links",
+            ),
+            (
+                "m20261230_000001_create_incident_links",
+                "m20261231_000001_create_incident_recovery_checks",
             ),
             (
                 "m20260318_000001_recreate_service_streams_schema",
