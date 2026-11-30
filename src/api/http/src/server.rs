@@ -154,13 +154,24 @@ async fn drain_live_sync() {
         return;
     }
     live::begin_drain();
-    if !config::get_config().common.local_mode
-        && let Some(mut node) =
-            infra::cluster::get_node_by_uuid(&config::cluster::LOCAL_NODE.uuid).await
-    {
-        node.scheduled = false;
-        if let Err(e) = common::infra::cluster::update_local_node(&node).await {
-            log::warn!("[AI-LIVE] cannot unschedule this node before the drain: {e}");
+    if !config::get_config().common.local_mode {
+        // A stuck coordinator must not hold back the HTTP shutdown, whose timeout starts later.
+        let unschedule = async {
+            let Some(mut node) =
+                infra::cluster::get_node_by_uuid(&config::cluster::LOCAL_NODE.uuid).await
+            else {
+                return;
+            };
+            node.scheduled = false;
+            if let Err(e) = common::infra::cluster::update_local_node(&node).await {
+                log::warn!("[AI-LIVE] cannot unschedule this node before the drain: {e}");
+            }
+        };
+        if tokio::time::timeout(Duration::from_secs(5), unschedule)
+            .await
+            .is_err()
+        {
+            log::warn!("[AI-LIVE] unscheduling this node timed out; draining anyway");
         }
     }
     live::drain_streams();
