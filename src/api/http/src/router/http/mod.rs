@@ -886,9 +886,32 @@ const STREAMING_ENDPOINTS: &[&str] = &[
     "/prometheus/api/v1/query_range",
 ];
 
+/// Streaming routes with path parameters; `{}` matches exactly one non-empty segment.
+const STREAMING_ROUTE_TEMPLATES: &[&str] = &[
+    "/api/{}/ai/chats/{}/turns/{}/stream",
+    "/api/v2/{}/autoresolve/runs/{}/live_stream",
+    "/api/{}/{}/traces/latest_stream",
+];
+
 /// Checks if the request path is for a streaming endpoint.
 fn is_streaming_endpoint(path: &str) -> bool {
     STREAMING_ENDPOINTS.iter().any(|&ep| path.ends_with(ep))
+        || STREAMING_ROUTE_TEMPLATES
+            .iter()
+            .any(|template| matches_route_template(path, template))
+}
+
+/// Whether the path ends with the template's segments; a base URI may precede `/api`.
+fn matches_route_template(path: &str, template: &str) -> bool {
+    let mut segments = path.rsplit('/');
+    template
+        .trim_start_matches('/')
+        .rsplit('/')
+        .all(|expected| match segments.next() {
+            Some(segment) if expected == "{}" => !segment.is_empty(),
+            Some(segment) => segment == expected,
+            None => false,
+        })
 }
 
 /// Whether the response must be streamed; `GET /mcp` is an endless SSE stream, its POSTs are not.
@@ -1083,6 +1106,32 @@ mod tests {
         ));
         assert!(!is_streaming_endpoint("/api/org/_search"));
         assert!(!is_streaming_endpoint("/api/org/logs"));
+    }
+
+    #[test]
+    fn streaming_route_templates_match_only_the_registered_path_shape() {
+        for path in [
+            "/api/org/ai/chats/s1/turns/t1/stream",
+            "/base/api/org/ai/chats/s1/turns/t1/stream",
+            "/api/v2/org/autoresolve/runs/r1/live_stream",
+            "/api/org/logs/traces/latest_stream",
+        ] {
+            assert!(is_streaming_endpoint(path), "{path}");
+        }
+        for path in [
+            "/api/org/ai/chats/s1/turns/t1",
+            "/api/org/ai/chats/s1/turns/t1/stream/extra",
+            "/api/org/ai/chats/s1/stream",
+            "/api/org/ai/chats//turns/t1/stream",
+            "/api/org/ai/sessions/s1/turns/t1/stream",
+            "/api/org/autoresolve/runs/r1/live_stream",
+            "/api/v2/org/autoresolve/runs/live_stream",
+            "/api/v2/org/other/runs/r1/live_stream",
+            "/api/org/traces/latest_stream",
+            "/api/org/logs/traces/latest",
+        ] {
+            assert!(!is_streaming_endpoint(path), "{path}");
+        }
     }
 
     #[test]
@@ -1479,5 +1528,99 @@ mod tests {
         assert_eq!(frames[0].as_ref().unwrap(), ": connected\n\n");
         let event = frames[1].as_ref().unwrap();
         assert!(event.starts_with(b"data: {"), "{event:?}");
+    }
+
+    /// An SSE upstream that holds its last event until the client has read the first one.
+    async fn gated_sse_upstream(release: std::sync::Arc<tokio::sync::Notify>) -> u16 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let upstream = axum::Router::new().fallback(move || {
+            let release = release.clone();
+            async move {
+                let last = async move {
+                    // A buffering router never shows the first event, so the gate gives up.
+                    let wait = std::time::Duration::from_secs(2);
+                    let _ = tokio::time::timeout(wait, release.notified()).await;
+                    Ok::<_, std::io::Error>(Bytes::from_static(b"id: 1\ndata: last\n\n"))
+                };
+                let first = async { Ok(Bytes::from_static(b"id: 0\ndata: first\n\n")) };
+                let body = futures::stream::once(first).chain(futures::stream::once(last));
+                Response::builder()
+                    .header(header::CONTENT_TYPE, "text/event-stream")
+                    .body(Body::from_stream(body))
+                    .unwrap()
+            }
+        });
+        tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+        port
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn sse_routes_reach_the_client_before_the_upstream_ends() {
+        let _ring = RING.lock().await;
+        let release = std::sync::Arc::new(tokio::sync::Notify::new());
+        let port = gated_sse_upstream(release.clone()).await;
+        let mut node = test_node(9200);
+        node.name = format!("sse-upstream-{port}");
+        node.uuid = format!("sse-upstream-{port}");
+        node.http_addr = format!("http://127.0.0.1:{port}");
+        node.role = vec![Role::Querier, Role::Ingester];
+        cluster::add_node_to_cache(node.clone()).await;
+        cluster::add_node_to_consistent_hash(&node, &Role::Querier, Some(RoleGroup::Interactive))
+            .await;
+        cluster::add_node_to_consistent_hash(&node, &Role::Ingester, None).await;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let router_port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, create_router_routes()).await.unwrap() });
+
+        let cases = [
+            (Method::POST, "/api/default/ai/chat_stream", true),
+            (
+                Method::GET,
+                "/api/default/ai/chats/s1/turns/t1/stream",
+                true,
+            ),
+            (
+                Method::GET,
+                "/api/default/ai/chats/s1/turns/t1/stream?after=3",
+                true,
+            ),
+            (
+                Method::GET,
+                "/api/v2/default/autoresolve/runs/r1/live_stream",
+                true,
+            ),
+            (Method::GET, "/api/default/logs/traces/latest_stream", true),
+            (Method::GET, "/api/default/ai/chats/s1/turns/t1", false),
+        ];
+        let client = reqwest::Client::new();
+        let mut outcomes = Vec::new();
+        for (method, path, want_streamed) in cases {
+            let url = format!("http://127.0.0.1:{router_port}{path}");
+            let resp = client.request(method, url).send().await.unwrap();
+            let mut body = resp.bytes_stream();
+            let first = body.next().await.unwrap().unwrap();
+            let streamed = !first.windows(5).any(|w| w == b"id: 1");
+            if streamed {
+                release.notify_one();
+            }
+            while body.next().await.is_some() {}
+            outcomes.push((path, want_streamed, streamed));
+        }
+
+        cluster::remove_node_from_consistent_hash(
+            &node,
+            &Role::Querier,
+            Some(RoleGroup::Interactive),
+        )
+        .await;
+        cluster::remove_node_from_consistent_hash(&node, &Role::Ingester, None).await;
+        node.status = config::meta::cluster::NodeStatus::Offline;
+        cluster::add_node_to_cache(node).await;
+
+        for (path, want_streamed, streamed) in outcomes {
+            assert_eq!(streamed, want_streamed, "{path}");
+        }
     }
 }
