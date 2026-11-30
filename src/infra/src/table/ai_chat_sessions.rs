@@ -23,7 +23,7 @@ use sea_orm::{
 
 pub use super::entity::ai_chat_sessions::Model;
 use super::{
-    ai_chat_user_versions as user_versions,
+    ai_chat_user_versions as user_versions, ai_turn_marks,
     entity::{ai_chat_imports, ai_chat_sessions::*, ai_chat_turns},
 };
 use crate::{
@@ -241,6 +241,105 @@ async fn commit_bumping_session(
         user_versions::bump_for_session_with(&txn, org_id, session_id, now).await?;
     }
     txn.commit().await.map_err(db_err)
+}
+
+/// Locks the matching chat rows by `session_id`, the one order every bulk writer takes them in.
+async fn lock_in_order(
+    txn: &sea_orm::DatabaseTransaction,
+    matching: Condition,
+) -> Result<Vec<(String, String)>, errors::Error> {
+    Entity::find()
+        .select_only()
+        .column(Column::SessionId)
+        .column(Column::UserId)
+        .filter(matching)
+        .order_by_asc(Column::SessionId)
+        .lock_exclusive()
+        .into_tuple()
+        .all(txn)
+        .await
+        .map_err(db_err)
+}
+
+/// Tombstones the locked rows still `matching`; returns the `(session_id, user_id)` it changed.
+async fn tombstone_locked(
+    txn: &sea_orm::DatabaseTransaction,
+    matching: Condition,
+    locked: &[(String, String)],
+    now: i64,
+) -> Result<Vec<(String, String)>, errors::Error> {
+    let mut changed = Vec::with_capacity(locked.len());
+    // Bounded statements: thousands of chats must not become one unbounded IN list.
+    for chunk in locked.chunks(500) {
+        let mut update = Entity::update_many()
+            .col_expr(Column::Status, Expr::value(STATUS_DELETED.to_string()))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(matching.clone())
+            .filter(Column::SessionId.is_in(chunk.iter().map(|(id, _)| id.as_str())))
+            .into_query();
+        update.returning(
+            sea_orm::sea_query::Query::returning().columns([Column::SessionId, Column::UserId]),
+        );
+        changed.extend(returned_pairs(txn, txn.get_database_backend().build(&update)).await?);
+    }
+    Ok(changed)
+}
+
+async fn returned_pairs(
+    txn: &sea_orm::DatabaseTransaction,
+    stmt: sea_orm::Statement,
+) -> Result<Vec<(String, String)>, errors::Error> {
+    let rows = txn.query_all(stmt).await.map_err(db_err)?;
+    rows.iter()
+        .map(|row| {
+            let session_id = row.try_get::<String>("", "session_id").map_err(db_err)?;
+            Ok((
+                session_id,
+                row.try_get::<String>("", "user_id").map_err(db_err)?,
+            ))
+        })
+        .collect()
+}
+
+/// Records, under the bump, that the event at `seq` asks the owner to confirm: the list's search
+/// for it may lag the commit, and this mark tells such a list it must not be cached.
+async fn mark_asked(
+    txn: &sea_orm::DatabaseTransaction,
+    (org_id, session_id): (&str, &str),
+    seq: i64,
+    now: i64,
+) -> Result<(), errors::Error> {
+    let Some(row) = get_with(txn, org_id, session_id).await? else {
+        return Ok(());
+    };
+    let seq = seq.to_string();
+    let mark = ai_turn_marks::NewMark {
+        org_id,
+        session_id,
+        user_email: &row.user_email,
+        kind: ai_turn_marks::KIND_ASKED,
+        value: Some(&seq),
+        expires_at: now + ai_turn_marks::ASKED_TTL_MICROS,
+    };
+    ai_turn_marks::insert_with(txn, &mark, now).await?;
+    Ok(())
+}
+
+/// Bumps each distinct owner once, in sorted order so two bulk writers lock counters alike.
+async fn bump_owners(
+    txn: &sea_orm::DatabaseTransaction,
+    org_id: &str,
+    changed: &[(String, String)],
+    now: i64,
+) -> Result<(), errors::Error> {
+    let owners: std::collections::BTreeSet<&str> = changed
+        .iter()
+        .map(|(_, user_id)| user_id.as_str())
+        .collect();
+    for user_id in owners {
+        user_versions::bump_with(txn, org_id, user_id, now).await?;
+    }
+    Ok(())
 }
 
 pub(crate) fn escape_like(text: &str) -> String {
@@ -590,13 +689,14 @@ pub async fn begin_turn(
     begin_turn_with(get_orm_client_rw().await, org_id, session_id, turn_id, now).await
 }
 
-pub async fn begin_turn_with<C: ConnectionTrait>(
+pub async fn begin_turn_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
     session_id: &str,
     turn_id: &str,
     now: i64,
 ) -> Result<bool, errors::Error> {
+    let txn = conn.begin().await.map_err(db_err)?;
     let result = Entity::update_many()
         .col_expr(Column::LastTurnId, Expr::value(Some(turn_id.to_string())))
         .col_expr(Column::UpdatedAt, Expr::value(now))
@@ -608,10 +708,13 @@ pub async fn begin_turn_with<C: ConnectionTrait>(
                 .add(Column::LastTurnId.is_null())
                 .add(Column::LastTurnId.ne(turn_id)),
         )
-        .exec(conn)
+        .exec(&txn)
         .await
         .map_err(db_err)?;
-    Ok(result.rows_affected == 1)
+    let begun = result.rows_affected == 1;
+    // The list reads `last_turn_id`, so admission's earlier bump does not cover this write.
+    commit_bumping_session(txn, (org_id, session_id), begun, now).await?;
+    Ok(begun)
 }
 
 /// Binds the opencode session (another only while nothing is committed); epoch returned as is.
@@ -631,7 +734,7 @@ pub async fn bind_opencode_session(
     .await
 }
 
-pub async fn bind_opencode_session_with<C: ConnectionTrait>(
+pub async fn bind_opencode_session_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
     session_id: &str,
@@ -647,6 +750,7 @@ pub async fn bind_opencode_session_with<C: ConnectionTrait>(
             last_committed_seq: row.last_committed_seq,
         });
     }
+    let txn = conn.begin().await.map_err(db_err)?;
     // Conditional on an empty watermark so a concurrent commit under the old binding survives.
     let result = Entity::update_many()
         .col_expr(
@@ -657,10 +761,13 @@ pub async fn bind_opencode_session_with<C: ConnectionTrait>(
         .filter(Column::OrgId.eq(org_id))
         .filter(Column::SessionId.eq(session_id))
         .filter(Column::LastCommittedSeq.eq(NO_SEQ))
-        .exec(conn)
+        .exec(&txn)
         .await
         .map_err(db_err)?;
-    if result.rows_affected == 1 {
+    let bound = result.rows_affected == 1;
+    // `updated_at` orders the list and decides the active window, so the bind is list state.
+    commit_bumping_session(txn, (org_id, session_id), bound, now).await?;
+    if bound {
         return Ok(Binding::Bound {
             epoch: row.session_epoch,
             last_committed_seq: NO_SEQ,
@@ -691,13 +798,14 @@ pub async fn bump_epoch(
     .await
 }
 
-pub async fn bump_epoch_with<C: ConnectionTrait>(
+pub async fn bump_epoch_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
     session_id: &str,
     expected_epoch: i64,
     now: i64,
 ) -> Result<Option<i64>, errors::Error> {
+    let txn = conn.begin().await.map_err(db_err)?;
     let result = Entity::update_many()
         .col_expr(Column::SessionEpoch, Expr::value(expected_epoch + 1))
         .col_expr(Column::UpdatedAt, Expr::value(now))
@@ -705,14 +813,17 @@ pub async fn bump_epoch_with<C: ConnectionTrait>(
         .filter(Column::SessionId.eq(session_id))
         .filter(Column::SessionEpoch.eq(expected_epoch))
         .filter(Column::Status.eq(STATUS_ACTIVE))
-        .exec(conn)
+        .exec(&txn)
         .await
         .map_err(db_err)?;
-    Ok((result.rows_affected == 1).then_some(expected_epoch + 1))
+    let bumped = result.rows_affected == 1;
+    // `updated_at` decides whether an older chat is in the active list's window.
+    commit_bumping_session(txn, (org_id, session_id), bumped, now).await?;
+    Ok(bumped.then_some(expected_epoch + 1))
 }
 
 /// Moves the watermark from exactly `expected_prev_seq` to `new_seq` at `epoch`; `false`: fenced.
-/// The first batch, or one the caller flags with `bump`, also bumps the owner's list version.
+/// The first batch, or one with a delete confirmation at `confirm_seq`, bumps the list version.
 #[allow(clippy::too_many_arguments)]
 pub async fn advance_watermark(
     org_id: &str,
@@ -723,7 +834,7 @@ pub async fn advance_watermark(
     first_event_at: i64,
     last_event_at: i64,
     now: i64,
-    bump: bool,
+    confirm_seq: Option<i64>,
 ) -> Result<bool, errors::Error> {
     advance_watermark_with(
         get_orm_client_rw().await,
@@ -735,7 +846,7 @@ pub async fn advance_watermark(
         first_event_at,
         last_event_at,
         now,
-        bump,
+        confirm_seq,
     )
     .await
 }
@@ -751,7 +862,7 @@ pub async fn advance_watermark_with<C: ConnectionTrait + TransactionTrait>(
     first_event_at: i64,
     last_event_at: i64,
     now: i64,
-    bump: bool,
+    confirm_seq: Option<i64>,
 ) -> Result<bool, errors::Error> {
     let update = watermark_update(
         (org_id, session_id),
@@ -761,16 +872,16 @@ pub async fn advance_watermark_with<C: ConnectionTrait + TransactionTrait>(
         now,
     );
     // Later batches only reorder the list, and bumping them would wake every tab twice a second.
-    if !bump && expected_prev_seq != NO_SEQ {
+    if confirm_seq.is_none() && expected_prev_seq != NO_SEQ {
         let result = update.exec(conn).await.map_err(db_err)?;
         return Ok(result.rows_affected == 1);
     }
     let txn = conn.begin().await.map_err(db_err)?;
     let advanced = update.exec(&txn).await.map_err(db_err)?.rows_affected == 1;
-    if advanced {
-        user_versions::bump_for_session_with(&txn, org_id, session_id, now).await?;
+    if advanced && let Some(seq) = confirm_seq {
+        mark_asked(&txn, (org_id, session_id), seq, now).await?;
     }
-    txn.commit().await.map_err(db_err)?;
+    commit_bumping_session(txn, (org_id, session_id), advanced, now).await?;
     Ok(advanced)
 }
 
@@ -935,30 +1046,33 @@ pub async fn append_search_text(
     append_search_text_with(get_orm_client_rw().await, org_id, session_id, prompt).await
 }
 
-pub async fn append_search_text_with<C: ConnectionTrait>(
+pub async fn append_search_text_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
     session_id: &str,
     prompt: &str,
 ) -> Result<(), errors::Error> {
-    let Some(row) = get_with(conn, org_id, session_id).await? else {
+    let txn = conn.begin().await.map_err(db_err)?;
+    let Some(row) = get_with(&txn, org_id, session_id).await? else {
         return Ok(());
     };
     let joined = match row.search_text.as_deref().filter(|t| !t.is_empty()) {
         Some(old) => format!("{old}\n{prompt}"),
         None => prompt.to_string(),
     };
-    Entity::update_many()
+    let result = Entity::update_many()
         .col_expr(
             Column::SearchText,
             Expr::value(Some(capped_search_text(&joined))),
         )
         .filter(Column::OrgId.eq(org_id))
         .filter(Column::SessionId.eq(session_id))
-        .exec(conn)
+        .exec(&txn)
         .await
         .map_err(db_err)?;
-    Ok(())
+    // A history read with `q` can now match the chat, and it carries the version too.
+    let now = config::utils::time::now_micros();
+    commit_bumping_session(txn, (org_id, session_id), result.rows_affected == 1, now).await
 }
 
 /// Tombstone a chat so every read and write stops; `false` without an active chat of `user_id`.
@@ -1014,25 +1128,21 @@ pub async fn mark_all_deleted_with<C: ConnectionTrait + TransactionTrait>(
     now: i64,
 ) -> Result<Vec<String>, errors::Error> {
     let txn = conn.begin().await.map_err(db_err)?;
-    let session_ids =
-        active_ids_for_user_with(&txn, org_id, user_id, except_agent_types).await?;
-    let mut deleted = Vec::with_capacity(session_ids.len());
-    // Bounded statements: thousands of chats must not become one unbounded IN list.
-    for chunk in session_ids.chunks(500) {
-        Entity::update_many()
-            .col_expr(Column::Status, Expr::value(STATUS_DELETED.to_string()))
-            .col_expr(Column::UpdatedAt, Expr::value(now))
-            .filter(Column::OrgId.eq(org_id))
-            .filter(Column::UserId.eq(user_id))
-            .filter(Column::Status.eq(STATUS_ACTIVE))
-            .filter(Column::SessionId.is_in(chunk.iter().cloned()))
-            .exec(&txn)
-            .await
-            .map_err(db_err)?;
-        deleted.extend_from_slice(chunk);
+    let mut mine = Condition::all()
+        .add(Column::OrgId.eq(org_id))
+        .add(Column::UserId.eq(user_id))
+        .add(Column::Status.eq(STATUS_ACTIVE));
+    if !except_agent_types.is_empty() {
+        mine = mine.add(Column::AgentType.is_not_in(except_agent_types.iter().copied()));
     }
-    commit_bumping_user(txn, (org_id, user_id), !deleted.is_empty(), now).await?;
-    Ok(deleted)
+    let locked = lock_in_order(&txn, mine.clone()).await?;
+    let deleted = tombstone_locked(&txn, mine, &locked, now).await?;
+    let ids: Vec<String> = deleted
+        .into_iter()
+        .map(|(session_id, _)| session_id)
+        .collect();
+    commit_bumping_user(txn, (org_id, user_id), !ids.is_empty(), now).await?;
+    Ok(ids)
 }
 
 /// Session ids of every active chat `user_id` owns in `org_id`, except `except_agent_types`'.
@@ -1195,38 +1305,32 @@ pub async fn purge_expired_with<C: ConnectionTrait + TransactionTrait>(
     org_id: &str,
     cutoff: i64,
 ) -> Result<u64, errors::Error> {
-    let expired = Condition::any()
-        .add(Column::FirstEventAt.lt(cutoff))
-        // Never committed anything: its age is its last update.
-        .add(
-            Condition::all()
-                .add(Column::FirstEventAt.is_null())
-                .add(Column::UpdatedAt.lt(cutoff)),
-        );
+    let expired = Condition::all().add(Column::OrgId.eq(org_id)).add(
+        Condition::any()
+            .add(Column::FirstEventAt.lt(cutoff))
+            // Never committed anything: its age is its last update.
+            .add(
+                Condition::all()
+                    .add(Column::FirstEventAt.is_null())
+                    .add(Column::UpdatedAt.lt(cutoff)),
+            ),
+    );
     let txn = conn.begin().await.map_err(db_err)?;
-    let owners: Vec<String> = Entity::find()
-        .select_only()
-        .column(Column::UserId)
-        .distinct()
-        .filter(Column::OrgId.eq(org_id))
-        .filter(expired.clone())
-        .order_by_asc(Column::UserId)
-        .into_tuple()
-        .all(&txn)
-        .await
-        .map_err(db_err)?;
-    let result = Entity::delete_many()
-        .filter(Column::OrgId.eq(org_id))
-        .filter(expired)
-        .exec(&txn)
-        .await
-        .map_err(db_err)?;
-    let now = config::utils::time::now_micros();
-    for user_id in &owners {
-        user_versions::bump_with(&txn, org_id, user_id, now).await?;
+    let locked = lock_in_order(&txn, expired.clone()).await?;
+    let mut removed = Vec::with_capacity(locked.len());
+    for chunk in locked.chunks(500) {
+        let mut delete = Entity::delete_many()
+            .filter(expired.clone())
+            .filter(Column::SessionId.is_in(chunk.iter().map(|(id, _)| id.as_str())))
+            .into_query();
+        delete.returning(
+            sea_orm::sea_query::Query::returning().columns([Column::SessionId, Column::UserId]),
+        );
+        removed.extend(returned_pairs(&txn, txn.get_database_backend().build(&delete)).await?);
     }
+    bump_owners(&txn, org_id, &removed, config::utils::time::now_micros()).await?;
     txn.commit().await.map_err(db_err)?;
-    Ok(result.rows_affected)
+    Ok(removed.len() as u64)
 }
 
 /// Tombstone every active chat of `org_id`, for the org's deletion; returns their session ids.
@@ -1234,26 +1338,23 @@ pub async fn mark_org_deleted(org_id: &str, now: i64) -> Result<Vec<String>, err
     mark_org_deleted_with(get_orm_client_rw().await, org_id, now).await
 }
 
-pub async fn mark_org_deleted_with<C: ConnectionTrait>(
+pub async fn mark_org_deleted_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
     now: i64,
 ) -> Result<Vec<String>, errors::Error> {
-    use sea_orm::QueryTrait;
-    let mut update = Entity::update_many()
-        .col_expr(Column::Status, Expr::value(STATUS_DELETED.to_string()))
-        .col_expr(Column::UpdatedAt, Expr::value(now))
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Column::Status.eq(STATUS_ACTIVE))
-        .into_query();
-    update.returning_col(Column::SessionId);
-    let rows = conn
-        .query_all(conn.get_database_backend().build(&update))
-        .await
-        .map_err(db_err)?;
-    rows.iter()
-        .map(|row| row.try_get::<String>("", "session_id").map_err(db_err))
-        .collect()
+    let txn = conn.begin().await.map_err(db_err)?;
+    let active = Condition::all()
+        .add(Column::OrgId.eq(org_id))
+        .add(Column::Status.eq(STATUS_ACTIVE));
+    let locked = lock_in_order(&txn, active.clone()).await?;
+    let deleted = tombstone_locked(&txn, active, &locked, now).await?;
+    bump_owners(&txn, org_id, &deleted, now).await?;
+    txn.commit().await.map_err(db_err)?;
+    Ok(deleted
+        .into_iter()
+        .map(|(session_id, _)| session_id)
+        .collect())
 }
 
 /// Session ids of the org's deleted chats no replica purge has confirmed yet.
@@ -1630,7 +1731,7 @@ mod tests {
 
         // First batch 0..=4 continues the empty prefix (-1).
         assert!(
-            advance_watermark_with(&db, ORG, SID, 1, NO_SEQ, 4, 100, 110, 111, false)
+            advance_watermark_with(&db, ORG, SID, 1, NO_SEQ, 4, 100, 110, 111, None)
                 .await
                 .unwrap()
         );
@@ -1641,19 +1742,19 @@ mod tests {
 
         // A batch that does not start right after the watermark is fenced.
         assert!(
-            !advance_watermark_with(&db, ORG, SID, 1, 6, 9, 200, 210, 211, false)
+            !advance_watermark_with(&db, ORG, SID, 1, 6, 9, 200, 210, 211, None)
                 .await
                 .unwrap()
         );
         // So is the right batch under a stale epoch.
         assert!(
-            !advance_watermark_with(&db, ORG, SID, 2, 4, 9, 200, 210, 211, false)
+            !advance_watermark_with(&db, ORG, SID, 2, 4, 9, 200, 210, 211, None)
                 .await
                 .unwrap()
         );
         // The contiguous next batch advances, and first_event_at is kept.
         assert!(
-            advance_watermark_with(&db, ORG, SID, 1, 4, 9, 200, 210, 211, false)
+            advance_watermark_with(&db, ORG, SID, 1, 4, 9, 200, 210, 211, None)
                 .await
                 .unwrap()
         );
@@ -1666,7 +1767,7 @@ mod tests {
         // A deleted chat accepts nothing more.
         assert!(mark_deleted_with(&db, ORG, SID, ALICE, 300).await.unwrap());
         assert!(
-            !advance_watermark_with(&db, ORG, SID, 1, 9, 12, 300, 310, 311, false)
+            !advance_watermark_with(&db, ORG, SID, 1, 9, 12, 300, 310, 311, None)
                 .await
                 .unwrap()
         );
@@ -1694,7 +1795,7 @@ mod tests {
             bound
         );
         assert!(
-            advance_watermark_with(&db, ORG, SID, 1, NO_SEQ, 7, 100, 110, 111, false)
+            advance_watermark_with(&db, ORG, SID, 1, NO_SEQ, 7, 100, 110, 111, None)
                 .await
                 .unwrap()
         );
@@ -1726,7 +1827,7 @@ mod tests {
         let db = db().await;
         chat(&db, SID, ALICE, 10).await;
         assert!(
-            advance_watermark_with(&db, ORG, SID, 1, NO_SEQ, 3, 100, 110, 111, false)
+            advance_watermark_with(&db, ORG, SID, 1, NO_SEQ, 3, 100, 110, 111, None)
                 .await
                 .unwrap()
         );
@@ -1738,13 +1839,13 @@ mod tests {
         assert_eq!(bump_epoch_with(&db, ORG, SID, 1, 121).await.unwrap(), None);
         // The previous owner, still on epoch 1, can no longer commit.
         assert!(
-            !advance_watermark_with(&db, ORG, SID, 1, 3, 5, 200, 210, 211, false)
+            !advance_watermark_with(&db, ORG, SID, 1, 3, 5, 200, 210, 211, None)
                 .await
                 .unwrap()
         );
         // The watermark carries over: the restored session continues the log.
         assert!(
-            advance_watermark_with(&db, ORG, SID, 2, 3, 5, 200, 210, 211, false)
+            advance_watermark_with(&db, ORG, SID, 2, 3, 5, 200, 210, 211, None)
                 .await
                 .unwrap()
         );
@@ -1805,7 +1906,7 @@ mod tests {
         for (sid, first, last) in [("old", 50, 100), ("recent", 600, 900), ("deleted", 50, 60)] {
             chat(&db, sid, ALICE, 10).await;
             assert!(
-                advance_watermark_with(&db, ORG, sid, 1, NO_SEQ, 3, first, last, last, false)
+                advance_watermark_with(&db, ORG, sid, 1, NO_SEQ, 3, first, last, last, None)
                     .await
                     .unwrap()
             );
@@ -1813,7 +1914,7 @@ mod tests {
         // Oldest events gone even though it was used lately: purged too.
         chat(&db, "long-lived", ALICE, 10).await;
         assert!(
-            advance_watermark_with(&db, ORG, "long-lived", 1, NO_SEQ, 3, 50, 900, 900, false)
+            advance_watermark_with(&db, ORG, "long-lived", 1, NO_SEQ, 3, 50, 900, 900, None)
                 .await
                 .unwrap()
         );
@@ -1855,7 +1956,7 @@ mod tests {
         for (sid, first, last) in [("in-use", 50, 900), ("idle", 50, 100), ("fresh", 700, 900)] {
             chat(&db, sid, ALICE, 10).await;
             assert!(
-                advance_watermark_with(&db, ORG, sid, 1, NO_SEQ, 3, first, last, last, false)
+                advance_watermark_with(&db, ORG, sid, 1, NO_SEQ, 3, first, last, last, None)
                     .await
                     .unwrap()
             );
@@ -1889,7 +1990,7 @@ mod tests {
                 .unwrap()
         );
         assert!(
-            advance_watermark_with(&db, ORG, "in-use", 1, 3, 5, 950, 950, 950, false)
+            advance_watermark_with(&db, ORG, "in-use", 1, 3, 5, 950, 950, 950, None)
                 .await
                 .unwrap()
         );
@@ -1910,7 +2011,7 @@ mod tests {
     async fn used_chat(db: &sea_orm::DatabaseConnection, sid: &str, user: &str, now: i64) {
         chat(db, sid, user, now).await;
         assert!(
-            advance_watermark_with(db, ORG, sid, 1, NO_SEQ, 0, now, now, now, false)
+            advance_watermark_with(db, ORG, sid, 1, NO_SEQ, 0, now, now, now, None)
                 .await
                 .unwrap()
         );
@@ -2265,7 +2366,7 @@ mod tests {
         get_or_create_with(&db, ORG, "s3", ALICE, "a@x", "sre", 102)
             .await
             .unwrap();
-        advance_watermark_with(&db, ORG, "s3", 1, NO_SEQ, 0, 102, 102, 102, false)
+        advance_watermark_with(&db, ORG, "s3", 1, NO_SEQ, 0, 102, 102, 102, None)
             .await
             .unwrap();
         assert!(
@@ -2395,25 +2496,25 @@ mod tests {
             );
             c.step(&db, 1, "a pin").await;
             assert!(
-                advance_watermark_with(&db, ORG, SID, 1, NO_SEQ, 2, 8, 8, 8, false)
+                advance_watermark_with(&db, ORG, SID, 1, NO_SEQ, 2, 8, 8, 8, None)
                     .await
                     .unwrap()
             );
             c.step(&db, 1, "the first committed batch").await;
             assert!(
-                advance_watermark_with(&db, ORG, SID, 1, 2, 4, 9, 9, 9, false)
+                advance_watermark_with(&db, ORG, SID, 1, 2, 4, 9, 9, 9, None)
                     .await
                     .unwrap()
             );
             c.step(&db, 0, "a later batch").await;
             assert!(
-                advance_watermark_with(&db, ORG, SID, 1, 4, 6, 10, 10, 10, true)
+                advance_watermark_with(&db, ORG, SID, 1, 4, 6, 10, 10, 10, Some(5))
                     .await
                     .unwrap()
             );
             c.step(&db, 1, "a batch carrying a confirmation").await;
             assert!(
-                !advance_watermark_with(&db, ORG, SID, 1, 4, 8, 11, 11, 11, true)
+                !advance_watermark_with(&db, ORG, SID, 1, 4, 8, 11, 11, 11, Some(5))
                     .await
                     .unwrap()
             );
@@ -2484,6 +2585,175 @@ mod tests {
             assert_eq!(version(&db, BOB).await, bob + 1);
             assert_eq!(purge_expired_with(&db, ORG, 100).await.unwrap(), 0);
             c.step(&db, 0, "a purge with nothing to purge").await;
+        }
+    }
+
+    #[tokio::test]
+    async fn every_admission_write_bumps_after_itself_so_the_bump_is_the_last_write() {
+        for db in
+            crate::table::ai_chat_user_versions::ai_chat_dbs_for_test("admission_writes_").await
+        {
+            let mut c = Counter { seen: 0 };
+            chat(&db, SID, ALICE, 1).await;
+            c.step(&db, 1, "a new chat").await;
+            assert_eq!(bump_epoch_with(&db, ORG, SID, 1, 2).await.unwrap(), Some(2));
+            c.step(&db, 1, "a new epoch moves updated_at").await;
+            assert_eq!(bump_epoch_with(&db, ORG, SID, 1, 3).await.unwrap(), None);
+            c.step(&db, 0, "a lost epoch race").await;
+            bind_opencode_session_with(&db, ORG, SID, "ses_A", 3)
+                .await
+                .unwrap();
+            c.step(&db, 1, "a bind moves updated_at").await;
+            bind_opencode_session_with(&db, ORG, SID, "ses_A", 3)
+                .await
+                .unwrap();
+            c.step(&db, 0, "the same bind again").await;
+            assert!(begin_turn_with(&db, ORG, SID, "t1", 4).await.unwrap());
+            c.step(&db, 1, "the last turn id").await;
+            assert!(!begin_turn_with(&db, ORG, SID, "t1", 5).await.unwrap());
+            c.step(&db, 0, "the same turn again").await;
+            append_search_text_with(&db, ORG, SID, "why is p99 slow")
+                .await
+                .unwrap();
+            c.step(&db, 1, "a prompt `q` can now find").await;
+            append_search_text_with(&db, ORG, "gone", "x")
+                .await
+                .unwrap();
+            c.step(&db, 0, "no chat to index").await;
+        }
+    }
+
+    #[tokio::test]
+    async fn an_org_tombstone_bumps_each_owner_of_a_changed_chat_once() {
+        for db in crate::table::ai_chat_user_versions::ai_chat_dbs_for_test("org_tombstone_").await
+        {
+            chat(&db, "a1", ALICE, 1).await;
+            chat(&db, "a2", ALICE, 1).await;
+            chat(&db, "b1", BOB, 1).await;
+            assert!(mark_deleted_with(&db, ORG, "b1", BOB, 2).await.unwrap());
+            let (alice, bob) = (version(&db, ALICE).await, version(&db, BOB).await);
+            let mut gone = mark_org_deleted_with(&db, ORG, 3).await.unwrap();
+            gone.sort();
+            assert_eq!(gone, vec!["a1".to_string(), "a2".to_string()]);
+            assert_eq!(version(&db, ALICE).await, alice + 1);
+            assert_eq!(
+                version(&db, BOB).await,
+                bob,
+                "bob's only chat was already gone"
+            );
+        }
+    }
+
+    /// Waits, without sleeping, until another connection blocks on a row lock of the chats.
+    async fn until_a_writer_waits(db: &sea_orm::DatabaseConnection) {
+        let sql = "SELECT count(*) AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' \
+                   AND query ILIKE '%ai_chat_sessions%'";
+        for _ in 0..100_000 {
+            let row = db
+                .query_one(sea_orm::Statement::from_string(
+                    db.get_database_backend(),
+                    sql.to_string(),
+                ))
+                .await
+                .unwrap()
+                .unwrap();
+            if row.try_get::<i64>("", "n").unwrap() > 0 {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("no writer ever waited on the chat rows");
+    }
+
+    #[tokio::test]
+    async fn a_clear_all_that_loses_the_race_bumps_nobody_and_reports_nothing() {
+        for db in crate::table::ai_chat_user_versions::ai_chat_dbs_for_test("clear_race_").await {
+            if db.get_database_backend() != sea_orm::DbBackend::Postgres {
+                continue;
+            }
+            chat(&db, "a1", ALICE, 1).await;
+            chat(&db, "a2", ALICE, 1).await;
+            let winner = db.begin().await.unwrap();
+            let won = mark_all_deleted_with(&winner, ORG, ALICE, 2).await.unwrap();
+            assert_eq!(won.len(), 2);
+            let before = version(&db, ALICE).await;
+            let (lost, ()) = tokio::join!(mark_all_deleted_with(&db, ORG, ALICE, 3), async {
+                until_a_writer_waits(&db).await;
+                winner.commit().await.unwrap();
+            });
+            let lost = lost.unwrap();
+            assert!(lost.is_empty(), "{lost:?}");
+            assert_eq!(
+                version(&db, ALICE).await,
+                before + 1,
+                "only the winner bumps"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_purge_that_loses_the_race_bumps_nobody() {
+        for db in crate::table::ai_chat_user_versions::ai_chat_dbs_for_test("purge_race_").await {
+            if db.get_database_backend() != sea_orm::DbBackend::Postgres {
+                continue;
+            }
+            chat(&db, "a1", ALICE, 1).await;
+            chat(&db, "b1", BOB, 1).await;
+            let winner = db.begin().await.unwrap();
+            assert_eq!(purge_expired_with(&winner, ORG, 100).await.unwrap(), 2);
+            let (alice, bob) = (version(&db, ALICE).await, version(&db, BOB).await);
+            let (lost, ()) = tokio::join!(purge_expired_with(&db, ORG, 100), async {
+                until_a_writer_waits(&db).await;
+                winner.commit().await.unwrap();
+            });
+            assert_eq!(lost.unwrap(), 0);
+            assert_eq!(
+                version(&db, ALICE).await,
+                alice + 1,
+                "only the winner bumps"
+            );
+            assert_eq!(version(&db, BOB).await, bob + 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_confirmation_batch_marks_its_seq_under_its_own_bump_and_a_fenced_one_does_not() {
+        for db in crate::table::ai_chat_user_versions::ai_chat_dbs_for_test("asked_mark_").await {
+            let asked = || async {
+                ai_turn_marks::values_per_session_with(
+                    &db,
+                    (ORG, "a@x"),
+                    ai_turn_marks::KIND_ASKED,
+                    &[SID.to_string()],
+                    20,
+                )
+                .await
+                .unwrap()
+                .remove(SID)
+                .unwrap_or_default()
+            };
+            chat(&db, SID, ALICE, 1).await;
+            assert!(
+                advance_watermark_with(&db, ORG, SID, 1, NO_SEQ, 2, 8, 8, 8, None)
+                    .await
+                    .unwrap()
+            );
+            assert!(asked().await.is_empty(), "a batch without a confirmation");
+            let before = version(&db, ALICE).await;
+            assert!(
+                advance_watermark_with(&db, ORG, SID, 1, 2, 6, 9, 9, 9, Some(4))
+                    .await
+                    .unwrap()
+            );
+            assert_eq!(asked().await, vec!["4".to_string()]);
+            assert_eq!(version(&db, ALICE).await, before + 1);
+            assert!(
+                !advance_watermark_with(&db, ORG, SID, 1, 2, 9, 10, 10, 10, Some(8))
+                    .await
+                    .unwrap()
+            );
+            assert_eq!(asked().await, vec!["4".to_string()], "a fenced batch");
+            assert_eq!(version(&db, ALICE).await, before + 1);
         }
     }
 }

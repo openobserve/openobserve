@@ -747,6 +747,7 @@ struct ListRead {
     running: Vec<TurnRecord>,
     cards: Vec<ai_approvals::Model>,
     seen: HashMap<String, Vec<String>>,
+    asked: HashMap<String, Vec<(i64, i64)>>,
 }
 
 /// What a client's `state_version` says about its copy.
@@ -1210,18 +1211,15 @@ pub async fn list(
             running_since,
             now,
         };
-        let conditional = if in_progress
+        let validates = in_progress
             && conditional_shape(&params, in_req.uri().query())
-            && conditional_reads_allowed(now).await
-        {
-            in_req
-                .headers()
-                .get(header::IF_NONE_MATCH)
-                .and_then(|v| v.to_str().ok())
-        } else {
-            None
-        };
-        return list_consistent(&page, params.min_v, in_progress, conditional).await;
+            && conditional_reads_allowed(now).await;
+        let if_none_match = in_req
+            .headers()
+            .get(header::IF_NONE_MATCH)
+            .and_then(|v| v.to_str().ok())
+            .filter(|_| validates);
+        return list_consistent(&page, params.min_v, in_progress, validates, if_none_match).await;
     }
     // One extra row tells whether there is a next page.
     let mut rows = match ai_chat_sessions::list_for_user(
@@ -2372,23 +2370,22 @@ async fn list_consistent(
     page: &ListQuery<'_>,
     min_v: Option<i64>,
     in_progress: bool,
+    validates: bool,
     if_none_match: Option<&str>,
 ) -> Response {
-    let clients = if in_progress {
-        registry::active_client_ids(page.org_id).await
+    let (clients, owned) = if in_progress {
+        owned_client_ids(page.org_id, page.owner).await
     } else {
-        HashMap::new()
+        (HashMap::new(), true)
     };
-    if let Some(tag) = if_none_match {
+    if let Some(tag) = if_none_match.filter(|_| owned) {
         match current_version(page.org_id, page.owner, min_v).await {
-            Ok(version) if etag_matches(tag, &list_etag(version, Some(&clients))) => {
-                return (
-                    StatusCode::NOT_MODIFIED,
-                    conditional_headers(&list_etag(version, Some(&clients))),
-                )
-                    .into_response();
+            Ok(version) => {
+                let etag = list_etag(page.owner, version, Some(&clients), validates);
+                if etag_matches(tag, &etag) {
+                    return (StatusCode::NOT_MODIFIED, conditional_headers(&etag)).into_response();
+                }
             }
-            Ok(_) => {}
             Err(e) => log::warn!(
                 "[AI-CHAT] cannot read the list version of {}: {e}",
                 page.org_id
@@ -2407,15 +2404,21 @@ async fn list_consistent(
         }
     };
     let chats = confirmation_chats(&read.rows, &read.newest, page.now);
-    let requests = openobserve_core::ai_chat::pending_confirmations(page.org_id, &chats)
-        .await
-        .unwrap_or_else(|e| {
+    let searched = openobserve_core::ai_chat::pending_confirmations_seen(page.org_id, &chats).await;
+    // The search runs outside the snapshot: a failed or lagging one must not carry the version.
+    let (requests, complete) = match searched {
+        Ok((requests, seen)) => {
+            let complete = !search_lags(&chats, &read.asked, &seen);
+            (requests, complete)
+        }
+        Err(e) => {
             log::warn!(
                 "[AI-CHAT] cannot read the pending approvals of {}: {e}",
                 page.org_id
             );
-            HashMap::new()
-        });
+            (HashMap::new(), false)
+        }
+    };
     let valid_for_ms = in_progress.then(|| list_valid_for_ms(page, &read, &requests));
     let markers = ListMarkers {
         pending: merge_pending(
@@ -2429,14 +2432,66 @@ async fn list_consistent(
         newest: by_session(read.newest),
         seen: read.seen,
     };
-    let etag = list_etag(read.version, in_progress.then_some(&clients));
+    let etag = list_etag(
+        page.owner,
+        read.version,
+        in_progress.then_some(&clients),
+        validates,
+    );
     let times = (page.now, page.running_since);
     let body = ChatListResponse {
         chats: summaries(read.rows, &markers, &clients, times, in_progress),
         next_cursor: read.next_cursor,
         valid_for_ms,
     };
-    (StatusCode::OK, conditional_headers(&etag), Json(body)).into_response()
+    if complete && owned {
+        return (StatusCode::OK, conditional_headers(&etag), Json(body)).into_response();
+    }
+    let no_store = [(header::CACHE_CONTROL, "no-store".to_string())];
+    (StatusCode::OK, no_store, Json(body)).into_response()
+}
+
+/// The tab running each of the owner's chats; `false` when ownership could not be read.
+async fn owned_client_ids(org_id: &str, owner: &str) -> (HashMap<String, String>, bool) {
+    let mut clients = registry::active_client_ids(org_id).await;
+    if clients.is_empty() {
+        return (clients, true);
+    }
+    let ids: Vec<String> = clients.keys().cloned().collect();
+    match ai_chat_sessions::get_many(org_id, &ids).await {
+        Ok(rows) => {
+            let mine: HashSet<String> = rows
+                .into_iter()
+                .filter(|row| row.user_id == owner)
+                .map(|row| row.session_id)
+                .collect();
+            clients.retain(|session_id, _| mine.contains(session_id));
+            (clients, true)
+        }
+        Err(e) => {
+            log::warn!("[AI-CHAT] cannot read the owners of running chats of {org_id}: {e}");
+            clients.clear();
+            (clients, false)
+        }
+    }
+}
+
+/// Whether the search missed a confirmation that the snapshot's marks say the newest turn asked.
+fn search_lags(
+    chats: &[(&Model, &str, i64)],
+    asked: &HashMap<String, Vec<(i64, i64)>>,
+    seen: &HashMap<String, i64>,
+) -> bool {
+    chats.iter().any(|(row, _, started_at)| {
+        let newest = asked
+            .get(&row.session_id)
+            .into_iter()
+            .flatten()
+            .filter(|(created_at, seq)| created_at >= started_at && *seq <= row.last_committed_seq)
+            .map(|(_, seq)| *seq)
+            .max();
+        newest.is_some_and(|asked| seen.get(&row.session_id).is_none_or(|s| *s < asked))
+    })
 }
 
 fn by_session(records: Vec<TurnRecord>) -> HashMap<String, TurnRecord> {
@@ -2479,7 +2534,14 @@ async fn consistent_read(
     page: &ListQuery<'_>,
     min_v: Option<i64>,
 ) -> Result<ListRead, infra::errors::Error> {
-    let read = read_snapshot(get_orm_client_ro().await, page).await?;
+    let read = match read_snapshot(get_orm_client_ro().await, page).await {
+        Ok(read) => read,
+        // A replica that has yet to replay a migration still leaves the primary to answer.
+        Err(e) => {
+            log::warn!("[AI-CHAT] replica list read of {} failed: {e}", page.org_id);
+            return read_snapshot(get_orm_client_rw().await, page).await;
+        }
+    };
     if min_v.is_some_and(|min_v| read.version < min_v) {
         return read_snapshot(get_orm_client_rw().await, page).await;
     }
@@ -2537,6 +2599,13 @@ async fn read_snapshot<C: ConnectionTrait + TransactionTrait>(
         page.now,
     )
     .await?;
+    let asked = ai_turn_marks::asked_per_session_with(
+        &txn,
+        (org_id, page.user_email),
+        &session_ids,
+        page.now,
+    )
+    .await?;
     txn.commit().await.map_err(db_err)?;
     Ok(ListRead {
         version,
@@ -2546,6 +2615,7 @@ async fn read_snapshot<C: ConnectionTrait + TransactionTrait>(
         running,
         cards,
         seen,
+        asked,
     })
 }
 
@@ -2555,15 +2625,28 @@ async fn current_version(
     owner: &str,
     min_v: Option<i64>,
 ) -> Result<i64, infra::errors::Error> {
-    let version = ai_chat_user_versions::get_with(get_orm_client_ro().await, org_id, owner).await?;
+    let version = match ai_chat_user_versions::get_with(get_orm_client_ro().await, org_id, owner)
+        .await
+    {
+        Ok(version) => version,
+        Err(_) => {
+            return ai_chat_user_versions::get_with(get_orm_client_rw().await, org_id, owner).await;
+        }
+    };
     if min_v.is_some_and(|min_v| version < min_v) {
         return ai_chat_user_versions::get_with(get_orm_client_rw().await, org_id, owner).await;
     }
     Ok(version)
 }
 
-/// The version, plus on the active list the running turns' tabs, which no version covers.
-fn list_etag(version: i64, clients: Option<&HashMap<String, String>>) -> String {
+/// The version, plus on the active list the caller and their running chats' tabs, which no
+/// version covers; `-n` marks a tag that must never validate, e.g. one issued behind the gate.
+fn list_etag(
+    owner: &str,
+    version: i64,
+    clients: Option<&HashMap<String, String>>,
+    validates: bool,
+) -> String {
     let Some(clients) = clients else {
         return format!("W/\"v{version}\"");
     };
@@ -2572,12 +2655,33 @@ fn list_etag(version: i64, clients: Option<&HashMap<String, String>>) -> String 
         .map(|(session_id, client_id)| format!("{session_id}={client_id}"))
         .collect();
     pairs.sort_unstable();
-    let digest = infra::idempotency::canonical_sha256(&serde_json::json!(pairs));
-    format!("W/\"v{version}-o{}\"", &digest[..16])
+    let digest = infra::idempotency::canonical_sha256(&serde_json::json!([owner, pairs]));
+    let never = if validates { "" } else { "-n" };
+    format!("W/\"v{version}-o{}{never}\"", &digest[..16])
 }
 
+/// Weak comparison (RFC 9110 13.1.2) of `etag` against every tag the header lists.
 fn etag_matches(if_none_match: &str, etag: &str) -> bool {
-    if_none_match.split(',').any(|tag| tag.trim() == etag)
+    let opaque = |tag: &str| tag.strip_prefix("W/").unwrap_or(tag).to_string();
+    let wanted = opaque(etag);
+    let mut rest = if_none_match.trim();
+    if rest == "*" {
+        return true;
+    }
+    while !rest.is_empty() {
+        let tag = rest.strip_prefix("W/").unwrap_or(rest);
+        let Some(body) = tag.strip_prefix('"') else {
+            return false;
+        };
+        let Some(end) = body.find('"') else {
+            return false;
+        };
+        if format!("\"{}\"", &body[..end]) == wanted {
+            return true;
+        }
+        rest = body[end + 1..].trim_start_matches([' ', '\t', ',']);
+    }
+    false
 }
 
 fn conditional_headers(etag: &str) -> [(header::HeaderName, String); 2] {
@@ -5668,10 +5772,17 @@ mod tests {
             StatusCode::OK,
             "a closed build gate never answers 304"
         );
+        let closed_tag = etag_of(&gated);
         FORCE_BUILD_GATE.store(true, std::sync::atomic::Ordering::Relaxed);
+        let reopened = list_req(&org, &email, active, Some(&closed_tag)).await;
+        assert_eq!(
+            reopened.status(),
+            StatusCode::OK,
+            "a tag issued while the gate was closed never validates once it opens"
+        );
 
         // The producers: the first batch and the turn's end each bump, so the old tag goes stale.
-        ai_chat_sessions::advance_watermark(&org, &sid, 1, NO_SEQ, 0, now, now, now + 1, false)
+        ai_chat_sessions::advance_watermark(&org, &sid, 1, NO_SEQ, 0, now, now, now + 1, None)
             .await
             .unwrap();
         ai_chat_turns::finish(&org, &sid, &turn, TURN_COMPLETED, None, None, None, now + 1)
@@ -5702,6 +5813,98 @@ mod tests {
             later.headers().get(header::ETAG).is_none(),
             "an unhinted history read is as before"
         );
+    }
+
+    #[tokio::test]
+    async fn another_users_turn_never_changes_my_tag() {
+        if !super::super::memory::tests::meta_store().await {
+            return;
+        }
+        let _persistence = persistence_on().await;
+        let org = format!("live_sync_{}", config::ider::uuid());
+        let (_alice, email) = super::super::memory::tests::member_with_email(&org, "mine").await;
+        let (bob, _) = super::super::memory::tests::member_with_email(&org, "theirs").await;
+        let active = "limit=200&state=active";
+        let (headers, _) = ok_body(list_req(&org, &email, active, None).await).await;
+        let mine = headers[header::ETAG].to_str().unwrap().to_string();
+
+        let tab = registry::TurnOwner {
+            auth_session_id: None,
+            client_id: Some("bob-tab"),
+        };
+        let caps = registry::TurnCaps::default();
+        let (sid, turn) = (config::ider::uuid(), config::ider::uuid());
+        let started = registry::register_in_cluster(&org, &sid, &turn, &bob, tab, caps, &[]).await;
+        assert!(started.is_ok());
+        let (headers, _) = ok_body(list_req(&org, &email, active, None).await).await;
+        assert_eq!(headers[header::ETAG], mine.as_str(), "bob's turn started");
+        drop(started);
+        let (headers, _) = ok_body(list_req(&org, &email, active, None).await).await;
+        assert_eq!(headers[header::ETAG], mine.as_str(), "bob's turn ended");
+    }
+
+    #[test]
+    fn a_confirmation_the_search_has_not_returned_yet_makes_the_list_uncacheable() {
+        let row = Model {
+            session_id: "s".to_string(),
+            last_committed_seq: 9,
+            ..chat_row()
+        };
+        let chats = [(&row, "t", 100)];
+        let asked = |marks: &[(i64, i64)]| HashMap::from([("s".to_string(), marks.to_vec())]);
+        let seen = |seq: i64| HashMap::from([("s".to_string(), seq)]);
+        assert!(
+            !search_lags(&chats, &HashMap::new(), &HashMap::new()),
+            "nothing asked"
+        );
+        assert!(
+            search_lags(&chats, &asked(&[(150, 4)]), &HashMap::new()),
+            "search lags"
+        );
+        assert!(
+            search_lags(&chats, &asked(&[(150, 4)]), &seen(3)),
+            "an older row only"
+        );
+        assert!(!search_lags(&chats, &asked(&[(150, 4)]), &seen(4)));
+        assert!(
+            !search_lags(&chats, &asked(&[(50, 4)]), &HashMap::new()),
+            "an earlier turn"
+        );
+        assert!(
+            !search_lags(&chats, &asked(&[(150, 12)]), &HashMap::new()),
+            "past the watermark"
+        );
+    }
+
+    #[test]
+    fn a_tag_names_its_owner_and_one_behind_the_gate_never_matches_an_open_one() {
+        let clients = HashMap::from([("s".to_string(), "tab".to_string())]);
+        let open = list_etag("alice", 3, Some(&clients), true);
+        assert_ne!(open, list_etag("bob", 3, Some(&clients), true));
+        assert!(!etag_matches(
+            &list_etag("alice", 3, Some(&clients), false),
+            &open
+        ));
+        assert_eq!(list_etag("alice", 3, None, true), "W/\"v3\"");
+    }
+
+    #[test]
+    fn if_none_match_uses_weak_comparison_over_every_listed_tag() {
+        let tag = "W/\"v3-o0123456789abcdef\"";
+        for (header, hit) in [
+            ("W/\"v3-o0123456789abcdef\"", true),
+            ("\"v3-o0123456789abcdef\"", true),
+            ("W/\"v2\", W/\"v3-o0123456789abcdef\"", true),
+            ("W/\"v2\",\"v3-o0123456789abcdef\"", true),
+            ("W/\"a,b\", W/\"v3-o0123456789abcdef\"", true),
+            ("*", true),
+            ("W/\"v3-o0123456789abcdee\"", false),
+            ("W/\"v3-o0123456789abcdef", false),
+            ("v3-o0123456789abcdef", false),
+            ("", false),
+        ] {
+            assert_eq!(etag_matches(header, tag), hit, "{header}");
+        }
     }
 
     #[test]
@@ -5770,6 +5973,7 @@ mod tests {
             running: Vec::new(),
             cards: Vec::new(),
             seen: HashMap::new(),
+            asked: HashMap::new(),
         };
         assert_eq!(
             list_valid_for_ms(&page, &empty, &HashMap::new()),

@@ -248,7 +248,7 @@ pub async fn add_decision_with<C: ConnectionTrait + TransactionTrait>(
         return Ok(true);
     }
     decisions.push(decision);
-    Entity::update_many()
+    let result = Entity::update_many()
         .col_expr(
             Column::Decisions,
             Expr::value(serde_json::Value::Array(decisions).to_string()),
@@ -259,6 +259,11 @@ pub async fn add_decision_with<C: ConnectionTrait + TransactionTrait>(
         .exec(&txn)
         .await
         .map_err(db_err)?;
+    // The list reads `decisions` to drop an answered confirmation, so this write is the last bump.
+    if result.rows_affected == 1 {
+        let now = config::utils::time::now_micros();
+        user_versions::bump_for_session_with(&txn, org_id, session_id, now).await?;
+    }
     txn.commit().await.map_err(db_err)?;
     Ok(true)
 }
@@ -1050,6 +1055,33 @@ mod tests {
                 Admission::Retried
             );
             assert_eq!(version().await, created + 3, "a retried failed turn");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stored_decision_bumps_the_owner_after_its_write_and_no_turn_does_not() {
+        for db in
+            crate::table::ai_chat_user_versions::ai_chat_dbs_for_test("ai_chat_turns_decide").await
+        {
+            crate::table::ai_chat_sessions::get_or_create_with(
+                &db, ORG, SID, "u", "a@x", "o2-ai", 1,
+            )
+            .await
+            .unwrap();
+            let version = || async {
+                crate::table::ai_chat_user_versions::get_with(&db, ORG, "u")
+                    .await
+                    .unwrap()
+            };
+            admit_with(&db, ORG, SID, "t1", 0, 2).await.unwrap();
+            let before = version().await;
+            let decision = serde_json::json!({"id": "apr_1", "approved": true, "at": 3});
+            assert!(add_decision_with(&db, ORG, SID, decision).await.unwrap());
+            assert_eq!(version().await, before + 1, "the decision is list state");
+            assert_eq!(decisions_of(&record(&db, "t1").await).len(), 1);
+            let none = serde_json::json!({"id": "apr_2"});
+            assert!(!add_decision_with(&db, ORG, "other", none).await.unwrap());
+            assert_eq!(version().await, before + 1, "no turn, no bump");
         }
     }
 }

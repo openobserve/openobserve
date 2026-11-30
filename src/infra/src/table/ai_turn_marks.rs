@@ -34,6 +34,10 @@ pub const KIND_CONFIRMATION: &str = "confirmation";
 pub const KIND_ANSWERED: &str = "answered";
 /// `user_email` saw the end of the turn in `value`.
 pub const KIND_SEEN: &str = "seen";
+/// A committed event at seq `value` asks `user_email` to confirm a delete.
+pub const KIND_ASKED: &str = "asked";
+/// The list reports a confirmation only while its turn is a day old or less.
+pub const ASKED_TTL_MICROS: i64 = 24 * 3600 * 1_000_000;
 
 /// One mark to store; the id and time are filled in.
 #[derive(Debug, Clone, Copy)]
@@ -258,6 +262,37 @@ pub async fn values_per_session_with<C: ConnectionTrait>(
         }
     }
     Ok(values)
+}
+
+/// The `(created_at, seq)` of each unexpired [`KIND_ASKED`] mark per listed session.
+pub async fn asked_per_session_with<C: ConnectionTrait>(
+    conn: &C,
+    (org_id, user_email): (&str, &str),
+    session_ids: &[String],
+    now: i64,
+) -> Result<HashMap<String, Vec<(i64, i64)>>, errors::Error> {
+    if session_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::UserEmail.eq(user_email))
+        .filter(Column::Kind.eq(KIND_ASKED))
+        .filter(Column::SessionId.is_in(session_ids.iter().map(String::as_str)))
+        .filter(Column::ExpiresAt.gt(now))
+        .all(conn)
+        .await
+        .map_err(db_err)?;
+    let mut asked: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
+    for row in rows {
+        if let Some(seq) = row.value.and_then(|v| v.parse::<i64>().ok()) {
+            asked
+                .entry(row.session_id)
+                .or_default()
+                .push((row.created_at, seq));
+        }
+    }
+    Ok(asked)
 }
 
 /// Removes every expired mark, e.g. of a node that died mid-turn.
