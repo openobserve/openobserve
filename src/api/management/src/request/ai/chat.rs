@@ -4423,7 +4423,7 @@ fn signed_out_error() -> AiErrorEnvelope {
 fn turned_off_error() -> AiErrorEnvelope {
     AiErrorEnvelope::new(
         AiErrorCode::NotEnabled,
-        "The AI assistant was turned off for this organization, so this answer was stopped.",
+        "Autobot was turned off for this organization, so this answer was stopped.",
     )
 }
 

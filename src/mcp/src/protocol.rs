@@ -35,7 +35,7 @@ use super::{
 const MCP_DISABLED_MESSAGE: &str = "MCP is disabled on this node (ZO_MCP_ENABLED=false)";
 const READ_ONLY_REFUSAL: &str = "OpenObserve changes are not available to AutoResolve.";
 const ASSISTANT_OFF_REFUSAL: &str =
-    "The AI assistant is turned off for this organization; changes are not available.";
+    "Autobot is turned off for this organization; changes are not available.";
 
 /// Largest upstream text a tool result carries; more would swamp most models' context windows.
 const MAX_TOOL_RESULT_BYTES: usize = 1024 * 1024;
