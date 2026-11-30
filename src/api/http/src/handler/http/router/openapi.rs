@@ -816,6 +816,7 @@ const MCP_OPT_OUT_CATEGORIES: [&str; 2] = ["authorization", "users"];
             openobserve_api_management::request::alerts::incidents::IncidentSeverity,
             openobserve_api_management::request::alerts::incidents::IncidentStatus,
             config::meta::alerts::incidents::Incident,
+            config::meta::alerts::recovery::transitions::Phase,
             openobserve_api_management::request::alerts::incidents::RcaStartedResponse,
             openobserve_api_management::request::alerts::incidents::CancelRcaResponse,
             openobserve_api_management::request::alerts::incidents::ListRcaRunsQuery,

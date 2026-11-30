@@ -542,7 +542,7 @@ pub async fn update_incident(
             )
             .await
             {
-                Ok(incident) => MetaHttpResponse::json(incident),
+                Ok(incident) => rca_fenced_response(&org_id, &user_id, &headers, incident).await,
                 Err(e) => {
                     if e.to_string().contains("not found") {
                         MetaHttpResponse::not_found("Incident not found")
@@ -1405,6 +1405,34 @@ async fn end_ack_after_resolve(
     {
         Ok(_) => MetaHttpResponse::json(incident),
         Err(e) => crate::request::alerts::ack::error_response(e),
+    }
+}
+
+/// An analysis caller that may not read run history gets the incident without its run summary.
+#[cfg(feature = "enterprise")]
+async fn rca_fenced_response(
+    org_id: &str,
+    user_id: &str,
+    headers: &axum::http::HeaderMap,
+    incident: config::meta::alerts::incidents::Incident,
+) -> Response {
+    let rca = security::rca_scope::rca_caller(org_id, user_id, headers).await;
+    if !rca.is_rca() {
+        return MetaHttpResponse::json(incident);
+    }
+    let has_history = security::rca_scope::incident_has_history(&rca, &incident);
+    let history_allowed = security::rca_scope::may_read_run_history(org_id, &rca, &incident.id)
+        .await
+        && security::rca_scope::record_history_response(org_id, &rca, has_history).await;
+    if history_allowed {
+        return MetaHttpResponse::json(incident);
+    }
+    match serde_json::to_value(incident) {
+        Ok(mut incident) => {
+            security::rca_scope::strip_rca(&mut incident);
+            MetaHttpResponse::json(incident)
+        }
+        Err(error) => MetaHttpResponse::internal_error(error),
     }
 }
 
@@ -3577,6 +3605,16 @@ mod tests {
             resolution_cause: None,
             cause_reviewed_by: None,
             cause_reviewed_at: None,
+            phase: Default::default(),
+            fix_applied_at: None,
+            fix_applied_by: None,
+            fix_attempt_id: None,
+            not_recovering_at: None,
+            recovery_due_at: None,
+            mitigated_at: None,
+            impact_headline: None,
+            cause_line: None,
+            security_case: false,
         };
 
         let response = ListIncidentsResponse {
@@ -4012,6 +4050,16 @@ mod tests {
             resolution_cause: None,
             cause_reviewed_by: None,
             cause_reviewed_at: None,
+            phase: Default::default(),
+            fix_applied_at: None,
+            fix_applied_by: None,
+            fix_attempt_id: None,
+            not_recovering_at: None,
+            recovery_due_at: None,
+            mitigated_at: None,
+            impact_headline: None,
+            cause_line: None,
+            security_case: false,
         };
         let json = serde_json::to_value(&incident).unwrap();
         assert!(json.as_object().unwrap().contains_key("rca"));

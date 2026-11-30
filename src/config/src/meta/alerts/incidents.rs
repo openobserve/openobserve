@@ -19,8 +19,10 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::{
-    incident_fields::ResolutionDetails, rca_runs::SkipReason, rca_steering::SteerKind,
-    recovery::RecoveryCondition,
+    incident_fields::ResolutionDetails,
+    rca_runs::SkipReason,
+    rca_steering::SteerKind,
+    recovery::{RecoveryCondition, transitions::Phase},
 };
 use crate::meta::{
     oncall::{confidence::SignalClass, response::ResolutionCause},
@@ -416,6 +418,26 @@ pub struct Incident {
     pub cause_reviewed_by: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cause_reviewed_at: Option<i64>,
+    #[serde(default)]
+    pub phase: Phase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix_applied_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix_applied_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix_attempt_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_recovering_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_due_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mitigated_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub impact_headline: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause_line: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub security_case: bool,
 }
 
 /// One alert's firings within an incident, for the list row.
@@ -3259,6 +3281,16 @@ mod tests {
             resolution_cause: None,
             cause_reviewed_by: None,
             cause_reviewed_at: None,
+            phase: Phase::default(),
+            fix_applied_at: None,
+            fix_applied_by: None,
+            fix_attempt_id: None,
+            not_recovering_at: None,
+            recovery_due_at: None,
+            mitigated_at: None,
+            impact_headline: None,
+            cause_line: None,
+            security_case: false,
         }
     }
 
@@ -3274,6 +3306,61 @@ mod tests {
         assert!(!obj.contains_key("acknowledged_by"));
         assert!(!obj.contains_key("acknowledged_at"));
         assert!(!obj.contains_key("muted_by_downtime_id"));
+    }
+
+    #[test]
+    fn incident_wire_fields_default_for_legacy_json() {
+        let legacy = serde_json::json!({
+            "id": "inc-1",
+            "org_id": "default",
+            "status": "open",
+            "severity": "P2",
+            "first_alert_at": 1,
+            "last_alert_at": 2,
+            "alert_count": 1,
+            "created_at": 1,
+            "updated_at": 2,
+        });
+        let mut incident: Incident = serde_json::from_value(legacy).unwrap();
+        assert_eq!(incident.phase, Phase::Open);
+        assert_eq!(incident.fix_applied_at, None);
+        assert_eq!(incident.fix_applied_by, None);
+        assert_eq!(incident.fix_attempt_id, None);
+        assert_eq!(incident.not_recovering_at, None);
+        assert_eq!(incident.recovery_due_at, None);
+        assert_eq!(incident.mitigated_at, None);
+        assert_eq!(incident.impact_headline, None);
+        assert_eq!(incident.cause_line, None);
+        assert!(!incident.security_case);
+
+        let json = serde_json::to_value(&incident).unwrap();
+        let fields = json.as_object().unwrap();
+        for key in [
+            "fix_applied_at",
+            "fix_applied_by",
+            "fix_attempt_id",
+            "not_recovering_at",
+            "recovery_due_at",
+            "mitigated_at",
+            "impact_headline",
+            "cause_line",
+            "security_case",
+        ] {
+            assert!(!fields.contains_key(key), "{key}");
+        }
+
+        for (phase, wire) in [
+            (Phase::Open, "open"),
+            (Phase::Mitigated, "mitigated"),
+            (Phase::Resolved, "resolved"),
+            (Phase::MergedAway, "merged_away"),
+        ] {
+            incident.phase = phase;
+            let json = serde_json::to_value(&incident).unwrap();
+            assert_eq!(json["phase"], wire);
+            let decoded: Incident = serde_json::from_value(json).unwrap();
+            assert_eq!(decoded.phase, phase);
+        }
     }
 
     #[test]

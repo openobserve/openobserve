@@ -571,6 +571,7 @@ mod tests {
                 &group.alert_id,
                 DEFAULT_FOLDER,
                 &HashMap::new(),
+                &[],
                 &group.group_key,
                 now_micros(),
             )
