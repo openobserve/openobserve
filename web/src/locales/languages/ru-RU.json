@@ -10915,7 +10915,7 @@
       "changedAt": "Изменено {time}",
       "investigate": "Исследовать",
       "investigateName": "Исследовать {row}",
-      "investigateFallback": "Кредиты ассистента израсходованы. «Исследовать» откроет {target}",
+      "investigateFallback": "Кредиты @:{'brand.autobot'} израсходованы. «Исследовать» откроет {target}",
       "notSent": {
         "runCap": "Не отправлено: активных чатов — {n}",
         "generic": "Не отправлено"
@@ -18705,7 +18705,7 @@
       "pageEmpty": "На странице {page} нет результатов"
     },
     "assistantSet": {
-      "label": "Задано ассистентом",
+      "label": "Задано @:{'brand.autobot'}",
       "name": "{field} was set by @:{'brand.autobot'}",
       "field": {
         "query": "Запрос",
@@ -36619,10 +36619,10 @@
         "title": "Ваша роль больше не может использовать {product}. Ваше сообщение не отправлено."
       },
       "permission_denied_tool": {
-        "action": "Открыть разрешения ассистента",
-        "actionAdmin": "Открыть разрешения ассистента",
+        "action": "Открыть разрешения @:{'brand.autobot'}",
+        "actionAdmin": "Открыть разрешения @:{'brand.autobot'}",
         "actionMember": "Обратиться к администратору",
-        "body": "Политика ассистента вашей организации блокирует это.",
+        "body": "Политика @:{'brand.autobot'} вашей организации блокирует это.",
         "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
       },
       "persistence_failed": {
@@ -37146,7 +37146,7 @@
       "revert": "Откатить",
       "revertAi": "Revert to the version from @:{'brand.autobot'}",
       "revertMine": "Вернуться к моей исходной версии",
-      "revertName": "Откатить изменение ассистента",
+      "revertName": "Откатить изменение @:{'brand.autobot'}",
       "short": "ИИ",
       "shortName": "ИИ, {label}",
       "written": "Написано {product}"
@@ -37246,7 +37246,7 @@
         "changeLevel": "Изменить уровень",
         "managePaidUsage": "Управлять платным использованием",
         "openIamRoles": "Открыть роли IAM",
-        "openSettings": "Открыть настройки ассистента",
+        "openSettings": "Открыть настройки @:{'brand.autobot'}",
         "reloadChat": "Перезагрузить чат",
         "sendAgain": "Отправить снова",
         "signIn": "Войти",
@@ -37685,7 +37685,7 @@
       "refresh": "Обновить",
       "reload": "Перезагрузить",
       "resetWidth": "Сбросить ширину",
-      "resizeHandle": "Изменить размер ассистента",
+      "resizeHandle": "Изменить размер @:{'brand.autobot'}",
       "resizeHandleValue": "{width} rem",
       "sheetExpand": "Показать больше",
       "sheetPeek": "Показать меньше",

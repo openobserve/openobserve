@@ -10915,7 +10915,7 @@
       "changedAt": "{time}에 변경됨",
       "investigate": "조사",
       "investigateName": "{row} 조사",
-      "investigateFallback": "어시스턴트 크레딧을 모두 사용했습니다. 조사를 실행하면 {target}이 열립니다",
+      "investigateFallback": "@:{'brand.autobot'} 크레딧을 모두 사용했습니다. 조사를 실행하면 {target}이 열립니다",
       "notSent": {
         "runCap": "전송 안 됨: {n}개 채팅 실행 중",
         "generic": "전송 안 됨"
@@ -18705,7 +18705,7 @@
       "pageEmpty": "페이지 {page}에 결과가 없습니다"
     },
     "assistantSet": {
-      "label": "어시스턴트가 설정함",
+      "label": "@:{'brand.autobot'}이 설정함",
       "name": "{field} was set by @:{'brand.autobot'}",
       "field": {
         "query": "쿼리",
@@ -36619,10 +36619,10 @@
         "title": "현재 역할로는 더 이상 {product}을(를) 사용할 수 없습니다. 메시지가 전송되지 않았습니다."
       },
       "permission_denied_tool": {
-        "action": "어시스턴트 권한 열기",
-        "actionAdmin": "어시스턴트 권한 열기",
+        "action": "@:{'brand.autobot'} 권한 열기",
+        "actionAdmin": "@:{'brand.autobot'} 권한 열기",
         "actionMember": "관리자에게 문의",
-        "body": "조직의 어시스턴트 정책에서 이를 차단합니다.",
+        "body": "조직의 @:{'brand.autobot'} 정책에서 이를 차단합니다.",
         "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
       },
       "persistence_failed": {
@@ -37146,7 +37146,7 @@
       "revert": "되돌리기",
       "revertAi": "Revert to the version from @:{'brand.autobot'}",
       "revertMine": "내 원본으로 되돌리기",
-      "revertName": "어시스턴트 변경 사항 되돌리기",
+      "revertName": "@:{'brand.autobot'} 변경 사항 되돌리기",
       "short": "AI",
       "shortName": "AI, {label}",
       "written": "{product} 작성"
@@ -37246,7 +37246,7 @@
         "changeLevel": "레벨 변경",
         "managePaidUsage": "유료 사용량 관리",
         "openIamRoles": "IAM 역할 열기",
-        "openSettings": "어시스턴트 설정 열기",
+        "openSettings": "@:{'brand.autobot'} 설정 열기",
         "reloadChat": "채팅 다시 로드",
         "sendAgain": "다시 보내기",
         "signIn": "로그인",
@@ -37685,7 +37685,7 @@
       "refresh": "새로고침",
       "reload": "다시 로드",
       "resetWidth": "너비 초기화",
-      "resizeHandle": "어시스턴트 크기 조정",
+      "resizeHandle": "@:{'brand.autobot'} 크기 조정",
       "resizeHandleValue": "{width} rem",
       "sheetExpand": "더 보기",
       "sheetPeek": "간단히 보기",

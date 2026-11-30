@@ -10915,7 +10915,7 @@
       "changedAt": "Cambiado {time}",
       "investigate": "Investigar",
       "investigateName": "Investigar {row}",
-      "investigateFallback": "Los créditos del asistente se han agotado. Investigar abre {target}",
+      "investigateFallback": "Los créditos de @:{'brand.autobot'} se han agotado. Investigar abre {target}",
       "notSent": {
         "runCap": "No enviado: {n} chats en ejecución",
         "generic": "No enviado"
@@ -18705,7 +18705,7 @@
       "pageEmpty": "La página {page} no tiene resultados"
     },
     "assistantSet": {
-      "label": "Definido por el asistente",
+      "label": "Definido por @:{'brand.autobot'}",
       "name": "{field} was set by @:{'brand.autobot'}",
       "field": {
         "query": "Consulta",
@@ -36619,10 +36619,10 @@
         "title": "Tu rol ya no puede usar {product}. Tu mensaje no se ha enviado."
       },
       "permission_denied_tool": {
-        "action": "Abrir permisos del asistente",
-        "actionAdmin": "Abrir permisos del asistente",
+        "action": "Abrir permisos de @:{'brand.autobot'}",
+        "actionAdmin": "Abrir permisos de @:{'brand.autobot'}",
         "actionMember": "Pide a un administrador",
-        "body": "La política del asistente de tu organización lo bloquea.",
+        "body": "La política de @:{'brand.autobot'} de tu organización lo bloquea.",
         "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
       },
       "persistence_failed": {
@@ -37146,7 +37146,7 @@
       "revert": "Revertir",
       "revertAi": "Revert to the version from @:{'brand.autobot'}",
       "revertMine": "Revertir a mi versión original",
-      "revertName": "Revertir el cambio del asistente",
+      "revertName": "Revertir el cambio de @:{'brand.autobot'}",
       "short": "IA",
       "shortName": "IA, {label}",
       "written": "Escrito por {product}"
@@ -37246,7 +37246,7 @@
         "changeLevel": "Cambiar de nivel",
         "managePaidUsage": "Gestionar el uso de pago",
         "openIamRoles": "Abrir roles de IAM",
-        "openSettings": "Abrir los ajustes del asistente",
+        "openSettings": "Abrir los ajustes de @:{'brand.autobot'}",
         "reloadChat": "Recargar chat",
         "sendAgain": "Enviar de nuevo",
         "signIn": "Iniciar sesión",
@@ -37685,7 +37685,7 @@
       "refresh": "Actualizar",
       "reload": "Recargar",
       "resetWidth": "Restablecer ancho",
-      "resizeHandle": "Cambiar tamaño del asistente",
+      "resizeHandle": "Cambiar tamaño de @:{'brand.autobot'}",
       "resizeHandleValue": "{width} rem",
       "sheetExpand": "Mostrar más",
       "sheetPeek": "Mostrar menos",
