@@ -18,7 +18,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     variant="ghost-primary"
     size="chip"
     :aria-expanded="open ? 'true' : 'false'"
-    :aria-label="open ? t('assistant.walkthrough.hide') : t('assistant.walkthrough.show')"
+    :aria-label="
+      live ? undefined : open ? t('assistant.walkthrough.hide') : t('assistant.walkthrough.show')
+    "
     :aria-controls="WALKTHROUGH_PANE_ID"
     :class="[
       'max-w-full self-start px-2.5! font-medium',
@@ -29,6 +31,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :data-open="open ? '' : undefined"
     @click="emit('toggle')"
   >
+    <!-- A live chip is named by its text, so a screen reader hears the step and elapsed time too. -->
+    <span v-if="live" class="sr-only">{{
+      open ? t("assistant.walkthrough.hide") : t("assistant.walkthrough.show")
+    }}</span>
     <AssistantTurnStatus
       v-if="live"
       variant="chip"

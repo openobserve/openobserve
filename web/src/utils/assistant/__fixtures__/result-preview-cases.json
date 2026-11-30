@@ -171,5 +171,88 @@
       "name": "ci",
       "user_id": 42
     }
+  },
+  {
+    "name": "a credential is masked by its key before its value, even a number, a JSON string or a signed URL in prose",
+    "tool": "GetDestination",
+    "body": {
+      "name": "s3-sink",
+      "access_key": "abc123secretvalue",
+      "passcode": 123456,
+      "headers": "{\"Authorization\": \"Bearer abc.def\", \"Cookie\": \"sid=abc123\", \"Accept\": \"*/*\"}",
+      "config": "{\"private_key\": \"MIIabcdef\", \"region\": \"us-east-1\"}",
+      "description": "Upload to https://bucket.example.com/obj?X-Amz-Date=1&sig=zz9secret&X-Amz-Signature=deadbeef now",
+      "retries": 3,
+      "enabled": true
+    },
+    "preview": {
+      "fields": [
+        ["name", "s3-sink"],
+        ["enabled", true],
+        ["access_key", "[redacted]"],
+        ["passcode", "[redacted]"],
+        ["headers", "{\"Authorization\": [redacted], \"Cookie\": [redacted], \"Accept\": \"*/*\"}"],
+        ["config", "{\"private_key\": [redacted], \"region\": \"us-east-1\"}"],
+        [
+          "description",
+          "Upload to https://bucket.example.com/obj?X-Amz-Date=1&sig=[redacted]&X-Amz-Signature=[redacted] now"
+        ],
+        ["retries", 3]
+      ],
+      "name": "s3-sink"
+    }
+  },
+  {
+    "name": "a secret straddling the display cut is still masked whole",
+    "tool": "GetThing",
+    "body": {
+      "note": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+      "long": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+    },
+    "preview": {
+      "fields": [
+        [
+          "note",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx [redacted]"
+        ],
+        [
+          "long",
+          "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+        ]
+      ]
+    }
+  },
+  {
+    "name": "numeric keys order columns the same way in every client",
+    "tool": "ListThings",
+    "body": {
+      "list": [
+        {
+          "k1": "a",
+          "k2": "b",
+          "k3": "c",
+          "17": 1,
+          "9": {
+            "a": 5
+          },
+          "2": 2,
+          "k4": "d"
+        }
+      ]
+    },
+    "preview": {
+      "columns": ["2", "17", "9.a", "k1", "k2", "k3"],
+      "items": [
+        {
+          "2": 2,
+          "17": 1,
+          "9.a": 5,
+          "k1": "a",
+          "k2": "b",
+          "k3": "c"
+        }
+      ],
+      "total": 1
+    }
   }
 ]

@@ -56,4 +56,15 @@ describe("createWalkthroughHost", () => {
     reloaded.close();
     expect(host().host.turnId.value).toBeNull();
   });
+
+  it("opens on a cited answer and names the step, forgetting it on the next toggle", () => {
+    const { host: pane } = host();
+    pane.reveal("t2", "c7");
+    expect(pane.turnId.value).toBe("t2");
+    expect(pane.revealed.value).toEqual({ callId: "c7" });
+    pane.reveal("t2", "c7");
+    expect(pane.turnId.value).toBe("t2");
+    pane.toggle("t2");
+    expect(pane.revealed.value).toBeNull();
+  });
 });

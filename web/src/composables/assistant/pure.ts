@@ -256,6 +256,10 @@ export interface AssistantWalkthroughHost {
   /** Moves an open pane to the running answer; a closed pane stays closed. */
   follow(turnId: string): void;
   close(): void;
+  /** Opens the pane on a cited answer and names the step it should ring. */
+  reveal(turnId: string, callId: string): void;
+  /** The step a citation named; a new object per citation, cleared by any other open or close. */
+  revealed: ShallowRef<{ callId: string } | null>;
 }
 
 export interface AssistantWalkthroughEntry {

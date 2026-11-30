@@ -471,6 +471,36 @@ describe("reduce: tool_result", () => {
     });
   });
 
+  it("redacts an older agent's preview-shaped items, fields and query hits", () => {
+    const msg = assistant();
+    const state = makeState({
+      messages: [msg],
+      activeToolCall: { tool: "ListUsers", message: raw("Listing"), context: {}, call_id: "c1" },
+    });
+    reduce(
+      state,
+      {
+        type: "tool_result",
+        tool: "ListUsers",
+        call_id: "c1",
+        response: {
+          items: [{ name: "u", password: "hunter22", headers: { Cookie: "sid=1" } }],
+          hits: [{ msg: "ok", config: { private_key: "MIIabc" } }],
+          fields: [["access_key", "abc123secretvalue"]],
+        },
+      },
+      makeCtx({ phase: "live" }),
+    );
+    const result = msg.contentBlocks?.[0]?.result;
+    expect(result?.items?.[0]).toEqual({
+      name: "u",
+      password: "[redacted]",
+      "headers.Cookie": "[redacted]",
+    });
+    expect(result?.fields).toEqual([["access_key", "[redacted]"]]);
+    expect(JSON.stringify(result?.hits)).not.toContain("MIIabc");
+  });
+
   it("matches on tool name when the event carries no call_id", () => {
     const msg = assistant();
     const state = makeState({
