@@ -115,6 +115,8 @@ pub async fn admit_with<C: ConnectionTrait + TransactionTrait>(
     let admission = if inserted > 0 {
         Admission::Admitted
     } else if retry_failed_with(&txn, org_id, session_id, turn_id, start_seq, now).await? {
+        crate::table::ai_chat_sessions::clear_seen_turn_with(&txn, org_id, session_id, turn_id)
+            .await?;
         Admission::Retried
     } else {
         Admission::AlreadySubmitted

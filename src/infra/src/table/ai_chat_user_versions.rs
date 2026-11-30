@@ -197,7 +197,7 @@ pub async fn delete_by_org_with<C: ConnectionTrait>(
 pub(crate) async fn ai_chat_dbs_for_test(label: &str) -> Vec<sea_orm::DatabaseConnection> {
     use sea_orm::Schema;
 
-    use super::entity::{ai_approvals, ai_chat_imports, ai_chat_turns, ai_turn_marks};
+    use super::entity::{ai_approvals, ai_chat_turns, ai_turn_marks};
     let dbs = super::migration::sqlite_and_postgres_for_test(label).await;
     for db in &dbs {
         let backend = db.get_database_backend();
@@ -206,7 +206,6 @@ pub(crate) async fn ai_chat_dbs_for_test(label: &str) -> Vec<sea_orm::DatabaseCo
             schema.create_table_from_entity(Entity),
             schema.create_table_from_entity(ai_chat_sessions::Entity),
             schema.create_table_from_entity(ai_chat_turns::Entity),
-            schema.create_table_from_entity(ai_chat_imports::Entity),
             schema.create_table_from_entity(ai_approvals::Entity),
             schema.create_table_from_entity(ai_turn_marks::Entity),
         ] {

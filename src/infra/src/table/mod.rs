@@ -21,11 +21,9 @@ use sea_orm_migration::{MigratorTrait, SchemaManager};
 
 use crate::{db::get_orm_client_ddl, dist_lock};
 
-pub mod ai_access_requests;
 pub mod ai_actions;
 pub mod ai_approvals;
 pub mod ai_chat_feedback;
-pub mod ai_chat_imports;
 pub mod ai_chat_sessions;
 pub mod ai_chat_shares;
 pub mod ai_chat_turns;
@@ -108,8 +106,6 @@ pub mod org_storage_providers;
 pub mod org_telephony;
 pub mod org_users;
 pub mod organizations;
-#[cfg(feature = "cloud")]
-pub mod paid_overage_attribution;
 pub mod providers;
 pub mod public_dashboards;
 pub mod query_history;
