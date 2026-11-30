@@ -1282,6 +1282,7 @@ pub async fn get(
     };
     let history = build_history(turns, &records, running_since(now), cut);
     let mut turns = history.turns;
+    attach_kept_prompts(&row, &mut turns, &records).await;
     // Imported turns precede every stored one, so only a read that reaches the start shows them.
     if history.partial_from_seq.is_none() && !history.has_more {
         prepend_imported(&row, &mut turns).await;
@@ -2497,7 +2498,53 @@ fn end_frames_as(turn: &mut serde_json::Map<String, Value>, status: &str, code: 
     }
 }
 
-/// A failed turn that stored nothing; the prompt is not kept server-side, so `user` is null.
+/// A refused turn's prompt, from its `turn_prompt` event; a read that fails leaves it unsent.
+async fn attach_kept_prompts(row: &Model, turns: &mut [Value], records: &[TurnRecord]) {
+    let refused = refused_turn_ids(turns);
+    let Some(since) = records
+        .iter()
+        .filter(|r| refused.contains(&r.turn_id.as_str()))
+        .map(|r| r.started_at)
+        .min()
+    else {
+        return;
+    };
+    match openobserve_core::ai_chat::failed_turn_prompts(row, &refused, since).await {
+        Ok(prompts) => give_prompts(turns, &prompts),
+        Err(e) => log::warn!(
+            "[AI-CHAT] cannot read the kept prompts of {}/{}: {e}",
+            row.org_id,
+            row.session_id
+        ),
+    }
+}
+
+/// The failed turns that stored nothing, so their prompts are only in `turn_prompt` events.
+fn refused_turn_ids(turns: &[Value]) -> Vec<&str> {
+    turns
+        .iter()
+        .filter(|t| t.get("status").and_then(Value::as_str) == Some(TURN_FAILED))
+        .filter(|t| t.get("user").is_none_or(Value::is_null))
+        .filter_map(|t| t.get("turn_id").and_then(Value::as_str))
+        .collect()
+}
+
+fn give_prompts(turns: &mut [Value], prompts: &HashMap<String, String>) {
+    let ids: Vec<String> = refused_turn_ids(turns)
+        .into_iter()
+        .map(String::from)
+        .collect();
+    for turn in turns.iter_mut() {
+        let Some(id) = turn.get("turn_id").and_then(Value::as_str) else {
+            continue;
+        };
+        if let Some(prompt) = prompts.get(id).filter(|_| ids.iter().any(|i| i == id)) {
+            turn["user"] = serde_json::json!({ "text": prompt });
+        }
+    }
+}
+
+/// A failed turn that stored nothing; its prompt, if kept, is attached by [`attach_kept_prompts`].
 fn failed_turn(record: &TurnRecord, chat_agent: Option<&str>) -> Value {
     let code = record.error_code.as_deref();
     let error = failed_turn_message(code);
@@ -3389,6 +3436,36 @@ mod tests {
         };
         let turns = build_history(Vec::new(), &[failed], 0, view).turns;
         assert_eq!(turns[0]["agent_type"], "sre");
+    }
+
+    #[test]
+    fn a_refused_turn_gets_its_kept_prompt_and_no_other_turn_does() {
+        let records = [
+            record("t1", TURN_FAILED, (Some(0), None), 10),
+            record("t2", TURN_FAILED, (Some(0), None), 20),
+        ];
+        let mut turns = build_history(Vec::new(), &records, 0, cut(4, None, None)).turns;
+        turns.push(serde_json::json!({"turn_id": "t3", "status": "completed",
+            "user": {"text": "asked"}}));
+        assert_eq!(refused_turn_ids(&turns), vec!["t1", "t2"]);
+        let prompts = HashMap::from([
+            ("t1".to_string(), "why 500s".to_string()),
+            ("t3".to_string(), "other".to_string()),
+        ]);
+        give_prompts(&mut turns, &prompts);
+        assert_eq!(turns[0]["user"], serde_json::json!({"text": "why 500s"}));
+        assert!(turns[1]["user"].is_null());
+        assert_eq!(turns[2]["user"]["text"], "asked");
+    }
+
+    #[tokio::test]
+    async fn a_deleted_chat_reads_no_kept_prompt() {
+        let row = Model {
+            status: infra::table::ai_chat_sessions::STATUS_DELETED.into(),
+            ..chat_row()
+        };
+        let prompts = openobserve_core::ai_chat::failed_turn_prompts(&row, &["t1"], 0).await;
+        assert!(prompts.unwrap().is_empty());
     }
 
     #[test]
