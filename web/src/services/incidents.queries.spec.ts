@@ -18,9 +18,11 @@ import { QueryObserver } from "@tanstack/query-core";
 import { queryClient } from "@/composables/query/queryClient";
 import { axiosReply } from "@/test/unit/helpers/mockService";
 import incidents from "./incidents";
-import { incidentBriefQuery } from "./incidents.queries";
+import { incidentBriefQuery, incidentRecoveryChecksQuery } from "./incidents.queries";
 
-vi.mock("./incidents", () => ({ default: { getBrief: vi.fn() } }));
+vi.mock("./incidents", () => ({
+  default: { getBrief: vi.fn(), getRecoveryChecks: vi.fn() },
+}));
 
 describe("incidentBriefQuery", () => {
   it("reuses the cached brief when its ETag returns a 304", async () => {
@@ -46,5 +48,73 @@ describe("incidentBriefQuery", () => {
     expect(second.isSuccess).toBe(true);
     expect(second.data).toBe(first.data);
     observer.destroy();
+  });
+});
+
+describe("incidentRecoveryChecksQuery", () => {
+  it("sends the check ETag on the next poll and keeps the previous body on 304", async () => {
+    const path = ["test-org", "incident-1"] as const;
+    const body = { checks: [], due_at: 1_700_000_000_000_000 };
+    const etag = '"checks-1"';
+    const getChecks = vi.mocked(incidents.getRecoveryChecks);
+    getChecks
+      .mockResolvedValueOnce({ ...axiosReply(body), headers: { etag } })
+      .mockResolvedValueOnce({ ...axiosReply(undefined), status: 304 });
+
+    const observer = new QueryObserver(queryClient, incidentRecoveryChecksQuery(...path));
+    try {
+      const first = await observer.refetch();
+      const second = await observer.refetch();
+      expect(getChecks).toHaveBeenNthCalledWith(
+        1,
+        ...path,
+        undefined,
+        expect.objectContaining({ aborted: false }),
+      );
+      expect(getChecks).toHaveBeenLastCalledWith(
+        ...path,
+        etag,
+        expect.objectContaining({ aborted: false }),
+      );
+      expect(first.data).toEqual(body);
+      expect(second.data).toBe(first.data);
+    } finally {
+      observer.destroy();
+    }
+  });
+
+  it("replaces a forbidden snapshot and retries without its ETag", async () => {
+    const org = "test-org";
+    const id = "denied-checks";
+    const etag = '"readable"';
+    const query = incidentRecoveryChecksQuery(org, id);
+    const getChecks = vi.mocked(incidents.getRecoveryChecks);
+    const body = { checks: [{ check_id: "check", last_value: 42 }], due_at: 1 };
+    getChecks
+      .mockResolvedValueOnce({ ...axiosReply(body), headers: { etag } })
+      .mockRejectedValueOnce({ isAxiosError: true, response: { status: 403 } })
+      .mockResolvedValueOnce(axiosReply(body));
+
+    const observer = new QueryObserver(queryClient, query);
+    try {
+      expect((await observer.refetch()).data).toEqual(body);
+      expect((await observer.refetch()).data).toEqual({
+        accessDenied: true,
+        checks: [],
+        due_at: null,
+      });
+      expect(queryClient.getQueryData(query.queryKey)).toEqual({
+        body: { accessDenied: true, checks: [], due_at: null },
+      });
+      expect((await observer.refetch()).data).toEqual(body);
+      expect(getChecks).toHaveBeenLastCalledWith(
+        org,
+        id,
+        undefined,
+        expect.objectContaining({ aborted: false }),
+      );
+    } finally {
+      observer.destroy();
+    }
   });
 });

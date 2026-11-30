@@ -12822,7 +12822,7 @@
       "reopenConfirmMessage": "Инцидент вернётся в состояние «открыт», а его разрешение и подтверждение будут сброшены.",
       "acknowledgeAriaLabel": "Подтвердить инцидент",
       "acknowledgedBy": "Кем подтверждено",
-      "resolve": "Разрешить",
+      "resolve": { "submit": "Разрешить" },
       "reopen": "Открыть заново",
       "statusOpen": "Открыт",
       "statusAcknowledged": "Подтверждено",

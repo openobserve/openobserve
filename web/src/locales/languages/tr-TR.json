@@ -12822,7 +12822,7 @@
       "reopenConfirmMessage": "Bu işlem vakayı yeniden açık durumuna getirir ve çözüm ile onay bilgilerini temizler.",
       "acknowledgeAriaLabel": "Vakayı onayla",
       "acknowledgedBy": "Onaylayan",
-      "resolve": "Çöz",
+      "resolve": { "submit": "Çöz" },
       "reopen": "Yeniden Açın",
       "statusOpen": "Açık",
       "statusAcknowledged": "Onaylandı",

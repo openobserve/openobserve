@@ -12822,7 +12822,7 @@
       "reopenConfirmMessage": "Hiermee wordt het incident weer op open gezet en worden de oplossing en bevestiging gewist.",
       "acknowledgeAriaLabel": "Incident bevestigen",
       "acknowledgedBy": "Bevestigd door",
-      "resolve": "Oplossen",
+      "resolve": { "submit": "Oplossen" },
       "reopen": "Heropenen",
       "statusOpen": "Open",
       "statusAcknowledged": "Erkend",

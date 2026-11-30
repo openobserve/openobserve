@@ -12822,7 +12822,7 @@
       "reopenConfirmMessage": "인시던트를 열린 상태로 되돌리고 해결 및 확인 정보를 지웁니다.",
       "acknowledgeAriaLabel": "인시던트 확인",
       "acknowledgedBy": "확인자",
-      "resolve": "해결",
+      "resolve": { "submit": "해결" },
       "reopen": "다시 열기",
       "statusOpen": "미해결",
       "statusAcknowledged": "확인됨",

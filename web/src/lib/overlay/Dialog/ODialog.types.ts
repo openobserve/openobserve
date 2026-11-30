@@ -6,7 +6,7 @@ import type { I18nText } from "@/types/i18n";
 
 import type { ButtonVariant } from "@/lib/core/Button/OButton.types";
 
-export type DialogSize = "xs" | "sm" | "md" | "lg" | "xl" | "full";
+export type DialogSize = "xs" | "sm" | "md" | "wide" | "lg" | "xl" | "full";
 
 export type DialogInitialFocus = "primary" | "secondary";
 
@@ -27,6 +27,8 @@ export interface DialogProps {
    * @default "md"
    */
   size?: DialogSize;
+
+  bottomSheet?: boolean;
 
   /**
    * Convenience prop: plain-text title rendered inside the header section.
@@ -83,6 +85,7 @@ export interface DialogProps {
   primaryButtonDataTest?: string;
   /** Label for the secondary action button (right of neutral, left of primary). Omit to hide. */
   secondaryButtonLabel?: I18nText;
+  secondaryButtonDataTest?: string;
   /** Label for the neutral action button (left side). Omit to hide. */
   neutralButtonLabel?: I18nText;
 

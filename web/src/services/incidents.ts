@@ -13,9 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { isAxiosError } from "axios";
 import http, { attemptTokenRefresh } from "./http";
 import store from "@/stores";
 import analytics from "./product_analytics";
+import type { ResolutionCause } from "@/ts/interfaces/oncall";
 import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert";
 import type { TranslateFn } from "@/types/i18n";
 import serviceStreamsApi, {
@@ -60,6 +62,10 @@ export interface Incident {
   recovery_due_at?: number;
   mitigated_at?: number;
   impact_headline?: string;
+  declared_from?: "logs" | "panel" | "traces" | "metrics" | "page";
+  impact_source?: "declared" | "slo" | "alert" | "traces_red";
+  resolution_cause?: ResolutionCause;
+  customer_impact?: CustomerImpact;
   cause_line?: string;
   security_case?: boolean;
   alert_count: number;
@@ -160,8 +166,125 @@ export interface ChangeRow {
   integration_name?: string;
 }
 
+export interface IncidentRecoverySample {
+  ts: number;
+  measured_at?: number;
+  verdict: string;
+  value: number | null;
+  volume_pct: number | null;
+  cv: number;
+  generation: number;
+  eligible: boolean;
+  verification_blocked: boolean;
+}
+
+export interface IncidentRecoveryCheckPatch {
+  recover_threshold?: number;
+  alert_threshold?: number;
+  expect_effect_secs?: number;
+  volume_floor_pct?: number;
+}
+
+export interface IncidentRecoveryCheck extends IncidentRecoveryCheckPatch {
+  check_id: string;
+  state: string;
+  state_reason?: string | null;
+  scope?: Record<string, unknown> | null;
+  timestamps: {
+    created_at: number;
+    updated_at: number;
+    trigger_at: number;
+    effect_from_at: number;
+    deadline_at: number;
+    verified_at: number | null;
+    soak_until: number | null;
+    last_checked_at: number | null;
+    pass_started_at: number | null;
+  };
+  attempt_id?: string;
+  generation?: number;
+  source?: string;
+  source_ref?: string | null;
+  target?: RcaEvidenceTarget & { stream_type?: RcaSignalClass } & {
+    sources?: { stream: string; stream_type: string }[];
+  };
+  measure?: { unit?: string };
+  comparator?: "gt" | "lt";
+  baseline?: number | null;
+  baseline_volume?: number | null;
+  last_value?: number | null;
+  pass_window_secs?: number;
+  passes?: number;
+  soak_secs?: number;
+  recent_samples?: IncidentRecoverySample[];
+}
+
+export interface IncidentRecoverySignal {
+  kind: "alert" | "slo" | "query" | "traces_red";
+  ref: string;
+  name?: string;
+}
+
+export interface IncidentDefaultRecoveryCondition {
+  state: "ready" | "no_signal" | "cannot_measure" | "not_readable";
+  expect_effect_secs: number;
+  volume_floor_pct: number;
+  scopes: number;
+  signal?: IncidentRecoverySignal;
+  comparator?: "gt" | "lt";
+  unit?: string;
+  alert_threshold?: number;
+  recover_threshold?: number;
+  baseline?: number;
+}
+
+export interface IncidentRecordRequest {
+  summary: string;
+  kind: string;
+  option_key?: string;
+  command?: string;
+  source_ref?: string;
+  observed_ref?: string;
+  expected_attempt_id?: string;
+  supersede_attempt_id?: string;
+  expect_effect_secs?: number;
+  watch?: Omit<IncidentRecoveryCheckPatch, "expect_effect_secs"> & {
+    signal?: Pick<IncidentRecoverySignal, "kind" | "ref">;
+  };
+}
+
+export interface IncidentRecorded {
+  attempt_id: string;
+  fix_applied_at: number;
+  check_ids: string[];
+  watch_refused?: string;
+}
+
+export interface IncidentCurrentAttempt {
+  attempt_id: string | null;
+  applied_by: string | null;
+  at: number | null;
+  summary: string | null;
+  check_at: number | null;
+  value?: number;
+  value_at?: number;
+}
+
+export interface IncidentOwningTeam {
+  service: string;
+  team_id?: string;
+  team_name?: string;
+  on_incident: boolean;
+}
+
+export interface IncidentTeamPage {
+  paged_at: number;
+  response_id?: string;
+  state: "pending" | "sent";
+}
+
 export interface IncidentRecoveryChecks {
-  checks: { check_id: string; state: string }[];
+  checks: IncidentRecoveryCheck[];
   due_at: number | null;
 }
 
@@ -684,6 +807,7 @@ export interface RcaConfidenceBreakdown {
 export interface RcaSummaryCard {
   outcome?: RcaOutcome;
   outcome_reason?: RcaOutcomeReason;
+  cause_class?: ResolutionCause;
   headline?: string;
   leading?: RcaLeadingEntry;
   verdict_so_far?: RcaVerdictSoFar;
@@ -968,7 +1092,15 @@ export interface UpdateSeverityResponse extends Incident {
   analysis_in_flight: boolean;
 }
 
+export interface IncidentListViewCounts {
+  needs_response: number;
+  assigned_to_me: number;
+  my_team: number;
+  all: number;
+}
+
 export interface ListIncidentsResponse {
+  view_counts?: IncidentListViewCounts;
   incidents: Incident[];
   total: number;
   /** Counted over every filter except `severity`. */
@@ -982,7 +1114,10 @@ export interface IncidentListParams {
   /** Comma list; `active` is open and acknowledged. */
   status?: string;
   severity?: string[];
-  assignedTo?: "me";
+  phase?: string;
+  aiOutcome?: string;
+  viewCounts?: boolean;
+  assignedTo?: string;
   ownerTeam?: string;
   service?: string;
   q?: string;
@@ -1018,12 +1153,27 @@ export interface IncidentAckState {
   assigned_to: string | null;
 }
 
+export type { ResolutionCause };
+
+export type CustomerImpact = "confirmed" | "none" | "unknown";
+
+export interface ResolveIncidentUpdate {
+  status: "resolved";
+  impact_start_at?: number;
+  impact_end_at?: number | null;
+  resolution_cause?: ResolutionCause;
+  resolution_note?: string;
+  customer_impact?: CustomerImpact;
+}
+
 export type IncidentUpdate =
   | { title: string }
   | { severity: string }
   | { assigned_to: string }
   | { owner_team_id: string | null }
-  | { comms_owner: string };
+  | { comms_owner: string }
+  | { status: "open" }
+  | ResolveIncidentUpdate;
 
 export interface IncidentStats {
   total_incidents: number;
@@ -1108,6 +1258,14 @@ async function readBack(
   }
 }
 
+export function incidentRequestError(error: unknown) {
+  const data = isAxiosError<{ message?: string }>(error) ? error.response?.data : undefined;
+  return typeof data?.message === "string" ? data.message : undefined;
+}
+
+const incidentPath = (org: string, id: string) =>
+  `/api/v2/${org}/alerts/incidents/${encodeURIComponent(id)}`;
+
 const incidents = {
   /**
    * List incidents with optional filtering and pagination
@@ -1137,6 +1295,9 @@ const incidents = {
     const query = new URLSearchParams({ limit: String(params.limit) });
     const optional: [string, string | number | undefined][] = [
       ["status", params.status],
+      ["phase", params.phase],
+      ["ai_outcome", params.aiOutcome],
+      ["view_counts", params.viewCounts === undefined ? undefined : String(params.viewCounts)],
       ["severity", params.severity?.join(",") || undefined],
       ["assigned_to", params.assignedTo],
       ["owner_team", params.ownerTeam],
@@ -1230,6 +1391,7 @@ const incidents = {
       .patch<Incident | UpdateSeverityResponse>(
         `/api/v2/${org_identifier}/alerts/incidents/${incident_id}/update`,
         updates,
+        "status" in updates ? { skipAccessToast: true } : undefined,
       )
       .then((res) => {
         analytics.track("incident_updated", {
@@ -1555,11 +1717,69 @@ const incidents = {
         return response;
       }),
 
-  getRecoveryChecks: (org: string, id: string, etag?: string) =>
-    http().get<IncidentRecoveryChecks>(`/api/v2/${org}/alerts/incidents/${id}/recovery_checks`, {
+  getRecoveryChecks: (org: string, id: string, etag?: string, signal?: AbortSignal) =>
+    http().get<IncidentRecoveryChecks>(`${incidentPath(org, id)}/recovery_checks`, {
       headers: etag ? { "If-None-Match": etag } : undefined,
       validateStatus: validateConditionalRead,
+      skipAccessToast: true,
+      signal,
     }),
+
+  getDefaultRecoveryCheck: (org: string, id: string, signal?: AbortSignal) =>
+    http().get<IncidentDefaultRecoveryCondition>(
+      `${incidentPath(org, id)}/recovery_checks/default`,
+      {
+        signal,
+        skipAccessToast: true,
+      },
+    ),
+
+  patchRecoveryCheck: (org: string, id: string, check: string, body: IncidentRecoveryCheckPatch) =>
+    http().patch<IncidentRecoveryCheck>(`${incidentPath(org, id)}/recovery_checks/${check}`, body, {
+      skipAccessToast: true,
+    }),
+
+  cancelRecoveryCheck: (org: string, id: string, check: string) =>
+    http().delete<{ cancelled: boolean }>(`${incidentPath(org, id)}/recovery_checks/${check}`, {
+      skipAccessToast: true,
+    }),
+
+  recordMitigation: (org: string, id: string, body: IncidentRecordRequest) =>
+    http()
+      .post<IncidentRecorded>(`${incidentPath(org, id)}/mitigations`, body, {
+        skipAccessToast: true,
+      })
+      .then((response) => {
+        analytics.track("incident_mitigation_recorded");
+        return response;
+      }),
+
+  retractMitigation: (org: string, id: string, attempt: string) =>
+    http().delete<{ retracted: boolean; revived_attempt_id?: string }>(
+      `${incidentPath(org, id)}/mitigations/${attempt}`,
+      { skipAccessToast: true },
+    ),
+
+  claimMitigation: (org: string, id: string, body: { option_key: string; summary: string }) =>
+    http().post<{ claimed_by: string; at: number; expires_at: number }>(
+      `${incidentPath(org, id)}/mitigations/claims`,
+      body,
+      { skipAccessToast: true },
+    ),
+
+  getOwningTeams: (org: string, id: string, services: readonly string[], signal?: AbortSignal) =>
+    http().get<{ teams: IncidentOwningTeam[] }>(`${incidentPath(org, id)}/owning_teams`, {
+      params: { services: services.join(",") },
+      skipAccessToast: true,
+      signal,
+    }),
+
+  pageTeam: (org: string, id: string, teamId: string) =>
+    http().post<IncidentTeamPage>(
+      `${incidentPath(org, id)}/page_team`,
+      { team_id: teamId },
+      { skipAccessToast: true },
+    ),
 
   /**
    * Post a comment on an incident

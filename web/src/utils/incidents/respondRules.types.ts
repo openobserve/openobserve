@@ -107,6 +107,7 @@ export interface RespondInput {
     appliedAt?: number;
     appliedTarget?: string;
     appliedRef?: string;
+    appliedOptionKey?: string;
     appliedSummary?: string;
     supersedeWindowOpen?: boolean;
     retractEligible?: boolean;
@@ -132,7 +133,7 @@ export interface RespondPanelLayout {
   state: "expanded" | "line" | "cut" | "fixed" | "footer";
   reason?: RespondMessage;
   held: boolean;
-  tone?: "danger" | "warning";
+  tone?: "danger" | "warning" | "info" | "success";
   summary?: RespondMessage;
   deterioration?: RespondMessage;
 }

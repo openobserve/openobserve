@@ -39,6 +39,7 @@ const PANELS = [...RESPOND_AREAS.evidence, ...RESPOND_AREAS.action, ...RESPOND_A
 
 export const HUMAN_STATE_EVENTS: ReadonlySet<string> = new Set([
   "FixApplied",
+  "FixClaimed",
   "FixRetracted",
   "FixSuperseded",
   "RollbackObserved",
@@ -157,6 +158,14 @@ export function evaluate(input: RespondInput, options?: { arm?: RespondArm }): R
   if (options?.arm === "static") disableFolds(layout, input.incident.causeOff);
   applyOverrides(input, layout);
   showDeterioration(input, layout);
+  const next = layout.panels.next;
+  if (
+    isRespondLine(next.state) &&
+    next.reason?.key !== respondMessage("why.checkFailed").key &&
+    next.reason?.key !== respondMessage("why.relapsed").key
+  ) {
+    next.reason = undefined;
+  }
   const { foldReasons: _foldReasons, ...result } = layout;
   return result;
 }
@@ -236,13 +245,7 @@ function r5FixApplied(input: RespondInput, layout: RuleLayout) {
   if (!incident.fixApplied || incident.phase === "resolved") return;
   setPanel(layout, "changed", "expanded");
   const at = timeline?.appliedAt;
-  foldPanel(
-    layout,
-    "next",
-    at === undefined
-      ? respondMessage("why.fixApplied")
-      : respondMessage("why.fixAppliedAt", { times: { time: at } }),
-  );
+  setPanel(layout, "next", "line");
   setPanel(layout, "recovery", "expanded");
   if (at !== undefined && timeline?.appliedBy) {
     const target = timeline.appliedSummary ?? timeline.appliedTarget;
@@ -452,8 +455,10 @@ function r22ObservedRollback(
     if (!observed) continue;
     const sameFix = Boolean(
       incident.fixApplied &&
-      timeline?.appliedTarget === observed.target &&
-      (!timeline.appliedRef || timeline.appliedRef === observed.ref),
+      (timeline?.appliedOptionKey
+        ? timeline.appliedOptionKey === option.key
+        : timeline?.appliedTarget === observed.target &&
+          (!timeline.appliedRef || timeline.appliedRef === observed.ref)),
     );
     if (!sameFix) newest = Math.max(newest ?? observed.at, observed.at);
     confirmations.push({
@@ -475,7 +480,6 @@ function r22ObservedRollback(
   ) {
     layout.panels.next.reason = respondMessage("why.rollbackObserved", { times: { time: newest } });
   }
-  layout.retract = undefined;
 }
 
 function observedRollbacks(brief: RespondInput["brief"]) {
@@ -583,7 +587,12 @@ function showDeterioration(input: RespondInput, layout: RespondLayout) {
               params: { value: incident.recoveryValue },
             })
           : respondMessage("recovery.bad");
-    layout.panels.next.deterioration = recovery.deterioration;
+    layout.panels.next.deterioration =
+      relapse !== undefined
+        ? recovery.deterioration
+        : failure !== undefined
+          ? respondMessage("why.checkFailed", { times: { time: failure } })
+          : recovery.deterioration;
     layout.panels.next.tone = "danger";
   } else if (
     state === "nodata" ||

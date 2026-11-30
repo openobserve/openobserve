@@ -24,16 +24,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :class="surface"
   >
     <OButton
-      v-if="(phone && !hideToggle) || railLine"
+      v-if="useToggleRow"
       data-respond-toggle
       variant="row"
       size="sm"
       class="w-full items-center gap-2! px-3! text-xs motion-reduce:transition-none"
-      :class="phone ? 'h-auto! min-h-11 whitespace-normal' : 'h-10! rounded-none'"
+      :class="[
+        phone ? 'h-auto! min-h-11 whitespace-normal' : 'h-10! rounded-none',
+        { 'flex-wrap': phone && $slots['phone-meta'] },
+      ]"
       v-bind="toggleAttrs"
       @click="toggle"
     >
-      <span class="flex min-w-0 flex-1 items-center gap-2 text-start">
+      <span
+        class="flex flex-1 items-center gap-2 text-start"
+        :class="phone && $slots['phone-meta'] ? 'min-w-min' : 'min-w-0'"
+      >
         <OIcon
           v-if="phone"
           :name="line ? 'chevron-right' : 'expand-more'"
@@ -43,18 +49,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <AssistantSpark v-if="panel === 'cause'" :size="16" muted />
         <OIcon v-else-if="icon" :name="icon" size="xs" class="text-text-secondary shrink-0" />
         <span :id="titleId" class="text-text-heading shrink-0 font-medium">{{ title }}</span>
-        <span v-if="line" class="text-text-secondary truncate" :title="summary">{{ summary }}</span>
+        <span
+          v-if="line && !stackedLine"
+          class="truncate"
+          :class="layout.tone ? lineTone : 'text-text-secondary'"
+          :title="summary"
+        >
+          {{ summary }}
+        </span>
       </span>
-      <span
-        v-if="!line && phone && phoneMeta"
-        class="text-text-secondary max-w-1/2 min-w-0 truncate text-end"
-      >
-        {{ phoneMeta }}
-      </span>
+      <slot v-if="!line && phone" name="phone-meta">
+        <span v-if="phoneMeta" class="text-text-secondary max-w-1/2 min-w-0 truncate text-end">
+          {{ phoneMeta }}
+        </span>
+      </slot>
       <OIcon v-if="!phone" name="chevron-right" size="xs" class="text-text-secondary" />
     </OButton>
+    <div v-if="stackedLine" class="text-compact flex items-center justify-between gap-2 px-3 pb-2">
+      <span v-if="summary" class="min-w-0 wrap-anywhere" :class="lineTone">{{ summary }}</span>
+      <slot name="line-action" />
+    </div>
     <div
-      v-else
+      v-if="!useToggleRow"
       class="flex min-w-0 items-center"
       :class="
         phone
@@ -94,6 +110,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ summary }}
       </span>
+      <slot v-if="line" name="line-action" />
       <span
         v-if="reason"
         tabindex="0"
@@ -117,11 +134,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <slot name="body-toolbar" />
       </div>
       <div
-        v-if="phone && ($slots['title-adjacent'] || $slots.right)"
+        v-if="phone && ($slots['title-adjacent'] || ($slots.right && !$slots['phone-meta']))"
         class="flex min-w-0 flex-wrap items-center gap-2"
       >
         <slot name="title-adjacent" />
-        <slot name="right" />
+        <slot v-if="!$slots['phone-meta']" name="right" />
       </div>
       <slot />
     </div>
@@ -175,7 +192,9 @@ const title = computed(
   () => props.titleOverride ?? t(`alerts.incidents.v2.respond.panels.${props.panel}`),
 );
 const line = computed(() => isRespondLine(props.layout.state));
+const stackedLine = computed(() => props.phone && line.value && props.panel === "next");
 const railLine = computed(() => props.panel === "alerts" && line.value);
+const useToggleRow = computed(() => (props.phone && !props.hideToggle) || railLine.value);
 const text = (message?: RespondMessage) =>
   message ? formatRespondMessage(t, message, props.timezone) : undefined;
 const reason = computed(() => text(props.layout.reason));
@@ -205,12 +224,14 @@ const surface = computed(() => {
       : "border-border-subtle border-y";
   }
   const tone = props.panel === "next" && !line.value ? undefined : props.layout.tone;
-  const border =
-    tone === "danger"
-      ? "border-priority-p1"
-      : tone === "warning"
-        ? "border-badge-warning-soft-text"
-        : "border-border-default dark:border-border-subtle";
+  const border = tone
+    ? {
+        danger: "border-priority-p1",
+        warning: "border-badge-warning-soft-text",
+        info: "border-badge-blue-ol-border",
+        success: "border-badge-success-ol-border",
+      }[tone]
+    : "border-border-default dark:border-border-subtle";
   return `bg-surface-base dark:bg-surface-panel rounded-surface border ${border}`;
 });
 function toggle(event: MouseEvent) {

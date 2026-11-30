@@ -19,7 +19,6 @@ interface RespondWireGaps {
   topEdgeErrorShare: number | undefined;
   topEdgeName: string | undefined;
   changeCreator: string | undefined;
-  defaultRecoveryCondition: string | undefined;
   pastFixes: readonly string[] | undefined;
   alertResultRows: number | undefined;
   alertResultBuckets: [number, number][] | undefined;
@@ -46,7 +45,6 @@ export const respondWireGaps: RespondWireGaps = {
   topEdgeErrorShare: undefined,
   topEdgeName: undefined,
   changeCreator: undefined,
-  defaultRecoveryCondition: undefined,
   pastFixes: undefined,
   alertResultRows: undefined,
   alertResultBuckets: undefined,
@@ -106,7 +104,11 @@ export function firstFiring(incident: IncidentWithAlerts) {
 export function respondRunbook(incident: IncidentWithAlerts) {
   const href = runbookOf({ alerts: incident.alerts ?? [], triggers: incident.triggers ?? [] });
   const alert = incident.alerts?.find((item) => item.runbook_url?.trim() === href);
-  return href && alert ? { href, alert: alert.name } : undefined;
+  if (!href || !alert) return;
+  const service =
+    incident.topology_context?.nodes.find((node) => node.alert_id === alert.id)?.service_name ??
+    incident.group_values?.service;
+  return { href, alert: alert.name, service };
 }
 
 export function startedHereSource(

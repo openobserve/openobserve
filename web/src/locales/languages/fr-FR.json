@@ -12822,7 +12822,7 @@
       "reopenConfirmMessage": "Cela remet l'incident à l'état ouvert et efface sa résolution et son acquittement.",
       "acknowledgeAriaLabel": "Acquitter l'incident",
       "acknowledgedBy": "Acquitté par",
-      "resolve": "Résoudre",
+      "resolve": { "submit": "Résoudre" },
       "reopen": "Rouvrir",
       "statusOpen": "Ouvert",
       "statusAcknowledged": "Acquitté",

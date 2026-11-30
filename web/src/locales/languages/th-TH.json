@@ -12820,7 +12820,7 @@
       "reopenConfirmMessage": "การดำเนินการนี้จะตั้งสถานะเหตุการณ์ขัดข้องกลับเป็นเปิดอยู่ และล้างข้อมูลการแก้ไขแล้วและการรับทราบ",
       "acknowledgeAriaLabel": "Acknowledge incident",
       "acknowledgedBy": "Acknowledged by",
-      "resolve": "Resolve",
+      "resolve": { "submit": "Resolve" },
       "reopen": "Reopen",
       "statusOpen": "Open",
       "statusAcknowledged": "Acknowledged",

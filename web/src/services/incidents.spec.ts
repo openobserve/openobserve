@@ -84,6 +84,34 @@ describe("incidents service", () => {
     });
   });
 
+  describe("listPage", () => {
+    it("serializes the v2 server facets, counts and sort", () => {
+      mockHttp.get.mockResolvedValue({ data: { incidents: [], total: 0 } });
+
+      incidents.listPage("test-org", {
+        phase: "open,mitigated",
+        assignedTo: "me,none,marcus@example.com",
+        ownerTeam: "checkout,orders",
+        aiOutcome: "partly,cannot_tell",
+        viewCounts: true,
+        sort: "needs_response",
+        limit: 20,
+      });
+
+      const url = new URL(mockHttp.get.mock.calls[0][0], "https://api.test");
+      expect(url.pathname).toBe("/api/v2/test-org/alerts/incidents");
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        phase: "open,mitigated",
+        assigned_to: "me,none,marcus@example.com",
+        owner_team: "checkout,orders",
+        ai_outcome: "partly,cannot_tell",
+        view_counts: "true",
+        sort: "needs_response",
+        limit: "20",
+      });
+    });
+  });
+
   describe("get", () => {
     it("should call http.get with correct URL", () => {
       mockHttp.get.mockResolvedValue({

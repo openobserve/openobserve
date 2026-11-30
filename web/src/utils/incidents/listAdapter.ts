@@ -1,5 +1,4 @@
 import type { Incident, IncidentListParams } from "@/services/incidents";
-import type { SelectModelValue, SelectOption } from "@/lib/forms/Select/OSelect.types";
 
 export const incidentListViews = [
   "needs_response",
@@ -14,68 +13,49 @@ export type IncidentListView = (typeof incidentListViews)[number];
 
 export type ListFacets = Pick<
   IncidentListParams,
-  "assignedTo" | "ownerTeam" | "service" | "startTime" | "endTime"
+  "assignedTo" | "ownerTeam" | "service" | "startTime" | "endTime" | "aiOutcome"
 >;
 
-type ViewFilters = ListFacets & Pick<IncidentListParams, "status">;
+type ViewFilters = Pick<IncidentListParams, "phase" | "assignedTo" | "ownerTeam">;
 
-interface ListFacetBinding {
-  options: SelectOption[];
-  read: (filters: ListFacets) => SelectModelValue;
-  write: (value: SelectModelValue) => ListFacets;
-}
-
-interface ListWireGaps {
-  phaseFilter: false | ViewFilters;
-  multiTeamFilter: false | ((teamIds: string[]) => ListFacets | undefined);
-  viewCounts: Partial<Record<IncidentListView, number>> | undefined;
-  assigneeAnyUser: false | ListFacetBinding;
-  aiOutcomeFilter: false | ListFacetBinding;
-  sortUpdatedAt: false | string;
-  sortImpactStart: false | string;
-  defaultNeedsResponseOrder: false | string;
-}
-
-export const listWireGaps: ListWireGaps = {
-  phaseFilter: false,
-  multiTeamFilter: false,
-  viewCounts: undefined,
-  assigneeAnyUser: false,
-  aiOutcomeFilter: false,
-  sortUpdatedAt: false,
-  sortImpactStart: false,
-  defaultNeedsResponseOrder: false,
+const activePhase = "open,mitigated";
+const viewFilters: Record<IncidentListView, ViewFilters> = {
+  needs_response: { phase: "open" },
+  assigned_to_me: { phase: activePhase, assignedTo: "me" },
+  my_team: { phase: activePhase, ownerTeam: "mine" },
+  active: { phase: activePhase },
+  resolved: { phase: "resolved" },
+  all: {},
 };
 
-export const listStartedSort = listWireGaps.sortImpactStart || "first_alert_at";
-export const listUpdatedSort = listWireGaps.sortUpdatedAt || undefined;
+export const listStartedSort = "impact_start_at";
+export const listUpdatedSort = "updated_at";
 
 export function isV2ListSort(value?: string): value is string {
-  return Boolean(
-    value && (value === "severity" || value === listStartedSort || value === listUpdatedSort),
-  );
+  return value === "severity" || value === listStartedSort || value === listUpdatedSort;
 }
 
-export function listTeamFilter(teamIds: string[]): ListFacets | undefined {
-  if (teamIds.length === 1) return { ownerTeam: teamIds[0] };
-  return listWireGaps.multiTeamFilter ? listWireGaps.multiTeamFilter(teamIds) : undefined;
+export function listViewParams(
+  view: IncidentListView,
+  sortBy?: string,
+  order: "asc" | "desc" = "asc",
+): ViewFilters & Pick<IncidentListParams, "sort" | "viewCounts"> {
+  const params = { ...viewFilters[view], viewCounts: true };
+  if (isV2ListSort(sortBy)) return { ...params, sort: `${sortBy}:${order}` };
+  if (view === "needs_response") return { ...params, sort: "needs_response" };
+  return params;
 }
 
-export function listViewFilters(view: IncidentListView, mine?: ListFacets): ViewFilters {
-  switch (view) {
-    case "needs_response":
-      return listWireGaps.phaseFilter || { status: "active" };
-    case "active":
-      return { status: "active" };
-    case "assigned_to_me":
-      return { assignedTo: "me" };
-    case "my_team":
-      return mine ?? {};
-    case "resolved":
-      return { status: "resolved" };
-    case "all":
-      return {};
-  }
+export function listNewRows<T extends Pick<Incident, "id">>(
+  rows: readonly T[],
+  previousIds: readonly string[] = [],
+): T[] {
+  const seen = new Set(previousIds);
+  return rows.filter((row) => {
+    if (seen.has(row.id)) return false;
+    seen.add(row.id);
+    return true;
+  });
 }
 
 export function bulkOwnsAll(rows: readonly Pick<Incident, "assigned_to">[]) {

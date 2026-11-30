@@ -12822,7 +12822,7 @@
       "reopenConfirmMessage": "يؤدي هذا إلى إعادة الحادث إلى حالة مفتوح ومسح حله والإقرار به.",
       "acknowledgeAriaLabel": "الإقرار بالحادث",
       "acknowledgedBy": "تم الإقرار بواسطة",
-      "resolve": "العزم",
+      "resolve": { "submit": "العزم" },
       "reopen": "إعادة الافتتاح",
       "statusOpen": "مفتوح",
       "statusAcknowledged": "تم الإقرار",

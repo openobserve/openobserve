@@ -310,7 +310,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @click.stop="resolveIncident(row)"
               data-test="incident-resolve-btn"
               ><OIcon name="task-alt" size="sm" /><OTooltip
-                :content="t('alerts.incidents.resolve')"
+                :content="t('alerts.incidents.resolve.submit')"
             /></OButton>
             <OButton
               v-if="row.status === 'resolved'"
@@ -350,7 +350,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 data-test="incident-resolve-btn-menu"
                 @select="resolveIncident(row)"
               >
-                <span>{{ t("alerts.incidents.resolve") }}</span>
+                <span>{{ t("alerts.incidents.resolve.submit") }}</span>
               </ODropdownItem>
               <ODropdownItem
                 v-if="row.status === 'resolved'"
@@ -501,11 +501,11 @@ import { teamContextQuery } from "@/services/oncall.queries";
 import {
   incidentListViews,
   isV2ListSort,
+  listNewRows,
   listStartedSort,
-  listTeamFilter,
-  listViewFilters,
-  listWireGaps,
+  listViewParams,
   type IncidentListView,
+  type ListFacets,
 } from "@/utils/incidents/listAdapter";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
 
@@ -533,6 +533,7 @@ const URL_KEYS = [
   "to",
   "view",
   "team",
+  "ai_outcome",
 ] as const;
 const IncidentListV2 = defineAsyncComponent(() => import("./incidents/IncidentListV2.vue"));
 
@@ -583,9 +584,6 @@ export default defineComponent({
       ...teamContextQuery(orgIdForList.value, [], true),
       enabled: v2.value && !!orgIdForList.value && store.state.zoConfig?.oncall_enabled === true,
     }));
-    const myTeamFilters = computed(() =>
-      listTeamFilter((myTeams.data.value ?? []).map((team) => team.team_id)),
-    );
     const isSetupAdmin = computed(
       () =>
         !!orgIdForList.value &&
@@ -600,11 +598,10 @@ export default defineComponent({
       const value = Number(queryText(key));
       return Number.isFinite(value) && queryText(key) ? value : undefined;
     };
-    const linkedFilters = shallowRef<
-      Pick<IncidentListParams, "assignedTo" | "ownerTeam" | "service" | "startTime" | "endTime">
-    >({
+    const linkedFilters = shallowRef<ListFacets>({
       ownerTeam: v2.value ? queryText("team") : undefined,
-      assignedTo: queryText("assignee") === "me" ? "me" : undefined,
+      assignedTo: v2.value || queryText("assignee") === "me" ? queryText("assignee") : undefined,
+      aiOutcome: v2.value ? queryText("ai_outcome") : undefined,
       service: queryText("service"),
       startTime: queryMicros("from"),
       endTime: queryMicros("to"),
@@ -616,8 +613,8 @@ export default defineComponent({
       ? isV2ListSort(urlColumn)
       : isSortColumn(urlColumn) && !(v2ViewInUrl && isV2ListSort(urlColumn));
     const urlSort =
-      v2.value && urlSortParts?.[0] === "started"
-        ? [listStartedSort, urlSortParts[1]]
+      v2.value && (urlColumn === "started" || urlColumn === "first_alert_at")
+        ? [listStartedSort, urlSortParts?.[1]]
         : canReadUrlSort
           ? urlSortParts
           : undefined;
@@ -644,13 +641,6 @@ export default defineComponent({
       incidentListViews.find((candidate) => candidate === queryText("view")) ??
       (urlStatus === "resolved" || urlStatus === "all" ? urlStatus : "needs_response");
     const savedView = ref<IncidentListView>(readView());
-    const waitingForTeam = computed(
-      () => v2.value && savedView.value === "my_team" && myTeams.isLoading.value,
-    );
-    const activeView = computed(() => {
-      if (savedView.value !== "my_team" || myTeamFilters.value) return savedView.value;
-      return "needs_response";
-    });
     const isRestoringState = ref(false);
     const sortAndCursorDefaults = {
       sortBy: "",
@@ -702,7 +692,8 @@ export default defineComponent({
         statusFilter.value !== "all" ||
         severityFilters.value.length > 0 ||
         Object.entries(linkedFilters.value).some(
-          ([key, value]) => value !== undefined && (key !== "ownerTeam" || v2.value),
+          ([key, value]) =>
+            value !== undefined && (v2.value || (key !== "ownerTeam" && key !== "aiOutcome")),
         ),
     );
     watch([severityFilters, pageSize], () => {
@@ -724,7 +715,7 @@ export default defineComponent({
       const { status: _status, cursor, ...rest } = route.query;
       router.replace({ query: currentCursor.value ? { ...rest, cursor } : rest });
     }
-    const cursorStack = ref<{ cursor: string | undefined; count: number }[]>([]);
+    const cursorStack = ref<{ cursor: string | undefined; count: number; ids: string[] }[]>([]);
     const hasPreviousPage = computed(() => !!currentCursor.value);
     const resetPage = () => {
       currentCursor.value = undefined;
@@ -733,6 +724,7 @@ export default defineComponent({
     watch(
       [
         v2,
+        orgIdForList,
         debouncedSearch,
         statusFilter,
         savedView,
@@ -746,16 +738,6 @@ export default defineComponent({
         if (!isRestoringState.value) resetPage();
       },
     );
-    watch([myTeamFilters, waitingForTeam], ([team, waiting], [previous, wasWaiting]) => {
-      if (
-        savedView.value === "my_team" &&
-        !waiting &&
-        !wasWaiting &&
-        JSON.stringify(team) !== JSON.stringify(previous)
-      ) {
-        resetPage();
-      }
-    });
     watch(
       () => route.query.view,
       () => {
@@ -765,44 +747,38 @@ export default defineComponent({
 
     const listParams = computed<IncidentListParams>(() => ({
       ...linkedFilters.value,
-      ownerTeam: v2.value ? linkedFilters.value.ownerTeam : undefined,
       ...(v2.value
-        ? listViewFilters(activeView.value, myTeamFilters.value)
-        : { status: statusFilter.value === "all" ? undefined : statusFilter.value }),
+        ? listViewParams(savedView.value, sortBy.value, sortOrder.value)
+        : {
+            status: statusFilter.value === "all" ? undefined : statusFilter.value,
+            assignedTo: linkedFilters.value.assignedTo === "me" ? "me" : undefined,
+            ownerTeam: undefined,
+            aiOutcome: undefined,
+            sort: sortBy.value ? `${sortBy.value}:${sortOrder.value}` : undefined,
+          }),
       severity: severityFilters.value.length ? [...severityFilters.value] : undefined,
       q: debouncedSearch.value.trim() || undefined,
-      sort:
-        sortBy.value && (!v2.value || isV2ListSort(sortBy.value))
-          ? `${sortBy.value}:${sortOrder.value}`
-          : v2.value && activeView.value === "needs_response"
-            ? listWireGaps.defaultNeedsResponseOrder || undefined
-            : undefined,
       cursor: currentCursor.value,
       limit: pageSize.value,
     }));
     const listContext = (params: IncidentListParams) =>
       JSON.stringify({ ...params, cursor: undefined, limit: undefined });
-    const cursorFits = (cursor: string) =>
-      cursor === pagingState.value.cursor &&
-      pagingState.value.cursorContext === listContext(listParams.value) &&
-      cursorSort(cursor) === (listParams.value.sort ?? DEFAULT_SORT);
-    if (
-      v2.value &&
-      currentCursor.value &&
-      !cursorFits(currentCursor.value) &&
-      !waitingForTeam.value
-    ) {
+    const cursorFits = (cursor: string) => {
+      const sort = listParams.value.sort ?? DEFAULT_SORT;
+      return (
+        cursor === pagingState.value.cursor &&
+        pagingState.value.cursorContext === listContext(listParams.value) &&
+        cursorSort(cursor) === (sort === "needs_response" ? "needs_response:asc" : sort)
+      );
+    };
+    if (v2.value && currentCursor.value && !cursorFits(currentCursor.value)) {
       resetPage();
     }
 
     watch(
-      [listParams, savedView, waitingForTeam],
-      ([params, , waiting], previous) => {
-        if (waiting || (v2.value && route.name !== "incidentList")) return;
-        if (v2.value && previous?.[2] && params.cursor && !cursorFits(params.cursor)) {
-          resetPage();
-          return;
-        }
+      [listParams, savedView],
+      ([params]) => {
+        if (v2.value && route.name !== "incidentList") return;
         if (params.cursor) {
           Object.assign(pagingState.value, {
             cursor: params.cursor,
@@ -814,7 +790,7 @@ export default defineComponent({
             ([key]) =>
               key !== "status" &&
               (!(URL_KEYS as readonly string[]).includes(key) ||
-                (!v2.value && (key === "view" || key === "team"))),
+                (!v2.value && (key === "view" || key === "team" || key === "ai_outcome"))),
           ),
         );
         const owned: Record<(typeof URL_KEYS)[number], string | undefined> = {
@@ -830,6 +806,7 @@ export default defineComponent({
           assignee: v2.value ? linkedFilters.value.assignedTo : params.assignedTo,
           view: v2.value ? savedView.value : undefined,
           team: v2.value ? linkedFilters.value.ownerTeam : undefined,
+          ai_outcome: v2.value ? linkedFilters.value.aiOutcome : undefined,
           service: params.service,
           from: params.startTime?.toString(),
           to: params.endTime?.toString(),
@@ -848,7 +825,7 @@ export default defineComponent({
     const pollLiveRows = ref(false);
     const incidentsList = useQuery(() =>
       Object.assign(incidentListQuery(orgIdForList.value, listParams.value), {
-        enabled: !!orgIdForList.value && !waitingForTeam.value,
+        enabled: !!orgIdForList.value,
         placeholderData: keepPreviousData,
         refetchInterval: pollLiveRows.value ? RCA_LIVE_POLL_MS : (false as const),
       }),
@@ -883,25 +860,23 @@ export default defineComponent({
         !listParams.value.severity &&
         !listParams.value.cursor &&
         Object.values(linkedFilters.value).every((value) => value === undefined) &&
-        (activeView.value === "needs_response" || activeView.value === "all"),
+        (savedView.value === "needs_response" || savedView.value === "all"),
     );
-    const anyIncidents = useQuery(() => ({
-      ...incidentListQuery(orgIdForList.value, { limit: 1 }),
-      enabled: checkDayOne.value && activeView.value !== "all",
-    }));
     const showDayOne = computed(
       () =>
-        checkDayOne.value && (activeView.value === "all" || anyIncidents.data.value?.total === 0),
+        checkDayOne.value && (savedView.value === "all" || listData.value?.view_counts?.all === 0),
     );
     const total = computed(() => listData.value?.total ?? 0);
     const nextCursor = computed(() => listData.value?.next_cursor ?? undefined);
     const nextPage = () => {
-      if (!nextCursor.value) return;
+      const cursor = nextCursor.value;
+      if (!cursor || cursor === currentCursor.value) return;
       cursorStack.value.push({
         cursor: currentCursor.value,
-        count: listData.value?.incidents.length ?? 0,
+        count: allIncidents.value.length,
+        ids: v2.value ? allIncidents.value.map((incident) => incident.id) : [],
       });
-      currentCursor.value = nextCursor.value;
+      currentCursor.value = cursor;
     };
     const previousPage = () => {
       currentCursor.value = cursorStack.value.pop()?.cursor;
@@ -1009,7 +984,7 @@ export default defineComponent({
     const visibleIncidents = computed(() => (v2Forbidden.value ? [] : allIncidents.value));
     const pagerLabel = computed(() => {
       const data = listData.value;
-      const count = data?.incidents.length ?? 0;
+      const count = allIncidents.value.length;
       const totalText = total.value.toLocaleString();
       if (
         v2.value &&
@@ -1143,7 +1118,13 @@ export default defineComponent({
     // Freezing and the Vuex dispatch are both idempotent, so this is safe to
     // run twice — the cached rows paint, then the server's.
     const applyIncidents = (data?: ListIncidentsResponse) => {
-      const items: Incident[] = data?.incidents || [];
+      const rows = data?.incidents ?? [];
+      const items = v2.value
+        ? listNewRows(
+            rows,
+            cursorStack.value.flatMap((page) => page.ids),
+          )
+        : rows;
       // Frozen objects are never made reactive, so Vue leaves the hundreds of
       // rows raw both here and in the Vuex cache below.
       for (const it of items) Object.freeze(it);
@@ -1161,9 +1142,7 @@ export default defineComponent({
           applyIncidents();
           return;
         }
-        if (data && !(v2.value && placeholder && !allIncidents.value.length)) {
-          applyIncidents(data);
-        }
+        if (data && !(v2.value && placeholder)) applyIncidents(data);
       },
       { immediate: true },
     );
@@ -1280,7 +1259,7 @@ export default defineComponent({
       const ok = await confirm({
         title: t("alerts.incidents.resolveConfirmTitle"),
         message: t("alerts.incidents.resolveConfirmMessage"),
-        confirmLabel: t("alerts.incidents.resolve"),
+        confirmLabel: t("alerts.incidents.resolve.submit"),
         cancelLabel: t("common.cancel"),
         persistent: false,
       });
@@ -1304,11 +1283,11 @@ export default defineComponent({
       v2.value
         ? {
             org: orgIdForList.value,
-            view: activeView.value,
-            myTeam: myTeamFilters.value?.ownerTeam,
-            hasMyTeamView: myTeamFilters.value !== undefined,
+            view: savedView.value,
+            hasMyTeamView: savedView.value === "my_team" || Boolean(myTeams.data.value?.length),
             hasTeams: Boolean(myTeams.data.value?.length),
             severityCounts: listData.value?.counts_by_severity,
+            viewCounts: listData.value?.view_counts,
             severityFilters: severityFilters.value,
             filters: linkedFilters.value,
             filtered: Boolean(

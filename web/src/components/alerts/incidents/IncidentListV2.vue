@@ -30,8 +30,8 @@
             <OIcon name="person" size="xs" />
           </template>
           {{ t(`alerts.incidents.list.views.${value}`) }}
-          <span v-if="listWireGaps.viewCounts?.[value] !== undefined" class="tabular-nums">
-            {{ listWireGaps.viewCounts?.[value] }}
+          <span v-if="viewCounts?.[value] !== undefined" class="tabular-nums">
+            {{ viewCounts?.[value]?.toLocaleString() }}
           </span>
         </OToggleGroupItem>
       </OToggleGroup>
@@ -89,11 +89,12 @@
           </ODropdownItem>
         </ODropdown>
         <OSelect
-          v-if="hasTeams && view !== 'my_team' && (teamOptions.length || filters.ownerTeam)"
+          v-if="view !== 'my_team' && (teamOptions.length || filters.ownerTeam)"
           class="w-auto! max-w-40"
           size="xs"
+          multiple
           clearable
-          :model-value="filters.ownerTeam"
+          :model-value="teamValue"
           :options="teamOptions"
           :placeholder="t('alerts.incidents.owner.team')"
           :aria-label="t('alerts.incidents.owner.team')"
@@ -101,7 +102,7 @@
           @update:model-value="setTeam"
         />
         <OButton
-          v-else-if="hasTeams"
+          v-else-if="hasTeams || view === 'my_team'"
           size="xs"
           variant="outline"
           icon-right="expand-more"
@@ -109,9 +110,13 @@
           :aria-label="t('alerts.incidents.owner.team')"
           data-test="incident-list-team-filter"
         >
-          <span class="max-w-40 truncate">{{
-            teamNames.get(myTeam ?? "") ?? t("alerts.incidents.owner.team")
-          }}</span>
+          {{
+            t(
+              view === "my_team"
+                ? "alerts.incidents.list.views.my_team"
+                : "alerts.incidents.owner.team",
+            )
+          }}
         </OButton>
         <OPopover v-model:open="serviceOpen" align="start">
           <template #trigger>
@@ -137,39 +142,26 @@
             <OButton type="submit" size="sm" variant="primary">{{ t("common.apply") }}</OButton>
           </form>
         </OPopover>
-        <ODropdown align="start">
-          <template #trigger>
-            <OButton
-              size="xs"
-              variant="outline"
-              icon-right="expand-more"
-              :disabled="view === 'assigned_to_me'"
-              :aria-label="t('alerts.incidents.list.assignee')"
-              data-test="incident-list-assignee-filter"
-            >
-              <span class="max-w-40 truncate">{{
-                assigneeOptions.find((option) => option.value === assigneeValue)?.label ??
-                t("alerts.incidents.list.assignee")
-              }}</span>
-            </OButton>
-          </template>
-          <ODropdownItem @select="setAssignee(undefined)">{{ t("common.all") }}</ODropdownItem>
-          <ODropdownItem
-            v-for="option in assigneeOptions"
-            :key="String(option.value)"
-            :disabled="option.disabled"
-            :icon-left="option.value === assigneeValue ? 'check' : undefined"
-            @select="setAssignee(option.value)"
-          >
-            {{ option.label }}
-          </ODropdownItem>
-        </ODropdown>
         <OSelect
-          v-if="listWireGaps.aiOutcomeFilter"
+          class="w-auto! max-w-40"
           size="xs"
+          multiple
           clearable
-          :options="listWireGaps.aiOutcomeFilter.options"
-          :model-value="listWireGaps.aiOutcomeFilter.read(filters)"
+          :disabled="view === 'assigned_to_me'"
+          :options="assigneeOptions"
+          :model-value="assigneeValue"
+          :placeholder="t('alerts.incidents.list.assignee')"
+          :aria-label="t('alerts.incidents.list.assignee')"
+          data-test="incident-list-assignee-filter"
+          @update:model-value="setAssignee"
+        />
+        <OSelect
+          class="w-auto! max-w-40"
+          size="xs"
+          multiple
+          clearable
+          :options="aiOutcomeOptions"
+          :model-value="aiOutcomeValue"
           :placeholder="t('alerts.incidents.list.aiOutcome')"
           :aria-label="t('alerts.incidents.list.aiOutcome')"
           data-test="incident-list-ai-outcome-filter"
@@ -288,6 +280,16 @@
             shape="rounded"
             :label="chip"
           />
+          <OTag
+            v-if="row.declared_from"
+            variant="default-soft"
+            size="sm"
+            shape="rounded"
+            :icon="declaredIcons[row.declared_from]"
+            :label="
+              t('alerts.incidents.list.declaredFrom', { source: declaredKind(row.declared_from) })
+            "
+          />
           <IncidentMutedTag
             v-if="row.muted_by_downtime_id"
             :label="mutedLabel(row.muted_by_downtime_id)"
@@ -301,9 +303,14 @@
       <IncidentListPhase :incident="row" />
     </template>
     <template #cell-impact="{ row }">
-      <span :class="row.impact_headline ? 'text-text-body' : 'text-text-muted'">
-        {{ row.impact_headline || t("alerts.incidents.list.notMeasured") }}
-      </span>
+      <div class="grid gap-1">
+        <span :class="row.impact_headline ? 'text-text-body' : 'text-text-muted'">
+          {{ row.impact_headline || t("alerts.incidents.list.notMeasured") }}
+        </span>
+        <span v-if="row.impact_headline && row.impact_source" class="text-text-secondary text-xs">
+          {{ impactSource(row) }}
+        </span>
+      </div>
     </template>
     <template #cell-cause="{ row }">
       <div v-if="row.cause_line" class="flex items-start gap-2">
@@ -390,8 +397,8 @@
             size="icon-xs-sq"
             icon-left="task-alt"
             :disabled="busy || pending"
-            :aria-label="t('alerts.incidents.resolve')"
-            :title="t('alerts.incidents.resolve')"
+            :aria-label="t('alerts.incidents.resolve.submit')"
+            :title="t('alerts.incidents.resolve.submit')"
             data-test="incident-list-row-resolve"
             @click.stop="emit('resolve', row)"
           />
@@ -430,7 +437,7 @@
             :disabled="busy || pending"
             @select="emit('resolve', row)"
           >
-            {{ t("alerts.incidents.resolve") }}
+            {{ t("alerts.incidents.resolve.submit") }}
           </ODropdownItem>
         </ODropdown>
       </div>
@@ -492,6 +499,7 @@ import OTag from "@/lib/core/Badge/OTag.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import type { OTableColumnDef, RowRailTone } from "@/lib/core/Table/OTable.types";
@@ -519,6 +527,7 @@ import {
 } from "@/services/incidents.queries";
 import { incidentKeys } from "@/services/incidents.querykeys";
 import { oncallTeamsQuery } from "@/services/oncall.queries";
+import { orgUsersQuery } from "@/services/users.queries";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { incidentRefusalToast } from "@/utils/alerts/ackState";
 import { subtractRelativeTime } from "@/utils/date";
@@ -535,7 +544,6 @@ import {
   incidentListViews,
   listStartedSort,
   listUpdatedSort,
-  listWireGaps,
   type IncidentListView,
   type ListFacets,
 } from "@/utils/incidents/listAdapter";
@@ -550,10 +558,10 @@ const props = defineProps<{
   data: Incident[];
   view: IncidentListView;
   filters: ListFacets;
-  myTeam?: string;
   hasMyTeamView: boolean;
   hasTeams: boolean;
   severityCounts?: Record<Incident["severity"], number>;
+  viewCounts?: Partial<Record<IncidentListView, number>>;
   severityFilters: Incident["severity"][];
   filtered: boolean;
   pending: boolean;
@@ -576,7 +584,7 @@ const emit = defineEmits<{
   reload: [];
 }>();
 const { t } = useI18nTyped();
-const { nameOf } = useOrgUserNames();
+const { nameOf, optionOf } = useOrgUserNames();
 const store = useStore();
 const route = useRoute();
 const router = useRouter();
@@ -612,28 +620,41 @@ const teamOptions = computed(() =>
 const teamNames = computed(
   () => new Map(teamOptions.value.map((team) => [team.value, team.label])),
 );
-const assigneeOptions = computed<SelectOption[]>(() => [
-  { value: "me", label: t("alerts.incidents.list.me") },
-  ...(listWireGaps.assigneeAnyUser ? listWireGaps.assigneeAnyUser.options : []),
-]);
-const assigneeValue = computed(() => {
-  if (props.view === "assigned_to_me") return "me";
-  return listWireGaps.assigneeAnyUser
-    ? listWireGaps.assigneeAnyUser.read(props.filters)
-    : props.filters.assignedTo;
+const users = useQuery(() => ({ ...orgUsersQuery(props.org), enabled: Boolean(props.org) }));
+const assigneeLimit = 20;
+const teamValue = computed(() => props.filters.ownerTeam?.split(","));
+const assigneeValue = computed(() =>
+  props.view === "assigned_to_me" ? ["me"] : (props.filters.assignedTo?.split(",") ?? []),
+);
+const aiOutcomeValue = computed(() => props.filters.aiOutcome?.split(","));
+const assigneeOptions = computed<SelectOption[]>(() => {
+  const people: { email: string }[] = users.data.value ?? [];
+  return [
+    { value: "me", label: t("alerts.incidents.list.me") },
+    { value: "none", label: t("alerts.incidents.list.unassigned") },
+    ...people.map(({ email }) => optionOf(email)),
+  ].map((option) => ({
+    ...option,
+    disabled:
+      assigneeValue.value.length >= assigneeLimit && !assigneeValue.value.includes(option.value),
+  }));
 });
+const aiOutcomes = ["correct", "partly", "wrong", "cannot_tell", "none"] as const;
+const aiOutcomeOptions = computed<SelectOption[]>(() =>
+  aiOutcomes.map((value) => ({ value, label: t(`alerts.incidents.list.aiOutcomes.${value}`) })),
+);
+function commaFilter(value: SelectModelValue) {
+  const values = Array.isArray(value) ? value : [value];
+  return values.filter((item): item is string => typeof item === "string" && item !== "");
+}
 function setTeam(value: SelectModelValue) {
-  setFilters({ ownerTeam: typeof value === "string" && value ? value : undefined });
+  setFilters({ ownerTeam: commaFilter(value).join(",") || undefined });
 }
 function setAssignee(value: SelectModelValue) {
-  if (value === "me" || !listWireGaps.assigneeAnyUser) {
-    setFilters({ assignedTo: value === "me" ? "me" : undefined });
-  } else {
-    setFilters(listWireGaps.assigneeAnyUser.write(value));
-  }
+  setFilters({ assignedTo: commaFilter(value).slice(0, assigneeLimit).join(",") || undefined });
 }
 function setAiOutcome(value: SelectModelValue) {
-  if (listWireGaps.aiOutcomeFilter) setFilters(listWireGaps.aiOutcomeFilter.write(value));
+  setFilters({ aiOutcome: commaFilter(value).join(",") || undefined });
 }
 const serviceOpen = ref(false);
 const service = ref("");
@@ -724,9 +745,8 @@ const selectionHeader = () =>
       selection.value = new Set(checked === true ? props.data.map((row) => row.id) : []);
     },
   });
-const updatedColumn = listUpdatedSort ?? "updated";
 const startedSlot = `cell-${listStartedSort}` as const;
-const updatedSlot = `cell-${updatedColumn}` as const;
+const updatedSlot = `cell-${listUpdatedSort}` as const;
 const columns: OTableColumnDef<Incident>[] = [
   { id: "select", header: selectionHeader, size: 36, hideable: false },
   {
@@ -763,10 +783,10 @@ const columns: OTableColumnDef<Incident>[] = [
     hideable: true,
   },
   {
-    id: updatedColumn,
+    id: listUpdatedSort,
     header: t("alerts.incidents.list.updated"),
     accessorKey: listUpdatedSort,
-    sortable: listUpdatedSort !== undefined,
+    sortable: true,
     size: 100,
   },
 ];
@@ -779,6 +799,24 @@ const rowChips = (row: Incident) =>
     raw(row.group_values?.env ?? row.group_values?.environment),
     row.alert_count > 0 ? t("alerts.incidents.list.alerts", row.alert_count) : undefined,
   ].filter((chip): chip is I18nText => Boolean(chip));
+const declaredIcons: Record<NonNullable<Incident["declared_from"]>, IconName> = {
+  logs: "search",
+  panel: "dashboard",
+  traces: "timeline",
+  metrics: "query-stats",
+  page: "notifications-active",
+};
+const declaredKind = (kind: NonNullable<Incident["declared_from"]>) =>
+  t(`alerts.incidents.v2.respond.started.kind.${kind}`);
+function impactSource(row: Incident) {
+  if (!row.impact_source) return undefined;
+  if (row.impact_source === "declared" && row.declared_from) {
+    return t("alerts.incidents.v2.respond.impact.source.declared", {
+      kind: declaredKind(row.declared_from),
+    });
+  }
+  return t(`alerts.incidents.list.impactSource.${row.impact_source}`);
+}
 function incidentLink(row: Incident) {
   return {
     name: "incidentDetail",

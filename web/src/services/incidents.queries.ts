@@ -29,7 +29,7 @@ import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert
 import { incidentKeys } from "./incidents.querykeys";
 import { oneAckScopes } from "./alerts.querykeys";
 import { LIVE_STALE_TIME } from "@/composables/query/cachePolicy";
-import type { AxiosResponse } from "axios";
+import { isAxiosError, type AxiosResponse } from "axios";
 
 export const incidentsQuery = (org: string, status: string, limit: number, offset: number) =>
   queryOptions({
@@ -160,14 +160,39 @@ export const incidentContextsQuery = (org: string, id: string, quiet = false) =>
     staleTime: LIVE_STALE_TIME,
   });
 
+type RecoveryChecksRead = IncidentRecoveryChecks & { accessDenied?: true };
+
 export const incidentRecoveryChecksQuery = (org: string, id: string) =>
   queryOptions({
     queryKey: incidentKeys.recoveryChecks(org, id),
-    queryFn: async ({ client, queryKey }) => {
-      const cached = client.getQueryData<ConditionalRead<IncidentRecoveryChecks>>(queryKey);
-      return readConditional(await incidents.getRecoveryChecks(org, id, cached?.etag), cached);
+    queryFn: async ({ client, queryKey, signal }): Promise<ConditionalRead<RecoveryChecksRead>> => {
+      const cached = client.getQueryData<ConditionalRead<RecoveryChecksRead>>(queryKey);
+      try {
+        return readConditional<RecoveryChecksRead>(
+          await incidents.getRecoveryChecks(org, id, cached?.etag, signal),
+          cached,
+        );
+      } catch (error) {
+        if (!isAxiosError(error) || error.response?.status !== 403) throw error;
+        return { body: { accessDenied: true, checks: [], due_at: null } };
+      }
     },
     select: (page) => page.body,
+    staleTime: LIVE_STALE_TIME,
+  });
+
+export const incidentDefaultRecoveryQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...incidentKeys.recoveryChecks(org, id), "default"] as const,
+    queryFn: async ({ signal }) => (await incidents.getDefaultRecoveryCheck(org, id, signal)).data,
+    staleTime: LIVE_STALE_TIME,
+  });
+
+export const incidentOwningTeamsQuery = (org: string, id: string, services: readonly string[]) =>
+  queryOptions({
+    queryKey: [...incidentKeys.detail(org, id), "owning-teams", services] as const,
+    queryFn: async ({ signal }) =>
+      (await incidents.getOwningTeams(org, id, services, signal)).data.teams,
     staleTime: LIVE_STALE_TIME,
   });
 
