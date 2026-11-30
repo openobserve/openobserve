@@ -1960,7 +1960,8 @@ import {
   type PersistSurface,
   type PersistReasonCode,
 } from "@/composables/useLogs/useAutoRun";
-import { applySearchSnapshot, prepareSearchForSave } from "@/utils/logs/transientSearchKeys";
+import { applySearchSnapshot } from "@/utils/logs/transientSearchKeys";
+import { buildSavedViewPayload } from "@/utils/logs/savedViewPayload";
 import { useSearchStream } from "@/composables/useLogs/useSearchStream";
 import useStreamFields from "@/composables/useLogs/useStreamFields";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -1976,9 +1977,11 @@ import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
 import {
   appendSqlFilter,
   splitUnion,
+  getFieldFromExpression,
   hasFieldCondition,
   qualifyFieldConditions,
   removeFieldCondition,
+  replaceExistingFieldCondition,
   replaceInOuterWhere,
 } from "@/plugins/logs/filterUtils";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -2011,51 +2014,6 @@ const defaultValue: any = () => {
     params: "row",
     transType: "0",
   };
-};
-
-/**
- * Extracts the field name from a filter expression.
- * Handles single: `field = 'val'`, multi: `(field = 'x' OR field = 'y')`,
- * and SQL-prefixed: `"stream".field = 'val'`.
- */
-const getFieldFromExpression = (expression: string): string | null => {
-  const cleaned = expression.trim().replace(/^\(\s*/, "");
-  const match =
-    cleaned.match(/^"[^"]+"\."?(\w+)"?\s*(?:=|!=|is)/i) ||
-    cleaned.match(/^"?(\w+)"?\s*(?:=|!=|is)/i);
-  return match ? match[1] : null;
-};
-
-/**
- * Tries to replace an existing condition for `fieldName` in `queryStr` with
- * `newExpression`. Returns the modified string, or the original if not found.
- * Handles both parenthesized multi-value groups and single conditions.
- */
-const replaceExistingFieldCondition = (
-  queryStr: string,
-  fieldName: string,
-  newExpression: string,
-): string => {
-  const esc = fieldName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const valPat = `(?:'(?:[^']|'')*'|null|\\d+(?:\\.\\d+)?|true|false)`;
-  const opPat = `(?:=|!=|is(?:\\s+not)?)`;
-  const fieldPat = `(?:"${esc}"|${esc})`;
-  // The lookbehind stops `operation_name` from matching inside `db_operation_name`.
-  const condPat = `(?<!\\w)(?:"[^"]+"\\.)?${fieldPat}\\s*${opPat}\\s*${valPat}`;
-
-  // Try parenthesized multi-value group first: (field = 'x' OR/AND field = 'y')
-  const multiRegex = new RegExp(`\\(\\s*${condPat}(?:\\s+(?:OR|AND)\\s+${condPat})*\\s*\\)`, "gi");
-  if (multiRegex.test(queryStr)) {
-    return queryStr.replace(multiRegex, () => newExpression);
-  }
-
-  // Try single condition
-  const singleRegex = new RegExp(condPat, "gi");
-  if (singleRegex.test(queryStr)) {
-    return queryStr.replace(singleRegex, () => newExpression);
-  }
-
-  return queryStr;
 };
 
 export default defineComponent({
@@ -4386,56 +4344,16 @@ export default defineComponent({
       try {
         delete searchObj.meta.scrollInfo;
         delete searchObj?.value;
-        let savedSearchObj = toRaw(searchObj);
-        savedSearchObj = JSON.parse(JSON.stringify(savedSearchObj));
-
-        delete savedSearchObj.data.queryResults;
-        delete savedSearchObj.data.histogram;
-        delete savedSearchObj.data.sortedQueryResults;
-        delete savedSearchObj.data.stream.streamLists;
-        delete savedSearchObj.data.stream.functions;
-        delete savedSearchObj.data.streamResults;
-        delete savedSearchObj.data.savedViews;
-        delete savedSearchObj.data.transforms;
-
-        // Turn off all loaders before saving view
-        savedSearchObj.loading = false;
-        savedSearchObj.loadingHistogram = false;
-        savedSearchObj.loadingCounter = false;
-        savedSearchObj.loadingStream = false;
-        savedSearchObj.loadingSavedView = false;
-
-        savedSearchObj.data.timezone = store.state.timezone;
-
-        if (savedSearchObj.data.parsedQuery) {
-          delete savedSearchObj.data.parsedQuery;
-        }
-
-        // Include visualization data if in visualization mode
-        if (searchObj.meta.logsVisualizeToggle === "visualize" && dashboardPanelData) {
-          const visualizationData = getVisualizationConfig(dashboardPanelData);
-          if (visualizationData) {
-            savedSearchObj.data.visualizationData = visualizationData;
-          }
-        }
-
-        // Include the builder chart (stream, fields, joins, chart type, config) when
-        // in build mode — without it the builder is re-derived from the logs query on
-        // restore and loses everything the user configured.
-        if (searchObj.meta.logsVisualizeToggle === "build") {
-          const buildData = getBuildConfig(getPanelDataForPageKey("build"));
-          if (buildData) {
-            savedSearchObj.data.buildData = buildData;
-          }
-        }
-
-        // Transient hand-off to BuildQueryPage, never part of a saved view.
-        delete savedSearchObj.meta.savedBuildConfig;
-
-        return prepareSearchForSave(
-          savedSearchObj,
-          searchObj as unknown as Record<string, unknown>,
-        );
+        const toggle = searchObj.meta.logsVisualizeToggle;
+        return buildSavedViewPayload(toRaw(searchObj), {
+          timezone: store.state.timezone,
+          visualizationData:
+            toggle === "visualize" && dashboardPanelData
+              ? getVisualizationConfig(dashboardPanelData)
+              : undefined,
+          buildData:
+            toggle === "build" ? getBuildConfig(getPanelDataForPageKey("build")) : undefined,
+        });
         // return b64EncodeUnicode(JSON.stringify(savedSearchObj));
       } catch (e) {
         console.log("Error while encoding search obj", e);
@@ -5750,16 +5668,6 @@ export default defineComponent({
         // Iterate over each part
         queries.forEach((query, index) => {
           let filter = this.searchObj.data.stream.addToFilter;
-
-          const isFilterValueNull = filter.split(/=|!=/)[1] === "'null'";
-
-          if (isFilterValueNull) {
-            filter = filter
-              .replace(/=|!=/, (match) => {
-                return match === "=" ? " is " : " is not ";
-              })
-              .replace(/'null'/, "null");
-          }
 
           if (this.searchObj.meta.sqlMode == true) {
             if (unionOps.length === 0 && this.searchObj.data.stream.selectedStream.length > 1) {

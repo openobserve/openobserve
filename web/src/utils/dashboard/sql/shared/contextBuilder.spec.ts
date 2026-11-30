@@ -51,6 +51,7 @@ vi.mock("@/utils/dashboard/sqlChartSeriesProps", () => ({
 
 vi.mock("@/utils/dashboard/sqlProcessData", () => ({
   processData: vi.fn((data) => data[0] || []),
+  categoryAxisLabel: vi.fn((value) => String(value ?? "")),
 }));
 
 vi.mock("@/utils/dashboard/sqlMissingValueFiller", () => ({
