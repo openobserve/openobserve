@@ -51,14 +51,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
       </div>
       <OButton
-        variant="ghost-destructive"
-        size="sm"
-        class="mt-5 max-md:mt-0 max-md:min-h-11"
+        variant="ghost"
+        size="icon-circle-sm"
+        icon-left="delete"
+        class="mt-5 max-md:mt-0"
         :aria-label="t('assistant.toolsets.secret.removeHeader', { key: row.key || String(i + 1) })"
         :data-test="`${testId}-${i}-remove`"
         @click="form.removeFieldValue(`mcp.${field}`, i)"
-        >{{ t("assistant.toolsets.secret.remove") }}</OButton
       >
+        <OTooltip
+          :content="t('assistant.toolsets.secret.removeHeader', { key: row.key || String(i + 1) })"
+        />
+      </OButton>
     </div>
     <OButton
       variant="outline"
@@ -73,6 +77,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { FormContextValue } from "@/lib/forms/Form/OForm.types";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormSecretInput from "@/lib/forms/SecretInput/OFormSecretInput.vue";
