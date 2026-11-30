@@ -1591,6 +1591,14 @@ fn service_route_table() -> Router {
                 .delete(users::delete),
         );
     }
+    // The assistant is enterprise-only; OSS answers its typed refusal instead of a 404.
+    #[cfg(not(feature = "enterprise"))]
+    {
+        router = router.route(
+            "/{org_id}/ai/chats/{session_id}/handoff_summary",
+            post(openobserve_api_management::request::ai_oss::handoff_summary),
+        );
+    }
     #[cfg(feature = "enterprise")]
     {
         router = router.route(

@@ -402,6 +402,9 @@ pub(super) struct TurnCharge {
     turn_id: String,
     #[cfg(feature = "cloud")]
     usage_ctx: openobserve_core::trial_quota::AiUsageContext,
+    /// What the credit is recorded under.
+    #[cfg(feature = "cloud")]
+    feature: openobserve_core::trial_quota::TrialQuotaFeature,
     /// The charge taken and neither settled nor refunded yet.
     #[cfg(feature = "cloud")]
     held: Option<u64>,
@@ -432,17 +435,29 @@ impl TurnCharge {
                 incident_id: None,
             },
             #[cfg(feature = "cloud")]
+            feature: openobserve_core::trial_quota::TrialQuotaFeature::AiChat,
+            #[cfg(feature = "cloud")]
             held: None,
             credits: 0,
         }
+    }
+
+    /// The same charge, recorded as a coding-agent handoff summary instead of a chat turn.
+    #[cfg_attr(not(feature = "cloud"), allow(unused_mut))]
+    pub(super) fn for_handoff_summary(mut self) -> Self {
+        #[cfg(feature = "cloud")]
+        {
+            self.feature = openobserve_core::trial_quota::TrialQuotaFeature::HandoffSummary;
+        }
+        self
     }
 
     /// Takes the turn's credit; without metering the turn costs nothing.
     pub(super) async fn charge(&mut self) -> Result<(), AiErrorEnvelope> {
         #[cfg(feature = "cloud")]
         {
-            use openobserve_core::trial_quota::{TrialQuotaFeature, authorize_ai_turn};
-            let feature = TrialQuotaFeature::AiChat;
+            use openobserve_core::trial_quota::authorize_ai_turn;
+            let feature = self.feature;
             let permit = authorize_ai_turn(&self.org_id, feature, &self.usage_ctx, &self.turn_id)
                 .await
                 .map_err(post_upstream_authorization_error)?;

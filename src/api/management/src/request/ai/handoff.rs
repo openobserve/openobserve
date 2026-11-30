@@ -23,7 +23,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use common::meta::organization::{AiDataSharingLevel, OrgAiSettings};
+use common::meta::organization::OrgAiSettings;
 use config::utils::redact::redact_secrets;
 use infra::table::ai_chat_turns;
 use o2_enterprise::enterprise::{
@@ -32,14 +32,15 @@ use o2_enterprise::enterprise::{
 };
 use openobserve_core::ai_chat::{
     admission::resolve_owner,
-    handoff::{HANDOFF_INPUT_CHARS, handoff_transcript, withhold_answers_before},
+    handoff::{CARRIED_TURN, HANDOFF_INPUT_CHARS, handoff_transcript, withhold_before},
     projection::scrub_model_names,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use utoipa::ToSchema;
 
 use super::{
-    branch::{cut_at, cut_error_response, source_turns},
+    branch::{carried_and_own_turns, cut_at, cut_error_response},
     chat::{
         TurnCharge, agent_not_configured_error, not_enabled_error, refuse_if_unreachable,
         upstream_error,
@@ -95,11 +96,10 @@ impl Summary<'_> {
             &trace_id,
             Some(self.session_id),
             &charge_id,
-        );
+        )
+        .for_handoff_summary();
         charge.charge().await.map_err(IntoResponse::into_response)?;
-        let mut request = QueryRequest::new(transcript, serde_json::json!({"org_id": self.org_id}));
-        // The AI service keeps no session, transcript or reply for this turn.
-        request.ephemeral = true;
+        let request = summary_request(transcript, self.org_id);
         let headers = trace_headers(&trace_id);
         let call =
             client.query_with_headers(HANDOFF_AGENT_TYPE, request, self.auth, Some(&headers));
@@ -204,8 +204,8 @@ pub async fn handoff_summary(
             return error::history_unavailable("Chat history is unavailable; please retry");
         }
     };
-    let turns = match source_turns(&row).await {
-        Ok(turns) => turns,
+    let turns = match carried_and_own_turns(&row).await {
+        Ok((carried, own)) => mark_carried(carried).chain(own).collect(),
         Err(resp) => return resp,
     };
     let now = config::utils::time::now_micros();
@@ -219,9 +219,15 @@ pub async fn handoff_summary(
         Ok(turns) => turns,
         Err(e) => return cut_error_response(e),
     };
-    if let Some(changed_at_ms) = withhold_since(&super::settings::org_ai(&org_id).await) {
-        withhold_answers_before(&mut turns, changed_at_ms);
-    }
+    // Fails closed: an unreadable level must never fall back to the Raw default.
+    let ai = match openobserve_core::ai_chat::org_settings(&org_id).await {
+        Ok(ai) => ai,
+        Err(e) => {
+            log::error!("[AI-CHAT] cannot read the AI settings of {org_id}: {e}");
+            return error::history_unavailable("AI settings are unavailable; please retry");
+        }
+    };
+    withhold_before(&mut turns, changed_at_ms(&ai), ai.data_sharing_level);
     let transcript = handoff_transcript(&mut turns, &org_id, HANDOFF_INPUT_CHARS);
     let summary = Summary {
         org_id: &org_id,
@@ -267,11 +273,27 @@ async fn read_request(in_req: axum::extract::Request) -> Result<HandoffSummaryRe
     Ok(req)
 }
 
-/// `Some(since)` when the org's level is tighter than raw: answers not dated after the last
-/// settings change may hold data it no longer allows (`None` inside: the change time is unknown).
-fn withhold_since(ai: &OrgAiSettings) -> Option<Option<f64>> {
-    (ai.data_sharing_level != AiDataSharingLevel::Raw)
-        .then(|| ai.updated_at.map(|micros| micros as f64 / 1000.0))
+/// The AI service's request: the transcript and the org, and it keeps no session, transcript or
+/// reply for this turn.
+fn summary_request(transcript: String, org_id: &str) -> QueryRequest {
+    let mut request = QueryRequest::new(transcript, serde_json::json!({"org_id": org_id}));
+    request.ephemeral = true;
+    request
+}
+
+/// When the org's settings last changed, in the milliseconds turns are dated in.
+fn changed_at_ms(ai: &OrgAiSettings) -> Option<f64> {
+    ai.updated_at.map(|micros| micros as f64 / 1000.0)
+}
+
+// An imported or seeded turn's `created` came from a client, so it never proves the turn is new.
+fn mark_carried(turns: Vec<Value>) -> impl Iterator<Item = Value> {
+    turns.into_iter().map(|mut turn| {
+        if let Some(obj) = turn.as_object_mut() {
+            obj.insert(CARRIED_TURN.into(), Value::Bool(true));
+        }
+        turn
+    })
 }
 
 /// The reply as the user may see it; `None` when nothing is left to copy.
@@ -338,25 +360,33 @@ mod tests {
         assert_eq!(summary_text(&format!("\n {notice}\n")), None);
     }
 
+    // Recorded by o2-enterprise ai::client handoff_summary_request_matches_the_o2_ai_fixture.
+    const HANDOFF_FIXTURE: &str = include_str!("handoff_summary_request.json");
+
     #[test]
-    fn answers_are_withheld_only_below_raw_sharing() {
-        let at = |level, updated_at| OrgAiSettings {
-            data_sharing_level: level,
+    fn the_summary_request_is_the_one_o2_ai_replays() {
+        let fixture: Value = serde_json::from_str(HANDOFF_FIXTURE).unwrap();
+        let body = &fixture["body"];
+        let transcript = body["query"].as_str().unwrap().to_string();
+        let sent = serde_json::to_value(summary_request(transcript, "acme")).unwrap();
+        assert_eq!(&sent, body);
+    }
+
+    #[test]
+    fn the_settings_change_time_is_read_in_milliseconds() {
+        let at = |updated_at| OrgAiSettings {
             updated_at,
             ..OrgAiSettings::default()
         };
-        assert_eq!(
-            withhold_since(&at(AiDataSharingLevel::Raw, Some(5_000))),
-            None
-        );
-        assert_eq!(
-            withhold_since(&at(AiDataSharingLevel::Schema, Some(5_000_000))),
-            Some(Some(5_000.0))
-        );
-        assert_eq!(
-            withhold_since(&at(AiDataSharingLevel::Aggregates, None)),
-            Some(None)
-        );
+        assert_eq!(changed_at_ms(&at(Some(5_000_000))), Some(5_000.0));
+        assert_eq!(changed_at_ms(&at(None)), None);
+    }
+
+    #[test]
+    fn an_imported_turn_is_marked_carried_whatever_it_claims() {
+        let imported = serde_json::json!({"created": 9e15, "o2_carried": false});
+        let marked: Vec<Value> = mark_carried(vec![imported]).collect();
+        assert_eq!(marked[0][CARRIED_TURN], Value::Bool(true));
     }
 
     #[test]

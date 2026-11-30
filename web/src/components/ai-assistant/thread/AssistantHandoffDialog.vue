@@ -67,7 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           t("common.retry")
         }}</OButton>
       </div>
-      <div v-else class="flex flex-col gap-1">
+      <div v-else ref="previewEl" class="flex flex-col gap-1">
         <OText v-if="partial" as="p" variant="meta" data-test="assistant-handoff-partial">{{
           partial
         }}</OText>
@@ -138,6 +138,7 @@ const loading = ref(false);
 const error = ref<I18nText | null>(null);
 const copied = ref(false);
 const copyFailed = ref(false);
+const previewEl = ref<HTMLElement | null>(null);
 // A reply for an earlier open or mode must not land in this one.
 let request = 0;
 let copiedTimer: ReturnType<typeof setTimeout> | null = null;
@@ -221,11 +222,26 @@ async function copy(): Promise<void> {
   if (!text.value) return;
   const ok = await copyToClipboard(text.value, t, { silent: true });
   copyFailed.value = !ok;
-  if (!ok) return;
+  if (!ok) {
+    selectPreview();
+    return;
+  }
   copied.value = true;
   trackAssistant("ai_thread_action", { action: "copy_for_agent", format: mode.value });
   if (copiedTimer) clearTimeout(copiedTimer);
   copiedTimer = setTimeout(() => (copied.value = false), COPIED_MS);
+}
+
+// A blocked clipboard leaves the shortcut: the whole preview is selected for it.
+function selectPreview(): void {
+  const root = previewEl.value;
+  const target = root?.querySelector("code") ?? root?.querySelector("pre");
+  const selection = globalThis.getSelection?.();
+  if (!target || !selection) return;
+  const range = document.createRange();
+  range.selectNodeContents(target);
+  selection.removeAllRanges();
+  selection.addRange(range);
 }
 
 watch(

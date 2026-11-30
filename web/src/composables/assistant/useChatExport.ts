@@ -24,7 +24,7 @@ import { downloadFile } from "@/utils/dom";
 import { formatOrgRange, orgTimeZone } from "@/utils/formatters";
 
 import type { EntryOrigin, Sid } from "./assistantStore.types";
-import { stepsOf, windowsOf } from "./evidence";
+import { stepsOf, windowsOf, type QueryBlockData } from "./evidence";
 import { isHelperChat, rowHints } from "./historyContext";
 import { turnsFromMessages } from "./historyImport";
 import { minuteLabel, prepareTurns, projectRecord, type StoredTurn } from "./record";
@@ -51,6 +51,7 @@ const QUERY_KEYS: readonly (readonly [string, string])[] = [
 const TYPED_QUERY_TOOLS: Readonly<Record<string, readonly [string, readonly string[]]>> = {
   PrometheusQuery: ["promql", ["query", "promql"]],
   PrometheusRangeQuery: ["promql", ["query", "promql"]],
+  PrometheusRangeQueryPost: ["promql", ["query", "promql"]],
   SearchTraces: ["", ["filter", "query", "sql"]],
   GetLatestTraces: ["", ["filter", "query", "sql"]],
 };
@@ -262,9 +263,7 @@ function answerText(
 ): string {
   const blocks = message.contentBlocks ?? [];
   const steps = blocks.filter((block) => block.type === "tool_call");
-  const queries = withQueries
-    ? steps.flatMap((step) => queryFence(String(step.tool ?? ""), step.context) ?? [])
-    : [];
+  const queries = withQueries ? steps.flatMap((step) => queryFence(step) ?? []) : [];
   const lines: string[] = [];
   if (steps.length)
     lines.push(
@@ -290,10 +289,21 @@ function answerText(
   return lines.join("\n\n");
 }
 
-function queryFence(tool: string, context: unknown): string | null {
-  if (!context || typeof context !== "object") return null;
-  const query = stepQuery(tool, context as Record<string, unknown>);
+// The producer's typed query on the result frame wins; else the call's own arguments, decoded.
+function queryFence(step: ContentBlock): string | null {
+  let tool = String(step.tool ?? "").replace(/^o2_/, "");
+  let args = objectOf(step.context);
+  if (typeof args?.tool === "string" && objectOf(args.args)) {
+    tool = args.tool.replace(/^o2_/, "");
+    args = objectOf(args.args);
+  }
+  const produced = step.query?.text ? producedQuery(tool, step.query) : null;
+  const query = produced ?? (args ? stepQuery(tool, args) : null);
   return query ? `\`\`\`${query[0]}\n${query[1]}\n\`\`\`` : null;
+}
+
+function producedQuery(tool: string, query: QueryBlockData): [string, string] {
+  return [TYPED_QUERY_TOOLS[tool]?.[0] === "" ? "" : query.language, query.text.trim()];
 }
 
 function stepQuery(tool: string, args: Record<string, unknown>): [string, string] | null {
@@ -308,7 +318,7 @@ function stepQuery(tool: string, args: Record<string, unknown>): [string, string
   }
   const typed = TYPED_QUERY_TOOLS[tool];
   if (typed) {
-    const text = firstText(args, typed[1]);
+    const text = firstText({ ...args, ...objectOf(args.request_body) }, typed[1]);
     return text ? [typed[0], text] : null;
   }
   for (const [key, language] of QUERY_KEYS) {

@@ -35,5 +35,20 @@
   ],
   ["password='it\\'s secret' ok", "password=[redacted] ok"],
   ["用户token=abc123 ok", "用户token=[redacted] ok"],
-  ["错误Authorization: Bearer abc.def.ghi-123", "错误Authorization: [redacted]"]
+  ["错误Authorization: Bearer abc.def.ghi-123", "错误Authorization: [redacted]"],
+  ["Cookie: sid=9f8e7d6c5b4a; theme=dark", "Cookie: [redacted]"],
+  ["Set-Cookie: sid=9f8e7d6c5b4a; Path=/; HttpOnly", "Set-Cookie: [redacted]"],
+  ["WHERE password = 'it''s s3cret' AND id = 1", "WHERE password = [redacted] AND id = 1"],
+  [
+    "{\"message\":\"{\\\"Authorization\\\":\\\"opaque0paque\\\",\\\"user\\\":\\\"bob\\\"}\"}",
+    "{\"message\":\"{\\\"Authorization\\\":[redacted],\\\"user\\\":\\\"bob\\\"}\"}"
+  ],
+  [
+    "{\"message\":\"{\\\"password\\\":\\\"hunter22\\\",\\\"user\\\":\\\"bob\\\"}\"}",
+    "{\"message\":\"{\\\"password\\\":[redacted],\\\"user\\\":\\\"bob\\\"}\"}"
+  ],
+  [
+    "Authorization: opaque0paque\npassword: hunter22",
+    "Authorization: [redacted]\npassword: [redacted]"
+  ]
 ]

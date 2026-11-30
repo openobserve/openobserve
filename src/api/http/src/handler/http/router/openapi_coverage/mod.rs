@@ -493,6 +493,11 @@ const ALWAYS_FORBIDDEN: &[(&str, &str, &str)] = &[
     ("oss", "DELETE", "/api/{org_id}/settings/logo"),
     ("oss", "POST", "/api/{org_id}/settings/logo/text"),
     ("oss", "DELETE", "/api/{org_id}/settings/logo/text"),
+    (
+        "oss",
+        "POST",
+        "/api/{org_id}/ai/chats/{session_id}/handoff_summary",
+    ),
 ];
 
 /// `Option<Json<T>>` bodies and their schema: leaving the body out works, a JSON `null` is a 422.
