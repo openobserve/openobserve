@@ -514,9 +514,26 @@ export const resolveSeriesOverride = (
   return Object.keys(resolved).length > 0 ? resolved : null;
 };
 
+/** Names saved settings may use for a drawn series: its drawn name, then the one a query-numbered series had. */
+export const seriesSettingNames = (series: any): string[] =>
+  series?._matchName === undefined ? [series?.name] : [series?.name, series._matchName];
+
 /** Override lookups for one render; without overrides every helper returns what the panel settings give. */
-export const createSeriesOverrideLookup = (config: any): SeriesOverrideLookup => {
+export const createSeriesOverrideLookup = (
+  config: any,
+  drawnSeries?: () => readonly any[] | undefined,
+): SeriesOverrideLookup => {
   const active = getSeriesOverrides(config).length > 0;
+  // Callers pass the drawn name; a query-numbered series falls back to the name it had.
+  const resolve = (name: string): ResolvedSeriesOverride | null => {
+    const series = drawnSeries?.()?.find((item: any) => item?.name === name);
+    const names = series ? seriesSettingNames(series) : [name];
+    for (const candidate of names) {
+      const resolved = resolveSeriesOverride(config, candidate);
+      if (resolved) return resolved;
+    }
+    return null;
+  };
   const base: SeriesUnitArgs = {
     unit: config?.unit,
     unitCustom: config?.unit_custom,
@@ -528,7 +545,7 @@ export const createSeriesOverrideLookup = (config: any): SeriesOverrideLookup =>
     const key = String(seriesName);
     let resolved = cache.get(key);
     if (resolved === undefined) {
-      resolved = resolveSeriesOverride(config, key);
+      resolved = resolve(key);
       cache.set(key, resolved);
     }
     return resolved;
@@ -576,7 +593,7 @@ export const applySeriesOverrides = (options: any, panelSchema: any, theme: stri
   const panelType = panelSchema?.type;
   if (!SERIES_OVERRIDE_CHART_TYPES.has(panelType) || panelType === "metric") return;
   if (!Array.isArray(options?.series)) return;
-  const lookup = createSeriesOverrideLookup(panelSchema?.config);
+  const lookup = createSeriesOverrideLookup(panelSchema?.config, () => options.series);
   if (panelType !== "gauge" && panelType !== "pie" && panelType !== "donut") {
     for (const series of options.series) {
       if (isNamedSeries(series)) formatValueLabels(series, lookup);

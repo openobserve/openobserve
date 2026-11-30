@@ -49,6 +49,7 @@ import { isTimeSeries, isTimeStamp } from "./dateTimeUtils";
 import { fitStackedAxisBounds } from "./stackTotals";
 import { mergeBarTrackMax } from "./barTrack";
 import { breakdownValueLabel } from "./sqlProcessData";
+import { createDistinctSeriesColor, getAreaStyleOverride } from "./colorPalette";
 import type { SeriesLimitInfo } from "./panelDiagnostics";
 import { gt } from "@/types/i18n";
 import { addCommasToNumber } from "@/utils/formatters";
@@ -219,6 +220,30 @@ interface QueryChartResult {
   extras?: { seriesLimit?: SeriesLimitInfo };
   options?: { series?: { name?: string }[] };
 }
+
+interface QuerySeriesNames {
+  panelQueryIndex: number;
+  labelled: boolean;
+  names: string[];
+}
+
+const querySeriesKey = (panelQueryIndex: number, name: string) => `${panelQueryIndex}\u0000${name}`;
+
+/** Series of a later, unlabelled query named like an earlier query's; the legend would merge them. */
+const collidingQuerySeries = (results: QuerySeriesNames[]): Set<string> => {
+  const firstQueryOf = new Map<string, number>();
+  const colliding = new Set<string>();
+  for (const { panelQueryIndex, labelled, names } of results) {
+    for (const name of names) {
+      const first = firstQueryOf.get(name);
+      if (first === undefined) firstQueryOf.set(name, panelQueryIndex);
+      else if (first !== panelQueryIndex && !labelled) {
+        colliding.add(querySeriesKey(panelQueryIndex, name));
+      }
+    }
+  }
+  return colliding;
+};
 
 /** One series-cap notice over every run's drawn series; null when no run dropped any. */
 const mergeSeriesLimits = (
@@ -634,10 +659,11 @@ export const convertMultiSQLData = async (
     opt?.options?.series?.some((s: any) => Array.isArray(s.data) && s.data.length > 0),
   );
   if (baseIdx > 0 && options[0]?.options) {
-    options[0] = {
-      ...options[baseIdx],
-      options: { ...options[baseIdx].options, series: options[0].options.series },
-    };
+    // The frame keeps its own object: its tooltip formatters read the drawn series through it.
+    const frame = options[baseIdx].options;
+    options[baseIdx] = { ...options[baseIdx], options: { ...frame } };
+    frame.series = options[0].options.series;
+    options[0] = { ...options[baseIdx], options: frame };
   }
   if (mergedSeriesLimit && options[0]) {
     options[0].extras = { ...options[0].extras, ...mergedSeriesLimit };
@@ -729,17 +755,87 @@ export const convertMultiSQLData = async (
           }
         : {};
 
+    const resultQueryIndex = (i: number) => metadata?.queries?.[i]?.panelQueryIndex ?? i;
+    const resultSeries = (i: number) =>
+      (options[i]?.options?.series ?? []).filter((it: any) => !isAnnotationSeries(it));
+    const baseName = (it: any, i: number) =>
+      buildLabeledName(
+        it.name,
+        panelSchema.queries[resultQueryIndex(i)]?.config,
+        resultQueryIndex(i),
+      );
+    const colliding = collidingQuerySeries(
+      options.map((_: unknown, i: number) => ({
+        panelQueryIndex: resultQueryIndex(i),
+        labelled: !!panelSchema.queries[resultQueryIndex(i)]?.config?.query_label,
+        names: resultSeries(i).map((it: any) => baseName(it, i)),
+      })),
+    );
+    const isColliding = (it: any, i: number) =>
+      colliding.has(querySeriesKey(resultQueryIndex(i), baseName(it, i)));
+    const queryName = (it: any, i: number) =>
+      gt("dashboard.utils.querySeriesName", {
+        name: baseName(it, i),
+        index: (panelSchema.panelQueryIndexes?.[resultQueryIndex(i)] ?? resultQueryIndex(i)) + 1,
+      });
+    const withPeriod = (name: string, i: number) => {
+      const periodAsStr = metadata?.queries?.[i]?.timeRangeGap?.periodAsStr || "";
+      return periodAsStr ? `${name} (${periodAsStr})` : name;
+    };
+    const mappedNames = new Set(
+      (panelSchema?.config?.color?.colorBySeries ?? [])
+        .filter((mapping: any) => mapping?.color)
+        .map((mapping: any) => mapping.value),
+    );
+    const isRecoloured = (it: any, i: number) =>
+      isColliding(it, i) &&
+      ![queryName(it, i), baseName(it, i)].some((name) => mappedNames.has(withPeriod(name, i)));
+    // Time-shifted twins carry the same name, so they take the same colour.
+    const queryColor = createDistinctSeriesColor(
+      options.flatMap((_: unknown, i: number) =>
+        resultSeries(i)
+          .filter((it: any) => isRecoloured(it, i))
+          .map((it: any) => queryName(it, i)),
+      ),
+      panelSchema?.config?.color,
+      store.state.theme,
+      options.flatMap((_: unknown, i: number) =>
+        resultSeries(i)
+          .filter((it: any) => !isRecoloured(it, i) && typeof it.color === "string")
+          .map((it: any) => it.color),
+      ),
+    );
+    const labelSeries = (it: any, i: number) => {
+      if (!isColliding(it, i)) return { name: withPeriod(baseName(it, i), i) };
+      const name = queryName(it, i);
+      const color = isRecoloured(it, i) ? queryColor(name) : undefined;
+      return {
+        name: withPeriod(name, i),
+        // Saved colours, overrides and drilldowns still match the name it had before its query number.
+        _matchName: withPeriod(baseName(it, i), i),
+        ...(color && {
+          color,
+          ...getAreaStyleOverride(
+            chartType,
+            it.areaStyle,
+            color,
+            name,
+            store.state.theme,
+            panelSchema?.config,
+          ),
+        }),
+      };
+    };
+
     // Label Q1 series
     if (options[0].options.series) {
       const pIdx0 = metadata?.queries?.[0]?.panelQueryIndex ?? 0;
-      const q1Config = panelSchema.queries[pIdx0]?.config;
-      const q1Period = metadata?.queries[0]?.timeRangeGap?.periodAsStr || "";
 
       options[0].options.series = options[0].options.series.map((it: any) => {
         if (isAnnotationSeries(it)) return it;
         return {
           ...it,
-          name: buildLabeledName(it.name, q1Config, pIdx0, q1Period),
+          ...labelSeries(it, 0),
           _queryIndex: 0,
           _panelQueryIndex: pIdx0,
           _seriesRole: seriesRoleAt(0),
@@ -752,8 +848,6 @@ export const convertMultiSQLData = async (
     for (let i = 1; i < options.length; i++) {
       if (options[i]?.options?.series) {
         const panelQueryIndex = metadata?.queries?.[i]?.panelQueryIndex ?? i;
-        const qConfig = panelSchema.queries[panelQueryIndex]?.config;
-        const periodAsStr = metadata?.queries[i]?.timeRangeGap?.periodAsStr || "";
 
         options[0].options.series = [
           ...options[0].options.series,
@@ -761,7 +855,7 @@ export const convertMultiSQLData = async (
             if (isAnnotationSeries(it)) return it;
             return {
               ...it,
-              name: buildLabeledName(it.name, qConfig, panelQueryIndex, periodAsStr),
+              ...labelSeries(it, i),
               _queryIndex: i,
               _panelQueryIndex: panelQueryIndex,
               _seriesRole: seriesRoleAt(i),

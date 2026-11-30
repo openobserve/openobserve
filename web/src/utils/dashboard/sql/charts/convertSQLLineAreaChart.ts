@@ -90,7 +90,7 @@ export function applyLineAreaScatterBarChart(ctx: SQLContext): void {
     panelSchema.type !== "area" &&
     panelSchema.type !== "bar"
   ) {
-    const seriesOverrides = createSeriesOverrideLookup(panelSchema?.config);
+    const seriesOverrides = createSeriesOverrideLookup(panelSchema?.config, () => options.series);
     options.tooltip.formatter = function (name: any) {
       try {
         // show tooltip for hovered panel only for other we only need axis so just return empty string
