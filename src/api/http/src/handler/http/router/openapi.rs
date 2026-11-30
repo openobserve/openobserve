@@ -1773,8 +1773,8 @@ impl Modify for SecurityAddon {
     }
 }
 
-/// The document Swagger and the rate-limit module list serve; no cipher key operation unless
-/// enabled.
+/// The document Swagger, the MCP tool registry and the rate-limit module list serve; no cipher
+/// key operation unless enabled.
 pub fn served_openapi() -> utoipa::openapi::OpenApi {
     let doc = ApiDoc::openapi();
     if status::startup_cipher_keys_enabled() {
