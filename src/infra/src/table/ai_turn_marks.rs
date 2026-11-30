@@ -17,10 +17,10 @@
 
 use std::collections::HashMap;
 
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set, TransactionTrait};
 
 pub use super::entity::ai_turn_marks::Model;
-use super::{entity::ai_turn_marks::*, fit};
+use super::{ai_chat_user_versions as user_versions, entity::ai_turn_marks::*, fit};
 use crate::{
     db::{get_orm_client_ro, get_orm_client_rw},
     errors,
@@ -50,12 +50,12 @@ fn db_err(e: impl ToString) -> errors::Error {
     errors::DbError::SeaORMError(e.to_string()).into()
 }
 
-/// Stores `mark` and returns its id.
+/// Stores `mark` and returns its id; a seen or answered mark bumps the owner's list version.
 pub async fn insert(mark: &NewMark<'_>, now: i64) -> Result<String, errors::Error> {
     insert_with(get_orm_client_rw().await, mark, now).await
 }
 
-pub async fn insert_with<C: ConnectionTrait>(
+pub async fn insert_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     mark: &NewMark<'_>,
     now: i64,
@@ -71,10 +71,15 @@ pub async fn insert_with<C: ConnectionTrait>(
         expires_at: Set(mark.expires_at),
         created_at: Set(now),
     };
+    let txn = conn.begin().await.map_err(db_err)?;
     Entity::insert(record)
-        .exec_without_returning(conn)
+        .exec_without_returning(&txn)
         .await
         .map_err(db_err)?;
+    if matches!(mark.kind, KIND_SEEN | KIND_ANSWERED) {
+        user_versions::bump_for_session_with(&txn, mark.org_id, mark.session_id, now).await?;
+    }
+    txn.commit().await.map_err(db_err)?;
     Ok(id)
 }
 
@@ -316,8 +321,14 @@ mod tests {
     async fn db() -> DatabaseConnection {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         let backend = db.get_database_backend();
-        let stmt = Schema::new(backend).create_table_from_entity(Entity);
-        db.execute(backend.build(&stmt)).await.unwrap();
+        let schema = Schema::new(backend);
+        for stmt in [
+            schema.create_table_from_entity(Entity),
+            schema.create_table_from_entity(crate::table::entity::ai_chat_sessions::Entity),
+            schema.create_table_from_entity(crate::table::entity::ai_chat_user_versions::Entity),
+        ] {
+            db.execute(backend.build(&stmt)).await.unwrap();
+        }
         db
     }
 
@@ -392,5 +403,36 @@ mod tests {
                 .await
                 .unwrap();
         assert!(someone_else.is_empty());
+    }
+
+    #[tokio::test]
+    async fn only_seen_and_answered_marks_bump_the_chat_owner() {
+        for db in
+            crate::table::ai_chat_user_versions::ai_chat_dbs_for_test("ai_turn_marks_bump").await
+        {
+            crate::table::ai_chat_sessions::get_or_create_with(
+                &db, "o", "s", "u", "a@x", "o2-ai", 1,
+            )
+            .await
+            .unwrap();
+            let start = crate::table::ai_chat_user_versions::get_with(&db, "o", "u")
+                .await
+                .unwrap();
+            for (kind, by) in [
+                (KIND_TURN, 0),
+                (KIND_CONFIRMATION, 0),
+                (KIND_SEEN, 1),
+                (KIND_ANSWERED, 2),
+            ] {
+                insert_with(&db, &mark(kind, None), 2).await.unwrap();
+                assert_eq!(
+                    crate::table::ai_chat_user_versions::get_with(&db, "o", "u")
+                        .await
+                        .unwrap(),
+                    start + by,
+                    "{kind}"
+                );
+            }
+        }
     }
 }

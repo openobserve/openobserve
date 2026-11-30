@@ -17,11 +17,15 @@
 
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    QueryTrait, Set, SqlErr, TransactionTrait, sea_query::Expr,
+    QueryTrait, Set, TransactionTrait,
+    sea_query::{Expr, OnConflict},
 };
 
 pub use super::entity::ai_chat_turns::Model;
-use super::entity::{ai_chat_sessions, ai_chat_turns::*};
+use super::{
+    ai_chat_user_versions as user_versions,
+    entity::{ai_chat_sessions, ai_chat_turns::*},
+};
 use crate::{
     db::{get_orm_client_ro, get_orm_client_rw},
     errors,
@@ -73,7 +77,7 @@ pub async fn admit(
     .await
 }
 
-pub async fn admit_with<C: ConnectionTrait>(
+pub async fn admit_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
     session_id: &str,
@@ -97,22 +101,29 @@ pub async fn admit_with<C: ConnectionTrait>(
         agent_type: Set(None),
         handoff_from: Set(None),
     };
-    let admission = match Entity::insert(record).exec(conn).await {
-        Ok(_) => Admission::Admitted,
-        Err(e) => match e.sql_err() {
-            Some(SqlErr::UniqueConstraintViolation(_)) => {
-                if retry_failed_with(conn, org_id, session_id, turn_id, start_seq, now).await? {
-                    Admission::Retried
-                } else {
-                    Admission::AlreadySubmitted
-                }
-            }
-            _ => return Err(db_err(e)),
-        },
+    let txn = conn.begin().await.map_err(db_err)?;
+    // A conflict must not abort the transaction, so it is detected by the row count.
+    let inserted = Entity::insert(record)
+        .on_conflict(
+            OnConflict::columns([Column::OrgId, Column::SessionId, Column::TurnId])
+                .do_nothing()
+                .to_owned(),
+        )
+        .exec_without_returning(&txn)
+        .await
+        .map_err(db_err)?;
+    let admission = if inserted > 0 {
+        Admission::Admitted
+    } else if retry_failed_with(&txn, org_id, session_id, turn_id, start_seq, now).await? {
+        Admission::Retried
+    } else {
+        Admission::AlreadySubmitted
     };
     if admission != Admission::AlreadySubmitted {
-        interrupt_others_with(conn, org_id, session_id, turn_id, now).await?;
+        interrupt_others_with(&txn, org_id, session_id, turn_id, now).await?;
+        user_versions::bump_for_session_with(&txn, org_id, session_id, now).await?;
     }
+    txn.commit().await.map_err(db_err)?;
     Ok(admission)
 }
 
@@ -279,7 +290,7 @@ pub async fn finish(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub async fn finish_with<C: ConnectionTrait>(
+pub async fn finish_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
     session_id: &str,
@@ -301,15 +312,21 @@ pub async fn finish_with<C: ConnectionTrait>(
     if let Some(start_seq) = start_seq {
         update = update.col_expr(Column::StartSeq, Expr::value(Some(start_seq)));
     }
+    let txn = conn.begin().await.map_err(db_err)?;
     let result = update
         .filter(Column::OrgId.eq(org_id))
         .filter(Column::SessionId.eq(session_id))
         .filter(Column::TurnId.eq(turn_id))
         .filter(Column::Status.eq(TURN_RUNNING))
-        .exec(conn)
+        .exec(&txn)
         .await
         .map_err(db_err)?;
-    Ok(result.rows_affected == 1)
+    let finished = result.rows_affected == 1;
+    if finished {
+        user_versions::bump_for_session_with(&txn, org_id, session_id, now).await?;
+    }
+    txn.commit().await.map_err(db_err)?;
+    Ok(finished)
 }
 
 /// One turn record by its key, from the primary so a just-admitted turn is seen.
@@ -582,6 +599,7 @@ mod tests {
         for stmt in [
             schema.create_table_from_entity(Entity),
             schema.create_table_from_entity(ai_chat_sessions::Entity),
+            schema.create_table_from_entity(crate::table::entity::ai_chat_user_versions::Entity),
         ] {
             db.execute(backend.build(&stmt)).await.unwrap();
         }
@@ -987,5 +1005,51 @@ mod tests {
         let kept = decisions_of(&record(&db, "t2").await);
         assert_eq!(kept.len(), 3, "{kept:?}");
         assert!(kept.contains(&second) && kept.contains(&third));
+    }
+
+    #[tokio::test]
+    async fn admitting_and_finishing_a_turn_bump_the_owner_and_a_resubmission_does_not() {
+        for db in
+            crate::table::ai_chat_user_versions::ai_chat_dbs_for_test("ai_chat_turns_bump").await
+        {
+            crate::table::ai_chat_sessions::get_or_create_with(
+                &db, ORG, SID, "u", "a@x", "o2-ai", 1,
+            )
+            .await
+            .unwrap();
+            let version = || async {
+                crate::table::ai_chat_user_versions::get_with(&db, ORG, "u")
+                    .await
+                    .unwrap()
+            };
+            let created = version().await;
+            assert_eq!(
+                admit_with(&db, ORG, SID, "t1", 0, 2).await.unwrap(),
+                Admission::Admitted
+            );
+            assert_eq!(version().await, created + 1, "an admitted turn");
+            assert_eq!(
+                admit_with(&db, ORG, SID, "t1", 0, 3).await.unwrap(),
+                Admission::AlreadySubmitted
+            );
+            assert_eq!(version().await, created + 1, "a resubmitted running turn");
+            assert!(
+                finish_with(&db, ORG, SID, "t1", TURN_FAILED, None, None, None, 4)
+                    .await
+                    .unwrap()
+            );
+            assert_eq!(version().await, created + 2, "a finished turn");
+            assert!(
+                !finish_with(&db, ORG, SID, "t1", TURN_FAILED, None, None, None, 5)
+                    .await
+                    .unwrap()
+            );
+            assert_eq!(version().await, created + 2, "a turn no longer running");
+            assert_eq!(
+                admit_with(&db, ORG, SID, "t1", 0, 6).await.unwrap(),
+                Admission::Retried
+            );
+            assert_eq!(version().await, created + 3, "a retried failed turn");
+        }
     }
 }

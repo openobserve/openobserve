@@ -16,12 +16,13 @@
 //! Service layer for `ai_approvals`: approval cards and decisions every replica reads.
 
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Set,
+    ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    Set, TransactionTrait,
     sea_query::{Expr, OnConflict},
 };
 
 pub use super::entity::ai_approvals::Model;
-use super::{entity::ai_approvals::*, fit};
+use super::{ai_chat_user_versions as user_versions, entity::ai_approvals::*, fit};
 use crate::{
     db::{get_orm_client_ro, get_orm_client_rw},
     errors,
@@ -58,12 +59,37 @@ fn db_err(e: impl ToString) -> errors::Error {
     errors::DbError::SeaORMError(e.to_string()).into()
 }
 
+/// Bumps the version of the owner of card `id`'s chat when the write `changed` it, then commits.
+async fn commit_bumping_card(
+    txn: sea_orm::DatabaseTransaction,
+    (org_id, id): (&str, &str),
+    changed: bool,
+    now: i64,
+) -> Result<bool, errors::Error> {
+    if changed {
+        let session_id: Option<String> = Entity::find()
+            .select_only()
+            .column(Column::SessionId)
+            .filter(Column::OrgId.eq(org_id))
+            .filter(Column::Id.eq(id))
+            .into_tuple()
+            .one(&txn)
+            .await
+            .map_err(db_err)?;
+        if let Some(session_id) = session_id {
+            user_versions::bump_for_session_with(&txn, org_id, &session_id, now).await?;
+        }
+    }
+    txn.commit().await.map_err(db_err)?;
+    Ok(changed)
+}
+
 /// Stores `approval` as pending; `false` when its id exists, which is never overwritten.
 pub async fn insert_pending(approval: &NewApproval<'_>, now: i64) -> Result<bool, errors::Error> {
     insert_pending_with(get_orm_client_rw().await, approval, now).await
 }
 
-pub async fn insert_pending_with<C: ConnectionTrait>(
+pub async fn insert_pending_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     approval: &NewApproval<'_>,
     now: i64,
@@ -82,12 +108,19 @@ pub async fn insert_pending_with<C: ConnectionTrait>(
         created_at: Set(now),
         decided_at: Set(None),
     };
+    let txn = conn.begin().await.map_err(db_err)?;
     let inserted = Entity::insert(record)
         .on_conflict(OnConflict::column(Column::Id).do_nothing().to_owned())
-        .exec_without_returning(conn)
+        .exec_without_returning(&txn)
         .await
-        .map_err(db_err)?;
-    Ok(inserted > 0)
+        .map_err(db_err)?
+        > 0;
+    if inserted {
+        let session_id = fit(approval.session_id, 64);
+        user_versions::bump_for_session_with(&txn, approval.org_id, &session_id, now).await?;
+    }
+    txn.commit().await.map_err(db_err)?;
+    Ok(inserted)
 }
 
 /// Records `decision` on the org's pending card `id`; `false` when it was already decided.
@@ -100,13 +133,14 @@ pub async fn decide(
     decide_with(get_orm_client_rw().await, org_id, id, decision, now).await
 }
 
-pub async fn decide_with<C: ConnectionTrait>(
+pub async fn decide_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
     id: &str,
     decision: &Decision<'_>,
     now: i64,
 ) -> Result<bool, errors::Error> {
+    let txn = conn.begin().await.map_err(db_err)?;
     let result = Entity::update_many()
         .col_expr(Column::Status, Expr::value(decision.status))
         .col_expr(
@@ -118,10 +152,10 @@ pub async fn decide_with<C: ConnectionTrait>(
         .filter(Column::OrgId.eq(org_id))
         .filter(Column::Id.eq(id))
         .filter(Column::Status.eq(STATUS_PENDING))
-        .exec(conn)
+        .exec(&txn)
         .await
         .map_err(db_err)?;
-    Ok(result.rows_affected == 1)
+    commit_bumping_card(txn, (org_id, id), result.rows_affected == 1, now).await
 }
 
 /// Replaces the stored resolution of a card already decided as `decision.status`, never its status.
@@ -133,22 +167,24 @@ pub async fn amend_resolution(
     amend_resolution_with(get_orm_client_rw().await, org_id, id, decision).await
 }
 
-pub async fn amend_resolution_with<C: ConnectionTrait>(
+pub async fn amend_resolution_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
     id: &str,
     decision: &Decision<'_>,
 ) -> Result<bool, errors::Error> {
+    let txn = conn.begin().await.map_err(db_err)?;
     let result = Entity::update_many()
         .col_expr(Column::Resolved, Expr::value(decision.resolved))
         .filter(Column::OrgId.eq(org_id))
         .filter(Column::Id.eq(id))
         .filter(Column::Status.eq(decision.status))
         .filter(Column::Status.ne(STATUS_PENDING))
-        .exec(conn)
+        .exec(&txn)
         .await
         .map_err(db_err)?;
-    Ok(result.rows_affected == 1)
+    let now = config::utils::time::now_micros();
+    commit_bumping_card(txn, (org_id, id), result.rows_affected == 1, now).await
 }
 
 /// Moves a pending card's expiry (microseconds) and stored frame to what o2-ai extended it to.
@@ -161,23 +197,25 @@ pub async fn extend(
     extend_with(get_orm_client_rw().await, org_id, id, expires_at, card).await
 }
 
-pub async fn extend_with<C: ConnectionTrait>(
+pub async fn extend_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
     id: &str,
     expires_at: i64,
     card: &str,
 ) -> Result<bool, errors::Error> {
+    let txn = conn.begin().await.map_err(db_err)?;
     let result = Entity::update_many()
         .col_expr(Column::ExpiresAt, Expr::value(expires_at))
         .col_expr(Column::Card, Expr::value(card))
         .filter(Column::OrgId.eq(org_id))
         .filter(Column::Id.eq(id))
         .filter(Column::Status.eq(STATUS_PENDING))
-        .exec(conn)
+        .exec(&txn)
         .await
         .map_err(db_err)?;
-    Ok(result.rows_affected == 1)
+    let now = config::utils::time::now_micros();
+    commit_bumping_card(txn, (org_id, id), result.rows_affected == 1, now).await
 }
 
 /// The org's card `id`, decided or not.
@@ -304,8 +342,14 @@ mod tests {
     async fn db() -> DatabaseConnection {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         let backend = db.get_database_backend();
-        let stmt = Schema::new(backend).create_table_from_entity(Entity);
-        db.execute(backend.build(&stmt)).await.unwrap();
+        let schema = Schema::new(backend);
+        for stmt in [
+            schema.create_table_from_entity(Entity),
+            schema.create_table_from_entity(crate::table::entity::ai_chat_sessions::Entity),
+            schema.create_table_from_entity(crate::table::entity::ai_chat_user_versions::Entity),
+        ] {
+            db.execute(backend.build(&stmt)).await.unwrap();
+        }
         db
     }
 
@@ -449,5 +493,51 @@ mod tests {
         );
         purge_with(&db, later + RETENTION_MICROS + 1).await.unwrap();
         assert!(get_with(&db, ORG, "apr_1").await.unwrap().is_none());
+    }
+
+    async fn version(db: &DatabaseConnection) -> i64 {
+        crate::table::ai_chat_user_versions::get_with(db, ORG, "u")
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn raising_deciding_amending_and_extending_a_card_bump_the_chat_owner() {
+        for db in
+            crate::table::ai_chat_user_versions::ai_chat_dbs_for_test("ai_approvals_bump").await
+        {
+            crate::table::ai_chat_sessions::get_or_create_with(
+                &db, ORG, SESSION, "u", "a@x", "o2-ai", 1,
+            )
+            .await
+            .unwrap();
+            let start = version(&db).await;
+            assert!(insert_pending_with(&db, &card("apr_1"), NOW).await.unwrap());
+            assert_eq!(version(&db).await, start + 1, "a raised card");
+            assert!(!insert_pending_with(&db, &card("apr_1"), NOW).await.unwrap());
+            assert_eq!(version(&db).await, start + 1, "the same card again");
+            assert!(
+                extend_with(&db, ORG, "apr_1", NOW + 10, "{}")
+                    .await
+                    .unwrap()
+            );
+            assert_eq!(version(&db).await, start + 2, "an extended card");
+            assert!(decide_with(&db, ORG, "apr_1", &APPROVE, NOW).await.unwrap());
+            assert_eq!(version(&db).await, start + 3, "a decided card");
+            assert!(!decide_with(&db, ORG, "apr_1", &APPROVE, NOW).await.unwrap());
+            assert_eq!(version(&db).await, start + 3, "a card already decided");
+            assert!(
+                amend_resolution_with(&db, ORG, "apr_1", &APPROVE)
+                    .await
+                    .unwrap()
+            );
+            assert_eq!(version(&db).await, start + 4, "an amended resolution");
+            assert!(
+                !extend_with(&db, ORG, "apr_1", NOW + 20, "{}")
+                    .await
+                    .unwrap()
+            );
+            assert_eq!(version(&db).await, start + 4, "extending a decided card");
+        }
     }
 }
