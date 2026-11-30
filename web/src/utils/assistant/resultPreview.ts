@@ -49,8 +49,10 @@ const PREVIEW_SECRET_KEY = /webhook|passcode|access[-_]?key/i;
 
 // A credential under a key: a JSON string, a string inside one, or a list, each to its unescaped end.
 const PREVIEW_SECRET_SHAPES: readonly RegExp[] = [
+  // A plain cookie header holds every cookie to its line end, not only the first.
+  /((?:set-)?cookie\s*:\s*)[^\r\n"'\\[]+/gi,
   new RegExp(
-    String.raw`((?:authorization|cookie|private[-_]?key|passcode|access[-_]?key|credential|passw(?:or)?d|pwd|secret|token|api[-_]?key)[a-z0-9_.-]{0,64}\\?["']?\s*[:=]\s*)` +
+    String.raw`((?:authorization|cookie|private[-_]?key|passcode|access[-_]?key|credential|passw(?:or)?d|pwd|secret|token|api[-_]?key|webhook)[a-z0-9_.-]{0,64}\\?["']?\s*[:=]\s*)` +
       String.raw`(?:\\"(?:[^\\"]|\\[^"\\]|\\\\(?:[^\\]|\\[\s\S]))*(?:\\")?` +
       String.raw`|"(?:[^"\\]|\\[\s\S])*"?|'(?:[^'\\]|\\[\s\S])*'?` +
       String.raw`|\[(?:[^\]"\\]|"(?:[^"\\]|\\[\s\S])*"?` +
@@ -59,7 +61,7 @@ const PREVIEW_SECRET_SHAPES: readonly RegExp[] = [
     "gi",
   ),
   // A JWT the scan cut before its last segment is still a JWT.
-  /()\beyJ[a-z0-9_-]{8,}(?:\.[a-z0-9_-]*){0,2}$/i,
+  /()(?<![A-Za-z0-9_-])eyJ[a-z0-9_-]{8,}(?:\.[a-z0-9_-]*){0,2}$/i,
 ];
 
 // A signed URL's query parameter, whose name and separators may be percent-encoded.
@@ -288,7 +290,7 @@ function redactPreviewText(key: string, text: string): string {
   );
 }
 
-function maskSignedParams(text: string): string {
+export function maskSignedParams(text: string): string {
   let out = "";
   let at = 0;
   for (const param of text.matchAll(SIGNED_PARAM)) {
