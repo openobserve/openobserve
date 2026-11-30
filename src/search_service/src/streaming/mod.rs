@@ -1329,7 +1329,7 @@ fn compute_vrl_responses(
                 let transformed: Vec<json::Value> = query_hits
                     .into_iter()
                     .filter_map(|hit| {
-                        let (ret_val, err) = transform::apply_vrl_fn_checked(
+                        let (ret_val, err) = transform::apply_vrl_row_checked(
                             &mut runtime,
                             &VRLResultResolver {
                                 program: program.program.clone(),

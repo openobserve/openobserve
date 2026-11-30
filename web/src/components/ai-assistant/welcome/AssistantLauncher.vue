@@ -214,7 +214,6 @@ import AssistantChipTray, {
   useChipCollapse,
 } from "@/components/ai-assistant/context/AssistantChipTray.vue";
 import AssistantHiddenChipRow from "@/components/ai-assistant/context/AssistantHiddenChipRow.vue";
-import { useComposerWidth } from "@/components/ai-assistant/composer/useComposerWidth";
 import AssistantContextChip from "@/components/ai-assistant/context/AssistantContextChip.vue";
 import AssistantMentionMenu, {
   type MentionOption,
@@ -251,7 +250,11 @@ import {
   type NoticeAction,
 } from "@/components/ai-assistant/composer/composerNotice";
 import AssistantComposerFrame from "@/components/ai-assistant/composer/AssistantComposerFrame.vue";
-import { announceComposer, composerUi } from "@/components/ai-assistant/composer/composerUi";
+import {
+  announceComposer,
+  composerUi,
+  useComposerWidth,
+} from "@/components/ai-assistant/composer/composerUi";
 import AssistantComposerPlusMenu, {
   type ComposerPlusAction,
 } from "@/components/ai-assistant/composer/AssistantComposerPlusMenu.vue";
@@ -637,8 +640,12 @@ defineExpose({
   /** Focus on arrival; skipped when the field is gated or the user is elsewhere. */
   focusAsk: () => focusWhenReady(() => input.value?.textarea),
   /** Puts an example prompt in the field, with the agent it is for when that one can answer, and focuses it. */
-  fill: (prompt: string, forAgent?: AgentId) => {
+  fill: (prompt: string, forAgent?: AgentId, chips: ContextChip[] = []) => {
     text.value = prompt;
+    // A chip with the same id is replaced, so a second fill carries its latest content.
+    const ids = new Set(chips.map((chip) => chip.id));
+    if (chips.length)
+      mentionChips.value = [...mentionChips.value.filter((held) => !ids.has(held.id)), ...chips];
     const usable = capability.value.agents?.some((row) => row.id === forAgent && row.available);
     if (forAgent && usable && !props.fixedAgent) agent.value = forAgent;
     void nextTick(() => input.value?.textarea?.focus());

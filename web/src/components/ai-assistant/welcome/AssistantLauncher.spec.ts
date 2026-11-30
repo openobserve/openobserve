@@ -24,11 +24,10 @@ import { requestOverviewFocus } from "@/composables/goto/goToRequests";
 import type { CapabilityAgent, GateCode, Starter } from "@/composables/assistant";
 import { raw } from "@/types/i18n";
 
-import { fakeAssistant, fakeRouter, fakeVuex } from "../__tests__/fakeAssistant";
+import { fakeAssistant, fakeRouter, fakeVuex, fakeVoiceEngine } from "../__tests__/fakeAssistant";
 import AssistantComposerPlusMenu, {
   type ComposerPlusAction,
 } from "../composer/AssistantComposerPlusMenu.vue";
-import { fakeVoiceEngine } from "../__tests__/fakeVoice";
 import { resetVoiceForTests, setVoiceOptIn } from "../composer/useAssistantVoice";
 import AssistantLauncher, { launcherState } from "./AssistantLauncher.vue";
 import AssistantLauncherAgent from "./AssistantLauncherAgent.vue";
@@ -223,6 +222,28 @@ describe("AssistantLauncher", () => {
     expect((input(wrapper).element as HTMLTextAreaElement).value).toBe("Help me write a query");
     expect(document.activeElement).toBe(input(wrapper).element);
     expect(open).not.toHaveBeenCalled();
+  });
+
+  it("replaces a filled chip that has the same id, so the ask carries its latest content", async () => {
+    const { wrapper } = setupOn({});
+    await flushPromises();
+    const chip = (data: string) => ({
+      id: "starter-pack-digest",
+      kind: "pasted_text" as const,
+      label: raw("Starter packs for your data"),
+      data,
+      sizeBytes: data.length,
+      provenance: "attach" as const,
+      sent: "serialized" as const,
+    });
+    const vm = wrapper.vm as unknown as {
+      fill(prompt: string, agent?: string, chips?: unknown[]): void;
+    };
+    vm.fill("Which packs fit?", undefined, [chip("old")]);
+    vm.fill("Which packs fit?", undefined, [chip("new")]);
+    await flushPromises();
+    await input(wrapper).trigger("keydown", { key: "Enter" });
+    expect(open.mock.calls[0][0].payload.chips).toEqual([chip("new")]);
   });
 
   it("picks the agent an example is for along with its prompt, when that agent can answer", async () => {

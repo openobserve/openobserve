@@ -59,17 +59,17 @@ const TEST_INTERVAL: Duration = Duration::from_secs(10);
 const UNREACHABLE_RECHECK: Duration = Duration::from_secs(5);
 // Stands in for the id segment of a route; resolution never reads it.
 const PROBE_ID: &str = "00000000-0000-0000-0000-000000000000";
-const UNREACHABLE: &str = "O2 Assistant did not answer its health check";
-const NOT_READY: &str = "O2 Assistant answered its health check but is not ready";
-const CHAT_UNREACHABLE: &str = "O2 Assistant did not answer a chat request";
-const ROUND_TRIP_FAILED: &str = "O2 Assistant answered its health check but not a request";
-const ROUND_TRIP_REFUSED: &str = "O2 Assistant refused the credentials of this request";
-const ROUND_TRIP_REJECTED: &str = "O2 Assistant rejected this request";
+const UNREACHABLE: &str = "Autobot did not answer its health check";
+const NOT_READY: &str = "Autobot answered its health check but is not ready";
+const CHAT_UNREACHABLE: &str = "Autobot did not answer a chat request";
+const ROUND_TRIP_FAILED: &str = "Autobot answered its health check but not a request";
+const ROUND_TRIP_REFUSED: &str = "Autobot refused the credentials of this request";
+const ROUND_TRIP_REJECTED: &str = "Autobot rejected this request";
 const TURN_VERSIONS_CAPABILITY: &str = "turn_versions";
 const IMAGE_INPUT_CAPABILITY: &str = "image_input";
 const WRITE_APPROVALS_CAPABILITY: &str = "write_approvals";
-const SERVER_REFUSED: &str = "O2 Assistant refused this server's internal secret";
-const NOT_CONFIGURED: &str = "O2 Assistant is not configured on this server";
+const SERVER_REFUSED: &str = "Autobot refused this server's internal secret";
+const NOT_CONFIGURED: &str = "Autobot is not configured on this server";
 // An older o2-ai lists the judge; it only scores answers and nobody talks to it.
 const JUDGE_AGENT_TYPE: &str = "o2-ai-judge";
 
@@ -580,7 +580,7 @@ impl Settings {
     context_path = "/api",
     tag = "AI",
     operation_id = "GetAiCapabilities",
-    summary = "What the caller may do with the assistant",
+    summary = "What the caller may do with Autobot",
     description = "Every org member may read it. `can_*` are the caller's permissions on the \
                    routes they describe (chat, approve an action, share, read a share), \
                    evaluated by the same permission check those routes use. `health` comes \
@@ -644,7 +644,7 @@ pub async fn get_capabilities(
     context_path = "/api",
     tag = "AI",
     operation_id = "TestAiCapabilities",
-    summary = "Check that the assistant answers",
+    summary = "Check that Autobot answers",
     description = "Org admins and root only. Runs o2-ai's health check and one discovery round \
                    trip, bypassing the health cache and refreshing it. Creates no chat and \
                    spends no credit. At most one test per organization and one per user every \
@@ -664,7 +664,7 @@ pub async fn test_capabilities(
     headers: HeaderMap,
 ) -> Response {
     if !is_org_admin(&org_id, &user_email.user_id).await {
-        return error::permission_denied("Only organization administrators can test the assistant");
+        return error::permission_denied("Only organization administrators can test Autobot");
     }
     let admitted = admit_test(
         &mut LAST_TEST.lock().unwrap(),
@@ -675,7 +675,7 @@ pub async fn test_capabilities(
     if let Err(wait) = admitted {
         return AiErrorEnvelope::new(
             AiErrorCode::RateLimited,
-            "The assistant was tested moments ago; please wait",
+            "Autobot was tested moments ago; please wait",
         )
         .retry_after(Some(wait.as_secs().max(1)))
         .into_response();
@@ -1317,22 +1317,25 @@ mod tests {
 
     #[tokio::test]
     async fn the_probe_matches_the_shared_fixture_of_each_role() {
-        let dir = concat!(
+        let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../web/src/composables/assistant/__fixtures__/capabilities"
+            "/../../../web/src/composables/assistant/__fixtures__/capabilities.roles.json"
         );
+        let raw = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let all: Value = serde_json::from_str(&raw).unwrap();
         for (role, name) in Role::ALL {
-            let path = format!("{dir}/{name}.json");
-            let raw = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-            let fixture: Value = serde_json::from_str(&raw).unwrap();
+            let fixture = all
+                .get(name)
+                .unwrap_or_else(|| panic!("{path}: missing role {name}"))
+                .clone();
             let mut probed = probe(role).await;
             for key in HISTORY_FLAGS {
                 if fixture.get(key).is_none() {
-                    assert_eq!(probed[key], probed["persistence"], "{name}.json: {key}");
+                    assert_eq!(probed[key], probed["persistence"], "{path}: {name}.{key}");
                     probed.as_object_mut().unwrap().remove(key);
                 }
             }
-            assert_eq!(probed, fixture, "{name}.json drifted from the probe");
+            assert_eq!(probed, fixture, "{path}: {name} drifted from the probe");
         }
     }
 

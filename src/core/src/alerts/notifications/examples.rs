@@ -362,7 +362,7 @@ fn anomaly_example(resolved: bool) -> NotificationContext {
         format!("a full detection run found no anomalies in window {start}\u{2013}{end}")
     } else {
         format!(
-            "{headline} | Actual 342.00, expected 60.00-136.00, since 09:50 UTC | 3 anomalies in \
+            "{headline} | Actual 342.00, expected 60.00 to 136.00, since 09:50 UTC | 3 anomalies in \
              window {start}\u{2013}{end}"
         )
     };
@@ -788,7 +788,7 @@ mod tests {
             title
                 .as_str()
                 .unwrap()
-                .contains("🔴 error rate on web-logs firing")
+                .contains("|error rate on web-logs firing>")
         );
     }
 
@@ -808,7 +808,7 @@ mod tests {
         assert_eq!(example(NotificationKind::Synthetics), want);
         let flat = crate::alerts::notifications::render::slack::flat_blocks(&want["slack_firing"]);
         let title = &flat["blocks"][0]["text"]["text"];
-        assert!(title.as_str().unwrap().contains("🔴 checkout API failing"));
+        assert!(title.as_str().unwrap().contains("|checkout API failing"));
     }
 
     #[test]
