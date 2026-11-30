@@ -27,7 +27,7 @@ use config::{
     },
     utils::{
         json::{Map, Value, json},
-        redact::{REDACTED, redact_internal_details, redact_secrets},
+        redact::{REDACTED, redact_internal_details, redact_preview_secrets, redact_secrets},
     },
 };
 use o2_enterprise::enterprise::ai::chat::batcher::DurableEvent;
@@ -3137,7 +3137,7 @@ fn redact_preview_text(key: &str, text: &str) -> String {
         };
         Some(format!("{}{}{path}", &url[1], &url[3]))
     });
-    let mut out = redact_secrets(rewritten.as_deref().unwrap_or(text));
+    let mut out = redact_preview_secrets(rewritten.as_deref().unwrap_or(text));
     for pattern in PREVIEW_SECRET_SHAPES.iter() {
         out = pattern
             .replace_all(&out, |c: &Captures| format!("{}{REDACTED}", &c[1]))

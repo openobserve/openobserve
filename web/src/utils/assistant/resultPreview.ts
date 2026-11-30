@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { REDACTED, isSecretKey, redactText } from "./prompts/redact";
+import { REDACTED, isSecretKey, redactPreviewText as redactShapes } from "./prompts/redact";
 
 // The same caps as o2-ai's RESULT_PREVIEW_* and the server projection's PREVIEW_*.
 const MAX_ITEMS = 10;
@@ -285,7 +285,7 @@ function redactPreviewText(key: string, text: string): string {
   return maskSignedParams(
     PREVIEW_SECRET_SHAPES.reduce(
       (out, pattern) => out.replace(pattern, `$1${REDACTED}`),
-      redactText(kept),
+      redactShapes(kept),
     ),
   );
 }
