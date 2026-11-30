@@ -615,8 +615,8 @@ pub(crate) mod tests {
     };
     use infra::table::{
         entity::{
-            ai_chat_sessions, ai_chat_turns, alert_incident_alerts, incident_events,
-            oncall_responses, rca_runs as run_rows,
+            ai_chat_sessions, ai_chat_turns, alert_incident_alerts, alert_incident_numbers,
+            incident_events, oncall_responses, rca_runs as run_rows,
         },
         rca_runs::RunSummaryPatch,
     };
@@ -651,6 +651,7 @@ pub(crate) mod tests {
                 let schema = Schema::new(backend);
                 for mut table in [
                     schema.create_table_from_entity(alert_incidents::Entity),
+                    schema.create_table_from_entity(alert_incident_numbers::Entity),
                     schema.create_table_from_entity(alert_incident_alerts::Entity),
                     schema.create_table_from_entity(incident_events::Entity),
                     schema.create_table_from_entity(run_rows::Entity),
@@ -724,6 +725,7 @@ pub(crate) mod tests {
         let row: alert_incidents::ActiveModel = alert_incidents::Model {
             id: incident_id.clone(),
             org_id: org_id.to_string(),
+            number: None,
             status: "open".to_string(),
             severity: "P2".to_string(),
             group_values: serde_json::json!({}),

@@ -927,6 +927,7 @@ mod tests {
         alert_incidents::Model {
             id: "2abc".to_string(),
             org_id: "acme".to_string(),
+            number: None,
             status: "open".to_string(),
             severity: "P3".to_string(),
             group_values: dims,
@@ -1047,6 +1048,7 @@ mod tests {
     fn test_a_close_leaves_p1_and_p2_open_unless_they_are_included() {
         let close = Change::Close(CaseVerdict::Benign, "office NAT".to_string());
         let with = |severity: &str, status: &str| alert_incidents::Model {
+            number: None,
             severity: severity.to_string(),
             status: status.to_string(),
             ..case("Spray", serde_json::json!({}), None)

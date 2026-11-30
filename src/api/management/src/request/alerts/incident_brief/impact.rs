@@ -1133,6 +1133,7 @@ mod tests {
         let onset = 1_800_000_000_000_000;
         let mut incident = IncidentModel {
             org_id: org.clone(),
+            number: None,
             impact_start_at: Some(onset),
             ..Default::default()
         };
@@ -1373,6 +1374,7 @@ mod tests {
         );
         let incident = IncidentModel {
             org_id: org.clone(),
+            number: None,
             impact_start_at: Some(onset),
             ..Default::default()
         };
@@ -1431,6 +1433,7 @@ mod tests {
         slos::create(db, &slo, 1, None).await.unwrap();
         let incident = IncidentModel {
             org_id: org.clone(),
+            number: None,
             ..Default::default()
         };
         let mut alert = Alert::default();

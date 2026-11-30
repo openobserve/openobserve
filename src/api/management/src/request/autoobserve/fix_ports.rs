@@ -551,6 +551,7 @@ mod tests {
         alert_incidents::Model {
             id: id.into(),
             org_id: "o".into(),
+            number: None,
             status: "open".into(),
             severity: "P3".into(),
             group_values: serde_json::json!({}),

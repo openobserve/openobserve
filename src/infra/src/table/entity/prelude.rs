@@ -6,6 +6,7 @@ pub use super::{
     alert_composite_children::Entity as AlertCompositeChildren,
     alert_composites::Entity as AlertComposites,
     alert_incident_alerts::Entity as AlertIncidentAlerts,
+    alert_incident_numbers::Entity as AlertIncidentNumbers,
     alert_incidents::Entity as AlertIncidents, alerts::Entity as Alerts,
     anomaly_detection_config::Entity as AnomalyDetectionConfig,
     anomaly_detection_models::Entity as AnomalyDetectionModels, cipher_keys::Entity as CipherKeys,

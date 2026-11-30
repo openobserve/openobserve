@@ -6106,6 +6106,7 @@ mod tests {
         let row = alert_incidents::Model {
             id: incident_id.to_string(),
             org_id: org_id.to_string(),
+            number: None,
             status: "open".to_string(),
             severity: "P2".to_string(),
             group_values: serde_json::json!({}),

@@ -3575,6 +3575,7 @@ mod tests {
         let incident = config::meta::alerts::incidents::Incident {
             id: "test-id".to_string(),
             org_id: "default".to_string(),
+            number: None,
             status: config::meta::alerts::incidents::IncidentStatus::Open,
             severity: config::meta::alerts::incidents::IncidentSeverity::P1,
             topology_context: None,
@@ -4020,6 +4021,7 @@ mod tests {
         let incident = config::meta::alerts::incidents::Incident {
             id: "inc".to_string(),
             org_id: "default".to_string(),
+            number: None,
             status: config::meta::alerts::incidents::IncidentStatus::Open,
             severity: config::meta::alerts::incidents::IncidentSeverity::P2,
             topology_context: None,
@@ -5020,6 +5022,7 @@ mod tests {
         let row = alert_incidents::Model {
             id: sid(org_id, incident_id),
             org_id: org_id.to_string(),
+            number: None,
             status: "open".to_string(),
             severity: "P2".to_string(),
             group_values: serde_json::json!({}),

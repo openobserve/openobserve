@@ -411,6 +411,9 @@ pub struct Incident {
     /// KSUID (27 chars)
     pub id: String,
     pub org_id: String,
+    /// Per-org human number, shown as INC-<n>
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<i64>,
 
     pub status: IncidentStatus,
     pub severity: IncidentSeverity,
@@ -3318,6 +3321,7 @@ mod tests {
         Incident {
             id: "abc123".to_string(),
             org_id: "org1".to_string(),
+            number: None,
             status: IncidentStatus::default(),
             severity: IncidentSeverity::default(),
             first_alert_at: 1000,
@@ -3389,6 +3393,7 @@ mod tests {
             "updated_at": 2,
         });
         let mut incident: Incident = serde_json::from_value(legacy).unwrap();
+        assert_eq!(incident.number, None);
         assert_eq!(incident.phase, Phase::Open);
         assert_eq!(incident.fix_applied_at, None);
         assert_eq!(incident.fix_applied_by, None);
@@ -3403,6 +3408,7 @@ mod tests {
         let json = serde_json::to_value(&incident).unwrap();
         let fields = json.as_object().unwrap();
         for key in [
+            "number",
             "fix_applied_at",
             "fix_applied_by",
             "fix_attempt_id",
@@ -3415,6 +3421,10 @@ mod tests {
         ] {
             assert!(!fields.contains_key(key), "{key}");
         }
+
+        incident.number = Some(7);
+        let json = serde_json::to_value(&incident).unwrap();
+        assert_eq!(json["number"], serde_json::json!(7));
 
         for (phase, wire) in [
             (Phase::Open, "open"),

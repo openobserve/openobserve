@@ -310,6 +310,7 @@ mod m20261230_000001_create_incident_links;
 mod m20261231_000001_create_incident_recovery_checks;
 mod m20270101_000001_create_rca_feedback;
 mod m20270102_000001_add_oncall_delivery_claim_token;
+mod m20270103_000001_add_number_to_alert_incidents;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1049,6 +1050,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000001_create_incident_recovery_checks::Migration),
             Box::new(m20270101_000001_create_rca_feedback::Migration),
             Box::new(m20270102_000001_add_oncall_delivery_claim_token::Migration),
+            Box::new(m20270103_000001_add_number_to_alert_incidents::Migration),
         ]
     }
 }
@@ -1221,6 +1223,7 @@ mod tests {
         (184, "m20261231_000001_create_incident_recovery_checks"),
         (185, "m20270101_000001_create_rca_feedback"),
         (186, "m20270102_000001_add_oncall_delivery_claim_token"),
+        (187, "m20270103_000001_add_number_to_alert_incidents"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1370,6 +1373,10 @@ mod tests {
             (
                 "m20251204_000001_create_alert_incidents_table",
                 "m20261227_000001_add_v2_columns_to_alert_incidents",
+            ),
+            (
+                "m20261227_000001_add_v2_columns_to_alert_incidents",
+                "m20270103_000001_add_number_to_alert_incidents",
             ),
             (
                 "m20261016_000001_create_rca_runs",
