@@ -41,6 +41,7 @@ async function call(request, method, path, data, who = ROOT(), { host = base() }
   return { status: resp.status(), body };
 }
 
+// Orgs are not deleted: the only org delete route is cloud-only, so each run's org stays, named sp_e2e_<file>_<tag>.
 async function createOrg(request, name) {
   const { status, body } = await call(request, 'POST', '/api/organizations', { name });
   const id = body?.data?.identifier ?? body?.identifier ?? body?.organization?.identifier;
@@ -202,11 +203,20 @@ function skipOrFail(test, missing, reason) {
   throw new Error(reason);
 }
 
-/** Expected failure when role checks refuse `who` the catalog; asked live, since an env without OpenFGA serves it. */
-async function failIfCatalogRefused(test, request, org, who) {
-  const refused = (await call(request, 'GET', `/api/${org}/starter_packs/catalog`, undefined, who)).status === 403;
+/** Skips locally, and fails in CI, when this build serves no Starter Packs catalog (OSS). */
+async function expectCatalogAvailable(test, request) {
+  const { status } = await call(request, 'GET', `/api/${process.env.ORGNAME}/starter_packs/catalog`);
+  skipOrFail(test, status !== 200, `Starter Packs catalog unavailable (OSS build): ${status}`);
+}
+
+/** Whether role checks refuse `who` the catalog; asked live, since an env without OpenFGA serves it. */
+async function catalogRefused(request, org, who) {
+  return (await call(request, 'GET', `/api/${org}/starter_packs/catalog`, undefined, who)).status === 403;
+}
+
+/** Declared right before the first step that needs the catalog, so earlier steps still fail for real. */
+function expectCatalogRefusalFailure(test, refused) {
   test.fail(refused, CATALOG_REFUSED_BUG);
-  return refused;
 }
 
 /** A refused catalog never brings the UI it drives, so the expected failure is that missing UI, not a long wait. */
@@ -299,6 +309,8 @@ const dashboardIdOf = (b) => b?.[`v${b?.version}`]?.dashboardId ?? b?.v8?.dashbo
 const getAlert = (request, org, id) => call(request, 'GET', `/api/v2/${org}/alerts/${id}`);
 const getDashboard = (request, org, id, folder = 'default') => call(request, 'GET', `/api/${org}/dashboards/${id}?folder=${folder}`);
 const getSavedView = (request, org, id) => call(request, 'GET', `/api/${org}/savedviews/${id}`);
+const getAlertFolder = (request, org, id) => call(request, 'GET', `/api/v2/${org}/folders/alerts/${id}`);
+const deleteDashboard = (request, org, id, folder = 'default') => call(request, 'DELETE', `/api/${org}/dashboards/${id}?folder=${folder}`);
 
 async function listAlerts(request, org, folder) {
   const q = folder ? `?folder=${folder}` : '';
@@ -333,13 +345,14 @@ async function itemStatuses(request, org, record) {
 
 // ---------- teardown ----------
 
-/** Records exactly what a spec made so afterAll deletes those, children first and orgs last. */
+/** Records exactly what a spec made so afterAll deletes those, children first. */
 function makeTracker() {
   const t = { alerts: [], dashboards: [], savedViews: [], folders: [], kv: [], users: [], roles: [], streams: [] };
-  const orgs = [];
+  const notes = [];
   return {
+    /** Records a failure that cleanup() will throw after it has deleted what it could. */
+    noteFailure(msg) { notes.push(msg); },
     ...Object.fromEntries(Object.keys(t).map((k) => [k, (org, v) => { if (v) t[k].push([org, v]); return v; }])),
-    org(id) { if (id) orgs.push(id); return id; },
     /** Adds every created item, and the record itself, from a pack's install record. */
     fromRecord(org, record) {
       if (!record) return;
@@ -352,9 +365,13 @@ function makeTracker() {
         else if (it.kind === 'folder') t.folders.push([org, { id: it.id, type: it.itemId === 'alerts' ? 'alerts' : 'dashboards' }]);
       }
     },
+    /** Throws on any delete that failed; a 404 means a test already removed it. */
     async cleanup(request) {
-      const gone = [];
-      const del = async (path) => { const r = await call(request, 'DELETE', path).catch(() => ({ status: 0 })); gone.push(`${r.status} ${path}`); };
+      const failed = [...notes];
+      const del = async (path) => {
+        const r = await call(request, 'DELETE', path).catch((e) => ({ status: 0, body: String(e) }));
+        if (r.status === 0 || (r.status >= 400 && r.status !== 404)) failed.push(`${r.status} DELETE ${path} ${JSON.stringify(r.body).slice(0, 120)}`);
+      };
       for (const [org, id] of t.alerts) await del(`/api/v2/${org}/alerts/${id}`);
       for (const [org, d] of t.dashboards) await del(`/api/${org}/dashboards/${d.id}?folder=${d.folder}`);
       for (const [org, id] of t.savedViews) await del(`/api/${org}/savedviews/${id}`);
@@ -363,25 +380,33 @@ function makeTracker() {
       for (const [org, email] of t.users) await del(`/api/${org}/users/${encodeURIComponent(email)}`);
       for (const [org, role] of t.roles) await del(`/api/${org}/roles/${role}`);
       for (const [org, s] of t.streams) await del(`/api/${org}/streams/${encodeURIComponent(s.name)}?type=${s.type}`);
-      for (const id of orgs) await del(`/api/organizations/${encodeURIComponent(id)}`);
-      return gone;
+      if (failed.length) throw new Error(`teardown left objects behind:\n${failed.join('\n')}`);
     },
   };
 }
 
-/** Tracks every pack record in an org, plus anything the pack made that the record lost. */
+/** Tracks every pack record in an org, plus anything the pack made that the record lost; a listing that fails makes cleanup() throw. */
 async function trackPackObjects(request, tracker, org) {
+  const listed = async (path) => {
+    const r = await call(request, 'GET', path).catch((e) => ({ status: 0, body: String(e) }));
+    if (r.status === 404) return null;
+    if (r.status !== 200) throw new Error(`${r.status} GET ${path} ${JSON.stringify(r.body).slice(0, 120)}`);
+    return r.body;
+  };
   try {
-    await trackPackObjectsOnce(request, tracker, org);
-  } catch (_) { /* cleanup still deletes what was already tracked */ }
-}
-
-async function trackPackObjectsOnce(request, tracker, org) {
-  for (const packId of ['hosts', 'kubernetes']) {
-    for (const rec of await packRecords(request, org, packId)) tracker.fromRecord(org, rec);
-  }
-  for (const a of await listAlerts(request, org)) {
-    if ((a.tags ?? []).some((tag) => String(tag).startsWith('pack:'))) tracker.alerts(org, a.alert_id ?? a.id);
+    for (const packId of ['hosts', 'kubernetes']) {
+      const prefix = `starter_pack.${packId}.`;
+      const keys = await listed(`/api/${org}/kv?prefix=${encodeURIComponent(prefix)}`);
+      for (const k of (Array.isArray(keys) ? keys : []).filter((key) => key.startsWith(prefix))) {
+        const body = await listed(`/api/${org}/kv/${encodeURIComponent(k)}`);
+        if (body) tracker.fromRecord(org, typeof body === 'string' ? JSON.parse(body) : body);
+      }
+    }
+    for (const a of (await listed(`/api/v2/${org}/alerts`))?.list ?? []) {
+      if ((a.tags ?? []).some((tag) => String(tag).startsWith('pack:'))) tracker.alerts(org, a.alert_id ?? a.id);
+    }
+  } catch (e) {
+    tracker.noteFailure(`pack objects in ${org} not tracked, so not deleted: ${e.message}`);
   }
 }
 
@@ -389,13 +414,44 @@ async function trackPackObjectsOnce(request, tracker, org) {
 
 const ALERT_LIBRARY = 'https://openobserve-datasources-bucket.s3.amazonaws.com/alerts/';
 
+async function getLibraryJson(request, file) {
+  const r = await request.get(`${ALERT_LIBRARY}${file}`);
+  if (!r.ok()) throw new Error(`alert library ${file}: ${r.status()}`);
+  return r.json();
+}
+
 /** The library's alert documents for `libIds`, as the pack setup reads them. */
 async function fetchLibraryAlerts(request, libIds) {
-  const manifest = await (await request.get(`${ALERT_LIBRARY}manifest.json`)).json();
+  const manifest = await getLibraryJson(request, 'manifest.json');
   const paths = Object.fromEntries(manifest.alerts.map((e) => [e.id, e.path]));
   const docs = {};
-  for (const libId of libIds) docs[libId] = await (await request.get(`${ALERT_LIBRARY}${paths[libId]}`)).json();
+  for (const libId of libIds) {
+    if (!paths[libId]) throw new Error(`alert ${libId} not in the library manifest`);
+    docs[libId] = await getLibraryJson(request, paths[libId]);
+  }
   return docs;
+}
+
+/** The library's display title for each of `libIds`, as View Pack names its alert rows. */
+async function libraryAlertTitles(request, libIds) {
+  const manifest = await getLibraryJson(request, 'manifest.json');
+  const titles = Object.fromEntries(manifest.alerts.map((e) => [e.id, e.title]));
+  return libIds.map((id) => titles[id]);
+}
+
+/** The library alert ids a pack's catalog entry lists whose required streams all exist in `org`. */
+async function packAlertIds(request, org, packId) {
+  const { status, body } = await call(request, 'GET', `/api/${org}/starter_packs/catalog`);
+  const pack = (body?.packs ?? []).find((p) => p.id === packId);
+  if (status !== 200 || !pack) throw new Error(`catalog has no ${packId} pack: ${status}`);
+  const manifest = await getLibraryJson(request, 'manifest.json');
+  const needs = Object.fromEntries(manifest.alerts.map((e) => [e.id, e]));
+  const have = new Set();
+  for (const type of ['metrics', 'logs', 'traces']) {
+    for (const s of (await call(request, 'GET', `/api/${org}/streams?type=${type}`)).body?.list ?? []) have.add(`${type}/${s.name}`);
+  }
+  return [...(pack.alerts?.core ?? []), ...(pack.alerts?.more ?? [])]
+    .filter((id) => (needs[id]?.required_streams ?? []).every((s) => have.has(`${needs[id].stream_type}/${s}`)));
 }
 
 /** Creates each library alert in `org` tagged as the pack's own, so setup finds it already there; returns the POST statuses. */
@@ -441,21 +497,13 @@ async function packSession(browser, who = null) {
   return { ...s, packs: new PageManager(s.page).starterPacksPage };
 }
 
-/** The login form, as global setup drives it. */
 async function signIn(page, { email, password }) {
-  await page.goto(`${base()}/web/login`, { waitUntil: 'domcontentloaded' });
-  const internal = page.locator('[data-test="login-as-internal-user"]');
-  const field = page.locator('[data-test="login-user-id-field"]');
-  await Promise.race([
-    internal.first().waitFor({ state: 'visible', timeout: 30_000 }),
-    field.waitFor({ state: 'visible', timeout: 30_000 }),
-  ]).catch(() => {});
-  if (await internal.first().isVisible().catch(() => false)) await internal.first().click();
-  await field.waitFor({ state: 'visible', timeout: 30_000 });
-  await field.fill(email);
-  await page.locator('[data-test="login-password-field"]').fill(password);
-  await page.locator('[data-test="login-sign-in"]').click();
-  await page.locator('[data-test="navbar-main-nav"]').waitFor({ state: 'visible', timeout: 60_000 });
+  const { LoginPage } = require('../../pages/generalPages/loginPage.js');
+  const login = new LoginPage(page);
+  await login.openInternalLoginForm();
+  await login.fillLoginForm(email, password);
+  await login.submitLoginForm();
+  await login.mainNav.waitFor({ state: 'visible', timeout: 60_000 });
 }
 
 // ---------- record helpers ----------
@@ -515,7 +563,7 @@ module.exports = {
   hostRows, k8sRows, k8sEvents, plainLogs, metric, minuteSteps, ingestMetrics, ingestMetricsTracked, ingestK8sTracked, ingestLogs, waitForStreams, waitForStreamStats, NO_STREAM_STATS,
   createUser, createMember, createRole, fetchLibraryAlerts, precreatePackAlerts, listAlertFolderIds,
   recordKey, kvKeys, kvGet, kvPut, kvDelete, packRecords,
-  dashboardIdOf, getAlert, getDashboard, getSavedView, listAlerts, listDashboards, itemStatuses,
-  makeTracker, trackPackObjects,
-  CATALOG_REFUSED_BUG, AI_TAB_ABSENT, failIfCatalogRefused, catalogWait, skipOrFail,
+  dashboardIdOf, getAlert, getDashboard, getSavedView, getAlertFolder, deleteDashboard, listAlerts, listDashboards, itemStatuses,
+  makeTracker, trackPackObjects, packAlertIds, libraryAlertTitles,
+  CATALOG_REFUSED_BUG, AI_TAB_ABSENT, expectCatalogAvailable, catalogRefused, expectCatalogRefusalFailure, catalogWait, skipOrFail,
 };

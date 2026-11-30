@@ -14,9 +14,8 @@ test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] 
   let org;
 
   test.beforeAll(async ({ request }) => {
-    const probe = await sp.call(request, 'GET', `/api/${process.env.ORGNAME}/starter_packs/catalog`);
-    sp.skipOrFail(test, probe.status !== 200, 'Starter Packs catalog unavailable (OSS build)');
-    org = tracker.org(await sp.createOrg(request, `sp_e2e_su_${sp.runTag()}`));
+    await sp.expectCatalogAvailable(test, request);
+    org = await sp.createOrg(request, `sp_e2e_su_${sp.runTag()}`);
     await sp.ingestLogs(request, org, 'default', sp.plainLogs());
     tracker.streams(org, { name: 'default', type: 'logs' });
     await sp.waitForStreams(request, org, 'logs', ['default']);
@@ -29,24 +28,28 @@ test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] 
   });
 
   test('Kubernetes is offered only once a k8s stream exists', async ({ browser, request }) => {
-    const before = await sp.newSession(browser);
-    const pmBefore = new PageManager(before.page);
-    await pmBefore.starterPacksPage.gotoHome(org);
-    await pmBefore.starterPacksPage.openPopup();
-    await expect(pmBefore.starterPacksPage.popup).toContainText(/No packs match|0 packs/i);
-    await expect(pmBefore.starterPacksPage.row('kubernetes')).toHaveCount(0);
-    await before.context.close();
+    const before = await sp.packSession(browser);
+    try {
+      await before.packs.gotoHome(org);
+      await before.packs.openPopup();
+      await expect(before.packs.listEmpty).toBeVisible();
+      await expect(before.packs.row('kubernetes')).toHaveCount(0);
+    } finally {
+      await before.context.close();
+    }
 
     await sp.ingestMetricsTracked(request, tracker, org, [sp.metric('k8s_pod_cpu_usage', 'gauge', { k8s_cluster: 'c1', k8s_pod_name: 'x' }, 1, Date.now() * 1000)]);
     await sp.waitForStreams(request, org, 'metrics', ['k8s_pod_cpu_usage']);
 
     // A fresh context, so the five-minute saved check from above is not reused.
-    const after = await sp.newSession(browser);
-    const pmAfter = new PageManager(after.page);
-    await pmAfter.starterPacksPage.gotoHome(org);
-    await pmAfter.starterPacksPage.openPopup();
-    await expect(pmAfter.starterPacksPage.row('kubernetes')).toBeVisible();
-    await after.context.close();
+    const after = await sp.packSession(browser);
+    try {
+      await after.packs.gotoHome(org);
+      await after.packs.openPopup();
+      await expect(after.packs.row('kubernetes')).toBeVisible();
+    } finally {
+      await after.context.close();
+    }
   });
 
   test('Hosts: setup creates the folder, dashboard and alerts, and the pack page opens each one', async ({ page, request }) => {
@@ -56,7 +59,7 @@ test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] 
 
     const pm = new PageManager(page);
     const packs = pm.starterPacksPage;
-    expect(await packs.setUpPack(org, 'hosts', test.info())).toBe('ready');
+    expect(await packs.setUpPack(org, 'hosts')).toBe('ready');
     await expect(packs.undoOrRemove).toHaveCount(0);
     const record = await sp.waitForRecordTracked(request, tracker, org, 'hosts');
     const live = await sp.itemStatuses(request, org, record);
@@ -64,12 +67,15 @@ test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] 
     expect(live.filter((s) => s.status !== 200)).toEqual([]);
 
     const dash = record.items.find((i) => i.kind === 'dashboard' && i.status === 'created');
-    const alertIds = record.items.filter((i) => i.kind === 'alert' && i.status === 'created').map((i) => i.id);
+    const createdAlerts = record.items.filter((i) => i.kind === 'alert' && i.status === 'created');
+    const alertIds = createdAlerts.map((i) => i.id);
+    const alertNames = await sp.libraryAlertTitles(request, createdAlerts.map((i) => i.copyOf ?? i.itemId));
 
     await packs.openPack(org, 'hosts');
     await expect(packs.viewDashboardOpen).toBeVisible({ timeout: 60_000 });
     await expect(packs.viewGroupAlert).toBeVisible();
-    await expect(packs.viewAlertRows).toHaveCount(Math.min(alertIds.length, 5));
+    await expect(packs.viewAlertRows.first()).toBeVisible();
+    for (const name of await packs.viewAlertNames()) expect(alertNames, `View Pack row ${name}`).toContain(name);
     await expect(packs.undoOrRemove).toHaveCount(0);
     await packs.viewDashboardOpen.click();
     await expect(page).toHaveURL(new RegExp(`/dashboards/view\\?.*dashboard=${dash.id}`), { timeout: 30_000 });
@@ -88,7 +94,7 @@ test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] 
     await sp.ingestK8sTracked(request, tracker, org);
     const pm = new PageManager(page);
     const packs = pm.starterPacksPage;
-    expect(await packs.setUpPack(org, 'kubernetes', test.info())).toBe('ready');
+    expect(await packs.setUpPack(org, 'kubernetes')).toBe('ready');
     await expect(packs.undoOrRemove).toHaveCount(0);
     const record = await sp.waitForRecordTracked(request, tracker, org, 'kubernetes');
     const live = await sp.itemStatuses(request, org, record);
@@ -99,7 +105,9 @@ test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] 
 
     await packs.openPack(org, 'kubernetes');
     await expect(packs.viewOrdinaryNote).toBeVisible({ timeout: 60_000 });
-    await expect(packs.openDashboardBtn).toBeVisible();
     await expect(packs.undoOrRemove).toHaveCount(0);
+    const dash = record.items.find((i) => i.kind === 'dashboard' && i.status === 'created');
+    await packs.openDashboardBtn.click();
+    await expect(page).toHaveURL(new RegExp(`/dashboards/view\\?.*dashboard=${dash.id}`), { timeout: 30_000 });
   });
 });

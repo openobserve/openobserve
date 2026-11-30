@@ -16,8 +16,11 @@
 // Enterprise only: the catalog route answers 403 on OSS, so every spec using this page guards on it.
 
 import { expect } from '@playwright/test';
+const packStrings = require('../../../../web/src/locales/languages/en-US.json').starterPacks;
 
 const SETUP_TIMEOUT = 240_000;
+const PACK_WRITE_URL = /\/(kv|dashboards|alerts|folders|savedviews)\b/;
+const ALERT_CREATE_URL = /\/api\/v2\/[^/]+\/alerts(\?|$)/;
 
 export class StarterPacksPage {
   constructor(page) {
@@ -28,8 +31,11 @@ export class StarterPacksPage {
     this.popupCloseBtn = page.locator('[data-test="starter-pack-popup-close-btn"]');
     this.primaryBtn = page.locator('[data-test="starter-pack-list-primary-btn"]');
     this.listStreamChips = page.locator('[data-test="starter-pack-list-stream-chip"]');
+    this.listEmpty = page.locator('[data-test="starter-pack-list-empty"]');
     this.railRows = page.locator('[data-test="starter-pack-list-rail"] [role="option"]');
     this.drawer = page.locator('[data-test="starter-pack-drawer"]');
+    this.drawerSummary = page.locator('[data-test="starter-pack-drawer-summary"]');
+    this.viewRowsFailed = page.locator('[data-test="starter-pack-view-row-failed"]');
     this.submitBtn = page.locator('[data-test="starter-pack-drawer-submit-btn"]');
     this.readyTitle = page.locator('[data-test="starter-pack-ready-title"]');
     this.retryBtn = page.locator('[data-test="starter-pack-progress-retry-btn"]');
@@ -41,6 +47,7 @@ export class StarterPacksPage {
     this.viewDashboardOpen = this.viewDashboardGroup.locator('[data-test="starter-pack-view-group-open"]');
     this.viewGroupAlert = page.locator('[data-test="starter-pack-view-group-alert"]');
     this.viewAlertRows = page.locator('[data-test="starter-pack-view-alert-row"]');
+    this.viewRowNames = this.viewAlertRows.locator('span.font-medium');
     this.viewOrdinaryNote = page.locator('[data-test="starter-pack-view-ordinary"]');
     this.useAllBtn = page.locator('[data-test="starter-pack-repair-use-all-btn"]');
     // Packs no longer offer Undo or Remove, so any such control is a regression.
@@ -48,14 +55,78 @@ export class StarterPacksPage {
       .or(this.drawer.getByRole('button', { name: /^(Undo|Remove)\b/i }));
     this.accessNotice = page.locator('[data-test="access-action-error"]');
     this.homeAskAdminBanner = page.locator('[data-test="home-pack-ask-admin"]');
+    this.homeTabBar = page.locator('[data-test="home-tab-bar"]');
+    this.overviewTab = page.getByRole('tab', { name: 'Overview' });
+    this.aiTab = page.locator('[data-test="home-tab-ai"]');
+    this.homePackSection = page.locator('[data-test="home-pack-section"]');
     this.aiHome = page.locator('[data-test="assistant-home-tab"]');
     this.aiOfferLoading = this.aiHome.locator('[data-test="assistant-pack-offer-loading"]');
     this.aiReviewCards = this.aiHome.locator('button[data-test^="assistant-home-pack-"]:not([data-test^="assistant-home-pack-offer"])');
     this.profileIcon = page.locator('[data-test="header-my-account-profile-icon"]');
     this.logoutItem = page.locator('[data-test="menu-link-logout-item"]');
     this.loginForm = page.locator('[data-test="login-user-id-field"], [data-test="login-as-internal-user"]');
+    this.body = page.locator('body');
   }
 
+  /** Every pack-related write this page sends from now on, with its status once answered. */
+  recordWrites() {
+    const writes = [];
+    this.page.on('request', (req) => {
+      if (req.method() === 'GET' || !PACK_WRITE_URL.test(req.url())) return;
+      const w = { method: req.method(), url: req.url(), status: null };
+      writes.push(w);
+      req.response().then((r) => { w.status = r?.status() ?? null; }, () => {});
+    });
+    return writes;
+  }
+
+  /** Routing turns off the HTTP cache, which would otherwise answer the next user's catalog read with this user's 5-minute copy. */
+  async bypassCatalogCache() {
+    await this.page.context().route('**/starter_packs/catalog', (r) => r.continue());
+  }
+
+  /** This browser's saved Starter Packs keys for `email`. */
+  async starterPackStorageKeys(email) {
+    return this.page.evaluate((e) => Object.keys(localStorage).filter((k) => k.startsWith('o2.starterPacks.') && k.includes(e)), email);
+  }
+
+  /** Those of `keys` that still hold data. */
+  async nonEmptyStorageKeys(keys) {
+    return this.page.evaluate((ks) => ks.filter((k) => localStorage.getItem(k) && localStorage.getItem(k) !== '[]'), keys);
+  }
+
+  /** Fails every alert-folder create with a 500 until the returned unblock() is called. */
+  async failFolderCreate() {
+    let block = true;
+    await this.page.route(/\/api\/v2\/[^/]+\/folders\/alerts/, (route) => (
+      block && route.request().method() === 'POST'
+        ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 500, message: 'injected folder failure' }) })
+        : route.continue()
+    ));
+    return () => { block = false; };
+  }
+
+  /** Holds this page's first alert create until release(), so its run stays in progress; `reached` settles once it is held. */
+  async holdFirstAlertCreate() {
+    let release;
+    let reach;
+    const released = new Promise((res) => { release = res; });
+    const reached = new Promise((res) => { reach = res; });
+    let held = false;
+    await this.page.route(ALERT_CREATE_URL, async (route) => {
+      if (held || route.request().method() !== 'POST') return route.continue();
+      held = true;
+      reach();
+      await released;
+      return route.continue();
+    });
+    return { reached, release };
+  }
+
+  /** The names on View Pack's alert rows. */
+  async viewAlertNames() {
+    return (await this.viewRowNames.allInnerTexts()).map((t) => t.trim());
+  }
   /** Keeps every API error this page sees, for a run that stops without saying why. */
   watchApiErrors() {
     if (this.apiErrors) return;
@@ -88,7 +159,7 @@ export class StarterPacksPage {
 
   /** Opened on Overview by URL, since Home may otherwise land on, or switch an untouched Overview to, the AI tab. */
   async gotoHome(org) {
-    const tab = this.page.getByRole('tab', { name: 'Overview' });
+    const tab = this.overviewTab;
     this.watchApiErrors();
     await this.page.goto(this.homeUrl(org, 'overview'), { waitUntil: 'domcontentloaded' });
     // A slow shared env can leave Home on its skeleton; one reload is the recovery.
@@ -102,21 +173,23 @@ export class StarterPacksPage {
   async gotoAiHome(org) {
     this.watchApiErrors();
     await this.page.goto(this.homeUrl(org, 'ai'), { waitUntil: 'domcontentloaded' });
-    await this.page.locator('[data-test="home-tab-bar"]').waitFor({ state: 'visible', timeout: 90_000 });
+    await this.homeTabBar.waitFor({ state: 'visible', timeout: 90_000 });
     return this.aiHome.waitFor({ state: 'visible', timeout: 30_000 }).then(() => true, () => false);
   }
 
+  /** Switches an open Home to its AI tab without reloading, so the AI offer reads the answer Overview already had. */
+  async switchToAiTab() {
+    await this.aiTab.click();
+    await this.aiHome.waitFor({ state: 'visible', timeout: 30_000 });
+  }
+
+  /** The clickable card only; a pack this user may not set up renders an inert card with the same id. */
   aiPackCard(packId) {
-    return this.aiHome.locator(`[data-test="assistant-home-pack-${packId}"]`);
+    return this.aiHome.locator(`button[data-test="assistant-home-pack-${packId}"]`);
   }
 
   aiAskAdmin(packId) {
     return this.aiHome.locator(`[data-test="assistant-pack-offer-ask-admin-${packId}"]`);
-  }
-
-  /** A notice that lasts only while another run is going, so it is polled for rather than read once. */
-  async expectDrawerShows(text, timeout = 60_000) {
-    await expect(this.drawer).toContainText(text, { timeout });
   }
 
   async expectDashboardTitle(title) {
@@ -125,13 +198,26 @@ export class StarterPacksPage {
 
   async waitForChip(timeout = 90_000) {
     if (await this.chip.waitFor({ state: 'visible', timeout }).then(() => true, () => false)) return;
-    const home = await this.page.locator('[data-test="home-pack-section"]').count();
+    const home = await this.homePackSection.count();
     throw new Error(`Starter Packs chip not shown (home-pack-section=${home}); API errors: ${(this.apiErrors ?? []).join(' ; ') || 'none'}`);
   }
 
   async chipNumber() {
     const text = (await this.chipCount.innerText().catch(() => '')).trim();
     return /^\d+$/.test(text) ? Number(text) : null;
+  }
+
+  /** The chip count once two reads a second apart agree, so a count still loading is never taken. */
+  async settledChipNumber(timeout = 30_000) {
+    let last = null;
+    let settled = null;
+    await expect.poll(async () => {
+      const n = await this.chipNumber();
+      if (n !== null && n === last) settled = n;
+      last = n;
+      return settled;
+    }, { timeout, intervals: [1_000] }).not.toBeNull();
+    return settled;
   }
 
   async openPopup() {
@@ -192,20 +278,17 @@ export class StarterPacksPage {
     return 'ready';
   }
 
-  // Only a stop with a proxy 5xx is retried, so a stop with no gateway error still fails the test.
-  async setUpExpectReady(testInfo) {
-    let outcome = await this.setUp();
-    for (let i = 0; i < 2 && outcome !== 'ready' && (this.apiErrors ?? []).some((e) => / 50[234] /.test(e)); i++) {
-      testInfo?.annotations.push({ type: 'setup-stopped', description: `${outcome}: ${(this.apiErrors ?? []).join(' ; ')}`.slice(0, 2000) });
-      outcome = await this.retry();
-    }
+  /** Sets up and fails unless every item was made, naming the API errors seen. */
+  async setUpExpectReady() {
+    const outcome = await this.setUp();
+    expect(outcome, `setup outcome; API errors: ${(this.apiErrors ?? []).join(' ; ') || 'none'}`.slice(0, 2000)).toBe('ready');
     return outcome;
   }
 
   /** Opens the pack's Review and sets it up; see setUpExpectReady. */
-  async setUpPack(org, packId, testInfo) {
+  async setUpPack(org, packId) {
     await this.openReview(org, packId);
-    return this.setUpExpectReady(testInfo);
+    return this.setUpExpectReady();
   }
 
   /** Clicks Retry (or Finish) and waits for that run to end. */
@@ -216,11 +299,21 @@ export class StarterPacksPage {
     return this.waitForOutcome();
   }
 
+  /** The drawer status line, from the en-US locale, for a setup this user is running in another tab. */
+  busyYouText() {
+    return packStrings.busyYou;
+  }
+
+  /** The drawer status line, from the en-US locale, for an unfinished setup another user started. */
+  startedByText(who) {
+    return packStrings.startedBy.replace('{who}', who);
+  }
+
   async drawerText() {
     return (await this.drawer.innerText().catch(() => '')).replace(/\s+/g, ' ');
   }
 
   async pageText() {
-    return (await this.page.locator('body').innerText()).replace(/\s+/g, ' ');
+    return (await this.body.innerText()).replace(/\s+/g, ' ');
   }
 }
