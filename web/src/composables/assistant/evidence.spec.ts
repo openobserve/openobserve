@@ -129,6 +129,24 @@ describe("stepsOf", () => {
     expect(facts[0].state).toBe("interrupted");
   });
 
+  it("masks a percent-encoded signature parameter echoed in a step error", () => {
+    const [step] = stepsOf(
+      answer([
+        {
+          type: "tool_call",
+          tool: "SearchSQL",
+          call_id: "e1",
+          stepState: "failed",
+          resultMessage: "fetch https://b.example.com/o?X%2DAmz%2DSignature=deadbeef1&a=1 failed",
+        },
+      ]),
+      "acme",
+    );
+    expect(step.error).toBe(
+      "fetch https://b.example.com/o?X%2DAmz%2DSignature=[redacted]&a=1 failed",
+    );
+  });
+
   it("keeps a policy refusal out of the trail; it renders as its notice", () => {
     const facts = stepsOf(
       answer([

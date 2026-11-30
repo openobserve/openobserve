@@ -376,6 +376,27 @@ describe("AssistantWalkthroughPane", () => {
     expect(document.activeElement).toBe(composer);
   });
 
+  it("gives focus to a control on Escape when a gate replaced the composer", async () => {
+    const covered = document.createElement("div");
+    const retry = document.createElement("button");
+    covered.append(retry);
+    document.body.append(covered);
+    const evidence = fakeEvidence();
+    const wrapper = mount(AssistantWalkthroughPane, {
+      props: {
+        entry: { message: message([]), turn: evidence.turn({}), live: false },
+        covers: covered,
+      },
+      attachTo: document.body,
+      global: { plugins: [fakeRouter([])], provide: evidence.provide },
+    });
+    await flushPromises();
+    (wrapper.element as HTMLElement).focus();
+    await wrapper.trigger("keydown", { key: "Escape" });
+    await flushPromises();
+    expect(document.activeElement).toBe(retry);
+  });
+
   it("takes focus when it reopens on a reload over the transcript, so Escape reaches it", async () => {
     vi.stubGlobal(
       "matchMedia",

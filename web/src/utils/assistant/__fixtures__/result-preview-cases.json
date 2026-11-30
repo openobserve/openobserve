@@ -341,5 +341,22 @@
       "total": 42,
       "took": 7
     }
+  },
+  {
+    "name": "a webhook inside serialized JSON and every cookie of a plain header are masked",
+    "tool": "GetThing",
+    "body": {
+      "name": "probe-webhook",
+      "raw": "{\"alert\": {\"webhook\": \"https://hooks.example.com/services/SECRETPATH\"}, \"on\": true}",
+      "note": "sent Cookie: sid=AAA1; theme=SECRETB\nnext line"
+    },
+    "preview": {
+      "fields": [
+        ["name", "probe-webhook"],
+        ["raw", "{\"alert\": {\"webhook\": [redacted]}, \"on\": true}"],
+        ["note", "sent Cookie: [redacted]\nnext line"]
+      ],
+      "name": "probe-webhook"
+    }
   }
 ]
