@@ -1,7 +1,6 @@
 <!-- Copyright 2026 OpenObserve Inc. -->
 
 <template>
-  <!-- The panel's edge is tighter than a page's, and every row, header and search box inherits it. -->
   <div
     class="flex h-full min-h-0 w-full flex-col [--spacing-page-edge:0.5rem]"
     data-test="stream-field-panel"
@@ -124,6 +123,7 @@
             :show-multi-select="capabilities.valueFilters !== false && canMultiSelect(row)"
             :active-include-values="activeIncludeValues[keyOf(row)] ?? []"
             :active-exclude-values="activeExcludeValues[keyOf(row)] ?? []"
+            :refused-picks="source.refusedPicks?.value ?? 0"
             @set-value-filters="
               (_name: string, include: string[], exclude: string[]) =>
                 source.addValueFilters(keyOf(row), include, exclude)

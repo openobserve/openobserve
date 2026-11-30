@@ -24,6 +24,7 @@ export interface LogsValuesDeps {
 export interface LogsValuesSource {
   expandedFields: Ref<string[]>;
   fieldValues: Ref<Record<string, FieldValuesState>>;
+  closeAll: () => void;
   openField: (field: PanelField) => void;
   closeField: (name: string) => void;
   searchValues: (name: string, term: string) => void;

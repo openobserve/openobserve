@@ -145,14 +145,13 @@ export default function useSecurityFieldSource(
     noMatch: t("siem.events.noFields"),
   }));
 
-  // Bumped on a refused pick so the panel reads its ticks again, dropping the refused one.
+  // Bumped on a refused pick so the panel reads its ticks from the query again, dropping the refused one.
   const refusedPicks = ref(0);
 
   const writesSql = () => options.sqlMode.value && !!options.sqlQuery.value.trim();
 
   const activeFilters = computed<ActiveFilterValues>(() => {
     if (!writesSql()) return activeValueFilters(options.fieldFilters.value);
-    void refusedPicks.value;
     return activeSqlValueFilters(options.sqlQuery.value);
   });
   const activeIncludeValues = computed(() => activeFilters.value.include);
@@ -322,6 +321,7 @@ export default function useSecurityFieldSource(
     loadMoreValues: values.loadMore,
     addFilter: () => {},
     addValueFilters,
+    refusedPicks,
     removeFieldFilter,
     toggleColumn,
     refreshOpenFieldValues,

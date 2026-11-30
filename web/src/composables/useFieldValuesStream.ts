@@ -345,8 +345,12 @@ const useFieldValuesStream = (t: TranslateFn) => {
     ) {
       state.hasMore = false;
     }
+    state.isLoading = false;
     state.settled = payload.generation;
   };
+
+  const othersPending = (key: string, traceId?: string): boolean =>
+    [...(inFlight[key] ?? [])].some((id) => id !== traceId);
 
   // ─── Stream handlers ─────────────────────────────────────────────────────
 
@@ -427,7 +431,10 @@ const useFieldValuesStream = (t: TranslateFn) => {
 
         if (finalized.length > 0) {
           const finalizedKeys = new Set(finalized.map((v) => v.key));
-          const merged = [...finalized];
+          // A deeper page can find a shown value in another stream too, so a shown value takes the new total.
+          const merged = finalized.map((v) =>
+            aggregated[v.key] > v.count ? { ...v, count: aggregated[v.key] } : v,
+          );
           for (const item of aggregatedArray) {
             if (!finalizedKeys.has(item.key)) {
               merged.push(item);
@@ -447,8 +454,10 @@ const useFieldValuesStream = (t: TranslateFn) => {
         ).some((stream) => stream.hasMore);
       }
 
-      // Old values stay marked busy until new ones replace them or the fetch ends.
-      if (!staleValues[fieldName]) fieldValues.value[fieldName].isLoading = false;
+      // Old values stay marked busy until new ones replace them, and the list stays busy while another stream is still answering.
+      if (!staleValues[fieldName] && !othersPending(fieldName, payload?.traceId)) {
+        fieldValues.value[fieldName].isLoading = false;
+      }
     } catch {
       if (fieldValues.value[fieldName]) {
         fieldValues.value[fieldName].errMsg = t("search.failedToFetchFieldValues");
@@ -470,7 +479,12 @@ const useFieldValuesStream = (t: TranslateFn) => {
 
   const handleClose = (payload: any) => {
     const fieldName = stateKeyOf(payload);
-    if (fieldName && fieldValues.value[fieldName] && isCurrent(fieldName, payload)) {
+    if (
+      fieldName &&
+      fieldValues.value[fieldName] &&
+      isCurrent(fieldName, payload) &&
+      !othersPending(fieldName, payload.traceId)
+    ) {
       fieldValues.value[fieldName].isLoading = false;
     }
     if (fieldName) markSettled(fieldName, payload);

@@ -403,6 +403,21 @@ describe("FieldValuesPanel.vue", () => {
       expect(wrapper.emitted("set-value-filters")?.[0]).toEqual(["body_kind", ["\u0000null"], []]);
     });
 
+    it("drops a tick the page refused, even though the active values did not change", async () => {
+      wrapper = createWrapper({
+        fieldName: "user",
+        fieldValues: { isLoading: false, values: [{ key: "root", count: 3 }] },
+        activeIncludeValues: [],
+      });
+      const box = () =>
+        wrapper.findComponent('[data-test="field-values-panel-checkbox-user-root"]') as VueWrapper;
+      box().vm.$emit("update:modelValue", true);
+      await nextTick();
+      expect(box().props("modelValue")).toBe(true);
+      await wrapper.setProps({ activeIncludeValues: [], refusedPicks: 1 });
+      expect(box().props("modelValue")).toBe(false);
+    });
+
     it("shows a selected missing value blank, apart from the text null, when the API returns no values", () => {
       wrapper = createWrapper({
         fieldName: "body_kind",
@@ -737,8 +752,20 @@ describe("FieldValuesPanel.vue", () => {
       await nextTick();
       showSentinel();
       expect(loads()).toBe(1);
-      expect(wrapper.find('[data-test="field-values-panel-load-error"]').text()).toBe("failed");
+      expect(wrapper.find('[data-test="field-values-panel-load-error"]').text()).toContain(
+        "failed",
+      );
       await wrapper.find('[data-test="field-values-panel-scroll"]').trigger("scroll");
+      await nextTick();
+      expect(loads()).toBe(2);
+    });
+
+    it("offers Retry on a failed page, which asks for it again without a scroll", async () => {
+      await mountInView({ fieldValues: page({}), ...startsFetch });
+      await settle({ errMsg: "failed" });
+      await nextTick();
+      expect(loads()).toBe(1);
+      await wrapper.find('[data-test="field-values-panel-load-more-retry"]').trigger("click");
       await nextTick();
       expect(loads()).toBe(2);
     });

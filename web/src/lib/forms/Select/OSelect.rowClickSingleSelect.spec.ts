@@ -65,12 +65,13 @@ describe("OSelect row click switches, the checkbox cell adds (M4)", () => {
     expect(tips).toEqual(["Remove from selection", "Add to selection"]);
   });
 
-  // jsdom has no layout: the separator gets a box, and clicks land left or right of it.
-  const clickRow = async (index: number, clientX: number) => {
+  // `clientX` is where the click lands in RTL too, so only the element hit may decide the zone.
+  const clickRow = async (index: number, zone: "checkbox" | "label", clientX = 10) => {
     const item = document.body.querySelectorAll<HTMLElement>('[data-test="unit-option"]')[index];
-    const separator = item.querySelector<HTMLElement>("[data-select-separator]")!;
-    separator.getBoundingClientRect = () => ({ left: 28, right: 30 }) as DOMRect;
-    const target = clientX <= 30 ? item.querySelector("[data-select-checkbox-cell]")! : item;
+    const target =
+      zone === "checkbox"
+        ? item.querySelector("[data-select-checkbox-cell]")!
+        : (item.querySelector("[data-select-separator]")!.nextElementSibling ?? item);
     target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX }));
     await flushPromises();
   };
@@ -78,22 +79,33 @@ describe("OSelect row click switches, the checkbox cell adds (M4)", () => {
 
   it("adds a stream from the checkbox cell and keeps the ones already picked", async () => {
     await open({ modelValue: ["a"], rowClickSingleSelect: true });
-    await clickRow(1, 10);
+    await clickRow(1, "checkbox");
     expect(lastSelection()).toEqual(["a", "b"]);
     expect(cells()).toHaveLength(2);
   });
 
   it("removes a picked stream from its checkbox cell and keeps the others", async () => {
     await open({ modelValue: ["a", "b"], rowClickSingleSelect: true });
-    await clickRow(0, 10);
+    await clickRow(0, "checkbox");
     expect(lastSelection()).toEqual(["b"]);
   });
 
   it("switches to the clicked stream alone from the rest of the row and closes", async () => {
     await open({ modelValue: ["a"], rowClickSingleSelect: true });
-    await clickRow(1, 100);
+    await clickRow(1, "label", 100);
     expect(lastSelection()).toEqual(["b"]);
     expect(cells()).toHaveLength(0);
+  });
+
+  it("switches from the label in RTL, where the label sits left of the checkbox", async () => {
+    document.documentElement.dir = "rtl";
+    try {
+      await open({ modelValue: ["a"], rowClickSingleSelect: true });
+      await clickRow(1, "label", 5);
+      expect(lastSelection()).toEqual(["b"]);
+    } finally {
+      document.documentElement.dir = "";
+    }
   });
 
   it("keeps the plain checkbox where a row click toggles", async () => {

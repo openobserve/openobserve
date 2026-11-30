@@ -533,10 +533,24 @@ describe("useSecurityFieldSource", () => {
       );
     });
 
+    it("keeps a final semicolon after the WHERE it writes", () => {
+      harness.sqlQuery.value = `SELECT * FROM "s1";`;
+      harness.source.addValueFilters("actor_user_name", ["root"], []);
+      expect(harness.sqlQuery.value).toBe(`SELECT * FROM "s1" WHERE "actor_user_name" = 'root';`);
+    });
+
+    it("reads WHERE( as a WHERE, so it never writes a second one", () => {
+      harness.sqlQuery.value = `SELECT * FROM "s1" WHERE(level='error')`;
+      harness.source.addValueFilters("actor_user_name", ["root"], []);
+      expect(harness.sqlQuery.value).toBe(
+        `SELECT * FROM "s1" WHERE ((level='error')) AND "actor_user_name" = 'root'`,
+      );
+    });
+
     it("leaves a query it cannot edit alone and warns, dropping the refused tick", () => {
       const join = `SELECT * FROM "s1" a JOIN "s2" b ON a.id = b.id`;
       harness.sqlQuery.value = join;
-      const before = harness.source.activeIncludeValues.value;
+      const refusedBefore = harness.source.refusedPicks?.value ?? 0;
       harness.source.addValueFilters("actor_user_name", ["root"], []);
       expect(harness.sqlQuery.value).toBe(join);
       expect(harness.onFiltersChange).not.toHaveBeenCalled();
@@ -545,7 +559,7 @@ describe("useSecurityFieldSource", () => {
         message:
           "This SQL query is not a simple SELECT … WHERE, so the filter could not be added to it. Edit the query by hand, or switch to Builder.",
       });
-      expect(harness.source.activeIncludeValues.value).not.toBe(before);
+      expect(harness.source.refusedPicks?.value).toBe(refusedBefore + 1);
       expect(harness.source.activeIncludeValues.value).toEqual({});
     });
   });

@@ -46,6 +46,7 @@ const mockEditorObj = {
   addAction: vi.fn(() => ({ dispose: vi.fn() })),
   onKeyDown: vi.fn(),
   onDidFocusEditorWidget: vi.fn(),
+  onDidChangeCursorSelection: vi.fn(),
   onDidBlurEditorWidget: vi.fn(),
   onDidBlurEditorText: vi.fn(),
   onDidChangeCursorPosition: vi.fn(),
@@ -345,6 +346,60 @@ describe("CodeQueryEditor", () => {
           text: " service ",
         },
       ]);
+      wrapper.unmount();
+    });
+
+    it("appends at the end once the text was rewritten, since the caret went back to the start", async () => {
+      attachEditorHost();
+      const { editor } = await import("monaco-editor/esm/vs/editor/editor.api");
+      const wrapper = createWrapper({ query: "SELECT * FROM t" });
+      await vi.waitFor(() => expect(editor.create).toHaveBeenCalled());
+      const vm = wrapper.vm as unknown as {
+        insertAtCursor: (text: string) => boolean;
+        setValue: (value: string) => void;
+      };
+      const onFocus = mockEditorObj.onDidFocusEditorWidget.mock.calls.at(-1)![0] as () => void;
+      onFocus();
+      vm.setValue("SELECT * FROM t WHERE a = 1");
+      mockModel.getLineMaxColumn.mockReturnValue(28);
+      mockEditorObj.executeEdits.mockClear();
+
+      expect(vm.insertAtCursor(" b ")).toBe(true);
+
+      expect(mockEditorObj.executeEdits.mock.calls[0][1]).toEqual([
+        {
+          range: { startLineNumber: 1, startColumn: 28, endLineNumber: 1, endColumn: 28 },
+          text: " b ",
+        },
+      ]);
+      mockModel.getLineMaxColumn.mockReturnValue(1);
+      wrapper.unmount();
+    });
+
+    it("inserts at the caret again once the user moves it after a rewrite", async () => {
+      attachEditorHost();
+      const { editor } = await import("monaco-editor/esm/vs/editor/editor.api");
+      const wrapper = createWrapper({ query: "SELECT * FROM t" });
+      await vi.waitFor(() => expect(editor.create).toHaveBeenCalled());
+      const vm = wrapper.vm as unknown as {
+        insertAtCursor: (text: string) => boolean;
+        setValue: (value: string) => void;
+      };
+      vm.setValue("SELECT * FROM t");
+      const onCursor = mockEditorObj.onDidChangeCursorSelection.mock.calls.at(-1)![0] as (e: {
+        source: string;
+      }) => void;
+      onCursor({ source: "mouse" });
+      mockEditorObj.executeEdits.mockClear();
+
+      expect(vm.insertAtCursor(" b ")).toBe(true);
+
+      expect(mockEditorObj.executeEdits.mock.calls[0][1][0].range).toEqual({
+        startLineNumber: 1,
+        startColumn: 1,
+        endLineNumber: 1,
+        endColumn: 1,
+      });
       wrapper.unmount();
     });
 

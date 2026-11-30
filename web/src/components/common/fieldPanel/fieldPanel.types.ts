@@ -155,6 +155,8 @@ export interface FieldPanelSource {
   /** Sets the field's value filter to the included and excluded values, each with its own operator. */
   addValueFilters: (name: string, include: string[], exclude: string[]) => void;
   removeFieldFilter: (name: string) => void;
+  /** Bumped when a value pick could not be written into the query, so the panel drops the ticks it shows for it. */
+  refusedPicks?: Ref<number>;
   /** Why the field's values are read-only (no checkboxes); null while they can be filtered. */
   valueFiltersBlockedReason?: (field: PanelField) => I18nText | null;
   /** Why the add-filter actions cannot write the query (it is typed SQL); null while they can. */

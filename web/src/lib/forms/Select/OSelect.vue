@@ -666,20 +666,8 @@ function handleRowClickSingleSelect(rekaStringValue: string) {
 function handleItemClickCapture(event: MouseEvent, rekaStringValue: string) {
   if (!props.rowClickSingleSelect) return;
 
-  // Find the separator line rendered inside this item. Anything clicked at or
-  // to the left of the separator is the "checkbox zone" — let Reka toggle normally.
-  // Anything to the right is the "label zone" — single-select and close.
-  const separator = (event.currentTarget as HTMLElement | null)?.querySelector(
-    "[data-select-separator]",
-  );
-
-  if (separator) {
-    const { right } = separator.getBoundingClientRect();
-    if (event.clientX <= right) return; // checkbox zone — let Reka handle
-  } else {
-    // Fallback: no separator means rowClickSingleSelect isn't active for this item
-    return;
-  }
+  // The checkbox cell adds to the selection; the rest of the row switches to that one option, whichever side the cell sits in RTL.
+  if ((event.target as Element | null)?.closest?.("[data-select-checkbox-cell]")) return;
 
   event.stopPropagation();
   handleRowClickSingleSelect(rekaStringValue);
@@ -1866,7 +1854,6 @@ const fieldWidthClass = computed(() => {
                         >
                           <!-- Multi-select: always-visible checkbox indicator -->
                           <template v-if="multiple">
-                            <!-- Where a row click switches, the checkbox is its own cell: a bigger target that says it adds. -->
                             <span
                               v-if="rowClickSingleSelect"
                               class="rounded-default hover:border-checkbox-hover-border -ms-1.5 -me-1 flex size-6 shrink-0 items-center justify-center border border-transparent"

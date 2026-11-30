@@ -254,11 +254,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <div
         v-if="fieldValues?.errMsg && displayValues.length && !loadMoreBusy"
-        class="text-status-error-text pe-page-edge py-1 ps-[calc(var(--spacing-page-edge)+0.375rem)] text-xs"
+        class="text-status-error-text pe-page-edge flex items-center justify-between gap-2 py-1 ps-[calc(var(--spacing-page-edge)+0.375rem)] text-xs"
         role="alert"
         data-test="field-values-panel-load-error"
       >
-        {{ fieldValues.errMsg }}
+        <span class="min-w-0">{{ fieldValues.errMsg }}</span>
+        <OButton
+          variant="ghost"
+          size="xs"
+          class="shrink-0"
+          data-test="field-values-panel-load-more-retry"
+          @click="loadFromFocus"
+        >
+          {{ t("common.retry") }}
+        </OButton>
       </div>
     </div>
 
@@ -313,6 +322,8 @@ interface Props {
   activeExcludeValues?: string[];
   /** Scope note for these values, shown behind an info icon. */
   info?: { text: I18nText; testId?: string } | null;
+  /** Bumped when the page refused a pick and left its query alone, so the ticks are read from the query again. */
+  refusedPicks?: number;
 }
 
 const { t } = useI18nTyped();
@@ -360,6 +371,16 @@ watch(
     modeChangePending = false;
     selectedValues.value = activeValues();
     if (include.length + exclude.length > 0) filterMode.value = initialMode();
+  },
+);
+
+// A refused pick leaves the active values as they were, which the watcher above reads as no change.
+watch(
+  () => props.refusedPicks,
+  () => {
+    modeChangePending = false;
+    selectedValues.value = activeValues();
+    filterMode.value = initialMode();
   },
 );
 
@@ -458,7 +479,6 @@ const clearSelection = () => {
   emit("remove-field-filter", props.fieldName);
 };
 
-// The check swaps in on the button itself, as dashboard table cells do, so no bubble covers the value.
 const copiedKey = ref<string | null>(null);
 let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -521,7 +541,7 @@ watch(
 const isLoadingMore = ref(false);
 // The fetch generation current when the page was asked for; the load-more is the next one.
 let generationBeforeLoadMore = 0;
-// A failed or declined page stops auto-loading until the user scrolls or the list is refetched, so it never retries in a loop.
+// A failed or declined page stops auto-loading until the user scrolls, retries or the list is refetched, so it never loops.
 let autoLoadPaused = false;
 // Tied counts can bring full pages of values already shown, so a run of such pages also waits for the user to scroll.
 const MAX_EMPTY_AUTO_LOADS = 3;

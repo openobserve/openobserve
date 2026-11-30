@@ -144,7 +144,8 @@ export function writeSqlValueFilters(
   include: string[],
   exclude: string[],
 ): string | null {
-  const query = locateWhere(current);
+  const { sql: prepared, semicolon } = prepareSql(current);
+  const query = locateWhere(prepared);
   if (!query) return null;
   let sql = query.text;
   if (query.where) {
@@ -153,14 +154,15 @@ export function writeSqlValueFilters(
     else if (walked.cuts.length) sql = unwrapWhere(applyCuts(sql, walked.cuts));
   }
   const clause = valueFilterClause(field, include, exclude);
-  return clause ? addToSqlWhere(sql, clause) : sql;
+  const written = clause ? addToSqlWhere(sql, clause) : sql;
+  return written === null ? null : `${written}${semicolon}`;
 }
 
 /** Values the query's own WHERE filters each field to and away from, read from the panel's condition format. */
 export function activeSqlValueFilters(current: string): ActiveFilterValues {
   const include: Record<string, string[]> = {};
   const exclude: Record<string, string[]> = {};
-  const query = locateWhere(current);
+  const query = locateWhere(prepareSql(current).sql);
   if (!query?.where) return { include, exclude };
   walkConjuncts(query, query.where, (clause) => {
     include[clause.field] ??= [];
@@ -170,6 +172,18 @@ export function activeSqlValueFilters(current: string): ActiveFilterValues {
     return false;
   });
   return { include, exclude };
+}
+
+// A final `;` would end the statement before an appended WHERE, and `WHERE(` hides the keyword from the space-delimited match.
+function prepareSql(current: string): { sql: string; semicolon: string } {
+  let sql = current.trim();
+  const masked = maskQuoted(sql);
+  if (masked === null) return { sql, semicolon: "" };
+  const semicolon = /;\s*$/.test(masked) ? ";" : "";
+  if (semicolon) sql = sql.replace(/\s*;\s*$/, "");
+  const tight = masked.search(/\sWHERE\(/);
+  if (tight !== -1) sql = `${sql.slice(0, tight + 6)} ${sql.slice(tight + 6)}`;
+  return { sql, semicolon };
 }
 
 // Mirrors `addToSqlWhere`'s refusals, so a clause is only owned where the panel could also rewrite it.

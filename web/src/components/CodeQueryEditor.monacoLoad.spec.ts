@@ -62,6 +62,7 @@ const mockEditor = {
   addCommand: vi.fn(),
   onKeyDown: vi.fn(),
   onDidFocusEditorWidget: vi.fn(),
+  onDidChangeCursorSelection: vi.fn(),
   onDidBlurEditorWidget: vi.fn(),
   onDidBlurEditorText: vi.fn(),
   onDidChangeCursorPosition: vi.fn(),

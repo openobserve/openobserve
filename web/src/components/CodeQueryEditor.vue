@@ -546,7 +546,7 @@ export default defineComponent({
     const editorRef: any = ref();
     let editorObj: any = null;
     let chordAction: { dispose(): void } | null = null;
-    // Monaco starts its selection at 1:1, so until the user has focused the editor that caret is not theirs.
+    // Monaco puts the caret at 1:1 on load and on a full rewrite, so it is the user's only once they focus or move it after that.
     let editorHadFocus = false;
     // Monaco is a large chunk; until it mounts the query is drawn as plain text so it is readable at once.
     const editorReady = ref(false);
@@ -573,6 +573,10 @@ export default defineComponent({
       } finally {
         programmatic = previous;
       }
+    };
+    const rewriteAll = (edit: () => void) => {
+      asProgrammatic(edit);
+      editorHadFocus = false;
     };
     // Emits the editor's content immediately instead of waiting out the change
     // debounce. Assigned when the editor is created; see `commitModelChange`.
@@ -922,7 +926,7 @@ export default defineComponent({
           // Update editor value if different from current
           const currentValue = editorObj?.getValue();
           if (currentValue !== props.query?.trim()) {
-            asProgrammatic(() => editorObj.setValue(props.query?.trim() || ""));
+            rewriteAll(() => editorObj.setValue(props.query?.trim() || ""));
           }
 
           // Update readonly option if different
@@ -1166,6 +1170,13 @@ export default defineComponent({
         editorHadFocus = true;
         emit("focus");
       });
+      editorObj.onDidChangeCursorSelection(
+        (event: MonacoEditor.editor.ICursorSelectionChangedEvent) => {
+          if (!programmatic && (event.source === "mouse" || event.source === "keyboard")) {
+            editorHadFocus = true;
+          }
+        },
+      );
 
       editorObj.onDidBlurEditorWidget(() => {
         const model = editorObj?.getModel();
@@ -1409,7 +1420,7 @@ export default defineComponent({
           (props.readOnly || !hasFocus) && currentValue?.trim() !== newValue?.trim();
 
         if (shouldUpdate) {
-          asProgrammatic(() => editorObj.getModel()?.setValue(newValue));
+          rewriteAll(() => editorObj.getModel()?.setValue(newValue));
         }
       },
     );
@@ -1418,7 +1429,7 @@ export default defineComponent({
       if (editorObj?.setValue) {
         // Monaco's setValue throws "Illegal argument" for null/undefined —
         // coerce to a string so mode switches (e.g. PromQL → SQL) can't crash the editor
-        asProgrammatic(() => editorObj.setValue(value ?? ""));
+        rewriteAll(() => editorObj.setValue(value ?? ""));
         editorObj?.layout();
       }
     };
@@ -1427,7 +1438,7 @@ export default defineComponent({
       const model = editorObj?.getModel?.();
       if (!model) return setValue(value);
       if (model.getValue() === value) return;
-      asProgrammatic(() => {
+      rewriteAll(() => {
         editorObj.pushUndoStop();
         editorObj.executeEdits("replace-value", [
           { range: model.getFullModelRange(), text: value },

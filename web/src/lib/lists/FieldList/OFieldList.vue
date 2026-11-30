@@ -82,8 +82,7 @@
               @dragend="(e: DragEvent) => onDragEnd(row, e)"
               @dragover.prevent
             >
-              <!-- The focusable control is a sibling of the row's action buttons, never their ancestor, so neither hides the other from assistive tech. -->
-              <!-- aria-label only names the row when its slot renders no OFieldRow for aria-labelledby to point at. -->
+              <!-- A sibling of the row's buttons, never their ancestor, so neither hides the other from assistive tech. -->
               <div
                 v-if="keyboard"
                 class="o-field-list__row-button focus-visible:ring-focus-ring-accent -mx-page-edge absolute inset-0 outline-none focus-visible:ring-2 focus-visible:ring-inset"

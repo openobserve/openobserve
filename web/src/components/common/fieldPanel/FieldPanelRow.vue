@@ -6,7 +6,6 @@
     :class="{ 'bg-accent/10!': grouped }"
     :data-test="expandable ? rowTestIds.expand : undefined"
   >
-    <!-- The first icon of a row carries its own inset, so it is pulled back to start on the panel edge. -->
     <span
       v-if="drag"
       :class="[

@@ -555,6 +555,59 @@ describe("logs request parity", () => {
     expect(fieldValues.value.level.settled).toBe(1);
   });
 
+  it("stays loading until every stream has answered", () => {
+    const { fetchFieldValues, fieldValues, resetFieldValues } = useFieldValuesStream(gt);
+    resetFieldValues("level", true);
+    const before = mockFetchQueryDataWithHttpStream.mock.calls.length;
+    withTraceIds("a", "b");
+    fetchFieldValues([{ ...s1 }, { ...s2 }]);
+    const [first, second] = callsSince(before);
+    first.handlers.data(first.payload, {
+      type: "search_response_hits",
+      content: { results: { hits: [{ values: [hit("a", 1)] }] } },
+    });
+    first.handlers.complete(first.payload, "a");
+    expect(fieldValues.value.level.isLoading).toBe(true);
+    second.handlers.complete(second.payload, "b");
+    expect(fieldValues.value.level.isLoading).toBe(false);
+  });
+
+  it("raises a shown value's count when a deeper page finds it in another stream too", () => {
+    const { fetchFieldValues, fetchMoreFieldValues, fieldValues, resetFieldValues } =
+      useFieldValuesStream(gt);
+    resetFieldValues("level", true);
+    const page = (size: number) => [
+      { ...s1, size },
+      { ...s2, size },
+    ];
+    let before = mockFetchQueryDataWithHttpStream.mock.calls.length;
+    withTraceIds("a", "b");
+    fetchFieldValues(page(1));
+    let calls = callsSince(before);
+    calls[0].handlers.data(calls[0].payload, {
+      type: "search_response_hits",
+      content: { results: { hits: [{ values: [hit("shared", 10)] }] } },
+    });
+    calls[1].handlers.data(calls[1].payload, {
+      type: "search_response_hits",
+      content: { results: { hits: [{ values: [hit("other", 8)] }] } },
+    });
+    calls.forEach((call, i) => call.handlers.complete(call.payload, ["a", "b"][i]));
+    before = mockFetchQueryDataWithHttpStream.mock.calls.length;
+    withTraceIds("c", "d");
+    fetchMoreFieldValues(page(2));
+    calls = callsSince(before);
+    calls[0].handlers.data(calls[0].payload, {
+      type: "search_response_hits",
+      content: { results: { hits: [{ values: [hit("shared", 10)] }] } },
+    });
+    calls[1].handlers.data(calls[1].payload, {
+      type: "search_response_hits",
+      content: { results: { hits: [{ values: [hit("other", 8), hit("shared", 5)] }] } },
+    });
+    expect(fieldValues.value.level.values.find((v) => v.key === "shared")?.count).toBe(15);
+  });
+
   it("ends paging when a load more adds no value the list did not already show (U4)", () => {
     const { fetchFieldValues, fetchMoreFieldValues, fieldValues, resetFieldValues } =
       useFieldValuesStream(gt);
