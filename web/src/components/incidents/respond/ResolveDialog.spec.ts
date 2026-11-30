@@ -39,7 +39,7 @@ function render(phone = false) {
       now: Date.parse("2026-11-30T14:36:00Z") * 1_000,
       soakUntil: Date.parse("2026-11-30T14:40:00Z") * 1_000,
     },
-    global: { stubs: { Teleport: true } },
+    global: { stubs: { DialogPortal: { template: "<slot />" } } },
   });
 }
 

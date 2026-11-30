@@ -9,7 +9,7 @@
     <span v-if="confirming">{{ t("alerts.incidents.record.pageQuestion", { team }) }}</span>
     <OButton
       v-if="canPage"
-      :data-test="`incident-page-team-${slot}`"
+      :data-test="`incident-page-team-${optionSlot}`"
       variant="outline"
       icon-left="notifications-active"
       size="xs"
@@ -39,7 +39,7 @@ const props = defineProps<{
   incidentId: string;
   teamId: string;
   team: string;
-  slot: number;
+  optionSlot: number;
   timezone: string;
   alreadyOnIncident: boolean;
   claimActors: string[];

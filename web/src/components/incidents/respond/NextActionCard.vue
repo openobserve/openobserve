@@ -53,7 +53,7 @@
           variant="outline"
           size="sm"
           :disabled="!!ownershipTarget || busy"
-          :aria-describedby="ownershipTarget"
+          :description-id="ownershipTarget"
           focusable-unavailable
           @click="emit('record', option, rollback.ref)"
         >
@@ -229,7 +229,7 @@
                     icon-left="check"
                     :disabled="!!ownershipTarget || busy"
                     focusable-unavailable
-                    :aria-describedby="ownershipTarget"
+                    :description-id="ownershipTarget"
                     :class="{ 'min-h-11! w-full whitespace-normal': phone }"
                     @click="emit('record', row.option)"
                   >
@@ -259,7 +259,7 @@
                 :incident-id="incidentId"
                 :team-id="row.team.team_id"
                 :team="row.team.team_name ?? row.team.team_id"
-                :slot="row.slot"
+                :option-slot="row.slot"
                 :timezone="timezone"
                 :already-on-incident="row.team.on_incident"
                 :claim-actors="row.claims.map((claim) => claim.actor)"
@@ -306,7 +306,7 @@
           size="xs"
           :disabled="!!ownershipTarget || busy"
           focusable-unavailable
-          :aria-describedby="ownershipTarget"
+          :description-id="ownershipTarget"
           :class="{ 'min-h-11! w-full': phone }"
           data-test="incident-record-it"
           @click="emit('record-other')"

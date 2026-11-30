@@ -274,6 +274,7 @@ const ruleCases: [string, () => void][] = [
       }
       expect([...HUMAN_STATE_EVENTS]).toEqual([
         "FixApplied",
+        "FixClaimed",
         "FixRetracted",
         "FixSuperseded",
         "RollbackObserved",
@@ -779,7 +780,9 @@ describe("Respond layout invariants", () => {
       alerts: "expanded",
     });
     expect(control.panels.similar.reason).toBeUndefined();
-    expect(dynamic.panels.next.reason).toBeUndefined();
+    const failureReason = respondMessage("why.checkFailed", { times: { time: AT } });
+    expect(dynamic.panels.next.reason).toEqual(failureReason);
+    expect(control.panels.next.reason).toEqual(failureReason);
     expect(control).toMatchObject({
       headerChip: dynamic.headerChip,
       statusLine: dynamic.statusLine,

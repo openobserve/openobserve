@@ -19,7 +19,7 @@ const preview: IncidentDefaultRecoveryCondition = {
 function render(condition?: IncidentDefaultRecoveryCondition) {
   return mount(RecordFixDialog, {
     props: { preview: condition, now: 1_700_000_000_000, timezone: "UTC" },
-    global: { stubs: { Teleport: true } },
+    global: { stubs: { DialogPortal: { template: "<slot />" } } },
   });
 }
 

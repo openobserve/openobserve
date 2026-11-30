@@ -36,7 +36,8 @@ vi.mock("@/services/downtimes", async (importOriginal) => {
   return overlayServiceMock(await importOriginal(), { default: { list: vi.fn() } });
 });
 
-vi.mock("@/utils/date", () => ({
+vi.mock("@/utils/date", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/utils/date")>()),
   formatToReadable: vi.fn((ts: number) => `ts-${ts}`),
   formatDate: vi.fn((ts: number) => `date-${ts}`),
 }));
@@ -1529,6 +1530,7 @@ describe("Incidents v2 list", () => {
   });
 
   async function mountList(view?: string, sort?: string, facets?: Record<string, string>) {
+    await import("./incidents/IncidentListV2.vue");
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [

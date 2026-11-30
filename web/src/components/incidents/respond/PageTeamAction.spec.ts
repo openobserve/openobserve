@@ -16,7 +16,7 @@ function render() {
       incidentId: "incident",
       teamId: "team",
       team: "Data platform",
-      slot: 1,
+      optionSlot: 1,
       timezone: "UTC",
       alreadyOnIncident: false,
       claimActors: [],

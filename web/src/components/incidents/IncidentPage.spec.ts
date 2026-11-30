@@ -126,6 +126,7 @@ async function mountPage(id: string, width?: number, sloRoute = false) {
 }
 
 it("retries a failed header refresh on later event 304s before advancing Updated", async () => {
+  await import("./respond/RecoveryCard.vue");
   const interval = INCIDENT_EVENTS_POLL_MS;
   const stage = () => Math.floor((Date.now() - started) / interval);
   const get = vi.mocked(incidents.get).mockImplementation(async () => {
@@ -171,9 +172,10 @@ it("retries a failed header refresh on later event 304s before advancing Updated
     expect(causeToggle.attributes("aria-expanded")).toBe("true");
     expect(cause.get('[data-test="incident-cause-card"]').isVisible()).toBe(true);
 
-    const recovery = wrapper.get('[data-respond-panel="recovery"]');
     header.vm.$emit("show-all");
     await nextTick();
+    const recovery = wrapper.get('[data-test="incident-recovery-card"]');
+    expect(recovery.get('[data-test="incident-recovery-state"]').text()).toBe("No recovery signal");
     expect(recovery.find("[data-respond-toggle]").exists()).toBe(false);
     expect(changed.get("button").attributes("aria-expanded")).toBe("true");
     header.vm.$emit("reset-view");
@@ -465,7 +467,10 @@ it("announces relapse while the server incident phase is still mitigated", async
 });
 
 it("blocks Record on an assigned, unacknowledged phone incident and points to ownership", async () => {
-  await import("./respond/NextActionCard.vue");
+  await Promise.all([
+    import("./respond/NextActionCard.vue"),
+    import("./respond/RecordFixDialog.vue"),
+  ]);
   const id = "assigned-unacknowledged";
   mockRecoveryIncident(id, { status: "open", fix_attempt_id: undefined });
   const { wrapper, dispose } = await mountPage(id, 390);
@@ -475,9 +480,11 @@ it("blocks Record on an assigned, unacknowledged phone incident and points to ow
     const record = wrapper.get('[data-test="incident-record-it"]');
     expect(record.attributes("aria-disabled")).toBe("true");
     const target = record.attributes("aria-describedby");
+    expect(target).toBe("incident-phone-take-ownership");
     expect(wrapper.get(`#${target}`).text()).toBe("Take ownership from More actions.");
     await record.trigger("click");
-    expect(wrapper.find('[data-test="record-fix-dialog"]').exists()).toBe(false);
+    await flushPromises();
+    expect(document.querySelector('[data-test="record-fix-dialog"]')).toBeNull();
   } finally {
     dispose();
   }
