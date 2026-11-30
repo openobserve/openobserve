@@ -7,6 +7,7 @@ import {
   withFeatureGate,
 } from "@/utils/enterpriseFeatures";
 import { withLicenseFeature } from "@/utils/featureGate";
+import { cipherKeysRouteGuard } from "./cipherKeysRouteGuard";
 import { oncallRouteGuard } from "./oncallRouteGuard";
 import { slackRouteGuard } from "./slackRouteGuard";
 
@@ -168,13 +169,8 @@ const useManagementRoutes = () => {
   // this same enterprise/cloud check; that gating now lives on the target
   // route's own beforeEnter instead.
   //
-  // This batch is self-hosted-only — it does not exist on Cloud at all (not
-  // even locked): Cloud users can't "upgrade" into managing their own nodes,
-  // license, or cipher keys, so a pure-cloud build keeps excluding it
-  // entirely, exactly as it did before this gating existed. OSS keeps
-  // registering it (redirects to the locked page, except Nodes, which OSS
-  // opens: see the `nodes` feature gate); self-hosted enterprise gets the
-  // real pages.
+  // Self-hosted-only: a pure-cloud build omits this batch entirely. OSS keeps it and locks each page,
+  // except Nodes (open) and Cipher Keys (sent to General unless `cipher_keys_enabled` is on).
   if (config.isEnterprise == "true" || config.isCloud != "true") {
     routes[0].children.push(
       ...[
@@ -197,7 +193,7 @@ const useManagementRoutes = () => {
             keepAlive: true,
             titleKey: "settings.cipherKeys",
           },
-          beforeEnter: withFeatureGate("cipherKeys", routeGuard),
+          beforeEnter: cipherKeysRouteGuard,
         },
         {
           // Old links and bookmarks keep working; `?action=` and `?id=` open the same form in the tab.

@@ -462,7 +462,9 @@ export const useRolePresets = (deps: PresetDeps) => {
   const presets: ComputedRef<PresetInfo[]> = computed(() => [
     ...BUILTIN_PRESETS.map((preset) => toInfo(preset, "builtin")),
     ...JOB_PRESETS.filter((preset) =>
-      Object.keys(preset.grants).every((key) => resourceMapper.value[key]),
+      Object.keys(preset.grants).every(
+        (key) => resourceMapper.value[key] || preset.optional?.includes(key),
+      ),
     ).map((preset) => toInfo(preset, preset.tone === "security" ? "security" : "job")),
   ]);
 

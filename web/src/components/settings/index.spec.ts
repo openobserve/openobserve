@@ -14,11 +14,13 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { mount } from "@vue/test-utils";
+import { nextTick } from "vue";
 import { describe, expect, it, beforeEach, vi, afterEach } from "vitest";
 import SettingsIndex from "./index.vue";
 import type { SectionHubGroup } from "@/components/common/SectionHub.vue";
 import i18n from "@/locales";
 import { createRouter, createWebHistory } from "vue-router";
+import buildFlags from "@/aws-exports";
 
 // Mock external dependencies
 vi.mock("@/aws-exports", () => ({
@@ -229,12 +231,10 @@ describe("SettingsIndex", () => {
     it("should include enterprise items when isEnterprise is true", () => {
       const wrapper = createWrapper();
       const items = getAllItems(wrapper);
-      const cipherItem = items.find((i: any) => i.dataTest === "management-cipher-key-tab");
       const regexItem = items.find((i: any) => i.dataTest === "regex-patterns-tab");
       const pipelineItem = items.find((i: any) => i.dataTest === "pipeline-destinations-tab");
 
       // Always present now — unlocked (not just "visible") when isEnterprise=true.
-      expect(cipherItem?.locked).toBe(false);
       expect(regexItem?.locked).toBe(false);
       expect(pipelineItem?.locked).toBe(false);
     });
@@ -440,15 +440,12 @@ describe("SettingsIndex", () => {
 
       const wrapper = createWrapper();
       const items = getAllItems(wrapper);
-      const cipherItem = items.find((i: any) => i.dataTest === "management-cipher-key-tab");
       const pipelineItem = items.find((i: any) => i.dataTest === "pipeline-destinations-tab");
       const regexItem = items.find((i: any) => i.dataTest === "regex-patterns-tab");
 
       // Present but locked — not hidden — in OSS, so the feature stays discoverable.
-      expect(cipherItem?.visible).not.toBe(false);
       expect(pipelineItem?.visible).not.toBe(false);
       expect(regexItem?.visible).not.toBe(false);
-      expect(cipherItem?.locked).toBe(true);
       expect(pipelineItem?.locked).toBe(true);
       expect(regexItem?.locked).toBe(true);
     });
@@ -655,6 +652,118 @@ describe("SettingsIndex", () => {
         expect(mockRouterPush).not.toHaveBeenCalledWith(
           expect.objectContaining({ path: "/settings/general" }),
         );
+      });
+    });
+  });
+
+  describe("Cipher Keys entry", () => {
+    const cipherItem = () =>
+      (createWrapper().vm.sectionGroups as any[])
+        .flatMap((g: any) => g.items ?? [])
+        .find((i: any) => i.dataTest === "management-cipher-key-tab");
+
+    const setBuild = (isEnterprise: string, isCloud: string) => {
+      buildFlags.isEnterprise = isEnterprise;
+      buildFlags.isCloud = isCloud;
+    };
+
+    const onCipherKeysRoute = async (run: () => void | Promise<void>) => {
+      const originalRoute = router.currentRoute.value;
+      router.currentRoute.value = {
+        ...router.currentRoute.value,
+        name: "cipherKeys",
+        path: "/cipher_keys",
+      } as any;
+      try {
+        await run();
+      } finally {
+        router.currentRoute.value = originalRoute;
+      }
+    };
+
+    it("shows the tab, unlocked, on enterprise when /config turns cipher keys on", () => {
+      setBuild("true", "false");
+      mockStore.state.zoConfig = { service_streams_enabled: true, cipher_keys_enabled: true };
+      expect(cipherItem()).toMatchObject({ visible: true, group: "Access & Security" });
+      expect(cipherItem().locked).toBeUndefined();
+    });
+
+    it.each([[{ cipher_keys_enabled: false }], [{}]])(
+      "hides the tab, never locks it, on enterprise when /config is %j",
+      (flag) => {
+        setBuild("true", "false");
+        mockStore.state.zoConfig = { service_streams_enabled: true, ...flag } as any;
+        expect(cipherItem().visible).toBe(false);
+        expect(cipherItem().locked).toBeUndefined();
+      },
+    );
+
+    it.each([
+      ["OSS", "false", "false"],
+      ["pure cloud", "false", "true"],
+    ])("hides the tab, never locks it, on %s even when /config says true", (_, e, c) => {
+      setBuild(e, c);
+      mockStore.state.zoConfig = { service_streams_enabled: true, cipher_keys_enabled: true };
+      expect(cipherItem().visible).toBe(false);
+      expect(cipherItem().locked).toBeUndefined();
+    });
+
+    it("sends the cipherKeys route to General once /config turns the flag off", async () => {
+      setBuild("true", "false");
+      mockStore.state.zoConfig = { service_streams_enabled: true, cipher_keys_enabled: false };
+      await onCipherKeysRoute(() => {
+        createWrapper();
+        expect(mockRouterPush).toHaveBeenCalledWith(
+          expect.objectContaining({
+            path: "/settings/general",
+            query: { org_identifier: "test-org" },
+          }),
+        );
+      });
+    });
+
+    it.each([
+      ["has not reported the flag yet", { service_streams_enabled: true }],
+      ["turns the flag on", { service_streams_enabled: true, cipher_keys_enabled: true }],
+    ])("keeps the cipherKeys route in place while /config %s", async (_, zoConfig) => {
+      setBuild("true", "false");
+      mockStore.state.zoConfig = zoConfig as any;
+      await onCipherKeysRoute(() => {
+        createWrapper();
+        expect(mockRouterPush).not.toHaveBeenCalledWith(
+          expect.objectContaining({ path: "/settings/general" }),
+        );
+      });
+    });
+
+    it.each([
+      ["has not reported the flag", { service_streams_enabled: true }],
+      ["reports the flag off", { service_streams_enabled: true, cipher_keys_enabled: false }],
+    ])("never mounts the cipher page for a deep link once /config %s", async (_, loaded) => {
+      setBuild("true", "false");
+      mockStore.state.zoConfig = { service_streams_enabled: true };
+      await onCipherKeysRoute(async () => {
+        const wrapper = createWrapper();
+        const child = () => wrapper.find("[data-test-stub='router-view']");
+        expect(child().exists()).toBe(false);
+        mockStore.state.zoConfig = loaded as any;
+        wrapper.vm.$forceUpdate();
+        await nextTick();
+        expect(child().exists()).toBe(false);
+      });
+    });
+
+    it("mounts the cipher page once /config turns the flag on", async () => {
+      setBuild("true", "false");
+      mockStore.state.zoConfig = { service_streams_enabled: true };
+      await onCipherKeysRoute(async () => {
+        const wrapper = createWrapper();
+        const child = () => wrapper.find("[data-test-stub='router-view']");
+        expect(child().exists()).toBe(false);
+        mockStore.state.zoConfig = { service_streams_enabled: true, cipher_keys_enabled: true };
+        wrapper.vm.$forceUpdate();
+        await nextTick();
+        expect(child().exists()).toBe(true);
       });
     });
   });

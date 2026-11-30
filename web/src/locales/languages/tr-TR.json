@@ -4765,7 +4765,7 @@
       "presetDetectionEngineerTitle": "Tespit Mühendisi",
       "presetDetectionEngineerDescription": "Tespit oluşturun, ayarlayın, etkinleştirin ve çalıştırın, içerik yükleyin, kaynakları işlevleri ve işlem hatlarıyla birlikte bağlayın ve tehdit istihbaratı listeleri gibi zenginleştirme tablolarını yönetin; Güvenlik, vakalar ve akışlar için okuma erişimi",
       "presetSecurityAdminTitle": "Güvenlik Yöneticisi",
-      "presetSecurityAdminDescription": "Tespitleri ve vakaları silmek ve kaynakları hariç tutmak dahil, olaylar, işlevler, işlem hatları, zenginleştirme tabloları ve şifre anahtarlarıyla tüm Güvenliği yönetin; akışlar için okuma erişimi",
+      "presetSecurityAdminDescription": "Tespitleri ve vakaları silmek ve kaynakları hariç tutmak dahil, olaylar, işlevler, işlem hatları ve zenginleştirme tablolarıyla tüm Güvenliği yönetin; akışlar için okuma erişimi",
       "presetSecurityViewerTitle": "Güvenlik Görüntüleyicisi",
       "presetSecurityViewerDescription": "Güvenliği, vakalarını, tespitlerini ve kaynak akışlarını değiştirmeden görüntüleyin"
     },

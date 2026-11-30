@@ -4765,7 +4765,7 @@
       "presetDetectionEngineerTitle": "偵測工程師",
       "presetDetectionEngineerDescription": "建立、調整、啟用與執行偵測，安裝內容，連同函式與管線一起接入資料來源，並維護威脅情報清單等擴充表，可讀取安全模組、案例與串流",
       "presetSecurityAdminTitle": "安全管理員",
-      "presetSecurityAdminDescription": "管理整個安全模組，包括刪除偵測與案例、排除資料來源，以及事件、函式、管線、擴充表與加密金鑰，並可讀取串流",
+      "presetSecurityAdminDescription": "管理整個安全模組，包括刪除偵測與案例、排除資料來源，以及事件、函式、管線與擴充表，並可讀取串流",
       "presetSecurityViewerTitle": "安全檢視者",
       "presetSecurityViewerDescription": "檢視安全模組及其案例、偵測與來源串流，但不能變更"
     },

@@ -4765,7 +4765,7 @@
       "presetDetectionEngineerTitle": "检测工程师",
       "presetDetectionEngineerDescription": "创建、调整、启用和运行检测，安装内容，连同函数和管道一起接入数据源，并维护威胁情报列表等扩充表，可读取安全模块、案例和数据流",
       "presetSecurityAdminTitle": "安全管理员",
-      "presetSecurityAdminDescription": "管理整个安全模块，包括删除检测和案例、排除数据源，以及事件、函数、管道、扩充表和加密密钥，并可读取数据流",
+      "presetSecurityAdminDescription": "管理整个安全模块，包括删除检测和案例、排除数据源，以及事件、函数、管道和扩充表，并可读取数据流",
       "presetSecurityViewerTitle": "安全查看者",
       "presetSecurityViewerDescription": "查看安全模块及其案例、检测和源数据流，但不能更改"
     },

@@ -4765,7 +4765,7 @@
       "presetDetectionEngineerTitle": "Detection Engineer",
       "presetDetectionEngineerDescription": "Erkennungen erstellen, abstimmen, aktivieren und ausführen, Inhalte installieren, Quellen mit ihren Funktionen und Pipelines anbinden und Anreicherungstabellen wie Threat-Intel-Listen pflegen, mit Lesezugriff auf Security, Fälle und Streams",
       "presetSecurityAdminTitle": "Security-Admin",
-      "presetSecurityAdminDescription": "Security vollständig verwalten, einschließlich Löschen von Erkennungen und Fällen und Ausschließen von Quellen, mit Vorfällen, Funktionen, Pipelines, Anreicherungstabellen und Cipher-Schlüsseln sowie Lesezugriff auf Streams",
+      "presetSecurityAdminDescription": "Security vollständig verwalten, einschließlich Löschen von Erkennungen und Fällen und Ausschließen von Quellen, mit Vorfällen, Funktionen, Pipelines und Anreicherungstabellen sowie Lesezugriff auf Streams",
       "presetSecurityViewerTitle": "Security-Viewer",
       "presetSecurityViewerDescription": "Security, Fälle, Erkennungen und Quell-Streams ansehen, ohne sie zu ändern"
     },

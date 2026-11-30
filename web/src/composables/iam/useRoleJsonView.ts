@@ -133,10 +133,13 @@ export const useRoleJsonView = (deps: JsonViewDeps) => {
             (f.entities ?? []).some((e: Entity) => e.name === entity),
           ) as Entity;
         } else if (entity === "_all_" + getOrgId()) {
-          resourceDetails.permission[permission.permission as "AllowAll"].value =
-            selectedPermissionsHash.value.has(
-              getPermissionHash(resource, permission.permission, entity),
-            );
+          // A resource the org has no row for (cipher keys while off) is staged by hash alone.
+          if (resourceDetails) {
+            resourceDetails.permission[permission.permission as "AllowAll"].value =
+              selectedPermissionsHash.value.has(
+                getPermissionHash(resource, permission.permission, entity),
+              );
+          }
         } else if (
           resource === "logs" ||
           resource === "metrics" ||
@@ -204,10 +207,12 @@ export const useRoleJsonView = (deps: JsonViewDeps) => {
             (e: Entity) => e.name === folderId,
           ) as Entity;
         } else if (entity === "_all_" + getOrgId()) {
-          resourceDetails.permission[permission.permission as "AllowAll"].value =
-            selectedPermissionsHash.value.has(
-              getPermissionHash(resource, permission.permission, entity),
-            );
+          if (resourceDetails) {
+            resourceDetails.permission[permission.permission as "AllowAll"].value =
+              selectedPermissionsHash.value.has(
+                getPermissionHash(resource, permission.permission, entity),
+              );
+          }
         } else if (
           resource === "logs" ||
           resource === "metrics" ||

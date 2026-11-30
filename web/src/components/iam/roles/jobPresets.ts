@@ -27,6 +27,8 @@ export type JobPreset = {
   tone: ModuleGroupId;
   /** Module-wide grants, by resource key, on `_all_<org>`. */
   grants: Record<string, readonly PermissionType[]>;
+  /** Grant keys the preset skips when the org lacks the resource, instead of dropping the preset. */
+  optional?: readonly string[];
 };
 
 const ALL: readonly PermissionType[] = ["AllowAll"];
@@ -128,6 +130,7 @@ export const JOB_PRESETS: JobPreset[] = [
       // Detections, Events, Entities, UEBA and Content query the source streams.
       stream: READ,
     },
+    optional: ["cipher_keys"],
   },
   {
     id: "security_viewer",

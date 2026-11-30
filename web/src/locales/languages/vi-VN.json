@@ -4765,7 +4765,7 @@
       "presetDetectionEngineerTitle": "Kỹ sư phát hiện",
       "presetDetectionEngineerDescription": "Tạo, tinh chỉnh, bật và chạy phát hiện, cài đặt nội dung, gắn nguồn cùng hàm và pipeline của chúng, và duy trì bảng làm giàu như danh sách tình báo mối đe dọa, với quyền đọc Bảo mật, vụ việc và luồng",
       "presetSecurityAdminTitle": "Quản trị viên bảo mật",
-      "presetSecurityAdminDescription": "Quản lý toàn bộ Bảo mật, gồm xóa phát hiện và vụ việc và loại trừ nguồn, cùng sự cố, hàm, pipeline, bảng làm giàu và khóa mã hóa, và quyền đọc luồng",
+      "presetSecurityAdminDescription": "Quản lý toàn bộ Bảo mật, gồm xóa phát hiện và vụ việc và loại trừ nguồn, cùng sự cố, hàm, pipeline và bảng làm giàu, và quyền đọc luồng",
       "presetSecurityViewerTitle": "Người xem bảo mật",
       "presetSecurityViewerDescription": "Xem Bảo mật, các vụ việc, phát hiện và luồng nguồn mà không thay đổi chúng"
     },

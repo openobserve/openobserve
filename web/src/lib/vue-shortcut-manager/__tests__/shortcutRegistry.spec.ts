@@ -35,6 +35,7 @@ const OSS: ShortcutCapabilities = {
   rbacEnabled: false,
   aiEnabled: false,
   downtimesEnabled: false,
+  cipherKeysEnabled: false,
   assistantCanChat: false,
 };
 const ENTERPRISE: ShortcutCapabilities = {
@@ -47,6 +48,7 @@ const ENTERPRISE: ShortcutCapabilities = {
   rbacEnabled: true,
   aiEnabled: true,
   downtimesEnabled: true,
+  cipherKeysEnabled: true,
   assistantCanChat: true,
 };
 const CLOUD: ShortcutCapabilities = {
@@ -59,6 +61,7 @@ const CLOUD: ShortcutCapabilities = {
   rbacEnabled: true,
   aiEnabled: true,
   downtimesEnabled: true,
+  cipherKeysEnabled: true,
   assistantCanChat: true,
 };
 
@@ -228,6 +231,14 @@ describe("shortcut cheatsheet OSS gating", () => {
       visiblePages({ ...CLOUD, downtimesEnabled: false }).has("shortcuts.pages.downtimes"),
     ).toBe(false);
     expect(visiblePages(ENTERPRISE).has("shortcuts.pages.downtimes")).toBe(true);
+  });
+
+  it("hides Cipher Keys on enterprise while cipher_keys_enabled is off, and on cloud always", () => {
+    expect(
+      visiblePages({ ...ENTERPRISE, cipherKeysEnabled: false }).has("shortcuts.pages.cipherKeys"),
+    ).toBe(false);
+    expect(visiblePages(ENTERPRISE).has("shortcuts.pages.cipherKeys")).toBe(true);
+    expect(visiblePages(CLOUD).has("shortcuts.pages.cipherKeys")).toBe(false);
   });
 
   it("gates IAM Roles/Groups behind rbac_enabled on enterprise/cloud", () => {

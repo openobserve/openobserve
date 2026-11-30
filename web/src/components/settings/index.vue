@@ -57,7 +57,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          fallthrough `title` would clobber their own `:title` prop and blank the
          header (regression seen on Query Management / Nodes). -->
     <section v-else class="h-full min-h-0 min-w-0 overflow-x-hidden overflow-y-auto">
-      <router-view />
+      <router-view v-if="!cipherKeysHeld()" />
     </section>
   </OPageLayout>
 </template>
@@ -74,7 +74,11 @@ import { useStore } from "vuex";
 import { useRouter, useRoute } from "vue-router";
 import config from "@/aws-exports";
 import useIsMetaOrg from "@/composables/useIsMetaOrg";
-import { checkFeatureAccess, buildFeatureGateContext } from "@/utils/enterpriseFeatures";
+import {
+  checkFeatureAccess,
+  buildFeatureGateContext,
+  cipherKeysEnabled,
+} from "@/utils/enterpriseFeatures";
 import { featureState, menuState } from "@/utils/featureGate";
 import { isSlackSettingsVisible, readSlackOrgConfig } from "@/utils/slackSettings";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
@@ -203,8 +207,21 @@ export default defineComponent({
       const slackConfigLoaded = typeof store.state.zoConfig?.slack_enabled === "boolean";
       if (name === "slack" && slackConfigLoaded && !slackVisible.value) {
         toGeneral();
+        return;
+      }
+      const cipherKeysConfigLoaded = typeof store.state.zoConfig?.cipher_keys_enabled === "boolean";
+      if (
+        name === "cipherKeys" &&
+        cipherKeysConfigLoaded &&
+        !cipherKeysEnabled(store.state.zoConfig)
+      ) {
+        toGeneral();
       }
     };
+
+    // The route guard admits a cold deep link before /config lands; the page mounts only once the flag is true.
+    const cipherKeysHeld = () =>
+      router.currentRoute.value.name === "cipherKeys" && !cipherKeysEnabled(store.state.zoConfig);
 
     onBeforeMount(handleSettingsRouting);
     onActivated(handleSettingsRouting);
@@ -235,7 +252,6 @@ export default defineComponent({
       // Computed once per key, not per call site: `checkFeatureAccess` already
       // folds the "Cloud never offers this" distinction into `.visible`, so
       // nothing here re-derives its own `!isCloud` check anymore.
-      const cipherKeysAccess = checkFeatureAccess("cipherKeys", featureGateCtx);
       const aiToolsetsAccess = checkFeatureAccess("aiToolsets", featureGateCtx);
       const regexPatternsAccess = checkFeatureAccess("regexPatterns", featureGateCtx);
       const domainManagementAccess = checkFeatureAccess("domainManagement", featureGateCtx);
@@ -291,9 +307,7 @@ export default defineComponent({
           description: t("settings.cipherKeysDesc"),
           icon: "key",
           to: { name: "cipherKeys", query: { org_identifier: org } },
-          visible: cipherKeysAccess.visible,
-          locked: !cipherKeysAccess.allowed,
-          lockedMessage: cipherKeysAccess.message,
+          visible: cipherKeysEnabled(z),
           dataTest: "management-cipher-key-tab",
           group: "Access & Security",
         },
@@ -577,6 +591,7 @@ export default defineComponent({
       isConstrainedSection,
       SAVE_BAR_SLOT_ID,
       PAGE_ACTIONS_SLOT_ID,
+      cipherKeysHeld,
       HEADER_ACTION_SECTIONS,
       activeSectionItem,
       pageSubtitles,

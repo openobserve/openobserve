@@ -826,6 +826,55 @@ describe("useManagementRoutes", () => {
     });
   });
 
+  describe("cipherKeys route", () => {
+    const findRoute = () =>
+      useManagementRoutes()[0].children.find((child: any) => child.name === "cipherKeys");
+
+    afterEach(() => {
+      (store.state as any).zoConfig = {};
+    });
+
+    it("is registered in OSS and sends it to General, never the locked page", () => {
+      config.isEnterprise = "false";
+      config.isCloud = "false";
+
+      const route = findRoute();
+      expect(route).toBeDefined();
+      const mockNext = vi.fn();
+      route.beforeEnter({ query: { org_identifier: "default" } }, {}, mockNext);
+      expect(mockNext).toHaveBeenCalledWith({
+        name: "general",
+        query: { org_identifier: "default" },
+      });
+      expect(routeGuard).not.toHaveBeenCalled();
+    });
+
+    it("sends an enterprise build to General while /config has it off", () => {
+      config.isEnterprise = "true";
+      config.isCloud = "false";
+      (store.state as any).zoConfig = { cipher_keys_enabled: false };
+
+      const mockNext = vi.fn();
+      findRoute().beforeEnter({ query: { org_identifier: "default" } }, {}, mockNext);
+      expect(mockNext).toHaveBeenCalledWith({
+        name: "general",
+        query: { org_identifier: "default" },
+      });
+    });
+
+    it("lets an enterprise build through to routeGuard while /config has it on", () => {
+      config.isEnterprise = "true";
+      config.isCloud = "false";
+      (store.state as any).zoConfig = { cipher_keys_enabled: true };
+
+      const to = { query: { org_identifier: "default" } };
+      const mockNext = vi.fn();
+      findRoute().beforeEnter(to, {}, mockNext);
+      expect(mockNext).not.toHaveBeenCalled();
+      expect(routeGuard).toHaveBeenCalledWith(to, {}, mockNext);
+    });
+  });
+
   describe("telephonySettings route", () => {
     const children = () => useManagementRoutes()[0].children;
     const findRoute = () => children().find((child: any) => child.name === "telephonySettings");

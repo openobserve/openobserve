@@ -4765,7 +4765,7 @@
       "presetDetectionEngineerTitle": "탐지 엔지니어",
       "presetDetectionEngineerDescription": "탐지를 생성, 조정, 활성화, 실행하고 콘텐츠를 설치하며, 함수와 파이프라인과 함께 소스를 연결하고 위협 인텔리전스 목록 같은 보강 테이블을 관리하며, 보안, 케이스, 스트림에 대한 읽기 권한을 가집니다",
       "presetSecurityAdminTitle": "보안 관리자",
-      "presetSecurityAdminDescription": "탐지와 케이스 삭제, 소스 제외를 포함해 인시던트, 함수, 파이프라인, 보강 테이블, 암호 키와 함께 보안 전체를 관리하며, 스트림에 대한 읽기 권한을 가집니다",
+      "presetSecurityAdminDescription": "탐지와 케이스 삭제, 소스 제외를 포함해 인시던트, 함수, 파이프라인, 보강 테이블과 함께 보안 전체를 관리하며, 스트림에 대한 읽기 권한을 가집니다",
       "presetSecurityViewerTitle": "보안 뷰어",
       "presetSecurityViewerDescription": "보안과 그 케이스, 탐지, 소스 스트림을 변경하지 않고 봅니다"
     },

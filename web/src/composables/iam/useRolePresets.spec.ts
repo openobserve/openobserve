@@ -661,3 +661,30 @@ describe("useRolePresets - apply", () => {
     expect(mockToast).not.toHaveBeenCalled();
   });
 });
+
+describe("useRolePresets - security admin and cipher keys", () => {
+  const SECURITY_MODULES = [...MODULES, "security", "incidents"];
+  const presetIds = (ctx: ReturnType<typeof setup>) => ctx.presets.value.map((preset) => preset.id);
+
+  it("still offers security_admin when the org has no cipher_keys resource, and stages no grant on it", async () => {
+    const ctx = setup({ modules: SECURITY_MODULES });
+    expect(presetIds(ctx)).toContain("security_admin");
+    await ctx.applyPreset("security_admin");
+    expect(added(ctx)).toContain(`security:${ALL}:AllowAll`);
+    expect(added(ctx).filter((key) => key.startsWith("cipher_keys:"))).toEqual([]);
+  });
+
+  it("hides security_admin when a required module is missing, cipher_keys present or not", () => {
+    const noSecurity = setup({ modules: [...MODULES, "incidents", "cipher_keys"] });
+    expect(presetIds(noSecurity)).not.toContain("security_admin");
+    const noIncidents = setup({ modules: [...MODULES, "security"] });
+    expect(presetIds(noIncidents)).not.toContain("security_admin");
+  });
+
+  it("stages AllowAll on cipher_keys when the org has the resource", async () => {
+    const ctx = setup({ modules: [...SECURITY_MODULES, "cipher_keys"] });
+    expect(presetIds(ctx)).toContain("security_admin");
+    await ctx.applyPreset("security_admin");
+    expect(added(ctx)).toContain(`cipher_keys:${ALL}:AllowAll`);
+  });
+});

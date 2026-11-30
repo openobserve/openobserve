@@ -143,6 +143,17 @@ static LOGIN_LOCKS: std::sync::LazyLock<
     std::sync::Mutex<HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
 > = std::sync::LazyLock::new(Default::default);
 
+/// Read on first use, while the router is built, so a config reload cannot split routing from what
+/// `/config`, `/resources` and OpenAPI advertise.
+static CIPHER_KEYS_AT_STARTUP: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+    enterprise_value!(
+        false,
+        o2_enterprise::enterprise::common::config::get_config()
+            .common
+            .cipher_keys_enabled
+    )
+});
+
 #[cfg(feature = "enterprise")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LoginStateFailure {
@@ -349,6 +360,7 @@ struct ConfigResponse<'a> {
     #[cfg(feature = "enterprise")]
     workflows_enabled: bool,
     workflow_hooks_enabled: bool,
+    cipher_keys_enabled: bool,
     #[cfg(feature = "enterprise")]
     feature_revision: u32,
     features: HashMap<Feature, FeatureState>,
@@ -440,6 +452,11 @@ impl Rum {
             insecure_http: cfg.rum.insecure_http,
         }
     }
+}
+
+/// The cipher keys flag as read at startup; later config reloads do not change it.
+pub fn startup_cipher_keys_enabled() -> bool {
+    *CIPHER_KEYS_AT_STARTUP
 }
 
 /// Healthz
@@ -721,6 +738,7 @@ pub async fn zo_config(
     let workflow_hooks_enabled = openobserve_core::workflows::http_trigger::hooks_enabled();
     #[cfg(not(feature = "enterprise"))]
     let workflow_hooks_enabled = false;
+    let cipher_keys_enabled = startup_cipher_keys_enabled();
 
     #[cfg(feature = "enterprise")]
     let featuremap: HashMap<Feature, FeatureState> = Feature::all()
@@ -901,6 +919,7 @@ pub async fn zo_config(
         #[cfg(feature = "enterprise")]
         workflows_enabled,
         workflow_hooks_enabled,
+        cipher_keys_enabled,
         #[cfg(feature = "enterprise")]
         feature_revision: runtime_definition().feature_revision,
         features: featuremap,
@@ -3471,6 +3490,15 @@ mod tests {
             .await
             .unwrap();
         serde_json::from_slice(&body).unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_zo_config_serves_cipher_keys_enabled() {
+        let json = zo_config_json().await;
+        let served = json["cipher_keys_enabled"]
+            .as_bool()
+            .expect("cipher_keys_enabled must be a bool");
+        assert_eq!(served, startup_cipher_keys_enabled());
     }
 
     #[cfg(feature = "enterprise")]

@@ -4765,7 +4765,7 @@
       "presetDetectionEngineerTitle": "Detectie-engineer",
       "presetDetectionEngineerDescription": "Detecties maken, afstemmen, inschakelen en uitvoeren, content installeren, bronnen koppelen met hun functies en pipelines, en verrijkingstabellen zoals threat-intellijsten onderhouden, met leestoegang tot Beveiliging, cases en streams",
       "presetSecurityAdminTitle": "Beveiligingsbeheerder",
-      "presetSecurityAdminDescription": "Alles in Beveiliging beheren, inclusief detecties en cases verwijderen en bronnen uitsluiten, met incidenten, functies, pipelines, verrijkingstabellen en cipher-sleutels, en leestoegang tot streams",
+      "presetSecurityAdminDescription": "Alles in Beveiliging beheren, inclusief detecties en cases verwijderen en bronnen uitsluiten, met incidenten, functies, pipelines en verrijkingstabellen, en leestoegang tot streams",
       "presetSecurityViewerTitle": "Beveiligingsviewer",
       "presetSecurityViewerDescription": "Beveiliging, de cases, detecties en bronstreams bekijken zonder ze te wijzigen"
     },
