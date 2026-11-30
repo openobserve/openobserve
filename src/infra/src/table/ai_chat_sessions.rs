@@ -23,7 +23,8 @@ use sea_orm::{
 
 pub use super::entity::ai_chat_sessions::Model;
 use super::{
-    ai_chat_user_versions as user_versions, ai_turn_marks,
+    ai_chat_user_versions::{self as user_versions, Change},
+    ai_turn_marks,
     entity::{ai_chat_imports, ai_chat_sessions::*, ai_chat_turns},
 };
 use crate::{
@@ -213,34 +214,43 @@ async fn hand_off_bumping<C: TransactionTrait>(
     let txn = conn.begin().await.map_err(db_err)?;
     let moved = hand_off_with(&txn, org_id, session_id, agent_type).await?;
     let now = config::utils::time::now_micros();
-    commit_bumping_session(txn, (org_id, session_id), moved, now).await?;
+    let change = Change::list(session_id, "agent");
+    commit_bumping_session(txn, (org_id, session_id), moved.then_some(change), now).await?;
     Ok(moved)
 }
 
-/// Bumps `user_id`'s version last when the write `changed` anything, then commits.
+/// Bumps `user_id`'s version last when the write made a `change`, commits, then announces it.
 async fn commit_bumping_user(
     txn: sea_orm::DatabaseTransaction,
     (org_id, user_id): (&str, &str),
-    changed: bool,
+    change: Option<Change>,
     now: i64,
 ) -> Result<(), errors::Error> {
-    if changed {
-        user_versions::bump_with(&txn, org_id, user_id, now).await?;
-    }
-    txn.commit().await.map_err(db_err)
+    let Some(change) = change else {
+        return txn.commit().await.map_err(db_err);
+    };
+    let version = user_versions::bump_with(&txn, org_id, user_id, now).await?;
+    txn.commit().await.map_err(db_err)?;
+    user_versions::announce(org_id, user_id, version, change);
+    Ok(())
 }
 
-/// Bumps the session owner's version last when the write `changed` anything, then commits.
+/// Bumps the session owner's version last when the write made a `change`, commits, announces.
 async fn commit_bumping_session(
     txn: sea_orm::DatabaseTransaction,
     (org_id, session_id): (&str, &str),
-    changed: bool,
+    change: Option<Change>,
     now: i64,
 ) -> Result<(), errors::Error> {
-    if changed {
-        user_versions::bump_for_session_with(&txn, org_id, session_id, now).await?;
+    let Some(change) = change else {
+        return txn.commit().await.map_err(db_err);
+    };
+    let bumped = user_versions::bump_for_session_with(&txn, org_id, session_id, now).await?;
+    txn.commit().await.map_err(db_err)?;
+    if let Some((user_id, version)) = bumped {
+        user_versions::announce(org_id, &user_id, version, change);
     }
-    txn.commit().await.map_err(db_err)
+    Ok(())
 }
 
 /// Locks the matching chat rows by `session_id`, the one order every bulk writer takes them in.
@@ -438,10 +448,8 @@ pub async fn get_or_create_with<C: ConnectionTrait + TransactionTrait>(
         .await
         .map_err(db_err)?;
     // Zero rows: a concurrent first turn won the insert, and the row exists now.
-    if inserted > 0 {
-        user_versions::bump_with(&txn, org_id, user_id, now).await?;
-    }
-    txn.commit().await.map_err(db_err)?;
+    let change = (inserted > 0).then(|| Change::history(session_id, "create"));
+    commit_bumping_user(txn, (org_id, user_id), change, now).await?;
     get_with(conn, org_id, session_id)
         .await?
         .ok_or_else(|| errors::Error::Message("ai_chat_sessions row vanished after insert".into()))
@@ -485,8 +493,8 @@ pub async fn insert_fork_with<C: ConnectionTrait + TransactionTrait>(
     };
     let txn = conn.begin().await.map_err(db_err)?;
     Entity::insert(record).exec(&txn).await.map_err(db_err)?;
-    user_versions::bump_with(&txn, fork.org_id, fork.user_id, now).await?;
-    txn.commit().await.map_err(db_err)?;
+    let change = Change::history(fork.session_id, "create");
+    commit_bumping_user(txn, (fork.org_id, fork.user_id), Some(change), now).await?;
     get_with(conn, fork.org_id, fork.session_id)
         .await?
         .ok_or_else(|| errors::Error::Message("ai_chat_sessions row vanished after insert".into()))
@@ -530,20 +538,20 @@ pub async fn insert_branch_with<C: ConnectionTrait + TransactionTrait>(
     };
     let txn = conn.begin().await.map_err(db_err)?;
     Entity::insert(record).exec(&txn).await.map_err(db_err)?;
-    user_versions::bump_with(&txn, branch.org_id, branch.user_id, now).await?;
-    txn.commit().await.map_err(db_err)?;
+    let change = Change::history(branch.session_id, "create");
+    commit_bumping_user(txn, (branch.org_id, branch.user_id), Some(change), now).await?;
     get_with(conn, branch.org_id, branch.session_id)
         .await?
         .ok_or_else(|| errors::Error::Message("ai_chat_sessions row vanished after insert".into()))
 }
 
 /// Create an imported chat's index row; its title counts as the user's, so nothing renames it.
-/// Bumps the owner's version, so call it as the last write of the caller's transaction.
+/// Bumps the owner's version and returns it, so call it as the caller's last write.
 pub async fn insert_import_with<C: ConnectionTrait>(
     conn: &C,
     import: &NewImport<'_>,
     now: i64,
-) -> Result<(), errors::Error> {
+) -> Result<i64, errors::Error> {
     let record = ActiveModel {
         org_id: Set(import.org_id.to_string()),
         session_id: Set(import.session_id.to_string()),
@@ -574,8 +582,7 @@ pub async fn insert_import_with<C: ConnectionTrait>(
         .exec_without_returning(conn)
         .await
         .map_err(db_err)?;
-    user_versions::bump_with(conn, import.org_id, import.user_id, now).await?;
-    Ok(())
+    user_versions::bump_with(conn, import.org_id, import.user_id, now).await
 }
 
 /// How many active forks of `share_id` `user_id` has.
@@ -713,7 +720,13 @@ pub async fn begin_turn_with<C: ConnectionTrait + TransactionTrait>(
         .map_err(db_err)?;
     let begun = result.rows_affected == 1;
     // The list reads `last_turn_id`, so admission's earlier bump does not cover this write.
-    commit_bumping_session(txn, (org_id, session_id), begun, now).await?;
+    commit_bumping_session(
+        txn,
+        (org_id, session_id),
+        begun.then_some(Change::Quiet),
+        now,
+    )
+    .await?;
     Ok(begun)
 }
 
@@ -766,7 +779,13 @@ pub async fn bind_opencode_session_with<C: ConnectionTrait + TransactionTrait>(
         .map_err(db_err)?;
     let bound = result.rows_affected == 1;
     // `updated_at` orders the list and decides the active window, so the bind is list state.
-    commit_bumping_session(txn, (org_id, session_id), bound, now).await?;
+    commit_bumping_session(
+        txn,
+        (org_id, session_id),
+        bound.then_some(Change::Quiet),
+        now,
+    )
+    .await?;
     if bound {
         return Ok(Binding::Bound {
             epoch: row.session_epoch,
@@ -818,7 +837,13 @@ pub async fn bump_epoch_with<C: ConnectionTrait + TransactionTrait>(
         .map_err(db_err)?;
     let bumped = result.rows_affected == 1;
     // `updated_at` decides whether an older chat is in the active list's window.
-    commit_bumping_session(txn, (org_id, session_id), bumped, now).await?;
+    commit_bumping_session(
+        txn,
+        (org_id, session_id),
+        bumped.then_some(Change::Quiet),
+        now,
+    )
+    .await?;
     Ok(bumped.then_some(expected_epoch + 1))
 }
 
@@ -881,7 +906,11 @@ pub async fn advance_watermark_with<C: ConnectionTrait + TransactionTrait>(
     if advanced && let Some(seq) = confirm_seq {
         mark_asked(&txn, (org_id, session_id), seq, now).await?;
     }
-    commit_bumping_session(txn, (org_id, session_id), advanced, now).await?;
+    let change = match confirm_seq {
+        Some(_) => Change::list(session_id, "confirmation"),
+        None => Change::history(session_id, "create"),
+    };
+    commit_bumping_session(txn, (org_id, session_id), advanced.then_some(change), now).await?;
     Ok(advanced)
 }
 
@@ -916,7 +945,8 @@ pub async fn set_prompt_title_with<C: ConnectionTrait + TransactionTrait>(
         .exec(&txn)
         .await
         .map_err(db_err)?;
-    commit_bumping_session(txn, (org_id, session_id), result.rows_affected == 1, now).await
+    let change = (result.rows_affected == 1).then(|| Change::history(session_id, "rename"));
+    commit_bumping_session(txn, (org_id, session_id), change, now).await
 }
 
 /// The title opencode generated; replaces a provisional one, never the user's ([`rename`]).
@@ -951,7 +981,8 @@ pub async fn set_auto_title_with<C: ConnectionTrait + TransactionTrait>(
         .exec(&txn)
         .await
         .map_err(db_err)?;
-    commit_bumping_session(txn, (org_id, session_id), result.rows_affected == 1, now).await
+    let change = (result.rows_affected == 1).then(|| Change::history(session_id, "rename"));
+    commit_bumping_session(txn, (org_id, session_id), change, now).await
 }
 
 /// The user's title; `false` without an active chat of `user_id`. A rename is not activity.
@@ -994,7 +1025,8 @@ pub async fn rename_with<C: ConnectionTrait + TransactionTrait>(
         .map_err(db_err)?;
     let renamed = result.rows_affected == 1;
     let now = config::utils::time::now_micros();
-    commit_bumping_user(txn, (org_id, user_id), renamed, now).await?;
+    let change = renamed.then(|| Change::history(session_id, "rename"));
+    commit_bumping_user(txn, (org_id, user_id), change, now).await?;
     Ok(renamed)
 }
 
@@ -1033,7 +1065,8 @@ pub async fn set_pinned_with<C: ConnectionTrait + TransactionTrait>(
         .await
         .map_err(db_err)?;
     let changed = result.rows_affected == 1;
-    commit_bumping_user(txn, (org_id, user_id), changed, now).await?;
+    let change = changed.then(|| Change::history(session_id, "pin"));
+    commit_bumping_user(txn, (org_id, user_id), change, now).await?;
     Ok(changed)
 }
 
@@ -1072,7 +1105,8 @@ pub async fn append_search_text_with<C: ConnectionTrait + TransactionTrait>(
         .map_err(db_err)?;
     // A history read with `q` can now match the chat, and it carries the version too.
     let now = config::utils::time::now_micros();
-    commit_bumping_session(txn, (org_id, session_id), result.rows_affected == 1, now).await
+    let change = (result.rows_affected == 1).then_some(Change::Quiet);
+    commit_bumping_session(txn, (org_id, session_id), change, now).await
 }
 
 /// Tombstone a chat so every read and write stops; `false` without an active chat of `user_id`.
@@ -1104,7 +1138,8 @@ pub async fn mark_deleted_with<C: ConnectionTrait + TransactionTrait>(
         .await
         .map_err(db_err)?;
     let deleted = result.rows_affected == 1;
-    commit_bumping_user(txn, (org_id, user_id), deleted, now).await?;
+    let change = deleted.then(|| Change::history(session_id, "delete"));
+    commit_bumping_user(txn, (org_id, user_id), change, now).await?;
     Ok(deleted)
 }
 
@@ -1134,7 +1169,8 @@ pub async fn mark_all_deleted_with<C: ConnectionTrait + TransactionTrait>(
         .into_iter()
         .map(|(session_id, _)| session_id)
         .collect();
-    commit_bumping_user(txn, (org_id, user_id), !ids.is_empty(), now).await?;
+    let change = ids.first().map(|first| Change::history(first, "clear"));
+    commit_bumping_user(txn, (org_id, user_id), change, now).await?;
     Ok(ids)
 }
 

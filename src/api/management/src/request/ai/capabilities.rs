@@ -131,6 +131,8 @@ pub struct Capabilities {
     /// The org's data-sharing level; the client leaves row, cell and span chips out below `raw`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data_sharing_level: Option<String>,
+    /// `GET /ai/events` streams chat-list changes; off, the client polls the list.
+    pub live_sync: bool,
 }
 
 impl Capabilities {
@@ -172,6 +174,7 @@ impl Capabilities {
             approval_extend_budgets: facts.approval_extend_budgets,
             gate: None,
             data_sharing_level: None,
+            live_sync: false,
         }
     }
 
@@ -617,8 +620,11 @@ pub async fn get_capabilities(
     } else {
         Vec::new()
     };
-    let capabilities = Capabilities::new(health, permissions, Settings::from_config(), toolsets)
+    let settings = Settings::from_config();
+    let live_sync = settings.persistence && super::events::disabled_reason().await.is_none();
+    let mut capabilities = Capabilities::new(health, permissions, settings, toolsets)
         .with_data_level(org_ai.data_sharing_level);
+    capabilities.live_sync = live_sync;
     let capabilities = if openobserve_core::ai_chat::admission::v2_gate_open().await {
         capabilities
     } else {

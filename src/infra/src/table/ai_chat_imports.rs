@@ -23,6 +23,7 @@ use sea_orm::{
 pub use super::entity::ai_chat_imports::Model;
 use super::{
     ai_chat_sessions::{self, NewImport},
+    ai_chat_user_versions,
     entity::{ai_chat_imports::*, ai_chat_sessions as sessions},
 };
 use crate::{
@@ -100,8 +101,10 @@ pub async fn import_chat_with<C: ConnectionTrait + TransactionTrait>(
             _ => Err(db_err(e)),
         };
     }
-    ai_chat_sessions::insert_import_with(&txn, chat, now).await?;
+    let version = ai_chat_sessions::insert_import_with(&txn, chat, now).await?;
     txn.commit().await.map_err(db_err)?;
+    let change = ai_chat_user_versions::Change::history(chat.session_id, "create");
+    ai_chat_user_versions::announce(chat.org_id, chat.user_id, version, change);
     Ok(Imported::Created(chat.session_id.to_string()))
 }
 

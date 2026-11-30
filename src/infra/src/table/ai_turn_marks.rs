@@ -80,10 +80,21 @@ pub async fn insert_with<C: ConnectionTrait + TransactionTrait>(
         .exec_without_returning(&txn)
         .await
         .map_err(db_err)?;
-    if matches!(mark.kind, KIND_SEEN | KIND_ANSWERED) {
-        user_versions::bump_for_session_with(&txn, mark.org_id, mark.session_id, now).await?;
+    let reason = match mark.kind {
+        KIND_SEEN => Some("seen"),
+        KIND_ANSWERED => Some("answered"),
+        _ => None,
+    };
+    let mut bumped = None;
+    if reason.is_some() {
+        bumped =
+            user_versions::bump_for_session_with(&txn, mark.org_id, mark.session_id, now).await?;
     }
     txn.commit().await.map_err(db_err)?;
+    if let (Some((user_id, version)), Some(reason)) = (bumped, reason) {
+        let change = user_versions::Change::list(mark.session_id, reason);
+        user_versions::announce(mark.org_id, &user_id, version, change);
+    }
     Ok(id)
 }
 
