@@ -37,6 +37,15 @@ pub fn clamp_start_time(start: i64, end: i64, max_hours: i64) -> Option<i64> {
     (end.saturating_sub(start) > max_micros).then(|| end - max_micros)
 }
 
+/// `hours` as user-facing text: "1 hour", otherwise "N hours".
+pub fn format_hours(hours: i64) -> String {
+    if hours == 1 {
+        "1 hour".to_string()
+    } else {
+        format!("{hours} hours")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,5 +77,12 @@ mod tests {
             clamp_start_time(i64::MIN, i64::MAX, 2),
             Some(i64::MAX - 2 * HOUR)
         );
+    }
+
+    #[test]
+    fn format_hours_is_singular_only_for_one() {
+        for (hours, expected) in [(1, "1 hour"), (2, "2 hours"), (24, "24 hours")] {
+            assert_eq!(format_hours(hours), expected);
+        }
     }
 }

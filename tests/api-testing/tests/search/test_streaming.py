@@ -350,7 +350,7 @@ class TestStreamingDisabled:
                 "quick_mode": False,
             },
         }
-        expected_error = "Query duration is modified due to query range restriction of 1 hours"
+        expected_error = "Query duration is modified due to query range restriction of 1 hour"
 
         for use_cache in (False, True):
             resp = session.post(
@@ -885,7 +885,7 @@ class TestStreamingEnabled:
                 "quick_mode": False,
             },
         }
-        expected_error = "Query duration is modified due to query range restriction of 1 hours"
+        expected_error = "Query duration is modified due to query range restriction of 1 hour"
 
         for use_cache in (False, True):
             resp = session.post(

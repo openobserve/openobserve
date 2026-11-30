@@ -208,7 +208,8 @@ impl TraceListOptions {
         {
             self.range.0 = clamped;
             self.range_error = format!(
-                "Query duration is modified due to query range restriction of {max_hours} hours"
+                "Query duration is modified due to query range restriction of {}",
+                config::utils::query_range::format_hours(max_hours)
             );
         }
     }
@@ -461,7 +462,7 @@ mod tests {
         assert_eq!(options.range, (4_400_000_000, 8_000_000_000));
         assert_eq!(
             options.range_error,
-            "Query duration is modified due to query range restriction of 1 hours"
+            "Query duration is modified due to query range restriction of 1 hour"
         );
     }
 

@@ -175,12 +175,13 @@ pub async fn do_partitioned_search(
         )
     {
         req.query.start_time = clamped;
-        log::info!(
-            "[HTTP2_STREAM trace_id {trace_id}] Query duration is modified due to query range restriction of {max_query_range} hours, new start_time: {}",
-            req.query.start_time
-        );
         range_error = format!(
-            "Query duration is modified due to query range restriction of {max_query_range} hours"
+            "Query duration is modified due to query range restriction of {}",
+            config::utils::query_range::format_hours(max_query_range)
+        );
+        log::info!(
+            "[HTTP2_STREAM trace_id {trace_id}] {range_error}, new start_time: {}",
+            req.query.start_time
         );
     }
     // for new_start_time & new_end_time
