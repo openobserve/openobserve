@@ -117,7 +117,7 @@ impl ChatStore for StreamChatStore {
         new_seq: i64,
         first_event_at: i64,
         last_event_at: i64,
-        bump: bool,
+        confirm_seq: Option<i64>,
     ) -> Result<bool> {
         let now = now_micros();
         let advanced = ai_chat_sessions::advance_watermark(
@@ -129,7 +129,7 @@ impl ChatStore for StreamChatStore {
             first_event_at,
             last_event_at,
             now,
-            bump,
+            confirm_seq,
         )
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -242,6 +242,8 @@ impl ReadError {
 
 /// One committed event: the stored rows (its parts, in order) it was assembled from.
 pub type StoredEvent = (Vec<AiChatEventRecord>, DurableEvent);
+/// Delete requests per chat, each by its key, oldest first.
+pub type PendingRequests = HashMap<String, Vec<(String, projection::DeleteRequest)>>;
 
 /// Which stored rows count as a chat's committed history (contract R1).
 #[derive(Debug, Default)]
@@ -383,13 +385,23 @@ pub async fn pending_confirmations(
     org_id: &str,
     chats: &[(&ai_chat_sessions::Model, &str, i64)],
 ) -> std::result::Result<HashMap<String, Vec<(String, projection::DeleteRequest)>>, ReadError> {
+    pending_confirmations_seen(org_id, chats)
+        .await
+        .map(|(pending, _)| pending)
+}
+
+/// [`pending_confirmations`], plus the newest committed seq the search returned per chat.
+pub async fn pending_confirmations_seen(
+    org_id: &str,
+    chats: &[(&ai_chat_sessions::Model, &str, i64)],
+) -> std::result::Result<(PendingRequests, HashMap<String, i64>), ReadError> {
     let newest: Vec<(&ai_chat_sessions::Model, &str, i64)> = chats
         .iter()
         .filter(|(c, ..)| c.last_committed_seq > NO_SEQ && c.last_event_at.is_some())
         .copied()
         .collect();
     let Some(start) = newest.iter().map(|(.., at)| *at).min() else {
-        return Ok(HashMap::new());
+        return Ok((HashMap::new(), HashMap::new()));
     };
     let end = newest
         .iter()
@@ -410,7 +422,8 @@ pub async fn pending_confirmations(
         quoted(newest.iter().map(|(_, turn, _)| *turn).collect()),
     );
     let rows = search_rows(org_id, sql, start, end).await?;
-    let mut pending: HashMap<String, Vec<(String, projection::DeleteRequest)>> = HashMap::new();
+    let mut pending: PendingRequests = HashMap::new();
+    let mut seen: HashMap<String, i64> = HashMap::new();
     for row in rows {
         let Some((chat, ..)) = newest
             .iter()
@@ -421,6 +434,8 @@ pub async fn pending_confirmations(
         if row.seq > chat.last_committed_seq {
             continue;
         }
+        let newest_seen = seen.entry(row.session_id.clone()).or_insert(row.seq);
+        *newest_seen = (*newest_seen).max(row.seq);
         // A split event cannot be parsed from one row; it still waits, timed by the row's write.
         let requests = match row.to_verified_event() {
             Ok(event) => projection::delete_confirmation_requests(&event.event_type, &event.data),
@@ -438,7 +453,7 @@ pub async fn pending_confirmations(
             entry.push((key, request));
         }
     }
-    Ok(pending)
+    Ok((pending, seen))
 }
 
 /// Rewrites committed rows with fresh timestamps (caller holds the lease); returns how many.
