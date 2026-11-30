@@ -30,8 +30,8 @@ const push = vi.fn();
 
 const MapStub = defineComponent({
   name: "DependencyMap",
-  props: ["nodes", "edges", "selectedEdgeId", "label", "legend"],
-  emits: ["open", "select"],
+  props: ["nodes", "edges", "selectedEdgeId", "label", "legend", "fullscreen"],
+  emits: ["open", "select", "toggleFullscreen"],
   setup() {
     return () => h("div", { "data-test": "map-stub" });
   },
@@ -730,6 +730,56 @@ describe("DependenciesView", () => {
       metricsQuery.mockResolvedValue({ data: { data: { result: many } } } as any);
       await mountView();
       expect(testId("k8s2-deps-capped").text()).toContain("Showing the 79 busiest of 90");
+    });
+  });
+
+  describe("full screen", () => {
+    let current: Element | null = null;
+    const fire = (el: Element | null) => {
+      current = el;
+      document.dispatchEvent(new Event("fullscreenchange"));
+    };
+
+    beforeEach(() => {
+      current = null;
+      Object.defineProperty(document, "fullscreenElement", {
+        configurable: true,
+        get: () => current,
+      });
+      Element.prototype.requestFullscreen = vi.fn(function (this: Element) {
+        fire(this);
+        return Promise.resolve();
+      });
+      document.exitFullscreen = vi.fn(() => {
+        fire(null);
+        return Promise.resolve();
+      });
+    });
+
+    it("toggles the fullscreen prop on the map around the deps area", async () => {
+      await mountView({}, document.body);
+      expect(chart().props("fullscreen")).toBe(false);
+      chart().vm.$emit("toggleFullscreen");
+      await flushPromises();
+      const area = testId("k8s2-deps-fullscreen").element;
+      expect(area.requestFullscreen).toHaveBeenCalled();
+      expect(chart().props("fullscreen")).toBe(true);
+      expect(testId("k8s2-deps-fullscreen").classes()).toContain("bg-surface-base");
+      fire(null);
+      await flushPromises();
+      expect(chart().props("fullscreen")).toBe(false);
+      expect(testId("k8s2-deps-fullscreen").classes()).not.toContain("bg-surface-base");
+    });
+
+    it("leaves full screen when a node opens the detail drawer", async () => {
+      await mountView({}, document.body);
+      chart().vm.$emit("toggleFullscreen");
+      await flushPromises();
+      chart().vm.$emit("open", "prod/backend/Deployment/api");
+      await flushPromises();
+      expect(document.exitFullscreen).toHaveBeenCalled();
+      expect(wrapper.emitted("open")).toHaveLength(1);
+      expect(chart().props("fullscreen")).toBe(false);
     });
   });
 });
