@@ -150,11 +150,4 @@ const modeLine = computed<I18nText | null>(() => {
 function go(name: string) {
   void router.push({ name, query: { org_identifier: page.org.value } });
 }
-
-function refresh() {
-  if (page.isCloud.value) credits.retry();
-  return Promise.resolve();
-}
-
-defineExpose({ refresh });
 </script>
