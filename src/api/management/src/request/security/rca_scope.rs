@@ -169,7 +169,7 @@ pub fn incident_has_history(
     else {
         return false;
     };
-    if incident_id.as_deref() != Some(incident.id.as_str()) {
+    if incident_id.as_deref() != Some(incident.id.as_str()) || incident.cause_line.is_some() {
         return true;
     }
     incident.rca.as_ref().is_some_and(|rca| {
@@ -226,6 +226,7 @@ pub fn project_timeline(events: Vec<IncidentEvent>) -> Vec<IncidentEvent> {
 pub fn strip_rca(incident: &mut serde_json::Value) {
     if let Some(fields) = incident.as_object_mut() {
         fields.remove("rca");
+        fields.remove("cause_line");
     }
 }
 
@@ -318,8 +319,40 @@ mod tests {
     }
 
     #[test]
-    fn stripping_rca_removes_only_the_top_level_key() {
-        let mut incident = json!({ "id": "inc_1", "rca": { "history": [] }, "alerts": [] });
+    fn a_stored_cause_line_counts_as_history_for_the_current_run() {
+        let caller = RcaCaller::Bound {
+            run_id: "r".into(),
+            subject_type: RunSubjectType::Incident,
+            subject_id: "inc_1".to_string(),
+            incident_id: Some("inc_1".to_string()),
+            history_allowed: true,
+        };
+        let mut incident = serde_json::from_value(json!({
+            "id": "inc_1",
+            "org_id": "acme",
+            "status": "open",
+            "severity": "P2",
+            "first_alert_at": 1,
+            "last_alert_at": 1,
+            "alert_count": 1,
+            "created_at": 1,
+            "updated_at": 1,
+            "cause_line": "Overloaded service",
+        }))
+        .unwrap();
+        assert!(incident_has_history(&caller, &incident));
+        incident.cause_line = None;
+        assert!(!incident_has_history(&caller, &incident));
+    }
+
+    #[test]
+    fn strip_rca_removes_the_summary_and_cause_line() {
+        let mut incident = json!({
+            "id": "inc_1",
+            "rca": { "history": [] },
+            "cause_line": "Overloaded service",
+            "alerts": [],
+        });
         strip_rca(&mut incident);
         assert_eq!(incident, json!({ "id": "inc_1", "alerts": [] }));
     }

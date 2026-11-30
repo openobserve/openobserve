@@ -3518,6 +3518,15 @@ fn list_columns(
         .column(alert_incidents::Column::Historical)
         .column(alert_incidents::Column::OwnerTeamId)
         .column(alert_incidents::Column::ImpactStartAt)
+        .column(alert_incidents::Column::FixAppliedAt)
+        .column(alert_incidents::Column::FixAppliedBy)
+        .column(alert_incidents::Column::FixAttemptId)
+        .column(alert_incidents::Column::NotRecoveringAt)
+        .column(alert_incidents::Column::RecoveryDueAt)
+        .column(alert_incidents::Column::MitigatedAt)
+        .column(alert_incidents::Column::ImpactHeadline)
+        .column(alert_incidents::Column::CauseLine)
+        .column(alert_incidents::Column::MergedIntoId)
         // Not null, so the row cannot decode without it.
         .column(alert_incidents::Column::ReopenCount)
 }
@@ -3622,27 +3631,47 @@ async fn list_page_kept<C: ConnectionTrait + StreamTrait>(
             skipped += 1;
             continue;
         }
-        picked.push((candidate.id, key));
+        picked.push((candidate.id, key, candidate.severity));
     }
     drop(candidates);
     crate::race_point!("alert_incidents.list_before_reread");
     crate::race_point!("alert_incidents.list_resume_reread");
     let more = picked.len() as u64 > query.limit;
     picked.truncate(query.limit as usize);
-    // The cursor keeps the key the pass ordered by; the re-read below may see a newer one.
-    page.next = picked.last().filter(|_| more).map(|(id, key)| ListCursor {
-        sort: query.sort.as_param(),
-        key: key.clone(),
-        id: id.clone(),
-    });
-    let ids: Vec<String> = picked.into_iter().map(|(id, _)| id).collect();
-    let mut rows = list_columns(alert_incidents::Entity::find())
+    let ids: Vec<String> = picked.iter().map(|(id, ..)| id.clone()).collect();
+    let mut select = list_columns(alert_incidents::Entity::find())
         .filter(alert_incidents::Column::OrgId.eq(org_id))
-        .filter(alert_incidents::Column::Id.is_in(ids.clone()))
+        .filter(alert_incidents::Column::Id.is_in(ids.clone()));
+    if let Some(condition) = case_condition(query.cases) {
+        select = select.filter(condition);
+    }
+    let mut rows = select
         .all(client)
         .await
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
     rows.sort_by_key(|row| ids.iter().position(|id| *id == row.id));
+    // A row reclassified out of the case filter after the pass leaves the counts and the cursor.
+    let reread: HashSet<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+    for (_, _, severity) in picked
+        .iter()
+        .filter(|(id, ..)| !reread.contains(id.as_str()))
+    {
+        page.total = page.total.saturating_sub(1);
+        if let Some(slot) = severity_slot(severity) {
+            page.counts_by_severity[slot] = page.counts_by_severity[slot].saturating_sub(1);
+        }
+    }
+    // The cursor keeps the key the pass ordered by; the re-read above may see a newer one.
+    page.next = picked
+        .iter()
+        .rev()
+        .find(|(id, ..)| reread.contains(id.as_str()))
+        .filter(|_| more)
+        .map(|(id, key, _)| ListCursor {
+            sort: query.sort.as_param(),
+            key: key.clone(),
+            id: id.clone(),
+        });
     page.rows = rows;
     Ok(page)
 }
@@ -4918,6 +4947,73 @@ mod tests {
             assert_eq!(page, every, "the SQL page and the Rust pass disagree");
         }
         (page.rows.iter().map(|r| r.id.clone()).collect(), page)
+    }
+
+    #[tokio::test]
+    async fn list_pages_read_the_stored_recovery_fields_and_snapshots() {
+        let db = incidents_db().await;
+        let id = listed(&db, "P2", "resolved", 20, |row| {
+            row.fix_applied_at = Set(Some(21));
+            row.fix_applied_by = Set(Some("lead@example.com".to_string()));
+            row.fix_attempt_id = Set(Some("attempt-1".to_string()));
+            row.not_recovering_at = Set(Some(22));
+            row.recovery_due_at = Set(Some(23));
+            row.mitigated_at = Set(Some(24));
+            row.impact_headline = Set(Some("Checkout down".to_string()));
+            row.cause_line = Set(Some("Payment overload".to_string()));
+            row.merged_into_id = Set(Some("inc-2".to_string()));
+            row.security_case = Set(true);
+        })
+        .await;
+        let query = ListPageQuery {
+            limit: 10,
+            ..Default::default()
+        };
+        let (ids, page) = page_of(&db, &query, None).await;
+        assert_eq!(ids, [id]);
+        let row = &page.rows[0];
+        assert_eq!(row.fix_applied_at, Some(21));
+        assert_eq!(row.fix_applied_by.as_deref(), Some("lead@example.com"));
+        assert_eq!(row.fix_attempt_id.as_deref(), Some("attempt-1"));
+        assert_eq!(row.not_recovering_at, Some(22));
+        assert_eq!(row.recovery_due_at, Some(23));
+        assert_eq!(row.mitigated_at, Some(24));
+        assert_eq!(row.impact_headline.as_deref(), Some("Checkout down"));
+        assert_eq!(row.cause_line.as_deref(), Some("Payment overload"));
+        assert_eq!(row.merged_into_id.as_deref(), Some("inc-2"));
+        assert!(row.security_case);
+    }
+
+    #[tokio::test]
+    async fn kept_list_pages_exclude_incidents_reclassified_before_the_reread() {
+        let db = incidents_db().await;
+        let reclassified = listed(&db, "P2", "open", 20, |_| {}).await;
+        let visible = listed(&db, "P2", "open", 10, |_| {}).await;
+        let query = ListPageQuery {
+            cases: CaseFilter::NoCases,
+            limit: 10,
+            ..Default::default()
+        };
+        let race = crate::race::Barriers::new();
+        race.arm("alert_incidents.list_before_reread", 2)
+            .arm("alert_incidents.list_resume_reread", 2);
+        let read = race.run(page_of(&db, &query, Some(&|_: &ListCandidate| true)));
+        let reclassify = async {
+            race.wait("alert_incidents.list_before_reread").await;
+            alert_incidents::Entity::update_many()
+                .col_expr(alert_incidents::Column::SecurityCase, Expr::value(true))
+                .filter(alert_incidents::Column::Id.eq(reclassified.as_str()))
+                .exec(&db)
+                .await
+                .unwrap();
+            race.wait("alert_incidents.list_resume_reread").await;
+        };
+        let ((ids, page), ()) = tokio::join!(read, reclassify);
+        race.assert_all_met();
+        assert_eq!(ids, [visible]);
+        assert_eq!(page.total, 1);
+        assert_eq!(page.counts_by_severity, [0, 1, 0, 0]);
+        assert!(page.next.is_none());
     }
 
     #[tokio::test]

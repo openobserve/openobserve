@@ -7245,6 +7245,7 @@ fn model_to_incident_with_topology(
             .incidents
             .rca_timeout_secs,
     );
+    let phase = infra::table::incident_recovery_checks::phase(&db_model);
     Incident {
         id: db_model.id,
         org_id: db_model.org_id,
@@ -7281,6 +7282,16 @@ fn model_to_incident_with_topology(
             .and_then(config::meta::oncall::ResolutionCause::from_str_opt),
         cause_reviewed_by: db_model.cause_reviewed_by,
         cause_reviewed_at: db_model.cause_reviewed_at,
+        phase,
+        fix_applied_at: db_model.fix_applied_at,
+        fix_applied_by: db_model.fix_applied_by,
+        fix_attempt_id: db_model.fix_attempt_id,
+        not_recovering_at: db_model.not_recovering_at,
+        recovery_due_at: db_model.recovery_due_at,
+        mitigated_at: db_model.mitigated_at,
+        impact_headline: db_model.impact_headline,
+        cause_line: db_model.cause_line,
+        security_case: db_model.security_case,
     }
 }
 
@@ -12610,6 +12621,46 @@ mod tests {
             historical: false,
             last_detection_at: None,
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn incident_wire_fields_copy_stored_values_and_derive_phase() {
+        use config::meta::alerts::recovery::transitions::Phase;
+        use infra::table::entity::alert_incidents;
+
+        for (status, mitigated_at, merged_into_id, phase) in [
+            ("open", None, None, Phase::Open),
+            ("acknowledged", Some(5), None, Phase::Mitigated),
+            ("resolved", Some(5), None, Phase::Resolved),
+            ("resolved", Some(5), Some("inc-2"), Phase::MergedAway),
+        ] {
+            let row = alert_incidents::Model {
+                status: status.to_string(),
+                fix_applied_at: Some(2),
+                fix_applied_by: Some("lead@example.com".to_string()),
+                fix_attempt_id: Some("attempt-1".to_string()),
+                not_recovering_at: Some(3),
+                recovery_due_at: Some(4),
+                mitigated_at,
+                impact_headline: Some("Checkout down".to_string()),
+                cause_line: Some("Payment overload".to_string()),
+                security_case: true,
+                merged_into_id: merged_into_id.map(str::to_string),
+                ..incident(None)
+            };
+
+            let wire = model_to_incident_with_topology(row, None);
+            assert_eq!(wire.phase, phase);
+            assert_eq!(wire.fix_applied_at, Some(2));
+            assert_eq!(wire.fix_applied_by.as_deref(), Some("lead@example.com"));
+            assert_eq!(wire.fix_attempt_id.as_deref(), Some("attempt-1"));
+            assert_eq!(wire.not_recovering_at, Some(3));
+            assert_eq!(wire.recovery_due_at, Some(4));
+            assert_eq!(wire.mitigated_at, mitigated_at);
+            assert_eq!(wire.impact_headline.as_deref(), Some("Checkout down"));
+            assert_eq!(wire.cause_line.as_deref(), Some("Payment overload"));
+            assert!(wire.security_case);
         }
     }
 
