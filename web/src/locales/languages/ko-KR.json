@@ -983,10 +983,10 @@
     "copySuccess": "클립보드에 복사됨",
     "copyError": "클립보드에 복사하지 못했습니다.",
     "copyToClipboard": "클립보드로 복사",
-    "includeSearchTerm": "검색어 포함",
     "addFieldToTable": "테이블에 필드 추가",
     "removeFieldFromTable": "테이블에서 필드 제거",
-    "excludeSearchTerm": "검색어 제외",
+    "include": "포함",
+    "exclude": "제외",
     "noOfRecords": "이벤트 수:",
     "attributes": "특성",
     "events": "이벤트",
@@ -1444,6 +1444,7 @@
     "selectOrganization": "조직을 선택하세요."
   },
   "search": {
+    "valueTypesDiffer": "선택한 스트림 간에 유형이 달라 값으로 필터링할 수 없습니다",
     "queryFailed": "쿼리 실패",
     "unknownError": "알 수 없는 오류",
     "selectedLabel": "선택됨",
@@ -1451,9 +1452,10 @@
     "clearSelection": "선택 지우기",
     "includeModeHint": "포함 모드 (=)",
     "excludeModeHint": "제외 모드 (≠)",
+    "groupFieldMatches": "{name} ({total}개 중 {matched}개)",
     "fetchingValues": "값을 가져오는 중...",
     "noDataInRangeHint": "범위 내 데이터 없음 — 활성 필터의 값",
-    "viewMoreValues": "더 많은 값 보기",
+    "loadingMoreValues": "더 불러오는 중…",
     "aiModeIconAlt": "AI 모드",
     "firstPage": "첫 페이지",
     "lastPage": "마지막 페이지",
@@ -1971,7 +1973,7 @@
     "startTimeGreaterThanEndTime": "시작 시간은 종료 시간보다 클 수 없습니다.",
     "unknownErrorOccurred": "알 수 없는 오류가 발생했습니다.",
     "aliasNotAllowed": "별칭 '{alias}'은(는) 허용되지 않습니다.",
-    "commonGroupFields": "공통 그룹 필드",
+    "commonGroupFields": "공통 필드",
     "queryRangeHours": "{count}시간 | {count}시간",
     "menuGroupAlerts": "알림",
     "runQueryPendingLabel": "쿼리 실행, 변경 사항이 아직 적용되지 않음",
@@ -6510,7 +6512,6 @@
     "deleteStreamAssociationConfirm": "스트림 연결을 삭제하시겠습니까?",
     "cancelConditionChangesConfirm": "조건 변경을 취소하시겠습니까?",
     "cancelRoutingChangesConfirm": "라우팅 변경을 취소하시겠습니까?",
-    "percentileMax": "최대",
     "invalidStartTime": "선택한 시작 시간이 잘못되었습니다. 유효한 시간을 선택하세요.",
     "invalidEndTime": "선택한 종료 시간이 잘못되었습니다. 유효한 시간을 선택하세요.",
     "updatePipelineStateError": "파이프라인 상태를 업데이트하는 중 오류가 발생했습니다.",
@@ -10436,11 +10437,15 @@
     }
   },
   "panel": {
+    "dragToAxis": "축으로 끌어다 놓기",
     "saveAndStay": "저장 후 계속 편집",
     "addPivotShort": "+P",
     "addBreakdownShort": "+B",
     "addZAxisShort": "+Z",
     "addFilterShort": "+F",
+    "chipFullReason": "이 차트에서는 {target}이(가) 가득 찼습니다",
+    "chipUnusedReason": "이 차트에서는 {target}을(를) 사용하지 않습니다",
+    "chipFilterVrlReason": "VRL 함수 필드는 함수가 실행되기 전에는 필터링할 수 없습니다",
     "addLatitudeShort": "+Lat",
     "addLongitudeShort": "+Lng",
     "addWeightShort": "+W",
@@ -10539,11 +10544,47 @@
     "showChart": "차트 표시",
     "dataViewEmpty": "반환된 행이 없습니다",
     "dataViewCapped": "{total}개 행 중 처음 {shown}개 표시 중",
+    "pointExplore": {
+      "viewLogs": "로그 보기",
+      "viewTraces": "트레이스 보기",
+      "viewMetrics": "메트릭 보기",
+      "slice": "{start}–{end}",
+      "wholeRange": "전체 범위 {start}–{end}",
+      "detail": "{slice} · {filters}",
+      "withNote": "{detail} · {note}",
+      "seriesNotFiltered": "시리즈가 필터링되지 않음",
+      "panelFilterNotApplied": "패널 필터가 적용되지 않음",
+      "tracesForService": "서비스 {service}의 트레이스 · {slice}",
+      "metricsForService": "서비스 {service}의 메트릭 · {slice}",
+      "findingService": "이 지점의 서비스를 찾는 중…"
+    },
+    "traceExplorer": {
+      "title": "트레이스 탐색기",
+      "filter": "필터",
+      "openInTraces": "트레이스에서 열기",
+      "noTraces": "이 슬라이스에 트레이스가 없습니다",
+      "pageRange": "{from}–{to}",
+      "prevTrace": "이전 트레이스",
+      "nextTrace": "다음 트레이스"
+    },
+    "metricsExplorer": {
+      "title": "메트릭 탐색기",
+      "openInMetrics": "메트릭에서 열기",
+      "openSample": "샘플 열기",
+      "prevSample": "이전 샘플",
+      "nextSample": "다음 샘플",
+      "noSamples": "이 필터와 일치하는 샘플이 없습니다"
+    },
     "logExplorer": {
       "title": "로그 탐색기",
       "openInLogs": "로그에서 열기",
       "invalidParams": "잘못된 드릴다운 매개변수",
       "noEvents": "이 필터와 일치하는 이벤트가 없습니다",
+      "pagerCounting": "{start}-{end} / …",
+      "pagerRange": "{start}-{end}",
+      "pagerEmptyPage": "이 페이지에 아무것도 없습니다",
+      "searchFailed": "검색 실패",
+      "queryFailed": "쿼리를 실행할 수 없습니다",
       "filterHint": "클릭하여 관련 로그 탐색",
       "timestamp": "타임스탬프",
       "queryMode": "SQL",
@@ -10592,12 +10633,7 @@
         "contextHint": "이 타임스탬프 근처의 이벤트",
         "contextTooltip": "이 이벤트 전후 3분 동안 이 스트림의 다른 이벤트 — 같은 순간에 어떤 일이 일어났는지 보여줍니다.",
         "contextEmpty": "주변 이벤트를 찾을 수 없습니다"
-      },
-      "pagerCounting": "{start}-{end} / …",
-      "pagerRange": "{start}-{end}",
-      "pagerEmptyPage": "이 페이지에 아무것도 없습니다",
-      "searchFailed": "검색 실패",
-      "queryFailed": "쿼리를 실행할 수 없습니다"
+      }
     },
     "addJoin": "조인 추가",
     "removeJoin": "조인 제거",
@@ -10625,38 +10661,7 @@
     "wellSubgroup": "하위 그룹",
     "wellSize": "크기",
     "wellCategory": "범주",
-    "value": "값",
-    "pointExplore": {
-      "viewLogs": "로그 보기",
-      "viewTraces": "트레이스 보기",
-      "viewMetrics": "메트릭 보기",
-      "slice": "{start}–{end}",
-      "wholeRange": "전체 범위 {start}–{end}",
-      "detail": "{slice} · {filters}",
-      "withNote": "{detail} · {note}",
-      "seriesNotFiltered": "시리즈가 필터링되지 않음",
-      "panelFilterNotApplied": "패널 필터가 적용되지 않음",
-      "tracesForService": "서비스 {service}의 트레이스 · {slice}",
-      "metricsForService": "서비스 {service}의 메트릭 · {slice}",
-      "findingService": "이 지점의 서비스를 찾는 중…"
-    },
-    "traceExplorer": {
-      "title": "트레이스 탐색기",
-      "filter": "필터",
-      "openInTraces": "트레이스에서 열기",
-      "noTraces": "이 슬라이스에 트레이스가 없습니다",
-      "pageRange": "{from}–{to}",
-      "prevTrace": "이전 트레이스",
-      "nextTrace": "다음 트레이스"
-    },
-    "metricsExplorer": {
-      "title": "메트릭 탐색기",
-      "openInMetrics": "메트릭에서 열기",
-      "openSample": "샘플 열기",
-      "prevSample": "이전 샘플",
-      "nextSample": "다음 샘플",
-      "noSamples": "이 필터와 일치하는 샘플이 없습니다"
-    }
+    "value": "값"
   },
   "home": {
     "alertsOverviewSection": "알림 개요 섹션",
@@ -15507,6 +15512,17 @@
       "partialTitle": "{title} 모니터링이 설정되었습니다. {count}개 항목이 생성되지 않았습니다 | {title} 모니터링이 설정되었습니다. {count}개 항목이 생성되지 않았습니다",
       "partialNote": "나머지는 준비되었습니다. 아래 항목을 다시 시도하거나 모두 다시 시도하세요.",
       "partialSubtitle": "{made} / {total} 생성됨 · {failed} 생성되지 않음"
+    },
+    "offer": {
+      "title": "데이터에 맞는 스타터 팩",
+      "fitCount": "{count}개가 스트림에 맞습니다 | {count}개가 스트림에 맞습니다",
+      "packsFit": "{packs}개가 데이터에 맞습니다 | {packs}개가 데이터에 맞습니다",
+      "totalItems": "총 {count}개의 대시보드, 알림 또는 저장된 뷰 | 총 {count}개의 대시보드, 알림 및 저장된 뷰",
+      "askWhichFit": "가장 잘 맞는 것 물어보기",
+      "checking": "데이터에 맞는 스타터 팩을 확인하는 중…",
+      "readyWhenYouAre": "준비되면 시작하세요",
+      "question": "내 데이터에 맞는 스타터 팩은 무엇이며, 각 팩은 무엇을 생성하나요?",
+      "chipShort": "스타터 팩"
     }
   },
   "alert_library": {
@@ -24678,6 +24694,8 @@
       "recordsPerPage": "페이지당 레코드"
     },
     "select": {
+      "addToSelection": "선택 항목에 추가",
+      "removeFromSelection": "선택 항목에서 제거",
       "more": "더보기",
       "clearSelection": "선택 해제",
       "toggleAllOptions": "모든 옵션 전환",

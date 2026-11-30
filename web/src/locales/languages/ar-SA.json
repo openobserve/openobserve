@@ -983,10 +983,10 @@
     "copySuccess": "تم نسخها إلى الحافظة",
     "copyError": "فشل في النسخ إلى الحافظة",
     "copyToClipboard": "نسخ إلى الحافظة",
-    "includeSearchTerm": "تضمين مصطلح البحث",
     "addFieldToTable": "إضافة حقل إلى الجدول",
     "removeFieldFromTable": "إزالة الحقل من الجدول",
-    "excludeSearchTerm": "استبعاد مصطلح البحث",
+    "include": "تضمين",
+    "exclude": "استبعاد",
     "noOfRecords": "عدد الأحداث:",
     "attributes": "السمات",
     "events": "الأحداث",
@@ -1444,6 +1444,7 @@
     "selectOrganization": "يرجى اختيار مؤسسة"
   },
   "search": {
+    "valueTypesDiffer": "تختلف الأنواع بين التدفقات المحددة، لذا لا يمكن التصفية حسب القيم",
     "queryFailed": "فشل الاستعلام",
     "unknownError": "خطأ غير معروف",
     "selectedLabel": "مختار",
@@ -1451,9 +1452,10 @@
     "clearSelection": "مسح التحديد",
     "includeModeHint": "وضع التضمين (=)",
     "excludeModeHint": "وضع الاستبعاد (≠)",
+    "groupFieldMatches": "{name} ({matched} من {total})",
     "fetchingValues": "القيم الجذابة...",
     "noDataInRangeHint": "لا توجد بيانات في النطاق — القيم من الفلتر النشط",
-    "viewMoreValues": "عرض المزيد من القيم",
+    "loadingMoreValues": "جارٍ تحميل المزيد…",
     "aiModeIconAlt": "وضع الذكاء الاصطناعي",
     "firstPage": "الصفحة الأولى",
     "lastPage": "الصفحة الأخيرة",
@@ -1971,7 +1973,7 @@
     "startTimeGreaterThanEndTime": "وقت البداية لا يمكن أن يكون أطول من وقت النهاية",
     "unknownErrorOccurred": "حدث خطأ غير معروف",
     "aliasNotAllowed": "الاسم المستعار '{alias}' غير مسموح به.",
-    "commonGroupFields": "حقول المجموعات المشتركة",
+    "commonGroupFields": "الحقول الشائعة",
     "queryRangeHours": "{count} ساعة | {count} من الساعات",
     "menuGroupAlerts": "تنبيهات",
     "runQueryPendingLabel": "تشغيل الاستعلام، لم يتم تطبيق التغييرات بعد",
@@ -6510,7 +6512,6 @@
     "deleteStreamAssociationConfirm": "هل أنت متأكد أنك تريد حذف ارتباط التدفق؟",
     "cancelConditionChangesConfirm": "هل أنت متأكد أنك تريد إلغاء تغييرات الشرط؟",
     "cancelRoutingChangesConfirm": "هل أنت متأكد أنك تريد إلغاء تغييرات المسار؟",
-    "percentileMax": "ماكس",
     "invalidStartTime": "وقت البدء المحدد غير صالح. يرجى اختيار وقت صالح.",
     "invalidEndTime": "الوقت النهائي المحدد غير صالح. يرجى اختيار وقت صالح.",
     "updatePipelineStateError": "خطأ أثناء تحديث حالة مسار المعالجة",
@@ -10436,11 +10437,15 @@
     }
   },
   "panel": {
+    "dragToAxis": "اسحب إلى محور",
     "saveAndStay": "حفظ ومتابعة التحرير",
     "addPivotShort": "+P",
     "addBreakdownShort": "+B",
     "addZAxisShort": "+Z",
     "addFilterShort": "+F",
+    "chipFullReason": "{target} ممتلئ لهذا المخطط",
+    "chipUnusedReason": "لا يستخدم هذا المخطط {target}",
+    "chipFilterVrlReason": "لا يمكن تصفية حقل دالة VRL قبل تشغيل الدالة",
     "addLatitudeShort": "+لات",
     "addLongitudeShort": "+LNG",
     "addWeightShort": "+W",
@@ -10539,11 +10544,47 @@
     "showChart": "عرض المخطط",
     "dataViewEmpty": "لم يتم إرجاع أي صفوف",
     "dataViewCapped": "عرض أول {shown} من {total} صف",
+    "pointExplore": {
+      "viewLogs": "عرض السجلات",
+      "viewTraces": "عرض التتبعات",
+      "viewMetrics": "عرض المقاييس",
+      "slice": "{start}–{end}",
+      "wholeRange": "النطاق الكامل {start}–{end}",
+      "detail": "{slice} · {filters}",
+      "withNote": "{detail} · {note}",
+      "seriesNotFiltered": "السلاسل غير مفلترة",
+      "panelFilterNotApplied": "لم يتم تطبيق فلتر اللوحة",
+      "tracesForService": "تتبعات الخدمة {service} · {slice}",
+      "metricsForService": "مقاييس الخدمة {service} · {slice}",
+      "findingService": "جارٍ العثور على الخدمة لهذه النقطة…"
+    },
+    "traceExplorer": {
+      "title": "مستكشف التتبعات",
+      "filter": "الفلتر",
+      "openInTraces": "فتح في التتبعات",
+      "noTraces": "لا توجد تتبعات في هذه الشريحة",
+      "pageRange": "{from}–{to}",
+      "prevTrace": "التتبع السابق",
+      "nextTrace": "التتبع التالي"
+    },
+    "metricsExplorer": {
+      "title": "مستكشف المقاييس",
+      "openInMetrics": "فتح في المقاييس",
+      "openSample": "فتح عينة",
+      "prevSample": "العينة السابقة",
+      "nextSample": "العينة التالية",
+      "noSamples": "لا توجد عينات تطابق هذا الفلتر"
+    },
     "logExplorer": {
       "title": "مستكشف السجلات",
       "openInLogs": "فتح في السجلات",
       "invalidParams": "معلمات التعمق غير صالحة",
       "noEvents": "لا توجد أحداث تطابق هذا الفلتر",
+      "pagerCounting": "{start}-{end} من …",
+      "pagerRange": "{start}-{end}",
+      "pagerEmptyPage": "لا يوجد شيء في هذه الصفحة",
+      "searchFailed": "فشل البحث",
+      "queryFailed": "تعذر تشغيل الاستعلام",
       "filterHint": "انقر لاستكشاف السجلات ذات الصلة",
       "timestamp": "الطابع الزمني",
       "queryMode": "SQL",
@@ -10592,12 +10633,7 @@
         "contextHint": "الأحداث القريبة من هذا الطابع الزمني",
         "contextTooltip": "أحداث أخرى من هذا التدفق خلال الثلاث دقائق التي سبقت وبعد هذا الحدث — تظهر ما كان يحدث في نفس اللحظة.",
         "contextEmpty": "لم يتم العثور على أحداث محيطة"
-      },
-      "pagerCounting": "{start}-{end} من …",
-      "pagerRange": "{start}-{end}",
-      "pagerEmptyPage": "لا يوجد شيء في هذه الصفحة",
-      "searchFailed": "فشل البحث",
-      "queryFailed": "تعذر تشغيل الاستعلام"
+      }
     },
     "addJoin": "إضافة الانضمام",
     "removeJoin": "إزالة الانضمام",
@@ -10625,38 +10661,7 @@
     "wellSubgroup": "المجموعة الفرعية",
     "wellSize": "الحجم",
     "wellCategory": "الفئة",
-    "value": "القيمة",
-    "pointExplore": {
-      "viewLogs": "عرض السجلات",
-      "viewTraces": "عرض التتبعات",
-      "viewMetrics": "عرض المقاييس",
-      "slice": "{start}–{end}",
-      "wholeRange": "النطاق الكامل {start}–{end}",
-      "detail": "{slice} · {filters}",
-      "withNote": "{detail} · {note}",
-      "seriesNotFiltered": "السلاسل غير مفلترة",
-      "panelFilterNotApplied": "لم يتم تطبيق فلتر اللوحة",
-      "tracesForService": "تتبعات الخدمة {service} · {slice}",
-      "metricsForService": "مقاييس الخدمة {service} · {slice}",
-      "findingService": "جارٍ العثور على الخدمة لهذه النقطة…"
-    },
-    "traceExplorer": {
-      "title": "مستكشف التتبعات",
-      "filter": "الفلتر",
-      "openInTraces": "فتح في التتبعات",
-      "noTraces": "لا توجد تتبعات في هذه الشريحة",
-      "pageRange": "{from}–{to}",
-      "prevTrace": "التتبع السابق",
-      "nextTrace": "التتبع التالي"
-    },
-    "metricsExplorer": {
-      "title": "مستكشف المقاييس",
-      "openInMetrics": "فتح في المقاييس",
-      "openSample": "فتح عينة",
-      "prevSample": "العينة السابقة",
-      "nextSample": "العينة التالية",
-      "noSamples": "لا توجد عينات تطابق هذا الفلتر"
-    }
+    "value": "القيمة"
   },
   "home": {
     "alertsOverviewSection": "قسم نظرة عامة على التنبيهات",
@@ -15507,6 +15512,17 @@
       "partialTitle": "تم إعداد مراقبة {title}، ولم يتم إنشاء {count} عنصر | تم إعداد مراقبة {title}، ولم يتم إنشاء {count} عناصر",
       "partialNote": "الباقي جاهز. أعد محاولة أحد العناصر أدناه، أو أعد محاولة جميعها.",
       "partialSubtitle": "تم إنشاء {made} من {total} · {failed} لم يُنشأ"
+    },
+    "offer": {
+      "title": "حزم البداية لبياناتك",
+      "fitCount": "{count} يناسب تدفقاتك | {count} تناسب تدفقاتك",
+      "packsFit": "{packs} يناسب بياناتك | {packs} تناسب بياناتك",
+      "totalItems": "{count} لوحة معلومات أو تنبيه أو عرض محفوظ إجمالًا | {count} لوحة معلومات وتنبيهات وعروض محفوظة إجمالًا",
+      "askWhichFit": "اسأل عن الأنسب",
+      "checking": "جارٍ فحص بياناتك بحثًا عن حزم البداية…",
+      "readyWhenYouAre": "جاهزة متى كنت مستعدًا",
+      "question": "أي حزم البداية تناسب بياناتي، وماذا ستنشئ كل واحدة منها؟",
+      "chipShort": "حزم البداية"
     }
   },
   "alert_library": {
@@ -24678,6 +24694,8 @@
       "recordsPerPage": "السجلات لكل صفحة"
     },
     "select": {
+      "addToSelection": "إضافة إلى التحديد",
+      "removeFromSelection": "إزالة من التحديد",
       "more": "المزيد",
       "clearSelection": "مسح التحديد",
       "toggleAllOptions": "تبديل جميع الخيارات",

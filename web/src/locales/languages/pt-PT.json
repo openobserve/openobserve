@@ -983,10 +983,10 @@
     "copySuccess": "Copiado para a área de transferência",
     "copyError": "Falha ao copiar para a área de transferência",
     "copyToClipboard": "Copiar para a área de transferência",
-    "includeSearchTerm": "Incluir termo de pesquisa",
     "addFieldToTable": "Adicionar campo à tabela",
     "removeFieldFromTable": "Remover campo da tabela",
-    "excludeSearchTerm": "Excluir termo de pesquisa",
+    "include": "Incluir",
+    "exclude": "Excluir",
     "noOfRecords": "Número de eventos:",
     "attributes": "Atributos",
     "events": "Eventos",
@@ -1444,6 +1444,7 @@
     "selectOrganization": "Selecione uma organização"
   },
   "search": {
+    "valueTypesDiffer": "Os tipos diferem entre os streams selecionados, por isso não é possível filtrar os valores",
     "queryFailed": "Falha na consulta",
     "unknownError": "Erro desconhecido",
     "selectedLabel": "selecionados",
@@ -1451,9 +1452,10 @@
     "clearSelection": "Limpar seleção",
     "includeModeHint": "Modo incluir (=)",
     "excludeModeHint": "Modo excluir (≠)",
+    "groupFieldMatches": "{name} ({matched} de {total})",
     "fetchingValues": "A obter valores...",
     "noDataInRangeHint": "Sem dados no intervalo — valores do filtro ativo",
-    "viewMoreValues": "Ver mais valores",
+    "loadingMoreValues": "A carregar mais…",
     "aiModeIconAlt": "Modo IA",
     "firstPage": "Primeira página",
     "lastPage": "Última página",
@@ -1971,7 +1973,7 @@
     "startTimeGreaterThanEndTime": "A hora de início não pode ser posterior à hora de fim.",
     "unknownErrorOccurred": "Ocorreu um erro desconhecido.",
     "aliasNotAllowed": "O alias '{alias}' não é permitido.",
-    "commonGroupFields": "Campos de grupo comuns",
+    "commonGroupFields": "Campos comuns",
     "queryRangeHours": "{count} hora | {count} horas",
     "menuGroupAlerts": "Alertas",
     "runQueryPendingLabel": "Executar consulta, alterações ainda não aplicadas",
@@ -6510,7 +6512,6 @@
     "deleteStreamAssociationConfirm": "Tem a certeza de que pretende eliminar a associação de stream?",
     "cancelConditionChangesConfirm": "Tem a certeza de que pretende cancelar as alterações de condição?",
     "cancelRoutingChangesConfirm": "Tem a certeza de que pretende cancelar as alterações de encaminhamento?",
-    "percentileMax": "Máx.",
     "invalidStartTime": "A hora de início selecionada é inválida. Escolha uma hora válida.",
     "invalidEndTime": "A hora de fim selecionada é inválida. Escolha uma hora válida.",
     "updatePipelineStateError": "Erro ao atualizar o estado do pipeline",
@@ -10436,11 +10437,15 @@
     }
   },
   "panel": {
+    "dragToAxis": "Arraste para um eixo",
     "saveAndStay": "Guardar e continuar a editar",
     "addPivotShort": "+P",
     "addBreakdownShort": "+B",
     "addZAxisShort": "+Z",
     "addFilterShort": "+F",
+    "chipFullReason": "{target} está cheio para este gráfico",
+    "chipUnusedReason": "{target} não é usado por este gráfico",
+    "chipFilterVrlReason": "Um campo de função VRL não pode ser filtrado antes de a função ser executada",
     "addLatitudeShort": "+Lat",
     "addLongitudeShort": "+Lng",
     "addWeightShort": "+W",
@@ -10539,11 +10544,47 @@
     "showChart": "Mostrar gráfico",
     "dataViewEmpty": "Nenhuma linha devolvida",
     "dataViewCapped": "A mostrar as primeiras {shown} de {total} linhas",
+    "pointExplore": {
+      "viewLogs": "Ver logs",
+      "viewTraces": "Ver traces",
+      "viewMetrics": "Ver métricas",
+      "slice": "{start}–{end}",
+      "wholeRange": "Intervalo completo {start}–{end}",
+      "detail": "{slice} · {filters}",
+      "withNote": "{detail} · {note}",
+      "seriesNotFiltered": "série não filtrada",
+      "panelFilterNotApplied": "filtro do painel não aplicado",
+      "tracesForService": "Traces do serviço {service} · {slice}",
+      "metricsForService": "Métricas do serviço {service} · {slice}",
+      "findingService": "A encontrar o serviço para este ponto…"
+    },
+    "traceExplorer": {
+      "title": "Explorador de traces",
+      "filter": "Filtro",
+      "openInTraces": "Abrir em Traces",
+      "noTraces": "Nenhum trace neste intervalo",
+      "pageRange": "{from}–{to}",
+      "prevTrace": "Trace anterior",
+      "nextTrace": "Trace seguinte"
+    },
+    "metricsExplorer": {
+      "title": "Explorador de métricas",
+      "openInMetrics": "Abrir em Métricas",
+      "openSample": "Abrir amostra",
+      "prevSample": "Amostra anterior",
+      "nextSample": "Amostra seguinte",
+      "noSamples": "Nenhuma amostra corresponde a este filtro"
+    },
     "logExplorer": {
       "title": "Explorador de Logs",
       "openInLogs": "Abrir em Logs",
       "invalidParams": "Parâmetros de drilldown inválidos",
       "noEvents": "Nenhum evento corresponde a este filtro",
+      "pagerCounting": "{start}-{end} de …",
+      "pagerRange": "{start}-{end}",
+      "pagerEmptyPage": "Nada nesta página",
+      "searchFailed": "A pesquisa falhou",
+      "queryFailed": "Não foi possível executar a consulta",
       "filterHint": "Clique para explorar logs relacionados",
       "timestamp": "Timestamp",
       "queryMode": "SQL",
@@ -10592,12 +10633,7 @@
         "contextHint": "Eventos próximos a este timestamp",
         "contextTooltip": "Outros eventos deste stream nos 3 minutos antes e depois deste evento — mostra o que mais estava a acontecer no mesmo momento.",
         "contextEmpty": "Nenhum evento circundante encontrado"
-      },
-      "pagerCounting": "{start}-{end} de …",
-      "pagerRange": "{start}-{end}",
-      "pagerEmptyPage": "Nada nesta página",
-      "searchFailed": "A pesquisa falhou",
-      "queryFailed": "Não foi possível executar a consulta"
+      }
     },
     "addJoin": "Adicionar junção",
     "removeJoin": "Remover junção",
@@ -10625,38 +10661,7 @@
     "wellSubgroup": "Subgrupo",
     "wellSize": "Tamanho",
     "wellCategory": "Categoria",
-    "value": "Valor",
-    "pointExplore": {
-      "viewLogs": "Ver logs",
-      "viewTraces": "Ver traces",
-      "viewMetrics": "Ver métricas",
-      "slice": "{start}–{end}",
-      "wholeRange": "Intervalo completo {start}–{end}",
-      "detail": "{slice} · {filters}",
-      "withNote": "{detail} · {note}",
-      "seriesNotFiltered": "série não filtrada",
-      "panelFilterNotApplied": "filtro do painel não aplicado",
-      "tracesForService": "Traces do serviço {service} · {slice}",
-      "metricsForService": "Métricas do serviço {service} · {slice}",
-      "findingService": "A encontrar o serviço para este ponto…"
-    },
-    "traceExplorer": {
-      "title": "Explorador de traces",
-      "filter": "Filtro",
-      "openInTraces": "Abrir em Traces",
-      "noTraces": "Nenhum trace neste intervalo",
-      "pageRange": "{from}–{to}",
-      "prevTrace": "Trace anterior",
-      "nextTrace": "Trace seguinte"
-    },
-    "metricsExplorer": {
-      "title": "Explorador de métricas",
-      "openInMetrics": "Abrir em Métricas",
-      "openSample": "Abrir amostra",
-      "prevSample": "Amostra anterior",
-      "nextSample": "Amostra seguinte",
-      "noSamples": "Nenhuma amostra corresponde a este filtro"
-    }
+    "value": "Valor"
   },
   "home": {
     "alertsOverviewSection": "Secção de visão geral de alertas",
@@ -15507,6 +15512,17 @@
       "partialTitle": "A monitorização de {title} está configurada, {count} item não foi criado | A monitorização de {title} está configurada, {count} itens não foram criados",
       "partialNote": "O resto está pronto. Tente novamente um item abaixo ou tente novamente todos.",
       "partialSubtitle": "{made} de {total} criados · {failed} não criados"
+    },
+    "offer": {
+      "title": "Pacotes iniciais para os seus dados",
+      "fitCount": "{count} encaixa nos seus streams | {count} encaixam nos seus streams",
+      "packsFit": "{packs} encaixa nos seus dados | {packs} encaixam nos seus dados",
+      "totalItems": "{count} dashboard, alerta ou vista guardada no total | {count} dashboards, alertas e vistas guardadas no total",
+      "askWhichFit": "Perguntar quais encaixam melhor",
+      "checking": "A verificar os seus dados para pacotes iniciais…",
+      "readyWhenYouAre": "Pronto quando quiser",
+      "question": "Que pacotes iniciais encaixam nos meus dados e o que cria cada um?",
+      "chipShort": "Pacotes iniciais"
     }
   },
   "alert_library": {
@@ -24678,6 +24694,8 @@
       "recordsPerPage": "Registros por página"
     },
     "select": {
+      "addToSelection": "Adicionar à seleção",
+      "removeFromSelection": "Remover da seleção",
       "more": "mais",
       "clearSelection": "Limpar seleção",
       "toggleAllOptions": "Alternar todas as opções",
