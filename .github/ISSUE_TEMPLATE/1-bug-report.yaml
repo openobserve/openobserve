@@ -114,7 +114,7 @@ body:
         - **Ingestion, Streams & Pipelines**: Ingestion, Streams/schema, Pipelines, Functions, Enrichment tables
         - **RUM, Product Analytics & Synthetics**: RUM, session replay, Product Analytics, Synthetics, Status pages
         - **Infra, Database & Security Monitoring**: Kubernetes/Infra, DB Monitoring, SIEM
-        - **AI**: O2 AI assistant, AutoObserve, AI Observability / LLM Evals
+        - **AI**: Autobot (AI assistant), AutoObserve, AI Observability / LLM Evals
         - **Access, Settings & Admin**: Login/SSO, IAM/RBAC, SDR, Orgs, Settings, License, Usage
         - **Platform, Performance & Deployment**: speed, storage/compaction, API, Helm, install, upgrade, images
         - **UI / Styling**: tick alongside an area when it looks wrong
