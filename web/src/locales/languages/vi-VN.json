@@ -983,10 +983,10 @@
     "copySuccess": "Đã sao chép vào bộ nhớ tạm",
     "copyError": "Không thể sao chép vào bộ nhớ tạm",
     "copyToClipboard": "Sao chép vào bộ nhớ tạm",
-    "includeSearchTerm": "Bao gồm từ khóa tìm kiếm",
     "addFieldToTable": "Thêm trường vào bảng",
     "removeFieldFromTable": "Xóa trường khỏi bảng",
-    "excludeSearchTerm": "Loại trừ từ khóa tìm kiếm",
+    "include": "Bao gồm",
+    "exclude": "Loại trừ",
     "noOfRecords": "Số lượng sự kiện:",
     "attributes": "Thuộc tính",
     "events": "Sự kiện",
@@ -1444,6 +1444,7 @@
     "selectOrganization": "Vui lòng chọn tổ chức"
   },
   "search": {
+    "valueTypesDiffer": "Kiểu dữ liệu khác nhau giữa các luồng đã chọn nên không thể lọc theo giá trị",
     "queryFailed": "Truy vấn thất bại",
     "unknownError": "Lỗi không xác định",
     "selectedLabel": "đã chọn",
@@ -1451,9 +1452,10 @@
     "clearSelection": "Xóa lựa chọn",
     "includeModeHint": "Chế độ bao gồm (=)",
     "excludeModeHint": "Chế độ loại trừ (≠)",
+    "groupFieldMatches": "{name} ({matched} trên {total})",
     "fetchingValues": "Đang lấy giá trị...",
     "noDataInRangeHint": "Không có dữ liệu trong phạm vi — giá trị từ bộ lọc đang hoạt động",
-    "viewMoreValues": "Xem thêm giá trị",
+    "loadingMoreValues": "Đang tải thêm…",
     "aiModeIconAlt": "Chế độ AI",
     "firstPage": "Trang đầu",
     "lastPage": "Trang cuối",
@@ -1971,7 +1973,7 @@
     "startTimeGreaterThanEndTime": "Thời gian bắt đầu không thể lớn hơn thời gian kết thúc",
     "unknownErrorOccurred": "Đã xảy ra lỗi không xác định",
     "aliasNotAllowed": "Bí danh '{alias}' không được phép.",
-    "commonGroupFields": "Các trường nhóm chung",
+    "commonGroupFields": "Các trường chung",
     "queryRangeHours": "{count} giờ | {count} giờ",
     "menuGroupAlerts": "Cảnh báo",
     "runQueryPendingLabel": "Chạy truy vấn, thay đổi chưa được áp dụng",
@@ -6510,7 +6512,6 @@
     "deleteStreamAssociationConfirm": "Bạn có chắc chắn muốn xóa liên kết stream không?",
     "cancelConditionChangesConfirm": "Bạn có chắc chắn muốn hủy các thay đổi điều kiện không?",
     "cancelRoutingChangesConfirm": "Bạn có chắc chắn muốn hủy các thay đổi định tuyến không?",
-    "percentileMax": "Tối đa",
     "invalidStartTime": "Thời gian bắt đầu đã chọn không hợp lệ. Vui lòng chọn thời gian hợp lệ.",
     "invalidEndTime": "Thời gian kết thúc đã chọn không hợp lệ. Vui lòng chọn thời gian hợp lệ.",
     "updatePipelineStateError": "Lỗi khi cập nhật trạng thái pipeline",
@@ -10436,11 +10437,15 @@
     }
   },
   "panel": {
+    "dragToAxis": "Kéo vào một trục",
     "saveAndStay": "Lưu và tiếp tục chỉnh sửa",
     "addPivotShort": "+P",
     "addBreakdownShort": "+B",
     "addZAxisShort": "+Z",
     "addFilterShort": "+F",
+    "chipFullReason": "{target} đã đầy cho biểu đồ này",
+    "chipUnusedReason": "Biểu đồ này không dùng {target}",
+    "chipFilterVrlReason": "Không thể lọc trường hàm VRL trước khi hàm chạy",
     "addLatitudeShort": "+Lat",
     "addLongitudeShort": "+Lng",
     "addWeightShort": "+W",
@@ -13856,8 +13861,8 @@
       "originFilterNotApplied": "Bộ lọc của bộ phát hiện chưa được áp dụng: đang hiển thị toàn bộ stream xung quanh điểm bất thường",
       "originMeasureFallback": "Giá trị bộ phát hiện",
       "originWindow": "{start}-{end} UTC",
-      "originValues": "{measure}: thực tế {actual}, mong đợi {lower} – {upper}, {window}",
-      "originValuesNoWindow": "{measure}: thực tế {actual}, mong đợi {lower} – {upper}",
+      "originValues": "{measure}: thực tế {actual}, dự kiến {lower}-{upper}, {window}",
+      "originValuesNoWindow": "{measure}: thực tế {actual}, dự kiến {lower}-{upper}",
       "originValuesExpected": "{measure}: thực tế {actual}, dự kiến {expected}, {window}",
       "originValuesExpectedNoWindow": "{measure}: thực tế {actual}, dự kiến {expected}",
       "originValuesActual": "{measure}: thực tế {actual}, {window}",
@@ -15509,15 +15514,15 @@
       "partialSubtitle": "Đã tạo {made} trên {total} · {failed} chưa tạo"
     },
     "offer": {
-      "title": "Gói khởi đầu cho dữ liệu của bạn",
+      "title": "Bộ khởi đầu cho dữ liệu của bạn",
       "fitCount": "{count} phù hợp với stream của bạn | {count} phù hợp với stream của bạn",
       "packsFit": "{packs} phù hợp với dữ liệu của bạn | {packs} phù hợp với dữ liệu của bạn",
-      "totalItems": "{count} bảng điều khiển, cảnh báo hoặc chế độ xem đã lưu | {count} bảng điều khiển, cảnh báo và chế độ xem đã lưu",
-      "askWhichFit": "Hỏi gói nào phù hợp nhất",
-      "checking": "Đang kiểm tra dữ liệu của bạn để tìm gói khởi đầu…",
+      "totalItems": "{count} bảng điều khiển, cảnh báo hoặc chế độ xem đã lưu tổng cộng | {count} bảng điều khiển, cảnh báo và chế độ xem đã lưu tổng cộng",
+      "askWhichFit": "Hỏi bộ nào phù hợp nhất",
+      "checking": "Đang kiểm tra dữ liệu của bạn để tìm bộ khởi đầu…",
       "readyWhenYouAre": "Sẵn sàng khi bạn muốn",
-      "question": "Gói khởi đầu nào phù hợp với dữ liệu của tôi và mỗi gói sẽ tạo ra gì?",
-      "chipShort": "Gói khởi đầu"
+      "question": "Bộ khởi đầu nào phù hợp với dữ liệu của tôi và mỗi bộ sẽ tạo ra gì?",
+      "chipShort": "Bộ khởi đầu"
     }
   },
   "alert_library": {
@@ -24689,6 +24694,8 @@
       "recordsPerPage": "Số bản ghi mỗi trang"
     },
     "select": {
+      "addToSelection": "Thêm vào lựa chọn",
+      "removeFromSelection": "Xóa khỏi lựa chọn",
       "more": "thêm",
       "clearSelection": "Xóa lựa chọn",
       "toggleAllOptions": "Bật/tắt tất cả tùy chọn",
