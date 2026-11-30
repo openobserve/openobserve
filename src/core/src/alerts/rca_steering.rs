@@ -2337,7 +2337,11 @@ mod tests {
         let (org, inc, run_id) = live_run().await;
         pause(&org, &run_id).await;
         let fake = Fake {
-            start_error: Some(RcaTurnError::TurnLimit),
+            start_error: Some(RcaTurnError::TurnLimit {
+                scope: "org",
+                limit: 10,
+                active: 10,
+            }),
             ..Fake::new()
         };
 

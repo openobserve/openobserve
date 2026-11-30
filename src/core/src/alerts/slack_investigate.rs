@@ -405,21 +405,20 @@ mod enterprise {
             guidance: None,
         };
         if let Err(e) = start_rca_turn(run, prompt).await {
-            let (reason, details) = crate::alerts::incidents::rca_turn_failure(&e);
-            if let Err(err) = rca_runs::fail_run(
+            let failure = crate::alerts::incidents::rca_turn_failure(&e);
+            if let Err(err) = rca_runs::fail_run_with_error(
                 &req.org_id,
                 &run_id,
                 RunTrigger::Manual,
-                e.error_code(),
-                reason,
-                details,
+                failure,
+                Default::default(),
             )
             .await
             {
                 log::error!("[ALERTS:SLACK] could not fail alert RCA run {run_id}: {err}");
             }
             return Err(match e {
-                RcaTurnError::TurnLimit => AlertRcaRefusal::TurnLimit,
+                RcaTurnError::TurnLimit { .. } => AlertRcaRefusal::TurnLimit,
                 other => AlertRcaRefusal::Failed(other.error_code().to_string()),
             });
         }

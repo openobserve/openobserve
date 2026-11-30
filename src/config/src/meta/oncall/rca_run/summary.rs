@@ -57,6 +57,8 @@ pub struct RcaRunSummary {
     pub unverified: Vec<UnverifiedCitation>,
     #[serde(default)]
     pub blind_spots: Vec<BlindSpot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unavailable_capabilities: Vec<String>,
 }
 
 /// The verdict card.
@@ -91,6 +93,8 @@ pub struct SummaryCard {
     /// Blocked runs: the title of the first blind spot with a fix.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_check: Option<String>,
     /// `multiple_root_causes` only: each root cause, in first-seen order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub causes: Vec<SummaryCause>,
@@ -122,6 +126,8 @@ pub struct VerdictSoFar {
     /// Revised: the statement that led before the current one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub was: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_at_us: Option<i64>,
 }
 
 /// The suspect change as code reads it.
@@ -484,6 +490,14 @@ pub fn summary_from_record(
                 }
             })
             .flatten(),
+        next_check: record
+            .verdict
+            .as_ref()
+            .and_then(|v| v.next_step.as_ref())
+            .filter(|step| state.is_terminal() && step.action.is_none())
+            .map(|step| step.why.trim())
+            .filter(|why| !why.is_empty())
+            .map(str::to_owned),
         causes,
     };
     RcaRunSummary {
@@ -508,6 +522,7 @@ pub fn summary_from_record(
         evidence: record.evidence.clone(),
         unverified: record.unverified.clone(),
         blind_spots: record.blind_spots.clone(),
+        unavailable_capabilities: Vec::new(),
     }
 }
 
@@ -522,22 +537,19 @@ pub fn summary_live(
     let (ledger, blind_spots, _) = build_ledger(calls, None);
     let ledger = ledger.unwrap_or_default();
     let (evidence, unverified) = build_evidence(Some(&ledger), tool_log);
-    let lead = leading(&ledger).map(|h| LeadingEntry {
-        id: h.id.clone(),
-        statement: h.statement.clone(),
-    });
-    let verdict_so_far = lead.as_ref().map(|_| {
-        let history = leading_history(calls);
-        match history.len() {
-            0 | 1 => VerdictSoFar {
-                label: VerdictSoFarLabel::Preliminary,
-                was: None,
-            },
-            n => VerdictSoFar {
-                label: VerdictSoFarLabel::Revised,
-                was: Some(history[n - 2].statement.clone()),
-            },
-        }
+    let mut history = leading_history(calls);
+    let lead = leading(&ledger).and_then(|_| history.pop());
+    let verdict_so_far = lead.as_ref().map(|lead| match history.last() {
+        None => VerdictSoFar {
+            label: VerdictSoFarLabel::Preliminary,
+            was: None,
+            changed_at_us: None,
+        },
+        Some(previous) => VerdictSoFar {
+            label: VerdictSoFarLabel::Revised,
+            was: Some(previous.statement.clone()),
+            changed_at_us: lead.since_us,
+        },
     });
     RcaRunSummary {
         run_id: run_id.to_string(),
@@ -555,6 +567,7 @@ pub fn summary_live(
         evidence,
         unverified,
         blind_spots,
+        unavailable_capabilities: Vec::new(),
     }
 }
 
@@ -572,6 +585,7 @@ pub fn summary_legacy(run_id: &str, state: RunState, state_version: String) -> R
         evidence: Vec::new(),
         unverified: Vec::new(),
         blind_spots: Vec::new(),
+        unavailable_capabilities: Vec::new(),
     }
 }
 
@@ -665,6 +679,47 @@ mod tests {
         record.outcome = Some(RcaOutcome::RootCauseIdentified);
         let live = summary_from_record("r", RunState::Running, "v".into(), &record);
         assert_eq!(live.card.cause_class, None);
+    }
+
+    #[test]
+    fn gaps_b2_next_check_uses_only_nonblank_check_steps_from_finished_verdicts() {
+        use crate::meta::oncall::SubmittedNextStep;
+
+        for (state, action, why, expected) in [
+            (
+                RunState::Completed,
+                None,
+                "  Check the pool.  ",
+                Some("Check the pool."),
+            ),
+            (RunState::Completed, Some("A1"), "Restart the worker.", None),
+            (RunState::Completed, None, " \n\t ", None),
+            (RunState::Running, None, "Check the pool.", None),
+            (
+                RunState::Failed,
+                None,
+                "Check the pool.",
+                Some("Check the pool."),
+            ),
+        ] {
+            let mut verdict = submitted("pool", Confidence::High);
+            verdict.next_step = Some(SubmittedNextStep {
+                action: action.map(str::to_owned),
+                leads: vec!["B1".into()],
+                why: why.into(),
+            });
+            let record = record(&[], Some(verdict), true);
+            let summary = summary_from_record("r", state, "v".into(), &record);
+            let wire = serde_json::to_value(summary.card).unwrap();
+            assert_eq!(
+                wire.get("next_check"),
+                expected.map(serde_json::Value::from).as_ref()
+            );
+        }
+
+        let empty = record(&[], None, false);
+        let summary = summary_from_record("r", RunState::Failed, "v".into(), &empty);
+        assert_eq!(summary.card.next_check, None);
     }
 
     /// An inconclusive card shows the subject statement; with no subject, none.
@@ -835,7 +890,7 @@ mod tests {
 
     /// The live card has the leading statement and the label, no band.
     #[test]
-    fn the_live_card_shows_the_leading_hypothesis_and_no_band() {
+    fn gaps_b2_live_card_times_the_lead_and_only_dates_revisions() {
         let pool = "Pool too small for the load after deploy 4f2c1e";
         let first = [hyp_input(
             1,
@@ -860,10 +915,15 @@ mod tests {
         assert!(s.timeline.is_empty());
         assert_eq!(s.card.leading.as_ref().unwrap().statement, pool);
         assert_eq!(
+            s.card.leading.as_ref().unwrap().since_us,
+            Some(first[0].at_us)
+        );
+        assert_eq!(
             s.card.verdict_so_far,
             Some(VerdictSoFar {
                 label: VerdictSoFarLabel::Preliminary,
-                was: None
+                was: None,
+                changed_at_us: None,
             })
         );
         assert_eq!(s.evidence.len(), 1);
@@ -881,10 +941,15 @@ mod tests {
         );
         assert_eq!(s.card.leading.as_ref().unwrap().id, "h2");
         assert_eq!(
+            s.card.leading.as_ref().unwrap().since_us,
+            Some(moved[1].at_us)
+        );
+        assert_eq!(
             s.card.verdict_so_far,
             Some(VerdictSoFar {
                 label: VerdictSoFarLabel::Revised,
-                was: Some(pool.to_string())
+                was: Some(pool.to_string()),
+                changed_at_us: Some(moved[1].at_us),
             })
         );
         // A testing hypothesis stays testing while live.

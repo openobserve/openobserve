@@ -309,16 +309,22 @@ pub(crate) async fn fail_run_with(
     details: Option<String>,
     extra: RunUpdate,
 ) -> anyhow::Result<Option<Vec<Obligation>>> {
-    let failed = failed_patch(trigger, code, reason, details);
-    let patch = RunUpdate {
-        state: failed.state,
-        error: failed.error,
-        event: failed.event,
-        ..extra
-    };
+    let error = RunError::new(code, reason, details);
+    fail_run_with_error(org_id, run_id, trigger, error, extra).await
+}
+
+pub(crate) async fn fail_run_with_error(
+    org_id: &str,
+    run_id: &str,
+    trigger: RunTrigger,
+    error: RunError,
+    extra: RunUpdate,
+) -> anyhow::Result<Option<Vec<Obligation>>> {
+    let code = error.code.clone();
+    let patch = failed_patch(trigger, error, extra);
     let ended = update_run_owing(org_id, run_id, patch).await?;
     if ended.is_some() {
-        count_run_end(org_id, trigger, RunState::Failed, code);
+        count_run_end(org_id, trigger, RunState::Failed, &code);
     }
     Ok(ended)
 }
@@ -551,32 +557,24 @@ async fn write_run(
     Ok(Some(owed))
 }
 
-fn failed_patch(
-    trigger: RunTrigger,
-    code: &str,
-    reason: &str,
-    details: Option<String>,
-) -> RunUpdate {
+fn failed_patch(trigger: RunTrigger, mut error: RunError, extra: RunUpdate) -> RunUpdate {
     let trigger_type = trigger.analysis_trigger_type();
+    error.trigger_type = Some(trigger_type.to_string());
+    let event = IncidentEvent {
+        timestamp: now_micros(),
+        seq: 0,
+        event_type: IncidentEventType::AIAnalysisFailed {
+            reason: error.reason.clone(),
+            trigger_type,
+            error_details: error.details.clone(),
+            error_code: Some(error.code.clone()),
+        },
+    };
     RunUpdate {
         state: Some(RunState::Failed),
-        error: Some(RunError {
-            code: code.to_string(),
-            reason: reason.to_string(),
-            details: details.clone(),
-            trigger_type: Some(trigger_type.to_string()),
-        }),
-        event: Some(IncidentEvent {
-            timestamp: now_micros(),
-            seq: 0,
-            event_type: IncidentEventType::AIAnalysisFailed {
-                reason: reason.to_string(),
-                trigger_type,
-                error_details: details,
-                error_code: Some(code.to_string()),
-            },
-        }),
-        ..Default::default()
+        error: Some(error),
+        event: Some(event),
+        ..extra
     }
 }
 

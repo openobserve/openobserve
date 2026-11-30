@@ -523,7 +523,7 @@ pub(crate) async fn incident_ack_body(
             &org_id,
             &incident_id,
             IncidentStatus::Acknowledged,
-            IncidentEvent::acknowledged(&caller.email),
+            IncidentEvent::acknowledged(&caller.email, Some(source)),
             caller,
             snapshot.as_ref().and_then(|row| row.acknowledged_at),
         )

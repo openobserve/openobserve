@@ -306,7 +306,11 @@ pub struct TurnStarted {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RcaTurnError {
     /// The RCA active-turn cap is reached.
-    TurnLimit,
+    TurnLimit {
+        scope: &'static str,
+        limit: usize,
+        active: usize,
+    },
     Credentials(String),
     AgentUnavailable(String),
     /// Another turn of the run's session is running.
@@ -317,7 +321,7 @@ pub enum RcaTurnError {
 impl RcaTurnError {
     pub fn error_code(&self) -> &'static str {
         match self {
-            Self::TurnLimit => admission::TURN_LIMIT,
+            Self::TurnLimit { .. } => admission::TURN_LIMIT,
             Self::Credentials(_) => ERROR_CREDENTIALS,
             Self::AgentUnavailable(_) => ERROR_AGENT_UNAVAILABLE,
             Self::Busy => ERROR_BUSY,
@@ -334,7 +338,11 @@ impl RcaTurnError {
 impl From<AdmitError> for RcaTurnError {
     fn from(e: AdmitError) -> Self {
         match e {
-            AdmitError::TurnLimit(_) => Self::TurnLimit,
+            AdmitError::TurnLimit(refusal) => Self::TurnLimit {
+                scope: refusal.scope,
+                limit: refusal.limit,
+                active: refusal.active,
+            },
             AdmitError::Busy => Self::Busy,
             AdmitError::NotRegistered => {
                 Self::Credentials("SysRcaAgent has no user record".to_string())
@@ -895,7 +903,7 @@ pub(crate) fn continuation_start_failure(
     error: &RcaTurnError,
 ) -> (&'static str, &'static str, String) {
     let code = error.error_code();
-    let details = match super::incidents::rca_turn_failure(error).1 {
+    let details = match super::incidents::rca_turn_failure(error).details {
         Some(details) => format!("start: {code}: {details}"),
         None => format!("start: {code}"),
     };
@@ -1219,7 +1227,10 @@ impl RunEnd {
         };
         let result = if self.run.result.is_none() {
             let authors = self.steer_authors().await;
-            record_json(&self.run.run_id, &partial_end(transcript, &authors).record)
+            record_json(
+                &self.run.run_id,
+                &mut partial_end(transcript, &authors).record,
+            )
         } else {
             None
         };
@@ -1290,7 +1301,7 @@ impl RunEnd {
                 .and_then(|q| need_text(&q.need))
                 .map(str::to_string);
         }
-        let record = &end.record;
+        let record = &mut end.record;
         let mut patch = RunUpdate {
             outcome: record.outcome.as_ref().map(|o| o.as_str().to_string()),
             confidence: record.grade.as_ref().map(|g| g.band.as_str().to_string()),
@@ -1364,7 +1375,7 @@ impl RunEnd {
         let report = deadline_report(transcript.questions.last(), &end.record);
         let mut patch = RunUpdate {
             outcome: end.record.outcome.as_ref().map(|o| o.as_str().to_string()),
-            result: record_json(&self.run.run_id, &end.record),
+            result: record_json(&self.run.run_id, &mut end.record),
             ..self.counts()
         };
         if let Some(detail) = self.deadline_detail().or(end.summary_detail.clone()) {
@@ -1610,14 +1621,14 @@ impl RunEnd {
     }
 
     async fn fail(&self, code: &str, reason: &str, details: Option<String>) -> Option<RunState> {
-        let end = match self.transcript.as_ref() {
+        let mut end = match self.transcript.as_ref() {
             Some(transcript) => Some(partial_end(transcript, &self.steer_authors().await)),
             None => None,
         };
         let extra = RunUpdate {
             result: end
-                .as_ref()
-                .and_then(|end| record_json(&self.run.run_id, &end.record)),
+                .as_mut()
+                .and_then(|end| record_json(&self.run.run_id, &mut end.record)),
             ..self.counts()
         };
         match rca_runs::fail_run_with(
@@ -1839,7 +1850,12 @@ fn deadline_report(question: Option<&TranscriptQuestion>, record: &RcaRunRecord)
 }
 
 /// `rca_runs.result`; `None` (logged) when the record does not serialize.
-fn record_json(run_id: &str, record: &RcaRunRecord) -> Option<Value> {
+fn record_json(run_id: &str, record: &mut RcaRunRecord) -> Option<Value> {
+    if !common::meta::incidents_v2::incidents_v2_enabled() {
+        for entry in &mut record.leading_history {
+            entry.since_us = None;
+        }
+    }
     match serde_json::to_value(record) {
         Ok(value) => Some(value),
         Err(e) => {
@@ -3492,7 +3508,7 @@ mod tests {
     /// What the finalizer computes from `events`; `ended_at_us` comes from the stored record.
     fn expected_end(events: &[DurableEvent], completed: bool, ended_at_us: i64) -> RunEndResult {
         let transcript = decode_run(events);
-        record_run_end(&RunEndInput {
+        let mut end = record_run_end(&RunEndInput {
             submit: transcript.submit.as_ref(),
             calls: &transcript.calls,
             tool_log: &transcript.tool_log,
@@ -3501,7 +3517,31 @@ mod tests {
             completed,
             steer_authors: &BTreeMap::new(),
             ended_at_us,
-        })
+        });
+        if !common::meta::incidents_v2::incidents_v2_enabled() {
+            for entry in &mut end.record.leading_history {
+                entry.since_us = None;
+            }
+        }
+        end
+    }
+
+    #[tokio::test]
+    async fn gaps_b2_run_record_omits_theory_times_with_v2_off() {
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+        let events = crate::alerts::rca_live::tests::hypothesis_events();
+        let transcript = decode_run(&events);
+        let mut record = partial_end(&transcript, &BTreeMap::new()).record;
+        let on = with_incidents_v2(true, async { record_json("run", &mut record).unwrap() }).await;
+        assert_eq!(on["leading_history"][0]["since_us"], 1_004_000);
+        assert_eq!(on["leading_history"][1]["since_us"], 1_005_000);
+
+        let off =
+            with_incidents_v2(false, async { record_json("run", &mut record).unwrap() }).await;
+        let history = off["leading_history"].as_array().unwrap();
+        assert_eq!(history.len(), 2);
+        assert!(history.iter().all(|entry| entry.get("since_us").is_none()));
     }
 
     fn run_end_time(record: &RcaRunRecord) -> i64 {
@@ -4245,7 +4285,15 @@ mod tests {
         let _db = db().await;
         for (error, can_retry, code) in [
             (RcaTurnError::Busy, true, "busy"),
-            (RcaTurnError::TurnLimit, true, "turn_limit"),
+            (
+                RcaTurnError::TurnLimit {
+                    scope: "org",
+                    limit: 10,
+                    active: 10,
+                },
+                true,
+                "turn_limit",
+            ),
             (
                 RcaTurnError::Credentials("no SA".to_string()),
                 true,

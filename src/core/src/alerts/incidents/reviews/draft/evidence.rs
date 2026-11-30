@@ -290,6 +290,7 @@ mod tests {
                 reason: String::new(),
                 details: None,
                 trigger_type: None,
+                turn_limit: None,
             })
             .unwrap(),
         );

@@ -67,7 +67,7 @@ fn timeline_entry(
             format!("{} context attached", kind.as_str()),
             None,
         ),
-        Acknowledged { user_id } => (
+        Acknowledged { user_id, .. } => (
             "acknowledged",
             "Incident acknowledged".to_string(),
             Some(user_id.as_str()),

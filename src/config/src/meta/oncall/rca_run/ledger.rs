@@ -246,6 +246,15 @@ pub struct LedgerCall {
     pub input: serde_json::Value,
 }
 
+/// One leading hypothesis of the run, as it was led.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct LeadingEntry {
+    pub id: String,
+    pub statement: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since_us: Option<i64>,
+}
+
 /// What `build_ledger` cut, dropped and rewrote, for the ledger metrics.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LedgerCounts {
@@ -724,13 +733,6 @@ pub fn subject(ledger: &EvidenceLedger) -> Option<&Hypothesis> {
         .or_else(|| leading(ledger))
 }
 
-/// One leading hypothesis of the run, as it was led.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct LeadingEntry {
-    pub id: String,
-    pub statement: String,
-}
-
 pub fn leading_history(calls: &[LedgerCall]) -> Vec<LeadingEntry> {
     let mut b = Builder::default();
     let mut history: Vec<LeadingEntry> = Vec::new();
@@ -748,6 +750,7 @@ pub fn leading_history(calls: &[LedgerCall]) -> Vec<LeadingEntry> {
             history.push(LeadingEntry {
                 id: lead.id.clone(),
                 statement: lead.statement.clone(),
+                since_us: Some(call.at_us),
             });
         }
     }
@@ -1169,7 +1172,7 @@ mod tests {
 
     /// `h2` leads, then `h1`, then `h1` with a new statement: three entries.
     #[test]
-    fn leading_history_keeps_changes_of_id_or_statement() {
+    fn gaps_b2_leading_history_keeps_the_time_of_each_change() {
         let calls = [
             hyp(1, "h2", "testing", vec![]),
             hyp(2, "h2", "testing", vec![]),
@@ -1187,20 +1190,27 @@ mod tests {
             vec![
                 LeadingEntry {
                     id: "h2".into(),
-                    statement: "h2 statement".into()
+                    statement: "h2 statement".into(),
+                    since_us: Some(calls[0].at_us),
                 },
                 LeadingEntry {
                     id: "h1".into(),
-                    statement: "h1 statement".into()
+                    statement: "h1 statement".into(),
+                    since_us: Some(calls[3].at_us),
                 },
                 LeadingEntry {
                     id: "h1".into(),
-                    statement: "new".into()
+                    statement: "new".into(),
+                    since_us: Some(calls[4].at_us),
                 },
             ]
         );
         // Only symptoms: no entry.
         assert_eq!(leading_history(&[hyp(1, "h1", "symptom", vec![])]), vec![]);
+
+        let legacy: LeadingEntry =
+            serde_json::from_value(json!({"id": "h1", "statement": "old"})).unwrap();
+        assert_eq!(legacy.since_us, None);
     }
 
     #[test]

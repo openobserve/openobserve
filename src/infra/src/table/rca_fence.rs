@@ -224,6 +224,7 @@ pub(crate) fn apply(held: &LockedRun, mut upd: RunUpdate) -> (RunUpdate, bool) {
             reason: RECLASSIFIED_ERROR_REASON.to_string(),
             details: None,
             trigger_type: Some(held.run.trigger.clone()),
+            turn_limit: None,
         });
         upd.input_deadline_at = Some(None);
         upd.pending_question_id = Some(None);

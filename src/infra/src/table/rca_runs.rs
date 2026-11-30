@@ -702,6 +702,7 @@ async fn fail_stale_with(
         reason: STALE_ERROR_REASON.to_string(),
         details: None,
         trigger_type: None,
+        turn_limit: None,
     };
     let stats = merge_stats(
         run.stats.as_deref(),
@@ -2056,6 +2057,7 @@ mod tests {
                     reason: "The agent did not answer".to_string(),
                     details: None,
                     trigger_type: Some("manual".to_string()),
+                    turn_limit: None,
                 });
                 upd.event = Some(IncidentEvent::ai_analysis_failed(
                     "The agent did not answer",
@@ -4318,6 +4320,7 @@ mod tests {
                 reason: "Timed out".into(),
                 details: Some("private failure".into()),
                 trigger_type: Some("manual".into()),
+                turn_limit: None,
             });
             patch.event = Some(IncidentEvent::ai_analysis_failed(
                 "Timed out",

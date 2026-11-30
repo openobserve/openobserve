@@ -98,7 +98,7 @@ async fn get_event_metadata(
             metadata.push(("user_id", user_id.into()));
         }
 
-        IncidentEventType::Acknowledged { user_id } => {
+        IncidentEventType::Acknowledged { user_id, .. } => {
             metadata.push(("event_type", "acknowledged".into()));
             metadata.push(("user_id", user_id.into()));
         }

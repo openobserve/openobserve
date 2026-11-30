@@ -2844,14 +2844,13 @@ async fn trigger_rca_for_alert_firing(
                 "[SCHEDULER trace_id {trace_id}] alert RCA run {run_id} for {org_id}/{alert_name} could not start: {}",
                 e.error_code()
             );
-            let (reason, details) = crate::alerts::incidents::rca_turn_failure(&e);
-            if let Err(err) = rca_runs::fail_run(
+            let failure = crate::alerts::incidents::rca_turn_failure(&e);
+            if let Err(err) = rca_runs::fail_run_with_error(
                 &org_id,
                 &run_id,
                 RunTrigger::OncallPage,
-                e.error_code(),
-                reason,
-                details,
+                failure,
+                Default::default(),
             )
             .await
             {
