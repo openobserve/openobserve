@@ -130,7 +130,8 @@ pub async fn insert_access_request_with<C: ConnectionTrait>(
         user_email,
         kind: KIND_ACCESS_REQUEST,
         value: Some(value.as_str()),
-        expires_at: (day + 1) * MICROS_PER_DAY,
+        // A day past its own, so the midnight reaper never frees a key an in-flight request holds.
+        expires_at: (day + 2) * MICROS_PER_DAY,
     };
     match insert_record(conn, &mark, now).await {
         Ok(_) => Ok(true),
@@ -282,8 +283,38 @@ mod tests {
         // Turn marks are not limited: a member runs many turns a day.
         insert_with(&db, &mark(KIND_TURN, None), 1).await.unwrap();
         insert_with(&db, &mark(KIND_TURN, None), 1).await.unwrap();
-        assert_eq!(delete_expired_with(&db, 2 * day).await.unwrap(), 5);
+        assert_eq!(delete_expired_with(&db, 2 * day).await.unwrap(), 2);
         assert!(!ask("o", "a@x", 2 * day + 1).await);
+        assert_eq!(delete_expired_with(&db, 3 * day).await.unwrap(), 3);
         assert_eq!(Entity::find().all(&db).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_request_stamped_before_midnight_still_meets_its_days_key_after_the_reaper() {
+        let db = db().await;
+        db.execute_unprepared(
+            "CREATE UNIQUE INDEX uq ON ai_turn_marks (org_id, user_email, value) \
+             WHERE kind = 'access_request'",
+        )
+        .await
+        .unwrap();
+        let day = MICROS_PER_DAY;
+        assert!(
+            insert_access_request_with(&db, "o", "a@x", day + 5)
+                .await
+                .unwrap()
+        );
+        // The reaper runs at midnight while a repeat stamped just before it waits for a connection.
+        assert_eq!(delete_expired_with(&db, 2 * day).await.unwrap(), 0);
+        assert!(
+            !insert_access_request_with(&db, "o", "a@x", 2 * day - 1)
+                .await
+                .unwrap()
+        );
+        assert!(
+            insert_access_request_with(&db, "o", "a@x", 2 * day)
+                .await
+                .unwrap()
+        );
     }
 }

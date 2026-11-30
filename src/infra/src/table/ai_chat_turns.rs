@@ -102,6 +102,10 @@ pub async fn admit_with<C: ConnectionTrait>(
         Err(e) => match e.sql_err() {
             Some(SqlErr::UniqueConstraintViolation(_)) => {
                 if retry_failed_with(conn, org_id, session_id, turn_id, start_seq, now).await? {
+                    crate::table::ai_chat_sessions::clear_seen_turn_with(
+                        conn, org_id, session_id, turn_id,
+                    )
+                    .await?;
                     Admission::Retried
                 } else {
                     Admission::AlreadySubmitted

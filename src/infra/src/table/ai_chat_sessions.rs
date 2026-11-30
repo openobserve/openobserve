@@ -18,7 +18,7 @@
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, EntityTrait, Iterable, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, QueryTrait, Select, Set, SqlErr, TransactionTrait,
-    sea_query::{Expr, Func, LikeExpr},
+    sea_query::{Expr, Func, LikeExpr, Query},
 };
 
 pub use super::entity::ai_chat_sessions::Model;
@@ -510,14 +510,22 @@ pub async fn forget_imports_with<C: ConnectionTrait>(
     Ok(result.rows_affected)
 }
 
-/// Notes that the owner saw how `turn_id` ended; best effort, as the marker is a hint.
-/// Writes only while `turn_id` is still the newest turn, so a late PATCH never moves it back.
+/// Notes that the owner saw how the attempt of `turn_id` started at `started_at` ended.
+/// Writes only while that ended attempt is the newest turn, so a late PATCH never moves it on.
 pub async fn set_seen_turn(
     org_id: &str,
     session_id: &str,
     turn_id: &str,
+    started_at: i64,
 ) -> Result<(), errors::Error> {
-    set_seen_turn_with(get_orm_client_rw().await, org_id, session_id, turn_id).await
+    set_seen_turn_with(
+        get_orm_client_rw().await,
+        org_id,
+        session_id,
+        turn_id,
+        started_at,
+    )
+    .await
 }
 
 pub async fn set_seen_turn_with<C: ConnectionTrait>(
@@ -525,12 +533,41 @@ pub async fn set_seen_turn_with<C: ConnectionTrait>(
     org_id: &str,
     session_id: &str,
     turn_id: &str,
+    started_at: i64,
 ) -> Result<(), errors::Error> {
+    let ended_attempt = Query::select()
+        .expr(Expr::val(1))
+        .from(ai_chat_turns::Entity)
+        .and_where(ai_chat_turns::Column::OrgId.eq(org_id))
+        .and_where(ai_chat_turns::Column::SessionId.eq(session_id))
+        .and_where(ai_chat_turns::Column::TurnId.eq(turn_id))
+        .and_where(ai_chat_turns::Column::StartedAt.eq(started_at))
+        .and_where(ai_chat_turns::Column::Status.ne(super::ai_chat_turns::TURN_RUNNING))
+        .to_owned();
     Entity::update_many()
         .col_expr(Column::SeenTurnId, Expr::value(Some(turn_id.to_string())))
         .filter(Column::OrgId.eq(org_id))
         .filter(Column::SessionId.eq(session_id))
         .filter(Column::LastTurnId.eq(turn_id))
+        .filter(Expr::exists(ended_attempt))
+        .exec(conn)
+        .await
+        .map_err(db_err)?;
+    Ok(())
+}
+
+/// A retry reuses its turn id, so the failed attempt's seen marker must not cover it.
+pub async fn clear_seen_turn_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    session_id: &str,
+    turn_id: &str,
+) -> Result<(), errors::Error> {
+    Entity::update_many()
+        .col_expr(Column::SeenTurnId, Expr::value(Option::<String>::None))
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::SessionId.eq(session_id))
+        .filter(Column::SeenTurnId.eq(turn_id))
         .exec(conn)
         .await
         .map_err(db_err)?;
@@ -1395,7 +1432,7 @@ pub async fn due_for_refresh_with<C: ConnectionTrait>(
     active_since: i64,
     limit: u64,
 ) -> Result<Vec<Model>, errors::Error> {
-    Entity::find()
+    without_seed()
         .filter(Column::OrgId.eq(org_id))
         .filter(Column::Status.eq(STATUS_ACTIVE))
         .filter(Column::FirstEventAt.lt(stale_before))
@@ -1517,6 +1554,7 @@ pub async fn list_for_user_with<C: ConnectionTrait>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::table::ai_chat_turns as records;
 
     async fn db() -> sea_orm::DatabaseConnection {
         use sea_orm::{Database, Schema};
@@ -2445,6 +2483,23 @@ mod tests {
         );
     }
 
+    /// Begins `turn_id` at `now` and ends it as `status`; returns the attempt's start.
+    async fn ended_turn(
+        db: &sea_orm::DatabaseConnection,
+        turn_id: &str,
+        now: i64,
+        status: &str,
+    ) -> i64 {
+        begin_turn_with(db, ORG, SID, turn_id, now).await.unwrap();
+        records::admit_with(db, ORG, SID, turn_id, 0, now)
+            .await
+            .unwrap();
+        records::finish_with(db, ORG, SID, turn_id, status, None, None, None, now)
+            .await
+            .unwrap();
+        now
+    }
+
     #[tokio::test]
     async fn the_seen_turn_is_the_newest_one_marked() {
         let db = db().await;
@@ -2454,8 +2509,10 @@ mod tests {
             None
         );
         for (turn, now) in [("t1", 2), ("t2", 3)] {
-            begin_turn_with(&db, ORG, SID, turn, now).await.unwrap();
-            set_seen_turn_with(&db, ORG, SID, turn).await.unwrap();
+            let attempt = ended_turn(&db, turn, now, records::TURN_COMPLETED).await;
+            set_seen_turn_with(&db, ORG, SID, turn, attempt)
+                .await
+                .unwrap();
         }
         let row = get_with(&db, ORG, SID).await.unwrap().unwrap();
         assert_eq!(row.seen_turn_id.as_deref(), Some("t2"));
@@ -2465,12 +2522,62 @@ mod tests {
     async fn a_stale_seen_write_never_moves_the_marker_back() {
         let db = db().await;
         chat(&db, SID, ALICE, 1).await;
-        begin_turn_with(&db, ORG, SID, "t1", 2).await.unwrap();
-        begin_turn_with(&db, ORG, SID, "t2", 3).await.unwrap();
-        set_seen_turn_with(&db, ORG, SID, "t2").await.unwrap();
+        let first = ended_turn(&db, "t1", 2, records::TURN_COMPLETED).await;
+        let second = ended_turn(&db, "t2", 3, records::TURN_COMPLETED).await;
+        set_seen_turn_with(&db, ORG, SID, "t2", second)
+            .await
+            .unwrap();
         // The PATCH that read last_turn_id before t2 began lands last.
-        set_seen_turn_with(&db, ORG, SID, "t1").await.unwrap();
+        set_seen_turn_with(&db, ORG, SID, "t1", first)
+            .await
+            .unwrap();
         let row = get_with(&db, ORG, SID).await.unwrap().unwrap();
         assert_eq!(row.seen_turn_id.as_deref(), Some("t2"));
+    }
+
+    #[tokio::test]
+    async fn a_retry_of_the_same_turn_id_is_never_covered_by_the_failed_attempts_mark() {
+        let db = db().await;
+        chat(&db, SID, ALICE, 1).await;
+        let failed = ended_turn(&db, "t1", 2, records::TURN_FAILED).await;
+        set_seen_turn_with(&db, ORG, SID, "t1", failed)
+            .await
+            .unwrap();
+        let seen = || async { get_with(&db, ORG, SID).await.unwrap().unwrap().seen_turn_id };
+        assert_eq!(seen().await.as_deref(), Some("t1"));
+
+        let retried = records::admit_with(&db, ORG, SID, "t1", 0, 5)
+            .await
+            .unwrap();
+        assert_eq!(retried, records::Admission::Retried);
+        assert_eq!(
+            seen().await,
+            None,
+            "the retry clears the failed attempt's mark"
+        );
+        // A PATCH that read the failed attempt lands after the retry began, then after it ended.
+        set_seen_turn_with(&db, ORG, SID, "t1", failed)
+            .await
+            .unwrap();
+        assert_eq!(seen().await, None);
+        records::finish_with(
+            &db,
+            ORG,
+            SID,
+            "t1",
+            records::TURN_COMPLETED,
+            None,
+            None,
+            Some(1),
+            6,
+        )
+        .await
+        .unwrap();
+        set_seen_turn_with(&db, ORG, SID, "t1", failed)
+            .await
+            .unwrap();
+        assert_eq!(seen().await, None);
+        set_seen_turn_with(&db, ORG, SID, "t1", 5).await.unwrap();
+        assert_eq!(seen().await.as_deref(), Some("t1"));
     }
 }

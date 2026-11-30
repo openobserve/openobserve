@@ -1705,11 +1705,20 @@ async fn mark_seen(org_id: &str, session_id: &str, owner: &str) -> Result<(), Re
     let Some(last) = row.last_turn_id else {
         return Ok(());
     };
-    if running_turn_id(org_id, session_id).await.as_deref() != Some(&last) {
-        // Best effort: the marker is a hint.
-        if let Err(e) = ai_chat_sessions::set_seen_turn(org_id, session_id, &last).await {
+    if running_turn_id(org_id, session_id).await.as_deref() == Some(&last) {
+        return Ok(());
+    }
+    let attempt = match ai_chat_turns::get(org_id, session_id, &last).await {
+        Ok(Some(record)) => record.started_at,
+        Ok(None) => return Ok(()),
+        Err(e) => {
             log::warn!("[org_id:{org_id}] seen marker of {session_id} not written: {e}");
+            return Ok(());
         }
+    };
+    // Best effort: the marker is a hint.
+    if let Err(e) = ai_chat_sessions::set_seen_turn(org_id, session_id, &last, attempt).await {
+        log::warn!("[org_id:{org_id}] seen marker of {session_id} not written: {e}");
     }
     Ok(())
 }
@@ -2237,15 +2246,17 @@ fn answers_of(newest: Option<&TurnRecord>) -> Vec<(Option<String>, i64)> {
         .collect()
 }
 
-/// How many of the member's cards were decided in this chat since its newest turn started.
+/// How many confirmations were answered in this chat since its newest turn started.
+/// A decision on the turn counts too: `/confirm` records it even when its card was never stored.
 fn answers_in_newest(cards: &[ai_approvals::Model], newest: Option<&TurnRecord>) -> usize {
     let Some(newest) = newest else {
         return 0;
     };
-    cards
+    let decided = cards
         .iter()
         .filter(|card| card.decided_at.is_some_and(|at| at >= newest.started_at))
-        .count()
+        .count();
+    decided + ai_chat_turns::decisions_of(newest).len()
 }
 
 /// The newest turn's delete requests by key, oldest first: one per call id, or per event without.
@@ -4137,6 +4148,14 @@ mod tests {
         assert_eq!(answers_in_newest(&cards, Some(&newest)), 2);
         assert_eq!(answers_in_newest(&cards[..1], Some(&newest)), 0);
         assert_eq!(answers_in_newest(&cards, None), 0);
+    }
+
+    #[test]
+    fn a_turn_decision_without_a_stored_card_counts_as_an_answer() {
+        let mut newest = record("t2", TURN_RUNNING, (Some(3), None), 100);
+        assert_eq!(answers_in_newest(&[], Some(&newest)), 0);
+        newest.decisions = Some(r#"[{"id":"call_1","approved":true,"at":120}]"#.into());
+        assert_eq!(answers_in_newest(&[], Some(&newest)), 1);
     }
 
     #[test]

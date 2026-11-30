@@ -36,6 +36,8 @@ const ACCESS_REQUEST_INDEX: &str = "uq_ai_turn_marks_access_request";
 const IMPORT_INDEX: &str = "uq_ai_chat_sessions_import_client";
 const MICROS_PER_DAY: i64 = 86_400 * 1_000_000;
 const SEEN_TTL_MICROS: i64 = 25 * 3600 * 1_000_000;
+/// Imports restored per round trip; a seed holds up to 16 MiB.
+const IMPORT_BATCH: u64 = 8;
 
 /// Each pool's seed row is its first feature key; only the AI pool's key differs from its name.
 const POOL_TO_SEED: &str = "CASE a.pool WHEN 'ai_credits' THEN 'ai_chat' ELSE a.pool END";
@@ -215,7 +217,7 @@ async fn fold_marks(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         db.execute_unprepared(&format!(
             "INSERT INTO {MARKS} (id, org_id, session_id, user_email, kind, value, expires_at, \
              created_at) SELECT id, org_id, '', user_email, 'access_request', \
-             CAST(day AS VARCHAR(32)), (day + 1) * {MICROS_PER_DAY}, created_at \
+             CAST(day AS VARCHAR(32)), (day + 2) * {MICROS_PER_DAY}, created_at \
              FROM {ACCESS_REQUESTS}"
         ))
         .await?;
@@ -335,54 +337,71 @@ async fn unfold_marks(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     Ok(())
 }
 
-/// Parses each seed in Rust, so no JSON operator runs in SQL.
+/// Parses each seed in Rust, so no JSON operator runs in SQL; reads a few seeds at a time.
 async fn unfold_imports(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let db = manager.get_connection();
     if !manager.has_column(SESSIONS, "import_client_id").await? {
         return Ok(());
     }
+    let mut after = (String::new(), String::new());
+    while let Some(last) = unfold_import_batch(db, &after).await? {
+        after = last;
+    }
+    Ok(())
+}
+
+/// Restores the imports keyed past `after` and returns the last key, or `None` when none are left.
+async fn unfold_import_batch<C: ConnectionTrait>(
+    db: &C,
+    (after_org, after_session): &(String, String),
+) -> Result<Option<(String, String)>, DbErr> {
     let backend = db.get_database_backend();
     let rows = db
-        .query_all(Statement::from_string(
+        .query_all(Statement::from_sql_and_values(
             backend,
             format!(
                 "SELECT org_id, user_id, import_client_id, session_id, seed, created_at \
-                 FROM {SESSIONS} WHERE import_client_id IS NOT NULL"
+                 FROM {SESSIONS} WHERE import_client_id IS NOT NULL AND (org_id > $1 \
+                 OR (org_id = $1 AND session_id > $2)) ORDER BY org_id, session_id \
+                 LIMIT {IMPORT_BATCH}"
             ),
+            [after_org.clone().into(), after_session.clone().into()],
         ))
         .await?;
+    let mut last = None;
     for row in rows {
+        let org_id: String = row.try_get("", "org_id")?;
+        let session_id: String = row.try_get("", "session_id")?;
         let seed: Option<String> = row.try_get("", "seed")?;
         let turns = seed
             .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
             .and_then(|mut s| s.get_mut("turns").map(serde_json::Value::take))
             .unwrap_or_else(|| serde_json::json!([]));
         let values: Vec<sea_orm::Value> = vec![
-            row.try_get::<String>("", "org_id")?.into(),
+            org_id.clone().into(),
             row.try_get::<String>("", "user_id")?.into(),
             row.try_get::<String>("", "import_client_id")?.into(),
-            row.try_get::<String>("", "session_id")?.into(),
+            session_id.clone().into(),
             turns.to_string().into(),
             row.try_get::<i64>("", "created_at")?.into(),
         ];
-        let sql = match backend {
-            sea_orm::DatabaseBackend::Postgres => {
-                "INSERT INTO ai_chat_imports (org_id, user_id, client_id, session_id, origin, \
-                 turns, created_at) VALUES ($1, $2, $3, $4, 'none', $5, $6)"
-            }
-            _ => {
-                "INSERT INTO ai_chat_imports (org_id, user_id, client_id, session_id, origin, \
-                 turns, created_at) VALUES (?, ?, ?, ?, 'none', ?, ?)"
-            }
-        };
-        db.execute(Statement::from_sql_and_values(backend, sql, values))
-            .await?;
+        db.execute(Statement::from_sql_and_values(
+            backend,
+            "INSERT INTO ai_chat_imports (org_id, user_id, client_id, session_id, origin, \
+             turns, created_at) VALUES ($1, $2, $3, $4, 'none', $5, $6)",
+            values,
+        ))
+        .await?;
+        // Only the rows copied: an import committed meanwhile keeps its seed.
+        db.execute(Statement::from_sql_and_values(
+            backend,
+            format!("UPDATE {SESSIONS} SET seed = NULL WHERE org_id = $1 AND session_id = $2"),
+            [org_id.clone().into(), session_id.clone().into()],
+        ))
+        .await?;
+        last = Some((org_id, session_id));
     }
-    db.execute_unprepared(&format!(
-        "UPDATE {SESSIONS} SET seed = NULL WHERE import_client_id IS NOT NULL"
-    ))
-    .await?;
-    Ok(())
+    Ok(last)
 }
 
 #[cfg(test)]
@@ -567,7 +586,7 @@ mod tests {
         assert_eq!(
             marks,
             [
-                format!("access_request:20000:{}", 20001 * MICROS_PER_DAY),
+                format!("access_request:20000:{}", 20002 * MICROS_PER_DAY),
                 "turn:-:9".to_string()
             ]
         );
@@ -593,13 +612,52 @@ mod tests {
             ]
         );
 
+        // More imports than one batch, so `down` pages past its first read.
+        for n in 0..=IMPORT_BATCH {
+            db.execute_unprepared(&format!(
+                "INSERT INTO ai_chat_sessions (org_id, session_id, user_id, user_email, \
+                 agent_type, title, status, created_at, updated_at, last_committed_seq, \
+                 session_epoch, import_client_id, seed) VALUES ('beta', 'i{n}', 'u2', 'b@x', \
+                 'o2-ai', 'imp', 'active', 1, 2, -1, 1, 'k{n}', '{{\"turns\":[{n}]}}')"
+            ))
+            .await
+            .unwrap();
+        }
         in_transaction(&db, false).await;
+        assert_eq!(
+            strings(
+                &db,
+                "SELECT CAST(COUNT(*) AS VARCHAR) FROM ai_chat_imports WHERE user_id = 'u2'"
+            )
+            .await,
+            [(IMPORT_BATCH + 1).to_string()]
+        );
+        assert_eq!(
+            strings(
+                &db,
+                "SELECT turns FROM ai_chat_imports WHERE client_id = 'k8'"
+            )
+            .await,
+            ["[8]"]
+        );
+        assert_eq!(
+            strings(
+                &db,
+                "SELECT session_id FROM ai_chat_sessions WHERE seed IS NOT NULL"
+            )
+            .await,
+            Vec::<String>::new()
+        );
         for table in [ATTRIBUTION, ACCESS_REQUESTS, IMPORTS] {
             assert!(manager.has_table(table).await.unwrap(), "{table}");
         }
         assert!(!manager.has_column(SESSIONS, "seen_turn_id").await.unwrap());
         assert_eq!(
-            strings(&db, "SELECT client_id || ':' || turns FROM ai_chat_imports").await,
+            strings(
+                &db,
+                "SELECT client_id || ':' || turns FROM ai_chat_imports WHERE user_id = 'u1'"
+            )
+            .await,
             ["c1:[{\"turn_id\":\"x\"}]"]
         );
         assert_eq!(
