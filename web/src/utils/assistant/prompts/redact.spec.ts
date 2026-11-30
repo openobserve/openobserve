@@ -16,6 +16,7 @@
 import { describe, expect, it } from "vitest";
 
 import cases from "./__fixtures__/redact-cases.json";
+import { inline } from "./format";
 import { REDACTED, isSecretKey, redactSecrets, redactText, withoutSecretKeys } from "./redact";
 
 describe("redactText", () => {
@@ -96,5 +97,25 @@ describe("secret keys", () => {
     expect(
       withoutSecretKeys({ "http.method": "GET", "auth.token": "x", db_password: "y" }),
     ).toEqual({ "http.method": "GET" });
+  });
+
+  it("stays linear on a long run of credential labels with no assignment", () => {
+    const text = "token".repeat(13_000);
+    const start = performance.now();
+    expect(redactText(text)).toBe(text);
+    expect(performance.now() - start).toBeLessThan(50);
+  });
+
+  it("stays linear on a long hyphenated run of JWT near-misses", () => {
+    const text = "eyJabcdefgh-".repeat(8_000);
+    const start = performance.now();
+    expect(redactText(text)).toBe(text);
+    expect(performance.now() - start).toBeLessThan(50);
+  });
+
+  it("redacts only what a label shows, so a huge value costs no more than a short one", () => {
+    const start = performance.now();
+    expect(inline("Bearer ab12cd34ef ".repeat(400_000))).toMatch(/^(Bearer \[redacted\] )+/);
+    expect(performance.now() - start).toBeLessThan(50);
   });
 });

@@ -38204,6 +38204,23 @@
       "copied": "Gekopieerd",
       "copyManually": "Kopiëren mislukt. Selecteer de tekst en druk op {keys}.",
       "unsaved": "Alleen opgeslagen chats kunnen worden samengevat. Kies Volledig gesprek."
+    },
+    "walkthrough": {
+      "show": "Agentstappen tonen",
+      "hide": "Agentstappen verbergen",
+      "title": "Agentstappen",
+      "close": "Agentstappen sluiten",
+      "results": "Resultaten",
+      "items": "{count} item | {count} items",
+      "showAll": "Alle {count} tonen",
+      "openStreams": "Openen in Streams",
+      "openAlert": "Alarm openen",
+      "openDashboard": "Dashboard openen",
+      "openIncident": "Incident openen",
+      "alert": "Alarm",
+      "dashboard": "Dashboard",
+      "incident": "Incident",
+      "details": "Details"
     }
   },
   "llmObservability": {

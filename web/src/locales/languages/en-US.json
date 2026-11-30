@@ -38225,6 +38225,23 @@
       "copied": "Copied",
       "copyManually": "Couldn't copy. Select the text and press {keys}.",
       "unsaved": "Only saved chats can be summarised. Pick Full conversation instead."
+    },
+    "walkthrough": {
+      "show": "Show agent walkthrough",
+      "hide": "Hide agent walkthrough",
+      "title": "Agent walkthrough",
+      "close": "Close agent walkthrough",
+      "results": "Results",
+      "items": "{count} item | {count} items",
+      "showAll": "Show all {count}",
+      "openStreams": "Open in Streams",
+      "openAlert": "Open alert",
+      "openDashboard": "Open dashboard",
+      "openIncident": "Open incident",
+      "alert": "Alert",
+      "dashboard": "Dashboard",
+      "incident": "Incident",
+      "details": "Details"
     }
   },
   "llmObservability": {

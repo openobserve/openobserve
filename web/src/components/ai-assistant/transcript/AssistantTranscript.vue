@@ -130,6 +130,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :turn="views.get(turn.turnId)"
             :agent="turnAgent(turn)"
           >
+            <template v-if="walkthrough && chipTurns.has(turn.turnId)" #status>
+              <div class="flex min-w-0" :data-status-row="statusShown(turn) ? '' : undefined">
+                <AssistantWalkthroughChip
+                  :open="walkthrough.turnId.value === turn.turnId"
+                  :live="statusShown(turn) ? liveStatus(turn) : null"
+                  @toggle="walkthrough.toggle(turn.turnId)"
+                />
+              </div>
+            </template>
             <template v-if="turn.version.count > 1 && !answerActionsFor(turn)" #versions>
               <AssistantVersionPicker
                 :current="turn.version.current"
@@ -190,7 +199,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </template>
           </AssistantMessage>
           <!-- The live line closes the turn, so an answered record never sits under it (A3) -->
-          <div v-if="statusShown(turn)" data-status-row>
+          <div v-if="statusShown(turn) && !walkthrough" data-status-row>
             <AssistantTurnStatus
               variant="block"
               :turn="session!.turn"
@@ -371,6 +380,7 @@ import {
   onBeforeUnmount,
   onMounted,
   ref,
+  toRaw,
   watch,
 } from "vue";
 
@@ -382,6 +392,9 @@ import AssistantTurnOutcome, {
   type OutcomeAction,
 } from "@/components/ai-assistant/turn/AssistantTurnOutcome.vue";
 import AssistantTurnStatus from "@/components/ai-assistant/turn/AssistantTurnStatus.vue";
+import AssistantWalkthroughChip, {
+  type WalkthroughLiveStatus,
+} from "@/components/ai-assistant/evidence/AssistantWalkthroughChip.vue";
 import {
   ERROR_LEDGER,
   agentName,
@@ -391,6 +404,7 @@ import {
   assistantEvidenceHostKey,
   assistantSessionSourceKey,
   assistantTranscriptHostKey,
+  assistantWalkthroughKey,
   isStaleAnswer,
   manualRouteOf,
   outcomeError,
@@ -460,6 +474,7 @@ const { product } = useAssistantName();
 const source = inject(assistantSessionSourceKey, null);
 const live = props.readonly || props.messages ? null : inject(assistantTranscriptHostKey, null);
 const evidence = live ? inject(assistantEvidenceHostKey, null) : null;
+const walkthrough = live ? inject(assistantWalkthroughKey, null) : null;
 
 // Before the first frame the running turn has no answer yet; its live line still sits where the answer will grow.
 const pendingAnswer: ChatMessage = { role: "assistant", content: raw(""), contentBlocks: [] };
@@ -513,6 +528,18 @@ const turns = computed<TranscriptTurn[]>(() => {
 });
 
 const views = computed(() => new Map(turns.value.map((turn) => [turn.turnId, turnView(turn)])));
+
+// The chip stands for the answer's steps; a running answer without any carries the status alone.
+const chipTurns = computed(
+  () =>
+    new Set(
+      walkthrough
+        ? mounted.value
+            .filter((turn) => statusShown(turn) || stepCountOf(turn) > 0)
+            .map((turn) => turn.turnId)
+        : [],
+    ),
+);
 
 const blockCount = computed(() =>
   messages.value.reduce((sum, message) => sum + (message.contentBlocks?.length ?? 1), 0),
@@ -611,6 +638,30 @@ function statusShown(turn: TranscriptTurn): boolean {
     !current.pendingApproval &&
     current.turnMeta.ownedByThisTab
   );
+}
+
+// A finished answer's blocks never change, so its step count is read once per message.
+const stepCounts = new WeakMap<ChatMessage, number>();
+
+function stepCountOf(turn: TranscriptTurn): number {
+  if (!turn.answer) return 0;
+  if (turn.live) return stepsOf(turn.answer, "").length;
+  const key = toRaw(turn.answer);
+  const known = stepCounts.get(key);
+  if (known !== undefined) return known;
+  const count = stepsOf(turn.answer, "").length;
+  stepCounts.set(key, count);
+  return count;
+}
+
+function liveStatus(turn: TranscriptTurn): WalkthroughLiveStatus {
+  const current = session.value!;
+  return {
+    turn: current.turn,
+    meta: current.turnMeta,
+    ownedByThisTab: current.turnMeta.ownedByThisTab,
+    answer: turn.answer,
+  };
 }
 
 function turnName(turn: TranscriptTurn): I18nText {
@@ -906,6 +957,42 @@ watch(
   },
 );
 
+// The pane reads its answer from here; a delta changes neither the message nor the view it reads.
+const paneTurn = computed(() => {
+  const id = walkthrough?.turnId.value;
+  return id ? (turns.value.find((candidate) => candidate.turnId === id) ?? null) : null;
+});
+
+const paneView = computed(() => (paneTurn.value ? views.value.get(paneTurn.value.turnId) : null));
+
+watch(
+  [
+    () => paneTurn.value?.turnId,
+    () => (paneTurn.value ? toRaw(paneTurn.value.answer ?? pendingAnswer) : null),
+    () => paneTurn.value?.live,
+    () => paneView.value?.outcome,
+    () => paneView.value?.org,
+    () => paneView.value?.openable,
+    () => paneView.value?.hiddenByOwner,
+  ],
+  () => {
+    const turn = paneTurn.value;
+    if (!walkthrough) return;
+    walkthrough.entry.value = turn
+      ? { message: turn.answer ?? pendingAnswer, turn: paneView.value ?? null, live: turn.live }
+      : null;
+  },
+  { immediate: true },
+);
+
+// An open pane follows the answer that starts running; a closed one stays closed.
+watch(
+  () => turns.value.find((turn) => turn.live)?.turnId ?? null,
+  (id) => {
+    if (id) walkthrough?.follow(id);
+  },
+);
+
 onMounted(() => {
   observeStatusRow();
   observeLatestAnswer();
@@ -914,6 +1001,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   observer?.disconnect();
   answerObserver?.disconnect();
+  if (walkthrough) walkthrough.entry.value = null;
 });
 
 defineExpose({ jumpToLatest: scroll.jumpToLatest, focusLatestAnswer, root });

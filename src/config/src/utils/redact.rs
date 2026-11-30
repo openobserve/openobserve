@@ -57,10 +57,10 @@ static INTERNAL_PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|
 static SECRET_TEXT: LazyLock<[Regex; 5]> = LazyLock::new(|| {
     [
         r#"(?i)((?-u:\b)(?:authorization|cookie)(?:\\*["'])?[ \t]*[:=][ \t]*)(?:\\+"(?:[^"\\\r\n]|\\+[^"\\\r\n]|\\{2,}")*(?:\\+")?|"(?:[^"\\]|\\.|"")*"|'(?:[^'\\]|\\.|'')*'|(?:[= \t]\\+"(?:[^"\\\r\n]|\\+[^"\\\r\n])*\\+"|[= \t]"[^"\r\n]*"|[= \t]'[^'\r\n]*'|[^\r\n"'\\])+)"#,
-        r#"(?i)((?-u:\b)[a-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[-_]?key|access[-_]?key)[a-z0-9_.-]*(?:\\*["'])?\s*[:=]\s*)(?:\\+"(?:[^"\\\r\n]|\\+[^"\\\r\n]|\\{2,}")*(?:\\+")?|"(?:[^"\\]|\\.|"")*"|'(?:[^'\\]|\\.|'')*'|[^\s&,;"']+)"#,
+        r#"(?i)((?:password|passwd|pwd|secret|token|api[-_]?key|access[-_]?key)[a-z0-9_.-]{0,64}(?:\\*["'])?\s*[:=]\s*)(?:\\+"(?:[^"\\\r\n]|\\+[^"\\\r\n]|\\{2,}")*(?:\\+")?|"(?:[^"\\]|\\.|"")*"|'(?:[^'\\]|\\.|'')*'|[^\s&,;"']+)"#,
         r"()(?-u:\b)(?:AKIA|ASIA)[0-9A-Z]{16}(?-u:\b)",
         r"()(?-u:\b)(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|glpat-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35})",
-        r"(?i)()(?-u:\b)eyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}",
+        r"(?i)(^|[^a-z0-9_-])eyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}",
     ]
     .map(|pattern| Regex::new(pattern).expect("valid pattern"))
 });

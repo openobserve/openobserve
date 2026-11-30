@@ -38291,6 +38291,23 @@
       "copied": "已複製",
       "copyManually": "無法複製。請選取文字並按 {keys}。",
       "unsaved": "只能摘要已儲存的對話。請改選「完整對話」。"
+    },
+    "walkthrough": {
+      "show": "顯示代理步驟",
+      "hide": "隱藏代理步驟",
+      "title": "代理步驟",
+      "close": "關閉代理步驟",
+      "results": "結果",
+      "items": "{count} 項 | {count} 項",
+      "showAll": "顯示全部 {count} 項",
+      "openStreams": "在資料流中開啟",
+      "openAlert": "開啟警示",
+      "openDashboard": "開啟儀表板",
+      "openIncident": "開啟事件",
+      "alert": "警示",
+      "dashboard": "儀表板",
+      "incident": "事件",
+      "details": "詳細資料"
     }
   },
   "llmObservability": {

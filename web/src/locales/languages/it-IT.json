@@ -38204,6 +38204,23 @@
       "copied": "Copiato",
       "copyManually": "Impossibile copiare. Seleziona il testo e premi {keys}.",
       "unsaved": "Solo le chat salvate possono essere riepilogate. Scegli Conversazione completa."
+    },
+    "walkthrough": {
+      "show": "Mostra i passaggi dell'agente",
+      "hide": "Nascondi i passaggi dell'agente",
+      "title": "Passaggi dell'agente",
+      "close": "Chiudi i passaggi dell'agente",
+      "results": "Risultati",
+      "items": "{count} elemento | {count} elementi",
+      "showAll": "Mostra tutti ({count})",
+      "openStreams": "Apri in Streams",
+      "openAlert": "Apri avviso",
+      "openDashboard": "Apri dashboard",
+      "openIncident": "Apri incidente",
+      "alert": "Avviso",
+      "dashboard": "Dashboard",
+      "incident": "Incidente",
+      "details": "Dettagli"
     }
   },
   "llmObservability": {

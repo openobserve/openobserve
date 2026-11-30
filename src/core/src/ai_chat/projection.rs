@@ -27,11 +27,11 @@ use config::{
     },
     utils::{
         json::{Map, Value, json},
-        redact::redact_internal_details,
+        redact::{REDACTED, redact_internal_details, redact_secrets},
     },
 };
 use o2_enterprise::enterprise::ai::chat::batcher::DurableEvent;
-use regex::{NoExpand, Regex};
+use regex::{Captures, NoExpand, Regex};
 use sha2::{Digest, Sha256};
 
 use super::{
@@ -86,6 +86,41 @@ const MCP_SERVER_PREFIXES: [&str; 1] = ["o2"];
 const SEARCH_SQL_MAX_HITS: usize = 10;
 const TEST_FUNCTION_MAX_INPUT_EVENTS: usize = 5;
 const TEST_FUNCTION_MAX_OUTPUT_RESULTS: usize = 5;
+// o2-ai's `RESULT_PREVIEW_*`: a non-query tool result as the walkthrough shows it.
+const PREVIEW_MAX_ITEMS: usize = 10;
+const PREVIEW_MAX_COLUMNS: usize = 6;
+const PREVIEW_MAX_FIELDS: usize = 12;
+const PREVIEW_MAX_CHARS: usize = 200;
+const PREVIEW_MAX_IDS: usize = 8;
+const PREVIEW_MAX_KEY_CHARS: usize = 64;
+const PREVIEW_LIST_KEYS: [&str; 8] = [
+    "list",
+    "data",
+    "items",
+    "hits",
+    "dashboards",
+    "incidents",
+    "alerts",
+    "streams",
+];
+const PREVIEW_LEAD_KEYS: [&str; 9] = [
+    "name",
+    "title",
+    "stream_type",
+    "type",
+    "status",
+    "state",
+    "severity",
+    "enabled",
+    "stats.doc_num",
+];
+const PREVIEW_VERSIONS: [&str; 4] = ["v8", "v7", "v6", "v5"];
+// The redactor reads this far past the display cut, so a secret straddling the cut is seen whole.
+const PREVIEW_SCAN_CHARS: usize = 2 * PREVIEW_MAX_CHARS;
+// A query's rows keep the trail's longer cells; a preview's cells are cut at PREVIEW_MAX_CHARS.
+const HIT_MAX_CHARS: usize = 500;
+// A bare SearchSQL body, as opencode hands it over, carries at least one of these.
+const SQL_BODY_KEYS: [&str; 3] = ["hits", "total", "took"];
 const ERROR_DUMP_CHARS: usize = 500;
 const FIRST_ERR_CHARS: usize = 200;
 const SCRUB_TERMS_JSON: &str = include_str!("scrub_terms.json");
@@ -168,6 +203,8 @@ const STREAMLESS_TOOLS: [&str; 18] = [
     "testFunction",
     "create_navigation",
 ];
+// Streamless steps that list nothing; every other one lists objects no stream check covers.
+const UNLISTED_STREAMLESS_TOOLS: [&str; 2] = ["testFunction", "create_navigation"];
 const TRUNCATED_SUFFIX: &str = " (truncated)";
 // `error_type` of a call that never ran: queued behind a card, or refused by the org's policy.
 const APPROVAL_PENDING: &str = "approval_pending";
@@ -308,6 +345,58 @@ static CLAIM_MARKER: LazyLock<Regex> = LazyLock::new(|| {
 // The stream a SQL query reads when the call names none: its first `FROM`.
 static SQL_FROM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)\bFROM\s+(?:"([^"]+)"|([A-Za-z0-9_.-]+))"#).expect("valid sql from")
+});
+// Only a tool that lists or searches shows rows; a read of one object keeps its fields.
+static PREVIEW_LISTING_TOOL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(list|search)|(list|history|traces|values|patterns)$")
+        .expect("valid listing tool")
+});
+// The web builds a resource's link from these, so an object preview keeps them beside its fields.
+static PREVIEW_ID_KEY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(id|name|folder|.+_id|.+Id)$").expect("valid preview id key"));
+// The web redactor's secret keys, plus webhook, passcode and access key fields, which are
+// credentials whatever they hold.
+static PREVIEW_SECRET_KEY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)token|secret|passw(or)?d|pwd|authorization|api[-_]?key|cookie|credential|private[-_]?key|webhook|passcode|access[-_]?key",
+    )
+    .expect("valid preview secret key")
+});
+// A cookie header to its line end; a credential under a key to its unescaped end; and a JWT the
+// scan cut before its last segment.
+static PREVIEW_SECRET_SHAPES: LazyLock<[Regex; 3]> = LazyLock::new(|| {
+    [
+        r#"(?i)((?:set-)?cookie\s*:\s*)[^\r\n"'\\\[]+"#,
+        concat!(
+            r#"(?i)((?:authorization|cookie|private[-_]?key|passcode|access[-_]?key|credential|passw(?:or)?d|pwd|secret|token|api[-_]?key|webhook)[a-z0-9_.-]{0,64}\\?["']?\s*[:=]\s*)"#,
+            r#"(?:\\"(?:[^\\"]|\\[^"\\]|\\\\(?:[^\\]|\\[\s\S]))*(?:\\")?"#,
+            r#"|"(?:[^"\\]|\\[\s\S])*"?|'(?:[^'\\]|\\[\s\S])*'?"#,
+            r#"|\[(?:[^\]"\\]|"(?:[^"\\]|\\[\s\S])*"?"#,
+            r#"|\\"(?:[^\\"]|\\[^"\\]|\\\\(?:[^\\]|\\[\s\S]))*(?:\\")?|\\[^"])*\]?"#,
+            r#"|[^\s&,;"'\\\[]+)"#,
+        ),
+        r"(?i)(^|[^a-z0-9_-])eyJ[a-z0-9_-]{8,}(?:\.[a-z0-9_-]*){0,2}$",
+    ]
+    .map(|pattern| Regex::new(pattern).expect("valid preview secret shape"))
+});
+// A signed URL's query parameter, whose name and separators may be percent-encoded.
+static SIGNED_PARAM: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:[?&]|%3[fF]|%26)((?:[A-Za-z0-9_.-]|%(?:[014-9A-Fa-f][0-9A-Fa-f]|2[0-57-9A-Fa-f]|3[0-9A-Ca-cEe])){1,128})(?:=|%3[dD])")
+        .expect("valid signed parameter")
+});
+static SIGNED_VALUE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"^(?:[^&#\s"'%]|%(?:[013-9A-Fa-f][0-9A-Fa-f]|2[0-57-9A-Fa-f]))+"#)
+        .expect("valid signed value")
+});
+static SIGNED_NAME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"sig|credential|token|key|auth|secret|session").expect("valid signed name")
+});
+// A webhook's secret is its path, so a URL under such a key keeps only its host.
+static PREVIEW_URL_KEY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)url|uri|endpoint|dsn").expect("valid preview url key"));
+static PREVIEW_URL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?is)^([a-z][a-z0-9+.-]*://)([^/?#@\s]*@)?([^/?#\s]*)(.*)$")
+        .expect("valid preview url")
 });
 static LEGACY_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^--- (.+?) (?:\(lines \d+-\d+\) )?---\n[\s\S]*?\n--- end ---$")
@@ -1319,6 +1408,13 @@ impl DeleteRequest {
     }
 }
 
+/// One displayable cell of a preview row: its column, its full key and its raw value.
+struct PreviewCell<'a> {
+    column: String,
+    name: String,
+    value: &'a Value,
+}
+
 /// o2-ai's `project_events` output for ascending events, plus each turn's `first_seq`/`last_seq`.
 /// `o2_session_id` is the chat's, so a delete card gets the id the live stream gave it; a call of
 /// one of `toolsets` shows as `toolset · tool`, any other under its own name.
@@ -1422,6 +1518,27 @@ pub fn for_audience(turns: &mut [Value], audience: Audience, view: &ReaderView<'
             keep_decision_only(frame);
         }
         scrub_value(turn, 0);
+    }
+}
+
+/// Removes the rows of list steps, whose objects each carry their own permission, from a share.
+pub fn drop_list_previews(turns: &mut [Value]) {
+    let frames = turns
+        .iter_mut()
+        .filter_map(|turn| turn.get_mut("frames").and_then(Value::as_array_mut))
+        .flatten();
+    for frame in frames {
+        let tool = frame
+            .get("tool")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let listed = STREAMLESS_TOOLS.contains(&tool) && !UNLISTED_STREAMLESS_TOOLS.contains(&tool);
+        if listed
+            && frame_type(frame) == "tool_result"
+            && let Some(map) = frame.as_object_mut()
+        {
+            map.remove("response");
+        }
     }
 }
 
@@ -2479,13 +2596,23 @@ fn format_tool_result_event(
     }
 
     if actual_tool == "SearchSQL" {
+        // opencode hands over the bare JSON body, not the MCP content wrapper.
+        if response_body.is_null()
+            && !is_error
+            && SQL_BODY_KEYS.iter().any(|key| result.contains_key(*key))
+        {
+            response_body = Value::Object(result.clone());
+        }
         add_search_sql_details(&mut event, &response_body, is_error);
     } else if actual_tool == "testFunction" {
         add_test_function_details(&mut event, &response_body, call_args, is_error);
     }
 
-    if !is_error && truthy(&response_body) && response_body.is_object() {
-        event.entry("response").or_insert(response_body);
+    if !is_error
+        && !event.contains_key("response")
+        && let Some(preview) = preview_response(&actual_tool, result, response_body)
+    {
+        event.insert("response".into(), Value::Object(preview));
     }
     if let Some(args) = call_args
         && !is_error
@@ -2614,7 +2741,10 @@ fn add_search_sql_details(event: &mut Map<String, Value>, body: &Value, is_error
             let mut formatted = Map::new();
             let hits = body.get("hits").cloned().unwrap_or(Value::Array(vec![]));
             if truthy(&hits) {
-                formatted.insert("hits".into(), py_slice(&hits, SEARCH_SQL_MAX_HITS));
+                formatted.insert(
+                    "hits".into(),
+                    redacted_rows("hits", &hits, SEARCH_SQL_MAX_HITS),
+                );
                 if py_len(&hits) > SEARCH_SQL_MAX_HITS {
                     formatted.insert("hits_truncated".into(), Value::Bool(true));
                 }
@@ -2677,7 +2807,7 @@ fn add_test_function_details(
         if truthy(&events) {
             formatted.insert(
                 "input".into(),
-                py_slice(&events, TEST_FUNCTION_MAX_INPUT_EVENTS),
+                redacted_rows("input", &events, TEST_FUNCTION_MAX_INPUT_EVENTS),
             );
         }
     }
@@ -2686,14 +2816,14 @@ fn add_test_function_details(
         if truthy(&results) {
             formatted.insert(
                 "output".into(),
-                py_slice(&results, TEST_FUNCTION_MAX_OUTPUT_RESULTS),
+                redacted_rows("output", &results, TEST_FUNCTION_MAX_OUTPUT_RESULTS),
             );
         }
     }
     let response = if !formatted.is_empty() {
         Value::Object(formatted)
     } else if body.is_object() {
-        body.clone()
+        redacted_hit(body)
     } else {
         Value::Null
     };
@@ -2730,6 +2860,389 @@ fn add_test_function_details(
             Value::String(format!("Tested: {}", parts.join(", "))),
         );
     }
+}
+
+/// o2-ai's `_preview_response`: up to 10 rows of a list, or 12 fields of an object.
+fn preview_response(
+    tool: &str,
+    result: &Map<String, Value>,
+    response_body: Value,
+) -> Option<Map<String, Value>> {
+    let body = if !response_body.is_null() {
+        response_body
+    } else {
+        match result.get("output") {
+            Some(Value::Array(rows)) => Value::Array(rows.clone()),
+            Some(_) => Value::Null,
+            None => Value::Object(result.clone()),
+        }
+    };
+    if !truthy(&body) {
+        return None;
+    }
+    let listing = body.is_array() || PREVIEW_LISTING_TOOL.is_match(tool);
+    match (&body, listing.then(|| listed_rows(&body)).flatten()) {
+        (_, Some(rows)) => Some(list_preview(&body, rows)),
+        (Value::Object(map), None) => Some(object_preview(map)),
+        _ => None,
+    }
+}
+
+fn listed_rows(body: &Value) -> Option<&Vec<Value>> {
+    let map = match body {
+        Value::Array(rows) => return Some(rows),
+        Value::Object(map) => map,
+        _ => return None,
+    };
+    if let Some(rows) = PREVIEW_LIST_KEYS
+        .iter()
+        .find_map(|key| map.get(*key).and_then(Value::as_array))
+    {
+        return Some(rows);
+    }
+    let mut lists = map.values().filter_map(|value| {
+        value
+            .as_array()
+            .filter(|rows| !rows.is_empty() && rows.iter().all(Value::is_object))
+    });
+    match (lists.next(), lists.next()) {
+        (Some(rows), None) => Some(rows),
+        _ => None,
+    }
+}
+
+fn list_preview(body: &Value, rows: &[Value]) -> Map<String, Value> {
+    let flat: Vec<Vec<PreviewCell>> = rows.iter().take(PREVIEW_MAX_ITEMS).map(row_cells).collect();
+    let mut columns = lead_first(
+        flat.iter()
+            .flat_map(|row| row.iter().map(|cell| cell.column.clone())),
+    );
+    columns.truncate(PREVIEW_MAX_COLUMNS);
+    let total = body
+        .get("total")
+        .and_then(whole_number)
+        .filter(|n| *n >= rows.len() as u64)
+        .map_or_else(|| Value::from(rows.len()), Value::from);
+    let items = flat
+        .iter()
+        .map(|row| {
+            let by_column: HashMap<&str, &PreviewCell> = row
+                .iter()
+                .map(|cell| (cell.column.as_str(), cell))
+                .collect();
+            let kept = columns.iter().filter_map(|key| {
+                let cell = by_column.get(key.as_str())?;
+                preview_cell(&cell.name, cell.value).map(|value| (key.clone(), value))
+            });
+            Value::Object(kept.collect())
+        })
+        .collect();
+    let mut out = Map::new();
+    out.insert(
+        "columns".into(),
+        Value::Array(columns.into_iter().map(Value::String).collect()),
+    );
+    out.insert("items".into(), Value::Array(items));
+    out.insert("total".into(), total);
+    if let Some(took) = body.get("took").filter(|took| took.is_number()) {
+        out.insert("took".into(), took.clone());
+    }
+    out
+}
+
+/// A row's displayable cells, still unredacted, so only the kept columns pay for redaction.
+fn row_cells(row: &Value) -> Vec<PreviewCell<'_>> {
+    let Value::Object(map) = row else {
+        return if previewable(row) {
+            vec![PreviewCell {
+                column: "value".into(),
+                name: "value".into(),
+                value: row,
+            }]
+        } else {
+            Vec::new()
+        };
+    };
+    let mut out: Vec<PreviewCell> = Vec::new();
+    let mut at: HashMap<String, usize> = HashMap::new();
+    for (key, value) in js_entries(map) {
+        let nested = match value {
+            Value::Object(inner) => js_entries(inner),
+            other => vec![("", other)],
+        };
+        for (inner, item) in nested.into_iter().filter(|(_, item)| previewable(item)) {
+            let name = if inner.is_empty() {
+                key.to_string()
+            } else {
+                format!("{key}.{inner}")
+            };
+            let column = cut(&name, PREVIEW_MAX_KEY_CHARS);
+            let cell = PreviewCell {
+                column: column.clone(),
+                name,
+                value: item,
+            };
+            match at.get(&column) {
+                Some(&index) => out[index] = cell,
+                None => {
+                    at.insert(column, out.len());
+                    out.push(cell);
+                }
+            }
+        }
+    }
+    js_order(out, |cell| cell.column.as_str())
+}
+
+fn object_preview(body: &Map<String, Value>) -> Map<String, Value> {
+    let inner = PREVIEW_VERSIONS
+        .iter()
+        .find_map(|key| body.get(*key).and_then(Value::as_object))
+        .unwrap_or(body);
+    let cells: Vec<(&str, &Value)> = js_entries(inner)
+        .into_iter()
+        .filter(|(_, value)| previewable(value))
+        .collect();
+    let by_key: HashMap<&str, &Value> = cells.iter().copied().collect();
+    let fields = lead_first(cells.iter().map(|(key, _)| key.to_string()))
+        .into_iter()
+        .take(PREVIEW_MAX_FIELDS)
+        .filter_map(|key| {
+            let cell = preview_cell(&key, by_key[key.as_str()])?;
+            Some(Value::Array(vec![
+                Value::String(cut(&key, PREVIEW_MAX_KEY_CHARS)),
+                cell,
+            ]))
+        })
+        .collect();
+    let mut out = Map::new();
+    out.insert("fields".into(), Value::Array(fields));
+    let mut lifted: HashSet<String> = HashSet::new();
+    for (key, value) in body.iter().chain(inner.iter()) {
+        let is_id = match value {
+            Value::String(_) => true,
+            Value::Number(n) => n.is_i64() || n.is_u64(),
+            _ => false,
+        };
+        if !is_id || !PREVIEW_ID_KEY.is_match(key) || PREVIEW_SECRET_KEY.is_match(key) {
+            continue;
+        }
+        let name = cut(key, PREVIEW_MAX_KEY_CHARS);
+        if !lifted.contains(&name) && lifted.len() >= PREVIEW_MAX_IDS {
+            continue;
+        }
+        if let Some(id) = preview_cell(key, value) {
+            lifted.insert(name.clone());
+            out.insert(name, id);
+        }
+    }
+    out
+}
+
+/// Entries in JavaScript's key order: array-index keys ascending, then the rest as inserted.
+fn js_entries(map: &Map<String, Value>) -> Vec<(&str, &Value)> {
+    js_order(
+        map.iter()
+            .map(|(key, value)| (key.as_str(), value))
+            .collect(),
+        |(key, _)| key,
+    )
+}
+
+fn js_order<T>(items: Vec<T>, key: impl Fn(&T) -> &str) -> Vec<T> {
+    let (mut index, rest): (Vec<T>, Vec<T>) = items
+        .into_iter()
+        .partition(|item| array_index(key(item)).is_some());
+    index.sort_by_key(|item| array_index(key(item)));
+    index.extend(rest);
+    index
+}
+
+/// The key as a JavaScript array index, which every object enumerates first.
+fn array_index(key: &str) -> Option<u32> {
+    let digits = !key.is_empty() && key.len() <= 10 && key.bytes().all(|b| b.is_ascii_digit());
+    if !digits || (key.len() > 1 && key.starts_with('0')) {
+        return None;
+    }
+    key.parse::<u64>()
+        .ok()
+        .filter(|n| *n < u64::from(u32::MAX))
+        .map(|n| n as u32)
+}
+
+/// Keys in first-seen order, with the ones a reader looks for first moved to the front.
+fn lead_first(keys: impl Iterator<Item = String>) -> Vec<String> {
+    let mut known: HashSet<String> = HashSet::new();
+    let seen: Vec<String> = keys.filter(|key| known.insert(key.clone())).collect();
+    let mut ordered: Vec<String> = PREVIEW_LEAD_KEYS
+        .iter()
+        .filter(|lead| known.contains(**lead))
+        .map(|lead| lead.to_string())
+        .collect();
+    ordered.extend(
+        seen.into_iter()
+            .filter(|key| !PREVIEW_LEAD_KEYS.contains(&key.as_str())),
+    );
+    ordered
+}
+
+fn previewable(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => true,
+        Value::Array(items) => !items.is_empty() && items.iter().all(Value::is_string),
+        Value::Object(_) => false,
+    }
+}
+
+/// A scalar masked by its key first, then cut and redacted; a list of strings joins; anything
+/// nested is `None`.
+fn preview_cell(key: &str, value: &Value) -> Option<Value> {
+    preview_cell_within(key, value, PREVIEW_MAX_CHARS)
+}
+
+fn preview_cell_within(key: &str, value: &Value, max: usize) -> Option<Value> {
+    let secret = PREVIEW_SECRET_KEY.is_match(key);
+    let text = match value {
+        Value::Number(_) if secret => return Some(Value::String(REDACTED.into())),
+        Value::Null | Value::Bool(_) | Value::Number(_) => return Some(value.clone()),
+        Value::String(text) => text.clone(),
+        Value::Array(items) if previewable(value) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", "),
+        _ => return None,
+    };
+    if secret && !text.is_empty() {
+        return Some(Value::String(REDACTED.into()));
+    }
+    let scanned = redact_preview_text(key, &cut(&text, PREVIEW_SCAN_CHARS.max(2 * max)));
+    Some(Value::String(cut(&scanned, max)))
+}
+
+fn redact_preview_text(key: &str, text: &str) -> String {
+    let rewritten = PREVIEW_URL.captures(text).and_then(|url| {
+        let tail = &url[4];
+        if !PREVIEW_URL_KEY.is_match(key) && url.get(2).is_none() && !tail.contains('?') {
+            return None;
+        }
+        let path = if tail.is_empty() || tail == "/" {
+            String::new()
+        } else {
+            format!("/{REDACTED}")
+        };
+        Some(format!("{}{}{path}", &url[1], &url[3]))
+    });
+    let mut out = redact_secrets(rewritten.as_deref().unwrap_or(text));
+    for pattern in PREVIEW_SECRET_SHAPES.iter() {
+        out = pattern
+            .replace_all(&out, |c: &Captures| format!("{}{REDACTED}", &c[1]))
+            .into_owned();
+    }
+    mask_signed_params(&out)
+}
+
+fn mask_signed_params(text: &str) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    for param in SIGNED_PARAM.captures_iter(text) {
+        let (whole, name) = (param.get(0).unwrap(), &param[1]);
+        if whole.start() < at {
+            continue;
+        }
+        let value = SIGNED_VALUE.find(&text[whole.end()..]);
+        if let Some(value) = value
+            && SIGNED_NAME.is_match(&percent_decoded(name).to_ascii_lowercase())
+        {
+            out.push_str(&text[at..whole.end()]);
+            out.push_str(REDACTED);
+            at = whole.end() + value.end();
+        }
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// `%XX` escapes as their low seven bits, which is all a parameter-name check reads.
+fn percent_decoded(name: &str) -> String {
+    let bytes = name.as_bytes();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = (bytes[i] == b'%')
+            .then(|| name.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match hex {
+            Some(byte) => {
+                out.push(char::from(byte & 0x7f));
+                i += 3;
+            }
+            None => {
+                out.push(char::from(bytes[i]));
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// The first `limit` rows, each as the web shows a query row; a non-list is one cell.
+fn redacted_rows(key: &str, rows: &Value, limit: usize) -> Value {
+    match rows {
+        Value::Array(items) => Value::Array(items.iter().take(limit).map(redacted_hit).collect()),
+        other => kept_cell(key, other),
+    }
+}
+
+/// A result row as the web shows it: each top-level value cut and redacted, nested ones as JSON.
+fn redacted_hit(row: &Value) -> Value {
+    let Value::Object(map) = row else {
+        return kept_cell("value", row);
+    };
+    Value::Object(
+        js_entries(map)
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), kept_cell(key, value)))
+            .collect(),
+    )
+}
+
+fn kept_cell(key: &str, value: &Value) -> Value {
+    let text = if previewable(value) {
+        value.clone()
+    } else {
+        Value::String(js_ordered(value).to_string())
+    };
+    preview_cell_within(key, &text, HIT_MAX_CHARS).unwrap_or(Value::Null)
+}
+
+/// `value` with every object's keys in JavaScript's order, so it serializes as `JSON.stringify`.
+fn js_ordered(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            js_entries(map)
+                .into_iter()
+                .map(|(key, inner)| (key.to_string(), js_ordered(inner)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(js_ordered).collect()),
+        other => other.clone(),
+    }
+}
+
+/// A count a JavaScript client reads as an integer, including `42.0`.
+fn whole_number(value: &Value) -> Option<u64> {
+    value.as_u64().or_else(|| {
+        value
+            .as_f64()
+            .filter(|n| n.fract() == 0.0 && *n >= 0.0 && *n < u64::MAX as f64)
+            .map(|n| n as u64)
+    })
+}
+
+fn cut(text: &str, max: usize) -> String {
+    text.chars().take(max).collect()
 }
 
 /// The response body inside an MCP content wrapper; `Null` when there is none.
@@ -2802,7 +3315,7 @@ fn parse_error(body: &Value, raw_result: Option<&Map<String, Value>>) -> (Value,
 fn scrub_event_text(mut event: Map<String, Value>) -> Map<String, Value> {
     for field in ["message", "response", "summary"] {
         if let Some(Value::String(text)) = event.get_mut(field) {
-            *text = redact_internal_details(text);
+            *text = mask_signed_params(&redact_secrets(&redact_internal_details(text)));
         }
     }
     event
@@ -3421,14 +3934,6 @@ fn py_len(value: &Value) -> usize {
     }
 }
 
-fn py_slice(value: &Value, n: usize) -> Value {
-    match value {
-        Value::Array(a) => Value::Array(a.iter().take(n).cloned().collect()),
-        Value::String(s) => Value::String(s.chars().take(n).collect()),
-        other => other.clone(),
-    }
-}
-
 /// Python `str.isspace` for one char.
 fn is_py_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
@@ -3551,6 +4056,113 @@ mod tests {
             "SELECT * FROM logs WHERE message = 'error'"
         ));
         assert!(!query_ran(&ran(r#"up{job="a  b"}"#), r#"up{job="a b"}"#));
+    }
+
+    // o2-ai's tool_formatting and the web client read the same cases.
+    const PREVIEW_CASES: &str =
+        include_str!("../../../../web/src/utils/assistant/__fixtures__/result-preview-cases.json");
+
+    #[test]
+    fn result_previews_match_the_shared_cases() {
+        let cases: Vec<Value> = config::utils::json::from_str(PREVIEW_CASES).unwrap();
+        assert!(cases.len() >= 6);
+        for case in cases {
+            let tool = case["tool"].as_str().unwrap();
+            let preview = preview_response(tool, &Map::new(), case["body"].clone());
+            assert_eq!(
+                preview.map(Value::Object).unwrap_or(Value::Null),
+                case["preview"],
+                "{}",
+                case["name"]
+            );
+        }
+    }
+
+    #[test]
+    fn a_bare_search_sql_body_keeps_its_hits_total_and_took() {
+        let body = json!({"hits": [{"msg": "a"}], "total": 1, "took": 7});
+        let event =
+            format_tool_result_event("SearchSQL", body.as_object().unwrap(), false, None).unwrap();
+        assert_eq!(event["response"], body);
+        assert_eq!(event["message"], "Found 1 result");
+        let empty = json!({"hits": [], "total": 0, "took": 3});
+        let event =
+            format_tool_result_event("SearchSQL", empty.as_object().unwrap(), false, None).unwrap();
+        assert_eq!(event["response"], json!({"total": 0, "took": 3}));
+        let text = json!({"output": "plain text"});
+        let event =
+            format_tool_result_event("SearchSQL", text.as_object().unwrap(), false, None).unwrap();
+        assert_eq!(event["response"], Value::Null);
+    }
+
+    #[test]
+    fn search_sql_hits_leave_the_server_cut_and_redacted() {
+        let body = json!({"hits": [{
+            "headers": {"Authorization": "Bearer abcdef123456"},
+            "message": "x".repeat(65536),
+            "user": {"password": "pw1"},
+            "status": 200,
+        }], "total": 1});
+        let event =
+            format_tool_result_event("SearchSQL", body.as_object().unwrap(), false, None).unwrap();
+        assert_eq!(
+            event["response"]["hits"],
+            json!([{
+                "headers": "{\"Authorization\":[redacted]}",
+                "message": "x".repeat(500),
+                "user": "{\"password\":[redacted]}",
+                "status": 200,
+            }])
+        );
+    }
+
+    #[test]
+    fn a_vrl_test_result_leaves_the_server_redacted() {
+        let info = CallInfo {
+            tool: "testFunction".into(),
+            args: json!({"request_body": {"events": [{"password": "pw2", "msg": "ok"}]}})
+                .as_object()
+                .unwrap()
+                .clone(),
+        };
+        let body = json!({"results": [{"event": {"token": "tok3", "msg": "ok"}}]});
+        let result = json!({"content": [{"type": "text", "text": body.to_string()}]});
+        let event = format_tool_result_event(
+            "testFunction",
+            result.as_object().unwrap(),
+            false,
+            Some(&info),
+        )
+        .unwrap();
+        assert_eq!(
+            event["response"],
+            json!({
+                "input": [{"password": "[redacted]", "msg": "ok"}],
+                "output": [{"event": "{\"token\":[redacted],\"msg\":\"ok\"}"}],
+            })
+        );
+    }
+
+    #[test]
+    fn a_failed_step_never_echoes_a_credential() {
+        let text = r#"Error 401: {"code":401,"message":"bad token Bearer abc123def456 rejected"}"#;
+        let result = json!({"content": [{"type": "text", "text": text}]});
+        let event =
+            format_tool_result_event("GetAlert", result.as_object().unwrap(), true, None).unwrap();
+        assert_eq!(event["message"], "bad token Bearer [redacted] rejected");
+    }
+
+    #[test]
+    fn a_long_hyphenated_value_is_previewed_quickly() {
+        let body = json!({"note": "a-".repeat(4096), "other": "b.".repeat(4096)});
+        preview_response("GetThing", &Map::new(), body.clone());
+        let start = std::time::Instant::now();
+        let preview = preview_response("GetThing", &Map::new(), body).unwrap();
+        assert!(start.elapsed() < std::time::Duration::from_millis(50));
+        assert_eq!(
+            preview["fields"],
+            json!([["note", "a-".repeat(100)], ["other", "b.".repeat(100)]])
+        );
     }
 
     fn load(name: &str) -> (Vec<DurableEvent>, Value) {

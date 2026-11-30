@@ -434,6 +434,73 @@ describe("reduce: tool_result", () => {
     expect(kinds(effects)).toEqual(["scroll"]);
   });
 
+  it("builds the walkthrough preview from an older agent's raw body, redacted and bounded", () => {
+    const msg = assistant();
+    const state = makeState({
+      messages: [msg],
+      activeToolCall: {
+        tool: "ListDashboards",
+        message: raw("Listing"),
+        context: {},
+        call_id: "c1",
+      },
+    });
+    const dashboards = Array.from({ length: 12 }, (_, i) => ({
+      title: `d${i}`,
+      dashboardId: `id${i}`,
+      password: "hunter22",
+    }));
+    reduce(
+      state,
+      {
+        type: "tool_result",
+        tool: "ListDashboards",
+        call_id: "c1",
+        response: { dashboards, total: 31 },
+      },
+      makeCtx({ phase: "live" }),
+    );
+    const block = msg.contentBlocks?.[0];
+    expect(block?.result?.total).toBe(31);
+    expect(block?.result?.columns).toEqual(["title", "dashboardId", "password"]);
+    expect(block?.result?.items).toHaveLength(10);
+    expect(block?.result?.items?.[0]).toEqual({
+      title: "d0",
+      dashboardId: "id0",
+      password: "[redacted]",
+    });
+  });
+
+  it("redacts an older agent's preview-shaped items, fields and query hits", () => {
+    const msg = assistant();
+    const state = makeState({
+      messages: [msg],
+      activeToolCall: { tool: "ListUsers", message: raw("Listing"), context: {}, call_id: "c1" },
+    });
+    reduce(
+      state,
+      {
+        type: "tool_result",
+        tool: "ListUsers",
+        call_id: "c1",
+        response: {
+          items: [{ name: "u", password: "hunter22", headers: { Cookie: "sid=1" } }],
+          hits: [{ msg: "ok", config: { private_key: "MIIabc" } }],
+          fields: [["access_key", "abc123secretvalue"]],
+        },
+      },
+      makeCtx({ phase: "live" }),
+    );
+    const result = msg.contentBlocks?.[0]?.result;
+    expect(result?.items?.[0]).toEqual({
+      name: "u",
+      password: "[redacted]",
+      "headers.Cookie": "[redacted]",
+    });
+    expect(result?.fields).toEqual([["access_key", "[redacted]"]]);
+    expect(JSON.stringify(result?.hits)).not.toContain("MIIabc");
+  });
+
   it("matches on tool name when the event carries no call_id", () => {
     const msg = assistant();
     const state = makeState({

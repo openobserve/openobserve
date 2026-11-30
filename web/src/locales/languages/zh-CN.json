@@ -38204,6 +38204,23 @@
       "copied": "已复制",
       "copyManually": "无法复制。请选中文本并按 {keys}。",
       "unsaved": "只能摘要已保存的对话。请改选“完整对话”。"
+    },
+    "walkthrough": {
+      "show": "显示智能体步骤",
+      "hide": "隐藏智能体步骤",
+      "title": "智能体步骤",
+      "close": "关闭智能体步骤",
+      "results": "结果",
+      "items": "{count} 项 | {count} 项",
+      "showAll": "显示全部 {count} 项",
+      "openStreams": "在数据流中打开",
+      "openAlert": "打开告警",
+      "openDashboard": "打开仪表盘",
+      "openIncident": "打开事件",
+      "alert": "告警",
+      "dashboard": "仪表盘",
+      "incident": "事件",
+      "details": "详情"
     }
   },
   "llmObservability": {
