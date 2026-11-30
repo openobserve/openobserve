@@ -23,7 +23,10 @@ use axum::{
 };
 #[cfg(feature = "enterprise")]
 use config::meta::alerts::incident_fields::ResolutionDetails;
-use config::meta::{alerts::incident_fields::CustomerImpact, oncall::response::ResolutionCause};
+use config::meta::{
+    alerts::{incident_fields::CustomerImpact, reviews::ReviewState},
+    oncall::response::ResolutionCause,
+};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use serde::{Deserialize, Serialize};
@@ -50,6 +53,8 @@ pub struct ListIncidentsQuery {
     /// Only incidents owned by this on-call team id
     #[serde(default)]
     pub owner_team: Option<String>,
+    #[serde(default)]
+    pub review_state: Option<ReviewState>,
     /// Exact `service` dimension
     #[serde(default)]
     pub service: Option<String>,
@@ -362,6 +367,16 @@ pub async fn list_incidents(
     if !rca.history_allowed() {
         return empty_page();
     }
+    if query.review_state.is_some()
+        && crate::request::alerts::ack::is_ai_principal(
+            &org_id,
+            &user_email.user_id,
+            None,
+            &headers,
+        )
+    {
+        return MetaHttpResponse::forbidden("Only a person can filter by incident review state");
+    }
     let mut page_query = match list_page_query(&query, &user_email.user_id) {
         Ok(page_query) => page_query,
         Err(message) => return MetaHttpResponse::bad_request(message),
@@ -391,7 +406,32 @@ pub async fn list_incidents(
     )
     .await
     {
-        Ok((incidents, page)) => {
+        Ok((mut incidents, page)) => {
+            if let Some(state) = query.review_state {
+                let ids = incidents
+                    .iter()
+                    .map(|incident| incident.id.clone())
+                    .collect::<Vec<_>>();
+                let include_cases =
+                    page_query.cases != infra::table::alert_incidents::CaseFilter::NoCases;
+                let states =
+                    match openobserve_core::alerts::incidents::reviews::states_for_incidents(
+                        &org_id,
+                        &ids,
+                        include_cases,
+                    )
+                    .await
+                    {
+                        Ok(states) => states,
+                        Err(error) => {
+                            log::error!("[incidents] Could not filter review states: {error:#}");
+                            return MetaHttpResponse::internal_error(
+                                "Could not filter incident reviews",
+                            );
+                        }
+                    };
+                incidents.retain(|incident| states.get(&incident.id) == Some(&state));
+            }
             let has_history = incidents
                 .iter()
                 .any(|incident| security::rca_scope::incident_has_history(&rca, incident));

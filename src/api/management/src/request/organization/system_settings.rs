@@ -27,7 +27,9 @@ use axum::{
 use config::{
     meta::{
         alerts::auto_investigate::{AUTO_INVESTIGATE_GATE_SETTING_KEY, GateSettings},
-        system_settings::{SettingScope, SystemSetting, SystemSettingPayload, SystemSettingQuery},
+        system_settings::{
+            SettingScope, SystemSetting, SystemSettingPayload, SystemSettingQuery, keys,
+        },
         user::UserRole,
     },
     utils::json::Value,
@@ -110,6 +112,19 @@ fn foreign_user_response() -> Response {
     MetaHttpResponse::forbidden(
         "Accessing settings of another user requires user administration permissions",
     )
+}
+
+fn is_approvers_key(key: &str) -> bool {
+    key.trim().eq_ignore_ascii_case(keys::APPROVERS)
+}
+
+async fn guard_approvers_write(org_id: &str, caller: &str, key: &str) -> Result<(), Response> {
+    if is_approvers_key(key) && !openobserve_core::users::is_org_admin(org_id, caller).await {
+        return Err(MetaHttpResponse::forbidden(
+            "An organization admin must manage incident review approvers",
+        ));
+    }
+    Ok(())
 }
 
 /// Get a specific system setting with resolution (user -> org -> system)
@@ -238,6 +253,7 @@ pub async fn list_settings(
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = SystemSetting),
         (status = 400, description = "Failure", content_type = "application/json", body = ()),
+        (status = 403, description = "Only organization admins can change incident review approvers"),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "create"})),
@@ -246,6 +262,7 @@ pub async fn list_settings(
 )]
 pub async fn set_org_setting(
     Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
     Json(payload): Json<SystemSettingPayload>,
 ) -> Response {
     if is_reserved_key(&payload.setting_key) {
@@ -258,6 +275,11 @@ pub async fn set_org_setting(
         return MetaHttpResponse::bad_request(
             "This setting is retired: a template applies through an override or its destination",
         );
+    }
+    if let Err(response) =
+        guard_approvers_write(&org_id, &user_email.user_id, &payload.setting_key).await
+    {
+        return response;
     }
     let mut setting = SystemSetting::new_org(&org_id, &payload.setting_key, payload.setting_value);
     if let Some(cat) = payload.setting_category.as_deref() {
@@ -311,6 +333,14 @@ pub async fn set_user_setting(
     if is_hidden_key(&payload.setting_key) {
         return MetaHttpResponse::bad_request("This setting is not writable here");
     }
+    if let Err(response) =
+        guard_approvers_write(&org_id, &user_email.user_id, &payload.setting_key).await
+    {
+        return response;
+    }
+    if is_approvers_key(&payload.setting_key) {
+        return MetaHttpResponse::bad_request("Incident review approvers require an org setting");
+    }
     if let Some(response) = invalid_value_response(&payload.setting_key, &payload.setting_value) {
         return response;
     }
@@ -363,12 +393,18 @@ pub async fn set_user_setting(
         ("x-o2-mcp" = json!({"description": "Delete org system setting", "category": "system", "requires_confirmation": true}))
     )
 )]
-pub async fn delete_org_setting(Path((org_id, key)): Path<(String, String)>) -> Response {
+pub async fn delete_org_setting(
+    Path((org_id, key)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
     if is_reserved_key(&key) {
         return reserved_key_response();
     }
     if is_hidden_key(&key) {
         return hidden_key_response();
+    }
+    if let Err(response) = guard_approvers_write(&org_id, &user_email.user_id, &key).await {
+        return response;
     }
     match system_settings::delete(&SettingScope::Org, Some(&org_id), None, &key).await {
         Ok(true) => (StatusCode::OK, Json(serde_json::json!({"deleted": true}))).into_response(),
@@ -415,6 +451,9 @@ pub async fn delete_user_setting(
     if is_hidden_key(&key) {
         return hidden_key_response();
     }
+    if let Err(response) = guard_approvers_write(&org_id, &user_email.user_id, &key).await {
+        return response;
+    }
     if !may_access_user_settings(&org_id, &user_email.user_id, &user_id).await {
         return foreign_user_response();
     }
@@ -459,14 +498,14 @@ mod tests {
         let key = "prompt_settings/default".to_string();
         let org = "default".to_string();
         for response in [
-            set_org_setting(Path(org.clone()), payload()).await,
+            set_org_setting(Path(org.clone()), caller("u@x.com"), payload()).await,
             set_user_setting(
                 Path((org.clone(), "u@x.com".to_string())),
                 caller("u@x.com"),
                 payload(),
             )
             .await,
-            delete_org_setting(Path((org.clone(), key.clone()))).await,
+            delete_org_setting(Path((org.clone(), key.clone())), caller("u@x.com")).await,
             delete_user_setting(
                 Path((org.clone(), "u@x.com".to_string(), key.clone())),
                 caller("u@x.com"),
@@ -497,7 +536,7 @@ mod tests {
             .await;
             assert_eq!(read.status(), StatusCode::NOT_FOUND, "{key}");
             for response in [
-                set_org_setting(Path(org.clone()), payload()).await,
+                set_org_setting(Path(org.clone()), caller("u@x.com"), payload()).await,
                 set_user_setting(
                     Path((org.clone(), "u@x.com".to_string())),
                     caller("u@x.com"),
@@ -508,7 +547,7 @@ mod tests {
                 assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{key}");
             }
             for response in [
-                delete_org_setting(Path((org.clone(), key.to_string()))).await,
+                delete_org_setting(Path((org.clone(), key.to_string())), caller("u@x.com")).await,
                 delete_user_setting(
                     Path((org.clone(), "u@x.com".to_string(), key.to_string())),
                     caller("u@x.com"),
@@ -518,6 +557,42 @@ mod tests {
                 assert_eq!(response.status(), StatusCode::NOT_FOUND, "{key}");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn settings_write_routes_require_org_admin_for_review_approvers() {
+        let org = "settings-review-approvers".to_string();
+        let editor = "editor@settings-review-approvers.test".to_string();
+        join(&org, &editor, UserRole::Editor);
+        let key = keys::APPROVERS.to_string();
+        let payload = || {
+            Json(SystemSettingPayload {
+                setting_key: key.clone(),
+                setting_value: serde_json::json!([editor]),
+                setting_category: None,
+                description: None,
+            })
+        };
+        for response in [
+            set_org_setting(Path(org.clone()), caller(&editor), payload()).await,
+            set_user_setting(
+                Path((org.clone(), editor.clone())),
+                caller(&editor),
+                payload(),
+            )
+            .await,
+            delete_org_setting(Path((org.clone(), key.clone())), caller(&editor)).await,
+            delete_user_setting(
+                Path((org.clone(), editor.clone(), key.clone())),
+                caller(&editor),
+            )
+            .await,
+        ] {
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        }
+        let admin = "admin@settings-review-approvers.test";
+        join(&org, admin, UserRole::Admin);
+        assert!(guard_approvers_write(&org, admin, &key).await.is_ok());
     }
 
     fn caller(email: &str) -> Headers<UserEmail> {

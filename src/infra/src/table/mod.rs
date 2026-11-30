@@ -74,6 +74,7 @@ pub mod incident_integrations;
 pub mod incident_links;
 pub mod incident_membership;
 pub mod incident_recovery_checks;
+pub mod incident_reviews;
 pub mod kv_store;
 pub mod llm_eval;
 pub mod llm_prompts;

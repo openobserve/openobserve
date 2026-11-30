@@ -1411,6 +1411,14 @@ pub enum IncidentEventType {
         transition_id: String,
     },
 
+    ReviewStateChanged {
+        review_id: String,
+        from: super::reviews::ReviewState,
+        to: super::reviews::ReviewState,
+        version: i32,
+        actor: String,
+    },
+
     /// Forward-compatibility catch-all for event types this binary does not know.
     ///
     /// During a rolling deploy an old node reads rows written by a newer node. Without
@@ -1479,6 +1487,7 @@ impl IncidentEventType {
         "FeedbackGiven",
         "ResolutionRecorded",
         "RecoveryConditionChanged",
+        "ReviewStateChanged",
     ];
 
     /// True when `raw` carries a `type` tag this binary recognizes.
@@ -2567,6 +2576,13 @@ mod tests {
                 transition_id: "transition".into(),
                 actor: "actor".into(),
                 details: ResolutionDetails::default(),
+            },
+            IncidentEventType::ReviewStateChanged {
+                review_id: "review".into(),
+                from: super::super::reviews::ReviewState::InReview,
+                to: super::super::reviews::ReviewState::Published,
+                version: 1,
+                actor: "actor".into(),
             },
             IncidentEventType::RecoveryConditionChanged {
                 check_id: "check".into(),

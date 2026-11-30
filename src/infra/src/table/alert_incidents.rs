@@ -968,7 +968,7 @@ pub async fn security_case_of(org_id: &str, id: &str) -> Result<Option<bool>, er
         .column(alert_incidents::Column::SecurityCase)
         .filter(alert_incidents::Column::OrgId.eq(org_id))
         .into_tuple::<bool>()
-        .one(get_orm_client_ro().await)
+        .one(get_orm_client_rw().await)
         .await
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }

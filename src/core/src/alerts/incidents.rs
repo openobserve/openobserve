@@ -30,6 +30,7 @@ pub mod page_team;
 pub mod recovery;
 #[cfg(feature = "enterprise")]
 mod relapse_repage;
+pub mod reviews;
 mod v2_fields;
 
 use std::{
@@ -257,6 +258,7 @@ pub(crate) enum FenceStep {
     OncallRecovery,
     StatusEvent,
     Analysis,
+    ReviewDraft,
     StatusPublish,
 }
 
@@ -269,6 +271,7 @@ impl FenceStep {
             Self::OncallRecovery => "recovering on-call",
             Self::StatusEvent => "recording the status event",
             Self::Analysis => "stopping or starting the analysis",
+            Self::ReviewDraft => "creating the review draft",
             Self::StatusPublish => "publishing the status",
         }
     }
@@ -7643,7 +7646,16 @@ async fn finish_status_change(
     let episode = infra::table::alert_incidents::Episode::of(&updated);
     let mut repairs = Repairs::default();
     if status == "resolved" {
-        repairs = resolve_follow_ups(org_id, incident_id, user_id, muted, &episode, fence).await?;
+        repairs = resolve_follow_ups(
+            org_id,
+            incident_id,
+            user_id,
+            muted,
+            &episode,
+            updated.resolved_by.as_deref(),
+            fence,
+        )
+        .await?;
     } else if let Some(event) = reopened {
         reopen_follow_ups(org_id, incident_id, event, muted, fence).await;
     }
@@ -7668,6 +7680,7 @@ async fn resolve_follow_ups(
     user_id: &str,
     muted: bool,
     episode: &infra::table::alert_incidents::Episode,
+    resolved_by: Option<&str>,
     fence: &dyn TurnFence,
 ) -> Result<Repairs, anyhow::Error> {
     // Every resolution path lands here, so closing the record once covers all of them.
@@ -7711,6 +7724,22 @@ async fn resolve_follow_ups(
             "[INCIDENTS::RCA] Could not stop the paused run of {org_id}/{incident_id}: {e}"
         );
         repairs.failed.push("analysis stop");
+    }
+    if common::meta::incidents_v2::incidents_v2_enabled() {
+        let principal = resolved_by.filter(|by| {
+            !by.is_empty()
+                && !by.eq_ignore_ascii_case(SYSTEM_USER_EMAIL)
+                && *by != infra::table::alert_incidents::SYSTEM_RESOLVER
+                && !crate::organization::is_system_service_account(by)
+        });
+        let reviewed = turn_held(fence, FenceStep::ReviewDraft).await
+            && reviews::on_resolve(org_id, incident_id, principal, episode)
+                .await
+                .inspect_err(|e| log::error!("[Incidents] Failed to create review draft: {e}"))
+                .is_ok();
+        if !reviewed {
+            repairs.failed.push("review draft");
+        }
     }
     Ok(repairs)
 }
