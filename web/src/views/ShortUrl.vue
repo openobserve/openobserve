@@ -14,7 +14,7 @@ import shortURL from "@/services/short_url";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useStore } from "vuex";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
-import { useI18nTyped } from "@/types/i18n";
+import { useI18nTyped, type I18nText } from "@/types/i18n";
 
 export default defineComponent({
   name: "ShortUrl",
@@ -36,7 +36,7 @@ export default defineComponent({
       });
     };
 
-    const routeToHomeWithError = (message: string) => {
+    const routeToHomeWithError = (message: I18nText) => {
       toast({ variant: "error", message });
       routeToHome();
     };
