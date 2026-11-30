@@ -1267,7 +1267,7 @@ describe("usePrebuiltDestinations", () => {
 
       const parsed = JSON.parse(await renderTemplateBody("tmpl"));
 
-      expect(parsed.attachments[0].color).toBe("#E01E5A");
+      expect(parsed.attachments[0].color).toBe("danger");
     });
 
     it("fills numeric variables so an unquoted token still yields valid JSON", async () => {
