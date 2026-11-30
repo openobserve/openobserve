@@ -340,7 +340,7 @@ function resolveCapability(input: CapabilityInput): AssistantCapability {
     canChat: chat.canChat,
     canWrite: resolveWrite(input, chat.canChat),
     canShare,
-    canShareRead: config && !config.rbacEnabled ? "yes" : "unknown",
+    canShareRead: resolveShareRead(input),
     persistence,
     publicLinks: !!config?.publicLinks,
     publicMaxExpiryDays: config?.publicMaxExpiryDays ?? 0,
@@ -359,6 +359,7 @@ function resolveCapability(input: CapabilityInput): AssistantCapability {
   if (input.b06?.history_search === true) capability.historySearch = true;
   if (input.b06?.history_pins === true) capability.historyPins = true;
   if (input.b06?.history_import === true) capability.historyImport = true;
+  if (input.b06?.can_read_history === true) capability.canReadHistory = true;
   if (input.b06?.turn_versions === true) capability.turnVersions = true;
   if (input.b06?.rca_chat_mode === true) capability.rcaChatMode = true;
   const level = input.b06?.data_sharing_level;
@@ -428,6 +429,12 @@ function resolveShare(input: CapabilityInput): Tri {
   if (input.config && !input.config.rbacEnabled) return "yes";
   if (input.isOrgAdmin !== undefined) return input.isOrgAdmin ? "yes" : "no";
   return "unknown";
+}
+
+function resolveShareRead(input: CapabilityInput): Tri {
+  const b06Read = input.b06?.can_read_shares;
+  if (typeof b06Read === "boolean") return b06Read ? "yes" : "no";
+  return input.config && !input.config.rbacEnabled ? "yes" : "unknown";
 }
 
 function resolveWrite(input: CapabilityInput, canChat: Tri): Tri {

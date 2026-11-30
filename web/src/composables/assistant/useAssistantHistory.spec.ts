@@ -763,6 +763,32 @@ describe("useAssistantHistory import resume", () => {
     expect(fake.history.importView.value).toBeNull();
   });
 
+  it("lists a moved chat that is open in this tab once, under its server id", async () => {
+    const moved = {
+      session_id: "s-new",
+      title: "Chat 1",
+      created_at: 1_000_000,
+      updated_at: 2_000_000,
+      last_committed_seq: 4,
+    };
+    const list = vi.spyOn(assistant, "listChats").mockResolvedValue({ chats: [] });
+    vi.spyOn(assistant, "importBrowserChats").mockImplementation(async (_org, items) => ({
+      imported: [{ client_id: items[0].client_id, session_id: "s-new" }],
+      skipped: [],
+      failed: [],
+    }));
+    const fake = setup({ persistence: true, historyImport: true }, [record(1)]);
+    await flushPromises();
+    const sid = record(1).sessionId!;
+    await fake.history.open({ sid });
+    list.mockResolvedValue({ chats: [moved] });
+    await fake.history.runImport();
+    await vi.waitFor(() =>
+      expect(fake.history.rows.value.map((row) => row.sid)).toContain("s-new"),
+    );
+    expect(fake.history.rows.value.map((row) => row.sid)).toEqual(["s-new"]);
+  });
+
   it("stops between batches when another account or org signs in", async () => {
     vi.spyOn(assistant, "listChats").mockResolvedValue({ chats: [] });
     const seed = Array.from({ length: IMPORT_BATCH + 2 }, (_, i) => record(i + 1));

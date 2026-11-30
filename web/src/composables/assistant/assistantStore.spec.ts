@@ -1091,6 +1091,12 @@ describe("gates and isolation", () => {
     },
   );
 
+  it("is ready for a role that may read its chats though not chat, so one can open", () => {
+    const { store } = makeStore({}, "no_permission");
+    store.syncCapability({ ...capability("no_permission"), canReadHistory: true });
+    expect(store.state.ready).toBe(true);
+  });
+
   it("refuses a storage write for a session of another user+org", async () => {
     const { store } = makeStore();
     const sid = newSession(store);

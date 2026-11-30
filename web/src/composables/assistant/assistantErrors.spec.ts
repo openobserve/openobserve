@@ -262,6 +262,9 @@ describe("toAssistantError: status beats body", () => {
     expect(refusal({ scope: "user" }).code).toBe("turn_limit");
     expect(refusal({ scope: "node", limit: 200 }).code).toBe("turn_limit");
     expect(refusal({}).code).toBe("turn_limit");
+    const waiting = refusal({ scope: "user", limit: 3, active: 3, waiting_approvals: 2 });
+    expect(waiting).toMatchObject({ code: "run_limit_member", waitingApprovals: 2 });
+    expect(member).not.toHaveProperty("waitingApprovals");
   });
 
   it("reads a busy admission lock as a calm retry, not a full cap", () => {

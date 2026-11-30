@@ -1395,6 +1395,9 @@ fn conflict_decided(body: &str) -> bool {
 /// o2-ai's refusal of a decision keeps its status (404 unknown or expired, 409 decided, 410).
 #[cfg(any(feature = "enterprise", test))]
 fn confirm_refusal(status: u16, body: &str) -> Response {
+    // o2-ai answers 401 to a credential not valid for the chat's org: an unknown chat to this
+    // caller.
+    let status = if status == 401 { 404 } else { status };
     let upstream: Value = serde_json::from_str(body).unwrap_or_default();
     let upstream = match upstream.get("detail") {
         Some(detail) if detail.is_object() => detail.clone(),
@@ -4632,7 +4635,10 @@ mod tests {
             body.get("error_code").is_none(),
             "never the turn limit's error_code"
         );
-        let turn_limit = body_of(super::super::chats::turn_limit_response(refusal("node"))).await;
+        let turn_limit = body_of(super::super::chats::turn_limit_response(
+            refusal("node").into(),
+        ))
+        .await;
         assert_eq!(turn_limit["code"], "turn_limit");
         assert_ne!(turn_limit["code"], body["code"]);
     }
@@ -5143,9 +5149,9 @@ mod tests {
                 consent_required_error(serde_json::json!({"feature": "ai_credits"})).into_response()
             }
             "authorization_unavailable" => authorization_unavailable_error().into_response(),
-            "turn_limit" => chats::turn_limit_response(refusal("node")),
-            "run_limit_member" => chats::turn_limit_response(refusal("user")),
-            "run_limit_org" => chats::turn_limit_response(refusal("org")),
+            "turn_limit" => chats::turn_limit_response(refusal("node").into()),
+            "run_limit_member" => chats::turn_limit_response(refusal("user").into()),
+            "run_limit_org" => chats::turn_limit_response(refusal("org").into()),
             "agent_unreachable" => agent_unreachable_error(),
             "rate_limited" => {
                 upstream_failure(false, false, Some(429), Some(30), None).into_response()
@@ -5539,6 +5545,10 @@ mod tests {
             confirm_refusal(400, "not json").status(),
             StatusCode::BAD_REQUEST
         );
+
+        let other_org = confirm_refusal(401, r#"{"detail":"Invalid credentials."}"#);
+        assert_eq!(other_org.status(), StatusCode::NOT_FOUND);
+        assert_eq!(body_of(other_org).await["code"], "not_found");
 
         let failed = confirm_refusal(502, r#"{"code":"Weird Thing"}"#);
         assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);

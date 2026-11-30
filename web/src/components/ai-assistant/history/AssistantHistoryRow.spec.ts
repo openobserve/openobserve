@@ -253,6 +253,13 @@ describe("AssistantHistoryRow", () => {
     expect(menuIds(await armed({}, { readonly: true }))).toEqual(["assistant-history-row-export"]);
   });
 
+  it("keeps Share in the menu, unavailable with its reason, when the role cannot share", async () => {
+    await armed({}, { shareable: false, shareReason: "Only admins can share chats" });
+    const item = document.querySelector('[data-test="assistant-history-row-share"]');
+    expect(item?.getAttribute("aria-disabled")).toBe("true");
+    expect(item?.textContent).toContain("Only admins can share chats");
+  });
+
   it("exports the row's chat as Markdown from its menu", async () => {
     const wrapper = await armed();
     await wrapper.get('[data-test="assistant-history-row-export"]').trigger("click");

@@ -36578,7 +36578,8 @@
       },
       "run_limit_member": {
         "action": "Mostrar chats en curso",
-        "title": "{n} chats están en curso o esperándote. Tu mensaje no se ha enviado."
+        "title": "{n} chats están en curso o esperándote. Tu mensaje no se ha enviado.",
+        "titleWaiting": "Aprobaciones pendientes: {n}. Aprueba o rechaza una para continuar."
       },
       "run_limit_org": {
         "action": "Reintentar",

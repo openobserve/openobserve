@@ -25,6 +25,7 @@ import AssistantHomeTab from "./AssistantHomeTab.vue";
 const mocks = vi.hoisted(() => ({
   state: { value: "ai" as string },
   offReason: { value: null as string | null },
+  historyOnly: { value: false },
   lgUp: { value: true },
   query: {} as Record<string, string>,
   runtimeRead: vi.fn(),
@@ -40,10 +41,12 @@ vi.mock("./useAgentHomeState", async () => {
   const { computed, reactive: live } = await import("vue");
   const state = live(mocks.state);
   const off = live(mocks.offReason);
+  const historyOnly = live(mocks.historyOnly);
   return {
     useAgentHomeState: () => ({
       state: computed(() => state.value),
       offReason: computed(() => off.value),
+      historyOnly: computed(() => historyOnly.value),
     }),
   };
 });
@@ -136,6 +139,7 @@ describe("AssistantHomeTab", () => {
   beforeEach(() => {
     set(mocks.state, "ai");
     set(mocks.offReason, null);
+    set(mocks.historyOnly, false);
     set(mocks.lgUp, true);
     mocks.query = {};
     mocks.runtimeRead.mockReset();
@@ -281,6 +285,16 @@ describe("AssistantHomeTab", () => {
     const wrapper = mountTab();
     await vi.waitFor(() => expect(mocks.railMounted).toHaveBeenCalledTimes(1));
     expect(wrapper.find('[data-test="chats-rail-stub"]').exists()).toBe(true);
+  });
+
+  it("lists a read-only role's chats beside the note, with no Ask box", async () => {
+    set(mocks.state, "noai");
+    set(mocks.offReason, "no_permission");
+    set(mocks.historyOnly, true);
+    const wrapper = mountTab();
+    await vi.waitFor(() => expect(mocks.railMounted).toHaveBeenCalledTimes(1));
+    expect(wrapper.find('[data-test="ask-note-stub"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="launcher-stub"]').exists()).toBe(false);
   });
 
   it("draws no chats rail and reads no chats on a phone, with no agent, on Open Source or while the gate loads", async () => {
