@@ -51,6 +51,7 @@ export interface DateTimeRangeProps {
   timezone?: string;
 
   // ── Field metadata ────────────────────────────────────────────
+  size?: "xs";
   label?: I18nText;
   helpText?: I18nText;
   errorMessage?: I18nText;

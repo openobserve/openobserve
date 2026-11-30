@@ -1639,7 +1639,7 @@ defineExpose({
     >
       <!-- ── Custom toolbar slot (rendered INSIDE the frame, above the table) ── -->
       <div
-        v-if="slots.toolbar || slots['toolbar-trailing']"
+        v-if="slots.toolbar || slots['toolbar-before-columns'] || slots['toolbar-trailing']"
         :class="[
           'px-page-edge flex flex-wrap items-center gap-2 py-2',
           props.toolbarBordered ? 'border-table-row-divider border-b' : '',
@@ -1652,9 +1652,11 @@ defineExpose({
         </div>
         <!-- Rendered only with content: an empty flex item still costs the toolbar a gap. -->
         <div
-          v-if="showColumnToggle || slots['toolbar-trailing']"
+          v-if="showColumnToggle || slots['toolbar-before-columns'] || slots['toolbar-trailing']"
           class="flex shrink-0 items-center gap-2 max-md:ms-auto"
+          :class="{ 'ms-auto': slots['toolbar-before-columns'] }"
         >
+          <slot name="toolbar-before-columns" />
           <OTableColumnToggle
             v-if="showColumnToggle"
             :columns="props.columns"

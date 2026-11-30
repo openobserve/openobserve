@@ -17,19 +17,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div ref="header" class="bg-surface-base tabular-nums" data-test="incident-page-header">
     <OPageHeader
-      class="border-b-0! px-4!"
+      class="border-b-0!"
+      :class="{ 'px-4!': !phone }"
+      :compact-title-row="phone"
       heading-tag="h1"
-      title-overflow="visible"
-      subtitle-on-mobile
+      :title-overflow="phone ? 'truncate' : 'visible'"
     >
       <template #back>
         <FeatureLockExempt as="span" class="contents">
           <RouterLink v-slot="{ href, navigate }" :to="back" custom>
             <OButton
               as="a"
-              variant="outline"
+              :variant="phone ? 'ghost' : 'outline'"
               size="icon-sm"
-              class="max-[47.5rem]:size-11!"
+              :class="phone ? 'size-11!' : undefined"
               :href="href"
               :aria-label="t('alerts.incidents.v2.back')"
               icon-left="arrow-back"
@@ -39,7 +40,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </FeatureLockExempt>
       </template>
       <template #title>
-        <span class="flex min-w-0 items-center gap-2" data-respond-duplicates>
+        <span v-if="phone" tabindex="-1" data-incident-heading>
+          {{ incident ? incidentDisplayId(incident) : t("alerts.incidents.title") }}
+        </span>
+        <span
+          v-else
+          class="flex min-w-0 items-center gap-2"
+          tabindex="-1"
+          data-incident-heading
+          data-respond-duplicates
+        >
           <OInlineEdit
             v-if="incident"
             :model-value="incident.title ?? ''"
@@ -66,7 +76,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
         </span>
       </template>
-      <template #subtitle>
+      <template v-if="!phone" #subtitle>
         <div
           v-if="incident"
           class="text-compact flex min-w-0 items-center gap-2 max-[47.5rem]:flex-wrap"
@@ -75,11 +85,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <ODropdown align="start">
             <template #trigger>
               <OTag
-                type="severity"
+                type="incidentPriority"
                 :value="incident.severity"
                 :label="raw(incident.severity)"
-                :dot="false"
-                shape="rounded"
                 size="md"
                 class="min-h-6 px-2! py-0.5! max-[47.5rem]:min-h-11"
                 clickable
@@ -94,17 +102,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :key="severity"
               @select="emit('change-severity', severity)"
             >
-              <OTag
-                type="severity"
-                :value="severity"
-                :label="raw(severity)"
-                :dot="false"
-                shape="rounded"
-              />
+              <OTag type="incidentPriority" :value="severity" :label="raw(severity)" />
             </ODropdownItem>
           </ODropdown>
           <OTag
-            :variant="phaseTone"
+            type="incidentPhase"
+            :value="phase"
             :label="phaseLabel"
             size="md"
             class="px-2! py-0.5!"
@@ -125,16 +128,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
       </template>
       <template #actions>
+        <slot v-if="!phone && !ownerBelow" name="owner" />
+        <slot name="ownership" />
         <ODropdown v-if="incident" align="end">
           <template #trigger>
             <OButton
-              variant="outline"
+              :variant="phone ? 'ghost' : 'outline'"
               size="icon-sm"
-              class="max-[47.5rem]:size-11!"
+              :class="{ 'size-11!': phone }"
               :aria-label="t('alerts.incidents.v2.more')"
-              icon-left="more-horiz"
+              :icon-left="phone ? 'more-vert' : 'more-horiz'"
             />
           </template>
+          <ODropdownItem v-if="phoneAckInMenu" @select="emit('take-ownership')">
+            {{ t("alerts.incidents.owner.takeOwnership") }}
+          </ODropdownItem>
           <ODropdownItem icon-left="link" @select="copy(windowLocation())">
             {{ t("alerts.incidents.v2.copyLink") }}
           </ODropdownItem>
@@ -157,27 +165,45 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
     </OPageHeader>
 
-    <div
-      class="text-text-body text-compact flex min-h-0 items-center gap-2 px-4 max-[47.5rem]:flex-wrap"
-    >
-      <span
-        v-if="incident"
-        class="text-text-secondary hidden max-[47.5rem]:inline"
-        :title="utc(declaredAt ?? incident.created_at)"
-      >
-        {{ identity }}
-      </span>
+    <div v-if="ownerBelow && $slots.owner" class="mx-4 mb-1 flex">
+      <slot name="owner" />
     </div>
 
     <div
-      class="mx-4 mt-0.5 h-7.5 max-[68.75rem]:h-12"
+      v-if="phone && incident"
+      class="border-border-subtle flex flex-wrap items-center gap-x-2 gap-y-0.5 border-t px-3 py-1"
+      data-test="incident-phone-meta"
+    >
+      <div class="flex max-w-full min-w-0 items-center gap-2">
+        <OTag type="incidentPriority" :value="incident.severity" class="shrink-0" />
+        <OTag type="incidentPhase" :value="phase" class="min-w-0" data-test="incident-phase">
+          <span class="min-w-0 leading-tight wrap-anywhere whitespace-normal">{{
+            phaseLabel
+          }}</span>
+        </OTag>
+      </div>
+      <time
+        v-if="updatedAt !== undefined"
+        class="text-text-secondary ms-auto max-w-full shrink-0 text-end text-xs leading-tight"
+        :datetime="new Date(updatedAt).toISOString()"
+        :title="utc(updatedAt * 1_000)"
+        data-test="incident-freshness"
+      >
+        {{ t("alerts.incidents.v2.updated", { time: updatedClock(updatedAt) }) }}
+      </time>
+    </div>
+
+    <div
+      v-if="!phone || statusText || ownershipNotice"
+      class="mx-4 mt-0.5"
+      :class="{ 'min-h-7.5': !phone && !ownerBelow }"
       data-test="incident-status-line"
       data-respond-status
     >
       <div
         v-if="statusText"
-        class="text-compact rounded-default flex h-full items-center gap-2 px-2.5 ring-1 ring-inset"
-        :class="statusClasses"
+        class="text-compact rounded-default flex items-center gap-2 px-2.5 ring-1 ring-inset"
+        :class="[statusClasses, phone ? 'min-h-10' : 'max-incident-wide:min-h-12 min-h-7.5']"
       >
         <OIcon v-if="statusIcon" :name="statusIcon" size="sm" />
         <RouterLink v-if="downtime" v-slot="{ href, navigate }" :to="downtime" custom>
@@ -197,9 +223,32 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{ t("alerts.incidents.v2.retry") }}
         </OButton>
       </div>
+      <div
+        v-if="ownershipNotice"
+        class="bg-badge-warning-soft-bg text-badge-warning-soft-text ring-border-subtle text-compact rounded-default flex flex-wrap items-center gap-x-2 px-2.5 py-1 ring-1 ring-inset"
+        :class="[
+          phone ? 'min-h-10' : 'max-incident-wide:min-h-12 min-h-7.5',
+          { 'mt-1': statusText },
+        ]"
+        data-test="incident-ownership-notice"
+      >
+        <span>{{ ownershipNotice }}</span>
+        <span v-if="offerTakeOver" aria-hidden="true">{{ raw("·") }}</span>
+        <OButton
+          v-if="offerTakeOver"
+          id="incident-take-over-status"
+          variant="link"
+          size="sm"
+          :class="{ 'min-h-11': phone }"
+          @click="emit('take-over')"
+        >
+          {{ t("alerts.incidents.owner.takeOverQuestion") }}
+        </OButton>
+      </div>
     </div>
     <span class="sr-only" role="status" aria-atomic="true">
-      <span :key="politeAnnouncement.revision">{{ politeAnnouncement.text }}</span>
+      <span v-if="ownershipNotice">{{ ownershipNotice }}</span>
+      <span v-else :key="politeAnnouncement.revision">{{ politeAnnouncement.text }}</span>
     </span>
     <span class="sr-only" aria-live="assertive" aria-atomic="true">
       <span v-if="urgentAnnouncement" :key="urgentAnnouncement.identity">
@@ -208,9 +257,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </span>
 
     <div
+      v-if="!phone || pendingCount || rankChangedText || staleInFreshness"
       class="border-border-default mt-1 flex h-9.5 items-center gap-2 border-b ps-3.25 pe-4 max-[47.5rem]:h-12"
     >
       <OTabs
+        v-if="!phone"
         model-value="respond"
         class="self-stretch"
         role="group"
@@ -254,7 +305,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
       </div>
       <time
-        v-else-if="!staleInStatus && updatedAt !== undefined"
+        v-else-if="!phone && !staleInStatus && updatedAt !== undefined"
         class="text-text-secondary ms-auto text-right text-xs"
         data-test="incident-freshness"
         :datetime="new Date(updatedAt).toISOString()"
@@ -268,6 +319,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
+import { useMediaQuery } from "@vueuse/core";
 import type { RouteLocationRaw } from "vue-router";
 import { DateTime } from "luxon";
 import FeatureLockExempt from "@/components/common/FeatureLockExempt.vue";
@@ -276,7 +328,6 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
-import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OInlineEdit from "@/lib/forms/InlineEdit/OInlineEdit.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
@@ -285,7 +336,7 @@ import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import type { Incident } from "@/services/incidents";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { copyToClipboard } from "@/utils/clipboard";
 import { downtimeLink } from "@/utils/downtimes/link";
 import { incidentDisplayId } from "@/utils/incidents/incidentNumber";
@@ -318,6 +369,10 @@ const props = defineProps<{
   declaredSource?: string;
   saving?: boolean;
   canReset?: boolean;
+  phone?: boolean;
+  ownershipNotice?: I18nText;
+  offerTakeOver?: boolean;
+  phoneAckInMenu?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -328,9 +383,13 @@ const emit = defineEmits<{
   "show-all": [];
   "show-findings": [keyboard: boolean];
   "reset-view": [];
+  "take-over": [];
+  "take-ownership": [];
 }>();
 
 const { t } = useI18nTyped();
+const tabletWidth = useMediaQuery("(max-width: 68.75rem)");
+const ownerBelow = computed(() => !props.phone && tabletWidth.value);
 const header = ref<HTMLElement | null>(null);
 const severities = ["P1", "P2", "P3", "P4"] as const;
 
@@ -354,15 +413,6 @@ const phase = computed(() => {
   if (incident.fix_attempt_id) return "fixApplied";
   return "open";
 });
-const phaseTones: Record<typeof phase.value, BadgeVariant> = {
-  open: "error-soft",
-  fixApplied: "blue-soft",
-  notRecovering: "error-soft",
-  mitigated: "blue-soft",
-  resolved: "success-soft",
-  merged_away: "default-soft",
-};
-const phaseTone = computed(() => phaseTones[phase.value]);
 const phaseLabel = computed(() => t(`alerts.incidents.v2.phase.${phase.value}`));
 const clock = (us: number) =>
   DateTime.fromMillis(us / 1_000, { zone: props.timezone }).toFormat("HH:mm");
@@ -414,15 +464,22 @@ const impactLabel = computed(() => {
 });
 const formatMessage = (message: RespondMessage) => formatRespondMessage(t, message, props.timezone);
 const status = computed(() => props.respondLayout?.statusLine);
+const urgentStatus = computed(() => {
+  const notice = status.value;
+  return notice?.kind === "relapse" || notice?.kind === "notRecovering" ? notice : undefined;
+});
 const staleInStatus = computed(
   () => status.value?.kind === "stale" || (!props.respondLayout && Boolean(props.staleAge)),
 );
 const staleText = computed(() =>
   props.staleAge ? t("alerts.incidents.v2.respond.status.stale", { age: props.staleAge }) : "",
 );
-const statusText = computed(() =>
-  staleInStatus.value ? staleText.value : status.value ? formatMessage(status.value.message) : "",
-);
+const statusText = computed(() => {
+  if (urgentStatus.value) return formatMessage(urgentStatus.value.message);
+  if (props.ownershipNotice) return "";
+  if (staleInStatus.value) return staleText.value;
+  return status.value ? formatMessage(status.value.message) : "";
+});
 const statusTone = computed(() => status.value?.tone ?? "warning");
 const statusIcon = computed<IconName | undefined>(() => {
   if (statusTone.value !== "neutral") return "warning";
@@ -447,7 +504,7 @@ const staleInFreshness = computed(() =>
 const retryLocation = computed(() =>
   staleInFreshness.value
     ? "freshness"
-    : staleInStatus.value && staleText.value
+    : staleInStatus.value && statusText.value
       ? "status"
       : undefined,
 );
@@ -479,10 +536,6 @@ function announcementIdentity(notice: RespondStatusLine | undefined) {
     : "";
 }
 
-const urgentStatus = computed(() => {
-  const notice = status.value;
-  return notice?.kind === "relapse" || notice?.kind === "notRecovering" ? notice : undefined;
-});
 const recoveryStatus = computed(
   () =>
     props.respondLayout?.recoveryNotice ??
@@ -569,6 +622,14 @@ watch(
   },
   { flush: "post" },
 );
+function focusHeading() {
+  header.value
+    ?.querySelector<HTMLElement>("[data-incident-heading]")
+    ?.focus({ preventScroll: true });
+}
+
+defineExpose({ focusHeading });
+
 const windowLocation = () => window.location.href;
 function copy(value: string) {
   return copyToClipboard(value, t, {

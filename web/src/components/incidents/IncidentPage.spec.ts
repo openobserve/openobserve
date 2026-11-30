@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { nextTick } from "vue";
 import { expect, it, vi } from "vitest";
 import { createMemoryHistory, createRouter } from "vue-router";
@@ -23,10 +23,16 @@ import { INCIDENT_EVENTS_POLL_MS } from "@/services/incidents.queries";
 import { axiosReply } from "@/test/unit/helpers/mockService";
 import IncidentPage from "./IncidentPage.vue";
 import IncidentPageHeader from "./IncidentPageHeader.vue";
-import { incidentLayoutKey, saveIncidentLayout } from "./incidentLayout";
+import { INCIDENT_PHONE_MEDIA, incidentLayoutKey, saveIncidentLayout } from "./incidentLayout";
 
 vi.mock("@/services/incidents", () => ({
-  default: { get: vi.fn(), getEvents: vi.fn(), getBrief: vi.fn(), getContexts: vi.fn() },
+  default: {
+    acknowledge: vi.fn(),
+    get: vi.fn(),
+    getEvents: vi.fn(),
+    getBrief: vi.fn(),
+    getContexts: vi.fn(),
+  },
 }));
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 
@@ -47,11 +53,22 @@ const incident: IncidentWithAlerts = {
   triggers: [],
 };
 
-async function mountPage(id: string) {
+async function mountPage(id: string, width?: number) {
+  if (width !== undefined) {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === INCIDENT_PHONE_MEDIA && width <= 760,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+  }
   vi.mocked(incidents.getContexts).mockResolvedValue(axiosReply([]));
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: "/incidents/:id", component: IncidentPage }],
+    routes: [
+      { path: "/incidents", name: "incidentList", component: { render: () => null } },
+      { path: "/incidents/:id", component: IncidentPage },
+    ],
   });
   await router.push(`/incidents/${id}`);
   const store = createStore({
@@ -72,7 +89,7 @@ async function mountPage(id: string) {
       plugins: [router, store],
       stubs: {
         OPageLayout: { template: "<div><slot name='header' /><slot /></div>" },
-        IncidentPageHeader: true,
+        IncidentPageHeader: width === undefined,
       },
     },
   });
@@ -83,6 +100,7 @@ async function mountPage(id: string) {
       saveIncidentLayout(key, {});
       hidden.mockRestore();
       vi.useRealTimers();
+      if (width !== undefined) vi.unstubAllGlobals();
     },
   };
 }
@@ -225,3 +243,59 @@ it.each(["no_data", "error"] as const)(
     }
   },
 );
+
+it("orders the Respond panels and pins the unowned action at 390 wide", async () => {
+  const id = "incident-phone";
+  let detail: IncidentWithAlerts = {
+    ...incident,
+    id,
+    number: 2490,
+    alerts: [{ name: "Checkout errors", stream_name: "checkout" }],
+  };
+  vi.mocked(incidents.get).mockImplementation(async () => axiosReply(detail));
+  vi.mocked(incidents.acknowledge).mockImplementation(async () => {
+    const actor = "priya@example.com";
+    detail = { ...detail, status: "acknowledged", assigned_to: actor, acknowledged_by: actor };
+    return {
+      data: undefined,
+      ack: { changed: true, acked: actor, assigned_to: actor, acks: [], other_groups_unacked: 0 },
+    };
+  });
+  vi.mocked(incidents.getEvents).mockResolvedValue(axiosReply({ seq: 0, events: [] }));
+  vi.mocked(incidents.getBrief).mockResolvedValue(
+    axiosReply({ computed_at: started * 1000, changes: [] }),
+  );
+  const { wrapper, dispose } = await mountPage(id, 390);
+  try {
+    await vi.advanceTimersByTimeAsync(1);
+    await flushPromises();
+    const header = wrapper.get('[data-test="incident-page-header"]');
+    expect(header.text()).toContain("INC-2490");
+    expect(header.get('[data-test="incident-phase"]').text()).toContain("Open");
+    const panels = wrapper
+      .findAll("[data-respond-panel]")
+      .map((panel) => panel.attributes("data-respond-panel"));
+    expect(panels).toEqual([
+      "started",
+      "impact",
+      "next",
+      "recovery",
+      "changed",
+      "cause",
+      "timeline",
+      "alerts",
+    ]);
+    const toggle = wrapper.get('[data-respond-panel="impact"] [data-respond-toggle]');
+    expect(toggle.classes()).toContain("min-h-11");
+    const bar = wrapper.get('[data-test="incident-phone-bottom-bar"]');
+    expect(bar.isVisible()).toBe(true);
+    const action = bar.get('[data-test="incident-take-ownership-btn"]');
+    expect(action.text()).toBe("Take ownership");
+    await action.trigger("click");
+    await vi.advanceTimersByTimeAsync(1);
+    await flushPromises();
+    expect(wrapper.find('[data-test="incident-phone-bottom-bar"]').exists()).toBe(false);
+  } finally {
+    dispose();
+  }
+});

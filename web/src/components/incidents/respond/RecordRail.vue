@@ -6,8 +6,16 @@
       skeleton-class="h-90"
       @retry="emit('retry')"
     >
-      <div class="max-h-96 flex-1 overflow-y-auto" :class="visible.length ? 'min-h-56' : ''">
-        <OButton v-if="earlier" variant="ghost-primary" size="xs" @click="showEarlier = true">
+      <div
+        class="flex-1"
+        :class="phone ? '' : ['max-h-96 overflow-y-auto', visible.length ? 'min-h-56' : '']"
+      >
+        <OButton
+          v-if="earlier && !phone"
+          variant="ghost-primary"
+          size="xs"
+          @click="showEarlier = true"
+        >
           {{ t("alerts.incidents.v2.respond.timeline.earlier", { count: earlier }, earlier) }}
         </OButton>
         <OButton v-if="pending.length" variant="secondary" size="xs" @click="reveal">
@@ -40,6 +48,14 @@
         <p v-else class="text-text-secondary text-xs">
           {{ t("alerts.incidents.v2.respond.timeline.empty") }}
         </p>
+        <OButton
+          v-if="phone && earlier"
+          variant="ghost-primary"
+          class="min-h-11 w-full"
+          @click="showEarlier = true"
+        >
+          {{ t("alerts.incidents.v2.showAll") }}
+        </OButton>
       </div>
       <form class="grid gap-1" @submit.prevent="post">
         <OTextarea
@@ -59,6 +75,7 @@
                 type="submit"
                 variant="secondary"
                 size="xs"
+                :class="{ 'min-h-11! w-full': phone }"
                 :loading="posting"
                 :disabled="!note.trim()"
               >
@@ -99,6 +116,7 @@ const props = defineProps<{
   org: string;
   incident: string;
   timezone: string;
+  phone?: boolean;
   loading?: boolean;
   error?: boolean;
 }>();
@@ -317,7 +335,9 @@ const isNew = (row: (typeof rows.value)[number]) =>
   );
 const pending = computed(() => filtered.value.filter(isNew));
 const shown = computed(() => filtered.value.filter((row) => !isNew(row)));
-const earlier = computed(() => (showEarlier.value ? 0 : Math.max(0, shown.value.length - 14)));
+const earlier = computed(() =>
+  showEarlier.value ? 0 : Math.max(0, shown.value.length - (props.phone ? 5 : 14)),
+);
 const visible = computed(() => shown.value.slice(earlier.value));
 
 function reveal() {

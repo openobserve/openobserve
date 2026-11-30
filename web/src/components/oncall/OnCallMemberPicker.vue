@@ -24,9 +24,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
   <OSelect
-    :model-value="model"
+    :model-value="single ? model[0] : model"
     :options="options"
-    multiple
+    :multiple="!single"
     searchable
     :placeholder="placeholder"
     :aria-label="ariaLabel"
@@ -34,11 +34,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :error-message="errorMessage"
     size="sm"
     :data-test="dataTest"
-    @update:model-value="(value: SelectModelValue) => (model = (value ?? []) as string[])"
+    @update:model-value="pick"
   >
     <template #trigger>
       <span class="flex min-w-0 items-center gap-2">
-        <span v-if="model.length" class="flex items-center" aria-hidden="true">
+        <span v-if="model.length && !single" class="flex items-center" aria-hidden="true">
           <span
             v-for="(email, index) in faces"
             :key="email"
@@ -70,6 +70,7 @@ const props = withDefaults(
     options: SelectOption[];
     /** How many names are spelled out before the rest collapse into "+N". */
     named?: number;
+    single?: boolean;
     placeholder?: I18nText;
     ariaLabel?: I18nText;
     dataTest?: string;
@@ -88,6 +89,14 @@ const props = withDefaults(
 
 const model = defineModel<string[]>({ default: () => [] });
 
+function pick(value: SelectModelValue) {
+  model.value = Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : typeof value === "string"
+      ? [value]
+      : [];
+}
+
 const { t } = useI18nTyped();
 
 const faces = computed(() => model.value.slice(0, 3));
@@ -102,6 +111,10 @@ function shortName(email: string): string {
 
 const summary = computed<I18nText>(() => {
   if (!model.value.length) return props.placeholder ?? t("oncall.presetMembersEmpty");
+  if (props.single)
+    return (
+      props.options.find((option) => option.value === model.value[0])?.label ?? raw(model.value[0])
+    );
   const names = model.value.slice(0, props.named).map(shortName).join(", ");
   const extra = model.value.length - props.named;
   return extra > 0 ? t("oncall.presetMembersMore", { names, count: extra }) : raw(names);

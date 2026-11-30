@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <OPageLayout bleed scroll data-test="incident-v2-page">
+  <OPageLayout bleed :scroll="!phone" data-test="incident-v2-page">
     <template #header>
       <a
         href="#incident-next-action"
@@ -25,7 +25,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         {{ t("alerts.incidents.v2.skipToNextAction") }}
       </a>
       <IncidentPageHeader
+        ref="pageHeader"
         :incident="incident"
+        :phone="phone"
+        :ownership-notice="ownershipNotice"
+        :offer-take-over="offerTakeOver"
+        :phone-ack-in-menu="phone && ownershipPrimary && !!incident?.assigned_to && !offerTakeOver"
         :now="now"
         :timezone="timezone"
         :back="back"
@@ -44,266 +49,371 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @rename="rename"
         @change-severity="changeSeverity"
         @retry="retry"
+        @take-over="takeOwnership?.takeOver()"
+        @take-ownership="takeOwnership?.takeOwnership()"
         @respond="respond"
         @show-all="expandAll"
         @show-findings="showFindings"
         @reset-view="resetView"
-      />
+      >
+        <template #owner>
+          <OwnerBlock
+            v-bind="ownerBlockProps"
+            @retry="retry"
+            @take-over="takeOwnership?.takeOver()"
+            @saved="refreshOwnership"
+          />
+        </template>
+        <template #ownership>
+          <Teleport defer :to="'#' + bottomBarId" :disabled="!showPhoneBar">
+            <TakeOwnershipButton
+              v-if="incident"
+              ref="takeOwnership"
+              :incident="incident"
+              :viewer="viewer.id"
+              :timezone="timezone"
+              :button-id="ownershipButtonId"
+              :phone="phone"
+              :visible="!phone || showPhoneBar"
+              @notice="setOwnershipNotice"
+              @restore-focus="restoreOwnershipFocus"
+              @saved="refreshOwnership"
+            />
+          </Teleport>
+        </template>
+      </IncidentPageHeader>
     </template>
 
-    <div v-if="detail.isError.value && !incident" class="flex items-center gap-2 p-4">
-      <span>{{ t("alerts.incidents.v2.loadFailed") }}</span>
-      <OButton variant="outline" size="sm" @click="retry">
-        {{ t("alerts.incidents.v2.retry") }}
-      </OButton>
+    <div :class="phone ? 'min-h-0 flex-1 overflow-y-auto' : 'contents'">
+      <IncidentPhoneSummary
+        v-if="phone && incident"
+        :incident="incident"
+        :now="now"
+        :timezone="timezone"
+        :declared-at="declared?.timestamp"
+        :declared-by="declaredBy"
+      >
+        <OwnerBlock
+          v-bind="ownerBlockProps"
+          @retry="retry"
+          @take-over="takeOwnership?.takeOver()"
+          @saved="refreshOwnership"
+        />
+      </IncidentPhoneSummary>
+
+      <div v-if="detail.isError.value && !incident" class="flex items-center gap-2 p-4">
+        <span>{{ t("alerts.incidents.v2.loadFailed") }}</span>
+        <OButton variant="outline" size="sm" @click="retry">
+          {{ t("alerts.incidents.v2.retry") }}
+        </OButton>
+      </div>
+      <div
+        id="incident-respond"
+        ref="main"
+        :role="phone ? undefined : 'tabpanel'"
+        :aria-labelledby="phone ? undefined : 'incident-respond-tab'"
+        data-test="incident-respond-grid"
+        :data-show-all="showAll || undefined"
+        class="grid min-h-full"
+        :class="
+          phone
+            ? 'grid-cols-1'
+            : 'grid-cols-incident-respond max-incident-wide:grid-cols-incident-respond-medium'
+        "
+      >
+        <section
+          :aria-label="t('alerts.incidents.v2.workingEvidence')"
+          data-test="incident-working-evidence"
+          class="flex min-w-0 flex-col gap-2 px-4 py-3 max-sm:px-3"
+        >
+          <template v-if="applied">
+            <template v-for="panel in evidencePanels" :key="panel">
+              <div v-if="panel === 'changed'" :id="phoneActionId" class="contents" />
+              <IncidentRespondPanel
+                :phone="phone"
+                :phone-meta="
+                  panel === 'started'
+                    ? phoneStartedMeta
+                    : panel === 'impact'
+                      ? phoneImpactMeta
+                      : undefined
+                "
+                :panel="panel"
+                :layout="applied.panels[panel]"
+                :timezone="timezone"
+                :data-cause-verdict="
+                  panel === 'cause' &&
+                  causeCard?.state === 'verdict' &&
+                  !causeCard.loading &&
+                  !causeCard.error &&
+                  !isLine(panel)
+                    ? 'true'
+                    : undefined
+                "
+                class="data-[cause-verdict=true]:border-s-badge-purple-soft-text data-[cause-verdict=true]:border-s-2"
+                @toggle="togglePanel(panel)"
+              >
+                <template #title-adjacent>
+                  <OBadge
+                    v-if="panel === 'started' && startedBadge && !phone"
+                    variant="default-soft"
+                    size="sm"
+                    shape="rounded"
+                  >
+                    {{ startedBadge }}
+                  </OBadge>
+                </template>
+                <template #right>
+                  <div
+                    v-if="panel === 'started' && startedSource && !isLine(panel) && !phone"
+                    class="flex min-w-0 flex-wrap items-center justify-end gap-1"
+                  >
+                    <RespondSegments
+                      v-if="canRunStartedQuery"
+                      v-model="queryWindow"
+                      :label="t('alerts.incidents.v2.respond.started.window')"
+                      :options="queryWindows"
+                    />
+                    <OButton
+                      v-if="startedOpen"
+                      as="a"
+                      :href="startedOpen.href"
+                      icon-left="open-in-new"
+                      variant="ghost"
+                      size="icon-xs-sq"
+                      :aria-label="startedOpen.label"
+                      :title="startedOpen.label"
+                    />
+                  </div>
+                  <RespondSegments
+                    v-else-if="panel === 'impact' && !isLine(panel) && !phone"
+                    :model-value="lens"
+                    :label="t('alerts.incidents.v2.respond.impact.lens')"
+                    :options="impactLenses"
+                    @update:model-value="selectedLens = $event"
+                  />
+                  <div
+                    v-else-if="panel === 'cause' && !isLine(panel)"
+                    class="flex w-full flex-wrap items-center gap-2"
+                  >
+                    <RespondAiBadge v-if="causeBadge" :label="causeBadge" />
+                    <span
+                      v-if="causeTime"
+                      class="text-text-secondary ms-auto text-xs tabular-nums"
+                      >{{ causeTime }}</span
+                    >
+                  </div>
+                  <span
+                    v-else-if="panel === 'changed' && !isLine(panel) && changeWindow"
+                    class="text-text-secondary text-xs tabular-nums"
+                  >
+                    {{ changeWindow }}
+                  </span>
+                  <RouterLink
+                    v-else-if="panel === 'changed' && isLine(panel) && changeSetupRoute"
+                    :to="changeSetupRoute"
+                    class="text-accent text-xs underline"
+                  >
+                    {{ t("alerts.incidents.v2.respond.changes.setup") }}
+                  </RouterLink>
+                </template>
+                <StartedHerePanel
+                  v-if="panel === 'started' && !isLine(panel)"
+                  :key="layoutKey"
+                  :source="startedSource"
+                  :compact="phone"
+                  :org="org"
+                  :timezone="timezone"
+                  :impact-start="impactStart"
+                  :run-now="queryWindow === 'now'"
+                  @run-started="runEnd = $event"
+                  :restricted="restrictedDeclaration"
+                  :loading="sourceLoading"
+                  :error="sourceError"
+                  @retry="retrySource"
+                />
+                <ImpactPanel
+                  v-else-if="panel === 'impact'"
+                  :brief="brief.data.value"
+                  :declared-source="useDeclaredSource ? startedSource : undefined"
+                  :service="displayService"
+                  :service-key="incident?.group_values?.service"
+                  :topology="incident?.topology_context"
+                  :events="events.data.value"
+                  :org="org"
+                  :timezone="timezone"
+                  :lens="lens"
+                  :active="!isLine(panel)"
+                  :loading="briefLoading"
+                  :error="briefError"
+                  @retry="briefPoll.refresh()"
+                />
+                <CauseCard
+                  v-else-if="panel === 'cause' && causeCard"
+                  :key="layoutKey"
+                  v-bind="causeCard"
+                  :org="org"
+                  :incident="id"
+                  :incident-back="incidentBack"
+                  :admin="admin"
+                  :timezone="timezone"
+                  :events="events.data.value"
+                  :triggering="rca.triggering.value || rca.resuming.value"
+                  @retry="retryCause"
+                  @trigger="triggerCause"
+                  @resume="rca.resume"
+                  @feedback="saveFeedback"
+                  @steered="eventsPoll.refresh()"
+                />
+                <WhatChangedPanel
+                  v-else-if="panel === 'changed'"
+                  :changes="brief.data.value?.changes"
+                  :onset="brief.data.value?.onset?.at"
+                  :run="completedRcaSummary"
+                  :timezone="timezone"
+                  :missing="changeMissing"
+                  :hidden="hiddenChanges"
+                  :setup-route="!isLine(panel) ? changeSetupRoute : undefined"
+                  :rollbacks="applied.rollbackConfirmations"
+                  :failed-rollback="incident?.not_recovering_at != null"
+                  :historical="applied.changesHistorical"
+                  :loading="briefLoading"
+                  :error="briefError"
+                  @retry="briefPoll.refresh()"
+                />
+              </IncidentRespondPanel>
+            </template>
+          </template>
+        </section>
+        <Teleport v-if="applied" defer :to="'#' + phoneActionId" :disabled="!phone">
+          <section
+            id="incident-next-action"
+            ref="nextAction"
+            tabindex="-1"
+            :aria-label="t('alerts.incidents.v2.nextActionRecovery')"
+            data-test="incident-next-action-recovery"
+            class="border-border-subtle flex min-w-0 flex-col gap-2"
+            :class="{ 'border-s px-3 py-3': !phone }"
+          >
+            <template v-if="applied">
+              <IncidentRespondPanel
+                v-for="panel in RESPOND_AREAS.action"
+                :key="panel"
+                :panel="panel"
+                :layout="applied.panels[panel]"
+                :timezone="timezone"
+                :phone="phone"
+                :hide-toggle="panel === 'recovery'"
+                @toggle="togglePanel(panel)"
+              >
+                <NextActionCard
+                  v-if="panel === 'next'"
+                  :key="layoutKey"
+                  :options="applied.nextOptions ?? []"
+                  :can-copy="canCopy"
+                  :phone="phone"
+                  :ownership-target="recordOwnershipTarget"
+                  :ownership-primary="ownershipPrimary"
+                  :next-check="respondWireGaps.nextCheckText"
+                  :next-check-url="nextCheckUrl"
+                  :rollbacks="applied.rollbackConfirmations"
+                  :applied="appliedOption"
+                  :onset="brief.data.value?.onset?.at"
+                  :timezone="timezone"
+                  :loading="briefLoading"
+                  :error="briefError"
+                  @retry="briefPoll.refresh()"
+                />
+              </IncidentRespondPanel>
+            </template>
+          </section>
+        </Teleport>
+        <aside
+          :aria-label="t('alerts.incidents.v2.recordRail')"
+          class="border-border-default bg-surface-subtle dark:bg-surface-base min-w-0 pt-3"
+          :class="
+            phone
+              ? 'border-t px-3'
+              : 'max-incident-wide:col-span-2 max-incident-wide:border-s-0 max-incident-wide:border-t border-s'
+          "
+        >
+          <template v-if="applied">
+            <IncidentRespondPanel
+              v-for="panel in recordPanels"
+              :key="panel"
+              :panel="panel"
+              :layout="applied.panels[panel]"
+              :phone="phone"
+              :timezone="timezone"
+              :class="
+                panel === 'alerts' && !isRespondLine(applied.panels.alerts.state) ? 'mx-3' : ''
+              "
+              @toggle="togglePanel(panel)"
+            >
+              <template v-if="panel === 'timeline'" #[timelineToolbarSlot]>
+                <RespondSegments
+                  :model-value="timelineFilter ?? applied.timelineFilter"
+                  :label="t('alerts.incidents.v2.respond.timeline.filter')"
+                  :options="timelineFilters"
+                  @update:model-value="timelineFilter = $event"
+                />
+              </template>
+              <RecordRail
+                v-if="panel === 'timeline'"
+                :key="layoutKey"
+                :events="events.data.value"
+                :escalations="escalations.data.value"
+                :opened-at="openedAt"
+                :run="rca.summary.value"
+                :run-summary="currentRcaSummary"
+                :filter="timelineFilter ?? applied.timelineFilter"
+                :phone="phone"
+                :org="org"
+                :incident="id"
+                :timezone="timezone"
+                :loading="!events.data.value && !events.isError.value"
+                :error="events.isError.value"
+                @retry="eventsPoll.refresh()"
+                @posted="eventsPoll.refresh()"
+              />
+              <ul
+                v-else-if="panel === 'alerts' && incident?.triggers?.length"
+                class="grid gap-2 text-xs"
+              >
+                <li
+                  v-for="trigger in incident.triggers.slice(0, 5)"
+                  :key="trigger.alert_id + trigger.alert_fired_at"
+                  class="flex flex-wrap items-center gap-2"
+                >
+                  <time
+                    :datetime="new Date(trigger.alert_fired_at / 1000).toISOString()"
+                    class="text-text-secondary"
+                  >
+                    {{ respondTime(trigger.alert_fired_at, timezone) }}
+                  </time>
+                  <span class="wrap-anywhere">{{ trigger.alert_name }}</span>
+                </li>
+              </ul>
+              <p v-else-if="panel === 'alerts'" class="text-text-muted text-xs">
+                {{ t("alerts.incidents.v2.respond.summary.noAlerts") }}
+              </p>
+            </IncidentRespondPanel>
+          </template>
+        </aside>
+      </div>
     </div>
     <div
-      id="incident-respond"
-      ref="main"
-      role="tabpanel"
-      aria-labelledby="incident-respond-tab"
-      data-test="incident-respond-grid"
-      :data-show-all="showAll || undefined"
-      class="grid h-full min-h-full grid-cols-[minmax(0,1fr)_27.5rem_18.25rem] max-[68.75rem]:grid-cols-[minmax(0,1fr)_22.5rem] max-[47.5rem]:grid-cols-1"
-    >
-      <section
-        :aria-label="t('alerts.incidents.v2.workingEvidence')"
-        data-test="incident-working-evidence"
-        class="flex min-w-0 flex-col gap-2 px-4 py-3 max-sm:px-3"
-      >
-        <template v-if="applied">
-          <IncidentRespondPanel
-            v-for="panel in RESPOND_AREAS.evidence"
-            :key="panel"
-            :panel="panel"
-            :layout="applied.panels[panel]"
-            :timezone="timezone"
-            :data-cause-verdict="
-              panel === 'cause' &&
-              causeCard?.state === 'verdict' &&
-              !causeCard.loading &&
-              !causeCard.error &&
-              !isLine(panel)
-                ? 'true'
-                : undefined
-            "
-            class="data-[cause-verdict=true]:border-s-badge-purple-soft-text data-[cause-verdict=true]:border-s-2"
-            @toggle="togglePanel(panel)"
-          >
-            <template #title-adjacent>
-              <OBadge
-                v-if="panel === 'started' && startedBadge"
-                variant="default-soft"
-                size="sm"
-                shape="rounded"
-              >
-                {{ startedBadge }}
-              </OBadge>
-            </template>
-            <template #right>
-              <div
-                v-if="panel === 'started' && startedSource && !isLine(panel)"
-                class="flex min-w-0 flex-wrap items-center justify-end gap-1"
-              >
-                <RespondSegments
-                  v-if="canRunStartedQuery"
-                  v-model="queryWindow"
-                  :label="t('alerts.incidents.v2.respond.started.window')"
-                  :options="queryWindows"
-                />
-                <OButton
-                  v-if="startedOpen"
-                  as="a"
-                  :href="startedOpen.href"
-                  icon-left="open-in-new"
-                  variant="ghost"
-                  size="icon-xs-sq"
-                  :aria-label="startedOpen.label"
-                  :title="startedOpen.label"
-                />
-              </div>
-              <RespondSegments
-                v-else-if="panel === 'impact' && !isLine(panel)"
-                :model-value="lens"
-                :label="t('alerts.incidents.v2.respond.impact.lens')"
-                :options="impactLenses"
-                @update:model-value="selectedLens = $event"
-              />
-              <div
-                v-else-if="panel === 'cause' && !isLine(panel)"
-                class="flex w-full flex-wrap items-center gap-2"
-              >
-                <RespondAiBadge v-if="causeBadge" :label="causeBadge" />
-                <span v-if="causeTime" class="text-text-secondary ms-auto text-xs tabular-nums">{{
-                  causeTime
-                }}</span>
-              </div>
-              <span
-                v-else-if="panel === 'changed' && !isLine(panel) && changeWindow"
-                class="text-text-secondary text-xs tabular-nums"
-              >
-                {{ changeWindow }}
-              </span>
-              <RouterLink
-                v-else-if="panel === 'changed' && isLine(panel) && changeSetupRoute"
-                :to="changeSetupRoute"
-                class="text-accent text-xs underline"
-              >
-                {{ t("alerts.incidents.v2.respond.changes.setup") }}
-              </RouterLink>
-            </template>
-            <StartedHerePanel
-              v-if="panel === 'started' && !isLine(panel)"
-              :key="layoutKey"
-              :source="startedSource"
-              :org="org"
-              :timezone="timezone"
-              :impact-start="impactStart"
-              :run-now="queryWindow === 'now'"
-              @run-started="runEnd = $event"
-              :restricted="restrictedDeclaration"
-              :loading="sourceLoading"
-              :error="sourceError"
-              @retry="retrySource"
-            />
-            <ImpactPanel
-              v-else-if="panel === 'impact'"
-              :brief="brief.data.value"
-              :declared-source="useDeclaredSource ? startedSource : undefined"
-              :service="displayService"
-              :service-key="incident?.group_values?.service"
-              :topology="incident?.topology_context"
-              :events="events.data.value"
-              :org="org"
-              :timezone="timezone"
-              :lens="lens"
-              :active="!isLine(panel)"
-              :loading="briefLoading"
-              :error="briefError"
-              @retry="briefPoll.refresh()"
-            />
-            <CauseCard
-              v-else-if="panel === 'cause' && causeCard"
-              :key="layoutKey"
-              v-bind="causeCard"
-              :org="org"
-              :incident="id"
-              :incident-back="incidentBack"
-              :admin="admin"
-              :timezone="timezone"
-              :events="events.data.value"
-              :triggering="rca.triggering.value || rca.resuming.value"
-              @retry="retryCause"
-              @trigger="triggerCause"
-              @resume="rca.resume"
-              @feedback="saveFeedback"
-              @steered="eventsPoll.refresh()"
-            />
-            <WhatChangedPanel
-              v-else-if="panel === 'changed'"
-              :changes="brief.data.value?.changes"
-              :onset="brief.data.value?.onset?.at"
-              :run="completedRcaSummary"
-              :timezone="timezone"
-              :missing="changeMissing"
-              :hidden="hiddenChanges"
-              :setup-route="!isLine(panel) ? changeSetupRoute : undefined"
-              :rollbacks="applied.rollbackConfirmations"
-              :failed-rollback="incident?.not_recovering_at != null"
-              :historical="applied.changesHistorical"
-              :loading="briefLoading"
-              :error="briefError"
-              @retry="briefPoll.refresh()"
-            />
-          </IncidentRespondPanel>
-        </template>
-      </section>
-      <section
-        id="incident-next-action"
-        ref="nextAction"
-        tabindex="-1"
-        :aria-label="t('alerts.incidents.v2.nextActionRecovery')"
-        data-test="incident-next-action-recovery"
-        class="border-border-subtle flex min-w-0 flex-col gap-2 border-s px-3 py-3 max-[47.5rem]:border-s-0"
-      >
-        <template v-if="applied">
-          <IncidentRespondPanel
-            v-for="panel in RESPOND_AREAS.action"
-            :key="panel"
-            :panel="panel"
-            :layout="applied.panels[panel]"
-            :timezone="timezone"
-            :hide-toggle="panel === 'recovery'"
-            @toggle="togglePanel(panel)"
-          >
-            <NextActionCard
-              v-if="panel === 'next'"
-              :key="layoutKey"
-              :options="applied.nextOptions ?? []"
-              :can-copy="canCopy"
-              :next-check="respondWireGaps.nextCheckText"
-              :next-check-url="nextCheckUrl"
-              :rollbacks="applied.rollbackConfirmations"
-              :applied="appliedOption"
-              :onset="brief.data.value?.onset?.at"
-              :timezone="timezone"
-              :loading="briefLoading"
-              :error="briefError"
-              @retry="briefPoll.refresh()"
-            />
-          </IncidentRespondPanel>
-        </template>
-      </section>
-      <aside
-        :aria-label="t('alerts.incidents.v2.recordRail')"
-        class="border-border-default bg-surface-subtle dark:bg-surface-base min-w-0 border-s pt-3 max-[68.75rem]:col-span-2 max-[68.75rem]:border-s-0 max-[68.75rem]:border-t max-[47.5rem]:col-span-1"
-      >
-        <template v-if="applied">
-          <IncidentRespondPanel
-            v-for="panel in recordPanels"
-            :key="panel"
-            :panel="panel"
-            :layout="applied.panels[panel]"
-            :timezone="timezone"
-            :class="panel === 'alerts' && !isRespondLine(applied.panels.alerts.state) ? 'mx-3' : ''"
-            @toggle="togglePanel(panel)"
-          >
-            <template #right>
-              <RespondSegments
-                v-if="panel === 'timeline'"
-                :model-value="timelineFilter ?? applied.timelineFilter"
-                :label="t('alerts.incidents.v2.respond.timeline.filter')"
-                :options="timelineFilters"
-                @update:model-value="timelineFilter = $event"
-              />
-            </template>
-            <RecordRail
-              v-if="panel === 'timeline'"
-              :key="layoutKey"
-              :events="events.data.value"
-              :escalations="escalations.data.value"
-              :opened-at="openedAt"
-              :run="rca.summary.value"
-              :run-summary="currentRcaSummary"
-              :filter="timelineFilter ?? applied.timelineFilter"
-              :org="org"
-              :incident="id"
-              :timezone="timezone"
-              :loading="!events.data.value && !events.isError.value"
-              :error="events.isError.value"
-              @retry="eventsPoll.refresh()"
-              @posted="eventsPoll.refresh()"
-            />
-          </IncidentRespondPanel>
-        </template>
-      </aside>
-    </div>
+      :id="bottomBarId"
+      v-show="showPhoneBar"
+      class="border-border-subtle bg-surface-base sticky bottom-0 z-10 shrink-0 border-t p-3"
+      :data-test="showPhoneBar ? 'incident-phone-bottom-bar' : undefined"
+    />
   </OPageLayout>
 </template>
 
 <script setup lang="ts">
 import { isCancelledError, useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
-import { computed, nextTick, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, ref, shallowRef, useId, watch } from "vue";
 import { useRoute, useRouter, type LocationQueryRaw } from "vue-router";
 import { useStore } from "vuex";
 import { useOrgId } from "@/composables/query/useOrgId";
@@ -320,6 +430,7 @@ import incidents, {
   type IncidentBrief,
   type IncidentEvent,
   type IncidentWithAlerts,
+  type IncidentUpdate,
   type RcaRunFeedback,
 } from "@/services/incidents";
 import { alertSqlQuery } from "@/services/alerts.queries";
@@ -334,8 +445,8 @@ import {
   updateIncidentMutation,
 } from "@/services/incidents.queries";
 import { responsesForIncidentQuery, responsesProgressQuery } from "@/services/oncall.queries";
-import analytics from "@/services/product_analytics";
-import { useI18nTyped, type I18nKey } from "@/types/i18n";
+import { useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
+import { needsOwnership } from "@/utils/incidents/incidentOwnership";
 import { incidentZone } from "@/utils/incidents/incidentUnfold";
 import {
   evaluate,
@@ -363,6 +474,8 @@ import {
 } from "@/utils/incidents/respondAdapter";
 import { causeState, causeLabel } from "@/utils/incidents/respondCause";
 import IncidentPageHeader from "./IncidentPageHeader.vue";
+import OwnerBlock from "./header/OwnerBlock.vue";
+import TakeOwnershipButton from "./header/TakeOwnershipButton.vue";
 import IncidentRespondPanel from "./IncidentRespondPanel.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import CauseCard from "./respond/CauseCard.vue";
@@ -375,6 +488,8 @@ import StartedHerePanel from "./respond/StartedHerePanel.vue";
 import WhatChangedPanel from "./respond/WhatChangedPanel.vue";
 import {
   incidentLayoutKey,
+  INCIDENT_PHONE_MEDIA,
+  phoneEvidencePanels,
   readIncidentLayout,
   saveIncidentLayout,
   type IncidentLayout,
@@ -401,7 +516,24 @@ const back = computed(() => incidentListLocation(route.query, org.value));
 const now = useTimestamp({ interval: 1_000 });
 const nextAction = ref<HTMLElement | null>(null);
 const main = ref<HTMLElement | null>(null);
-const phone = useMediaQuery("(max-width: 47.5rem)");
+const IncidentPhoneSummary = defineAsyncComponent(
+  () => import("./header/IncidentPhoneSummary.vue"),
+);
+const phone = useMediaQuery(INCIDENT_PHONE_MEDIA);
+const timelineToolbarSlot = computed(() => (phone.value ? "body-toolbar" : "right"));
+const localId = useId();
+const bottomBarId = `${localId}-phone-action`;
+const phoneActionId = `${localId}-phone-panels`;
+const ownershipButtonId = "incident-take-ownership-btn";
+const takeOwnership = ref<InstanceType<typeof TakeOwnershipButton>>();
+const pageHeader = ref<InstanceType<typeof IncidentPageHeader>>();
+const ownershipNotice = ref<I18nText>();
+const offerTakeOver = ref(false);
+const evidencePanels = computed(() => (phone.value ? phoneEvidencePanels : RESPOND_AREAS.evidence));
+function setOwnershipNotice(text: I18nText | undefined, takeOver: boolean) {
+  ownershipNotice.value = text;
+  offerTakeOver.value = takeOver;
+}
 const openedAt = now.value * 1_000;
 const arm = respondArm();
 const recordPanels = RESPOND_AREAS.record.filter((panel) => panel !== "similar");
@@ -411,6 +543,39 @@ const detail = useQuery(() => ({
   enabled: ready.value,
 }));
 const incident = detail.data;
+const ownershipPrimary = computed(() => Boolean(incident.value && needsOwnership(incident.value)));
+const showPhoneBar = computed(
+  () =>
+    phone.value && ownershipPrimary.value && !incident.value?.assigned_to && !offerTakeOver.value,
+);
+const recordOwnershipTarget = computed(() =>
+  incident.value && !incident.value.assigned_to && needsOwnership(incident.value)
+    ? offerTakeOver.value
+      ? "incident-take-over-status"
+      : ownershipButtonId
+    : undefined,
+);
+const canEditOwner = computed(
+  () =>
+    admin.value ||
+    ["editor", "root"].includes(
+      String(store.state.currentuser?.role ?? store.state.userInfo?.role ?? "").toLowerCase(),
+    ),
+);
+async function restoreOwnershipFocus(origin?: Element) {
+  if (!origin) return;
+  await nextTick();
+  if (!origin.isConnected && document.activeElement === document.body) {
+    pageHeader.value?.focusHeading();
+  }
+}
+
+async function refreshOwnership(origin?: Element) {
+  void eventsPoll.refresh();
+  void briefPoll.refresh();
+  await detail.refetch();
+  await restoreOwnershipFocus(origin);
+}
 const rcaIncident = ref<IncidentWithAlerts | null>(null);
 watch(
   incident,
@@ -593,6 +758,7 @@ const retry = () => {
   void eventsPoll.refresh();
   void briefPoll.refresh();
   void recoveryPoll.refresh();
+  if (responses.isError.value) void responses.refetch();
 };
 const respond = () => {
   if (state.value.view !== "respond") void setIncidentView(router, "respond");
@@ -851,6 +1017,34 @@ const showAll = computed(() => visitLayout.value !== undefined);
 const changedWasLine = ref<boolean>();
 const initialChanges = shallowRef<Set<string>>();
 
+const phoneStartedMeta = computed(() => {
+  const source = startedSource.value;
+  const title = source?.title;
+  if (!title || !startedBadge.value || source?.kind === "panel") return startedBadge.value;
+  return t("alerts.incidents.v2.respond.join", { first: startedBadge.value, second: title });
+});
+const phoneImpactMeta = computed(
+  () => impactLenses.value.find((item) => item.value === lens.value)?.label,
+);
+
+const ownerBlockProps = computed(() => ({
+  org: org.value,
+  phone: phone.value,
+  incident: incident.value,
+  brief: brief.data.value,
+  events: events.data.value,
+  responses: responses.data.value,
+  viewer: viewer.value.id,
+  canEdit: canEditOwner.value,
+  now: now.value,
+  timezone: timezone.value,
+  loading: detail.isPending.value,
+  error: detail.isError.value,
+  onCallLoading: briefLoading.value || responses.isLoading.value,
+  onCallError: briefError.value || responses.isError.value,
+  progress: escalations.data.value,
+}));
+
 const viewer = computed<RespondInput["viewer"]>(() => {
   const email: string | undefined = store.state.userInfo?.email;
   let role: RespondInput["viewer"]["role"] = "other";
@@ -1048,8 +1242,10 @@ const target = computed(() => {
     },
     { arm },
   );
-  layoutResult.panels.recovery.state = "footer";
-  layoutResult.panels.recovery.held = false;
+  if (!phone.value) {
+    layoutResult.panels.recovery.state = "footer";
+    layoutResult.panels.recovery.held = false;
+  }
   const options = rankedOptions.value;
   layoutResult.nextOptions = options.length ? options : undefined;
   layoutResult.structural.nextOptions = true;
@@ -1210,14 +1406,15 @@ function resetView() {
 }
 
 const update = useMutation(() => updateIncidentMutation(org.value));
-async function save(updates: { title?: string; severity?: Incident["severity"] }) {
+async function save(updates: IncidentUpdate) {
   if (update.isPending.value) return;
   try {
     await update.mutateAsync({ id: id.value, updates });
   } catch {
-    const failure = updates.title
-      ? "alerts.incidents.titleUpdateFailed"
-      : "alerts.incidents.severityUpdateFailed";
+    const failure =
+      "title" in updates
+        ? "alerts.incidents.titleUpdateFailed"
+        : "alerts.incidents.severityUpdateFailed";
     toast({ variant: "error", message: t(failure) });
   }
 }
@@ -1227,6 +1424,4 @@ const rename = (title: string) => {
 const changeSeverity = (severity: Incident["severity"]) => {
   if (severity !== incident.value?.severity) void save({ severity });
 };
-
-onMounted(() => analytics.track("incident_v2_opened"));
 </script>

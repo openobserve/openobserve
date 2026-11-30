@@ -16,6 +16,6 @@
 import type { Incident } from "@/services/incidents";
 
 // A single display rule keeps incident numbers consistent across surfaces (D77).
-export function incidentDisplayId(incident: Pick<Incident, "id">): string {
-  return incident.id;
+export function incidentDisplayId(incident: Pick<Incident, "id" | "number">): string {
+  return typeof incident.number !== "number" ? incident.id : `INC-${incident.number}`;
 }

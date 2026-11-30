@@ -63,7 +63,7 @@
           </p>
         </template>
         <template v-else>
-          <div v-if="impact.series?.length" class="mt-1 h-24 min-w-0">
+          <div v-if="impact.series?.length" ref="chartArea" class="mt-1 h-24 min-w-0">
             <ChartRenderer :data="{ options: chart }" :label="chartLabel" />
           </div>
           <p v-if="source" class="text-text-secondary text-xs">{{ source }}</p>
@@ -101,7 +101,8 @@
 
 <script setup lang="ts">
 import { useQuery } from "@tanstack/vue-query";
-import { computed, defineAsyncComponent } from "vue";
+import { computed, defineAsyncComponent, useTemplateRef } from "vue";
+import { useElementSize } from "@vueuse/core";
 import type { EChartsOption } from "echarts";
 import type {
   IncidentBrief,
@@ -223,6 +224,12 @@ const chartLabel = computed(() => {
   return raw(parts.join(". "));
 });
 
+const chartArea = useTemplateRef("chartArea");
+const { width: chartWidth } = useElementSize(chartArea);
+const chartGrid = { top: 20, right: 12, bottom: 20, left: 36 };
+const horizontalTickCount = computed(() =>
+  Math.max(1, Math.floor((chartWidth.value - chartGrid.left - chartGrid.right) / 64)),
+);
 const chart = computed<EChartsOption>(() => {
   const series = impact.value?.series ?? [];
   const colors = getComputedStyle(document.body);
@@ -246,11 +253,13 @@ const chart = computed<EChartsOption>(() => {
     animation: false,
     backgroundColor: "transparent",
     textStyle: { color: textColor },
-    grid: { top: 20, right: 12, bottom: 20, left: 36 },
+    grid: chartGrid,
     xAxis: {
       type: "time",
+      splitNumber: Math.min(6, horizontalTickCount.value),
       axisLabel: {
         color: textColor,
+        hideOverlap: true,
         formatter: (time: number) => respondTime(time * 1_000, props.timezone),
       },
       axisLine: { lineStyle: { color: borderColor } },

@@ -43,7 +43,7 @@ import i18n, {
 } from "@/locales";
 import enMessages from "@/locales/languages/en-US.json";
 import enSecurityMessages from "@/locales/languages/security/en-US.json";
-import entryMessages from "@/locales/languages/en-US.json?without=serviceVersions,autoresolve,starterPacks,aiToolset,aiMemory,alerts.incidents.v2";
+import entryMessages from "@/locales/languages/en-US.json?without=serviceVersions,autoresolve,starterPacks,aiToolset,aiMemory,alerts.incidents.v2,alerts.incidents.owner,alerts.incidents.list";
 
 const withNavigatorLanguage = (language: string, assertion: () => void) => {
   const descriptor = Object.getOwnPropertyDescriptor(navigator, "language");

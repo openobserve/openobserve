@@ -293,7 +293,8 @@ const hasError = computed(() => !!props.errorMessage);
 const isPlaceholder = computed(() => triggerLabel.value === placeholderText.value);
 
 const triggerClasses = computed(() => [
-  "flex items-center gap-2 w-full min-h-10 px-3 rounded-default border text-sm transition-[color,background-color,border-color,box-shadow] duration-150 outline-none ring-offset-1 ring-offset-surface-base focus-visible:ring-2 focus-visible:ring-datepicker-focus-ring bg-datepicker-bg",
+  "flex items-center gap-2 w-full rounded-default border transition-[color,background-color,border-color,box-shadow] duration-150 outline-none ring-offset-1 ring-offset-surface-base focus-visible:ring-2 focus-visible:ring-datepicker-focus-ring bg-datepicker-bg",
+  props.size === "xs" ? "h-7 px-2.5 text-xs" : "min-h-10 px-3 text-sm",
   hasError.value
     ? "border-datepicker-error-border"
     : "border-datepicker-border hover:border-datepicker-hover-border",

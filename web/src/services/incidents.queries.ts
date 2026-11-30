@@ -20,6 +20,8 @@ import incidents, {
   type IncidentEvent,
   type IncidentListParams,
   type IncidentRecoveryChecks,
+  type IncidentUpdate,
+  type ProblemAckRequest,
 } from "./incidents";
 import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert";
 import { incidentKeys } from "./incidents.querykeys";
@@ -196,7 +198,14 @@ export const updateIncidentStatusMutation = (org: string) =>
 
 export const updateIncidentMutation = (org: string) =>
   mutationOptions({
-    mutationFn: (vars: { id: string; updates: { title?: string; severity?: string } }) =>
+    mutationFn: (vars: { id: string; updates: IncidentUpdate }) =>
       incidents.updateIncident(org, vars.id, vars.updates),
     meta: { invalidates: [incidentKeys.all(org)], silentError: true },
+  });
+
+export const takeIncidentOwnershipMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: ({ id, body }: { id: string; body: ProblemAckRequest }) =>
+      incidents.acknowledge(org, id, body),
+    meta: { invalidates: oneAckScopes(org), silentError: true },
   });

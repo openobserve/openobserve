@@ -111,6 +111,20 @@ describe("incidents service", () => {
       expect(res.data.status).toBe("acknowledged");
     });
 
+    it("sends the optional ownership body and reads the committed lead from the same response", async () => {
+      const body = { assign_self: true, expected_holder: null, expected_lead: null };
+      const ack = { changed: true, acked: "me@example.com", assigned_to: "me@example.com" };
+      mockHttp.post.mockResolvedValue({ data: ack });
+      const result = await incidents.acknowledge("test-org", "incident-123", body);
+      expect(mockHttp.post).toHaveBeenCalledWith(
+        "/api/v2/test-org/alerts/incidents/incident-123/acknowledge",
+        body,
+        { skipAccessToast: true },
+      );
+      expect(mockHttp.get).not.toHaveBeenCalled();
+      expect(result.ack).toEqual(ack);
+    });
+
     it("reports a successful acknowledge even when reading the incident back fails", async () => {
       const ack = { changed: true, acks: [], other_groups_unacked: 0 };
       mockHttp.post.mockResolvedValue({ data: ack });

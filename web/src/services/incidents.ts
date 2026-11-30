@@ -38,6 +38,7 @@ import { correlationDisplayProps, type ServiceDisplayFields } from "@/types/serv
 // Types matching backend API responses
 export interface Incident {
   id: string;
+  number?: number;
   org_id: string;
   status: "open" | "acknowledged" | "resolved";
   phase: "open" | "mitigated" | "resolved" | "merged_away";
@@ -64,6 +65,8 @@ export interface Incident {
   alert_count: number;
   title?: string;
   assigned_to?: string;
+  owner_team_id?: string | null;
+  comms_owner?: string | null;
   acknowledged_by?: string;
   acknowledged_at?: number;
   created_at: number;
@@ -105,7 +108,13 @@ export interface IncidentBrief {
   };
   declared_no_alert?: boolean;
   owner?: { lead?: string; comms?: string };
-  responders?: { responder?: string }[];
+  responders?: {
+    responder?: string;
+    responder_name?: string;
+    team_id?: string;
+    team_name?: string;
+    ack_state: "triggered" | "triaged" | "acknowledged" | "resolved";
+  }[];
 }
 
 export type IncidentImpactSource =
@@ -894,6 +903,7 @@ export interface IncidentListParams {
   status?: string;
   severity?: string[];
   assignedTo?: "me";
+  ownerTeam?: string;
   service?: string;
   q?: string;
   /** Bounds on `first_alert_at`, in microseconds. */
@@ -915,6 +925,25 @@ export const cursorSort = (cursor: string): string | undefined => {
     return undefined;
   }
 };
+
+export interface ProblemAckRequest {
+  assign_self?: boolean;
+  take_over?: boolean;
+  expected_holder?: string | null;
+  expected_lead?: string | null;
+}
+
+export interface IncidentAckState {
+  acked: string | null;
+  assigned_to: string | null;
+}
+
+export type IncidentUpdate =
+  | { title: string }
+  | { severity: string }
+  | { assigned_to: string }
+  | { owner_team_id: string | null }
+  | { comms_owner: string };
 
 export interface IncidentStats {
   total_incidents: number;
@@ -1030,6 +1059,7 @@ const incidents = {
       ["status", params.status],
       ["severity", params.severity?.join(",") || undefined],
       ["assigned_to", params.assignedTo],
+      ["owner_team", params.ownerTeam],
       ["service", params.service],
       ["q", params.q],
       ["start_time", params.startTime],
@@ -1065,11 +1095,16 @@ const incidents = {
     );
   },
 
-  /** Acknowledges the incident, its alerts and its pages, then reads it back. */
-  acknowledge: async (org_identifier: string, incident_id: string) => {
-    const ack = await http().post<AckAlertResponse>(
-      `/api/v2/${org_identifier}/alerts/incidents/${encodeURIComponent(incident_id)}/acknowledge`,
-    );
+  acknowledge: async (org_identifier: string, incident_id: string, body?: ProblemAckRequest) => {
+    const url = `/api/v2/${org_identifier}/alerts/incidents/${encodeURIComponent(incident_id)}/acknowledge`;
+    const client = http();
+    if (body) {
+      const ack = await client.post<AckAlertResponse & IncidentAckState>(url, body, {
+        skipAccessToast: true,
+      });
+      return { data: undefined, ack: ack.data };
+    }
+    const ack = await client.post<AckAlertResponse & Partial<IncidentAckState>>(url);
     return { ...(await readBack(org_identifier, incident_id)), ack: ack.data };
   },
 
@@ -1102,11 +1137,7 @@ const incidents = {
   /**
    * Update incident details (title, severity, etc.)
    */
-  updateIncident: (
-    org_identifier: string,
-    incident_id: string,
-    updates: { title?: string; severity?: string; assigned_to?: string },
-  ) => {
+  updateIncident: (org_identifier: string, incident_id: string, updates: IncidentUpdate) => {
     return http()
       .patch<Incident | UpdateSeverityResponse>(
         `/api/v2/${org_identifier}/alerts/incidents/${incident_id}/update`,
@@ -1114,8 +1145,8 @@ const incidents = {
       )
       .then((res) => {
         analytics.track("incident_updated", {
-          severity_changed: updates.severity !== undefined,
-          title_changed: updates.title !== undefined,
+          severity_changed: "severity" in updates,
+          title_changed: "title" in updates,
         });
         return res;
       });
