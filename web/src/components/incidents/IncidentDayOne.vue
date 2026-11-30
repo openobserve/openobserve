@@ -36,7 +36,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <section
           id="incident-setup"
           aria-labelledby="incident-setup-heading"
-          class="border-border-default bg-surface-base dark:bg-surface-panel w-full max-w-150 rounded-xl border px-4.5 pt-3.5 pb-1 text-start"
+          class="border-border-default bg-surface-base dark:bg-surface-panel rounded-surface w-full max-w-150 border px-4.5 pt-3.5 pb-1 text-start"
           data-test="incident-day-one-setup"
         >
           <div class="mb-2.5 flex items-start justify-between gap-2">
@@ -55,7 +55,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="border-border-subtle flex min-h-15 flex-wrap items-center gap-x-3 gap-y-1 border-t py-3"
           >
             <span
-              class="text-text-secondary bg-surface-subtle inline-flex size-8 items-center justify-center rounded-lg"
+              class="text-text-secondary bg-surface-subtle rounded-default inline-flex size-8 items-center justify-center"
               aria-hidden="true"
             >
               <OIcon :name="step.icon" size="md" />

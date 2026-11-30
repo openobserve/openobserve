@@ -26,7 +26,7 @@ import IncidentPageHeader from "./IncidentPageHeader.vue";
 import { incidentLayoutKey, saveIncidentLayout } from "./incidentLayout";
 
 vi.mock("@/services/incidents", () => ({
-  default: { get: vi.fn(), getEvents: vi.fn(), getBrief: vi.fn() },
+  default: { get: vi.fn(), getEvents: vi.fn(), getBrief: vi.fn(), getContexts: vi.fn() },
 }));
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 
@@ -48,6 +48,7 @@ const incident: IncidentWithAlerts = {
 };
 
 async function mountPage(id: string) {
+  vi.mocked(incidents.getContexts).mockResolvedValue(axiosReply([]));
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: "/incidents/:id", component: IncidentPage }],
@@ -124,13 +125,23 @@ it("retries a failed header refresh on later event 304s before advancing Updated
     expect(changed.get("button").attributes("aria-description")).toBe("Kept for this incident");
     expect(wrapper.find('[data-respond-panel="similar"]').exists()).toBe(false);
 
+    const cause = wrapper.get('[data-respond-panel="cause"]');
+    const causeToggle = cause.get("[data-respond-toggle]");
+    expect(causeToggle.attributes("aria-expanded")).toBe("false");
+    expect(cause.text()).toMatch(/Cause\s*Not running/);
+    await causeToggle.trigger("click");
+    expect(causeToggle.attributes("aria-expanded")).toBe("true");
+    expect(cause.get('[data-test="incident-cause-card"]').isVisible()).toBe(true);
+
     const recovery = wrapper.get('[data-respond-panel="recovery"]');
     header.vm.$emit("show-all");
     await nextTick();
-    expect(recovery.get("button").attributes("aria-expanded")).toBe("true");
+    expect(header.props("respondLayout")?.panels.recovery.state).toBe("footer");
+    expect(recovery.find("[data-respond-toggle]").exists()).toBe(false);
+    expect(changed.get("button").attributes("aria-expanded")).toBe("true");
     header.vm.$emit("reset-view");
     await nextTick();
-    expect(recovery.get("button").attributes("aria-expanded")).toBe("false");
+    expect(header.props("respondLayout")?.panels.recovery.state).toBe("footer");
     expect(changed.get("button").attributes("aria-expanded")).toBe("false");
 
     await vi.advanceTimersByTimeAsync(2 * interval);
@@ -184,11 +195,11 @@ it.each(["no_data", "error"] as const)(
       );
       await vi.advanceTimersByTimeAsync(1);
       const impact = wrapper.get('[data-respond-panel="impact"]');
-      expect(impact.text()).toContain("Not measured: data missing");
-      expect(impact.classes()).toContain("border-badge-warning-soft-text");
-      expect(wrapper.get('[data-respond-panel="started"] button').attributes("aria-expanded")).toBe(
-        "true",
+      expect(impact.text()).toContain(
+        availability === "no_data" ? "Not measured: data missing" : "Could not load",
       );
+      expect(impact.classes()).toContain("border-badge-warning-soft-text");
+      expect(wrapper.find('[data-respond-panel="started"]').exists()).toBe(false);
       expect(changed.get("button").attributes("aria-expanded")).toBe("false");
       expect(header.props("pendingCount")).toBe(0);
 

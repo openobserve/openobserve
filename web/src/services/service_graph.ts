@@ -32,6 +32,17 @@ export interface EdgeTrendParams {
   stream_name?: string;
 }
 
+interface EdgeHistoryResponse {
+  data_points: {
+    timestamp: number;
+    p50_latency_ns: number;
+    p95_latency_ns: number;
+    p99_latency_ns: number;
+    total_requests: number;
+    failed_requests: number;
+  }[];
+}
+
 const serviceGraphService = {
   /**
    * Get current service graph topology in JSON format
@@ -39,7 +50,7 @@ const serviceGraphService = {
    * @param orgId - Organization ID
    * @param options - Optional parameters (streamName, startTime, endTime)
    */
-  getCurrentTopology: (orgId: string, options?: ServiceGraphParams) => {
+  getCurrentTopology: (orgId: string, options?: ServiceGraphParams, signal?: AbortSignal) => {
     const params: Record<string, string | number> = {};
 
     if (options?.streamName && options.streamName !== "all") {
@@ -65,6 +76,7 @@ const serviceGraphService = {
 
     return http().get(`/api/${orgId}/traces/service_graph/topology/current`, {
       params,
+      ...(signal ? { signal } : {}),
     });
   },
 
@@ -72,7 +84,7 @@ const serviceGraphService = {
    * Get latency trend for a specific edge (client → server).
    * Returns raw time-series data points plus weighted-average baselines.
    */
-  getEdgeHistory: (orgId: string, options: EdgeTrendParams) => {
+  getEdgeHistory: (orgId: string, options: EdgeTrendParams, signal?: AbortSignal) => {
     const params: Record<string, string | number> = {};
     if (options.client_service) params.client_service = options.client_service;
     if (options.server_service) params.server_service = options.server_service;
@@ -81,8 +93,9 @@ const serviceGraphService = {
     if (options.stream_name && options.stream_name !== "all") {
       params.stream_name = options.stream_name;
     }
-    return http().get(`/api/${orgId}/traces/service_graph/edge/history`, {
+    return http().get<EdgeHistoryResponse>(`/api/${orgId}/traces/service_graph/edge/history`, {
       params,
+      ...(signal ? { signal } : {}),
     });
   },
 };

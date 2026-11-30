@@ -140,7 +140,7 @@ export function evaluate(input: RespondInput, options?: { arm?: RespondArm }): R
       scopeRows: true,
       hideCauseLead: true,
       stakeholderUpdate: true,
-      rollbackConfirmation: true,
+      rollbackConfirmations: true,
       retract: true,
       phase: false,
       statusLine: false,
@@ -155,7 +155,7 @@ export function evaluate(input: RespondInput, options?: { arm?: RespondArm }): R
 
   layout.panels.changed.summary = changeSummary(input.brief);
   for (const rule of RULES) rule(input, layout);
-  if (options?.arm === "static") disableFolds(layout);
+  if (options?.arm === "static") disableFolds(layout, input.incident.causeOff);
   applyOverrides(input, layout);
   showDeterioration(input, layout);
   const { foldReasons: _foldReasons, ...result } = layout;
@@ -189,16 +189,19 @@ function foldPanel(layout: RuleLayout, panel: RespondPanel, reason: RespondMessa
   layout.foldReasons.add(reason);
 }
 
-function r0StartedHere({ incident, brief }: RespondInput, layout: RespondLayout) {
-  const source = incident.startedFrom ?? (brief?.declaredNoAlert ? "declared" : undefined);
-  if (source) setPanel(layout, "started", source === "declared" ? "expanded" : "line");
+function r0StartedHere({ incident, startedSummary }: RespondInput, layout: RespondLayout) {
+  const source = incident.startedFrom;
+  if (!source) return;
+  setPanel(layout, "started", source === "declared" ? "expanded" : "line");
+  layout.panels.started.summary = startedSummary;
 }
 
-function r1ChooseAFix({ incident }: RespondInput, layout: RespondLayout) {
+function r1ChooseAFix({ incident, defaultRecoveryCondition }: RespondInput, layout: RespondLayout) {
   if (incident.phase !== "open" || incident.fixApplied) return;
   setPanel(layout, "changed", "expanded");
   setPanel(layout, "next", "expanded");
   setPanel(layout, "recovery", "footer");
+  layout.panels.recovery.summary = defaultRecoveryCondition;
 }
 
 function r2NoChanges({ brief }: RespondInput, layout: RuleLayout) {
@@ -327,8 +330,9 @@ function r11RecoveryPerScope({ incident }: RespondInput, layout: RespondLayout) 
   if (incident.scopes !== undefined && incident.scopes >= 2) layout.scopeRows = incident.scopes;
 }
 
-function r12FixedCause(_input: RespondInput, layout: RespondLayout) {
-  setPanel(layout, "cause", "fixed");
+function r12Cause({ incident }: RespondInput, layout: RespondLayout) {
+  setPanel(layout, "cause", incident.causeOff ? "line" : "fixed");
+  if (incident.causeOff) layout.panels.cause.summary = respondMessage("cause.state.off");
 }
 
 function r13Mitigated({ incident, timeline }: RespondInput, layout: RespondLayout) {
@@ -431,39 +435,63 @@ function r21DeclaredNoAlert({ brief }: RespondInput, layout: RespondLayout) {
   layout.panels.alerts.summary = respondMessage("summary.noAlerts");
 }
 
-function r22ObservedRollback({ brief, incident, timeline }: RespondInput, layout: RespondLayout) {
+function r22ObservedRollback(
+  { brief, incident, timeline, optionTargets }: RespondInput,
+  layout: RespondLayout,
+) {
+  if (!optionTargets?.length) return;
+  const observations = [
+    ...observedRollbacks(brief),
+    ...(brief?.rollbackObserved ? [brief.rollbackObserved] : []),
+  ].sort((a, b) => b.at - a.at);
+  let newest: number | undefined;
+  const confirmations: NonNullable<RespondLayout["rollbackConfirmations"]>[number][] = [];
+  for (const option of optionTargets) {
+    const observed = observations.find(
+      (item) =>
+        option.service === item.target &&
+        option.ref === item.ref &&
+        option.env === item.env &&
+        option.region === item.region,
+    );
+    if (!observed) continue;
+    const sameFix = Boolean(
+      incident.fixApplied &&
+      timeline?.appliedTarget === observed.target &&
+      (!timeline.appliedRef || timeline.appliedRef === observed.ref),
+    );
+    if (!sameFix) newest = Math.max(newest ?? observed.at, observed.at);
+    confirmations.push({
+      at: observed.at,
+      target: observed.target,
+      ref: observed.ref,
+      optionKey: option.key,
+      restartCheck:
+        sameFix && (timeline?.appliedAt === undefined || observed.at > timeline.appliedAt),
+    });
+  }
+  if (!confirmations.length) return;
+  layout.rollbackConfirmations = confirmations;
   if (layout.phase === "resolved") return;
-  const observed = brief?.rollbackObserved ?? observedRollback(brief);
-  if (!observed) return;
-  const sameFix =
-    incident.fixApplied &&
-    timeline?.appliedTarget === observed.target &&
-    (!observed.ref || !timeline.appliedRef || timeline.appliedRef === observed.ref);
-  const appliedAt = timeline?.appliedAt;
-  if (sameFix && appliedAt !== undefined && observed.at <= appliedAt) return;
-  const restartCheck = Boolean(sameFix);
-  layout.rollbackConfirmation = { ...observed, restartCheck };
   if (
-    !restartCheck &&
+    newest !== undefined &&
     currentFailure(incident) === undefined &&
     incident.relapsedAt === undefined
   ) {
-    layout.panels.next.reason = respondMessage("why.rollbackObserved", {
-      times: { time: observed.at },
-    });
+    layout.panels.next.reason = respondMessage("why.rollbackObserved", { times: { time: newest } });
   }
   layout.retract = undefined;
 }
 
-function observedRollback(brief: RespondInput["brief"]) {
-  if (!brief?.changes || brief.onsetAt === undefined) return;
+function observedRollbacks(brief: RespondInput["brief"]) {
+  if (!brief?.changes || brief.onsetAt === undefined) return [];
   const onset = brief.onsetAt;
   const rollouts = brief.changes.filter(
     (row) => row.kind === "deploy" || row.kind === "rollback" || row.kind === "redeploy",
   );
-  let observed: RespondChangeRow | undefined;
+  const observed: RespondChangeRow[] = [];
   for (const row of rollouts) {
-    if (!row.ref || row.atUs <= onset || (observed && row.atUs <= observed.atUs)) continue;
+    if (!row.ref || row.atUs <= onset) continue;
     const sameTarget = (other: RespondChangeRow) =>
       other.service === row.service && other.env === row.env && other.region === row.region;
     if (rollouts.some((other) => other.atUs > row.atUs && sameTarget(other))) continue;
@@ -478,11 +506,16 @@ function observedRollback(brief: RespondInput["brief"]) {
             other.fromRef === row.ref,
         ))
     ) {
-      observed = row;
+      observed.push(row);
     }
   }
-  if (observed) return { at: observed.atUs, target: observed.service, ref: observed.ref };
-  return undefined;
+  return observed.map((row) => ({
+    at: row.atUs,
+    target: row.service,
+    ref: row.ref,
+    env: row.env,
+    region: row.region,
+  }));
 }
 
 const RULES = [
@@ -498,7 +531,7 @@ const RULES = [
   r9Dependency,
   r10MissingData,
   r11RecoveryPerScope,
-  r12FixedCause,
+  r12Cause,
   r13Mitigated,
   r14Resolved,
   r15Duplicates,
@@ -511,10 +544,12 @@ const RULES = [
   r22ObservedRollback,
 ] as const;
 
-function disableFolds({ panels, foldReasons }: RuleLayout) {
+function disableFolds({ panels, foldReasons }: RuleLayout, causeOff = false) {
   for (const panel of PANELS) {
     const current = panels[panel];
-    if (panel === "started" || !isRespondLine(current.state)) continue;
+    if (panel === "started" || (panel === "cause" && causeOff) || !isRespondLine(current.state)) {
+      continue;
+    }
     current.state = "expanded";
     if (current.reason && foldReasons.has(current.reason)) current.reason = undefined;
   }
@@ -541,7 +576,7 @@ function showDeterioration(input: RespondInput, layout: RespondLayout) {
   const relapse = incident.relapsedAt;
   const { recovery } = layout.panels;
   const state = incident.recovery ?? "none";
-  recovery.summary = recoverySummary(incident);
+  recovery.summary = recoverySummary(incident) ?? recovery.summary;
 
   if (relapse !== undefined || failure !== undefined || state === "bad") {
     recovery.tone = "danger";

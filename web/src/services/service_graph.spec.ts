@@ -376,7 +376,7 @@ describe("service_graph service", () => {
             edges: [{ from: "svc-a", to: "svc-b" }],
           },
         })
-        .mockResolvedValueOnce({ data: { history: [{ ts: 1700000100 }] } });
+        .mockResolvedValueOnce({ data: { data_points: [{ timestamp: 1700000100 }] } });
 
       const topology = await serviceGraphService.getCurrentTopology("test-org", {
         startTime: 1700000000,
@@ -391,7 +391,7 @@ describe("service_graph service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledTimes(2);
       expect(topology.data.nodes).toHaveLength(2);
-      expect(edgeHistory.data.history).toHaveLength(1);
+      expect(edgeHistory.data.data_points).toHaveLength(1);
     });
   });
 });
