@@ -34,6 +34,8 @@ export type DraftPayload = Pick<
   unsent?: true;
   /** A queued message that a running answer did not read: the steers it carries. */
   steerIds?: string[];
+  /** The steer ledger only: messages posted into a running answer whose fate is not known yet. */
+  steering?: { id: string; text: string }[];
 };
 
 export interface DraftStoreOptions {
@@ -64,6 +66,11 @@ export const QUEUE_LIMIT = 5;
 /** The key a chat's queued message is stored under, beside the chat's own draft; the first keeps the one-message key. */
 export function queuedDraftSid(sid: Sid, index = 0): Sid {
   return index === 0 ? `${sid}:queued` : `${sid}:queued:${index}`;
+}
+
+/** The key of a chat's steer ledger: steer ids already queued, removed or let go, and those still in flight. */
+export function steerLedgerSid(sid: Sid): Sid {
+  return `${sid}:steers`;
 }
 
 /** Every key a chat's queue may be stored under, one per place in it. */
@@ -182,6 +189,13 @@ function toPayload(draft: DraftPayload): DraftPayload {
     ...(draft.unsent === true && { unsent: true }),
     ...(Array.isArray(draft.steerIds) &&
       draft.steerIds.length > 0 && { steerIds: draft.steerIds.map(String) }),
+    ...(Array.isArray(draft.steering) &&
+      draft.steering.length > 0 && {
+        steering: draft.steering.map((steer) => ({
+          id: String(steer?.id ?? ""),
+          text: String(steer?.text ?? ""),
+        })),
+      }),
   };
 }
 
@@ -191,6 +205,8 @@ function isEmpty(draft: DraftPayload): boolean {
     draft.chips.length === 0 &&
     !draft.timeOverride &&
     draft.removedPageKeys.length === 0 &&
-    !draft.imageCount
+    !draft.imageCount &&
+    !draft.steerIds?.length &&
+    !draft.steering?.length
   );
 }

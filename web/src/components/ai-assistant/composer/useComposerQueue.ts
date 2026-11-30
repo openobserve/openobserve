@@ -28,6 +28,7 @@ import {
   QUEUE_LIMIT,
   isRunning,
   queuedDraftSids,
+  steerLedgerSid,
   useAssistantStore,
   type ComposerSnapshot,
   type ComposerState,
@@ -50,8 +51,11 @@ let drain: { store: QueueStore; scope: EffectScope } | null = null;
 // Messages this tab posted into a running answer, by steer id, until the answer settles them.
 const steersInFlight = new Map<string, { sid: Sid; snapshot: ComposerSnapshot }>();
 
-// Steer ids this tab already queued or let go, so a replayed `unread` queues each once.
-const settledSteers = new Set<string>();
+// Per chat, the steer ids this tab already queued, removed or let go, so a replayed `unread` queues each once.
+const settledSteers = new Map<Sid, Set<string>>();
+
+// The ledger keeps this many settled ids per chat; older ones belong to answers long gone.
+const SETTLED_KEPT = 50;
 
 // Posts still waiting for their steer id, per chat; until they answer, an unread steer may be theirs.
 const steersPosting = reactive(new Map<Sid, number>());
@@ -68,6 +72,14 @@ export interface QueuedMessage {
 }
 
 export type EnqueueResult = "queued" | "empty" | "full" | "too_long";
+
+const STEER_ID_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+/** A steer id (`stg_` + 27 alphanumerics), made when the user sends, so every copy of the message shares it. */
+export function newSteerId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(27));
+  return `stg_${Array.from(bytes, (byte) => STEER_ID_ALPHABET[byte % STEER_ID_ALPHABET.length]).join("")}`;
+}
 
 export interface ComposerQueueOptions {
   sid(): Sid | null;
@@ -87,7 +99,7 @@ type QueueComposer = Pick<
 type StoredQueue = Pick<
   ComposerState,
   "text" | "chips" | "timeOverride" | "removedPageKeys" | "homeStarter"
-> & { steerIds?: string[] };
+> & { steerIds?: string[]; steering?: { id: string; text: string }[] };
 
 type SteerState = "sent" | "read" | "unread" | "pending";
 
@@ -154,6 +166,7 @@ export function queueFirst(
   held: boolean,
   steerId?: string,
 ): void {
+  if (steerId) settle(sid, steerId);
   const item: QueuedMessage = {
     text: snapshot.text,
     at: Date.now(),
@@ -179,16 +192,23 @@ export function queueFirst(
   ]);
 }
 
-/** Posts a message into a running answer, then watches it until a step reads it or the answer ends. */
+/** Posts a message into a running answer, then watches it until a step reads it or the answer ends.
+ * Kept in the ledger from before the post, so a reload or a lost reply never loses the text. */
 export async function postSteer(
   sid: Sid,
+  steerId: string,
   snapshot: ComposerSnapshot,
-  post: () => Promise<{ steer_id: string }>,
+  post: () => Promise<unknown>,
 ): Promise<void> {
   steersPosting.set(sid, (steersPosting.get(sid) ?? 0) + 1);
+  steersInFlight.set(steerId, { sid, snapshot });
+  writeLedger(sid);
   try {
-    const { steer_id } = await post();
-    steersInFlight.set(steer_id, { sid, snapshot });
+    await post();
+  } catch (error) {
+    steersInFlight.delete(steerId);
+    writeLedger(sid);
+    throw error;
   } finally {
     const left = (steersPosting.get(sid) ?? 1) - 1;
     if (left > 0) steersPosting.set(sid, left);
@@ -268,7 +288,9 @@ export function useComposerQueue(options: ComposerQueueOptions): ComposerQueue {
 
   function remove(index: number): void {
     const sid = options.sid();
-    if (!sid || !queuedOf(sid)[index]) return;
+    const item = sid ? queuedOf(sid)[index] : undefined;
+    if (!sid || !item) return;
+    item.steerIds?.forEach((steerId) => settle(sid, steerId));
     putQueued(
       sid,
       queuedOf(sid).filter((_, at) => at !== index),
@@ -343,19 +365,30 @@ function drainOne(store: QueueStore, sid: Sid): void {
   );
 }
 
-// One message: the texts joined by a blank line, with every item's chips and the first time window set.
+// One message: the texts joined by a blank line, every item's chips and the first item's time window (D1).
 function joined(items: QueuedMessage[]): ComposerSnapshot {
   const [first] = items;
   const chips = new Map<string, ComposerSnapshot["chips"][number]>();
   for (const item of items) for (const chip of item.snapshot.chips) chips.set(chip.id, chip);
   const removed = new Set(items.flatMap((item) => item.snapshot.removedPageKeys ?? []));
+  // Each part names its steer, so the server drops a copy of one that already reached the agent.
+  const queuedParts = items.flatMap(
+    (item) =>
+      item.snapshot.queuedParts ?? [
+        {
+          text: item.snapshot.text.trim(),
+          ...(item.steerIds?.length === 1 && { steerId: item.steerIds[0] }),
+        },
+      ],
+  );
   return {
     ...first!.snapshot,
     text: items.map((item) => item.snapshot.text.trim()).join("\n\n"),
     chips: [...chips.values()],
     images: items.flatMap((item) => item.snapshot.images),
-    timeOverride: items.find((item) => item.snapshot.timeOverride)?.snapshot.timeOverride ?? null,
+    timeOverride: first!.snapshot.timeOverride,
     removedPageKeys: [...removed],
+    ...(queuedParts.some((part) => part.steerId) && { queuedParts }),
   };
 }
 
@@ -416,10 +449,50 @@ function writeStored(sid: Sid, items: QueuedMessage[]): void {
   });
 }
 
+// The chat's settled steer ids and the messages still in flight, kept across a reload of this tab.
+function writeLedger(sid: Sid): void {
+  const store = drain?.store;
+  const session = store?.state.sessions[sid];
+  if (!store || !session?.userOrgKey || session.record?.ephemeral) return;
+  const steering = [...steersInFlight]
+    .filter(([, entry]) => entry.sid === sid)
+    .map(([id, entry]) => ({ id, text: entry.snapshot.text }));
+  store.drafts.schedule(session.userOrgKey, steerLedgerSid(sid), {
+    text: "",
+    chips: [],
+    timeOverride: null,
+    removedPageKeys: [],
+    steerIds: [...(settledSteers.get(sid) ?? [])].slice(-SETTLED_KEPT),
+    ...(steering.length && { steering }),
+  });
+}
+
+function settle(sid: Sid, steerId: string): void {
+  const ids = settledSteers.get(sid) ?? new Set<string>();
+  ids.add(steerId);
+  settledSteers.set(sid, ids);
+  writeLedger(sid);
+}
+
+function settled(sid: Sid, steerId: string): boolean {
+  return !!settledSteers.get(sid)?.has(steerId);
+}
+
+// A message in flight when the tab reloaded has no known fate: it goes back to the queue, held.
+function restoreLedger(store: QueueStore, sid: Sid, userOrgKey: string): void {
+  if (settledSteers.has(sid)) return;
+  const ledger = store.drafts.read(userOrgKey, steerLedgerSid(sid));
+  settledSteers.set(sid, new Set(ledger?.steerIds ?? []));
+  for (const steer of ledger?.steering ?? [])
+    if (steer.text.trim() && !settled(sid, steer.id))
+      queueFirst(sid, textSnapshot(steer.text), true, steer.id);
+}
+
 // Messages queued before a reload are held: their answer is gone, so they wait for the user to send them.
 function restoreStored(store: QueueStore, sid: Sid): void {
   const session = store.state.sessions[sid];
-  if (queues.has(sid) || !session?.userOrgKey || session.record?.ephemeral) return;
+  if (!session?.userOrgKey || session.record?.ephemeral) return;
+  if (queues.has(sid)) return restoreLedger(store, sid, session.userOrgKey);
   const items: QueuedMessage[] = [];
   for (const key of queuedDraftSids(sid)) {
     const stored = store.drafts.read(session.userOrgKey, key);
@@ -442,6 +515,7 @@ function restoreStored(store: QueueStore, sid: Sid): void {
     });
   }
   if (items.length) queues.set(sid, items);
+  restoreLedger(store, sid, session.userOrgKey);
 }
 
 // What decides an in-flight or replayed steer: each chat's last steer states and whether its answer runs.
@@ -456,7 +530,8 @@ function steerWatchKey(store: QueueStore): string {
   return parts.join("|");
 }
 
-// A steer no step read goes first in the queue once; one read, pending or never heard of is let go.
+// A steer the agent read, or the session holds, is let go; any other goes first in the queue once its
+// answer ends, since the server drops a copy that already arrived. Read ones also leave the queue.
 function settleSteers(store: QueueStore): void {
   for (const [sid, session] of Object.entries(store.state.sessions)) {
     if (!session) continue;
@@ -464,21 +539,31 @@ function settleSteers(store: QueueStore): void {
     const steers = new Map(lastSteers(session).map((steer) => [steer.id, steer]));
     for (const steerId of inFlightOf(sid)) {
       const state = steers.get(steerId)?.state;
-      if (state !== "unread" && state !== "read" && state !== "pending" && !ended) continue;
+      const known = state === "read" || state === "pending";
+      if (!known && state !== "unread" && !ended) continue;
       const entry = steersInFlight.get(steerId)!;
       steersInFlight.delete(steerId);
-      settledSteers.add(steerId);
-      if (state === "unread") queueFirst(sid, entry.snapshot, ended, steerId);
+      if (known) settle(sid, steerId);
+      else queueFirst(sid, entry.snapshot, ended, steerId);
     }
+    dropArrived(sid, steers);
     // After a reload no tab holds it in flight; only the last answer's unread steers can still be queued.
     if (!ended || steersPosting.has(sid)) continue;
     const queued = new Set(queuedOf(sid).flatMap((item) => item.steerIds ?? []));
     for (const steer of steers.values()) {
-      if (steer.state !== "unread" || settledSteers.has(steer.id)) continue;
-      settledSteers.add(steer.id);
-      if (!queued.has(steer.id)) queueFirst(sid, textSnapshot(steer.text), true, steer.id);
+      if (steer.state !== "unread" || settled(sid, steer.id)) continue;
+      if (queued.has(steer.id)) settle(sid, steer.id);
+      else queueFirst(sid, textSnapshot(steer.text), true, steer.id);
     }
   }
+}
+
+// A queued copy of a steer the agent read after all is no longer needed.
+function dropArrived(sid: Sid, steers: Map<string, { state: SteerState }>): void {
+  const items = queuedOf(sid);
+  const arrived = (id: string) => ["read", "pending"].includes(steers.get(id)?.state ?? "");
+  const kept = items.filter((item) => !item.steerIds?.length || !item.steerIds.every(arrived));
+  if (kept.length !== items.length) putQueued(sid, kept);
 }
 
 function lastSteers(session: { messages?: QueueMessage[] }): {
@@ -529,6 +614,7 @@ function draftOf(snapshot: ComposerSnapshot): Partial<ComposerState> {
     timeOverride: snapshot.timeOverride ? { ...snapshot.timeOverride } : null,
     removedPageKeys: [...(snapshot.removedPageKeys ?? [])],
     homeStarter: snapshot.homeStarter,
+    queuedParts: snapshot.queuedParts,
     recallIndex: -1,
     recallDraft: null,
   };

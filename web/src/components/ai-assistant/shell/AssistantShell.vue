@@ -526,6 +526,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :opening="opening"
           :visible="visible"
           :access-lost="accessLost"
+          :approval-elsewhere="approvalElsewhere || !!history.elsewhere(activeSid)?.approval"
           :cooldown-reason="
             turnLock
               ? t(turnLockKey(turnLock))

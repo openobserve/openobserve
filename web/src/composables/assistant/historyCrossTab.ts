@@ -114,6 +114,8 @@ export function createHistoryCrossTab(ctx: HistoryCtx, records: HistoryRecords) 
     session.turn = { state: "responding.thinking" };
     session.turnMeta.ownedByThisTab = false;
     session.turnMeta.turnId = active.turnId;
+    // An id from a turn this tab ran earlier would name an answer that already ended.
+    session.turnMeta.serverTurnId = active.turnId ?? null;
     session.turnMeta.startedAt ??= deps.now();
     const view = {
       turnId: active.turnId,

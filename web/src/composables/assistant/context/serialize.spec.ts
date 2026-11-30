@@ -928,3 +928,35 @@ describe("Sent rows equal the wire", () => {
     scope.stop();
   });
 });
+
+describe("serialize: a drained queue's steer ids (F1 dedupe)", () => {
+  const parts = [
+    { text: "check the deploy", steerId: "stg_2QabcdefghijklmnopqrstuvWXY" },
+    { text: "why?" },
+  ];
+
+  it("names each part as o2-ai reads `context.queued_steers`", () => {
+    const text = "check the deploy\n\nwhy?";
+    const request = serialize(
+      session(),
+      snapshot({ text, queuedParts: parts }),
+      CLIENT,
+      turn(null),
+    );
+    expect(request.message.text).toBe(text);
+    expect(request.context.queued_steers).toEqual([
+      { text: "check the deploy", steer_id: "stg_2QabcdefghijklmnopqrstuvWXY" },
+      { text: "why?" },
+    ]);
+  });
+
+  it("leaves them out when the parts no longer start the message", () => {
+    const request = serialize(
+      session(),
+      snapshot({ text: "edited", queuedParts: parts }),
+      CLIENT,
+      turn(null),
+    );
+    expect(request.context.queued_steers).toBeUndefined();
+  });
+});

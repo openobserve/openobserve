@@ -19,6 +19,7 @@ import { uiIntlLocale } from "@/utils/formatters";
 
 import type {
   AssistantSession,
+  ComposerSnapshot,
   ComposerState,
   RequestBuilder,
   SendRequest,
@@ -100,6 +101,8 @@ export const serialize: RequestBuilder = (session, snapshot, client, turn) => {
   const incidentId =
     turn?.rcaChatMode && (turn.mode ?? "chat") === "chat" ? incidentIdOf(page, composer) : null;
   if (incidentId) context.incident_id = incidentId;
+  const queuedSteers = queuedSteersOf(snapshot, typedText);
+  if (queuedSteers) context.queued_steers = queuedSteers;
   const request: SendRequest = {
     org: session.org,
     sid: session.sid,
@@ -126,6 +129,19 @@ export const serialize: RequestBuilder = (session, snapshot, client, turn) => {
   // Without server persistence the server keeps no history, so the transcript still goes, text only (P-20).
   return { ...request, transcript: transcriptOf(session.messages, turn?.userIndex) } as SendRequest;
 };
+
+/** A drained queue's parts as the message starts with them, so the server can drop a steer it already delivered. */
+function queuedSteersOf(
+  snapshot: ComposerSnapshot,
+  typedText: string,
+): { text: string; steer_id?: string }[] | null {
+  const parts = snapshot.queuedParts?.map((part) => ({
+    text: neutralizeBlockSyntax(part.text.trim()),
+    ...(part.steerId && { steer_id: part.steerId }),
+  }));
+  if (!parts?.some((part) => part.steer_id)) return null;
+  return parts.map((part) => part.text).join("\n\n") === typedText ? parts : null;
+}
 
 /** The whitelist fields of `context` after removals and the time override; never `agent_type` (constraint 41). */
 export function wireContextOf(

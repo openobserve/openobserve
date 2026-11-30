@@ -683,13 +683,21 @@ describe("reduce: steer frames (F1)", () => {
     ]);
   });
 
-  it("a steer that may still reach the agent is pending, and so is one still sent at the end", () => {
+  it("a steer the session holds is pending; one still sent at the end has no fate, so it is unread", () => {
     const state = makeState();
     reduce(state, { type: "steer", steer_id: "stg_a", text: "a" }, live());
     reduce(state, { type: "steer", steer_id: "stg_b", text: "b" }, live());
     reduce(state, { type: "steer_unread", steer_ids: [], pending_ids: ["stg_a"] }, live());
     reduce(state, { type: "cancelled" }, live());
-    expect(steers(state).map((steer) => steer?.state)).toEqual(["pending", "pending"]);
+    expect(steers(state).map((steer) => steer?.state)).toEqual(["unread", "pending"]);
+  });
+
+  it("a replayed pending steer turns read when a later snapshot shows a step read it", () => {
+    const state = makeState();
+    reduce(state, { type: "steer", steer_id: "stg_a", text: "a" }, live());
+    reduce(state, { type: "steer_unread", steer_ids: [], pending_ids: ["stg_a"] }, live());
+    reduce(state, { type: "steer_read", steer_id: "stg_a" }, live());
+    expect(steers(state).map((steer) => steer?.state)).toEqual(["read"]);
   });
 
   it("marks the ones no step read, and never takes a read mark back", () => {
