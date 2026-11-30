@@ -18,9 +18,10 @@ use std::sync::{Arc, LazyLock as Lazy};
 use datafusion::{
     arrow::{
         array::{ArrayRef, AsArray, BooleanArray, StringArrayType},
+        compute::can_cast_types,
         datatypes::DataType,
     },
-    common::exec_err,
+    common::{exec_err, plan_err},
     error::{DataFusionError, Result},
     logical_expr::{
         ColumnarValue, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, Volatility,
@@ -30,7 +31,7 @@ use datafusion::{
 
 use crate::datafusion::udf::{
     MATCH_FIELD_IGNORE_CASE_UDF_NAME, MATCH_FIELD_UDF_NAME, STR_MATCH_UDF_IGNORE_CASE_NAME,
-    STR_MATCH_UDF_NAME, string_arg::coerce_string_params,
+    STR_MATCH_UDF_NAME,
 };
 
 /// Implementation of str_match
@@ -79,8 +80,30 @@ impl ScalarUDFImpl for StrMatchUdf {
         &self.signature
     }
 
+    // Keeps each string type so no column is cast; the needle is always a scalar.
     fn coerce_types(&self, arg_types: &[DataType]) -> Result<Vec<DataType>> {
-        coerce_string_params(self.name(), 2, arg_types)
+        let coerced = (arg_types.len() == 2)
+            .then(|| {
+                arg_types
+                    .iter()
+                    .map(|data_type| match data_type {
+                        DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => {
+                            Some(data_type.clone())
+                        }
+                        _ if can_cast_types(data_type, &DataType::Utf8) => Some(DataType::Utf8),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<_>>>()
+            })
+            .flatten();
+        match coerced {
+            Some(types) => Ok(types),
+            // The UI's function-argument hint matches this text.
+            None => plan_err!(
+                "Failed to coerce arguments to satisfy a call to '{}' function: got {arg_types:?}",
+                self.name()
+            ),
+        }
     }
 
     fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
@@ -164,7 +187,6 @@ mod tests {
             array::Int64Array,
             datatypes::{Field, Schema},
             record_batch::RecordBatch,
-            util::pretty::pretty_format_batches,
         },
         common::ScalarValue,
         datasource::MemTable,
@@ -282,24 +304,61 @@ mod tests {
         register_builtin_udfs(&ctx);
         let table = MemTable::try_new(schema, vec![vec![batch]]).unwrap();
         ctx.register_table("t", Arc::new(table)).unwrap();
+        let expected = BooleanArray::from(vec![Some(true), Some(false), None]);
         for expr in [
             "str_match({c}, 'world')",
             "str_match({c}, arrow_cast('world', 'Utf8View'))",
             "str_match_ignore_case({c}, 'HELLO')",
             "match_field({c}, 'world')",
         ] {
-            let sql = |column: &str| format!("SELECT {} AS r FROM t", expr.replace("{c}", column));
-            let expected = ctx.sql(&sql("s")).await.unwrap().collect().await.unwrap();
-            let expected = pretty_format_batches(&expected).unwrap().to_string();
             for column in ["s", "v", "l"] {
-                let df = ctx.sql(&sql(column)).await.unwrap();
+                let sql = format!("SELECT {} AS r FROM t", expr.replace("{c}", column));
+                let df = ctx.sql(&sql).await.unwrap();
                 let plan = df.clone().into_optimized_plan().unwrap();
                 let plan = plan.display_indent().to_string();
                 assert!(!plan.contains("CAST"), "{expr} on {column}\n{plan}");
-                let actual = df.collect().await.unwrap();
-                let actual = pretty_format_batches(&actual).unwrap().to_string();
-                assert_eq!(actual, expected, "{expr} on {column}");
+                let batches = df.collect().await.unwrap();
+                assert_eq!(batches.len(), 1, "{expr} on {column}");
+                assert_eq!(
+                    batches[0].column(0).as_boolean(),
+                    &expected,
+                    "{expr} on {column}"
+                );
             }
+        }
+    }
+
+    #[test]
+    fn test_str_match_coerce_types_keeps_each_string_type() {
+        use DataType::*;
+        let udf = StrMatchUdf::new(false);
+        assert_eq!(
+            udf.coerce_types(&[Utf8, Utf8View]).unwrap(),
+            [Utf8, Utf8View]
+        );
+        assert_eq!(
+            udf.coerce_types(&[LargeUtf8, Null]).unwrap(),
+            [LargeUtf8, Utf8]
+        );
+        assert_eq!(
+            udf.coerce_types(&[Int64, Utf8View]).unwrap(),
+            [Utf8, Utf8View]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_str_match_wrong_arguments_keep_the_ui_hint_text() {
+        let ctx = SessionContext::new();
+        register_builtin_udfs(&ctx);
+        for sql in [
+            "SELECT str_match('a')",
+            "SELECT str_match_ignore_case('a', 'b', 'c')",
+        ] {
+            let err = ctx.sql(sql).await.unwrap_err().to_string();
+            assert!(
+                err.contains("Failed to coerce arguments to satisfy a call to 'str_match"),
+                "{sql}: {err}"
+            );
         }
     }
 
