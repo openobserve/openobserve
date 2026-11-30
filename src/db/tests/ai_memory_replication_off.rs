@@ -27,6 +27,7 @@ async fn on_a_super_cluster_a_put_a_delete_and_a_resync_send_nothing() {
     // SAFETY: the only test of this binary, before anything reads the config.
     unsafe {
         std::env::set_var("O2_SUPER_CLUSTER_ENABLED", "true");
+        std::env::set_var("O2_SUPER_CLUSTER_GRPC_TOKEN", "test-token");
         std::env::set_var("ZO_NATS_ADDR", "127.0.0.1:1");
     }
     if config::get_config().common.meta_store != "sqlite" {
