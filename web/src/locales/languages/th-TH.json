@@ -983,10 +983,10 @@
     "copySuccess": "คัดลอกไปยังคลิปบอร์ดแล้ว",
     "copyError": "Failed to copy to clipboard",
     "copyToClipboard": "คัดลอกไปยังคลิปบอร์ด",
-    "includeSearchTerm": "Include Search Term",
     "addFieldToTable": "Add field to the table",
     "removeFieldFromTable": "Remove field from the table",
-    "excludeSearchTerm": "Exclude Search Term",
+    "include": "รวม",
+    "exclude": "ไม่รวม",
     "noOfRecords": "Number of events:",
     "attributes": "Attributes",
     "events": "Events",
@@ -1444,6 +1444,7 @@
     "selectOrganization": "Please select an organization"
   },
   "search": {
+    "valueTypesDiffer": "ประเภทข้อมูลในสตรีมที่เลือกไม่ตรงกัน จึงไม่สามารถกรองตามค่าได้",
     "queryFailed": "การค้นหาคิวรีล้มเหลว",
     "unknownError": "เกิดข้อผิดพลาดที่ไม่ทราบสาเหตุ",
     "selectedLabel": "เลือกแล้ว",
@@ -1451,9 +1452,10 @@
     "clearSelection": "ล้างรายการที่เลือก",
     "includeModeHint": "โหมดรวมเงื่อนไข (=)",
     "excludeModeHint": "โหมดแยกเงื่อนไข (≠)",
+    "groupFieldMatches": "{name} ({matched} จาก {total})",
     "fetchingValues": "กำลังดึงข้อมูลค่า...",
     "noDataInRangeHint": "ไม่มีข้อมูลในช่วงเวลาที่เลือก — ค่าที่แสดงมาจากตัวกรองที่ใช้งานอยู่",
-    "viewMoreValues": "ดูค่าเพิ่มเติม",
+    "loadingMoreValues": "กำลังโหลดเพิ่มเติม…",
     "aiModeIconAlt": "AI Mode",
     "firstPage": "หน้าแรก",
     "lastPage": "หน้าสุดท้าย",
@@ -1971,7 +1973,7 @@
     "startTimeGreaterThanEndTime": "Start time cannot be greater than end time",
     "unknownErrorOccurred": "Unknown error occurred",
     "aliasNotAllowed": "Alias '{alias}' is not allowed.",
-    "commonGroupFields": "Common Group Fields",
+    "commonGroupFields": "ฟิลด์ทั่วไป",
     "queryRangeHours": "{count} hour | {count} hours",
     "menuGroupAlerts": "Alerts",
     "runQueryPendingLabel": "Run query, changes not applied yet",
@@ -6510,7 +6512,6 @@
     "deleteStreamAssociationConfirm": "Are you sure you want to delete stream association?",
     "cancelConditionChangesConfirm": "Are you sure you want to cancel condition changes?",
     "cancelRoutingChangesConfirm": "Are you sure you want to cancel routing changes?",
-    "percentileMax": "Max",
     "invalidStartTime": "The selected start time is invalid. Please choose a valid time.",
     "invalidEndTime": "The selected end time is invalid. Please choose a valid time.",
     "updatePipelineStateError": "Error while updating pipeline state",
@@ -10434,11 +10435,15 @@
     }
   },
   "panel": {
+    "dragToAxis": "ลากไปยังแกน",
     "saveAndStay": "Save and keep editing",
     "addPivotShort": "+P",
     "addBreakdownShort": "+B",
     "addZAxisShort": "+Z",
     "addFilterShort": "+F",
+    "chipFullReason": "{target} เต็มแล้วสำหรับแผนภูมินี้",
+    "chipUnusedReason": "แผนภูมินี้ไม่ได้ใช้ {target}",
+    "chipFilterVrlReason": "ไม่สามารถกรองฟิลด์ฟังก์ชัน VRL ก่อนที่ฟังก์ชันจะทำงาน",
     "addLatitudeShort": "+Lat",
     "addLongitudeShort": "+Lng",
     "addWeightShort": "+W",
@@ -10537,11 +10542,47 @@
     "showChart": "แสดงแผนภูมิ",
     "dataViewEmpty": "ไม่มีแถวที่ส่งกลับมา",
     "dataViewCapped": "แสดง {shown} แถวแรกจากทั้งหมด {total} แถว",
+    "pointExplore": {
+      "viewLogs": "ดูล็อก",
+      "viewTraces": "ดูเทรซ",
+      "viewMetrics": "ดูเมทริกซ์",
+      "slice": "{start}–{end}",
+      "wholeRange": "ช่วงทั้งหมด {start}–{end}",
+      "detail": "{slice} · {filters}",
+      "withNote": "{detail} · {note}",
+      "seriesNotFiltered": "ซีรีส์ยังไม่ได้ถูกกรอง",
+      "panelFilterNotApplied": "ยังไม่ได้นำตัวกรองของพาเนลไปใช้",
+      "tracesForService": "เทรซสำหรับบริการ {service} · {slice}",
+      "metricsForService": "เมทริกซ์สำหรับบริการ {service} · {slice}",
+      "findingService": "กำลังค้นหาบริการสำหรับจุดนี้…"
+    },
+    "traceExplorer": {
+      "title": "ตัวสำรวจเทรซ",
+      "filter": "ตัวกรอง",
+      "openInTraces": "เปิดในเทรซ",
+      "noTraces": "ไม่มีเทรซในช่วงเวลาประเมินนี้",
+      "pageRange": "{from}–{to}",
+      "prevTrace": "เทรซก่อนหน้า",
+      "nextTrace": "เทรซถัดไป"
+    },
+    "metricsExplorer": {
+      "title": "ตัวสำรวจเมทริกซ์",
+      "openInMetrics": "เปิดในเมทริกซ์",
+      "openSample": "เปิดตัวอย่าง",
+      "prevSample": "ตัวอย่างก่อนหน้า",
+      "nextSample": "ตัวอย่างถัดไป",
+      "noSamples": "ไม่มีตัวอย่างที่ตรงกับตัวกรองนี้"
+    },
     "logExplorer": {
       "title": "Logs Explorer",
       "openInLogs": "Open in Logs",
       "invalidParams": "Invalid drilldown parameters",
       "noEvents": "No events match this filter",
+      "pagerCounting": "{start}-{end} จาก …",
+      "pagerRange": "{start}-{end}",
+      "pagerEmptyPage": "ไม่มีรายการในหน้านี้",
+      "searchFailed": "การค้นหาล้มเหลว",
+      "queryFailed": "ไม่สามารถเรียกใช้คิวรีได้",
       "filterHint": "Click to explore related logs",
       "timestamp": "Timestamp",
       "queryMode": "SQL",
@@ -10590,12 +10631,7 @@
         "contextHint": "Events near this timestamp",
         "contextTooltip": "Other events from this stream in the 3 minutes before and after this event — shows what else was happening at the same moment in time.",
         "contextEmpty": "No surrounding events found"
-      },
-      "pagerCounting": "{start}-{end} จาก …",
-      "pagerRange": "{start}-{end}",
-      "pagerEmptyPage": "ไม่มีรายการในหน้านี้",
-      "searchFailed": "การค้นหาล้มเหลว",
-      "queryFailed": "ไม่สามารถเรียกใช้คิวรีได้"
+      }
     },
     "addJoin": "Add Join",
     "removeJoin": "Remove Join",
@@ -10623,38 +10659,7 @@
     "wellSubgroup": "กลุ่มย่อย",
     "wellSize": "ขนาด",
     "wellCategory": "หมวดหมู่",
-    "value": "ค่า",
-    "pointExplore": {
-      "viewLogs": "ดูล็อก",
-      "viewTraces": "ดูเทรซ",
-      "viewMetrics": "ดูเมทริกซ์",
-      "slice": "{start}–{end}",
-      "wholeRange": "ช่วงทั้งหมด {start}–{end}",
-      "detail": "{slice} · {filters}",
-      "withNote": "{detail} · {note}",
-      "seriesNotFiltered": "ซีรีส์ยังไม่ได้ถูกกรอง",
-      "panelFilterNotApplied": "ยังไม่ได้นำตัวกรองของพาเนลไปใช้",
-      "tracesForService": "เทรซสำหรับบริการ {service} · {slice}",
-      "metricsForService": "เมทริกซ์สำหรับบริการ {service} · {slice}",
-      "findingService": "กำลังค้นหาบริการสำหรับจุดนี้…"
-    },
-    "traceExplorer": {
-      "title": "ตัวสำรวจเทรซ",
-      "filter": "ตัวกรอง",
-      "openInTraces": "เปิดในเทรซ",
-      "noTraces": "ไม่มีเทรซในช่วงเวลาประเมินนี้",
-      "pageRange": "{from}–{to}",
-      "prevTrace": "เทรซก่อนหน้า",
-      "nextTrace": "เทรซถัดไป"
-    },
-    "metricsExplorer": {
-      "title": "ตัวสำรวจเมทริกซ์",
-      "openInMetrics": "เปิดในเมทริกซ์",
-      "openSample": "เปิดตัวอย่าง",
-      "prevSample": "ตัวอย่างก่อนหน้า",
-      "nextSample": "ตัวอย่างถัดไป",
-      "noSamples": "ไม่มีตัวอย่างที่ตรงกับตัวกรองนี้"
-    }
+    "value": "ค่า"
   },
   "home": {
     "alertsOverviewSection": "Alerts overview section",
@@ -15505,6 +15510,17 @@
       "partialTitle": "{title} ตั้งค่าการเฝ้าระวังแล้ว แต่ไม่ได้สร้าง {count} รายการ | {title} ตั้งค่าการเฝ้าระวังแล้ว แต่ไม่ได้สร้าง {count} รายการ",
       "partialNote": "ส่วนที่เหลือพร้อมแล้ว ลองใหม่รายการด้านล่าง หรือลองใหม่ทั้งหมด",
       "partialSubtitle": "{made} จาก {total} สร้างแล้ว · {failed} ไม่ได้สร้าง"
+    },
+    "offer": {
+      "title": "ชุดเริ่มต้นสำหรับข้อมูลของคุณ",
+      "fitCount": "{count} ชุดเหมาะกับสตรีมของคุณ | {count} ชุดเหมาะกับสตรีมของคุณ",
+      "packsFit": "{packs} ชุดเหมาะกับข้อมูลของคุณ | {packs} ชุดเหมาะกับข้อมูลของคุณ",
+      "totalItems": "รวมทั้งหมด {count} แดชบอร์ด การแจ้งเตือน หรือมุมมองที่บันทึกไว้ | รวมทั้งหมด {count} แดชบอร์ด การแจ้งเตือน หรือมุมมองที่บันทึกไว้",
+      "askWhichFit": "ถามว่าชุดใดเหมาะที่สุด",
+      "checking": "กำลังตรวจสอบข้อมูลของคุณเพื่อหาชุดเริ่มต้น…",
+      "readyWhenYouAre": "พร้อมเมื่อคุณพร้อม",
+      "question": "ชุดเริ่มต้นใดเหมาะกับข้อมูลของฉัน และแต่ละชุดจะสร้างอะไรบ้าง",
+      "chipShort": "ชุดเริ่มต้น"
     }
   },
   "alert_library": {
@@ -24754,6 +24770,8 @@
       "recordsPerPage": "จำนวนรายการต่อหน้า"
     },
     "select": {
+      "addToSelection": "เพิ่มในการเลือก",
+      "removeFromSelection": "นำออกจากการเลือก",
       "more": "more",
       "clearSelection": "Clear selection",
       "toggleAllOptions": "Toggle all options",
