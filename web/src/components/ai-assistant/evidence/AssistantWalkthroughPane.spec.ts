@@ -117,6 +117,8 @@ describe("AssistantWalkthroughPane", () => {
             { path: "/streams", name: "logstreams", component: blank },
             { path: "/alerts", name: "alertList", component: blank },
             { path: "/alerts/:alert_id", name: "alertDetail", component: blank },
+            { path: "/dashboards", name: "dashboards", component: blank },
+            { path: "/incidents", name: "incidentList", component: blank },
           ]),
         ],
         provide: evidence.provide,
@@ -292,6 +294,109 @@ describe("AssistantWalkthroughPane", () => {
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
     );
     await flushPromises();
+    expect(wrapper.emitted("close")).toHaveLength(1);
+    wrapper.unmount();
+    vi.unstubAllGlobals();
+  });
+
+  it("never shows a credential a failed step's error or suggestion echoes", async () => {
+    const echoed: ContentBlock = {
+      type: "tool_call",
+      tool: "GetAlert",
+      call_id: "c6",
+      stepState: "failed",
+      success: false,
+      resultMessage: "bad token Bearer abc123def456 rejected",
+      suggestion: "retry with password=hunter22",
+    };
+    const { wrapper } = mountPane([echoed]);
+    await open(wrapper, "c6");
+    const card = wrapper.get('[data-test="assistant-walkthrough-card-c6"]').text();
+    expect(card).toContain("Bearer [redacted] rejected");
+    expect(card).not.toContain("abc123def456");
+    expect(card).not.toContain("hunter22");
+    const row = wrapper.get('[data-test="assistant-walkthrough-step-c6"]');
+    expect(row.html()).not.toContain("abc123def456");
+  });
+
+  it("reaches Show all from an empty page of a longer list", async () => {
+    const empty: ContentBlock = {
+      type: "tool_call",
+      tool: "ListIncidents",
+      call_id: "c7",
+      stepState: "done",
+      result: { items: [], total: 42 },
+    };
+    const { wrapper } = mountPane([empty]);
+    await open(wrapper, "c7");
+    const all = wrapper.get('[data-test="assistant-walkthrough-show-all-c7"]');
+    expect(all.attributes("href")).toContain("/incidents");
+  });
+
+  it("opens Show all in the dashboard folder the step listed", async () => {
+    const listed: ContentBlock = {
+      type: "tool_call",
+      tool: "ListDashboards",
+      call_id: "c8",
+      stepState: "done",
+      callArgs: { folder: "f-team" },
+      result: { items: streams, columns: ["name"], total: 42 },
+    };
+    const { wrapper, host, sid } = mountPane([listed]);
+    await open(wrapper, "c8");
+    const all = wrapper.get('[data-test="assistant-walkthrough-show-all-c8"]');
+    expect(all.attributes("href")).toContain("folder=f-team");
+    await all.trigger("click");
+    expect(host.dispatch).toHaveBeenCalledWith(sid, {
+      kind: "navigate",
+      target: { name: "dashboards", query: { org_identifier: "default", folder: "f-team" } },
+      label: "Show all 42",
+    });
+  });
+
+  it("gives focus to the composer on Escape when the chip it came from is gone", async () => {
+    const covered = document.createElement("div");
+    const composer = document.createElement("textarea");
+    covered.append(composer);
+    document.body.append(covered);
+    const evidence = fakeEvidence();
+    const wrapper = mount(AssistantWalkthroughPane, {
+      props: {
+        entry: { message: message([]), turn: evidence.turn({}), live: false },
+        covers: covered,
+      },
+      attachTo: document.body,
+      global: { plugins: [fakeRouter([])], provide: evidence.provide },
+    });
+    await flushPromises();
+    (wrapper.element as HTMLElement).focus();
+    await wrapper.trigger("keydown", { key: "Escape" });
+    await flushPromises();
+    expect(wrapper.emitted("close")).toHaveLength(1);
+    expect(document.activeElement).toBe(composer);
+  });
+
+  it("takes focus when it reopens on a reload over the transcript, so Escape reaches it", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    );
+    const covered = document.createElement("div");
+    document.body.append(covered);
+    const evidence = fakeEvidence();
+    const wrapper = mount(AssistantWalkthroughPane, {
+      props: {
+        entry: { message: message(blocks), turn: evidence.turn({}), live: false },
+        covers: covered,
+      },
+      attachTo: document.body,
+      global: { plugins: [fakeRouter([])], provide: evidence.provide },
+    });
+    await flushPromises();
+    expect(wrapper.element.contains(document.activeElement)).toBe(true);
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
     expect(wrapper.emitted("close")).toHaveLength(1);
     wrapper.unmount();
     vi.unstubAllGlobals();

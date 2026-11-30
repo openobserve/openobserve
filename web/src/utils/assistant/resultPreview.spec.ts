@@ -47,6 +47,10 @@ describe("previewResponse", () => {
 });
 
 describe("previewOrRaw", () => {
+  it("keeps an older agent's empty query result as its count and timing", () => {
+    expect(previewOrRaw("SearchSQL", { total: 0, took: 4 })).toEqual({ total: 0, took: 4 });
+  });
+
   it("bounds and redacts an older agent's items and fields", () => {
     const items = Array.from({ length: 15 }, (_, i) => ({
       name: `u${i}`,

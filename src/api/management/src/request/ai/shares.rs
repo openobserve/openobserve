@@ -1979,6 +1979,7 @@ fn reader_view(
         projection::Audience::Viewer
     };
     projection::for_audience(&mut turns, audience, view);
+    projection::drop_list_previews(&mut turns);
     for turn in &mut turns {
         if let Some(turn) = turn.as_object_mut() {
             turn.remove("user_message_id");
@@ -3001,6 +3002,33 @@ mod tests {
                 .unwrap()
                 .hide_attachments
         );
+    }
+
+    #[tokio::test]
+    async fn a_member_without_folder_access_sees_no_listed_alert_names() {
+        let turns = vec![json!({"frames": [
+            {"type": "tool_call", "tool": "ListAlerts", "call_id": "c1", "context": {"folder": "payroll"}},
+            {"type": "tool_result", "tool": "ListAlerts", "call_id": "c1", "success": true,
+             "message": "ListAlerts completed successfully",
+             "response": {"columns": ["name"], "items": [{"name": "payroll-private-alert"}], "total": 1}},
+            {"type": "tool_result", "tool": "StreamList", "call_id": "c2", "success": true,
+             "response": {"columns": ["name"], "items": [{"name": "payroll_audit"}], "total": 1}},
+            {"type": "tool_result", "tool": "UserList", "call_id": "c3", "success": true,
+             "response": {"columns": ["email"], "items": [{"email": "cfo@example.com"}], "total": 1}},
+        ]})];
+        let hidden = hidden_steps_with(&turns, true, |_| async { false }).await;
+        let view = projection::ReaderView {
+            hidden: Some(&hidden),
+            hide_attachments: false,
+        };
+        let shown = Value::Array(reader_view(turns, false, &view)).to_string();
+        for private in ["payroll-private-alert", "payroll_audit", "cfo@example.com"] {
+            assert!(
+                !shown.contains(private),
+                "{private} reached the reader: {shown}"
+            );
+        }
+        assert!(shown.contains("ListAlerts completed successfully"));
     }
 
     #[test]

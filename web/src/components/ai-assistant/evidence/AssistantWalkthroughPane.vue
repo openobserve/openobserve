@@ -102,10 +102,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </div>
                 <div class="flex min-w-0 flex-col gap-2 px-2.5 pb-2.5">
                   <OText v-if="step.error" variant="meta" as="p" class="break-words">
-                    {{ raw(step.error) }}
+                    {{ raw(redactText(step.error)) }}
                   </OText>
                   <OText v-if="step.suggestion" variant="meta" as="p" class="break-words">
-                    {{ raw(step.suggestion) }}
+                    {{ raw(redactText(step.suggestion)) }}
                   </OText>
                   <AssistantQueryText
                     v-if="step.query"
@@ -119,6 +119,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     v-if="rowsOf(step).length"
                     :rows="rowsOf(step)"
                     :columns="step.result?.columns"
+                    count-first
                     :headers="
                       step.result?.items?.length ? columnLabels(rowsOf(step), step) : undefined
                     "
@@ -190,6 +191,7 @@ import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { explorerOf, explorerTarget } from "@/utils/assistant/explorerRoutes";
+import { redactText } from "@/utils/assistant/prompts/redact";
 import { listPageOf } from "@/utils/assistant/walkthroughRoutes";
 import { formatCount, formatElapsed } from "@/utils/formatters";
 
@@ -306,8 +308,9 @@ watch(
   ([el, on], previous) => {
     const before = previous?.[0];
     if (before && before !== el) before.removeAttribute("inert");
-    // Focus left in what turns inert is stranded, and Escape would never reach the pane.
-    const stranded = on && !!el?.contains(document.activeElement);
+    // Focus left in what turns inert, or nowhere after a reload, is stranded: Escape would miss the pane.
+    const active = document.activeElement;
+    const stranded = on && (!active || active === document.body || !!el?.contains(active));
     el?.toggleAttribute("inert", on);
     if (stranded) root.value?.focus();
   },
@@ -336,12 +339,14 @@ function onKeydown(event: KeyboardEvent): void {
   requestClose();
 }
 
+// A live answer that finished with no steps took its chip away, so focus falls back to the composer.
 function requestClose(): void {
-  const chip = document.querySelector<HTMLElement>(
-    `[aria-controls="${WALKTHROUGH_PANE_ID}"][aria-expanded="true"]`,
-  );
+  const back =
+    document.querySelector<HTMLElement>(
+      `[aria-controls="${WALKTHROUGH_PANE_ID}"][aria-expanded="true"]`,
+    ) ?? props.covers?.querySelector<HTMLElement>("textarea");
   emit("close");
-  void nextTick(() => chip?.focus());
+  void nextTick(() => back?.focus());
 }
 
 function fieldLabel(key: string): I18nText {
@@ -366,7 +371,8 @@ function expandable(step: StepFacts): boolean {
     step.error ||
     step.suggestion ||
     step.result?.items?.length ||
-    step.result?.fields?.length
+    step.result?.fields?.length ||
+    showAllOf(step)
   );
 }
 
@@ -451,7 +457,7 @@ function showAllOf(step: StepFacts): PaneLink | null {
 
 function listLink(step: StepFacts, label: I18nText | null): PaneLink | null {
   if (!openable.value || !step.result?.items) return null;
-  const list = listPageOf(step.tool, org.value);
+  const list = listPageOf(step.tool, org.value, step.folder);
   if (!list) return null;
   const pageLabel =
     list.page === "streams"

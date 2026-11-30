@@ -24,9 +24,9 @@ const rows = [
   { service_name: "cart", upstream: "inventory", error: "conn refused", errors: "9" },
 ];
 
-const mountTable = () =>
+const mountTable = (countFirst = true) =>
   mount(AssistantResultTable, {
-    props: { rows, label: raw("Results"), dataTest: "result-table" },
+    props: { rows, label: raw("Results"), dataTest: "result-table", countFirst },
     attachTo: document.body,
   });
 
@@ -62,5 +62,13 @@ describe("AssistantResultTable", () => {
     overflow(scroller, 260);
     await flushPromises();
     expect(wrapper.find('[data-test="assistant-result-table-fade"]').exists()).toBe(false);
+  });
+
+  it("keeps the query's column order on overflow unless it is asked to lead with the count", async () => {
+    const wrapper = mountTable(false);
+    await flushPromises();
+    overflow(wrapper.get('[data-test="o2-table-scroll-container"]').element as HTMLElement, 0);
+    await flushPromises();
+    expect(headers(wrapper)).toEqual(["service_name", "upstream", "error", "errors"]);
   });
 });
