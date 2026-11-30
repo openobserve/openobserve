@@ -15,7 +15,6 @@
 
 import { DateTime } from "luxon";
 import type { TranslateFn } from "@/types/i18n";
-import { incidentDisplayId } from "./incidentNumber";
 import type {
   RespondArm,
   RespondChangeRow,
@@ -361,13 +360,9 @@ function r14Resolved({ incident }: RespondInput, layout: RuleLayout) {
 }
 
 function r15Duplicates({ brief }: RespondInput, layout: RespondLayout) {
-  const duplicates = brief?.possibleDuplicates;
-  if (!duplicates?.length) return;
-  const ids = duplicates.map((id) => incidentDisplayId({ id }));
-  layout.headerChip = {
-    ids,
-    label: respondMessage("duplicate", { params: { id: ids[0] } }),
-  };
+  const ids = brief?.possibleDuplicates;
+  if (!ids?.length) return;
+  layout.headerChip = { ids };
   setPanel(layout, "alerts", "expanded", respondMessage("why.duplicates", { plural: ids.length }));
 }
 

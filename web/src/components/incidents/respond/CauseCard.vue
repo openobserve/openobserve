@@ -442,8 +442,6 @@ const fixRoute = computed(() => {
 });
 
 function inspect(item: RcaEvidenceEntry) {
-  const link = rcaEvidenceLink(item.link, props.org);
-  if (!link) return undefined;
   const back = props.incidentBack ? router.resolve(props.incidentBack) : undefined;
   const incidentBack =
     back &&
@@ -451,15 +449,15 @@ function inspect(item: RcaEvidenceEntry) {
       path: back.path,
       query: { ...back.query, ev: String(item.number) },
     }).fullPath;
+  const link = rcaEvidenceLink(item.link, props.org, {
+    incident: props.incident,
+    back: incidentBack,
+  });
+  if (!link) return undefined;
   const destination = router.resolve(link.route);
   return router.resolve({
     path: destination.path,
-    query: {
-      ...destination.query,
-      incident: props.incident,
-      incident_back: incidentBack,
-      ev: String(item.number),
-    },
+    query: { ...destination.query, ev: String(item.number) },
   }).href;
 }
 

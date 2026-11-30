@@ -24,6 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OToastProvider />
       <ConfirmDialogProvider />
       <CreateAlertDialogProvider />
+      <IncidentDeclareOverlay v-if="incidentOverlayRequest" />
       <UpdatePasswordDialog />
     </TooltipProvider>
   </ConfigProvider>
@@ -33,6 +34,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { defineAsyncComponent, onMounted, watch } from "vue";
+import { incidentOverlayRequest } from "@/composables/incidents/useIncidentDeclare";
 import { applyCurrentTheme } from "@/utils/themeManager";
 import { getLocale, isRtlLocale } from "@/locales";
 import { ConfigProvider, TooltipProvider } from "reka-ui";
@@ -46,6 +48,9 @@ const ConfirmDialogProvider = defineAsyncComponent(
 const CreateAlertDialogProvider = defineAsyncComponent(
   () => import("@/components/alerts/CreateAlertDialogProvider.vue"),
 );
+const IncidentDeclareOverlay = defineAsyncComponent(
+  () => import("@/components/incidents/declare/IncidentDeclareOverlay.vue"),
+);
 const UpdatePasswordDialog = defineAsyncComponent(
   () => import("@/components/common/UpdatePasswordDialog.vue"),
 );
@@ -57,6 +62,7 @@ export default {
     OToastProvider,
     ConfirmDialogProvider,
     CreateAlertDialogProvider,
+    IncidentDeclareOverlay,
     UpdatePasswordDialog,
   },
   setup() {
@@ -103,6 +109,7 @@ export default {
     return {
       store,
       layoutDirection,
+      incidentOverlayRequest,
       TOOLTIP_DELAY_MS,
       TOOLTIP_SKIP_DELAY_MS,
     };

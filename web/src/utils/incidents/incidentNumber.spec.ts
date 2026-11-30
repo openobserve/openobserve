@@ -21,3 +21,7 @@ it("shows the raw incident ID until the human number is available", () => {
     "35ma5a8XbS9GKAiP6Cur0DIlJ2T",
   );
 });
+
+it("shows the assigned incident number", () => {
+  expect(incidentDisplayId({ id: "internal", number: 2490 })).toBe("INC-2490");
+});

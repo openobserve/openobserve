@@ -424,6 +424,31 @@ export const BADGE_GROUPS = {
     },
   },
 
+  incidentPhase: {
+    mode: "dot",
+    values: {
+      open: { variant: "error-soft", labelKey: "alerts.incidents.v2.phase.open" },
+      fixapplied: { variant: "blue-soft", labelKey: "alerts.incidents.v2.phase.fixApplied" },
+      notrecovering: { variant: "error-soft", labelKey: "alerts.incidents.v2.phase.notRecovering" },
+      mitigated: { variant: "blue-soft", labelKey: "alerts.incidents.v2.phase.mitigated" },
+      soaking: { variant: "blue-soft", labelKey: "alerts.incidents.list.soaking" },
+      unverified: { variant: "warning-soft", labelKey: "alerts.incidents.list.unverified" },
+      resolved: { variant: "success-soft", labelKey: "alerts.incidents.v2.phase.resolved" },
+      mergedaway: { variant: "default-soft", labelKey: "alerts.incidents.v2.phase.merged_away" },
+    },
+  },
+
+  incidentPriority: {
+    mode: "plain",
+    shape: "rounded",
+    values: {
+      p1: { variant: "error-soft", label: raw("P1") },
+      p2: { variant: "orange-soft", label: raw("P2") },
+      p3: { variant: "amber-soft", label: raw("P3") },
+      p4: { variant: "blue-soft", label: raw("P4") },
+    },
+  },
+
   // Severity scale — dot, ordered hot→cold. P1–P4 are aliases so incident
   // severities (P1/P2/P3/P4) resolve to the same colours as critical→low.
   severity: {

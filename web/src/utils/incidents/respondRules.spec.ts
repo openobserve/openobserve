@@ -468,8 +468,9 @@ const cropCases: [string, () => void][] = [
   [
     "R15 possible duplicate",
     () => {
-      const output = rules({ brief: { possibleDuplicates: ["INC-2482", "INC-2483"] } });
-      expect(label(output.headerChip?.label)).toBe("Possible duplicate: INC-2482");
+      const ids = ["incident-a", "incident-b"];
+      const output = rules({ brief: { possibleDuplicates: ids } });
+      expect(output.headerChip?.ids).toEqual(ids);
       expect(output.panels.alerts.state).toBe("expanded");
       expect(label(output.panels.alerts.reason)).toBe("2 possible duplicates");
     },

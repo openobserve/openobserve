@@ -17,9 +17,13 @@ import { mutationOptions, queryOptions } from "@tanstack/vue-query";
 import incidents, {
   type Incident,
   type IncidentBrief,
+  type AddContextRequest,
+  type DeclareRequest,
   type IncidentEvent,
   type IncidentListParams,
   type IncidentRecoveryChecks,
+  type IncidentUpdate,
+  type ProblemAckRequest,
 } from "./incidents";
 import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert";
 import { incidentKeys } from "./incidents.querykeys";
@@ -41,10 +45,12 @@ export const incidentListQuery = (org: string, params: IncidentListParams) =>
     staleTime: LIVE_STALE_TIME,
   });
 
-export const incidentQuery = (org: string, id: string) =>
+export const incidentQuery = (org: string, id: string, quiet = false) =>
   queryOptions({
     queryKey: incidentKeys.detail(org, id),
-    queryFn: async ({ signal }) => (await incidents.get(org, id, signal)).data,
+    queryFn: async ({ signal }) =>
+      (quiet ? await incidents.get(org, id, signal, true) : await incidents.get(org, id, signal))
+        .data,
     staleTime: LIVE_STALE_TIME,
   });
 
@@ -130,10 +136,27 @@ export const incidentBriefQuery = (org: string, id: string) =>
     staleTime: LIVE_STALE_TIME,
   });
 
-export const incidentContextsQuery = (org: string, id: string) =>
+export const incidentLinksQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: incidentKeys.links(org, id),
+    queryFn: async ({ signal }) => (await incidents.listLinks(org, id, signal)).data,
+    staleTime: LIVE_STALE_TIME,
+  });
+
+export const declarePreviewQuery = (org: string, body: DeclareRequest) =>
+  queryOptions({
+    queryKey: [...incidentKeys.all(org), "declare-preview", body] as const,
+    queryFn: async ({ signal }) => (await incidents.declarePreview(org, body, signal)).data,
+    retry: false,
+    gcTime: 0,
+  });
+
+export const incidentContextsQuery = (org: string, id: string, quiet = false) =>
   queryOptions({
     queryKey: incidentKeys.contexts(org, id),
-    queryFn: async () => (await incidents.getContexts(org, id)).data,
+    queryFn: async () =>
+      (quiet ? await incidents.getContexts(org, id, true) : await incidents.getContexts(org, id))
+        .data,
     staleTime: LIVE_STALE_TIME,
   });
 
@@ -150,17 +173,57 @@ export const incidentRecoveryChecksQuery = (org: string, id: string) =>
 
 // ── Writes ──────────────────────────────────────────────────────────────────
 
+export const dismissDuplicateIncidentMutation = (org: string, id: string) =>
+  mutationOptions({
+    mutationFn: async (duplicateId: string, { client }) => {
+      const links = await client.fetchQuery(incidentLinksQuery(org, id));
+      const link = links.find(
+        (row) =>
+          row.kind === "duplicate" &&
+          (row.state === "suggested" || row.state === "confirmed") &&
+          ((row.incident_id === id && row.related_incident_id === duplicateId) ||
+            (row.related_incident_id === id && row.incident_id === duplicateId)),
+      );
+      if (!link) throw new Error("Duplicate incident link not found");
+
+      const { data } = await incidents.updateLink(org, id, link.id, { state: "dismissed" });
+      const queryKey = incidentKeys.brief(org, id);
+      // A brief read started before the PATCH could restore the dismissed id.
+      await client.cancelQueries({ queryKey, exact: true });
+      client.setQueryData<ConditionalRead<IncidentBrief>>(queryKey, (cached) => {
+        if (!cached?.body.related_active?.includes(duplicateId)) return cached;
+        const related_active = cached.body.related_active.filter((other) => other !== duplicateId);
+        return { body: { ...cached.body, related_active } };
+      });
+      void client.invalidateQueries({
+        queryKey: incidentKeys.brief(org, duplicateId),
+        exact: true,
+      });
+      void client.invalidateQueries({
+        queryKey: incidentKeys.links(org, duplicateId),
+        exact: true,
+      });
+      return data;
+    },
+    meta: {
+      invalidates: [incidentKeys.brief(org, id), incidentKeys.links(org, id)],
+      silentError: true,
+    },
+  });
+
 export const declareIncidentMutation = (org: string) =>
   mutationOptions({
-    mutationFn: (vars: {
-      title: string;
-      severity: Incident["severity"];
-      page_team_id?: string;
-      requestKey: string;
-    }) => {
+    mutationFn: (vars: DeclareRequest & { requestKey: string }) => {
       const { requestKey, ...body } = vars;
       return incidents.declare(org, body, requestKey);
     },
+    meta: { invalidates: [incidentKeys.all(org)], silentError: true },
+  });
+
+export const addIncidentContextMutation = (org: string, id: string) =>
+  mutationOptions({
+    mutationFn: async ({ body, key }: { body: AddContextRequest; key: string }) =>
+      (await incidents.addContext(org, id, body, key)).data,
     meta: { invalidates: [incidentKeys.all(org)], silentError: true },
   });
 
@@ -196,7 +259,14 @@ export const updateIncidentStatusMutation = (org: string) =>
 
 export const updateIncidentMutation = (org: string) =>
   mutationOptions({
-    mutationFn: (vars: { id: string; updates: { title?: string; severity?: string } }) =>
+    mutationFn: (vars: { id: string; updates: IncidentUpdate }) =>
       incidents.updateIncident(org, vars.id, vars.updates),
     meta: { invalidates: [incidentKeys.all(org)], silentError: true },
+  });
+
+export const takeIncidentOwnershipMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: ({ id, body }: { id: string; body: ProblemAckRequest }) =>
+      incidents.acknowledge(org, id, body),
+    meta: { invalidates: oneAckScopes(org), silentError: true },
   });

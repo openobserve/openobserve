@@ -38,6 +38,7 @@ import { correlationDisplayProps, type ServiceDisplayFields } from "@/types/serv
 // Types matching backend API responses
 export interface Incident {
   id: string;
+  number?: number;
   org_id: string;
   status: "open" | "acknowledged" | "resolved";
   phase: "open" | "mitigated" | "resolved" | "merged_away";
@@ -64,6 +65,8 @@ export interface Incident {
   alert_count: number;
   title?: string;
   assigned_to?: string;
+  owner_team_id?: string | null;
+  comms_owner?: string | null;
   acknowledged_by?: string;
   acknowledged_at?: number;
   created_at: number;
@@ -104,8 +107,32 @@ export interface IncidentBrief {
     truncated: boolean;
   };
   declared_no_alert?: boolean;
+  related_active?: string[];
   owner?: { lead?: string; comms?: string };
-  responders?: { responder?: string }[];
+  responders?: {
+    responder?: string;
+    responder_name?: string;
+    team_id?: string;
+    team_name?: string;
+    ack_state: "triggered" | "triaged" | "acknowledged" | "resolved";
+  }[];
+}
+
+export interface IncidentLink {
+  id: string;
+  org_id: string;
+  incident_id: string;
+  related_incident_id: string;
+  kind: "similar" | "recurrence" | "duplicate" | "merged_into" | "split_from" | "related";
+  score: number | null;
+  reasons: string[];
+  merge_record: Record<string, unknown> | null;
+  source: "auto" | "human";
+  state: "suggested" | "confirmed" | "dismissed" | "undone";
+  created_by: string;
+  created_at: number;
+  updated_at: number;
+  deleted_at: number | null;
 }
 
 export type IncidentImpactSource =
@@ -161,15 +188,78 @@ export interface IncidentContextMetadata {
   end_at?: number;
 }
 
-export interface IncidentContext extends IncidentContextMetadata {
-  target?: RcaEvidenceTarget & { stream_type?: "logs" | "metrics" | "traces"; function?: string };
-  origin?: {
-    dashboard_id?: string;
-    folder_id?: string;
-    tab_id?: string;
-    panel_id?: string;
-    variables?: Record<string, unknown>;
+export interface ContextOrigin {
+  route?: string;
+  dashboard_id?: string;
+  folder_id?: string;
+  tab_id?: string;
+  panel_id?: string;
+  dashboard_hash?: string;
+  variables?: Record<string, unknown>;
+  selection_start_us?: number;
+  selection_end_us?: number;
+  trace_id?: string;
+  span_id?: string;
+}
+
+export interface ContextSource {
+  kind: IncidentContextMetadata["kind"];
+  title: string;
+  target: RcaEvidenceTarget & {
+    stream_type?: string;
+    function?: string;
+    start_us: number;
+    end_us: number;
   };
+  origin: ContextOrigin & { route: string };
+}
+
+export interface AddContextRequest extends ContextSource {
+  note?: string;
+}
+
+export interface DeclareRequest {
+  title: string;
+  severity: Incident["severity"];
+  service?: string;
+  env?: string;
+  region?: string;
+  note?: string;
+  source?: ContextSource;
+  impact_start_at?: number;
+  page_team_id?: string;
+  page_through_downtime?: boolean;
+}
+
+export interface DeclareCandidate {
+  incident_id: string;
+  title?: string | null;
+  reason: string;
+  scope_match: "exact" | "possible";
+}
+
+export interface DeclarePreview {
+  candidate?: DeclareCandidate;
+  routing: {
+    team?: string;
+    responders: { user_email: string; would_a_page_land: boolean }[];
+    no_route: boolean;
+  };
+  oncall_enabled: boolean;
+  downtime?: { id: string; name: string; ends_at: number };
+  onset?: { at: number; method: "selection" | "detected" | "window_start" };
+}
+
+export interface DeclareResponse {
+  incident_id: string;
+  created: boolean;
+  context_id?: string;
+}
+
+export interface IncidentContext extends IncidentContextMetadata {
+  note?: string | null;
+  target?: RcaEvidenceTarget & { stream_type?: "logs" | "metrics" | "traces"; function?: string };
+  origin?: ContextOrigin;
   result_summary?: { rows: number; buckets?: [number, number][] };
 }
 
@@ -807,7 +897,6 @@ export interface ResumeRcaResponse {
 export interface IncidentTopology {
   nodes: AlertNode[];
   edges: AlertEdge[];
-  related_incident_ids: string[];
 }
 
 export interface AlertNode {
@@ -894,6 +983,7 @@ export interface IncidentListParams {
   status?: string;
   severity?: string[];
   assignedTo?: "me";
+  ownerTeam?: string;
   service?: string;
   q?: string;
   /** Bounds on `first_alert_at`, in microseconds. */
@@ -915,6 +1005,25 @@ export const cursorSort = (cursor: string): string | undefined => {
     return undefined;
   }
 };
+
+export interface ProblemAckRequest {
+  assign_self?: boolean;
+  take_over?: boolean;
+  expected_holder?: string | null;
+  expected_lead?: string | null;
+}
+
+export interface IncidentAckState {
+  acked: string | null;
+  assigned_to: string | null;
+}
+
+export type IncidentUpdate =
+  | { title: string }
+  | { severity: string }
+  | { assigned_to: string }
+  | { owner_team_id: string | null }
+  | { comms_owner: string };
 
 export interface IncidentStats {
   total_incidents: number;
@@ -1030,6 +1139,7 @@ const incidents = {
       ["status", params.status],
       ["severity", params.severity?.join(",") || undefined],
       ["assigned_to", params.assignedTo],
+      ["owner_team", params.ownerTeam],
       ["service", params.service],
       ["q", params.q],
       ["start_time", params.startTime],
@@ -1048,11 +1158,19 @@ const incidents = {
   /**
    * Get incident details with all correlated alerts
    */
-  get: (org_identifier: string, incident_id: string, signal?: AbortSignal) => {
+  get: (
+    org_identifier: string,
+    incident_id: string,
+    signal?: AbortSignal,
+    skipAccessToast?: boolean,
+  ) => {
     const url = `/api/v2/${org_identifier}/alerts/incidents/${incident_id}`;
     const client = http();
-    return signal
-      ? client.get<IncidentWithAlerts>(url, { signal })
+    return signal || skipAccessToast
+      ? client.get<IncidentWithAlerts>(url, {
+          signal,
+          ...(skipAccessToast ? { skipAccessToast } : {}),
+        })
       : client.get<IncidentWithAlerts>(url);
   },
 
@@ -1065,11 +1183,16 @@ const incidents = {
     );
   },
 
-  /** Acknowledges the incident, its alerts and its pages, then reads it back. */
-  acknowledge: async (org_identifier: string, incident_id: string) => {
-    const ack = await http().post<AckAlertResponse>(
-      `/api/v2/${org_identifier}/alerts/incidents/${encodeURIComponent(incident_id)}/acknowledge`,
-    );
+  acknowledge: async (org_identifier: string, incident_id: string, body?: ProblemAckRequest) => {
+    const url = `/api/v2/${org_identifier}/alerts/incidents/${encodeURIComponent(incident_id)}/acknowledge`;
+    const client = http();
+    if (body) {
+      const ack = await client.post<AckAlertResponse & IncidentAckState>(url, body, {
+        skipAccessToast: true,
+      });
+      return { data: undefined, ack: ack.data };
+    }
+    const ack = await client.post<AckAlertResponse & Partial<IncidentAckState>>(url);
     return { ...(await readBack(org_identifier, incident_id)), ack: ack.data };
   },
 
@@ -1102,11 +1225,7 @@ const incidents = {
   /**
    * Update incident details (title, severity, etc.)
    */
-  updateIncident: (
-    org_identifier: string,
-    incident_id: string,
-    updates: { title?: string; severity?: string; assigned_to?: string },
-  ) => {
+  updateIncident: (org_identifier: string, incident_id: string, updates: IncidentUpdate) => {
     return http()
       .patch<Incident | UpdateSeverityResponse>(
         `/api/v2/${org_identifier}/alerts/incidents/${incident_id}/update`,
@@ -1114,8 +1233,8 @@ const incidents = {
       )
       .then((res) => {
         analytics.track("incident_updated", {
-          severity_changed: updates.severity !== undefined,
-          title_changed: updates.title !== undefined,
+          severity_changed: "severity" in updates,
+          title_changed: "title" in updates,
         });
         return res;
       });
@@ -1369,8 +1488,45 @@ const incidents = {
       signal,
     }),
 
-  getContexts: (org: string, id: string) =>
-    http().get<IncidentContextMetadata[]>(`/api/v2/${org}/alerts/incidents/${id}/contexts`),
+  listLinks: (org: string, id: string, signal?: AbortSignal) =>
+    http().get<IncidentLink[]>(`/api/v2/${org}/alerts/incidents/${id}/links`, {
+      signal,
+      skipAccessToast: true,
+    }),
+
+  updateLink: (
+    org: string,
+    id: string,
+    linkId: string,
+    body: { state: "confirmed" | "dismissed" },
+  ) =>
+    http().patch<IncidentLink>(`/api/v2/${org}/alerts/incidents/${id}/links/${linkId}`, body, {
+      skipAccessToast: true,
+    }),
+
+  declarePreview: (org: string, body: DeclareRequest, signal?: AbortSignal) =>
+    http().post<DeclarePreview>(`/api/v2/${org}/alerts/incidents/declare/preview`, body, {
+      signal,
+      skipAccessToast: true,
+    }),
+
+  addContext: (org: string, id: string, body: AddContextRequest, key: string) =>
+    http()
+      .post<{ context_id: string }>(`/api/v2/${org}/alerts/incidents/${id}/contexts`, body, {
+        headers: { "Idempotency-Key": key },
+        skipAccessToast: true,
+      })
+      .then((response) => {
+        analytics.track("incident_context_added", { source: body.kind });
+        return response;
+      }),
+
+  getContexts: (org: string, id: string, quiet?: boolean) => {
+    const url = `/api/v2/${org}/alerts/incidents/${id}/contexts`;
+    return quiet
+      ? http().get<IncidentContextMetadata[]>(url, { skipAccessToast: true })
+      : http().get<IncidentContextMetadata[]>(url);
+  },
 
   getContext: (org: string, id: string, context: string, signal?: AbortSignal) =>
     http().get<IncidentContext>(`/api/v2/${org}/alerts/incidents/${id}/contexts/${context}`, {
@@ -1388,17 +1544,12 @@ const incidents = {
       { target_kind: "run", target_id: "", verdict: "wrong", actual_cause: cause },
     ),
 
-  declare: (
-    org: string,
-    body: { title: string; severity: Incident["severity"]; page_team_id?: string },
-    requestKey: string,
-  ) =>
+  declare: (org: string, body: DeclareRequest, requestKey: string) =>
     http()
-      .post<{ incident_id: string; created: boolean }>(
-        `/api/v2/${org}/alerts/incidents/declare`,
-        body,
-        { headers: { "Idempotency-Key": requestKey } },
-      )
+      .post<DeclareResponse>(`/api/v2/${org}/alerts/incidents/declare`, body, {
+        headers: { "Idempotency-Key": requestKey },
+        skipAccessToast: true,
+      })
       .then((response) => {
         if (response.data.created) analytics.track("incident_declared");
         return response;

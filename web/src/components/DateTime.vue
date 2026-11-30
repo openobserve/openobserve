@@ -2012,6 +2012,12 @@ export default defineComponent({
       };
     };
 
+    const applyAbsoluteWindow = (startUs: number, endUs: number) => {
+      markProgrammaticDateChange();
+      stageAbsolute(startUs, endUs);
+      saveDate("absolute", "host");
+    };
+
     const stageCalendar = (token: string) => {
       selectedType.value = "relative";
       calendarToken.value = token;
@@ -2851,6 +2857,7 @@ export default defineComponent({
       blockedChips,
       editCustomDraft,
       setAbsoluteTime,
+      applyAbsoluteWindow,
       setRelativeTime,
       getDisplayValue,
       relativePeriodsMaxValue,

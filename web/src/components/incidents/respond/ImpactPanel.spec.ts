@@ -98,7 +98,6 @@ describe("ImpactPanel", () => {
         ? {
             nodes: [node("orders"), node("db")],
             edges: [{ from_node_index: 0, to_node_index: 1, edge_type: "service_dependency" }],
-            related_incident_ids: [],
           }
         : undefined,
     );

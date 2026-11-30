@@ -20,18 +20,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       bleed
       :title="t('alerts.incidents.title')"
       icon="notifications-active"
-      :subtitle="showDayOne ? undefined : t('alerts.incidents.subtitle')"
+      :subtitle="showDayOne || v2 ? undefined : t('alerts.incidents.subtitle')"
       :header-class="showDayOne ? '[&_.app-page-header]:px-4!' : undefined"
     >
-      <template v-if="showDayOne" #actions>
-        <IncidentDayOneActions :key="orgIdForList" :is-admin="isSetupAdmin" />
+      <template v-if="showDayOne || canDeclare" #actions>
+        <IncidentDayOneActions v-if="showDayOne" :key="orgIdForList" :is-admin="isSetupAdmin" />
+        <DeclareIncidentAction
+          v-if="canDeclare"
+          variant="button"
+          data-test="incident-list-declare-btn"
+        />
       </template>
       <IncidentDayOne v-if="showDayOne" :key="orgIdForList" :is-admin="isSetupAdmin" />
-      <OTable
+      <component
+        :is="tableComponent"
         v-else
+        v-bind="v2TableProps"
         ref="qTableRef"
         :data="visibleIncidents"
-        :columns="columns"
+        :columns="v2 ? undefined : columns"
         :frame="false"
         :loading="loading"
         :forbidden="forbidden"
@@ -44,20 +51,30 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @update:sort-order="sortOrder = $event"
         filter-mode="server"
         :default-columns="false"
-        show-index
-        virtual-scroll
+        :show-index="!v2"
+        :virtual-scroll="!v2"
         :overscan="20"
         :show-global-filter="false"
         :enable-column-resize="true"
         :persist-columns="true"
-        table-id="alerts-incident-list"
+        :table-id="v2 ? 'alerts-incident-list-v2' : 'alerts-incident-list'"
         data-test="incident-list-table"
-        :get-row-style="incidentRowStyle"
+        :get-row-style="v2 ? undefined : incidentRowStyle"
         @row-click="viewIncident($event)"
       >
         <!-- Toolbar: status toggle (All / Active / Resolved) + search — same
              shape as the Alerts page tabs. -->
-        <template #toolbar>
+        <template v-if="v2" #search>
+          <div class="w-56 max-w-full shrink-0">
+            <OSearchInput
+              v-model="searchQuery"
+              :placeholder="t('alerts.incidents.list.search')"
+              data-test="incident-search-input"
+              clearable
+            />
+          </div>
+        </template>
+        <template v-if="!v2" #toolbar>
           <div class="contents">
             <OToggleGroup
               mobile-dropdown
@@ -107,9 +124,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             />
           </div>
         </template>
-        <template #toolbar-trailing>
+        <template #[refreshSlot]>
           <ORefreshButton
-            layout="inline"
+            :layout="v2 ? 'caption' : 'inline'"
             variant="outline"
             :last-run-at="lastUpdatedAt"
             :loading="fetching"
@@ -357,7 +374,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               class="text-text-secondary text-xs whitespace-nowrap tabular-nums"
               data-test="incident-list-pager-total"
             >
-              {{ t("alerts.incidents.pagerTotal", { count: total.toLocaleString() }, total) }}
+              {{ pagerLabel }}
             </span>
             <div class="flex items-center gap-1.5 text-xs">
               <span class="whitespace-nowrap max-md:hidden">{{ t("search.recordsPerPage") }}</span>
@@ -399,17 +416,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
 
         <!-- Empty state -->
-        <template #empty>
+        <template v-if="!v2" #empty>
           <div v-if="!loading" class="flex h-full w-full items-center justify-center">
             <OEmptyState
-              v-if="noIncidentsNeedResponse"
-              size="hero"
-              :title="t('alerts.incidents.v2.noResponseNeeded')"
-              :action-label="t('common.all')"
-              @action="filterByStatus('all')"
-            />
-            <OEmptyState
-              v-else
               size="hero"
               preset="no-incidents"
               :filtered="hasFilters"
@@ -418,13 +427,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             />
           </div>
         </template>
-      </OTable>
+      </component>
     </OPageLayout>
   </div>
 </template>
 
 <script lang="ts">
 import { useDowntimeLookup } from "@/composables/downtimes/useDowntimeLookup";
+import { useIncidentDeclare } from "@/composables/incidents/useIncidentDeclare";
 import { useOrgId } from "@/composables/query/useOrgId";
 import { fullConfigLoad } from "@/composables/useFullConfigLoad";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/vue-query";
@@ -433,6 +443,7 @@ import { incidentListQuery, updateIncidentStatusMutation } from "@/services/inci
 import { incidentRefusalToast, incidentStatusToast } from "@/utils/alerts/ackState";
 import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert";
 import {
+  defineAsyncComponent,
   defineComponent,
   ref,
   shallowRef,
@@ -486,6 +497,16 @@ import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { COL } from "@/lib/core/Table/OTable.types";
+import { teamContextQuery } from "@/services/oncall.queries";
+import {
+  incidentListViews,
+  isV2ListSort,
+  listStartedSort,
+  listTeamFilter,
+  listViewFilters,
+  listWireGaps,
+  type IncidentListView,
+} from "@/utils/incidents/listAdapter";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
 
 /** Re-fetch period while a live RCA run is on the current page. */
@@ -501,11 +522,27 @@ const DEFAULT_SORT = "last_alert_at:desc";
 const SORT_COLUMNS = ["last_alert_at", "first_alert_at", "severity", "alert_count", "title"];
 const isSortColumn = (name?: string): name is string => !!name && SORT_COLUMNS.includes(name);
 /** URL keys the list owns (design spec 2.6); any other key on the route is left alone. */
-const URL_KEYS = ["sev", "q", "sort", "cursor", "assignee", "service", "from", "to"] as const;
+const URL_KEYS = [
+  "sev",
+  "q",
+  "sort",
+  "cursor",
+  "assignee",
+  "service",
+  "from",
+  "to",
+  "view",
+  "team",
+] as const;
+const IncidentListV2 = defineAsyncComponent(() => import("./incidents/IncidentListV2.vue"));
 
+const DeclareIncidentAction = defineAsyncComponent(
+  () => import("@/components/incidents/declare/DeclareIncidentAction.vue"),
+);
 export default defineComponent({
   name: "IncidentList",
   components: {
+    DeclareIncidentAction,
     IncidentMutedTag,
     IncidentDayOne,
     IncidentDayOneActions,
@@ -518,7 +555,6 @@ export default defineComponent({
     OTooltip,
     OTruncatedText,
     OIcon,
-    OTable,
     OTag,
     ODimensionChip,
     ServiceNameLabel,
@@ -535,10 +571,21 @@ export default defineComponent({
     const store = useStore();
     const router = useRouter();
     const route = useRoute();
+    const { canDeclare } = useIncidentDeclare();
     const { confirm } = useConfirmDialog();
 
     const qTableRef: any = ref(null);
     const orgIdForList = useOrgId();
+    const v2 = computed(() => store.state.zoConfig?.incidents_v2_enabled === true);
+    const tableComponent = computed(() => (v2.value ? IncidentListV2 : OTable));
+    const refreshSlot = computed(() => (v2.value ? "toolbar-before-columns" : "toolbar-trailing"));
+    const myTeams = useQuery(() => ({
+      ...teamContextQuery(orgIdForList.value, [], true),
+      enabled: v2.value && !!orgIdForList.value && store.state.zoConfig?.oncall_enabled === true,
+    }));
+    const myTeamFilters = computed(() =>
+      listTeamFilter((myTeams.data.value ?? []).map((team) => team.team_id)),
+    );
     const isSetupAdmin = computed(
       () =>
         !!orgIdForList.value &&
@@ -554,15 +601,26 @@ export default defineComponent({
       return Number.isFinite(value) && queryText(key) ? value : undefined;
     };
     const linkedFilters = shallowRef<
-      Pick<IncidentListParams, "assignedTo" | "service" | "startTime" | "endTime">
+      Pick<IncidentListParams, "assignedTo" | "ownerTeam" | "service" | "startTime" | "endTime">
     >({
+      ownerTeam: v2.value ? queryText("team") : undefined,
       assignedTo: queryText("assignee") === "me" ? "me" : undefined,
       service: queryText("service"),
       startTime: queryMicros("from"),
       endTime: queryMicros("to"),
     });
+    const v2ViewInUrl = incidentListViews.some((view) => view === queryText("view"));
     const urlSortParts = queryText("sort")?.split(":");
-    const urlSort = isSortColumn(urlSortParts?.[0]) ? urlSortParts : undefined;
+    const urlColumn = urlSortParts?.[0];
+    const canReadUrlSort = v2.value
+      ? isV2ListSort(urlColumn)
+      : isSortColumn(urlColumn) && !(v2ViewInUrl && isV2ListSort(urlColumn));
+    const urlSort =
+      v2.value && urlSortParts?.[0] === "started"
+        ? [listStartedSort, urlSortParts[1]]
+        : canReadUrlSort
+          ? urlSortParts
+          : undefined;
     const urlSeverities = (queryText("sev") ?? "").split(",").filter(isSeverityKey);
 
     const searchQuery = ref(queryText("q") ?? "");
@@ -582,27 +640,59 @@ export default defineComponent({
       ? (route.query.status as string)
       : null;
     const statusFilter = ref(urlStatus ?? "active");
+    const readView = () =>
+      incidentListViews.find((candidate) => candidate === queryText("view")) ??
+      (urlStatus === "resolved" || urlStatus === "all" ? urlStatus : "needs_response");
+    const savedView = ref<IncidentListView>(readView());
+    const waitingForTeam = computed(
+      () => v2.value && savedView.value === "my_team" && myTeams.isLoading.value,
+    );
+    const activeView = computed(() => {
+      if (savedView.value !== "my_team" || myTeamFilters.value) return savedView.value;
+      return "needs_response";
+    });
     const isRestoringState = ref(false);
-    const viewState = useListViewState("incidents", {
-      severityFilter: [] as SeverityKey[],
-      pageSize: 20,
+    const sortAndCursorDefaults = {
       sortBy: "",
       sortOrder: "asc" as "asc" | "desc",
       cursor: "",
       cursorContext: "",
+    };
+    const viewState = useListViewState("incidents", {
+      severityFilter: [] as SeverityKey[],
+      pageSize: 20,
+      ...sortAndCursorDefaults,
     });
+    const v2ViewState = useListViewState("incidents-v2", sortAndCursorDefaults);
+    const pagingState = computed(() => (v2.value ? v2ViewState : viewState));
+    const initialSort = urlSort?.[0];
+    const storedSort = pagingState.value.sortBy;
+    if (v2.value) {
+      v2ViewState.sortBy = isV2ListSort(initialSort) ? initialSort : "";
+    } else {
+      viewState.sortBy = initialSort ?? (isSortColumn(storedSort) ? storedSort : "");
+    }
+    if (urlSort) pagingState.value.sortOrder = urlSort[1] === "asc" ? "asc" : "desc";
     // A size saved before the cursor pager may be 250 or 500, past the server's 200.
     const pageSize = ref(PAGE_SIZES.find((size) => size >= viewState.pageSize) ?? 200);
     const pageSizeOptions = PAGE_SIZES.map((size) => ({ label: raw(String(size)), value: size }));
-    const sortBy = ref(urlSort?.[0] ?? (isSortColumn(viewState.sortBy) ? viewState.sortBy : ""));
-    const sortOrder = ref<"asc" | "desc">(
-      urlSort ? (urlSort[1] === "asc" ? "asc" : "desc") : viewState.sortOrder,
-    );
+    const sortBy = computed({
+      get: () => pagingState.value.sortBy,
+      set: (value: string) => {
+        pagingState.value.sortBy = value;
+      },
+    });
+    const sortOrder = computed({
+      get: () => pagingState.value.sortOrder,
+      set: (value: "asc" | "desc") => {
+        pagingState.value.sortOrder = value;
+      },
+    });
     // A status link ignores the saved facet so it cannot silently narrow the linked view.
     const severityFilters = ref<SeverityKey[]>(
       urlSeverities.length
         ? urlSeverities
-        : urlStatus
+        : urlStatus || (v2.value && queryText("view"))
           ? []
           : readFilterKeys(viewState.severityFilter, isSeverityKey),
     );
@@ -611,14 +701,14 @@ export default defineComponent({
         !!searchQuery.value ||
         statusFilter.value !== "all" ||
         severityFilters.value.length > 0 ||
-        Object.values(linkedFilters.value).some((value) => value !== undefined),
+        Object.entries(linkedFilters.value).some(
+          ([key, value]) => value !== undefined && (key !== "ownerTeam" || v2.value),
+        ),
     );
-    watch([severityFilters, pageSize, sortBy, sortOrder], () => {
+    watch([severityFilters, pageSize], () => {
       Object.assign(viewState, {
         severityFilter: severityFilters.value,
         pageSize: pageSize.value,
-        sortBy: sortBy.value,
-        sortOrder: sortOrder.value,
       });
     });
 
@@ -628,66 +718,137 @@ export default defineComponent({
     // only while the view state says it was written under the ones restored now.
     const urlCursor = queryText("cursor");
     const currentCursor = ref<string | undefined>(
-      urlCursor && urlCursor === viewState.cursor ? urlCursor : undefined,
+      urlCursor && urlCursor === pagingState.value.cursor ? urlCursor : undefined,
     );
-    if (route.query.status !== undefined || (urlCursor && !currentCursor.value)) {
+    if (!v2.value && (route.query.status !== undefined || (urlCursor && !currentCursor.value))) {
       const { status: _status, cursor, ...rest } = route.query;
       router.replace({ query: currentCursor.value ? { ...rest, cursor } : rest });
     }
-    const cursorStack = ref<(string | undefined)[]>([]);
+    const cursorStack = ref<{ cursor: string | undefined; count: number }[]>([]);
     const hasPreviousPage = computed(() => !!currentCursor.value);
     const resetPage = () => {
       currentCursor.value = undefined;
       cursorStack.value = [];
     };
-    watch([debouncedSearch, statusFilter, severityFilters, pageSize, sortBy, sortOrder], () => {
-      if (!isRestoringState.value) resetPage();
+    watch(
+      [
+        v2,
+        debouncedSearch,
+        statusFilter,
+        savedView,
+        linkedFilters,
+        severityFilters,
+        pageSize,
+        sortBy,
+        sortOrder,
+      ],
+      () => {
+        if (!isRestoringState.value) resetPage();
+      },
+    );
+    watch([myTeamFilters, waitingForTeam], ([team, waiting], [previous, wasWaiting]) => {
+      if (
+        savedView.value === "my_team" &&
+        !waiting &&
+        !wasWaiting &&
+        JSON.stringify(team) !== JSON.stringify(previous)
+      ) {
+        resetPage();
+      }
     });
+    watch(
+      () => route.query.view,
+      () => {
+        if (v2.value && route.name === "incidentList") savedView.value = readView();
+      },
+    );
 
     const listParams = computed<IncidentListParams>(() => ({
       ...linkedFilters.value,
-      status: statusFilter.value === "all" ? undefined : statusFilter.value,
+      ownerTeam: v2.value ? linkedFilters.value.ownerTeam : undefined,
+      ...(v2.value
+        ? listViewFilters(activeView.value, myTeamFilters.value)
+        : { status: statusFilter.value === "all" ? undefined : statusFilter.value }),
       severity: severityFilters.value.length ? [...severityFilters.value] : undefined,
       q: debouncedSearch.value.trim() || undefined,
-      sort: sortBy.value ? `${sortBy.value}:${sortOrder.value}` : undefined,
+      sort:
+        sortBy.value && (!v2.value || isV2ListSort(sortBy.value))
+          ? `${sortBy.value}:${sortOrder.value}`
+          : v2.value && activeView.value === "needs_response"
+            ? listWireGaps.defaultNeedsResponseOrder || undefined
+            : undefined,
       cursor: currentCursor.value,
       limit: pageSize.value,
     }));
     const listContext = (params: IncidentListParams) =>
       JSON.stringify({ ...params, cursor: undefined, limit: undefined });
     const cursorFits = (cursor: string) =>
-      cursor === viewState.cursor &&
-      viewState.cursorContext === listContext(listParams.value) &&
+      cursor === pagingState.value.cursor &&
+      pagingState.value.cursorContext === listContext(listParams.value) &&
       cursorSort(cursor) === (listParams.value.sort ?? DEFAULT_SORT);
-    watch(listParams, (params) => {
-      if (params.cursor) {
-        Object.assign(viewState, { cursor: params.cursor, cursorContext: listContext(params) });
-      }
-      const kept = Object.fromEntries(
-        Object.entries(route.query).filter(
-          ([key]) => key !== "status" && !(URL_KEYS as readonly string[]).includes(key),
-        ),
-      );
-      const owned: Record<(typeof URL_KEYS)[number], string | undefined> = {
-        sev: params.severity?.join(","),
-        q: params.q,
-        sort: params.sort,
-        cursor: params.cursor,
-        assignee: params.assignedTo,
-        service: params.service,
-        from: params.startTime?.toString(),
-        to: params.endTime?.toString(),
-      };
-      const set = Object.fromEntries(Object.entries(owned).filter(([, value]) => !!value));
-      router.replace({ query: { ...kept, ...set } });
-    });
+    if (
+      v2.value &&
+      currentCursor.value &&
+      !cursorFits(currentCursor.value) &&
+      !waitingForTeam.value
+    ) {
+      resetPage();
+    }
+
+    watch(
+      [listParams, savedView, waitingForTeam],
+      ([params, , waiting], previous) => {
+        if (waiting || (v2.value && route.name !== "incidentList")) return;
+        if (v2.value && previous?.[2] && params.cursor && !cursorFits(params.cursor)) {
+          resetPage();
+          return;
+        }
+        if (params.cursor) {
+          Object.assign(pagingState.value, {
+            cursor: params.cursor,
+            cursorContext: listContext(params),
+          });
+        }
+        const kept = Object.fromEntries(
+          Object.entries(route.query).filter(
+            ([key]) =>
+              key !== "status" &&
+              (!(URL_KEYS as readonly string[]).includes(key) ||
+                (!v2.value && (key === "view" || key === "team"))),
+          ),
+        );
+        const owned: Record<(typeof URL_KEYS)[number], string | undefined> = {
+          sev: params.severity?.join(","),
+          q: params.q,
+          sort:
+            v2.value && sortBy.value === listStartedSort
+              ? `started:${sortOrder.value}`
+              : sortBy.value
+                ? params.sort
+                : undefined,
+          cursor: params.cursor,
+          assignee: v2.value ? linkedFilters.value.assignedTo : params.assignedTo,
+          view: v2.value ? savedView.value : undefined,
+          team: v2.value ? linkedFilters.value.ownerTeam : undefined,
+          service: params.service,
+          from: params.startTime?.toString(),
+          to: params.endTime?.toString(),
+        };
+        const set = Object.fromEntries(Object.entries(owned).filter(([, value]) => !!value));
+        router.replace({ query: { ...kept, ...set } });
+      },
+      { immediate: v2.value },
+    );
+    function selectView(view: IncidentListView) {
+      savedView.value = view;
+    }
 
     // Set from `liveRowOnPage` below; the query getter reads it, so a change
     // re-applies the options and TanStack restarts or stops its interval timer.
     const pollLiveRows = ref(false);
     const incidentsList = useQuery(() =>
       Object.assign(incidentListQuery(orgIdForList.value, listParams.value), {
-        enabled: !!orgIdForList.value,
+        enabled: !!orgIdForList.value && !waitingForTeam.value,
         placeholderData: keepPreviousData,
         refetchInterval: pollLiveRows.value ? RCA_LIVE_POLL_MS : (false as const),
       }),
@@ -709,7 +870,8 @@ export default defineComponent({
     watch(incidentsList.error, (e: any) => {
       if (currentCursor.value && (e?.response?.status ?? e?.status) === 400) resetPage();
     });
-    const listData = computed(() => incidentsList.data.value as ListIncidentsResponse | undefined);
+    const v2Forbidden = computed(() => v2.value && Boolean(forbidden.value));
+    const listData = computed(() => (v2Forbidden.value ? undefined : incidentsList.data.value));
     const checkDayOne = computed(
       () =>
         store.state.zoConfig?.incidents_v2_enabled === true &&
@@ -721,31 +883,28 @@ export default defineComponent({
         !listParams.value.severity &&
         !listParams.value.cursor &&
         Object.values(linkedFilters.value).every((value) => value === undefined) &&
-        (statusFilter.value === "active" || statusFilter.value === "all"),
+        (activeView.value === "needs_response" || activeView.value === "all"),
     );
     const anyIncidents = useQuery(() => ({
       ...incidentListQuery(orgIdForList.value, { limit: 1 }),
-      enabled: checkDayOne.value && statusFilter.value !== "all",
+      enabled: checkDayOne.value && activeView.value !== "all",
     }));
     const showDayOne = computed(
       () =>
-        checkDayOne.value && (statusFilter.value === "all" || anyIncidents.data.value?.total === 0),
-    );
-    const noIncidentsNeedResponse = computed(
-      () =>
-        checkDayOne.value &&
-        statusFilter.value === "active" &&
-        (anyIncidents.data.value?.total ?? 0) > 0,
+        checkDayOne.value && (activeView.value === "all" || anyIncidents.data.value?.total === 0),
     );
     const total = computed(() => listData.value?.total ?? 0);
     const nextCursor = computed(() => listData.value?.next_cursor ?? undefined);
     const nextPage = () => {
       if (!nextCursor.value) return;
-      cursorStack.value.push(currentCursor.value);
+      cursorStack.value.push({
+        cursor: currentCursor.value,
+        count: listData.value?.incidents.length ?? 0,
+      });
       currentCursor.value = nextCursor.value;
     };
     const previousPage = () => {
-      currentCursor.value = cursorStack.value.pop();
+      currentCursor.value = cursorStack.value.pop()?.cursor;
     };
     // The incident dataset is read-only display data replaced wholesale on every
     // reload, so hold it in a shallowRef (and freeze each row on load — see
@@ -847,7 +1006,34 @@ export default defineComponent({
       },
     ];
 
-    const visibleIncidents = computed(() => allIncidents.value);
+    const visibleIncidents = computed(() => (v2Forbidden.value ? [] : allIncidents.value));
+    const pagerLabel = computed(() => {
+      const data = listData.value;
+      const count = data?.incidents.length ?? 0;
+      const totalText = total.value.toLocaleString();
+      if (
+        v2.value &&
+        count &&
+        data?.total !== undefined &&
+        !incidentsList.isPlaceholderData.value
+      ) {
+        const offset = !currentCursor.value
+          ? 0
+          : cursorStack.value.length && !cursorStack.value[0].cursor
+            ? cursorStack.value.reduce((sum, page) => sum + page.count, 0)
+            : !nextCursor.value
+              ? data.total - count
+              : undefined;
+        if (offset !== undefined && offset >= 0 && offset + count <= data.total) {
+          return t("alerts.incidents.list.pagerRange", {
+            start: (offset + 1).toLocaleString(),
+            end: (offset + count).toLocaleString(),
+            total: totalText,
+          });
+        }
+      }
+      return t("alerts.incidents.pagerTotal", { count: totalText }, total.value);
+    });
     const liveRowOnPage = computed(() =>
       allIncidents.value.some((incident) => isLiveRca(incident.rca)),
     );
@@ -956,7 +1142,7 @@ export default defineComponent({
 
     // Freezing and the Vuex dispatch are both idempotent, so this is safe to
     // run twice — the cached rows paint, then the server's.
-    const applyIncidents = (data: any) => {
+    const applyIncidents = (data?: ListIncidentsResponse) => {
       const items: Incident[] = data?.incidents || [];
       // Frozen objects are never made reactive, so Vue leaves the hundreds of
       // rows raw both here and in the Vuex cache below.
@@ -969,14 +1155,20 @@ export default defineComponent({
     // The list is the query now: anything that invalidates the incidents scope
     // repaints these rows without this component asking.
     watch(
-      incidentsList.data,
-      (data: any) => {
-        if (data) applyIncidents(data);
+      [incidentsList.data, v2Forbidden, incidentsList.isPlaceholderData],
+      ([data, denied, placeholder]) => {
+        if (denied) {
+          applyIncidents();
+          return;
+        }
+        if (data && !(v2.value && placeholder && !allIncidents.value.length)) {
+          applyIncidents(data);
+        }
       },
       { immediate: true },
     );
     watch(incidentsList.error, (error: any) => {
-      if (!error || forbidden.value) return;
+      if (!error || forbidden.value || v2.value) return;
       toast({ variant: "error", message: t("alerts.incidents.errorLoading") });
       console.error("Failed to load incidents:", error);
     });
@@ -1002,6 +1194,7 @@ export default defineComponent({
         query: {
           ...route.query,
           org_identifier: store.state.selectedOrganization.identifier,
+          ...(v2.value ? { view: savedView.value } : {}),
           ...(tab ? { tab } : {}),
         },
       });
@@ -1028,7 +1221,8 @@ export default defineComponent({
       linkedFilters.value = {};
       searchQuery.value = "";
       debouncedSearch.value = "";
-      filterByStatus("active");
+      if (v2.value) severityFilters.value = [];
+      else filterByStatus("active");
     };
 
     // The mutation drops the alert, incident and on-call reads the one ack wrote.
@@ -1105,6 +1299,49 @@ export default defineComponent({
       if (!ok) return;
       updateStatus(incident, "open");
     };
+
+    const v2TableProps = computed(() =>
+      v2.value
+        ? {
+            org: orgIdForList.value,
+            view: activeView.value,
+            myTeam: myTeamFilters.value?.ownerTeam,
+            hasMyTeamView: myTeamFilters.value !== undefined,
+            hasTeams: Boolean(myTeams.data.value?.length),
+            severityCounts: listData.value?.counts_by_severity,
+            severityFilters: severityFilters.value,
+            filters: linkedFilters.value,
+            filtered: Boolean(
+              searchQuery.value ||
+              severityFilters.value.length ||
+              Object.values(linkedFilters.value).some((value) => value !== undefined),
+            ),
+            pending: incidentsList.isPlaceholderData.value,
+            error: incidentsList.isError.value && !forbidden.value,
+            timezone: store.state.timezone,
+            now: now.value,
+            onSelectView: selectView,
+            onSelectSeverity: (severity: SeverityKey) => {
+              severityFilters.value = severityFilters.value.includes(severity)
+                ? severityFilters.value.filter((value) => value !== severity)
+                : [...severityFilters.value, severity];
+            },
+            onClearSeverity: () => {
+              severityFilters.value = [];
+            },
+            onFilter: (filters: typeof linkedFilters.value) => {
+              linkedFilters.value = filters;
+            },
+            onClear: clearFilters,
+            onResolve: resolveIncident,
+            onReload: () => loadIncidents(true),
+            rcaEnabled: rcaEnabled.value,
+            mutedLabel,
+            mutedTooltip,
+            mutedRoute,
+          }
+        : {},
+    );
 
     const getStatusColorClass = (status: string) => {
       switch (status) {
@@ -1236,8 +1473,8 @@ export default defineComponent({
     };
 
     onMounted(async () => {
-      const hasRestoredState = restoreStateFromStore();
-      if (currentCursor.value && !cursorFits(currentCursor.value)) resetPage();
+      const hasRestoredState = !v2.value && restoreStateFromStore();
+      if (!v2.value && currentCursor.value && !cursorFits(currentCursor.value)) resetPage();
       const shouldRefresh = store.state.incidents?.shouldRefresh || false;
 
       if (allIncidents.value.length === 0 || shouldRefresh) {
@@ -1283,6 +1520,10 @@ export default defineComponent({
     ]);
 
     return {
+      v2,
+      tableComponent,
+      refreshSlot,
+      v2TableProps,
       mutedLabel,
       mutedRoute,
       mutedTooltip,
@@ -1290,9 +1531,9 @@ export default defineComponent({
       t,
       loading,
       showDayOne,
+      canDeclare,
       orgIdForList,
       isSetupAdmin,
-      noIncidentsNeedResponse,
       fetching,
       lastUpdatedAt,
       forbidden,
@@ -1314,6 +1555,7 @@ export default defineComponent({
       sortBy,
       sortOrder,
       total,
+      pagerLabel,
       nextCursor,
       hasPreviousPage,
       nextPage,

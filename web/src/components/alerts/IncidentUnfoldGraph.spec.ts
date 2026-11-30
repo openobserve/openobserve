@@ -263,7 +263,6 @@ describe("IncidentUnfoldGraph", () => {
         last_fired_at: min(0),
       })),
       edges: [{ from_node_index: 0, to_node_index: 1, edge_type: "service_dependency" as const }],
-      related_incident_ids: [],
     };
     const busy = mountGraph(
       incident([firing("a", min(0)), firing("b", min(20)), firing("b", min(25))], {
@@ -287,7 +286,6 @@ describe("IncidentUnfoldGraph", () => {
         last_fired_at: f.alert_fired_at,
       })),
       edges: [],
-      related_incident_ids: [],
     };
     const wrapper = mountGraph(incident(triggers, { topology_context: topology }));
     await wrapper.get('[data-test="autoobserve-unfold-card-fold-s2"]').trigger("click");

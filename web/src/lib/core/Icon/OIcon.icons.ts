@@ -69,6 +69,7 @@ import Fullscreen from "~icons/material-symbols/fullscreen";
 import GroupWork from "~icons/material-symbols/group-work-outline";
 import Groups from "~icons/material-symbols/groups-outline";
 import GroupAdd from "~icons/material-symbols/group-add-outline";
+import FrontHand from "~icons/material-symbols/front-hand-outline";
 import HowToReg from "~icons/material-symbols/how-to-reg-outline";
 import HelpOutline from "~icons/material-symbols/help-outline";
 import History from "~icons/material-symbols/history";
@@ -460,6 +461,7 @@ export const iconRegistry = {
   "group-work": GroupWork,
   "group-add": GroupAdd,
   groups: Groups,
+  "front-hand": FrontHand,
   "how-to-reg": HowToReg,
   "help-outline": HelpOutline,
   history: History,

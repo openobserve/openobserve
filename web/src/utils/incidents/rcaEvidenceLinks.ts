@@ -17,7 +17,7 @@
 
 import type { RouteLocationRaw } from "vue-router";
 import { b64EncodeUnicode } from "@/utils/zincutils";
-import type { RcaBlindSpotFix, RcaEvidenceTarget } from "@/services/incidents";
+import type { ContextOrigin, RcaBlindSpotFix, RcaEvidenceTarget } from "@/services/incidents";
 
 /** The signal an evidence link opens: the label of "Open in …". */
 export type RcaEvidencePage = "logs" | "metrics" | "traces";
@@ -25,6 +25,28 @@ export type RcaEvidencePage = "logs" | "metrics" | "traces";
 export interface RcaEvidenceLink {
   page: RcaEvidencePage;
   route: RouteLocationRaw;
+}
+
+export interface IncidentLinkContext {
+  incident: string;
+  back?: string;
+  original?: Pick<RcaEvidenceTarget, "start_us" | "end_us">;
+  runNow?: boolean;
+}
+
+export function incidentLinkQuery(context: IncidentLinkContext | undefined) {
+  if (!context) return {};
+  return {
+    incident: context.incident,
+    ...(context.back ? { incident_back: context.back } : {}),
+    ...(context.original?.start_us !== undefined && context.original.end_us !== undefined
+      ? {
+          incident_from: String(context.original.start_us),
+          incident_to: String(context.original.end_us),
+        }
+      : {}),
+    ...(context.runNow ? { incident_window: "now" } : {}),
+  };
 }
 
 /** The relative range a link uses when the entry has no time range. */
@@ -65,8 +87,14 @@ function sqlQuery(
   };
 }
 
-export function rcaEvidenceLink(link: RcaEvidenceTarget, org: string): RcaEvidenceLink | null {
+export function rcaEvidenceLink(
+  link: RcaEvidenceTarget & { function?: string },
+  org: string,
+  context?: IncidentLinkContext,
+  selection?: Pick<ContextOrigin, "trace_id" | "span_id">,
+): RcaEvidenceLink | null {
   const ranged = hasRange(link);
+  const incidentQuery = incidentLinkQuery(context);
 
   // Logs handles SQL for all three signals; preserve the source stream type. The
   // `rca_evidence_query` type makes Logs run the query on arrival; the AI chat's
@@ -76,7 +104,13 @@ export function rcaEvidenceLink(link: RcaEvidenceTarget, org: string): RcaEviden
       page: link.signal,
       route: {
         path: "/logs",
-        query: sqlQuery(link.signal, link.sql, link.streams, ranged ? link : null, org),
+        query: {
+          ...sqlQuery(link.signal, link.sql, link.streams, ranged ? link : null, org),
+          ...(link.function
+            ? { fn_editor: "true", functionContent: b64EncodeUnicode(link.function) ?? "" }
+            : {}),
+          ...incidentQuery,
+        },
       },
     };
   }
@@ -113,6 +147,9 @@ export function rcaEvidenceLink(link: RcaEvidenceTarget, org: string): RcaEviden
           org_identifier: org,
           ...(link.streams[0] ? { stream: link.streams[0] } : {}),
           filter: link.filter ?? "",
+          ...incidentQuery,
+          ...(selection?.trace_id ? { trace_id: selection.trace_id } : {}),
+          ...(selection?.span_id ? { span_id: selection.span_id } : {}),
           ...(ranged
             ? { from: String(link.start_us), to: String(link.end_us) }
             : { period: NO_RANGE_PERIOD }),

@@ -37,8 +37,12 @@ const reasonId = `${useId()}-reason`;
 const labelId = `${useId()}-label`;
 const isDisabled = useLockedDisabled(() => props.disabled);
 const unavailable = computed(() => isDisabled.value && props.focusableUnavailable);
-const menuItemTestId = computed(() =>
-  attrs["data-test"] ? `${attrs["data-test"]}-item` : `o-toggle-group-item-${String(props.value)}`,
+const menuItemTestId = computed(
+  () =>
+    props.menuItemDataTest ??
+    (attrs["data-test"]
+      ? `${attrs["data-test"]}-item`
+      : `o-toggle-group-item-${String(props.value)}`),
 );
 
 // An item may be used standalone (no OToggleGroup parent), so the context is

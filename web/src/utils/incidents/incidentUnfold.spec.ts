@@ -110,7 +110,6 @@ describe("incidentUnfold", () => {
     const topology: IncidentTopology = {
       nodes: [node("a", "checkout"), node("b", "")],
       edges: [],
-      related_incident_ids: [],
     };
     const cards = alertCards({
       triggers,
@@ -127,7 +126,6 @@ describe("incidentUnfold", () => {
     const topology: IncidentTopology = {
       nodes: [node("a", "unknown")],
       edges: [],
-      related_incident_ids: [],
     };
     const cards = alertCards({
       triggers: [firing("a", min(0))],
@@ -145,7 +143,6 @@ describe("incidentUnfold", () => {
         node("c", "checkout"),
       ],
       edges: [],
-      related_incident_ids: [],
     };
     const cards = alertCards({
       triggers: [firing("a", min(0)), firing("b", min(1)), firing("c", min(2))],
@@ -277,7 +274,6 @@ describe("incidentUnfold", () => {
     const topology: IncidentTopology = {
       nodes: [node("b", "web"), node("a", "api")],
       edges: chainEdges(2),
-      related_incident_ids: [],
     };
     const [first, second] = alertCards({ triggers, topology });
     expect(first.id).toBe("alert-b");
@@ -423,7 +419,6 @@ describe("incidentUnfold", () => {
         Array.from({ length: perLane }, (_, i) => node(`${lane}-${i}`, lane)),
       ),
       edges: [],
-      related_incident_ids: [],
     });
 
     it("above 12, keeps each lane's first 2 alerts and folds the rest into one card", () => {
@@ -502,7 +497,6 @@ describe("incidentUnfold", () => {
     const topology: IncidentTopology = {
       nodes: [node("a", "db"), node("b", "web"), node("c", "api")],
       edges: chainEdges(3, [2]),
-      related_incident_ids: [],
     };
     const cards = alertCards({ triggers, topology });
     const b = cards.find((card) => card.id === "alert-b");
@@ -519,7 +513,6 @@ describe("incidentUnfold", () => {
     const topology: IncidentTopology = {
       nodes: services.map((s) => node(s, s)),
       edges: chainEdges(40),
-      related_incident_ids: [],
     };
     const serviceLanes = (cards: { lane: string | null }[]) => [
       ...new Set(cards.filter((c) => c.lane !== null).map((c) => c.lane)),

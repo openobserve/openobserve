@@ -48,8 +48,8 @@
             }}</span>
             <RespondAiBadge :label="t('alerts.incidents.v2.respond.next.ai')" />
           </div>
-          <div class="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
-            <span class="text-text-heading min-w-0 font-semibold wrap-anywhere">
+          <div class="flex flex-wrap items-start gap-2" :class="{ 'flex-col': phone }">
+            <span class="text-text-heading min-w-0 flex-1 font-semibold wrap-anywhere">
               {{ label(option.label) }}
             </span>
             <OBadge
@@ -57,7 +57,7 @@
               variant="default-soft"
               shape="pill"
               size="sm"
-              class="justify-self-end"
+              class="self-start"
             >
               {{ t("alerts.incidents.v2.respond.next.runbook") }}
             </OBadge>
@@ -67,7 +67,7 @@
               value="regressed"
               shape="pill"
               size="sm"
-              class="justify-self-end"
+              class="self-start"
             >
               {{ t("alerts.incidents.v2.respond.changes.verdict.regressed") }}
             </OTag>
@@ -120,19 +120,34 @@
                 >{{ option.command }}</pre>
             </template>
             <p v-if="source" class="text-text-secondary text-xs">{{ label(source) }}</p>
-            <div v-if="option.command || option.change || option.href" class="flex flex-wrap gap-2">
+            <div
+              v-if="option.command || option.change || option.href"
+              class="flex flex-wrap gap-2"
+              :class="{ 'flex-col gap-3': phone }"
+            >
               <OButton
                 v-if="option.command"
                 data-test="incident-next-copy"
-                :variant="option.filled && !copied.has(option.key) ? 'primary' : 'outline'"
+                :variant="
+                  option.filled && !ownershipPrimary && !copied.has(option.key)
+                    ? 'primary'
+                    : 'outline'
+                "
                 :aria-label="t('alerts.incidents.v2.respond.next.copyLabel')"
                 :disabled="!canCopy(option.key, option.command)"
                 focusable-unavailable
                 icon-left="content-copy"
                 size="sm"
+                :class="{ 'min-h-11! w-full whitespace-normal': phone }"
                 @click="copy(option.key, option.command)"
               >
-                {{ t("alerts.incidents.v2.respond.next.copy") }}
+                {{
+                  t(
+                    phone
+                      ? "alerts.incidents.owner.copyCommand"
+                      : "alerts.incidents.v2.respond.next.copy",
+                  )
+                }}
               </OButton>
               <OButton
                 v-else
@@ -140,9 +155,10 @@
                 :href="option.href"
                 :target="option.href ? '_blank' : undefined"
                 :rel="option.href ? 'noopener noreferrer' : undefined"
-                :variant="option.filled ? 'primary' : 'outline'"
+                :variant="option.filled && !ownershipPrimary ? 'primary' : 'outline'"
                 icon-left="open-in-new"
                 size="sm"
+                :class="{ 'min-h-11! w-full whitespace-normal': phone }"
                 @click="!option.href && (opened = option.change)"
               >
                 {{
@@ -153,6 +169,29 @@
                   )
                 }}
               </OButton>
+              <div
+                v-if="ownershipTarget && option.tier !== 5"
+                :class="{ 'border-border-subtle w-full border-t pt-3': phone }"
+              >
+                <OButton
+                  variant="secondary"
+                  size="sm"
+                  icon-left="check"
+                  disabled
+                  focusable-unavailable
+                  :aria-describedby="ownershipTarget"
+                  :class="{ 'min-h-11! w-full whitespace-normal': phone }"
+                  data-test="incident-next-record"
+                >
+                  {{
+                    t(
+                      option.tier === 1
+                        ? "alerts.incidents.owner.recordRollback"
+                        : "alerts.incidents.owner.recordApplied",
+                    )
+                  }}
+                </OButton>
+              </div>
             </div>
             <p
               v-else-if="option.detail"
@@ -163,6 +202,23 @@
           </template>
         </li>
       </ol>
+      <div
+        v-if="ownershipTarget && options.length"
+        class="mt-2 flex flex-wrap items-center gap-2 text-xs"
+      >
+        <span class="text-text-secondary">{{ t("alerts.incidents.owner.didSomethingElse") }}</span>
+        <OButton
+          variant="secondary"
+          size="xs"
+          disabled
+          focusable-unavailable
+          :aria-describedby="ownershipTarget"
+          :class="{ 'min-h-11! w-full': phone }"
+          data-test="incident-record-other"
+        >
+          {{ t("alerts.incidents.owner.recordOther") }}
+        </OButton>
+      </div>
     </RespondCardState>
     <ODialog
       :open="!!opened"
@@ -209,6 +265,9 @@ const props = defineProps<{
   rollbacks?: RespondLayout["rollbackConfirmations"];
   canCopy: (key: string, command: string) => boolean;
   applied?: { key: string; at: number };
+  phone?: boolean;
+  ownershipTarget?: string;
+  ownershipPrimary?: boolean;
   loading?: boolean;
   error?: boolean;
 }>();

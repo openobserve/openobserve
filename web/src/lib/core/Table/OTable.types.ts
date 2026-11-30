@@ -778,6 +778,7 @@ export interface OTableSlots<TData = any> {
    *  header (search / filters / view controls). Reads as part of the table. */
   toolbar?: () => any;
   /** Trailing toolbar actions rendered AFTER the auto-injected column toggle (e.g. a refresh button). */
+  "toolbar-before-columns"?: () => any;
   "toolbar-trailing"?: () => any;
   /** Full-width content between the toolbar and the table body (e.g. a summary-stat strip). */
   subheader?: () => any;
