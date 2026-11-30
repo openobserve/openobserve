@@ -146,6 +146,10 @@ export const lockReason = (
   return "license";
 };
 
+/** A usage block's end (epoch microseconds) as the usage banner shows it: `yyyy-MM-dd HH:mm UTC`. */
+export const usageBlockEnd = (untilMicros: number): string =>
+  `${new Date(Math.floor(untilMicros / 1000)).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+
 /** A usage-limit refusal (429 + 40003): the server's message, which names the meters and the end. */
 export const usageLimitMessage = (error: unknown): string | null => {
   const response = (error as RejectedResponse | undefined)?.response;

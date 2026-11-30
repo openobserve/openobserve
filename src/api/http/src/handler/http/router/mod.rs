@@ -412,10 +412,18 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
 
     // Outside oo_validator so OpenFGA-off and bypass routes, with no auth_info.org_id, are gated.
     let org_id = routed_org.as_deref().unwrap_or_default();
-    if let Some(denied) = auth_info
+    let denied = auth_info
         .feature
-        .and_then(|required| entitlement_denial(org_id, required))
-    {
+        .and_then(|required| entitlement_denial(org_id, required));
+    #[cfg(feature = "cloud")]
+    let (denied, body) = match denied {
+        Some(denied) => match usage_search_body(req_data.route.as_deref(), &parts, body).await {
+            Some(body) => (None, body),
+            None => (Some(denied), Body::empty()),
+        },
+        None => (None, body),
+    };
+    if let Some(denied) = denied {
         #[cfg(feature = "enterprise")]
         audit_refusal(&parts, &result.user_email, LICENSE_DENIAL_AUDIT_MSG).await;
         return denied;
@@ -470,6 +478,27 @@ async fn gated_org(parts: &mut Parts) -> Option<String> {
         Some(org) => Some(org.0.clone()),
         None => routed_org(parts).await,
     }
+}
+
+/// The body back when this is a `_search_stream` whose SQL reads only the org's own usage records,
+/// which cloud never refuses so the usage page always loads; `None` keeps the refusal.
+#[cfg(feature = "cloud")]
+async fn usage_search_body(route: Option<&str>, parts: &Parts, body: Body) -> Option<Body> {
+    if !route.is_some_and(|route| route.ends_with("/{org_id}/_search_stream")) {
+        return None;
+    }
+    let bytes = to_bytes(body, config::get_config().limit.req_payload_limit)
+        .await
+        .ok()?;
+    let mut req: config::meta::search::Request = config::utils::json::from_slice(&bytes).ok()?;
+    req.decode().ok()?;
+    let query: hashbrown::HashMap<String, String> =
+        url::form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
+            .into_owned()
+            .collect();
+    let stream_type = common::utils::http::get_stream_type_from_request(&query).unwrap_or_default();
+    openobserve_api_search::search::reads_only_own_usage(&req.query.sql, stream_type)
+        .then(|| Body::from(bytes))
 }
 
 /// Authentication middleware for AWS routes
@@ -3601,6 +3630,37 @@ mod tests {
 
     const DD_ORG: &str = "dd_routes_org";
     const DD_KEY: &str = "o2oi_dd_routes_key";
+
+    #[cfg(feature = "cloud")]
+    #[tokio::test]
+    async fn only_a_usage_only_search_stream_passes_a_refused_feature() {
+        const ROUTE: Option<&str> = Some("/api/{org_id}/_search_stream");
+        let pass = |route: Option<&'static str>, uri: &'static str, body: String| async move {
+            let (parts, _) = Request::post(uri).body(Body::empty()).unwrap().into_parts();
+            usage_search_body(route, &parts, Body::from(body))
+                .await
+                .is_some()
+        };
+        let body = |sql: &str, encoding: &str| {
+            serde_json::json!({
+                "query": {"sql": sql, "start_time": 0, "end_time": 1},
+                "encoding": encoding,
+            })
+            .to_string()
+        };
+        let uri = "/api/acme/_search_stream?type=logs";
+        let usage = r#"SELECT * FROM "usage""#;
+        assert!(pass(ROUTE, uri, body(usage, "")).await);
+        let encoded = config::utils::base64::encode_url(usage);
+        assert!(pass(ROUTE, uri, body(&encoded, "base64")).await);
+        let joined = r#"SELECT * FROM "usage" WHERE a IN (SELECT a FROM "default")"#;
+        assert!(!pass(ROUTE, uri, body(joined, "")).await);
+        assert!(!pass(ROUTE, uri, body(r#"SELECT * FROM "metrics"."usage""#, "")).await);
+        let metrics = "/api/acme/_search_stream?type=metrics";
+        assert!(!pass(ROUTE, metrics, body(usage, "")).await);
+        assert!(!pass(Some("/api/{org_id}/_search"), uri, body(usage, "")).await);
+        assert!(!pass(ROUTE, uri, "not json".to_string()).await);
+    }
 
     #[cfg(feature = "enterprise")]
     #[test]

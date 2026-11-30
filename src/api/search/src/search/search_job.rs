@@ -749,34 +749,19 @@ fn apply_pagination(response: SearchResponse, from: i64, size: i64) -> Response 
     Json(res).into_response()
 }
 
-// The route's `type` query param is caller-controlled, so gate on the type the job was submitted
-// with.
+// Gates on the streams the job's SQL reads; its URL `type` and stored type are caller-controlled.
 #[cfg(feature = "enterprise")]
 fn check_license(job: &JobModel) -> Option<Response> {
-    use config::meta::feature::Feature;
-    let feature = match StreamType::from(job.stream_type.as_str()) {
-        StreamType::EnrichmentTables => return None,
-        StreamType::Metrics => Feature::Metrics,
-        StreamType::Traces => Feature::Traces,
-        StreamType::Profiles => Feature::ContinuousProfiling,
-        _ => Feature::Logs,
-    };
-    use infra::errors::ErrorCodes;
-    use o2_enterprise::enterprise::license::{Denial, org_denial};
-
-    let name = <&str>::from(feature).to_string();
-    let err = match org_denial(&job.org_id, &[feature])? {
-        Denial::License(_) => ErrorCodes::LicenseFeatureNotEntitled(name),
-        Denial::Contract(_) => ErrorCodes::ContractFeatureNotEntitled(name),
-        Denial::UsageLimit(block) => search_service::usage_limit_code(&block),
-    };
-    Some(
-        (
-            StatusCode::from_u16(err.http_status()).unwrap_or(StatusCode::FORBIDDEN),
-            Json(MetaHttpResponse::error_code(err)),
-        )
-            .into_response(),
-    )
+    let stream_type = StreamType::from(job.stream_type.as_str());
+    match json::from_str::<Request>(&job.payload) {
+        Ok(req) => crate::search::sql_feature_refusal(
+            &job.org_id,
+            &req.query.sql,
+            stream_type,
+            &job.trace_id,
+        ),
+        Err(_) => crate::search::feature_refusal(&job.org_id, &[(String::new(), stream_type)]),
+    }
 }
 
 // check permissions
@@ -784,7 +769,7 @@ fn check_license(job: &JobModel) -> Option<Response> {
 async fn check_permissions(job: &JobModel, org_id: &str, user_id: &str) -> Option<Response> {
     let stream_type = StreamType::from(job.stream_type.as_str());
     if let Ok(req) = json::from_str::<Request>(&job.payload) {
-        if let Some(res) = crate::search::check_sql_stream_permissions(
+        if let Some(res) = crate::search::check_sql_stream_access(
             &req.query.sql,
             org_id,
             user_id,

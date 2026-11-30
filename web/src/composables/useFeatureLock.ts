@@ -27,7 +27,13 @@ import {
   type Ref,
 } from "vue";
 import { useStore } from "vuex";
-import { featureState, lockReason, lockedByContract, type LockReason } from "@/utils/featureGate";
+import {
+  featureState,
+  lockReason,
+  lockedByContract,
+  usageBlockEnd,
+  type LockReason,
+} from "@/utils/featureGate";
 import type { I18nText } from "@/types/i18n";
 
 export interface FeatureLock {
@@ -125,18 +131,33 @@ export const useContractLocks = () => {
     lockedByContract(store?.state.zoConfig?.feature_locks, keys, denials);
 };
 
+/** The short lock label of these keys: paused while a usage limit blocks them, else what they need. */
+export const useLockedLabel = () => {
+  const store = useStore();
+  const { featureNames } = useFeatureNames();
+  // Global `$t`, not a vue-i18n import: toast and http load this module, which would defeat specs' vue-i18n mocks.
+  const translate = getCurrentInstance()?.proxy?.$t;
+  return (keys: readonly string[], feature: string = featureNames(keys)): I18nText => {
+    if (!translate) return feature as I18nText;
+    if (lockReason(store?.state.zoConfig?.feature_locks, keys, denials) !== "usage_limit")
+      return translate("featureLock.headerLocked", { feature }) as I18nText;
+    const until = store?.state.zoConfig?.contract_usage_block?.until;
+    return (
+      typeof until === "number"
+        ? translate("featureLock.headerPausedUntil", { until: usageBlockEnd(until) })
+        : translate("featureLock.headerPaused")
+    ) as I18nText;
+  };
+};
+
 /** License locks of keys known only at runtime, such as a panel's stream type; a null key is never locked. */
 export const useLicenseLocks = () => {
   const store = useStore();
   const { featureName } = useFeatureNames();
-  // Global `$t`, not a vue-i18n import: toast and http load this module, which would defeat specs' vue-i18n mocks.
-  const translate = getCurrentInstance()?.proxy?.$t;
+  const lockedLabel = useLockedLabel();
   const isLocked = (key: string | null | undefined): boolean =>
     !!key && featureState(store?.state.zoConfig?.features, key) === "locked";
-  const lockedReason = (key: string): I18nText => {
-    const feature = featureName(key) ?? key;
-    return (translate ? translate("featureLock.headerLocked", { feature }) : feature) as I18nText;
-  };
+  const lockedReason = (key: string): I18nText => lockedLabel([key], featureName(key) ?? key);
   return { isLocked, lockedReason };
 };
 

@@ -19,6 +19,8 @@
     "bannerMessage": "This feature is locked. It needs the {feature} feature in your license.",
     "bannerMessageGeneric": "This page needs a feature that is not in your license.",
     "headerLocked": "Locked: needs {feature}",
+    "headerPaused": "Paused: usage limit reached",
+    "headerPausedUntil": "Paused: usage limit reached until {until}",
     "availableInEnterprise": "{feature} is available in OpenObserve Enterprise"
   },
   "emptyState": {

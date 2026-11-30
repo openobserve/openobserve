@@ -540,7 +540,7 @@ import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
 
 import { getImageURL } from "@/utils/zincutils";
 import { featureLockedPath, menuState } from "@/utils/featureGate";
-import { useFeatureNames } from "@/composables/useFeatureLock";
+import { useFeatureNames, useLockedLabel } from "@/composables/useFeatureLock";
 import { chartColor } from "@/utils/chartTheme";
 
 export default defineComponent({
@@ -647,6 +647,7 @@ export default defineComponent({
     const securityAccess = useSecurityAccess();
     const { t } = useI18nTyped();
     const { featureName } = useFeatureNames();
+    const lockedLabel = useLockedLabel();
     const router = useRouter();
     const { isDark } = useTheme();
 
@@ -756,9 +757,7 @@ export default defineComponent({
       ),
     );
     const aiButtonLabel = computed(() =>
-      t("featureLock.headerLocked", {
-        feature: featureName("ai_assistant") ?? t("featureLock.thisFeature"),
-      }),
+      lockedLabel(["ai_assistant"], featureName("ai_assistant") ?? t("featureLock.thisFeature")),
     );
     const aiLicenseLocked = computed(
       () => !focusMode.value && aiAccess.value.allowed && aiAssistantState.value === "locked",

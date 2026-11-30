@@ -30,6 +30,7 @@ import {
   menuState,
   splitLicenseFeatures,
   streamTypeFeature,
+  usageBlockEnd,
   usageLimitMessage,
   withLicenseFeature,
 } from "./featureGate";
@@ -185,6 +186,12 @@ describe("lockReason", () => {
     expect(lockReason(locks, [])).toBe("license");
     expect(lockReason(undefined, ["logs"])).toBe("license");
     expect(lockReason(locks, ["sso"], new Map([["sso", "usage_limit"]]))).toBe("usage_limit");
+  });
+});
+
+describe("usageBlockEnd", () => {
+  it("formats the block's end in microseconds as the banner does, in UTC", () => {
+    expect(usageBlockEnd(Date.UTC(2026, 10, 27, 0, 0) * 1000)).toBe("2026-11-27 00:00 UTC");
   });
 });
 

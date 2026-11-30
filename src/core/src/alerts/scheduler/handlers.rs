@@ -71,6 +71,10 @@ const UNREADABLE_ORG_RECHECK_MICROS: i64 = 60 * 1_000_000;
 /// How soon a trigger held by a contract usage block is looked at again; a raised limit or a new
 /// buffer lifts a block early, so the trigger must not sleep until the block's end.
 const USAGE_BLOCK_RECHECK_MICROS: i64 = 5 * 60 * 1_000_000;
+/// How soon a trigger held by a contract that leaves out its feature is looked at again; a
+/// contract sync can restore the feature at any time.
+#[cfg(feature = "cloud")]
+const CONTRACT_DENIAL_RECHECK_MICROS: i64 = 5 * 60 * 1_000_000;
 const DISABLED_PIPELINE_RECHECK_DAYS: i64 = 7;
 
 /// One anomaly detection run as the trigger history records it, scheduled or manual.
@@ -1026,6 +1030,16 @@ pub async fn handle_triggers(
         );
         return Ok(());
     }
+    #[cfg(feature = "cloud")]
+    if park_while_contract_denied(trace_id, &trigger).await? {
+        log::debug!(
+            "[scheduler] org={} has a contract without the {:?} trigger's feature; holding {}",
+            trigger.org,
+            trigger.module,
+            trigger.module_key
+        );
+        return Ok(());
+    }
 
     match trigger.module {
         db::scheduler::TriggerModule::Report => handle_report_triggers(trace_id, trigger).await,
@@ -1176,15 +1190,49 @@ async fn park_while_usage_blocked(
     let Some(until) = usage_block_until(&trigger.org) else {
         return Ok(false);
     };
+    hold_trigger(
+        trace_id,
+        trigger,
+        usage_park_at(trigger.next_run_at, until, now_micros()),
+    )
+    .await?;
+    Ok(true)
+}
+
+/// Holds a trigger whose feature the org's contract leaves out; false when it may run.
+#[cfg(feature = "cloud")]
+async fn park_while_contract_denied(
+    trace_id: &str,
+    trigger: &db::scheduler::Trigger,
+) -> Result<bool, anyhow::Error> {
+    let Some(features) = module_features(&trigger.module) else {
+        return Ok(false);
+    };
+    if !contract_denies(&trigger.org, features) {
+        return Ok(false);
+    }
+    let next_run_at = trigger
+        .next_run_at
+        .max(now_micros() + CONTRACT_DENIAL_RECHECK_MICROS);
+    hold_trigger(trace_id, trigger, next_run_at).await?;
+    Ok(true)
+}
+
+/// Puts `trigger` back to wait until `next_run_at` without running it.
+async fn hold_trigger(
+    trace_id: &str,
+    trigger: &db::scheduler::Trigger,
+    next_run_at: i64,
+) -> Result<(), anyhow::Error> {
     let mut parked = trigger.clone();
     parked.status = db::scheduler::TriggerStatus::Waiting;
-    parked.next_run_at = usage_park_at(trigger.next_run_at, until, now_micros());
+    parked.next_run_at = next_run_at;
     if parked.module.completes_by_claim() {
         infra::scheduler::complete_claim(parked).await?;
     } else {
         db::scheduler::update_trigger(parked, false, trace_id).await?;
     }
-    Ok(true)
+    Ok(())
 }
 
 /// When a held trigger is looked at again: soon, never after the block ends, never before it was
@@ -1222,6 +1270,35 @@ fn usage_block_until(org_id: &str) -> Option<i64> {
 #[cfg(not(feature = "enterprise"))]
 fn usage_block_until(_org_id: &str) -> Option<i64> {
     None
+}
+
+/// The contract features a module's runs belong to, as its routes gate them.
+#[cfg(feature = "cloud")]
+fn module_features(
+    module: &db::scheduler::TriggerModule,
+) -> Option<&'static [config::meta::feature::Feature]> {
+    use config::meta::feature::Feature;
+    use db::scheduler::TriggerModule as M;
+    // exhaustive, so a new module has to decide
+    match module {
+        M::Alert | M::CompositeAlert | M::AlertCalibration | M::AutoObserve => {
+            Some(&[Feature::Alerts])
+        }
+        M::AnomalyDetection | M::Slo | M::SloBackfill => Some(&[Feature::AnomalyDetection]),
+        M::Report => Some(&[Feature::Reports]),
+        M::DerivedStream | M::Backfill => Some(&[Feature::Pipelines]),
+        // on-call checks its own entitlement per org; the rest belong to no contract feature
+        M::OncallEscalation | M::OncallSlackSync | M::FleetRollout | M::QueryRecommendations => {
+            None
+        }
+    }
+}
+
+// Only a contract refusal holds: a cluster licence gap is not this org's choice to undo.
+#[cfg(feature = "cloud")]
+fn contract_denies(org_id: &str, features: &[config::meta::feature::Feature]) -> bool {
+    use o2_enterprise::enterprise::license::{Denial, org_denial};
+    matches!(org_denial(org_id, features), Some(Denial::Contract(_)))
 }
 
 /// `park_while_blocked` with its org read, conditional release and trigger write passed in.
@@ -8024,6 +8101,31 @@ mod tests {
     #[test]
     fn an_org_without_a_usage_block_is_not_held() {
         assert_eq!(usage_block_until("no-usage-block-org"), None);
+    }
+
+    #[cfg(feature = "cloud")]
+    #[test]
+    fn a_contract_holds_each_module_on_the_feature_its_routes_gate() {
+        use config::meta::feature::Feature;
+        use db::scheduler::TriggerModule as M;
+        for (module, expected) in [
+            (M::Alert, Some(&[Feature::Alerts][..])),
+            (M::CompositeAlert, Some(&[Feature::Alerts])),
+            (M::AlertCalibration, Some(&[Feature::Alerts])),
+            (M::AutoObserve, Some(&[Feature::Alerts])),
+            (M::AnomalyDetection, Some(&[Feature::AnomalyDetection])),
+            (M::Slo, Some(&[Feature::AnomalyDetection])),
+            (M::SloBackfill, Some(&[Feature::AnomalyDetection])),
+            (M::Report, Some(&[Feature::Reports])),
+            (M::DerivedStream, Some(&[Feature::Pipelines])),
+            (M::Backfill, Some(&[Feature::Pipelines])),
+            (M::OncallEscalation, None),
+            (M::OncallSlackSync, None),
+            (M::FleetRollout, None),
+            (M::QueryRecommendations, None),
+        ] {
+            assert_eq!(module_features(&module), expected, "{module:?}");
+        }
     }
 
     /// A stored multi-alert grouped by host; `None` without the meta store CI configures.
