@@ -472,7 +472,7 @@ describe("SettingsIndex", () => {
       expect(pipelineItem?.visible).toBe(false);
     });
 
-    it("lists AI Toolsets and AI Memory only as Autobot settings tabs, not as entries", () => {
+    it("lists AI Toolsets and AI Memory only as assistant settings tabs, not as entries", () => {
       const keys = getAllItems(createWrapper()).map((i: any) => i.key);
       expect(keys).not.toContain("ai_toolsets");
       expect(keys).not.toContain("ai_memory");

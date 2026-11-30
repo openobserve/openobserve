@@ -210,7 +210,7 @@ const useManagementRoutes = () => {
               : featureLockedLocation("aiToolsets", to),
         },
         {
-          // Memory is an Autobot settings tab now; old links land on it, gated like toolsets.
+          // Memory is an assistant settings tab; old links land on it, gated like toolsets.
           path: "ai_memory",
           name: "aiMemory",
           redirect: (to: any) =>

@@ -194,7 +194,7 @@ describe("AiToolsetToolPicker", () => {
     await trigger.trigger("focus");
     await new Promise((r) => setTimeout(r, 50));
     expect(document.body.textContent).toContain(
-      "run only in chat, so they can't run in Slack or automatic RCA",
+      "run only in chat, so they can't run in Slack or automatic incident analysis",
     );
   });
 
@@ -217,7 +217,7 @@ describe("AiToolsetToolPicker", () => {
     expect(heads).toContain("Everywhere");
     expect(heads).toContain("Never called");
     expect(heads).toContain("See each call");
-    expect(heads).toContain("+ Slack, RCA");
+    expect(heads).toContain("+ Slack, incidents");
     expect(w.find(sel("ai-toolset-tools-group-reads")).text()).toContain("Look-up tools");
     expect(w.find(sel("ai-toolset-tools-group-changes")).text()).toContain(
       "Tools that make changes",

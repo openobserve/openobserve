@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div class="flex h-full flex-col p-0">
-    <!-- Embedded as an Autobot settings tab, the tab strip is the header. -->
+    <!-- Embedded as an assistant settings tab, the tab strip is the header. -->
     <component
       :is="embedded ? 'div' : OPageLayout"
       v-bind="
