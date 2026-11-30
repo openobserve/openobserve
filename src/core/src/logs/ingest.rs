@@ -860,6 +860,7 @@ async fn ingest_inner(
     );
     drop(streams_need_all_values_map);
 
+    let mut write_status = None;
     let (metric_rpt_status_code, response_body, stream_skipped) = {
         let mut status = if usage_type == UsageType::Bulk {
             IngestionStatus::Bulk(BulkResponse {
@@ -896,6 +897,7 @@ async fn ingest_inner(
             Ok(skipped) => ("200", stream_status, skipped),
             Err(e) => {
                 log::error!("[LOGS:JSON] Error while writing logs: org_id: {org_id}, error: {e}");
+                write_status = Some(crate::ingestion::write_error_status(&e).as_u16());
                 ("500", stream_status, false)
             }
         }
@@ -936,6 +938,7 @@ async fn ingest_inner(
     Ok(
         IngestionResponse::new(http::StatusCode::OK.into(), vec![response_body])
             .with_write_failed(metric_rpt_status_code == "500")
+            .with_write_status(write_status)
             .with_stream_skipped(stream_skipped),
     )
 }

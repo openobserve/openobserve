@@ -581,6 +581,8 @@ export class LogsPage {
         // ===== RUN BUTTON STATES, RECENT SEARCHES DRAWER, VALUE SUGGESTIONS =====
         this.runQueryInFlight = `${this.queryButton}[class*="bg-cancel-query-bg"]`;
         this.runQueryPending = `${this.queryButton}[data-run-pending="true"]`;
+        this.visualizeRunButtonSelector = '[data-test="logs-search-bar-visualize-refresh-btn"]';
+        this.noDataHistogram = '[data-test="logs-search-no-data-histogram"]';
         this.noQueryAppliedText = '[data-test="logs-search-apply-search-text"]';
         this.filterBuilderToggle = '[data-test="logs-search-bar-filter-builder-toggle"]';
         this.recentSearchesButton = '[data-test="logs-search-bar-recent-searches-btn"]';
@@ -6779,6 +6781,19 @@ export class LogsPage {
         // force:true bypasses Playwright's stability check — the toolbar re-renders
         // after search results load, causing brief layout shifts on the button.
         return await btn.click({ force: true });
+    }
+
+    /** A Visualize panel load disables the picker trigger and can close the open menu, so retry until the label shows the pick. */
+    async pickRelativeTimeUntilApplied(suffix, label, timeout = 30000) {
+        const btn = this.page.locator(this.dateTimeButton);
+        const menu = this.page.locator('#date-time-menu');
+        const chip = this.page.locator(`[data-test="date-time-relative-${suffix}-btn"]`);
+        await expect(async () => {
+            if (!(await menu.isVisible())) await btn.click({ timeout: 5000 });
+            await chip.click({ timeout: 2000 });
+            await expect(btn).toContainText(label, { timeout: 2000 });
+        }).toPass({ timeout });
+        await this.closeDateTimePickerIfOpen();
     }
 
     async selectRelative6Hours() {
@@ -13439,6 +13454,10 @@ export class LogsPage {
         return this.page.locator(`[data-test-variant="${variant}"]`).first();
     }
 
+    async expectToastMessage(variant, message, timeout = 15000) {
+        await expect(this.toastByVariant(variant)).toHaveAttribute('data-test-message', message, { timeout });
+    }
+
     async openLogsWithParams(stream, params) {
         const orgId = getOrgIdentifier() || 'default';
         const query = new URLSearchParams({ org_identifier: orgId, stream_type: 'logs', stream, ...params });
@@ -13536,7 +13555,7 @@ export class LogsPage {
 
     /**
      * Live list of every POST `_search`/`_search_stream` sent from now on, optionally only those whose SQL names `stream`.
-     * Each entry: `{ type, searchType, histogram, size, sql, done }`, with the SQL decoded and whitespace-collapsed.
+     * Each entry: `{ type, searchType, histogram, size, sql, startTime, endTime, done }`, with the SQL decoded and whitespace-collapsed.
      */
     trackSearchRequests({ stream } = {}) {
         const sent = [];
@@ -13551,10 +13570,14 @@ export class LogsPage {
             if (req.method() !== 'POST' || !/\/_search(_stream)?$/.test(url.pathname)) return;
             let sql = '';
             let size;
+            let startTime;
+            let endTime;
             try {
                 const body = JSON.parse(req.postData() || '{}');
                 const q = body.query && typeof body.query === 'object' ? body.query : body;
                 size = q.size;
+                startTime = q.start_time;
+                endTime = q.end_time;
                 sql = body.encoding === 'base64' ? decodeUrlSafeBase64(String(q.sql ?? '')) : String(q.sql ?? '');
             } catch {
                 /* non-JSON body */
@@ -13569,6 +13592,8 @@ export class LogsPage {
                 histogram: url.searchParams.get('is_ui_histogram') === 'true',
                 size,
                 sql,
+                startTime,
+                endTime,
             });
         });
         return sent;
@@ -13618,7 +13643,70 @@ export class LogsPage {
     }
 
     async clickVisualizeRefresh() {
-        await this.page.locator('[data-test="logs-search-bar-visualize-refresh-btn"]:visible').first().click();
+        await this.visualizeRunButton().click();
+    }
+
+    visualizeRunButton() {
+        return this.page.locator(`${this.visualizeRunButtonSelector}:visible`).first();
+    }
+
+    async expectVisualizeRunPending(pending, timeout = 15000) {
+        const button = this.visualizeRunButton();
+        if (pending) await expect(button).toHaveAttribute('data-run-pending', 'true', { timeout });
+        else await expect(button).not.toHaveAttribute('data-run-pending', 'true', { timeout });
+    }
+
+    parseStreamedHits(body) {
+        return body
+            .split('\n')
+            .filter((line) => line.startsWith('data: '))
+            .flatMap((line) => {
+                try {
+                    const event = JSON.parse(line.slice(6));
+                    return event?.hits ?? event?.results?.hits ?? [];
+                } catch {
+                    return [];
+                }
+            });
+    }
+
+    // A bucket can arrive in several partial events with a running count, so each bucket keeps its largest count.
+    histogramTotalFromStream(body) {
+        const byBucket = new Map();
+        for (const hit of this.parseStreamedHits(body)) {
+            if (hit.zo_sql_num === undefined) continue;
+            const key = String(hit.zo_sql_key);
+            byBucket.set(key, Math.max(byBucket.get(key) ?? 0, Number(hit.zo_sql_num)));
+        }
+        return [...byBucket.values()].reduce((sum, n) => sum + n, 0);
+    }
+
+    isHistogramUrl(url) {
+        return url.searchParams.get('is_ui_histogram') === 'true';
+    }
+
+    async runQueryWithShortcut() {
+        await this.page.locator(this.queryEditor).click();
+        await this.page.keyboard.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter');
+    }
+
+    async expectHistogramDrawn() {
+        await expect(this.getBarChart()).toBeVisible({ timeout: 30000 });
+        await expect(this.page.locator(this.noDataHistogram)).toBeHidden();
+    }
+
+    // Only the one-shot download search asks for exactly `size` rows; the grid uses the streaming endpoint.
+    async answerCustomDownloadAsPartial(reason, size) {
+        let answered = 0;
+        await this.page.route((url) => url.pathname.endsWith('/_search'), async (route) => {
+            const request = route.request();
+            if (request.method() !== 'POST' || request.postDataJSON()?.query?.size !== size) return route.continue();
+            const response = await route.fetch();
+            const json = await response.json();
+            answered += 1;
+            await route.fulfill({ response, json: { ...json, is_partial: true, function_error: [reason] } });
+        });
+        return () => answered;
     }
 
     drillDownNoDimensionsState() {

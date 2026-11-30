@@ -66,11 +66,11 @@ export class EditionFeaturesPage {
     this.tooltip = page.locator('[role="tooltip"]');
   }
 
-  /** The header AI button names its lock in both its accessible name and its hover tooltip. */
-  async expectAiButtonExplains(text) {
-    await expect(this.aiButton).toHaveAttribute('aria-label', text, { timeout: 15000 });
+  /** The header AI button names its lock in its accessible name and explains it in its hover tooltip. */
+  async expectAiButtonExplains(name, tooltip) {
+    await expect(this.aiButton).toHaveAttribute('aria-label', name, { timeout: 15000 });
     await this.aiButton.hover();
-    await expect(this.tooltip.filter({ hasText: text })).toBeVisible({ timeout: 10000 });
+    await expect(this.tooltip.filter({ hasText: tooltip })).toBeVisible({ timeout: 10000 });
   }
 
   /** An edition-locked left-nav row carries its lock reason for screen readers and on hover. */

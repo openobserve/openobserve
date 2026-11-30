@@ -36,11 +36,23 @@ export class LogsFieldValuesPage {
     return `logs-search-subfield-add-${field}-`;
   }
 
-  async openLogs(org, stream) {
+  async openLogs(org, stream, query = "") {
+    const filter = query
+      ? `&query=${encodeURIComponent(Buffer.from(query).toString("base64"))}`
+      : "";
     const url =
       `/web/logs?org_identifier=${org}&stream=${stream}&stream_type=logs` +
-      '&period=15m&refresh=0&sql_mode=false&quick_mode=false&show_histogram=true';
+      `&period=15m&refresh=0&sql_mode=false&quick_mode=false&show_histogram=true${filter}`;
     await this.page.goto(url, { waitUntil: 'domcontentloaded' });
+  }
+
+  async expectValueCount(field, value, count) {
+    await expect(
+      this.page.locator(
+        `[data-test="${this.valueRowPrefix(field)}${value}"] div[title="${count}"]`,
+      ),
+      `the ${value} value of ${field} counts ${count} rows`,
+    ).toBeVisible({ timeout: 30000 });
   }
 
   async expandField(field) {

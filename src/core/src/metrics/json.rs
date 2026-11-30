@@ -443,6 +443,7 @@ pub async fn ingest(
                 error: Some(e.to_string()),
                 write_failed: false,
                 stream_skipped: false,
+                write_status: None,
             });
         } else {
             log::error!("[METRICS:JSON] Metrics ingestion error: org_id: {org_id}, error: {e}");
@@ -452,6 +453,7 @@ pub async fn ingest(
                 error: Some(e.to_string()),
                 write_failed: false,
                 stream_skipped: false,
+                write_status: None,
             });
         }
     }
