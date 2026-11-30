@@ -51,6 +51,7 @@ const DRAIN_RETRY_MAX_MS: u64 = 3_000;
 const STREAM_CHANNEL: usize = 64;
 const PUBLISH_QUEUE: usize = 1_024;
 const PUBLISH_TIMEOUT: Duration = Duration::from_secs(1);
+const RECONCILE_RETRY: Duration = Duration::from_secs(2);
 /// A restart's `Disconnected` state lasts milliseconds, so only the connects counter shows it.
 const HEALTH_POLL: Duration = Duration::from_secs(1);
 const CANARY_ROUND: Duration = Duration::from_secs(5);
@@ -61,6 +62,8 @@ const SERVER_MAP_TTL: Duration = Duration::from_secs(60);
 const CANARY_LINGER: Duration = Duration::from_secs(60);
 const REREAD_JITTER_MS: u64 = 5_000;
 const ADMISSION_RETRY_SECS: (u64, u64) = (1, 5);
+/// Far longer than a handshake: a request authenticated before its sign-out cannot register after.
+const SIGNED_OUT_MEMORY: Duration = Duration::from_secs(600);
 const SUBJECT_ROOT: &str = "ai_chat";
 
 static BUS: LazyLock<Bus> = LazyLock::new(Bus::default);
@@ -168,6 +171,8 @@ impl ByeReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
     Draining,
+    /// The login signed out while this request was being admitted.
+    SignedOut,
     /// The node's or the user's stream cap: the browser falls back to polling.
     Cap,
     /// The connect rate: the browser waits `retry_after_secs` and stays live.
@@ -349,6 +354,14 @@ impl Bus {
             return Err(Refusal::Draining);
         }
         let mut state = self.state.lock();
+        if let Some(handle) = auth_handle.as_deref()
+            && state
+                .signed_out
+                .get(handle)
+                .is_some_and(|at| at.elapsed() < SIGNED_OUT_MEMORY)
+        {
+            return Err(Refusal::SignedOut);
+        }
         let mine = state.per_user.get(user).copied().unwrap_or(0);
         if state.streams.len() >= limits.max_streams || mine >= limits.max_per_user {
             return Err(Refusal::Cap);
@@ -451,6 +464,23 @@ impl Bus {
         closed
     }
 
+    /// Closes the login's streams and refuses its new ones; one lock, so no stream slips between.
+    fn sign_out(&self, auth_handle: &str, now: Instant) -> usize {
+        let mut state = self.state.lock();
+        state
+            .signed_out
+            .retain(|_, at| now.duration_since(*at) < SIGNED_OUT_MEMORY);
+        state.signed_out.insert(auth_handle.to_string(), now);
+        let mut closed = 0;
+        for info in state.streams.values() {
+            if info.auth_handle.as_deref() == Some(auth_handle) {
+                info.shared.close(ByeReason::SignedOut, 0);
+                closed += 1;
+            }
+        }
+        closed
+    }
+
     fn release(&self, id: u64) {
         let mut state = self.state.lock();
         let Some(info) = state.streams.remove(&id) else {
@@ -493,6 +523,8 @@ struct BusState {
     topics: HashMap<TopicKey, Topic>,
     per_user: HashMap<String, usize>,
     last_stream_end: Option<Instant>,
+    /// Logins signed out within `SIGNED_OUT_MEMORY`.
+    signed_out: HashMap<String, Instant>,
 }
 
 /// `(org, user_id)`.
@@ -578,11 +610,21 @@ impl CanaryState {
             .insert(node.to_string(), (server.to_string(), now));
     }
 
-    fn known_server(&self, peer: &str, now: Instant) -> Option<&str> {
+    /// A stale entry still routes: a peer cut off by a partition never refreshes its own entry.
+    fn known_server(&self, peer: &str) -> Option<&str> {
+        self.servers.get(peer).map(|(server, _)| server.as_str())
+    }
+
+    fn is_fresh(&self, peer: &str, now: Instant) -> bool {
         self.servers
             .get(peer)
-            .filter(|(_, at)| now.duration_since(*at) < SERVER_MAP_TTL)
-            .map(|(server, _)| server.as_str())
+            .is_some_and(|(_, at)| now.duration_since(*at) < SERVER_MAP_TTL)
+    }
+
+    /// Drops nodes that left the roster, so the map stays the size of the cluster.
+    fn forget_departed(&mut self, peers: &[String], own: &str) {
+        self.servers
+            .retain(|node, _| node == own || peers.iter().any(|peer| peer == node));
     }
 
     /// One random peer per other server, plus one peer whose server is unknown or stale.
@@ -596,10 +638,13 @@ impl CanaryState {
         let mut by_server: BTreeMap<&str, Vec<&String>> = BTreeMap::new();
         let mut unknown = Vec::new();
         for peer in peers {
-            match self.known_server(peer, now) {
-                Some(server) if server == own_server => {}
-                Some(server) => by_server.entry(server).or_default().push(peer),
-                None => unknown.push(peer),
+            if !self.is_fresh(peer, now) {
+                unknown.push(peer);
+            }
+            if let Some(server) = self.known_server(peer)
+                && server != own_server
+            {
+                by_server.entry(server).or_default().push(peer);
             }
         }
         let route = by_server
@@ -616,12 +661,11 @@ impl CanaryState {
         server: &str,
         failed: &str,
         peers: &[String],
-        now: Instant,
         pick: &mut impl FnMut(usize) -> usize,
     ) -> Option<String> {
         let others: Vec<&String> = peers
             .iter()
-            .filter(|peer| peer.as_str() != failed && self.known_server(peer, now) == Some(server))
+            .filter(|peer| peer.as_str() != failed && self.known_server(peer) == Some(server))
             .collect();
         (!others.is_empty()).then(|| others[pick(others.len())].clone())
     }
@@ -728,6 +772,7 @@ pub fn open(user: &str, auth_handle: Option<String>, orgs: usize) -> Result<Live
     if let Err(refusal) = &opened {
         let reason = match refusal {
             Refusal::Draining => "drain",
+            Refusal::SignedOut => "signed_out",
             Refusal::Cap => "cap",
             Refusal::Admission { .. } => "admission",
         };
@@ -772,9 +817,7 @@ pub fn is_draining() -> bool {
 
 /// Ends the streams of a login that signed out on any node.
 pub fn end_streams_for_login(auth_handle: &str) {
-    BUS.close_where(ByeReason::SignedOut, |info| {
-        info.auth_handle.as_deref() == Some(auth_handle)
-    });
+    BUS.sign_out(auth_handle, Instant::now());
 }
 
 /// `{prefix}ai_chat.{ns}.u.{hash of org and user}`: the only builder of a user's subject.
@@ -856,9 +899,25 @@ fn hint_of(org: &str, change: Change, at: i64) -> Option<Value> {
 }
 
 async fn run_publisher(mut rx: mpsc::Receiver<LiveEvent>) {
-    while let Some(event) = rx.recv().await {
-        let sent_at = now_micros();
+    loop {
+        // A failed reconcile retries on its own; waiting for the next write could take hours.
+        let next = if OVERFLOWED.load(Ordering::Acquire) {
+            tokio::time::timeout(RECONCILE_RETRY, rx.recv()).await
+        } else {
+            Ok(rx.recv().await)
+        };
         let local = config::get_config().common.local_mode;
+        let event = match next {
+            Ok(Some(event)) => event,
+            Ok(None) => return,
+            Err(_) => {
+                if OVERFLOWED.swap(false, Ordering::AcqRel) {
+                    reconcile(local).await;
+                }
+                continue;
+            }
+        };
+        let sent_at = now_micros();
         // Degraded NATS may not loop a node's own publish back, so local streams get it directly.
         if local || HEALTH.borrow().degraded {
             BUS.deliver(&event, sent_at);
@@ -1045,9 +1104,11 @@ async fn run_round(client: async_nats::Client, canary: Arc<Mutex<CanaryState>>) 
     let own_ok = probe(&client, &own, ProbeKind::Own, &canary).await;
     let own_server = client.server_info().server_name;
     let mut pick = |n: usize| rand::random_range(0..n);
-    let plan = canary
-        .lock()
-        .plan(&peers, &own_server, Instant::now(), &mut pick);
+    let plan = {
+        let mut canary = canary.lock();
+        canary.forget_departed(&peers, &own);
+        canary.plan(&peers, &own_server, Instant::now(), &mut pick)
+    };
     if let Some(peer) = &plan.discovery {
         probe(&client, peer, ProbeKind::Discovery, &canary).await;
     }
@@ -1056,9 +1117,7 @@ async fn run_round(client: async_nats::Client, canary: Arc<Mutex<CanaryState>>) 
         if probe(&client, peer, ProbeKind::Route, &canary).await {
             continue;
         }
-        let second = canary
-            .lock()
-            .confirm_peer(server, peer, &peers, Instant::now(), &mut pick);
+        let second = canary.lock().confirm_peer(server, peer, &peers, &mut pick);
         let confirmed = match second {
             Some(second) => probe(&client, &second, ProbeKind::Confirm, &canary).await,
             None => false,
@@ -1078,7 +1137,14 @@ async fn probe(
     kind: ProbeKind,
     canary: &Mutex<CanaryState>,
 ) -> bool {
-    let request = client.request(hb_subject(node), Bytes::new());
+    // A per-probe inbox unsubscribes on drop; the shared one keeps a timed-out request's entry.
+    let request = client.send_request(
+        hb_subject(node),
+        async_nats::Request::new()
+            .payload(Bytes::new())
+            .inbox(client.new_inbox())
+            .timeout(Some(PROBE_TIMEOUT)),
+    );
     let result = match tokio::time::timeout(PROBE_TIMEOUT, request).await {
         Ok(Ok(reply)) => {
             if let Ok(answer) = serde_json::from_slice::<HeartbeatReply>(&reply.payload) {
@@ -1274,11 +1340,11 @@ mod tests {
         let bus = leaked_bus();
         let a = open_on(bus, "u1");
         let b = open_on(bus, "u2");
-        bus.close_where(ByeReason::SignedOut, |info| {
-            info.auth_handle.as_deref() == Some("h-u1")
-        });
+        bus.sign_out("h-u1", Instant::now());
         assert_eq!(a.shared.take_bye(), Some((ByeReason::SignedOut, 0)));
         assert_eq!(b.shared.take_bye(), None);
+        let late = bus.open(("u1", Some("h-u1".to_string())), 1, limits(), |_| Ok(()));
+        assert_eq!(late.err(), Some(Refusal::SignedOut));
         bus.close_where(ByeReason::Drain, |_| true);
         let (reason, retry_ms) = b.shared.take_bye().unwrap();
         assert_eq!(reason, ByeReason::Drain);
@@ -1456,6 +1522,21 @@ mod tests {
     }
 
     #[test]
+    fn a_server_whose_peers_all_went_stale_is_still_probed() {
+        let now = Instant::now();
+        let mut canary = CanaryState::default();
+        let long_ago = now - SERVER_MAP_TTL - Duration::from_secs(1);
+        canary.learn("b1", "B", long_ago);
+        canary.learn("gone", "C", long_ago);
+        canary.forget_departed(&peers(&["b1"]), "own");
+        let mut first = |_| 0;
+        let plan = canary.plan(&peers(&["b1"]), "A", now, &mut first);
+        assert_eq!(plan.route, vec![("B".to_string(), "b1".to_string())]);
+        assert_eq!(plan.discovery.as_deref(), Some("b1"));
+        assert_eq!(canary.known_server("gone"), None);
+    }
+
+    #[test]
     fn a_failed_route_probe_is_confirmed_on_another_peer_of_that_server() {
         let now = Instant::now();
         let mut canary = CanaryState::default();
@@ -1465,10 +1546,10 @@ mod tests {
         let all = peers(&["b1", "b2", "c1"]);
         let mut first = |_| 0;
         assert_eq!(
-            canary.confirm_peer("B", "b1", &all, now, &mut first),
+            canary.confirm_peer("B", "b1", &all, &mut first),
             Some("b2".to_string())
         );
-        assert_eq!(canary.confirm_peer("C", "c1", &all, now, &mut first), None);
+        assert_eq!(canary.confirm_peer("C", "c1", &all, &mut first), None);
     }
 
     #[test]

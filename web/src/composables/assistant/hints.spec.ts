@@ -55,7 +55,7 @@ function channel(key: string): AssistantHintChannel {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 // Each field of every hint is an id, an enum, a flag or a time; text could carry a prompt.
-type Primitive = string | number | boolean | undefined;
+type Primitive = string | number | boolean | null | undefined;
 type FieldValues<T> = T extends unknown ? T[keyof T] : never;
 
 afterEach(() => {
