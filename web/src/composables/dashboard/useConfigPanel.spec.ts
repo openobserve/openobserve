@@ -1177,6 +1177,18 @@ describe("useConfigPanel – layout section", () => {
     );
     expect(c.isConfigOptionVisible("layout", "trellis-group-by")).toBe(false);
   });
+
+  it.each([
+    ["auto", true],
+    [null, false],
+  ])("trellis-y-axis-scale follows the group-by rule for layout %s", (layout, visible) => {
+    const c = makeComposable(
+      makePanelData("bar", { trellis: { layout } }),
+      ref(false),
+      computed(() => true),
+    );
+    expect(c.isConfigOptionVisible("layout", "trellis-y-axis-scale")).toBe(visible);
+  });
 });
 
 // ---------------------------------------------------------------------------
