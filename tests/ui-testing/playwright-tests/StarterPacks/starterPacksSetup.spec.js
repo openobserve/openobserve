@@ -13,20 +13,6 @@ test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] 
   const tracker = sp.makeTracker();
   let org;
 
-  const ingestTracked = async (request, rows) => {
-    await sp.ingestMetrics(request, org, rows);
-    for (const name of new Set(rows.map((r) => r.__name__))) tracker.streams(org, { name, type: 'metrics' });
-  };
-
-  const setUpAndRecord = async (pm, request, packId) => {
-    await pm.starterPacksPage.openReview(org, packId);
-    expect(await pm.starterPacksPage.setUpExpectReady(test.info())).toBe('ready');
-    await expect(pm.starterPacksPage.undoOrRemove).toHaveCount(0);
-    const record = await sp.waitForRecord(request, org, packId);
-    tracker.fromRecord(org, record);
-    return record;
-  };
-
   test.beforeAll(async ({ request }) => {
     const probe = await sp.call(request, 'GET', `/api/${process.env.ORGNAME}/starter_packs/catalog`);
     sp.skipOrFail(test, probe.status !== 200, 'Starter Packs catalog unavailable (OSS build)');
@@ -51,7 +37,7 @@ test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] 
     await expect(pmBefore.starterPacksPage.row('kubernetes')).toHaveCount(0);
     await before.context.close();
 
-    await ingestTracked(request, [sp.metric('k8s_pod_cpu_usage', 'gauge', { k8s_cluster: 'c1', k8s_pod_name: 'x' }, 1, Date.now() * 1000)]);
+    await sp.ingestMetricsTracked(request, tracker, org, [sp.metric('k8s_pod_cpu_usage', 'gauge', { k8s_cluster: 'c1', k8s_pod_name: 'x' }, 1, Date.now() * 1000)]);
     await sp.waitForStreams(request, org, 'metrics', ['k8s_pod_cpu_usage']);
 
     // A fresh context, so the five-minute saved check from above is not reused.
@@ -64,8 +50,8 @@ test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] 
   });
 
   test('Hosts: setup creates the folder, dashboard and alerts, and the pack page opens each one', async ({ page, request }) => {
-    await ingestTracked(request, sp.hostRows());
-    await ingestTracked(request, sp.k8sRows());
+    await sp.ingestMetricsTracked(request, tracker, org, sp.hostRows());
+    await sp.ingestMetricsTracked(request, tracker, org, sp.k8sRows());
     await sp.ingestLogs(request, org, 'k8s_events', sp.k8sEvents('k8s_events'));
     tracker.streams(org, { name: 'k8s_events', type: 'logs' });
     await sp.waitForStreams(request, org, 'metrics', ['system_cpu_time', 'kube_pod_status_phase']);
@@ -73,7 +59,9 @@ test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] 
 
     const pm = new PageManager(page);
     const packs = pm.starterPacksPage;
-    const record = await setUpAndRecord(pm, request, 'hosts');
+    expect(await packs.setUpPack(org, 'hosts', test.info())).toBe('ready');
+    await expect(packs.undoOrRemove).toHaveCount(0);
+    const record = await sp.waitForRecordTracked(request, tracker, org, 'hosts');
     const live = await sp.itemStatuses(request, org, record);
     expect(live.map((s) => s.kind)).toEqual(expect.arrayContaining(['folder', 'dashboard', 'alert']));
     expect(live.filter((s) => s.status !== 200)).toEqual([]);
@@ -102,7 +90,9 @@ test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] 
   test('Kubernetes: setup creates folders, dashboard, alerts and the saved view, and the pack page opens', async ({ page, request }) => {
     const pm = new PageManager(page);
     const packs = pm.starterPacksPage;
-    const record = await setUpAndRecord(pm, request, 'kubernetes');
+    expect(await packs.setUpPack(org, 'kubernetes', test.info())).toBe('ready');
+    await expect(packs.undoOrRemove).toHaveCount(0);
+    const record = await sp.waitForRecordTracked(request, tracker, org, 'kubernetes');
     const live = await sp.itemStatuses(request, org, record);
     expect(live.map((s) => s.kind)).toEqual(expect.arrayContaining(['folder', 'dashboard', 'alert', 'savedView']));
     expect(live.filter((s) => s.status !== 200)).toEqual([]);

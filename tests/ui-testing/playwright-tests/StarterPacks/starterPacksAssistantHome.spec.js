@@ -16,9 +16,7 @@ test.describe('Starter Packs · AI Home', { tag: ['@enterprise', '@starterPacks'
     const probe = await sp.call(request, 'GET', `/api/${process.env.ORGNAME}/starter_packs/catalog`);
     sp.skipOrFail(test, probe.status !== 200, 'Starter Packs catalog unavailable (OSS build)');
     org = tracker.org(await sp.createOrg(request, `sp_e2e_ah_${sp.runTag()}`));
-    const hosts = sp.hostRows();
-    await sp.ingestMetrics(request, org, hosts);
-    for (const name of new Set(hosts.map((r) => r.__name__))) tracker.streams(org, { name, type: 'metrics' });
+    await sp.ingestMetricsTracked(request, tracker, org, sp.hostRows());
     await sp.waitForStreams(request, org, 'metrics', ['system_cpu_time', 'system_memory_usage']);
   });
 
@@ -40,8 +38,7 @@ test.describe('Starter Packs · AI Home', { tag: ['@enterprise', '@starterPacks'
     await expect(packs.submitBtn).toBeEnabled({ timeout: 90_000 });
 
     expect(await packs.setUpExpectReady(test.info())).toBe('ready');
-    const record = await sp.waitForRecord(request, org, 'hosts');
-    tracker.fromRecord(org, record);
+    const record = await sp.waitForRecordTracked(request, tracker, org, 'hosts');
     expect((await sp.itemStatuses(request, org, record)).filter((s) => s.status !== 200)).toEqual([]);
 
     await packs.closePopup();

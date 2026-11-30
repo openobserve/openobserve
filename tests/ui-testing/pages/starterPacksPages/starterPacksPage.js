@@ -202,6 +202,12 @@ export class StarterPacksPage {
     return outcome;
   }
 
+  /** Opens the pack's Review and sets it up; see setUpExpectReady. */
+  async setUpPack(org, packId, testInfo) {
+    await this.openReview(org, packId);
+    return this.setUpExpectReady(testInfo);
+  }
+
   /** Clicks Retry (or Finish) and waits for that run to end. */
   async retry() {
     const btn = (await this.retryBtn.isVisible()) ? this.retryBtn : this.finishBtn;

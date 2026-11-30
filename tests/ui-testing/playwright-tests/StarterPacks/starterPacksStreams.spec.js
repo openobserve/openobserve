@@ -5,7 +5,6 @@ const { test, expect } = require('../utils/enhanced-baseFixtures.js');
 const PageManager = require('../../pages/page-manager.js');
 const sp = require('../utils/starter-packs-api.js');
 
-const LIBRARY = 'https://openobserve-datasources-bucket.s3.amazonaws.com/alerts/';
 // The Hosts alerts offered in an org with no memory streams.
 const HOSTS_ALERTS = [
   'opentelemetry/host_high_cpu_load_otel', 'opentelemetry/host_out_of_disk_space_otel',
@@ -21,23 +20,13 @@ test.describe('Starter Packs · streams', { tag: ['@enterprise', '@starterPacks'
   let colonOrg;
   let hostsOrg;
 
-  const trackIngest = (org, rows) => {
-    for (const name of new Set(rows.map((r) => r.__name__))) tracker.streams(org, { name, type: 'metrics' });
-  };
-
-  const dispose = async (request, org, packId) => {
-    for (const r of await sp.disposePack(request, org, packId)) tracker.fromRecord(org, r);
-  };
-
   test.beforeAll(async ({ request }) => {
     const probe = await sp.call(request, 'GET', `/api/${process.env.ORGNAME}/starter_packs/catalog`);
     sp.skipOrFail(test, probe.status !== 200, 'Starter Packs catalog unavailable (OSS build)');
     const tag = sp.runTag();
 
     colonOrg = tracker.org(await sp.createOrg(request, `sp_e2e_stc_${tag}`));
-    const k8s = sp.k8sRows();
-    await sp.ingestMetrics(request, colonOrg, k8s);
-    trackIngest(colonOrg, k8s);
+    await sp.ingestMetricsTracked(request, tracker, colonOrg, sp.k8sRows());
     for (const stream of ['prod:events', 'stage_events']) {
       await sp.ingestLogs(request, colonOrg, stream, sp.k8sEvents(stream));
       tracker.streams(colonOrg, { name: stream, type: 'logs' });
@@ -46,9 +35,7 @@ test.describe('Starter Packs · streams', { tag: ['@enterprise', '@starterPacks'
     await sp.waitForStreams(request, colonOrg, 'metrics', ['kube_pod_status_phase']);
 
     hostsOrg = tracker.org(await sp.createOrg(request, `sp_e2e_sth_${tag}`));
-    const hosts = sp.hostRows({ withMemory: false });
-    await sp.ingestMetrics(request, hostsOrg, hosts);
-    trackIngest(hostsOrg, hosts);
+    await sp.ingestMetricsTracked(request, tracker, hostsOrg, sp.hostRows({ withMemory: false }));
     await sp.waitForStreams(request, hostsOrg, 'metrics', ['system_cpu_time', 'system_filesystem_usage']);
   });
 
@@ -66,8 +53,7 @@ test.describe('Starter Packs · streams', { tag: ['@enterprise', '@starterPacks'
     await expect(packs.submitBtn).toBeEnabled({ timeout: 60_000 });
     expect(await packs.setUpExpectReady(test.info())).toBe('ready');
 
-    const record = await sp.waitForRecord(request, colonOrg, 'kubernetes');
-    tracker.fromRecord(colonOrg, record);
+    const record = await sp.waitForRecordTracked(request, tracker, colonOrg, 'kubernetes');
     const streams = [];
     for (const it of record.items.filter((i) => i.kind === 'alert' && i.id)) {
       const { status, body } = await sp.getAlert(request, colonOrg, it.id);
@@ -75,7 +61,7 @@ test.describe('Starter Packs · streams', { tag: ['@enterprise', '@starterPacks'
       streams.push(body?.stream_name);
     }
     expect(streams).toEqual(expect.arrayContaining(['prod:events', 'stage_events']));
-    await dispose(request, colonOrg, 'kubernetes');
+    await sp.disposePackTracked(request, tracker, colonOrg, 'kubernetes');
   });
 
   test('Hosts with no memory streams still installs a dashboard with CPU, disk and network panels', async ({ page, request }) => {
@@ -83,8 +69,7 @@ test.describe('Starter Packs · streams', { tag: ['@enterprise', '@starterPacks'
     await pm.starterPacksPage.openReview(hostsOrg, 'hosts');
     expect(await pm.starterPacksPage.setUpExpectReady(test.info())).toBe('ready');
 
-    const record = await sp.waitForRecord(request, hostsOrg, 'hosts');
-    tracker.fromRecord(hostsOrg, record);
+    const record = await sp.waitForRecordTracked(request, tracker, hostsOrg, 'hosts');
     const dash = record.items.find((i) => i.kind === 'dashboard');
     expect(dash?.status).toBe('created');
     const { status, body } = await sp.getDashboard(request, hostsOrg, dash.id, dash.folderId);
@@ -92,7 +77,7 @@ test.describe('Starter Packs · streams', { tag: ['@enterprise', '@starterPacks'
     const doc = body[`v${body.version}`] ?? body;
     const titles = (doc.tabs ?? []).flatMap((t) => t.panels ?? []).map((p) => String(p.title));
     for (const want of [/cpu/i, /disk/i, /network/i]) expect(titles.some((t) => want.test(t)), `${want} panel in ${titles}`).toBe(true);
-    await dispose(request, hostsOrg, 'hosts');
+    await sp.disposePackTracked(request, tracker, hostsOrg, 'hosts');
   });
 
   test('A failed folder create shows the error and Retry, and Retry completes', async ({ page, request }) => {
@@ -114,28 +99,20 @@ test.describe('Starter Packs · streams', { tag: ['@enterprise', '@starterPacks'
     const record = await sp.waitForRecord(request, hostsOrg, 'hosts');
     const folder = record.items.find((i) => i.kind === 'folder' && i.itemId === 'alerts');
     expect((await sp.call(request, 'GET', `/api/v2/${hostsOrg}/folders/alerts/${folder.id}`)).status).toBe(200);
-    await dispose(request, hostsOrg, 'hosts');
+    await sp.disposePackTracked(request, tracker, hostsOrg, 'hosts');
   });
 
   test('No empty alerts folder is created when every pack alert already exists', async ({ page, request }) => {
-    const manifest = await (await request.get(`${LIBRARY}manifest.json`)).json();
-    const paths = Object.fromEntries(manifest.alerts.map((e) => [e.id, e.path]));
-    for (const libId of HOSTS_ALERTS) {
-      const doc = await (await request.get(`${LIBRARY}${paths[libId]}`)).json();
-      for (const k of ['id', 'last_triggered_at', 'last_satisfied_at', 'last_edited_by', 'updated_at', 'owner']) delete doc[k];
-      Object.assign(doc, { org_id: hostsOrg, enabled: false, destinations: [], tags: ['pack:hosts', `library:${libId}`] });
-      const r = await sp.call(request, 'POST', `/api/v2/${hostsOrg}/alerts?folder=default`, doc);
-      expect(r.status, `pre-create ${libId}`).toBe(200);
-      tracker.alerts(hostsOrg, r.body.id);
-    }
-    const foldersBefore = (await sp.call(request, 'GET', `/api/v2/${hostsOrg}/folders/alerts`)).body.list.map((f) => f.folderId);
+    const created = await sp.precreatePackAlerts(request, tracker, hostsOrg, 'hosts', HOSTS_ALERTS);
+    expect(created, 'pre-created library alerts').toEqual(Object.fromEntries(HOSTS_ALERTS.map((id) => [id, 200])));
+    const foldersBefore = await sp.listAlertFolderIds(request, hostsOrg);
 
     const pm = new PageManager(page);
     await pm.starterPacksPage.openReview(hostsOrg, 'hosts');
     await expect(pm.starterPacksPage.drawer).toContainText(`${HOSTS_ALERTS.length} items skipped`);
     expect(await pm.starterPacksPage.setUpExpectReady(test.info())).toBe('ready');
-    tracker.fromRecord(hostsOrg, await sp.waitForRecord(request, hostsOrg, 'hosts'));
-    const foldersAfter = (await sp.call(request, 'GET', `/api/v2/${hostsOrg}/folders/alerts`)).body.list;
-    expect(foldersAfter.filter((f) => !foldersBefore.includes(f.folderId))).toEqual([]);
+    await sp.waitForRecordTracked(request, tracker, hostsOrg, 'hosts');
+    const foldersAfter = await sp.listAlertFolderIds(request, hostsOrg);
+    expect(foldersAfter.filter((id) => !foldersBefore.includes(id))).toEqual([]);
   });
 });

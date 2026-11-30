@@ -155,6 +155,12 @@ async function ingestMetrics(request, org, rows) {
   }
 }
 
+/** Ingests metric rows and tracks each stream they name for teardown. */
+async function ingestMetricsTracked(request, tracker, org, rows) {
+  await ingestMetrics(request, org, rows);
+  for (const name of new Set(rows.map((r) => r.__name__))) tracker.streams(org, { name, type: 'metrics' });
+}
+
 async function ingestLogs(request, org, stream, rows) {
   const r = await ingestPost(request, `/api/${org}/${encodeURIComponent(stream)}/_json`, rows);
   if (r.status !== 200) throw new Error(`ingest logs into ${org}/${stream}: ${r.status} ${JSON.stringify(r.body).slice(0, 200)}`);
@@ -232,6 +238,10 @@ async function createUser(request, org, email, role, customRole) {
   if (r.status >= 400) throw new Error(`create user ${email}: ${r.status} ${JSON.stringify(r.body).slice(0, 200)}`);
   return { email, password: MEMBER_PASSWORD };
 }
+
+/** A tracked member named for this spec's run, so teardown deletes exactly it. */
+const createMember = (request, tracker, org, name, role) =>
+  createUser(request, org, tracker.users(org, `${name}@example.com`), role);
 
 /** grants: [[resource, permission | permission[]], ...] on `<resource>:_all_<org>`. */
 async function createRole(request, org, name, grants, members = []) {
@@ -366,6 +376,34 @@ async function trackPackObjectsOnce(request, tracker, org) {
   }
 }
 
+// ---------- alert library ----------
+
+const ALERT_LIBRARY = 'https://openobserve-datasources-bucket.s3.amazonaws.com/alerts/';
+
+/** The library's alert documents for `libIds`, as the pack setup reads them. */
+async function fetchLibraryAlerts(request, libIds) {
+  const manifest = await (await request.get(`${ALERT_LIBRARY}manifest.json`)).json();
+  const paths = Object.fromEntries(manifest.alerts.map((e) => [e.id, e.path]));
+  const docs = {};
+  for (const libId of libIds) docs[libId] = await (await request.get(`${ALERT_LIBRARY}${paths[libId]}`)).json();
+  return docs;
+}
+
+/** Creates each library alert in `org` tagged as the pack's own, so setup finds it already there; returns the POST statuses. */
+async function precreatePackAlerts(request, tracker, org, packId, libIds) {
+  const statuses = {};
+  for (const [libId, doc] of Object.entries(await fetchLibraryAlerts(request, libIds))) {
+    for (const k of ['id', 'last_triggered_at', 'last_satisfied_at', 'last_edited_by', 'updated_at', 'owner']) delete doc[k];
+    Object.assign(doc, { org_id: org, enabled: false, destinations: [], tags: [`pack:${packId}`, `library:${libId}`] });
+    const r = await call(request, 'POST', `/api/v2/${org}/alerts?folder=default`, doc);
+    statuses[libId] = r.status;
+    if (r.body?.id) tracker.alerts(org, r.body.id);
+  }
+  return statuses;
+}
+
+const listAlertFolderIds = async (request, org) =>
+  ((await call(request, 'GET', `/api/v2/${org}/folders/alerts`)).body?.list ?? []).map((f) => f.folderId);
 
 // ---------- sessions ----------
 
@@ -385,6 +423,13 @@ async function newSession(browser, who = null) {
   const page = await context.newPage();
   await signIn(page, who ?? ROOT());
   return { context, page };
+}
+
+/** newSession plus the session's StarterPacksPage. */
+async function packSession(browser, who = null) {
+  const PageManager = require('../../pages/page-manager.js');
+  const s = await newSession(browser, who);
+  return { ...s, packs: new PageManager(s.page).starterPacksPage };
 }
 
 /** The login form, as global setup drives it. */
@@ -434,6 +479,13 @@ async function waitForRecord(request, org, packId, status = 'complete', timeoutM
   throw new Error(`${packId} record never reached ${status}: ${JSON.stringify(records.map((r) => r.status))}`);
 }
 
+/** waitForRecord, and the record and its items tracked for teardown. */
+async function waitForRecordTracked(request, tracker, org, packId, status, timeoutMs) {
+  const record = await waitForRecord(request, org, packId, status, timeoutMs);
+  tracker.fromRecord(org, record);
+  return record;
+}
+
 /** Disposes every record of a pack in an org, returning them. */
 async function disposePack(request, org, packId) {
   const records = await packRecords(request, org, packId);
@@ -441,11 +493,18 @@ async function disposePack(request, org, packId) {
   return records;
 }
 
+/** disposePack, tracking each record so teardown still catches anything a dispose missed. */
+async function disposePackTracked(request, tracker, org, packId) {
+  const records = await disposePack(request, org, packId);
+  for (const r of records) tracker.fromRecord(org, r);
+  return records;
+}
+
 module.exports = {
-  newSession, signIn, disposeRecord, disposePack, waitForRecord,
+  newSession, packSession, signIn, disposeRecord, disposePack, disposePackTracked, waitForRecord, waitForRecordTracked,
   base, MEMBER_PASSWORD, ROOT, runTag, call, createOrg, randomUUID,
-  hostRows, k8sRows, k8sEvents, plainLogs, metric, minuteSteps, ingestMetrics, ingestLogs, waitForStreams, waitForStreamStats, NO_STREAM_STATS,
-  createUser, createRole,
+  hostRows, k8sRows, k8sEvents, plainLogs, metric, minuteSteps, ingestMetrics, ingestMetricsTracked, ingestLogs, waitForStreams, waitForStreamStats, NO_STREAM_STATS,
+  createUser, createMember, createRole, fetchLibraryAlerts, precreatePackAlerts, listAlertFolderIds,
   recordKey, kvKeys, kvGet, kvPut, kvDelete, packRecords,
   dashboardIdOf, getAlert, getDashboard, getSavedView, listAlerts, listDashboards, itemStatuses,
   makeTracker, trackPackObjects,

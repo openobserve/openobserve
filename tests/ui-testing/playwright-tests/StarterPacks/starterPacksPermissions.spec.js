@@ -2,7 +2,6 @@
 // Enterprise only: the catalog route answers 403 on OSS.
 
 const { test, expect } = require('../utils/enhanced-baseFixtures.js');
-const PageManager = require('../../pages/page-manager.js');
 const sp = require('../utils/starter-packs-api.js');
 
 test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPacks'] }, () => {
@@ -16,28 +15,16 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
   let r2Org;
   const users = {};
 
-  const session = async (browser, who) => {
-    const s = await sp.newSession(browser, who);
-    return { ...s, packs: new PageManager(s.page).starterPacksPage };
-  };
-
-  const member = async (request, inOrg, key, role) => {
-    users[key] = await sp.createUser(request, inOrg, tracker.users(inOrg, `sp_e2e_pm_${key}_${tag}@example.com`), role);
-    return users[key];
-  };
-
   test.beforeAll(async ({ request }) => {
     const probe = await sp.call(request, 'GET', `/api/${process.env.ORGNAME}/starter_packs/catalog`);
     sp.skipOrFail(test, probe.status !== 200, 'Starter Packs catalog unavailable (OSS build)');
 
     org = tracker.org(await sp.createOrg(request, `sp_e2e_pm_${tag}`));
-    const hosts = sp.hostRows();
-    await sp.ingestMetrics(request, org, hosts);
-    for (const name of new Set(hosts.map((r) => r.__name__))) tracker.streams(org, { name, type: 'metrics' });
+    await sp.ingestMetricsTracked(request, tracker, org, sp.hostRows());
     await sp.waitForStreams(request, org, 'metrics', ['system_cpu_time', 'system_memory_usage']);
 
     for (const [key, role] of [['admin', 'admin'], ['editor', 'editor'], ['viewer', 'viewer'], ['user', 'user'], ['alertonly', 'user']]) {
-      await member(request, org, key, role);
+      users[key] = await sp.createMember(request, tracker, org, `sp_e2e_pm_${key}_${tag}`, role);
     }
     const ro = ['AllowList', 'AllowGet'];
     await sp.createRole(request, org, tracker.roles(org, `sp_e2e_pm_alertonly_${tag}`), [
@@ -49,10 +36,9 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
     r2Org = tracker.org(await sp.createOrg(request, `sp_e2e_pr_${tag}`));
     await sp.ingestLogs(request, r2Org, 'default', sp.plainLogs());
     tracker.streams(r2Org, { name: 'default', type: 'logs' });
-    await sp.ingestMetrics(request, r2Org, [sp.metric('k8s_pod_cpu_usage', 'gauge', { k8s_cluster: 'c1', k8s_pod_name: 'x' }, 1, Date.now() * 1000)]);
-    tracker.streams(r2Org, { name: 'k8s_pod_cpu_usage', type: 'metrics' });
+    await sp.ingestMetricsTracked(request, tracker, r2Org, [sp.metric('k8s_pod_cpu_usage', 'gauge', { k8s_cluster: 'c1', k8s_pod_name: 'x' }, 1, Date.now() * 1000)]);
     await sp.waitForStreams(request, r2Org, 'metrics', ['k8s_pod_cpu_usage']);
-    await member(request, r2Org, 'r2user', 'user');
+    users.r2user = await sp.createMember(request, tracker, r2Org, `sp_e2e_pm_r2user_${tag}`, 'user');
   });
 
   test.afterAll(async ({ request }) => {
@@ -67,13 +53,12 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
 
   test('A setup an alerts-only role could not finish stops with its dashboard not made, and an admin can finish it', async ({ browser, request }) => {
     const refused = await sp.failIfCatalogRefused(test, request, org, users.alertonly);
-    const starter = await session(browser, users.alertonly);
+    const starter = await sp.packSession(browser, users.alertonly);
     await starter.packs.gotoHome(org);
     await expect(starter.packs.chip, 'the member is offered starter packs').toBeVisible({ timeout: sp.catalogWait(refused, 90_000) });
     await starter.packs.openReview(org, 'hosts', { navigate: false });
     await starter.packs.submitBtn.click();
-    const stopped = await sp.waitForRecord(request, org, 'hosts', 'incomplete', 180_000);
-    tracker.fromRecord(org, stopped);
+    const stopped = await sp.waitForRecordTracked(request, tracker, org, 'hosts', 'incomplete', 180_000);
     await starter.context.close();
     const created = stopped.items.filter((i) => i.status === 'created');
     // A gateway error can abort the run before the alerts; the claim still holds for what was made.
@@ -83,7 +68,7 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
     expect(stoppedDash, 'dashboard item in the stopped record').toBeTruthy();
     expect(['failed', 'pending']).toContain(stoppedDash.status);
 
-    const admin = await session(browser, users.admin);
+    const admin = await sp.packSession(browser, users.admin);
     try {
       await admin.packs.openPack(org, 'hosts');
       await expect(admin.packs.retryBtn.or(admin.packs.finishBtn).first()).toBeVisible({ timeout: 60_000 });
@@ -91,8 +76,7 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
     } finally {
       await admin.context.close();
     }
-    const done = await sp.waitForRecord(request, org, 'hosts');
-    tracker.fromRecord(org, done);
+    const done = await sp.waitForRecordTracked(request, tracker, org, 'hosts');
     expect(done.installId).toBe(stopped.installId);
     const dash = done.items.find((i) => i.kind === 'dashboard');
     expect(dash?.status).toBe('created');
@@ -102,8 +86,8 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
 
   test('Two users setting up at once: the second is told, and one dashboard is made', async ({ browser, request }) => {
     const before = (await sp.listDashboards(request, org)).filter((d) => d.title === 'Host Metrics').length;
-    const admin = await session(browser, users.admin);
-    const editor = await session(browser, users.editor);
+    const admin = await sp.packSession(browser, users.admin);
+    const editor = await sp.packSession(browser, users.editor);
     await admin.packs.openReview(org, 'hosts');
     await editor.packs.openReview(org, 'hosts');
 
@@ -122,7 +106,7 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
     made.forEach((d) => tracker.dashboards(org, { id: d.id, folder: 'default' }));
     expect(made.length - before).toBe(1);
     await expect.poll(async () => (await sp.packRecords(request, org, 'hosts')).length, { timeout: 30_000 }).toBe(1);
-    for (const r of await sp.disposePack(request, org, 'hosts')) tracker.fromRecord(org, r);
+    await sp.disposePackTracked(request, tracker, org, 'hosts');
   });
 
   test('An install record with a future updatedAt does not lock the pack for an admin', async ({ browser, request }) => {
@@ -136,7 +120,7 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
     };
     expect((await sp.kvPut(request, org, key, record, users.editor)).status).toBe(200);
 
-    const admin = await session(browser, users.admin);
+    const admin = await sp.packSession(browser, users.admin);
     try {
       await admin.packs.openPack(org, 'hosts');
       await expect(admin.packs.finishBtn).toBeVisible({ timeout: 30_000 });
@@ -149,7 +133,7 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
 
   test('After an admin signs out, the next user in the same browser sees none of their packs or streams', async ({ browser, request }) => {
     const refused = await sp.failIfCatalogRefused(test, request, org, users.user);
-    const { context, page, packs } = await session(browser, users.admin);
+    const { context, page, packs } = await sp.packSession(browser, users.admin);
     // Routing turns off the HTTP cache, which would otherwise answer the next user's catalog read with the admin's 5-minute copy.
     await context.route('**/starter_packs/catalog', (r) => r.continue());
     await packs.gotoHome(org);
@@ -178,7 +162,7 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
   });
 
   test('A Viewer pressing Set up gets the access notice at once, and nothing is created', async ({ browser, request }) => {
-    const viewer = await session(browser, users.viewer);
+    const viewer = await sp.packSession(browser, users.viewer);
     const writes = [];
     try {
       await viewer.packs.openReview(org, 'hosts');
@@ -201,7 +185,7 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
 
   test('A member with no permissions is told on Home that they have no access', async ({ browser, request }) => {
     const refused = await sp.failIfCatalogRefused(test, request, r2Org, users.r2user);
-    const user = await session(browser, users.r2user);
+    const user = await sp.packSession(browser, users.r2user);
     try {
       await user.packs.gotoHome(r2Org);
       await expect(user.packs.homeAskAdminBanner).toHaveText("You don't have access to starter packs in this org. Ask an admin.", { timeout: sp.catalogWait(refused, 60_000) });
@@ -212,13 +196,13 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
 
   test('A member with no permissions is not offered packs whose match was refused', async ({ browser, request }) => {
     const refused = await sp.failIfCatalogRefused(test, request, r2Org, users.r2user);
-    const root = await session(browser);
+    const root = await sp.packSession(browser);
     await root.packs.gotoHome(r2Org);
     await root.packs.waitForChip();
     await expect.poll(() => root.packs.chipNumber(), { timeout: 30_000 }).toBe(1);
     await root.context.close();
 
-    const user = await session(browser, users.r2user);
+    const user = await sp.packSession(browser, users.r2user);
     try {
       await user.packs.gotoHome(r2Org);
       await expect(user.packs.chip, 'the member is offered starter packs').toBeVisible({ timeout: sp.catalogWait(refused, 90_000) });
@@ -234,7 +218,7 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
   });
 
   test('On the AI Home tab, a member with no permissions is offered no pack to set up', async ({ browser, request }) => {
-    const user = await session(browser, users.r2user);
+    const user = await sp.packSession(browser, users.r2user);
     try {
       sp.skipOrFail(test, !(await user.packs.gotoAiHome(r2Org)), sp.AI_TAB_ABSENT);
       const refused = await sp.failIfCatalogRefused(test, request, r2Org, users.r2user);
@@ -253,31 +237,34 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
   });
 
   test('On the AI Home tab, a Viewer is asked to get an admin rather than offered a Set up that is refused', async ({ browser, request }) => {
-    test.fail(true, 'openobserve/o2-enterprise#3645: a Viewer is offered Set up');
     const recordsBefore = (await sp.packRecords(request, org, 'hosts')).length;
-    const viewer = await session(browser, users.viewer);
+    const viewer = await sp.packSession(browser, users.viewer);
     const claims = [];
     viewer.page.on('response', (r) => { if (r.request().method() === 'POST' && /\/kv\/starter_pack\.hosts\./.test(r.url())) claims.push(r.status()); });
+    let offered;
+    let askedAdmin;
     try {
       sp.skipOrFail(test, !(await viewer.packs.gotoAiHome(org)), sp.AI_TAB_ABSENT);
       sp.skipOrFail(test, !(await sp.waitForStreamStats(request, org, 'metrics', ['system_cpu_time'])), sp.NO_STREAM_STATS);
       await viewer.packs.gotoAiHome(org);
       const card = viewer.packs.aiPackCard('hosts');
       const askAdmin = viewer.packs.aiAskAdmin('hosts');
-      await expect(card.or(askAdmin).first()).toBeVisible({ timeout: 60_000 });
-      // Soft, so the no-setup and record checks below still run while the offer is wrong.
-      await expect.soft(askAdmin, 'the Viewer is asked to get an admin').toBeVisible();
-      await expect.soft(card, 'the Viewer is offered no Set up').toHaveCount(0);
-      if (await card.isVisible()) {
+      await expect(card.or(askAdmin).first(), 'the Hosts offer is rendered').toBeVisible({ timeout: 60_000 });
+      offered = await card.isVisible();
+      askedAdmin = await askAdmin.isVisible();
+      if (offered) {
         await card.click();
         await expect(viewer.packs.submitBtn).toBeEnabled({ timeout: 90_000 });
         await viewer.packs.submitBtn.click();
-        await expect.soft(viewer.packs.accessNotice).toBeVisible({ timeout: 10_000 });
+        await expect(viewer.packs.accessNotice).toBeVisible({ timeout: 10_000 });
       }
       expect(claims.filter((st) => st < 400), 'setup claims the Viewer made').toEqual([]);
     } finally {
       await viewer.context.close();
     }
     expect((await sp.packRecords(request, org, 'hosts')).length).toBe(recordsBefore);
+    // Declared only now, so a failure in the steps above is never read as this defect.
+    test.fail(offered, 'openobserve/o2-enterprise#3645: a Viewer is offered Set up');
+    expect({ offered, askedAdmin }, 'the Viewer is asked to get an admin, not offered Set up').toEqual({ offered: false, askedAdmin: true });
   });
 });

@@ -14,24 +14,11 @@ test.describe('Starter Packs · install records', { tag: ['@enterprise', '@start
   const tag = sp.runTag();
   let org;
 
-  const setUpReady = async (pm, packId) => {
-    await pm.starterPacksPage.openReview(org, packId);
-    expect(await pm.starterPacksPage.setUpExpectReady(test.info())).toBe('ready');
-  };
-
-  const recordOf = async (request, packId) => {
-    const record = await sp.waitForRecord(request, org, packId);
-    tracker.fromRecord(org, record);
-    return record;
-  };
-
   test.beforeAll(async ({ request }) => {
     const probe = await sp.call(request, 'GET', `/api/${process.env.ORGNAME}/starter_packs/catalog`);
     sp.skipOrFail(test, probe.status !== 200, 'Starter Packs catalog unavailable (OSS build)');
     org = tracker.org(await sp.createOrg(request, `sp_e2e_us_${tag}`));
-    const rows = sp.hostRows();
-    await sp.ingestMetrics(request, org, rows);
-    for (const name of new Set(rows.map((r) => r.__name__))) tracker.streams(org, { name, type: 'metrics' });
+    await sp.ingestMetricsTracked(request, tracker, org, sp.hostRows());
     await sp.waitForStreams(request, org, 'metrics', ['system_cpu_time']);
   });
 
@@ -70,8 +57,8 @@ test.describe('Starter Packs · install records', { tag: ['@enterprise', '@start
   test('View Pack does not list a dashboard that was deleted by hand', async ({ page, request }) => {
     const pm = new PageManager(page);
     const packs = pm.starterPacksPage;
-    await setUpReady(pm, 'hosts');
-    const record = await recordOf(request, 'hosts');
+    expect(await packs.setUpPack(org, 'hosts', test.info())).toBe('ready');
+    const record = await sp.waitForRecordTracked(request, tracker, org, 'hosts');
     const dash = record.items.find((i) => i.kind === 'dashboard');
     expect((await sp.call(request, 'DELETE', `/api/${org}/dashboards/${dash.id}?folder=${dash.folderId}`)).status).toBe(200);
     expect((await sp.getDashboard(request, org, dash.id, dash.folderId)).status).toBe(404);
