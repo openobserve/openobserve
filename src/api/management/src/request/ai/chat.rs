@@ -172,9 +172,10 @@ const RCA_CONTEXT_KEYS: [&str; 10] = [
 
 /// Client keys an RCA chat keeps: display fields, timezone, locale and the door; never RCA inputs.
 #[cfg(feature = "enterprise")]
-const RCA_CHAT_CLIENT_KEYS: [&str; 10] = [
+const RCA_CHAT_CLIENT_KEYS: [&str; 11] = [
     "client",
     "locale",
+    "queued_steers",
     "incident_title",
     "incident_status",
     "incident_severity",
@@ -2564,9 +2565,9 @@ async fn cancel_turn_id(body: Body) -> Result<Option<String>, Response> {
     }
 }
 
-/// The steer body's normalized turn id and trimmed text.
+/// The steer body's normalized turn id, trimmed text and steer id (the caller's, else a new one).
 #[cfg(feature = "enterprise")]
-async fn steer_body(body: Body) -> Result<(String, String), Response> {
+async fn steer_body(body: Body) -> Result<(String, String, String), Response> {
     let Ok(bytes) = axum::body::to_bytes(body, 32 << 10).await else {
         return Err(error::invalid_request("Request body too large"));
     };
@@ -2578,7 +2579,19 @@ async fn steer_body(body: Body) -> Result<(String, String), Response> {
     let turn_id = openobserve_core::ai_chat::admission::normalize_uuid(&request.turn_id)
         .ok_or_else(|| error::invalid_request("Invalid turn id"))?;
     let text = steer_text(&request.text).map_err(error::invalid_request)?;
-    Ok((turn_id, text))
+    let steer_id = steer_id_of(request.steer_id).map_err(error::invalid_request)?;
+    Ok((turn_id, text, steer_id))
+}
+
+/// The id the web made when the user typed the message, so a queued copy can be deduplicated.
+#[cfg(any(feature = "enterprise", test))]
+fn steer_id_of(given: Option<String>) -> Result<String, &'static str> {
+    use config::meta::alerts::rca_steering::{is_steer_id, new_steer_id};
+    match given {
+        Some(id) if is_steer_id(&id) => Ok(id),
+        Some(_) => Err("Invalid steer id"),
+        None => Ok(new_steer_id()),
+    }
 }
 
 /// 1 to [MAX_STEER_CHARS] Unicode scalar values after trimming, the RCA steering limit.
@@ -3435,7 +3448,7 @@ pub async fn steer(
             return error::invalid_request("Invalid session id");
         }
         let session_id = session_id.to_ascii_lowercase();
-        let (turn_id, text) = match steer_body(body).await {
+        let (turn_id, text, steer_id) = match steer_body(body).await {
             Ok(parsed) => parsed,
             Err(resp) => return resp,
         };
@@ -3445,7 +3458,6 @@ pub async fn steer(
         let Some(client) = get_agent_client() else {
             return steer_refusal(StatusCode::SERVICE_UNAVAILABLE, "agent_unreachable");
         };
-        let steer_id = config::meta::alerts::rca_steering::new_steer_id();
         let relay = o2_enterprise::enterprise::ai::client::SteerRelay {
             text: config::meta::alerts::rca_steering::render_chat_steer_message(
                 &steer_id,
@@ -3453,6 +3465,8 @@ pub async fn steer(
                 &text,
             ),
             steer_id,
+            // o2-ai refuses it if another turn started before the relay reached it.
+            turn_id: Some(turn_id),
         };
         let auth = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
         let result = client
@@ -4829,6 +4843,18 @@ mod tests {
         );
         // Not streamed here: o2-ai checks the user on the node that runs it.
         assert_eq!(steer_turn_check("t-elsewhere", &[], "carol@x.io"), Ok(()));
+    }
+
+    #[test]
+    fn a_steer_keeps_the_id_the_web_made_and_refuses_a_malformed_one() {
+        let typed = "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ1";
+        assert_eq!(steer_id_of(Some(typed.into())).unwrap(), typed);
+        assert!(steer_id_of(Some("stg_short".into())).is_err());
+        let made = steer_id_of(None).unwrap();
+        assert!(
+            config::meta::alerts::rca_steering::is_steer_id(&made),
+            "{made}"
+        );
     }
 
     #[test]

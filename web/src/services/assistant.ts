@@ -664,10 +664,11 @@ const assistant = {
     sid: string,
     turnId: string,
     text: string,
+    steerId: string,
   ): Promise<{ steer_id: string; delivered_at: number }> => {
     const res = await http().post<{ steer_id: string; delivered_at: number }>(
       `/api/${enc(org)}/ai/chats/${enc(sid)}/steer`,
-      { turn_id: turnId, text },
+      { turn_id: turnId, text, steer_id: steerId },
       { ...ASSISTANT_REQUEST, headers: { "x-o2-assistant-session-id": sid } },
     );
     return res.data;

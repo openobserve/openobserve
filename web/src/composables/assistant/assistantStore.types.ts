@@ -140,6 +140,8 @@ export interface ComposerState {
   sendId: string;
   /** The text came from a Home starter; cleared when it is replaced or emptied (PO A26). */
   homeStarter?: boolean;
+  /** The text is a drained queue; its parts and steer ids, cleared by any other text. */
+  queuedParts?: ComposerSnapshot["queuedParts"];
 }
 
 /** Captured at `queued` and given back whole on a refusal (HT-03, constraint 13). */
@@ -152,6 +154,8 @@ export interface ComposerSnapshot {
   /** The page fields removed at Send, so a retry sends what was on screen then. */
   removedPageKeys?: string[];
   homeStarter?: boolean;
+  /** A drained queue: each message joined into `text`, with the steer id it carries, if any. */
+  queuedParts?: { text: string; steerId?: string }[];
 }
 
 /** Token counters from `usage`/`complete.usage`; never credits (constraint 33). */

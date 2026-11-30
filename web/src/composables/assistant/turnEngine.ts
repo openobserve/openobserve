@@ -1275,6 +1275,7 @@ function queueTurn(
     recallIndex: -1,
     recallDraft: null,
     homeStarter: undefined,
+    queuedParts: undefined,
   });
   return { stream: [], turn: effects };
 }
@@ -1611,6 +1612,7 @@ function snapshotOf(composer: AssistantSession["composer"]): ComposerSnapshot {
     timeOverride: raw.timeOverride ? { ...raw.timeOverride } : null,
     removedPageKeys: [...raw.removedPageKeys],
     ...(raw.homeStarter && { homeStarter: true }),
+    ...(raw.queuedParts && { queuedParts: raw.queuedParts.map((part) => ({ ...part })) }),
   };
 }
 

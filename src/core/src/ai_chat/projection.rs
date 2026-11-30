@@ -68,8 +68,10 @@ const FOLLOW_UPS_MAX: usize = 3;
 const FOLLOW_UP_CHARS_MAX: usize = 200;
 const FINDINGS_SCHEMA_JSON: &str = include_str!("findings.schema.json");
 const QUERY_AGENT: &str = "generate-query";
-/// o2-ai's record of the chat steers it took back unread when a turn stopped.
+/// o2-ai's record of the chat steers a turn's end left unread.
 const STEER_UNREAD_RECORD: &str = "o2.steer.unread";
+/// o2-ai's record of the steer ids that reached the session; no frames, only the turn's span.
+const STEER_DELIVERED_RECORD: &str = "o2.steer.delivered";
 // A model's `[^N]` step reference is its position among the turn's calls.
 const CALL_POSITION_MAX_DIGITS: usize = 3;
 
@@ -1792,7 +1794,7 @@ fn project_v2(
             continue;
         };
         let kind = event.event_type.as_str();
-        if kind == STEER_UNREAD_RECORD {
+        if kind == STEER_UNREAD_RECORD || kind == STEER_DELIVERED_RECORD {
             withdrawn.push((messages.len(), event.seq, data));
             continue;
         }
@@ -1864,7 +1866,8 @@ fn project_v2(
     (turns, title)
 }
 
-/// Folds each [STEER_UNREAD_RECORD] logged before message `index` into the turn it closed.
+/// Folds each record o2-ai wrote before message `index` into the turn it closed; only an
+/// [STEER_UNREAD_RECORD] adds frames.
 fn fold_records_before<'a>(
     turns: &mut [Turn],
     records: &mut std::iter::Peekable<impl Iterator<Item = (usize, i64, &'a Map<String, Value>)>>,
@@ -3813,12 +3816,19 @@ mod tests {
                 event_type: STEER_UNREAD_RECORD.into(),
                 data: json!({"steers": [{"steer_id": C, "text": "and the 14:00 one"}]}),
             },
+            DurableEvent {
+                id: "evt_7".into(),
+                aggregate_id: "ses_S".into(),
+                seq: 7,
+                event_type: STEER_DELIVERED_RECORD.into(),
+                data: json!({"steer_ids": [A, B]}),
+            },
         ];
         let projected = project(&events, "");
         let turns = projected["turns"].as_array().unwrap();
         assert_eq!(turns.len(), 1, "{projected}");
         assert_eq!(turns[0]["user"]["text"], "why 502?");
-        assert_eq!(turns[0]["last_seq"], 6);
+        assert_eq!(turns[0]["last_seq"], 7);
         let frames = turns[0]["frames"].as_array().unwrap();
         let steer_frames: Vec<&Value> = frames
             .iter()
