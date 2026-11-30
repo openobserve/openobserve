@@ -167,6 +167,7 @@ import { useMutation, useQuery } from "@tanstack/vue-query";
 import { useOrgUserNames } from "@/composables/useOrgUserNames";
 import OAvatar from "@/lib/core/Avatar/OAvatar.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
