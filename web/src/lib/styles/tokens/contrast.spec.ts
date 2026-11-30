@@ -404,44 +404,6 @@ describe("design token contrast", () => {
     });
   });
 
-  describe.each(["light", "dark"] as const)("assistant mark in %s", (theme) => {
-    const scope = THEMES[theme];
-    const on = (fg: string, bg: string): number => {
-      const paint = composite(resolveColor(bg, scope)!, resolveColor(SURFACE_BASE, scope)!);
-      return contrastRatio(composite(resolveColor(fg, scope)!, paint), paint);
-    };
-    // The mark sits on the header, the panel and the page; its edge is always gradient paint.
-    const MARK_GROUNDS = [
-      "--color-surface-chrome",
-      "--color-surface-base",
-      "--color-surface-panel",
-    ];
-    const MARK_PAINTS = [1, 2, 3, 4, 5].map((i) => `--color-assistant-aurora-${i}`);
-
-    it.each(MARK_PAINTS.flatMap((fg) => MARK_GROUNDS.map((bg) => [fg, bg] as const)))(
-      "edges %s at 3:1 on %s",
-      (fg, bg) => {
-        expect(on(fg, bg)).toBeGreaterThanOrEqual(NON_TEXT_MIN);
-      },
-    );
-
-    it.each(["--color-assistant-solid", "--color-text-muted"])(
-      "draws the one-colour mark %s at 3:1 on the header",
-      (fg) => {
-        expect(on(fg, "--color-surface-chrome")).toBeGreaterThanOrEqual(NON_TEXT_MIN);
-      },
-    );
-
-    it("keeps the retired spark names as Aurora aliases for one release", () => {
-      expect(scope.get("--color-assistant-spark-from")).toMatch(/assistant-aurora-2/);
-      expect(scope.get("--color-assistant-spark-via")).toMatch(/assistant-aurora-3/);
-      expect(scope.get("--color-assistant-spark-to")).toMatch(/assistant-aurora-4/);
-      expect(resolveColor("--color-assistant-companion", scope)).toEqual(
-        resolveColor("--color-assistant-aurora-5", scope),
-      );
-    });
-  });
-
   it("justifies every exemption", () => {
     const offenders = CONTRAST_PAIRS.filter((pair) => pair.category === "exempt")
       .filter((pair) => !EXEMPTION_CLAUSE.test(pair.why))

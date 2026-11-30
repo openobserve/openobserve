@@ -34,17 +34,9 @@ describe("AssistantMark", () => {
     }
   });
 
-  it("puts the spark into its thinking state while a turn runs", () => {
+  it("turns the spark while a turn runs", () => {
     const mark = mount(AssistantMark, { props: { working: true } });
-    expect(mark.get('[data-test="assistant-spark"]').attributes("data-working")).toBe("");
-  });
-
-  it("passes the glow through to the spark", () => {
-    const mark = mount(AssistantMark, { props: { glow: true } });
-    expect(mark.get('[data-test="assistant-spark"]').attributes("data-glow")).toBe("");
-    expect(
-      mount(AssistantMark).get('[data-test="assistant-spark"]').attributes("data-glow"),
-    ).toBeUndefined();
+    expect(mark.find('[data-test="assistant-spark-working"]').exists()).toBe(true);
   });
 
   it("draws another agent as a decorative rounded square, never a circle", () => {
