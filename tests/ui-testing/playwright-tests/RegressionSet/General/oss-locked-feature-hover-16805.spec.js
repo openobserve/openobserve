@@ -1,7 +1,7 @@
 const { test, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
-const { brand: BRAND } = require('../../../../../web/src/locales/languages/en-US.json');
+const { BRAND } = require('../../../utils/brand.js');
 
 const LOCKED_ROWS = [
   { group: 'reliability', item: 'incidentList', text: 'Incidents is available in OpenObserve Enterprise' },
