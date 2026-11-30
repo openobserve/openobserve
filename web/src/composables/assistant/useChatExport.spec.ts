@@ -183,6 +183,49 @@ describe("chatMarkdown withQueries, exact queries", () => {
     expect(md).toContain("```\nservice_name = 'checkout'\n```");
   });
 
+  it("decodes the base64 SQL of an o2_-prefixed step before redacting it", () => {
+    const encoded = btoa("SELECT * FROM logs WHERE password = 'hunter22'");
+    const md = step("o2_SearchSQL", {
+      sql: encoded,
+      request_body: { query: { sql: encoded }, encoding: "base64" },
+    });
+    expect(md).not.toContain(encoded);
+    expect(md).not.toContain("hunter22");
+    expect(md).toContain("```sql\nSELECT * FROM logs WHERE password = [redacted]\n```");
+  });
+
+  it("keeps a query carried only on the step's result frame", () => {
+    const md = chatMarkdown(
+      source([
+        {
+          turn_id: "t-1",
+          created: NOW * 1000,
+          user: { text: "q" },
+          frames: [
+            { type: "tool_call", tool: "o2_tools_call", context: {}, call_id: "c1" },
+            {
+              type: "tool_result",
+              tool: "o2_tools_call",
+              success: true,
+              call_id: "c1",
+              query: { language: "promql", text: "up", stream_type: "metrics" },
+            },
+            { type: "message_delta", content: "a" },
+            { type: "complete" },
+          ],
+        },
+      ]),
+      ctx,
+      { withQueries: true },
+    );
+    expect(md).toContain("```promql\nup\n```");
+  });
+
+  it("keeps a PromQL POST step's nested query", () => {
+    const md = step("PrometheusRangeQueryPost", { request_body: { query: "up", start: 1 } });
+    expect(md).toContain("```promql\nup\n```");
+  });
+
   it("keeps the queries of a chat this browser alone holds", () => {
     const messages = [
       { role: "user", content: raw("q") },

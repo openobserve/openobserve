@@ -225,7 +225,12 @@ impl TrialQuotaPool {
     /// [`TrialQuotaFeature::pool`] (`every_feature_is_listed_by_its_own_pool`).
     pub fn feature_keys(&self) -> &'static [&'static str] {
         match self {
-            TrialQuotaPool::AiCredits => &["ai_chat", "new_incident", "incident_reanalysis"],
+            TrialQuotaPool::AiCredits => &[
+                "ai_chat",
+                "new_incident",
+                "incident_reanalysis",
+                "handoff_summary",
+            ],
             TrialQuotaPool::SyntheticsBrowserSteps => &["synthetics_browser_steps"],
             // `synthetics_steps` is the pre-split feature key: existing rows keep
             // counting here, so no migration is needed and no balance is reset.
@@ -313,6 +318,8 @@ fn fold_paid_overage<'a>(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrialQuotaFeature {
     AiChat,
+    /// One coding-agent handoff summary of a chat, charged as one chat turn.
+    HandoffSummary,
     NewIncident,
     IncidentReAnalysis,
     /// One unit is one EXECUTED browser step, so a 14-step journey over 2 combos costs 28.
@@ -326,6 +333,7 @@ impl TrialQuotaFeature {
     pub fn feature_key(&self) -> &'static str {
         match self {
             TrialQuotaFeature::AiChat => "ai_chat",
+            TrialQuotaFeature::HandoffSummary => "handoff_summary",
             TrialQuotaFeature::NewIncident => "new_incident",
             TrialQuotaFeature::IncidentReAnalysis => "incident_reanalysis",
             TrialQuotaFeature::SyntheticsBrowserSteps => "synthetics_browser_steps",
@@ -337,6 +345,7 @@ impl TrialQuotaFeature {
     pub fn pool(&self) -> TrialQuotaPool {
         match self {
             TrialQuotaFeature::AiChat
+            | TrialQuotaFeature::HandoffSummary
             | TrialQuotaFeature::NewIncident
             | TrialQuotaFeature::IncidentReAnalysis => TrialQuotaPool::AiCredits,
             TrialQuotaFeature::SyntheticsBrowserSteps => TrialQuotaPool::SyntheticsBrowserSteps,
@@ -350,7 +359,9 @@ impl TrialQuotaFeature {
     pub fn cost(&self) -> u64 {
         let cfg = o2_enterprise::enterprise::common::config::get_config();
         match self {
-            TrialQuotaFeature::AiChat => cfg.cloud.ai_credit_cost_chat,
+            TrialQuotaFeature::AiChat | TrialQuotaFeature::HandoffSummary => {
+                cfg.cloud.ai_credit_cost_chat
+            }
             TrialQuotaFeature::NewIncident => cfg.cloud.ai_credit_cost_incident,
             TrialQuotaFeature::IncidentReAnalysis => cfg.cloud.ai_credit_cost_incident_reanalysis,
             TrialQuotaFeature::SyntheticsBrowserSteps
@@ -364,6 +375,8 @@ impl TrialQuotaFeature {
             TrialQuotaFeature::AiChat => Some(UsageEvent::AiChat),
             TrialQuotaFeature::NewIncident => Some(UsageEvent::NewIncident),
             TrialQuotaFeature::IncidentReAnalysis => Some(UsageEvent::IncidentReAnalysis),
+            // Its credit event names `handoff_summary`; a chat count would misattribute it.
+            TrialQuotaFeature::HandoffSummary => None,
             // Synthetics emits from `job_api::events_for_ack`, never here.
             TrialQuotaFeature::SyntheticsBrowserSteps
             | TrialQuotaFeature::SyntheticsProtocolSteps => None,
@@ -2427,6 +2440,7 @@ mod tests {
     fn every_feature_is_listed_by_its_own_pool() {
         for feature in [
             TrialQuotaFeature::AiChat,
+            TrialQuotaFeature::HandoffSummary,
             TrialQuotaFeature::NewIncident,
             TrialQuotaFeature::IncidentReAnalysis,
             TrialQuotaFeature::SyntheticsBrowserSteps,

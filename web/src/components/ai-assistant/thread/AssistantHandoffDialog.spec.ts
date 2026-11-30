@@ -35,8 +35,9 @@ vi.mock("@/utils/clipboard", () => ({ copyToClipboard: copy }));
 
 const SUMMARY = "You are helping fix a production issue in the checkout service.";
 
-function mountDialog(props: Partial<{ turnId: string | null }> = {}) {
+function mountDialog(props: Partial<{ turnId: string | null }> = {}, attachTo?: HTMLElement) {
   return mount(AssistantHandoffDialog, {
+    attachTo,
     props: { open: true, org: "default", sid: "s1", turnId: "t1", ...props },
     global: {
       plugins: [i18n],
@@ -152,5 +153,16 @@ describe("AssistantHandoffDialog", () => {
     expect(wrapper.get('[data-test="assistant-handoff-note"]').text()).toMatch(
       /Select the text and press (⌘C|Ctrl\+C)/,
     );
+  });
+
+  it("selects the preview when the clipboard is blocked, so the shortcut copies it", async () => {
+    summary.mockResolvedValue({ text: SUMMARY, turnsUsed: 1, turnsTotal: 1 });
+    copy.mockResolvedValueOnce(false);
+    const wrapper = mountDialog({}, document.body);
+    await flushPromises();
+    await wrapper.get('[data-test="primary"]').trigger("click");
+    await flushPromises();
+    expect(document.getSelection()?.toString()).toBe(SUMMARY);
+    wrapper.unmount();
   });
 });

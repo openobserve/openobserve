@@ -258,11 +258,18 @@ fn retried(made: &ChatModel, owner: &str) -> Response {
 
 /// The source's turns as its owner reads them: the turns it carries first, then its own.
 pub(super) async fn source_turns(row: &ChatModel) -> Result<Vec<Value>, Response> {
-    let own = load_turns(row, None).await?;
-    let own = attach_turn_status_at(row, own, None).await;
-    let mut turns = carried_turns(row).await?;
+    let (mut turns, own) = carried_and_own_turns(row).await?;
     turns.extend(own);
     Ok(turns)
+}
+
+/// [`source_turns`] split into the turns the chat started from and the ones it produced.
+pub(super) async fn carried_and_own_turns(
+    row: &ChatModel,
+) -> Result<(Vec<Value>, Vec<Value>), Response> {
+    let own = load_turns(row, None).await?;
+    let own = attach_turn_status_at(row, own, None).await;
+    Ok((carried_turns(row).await?, own))
 }
 
 /// The turns a chat starts from: a fork's or branch's stored seed, or its import.
