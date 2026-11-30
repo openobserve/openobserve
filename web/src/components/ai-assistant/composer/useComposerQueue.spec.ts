@@ -512,7 +512,7 @@ describe("useComposerQueue: a queued message leaves with its chat (S2-5)", () =>
 describe("useComposerQueue: a queued message survives a reload (Q2)", () => {
   const KEY = "u1:default|s1:queued";
 
-  it("stores the queued message beside the chat's draft, without its images, and removes it once taken", () => {
+  it("stores the queued message beside the chat's draft, without its images, and keeps it once taken", () => {
     const { queue, store } = harness();
     Object.assign(composer(store), { text: "next", chips: [ROW], images: [IMAGE] });
     queue().enqueue();
@@ -522,8 +522,9 @@ describe("useComposerQueue: a queued message survives a reload (Q2)", () => {
       timeOverride: null,
       removedPageKeys: [],
     });
+    // Its turn is not admitted yet, so a reload must still find it.
     takeQueued("s1");
-    expect(store.drafts.saved.has(KEY)).toBe(false);
+    expect(store.drafts.saved.has(KEY)).toBe(true);
   });
 
   it("E5: after a reload, every queued message comes back held, in order, and is never sent on its own", async () => {
@@ -719,6 +720,68 @@ describe("useComposerQueue: a message posted into the answer that no step read (
         { text: "and the error rate?" },
       ],
     });
+  });
+
+  it("a late refusal of a steer the stopped answer already queued does not queue it twice", async () => {
+    const { store } = harness();
+    let refuse!: (error: unknown) => void;
+    const posted = postSteer(
+      "s1",
+      "stg_a",
+      { ...SNAPSHOT, text: "check the deploy" },
+      () => new Promise((_, reject) => (refuse = reject)),
+    );
+    answer(store, steerBlock("stg_a", "check the deploy", "unread"));
+    store.state.sessions.s1!.turn = STOPPED;
+    await flushPromises();
+    refuse({ response: { status: 409 } });
+    await posted.catch(() =>
+      queueFirst("s1", { ...SNAPSHOT, text: "check the deploy" }, true, "stg_a"),
+    );
+    await flushPromises();
+    expect(queuedOf("s1")).toMatchObject([{ text: "check the deploy", steerIds: ["stg_a"] }]);
+  });
+
+  it("a steer merged into a full queue keeps its own part across a reload and leaves alone once read", async () => {
+    const { queue, store } = harness();
+    for (const text of ["one", "two", "three", "four", "five"]) {
+      type(store, text);
+      queue().enqueue();
+    }
+    queueFirst("s1", { ...SNAPSHOT, text: "check the deploy" }, false, "stg_a");
+    await flushPromises();
+    resetComposerQueueForTests();
+    const reloaded = fakeStore(fakeDrafts(store.drafts.saved));
+    reloaded.state.sessions.s1!.turn = STOPPED;
+    harness("s1", reloaded);
+    await flushPromises();
+    expect(queuedOf("s1")[0]!.snapshot.queuedParts).toEqual([
+      { text: "check the deploy", steerId: "stg_a" },
+      { text: "one" },
+    ]);
+    answer(reloaded, steerBlock("stg_a", "check the deploy", "read"));
+    await flushPromises();
+    expect(texts()).toEqual(["one", "two", "three", "four", "five"]);
+    expect(queuedOf("s1")[0]).not.toHaveProperty("steerIds");
+  });
+
+  it("a held queue sent with a draft in the field stays stored until the turn is admitted", async () => {
+    const { queue, store } = harness();
+    store.state.sessions.s1!.turn = STOPPED;
+    queueFirst("s1", { ...SNAPSHOT, text: "check the deploy" }, true, "stg_a");
+    type(store, "a separate draft");
+    // Like the engine, the turn is queued before the page context is read and the request posted.
+    store.resend.mockImplementation(() => {
+      store.state.sessions.s1!.turn = { state: "queued" } as TurnState;
+      return new Promise(() => {});
+    });
+    expect(queue().sendHeld()).toBe(true);
+    await flushPromises();
+    const key = `u1:default|${queuedDraftSid("s1", 0)}`;
+    expect(store.drafts.saved.get(key)).toMatchObject({ text: "check the deploy" });
+    store.state.sessions.s1!.turn = { state: "responding.writing" } as TurnState;
+    await flushPromises();
+    expect(store.drafts.saved.has(key)).toBe(false);
   });
 
   it("E5: after a reload, the last answer's unread steer is queued once, not again on the next reload", async () => {
