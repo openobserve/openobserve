@@ -221,6 +221,7 @@ describe("incidents service", () => {
       expect(mockHttp.patch).toHaveBeenCalledWith(
         "/api/v2/test-org/alerts/incidents/incident-123/update",
         { assigned_to: "a@b.c" },
+        undefined,
       );
     });
   });

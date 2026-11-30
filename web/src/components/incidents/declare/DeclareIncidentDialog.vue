@@ -414,7 +414,7 @@ const needsTeam = computed(
     pages.value &&
     (!!teamId.value ||
       forceTeam.value ||
-      (preview.value?.oncall_enabled && preview.value.routing.no_route)),
+      Boolean(preview.value?.oncall_enabled && preview.value.routing.no_route)),
 );
 const teams = useQuery(() => ({
   ...declarePageableTeamsQuery(props.org),

@@ -6,7 +6,14 @@ import type { IncidentBrief, IncidentImpactSource } from "@/services/incidents";
 import ImpactPanel from "./ImpactPanel.vue";
 
 vi.mock("@/components/dashboards/panels/ChartRenderer.vue", () => ({
+  __esModule: true,
   default: { name: "ChartRenderer", props: ["data"], render: () => null },
+}));
+
+// The test canvas mock under-measures text, so give labels a browser-like width.
+vi.mock("@/utils/dashboard/chartDimensionUtils", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/utils/dashboard/chartDimensionUtils")>()),
+  calculateWidthText: (text: string) => text.length * 7,
 }));
 
 function panel(brief: IncidentBrief, lens: "errors" | "traffic" | "dependency" = "errors") {

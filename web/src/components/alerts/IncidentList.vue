@@ -826,6 +826,8 @@ export default defineComponent({
     const incidentsList = useQuery(() =>
       Object.assign(incidentListQuery(orgIdForList.value, listParams.value), {
         enabled: !!orgIdForList.value,
+        // Rows are frozen below, so a deep reactive result would hand out proxies of frozen rows.
+        shallow: true,
         placeholderData: keepPreviousData,
         refetchInterval: pollLiveRows.value ? RCA_LIVE_POLL_MS : (false as const),
       }),

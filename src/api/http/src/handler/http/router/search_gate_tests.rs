@@ -332,7 +332,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 90] = [
     ("core/src/alerts/alert_calibration/mod.rs", "search", Caller::Background("calibration runs")),
     ("core/src/alerts/auto_investigate_decisions.rs", "query", Caller::Exempt("the org's own auto-investigate decision log from the meta org; its route stays open")),
     ("core/src/alerts/incidents/declare/capture.rs", "promql_value", Caller::InHandler),
-    ("core/src/alerts/incidents/declare/capture.rs", "sql", Caller::InHandler),
+    ("core/src/alerts/incidents/declare/capture.rs", "search_sql", Caller::InHandler),
     ("core/src/alerts/incidents/v2_fields.rs", "promql_series", Caller::Background("incident onset detection after the alert incident commits")),
     ("core/src/alerts/incidents/v2_fields.rs", "sql_series", Caller::Background("incident onset detection after the alert incident commits")),
     ("core/src/alerts/mod.rs", "evaluate_scheduled", Caller::Background("alert evaluation")),

@@ -1,9 +1,10 @@
-import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { flushPromises, mount } from "@vue/test-utils";
 import { AxiosError } from "axios";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "vuex";
+import { queryClient as client } from "@/composables/query/queryClient";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
+import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import incidents, { type DeclarePreview } from "@/services/incidents";
 import { incidentKeys } from "@/services/incidents.querykeys";
 import oncallService from "@/services/oncall";
@@ -44,14 +45,13 @@ const apiError = (status: number, message: string) =>
   });
 
 function dialog(captures = [capture], timezone = "UTC") {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrapper = mount(DeclareIncidentDialog, {
     props: { org: "default", captures },
     global: {
-      plugins: [[VueQueryPlugin, { queryClient: client }], createStore({ state: { timezone } })],
+      plugins: [createStore({ state: { timezone } })],
       stubs: {
         ODialog: {
-          props: ["primaryButtonDisabled", "primaryButtonDataTest"],
+          props: ["persistent", "primaryButtonDisabled", "primaryButtonDataTest"],
           template:
             '<div><slot /><button :data-test="primaryButtonDataTest" :disabled="primaryButtonDisabled" /></div>',
         },
@@ -63,6 +63,7 @@ function dialog(captures = [capture], timezone = "UTC") {
     wrapper,
     submit: async () => {
       await wrapper.get("form").trigger("submit");
+      await vi.waitFor(() => expect(wrapper.getComponent(ODialog).props("persistent")).toBe(false));
       await flushPromises();
     },
     close: () => {
@@ -170,8 +171,9 @@ describe("DeclareIncidentDialog", () => {
     expect(wrapper.get('[data-test="declare-submit"]').attributes("disabled")).toBeUndefined();
     vi.mocked(incidents.declarePreview).mockRejectedValueOnce(apiError(500, "Failed"));
     await client.invalidateQueries({ queryKey: incidentKeys.all("default") });
-    await flushPromises();
-    expect(wrapper.get('[data-test="declare-submit"]').attributes("disabled")).toBeDefined();
+    await vi.waitFor(() =>
+      expect(wrapper.get('[data-test="declare-submit"]').attributes("disabled")).toBeDefined(),
+    );
     await submit();
     expect(write).not.toHaveBeenCalled();
     close();
@@ -248,9 +250,7 @@ describe("DeclareIncidentDialog", () => {
         await client.invalidateQueries({
           queryKey: [...incidentKeys.all("default"), "declare-pageable-teams"],
         });
-        await flushPromises();
-
-        expect(select().props("options")).toEqual([]);
+        await vi.waitFor(() => expect(select().props("options")).toEqual([]));
         expect(select().props("modelValue")).toBe("");
         if (scenario === "failed") expect(select().props("disabled")).toBe(true);
         else {
