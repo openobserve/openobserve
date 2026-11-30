@@ -194,6 +194,16 @@ describe("analyzeTracesSql: query features", () => {
     ).toEqual(["service_name", "spans", "d"]);
   });
 
+  it("lists the computed select names that read no duration or span time column", () => {
+    expect(
+      info(
+        `SELECT service_name, count(*) AS duration, max(duration) AS slowest, approx_percentile_cont(duration, 0.95) AS p95, (max(end_time) - min(start_time)) / 1000 AS trace_duration FROM "a" GROUP BY service_name`,
+      ).notDurationNames,
+    ).toEqual(["duration"]);
+    expect(info(`SELECT duration FROM "a"`).notDurationNames).toEqual([]);
+    expect(info(`SELECT * FROM "a"`).notDurationNames).toEqual([]);
+  });
+
   it("marks a select list as explicit only when every item has a name", () => {
     const explicit = (sql: string) => info(sql).selectExplicit;
     expect(explicit(`SELECT service_name, count(*) AS n FROM "a" GROUP BY service_name`)).toBe(
@@ -648,6 +658,26 @@ describe("insertTraceIdColumn / canAddTraceId", () => {
 
   it("is not offered for DISTINCT, where trace_id would change what counts as a duplicate", () => {
     expect(canAddTraceId(info(`SELECT DISTINCT service_name FROM "default"`))).toBe(false);
+  });
+
+  it("is not offered where the outer SELECT does not read the stream's spans", () => {
+    expect(canAddTraceId(info(`EXPLAIN SELECT service_name FROM "a"`))).toBe(false);
+    expect(canAddTraceId(info(`SELECT service_name FROM (SELECT service_name FROM "a") t`))).toBe(
+      false,
+    );
+    expect(canAddTraceId(info(`SELECT a.x FROM "a" a JOIN "b" b ON a.trace_id = b.trace_id`))).toBe(
+      false,
+    );
+    expect(canAddTraceId(info(`SELECT a.x FROM "a" a, "b" b`))).toBe(false);
+    expect(
+      canAddTraceId(info(`WITH c AS (SELECT service_name FROM "a") SELECT service_name FROM c`)),
+    ).toBe(false);
+  });
+
+  it("is offered for a WITH query whose outer FROM is the stream", () => {
+    expect(
+      canAddTraceId(info(`WITH c AS (SELECT service_name FROM "b") SELECT service_name FROM "a"`)),
+    ).toBe(true);
   });
 });
 
