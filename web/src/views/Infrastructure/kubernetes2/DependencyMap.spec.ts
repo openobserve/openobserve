@@ -99,9 +99,13 @@ describe("DependencyMap", () => {
   let wrapper: VueWrapper<any>;
 
   // A tick for the pills to reach the label layer once the map has drawn it.
-  const mountMap = async (nodes: MapNode[], edges: MapEdge[]) => {
+  const mountMap = async (
+    nodes: MapNode[],
+    edges: MapEdge[],
+    extra: Record<string, unknown> = {},
+  ) => {
     wrapper = mount(DependencyMap, {
-      props: { nodes, edges, selectedEdgeId: null, label: raw("Map") },
+      props: { nodes, edges, selectedEdgeId: null, label: raw("Map"), ...extra },
       global: { plugins: [i18n] },
     });
     await flushPromises();
@@ -409,16 +413,21 @@ describe("DependencyMap", () => {
   describe("full screen button", () => {
     const button = () => wrapper.find('[data-test="dependency-map-fullscreen"]');
 
-    it("renders and emits toggleFullscreen on click", async () => {
+    it("is hidden unless the caller opts in", async () => {
       await mountMap([node("a", 0)], []);
+      expect(button().exists()).toBe(false);
+    });
+
+    it("renders and emits toggleFullscreen on click", async () => {
+      await mountMap([node("a", 0)], [], { fullscreenable: true });
       expect(button().exists()).toBe(true);
       await button().trigger("click");
       expect(wrapper.emitted("toggleFullscreen")).toHaveLength(1);
     });
 
     it("switches its label with the fullscreen prop", async () => {
-      await mountMap([node("a", 0)], []);
-      expect(button().attributes("aria-label")).toBe("Full screen");
+      await mountMap([node("a", 0)], [], { fullscreenable: true });
+      expect(button().attributes("aria-label")).toBe("Go Full Screen");
       await wrapper.setProps({ fullscreen: true });
       expect(button().attributes("aria-label")).toBe("Exit full screen");
     });

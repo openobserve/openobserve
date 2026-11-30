@@ -405,6 +405,8 @@ function openEnd(end: FlowEnd) {
   }
   const kind = kindOf(end);
   if (!kind) return;
+  // The detail drawer sits outside the fullscreen area, so it would open out of sight.
+  if (fullscreenEl.value === depsArea.value) void document.exitFullscreen().catch(() => undefined);
   emit("open", {
     kind,
     cluster: end.cluster || props.cluster || "",
@@ -416,6 +418,7 @@ function openEnd(end: FlowEnd) {
 const edgePanel = ref<HTMLElement | null>(null);
 const depsArea = ref<HTMLElement | null>(null);
 const { fullscreenEl, toggle: toggleFullscreen } = useFullscreenBox();
+const fullscreenSupported = typeof document !== "undefined" && document.fullscreenEnabled === true;
 
 // The keyboard list's button that opened the panel, so closing it returns there.
 let openedFrom: HTMLElement | null = null;
@@ -669,7 +672,13 @@ function clearFilters() {
       data-test="k8s2-deps-empty"
       @action="clearFilters"
     />
-    <template v-else>
+    <div
+      v-else
+      ref="depsArea"
+      class="flex min-h-0 flex-1 flex-col gap-2"
+      :class="fullscreenEl === depsArea ? 'bg-surface-base p-3' : ''"
+      data-test="k8s2-deps-fullscreen"
+    >
       <OText
         v-if="capped"
         tag="span"
@@ -707,12 +716,7 @@ function clearFilters() {
           {{ t("infra.k8s2.depsGroupCollapse", { namespace: namespaceOfId(id) }) }}
         </OButton>
       </div>
-      <div
-        ref="depsArea"
-        class="relative flex min-h-0 flex-1 max-md:min-h-96"
-        :class="fullscreenEl === depsArea ? 'bg-surface-base p-3' : ''"
-        data-test="k8s2-deps-area"
-      >
+      <div class="relative flex min-h-0 flex-1 max-md:min-h-96" data-test="k8s2-deps-area">
         <!-- Before the map, so keyboard users reach the edge list without tabbing through every card. not-sr-only
              resets position to static, so this wrapper does the overlay positioning. -->
         <div
@@ -741,6 +745,7 @@ function clearFilters() {
           :selected-edge-id="selectedEdgeId"
           :label="ariaLabel"
           :legend="legend"
+          :fullscreenable="fullscreenSupported"
           :fullscreen="fullscreenEl === depsArea"
           data-test="k8s2-deps-chart"
           @toggle-fullscreen="toggleFullscreen(depsArea)"
@@ -812,6 +817,6 @@ function clearFilters() {
           </OText>
         </div>
       </div>
-    </template>
+    </div>
   </div>
 </template>

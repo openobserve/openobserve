@@ -761,14 +761,25 @@ describe("DependenciesView", () => {
       expect(chart().props("fullscreen")).toBe(false);
       chart().vm.$emit("toggleFullscreen");
       await flushPromises();
-      const area = testId("k8s2-deps-area").element;
+      const area = testId("k8s2-deps-fullscreen").element;
       expect(area.requestFullscreen).toHaveBeenCalled();
       expect(chart().props("fullscreen")).toBe(true);
-      expect(testId("k8s2-deps-area").classes()).toContain("bg-surface-base");
+      expect(testId("k8s2-deps-fullscreen").classes()).toContain("bg-surface-base");
       fire(null);
       await flushPromises();
       expect(chart().props("fullscreen")).toBe(false);
-      expect(testId("k8s2-deps-area").classes()).not.toContain("bg-surface-base");
+      expect(testId("k8s2-deps-fullscreen").classes()).not.toContain("bg-surface-base");
+    });
+
+    it("leaves full screen when a node opens the detail drawer", async () => {
+      await mountView({}, document.body);
+      chart().vm.$emit("toggleFullscreen");
+      await flushPromises();
+      chart().vm.$emit("open", "prod/backend/Deployment/api");
+      await flushPromises();
+      expect(document.exitFullscreen).toHaveBeenCalled();
+      expect(wrapper.emitted("open")).toHaveLength(1);
+      expect(chart().props("fullscreen")).toBe(false);
     });
   });
 });

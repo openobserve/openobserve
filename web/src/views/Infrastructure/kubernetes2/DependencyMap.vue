@@ -97,6 +97,7 @@ const props = defineProps<{
   selectedEdgeId: string | null;
   label: I18nText;
   legend?: MapLegendItem[];
+  fullscreenable?: boolean;
   fullscreen?: boolean;
 }>();
 
@@ -109,7 +110,7 @@ const emit = defineEmits<{
 
 const { t } = useI18nTyped();
 const fullscreenLabel = computed(() =>
-  props.fullscreen ? t("infra.k8s2.depsExitFullscreen") : t("infra.k8s2.depsFullscreen"),
+  props.fullscreen ? t("common.exitFullscreen") : t("common.fullscreen"),
 );
 const { setViewport, dimensions, zoomIn, zoomOut, areNodesInitialized } = useVueFlow();
 
@@ -612,8 +613,9 @@ function onKeydown(event: KeyboardEvent) {
         >
           <OTooltip side="left" :content="t('fleet.flow.fitView')" />
         </OButton>
-        <OSeparator />
+        <OSeparator v-if="fullscreenable" />
         <OButton
+          v-if="fullscreenable"
           variant="ghost"
           size="icon-sm"
           :icon-left="fullscreen ? 'close-fullscreen' : 'open-in-full'"
