@@ -92,7 +92,8 @@ use crate::{
         },
     },
     authz::{
-        Denial, QuerySource, authorize_query_sources, resolve_query_sources, stream_access_message,
+        Denial, QuerySource, StreamAccessDenied, authorize_query_sources, resolve_query_sources,
+        stream_access_message,
     },
     background_access::{alert_sources, slo_sources},
 };
@@ -171,6 +172,33 @@ struct Target {
 #[derive(Deserialize)]
 struct StoredSources {
     sources: Vec<QuerySource>,
+}
+
+#[derive(Clone)]
+pub(in crate::alerts::incidents) struct StoredReadDenial {
+    pub message: String,
+    pub streams: Vec<String>,
+}
+
+impl StoredReadDenial {
+    fn from_source_denial(org: &str, denied: &StreamAccessDenied) -> Self {
+        let mut streams: Vec<_> = denied
+            .denials
+            .iter()
+            .filter_map(|denial| match denial {
+                Denial::Stream(stream) => Some(stream.display(org)),
+                Denial::CipherKey(_) | Denial::Dashboard { .. } | Denial::Unparseable { .. } => {
+                    None
+                }
+            })
+            .collect();
+        streams.sort_unstable();
+        streams.dedup();
+        Self {
+            message: stream_access_message(org, denied),
+            streams,
+        }
+    }
 }
 
 struct SignalPlan {
@@ -431,15 +459,20 @@ pub(in crate::alerts::incidents) async fn may_read(viewer: &str, row: &Check) ->
 pub(in crate::alerts::incidents) async fn stored_read_denial(
     viewer: &str,
     row: &Check,
-) -> Option<String> {
+) -> Option<StoredReadDenial> {
     let target = match serde_json::from_str::<StoredSources>(&row.target) {
         Ok(target) if !target.sources.is_empty() => target,
-        Ok(_) | Err(_) => return Some("No stored recovery sources".to_owned()),
+        Ok(_) | Err(_) => {
+            return Some(StoredReadDenial {
+                message: "No stored recovery sources".to_owned(),
+                streams: Vec::new(),
+            });
+        }
     };
     authorize_query_sources(viewer, &target.sources)
         .await
         .err()
-        .map(|denied| stream_access_message(&row.org_id, &denied))
+        .map(|denied| StoredReadDenial::from_source_denial(&row.org_id, &denied))
 }
 
 pub(in crate::alerts::incidents) fn revise_measure(

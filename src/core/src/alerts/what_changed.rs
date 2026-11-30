@@ -47,6 +47,7 @@ use sea_orm::ConnectionTrait;
 use serde_json::Value;
 
 use crate::{
+    alerts::incidents::mitigations::{MitigationError, RollbackKey},
     authz::{QuerySource, authorize_query_sources},
     service_identity::{
         access::ReadableStreams,
@@ -333,23 +334,27 @@ pub(crate) async fn confirm_rollout(
     viewer: &str,
     reference: &str,
     option_key: Option<&str>,
-) -> anyhow::Result<Result<i64, Option<ChangeRow>>> {
+) -> Result<i64, MitigationError> {
+    let target = option_key
+        .map(RollbackKey::parse_observed)
+        .transpose()?
+        .flatten();
     let topology: Option<IncidentTopology> = incident
         .topology_context
         .clone()
         .map(serde_json::from_value)
-        .transpose()?;
+        .transpose()
+        .map_err(anyhow::Error::from)?;
     let services = affected_services(&incident.group_values, topology.as_ref());
-    let target = option_key.and_then(|key| key.strip_prefix("deploy:")?.split_once(':'));
-    let service = match (option_key, target) {
+    let service = match (option_key, &target) {
         (None, _) => services.first().map(String::as_str),
-        (Some(_), Some((service, _))) if services.iter().any(|affected| affected == service) => {
-            Some(service)
+        (Some(_), Some(target)) if services.contains(&target.service) => {
+            Some(target.service.as_str())
         }
         (Some(_), _) => None,
     };
     let Some(service) = service else {
-        return Ok(Err(None));
+        return Err(MitigationError::ObservedChange(Box::new(None)));
     };
     let onset = incident.impact_start_at.unwrap_or(incident.first_alert_at);
     let input = ReadContext {
@@ -373,7 +378,6 @@ pub(crate) async fn confirm_rollout(
         .await
         .changes;
     let latest_visible = newest_rollout(&visible, onset);
-    let option_matches = target.is_none_or(|(_, expected)| expected == reference);
     if let (Some(current), Some(row)) = (latest, latest_visible)
         && !coverage.truncated
         && coverage
@@ -382,12 +386,24 @@ pub(crate) async fn confirm_rollout(
             .all(|source| source == CHANGE_EVENTS_STREAM)
         && row.git_ref.as_deref() == Some(reference)
         && current.matches_visible(row)
-        && option_matches
+        && target.as_ref().is_none_or(|target| {
+            target.reference == reference
+                && target
+                    .env
+                    .as_ref()
+                    .is_none_or(|env| row.env.as_ref() == Some(env))
+                && target
+                    .region
+                    .as_ref()
+                    .is_none_or(|region| row.region.as_ref() == Some(region))
+        })
         && returned_to_prior_ref(row, &visible, reference)
     {
-        return Ok(Ok(row.at_us));
+        return Ok(row.at_us);
     }
-    Ok(Err(latest_visible.cloned()))
+    Err(MitigationError::ObservedChange(Box::new(
+        latest_visible.cloned(),
+    )))
 }
 
 async fn latest_rollouts(
@@ -1543,6 +1559,102 @@ pub(crate) mod tests {
                 enabled.then_some("ci-1"),
             );
             assert!(wire.get("integration_created_by").is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn gaps_b4_confirms_scoped_and_legacy_rollback_option_keys() {
+        use config::meta::service_identity::scope_key;
+        use datafusion::arrow::datatypes::Schema;
+        use infra::schema::{STREAM_SCHEMAS_LATEST, SchemaCache, insert_latest, remove_latest};
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+        use crate::authz::{TypedStream, fake_checker};
+
+        for db in table::sqlite_and_postgres_for_test("gaps_b4_rollout_option").await {
+            create_change_tables(&db).await;
+            let org = config::ider::generate();
+            let viewer = format!("{org}@example.test");
+            let reference = "registry.test/checkout:v2";
+            let at = config::utils::time::now_micros() - MICROS_PER_SECOND;
+            let mut stored = deploy(at, reference);
+            stored.org_id = org.clone();
+            stored.kind = "rollback".into();
+            stored.scope_key = scope_key(&org, &stored.service_name, &stored.where_key);
+            stored.to_version_key =
+                stored
+                    .to_identity()
+                    .key(&org, &stored.service_name, &stored.where_key);
+            stored.deploy_key = infra::idempotency::canonical_sha256(&json!([
+                org,
+                stored.service_name,
+                stored.where_key,
+                stored.cluster,
+                reference,
+                at,
+            ]));
+            assert!(
+                table::service_version_deploys::put(&db, stored)
+                    .await
+                    .unwrap()
+            );
+            fake_checker().grant_read(
+                &viewer,
+                &TypedStream {
+                    org_id: org.clone(),
+                    stream_type: StreamType::Traces,
+                    name: "payments".into(),
+                },
+            );
+            let schema_key = format!("{org}/logs/{CHANGE_EVENTS_STREAM}");
+            insert_latest(
+                &mut *STREAM_SCHEMAS_LATEST.write().await,
+                schema_key.clone(),
+                SchemaCache::new(Schema::empty()),
+            );
+            let incident = table::entity::alert_incidents::Model {
+                org_id: org,
+                group_values: json!({"service": "checkout", "env": "prod", "region": "east"}),
+                first_alert_at: at - MICROS_PER_SECOND,
+                ..Default::default()
+            };
+            with_incidents_v2(true, async {
+                let scoped = |service, env, region| {
+                    format!("deploy-scope:{}", json!([service, reference, env, region]))
+                };
+                for key in [
+                    format!("deploy:checkout:{reference}"),
+                    scoped("checkout", Some("prod"), Some("east")),
+                    scoped("checkout", None, None),
+                ] {
+                    assert_eq!(
+                        confirm_rollout(&db, &incident, &viewer, reference, Some(&key))
+                            .await
+                            .unwrap(),
+                        at,
+                    );
+                }
+                for key in [
+                    scoped("checkout", Some("staging"), Some("east")),
+                    scoped("checkout", Some("prod"), Some("west")),
+                ] {
+                    let error = confirm_rollout(&db, &incident, &viewer, reference, Some(&key))
+                        .await
+                        .unwrap_err();
+                    assert!(matches!(
+                        error,
+                        MitigationError::ObservedChange(current)
+                            if current.as_ref().as_ref().is_some_and(|row| row.at_us == at)
+                    ));
+                }
+                let unaffected = scoped("another-service", Some("prod"), Some("east"));
+                assert!(matches!(
+                    confirm_rollout(&db, &incident, &viewer, reference, Some(&unaffected)).await,
+                    Err(MitigationError::ObservedChange(current)) if current.is_none()
+                ));
+            })
+            .await;
+            remove_latest(&mut *STREAM_SCHEMAS_LATEST.write().await, &schema_key);
         }
     }
 

@@ -17,7 +17,7 @@ use std::collections::HashMap;
 
 use anyhow::Context;
 use common::meta::incidents_v2::{
-    RecoverySettings, recovery_max_checks_per_org, recovery_settings,
+    RecoverySettings, incidents_v2_enabled, recovery_max_checks_per_org, recovery_settings,
 };
 use config::{
     ider::generate_ulid,
@@ -47,11 +47,16 @@ use serde_json::{Value, json};
 use utoipa::ToSchema;
 
 use super::{
-    super::mitigations::{MitigationError, ensure_recordable, keeps_human_impact_end, signals},
-    Check, micros, samples,
+    super::mitigations::{
+        MitigationError, ensure_recordable, keeps_human_impact_end,
+        signals::{self, StoredReadDenial},
+    },
+    Check, MICROS_PER_SECOND, micros, samples,
     state::due_after_scope_cancel,
-    trigger_kind,
+    trigger_kind, watched_interval,
 };
+
+const RECOVERY_CHECK_VIEW_VERSION: u8 = 1;
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -107,12 +112,28 @@ pub struct RecoveryCheckView {
     state_reason: Option<String>,
     scope: Option<Value>,
     timestamps: CheckTimestamps,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    denied_streams: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sample_interval_secs: Option<i64>,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     details: Option<CheckDetails>,
 }
 
 impl RecoveryCheckView {
-    fn new(check: &Check, readable: bool) -> anyhow::Result<Self> {
+    fn new(
+        check: &Check,
+        denial: Option<StoredReadDenial>,
+        v2_settings: Option<&RecoverySettings>,
+    ) -> anyhow::Result<Self> {
+        let readable = denial.is_none();
+        let denied_streams = denial
+            .filter(|_| v2_settings.is_some())
+            .map_or_else(Vec::new, |denial| denial.streams);
+        let sample_interval_secs = v2_settings
+            .zip(CheckState::parse(&check.state))
+            .filter(|(_, state)| state.is_live() || *state == CheckState::Held)
+            .map(|(settings, state)| watched_interval(state, settings) / MICROS_PER_SECOND);
         Ok(Self {
             check_id: check.id.clone(),
             state: check.state.clone(),
@@ -133,6 +154,8 @@ impl RecoveryCheckView {
                 last_checked_at: check.last_checked_at,
                 pass_started_at: check.pass_started_at,
             },
+            denied_streams,
+            sample_interval_secs,
             details: readable.then(|| CheckDetails::new(check)).transpose()?,
         })
     }
@@ -198,7 +221,8 @@ pub struct RecoveryCheckRead {
     pub etag: String,
     pub security_case: bool,
     due_at: Option<i64>,
-    rows: Vec<(Check, Option<String>)>,
+    rows: Vec<(Check, Option<StoredReadDenial>)>,
+    v2_settings: Option<RecoverySettings>,
 }
 
 impl RecoveryCheckRead {
@@ -214,7 +238,9 @@ impl RecoveryCheckRead {
         let checks = self
             .rows
             .into_iter()
-            .map(|(check, denial)| RecoveryCheckView::new(&check, denial.is_none()))
+            .map(|(check, denial)| {
+                RecoveryCheckView::new(&check, denial, self.v2_settings.as_ref())
+            })
             .collect::<anyhow::Result<_>>()?;
         Ok(RecoveryCheckList {
             checks,
@@ -309,7 +335,7 @@ pub(super) async fn list_with(
         .await?
         .ok_or(MitigationError::Missing)?;
 
-    let mut access = HashMap::<String, Option<String>>::new();
+    let mut access = HashMap::<String, Option<StoredReadDenial>>::new();
     let mut rows = Vec::with_capacity(checks.len());
     for check in checks {
         let denial = match access.get(&check.target) {
@@ -323,10 +349,15 @@ pub(super) async fn list_with(
         rows.push((check, denial));
     }
     let fingerprint = canonical_sha256(&json!({
-        "checks": rows.iter().map(|(check, denial)| (&check.id, denial)).collect::<Vec<_>>(),
+        "checks": rows.iter().map(|(check, denial)| {
+            (&check.id, denial.as_ref().map(|denial| denial.message.as_str()))
+        }).collect::<Vec<_>>(),
         "case": incident.security_case,
     }));
+    let v2_settings = incidents_v2_enabled().then(recovery_settings);
     let etag = canonical_sha256(&json!({
+        "view_version": RECOVERY_CHECK_VIEW_VERSION,
+        "sample_intervals_secs": v2_settings.map(|settings| [settings.grid_secs, settings.held_interval_secs]),
         "incident": id,
         "checks": rows.iter().map(|(check, _)| (&check.id, check.updated_at)).collect::<Vec<_>>(),
         "authorization": fingerprint,
@@ -337,6 +368,7 @@ pub(super) async fn list_with(
         security_case: incident.security_case,
         due_at: incident.recovery_due_at,
         rows,
+        v2_settings,
     })
 }
 
@@ -374,7 +406,11 @@ pub(super) async fn edit_with(
     };
     restart_edited_attempt(&txn, &mut attempt, now, settings).await?;
     append(&txn, key, now, event).await?;
-    let view = RecoveryCheckView::new(&attempt.checks[attempt.addressed], true)?;
+    let view = RecoveryCheckView::new(
+        &attempt.checks[attempt.addressed],
+        None,
+        incidents_v2_enabled().then_some(settings),
+    )?;
     txn.commit().await?;
     Ok(view)
 }

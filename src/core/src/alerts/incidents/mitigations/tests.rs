@@ -615,7 +615,7 @@ async fn mitigation_claims_are_idempotent_and_closed_incidents_refuse_writes() {
             )
         };
         assert!(matches!(
-            claim("ana", &"k".repeat(65)).await,
+            claim("ana", &"k".repeat(1025)).await,
             Err(MitigationError::BadRequest(TOO_LONG))
         ));
         let a = claim("ana", "deploy:1").await.unwrap();
@@ -659,6 +659,55 @@ async fn mitigation_claims_are_idempotent_and_closed_incidents_refuse_writes() {
                 .await
                 .is_err()
         );
+    }
+}
+
+#[tokio::test]
+async fn gaps_b4_long_scoped_option_key_is_claimed_and_recorded() {
+    let option_key = format!(
+        "deploy-scope:{}",
+        json!(["checkout", "x".repeat(247), "production", "us-east-1"])
+    );
+    assert_eq!(option_key.chars().count(), 300);
+    for db in backends("gaps_b4_long_option").await {
+        let row = new_incident(&db, "acme").await;
+        claim_with(
+            &db,
+            &row.org_id,
+            &row.id,
+            "ana",
+            ClaimRequest {
+                option_key: option_key.clone(),
+                summary: "Investigating".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+        let input = RecordRequest {
+            option_key: Some(option_key.clone()),
+            ..request(None, None)
+        };
+        input.validate().unwrap();
+        record_with(
+            &db,
+            &row,
+            "ana",
+            input,
+            async |_| Ok(PreparedWatch::None),
+            50,
+        )
+        .await
+        .unwrap();
+        let events = incident_events::get_with(&db, &row.org_id, &row.id)
+            .await
+            .unwrap();
+        assert!(matches!(
+            events.as_slice(),
+            [
+                IncidentEvent { event_type: IncidentEventType::FixClaimed { option_key: claimed, .. }, .. },
+                IncidentEvent { event_type: IncidentEventType::FixApplied { option_key: Some(applied), .. }, .. },
+            ] if claimed == &option_key && applied == &option_key
+        ));
     }
 }
 
@@ -716,9 +765,9 @@ async fn recovery_resolve_preserves_soak_and_reopen_fences_every_row() {
     }
 }
 
-#[cfg(all(feature = "enterprise", feature = "test-utils"))]
+#[cfg(feature = "enterprise")]
 #[tokio::test]
-async fn recovery_r17_keeps_measurement_time_and_redacts_without_stream_read() {
+async fn gaps_b4_r17_conflict_includes_kind_and_authorized_measurement_unit() {
     use config::meta::alerts::recovery::{Observation, Rollback, Verdict};
 
     use crate::alerts::incidents::recovery::tests::apply_fixture_observation;
@@ -742,6 +791,7 @@ async fn recovery_r17_keeps_measurement_time_and_redacts_without_stream_read() {
                     ],
                 })
                 .to_string();
+                definition.measure = json!({"unit": "%"}).to_string();
                 let inputs = watch_inputs(&db, row, None).await?;
                 Ok(PreparedWatch::Checks(vec![definition], inputs))
             },
@@ -805,11 +855,14 @@ async fn recovery_r17_keeps_measurement_time_and_redacts_without_stream_read() {
         hidden.authorize_values(&denied).await;
         visible.authorize_values(&viewer).await;
         let hidden = serde_json::to_value(hidden).unwrap();
+        let visible = serde_json::to_value(visible).unwrap();
+        assert_eq!(hidden["kind"], "rollback");
+        assert_eq!(visible["kind"], "rollback");
         assert!(hidden.get("value").is_none() && hidden.get("value_at").is_none());
-        assert_eq!(
-            (visible.value, visible.value_at),
-            (Some(8.0), Some(measured_at))
-        );
+        assert!(hidden.get("unit").is_none());
+        assert_eq!(visible["value"], 8.0);
+        assert_eq!(visible["value_at"], measured_at);
+        assert_eq!(visible["unit"], "%");
     }
 }
 
@@ -1099,7 +1152,7 @@ fn mitigation_text_past_its_cap_is_refused() {
         |r, v| r.source_ref = Some(v),
         |r, v| r.observed_ref = Some(v),
     ];
-    for (set, cap) in cases.into_iter().zip([2000, 64, 64, 4096, 512, 512]) {
+    for (set, cap) in cases.into_iter().zip([2000, 64, 1024, 4096, 512, 512]) {
         let mut at_cap = request(None, None);
         set(&mut at_cap, long(cap));
         assert!(at_cap.validate().is_ok(), "{cap} chars is allowed");
@@ -1110,5 +1163,40 @@ fn mitigation_text_past_its_cap_is_refused() {
             "{} chars is refused",
             cap + 1
         );
+    }
+}
+
+#[cfg(feature = "enterprise")]
+#[test]
+fn gaps_b4_rollback_key_parses_canonical_forms_only() {
+    for (key, env, region) in [
+        ("deploy:checkout:registry.test/checkout:v2", None, None),
+        (
+            r#"deploy-scope:["checkout","registry.test/checkout:v2","prod","east"]"#,
+            Some("prod"),
+            Some("east"),
+        ),
+        (
+            r#"deploy-scope:["checkout","registry.test/checkout:v2",null,null]"#,
+            None,
+            None,
+        ),
+    ] {
+        let parsed = RollbackKey::parse(key).unwrap();
+        assert_eq!(parsed.service, "checkout");
+        assert_eq!(parsed.reference, "registry.test/checkout:v2");
+        assert_eq!(parsed.env.as_deref(), env);
+        assert_eq!(parsed.region.as_deref(), region);
+    }
+
+    for key in [
+        "runbook:https://example.test/recover",
+        "deploy:checkout",
+        r#"deploy-scope:["checkout","v2",null]"#,
+        r#"deploy-scope:["checkout","v2",null,null,null]"#,
+        r#"deploy-scope:["checkout","v2",null,7]"#,
+        r#"deploy-scope:{"service":"checkout","ref":"v2","env":null,"region":null}"#,
+    ] {
+        assert!(RollbackKey::parse(key).is_none(), "{key}");
     }
 }

@@ -5913,6 +5913,7 @@ where
         triggers,
         alerts,
         composite_alerts,
+        no_impact_resolutions: Vec::new(),
     }))
 }
 

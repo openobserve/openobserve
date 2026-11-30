@@ -917,6 +917,7 @@ const MCP_OPT_OUT_CATEGORIES: [&str; 2] = ["authorization", "users"];
             config::meta::downtimes::DowntimeNotificationLogEntry,
             config::meta::downtimes::DowntimeNotificationTemplate,
             config::meta::alerts::incidents::IncidentWithAlerts,
+            config::meta::alerts::incidents::AlertNoImpactCount,
             config::meta::alerts::incidents::IncidentAlert,
             config::meta::alerts::incidents::IncidentStats,
             config::meta::alerts::incidents::CorrelationReason,

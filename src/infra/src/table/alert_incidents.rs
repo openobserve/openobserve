@@ -29,10 +29,10 @@ use std::{
 };
 
 use config::meta::alerts::{
-    incident_fields::ResolutionDetails,
+    incident_fields::{CustomerImpact, ResolutionDetails},
     incidents::{
-        IncidentAlertGroup, IncidentEvent, IncidentEventType, KeyType, ListViewCounts,
-        MANUAL_REOPEN_REASON,
+        AlertNoImpactCount, IncidentAlertGroup, IncidentEvent, IncidentEventType, KeyType,
+        ListViewCounts, MANUAL_REOPEN_REASON,
     },
     rca_runs::{V1_PREVIOUS_REPORTS_KEY, V1_REPORT_KEY},
     recovery::transitions::RecoveryEvent,
@@ -2710,6 +2710,47 @@ pub async fn get_incident_alerts_with<C: ConnectionTrait>(
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
 
+pub async fn count_no_impact_resolutions(
+    client: &impl ConnectionTrait,
+    org_id: &str,
+    alert_ids: Vec<String>,
+    since: i64,
+) -> Result<Vec<AlertNoImpactCount>, sea_orm::DbErr> {
+    let counts = alert_incident_alerts::Entity::find()
+        .join(
+            JoinType::InnerJoin,
+            alert_incident_alerts::Relation::Incident.def(),
+        )
+        .filter(alert_incident_alerts::Column::AlertId.is_in(alert_ids))
+        .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .filter(alert_incidents::Column::Status.eq("resolved"))
+        .filter(alert_incidents::Column::CustomerImpact.eq(CustomerImpact::None.as_str()))
+        .filter(alert_incidents::Column::ResolvedAt.gte(since))
+        .filter(alert_incidents::Column::SecurityCase.eq(false))
+        .select_only()
+        .column(alert_incident_alerts::Column::AlertId)
+        .column_as(
+            Expr::col((
+                alert_incident_alerts::Entity,
+                alert_incident_alerts::Column::IncidentId,
+            ))
+            .count_distinct(),
+            "count",
+        )
+        .group_by(alert_incident_alerts::Column::AlertId)
+        .order_by_asc(alert_incident_alerts::Column::AlertId)
+        .into_tuple::<(String, i64)>()
+        .all(client)
+        .await?;
+    Ok(counts
+        .into_iter()
+        .map(|(alert_id, count)| AlertNoImpactCount {
+            alert_id,
+            count: count as u64,
+        })
+        .collect())
+}
+
 /// The incident's first linked firing as (alert id, alert kind), read on the primary.
 pub async fn opening_alert(incident_id: &str) -> Result<Option<(String, String)>, errors::Error> {
     alert_incident_alerts::Entity::find()
@@ -4533,14 +4574,10 @@ async fn write_status_with(
         now
     };
     let (mut active, event) = if closing
-        && let Some(window) = resolution.and_then(|details| details.impact_window)
+        && let Some(edit) = resolution.and_then(resolution_window_edit)
         && let Some(actor) = resolved_by
     {
         let mut active = incident.clone().into();
-        let edit = FieldEdit::ImpactWindow {
-            start: window.start,
-            end: window.end,
-        };
         let event = edit.apply(&incident, &mut active, actor).flatten();
         if let Some(event) = &event {
             super::incident_events::append_in(&txn, org_id, id, event.clone()).await?;
@@ -4573,6 +4610,16 @@ async fn write_status_with(
     txn.commit().await?;
     incident_recovery_checks::retire_stopped_triggers(conn, org_id, stopped).await;
     Ok(Edited { row, event })
+}
+
+fn resolution_window_edit(details: &ResolutionDetails) -> Option<FieldEdit> {
+    if details.customer_impact == Some(CustomerImpact::None) {
+        return Some(FieldEdit::ClearImpactWindow);
+    }
+    details.impact_window.map(|window| FieldEdit::ImpactWindow {
+        start: window.start,
+        end: window.end,
+    })
 }
 
 async fn has_resolution_details(
