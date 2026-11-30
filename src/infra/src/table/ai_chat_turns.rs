@@ -119,11 +119,19 @@ pub async fn admit_with<C: ConnectionTrait + TransactionTrait>(
     } else {
         Admission::AlreadySubmitted
     };
+    let mut bumped = None;
     if admission != Admission::AlreadySubmitted {
         interrupt_others_with(&txn, org_id, session_id, turn_id, now).await?;
-        user_versions::bump_for_session_with(&txn, org_id, session_id, now).await?;
+        bumped = user_versions::bump_for_session_with(&txn, org_id, session_id, now).await?;
     }
     txn.commit().await.map_err(db_err)?;
+    if let Some((user_id, version)) = bumped {
+        let change = user_versions::Change::TurnStarted {
+            session_id: session_id.to_string(),
+            turn_id: turn_id.to_string(),
+        };
+        user_versions::announce(org_id, &user_id, version, change);
+    }
     Ok(admission)
 }
 
@@ -260,11 +268,16 @@ pub async fn add_decision_with<C: ConnectionTrait + TransactionTrait>(
         .await
         .map_err(db_err)?;
     // The list reads `decisions` to drop an answered confirmation, so this write is the last bump.
+    let mut bumped = None;
     if result.rows_affected == 1 {
         let now = config::utils::time::now_micros();
-        user_versions::bump_for_session_with(&txn, org_id, session_id, now).await?;
+        bumped = user_versions::bump_for_session_with(&txn, org_id, session_id, now).await?;
     }
     txn.commit().await.map_err(db_err)?;
+    if let Some((user_id, version)) = bumped {
+        let change = user_versions::Change::list(session_id, "answered");
+        user_versions::announce(org_id, &user_id, version, change);
+    }
     Ok(true)
 }
 
@@ -327,10 +340,19 @@ pub async fn finish_with<C: ConnectionTrait + TransactionTrait>(
         .await
         .map_err(db_err)?;
     let finished = result.rows_affected == 1;
+    let mut bumped = None;
     if finished {
-        user_versions::bump_for_session_with(&txn, org_id, session_id, now).await?;
+        bumped = user_versions::bump_for_session_with(&txn, org_id, session_id, now).await?;
     }
     txn.commit().await.map_err(db_err)?;
+    if let Some((user_id, version)) = bumped {
+        let change = user_versions::Change::TurnEnded {
+            session_id: session_id.to_string(),
+            turn_id: turn_id.to_string(),
+            status: status.to_string(),
+        };
+        user_versions::announce(org_id, &user_id, version, change);
+    }
     Ok(finished)
 }
 

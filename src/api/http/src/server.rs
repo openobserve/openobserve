@@ -113,6 +113,8 @@ pub async fn serve(haddr: SocketAddr, app: axum::Router) -> Result<(), anyhow::E
         let handle = handle.clone();
         async move {
             shutdown_signal().await;
+            #[cfg(feature = "enterprise")]
+            drain_live_sync().await;
             handle.graceful_shutdown(Some(Duration::from_secs(max(1, shutdown_timeout))));
         }
     });
@@ -155,6 +157,28 @@ fn otel_span_wanted(path: &str, enabled: bool) -> bool {
 /// servers wait.
 pub(crate) async fn shutdown_started() {
     SIGNALLED.get_or_init(wait_for_signal).await;
+}
+
+/// AI live streams reconnect elsewhere before HTTP drains; the router must stop picking this node
+/// first, or they would land here again.
+#[cfg(feature = "enterprise")]
+async fn drain_live_sync() {
+    use openobserve_core::ai_chat::live;
+
+    if !live::flag_on() {
+        return;
+    }
+    live::begin_drain();
+    if !config::get_config().common.local_mode
+        && let Some(mut node) =
+            infra::cluster::get_node_by_uuid(&config::cluster::LOCAL_NODE.uuid).await
+    {
+        node.scheduled = false;
+        if let Err(e) = common::infra::cluster::update_local_node(&node).await {
+            log::warn!("[AI-LIVE] cannot unschedule this node before the drain: {e}");
+        }
+    }
+    live::drain_streams();
 }
 
 /// Resolves when the process is told to stop and this node has left the node list, which is

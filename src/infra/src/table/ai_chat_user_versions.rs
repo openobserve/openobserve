@@ -24,8 +24,88 @@ use sea_orm::{
 use super::entity::{ai_chat_sessions, ai_chat_user_versions::*};
 use crate::{db::get_orm_client_rw, errors};
 
+/// Live sync's sink for committed bumps; unset where nothing serves live streams.
+static ANNOUNCER: std::sync::OnceLock<fn(Bumped)> = std::sync::OnceLock::new();
+
+/// What a bump changed, named so live sync can send the matching hint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    TurnStarted {
+        session_id: String,
+        turn_id: String,
+    },
+    TurnEnded {
+        session_id: String,
+        turn_id: String,
+        status: String,
+    },
+    ApprovalPending {
+        session_id: String,
+        card_id: String,
+    },
+    ApprovalResolved {
+        session_id: String,
+        card_id: String,
+        approved: bool,
+    },
+    /// `op`: `create`, `rename`, `pin`, `delete` or `clear`.
+    History {
+        session_id: String,
+        op: &'static str,
+    },
+    /// `reason`: `seen`, `answered`, `agent` or `confirmation`.
+    List {
+        session_id: String,
+        reason: &'static str,
+    },
+    /// Only the version moved; no hint names the change.
+    Quiet,
+}
+
+impl Change {
+    pub fn history(session_id: &str, op: &'static str) -> Self {
+        Self::History {
+            session_id: session_id.to_string(),
+            op,
+        }
+    }
+
+    pub fn list(session_id: &str, reason: &'static str) -> Self {
+        Self::List {
+            session_id: session_id.to_string(),
+            reason,
+        }
+    }
+}
+
+/// One committed bump of `(org_id, user_id)` to `version`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bumped {
+    pub org_id: String,
+    pub user_id: String,
+    pub version: i64,
+    pub change: Change,
+}
+
 fn db_err(e: impl ToString) -> errors::Error {
     errors::DbError::SeaORMError(e.to_string()).into()
+}
+
+/// Routes committed bumps to live sync; the first registration wins.
+pub fn set_announcer(announcer: fn(Bumped)) {
+    let _ = ANNOUNCER.set(announcer);
+}
+
+/// Tells live sync about a bump; call it only after the bump's transaction committed.
+pub fn announce(org_id: &str, user_id: &str, version: i64, change: Change) {
+    if let Some(announcer) = ANNOUNCER.get() {
+        announcer(Bumped {
+            org_id: org_id.to_string(),
+            user_id: user_id.to_string(),
+            version,
+            change,
+        });
+    }
 }
 
 /// Bumps the user's version and returns it. Call it as the write transaction's last statement:

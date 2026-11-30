@@ -20,6 +20,7 @@ pub mod capabilities;
 pub mod chat;
 pub mod chats;
 pub mod error;
+pub mod events;
 pub mod grants;
 pub mod handoff;
 pub mod memory;
