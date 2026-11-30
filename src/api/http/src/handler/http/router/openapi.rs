@@ -3920,14 +3920,14 @@ mod tests {
             .map(String::as_str)
             .collect();
         dropped.sort_unstable();
-        assert_eq!(
-            dropped,
-            vec![
-                "/api/{org_id}/cipher_keys",
-                "/api/{org_id}/cipher_keys/bulk",
-                "/api/{org_id}/cipher_keys/{key_name}",
-            ]
-        );
+        let expected = vec![
+            "/api/{org_id}/cipher_keys",
+            // `keys::delete_bulk` is documented only in enterprise builds.
+            #[cfg(feature = "enterprise")]
+            "/api/{org_id}/cipher_keys/bulk",
+            "/api/{org_id}/cipher_keys/{key_name}",
+        ];
+        assert_eq!(dropped, expected);
         let removed_tags: Vec<String> = tag_names(&full)
             .into_iter()
             .filter(|tag| !tag_names(&stripped).contains(tag))
