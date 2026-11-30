@@ -18,7 +18,7 @@
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, EntityTrait, Iterable, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, QueryTrait, Select, Set, SqlErr, TransactionTrait,
-    sea_query::{Expr, Func, LikeExpr, OnConflict, Query},
+    sea_query::{Expr, Func, LikeExpr, OnConflict},
 };
 
 pub use super::entity::ai_chat_sessions::Model;
@@ -734,16 +734,24 @@ pub async fn set_seen_turn_with<C: ConnectionTrait + TransactionTrait>(
     turn_id: &str,
     started_at: i64,
 ) -> Result<(), errors::Error> {
-    let ended_attempt = Query::select()
-        .expr(Expr::val(1))
-        .from(ai_chat_turns::Entity)
-        .and_where(ai_chat_turns::Column::OrgId.eq(org_id))
-        .and_where(ai_chat_turns::Column::SessionId.eq(session_id))
-        .and_where(ai_chat_turns::Column::TurnId.eq(turn_id))
-        .and_where(ai_chat_turns::Column::StartedAt.eq(started_at))
-        .and_where(ai_chat_turns::Column::Status.ne(super::ai_chat_turns::TURN_RUNNING))
-        .to_owned();
     let txn = conn.begin().await.map_err(db_err)?;
+    // Locks the turn row as a retry does, so a retry that commits first hides the ended attempt.
+    let ended_attempt = ai_chat_turns::Entity::find()
+        .select_only()
+        .column(ai_chat_turns::Column::TurnId)
+        .filter(ai_chat_turns::Column::OrgId.eq(org_id))
+        .filter(ai_chat_turns::Column::SessionId.eq(session_id))
+        .filter(ai_chat_turns::Column::TurnId.eq(turn_id))
+        .filter(ai_chat_turns::Column::StartedAt.eq(started_at))
+        .filter(ai_chat_turns::Column::Status.ne(super::ai_chat_turns::TURN_RUNNING))
+        .lock_exclusive()
+        .into_tuple::<String>()
+        .one(&txn)
+        .await
+        .map_err(db_err)?;
+    if ended_attempt.is_none() {
+        return txn.commit().await.map_err(db_err);
+    }
     let result = Entity::update_many()
         .col_expr(Column::SeenTurnId, Expr::value(Some(turn_id.to_string())))
         .filter(Column::OrgId.eq(org_id))
@@ -754,7 +762,6 @@ pub async fn set_seen_turn_with<C: ConnectionTrait + TransactionTrait>(
                 .add(Column::SeenTurnId.is_null())
                 .add(Column::SeenTurnId.ne(turn_id)),
         )
-        .filter(Expr::exists(ended_attempt))
         .exec(&txn)
         .await
         .map_err(db_err)?;
