@@ -390,11 +390,11 @@ pub async fn pending_confirmations(
         .map(|(pending, _)| pending)
 }
 
-/// [`pending_confirmations`], plus the newest committed seq the search returned per chat.
+/// [`pending_confirmations`], plus every committed seq the search returned per chat.
 pub async fn pending_confirmations_seen(
     org_id: &str,
     chats: &[(&ai_chat_sessions::Model, &str, i64)],
-) -> std::result::Result<(PendingRequests, HashMap<String, i64>), ReadError> {
+) -> std::result::Result<(PendingRequests, HashMap<String, HashSet<i64>>), ReadError> {
     let newest: Vec<(&ai_chat_sessions::Model, &str, i64)> = chats
         .iter()
         .filter(|(c, ..)| c.last_committed_seq > NO_SEQ && c.last_event_at.is_some())
@@ -423,7 +423,7 @@ pub async fn pending_confirmations_seen(
     );
     let rows = search_rows(org_id, sql, start, end).await?;
     let mut pending: PendingRequests = HashMap::new();
-    let mut seen: HashMap<String, i64> = HashMap::new();
+    let mut seen: HashMap<String, HashSet<i64>> = HashMap::new();
     for row in rows {
         let Some((chat, ..)) = newest
             .iter()
@@ -434,8 +434,9 @@ pub async fn pending_confirmations_seen(
         if row.seq > chat.last_committed_seq {
             continue;
         }
-        let newest_seen = seen.entry(row.session_id.clone()).or_insert(row.seq);
-        *newest_seen = (*newest_seen).max(row.seq);
+        seen.entry(row.session_id.clone())
+            .or_default()
+            .insert(row.seq);
         // A split event cannot be parsed from one row; it still waits, timed by the row's write.
         let requests = match row.to_verified_event() {
             Ok(event) => projection::delete_confirmation_requests(&event.event_type, &event.data),

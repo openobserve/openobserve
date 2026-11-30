@@ -1095,7 +1095,9 @@ pub(super) fn lease_busy(active_turn_id: Option<String>) -> AiErrorEnvelope {
                    `active_turn_client_id`, the `x-o2-assistant-client-id` that started the turn. \
                    A `state=active` read, and a first page with `min_v`, carry the caller's list \
                    version in `ETag` and never read a replica behind `min_v`; the plain active \
-                   first page answers 304 to a current `If-None-Match`.",
+                   first page answers 304 to a current `If-None-Match`. An active page that \
+                   names a `next_cursor`, or whose state could not be fully read, carries \
+                   `Cache-Control: no-store` and no `ETag`.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -1196,12 +1198,16 @@ pub async fn list(
     };
     let markers = list_markers(&org_id, &user_email, &rows, running_since).await;
     let chats = summaries(rows, &markers, &HashMap::new(), (now, running_since), false);
-    Json(ChatListResponse {
+    let body = ChatListResponse {
         chats,
         next_cursor,
         valid_for_ms: None,
-    })
-    .into_response()
+    };
+    (
+        [(header::CACHE_CONTROL, "no-store".to_string())],
+        Json(body),
+    )
+        .into_response()
 }
 
 /// GetAiChat
@@ -2382,18 +2388,20 @@ async fn list_consistent(
         next_cursor: read.next_cursor,
         valid_for_ms,
     };
-    if complete && owned {
+    // An unbumped write can move a chat across the active list's pages, so only one page caches.
+    let whole = !in_progress || body.next_cursor.is_none();
+    if complete && owned && whole {
         return (StatusCode::OK, conditional_headers(&etag), Json(body)).into_response();
     }
     let no_store = [(header::CACHE_CONTROL, "no-store".to_string())];
     (StatusCode::OK, no_store, Json(body)).into_response()
 }
 
-/// The tab running each of the owner's chats; `false` when ownership could not be read.
+/// The tab running each of the owner's chats; `false` when the registry or ownership was unread.
 async fn owned_client_ids(org_id: &str, owner: &str) -> (HashMap<String, String>, bool) {
-    let mut clients = registry::active_client_ids(org_id).await;
+    let (mut clients, complete) = registry::active_client_ids(org_id, owner).await;
     if clients.is_empty() {
-        return (clients, true);
+        return (clients, complete);
     }
     let ids: Vec<String> = clients.keys().cloned().collect();
     match ai_chat_sessions::get_many(org_id, &ids).await {
@@ -2404,7 +2412,7 @@ async fn owned_client_ids(org_id: &str, owner: &str) -> (HashMap<String, String>
                 .map(|row| row.session_id)
                 .collect();
             clients.retain(|session_id, _| mine.contains(session_id));
-            (clients, true)
+            (clients, complete)
         }
         Err(e) => {
             log::warn!("[AI-CHAT] cannot read the owners of running chats of {org_id}: {e}");
@@ -2414,21 +2422,21 @@ async fn owned_client_ids(org_id: &str, owner: &str) -> (HashMap<String, String>
     }
 }
 
-/// Whether the search missed a confirmation that the snapshot's marks say the newest turn asked.
+/// Whether the search missed any confirmation that the snapshot's marks say the newest turn asked.
+// Each seq on its own: the search can return a later batch's row before an earlier one's.
 fn search_lags(
     chats: &[(&Model, &str, i64)],
     asked: &HashMap<String, Vec<(i64, i64)>>,
-    seen: &HashMap<String, i64>,
+    seen: &HashMap<String, HashSet<i64>>,
 ) -> bool {
     chats.iter().any(|(row, _, started_at)| {
-        let newest = asked
+        let returned = seen.get(&row.session_id);
+        asked
             .get(&row.session_id)
             .into_iter()
             .flatten()
             .filter(|(created_at, seq)| created_at >= started_at && *seq <= row.last_committed_seq)
-            .map(|(_, seq)| *seq)
-            .max();
-        newest.is_some_and(|asked| seen.get(&row.session_id).is_none_or(|s| *s < asked))
+            .any(|(_, seq)| returned.is_none_or(|seqs| !seqs.contains(seq)))
     })
 }
 
@@ -5576,10 +5584,17 @@ mod tests {
             .unwrap();
         FORCE_BUILD_GATE.store(true, std::sync::atomic::Ordering::Relaxed);
         let active = "limit=200&state=active";
+        async fn version(org: &str, owner: &str) -> i64 {
+            ai_chat_user_versions::get_with(get_orm_client_rw().await, org, owner)
+                .await
+                .unwrap()
+        }
+        let set_up = version(&org, &owner).await;
+        assert!(set_up > 0, "the setup writes bump");
 
         let (headers, body) = ok_body(list_req(&org, &email, active, None).await).await;
         let tag = headers[header::ETAG].to_str().unwrap().to_string();
-        assert!(tag.starts_with("W/\"v3-o"), "{tag}");
+        assert!(tag.starts_with(&format!("W/\"v{set_up}-o")), "{tag}");
         assert_eq!(headers[header::CACHE_CONTROL], "no-store");
         assert_eq!(body["chats"][0]["session_id"], serde_json::json!(sid));
         assert!(body["valid_for_ms"].as_i64().is_some_and(|ms| ms > 0));
@@ -5587,7 +5602,13 @@ mod tests {
         let same = list_req(&org, &email, active, Some(&tag)).await;
         assert_eq!(same.status(), StatusCode::NOT_MODIFIED);
         assert_eq!(etag_of(&same), tag);
-        let hinted = list_req(&org, &email, &format!("{active}&min_v=3"), Some(&tag)).await;
+        let hinted = list_req(
+            &org,
+            &email,
+            &format!("{active}&min_v={set_up}"),
+            Some(&tag),
+        )
+        .await;
         assert_eq!(
             hinted.status(),
             StatusCode::NOT_MODIFIED,
@@ -5624,24 +5645,26 @@ mod tests {
         ai_chat_turns::finish(&org, &sid, &turn, TURN_COMPLETED, None, None, None, now + 1)
             .await
             .unwrap();
-        let (headers, body) = ok_body(list_req(&org, &email, active, Some(&tag)).await).await;
-        assert!(
-            headers[header::ETAG]
-                .to_str()
-                .unwrap()
-                .starts_with("W/\"v5-o")
+        let ended = version(&org, &owner).await;
+        assert_eq!(
+            ended,
+            set_up + 2,
+            "the first batch and the turn's end each bump"
         );
+        let (headers, body) = ok_body(list_req(&org, &email, active, Some(&tag)).await).await;
+        let fresh = headers[header::ETAG].to_str().unwrap();
+        assert!(fresh.starts_with(&format!("W/\"v{ended}-o")), "{fresh}");
         assert_eq!(
             body["chats"][0]["last_turn_status"],
             serde_json::json!(TURN_COMPLETED)
         );
         FORCE_BUILD_GATE.store(false, std::sync::atomic::Ordering::Relaxed);
 
-        let history = list_req(&org, &email, "limit=50&min_v=5", None).await;
+        let history = list_req(&org, &email, &format!("limit=50&min_v={ended}"), None).await;
         assert_eq!(history.status(), StatusCode::OK);
         assert_eq!(
             etag_of(&history),
-            "W/\"v5\"",
+            format!("W/\"v{ended}\""),
             "a hinted history read names its version"
         );
         let later = list_req(&org, &email, "limit=50", None).await;
@@ -5688,7 +5711,8 @@ mod tests {
         };
         let chats = [(&row, "t", 100)];
         let asked = |marks: &[(i64, i64)]| HashMap::from([("s".to_string(), marks.to_vec())]);
-        let seen = |seq: i64| HashMap::from([("s".to_string(), seq)]);
+        let seen =
+            |seqs: &[i64]| HashMap::from([("s".to_string(), seqs.iter().copied().collect())]);
         assert!(
             !search_lags(&chats, &HashMap::new(), &HashMap::new()),
             "nothing asked"
@@ -5698,10 +5722,19 @@ mod tests {
             "search lags"
         );
         assert!(
-            search_lags(&chats, &asked(&[(150, 4)]), &seen(3)),
+            search_lags(&chats, &asked(&[(150, 4)]), &seen(&[3])),
             "an older row only"
         );
-        assert!(!search_lags(&chats, &asked(&[(150, 4)]), &seen(4)));
+        assert!(!search_lags(&chats, &asked(&[(150, 4)]), &seen(&[4])));
+        assert!(
+            search_lags(&chats, &asked(&[(150, 4), (160, 7)]), &seen(&[7])),
+            "a later batch returned before an earlier one"
+        );
+        assert!(!search_lags(
+            &chats,
+            &asked(&[(150, 4), (160, 7)]),
+            &seen(&[4, 7])
+        ));
         assert!(
             !search_lags(&chats, &asked(&[(50, 4)]), &HashMap::new()),
             "an earlier turn"
