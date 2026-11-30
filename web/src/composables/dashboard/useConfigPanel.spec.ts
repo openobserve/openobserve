@@ -1181,7 +1181,9 @@ describe("useConfigPanel – layout section", () => {
   it.each([
     ["auto", true],
     [null, false],
-  ])("trellis-y-axis-scale follows the group-by rule for layout %s", (layout, visible) => {
+    [undefined, false],
+    ["", false],
+  ])("trellis-y-axis-scale shows only for a set trellis layout (%s)", (layout, visible) => {
     const c = makeComposable(
       makePanelData("bar", { trellis: { layout } }),
       ref(false),
