@@ -236,8 +236,8 @@ async fn lock_local(key: &str) -> Result<MutexGuard<'static, ()>, Error> {
 }
 
 /// The incident row, its empty events row and its first firing, written in `txn`.
-async fn insert_in<C: sea_orm::ConnectionTrait>(
-    txn: &C,
+async fn insert_in(
+    txn: &sea_orm::DatabaseTransaction,
     new: &NewIncident<'_, '_>,
 ) -> Result<Opening, anyhow::Error> {
     let subject = new.subject;

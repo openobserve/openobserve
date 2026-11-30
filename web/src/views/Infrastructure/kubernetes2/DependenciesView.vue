@@ -18,6 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { useRouter } from "vue-router";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
+import { useFullscreenBox } from "@/composables/useFullscreenBox";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import type { EmptyStateAction } from "@/lib/core/EmptyState/presets";
@@ -404,6 +405,8 @@ function openEnd(end: FlowEnd) {
   }
   const kind = kindOf(end);
   if (!kind) return;
+  // The detail drawer sits outside the fullscreen area, so it would open out of sight.
+  if (fullscreenEl.value === depsArea.value) void document.exitFullscreen().catch(() => undefined);
   emit("open", {
     kind,
     cluster: end.cluster || props.cluster || "",
@@ -413,6 +416,9 @@ function openEnd(end: FlowEnd) {
 }
 
 const edgePanel = ref<HTMLElement | null>(null);
+const depsArea = ref<HTMLElement | null>(null);
+const { fullscreenEl, toggle: toggleFullscreen } = useFullscreenBox();
+const fullscreenSupported = typeof document !== "undefined" && document.fullscreenEnabled === true;
 
 // The keyboard list's button that opened the panel, so closing it returns there.
 let openedFrom: HTMLElement | null = null;
@@ -666,7 +672,13 @@ function clearFilters() {
       data-test="k8s2-deps-empty"
       @action="clearFilters"
     />
-    <template v-else>
+    <div
+      v-else
+      ref="depsArea"
+      class="flex min-h-0 flex-1 flex-col gap-2"
+      :class="fullscreenEl === depsArea ? 'bg-surface-base p-3' : ''"
+      data-test="k8s2-deps-fullscreen"
+    >
       <OText
         v-if="capped"
         tag="span"
@@ -733,7 +745,10 @@ function clearFilters() {
           :selected-edge-id="selectedEdgeId"
           :label="ariaLabel"
           :legend="legend"
+          :fullscreenable="fullscreenSupported"
+          :fullscreen="fullscreenEl === depsArea"
           data-test="k8s2-deps-chart"
+          @toggle-fullscreen="toggleFullscreen(depsArea)"
           @open="openNode"
           @select="selectEdge"
         />
@@ -802,6 +817,6 @@ function clearFilters() {
           </OText>
         </div>
       </div>
-    </template>
+    </div>
   </div>
 </template>

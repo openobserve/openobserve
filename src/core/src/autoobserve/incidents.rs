@@ -1016,6 +1016,7 @@ mod tests {
         alert_incidents::Model {
             id: "inc-1".into(),
             org_id: "demo-org".into(),
+            number: None,
             status: "open".into(),
             severity: "P2".into(),
             group_values,

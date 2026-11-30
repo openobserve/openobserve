@@ -1138,6 +1138,7 @@ mod tests {
         infra::table::entity::alert_incidents::ActiveModel {
             id: Set(subject.into()),
             org_id: Set(org.into()),
+            number: Set(None),
             status: Set("open".into()),
             severity: Set("P2".into()),
             group_values: Set(json!({})),

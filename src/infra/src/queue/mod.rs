@@ -13,18 +13,18 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+pub mod memory;
+pub mod nats;
+
 use std::sync::Arc;
 
 use async_nats::jetstream::AckKind;
 use async_trait::async_trait;
 use bytes::Bytes;
 use config::meta::queue_store::QueueStore;
-use tokio::sync::{OnceCell, mpsc};
+use tokio::sync::{OnceCell, mpsc, watch};
 
 use crate::errors::{Error, Result};
-
-pub mod memory;
-pub mod nats;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetentionPolicy {
@@ -161,6 +161,12 @@ pub trait Queue: Sync + Send + 'static {
         topic: &str,
         deliver_policy: Option<DeliverPolicy>,
     ) -> Result<Arc<mpsc::Receiver<Message>>>;
+    fn reconnects(&self) -> Option<watch::Receiver<u64>> {
+        None
+    }
+    async fn consumer_pending(&self, _topic: &str) -> Result<Option<u64>> {
+        Ok(None)
+    }
     /// Pull-based consumption for shared work queues: consumers in the same
     /// `group` share one durable delivery cursor, and each message's
     /// visibility timeout starts only when [`PullConsumer::next`] hands it to

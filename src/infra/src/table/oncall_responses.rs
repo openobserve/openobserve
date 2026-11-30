@@ -4391,6 +4391,7 @@ mod tests {
         incidents::ActiveModel {
             id: Set(id.to_string()),
             org_id: Set("default".to_string()),
+            number: Set(None),
             status: Set("open".to_string()),
             severity: Set("P2".to_string()),
             group_values: Set(serde_json::json!({})),

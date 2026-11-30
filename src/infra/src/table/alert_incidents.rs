@@ -34,9 +34,9 @@ use config::meta::alerts::{
 };
 use futures::TryStreamExt;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait, Set,
-    StreamTrait, TransactionTrait, TryIntoModel,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
+    EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait,
+    Set, Statement, StreamTrait, TransactionTrait, TryIntoModel,
     sea_query::{Expr, JoinType, LockType, Query, SimpleExpr},
 };
 use svix_ksuid::KsuidLike;
@@ -58,7 +58,10 @@ pub use self::{
     },
 };
 use super::{
-    entity::{alert_incident_alerts, alert_incidents, alert_states, alerts, oncall_responses},
+    entity::{
+        alert_incident_alerts, alert_incident_numbers, alert_incidents, alert_states, alerts,
+        oncall_responses,
+    },
     incident_recovery_checks,
 };
 use crate::{
@@ -311,6 +314,7 @@ pub struct ListPageQuery {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ListCandidate {
     pub id: String,
+    pub number: Option<i64>,
     pub status: String,
     pub severity: String,
     pub title: Option<String>,
@@ -335,6 +339,7 @@ pub struct ListPage {
 #[derive(Debug, sea_orm::FromQueryResult)]
 struct CandidateRow {
     id: String,
+    number: Option<i64>,
     status: String,
     severity: String,
     title: Option<String>,
@@ -522,6 +527,7 @@ fn new_incident(
     alert_incidents::ActiveModel {
         id: Set(svix_ksuid::Ksuid::new(None, None).to_string()),
         org_id: Set(org_id.to_string()),
+        number: Set(None),
         status: Set("open".to_string()),
         severity: Set(severity.to_string()),
         group_values: Set(group_values),
@@ -574,6 +580,31 @@ fn new_incident(
         merged_into_id: Set(None),
         reopen_count: Set(0),
     }
+}
+
+async fn number_incident_in(
+    txn: &DatabaseTransaction,
+    row: &mut alert_incidents::ActiveModel,
+) -> Result<(), sea_orm::DbErr> {
+    row.number = Set(Some(allocate_number_in(txn, row.org_id.as_ref()).await?));
+    Ok(())
+}
+
+async fn insert_numbered_in(
+    txn: &DatabaseTransaction,
+    mut row: alert_incidents::ActiveModel,
+) -> Result<alert_incidents::Model, sea_orm::DbErr> {
+    number_incident_in(txn, &mut row).await?;
+    row.insert(txn).await
+}
+
+async fn insert_numbered(
+    row: alert_incidents::ActiveModel,
+) -> Result<alert_incidents::Model, errors::Error> {
+    let txn = get_orm_client_rw().await.begin().await?;
+    let incident = insert_numbered_in(&txn, row).await?;
+    txn.commit().await?;
+    Ok(incident)
 }
 
 /// Locks the alert's incidents in id order, then reads which one holds the firing.
@@ -757,9 +788,7 @@ pub async fn create_with_mute(
     title: Option<String>,
     muted_by_downtime_id: Option<String>,
 ) -> Result<alert_incidents::Model, errors::Error> {
-    let client = get_orm_client_rw().await;
-
-    new_incident(
+    insert_numbered(new_incident(
         org_id,
         severity,
         group_values,
@@ -768,10 +797,28 @@ pub async fn create_with_mute(
         title,
         muted_by_downtime_id,
         None,
-    )
-    .insert(client)
+    ))
     .await
-    .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
+}
+
+/// Each region uses its own counter because Phase 1 writes are local transactions.
+/// Home-region allocation is Phase 2 (s49).
+pub async fn allocate_number_in(
+    txn: &DatabaseTransaction,
+    org_id: &str,
+) -> Result<i64, sea_orm::DbErr> {
+    crate::race_point!("alert_incidents.allocate_number_before_upsert");
+    let row = txn
+        .query_one(Statement::from_sql_and_values(
+            txn.get_database_backend(),
+            "INSERT INTO alert_incident_numbers (org_id, last_number) VALUES ($1, 1) \
+             ON CONFLICT (org_id) DO UPDATE SET \
+             last_number = alert_incident_numbers.last_number + 1 RETURNING last_number",
+            [org_id.into()],
+        ))
+        .await?
+        .ok_or_else(|| sea_orm::DbErr::RecordNotFound(org_id.to_owned()))?;
+    row.try_get("", "last_number")
 }
 
 pub async fn insert_declared_in(
@@ -798,7 +845,7 @@ pub async fn insert_declared_in(
     }
     row.impact_start_at = Set(input.impact_start_at);
     row.owner_team_id = Set(input.owner_team_id);
-    row.insert(txn).await
+    insert_numbered_in(txn, row).await
 }
 
 pub async fn get_locked(
@@ -853,7 +900,7 @@ pub async fn create_security_case(
     title: Option<String>,
     muted_by_downtime_id: Option<String>,
 ) -> Result<alert_incidents::Model, errors::Error> {
-    new_incident(
+    insert_numbered(new_incident(
         org_id,
         severity,
         group_values,
@@ -862,10 +909,8 @@ pub async fn create_security_case(
         title,
         muted_by_downtime_id,
         Some(activity.historical),
-    )
-    .insert(get_orm_client_rw().await)
+    ))
     .await
-    .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
 
 /// Marks the incident a security case; idempotent, and the marker is never cleared.
@@ -984,10 +1029,7 @@ pub async fn create_and_attach_to_oncall_response(
         None,
     );
     incident.owner_team_id = Set(owner_team_id);
-    let incident = incident
-        .insert(&txn)
-        .await
-        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    let incident = insert_numbered_in(&txn, incident).await?;
 
     let attached = oncall_responses::Entity::update_many()
         .col_expr(
@@ -1022,8 +1064,8 @@ pub async fn create_and_attach_to_oncall_response(
 /// Opens an incident with its first firing in the caller's transaction, which commits only
 /// `Opened`; a fixed `id` places it once.
 #[allow(clippy::too_many_arguments)]
-pub async fn create_with_first_alert_in<C: ConnectionTrait>(
-    txn: &C,
+pub async fn create_with_first_alert_in(
+    txn: &DatabaseTransaction,
     id: Option<&str>,
     org_id: &str,
     severity: &str,
@@ -1069,6 +1111,9 @@ pub async fn create_with_first_alert_in<C: ConnectionTrait>(
     if inserted == 0 {
         return Ok(Opening::IdTaken);
     }
+    let mut numbered: alert_incidents::ActiveModel = incident.into();
+    number_incident_in(txn, &mut numbered).await?;
+    let incident = numbered.update(txn).await?;
     alert_incident_alerts::ActiveModel {
         incident_id: Set(incident.id.clone()),
         alert_id: Set(alert.alert_id.to_string()),
@@ -1089,8 +1134,8 @@ pub async fn create_with_first_alert_in<C: ConnectionTrait>(
 
 /// [`create_security_case`] with its first firing, inside the caller's transaction.
 #[allow(clippy::too_many_arguments)]
-pub async fn create_security_case_in<C: ConnectionTrait>(
-    txn: &C,
+pub async fn create_security_case_in(
+    txn: &DatabaseTransaction,
     org_id: &str,
     severity: &str,
     group_values: serde_json::Value,
@@ -1101,7 +1146,7 @@ pub async fn create_security_case_in<C: ConnectionTrait>(
     first: (&FirstAlert<'_>, i64, Option<CaseActivity>),
 ) -> Result<alert_incidents::Model, errors::Error> {
     let (alert, fired_at, activity) = first;
-    let case = new_incident(
+    let row = new_incident(
         org_id,
         severity,
         group_values,
@@ -1110,10 +1155,8 @@ pub async fn create_security_case_in<C: ConnectionTrait>(
         title,
         muted_by_downtime_id,
         Some(span.historical),
-    )
-    .insert(txn)
-    .await
-    .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    );
+    let case = insert_numbered_in(txn, row).await?;
     link_firing(txn, &case.id, alert, fired_at, activity).await?;
     Ok(case)
 }
@@ -3276,13 +3319,30 @@ pub async fn auto_resolve_stale_with(
     Ok((count, resolved_ids))
 }
 
+/// Old nodes can still insert incidents without numbers during a rolling upgrade.
+pub async fn number_missing_incidents(limit: u64) -> Result<u64, errors::Error> {
+    number_missing_incidents_with(get_orm_client_rw().await, limit).await
+}
+
 /// Deletes all alert incidents belonging to the given org.
 pub async fn delete_by_org(org_id: &str) -> Result<(), errors::Error> {
-    let client = get_orm_client_rw().await;
+    let txn = get_orm_client_rw().await.begin().await?;
+    // Take the counter lock before deleting so an in-flight allocation can commit first.
+    txn.execute(Statement::from_sql_and_values(
+        txn.get_database_backend(),
+        "INSERT INTO alert_incident_numbers (org_id, last_number) VALUES ($1, 0) \
+         ON CONFLICT (org_id) DO UPDATE SET last_number = alert_incident_numbers.last_number",
+        [org_id.into()],
+    ))
+    .await?;
     alert_incidents::Entity::delete_many()
         .filter(alert_incidents::Column::OrgId.eq(org_id))
-        .exec(client)
+        .exec(&txn)
         .await?;
+    alert_incident_numbers::Entity::delete_by_id(org_id)
+        .exec(&txn)
+        .await?;
+    txn.commit().await?;
     super::incident_membership::delete_by_org(org_id).await
 }
 
@@ -3440,7 +3500,7 @@ async fn move_firings(
     } else {
         row.muted_by_downtime_id = Set(muted_by.map(str::to_string));
     }
-    let opened = row.insert(txn).await?;
+    let opened = insert_numbered_in(txn, row).await?;
     let event = config::meta::alerts::incidents::IncidentEvent::split_from(
         split,
         &from.id,
@@ -3510,6 +3570,7 @@ fn list_columns(
         .select_only()
         .column(alert_incidents::Column::Id)
         .column(alert_incidents::Column::OrgId)
+        .column(alert_incidents::Column::Number)
         .column(alert_incidents::Column::Status)
         .column(alert_incidents::Column::Severity)
         .column(alert_incidents::Column::GroupValues)
@@ -3626,6 +3687,7 @@ async fn list_page_kept<C: ConnectionTrait + StreamTrait>(
         );
         let candidate = ListCandidate {
             id: row.id,
+            number: row.number,
             status: row.status,
             severity: row.severity,
             title: row.title,
@@ -3749,6 +3811,7 @@ fn list_page_candidates(
     let select = list_stored_filters(query, org_id)
         .select_only()
         .column(alert_incidents::Column::Id)
+        .column(alert_incidents::Column::Number)
         .column(alert_incidents::Column::Status)
         .column(alert_incidents::Column::Severity)
         .column(alert_incidents::Column::Title)
@@ -4093,6 +4156,43 @@ async fn close_stale(
     }))
 }
 
+async fn number_missing_incidents_with(
+    client: &DatabaseConnection,
+    limit: u64,
+) -> Result<u64, errors::Error> {
+    use alert_incidents::{Column, Entity};
+
+    let missing = Entity::find()
+        .select_only()
+        .column(Column::Id)
+        .column(Column::OrgId)
+        .filter(Column::Number.is_null())
+        .order_by_asc(Column::CreatedAt)
+        .order_by_asc(Column::Id)
+        .limit(limit)
+        .into_tuple::<(String, String)>()
+        .all(client)
+        .await?;
+    let mut numbered = 0;
+    for (id, org_id) in missing {
+        let txn = client.begin().await?;
+        let number = allocate_number_in(&txn, &org_id).await?;
+        let updated = Entity::update_many()
+            .col_expr(Column::Number, Expr::value(number))
+            .filter(Column::Id.eq(id))
+            .filter(Column::Number.is_null())
+            .exec(&txn)
+            .await?;
+        if updated.rows_affected == 0 {
+            txn.rollback().await?;
+        } else {
+            txn.commit().await?;
+            numbered += 1;
+        }
+    }
+    Ok(numbered)
+}
+
 /// The stored topology without the alert's node and its edges; `None` when nothing changes.
 fn without_alert_node(
     stored: Option<&serde_json::Value>,
@@ -4337,6 +4437,7 @@ mod tests {
         let backend = db.get_database_backend();
         for stmt in [
             Schema::new(backend).create_table_from_entity(alert_incidents::Entity),
+            Schema::new(backend).create_table_from_entity(alert_incident_numbers::Entity),
             Schema::new(backend)
                 .create_table_from_entity(super::super::entity::incident_events::Entity),
             Schema::new(backend)
@@ -4389,6 +4490,22 @@ mod tests {
         .await
         .unwrap();
         incident.id
+    }
+
+    #[tokio::test]
+    async fn the_largest_page_the_handler_lets_through_binds_on_sqlite() {
+        let db = incidents_db().await;
+        let backend = db.get_database_backend();
+        let stmt = Schema::new(backend).create_table_from_entity(alert_incident_alerts::Entity);
+        db.execute(backend.build(&stmt)).await.unwrap();
+        fired_into(&db, "open", 1).await;
+        let max = i64::MAX as u64;
+        let all = list_with_cases(&db, "acme", None, CaseFilter::All, max, 0).await;
+        assert_eq!(all.unwrap().len(), 1);
+        let past = list_with_cases(&db, "acme", None, CaseFilter::All, max, max).await;
+        assert!(past.unwrap().is_empty());
+        let small = list_with_cases(&db, "acme", None, CaseFilter::All, 1, max).await;
+        assert!(small.unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -4973,6 +5090,7 @@ mod tests {
     async fn list_pages_read_the_stored_recovery_fields_and_snapshots() {
         let db = incidents_db().await;
         let id = listed(&db, "P2", "resolved", 20, |row| {
+            row.number = Set(Some(7));
             row.fix_applied_at = Set(Some(21));
             row.fix_applied_by = Set(Some("lead@example.com".to_string()));
             row.fix_attempt_id = Set(Some("attempt-1".to_string()));
@@ -4990,8 +5108,9 @@ mod tests {
             ..Default::default()
         };
         let (ids, page) = page_of(&db, &query, None).await;
-        assert_eq!(ids, [id]);
+        assert_eq!(ids, std::slice::from_ref(&id));
         let row = &page.rows[0];
+        assert_eq!(row.number, Some(7));
         assert_eq!(row.fix_applied_at, Some(21));
         assert_eq!(row.fix_applied_by.as_deref(), Some("lead@example.com"));
         assert_eq!(row.fix_attempt_id.as_deref(), Some("attempt-1"));
@@ -5002,6 +5121,9 @@ mod tests {
         assert_eq!(row.cause_line.as_deref(), Some("Payment overload"));
         assert_eq!(row.merged_into_id.as_deref(), Some("inc-2"));
         assert!(row.security_case);
+        let keep = |row: &ListCandidate| row.number == Some(7);
+        let (ids, _) = page_of(&db, &query, Some(&keep)).await;
+        assert_eq!(ids, [id]);
     }
 
     #[tokio::test]
@@ -5949,13 +6071,14 @@ mod tests {
             .unwrap();
         let mut options = sea_orm::ConnectOptions::new(dsn);
         options
-            .max_connections(1)
+            .max_connections(2)
             .set_schema_search_path(schema.clone());
         let pg = Database::connect(options).await.unwrap();
         let backend = pg.get_database_backend();
         for stmt in [
             Schema::new(backend).create_table_from_entity(alert_incidents::Entity),
             Schema::new(backend).create_table_from_entity(alert_incident_alerts::Entity),
+            Schema::new(backend).create_table_from_entity(alert_incident_numbers::Entity),
         ] {
             pg.execute(backend.build(&stmt)).await.unwrap();
         }
@@ -5980,6 +6103,111 @@ mod tests {
         println!("postgres arm ran");
     }
 
+    async fn declare_in(txn: &DatabaseTransaction, org: &str) -> alert_incidents::Model {
+        insert_declared_in(
+            txn,
+            DeclaredIncident {
+                org,
+                severity: "P2",
+                title: "Checkout unavailable",
+                groups: serde_json::json!({}),
+                now: 100,
+                impact_start_at: None,
+                source_fingerprint: None,
+                owner_team_id: None,
+                muted_by: None,
+            },
+        )
+        .await
+        .unwrap()
+    }
+
+    async fn declare_numbered(db: &DatabaseConnection, org: &str) -> alert_incidents::Model {
+        let txn = db.begin().await.unwrap();
+        let row = declare_in(&txn, org).await;
+        txn.commit().await.unwrap();
+        row
+    }
+
+    #[tokio::test]
+    async fn incident_number_allocation_serializes_concurrent_creates_per_org() {
+        for (backend, db, schema) in kind_backends().await {
+            let k = declare_numbered(&db, "acme").await.number.unwrap();
+            assert_eq!(k, 1, "{backend}");
+            let create = || declare_numbered(&db, "acme");
+            let (first, second) = if schema.is_some() {
+                let race = crate::race::Barriers::new();
+                race.arm("alert_incidents.allocate_number_before_upsert", 2);
+                let rows = tokio::join!(race.run(create()), race.run(create()));
+                race.assert_all_met();
+                rows
+            } else {
+                (create().await, create().await)
+            };
+            let mut numbers = [first.number, second.number];
+            numbers.sort();
+            assert_eq!(numbers, [Some(k + 1), Some(k + 2)], "{backend}");
+            assert_eq!(
+                declare_numbered(&db, "other").await.number,
+                Some(1),
+                "{backend}"
+            );
+            drop_kind_schema(schema).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn incident_number_rollback_preserves_the_counter_and_deletion_does_not_reset_it() {
+        for (backend, db, schema) in kind_backends().await {
+            let first = declare_numbered(&db, "acme").await;
+            let txn = db.begin().await.unwrap();
+            let rolled_back = declare_in(&txn, "acme").await;
+            assert_eq!(rolled_back.number, Some(2), "{backend}");
+            txn.rollback().await.unwrap();
+            let counter = alert_incident_numbers::Entity::find_by_id("acme")
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(counter.last_number, 1, "{backend}");
+
+            alert_incidents::Entity::delete_by_id(first.id)
+                .exec(&db)
+                .await
+                .unwrap();
+            assert_eq!(
+                declare_numbered(&db, "acme").await.number,
+                Some(2),
+                "{backend}"
+            );
+            drop_kind_schema(schema).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn merging_cases_preserves_both_incident_numbers() {
+        for (backend, db, schema) in kind_backends().await {
+            let target = declare_numbered(&db, "acme").await;
+            let source = declare_numbered(&db, "acme").await;
+            let closed = merge_cases_with(
+                &db,
+                "acme",
+                &target.id,
+                std::slice::from_ref(&source.id),
+                None,
+                SYSTEM_RESOLVER,
+            )
+            .await
+            .unwrap();
+            assert_eq!(closed, std::slice::from_ref(&source.id), "{backend}");
+            for row in [target, source] {
+                let merged = get_with(&db, "acme", &row.id).await.unwrap().unwrap();
+                assert_eq!(merged.number, row.number, "{backend}");
+            }
+            drop_kind_schema(schema).await;
+        }
+    }
+
     async fn incident_at(db: &DatabaseConnection, org: &str, first_at: i64) -> String {
         new_incident(
             org,
@@ -5995,6 +6223,28 @@ mod tests {
         .await
         .unwrap()
         .id
+    }
+
+    #[tokio::test]
+    async fn incident_number_sweep_assigns_the_next_number_once() {
+        for (backend, db, schema) in kind_backends().await {
+            let first = declare_numbered(&db, "acme").await;
+            assert_eq!(first.number, Some(1), "{backend}");
+            let id = incident_at(&db, "acme", 100).await;
+            assert_eq!(
+                number_missing_incidents_with(&db, 500).await.unwrap(),
+                1,
+                "{backend}"
+            );
+            let row = get_with(&db, "acme", &id).await.unwrap().unwrap();
+            assert_eq!(row.number, Some(2), "{backend}");
+            assert_eq!(
+                number_missing_incidents_with(&db, 500).await.unwrap(),
+                0,
+                "{backend}"
+            );
+            drop_kind_schema(schema).await;
+        }
     }
 
     async fn link_at(
@@ -6133,15 +6383,14 @@ mod tests {
         severity: None,
     };
 
-    async fn open_fixed(
-        db: &DatabaseConnection,
+    async fn open_fixed_in(
+        txn: &DatabaseTransaction,
         id: &str,
         alert: &FirstAlert<'_>,
         at: i64,
     ) -> Result<Opening, errors::Error> {
-        let txn = db.begin().await.unwrap();
-        let opening = create_with_first_alert_in(
-            &txn,
+        create_with_first_alert_in(
+            txn,
             Some(id),
             "demo-org",
             "P2",
@@ -6152,7 +6401,17 @@ mod tests {
             None,
             alert,
         )
-        .await?;
+        .await
+    }
+
+    async fn open_fixed(
+        db: &DatabaseConnection,
+        id: &str,
+        alert: &FirstAlert<'_>,
+        at: i64,
+    ) -> Result<Opening, errors::Error> {
+        let txn = db.begin().await.unwrap();
+        let opening = open_fixed_in(&txn, id, alert, at).await?;
         match opening {
             Opening::Opened(_) => txn.commit().await.unwrap(),
             _ => txn.rollback().await.unwrap(),
@@ -6223,13 +6482,20 @@ mod tests {
                 panic!("{name}: the first open writes the incident: {first:?}");
             };
             assert_eq!(
-                (first.id.as_str(), first.alert_count),
-                ("inc-fixed", 1),
+                (first.id.as_str(), first.alert_count, first.number),
+                ("inc-fixed", 1, Some(1)),
                 "{name}"
             );
-            let again = open_fixed(&db, "inc-fixed", &FIRST, 200).await.unwrap();
+            let txn = db.begin().await.unwrap();
+            let again = open_fixed_in(&txn, "inc-fixed", &FIRST, 200).await.unwrap();
             assert_eq!(again, Opening::IdTaken, "{name}: the id is taken");
+            txn.commit().await.unwrap();
             assert_eq!(org_counts(&db, "demo-org").await, (1, 1), "{name}");
+            let second = open_fixed(&db, "inc-second", &FIRST, 200).await.unwrap();
+            let Opening::Opened(second) = second else {
+                panic!("{name}: the second id opens a new incident: {second:?}");
+            };
+            assert_eq!(second.number, Some(2), "{name}");
             drop_kind_schema(schema).await;
         }
     }

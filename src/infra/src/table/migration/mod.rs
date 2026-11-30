@@ -305,11 +305,13 @@ mod m20261227_000001_add_autoresolve_plan_history;
 mod m20261227_000001_add_v2_columns_to_alert_incidents;
 mod m20261228_000001_add_autoresolve_run_incident;
 mod m20261228_000001_rca_skipped_pages_and_streams_cut;
+mod m20261229_000001_add_source_stream_to_llm_annotation_queue_items;
 mod m20261229_000001_create_incident_contexts_and_declare_keys;
 mod m20261230_000001_create_incident_links;
 mod m20261231_000001_create_incident_recovery_checks;
 mod m20270101_000001_create_rca_feedback;
 mod m20270102_000001_add_oncall_delivery_claim_token;
+mod m20270103_000001_add_number_to_alert_incidents;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1049,6 +1051,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000001_create_incident_recovery_checks::Migration),
             Box::new(m20270101_000001_create_rca_feedback::Migration),
             Box::new(m20270102_000001_add_oncall_delivery_claim_token::Migration),
+            Box::new(m20270103_000001_add_number_to_alert_incidents::Migration),
+            Box::new(m20261229_000001_add_source_stream_to_llm_annotation_queue_items::Migration),
         ]
     }
 }
@@ -1221,6 +1225,11 @@ mod tests {
         (184, "m20261231_000001_create_incident_recovery_checks"),
         (185, "m20270101_000001_create_rca_feedback"),
         (186, "m20270102_000001_add_oncall_delivery_claim_token"),
+        (187, "m20270103_000001_add_number_to_alert_incidents"),
+        (
+            188,
+            "m20261229_000001_add_source_stream_to_llm_annotation_queue_items",
+        ),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1370,6 +1379,10 @@ mod tests {
             (
                 "m20251204_000001_create_alert_incidents_table",
                 "m20261227_000001_add_v2_columns_to_alert_incidents",
+            ),
+            (
+                "m20261227_000001_add_v2_columns_to_alert_incidents",
+                "m20270103_000001_add_number_to_alert_incidents",
             ),
             (
                 "m20261016_000001_create_rca_runs",

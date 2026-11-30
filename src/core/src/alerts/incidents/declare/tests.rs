@@ -620,9 +620,9 @@ async fn concurrent_incident_declare_keys_replay_across_distinct_lock_keys() {
     let fixture = Arc::new(Fixture::new());
     let race = Barriers::new();
     if get_orm_client_rw().await.get_database_backend() == DatabaseBackend::Postgres {
-        race.arm("declare.before_key_insert", 2);
+        race.arm("alert_incidents.allocate_number_before_upsert", 2);
     } else {
-        race.arm("declare.before_key_insert", 1);
+        race.arm("alert_incidents.allocate_number_before_upsert", 1);
     }
     let declare = |service: &'static str| {
         let fixture = fixture.clone();

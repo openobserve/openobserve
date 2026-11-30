@@ -764,15 +764,21 @@ mod tests {
     async fn resolution_ack_cleanup_keeps_the_ack_of_a_reopened_incident() {
         use sea_orm::Schema;
 
-        use crate::table::{alert_incidents, entity::alert_incidents as incident, migration};
+        use crate::table::{
+            alert_incidents,
+            entity::{alert_incident_numbers, alert_incidents as incident},
+            migration,
+        };
 
         for db in migration::sqlite_and_postgres_for_test("resolution_ack_cleanup").await {
             let backend = db.get_database_backend();
-            db.execute(
-                backend.build(&Schema::new(backend).create_table_from_entity(incident::Entity)),
-            )
-            .await
-            .unwrap();
+            let schema = Schema::new(backend);
+            for table in [
+                schema.create_table_from_entity(incident::Entity),
+                schema.create_table_from_entity(alert_incident_numbers::Entity),
+            ] {
+                db.execute(backend.build(&table)).await.unwrap();
+            }
             migration::create_incident_recovery_checks_for_test(&db)
                 .await
                 .unwrap();

@@ -18,8 +18,9 @@ use infra::{
     table::{
         create_incident_recovery_checks_for_test,
         entity::{
-            alert_acks, alert_incident_alerts as members, incident_events as timeline,
-            incident_recovery_checks as check, oncall_responses, system_settings,
+            alert_acks, alert_incident_alerts as members, alert_incident_numbers,
+            incident_events as timeline, incident_recovery_checks as check, oncall_responses,
+            system_settings,
         },
         sqlite_and_postgres_for_test,
     },
@@ -46,6 +47,7 @@ pub(in crate::alerts::incidents) async fn backends(label: &str) -> Vec<DatabaseC
         let schema = Schema::new(backend);
         for table in [
             schema.create_table_from_entity(incident::Entity),
+            schema.create_table_from_entity(alert_incident_numbers::Entity),
             schema.create_table_from_entity(alert_acks::Entity),
             schema.create_table_from_entity(members::Entity),
             schema.create_table_from_entity(timeline::Entity),

@@ -168,8 +168,8 @@ pub(crate) async fn process_msg(msg: IncidentMessage) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use infra::table::entity::{
-        alert_incident_alerts, alert_incidents as incident_rows, alert_pair_verdicts, alert_states,
-        incident_events,
+        alert_incident_alerts, alert_incident_numbers, alert_incidents as incident_rows,
+        alert_pair_verdicts, alert_states, incident_events,
     };
     use sea_orm::{ConnectionTrait, Schema};
 
@@ -190,6 +190,7 @@ mod tests {
                 let schema = Schema::new(backend);
                 for mut table in [
                     schema.create_table_from_entity(incident_rows::Entity),
+                    schema.create_table_from_entity(alert_incident_numbers::Entity),
                     schema.create_table_from_entity(alert_incident_alerts::Entity),
                     schema.create_table_from_entity(incident_events::Entity),
                     schema.create_table_from_entity(alert_pair_verdicts::Entity),

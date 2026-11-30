@@ -9,6 +9,7 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: String,
     pub org_id: String,
+    pub number: Option<i64>,
 
     /// open, acknowledged, resolved
     pub status: String,
@@ -112,6 +113,7 @@ mod tests {
         let m = Model {
             id: "inc-1".to_string(),
             org_id: "myorg".to_string(),
+            number: None,
             status: "open".to_string(),
             severity: "P2".to_string(),
             group_values: serde_json::json!({"service": "api"}),
@@ -156,6 +158,7 @@ mod tests {
         let m = Model {
             id: "inc-2".to_string(),
             org_id: "myorg".to_string(),
+            number: None,
             status: "acknowledged".to_string(),
             severity: "P1".to_string(),
             group_values: serde_json::json!({"service": "api"}),

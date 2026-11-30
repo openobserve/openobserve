@@ -886,7 +886,6 @@ async fn write_declare(
         Some(incident) => (incident, false),
         None => (open_incident(txn, prepared, runtime).await?, true),
     };
-    infra::race_point!("declare.before_key_insert");
     let reserved = incident_declare_keys::insert_in(
         txn,
         infra::table::entity::incident_declare_keys::Model {

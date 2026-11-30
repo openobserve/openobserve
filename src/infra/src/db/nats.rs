@@ -64,6 +64,7 @@ const LOCKER_STATE_RELEASED: u8 = 2;
 const LOCKER_STATE_LOST: u8 = 3;
 
 static NATS_CLIENT: OnceCell<Client> = OnceCell::const_new();
+static RECONNECT_SIGNAL: Lazy<watch::Sender<u64>> = Lazy::new(|| watch::Sender::new(0));
 static LOCAL_LOCKER: Lazy<Mutex<HashMap<String, Arc<Mutex<bool>>>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 
@@ -853,6 +854,10 @@ pub async fn try_get_nats_client() -> Result<&'static Client> {
     NATS_CLIENT.get_or_try_init(connect).await
 }
 
+pub fn reconnect_signal() -> watch::Receiver<u64> {
+    RECONNECT_SIGNAL.subscribe()
+}
+
 pub async fn kv_store(key: &str) -> Result<jetstream::kv::Store> {
     let prefix = get_config().nats.prefix.clone();
     Ok(get_bucket_by_key(&prefix, key).await?.0)
@@ -913,7 +918,13 @@ async fn connect() -> Result<async_nats::Client> {
     }
 
     let mut opts = async_nats::ConnectOptions::new()
-        .connection_timeout(Duration::from_secs(cfg.nats.connect_timeout));
+        .connection_timeout(Duration::from_secs(cfg.nats.connect_timeout))
+        .event_callback(|event| async move {
+            // async-nats already logs every event; this only feeds the reconnect signal.
+            if matches!(event, NatsEvent::Connected) {
+                RECONNECT_SIGNAL.send_modify(|generation| *generation = generation.wrapping_add(1));
+            }
+        });
     if cfg.nats.subscription_capacity > 0 {
         opts = opts.subscription_capacity(cfg.nats.subscription_capacity);
     }

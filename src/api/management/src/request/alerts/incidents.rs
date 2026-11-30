@@ -84,6 +84,13 @@ fn default_limit() -> u64 {
     50
 }
 
+/// The SQL binders take `i64`, and a larger page value panics the request.
+#[cfg(any(feature = "enterprise", test))]
+fn bounded_page(limit: u64, offset: u64) -> (u64, u64) {
+    let max = i64::MAX as u64;
+    (limit.min(max), offset.min(max))
+}
+
 /// Severity values for incident updates
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub enum IncidentSeverity {
@@ -375,6 +382,7 @@ pub async fn list_incidents(
     if rca.is_rca() {
         page_query.cases = infra::table::alert_incidents::CaseFilter::NoCases;
     }
+    (page_query.limit, page_query.offset) = bounded_page(page_query.limit, page_query.offset);
     match openobserve_core::alerts::incidents::list_incidents_page(
         &org_id,
         &page_query,
@@ -3381,6 +3389,13 @@ mod tests {
         assert_eq!(default_limit(), 50);
     }
 
+    #[test]
+    fn a_page_larger_than_i64_is_clamped_for_the_sql_binder() {
+        let max = i64::MAX as u64;
+        assert_eq!(bounded_page(50, 0), (50, 0));
+        assert_eq!(bounded_page(max + 1, u64::MAX), (max, max));
+    }
+
     fn payload(body: serde_json::Value) -> Result<UpdatePayload, serde_json::Error> {
         serde_json::from_value(body)
     }
@@ -3575,6 +3590,7 @@ mod tests {
         let incident = config::meta::alerts::incidents::Incident {
             id: "test-id".to_string(),
             org_id: "default".to_string(),
+            number: None,
             status: config::meta::alerts::incidents::IncidentStatus::Open,
             severity: config::meta::alerts::incidents::IncidentSeverity::P1,
             topology_context: None,
@@ -4020,6 +4036,7 @@ mod tests {
         let incident = config::meta::alerts::incidents::Incident {
             id: "inc".to_string(),
             org_id: "default".to_string(),
+            number: None,
             status: config::meta::alerts::incidents::IncidentStatus::Open,
             severity: config::meta::alerts::incidents::IncidentSeverity::P2,
             topology_context: None,
@@ -5020,6 +5037,7 @@ mod tests {
         let row = alert_incidents::Model {
             id: sid(org_id, incident_id),
             org_id: org_id.to_string(),
+            number: None,
             status: "open".to_string(),
             severity: "P2".to_string(),
             group_values: serde_json::json!({}),

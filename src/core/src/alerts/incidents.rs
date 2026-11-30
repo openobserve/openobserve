@@ -5999,8 +5999,16 @@ fn list_search_terms<'a>(
     )
 }
 
-/// The list's search box: the title (or its dimensions), the status, the severity or a `k=v`.
+/// The incident number matches by value so a longer number cannot match a partial query.
 fn matches_list_search(row: &infra::table::alert_incidents::ListCandidate, needle: &str) -> bool {
+    let number = needle.strip_prefix("inc-").unwrap_or(needle);
+    if number.bytes().all(|byte| byte.is_ascii_digit())
+        && number
+            .parse::<i64>()
+            .is_ok_and(|number| row.number == Some(number))
+    {
+        return true;
+    }
     // Whole labels avoid treating partial words from another locale as a status match.
     let status_labels: &[&str] = match row.status.as_str() {
         "open" => &[
@@ -7252,6 +7260,7 @@ fn model_to_incident_with_topology(
     Incident {
         id: db_model.id,
         org_id: db_model.org_id,
+        number: db_model.number,
         status: db_model.status.parse().unwrap_or_default(),
         severity: db_model.severity.parse().unwrap_or_default(),
         first_alert_at: db_model.first_alert_at,
@@ -10170,9 +10179,10 @@ mod tests {
             TABLES
                 .get_or_init(|| async {
                     use infra::table::entity::{
-                        alert_incident_alerts, incident_events, oncall_ownership_rules,
-                        oncall_response_events, oncall_responses, oncall_routing_config,
-                        oncall_teams, oncall_unrouted_signals, rca_runs, rca_steering,
+                        alert_incident_alerts, alert_incident_numbers, incident_events,
+                        oncall_ownership_rules, oncall_response_events, oncall_responses,
+                        oncall_routing_config, oncall_teams, oncall_unrouted_signals, rca_runs,
+                        rca_steering,
                     };
                     use sea_orm::{ConnectionTrait, Schema};
 
@@ -10182,6 +10192,7 @@ mod tests {
                     for mut table in [
                         schema.create_table_from_entity(incident_rows::Entity),
                         schema.create_table_from_entity(alert_incident_alerts::Entity),
+                        schema.create_table_from_entity(alert_incident_numbers::Entity),
                         schema.create_table_from_entity(incident_events::Entity),
                         schema.create_table_from_entity(rca_runs::Entity),
                         schema.create_table_from_entity(rca_steering::Entity),
@@ -12705,6 +12716,7 @@ mod tests {
         infra::table::entity::alert_incidents::Model {
             id: "inc-1".to_string(),
             org_id: "default".to_string(),
+            number: None,
             status: "open".to_string(),
             severity: "P2".to_string(),
             group_values: serde_json::json!({}),
@@ -12748,6 +12760,7 @@ mod tests {
             ("resolved", Some(5), Some("inc-2"), Phase::MergedAway),
         ] {
             let row = alert_incidents::Model {
+                number: Some(7),
                 status: status.to_string(),
                 fix_applied_at: Some(2),
                 fix_applied_by: Some("lead@example.com".to_string()),
@@ -12763,6 +12776,7 @@ mod tests {
             };
 
             let wire = model_to_incident_with_topology(row, None);
+            assert_eq!(wire.number, Some(7));
             assert_eq!(wire.phase, phase);
             assert_eq!(wire.fix_applied_at, Some(2));
             assert_eq!(wire.fix_applied_by.as_deref(), Some("lead@example.com"));
@@ -14540,15 +14554,32 @@ mod tests {
     }
 
     #[test]
-    fn list_search_matches_the_status_label_shown_in_spanish() {
+    fn list_search_matches_exact_incident_numbers_and_existing_text() {
         let incident = infra::table::alert_incidents::ListCandidate {
             id: "test-incident".to_string(),
+            number: Some(7),
             title: Some("Checkout timeout".to_string()),
             status: "resolved".to_string(),
             severity: "P2".to_string(),
             group_values: serde_json::json!({"service": "checkout"}),
         };
-        assert!(matches_list_search(&incident, "resuelto"));
+        for (q, expected) in [
+            ("INC-7", true),
+            ("inc-7", true),
+            ("7", true),
+            ("inc-0007", true),
+            ("INC-70", false),
+            ("inc-", false),
+            ("timeOut", true),
+            ("resuelto", true),
+        ] {
+            let (_, needle) = list_search_terms(None, Some(q));
+            assert_eq!(
+                matches_list_search(&incident, &needle.unwrap()),
+                expected,
+                "query {q}"
+            );
+        }
     }
 
     #[cfg(feature = "enterprise")]
