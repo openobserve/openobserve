@@ -38,7 +38,7 @@ use infra::{
     schema::get_stream_setting_fts_fields,
     table::{
         self,
-        dashboards::PutMode,
+        dashboards::{DashboardRef, PutMode},
         distinct_values::{DistinctFieldRecord, OriginType},
     },
 };
@@ -656,10 +656,7 @@ pub async fn delete_dashboard(org_id: &str, dashboard_id: &str) -> Result<(), Da
     if let Err(e) = infra::coordinator::dashboards::emit_delete_event(org_id, dashboard_id).await {
         log::error!("[Dashboard] error emitting coordinator delete event for {dashboard_id}: {e}");
     }
-    common::infra::config::DASHBOARD_ID_TO_ORG
-        .write()
-        .await
-        .remove(dashboard_id);
+    db::dashboards::cache_remove(org_id, dashboard_id).await;
     distinct_values::batch_remove(OriginType::Dashboard, dashboard_id).await?;
     remove_ownership(
         org_id,
@@ -695,10 +692,7 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), DashboardError> {
     .await?;
     let dashboards = table::dashboards::list_ids_by_org(org_id).await?;
     let local = |(dashboard_id, _): (String, String)| async move {
-        common::infra::config::DASHBOARD_ID_TO_ORG
-            .write()
-            .await
-            .remove(&dashboard_id);
+        db::dashboards::cache_remove(org_id, &dashboard_id).await;
     };
     let broadcast = |(dashboard_id, _): (String, String)| async move {
         infra::coordinator::dashboards::emit_delete_event(org_id, &dashboard_id).await?;
@@ -870,7 +864,7 @@ async fn put(
     let mode = put_mode(old_version.as_ref(), hash, create)?;
 
     let title = checked_title(&dashboard)?;
-    dashboard.set_title(title);
+    dashboard.set_title(title.clone());
     checked_annotation_sources_count(&dashboard)?;
     checked_annotation_sources(&mut dashboard)?;
     prune_annotation_source_panels(&mut dashboard);
@@ -888,13 +882,17 @@ async fn put(
         );
     }
     if let Some(id) = dash.dashboard_id() {
+        // Before the event: its re-read of the primary must land last, in case a delete raced.
+        db::dashboards::cache_upsert(DashboardRef {
+            org_id: org_id.to_string(),
+            dashboard_id: id.to_string(),
+            title,
+            folder_id: new_folder_id.unwrap_or(folder_id).to_string(),
+        })
+        .await;
         if let Err(e) = infra::coordinator::dashboards::emit_put_event(org_id, id).await {
             log::error!("[Dashboard] error emitting coordinator put event for {id}: {e}");
         }
-        common::infra::config::DASHBOARD_ID_TO_ORG
-            .write()
-            .await
-            .insert(id.to_string(), org_id.to_string());
     }
     Ok(dash)
 }

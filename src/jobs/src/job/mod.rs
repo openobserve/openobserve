@@ -864,9 +864,10 @@ pub async fn init() -> Result<(), anyhow::Error> {
         tokio::task::spawn(openobserve_core::pipeline::db::watch_id_to_org());
     }
 
-    // Dashboard id->org cache: maintained on every node type so HTTP handlers (e.g.
-    // timed annotations) can perform cross-org IDOR checks in O(1).
-    tokio::task::spawn(db::dashboards::watch_id_to_org());
+    // Every node type: HTTP handlers check dashboard ownership against it.
+    db::dashboards::cache()
+        .await
+        .expect("dashboards cache failed");
 
     #[cfg(feature = "enterprise")]
     if LOCAL_NODE.is_ingester() || LOCAL_NODE.is_querier() {
@@ -1847,11 +1848,6 @@ pub async fn init_deferred() -> Result<(), anyhow::Error> {
     openobserve_core::pipeline::db::cache(wait_for_initialization)
         .await
         .expect("Pipeline cache failed");
-
-    // Lightweight dashboard id->org cache for cross-org IDOR checks. Runs on every node.
-    db::dashboards::cache_id_to_org()
-        .await
-        .expect("Dashboard id->org cache failed");
 
     Ok(())
 }

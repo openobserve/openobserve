@@ -15,33 +15,121 @@
 
 pub mod reports;
 
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock},
+};
 
-use common::infra::config::DASHBOARD_ID_TO_ORG;
 use infra::{
     coordinator::dashboards::DASHBOARDS_WATCH_PREFIX,
     db::{self, Event},
-    table,
+    table::{self, dashboards::DashboardRef},
 };
+use tokio::sync::{RwLock, mpsc};
 
-/// Returns true iff `dashboard_id` exists in `org_id`. Reads from the in-memory
-/// `DASHBOARD_ID_TO_ORG` cache; on a cache miss falls back to a scoped `get_by_id`
-/// (cheap — single-row DB lookup using the org index) and warms the cache.
-///
-/// Callers should treat `false` as a 404-equivalent (no existence oracle).
+/// Every dashboard's title and folder, so one org's list needs no database read.
+static CACHE: LazyLock<RwLock<DashboardCache>> = LazyLock::new(Default::default);
+
+/// Dashboards by org, then by dashboard id.
+#[derive(Debug, Default)]
+struct DashboardCache {
+    orgs: HashMap<String, HashMap<String, CachedDashboard>>,
+}
+
+impl DashboardCache {
+    fn new(dashboards: Vec<DashboardRef>) -> Self {
+        let mut cache = Self::default();
+        for dashboard in dashboards {
+            cache.upsert(dashboard);
+        }
+        cache
+    }
+
+    fn upsert(&mut self, dashboard: DashboardRef) {
+        self.orgs.entry(dashboard.org_id).or_default().insert(
+            dashboard.dashboard_id,
+            CachedDashboard {
+                title: dashboard.title,
+                folder_id: dashboard.folder_id,
+            },
+        );
+    }
+
+    /// Drops an org left with no dashboards, so a deleted org holds no memory.
+    fn remove(&mut self, org_id: &str, dashboard_id: &str) {
+        let Some(org) = self.orgs.get_mut(org_id) else {
+            return;
+        };
+        org.remove(dashboard_id);
+        if org.is_empty() {
+            self.orgs.remove(org_id);
+        }
+    }
+
+    fn contains(&self, org_id: &str, dashboard_id: &str) -> bool {
+        self.orgs
+            .get(org_id)
+            .is_some_and(|org| org.contains_key(dashboard_id))
+    }
+
+    fn list(&self, org_id: &str) -> Vec<DashboardRef> {
+        let Some(org) = self.orgs.get(org_id) else {
+            return vec![];
+        };
+        org.iter()
+            .map(|(dashboard_id, cached)| DashboardRef {
+                org_id: org_id.to_string(),
+                dashboard_id: dashboard_id.clone(),
+                title: cached.title.clone(),
+                folder_id: cached.folder_id.clone(),
+            })
+            .collect()
+    }
+}
+
+#[derive(Debug)]
+struct CachedDashboard {
+    title: String,
+    folder_id: String,
+}
+
+/// Loads every dashboard, then keeps the cache in sync on this node.
+/// Subscribes before the load, so a write during the load is applied after it, not lost.
+pub async fn cache() -> Result<(), anyhow::Error> {
+    let events = db::get_coordinator()
+        .await
+        .watch(DASHBOARDS_WATCH_PREFIX)
+        .await?;
+    let dashboards = table::dashboards::list_refs_primary().await?;
+    log::info!("[Dashboard] cached {} dashboards", dashboards.len());
+    *CACHE.write().await = DashboardCache::new(dashboards);
+    tokio::task::spawn(watch(events));
+    Ok(())
+}
+
+/// One org's dashboards, in no particular order, from memory.
+pub async fn list_by_org(org_id: &str) -> Vec<DashboardRef> {
+    CACHE.read().await.list(org_id)
+}
+
+/// Records a dashboard this node just saved, before its own event comes back.
+pub async fn cache_upsert(dashboard: DashboardRef) {
+    CACHE.write().await.upsert(dashboard);
+}
+
+/// Forgets a dashboard this node just deleted, before its own event comes back.
+pub async fn cache_remove(org_id: &str, dashboard_id: &str) {
+    CACHE.write().await.remove(org_id, dashboard_id);
+}
+
+/// Returns true iff `dashboard_id` exists in `org_id`. A miss asks the database but never fills
+/// the cache, so a stale read cannot bring back a deleted dashboard. `false` means 404.
 pub async fn dashboard_in_org(org_id: &str, dashboard_id: &str) -> bool {
-    if let Some(org) = DASHBOARD_ID_TO_ORG.read().await.get(dashboard_id).cloned() {
-        return org == org_id;
+    if CACHE.read().await.contains(org_id, dashboard_id) {
+        return true;
     }
     match table::dashboards::get_by_id(org_id, dashboard_id).await {
-        Ok(Some(_)) => {
-            DASHBOARD_ID_TO_ORG
-                .write()
-                .await
-                .insert(dashboard_id.to_string(), org_id.to_string());
-            true
-        }
-        Ok(None) => false,
+        Ok(found) => found.is_some(),
         Err(e) => {
             log::error!("[Dashboard] error checking dashboard {dashboard_id} in org {org_id}: {e}");
             false
@@ -49,101 +137,54 @@ pub async fn dashboard_in_org(org_id: &str, dashboard_id: &str) -> bool {
     }
 }
 
-/// Bootstraps `DASHBOARD_ID_TO_ORG` from the DB. Lightweight — does not load dashboard
-/// bodies, only `(id, org)` pairs. Safe to call on every node type (routers included).
-pub async fn cache_id_to_org() -> Result<(), anyhow::Error> {
-    let dashboards = table::dashboards::list_all().await?;
-    let mut id_to_org = DASHBOARD_ID_TO_ORG.write().await;
-    id_to_org.clear();
-    for (org, dash) in dashboards.iter() {
-        if let Some(id) = dash.dashboard_id() {
-            id_to_org.insert(id.to_string(), org.clone());
-        }
-    }
-    log::info!(
-        "[Dashboard] Cached id->org mapping for {} dashboards",
-        id_to_org.len()
-    );
-    Ok(())
-}
-
-/// Watcher that keeps `DASHBOARD_ID_TO_ORG` in sync across the cluster. Runs on every
-/// node type. The coordinator key format is `/dashboards/{org}/{dashboard_id}`, so we
-/// can parse the org out of the event key directly without an extra DB read on Delete.
-pub async fn watch_id_to_org() -> Result<(), anyhow::Error> {
-    let cluster_coordinator = db::get_coordinator().await;
-    let mut events = cluster_coordinator.watch(DASHBOARDS_WATCH_PREFIX).await?;
-    let events = Arc::get_mut(&mut events).unwrap();
-    log::info!("[Dashboard::watch_id_to_org] started");
-    loop {
-        let ev = match events.recv().await {
-            Some(ev) => ev,
-            None => {
-                log::error!("[Dashboard::watch_id_to_org] event channel closed");
-                break;
-            }
-        };
-        match ev {
-            Event::Put(ev) => {
-                let Some((org_id, dashboard_id)) = parse_key(&ev.key) else {
-                    log::warn!("[Dashboard::watch_id_to_org] malformed put key: {}", ev.key);
-                    continue;
-                };
-                // A put can arrive after the delete that followed it, so the primary decides.
-                match table::dashboards::get_by_id_primary(org_id, dashboard_id).await {
-                    Ok(Some(_)) => {
-                        DASHBOARD_ID_TO_ORG
-                            .write()
-                            .await
-                            .insert(dashboard_id.to_string(), org_id.to_string());
-                    }
-                    Ok(None) => {
-                        DASHBOARD_ID_TO_ORG.write().await.remove(dashboard_id);
-                    }
-                    Err(e) => {
-                        log::warn!("[Dashboard::watch_id_to_org] {org_id}/{dashboard_id}: {e}");
-                        DASHBOARD_ID_TO_ORG.write().await.remove(dashboard_id);
-                    }
-                }
-            }
-            Event::Delete(ev) => {
-                let Some((_org_id, dashboard_id)) = parse_key(&ev.key) else {
-                    log::warn!(
-                        "[Dashboard::watch_id_to_org] malformed delete key: {}",
-                        ev.key
-                    );
-                    continue;
-                };
-                DASHBOARD_ID_TO_ORG.write().await.remove(dashboard_id);
-            }
-            Event::Empty => {}
-        }
-    }
-    log::info!("[Dashboard::watch_id_to_org] ended");
-    Ok(())
-}
-
-/// Returns true iff every ID in `dashboard_ids` belongs to `org_id`.
-/// Uses a single read-lock on the in-memory cache; only falls back to individual
-/// DB lookups for IDs that are absent from the cache.
+/// Returns true iff every ID in `dashboard_ids` belongs to `org_id`; only misses reach the DB.
 pub async fn all_dashboards_in_org(org_id: &str, dashboard_ids: &[String]) -> bool {
-    let cache = DASHBOARD_ID_TO_ORG.read().await;
-    let mut missing: Vec<&str> = Vec::new();
-    for id in dashboard_ids {
-        match cache.get(id.as_str()) {
-            Some(org) if org == org_id => {}
-            Some(_) => return false, // belongs to a different org
-            None => missing.push(id.as_str()),
-        }
-    }
-    drop(cache);
-    // For cache misses fall back to individual DB lookups (warms the cache as a side effect).
+    let missing: Vec<&String> = {
+        let cache = CACHE.read().await;
+        dashboard_ids
+            .iter()
+            .filter(|id| !cache.contains(org_id, id))
+            .collect()
+    };
     for id in missing {
         if !dashboard_in_org(org_id, id).await {
             return false;
         }
     }
     true
+}
+
+async fn watch(mut events: Arc<mpsc::Receiver<Event>>) {
+    let Some(events) = Arc::get_mut(&mut events) else {
+        log::error!("[Dashboard::watch] event receiver is shared");
+        return;
+    };
+    log::info!("[Dashboard::watch] started");
+    while let Some(event) = events.recv().await {
+        apply_event(event).await;
+    }
+    log::error!("[Dashboard::watch] event channel closed");
+}
+
+async fn apply_event(event: Event) {
+    let (Event::Put(ev) | Event::Delete(ev)) = &event else {
+        return;
+    };
+    let Some((org_id, dashboard_id)) = parse_key(&ev.key) else {
+        log::warn!("[Dashboard::watch] malformed key: {}", ev.key);
+        return;
+    };
+    if matches!(event, Event::Delete(_)) {
+        CACHE.write().await.remove(org_id, dashboard_id);
+        return;
+    }
+    // A put can arrive after the delete that followed it, so the primary decides.
+    match table::dashboards::get_ref_primary(org_id, dashboard_id).await {
+        Ok(Some(dashboard)) => CACHE.write().await.upsert(dashboard),
+        Ok(None) => CACHE.write().await.remove(org_id, dashboard_id),
+        // Kept: a dashboard never changes org, and a real delete arrives as its own event.
+        Err(e) => log::warn!("[Dashboard::watch] {org_id}/{dashboard_id} kept as cached: {e}"),
+    }
 }
 
 /// Parses `/dashboards/{org}/{dashboard_id}` into `(org, dashboard_id)`.
@@ -172,5 +213,81 @@ mod tests {
     #[test]
     fn test_parse_key_missing_separator() {
         assert_eq!(parse_key("/dashboards/just-org"), None);
+    }
+
+    fn dashboard(org: &str, id: &str, title: &str, folder: &str) -> DashboardRef {
+        DashboardRef {
+            org_id: org.to_string(),
+            dashboard_id: id.to_string(),
+            title: title.to_string(),
+            folder_id: folder.to_string(),
+        }
+    }
+
+    fn sorted(mut list: Vec<DashboardRef>) -> Vec<DashboardRef> {
+        list.sort_by(|a, b| a.dashboard_id.cmp(&b.dashboard_id));
+        list
+    }
+
+    #[tokio::test]
+    async fn cross_org_checks_are_answered_from_memory() {
+        cache_upsert(dashboard("memory-org", "memory-dash", "T", "f")).await;
+        // No DB is configured in unit tests, so a fallback read would answer false.
+        assert!(dashboard_in_org("memory-org", "memory-dash").await);
+        assert!(all_dashboards_in_org("memory-org", &["memory-dash".to_string()]).await);
+        assert!(!dashboard_in_org("memory-other-org", "memory-dash").await);
+    }
+
+    #[tokio::test]
+    async fn a_put_event_whose_primary_read_fails_keeps_the_entry() {
+        cache_upsert(dashboard("failed-read-org", "kept", "T", "f")).await;
+        // No DB is configured in unit tests, so the watcher's primary read fails.
+        apply_event(Event::Put(infra::db::EventData {
+            key: "/dashboards/failed-read-org/kept".to_string(),
+            value: None,
+            start_dt: None,
+        }))
+        .await;
+        assert_eq!(
+            list_by_org("failed-read-org").await,
+            [dashboard("failed-read-org", "kept", "T", "f")]
+        );
+    }
+
+    #[test]
+    fn list_returns_only_the_orgs_dashboards() {
+        let cache = DashboardCache::new(vec![
+            dashboard("a", "1", "One", "f1"),
+            dashboard("a", "2", "Two", "f2"),
+            dashboard("b", "3", "Three", "f1"),
+        ]);
+        assert_eq!(
+            sorted(cache.list("a")),
+            [
+                dashboard("a", "1", "One", "f1"),
+                dashboard("a", "2", "Two", "f2")
+            ]
+        );
+        assert!(cache.list("missing").is_empty());
+    }
+
+    #[test]
+    fn upsert_replaces_title_and_folder() {
+        let mut cache = DashboardCache::new(vec![dashboard("a", "1", "Old", "f1")]);
+        cache.upsert(dashboard("a", "1", "New", "f2"));
+        assert_eq!(cache.list("a"), [dashboard("a", "1", "New", "f2")]);
+    }
+
+    #[test]
+    fn remove_drops_the_dashboard_and_an_emptied_org() {
+        let mut cache = DashboardCache::new(vec![
+            dashboard("a", "1", "One", "f1"),
+            dashboard("b", "2", "Two", "f1"),
+        ]);
+        cache.remove("a", "1");
+        cache.remove("b", "missing");
+        assert!(!cache.contains("a", "1"));
+        assert!(!cache.orgs.contains_key("a"));
+        assert_eq!(cache.list("b"), [dashboard("b", "2", "Two", "f1")]);
     }
 }

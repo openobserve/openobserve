@@ -365,7 +365,7 @@ pub const COVERAGE: &[Coverage] = &[
     covered(Kind::Cache, "AI_CHAT_INITIALIZED_ORGS", ORG_RECORD),
     covered(Kind::Cache, "ALERTS", DB),
     covered(Kind::Cache, "ALERTS_TEMPLATES", DB),
-    covered(Kind::Cache, "DASHBOARD_ID_TO_ORG", DB),
+    covered(Kind::Cache, "db::dashboards CACHE", DB),
     covered(Kind::Cache, "DESTINATIONS", DB),
     covered(Kind::Cache, "DOWNTIMES", DB),
     covered(Kind::Cache, "ENRICHMENT_TABLES", DB),
