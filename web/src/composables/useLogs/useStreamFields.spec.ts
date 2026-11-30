@@ -98,6 +98,20 @@ describe("useStreamFields Composable", () => {
       consoleError.mockRestore();
     });
 
+    it("leaves the page error alone when a background refresh finds no streams", async () => {
+      queryClient.clear();
+      const { searchObj } = searchState();
+      searchObj.data.errorMsg = "";
+      const fetchQuery = vi.spyOn(queryClient, "fetchQuery").mockResolvedValueOnce([] as never);
+      try {
+        await wrapper.vm.getStreamList(false, { force: true, background: true });
+        expect(searchObj.data.stream.streamLists).toEqual([]);
+        expect(searchObj.data.errorMsg).toBe("");
+      } finally {
+        fetchQuery.mockRestore();
+      }
+    });
+
     it("should not apply a stream list fetched for an org the user has left", async () => {
       queryClient.clear();
       const { searchObj } = searchState();
@@ -320,6 +334,35 @@ describe("useStreamFields Composable", () => {
       wrapper.vm.updateFieldValues();
       expect(fieldValues.value).toBe(held);
       expect([...held.level]).toEqual(["error", "warn"]);
+    });
+  });
+
+  describe("extractFields for several streams", () => {
+    const { searchObj } = searchState();
+
+    const run = async () => {
+      searchObj.data.stream.selectedStream = ["qa_logs_a", "qa_logs_b"];
+      searchObj.data.streamResults = {
+        list: ["qa_logs_a", "qa_logs_b"].map((name) => ({
+          name,
+          settings: {},
+          schema: [
+            { name: "_timestamp", type: "Int64" },
+            { name: "level", type: "Utf8" },
+            { name: `only_${name.slice(-1)}`, type: "Utf8" },
+          ],
+        })),
+      } as any;
+      searchObj.data.queryResults = { hits: [] } as any;
+      await wrapper.vm.extractFields({ reuseLoadedSchema: true });
+      return searchObj.data.stream.selectedStreamFields as any[];
+    };
+
+    it("names each stream header exactly as the stream is spelled", async () => {
+      const labels = (await run()).filter((row) => row.label).map((row) => row.name);
+      expect(labels).toContain("qa_logs_a");
+      expect(labels).toContain("qa_logs_b");
+      expect(labels).not.toContain("Qa_logs_b");
     });
   });
 

@@ -130,7 +130,7 @@ test.describe('Downtimes list and detail', { tag: ['@downtimes', '@enterprise', 
 
     await pm.downtimesPage.gotoList(f);
     await pm.downtimesPage.expectRowStatus(a.id, 'Active');
-    await pm.downtimesPage.expectRowWhen(a.id, /in (\d+ minutes|about 1 hour)/);
+    await pm.downtimesPage.expectRowWhen(a.id, /in (\d+m|1h)/);
     await pm.downtimesPage.expectRowStatus(s.id, 'Scheduled');
     await pm.downtimesPage.expectRowWhen(s.id, /next/);
     await pm.downtimesPage.expectRowStatus(c.id, 'Cancelled');
