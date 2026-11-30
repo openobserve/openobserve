@@ -15,10 +15,13 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { mount } from "@vue/test-utils";
+import { nextTick } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import type { Incident } from "@/services/incidents";
 import { gt } from "@/types/i18n";
 import { copyToClipboard } from "@/utils/clipboard";
+import { evaluate } from "@/utils/incidents/respondRules";
+import type { RespondInput } from "@/utils/incidents/respondRules.types";
 import IncidentPageHeader from "./IncidentPageHeader.vue";
 
 vi.mock("@/utils/clipboard", async (importOriginal) => ({
@@ -43,13 +46,14 @@ const incident: Incident = {
   rca: null,
 };
 
-async function mountHeader(fields: Partial<Incident> = {}) {
+async function mountHeader(fields: Partial<Incident> = {}, attachTo?: HTMLElement) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: "/incidents", name: "incidentList", component: { render: () => null } }],
   });
   await router.push("/incidents");
   return mount(IncidentPageHeader, {
+    attachTo,
     props: {
       incident: { ...incident, ...fields },
       now,
@@ -69,13 +73,23 @@ async function mountHeader(fields: Partial<Incident> = {}) {
   });
 }
 
+function respond(state: Partial<RespondInput["incident"]>, stale = false) {
+  return evaluate({
+    incident: { phase: "open", createdAt: at, fixApplied: "attempt-1", ...state },
+    viewer: { role: "other", width: "desktop" },
+    overrides: {},
+    stale,
+    now: at,
+  });
+}
+
 describe("IncidentPageHeader", () => {
   const phaseCases: [Partial<Incident>, string, string][] = [
     [{}, "Open", "error"],
     [{ fix_applied_at: at }, "Open", "error"],
     [{ fix_attempt_id: "attempt-1", recovery_due_at: at - 1 }, "Open · Fix applied", "blue"],
     [{ fix_attempt_id: "attempt-1", not_recovering_at: at }, "Open · Not recovering", "error"],
-    [{ not_recovering_at: at }, "Open · Not recovering", "error"],
+    [{ not_recovering_at: at }, "Open", "error"],
     [{ fix_attempt_id: "attempt-1", not_recovering_at: at, mitigated_at: at }, "Open", "error"],
     [
       { phase: "mitigated", fix_attempt_id: "attempt-1", not_recovering_at: at },
@@ -133,6 +147,132 @@ describe("IncidentPageHeader", () => {
       expect(retry.text()).toBe("Retry");
       await retry.trigger("click");
       expect(wrapper.emitted("retry")).toHaveLength(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("moves stale to freshness during urgent states and announces each change once", async () => {
+    const wrapper = await mountHeader({ fix_attempt_id: "attempt-1" });
+    const status = wrapper.get('[data-test="incident-status-line"]');
+    const polite = wrapper.get('[role="status"]');
+    const assertive = wrapper.get('[aria-live="assertive"]');
+    try {
+      await wrapper.setProps({
+        staleAge: "1m",
+        respondLayout: respond({ notRecoveringAt: at }, true),
+      });
+      expect(status.text()).toBe("Not recovering since 22:13");
+      expect(status.attributes("aria-live")).toBeUndefined();
+      const fresh = wrapper.get('[data-test="incident-freshness"]');
+      expect(fresh.classes()).toContain("text-badge-warning-soft-text");
+      expect(fresh.text()).toMatch(/Not updated for 1m ·\s*Retry/);
+      expect(assertive.text()).toBe("Not recovering since 22:13");
+      expect(polite.text()).toBe("Not updated for 1m · Retry");
+
+      await wrapper.setProps({ staleAge: "2m", respondLayout: respond({ relapsedAt: at }, true) });
+      expect(assertive.text()).toBe("Relapsed 22:13 · back to Open");
+      expect(polite.text()).toBe("");
+      expect(fresh.text()).toContain("Not updated for 2m");
+      await fresh.get("button").trigger("click");
+      expect(wrapper.emitted("retry")).toHaveLength(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each(["relapsedAt", "notRecoveringAt"] as const)(
+    "keeps Retry focused without scrolling when %s moves stale to freshness",
+    async (field) => {
+      const wrapper = await mountHeader({ fix_attempt_id: "attempt-1" }, document.body);
+      try {
+        await wrapper.setProps({ staleAge: "1m", respondLayout: respond({}, true) });
+        const old = wrapper.get<HTMLButtonElement>('[data-test="incident-status-line"] button');
+        old.element.focus();
+        expect(document.activeElement).toBe(old.element);
+        const focus = vi.spyOn(HTMLElement.prototype, "focus");
+        try {
+          await wrapper.setProps({ respondLayout: respond({ [field]: at }, true) });
+          await nextTick();
+          const retry = wrapper.get('[data-test="incident-freshness"] button');
+          expect(document.activeElement).toBe(retry.element);
+          expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+        } finally {
+          focus.mockRestore();
+        }
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
+
+  it("announces no data once even when stale and urgent messages take the status line", async () => {
+    const wrapper = await mountHeader({ fix_attempt_id: "attempt-1" });
+    try {
+      const polite = wrapper.get('[role="status"]');
+      const noData = { recovery: "nodata" } as const;
+      await wrapper.setProps({ respondLayout: respond(noData) });
+      expect(polite.text()).toBe("Data incomplete · Run for now · Edit condition");
+
+      await wrapper.setProps({ staleAge: "1m", respondLayout: respond(noData, true) });
+      expect(polite.text()).toBe("Not updated for 1m · Retry");
+      await wrapper.setProps({ respondLayout: respond({ ...noData, notRecoveringAt: at }, true) });
+      expect(wrapper.get('[aria-live="assertive"]').text()).toBe("Not recovering since 22:13");
+      expect(polite.text()).toBe("");
+
+      await wrapper.setProps({ staleAge: undefined, respondLayout: respond(noData) });
+      expect(polite.text()).not.toContain("Data incomplete");
+      await wrapper.setProps({ respondLayout: respond({}) });
+      await wrapper.setProps({ respondLayout: respond(noData) });
+      expect(polite.text()).toBe("Data incomplete · Run for now · Edit condition");
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("keys urgent announcements by raw event time instead of the rendered clock", async () => {
+    const wrapper = await mountHeader({ fix_attempt_id: "attempt-1" });
+    try {
+      const assertive = wrapper.get('[aria-live="assertive"]');
+      await wrapper.setProps({ respondLayout: respond({ relapsedAt: at }) });
+      const first = assertive.element.firstElementChild;
+      expect(first).not.toBeNull();
+      await wrapper.setProps({ timezone: "Asia/Kolkata" });
+      expect(assertive.element.firstElementChild).toBe(first);
+      expect(assertive.text()).toBe("Relapsed 22:13 · back to Open");
+      await wrapper.setProps({
+        timezone: "UTC",
+        respondLayout: respond({ relapsedAt: at + 1_000 }),
+      });
+      expect(assertive.text()).toBe("Relapsed 22:13 · back to Open");
+      expect(assertive.element.firstElementChild).not.toBe(first);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("announces each findings identity at the same count and identifies keyboard Show", async () => {
+    const wrapper = await mountHeader();
+    try {
+      await wrapper.setProps({ pendingCount: 2, pendingIdentity: "first" });
+      const slot = wrapper.get('[data-test="incident-findings"]');
+      const polite = wrapper.get('[role="status"]');
+      const first = polite.element.firstElementChild;
+      expect(first).not.toBeNull();
+      expect(slot.text()).toMatch(/2 new findings ·\s*Show/);
+      expect(polite.text()).toBe("2 new findings · Show");
+
+      await wrapper.setProps({ now: now + 1 });
+      expect(polite.element.firstElementChild).toBe(first);
+      await wrapper.setProps({ pendingIdentity: "replacement" });
+      expect(polite.text()).toBe("2 new findings · Show");
+      expect(polite.element.firstElementChild).not.toBe(first);
+      expect(wrapper.get('[aria-live="assertive"]').text()).toBe("");
+
+      const button = slot.get("button").element;
+      button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));
+      button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+      expect(wrapper.emitted("show-findings")).toEqual([[true], [false]]);
     } finally {
       wrapper.unmount();
     }

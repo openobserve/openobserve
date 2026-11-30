@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="bg-surface-base tabular-nums" data-test="incident-page-header">
+  <div ref="header" class="bg-surface-base tabular-nums" data-test="incident-page-header">
     <OPageHeader
       class="border-b-0! px-4!"
       heading-tag="h1"
@@ -39,7 +39,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </FeatureLockExempt>
       </template>
       <template #title>
-        <span class="flex min-w-0 items-center gap-2">
+        <span class="flex min-w-0 items-center gap-2" data-respond-duplicates>
           <OInlineEdit
             v-if="incident"
             :model-value="incident.title ?? ''"
@@ -58,6 +58,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             <span :title="utc(declaredAt ?? incident.created_at)">{{ identity }}</span>
           </OTruncatedText>
+          <OTag
+            v-if="respondLayout?.headerChip"
+            variant="warning-outline"
+            size="sm"
+            :label="formatMessage(respondLayout.headerChip.label)"
+          />
         </span>
       </template>
       <template #subtitle>
@@ -163,14 +169,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </span>
     </div>
 
-    <div class="mx-4 mt-0.5 h-7.5 max-[68.75rem]:h-12" data-test="incident-status-line">
+    <div
+      class="mx-4 mt-0.5 h-7.5 max-[68.75rem]:h-12"
+      data-test="incident-status-line"
+      data-respond-status
+    >
       <div
-        v-if="staleText"
-        class="bg-badge-warning-soft-bg text-badge-warning-soft-text ring-badge-warning-ol-border/30 text-compact flex h-full items-center gap-2 rounded-lg px-2.5 ring-1 ring-inset"
+        v-if="statusText"
+        class="text-compact flex h-full items-center gap-2 rounded-lg px-2.5 ring-1 ring-inset"
+        :class="statusClasses"
       >
-        <OIcon name="warning" size="sm" />
-        <span>{{ staleText }}</span>
+        <OIcon v-if="statusIcon" :name="statusIcon" size="sm" />
+        <RouterLink v-if="downtime" v-slot="{ href, navigate }" :to="downtime" custom>
+          <OButton as="a" variant="link" size="sm" :href="href" @click="navigate">
+            {{ statusText }}
+          </OButton>
+        </RouterLink>
+        <span v-else>{{ statusText }}</span>
         <OButton
+          v-if="staleInStatus"
+          data-respond-retry
           variant="link"
           size="sm"
           class="text-inherit! max-[47.5rem]:min-h-11"
@@ -180,8 +198,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
       </div>
     </div>
-    <span class="sr-only" role="status" aria-atomic="true">{{ politeMessage }}</span>
-    <span class="sr-only" aria-live="assertive" aria-atomic="true">{{ urgentMessage }}</span>
+    <span class="sr-only" role="status" aria-atomic="true">
+      <span :key="politeAnnouncement.revision">{{ politeAnnouncement.text }}</span>
+    </span>
+    <span class="sr-only" aria-live="assertive" aria-atomic="true">
+      <span v-if="urgentAnnouncement" :key="urgentAnnouncement.identity">
+        {{ urgentAnnouncement.text }}
+      </span>
+    </span>
 
     <div
       class="border-border-default mt-1 flex h-9.5 items-center gap-2 border-b ps-3.25 pe-4 max-[47.5rem]:h-12"
@@ -195,14 +219,39 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OTab
           id="incident-respond-tab"
           name="respond"
-          :label="t('alerts.incidents.v2.respond')"
+          :label="t('alerts.incidents.v2.respond.tab')"
           aria-controls="incident-respond"
           class="h-8.5! px-2.5! font-medium! max-[47.5rem]:h-11!"
           @click="emit('respond')"
         />
       </OTabs>
+      <div class="flex min-w-0 items-center gap-1" data-test="incident-findings">
+        <template v-if="pendingCount">
+          <span class="text-text-secondary text-xs">{{ findingsText }}</span>
+          <OButton variant="link" size="xs" @click="emit('show-findings', $event.detail === 0)">
+            {{ t("alerts.incidents.v2.respond.show") }}
+          </OButton>
+        </template>
+      </div>
+      <div
+        v-if="staleInFreshness"
+        class="text-badge-warning-soft-text ms-auto flex items-center gap-1 text-xs"
+        data-test="incident-freshness"
+      >
+        <OIcon name="warning" size="xs" />
+        <span>{{ staleText }}</span>
+        <OButton
+          data-respond-retry
+          variant="link"
+          size="xs"
+          class="text-inherit!"
+          @click="emit('retry')"
+        >
+          {{ t("alerts.incidents.v2.retry") }}
+        </OButton>
+      </div>
       <time
-        v-if="updatedAt !== undefined"
+        v-else-if="!staleInStatus && updatedAt !== undefined"
         class="text-text-secondary ms-auto text-right text-xs"
         data-test="incident-freshness"
         :datetime="new Date(updatedAt).toISOString()"
@@ -215,12 +264,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import type { RouteLocationRaw } from "vue-router";
 import { DateTime } from "luxon";
 import FeatureLockExempt from "@/components/common/FeatureLockExempt.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
@@ -234,6 +284,14 @@ import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import type { Incident } from "@/services/incidents";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { copyToClipboard } from "@/utils/clipboard";
+import { downtimeLink } from "@/utils/downtimes/link";
+import { incidentDisplayId } from "@/utils/incidents/incidentNumber";
+import { currentFailure, formatRespondMessage } from "@/utils/incidents/respondRules";
+import type {
+  RespondLayout,
+  RespondMessage,
+  RespondStatusLine,
+} from "@/utils/incidents/respondRules.types";
 import { formatIncidentElapsed } from "./useIncidentPoll";
 
 const props = defineProps<{
@@ -243,6 +301,9 @@ const props = defineProps<{
   back: RouteLocationRaw;
   updatedAt?: number;
   staleAge?: string;
+  respondLayout?: RespondLayout;
+  pendingCount?: number;
+  pendingIdentity?: string;
   onCall?: RouteLocationRaw;
   declaredAt?: number;
   declaredBy?: string;
@@ -257,18 +318,31 @@ const emit = defineEmits<{
   retry: [];
   respond: [];
   "show-all": [];
+  "show-findings": [keyboard: boolean];
   "reset-view": [];
 }>();
 
 const { t } = useI18nTyped();
+const header = ref<HTMLElement | null>(null);
 const severities = ["P1", "P2", "P3", "P4"] as const;
 
 const phase = computed(() => {
   const incident = props.incident;
   if (!incident) return "open";
+  const status = props.respondLayout?.statusLine?.kind;
+  if (status === "relapse") return incident.fix_attempt_id ? "fixApplied" : "open";
   if (incident.phase !== "open") return incident.phase;
   if (typeof incident.mitigated_at === "number") return "open";
-  if (typeof incident.not_recovering_at === "number") return "notRecovering";
+  if (
+    status === "notRecovering" ||
+    currentFailure({
+      phase: incident.phase,
+      fixApplied: incident.fix_attempt_id,
+      mitigatedAt: incident.mitigated_at,
+      notRecoveringAt: incident.not_recovering_at,
+    }) !== undefined
+  )
+    return "notRecovering";
   if (incident.fix_attempt_id) return "fixApplied";
   return "open";
 });
@@ -306,7 +380,7 @@ const service = computed(() => {
 const identity = computed(() => {
   const incident = props.incident;
   if (!incident) return "";
-  const id = incident.id;
+  const id = incidentDisplayId(incident);
   const time = clock(props.declaredAt ?? incident.created_at);
   if (!props.declaredBy) return t("alerts.incidents.v2.openedAt", { id, time });
   const named = { id, time, actor: props.declaredBy, source: props.declaredSource };
@@ -316,7 +390,8 @@ const identity = computed(() => {
 });
 const impactEnd = computed(() => {
   const incident = props.incident;
-  if (!incident || incident.phase === "open") return;
+  if (!incident || incident.phase === "open" || props.respondLayout?.statusLine?.kind === "relapse")
+    return;
   return incident.impact_end_at ?? incident.mitigated_at ?? incident.resolved_at;
 });
 const impactLabel = computed(() => {
@@ -325,27 +400,148 @@ const impactLabel = computed(() => {
   const start = incident.impact_start_at ?? incident.first_alert_at;
   const end = impactEnd.value;
   const age = formatIncidentElapsed(((end ?? props.now * 1_000) - start) / 1_000, t);
-  if (incident.phase === "resolved") return t("alerts.incidents.v2.lasted", { age });
+  if (phase.value === "resolved") return t("alerts.incidents.v2.lasted", { age });
   if (end !== undefined) return t("alerts.incidents.v2.impactEnded", { age, time: clock(end) });
   return t("alerts.incidents.v2.impact", { age });
 });
-const staleText = computed(() =>
-  props.staleAge ? t("alerts.incidents.v2.stale", { age: props.staleAge }) : "",
+const formatMessage = (message: RespondMessage) => formatRespondMessage(t, message, props.timezone);
+const status = computed(() => props.respondLayout?.statusLine);
+const staleInStatus = computed(
+  () => status.value?.kind === "stale" || (!props.respondLayout && Boolean(props.staleAge)),
 );
-const politeMessage = ref("");
-const urgentMessage = ref("");
-watch(
-  [phase, () => props.staleAge !== undefined],
-  ([nextPhase, stale], [previousPhase, wasStale]) => {
-    if (stale && !wasStale) {
-      politeMessage.value = t("alerts.incidents.v2.staleAnnouncement", { status: staleText.value });
-    } else if (!stale) {
-      politeMessage.value = "";
+const staleText = computed(() =>
+  props.staleAge ? t("alerts.incidents.v2.respond.status.stale", { age: props.staleAge }) : "",
+);
+const statusText = computed(() =>
+  staleInStatus.value ? staleText.value : status.value ? formatMessage(status.value.message) : "",
+);
+const statusTone = computed(() => status.value?.tone ?? "warning");
+const statusIcon = computed<IconName | undefined>(() => {
+  if (statusTone.value !== "neutral") return "warning";
+  return status.value?.kind === "recovery" ? "task-alt" : undefined;
+});
+const downtime = computed(() => {
+  const id = status.value?.downtimeId;
+  return id && props.incident ? downtimeLink({ id }, props.incident.org_id) : undefined;
+});
+const statusClasses = computed(
+  () =>
+    ({
+      danger: "bg-badge-error-soft-bg text-badge-error-soft-text ring-badge-error-ol-border/30",
+      warning:
+        "bg-badge-warning-soft-bg text-badge-warning-soft-text ring-badge-warning-ol-border/30",
+      neutral: "bg-surface-subtle text-text-body ring-border-subtle",
+    })[statusTone.value],
+);
+const staleInFreshness = computed(() =>
+  Boolean(props.respondLayout?.staleInFreshnessSlot && staleText.value),
+);
+const retryLocation = computed(() =>
+  staleInFreshness.value
+    ? "freshness"
+    : staleInStatus.value && staleText.value
+      ? "status"
+      : undefined,
+);
+watch(retryLocation, (location, previous, onCleanup) => {
+  if (!location || !previous) return;
+  const oldRetry = header.value?.querySelector("[data-respond-retry]");
+  if (!oldRetry || document.activeElement !== oldRetry) return;
+  let movedAgain = false;
+  onCleanup(() => {
+    movedAgain = true;
+  });
+  void nextTick(() => {
+    const active = document.activeElement;
+    if (!movedAgain && (!active || active === document.body || active === oldRetry)) {
+      header.value
+        ?.querySelector<HTMLElement>("[data-respond-retry]")
+        ?.focus({ preventScroll: true });
     }
-    if (nextPhase === previousPhase) return;
-    const announcement = t("alerts.incidents.v2.phaseAnnouncement", { phase: phaseLabel.value });
-    urgentMessage.value = nextPhase === "notRecovering" ? announcement : "";
-    if (nextPhase !== "notRecovering" && !stale) politeMessage.value = announcement;
+  });
+});
+
+function announcementIdentity(notice: RespondStatusLine | undefined) {
+  return notice
+    ? JSON.stringify([
+        notice.kind,
+        notice.message.key,
+        Object.entries(notice.message.times ?? {}).sort(),
+      ])
+    : "";
+}
+
+const urgentStatus = computed(() => {
+  const notice = status.value;
+  return notice?.kind === "relapse" || notice?.kind === "notRecovering" ? notice : undefined;
+});
+const recoveryStatus = computed(
+  () =>
+    props.respondLayout?.recoveryNotice ??
+    (status.value?.kind === "recovery" ? status.value : undefined),
+);
+const otherStatus = computed(() => {
+  const notice = status.value;
+  return notice?.kind === "downtime" || notice?.kind === "analysisOff" ? notice : undefined;
+});
+const urgentIdentity = computed(() => announcementIdentity(urgentStatus.value));
+const urgentAnnouncement = ref<{ identity: string; text: string }>();
+watch(
+  urgentIdentity,
+  (identity) => {
+    const message = urgentStatus.value?.message;
+    urgentAnnouncement.value = message ? { identity, text: formatMessage(message) } : undefined;
+  },
+  { immediate: true, flush: "post" },
+);
+
+const newChangesText = computed(() => {
+  const reason = props.respondLayout?.panels.changed.reason;
+  return reason?.key === "alerts.incidents.v2.respond.why.newChanges" ? formatMessage(reason) : "";
+});
+const findingsText = computed(() =>
+  t("alerts.incidents.v2.respond.findings", props.pendingCount ?? 0),
+);
+const politeAnnouncement = ref({ revision: 0, text: "" });
+watch(
+  [
+    phase,
+    () => Boolean(props.staleAge),
+    urgentIdentity,
+    () => announcementIdentity(recoveryStatus.value),
+    () => announcementIdentity(otherStatus.value),
+    newChangesText,
+    () => props.pendingIdentity,
+  ],
+  (
+    [nextPhase, stale, urgent, recovery, other, newChanges, findings],
+    [previousPhase, wasStale, , previousRecovery, previousOther, previousChanges, previousFindings],
+  ) => {
+    const messages: string[] = [];
+    if (nextPhase !== previousPhase && !urgent) {
+      messages.push(t("alerts.incidents.v2.phaseAnnouncement", { phase: phaseLabel.value }));
+    }
+    if (stale && !wasStale) {
+      messages.push(t("alerts.incidents.v2.staleAnnouncement", { status: staleText.value }));
+    }
+    if (recovery && recovery !== previousRecovery && recoveryStatus.value) {
+      messages.push(formatMessage(recoveryStatus.value.message));
+    }
+    if (other && other !== previousOther && otherStatus.value) {
+      messages.push(formatMessage(otherStatus.value.message));
+    }
+    if (newChanges && newChanges !== previousChanges) messages.push(newChanges);
+    if (findings && findings !== previousFindings && props.pendingCount) {
+      messages.push(
+        t("alerts.incidents.v2.respond.findingsAnnouncement", {
+          findings: findingsText.value,
+        }),
+      );
+    }
+    politeAnnouncement.value = {
+      revision: politeAnnouncement.value.revision + Number(messages.length > 0),
+      text: messages.join(" "),
+    };
   },
   { flush: "post" },
 );

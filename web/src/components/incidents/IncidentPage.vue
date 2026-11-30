@@ -31,6 +31,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :back="back"
         :updated-at="eventsPoll.updatedAt.value"
         :stale-age="staleAge"
+        :respond-layout="applied"
+        :pending-count="pendingCount"
+        :pending-identity="pendingIdentity"
         :on-call="onCall"
         :declared-at="declared?.timestamp"
         :declared-by="declaredBy"
@@ -41,7 +44,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @change-severity="changeSeverity"
         @retry="retry"
         @respond="respond"
-        @show-all="showAll = true"
+        @show-all="expandAll"
+        @show-findings="showFindings"
         @reset-view="resetView"
       />
     </template>
@@ -54,6 +58,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
     <div
       id="incident-respond"
+      ref="main"
       role="tabpanel"
       aria-labelledby="incident-respond-tab"
       data-test="incident-respond-grid"
@@ -63,37 +68,72 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <section
         :aria-label="t('alerts.incidents.v2.workingEvidence')"
         data-test="incident-working-evidence"
-        class="min-w-0"
-      />
+        class="flex min-w-0 flex-col gap-2 px-4 py-3 max-sm:px-3"
+      >
+        <template v-if="applied">
+          <IncidentRespondPanel
+            v-for="panel in RESPOND_AREAS.evidence"
+            :key="panel"
+            :panel="panel"
+            :layout="applied.panels[panel]"
+            :timezone="timezone"
+            @toggle="togglePanel(panel)"
+          />
+        </template>
+      </section>
       <section
         id="incident-next-action"
         ref="nextAction"
         tabindex="-1"
         :aria-label="t('alerts.incidents.v2.nextActionRecovery')"
         data-test="incident-next-action-recovery"
-        class="border-border-subtle min-w-0 border-s max-[47.5rem]:border-s-0"
-      />
+        class="border-border-subtle flex min-w-0 flex-col gap-2 border-s px-3 py-3 max-[47.5rem]:border-s-0"
+      >
+        <template v-if="applied">
+          <IncidentRespondPanel
+            v-for="panel in RESPOND_AREAS.action"
+            :key="panel"
+            :panel="panel"
+            :layout="applied.panels[panel]"
+            :timezone="timezone"
+            @toggle="togglePanel(panel)"
+          />
+        </template>
+      </section>
       <aside
         :aria-label="t('alerts.incidents.v2.recordRail')"
         data-test="incident-record-rail"
-        class="border-border-default bg-surface-subtle min-w-0 border-s max-[68.75rem]:col-span-2 max-[68.75rem]:border-s-0 max-[68.75rem]:border-t max-[47.5rem]:col-span-1"
-      />
+        class="border-border-default bg-surface-subtle dark:bg-surface-base min-w-0 border-s pt-3 max-[68.75rem]:col-span-2 max-[68.75rem]:border-s-0 max-[68.75rem]:border-t max-[47.5rem]:col-span-1"
+      >
+        <template v-if="applied">
+          <IncidentRespondPanel
+            v-for="panel in recordPanels"
+            :key="panel"
+            :panel="panel"
+            :layout="applied.panels[panel]"
+            :timezone="timezone"
+            :class="panel === 'alerts' && !isRespondLine(applied.panels.alerts.state) ? 'mx-3' : ''"
+            @toggle="togglePanel(panel)"
+          />
+        </template>
+      </aside>
     </div>
   </OPageLayout>
 </template>
 
 <script setup lang="ts">
 import { isCancelledError, useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
-import { computed, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
 import { useOrgId } from "@/composables/query/useOrgId";
 import { useOrgUserNames } from "@/composables/useOrgUserNames";
-import { useTimestamp } from "@vueuse/core";
+import { useMediaQuery, useTimestamp } from "@vueuse/core";
+import { useDeferredLayout } from "@/composables/incidents/useDeferredLayout";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import type { Incident, IncidentEvent } from "@/services/incidents";
+import type { Incident, IncidentBrief, IncidentEvent } from "@/services/incidents";
 import { incidentKeys } from "@/services/incidents.querykeys";
 import {
   incidentBriefQuery,
@@ -108,8 +148,22 @@ import { responsesForIncidentQuery } from "@/services/oncall.queries";
 import analytics from "@/services/product_analytics";
 import { useI18nTyped, type I18nKey } from "@/types/i18n";
 import { incidentZone } from "@/utils/incidents/incidentUnfold";
+import {
+  evaluate,
+  isRespondLine,
+  RESPOND_AREAS,
+  respondArm,
+  respondMessage,
+} from "@/utils/incidents/respondRules";
+import type { RespondInput, RespondPanel } from "@/utils/incidents/respondRules.types";
 import IncidentPageHeader from "./IncidentPageHeader.vue";
-import { incidentLayoutKey, readIncidentLayout, saveIncidentLayout } from "./incidentLayout";
+import IncidentRespondPanel from "./IncidentRespondPanel.vue";
+import {
+  incidentLayoutKey,
+  readIncidentLayout,
+  saveIncidentLayout,
+  type IncidentLayout,
+} from "./incidentLayout";
 import { incidentListLocation, parseIncidentUrl, setIncidentView } from "./incidentPageState";
 import {
   BRIEF_POLL_MS,
@@ -131,6 +185,11 @@ const state = computed(() => parseIncidentUrl(route.query));
 const back = computed(() => incidentListLocation(route.query, org.value));
 const now = useTimestamp({ interval: 1_000 });
 const nextAction = ref<HTMLElement | null>(null);
+const main = ref<HTMLElement | null>(null);
+const phone = useMediaQuery("(max-width: 47.5rem)");
+const openedAt = now.value * 1_000;
+const arm = respondArm();
+const recordPanels = RESPOND_AREAS.record.filter((panel) => panel !== "similar");
 
 const detail = useQuery(() => ({
   ...incidentQuery(org.value, id.value),
@@ -256,11 +315,205 @@ const layoutKey = computed(() =>
   incidentLayoutKey(org.value, store.state.userInfo?.email ?? "", id.value),
 );
 const layout = ref(readIncidentLayout(layoutKey.value));
-const showAll = ref(false);
+const visitLayout = ref<IncidentLayout>();
+const showAll = computed(() => visitLayout.value !== undefined);
+const changedWasLine = ref<boolean>();
+const initialChanges = shallowRef<Set<string>>();
+
+function changeKey(row: NonNullable<IncidentBrief["changes"]>[number]) {
+  return JSON.stringify([
+    row.at_us,
+    row.service,
+    row.env,
+    row.region,
+    row.kind,
+    row.from_ref,
+    row.ref,
+  ]);
+}
+const viewer = computed<RespondInput["viewer"]>(() => {
+  const email: string | undefined = store.state.userInfo?.email;
+  let role: RespondInput["viewer"]["role"] = "other";
+  if (email && email === (brief.data.value?.owner?.lead ?? incident.value?.assigned_to)) {
+    role = "lead";
+  } else if (
+    email &&
+    (email === incident.value?.acknowledged_by ||
+      responses.data.value?.some((record) => record.acked_by === email))
+  ) {
+    role = "owner";
+  } else if (email && brief.data.value?.responders?.some((record) => record.responder === email)) {
+    role = "on_call";
+  }
+  return {
+    id: email,
+    role,
+    width: phone.value ? "phone" : "desktop",
+    changedWasLine: changedWasLine.value,
+  };
+});
+
+const changeCoverage = computed(() => {
+  const coverage = brief.data.value?.change_coverage;
+  if (!coverage) return;
+  if (coverage.unreadable_streams?.length) {
+    return { complete: false, missing: respondMessage("why.sourcesUnreadable") };
+  }
+  if (coverage.truncated)
+    return { complete: false, missing: respondMessage("why.changesTruncated") };
+  if (!coverage.detected_deploys) {
+    const service =
+      incident.value?.group_values_display?.service ?? incident.value?.group_values?.service;
+    return {
+      complete: false,
+      missing: service
+        ? respondMessage("why.deploysMissingFor", { params: { service } })
+        : respondMessage("why.deploysMissing"),
+    };
+  }
+  if (!coverage.change_events)
+    return { complete: false, missing: respondMessage("why.eventsMissing") };
+  const complete = !coverage.unavailable_sources?.length;
+  return { complete, missing: complete ? undefined : respondMessage("why.coverageMissing") };
+});
+
+const target = computed(() => {
+  const detail = incident.value;
+  if (!detail) return;
+  const facts = brief.data.value;
+  const availability = facts?.impact?.availability;
+  const changes = facts?.changes?.map((row) => ({
+    atUs: row.at_us,
+    onsetRelation: row.onset_relation,
+    kind: row.kind,
+    service: row.service,
+    env: row.env,
+    region: row.region,
+    ref: row.ref,
+    fromRef: row.from_ref,
+  }));
+  const appliedEvent = events.data.value?.find(
+    (event) =>
+      detail.fix_attempt_id &&
+      event.type === "FixApplied" &&
+      event.data?.attempt_id === detail.fix_attempt_id,
+  );
+  const summary = appliedEvent?.data?.summary;
+  const option = appliedEvent?.data?.option_key;
+  const deploy = typeof option === "string" ? /^deploy:([^:]+):(.+)$/.exec(option) : null;
+  const off = detail.rca ? undefined : detail.rca_off_reason;
+  const analysisOff =
+    off === "quota_exceeded" || off === "rca_disabled" || off === "ai_unavailable"
+      ? off
+      : undefined;
+  const layoutResult = evaluate(
+    {
+      incident: {
+        phase: detail.phase === "merged_away" ? "resolved" : detail.phase,
+        createdAt: detail.created_at,
+        startedFrom:
+          declared.value || facts?.declared_no_alert
+            ? "declared"
+            : detail.alert_count > 0
+              ? "alert"
+              : undefined,
+        fixApplied: detail.fix_attempt_id,
+        notRecoveringAt: detail.not_recovering_at,
+        mitigatedAt: detail.mitigated_at,
+        impactDataMissing: availability === "no_data" || availability === "error",
+        lead: facts?.owner?.lead ?? detail.assigned_to,
+        commsOwner: facts?.owner?.comms,
+        downtimeId: detail.muted_by_downtime_id ?? undefined,
+        analysisOff,
+      },
+      brief: {
+        changes,
+        onsetAt: facts?.onset?.at,
+        changeCoverage: changeCoverage.value,
+        changesSinceOpen: facts?.changes?.filter((row) =>
+          initialChanges.value ? !initialChanges.value.has(changeKey(row)) : row.at_us > openedAt,
+        ).length,
+        declaredNoAlert: facts?.declared_no_alert,
+      },
+      timeline: {
+        appliedBy: detail.fix_applied_by,
+        appliedAt: detail.fix_applied_at ?? appliedEvent?.timestamp,
+        appliedTarget: deploy?.[1],
+        appliedRef: deploy?.[2],
+        appliedSummary: typeof summary === "string" ? summary : undefined,
+      },
+      viewer: viewer.value,
+      overrides: visitLayout.value ?? layout.value,
+      stale: staleAge.value !== undefined,
+      now: openedAt,
+    },
+    { arm },
+  );
+  layoutResult.panels.alerts.summary ??=
+    detail.alert_count > 0
+      ? respondMessage("summary.alertCount", { plural: detail.alert_count })
+      : respondMessage("summary.noAlerts");
+  return layoutResult;
+});
+const initialDataReady = computed(() => Boolean(incident.value && brief.data.value));
+const { applied, pendingCount, pendingIdentity, show } = useDeferredLayout(target, main, {
+  initialDataReady,
+});
+watch(
+  () => brief.data.value?.changes,
+  (rows, previous) => {
+    if (!rows) return;
+    if (!initialChanges.value) {
+      initialChanges.value = new Set(rows.filter((row) => row.at_us <= openedAt).map(changeKey));
+    }
+    if (previous && applied.value) {
+      changedWasLine.value = isRespondLine(applied.value.panels.changed.state);
+    }
+  },
+  { flush: "sync", immediate: true },
+);
+const visiblePanels = [...RESPOND_AREAS.evidence, ...RESPOND_AREAS.action, ...recordPanels];
+watch(layoutKey, (key) => {
+  visitLayout.value = undefined;
+  layout.value = readIncidentLayout(key);
+  show(visiblePanels);
+});
+
+function showFindings(keyboard: boolean) {
+  const affected = show();
+  if (!keyboard) return;
+  void nextTick(() => {
+    for (const panel of affected) {
+      const target = main.value?.querySelector<HTMLElement>(
+        `[data-respond-panel="${panel}"] :is([data-respond-toggle], h2)`,
+      );
+      if (!target) continue;
+      target.focus({ preventScroll: true });
+      break;
+    }
+  });
+}
+
+function togglePanel(panel: RespondPanel) {
+  const current = applied.value?.panels[panel];
+  if (!current) return;
+  const choice = isRespondLine(current.state) ? "expanded" : "line";
+  if (visitLayout.value) visitLayout.value = { ...visitLayout.value, [panel]: choice };
+  layout.value = { ...layout.value, [panel]: choice };
+  saveIncidentLayout(layoutKey.value, layout.value);
+  show([panel]);
+}
+
+function expandAll() {
+  visitLayout.value = Object.fromEntries(visiblePanels.map((panel) => [panel, "expanded"]));
+  show(visiblePanels);
+}
+
 function resetView() {
-  showAll.value = false;
+  visitLayout.value = undefined;
   layout.value = {};
   saveIncidentLayout(layoutKey.value, layout.value);
+  show(visiblePanels);
 }
 
 const update = useMutation(() => updateIncidentMutation(org.value));

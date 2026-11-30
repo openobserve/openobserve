@@ -82,6 +82,28 @@ export interface Incident {
 
 export interface IncidentBrief {
   computed_at: number;
+  onset?: { at: number; precision_secs: number };
+  impact?: { availability: "measured" | "no_data" | "error" };
+  changes?: {
+    at_us: number;
+    onset_relation: "before" | "about" | "after";
+    kind: "deploy" | "rollback" | "redeploy" | "config" | "flag" | "infra" | "schema" | "other";
+    service: string;
+    env?: string;
+    region?: string;
+    ref?: string;
+    from_ref?: string;
+  }[];
+  change_coverage?: {
+    detected_deploys: boolean;
+    change_events: boolean;
+    unreadable_streams?: string[];
+    unavailable_sources?: string[];
+    truncated: boolean;
+  };
+  declared_no_alert?: boolean;
+  owner?: { lead?: string; comms?: string };
+  responders?: { responder?: string }[];
 }
 
 export interface IncidentRecoveryChecks {

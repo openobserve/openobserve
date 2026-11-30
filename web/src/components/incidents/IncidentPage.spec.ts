@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { mount } from "@vue/test-utils";
+import { nextTick } from "vue";
 import { expect, it, vi } from "vitest";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { createStore } from "vuex";
@@ -22,30 +23,71 @@ import { INCIDENT_EVENTS_POLL_MS } from "@/services/incidents.queries";
 import { axiosReply } from "@/test/unit/helpers/mockService";
 import IncidentPage from "./IncidentPage.vue";
 import IncidentPageHeader from "./IncidentPageHeader.vue";
+import { incidentLayoutKey, saveIncidentLayout } from "./incidentLayout";
 
 vi.mock("@/services/incidents", () => ({
   default: { get: vi.fn(), getEvents: vi.fn(), getBrief: vi.fn() },
 }));
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 
-it("retries a failed header refresh on later event 304s before advancing Updated", async () => {
-  const started = 1_700_000_000_000;
-  const interval = INCIDENT_EVENTS_POLL_MS;
-  const incident: IncidentWithAlerts = {
-    id: "incident-1",
-    org_id: "test-org",
-    status: "open",
-    phase: "open",
-    severity: "P2",
-    first_alert_at: started * 1_000,
-    last_alert_at: started * 1_000,
-    alert_count: 0,
-    created_at: started * 1_000,
-    updated_at: started * 1_000,
-    rca: null,
-    alerts: [],
-    triggers: [],
+const started = 1_700_000_000_000;
+const incident: IncidentWithAlerts = {
+  id: "incident-1",
+  org_id: "test-org",
+  status: "open",
+  phase: "open",
+  severity: "P2",
+  first_alert_at: started * 1_000,
+  last_alert_at: started * 1_000,
+  alert_count: 0,
+  created_at: started * 1_000,
+  updated_at: started * 1_000,
+  rca: null,
+  alerts: [],
+  triggers: [],
+};
+
+async function mountPage(id: string) {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: "/incidents/:id", component: IncidentPage }],
+  });
+  await router.push(`/incidents/${id}`);
+  const store = createStore({
+    state: {
+      selectedOrganization: { identifier: "test-org" },
+      zoConfig: {},
+      timezone: "UTC",
+    },
+  });
+  vi.useFakeTimers();
+  vi.setSystemTime(started);
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const key = incidentLayoutKey(incident.org_id, "", id);
+  saveIncidentLayout(key, {});
+  const wrapper = mount(IncidentPage, {
+    attachTo: document.body,
+    global: {
+      plugins: [router, store],
+      stubs: {
+        OPageLayout: { template: "<div><slot name='header' /><slot /></div>" },
+        IncidentPageHeader: true,
+      },
+    },
+  });
+  return {
+    wrapper,
+    dispose() {
+      wrapper.unmount();
+      saveIncidentLayout(key, {});
+      hidden.mockRestore();
+      vi.useRealTimers();
+    },
   };
+}
+
+it("retries a failed header refresh on later event 304s before advancing Updated", async () => {
+  const interval = INCIDENT_EVENTS_POLL_MS;
   const stage = () => Math.floor((Date.now() - started) / interval);
   const get = vi.mocked(incidents.get).mockImplementation(async () => {
     if (stage() === 1 || stage() === 2) throw new Error("Detail unavailable");
@@ -57,32 +99,15 @@ it("retries a failed header refresh on later event 304s before advancing Updated
       axiosReply({ seq: 1, events: [{ type: "Mitigated", timestamp: started * 1_000 }] }),
     )
     .mockResolvedValue({ ...axiosReply(undefined), status: 304 });
-  vi.mocked(incidents.getBrief).mockResolvedValue(axiosReply({ computed_at: started * 1_000 }));
+  vi.mocked(incidents.getBrief).mockResolvedValue(
+    axiosReply({
+      computed_at: started * 1_000,
+      changes: [],
+      change_coverage: { detected_deploys: true, change_events: true, truncated: false },
+    }),
+  );
 
-  const router = createRouter({
-    history: createMemoryHistory(),
-    routes: [{ path: "/incidents/:id", component: IncidentPage }],
-  });
-  await router.push("/incidents/incident-1");
-  const store = createStore({
-    state: {
-      selectedOrganization: { identifier: "test-org" },
-      zoConfig: {},
-      timezone: "UTC",
-    },
-  });
-  vi.useFakeTimers();
-  vi.setSystemTime(started);
-  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
-  const wrapper = mount(IncidentPage, {
-    global: {
-      plugins: [router, store],
-      stubs: {
-        OPageLayout: { template: "<div><slot name='header' /><slot /></div>" },
-        IncidentPageHeader: true,
-      },
-    },
-  });
+  const { wrapper, dispose } = await mountPage(incident.id);
   try {
     await vi.advanceTimersByTimeAsync(1);
     const header = wrapper.getComponent(IncidentPageHeader);
@@ -90,6 +115,23 @@ it("retries a failed header refresh on later event 304s before advancing Updated
     expect(initialUpdate).toBeDefined();
     expect(header.props("incident")?.phase).toBe("open");
     const initialReads = get.mock.calls.length;
+    const changed = wrapper.get('[data-respond-panel="changed"]');
+    expect(header.props("pendingCount")).toBe(0);
+    expect(changed.get("button").attributes("aria-expanded")).toBe("false");
+    expect(changed.text()).toContain("0 changes");
+    await changed.get("button").trigger("click");
+    expect(changed.get("button").attributes("aria-expanded")).toBe("true");
+    expect(changed.get("button").attributes("aria-description")).toBe("Kept for this incident");
+    expect(wrapper.find('[data-respond-panel="similar"]').exists()).toBe(false);
+
+    const recovery = wrapper.get('[data-respond-panel="recovery"]');
+    header.vm.$emit("show-all");
+    await nextTick();
+    expect(recovery.get("button").attributes("aria-expanded")).toBe("true");
+    header.vm.$emit("reset-view");
+    await nextTick();
+    expect(recovery.get("button").attributes("aria-expanded")).toBe("false");
+    expect(changed.get("button").attributes("aria-expanded")).toBe("false");
 
     await vi.advanceTimersByTimeAsync(2 * interval);
     expect(get).toHaveBeenCalledTimes(initialReads + 2);
@@ -101,8 +143,74 @@ it("retries a failed header refresh on later event 304s before advancing Updated
     expect(header.props("updatedAt")).toBeGreaterThan(initialUpdate ?? 0);
     expect(header.props("staleAge")).toBeUndefined();
   } finally {
-    wrapper.unmount();
-    hidden.mockRestore();
-    vi.useRealTimers();
+    dispose();
   }
 });
+
+it.each(["no_data", "error"] as const)(
+  "applies the first late brief immediately and shows a warning for impact availability %s",
+  async (availability) => {
+    const id = `incident-${availability}`;
+    let detail = { ...incident, id };
+    const firstBrief = Promise.withResolvers<Awaited<ReturnType<typeof incidents.getBrief>>>();
+    vi.mocked(incidents.get).mockImplementation(async () => axiosReply(detail));
+    vi.mocked(incidents.getEvents)
+      .mockReset()
+      .mockResolvedValueOnce(axiosReply({ seq: 0, events: [] }))
+      .mockResolvedValue(
+        axiosReply({ seq: 1, events: [{ type: "Resolved", timestamp: started * 1_000 }] }),
+      );
+    vi.mocked(incidents.getBrief).mockReset().mockReturnValue(firstBrief.promise);
+    const { wrapper, dispose } = await mountPage(id);
+    try {
+      await vi.advanceTimersByTimeAsync(1);
+      const header = wrapper.getComponent(IncidentPageHeader);
+      const changed = wrapper.get('[data-respond-panel="changed"]');
+      expect(header.props("incident")?.id).toBe(id);
+      expect(changed.get("button").attributes("aria-expanded")).toBe("true");
+      expect(wrapper.find('[data-respond-panel="started"]').exists()).toBe(false);
+      wrapper
+        .get('[data-test="incident-respond-grid"]')
+        .element.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
+
+      firstBrief.resolve(
+        axiosReply({
+          computed_at: started * 1_000,
+          declared_no_alert: true,
+          changes: [],
+          change_coverage: { detected_deploys: true, change_events: true, truncated: false },
+          impact: { availability },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(1);
+      const impact = wrapper.get('[data-respond-panel="impact"]');
+      expect(impact.text()).toContain("Not measured: data missing");
+      expect(impact.classes()).toContain("border-badge-warning-soft-text");
+      expect(wrapper.get('[data-respond-panel="started"] button').attributes("aria-expanded")).toBe(
+        "true",
+      );
+      expect(changed.get("button").attributes("aria-expanded")).toBe("false");
+      expect(header.props("pendingCount")).toBe(0);
+
+      detail = { ...detail, phase: "resolved" };
+      await vi.advanceTimersByTimeAsync(INCIDENT_EVENTS_POLL_MS);
+      const next = wrapper.get<HTMLButtonElement>('[data-respond-panel="next"] button');
+      expect(header.props("pendingCount")).toBe(2);
+      expect(next.attributes("aria-expanded")).toBe("true");
+
+      const focus = vi.spyOn(HTMLElement.prototype, "focus");
+      try {
+        header.vm.$emit("show-findings", true);
+        await nextTick();
+        expect(header.props("pendingCount")).toBe(0);
+        expect(next.attributes("aria-expanded")).toBe("false");
+        expect(document.activeElement).toBe(next.element);
+        expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+      } finally {
+        focus.mockRestore();
+      }
+    } finally {
+      dispose();
+    }
+  },
+);
