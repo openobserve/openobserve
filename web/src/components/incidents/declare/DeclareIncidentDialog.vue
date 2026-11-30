@@ -187,7 +187,7 @@
             <span v-else>{{ consequence }}</span>
           </div>
           <div v-if="pages && capture" class="text-text-secondary flex items-center gap-2 text-xs">
-            <OIcon name="auto-awesome" size="sm" class="shrink-0" />
+            <AssistantSpark :size="16" muted />
             {{ t("alerts.incidents.declare.analysis") }}
           </div>
         </template>
@@ -252,6 +252,7 @@ import { DateTime } from "luxon";
 import { computed, ref, shallowRef, useId, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
+import AssistantSpark from "@/components/ai-assistant/common/AssistantSpark.vue";
 import { useOrgUserNames } from "@/composables/useOrgUserNames";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";

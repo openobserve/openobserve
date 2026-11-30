@@ -110,6 +110,7 @@ const OTableStub = {
           <slot name="cell-actions" :row="row" />
         </div>
       </template>
+      <slot name="pagination-bar" />
     </div>
   `,
 };

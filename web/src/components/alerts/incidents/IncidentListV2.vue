@@ -307,7 +307,7 @@
     </template>
     <template #cell-cause="{ row }">
       <div v-if="row.cause_line" class="flex items-start gap-2">
-        <OIcon name="auto-awesome" size="xs" class="text-ai-accent mt-0.5 shrink-0" />
+        <AssistantSpark :size="16" muted class="mt-0.5 size-3!" />
         <p class="wrap-anywhere">
           <span class="text-text-secondary">{{ causeTrust(row) }}</span
           >{{ t("alerts.incidents.list.causeText", { cause: row.cause_line }) }}
@@ -481,6 +481,7 @@ import { DateTime } from "luxon";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
 import { useRoute, useRouter, type RouteLocationRaw } from "vue-router";
 import { useStore } from "vuex";
+import AssistantSpark from "@/components/ai-assistant/common/AssistantSpark.vue";
 import IncidentAiAnalysisCell from "@/components/alerts/IncidentAiAnalysisCell.vue";
 import IncidentListPhase from "./IncidentListPhase.vue";
 import IncidentMutedTag from "@/components/alerts/downtimes/IncidentMutedTag.vue";
