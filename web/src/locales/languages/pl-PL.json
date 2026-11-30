@@ -983,10 +983,10 @@
     "copySuccess": "Skopiowano do schowka",
     "copyError": "Nie udało się skopiować do schowka",
     "copyToClipboard": "Kopiuj do schowka",
-    "includeSearchTerm": "Uwzględnij termin wyszukiwania",
     "addFieldToTable": "Dodaj pole do tabeli",
     "removeFieldFromTable": "Usuń pole z tabeli",
-    "excludeSearchTerm": "Wyklucz termin wyszukiwania",
+    "include": "Uwzględnij",
+    "exclude": "Wyklucz",
     "noOfRecords": "Liczba zdarzeń:",
     "attributes": "Atrybuty",
     "events": "Zdarzenia",
@@ -1444,6 +1444,7 @@
     "selectOrganization": "Proszę wybrać organizację"
   },
   "search": {
+    "valueTypesDiffer": "Typy różnią się w wybranych strumieniach, więc nie można filtrować według wartości",
     "queryFailed": "Zapytanie nie powiodło się",
     "unknownError": "Nieznany błąd",
     "selectedLabel": "wybrano",
@@ -1451,9 +1452,10 @@
     "clearSelection": "Wyczyść zaznaczenie",
     "includeModeHint": "Tryb uwzględniania (=)",
     "excludeModeHint": "Tryb wykluczania (≠)",
+    "groupFieldMatches": "{name} ({matched} z {total})",
     "fetchingValues": "Pobieranie wartości...",
     "noDataInRangeHint": "Brak danych w zakresie — wartości z aktywnego filtra",
-    "viewMoreValues": "Zobacz więcej wartości",
+    "loadingMoreValues": "Wczytywanie kolejnych…",
     "aiModeIconAlt": "Tryb AI",
     "firstPage": "Pierwsza strona",
     "lastPage": "Ostatnia strona",
@@ -1615,6 +1617,7 @@
     "savedViewsNoMatch": "Żaden zapisany widok nie pasuje do wyszukiwania",
     "savedViewApplied": "Obecnie zastosowany",
     "favoriteViewNamed": "Dodaj {name} do ulubionych",
+    "unfavoriteViewNamed": "Usuń {name} z ulubionych",
     "deleteViewNamed": "Usuń {name}",
     "overwriteSavedViewNamed": "Zastąp {name} bieżącym zapytaniem",
     "searchSavedFunction": "Szukaj",
@@ -1664,6 +1667,8 @@
     "enableSqlModeOrSelectSingleStream": "Włącz tryb SQL, aby użyć timechart",
     "drillDown": "Drążenie danych",
     "drillDownUnavailableInSqlMode": "Drążenie danych nie jest dostępne w trybie SQL",
+    "drillDownSqlModeDescription": "Drill down porównuje wartości wymiarów w zdarzeniach wyszukiwania. Wyłącz tryb SQL, aby z niego korzystać; zapytanie SQL zostanie wyczyszczone.",
+    "drillDownTurnOffSqlMode": "Wyłącz tryb SQL",
     "drillDownRunTitle": "Uruchom zapytanie, aby rozpocząć drążenie szczegółów",
     "drillDownRunDescription": "Drążenie szczegółów porównuje wartości wymiarów w zdarzeniach z Twojego wyszukiwania. Uruchom zapytanie, aby je wczytać.",
     "patternsLogsOnly": "Wzorce są dostępne tylko dla strumieni logów",
@@ -1971,7 +1976,7 @@
     "startTimeGreaterThanEndTime": "Czas rozpoczęcia nie może być większy niż czas zakończenia",
     "unknownErrorOccurred": "Wystąpił nieznany błąd",
     "aliasNotAllowed": "Alias '{alias}' jest niedozwolony.",
-    "commonGroupFields": "Wspólne pola grupowania",
+    "commonGroupFields": "Pola wspólne",
     "queryRangeHours": "{count} godzina | {count} godz.",
     "menuGroupAlerts": "Alerty",
     "runQueryPendingLabel": "Uruchom zapytanie, zmiany nie zostały jeszcze zastosowane",
@@ -6510,7 +6515,6 @@
     "deleteStreamAssociationConfirm": "Czy na pewno chcesz usunąć powiązanie strumienia?",
     "cancelConditionChangesConfirm": "Czy na pewno chcesz anulować zmiany warunków?",
     "cancelRoutingChangesConfirm": "Czy na pewno chcesz anulować zmiany routingu?",
-    "percentileMax": "Maks.",
     "invalidStartTime": "Wybrany czas rozpoczęcia jest nieprawidłowy. Wybierz prawidłowy czas.",
     "invalidEndTime": "Wybrany czas zakończenia jest nieprawidłowy. Wybierz prawidłowy czas.",
     "updatePipelineStateError": "Błąd podczas aktualizacji stanu potoku",
@@ -10436,11 +10440,15 @@
     }
   },
   "panel": {
+    "dragToAxis": "Przeciągnij na oś",
     "saveAndStay": "Zapisz i edytuj dalej",
     "addPivotShort": "+P",
     "addBreakdownShort": "+B",
     "addZAxisShort": "+Z",
     "addFilterShort": "+F",
+    "chipFullReason": "{target} jest pełne dla tego wykresu",
+    "chipUnusedReason": "{target} nie jest używane przez ten wykres",
+    "chipFilterVrlReason": "Pola funkcji VRL nie można filtrować przed uruchomieniem funkcji",
     "addLatitudeShort": "+Lat",
     "addLongitudeShort": "+Lng",
     "addWeightShort": "+W",
@@ -10539,11 +10547,47 @@
     "showChart": "Pokaż wykres",
     "dataViewEmpty": "Nie zwrócono żadnych wierszy",
     "dataViewCapped": "Wyświetlanie pierwszych {shown} z {total} wierszy",
+    "pointExplore": {
+      "viewLogs": "Wyświetl logi",
+      "viewTraces": "Wyświetl trace",
+      "viewMetrics": "Wyświetl metryki",
+      "slice": "{start}–{end}",
+      "wholeRange": "Cały zakres {start}–{end}",
+      "detail": "{slice} · {filters}",
+      "withNote": "{detail} · {note}",
+      "seriesNotFiltered": "serie nieprzefiltrowane",
+      "panelFilterNotApplied": "filtr panelu nie został zastosowany",
+      "tracesForService": "Trace dla usługi {service} · {slice}",
+      "metricsForService": "Metryki dla usługi {service} · {slice}",
+      "findingService": "Wyszukiwanie usługi dla tego punktu…"
+    },
+    "traceExplorer": {
+      "title": "Eksplorator trace",
+      "filter": "Filtr",
+      "openInTraces": "Otwórz w Trace",
+      "noTraces": "Brak trace w tym przedziale",
+      "pageRange": "{from}–{to}",
+      "prevTrace": "Poprzedni trace",
+      "nextTrace": "Następny trace"
+    },
+    "metricsExplorer": {
+      "title": "Eksplorator metryk",
+      "openInMetrics": "Otwórz w Metrykach",
+      "openSample": "Otwórz próbkę",
+      "prevSample": "Poprzednia próbka",
+      "nextSample": "Następna próbka",
+      "noSamples": "Brak próbek pasujących do tego filtra"
+    },
     "logExplorer": {
       "title": "Eksplorator logów",
       "openInLogs": "Otwórz w logach",
       "invalidParams": "Nieprawidłowe parametry przejścia do szczegółów",
       "noEvents": "Brak zdarzeń pasujących do tego filtra",
+      "pagerCounting": "{start}-{end} z …",
+      "pagerRange": "{start}-{end}",
+      "pagerEmptyPage": "Brak wyników na tej stronie",
+      "searchFailed": "Wyszukiwanie nie powiodło się",
+      "queryFailed": "Nie udało się uruchomić zapytania.",
       "filterHint": "Kliknij, aby przeglądać powiązane logi",
       "timestamp": "Znacznik czasu",
       "queryMode": "SQL",
@@ -10592,12 +10636,7 @@
         "contextHint": "Zdarzenia w pobliżu tego znacznika czasu",
         "contextTooltip": "Inne zdarzenia z tego strumienia w ciągu 3 minut przed i po tym zdarzeniu — pokazują, co jeszcze działo się w tym samym czasie.",
         "contextEmpty": "Nie znaleziono otaczających zdarzeń"
-      },
-      "pagerCounting": "{start}-{end} z …",
-      "pagerRange": "{start}-{end}",
-      "pagerEmptyPage": "Brak wyników na tej stronie",
-      "searchFailed": "Wyszukiwanie nie powiodło się",
-      "queryFailed": "Nie udało się uruchomić zapytania."
+      }
     },
     "addJoin": "Dodaj złączenie",
     "removeJoin": "Usuń złączenie",
@@ -10625,38 +10664,7 @@
     "wellSubgroup": "Podgrupa",
     "wellSize": "Rozmiar",
     "wellCategory": "Kategoria",
-    "value": "Wartość",
-    "pointExplore": {
-      "viewLogs": "Wyświetl logi",
-      "viewTraces": "Wyświetl trace",
-      "viewMetrics": "Wyświetl metryki",
-      "slice": "{start}–{end}",
-      "wholeRange": "Cały zakres {start}–{end}",
-      "detail": "{slice} · {filters}",
-      "withNote": "{detail} · {note}",
-      "seriesNotFiltered": "serie nieprzefiltrowane",
-      "panelFilterNotApplied": "filtr panelu nie został zastosowany",
-      "tracesForService": "Trace dla usługi {service} · {slice}",
-      "metricsForService": "Metryki dla usługi {service} · {slice}",
-      "findingService": "Wyszukiwanie usługi dla tego punktu…"
-    },
-    "traceExplorer": {
-      "title": "Eksplorator trace",
-      "filter": "Filtr",
-      "openInTraces": "Otwórz w Trace",
-      "noTraces": "Brak trace w tym przedziale",
-      "pageRange": "{from}–{to}",
-      "prevTrace": "Poprzedni trace",
-      "nextTrace": "Następny trace"
-    },
-    "metricsExplorer": {
-      "title": "Eksplorator metryk",
-      "openInMetrics": "Otwórz w Metrykach",
-      "openSample": "Otwórz próbkę",
-      "prevSample": "Poprzednia próbka",
-      "nextSample": "Następna próbka",
-      "noSamples": "Brak próbek pasujących do tego filtra"
-    }
+    "value": "Wartość"
   },
   "home": {
     "alertsOverviewSection": "Sekcja przeglądu alertów",
@@ -15507,6 +15515,17 @@
       "partialTitle": "Monitoring {title} jest skonfigurowany, nie utworzono {count} elementu | Monitoring {title} jest skonfigurowany, nie utworzono {count} elementów",
       "partialNote": "Reszta jest gotowa. Ponów próbę dla elementu poniżej lub ponów je wszystkie.",
       "partialSubtitle": "Utworzono {made} z {total} · nie utworzono: {failed}"
+    },
+    "offer": {
+      "title": "Pakiety startowe dla Twoich danych",
+      "fitCount": "{count} pasuje do Twoich strumieni | {count} pasują do Twoich strumieni",
+      "packsFit": "{packs} pasuje do Twoich danych | {packs} pasują do Twoich danych",
+      "totalItems": "{count} pulpit, alert lub zapisany widok łącznie | {count} pulpitów, alertów i zapisanych widoków łącznie",
+      "askWhichFit": "Zapytaj, które pasują najlepiej",
+      "checking": "Sprawdzanie Twoich danych pod kątem pakietów startowych…",
+      "readyWhenYouAre": "Gotowe, kiedy tylko chcesz",
+      "question": "Które pakiety startowe pasują do moich danych i co utworzy każdy z nich?",
+      "chipShort": "Pakiety startowe"
     }
   },
   "alert_library": {
@@ -24678,6 +24697,8 @@
       "recordsPerPage": "Rekordy na stronę"
     },
     "select": {
+      "addToSelection": "Dodaj do zaznaczenia",
+      "removeFromSelection": "Usuń z zaznaczenia",
       "more": "więcej",
       "clearSelection": "Wyczyść zaznaczenie",
       "toggleAllOptions": "Przełącz wszystkie opcje",
@@ -25453,6 +25474,8 @@
       "endpointUrlCopied": "Skopiowano adres URL punktu końcowego"
     },
     "views": {
+      "shortUrlInvalid": "Ten link jest nieprawidłowy lub wygasł",
+      "shortUrlFailed": "Nie udało się otworzyć tego linku",
       "youAreNotAuthorizedToManage": "Nie masz uprawnień do zarządzania licencją.",
       "copiedToClipboard": "Skopiowano do schowka.",
       "errorWhilePullingDestinations": "Błąd podczas pobierania miejsc docelowych.",

@@ -983,10 +983,10 @@
     "copySuccess": "Đã sao chép vào bộ nhớ tạm",
     "copyError": "Không thể sao chép vào bộ nhớ tạm",
     "copyToClipboard": "Sao chép vào bộ nhớ tạm",
-    "includeSearchTerm": "Bao gồm từ khóa tìm kiếm",
     "addFieldToTable": "Thêm trường vào bảng",
     "removeFieldFromTable": "Xóa trường khỏi bảng",
-    "excludeSearchTerm": "Loại trừ từ khóa tìm kiếm",
+    "include": "Bao gồm",
+    "exclude": "Loại trừ",
     "noOfRecords": "Số lượng sự kiện:",
     "attributes": "Thuộc tính",
     "events": "Sự kiện",
@@ -1444,6 +1444,7 @@
     "selectOrganization": "Vui lòng chọn tổ chức"
   },
   "search": {
+    "valueTypesDiffer": "Kiểu dữ liệu khác nhau giữa các luồng đã chọn nên không thể lọc theo giá trị",
     "queryFailed": "Truy vấn thất bại",
     "unknownError": "Lỗi không xác định",
     "selectedLabel": "đã chọn",
@@ -1451,9 +1452,10 @@
     "clearSelection": "Xóa lựa chọn",
     "includeModeHint": "Chế độ bao gồm (=)",
     "excludeModeHint": "Chế độ loại trừ (≠)",
+    "groupFieldMatches": "{name} ({matched} trên {total})",
     "fetchingValues": "Đang lấy giá trị...",
     "noDataInRangeHint": "Không có dữ liệu trong phạm vi — giá trị từ bộ lọc đang hoạt động",
-    "viewMoreValues": "Xem thêm giá trị",
+    "loadingMoreValues": "Đang tải thêm…",
     "aiModeIconAlt": "Chế độ AI",
     "firstPage": "Trang đầu",
     "lastPage": "Trang cuối",
@@ -1615,6 +1617,7 @@
     "savedViewsNoMatch": "Không có chế độ xem đã lưu nào khớp với tìm kiếm",
     "savedViewApplied": "Đang được áp dụng",
     "favoriteViewNamed": "Thêm {name} vào mục yêu thích",
+    "unfavoriteViewNamed": "Bỏ yêu thích {name}",
     "deleteViewNamed": "Xóa {name}",
     "overwriteSavedViewNamed": "Ghi đè {name} bằng truy vấn hiện tại",
     "searchSavedFunction": "Tìm kiếm",
@@ -1664,6 +1667,8 @@
     "enableSqlModeOrSelectSingleStream": "Vui lòng bật chế độ SQL để sử dụng biểu đồ thời gian",
     "drillDown": "Đi sâu",
     "drillDownUnavailableInSqlMode": "Không thể đi sâu ở chế độ SQL",
+    "drillDownSqlModeDescription": "Drill down so sánh giá trị của các chiều trên các sự kiện trong tìm kiếm của bạn. Tắt chế độ SQL để sử dụng tính năng này; truy vấn SQL sẽ bị xóa.",
+    "drillDownTurnOffSqlMode": "Tắt chế độ SQL",
     "drillDownRunTitle": "Chạy truy vấn để bắt đầu Drill down",
     "drillDownRunDescription": "Drill down so sánh các giá trị chiều trên các sự kiện trong tìm kiếm của bạn. Hãy chạy truy vấn để tải chúng.",
     "patternsLogsOnly": "Pattern chỉ khả dụng cho các stream nhật ký",
@@ -1971,7 +1976,7 @@
     "startTimeGreaterThanEndTime": "Thời gian bắt đầu không thể lớn hơn thời gian kết thúc",
     "unknownErrorOccurred": "Đã xảy ra lỗi không xác định",
     "aliasNotAllowed": "Bí danh '{alias}' không được phép.",
-    "commonGroupFields": "Các trường nhóm chung",
+    "commonGroupFields": "Các trường chung",
     "queryRangeHours": "{count} giờ | {count} giờ",
     "menuGroupAlerts": "Cảnh báo",
     "runQueryPendingLabel": "Chạy truy vấn, thay đổi chưa được áp dụng",
@@ -6510,7 +6515,6 @@
     "deleteStreamAssociationConfirm": "Bạn có chắc chắn muốn xóa liên kết stream không?",
     "cancelConditionChangesConfirm": "Bạn có chắc chắn muốn hủy các thay đổi điều kiện không?",
     "cancelRoutingChangesConfirm": "Bạn có chắc chắn muốn hủy các thay đổi định tuyến không?",
-    "percentileMax": "Tối đa",
     "invalidStartTime": "Thời gian bắt đầu đã chọn không hợp lệ. Vui lòng chọn thời gian hợp lệ.",
     "invalidEndTime": "Thời gian kết thúc đã chọn không hợp lệ. Vui lòng chọn thời gian hợp lệ.",
     "updatePipelineStateError": "Lỗi khi cập nhật trạng thái pipeline",
@@ -10436,11 +10440,15 @@
     }
   },
   "panel": {
+    "dragToAxis": "Kéo vào một trục",
     "saveAndStay": "Lưu và tiếp tục chỉnh sửa",
     "addPivotShort": "+P",
     "addBreakdownShort": "+B",
     "addZAxisShort": "+Z",
     "addFilterShort": "+F",
+    "chipFullReason": "{target} đã đầy cho biểu đồ này",
+    "chipUnusedReason": "Biểu đồ này không dùng {target}",
+    "chipFilterVrlReason": "Không thể lọc trường hàm VRL trước khi hàm chạy",
     "addLatitudeShort": "+Lat",
     "addLongitudeShort": "+Lng",
     "addWeightShort": "+W",
@@ -10539,11 +10547,47 @@
     "showChart": "Hiển thị biểu đồ",
     "dataViewEmpty": "Không có hàng nào được trả về",
     "dataViewCapped": "Đang hiển thị {shown} hàng đầu tiên trong số {total} hàng",
+    "pointExplore": {
+      "viewLogs": "Xem nhật ký",
+      "viewTraces": "Xem trace",
+      "viewMetrics": "Xem chỉ số",
+      "slice": "{start}–{end}",
+      "wholeRange": "Toàn bộ khoảng {start}–{end}",
+      "detail": "{slice} · {filters}",
+      "withNote": "{detail} · {note}",
+      "seriesNotFiltered": "chuỗi không được lọc",
+      "panelFilterNotApplied": "bộ lọc panel không được áp dụng",
+      "tracesForService": "Trace cho dịch vụ {service} · {slice}",
+      "metricsForService": "Chỉ số cho dịch vụ {service} · {slice}",
+      "findingService": "Đang tìm dịch vụ cho điểm này…"
+    },
+    "traceExplorer": {
+      "title": "Trình khám phá trace",
+      "filter": "Bộ lọc",
+      "openInTraces": "Mở trong Trace",
+      "noTraces": "Không có trace trong khoảng này",
+      "pageRange": "{from}–{to}",
+      "prevTrace": "Trace trước",
+      "nextTrace": "Trace tiếp theo"
+    },
+    "metricsExplorer": {
+      "title": "Trình khám phá chỉ số",
+      "openInMetrics": "Mở trong Chỉ số",
+      "openSample": "Mở mẫu",
+      "prevSample": "Mẫu trước",
+      "nextSample": "Mẫu tiếp theo",
+      "noSamples": "Không có mẫu nào khớp với bộ lọc này"
+    },
     "logExplorer": {
       "title": "Trình khám phá nhật ký",
       "openInLogs": "Mở trong Nhật ký",
       "invalidParams": "Tham số drilldown không hợp lệ",
       "noEvents": "Không có sự kiện nào khớp với bộ lọc này",
+      "pagerCounting": "{start}-{end} trên …",
+      "pagerRange": "{start}-{end}",
+      "pagerEmptyPage": "Không có gì trên trang này",
+      "searchFailed": "Tìm kiếm thất bại",
+      "queryFailed": "Không thể chạy truy vấn",
       "filterHint": "Nhấp để khám phá nhật ký liên quan",
       "timestamp": "Dấu thời gian",
       "queryMode": "SQL",
@@ -10592,12 +10636,7 @@
         "contextHint": "Sự kiện gần dấu thời gian này",
         "contextTooltip": "Các sự kiện khác từ stream này trong 3 phút trước và sau sự kiện này — cho biết điều gì khác đang diễn ra tại cùng thời điểm.",
         "contextEmpty": "Không tìm thấy sự kiện xung quanh"
-      },
-      "pagerCounting": "{start}-{end} trên …",
-      "pagerRange": "{start}-{end}",
-      "pagerEmptyPage": "Không có gì trên trang này",
-      "searchFailed": "Tìm kiếm thất bại",
-      "queryFailed": "Không thể chạy truy vấn"
+      }
     },
     "addJoin": "Thêm kết nối",
     "removeJoin": "Xóa kết nối",
@@ -10625,38 +10664,7 @@
     "wellSubgroup": "Nhóm con",
     "wellSize": "Kích thước",
     "wellCategory": "Danh mục",
-    "value": "Giá trị",
-    "pointExplore": {
-      "viewLogs": "Xem nhật ký",
-      "viewTraces": "Xem trace",
-      "viewMetrics": "Xem chỉ số",
-      "slice": "{start}–{end}",
-      "wholeRange": "Toàn bộ khoảng {start}–{end}",
-      "detail": "{slice} · {filters}",
-      "withNote": "{detail} · {note}",
-      "seriesNotFiltered": "chuỗi không được lọc",
-      "panelFilterNotApplied": "bộ lọc panel không được áp dụng",
-      "tracesForService": "Trace cho dịch vụ {service} · {slice}",
-      "metricsForService": "Chỉ số cho dịch vụ {service} · {slice}",
-      "findingService": "Đang tìm dịch vụ cho điểm này…"
-    },
-    "traceExplorer": {
-      "title": "Trình khám phá trace",
-      "filter": "Bộ lọc",
-      "openInTraces": "Mở trong Trace",
-      "noTraces": "Không có trace trong khoảng này",
-      "pageRange": "{from}–{to}",
-      "prevTrace": "Trace trước",
-      "nextTrace": "Trace tiếp theo"
-    },
-    "metricsExplorer": {
-      "title": "Trình khám phá chỉ số",
-      "openInMetrics": "Mở trong Chỉ số",
-      "openSample": "Mở mẫu",
-      "prevSample": "Mẫu trước",
-      "nextSample": "Mẫu tiếp theo",
-      "noSamples": "Không có mẫu nào khớp với bộ lọc này"
-    }
+    "value": "Giá trị"
   },
   "home": {
     "alertsOverviewSection": "Phần tổng quan cảnh báo",
@@ -15507,6 +15515,17 @@
       "partialTitle": "Giám sát {title} đã được thiết lập, {count} mục chưa được tạo | Giám sát {title} đã được thiết lập, {count} mục chưa được tạo",
       "partialNote": "Phần còn lại đã sẵn sàng. Hãy thử lại một mục bên dưới, hoặc thử lại tất cả.",
       "partialSubtitle": "Đã tạo {made} trên {total} · {failed} chưa tạo"
+    },
+    "offer": {
+      "title": "Bộ khởi đầu cho dữ liệu của bạn",
+      "fitCount": "{count} phù hợp với stream của bạn | {count} phù hợp với stream của bạn",
+      "packsFit": "{packs} phù hợp với dữ liệu của bạn | {packs} phù hợp với dữ liệu của bạn",
+      "totalItems": "{count} bảng điều khiển, cảnh báo hoặc chế độ xem đã lưu tổng cộng | {count} bảng điều khiển, cảnh báo và chế độ xem đã lưu tổng cộng",
+      "askWhichFit": "Hỏi bộ nào phù hợp nhất",
+      "checking": "Đang kiểm tra dữ liệu của bạn để tìm bộ khởi đầu…",
+      "readyWhenYouAre": "Sẵn sàng khi bạn muốn",
+      "question": "Bộ khởi đầu nào phù hợp với dữ liệu của tôi và mỗi bộ sẽ tạo ra gì?",
+      "chipShort": "Bộ khởi đầu"
     }
   },
   "alert_library": {
@@ -24678,6 +24697,8 @@
       "recordsPerPage": "Số bản ghi mỗi trang"
     },
     "select": {
+      "addToSelection": "Thêm vào lựa chọn",
+      "removeFromSelection": "Xóa khỏi lựa chọn",
       "more": "thêm",
       "clearSelection": "Xóa lựa chọn",
       "toggleAllOptions": "Bật/tắt tất cả tùy chọn",
@@ -25453,6 +25474,8 @@
       "endpointUrlCopied": "Đã sao chép URL điểm cuối"
     },
     "views": {
+      "shortUrlInvalid": "Liên kết này không hợp lệ hoặc đã hết hạn",
+      "shortUrlFailed": "Không thể mở liên kết này",
       "youAreNotAuthorizedToManage": "Bạn không có quyền quản lý giấy phép.",
       "copiedToClipboard": "Đã sao chép vào bộ nhớ tạm",
       "errorWhilePullingDestinations": "Lỗi khi tải đích.",

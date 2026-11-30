@@ -983,10 +983,10 @@
     "copySuccess": "已複製到剪貼簿",
     "copyError": "複製到剪貼簿失敗",
     "copyToClipboard": "複製到剪貼簿",
-    "includeSearchTerm": "包含搜尋字詞",
     "addFieldToTable": "將欄位新增至表格",
     "removeFieldFromTable": "從表格中移除欄位",
-    "excludeSearchTerm": "排除搜尋字詞",
+    "include": "包含",
+    "exclude": "排除",
     "noOfRecords": "事件數量：",
     "attributes": "屬性",
     "events": "事件",
@@ -1444,6 +1444,7 @@
     "selectOrganization": "請選擇一個組織"
   },
   "search": {
+    "valueTypesDiffer": "所選資料流中的類型不同，因此無法依值篩選",
     "queryFailed": "查詢失敗",
     "unknownError": "未知錯誤",
     "selectedLabel": "已選擇",
@@ -1451,9 +1452,10 @@
     "clearSelection": "清除選擇",
     "includeModeHint": "包含模式 (=)",
     "excludeModeHint": "排除模式 (≠)",
+    "groupFieldMatches": "{name}（{matched}/{total}）",
     "fetchingValues": "正在取得值...",
     "noDataInRangeHint": "範圍內沒有資料 — 值來自作用中的篩選器",
-    "viewMoreValues": "檢視更多值",
+    "loadingMoreValues": "正在載入更多…",
     "aiModeIconAlt": "AI 模式",
     "firstPage": "第一頁",
     "lastPage": "最後一頁",
@@ -1615,6 +1617,7 @@
     "savedViewsNoMatch": "沒有符合搜尋的已儲存檢視",
     "savedViewApplied": "目前已套用",
     "favoriteViewNamed": "將 {name} 加入收藏",
+    "unfavoriteViewNamed": "取消收藏 {name}",
     "deleteViewNamed": "刪除 {name}",
     "overwriteSavedViewNamed": "以目前查詢覆蓋 {name}",
     "searchSavedFunction": "搜尋",
@@ -1664,6 +1667,8 @@
     "enableSqlModeOrSelectSingleStream": "請啟用 SQL 模式以使用時間圖表",
     "drillDown": "向下鑽研",
     "drillDownUnavailableInSqlMode": "SQL 模式下無法使用向下鑽研",
+    "drillDownSqlModeDescription": "下鑽會比較您搜尋事件中的維度值。請關閉 SQL 模式以使用此功能；SQL 查詢將被清除。",
+    "drillDownTurnOffSqlMode": "關閉 SQL 模式",
     "drillDownRunTitle": "執行查詢以開始下鑽",
     "drillDownRunDescription": "下鑽會比較搜尋事件中的維度值。執行查詢以載入這些值。",
     "patternsLogsOnly": "模式僅適用於日誌串流",
@@ -1971,7 +1976,7 @@
     "startTimeGreaterThanEndTime": "開始時間不能晚於結束時間",
     "unknownErrorOccurred": "發生未知錯誤",
     "aliasNotAllowed": "不允許使用別名 '{alias}'。",
-    "commonGroupFields": "通用群組欄位",
+    "commonGroupFields": "常用欄位",
     "queryRangeHours": "{count} 小時 | {count} 小時",
     "menuGroupAlerts": "警示",
     "runQueryPendingLabel": "執行查詢，變更尚未套用",
@@ -6510,7 +6515,6 @@
     "deleteStreamAssociationConfirm": "您確定要刪除串流關聯嗎？",
     "cancelConditionChangesConfirm": "您確定要取消條件變更嗎？",
     "cancelRoutingChangesConfirm": "您確定要取消路由變更嗎？",
-    "percentileMax": "最大值",
     "invalidStartTime": "所選的開始時間無效。請選擇有效的時間。",
     "invalidEndTime": "所選的結束時間無效。請選擇有效的時間。",
     "updatePipelineStateError": "更新管線狀態時發生錯誤",
@@ -10431,11 +10435,15 @@
     }
   },
   "panel": {
+    "dragToAxis": "拖曳至座標軸",
     "saveAndStay": "儲存並繼續編輯",
     "addPivotShort": "+P",
     "addBreakdownShort": "+B",
     "addZAxisShort": "+Z",
     "addFilterShort": "+F",
+    "chipFullReason": "{target} 在此圖表中已滿",
+    "chipUnusedReason": "此圖表不使用 {target}",
+    "chipFilterVrlReason": "在函式執行之前無法篩選 VRL 函式欄位",
     "addLatitudeShort": "+緯度",
     "addLongitudeShort": "+經度",
     "addWeightShort": "+W",
@@ -10534,11 +10542,47 @@
     "showChart": "顯示圖表",
     "dataViewEmpty": "未傳回任何資料列",
     "dataViewCapped": "顯示 {total} 列中的前 {shown} 列",
+    "pointExplore": {
+      "viewLogs": "檢視日誌",
+      "viewTraces": "檢視追蹤",
+      "viewMetrics": "檢視指標",
+      "slice": "{start}–{end}",
+      "wholeRange": "完整範圍 {start}–{end}",
+      "detail": "{slice} · {filters}",
+      "withNote": "{detail} · {note}",
+      "seriesNotFiltered": "系列未套用篩選",
+      "panelFilterNotApplied": "未套用面板篩選",
+      "tracesForService": "服務 {service} 的追蹤 · {slice}",
+      "metricsForService": "服務 {service} 的指標 · {slice}",
+      "findingService": "正在尋找此資料點所屬的服務…"
+    },
+    "traceExplorer": {
+      "title": "追蹤探索器",
+      "filter": "篩選",
+      "openInTraces": "在追蹤中開啟",
+      "noTraces": "此區段內沒有追蹤",
+      "pageRange": "{from}–{to}",
+      "prevTrace": "上一筆追蹤",
+      "nextTrace": "下一筆追蹤"
+    },
+    "metricsExplorer": {
+      "title": "指標探索器",
+      "openInMetrics": "在指標中開啟",
+      "openSample": "開啟樣本",
+      "prevSample": "上一個樣本",
+      "nextSample": "下一個樣本",
+      "noSamples": "沒有符合此篩選條件的樣本"
+    },
     "logExplorer": {
       "title": "日誌瀏覽器",
       "openInLogs": "在日誌中開啟",
       "invalidParams": "無效的向下鑽取參數",
       "noEvents": "沒有事件符合此篩選條件",
+      "pagerCounting": "{start}-{end}，共 …",
+      "pagerRange": "{start}-{end}",
+      "pagerEmptyPage": "此頁沒有內容",
+      "searchFailed": "搜尋失敗",
+      "queryFailed": "查詢無法執行",
       "filterHint": "按一下以探索相關日誌",
       "timestamp": "時間戳記",
       "queryMode": "SQL",
@@ -10587,12 +10631,7 @@
         "contextHint": "此時間戳記附近的事件",
         "contextTooltip": "此資料流中，此事件前後 3 分鐘內的其他事件 — 顯示同一時間點還發生了什麼事。",
         "contextEmpty": "找不到周圍事件"
-      },
-      "pagerCounting": "{start}-{end}，共 …",
-      "pagerRange": "{start}-{end}",
-      "pagerEmptyPage": "此頁沒有內容",
-      "searchFailed": "搜尋失敗",
-      "queryFailed": "查詢無法執行"
+      }
     },
     "addJoin": "新增 Join",
     "removeJoin": "移除 Join",
@@ -10620,38 +10659,7 @@
     "wellSubgroup": "子分組",
     "wellSize": "大小",
     "wellCategory": "類別",
-    "value": "值",
-    "pointExplore": {
-      "viewLogs": "檢視日誌",
-      "viewTraces": "檢視追蹤",
-      "viewMetrics": "檢視指標",
-      "slice": "{start}–{end}",
-      "wholeRange": "完整範圍 {start}–{end}",
-      "detail": "{slice} · {filters}",
-      "withNote": "{detail} · {note}",
-      "seriesNotFiltered": "系列未套用篩選",
-      "panelFilterNotApplied": "未套用面板篩選",
-      "tracesForService": "服務 {service} 的追蹤 · {slice}",
-      "metricsForService": "服務 {service} 的指標 · {slice}",
-      "findingService": "正在尋找此資料點所屬的服務…"
-    },
-    "traceExplorer": {
-      "title": "追蹤探索器",
-      "filter": "篩選",
-      "openInTraces": "在追蹤中開啟",
-      "noTraces": "此區段內沒有追蹤",
-      "pageRange": "{from}–{to}",
-      "prevTrace": "上一筆追蹤",
-      "nextTrace": "下一筆追蹤"
-    },
-    "metricsExplorer": {
-      "title": "指標探索器",
-      "openInMetrics": "在指標中開啟",
-      "openSample": "開啟樣本",
-      "prevSample": "上一個樣本",
-      "nextSample": "下一個樣本",
-      "noSamples": "沒有符合此篩選條件的樣本"
-    }
+    "value": "值"
   },
   "home": {
     "alertsOverviewSection": "警示概覽區段",
@@ -15502,6 +15510,17 @@
       "partialTitle": "{title} 監控已設定完成，有 {count} 個項目未建立 | {title} 監控已設定完成，有 {count} 個項目未建立",
       "partialNote": "其餘項目已就緒。請在下方重試單一項目，或全部重試。",
       "partialSubtitle": "已建立 {made}／{total} · {failed} 未建立"
+    },
+    "offer": {
+      "title": "為您的數據提供的入門套件",
+      "fitCount": "{count} 個符合您的串流 | {count} 個符合您的串流",
+      "packsFit": "{packs} 個符合您的數據 | {packs} 個符合您的數據",
+      "totalItems": "總計 {count} 個儀表板、警示或已儲存檢視 | 總計 {count} 個儀表板、警示和已儲存檢視",
+      "askWhichFit": "詢問哪些最適合",
+      "checking": "正在檢查您的數據以尋找入門套件…",
+      "readyWhenYouAre": "您準備好時即可開始",
+      "question": "哪些入門套件適合我的數據，而每個套件會建立什麼？",
+      "chipShort": "入門套件"
     }
   },
   "alert_library": {
@@ -24673,6 +24692,8 @@
       "recordsPerPage": "每頁記錄數"
     },
     "select": {
+      "addToSelection": "加入選取",
+      "removeFromSelection": "從選取中移除",
       "more": "更多",
       "clearSelection": "清除選取",
       "toggleAllOptions": "切換所有選項",
@@ -25448,6 +25469,8 @@
       "endpointUrlCopied": "端點 URL 已複製"
     },
     "views": {
+      "shortUrlInvalid": "此連結無效或已過期",
+      "shortUrlFailed": "無法開啟此連結",
       "youAreNotAuthorizedToManage": "您無權管理授權。",
       "copiedToClipboard": "已複製到剪貼簿。",
       "errorWhilePullingDestinations": "取得目標時發生錯誤。",
