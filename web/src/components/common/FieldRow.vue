@@ -44,7 +44,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <template v-if="field.name !== timestampColumn" #actions>
       <OButton
         :aria-label="t('common.addFilter')"
-        v-if="field.isSchemaField && field.name != timestampColumn"
+        v-if="field.isSchemaField && showFilterIcon && field.name != timestampColumn"
         variant="ghost-neutral"
         size="icon"
         :data-test="`log-search-index-list-filter-${field.name}-field-btn`"
@@ -126,6 +126,7 @@ interface Props {
   showVisibilityToggle?: boolean;
   showFtsFieldValues?: boolean;
   showGroupBy?: boolean;
+  showFilterIcon?: boolean;
   grouped?: boolean;
 }
 
@@ -133,6 +134,7 @@ const props = withDefaults(defineProps<Props>(), {
   showVisibilityToggle: true,
   showFtsFieldValues: false,
   showGroupBy: false,
+  showFilterIcon: true,
   grouped: false,
 });
 

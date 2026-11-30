@@ -26,6 +26,11 @@ export class DateTimePickerPage {
 
         // Picker panel — an id, not a data-test, in the component source.
         this.panel = page.locator('#date-time-menu');
+        // Reka popover content around the panel; its FocusScope gives it tabindex=-1.
+        this.panelContent = page.locator('[data-o-popover-content]', { has: this.panel });
+        // The `t` shortcut opens only a mounted, visible picker root carrying this attribute.
+        this.shortcutTargetRoot = page.locator('[data-date-time-shortcut]').first();
+        this.tooltipBubbles = page.locator('[data-test="o-tooltip-content"]');
 
         // Tab pair — absent when the host passes `disable-relative`.
         this.relativeTab = page.locator('[data-test="date-time-relative-tab"]');
@@ -122,12 +127,21 @@ export class DateTimePickerPage {
         await expect(this.panel).toBeVisible();
     }
 
+    async pressPickerShortcut() {
+        await expect(this.shortcutTargetRoot).toBeVisible();
+        await this.page.keyboard.press('t');
+    }
+
     async expectPickerClosed() {
         await expect(this.panel).toBeHidden();
     }
 
     /** Closes the panel without applying — Escape leaves any pending selection uncommitted. */
     async closePickerWithEscape() {
+        // Reka's Escape closes only the topmost layer, so an open control tooltip would swallow it.
+        await this.panelContent.hover({ position: { x: 6, y: 6 } });
+        await this.panelContent.focus();
+        await expect(this.tooltipBubbles).toHaveCount(0);
         await this.page.keyboard.press('Escape');
         await expect(this.panel).toBeHidden();
     }

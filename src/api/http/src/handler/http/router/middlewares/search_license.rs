@@ -63,7 +63,9 @@ fn refusal_for(
     if org_id == META_ORG_ID {
         return None;
     }
-    gate(org_id, None).err().map(MetaHttpResponse::search_refused)
+    gate(org_id, None)
+        .err()
+        .map(MetaHttpResponse::search_refused)
 }
 
 #[cfg(test)]
@@ -93,10 +95,12 @@ mod tests {
     }
 
     fn usage_blocked(_: &str, _: Option<(&str, StreamType)>) -> Result<(), Error> {
-        Err(Error::ErrorCode(infra::errors::ErrorCodes::ContractUsageLimitExceeded {
-            meters: "ingestion".to_string(),
-            until: 1_793_577_600_000_000,
-        }))
+        Err(Error::ErrorCode(
+            infra::errors::ErrorCodes::ContractUsageLimitExceeded {
+                meters: "ingestion".to_string(),
+                until: 1_793_577_600_000_000,
+            },
+        ))
     }
 
     #[tokio::test]
@@ -104,8 +108,7 @@ mod tests {
         let refused = refusal_for("acme", usage_blocked).unwrap();
         assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(refused.headers().get("X-Error-Message").unwrap(), "40003");
-        let json: serde_json::Value =
-            serde_json::from_slice(&body_bytes(refused).await).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body_bytes(refused).await).unwrap();
         assert_eq!(json["code"], 40003);
         assert_eq!(json["error_detail"], "ingestion");
         assert_eq!(

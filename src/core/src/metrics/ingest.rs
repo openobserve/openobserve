@@ -19,7 +19,7 @@ use std::{
     time::Instant,
 };
 
-#[cfg(feature = "vectorscan")]
+#[cfg(feature = "enterprise")]
 use config::TIMESTAMP_COL_NAME;
 use config::{
     get_config,
@@ -307,7 +307,7 @@ pub(super) async fn resolve_batch_schema<T>(
 }
 
 /// Redacts one stream's records; callers must run this before the series hash is computed.
-#[cfg(feature = "vectorscan")]
+#[cfg(feature = "enterprise")]
 pub(super) async fn apply_redaction<T>(
     org_id: &str,
     stream_name: &str,
@@ -506,7 +506,7 @@ pub(super) async fn write_streams(
         let fns_length: usize = stream_pipelines.get(&stream_name).map_or(0, |pipelines| {
             pipelines.iter().map(|exec_pl| exec_pl.num_of_func()).sum()
         });
-        req_stats.response_time = start.elapsed().as_secs_f64();
+        req_stats.response_time = start.elapsed().as_secs_f64() * 1000.0;
         let email_str = user.to_email();
         req_stats.user_email = if email_str.is_empty() {
             None
@@ -621,7 +621,7 @@ fn check_columns_per_record(
 ) -> Result<()> {
     let limit = get_config().limit.req_cols_per_record_limit;
     for record in records {
-        check_record_columns_limit(org_id, StreamType::Metrics, stream_name, record, limit)?;
+        check_record_columns_limit(org_id, StreamType::Metrics, stream_name, record, limit, &[])?;
     }
     Ok(())
 }
@@ -728,6 +728,7 @@ mod tests {
         TIMESTAMP_COL_NAME,
         meta::promql::{HASH_LABEL, NAME_LABEL, VALUE_LABEL},
     };
+    use datafusion::arrow::datatypes::Field;
 
     use super::*;
     use crate::ingestion::get_write_partition_key;
@@ -741,7 +742,6 @@ mod tests {
     }
 
     fn value_schema(value_type: Option<DataType>) -> SchemaCache {
-        use datafusion::arrow::datatypes::Field;
         let mut fields = vec![Field::new(NAME_LABEL, DataType::Utf8, true)];
         if let Some(value_type) = value_type {
             fields.push(Field::new(VALUE_LABEL, value_type, true));

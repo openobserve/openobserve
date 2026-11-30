@@ -26,6 +26,8 @@ pub mod auth;
 pub mod authz;
 #[cfg(feature = "enterprise")]
 pub mod autoobserve;
+#[cfg(feature = "enterprise")]
+pub mod autoresolve;
 #[cfg(any(feature = "enterprise", test))]
 pub mod background_access;
 pub mod bootstrap;
@@ -70,6 +72,7 @@ pub mod providers;
 pub mod public_dashboards;
 #[cfg(feature = "enterprise")]
 pub mod ratelimit;
+pub mod resources;
 pub mod rum_pa;
 pub mod sample_data;
 #[cfg(feature = "enterprise")]

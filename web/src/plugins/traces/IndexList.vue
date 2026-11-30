@@ -17,8 +17,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div class="index-menu bg-surface-panel! flex w-full flex-col py-1.5!">
     <!-- Stream selector sits on the same page-edge rail inset as the field list below it. -->
-    <div class="px-page-edge">
+    <div class="px-page-edge flex items-center gap-1.5">
       <OSelect
+        class="min-w-0 flex-1"
         :aria-label="t('search.selectStream')"
         data-test="log-search-index-list-select-stream"
         :model-value="searchObj.data.stream.selectedStream?.value ?? null"
@@ -36,6 +37,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <div class="p-2">{{ t("search.noResult") }}</div>
         </template>
       </OSelect>
+      <OTag
+        v-if="assistantSet.has('stream')"
+        variant="primary-soft"
+        size="sm"
+        :icon="assistantGlyph.assistant"
+        :label="t('traces.assistantSet.label')"
+        role="note"
+        :aria-label="
+          t('traces.assistantSet.name', { field: t('traces.assistantSet.field.stream') })
+        "
+        class="shrink-0"
+        data-test="traces-assistant-set-stream"
+      />
     </div>
     <div
       class="index-table h-[calc(100%-2rem)]! w-full"
@@ -77,6 +91,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :show-quick-mode="false"
             :show-visibility-toggle="row.enableVisibility"
             :show-group-by="groupByOffered(row)"
+            :show-filter-icon="!searchObj.meta.sqlMode"
             :grouped="groupByOffered(row) && searchObj.meta.groupBy === row.name"
             @add-to-filter="addToFilter(`${row.name}=''`)"
             @toggle-field="toggleField"
@@ -219,7 +234,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { defineComponent, ref, computed, watch, defineAsyncComponent } from "vue";
+import { defineComponent, ref, computed, watch, defineAsyncComponent, type PropType } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
@@ -234,15 +249,18 @@ import FieldRow from "@/components/common/FieldRow.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
+import OTag from "@/lib/core/Badge/OTag.vue";
+import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
+import type { AssistantSetField } from "@/composables/assistant/pure";
 import type { SelectModelValue } from "@/lib/forms/Select/OSelect.types";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import useFieldValuesStream from "@/composables/useFieldValuesStream";
 import useDurationPercentiles from "@/composables/useDurationPercentiles";
-import { SPAN_KIND_MAP } from "@/utils/traces/constants";
+import { SPAN_KIND_LABEL_TO_KEY, SPAN_KIND_MAP } from "@/utils/traces/constants";
 import { resolveTracesFilter } from "@/utils/traces/resolveTracesFilter";
 import { activeScopePredicate, withScope } from "@/utils/traces/tracesScope";
-import { analyzeTracesSql } from "@/utils/traces/tracesSql";
+import { analyzeTracesSql, fieldValuesSource } from "@/utils/traces/tracesSql";
 import { logsUtils } from "@/composables/useLogs/logsUtils";
 import { escapeSingleQuotes } from "@/utils/queryUtils";
 import { removeConditions } from "@/utils/query/sqlFilterBuilder";
@@ -267,6 +285,7 @@ export default defineComponent({
     FieldRow,
     OButton,
     OSelect,
+    OTag,
     OSpinner,
     OIcon,
     GroupedFieldList: defineAsyncComponent(
@@ -277,7 +296,7 @@ export default defineComponent({
     ),
     FieldExpansion: defineAsyncComponent(() => import("@/components/common/FieldExpansion.vue")),
   },
-  emits: ["update:changeStream", "update:selectedFields", "group-by"],
+  emits: ["update:changeStream", "update:selectedFields", "assistant-set-cleared", "group-by"],
   props: {
     fieldList: {
       type: Array,
@@ -290,6 +309,11 @@ export default defineComponent({
     activeExcludeFieldValues: {
       type: Object as () => Record<string, string[]>,
       default: () => ({}),
+    },
+    /** Filters the assistant set when it opened the page; the stream shows a label until the user changes it. */
+    assistantSet: {
+      type: Object as PropType<Set<AssistantSetField>>,
+      default: () => new Set(),
     },
     /** The stream has a user-defined schema, so fields outside it are packed into the _all column. */
     storesExtraFieldsInAll: {
@@ -386,6 +410,7 @@ export default defineComponent({
       searchObj.data.query = "";
       searchObj.data.editorValue = "";
       searchObj.data.resultGrid.currentPage = 0;
+      if (props.assistantSet.has("stream")) emit("assistant-set-cleared", "stream");
       emit("update:changeStream");
     };
 
@@ -506,7 +531,8 @@ export default defineComponent({
       const analyzed = searchObj.meta.sqlMode
         ? analyzeTracesSql(searchObj.data.editorValue ?? "", tracesParser.value)
         : null;
-      const typed = analyzed?.join || analyzed?.withClause ? null : analyzed;
+      const typedInfo = analyzed?.join || analyzed?.withClause ? null : analyzed;
+      const typed = typedInfo ? fieldValuesSource(typedInfo) : null;
       // The whole editor value is the where clause — never split it on "|", the
       // split is quote-unaware and would truncate match_all('text | error').
       const whereClause = typed
@@ -515,7 +541,7 @@ export default defineComponent({
           ? ""
           : resolveTracesFilter(searchObj.data.editorValue, tracesParser.value, streamName);
 
-      let sql = `SELECT * FROM ${typed?.fromClause || `"${streamName}"`}`;
+      let sql = `SELECT * FROM ${typed?.from || `"${streamName}"`}`;
 
       // Added last, so neither the field's removal nor the span_kind rewrite touches it.
       const filteredWhere = withScope(
@@ -624,7 +650,12 @@ export default defineComponent({
       fetchFieldValuesData(fieldName, newFrom, fieldValuesCurrentKeyword.value[fieldName] ?? "");
     };
 
-    const handleAddSearchTerm = (fieldName: string, value: string, action: string) => {
+    const handleAddSearchTerm = (fieldName: string, label: string, action: string) => {
+      // Typed SQL is sent as written, so it needs the stored span_kind value, not the label.
+      const value =
+        searchObj.meta.sqlMode && fieldName === "span_kind"
+          ? (SPAN_KIND_LABEL_TO_KEY[label.toLowerCase()] ?? label)
+          : label;
       if (action === "include") {
         addSearchTerm(
           fieldName === "duration"
@@ -704,6 +735,7 @@ export default defineComponent({
       fnMarkerLabel,
       duration,
       onStreamChange,
+      assistantGlyph,
       showFtsFieldValues,
       normalizedFieldList,
       isFieldEditable,

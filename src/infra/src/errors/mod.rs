@@ -294,7 +294,10 @@ pub enum ErrorCodes {
     ContractFeatureNotEntitled(String),
     /// The org is over a contract usage limit: the comma-joined meters, blocked until `until`
     /// (epoch microseconds).
-    ContractUsageLimitExceeded { meters: String, until: i64 },
+    ContractUsageLimitExceeded {
+        meters: String,
+        until: i64,
+    },
 }
 
 impl From<config::meta::search::QueryOutOfRange> for Error {
@@ -729,7 +732,10 @@ mod tests {
         );
         match ErrorCodes::from_json(&err.to_json()).unwrap() {
             ErrorCodes::ContractUsageLimitExceeded { meters, until } => {
-                assert_eq!((meters.as_str(), until), ("ingestion, query", 1_793_577_600_000_000))
+                assert_eq!(
+                    (meters.as_str(), until),
+                    ("ingestion, query", 1_793_577_600_000_000)
+                )
             }
             other => panic!("round trip lost the variant: {other:?}"),
         }
@@ -737,7 +743,10 @@ mod tests {
         assert!(refusal.is_quota_refusal());
         assert_eq!(refusal.http_status(), 429);
         assert!(Error::TrialPeriodExpired.is_quota_refusal());
-        assert!(!Error::ErrorCode(ErrorCodes::ContractFeatureNotEntitled("x".into())).is_quota_refusal());
+        assert!(
+            !Error::ErrorCode(ErrorCodes::ContractFeatureNotEntitled("x".into()))
+                .is_quota_refusal()
+        );
     }
 
     #[test]
