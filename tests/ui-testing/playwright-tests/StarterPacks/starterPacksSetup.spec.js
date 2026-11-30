@@ -51,11 +51,8 @@ test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] 
 
   test('Hosts: setup creates the folder, dashboard and alerts, and the pack page opens each one', async ({ page, request }) => {
     await sp.ingestMetricsTracked(request, tracker, org, sp.hostRows());
-    await sp.ingestMetricsTracked(request, tracker, org, sp.k8sRows());
-    await sp.ingestLogs(request, org, 'k8s_events', sp.k8sEvents('k8s_events'));
-    tracker.streams(org, { name: 'k8s_events', type: 'logs' });
-    await sp.waitForStreams(request, org, 'metrics', ['system_cpu_time', 'kube_pod_status_phase']);
-    await sp.waitForStreams(request, org, 'logs', ['k8s_events']);
+    await sp.ingestK8sTracked(request, tracker, org);
+    await sp.waitForStreams(request, org, 'metrics', ['system_cpu_time']);
 
     const pm = new PageManager(page);
     const packs = pm.starterPacksPage;
@@ -88,6 +85,7 @@ test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] 
   });
 
   test('Kubernetes: setup creates folders, dashboard, alerts and the saved view, and the pack page opens', async ({ page, request }) => {
+    await sp.ingestK8sTracked(request, tracker, org);
     const pm = new PageManager(page);
     const packs = pm.starterPacksPage;
     expect(await packs.setUpPack(org, 'kubernetes', test.info())).toBe('ready');

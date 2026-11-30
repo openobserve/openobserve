@@ -166,6 +166,15 @@ async function ingestLogs(request, org, stream, rows) {
   if (r.status !== 200) throw new Error(`ingest logs into ${org}/${stream}: ${r.status} ${JSON.stringify(r.body).slice(0, 200)}`);
 }
 
+/** Seeds the Kubernetes metric and event streams, so a Kubernetes test does not rely on an earlier test's data. */
+async function ingestK8sTracked(request, tracker, org) {
+  await ingestMetricsTracked(request, tracker, org, k8sRows());
+  await ingestLogs(request, org, 'k8s_events', k8sEvents('k8s_events'));
+  tracker.streams(org, { name: 'k8s_events', type: 'logs' });
+  await waitForStreams(request, org, 'metrics', ['kube_pod_status_phase']);
+  await waitForStreams(request, org, 'logs', ['k8s_events']);
+}
+
 /** Polls until every named stream is listed, since the matcher reads the stream list. */
 async function waitForStreams(request, org, type, names, timeoutMs = 60_000) {
   const deadline = Date.now() + timeoutMs;
@@ -503,7 +512,7 @@ async function disposePackTracked(request, tracker, org, packId) {
 module.exports = {
   newSession, packSession, signIn, disposeRecord, disposePack, disposePackTracked, waitForRecord, waitForRecordTracked,
   base, MEMBER_PASSWORD, ROOT, runTag, call, createOrg, randomUUID,
-  hostRows, k8sRows, k8sEvents, plainLogs, metric, minuteSteps, ingestMetrics, ingestMetricsTracked, ingestLogs, waitForStreams, waitForStreamStats, NO_STREAM_STATS,
+  hostRows, k8sRows, k8sEvents, plainLogs, metric, minuteSteps, ingestMetrics, ingestMetricsTracked, ingestK8sTracked, ingestLogs, waitForStreams, waitForStreamStats, NO_STREAM_STATS,
   createUser, createMember, createRole, fetchLibraryAlerts, precreatePackAlerts, listAlertFolderIds,
   recordKey, kvKeys, kvGet, kvPut, kvDelete, packRecords,
   dashboardIdOf, getAlert, getDashboard, getSavedView, listAlerts, listDashboards, itemStatuses,
