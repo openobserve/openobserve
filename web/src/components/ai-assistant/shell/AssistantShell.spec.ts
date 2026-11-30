@@ -381,6 +381,14 @@ describe("AssistantShell states", () => {
     const { wrapper, store } = setup({ placement: "docked" });
     expect(root(wrapper).attributes("data-state")).toBe("empty");
     expect(wrapper.findAll('[data-test="ai-memory-panel-btn"]')).toHaveLength(1);
+    expect(wrapper.find('[data-test="ai-memory-panel-btn"]').classes()).toEqual(
+      expect.arrayContaining([
+        "max-md:min-h-11",
+        "max-md:min-w-11",
+        "pointer-coarse:min-h-11",
+        "pointer-coarse:min-w-11",
+      ]),
+    );
     const sid = store.createSession({
       origin: { entryKind: "header_button", objectKind: "none", container: "docked" },
     });

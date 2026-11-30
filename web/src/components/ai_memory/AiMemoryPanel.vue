@@ -25,6 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :variant="triggerVariant"
         :size="triggerSize"
         data-test="ai-memory-panel-btn"
+        class="max-md:min-h-11 max-md:min-w-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
         :aria-label="t('aiMemory.header')"
       >
         <OIcon name="psychology" size="sm" />
