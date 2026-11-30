@@ -666,8 +666,12 @@ function handleRowClickSingleSelect(rekaStringValue: string) {
 function handleItemClickCapture(event: MouseEvent, rekaStringValue: string) {
   if (!props.rowClickSingleSelect) return;
 
-  // The checkbox cell adds to the selection; the rest of the row switches to that one option, whichever side the cell sits in RTL.
-  if ((event.target as Element | null)?.closest?.("[data-select-checkbox-cell]")) return;
+  // The checkbox cell, or a click no pointer made (keyboard, script), adds; the rest of the row switches to that one option, in either direction.
+  if (
+    event.detail === 0 ||
+    (event.target as Element | null)?.closest?.("[data-select-checkbox-cell]")
+  )
+    return;
 
   event.stopPropagation();
   handleRowClickSingleSelect(rekaStringValue);

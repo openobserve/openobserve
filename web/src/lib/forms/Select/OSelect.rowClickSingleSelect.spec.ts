@@ -72,7 +72,9 @@ describe("OSelect row click switches, the checkbox cell adds (M4)", () => {
       zone === "checkbox"
         ? item.querySelector("[data-select-checkbox-cell]")!
         : (item.querySelector("[data-select-separator]")!.nextElementSibling ?? item);
-    target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX }));
+    target.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true, clientX, detail: 1 }),
+    );
     await flushPromises();
   };
   const lastSelection = () => wrapper.emitted("update:modelValue")?.at(-1)?.[0];
@@ -106,6 +108,15 @@ describe("OSelect row click switches, the checkbox cell adds (M4)", () => {
     } finally {
       document.documentElement.dir = "";
     }
+  });
+
+  it("adds the option on a click no pointer made, such as the keyboard's", async () => {
+    await open({ modelValue: ["a"], rowClickSingleSelect: true });
+    const item = document.body.querySelectorAll<HTMLElement>('[data-test="unit-option"]')[1];
+    item.click();
+    await flushPromises();
+    expect(lastSelection()).toEqual(["a", "b"]);
+    expect(cells()).toHaveLength(2);
   });
 
   it("keeps the plain checkbox where a row click toggles", async () => {
