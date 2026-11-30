@@ -14,11 +14,18 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { mutationOptions, queryOptions } from "@tanstack/vue-query";
-import incidents, { type Incident, type IncidentListParams } from "./incidents";
+import incidents, {
+  type Incident,
+  type IncidentBrief,
+  type IncidentEvent,
+  type IncidentListParams,
+  type IncidentRecoveryChecks,
+} from "./incidents";
 import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert";
 import { incidentKeys } from "./incidents.querykeys";
 import { oneAckScopes } from "./alerts.querykeys";
 import { LIVE_STALE_TIME } from "@/composables/query/cachePolicy";
+import type { AxiosResponse } from "axios";
 
 export const incidentsQuery = (org: string, status: string, limit: number, offset: number) =>
   queryOptions({
@@ -37,18 +44,11 @@ export const incidentListQuery = (org: string, params: IncidentListParams) =>
 export const incidentQuery = (org: string, id: string) =>
   queryOptions({
     queryKey: incidentKeys.detail(org, id),
-    queryFn: async () => (await incidents.get(org, id)).data,
+    queryFn: async ({ signal }) => (await incidents.get(org, id, signal)).data,
     staleTime: LIVE_STALE_TIME,
   });
 
-/** One incident's events, oldest first: alerts, acknowledges, resolves, comments, analyses. */
-export interface IncidentEvent {
-  timestamp: number;
-  /** The timeline's `seq` after the write that added this event; absent on older events. */
-  seq?: number;
-  type: string;
-  data?: { user_id?: string | null; reason?: string | null } & Record<string, unknown>;
-}
+export type { IncidentEvent } from "./incidents";
 
 /** The cached page: the events and the `seq` they were read at, sent back as `If-None-Match`. */
 interface IncidentEventsPage {
@@ -59,21 +59,110 @@ interface IncidentEventsPage {
 /** How often an open drawer re-reads the timeline; TanStack skips the tick while the tab is hidden. */
 export const INCIDENT_EVENTS_POLL_MS = 30_000;
 
-export const incidentEventsQuery = (org: string, id: string) =>
-  queryOptions({
-    queryKey: incidentKeys.events(org, id),
-    queryFn: async ({ client, queryKey }): Promise<IncidentEventsPage> => {
+export const incidentEventsQuery = (org: string, id: string, incremental = false) =>
+  queryOptions<IncidentEventsPage, Error, IncidentEvent[], ReturnType<typeof incidentKeys.events>>({
+    queryKey: incidentKeys.events(org, id, incremental),
+    queryFn: async (context): Promise<IncidentEventsPage> => {
+      const { client, queryKey } = context;
       const cached = client.getQueryData<IncidentEventsPage>(queryKey);
-      const res = await incidents.getEvents(org, id, cached?.seq);
+      const res = incremental
+        ? await incidents.getEvents(org, id, cached?.seq, cached?.seq, context.signal)
+        : await incidents.getEvents(org, id, cached?.seq);
       if (res.status === 304 && cached) return cached;
+      if (res.data?.delta) {
+        const events = mergeNewEvents(cached, res.data.events, res.data.seq);
+        if (events) return { events, seq: res.data.seq };
+        const full = await incidents.getEvents(org, id, undefined, undefined, context.signal);
+        return { events: full.data.events, seq: full.data.seq };
+      }
       return { events: res.data?.events ?? [], seq: res.data?.seq };
     },
-    // A removal (an alert moved out) has no cursor, so the list is replaced on every 200.
-    select: (page): IncidentEvent[] => page.events,
+    select: (page) => page.events,
+    staleTime: LIVE_STALE_TIME,
+  });
+
+function eventKey(event: IncidentEvent): string {
+  return event.type === "Alert"
+    ? JSON.stringify([event.type, event.data?.alert_id, event.data?.first_at])
+    : JSON.stringify([event.type, event.timestamp]);
+}
+
+function mergeNewEvents(
+  cached: IncidentEventsPage | undefined,
+  events: IncidentEvent[],
+  seq: number | undefined,
+): IncidentEvent[] | undefined {
+  if (cached?.seq === undefined || seq === undefined || seq <= cached.seq) return;
+  const sequences = new Set(events.map((event) => event.seq));
+  // A missing sequence can represent a deletion, which the delta does not carry.
+  if (sequences.size !== seq - cached.seq) return;
+  const keys = new Set(cached.events.map(eventKey));
+  for (const event of events) {
+    const key = eventKey(event);
+    if (keys.has(key)) return;
+    keys.add(key);
+  }
+  return [...cached.events, ...events].sort((left, right) => left.timestamp - right.timestamp);
+}
+
+interface ConditionalRead<T> {
+  body: T;
+  etag?: string;
+}
+
+function readConditional<T>(res: AxiosResponse<T>, cached?: ConditionalRead<T>) {
+  if (res.status === 304) {
+    if (cached) return cached;
+    throw new Error("Conditional incident response has no cached body");
+  }
+  const etag = res.headers.etag;
+  return { body: res.data, etag: typeof etag === "string" ? etag : undefined };
+}
+
+export const incidentBriefQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: incidentKeys.brief(org, id),
+    queryFn: async ({ client, queryKey, signal }) => {
+      const cached = client.getQueryData<ConditionalRead<IncidentBrief>>(queryKey);
+      return readConditional(await incidents.getBrief(org, id, cached?.etag, signal), cached);
+    },
+    select: (page) => page.body,
+    staleTime: LIVE_STALE_TIME,
+  });
+
+export const incidentContextsQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: incidentKeys.contexts(org, id),
+    queryFn: async () => (await incidents.getContexts(org, id)).data,
+    staleTime: LIVE_STALE_TIME,
+  });
+
+export const incidentRecoveryChecksQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: incidentKeys.recoveryChecks(org, id),
+    queryFn: async ({ client, queryKey }) => {
+      const cached = client.getQueryData<ConditionalRead<IncidentRecoveryChecks>>(queryKey);
+      return readConditional(await incidents.getRecoveryChecks(org, id, cached?.etag), cached);
+    },
+    select: (page) => page.body,
     staleTime: LIVE_STALE_TIME,
   });
 
 // ── Writes ──────────────────────────────────────────────────────────────────
+
+export const declareIncidentMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: (vars: {
+      title: string;
+      severity: Incident["severity"];
+      page_team_id?: string;
+      requestKey: string;
+    }) => {
+      const { requestKey, ...body } = vars;
+      return incidents.declare(org, body, requestKey);
+    },
+    meta: { invalidates: [incidentKeys.all(org)], silentError: true },
+  });
 
 /** What a status write answers: the incident when it could be read, and the one ack's answer. */
 export interface IncidentStatusWrite {

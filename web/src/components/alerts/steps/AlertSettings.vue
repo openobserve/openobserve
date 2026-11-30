@@ -319,6 +319,30 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
         </template>
 
+        <div
+          v-if="isRealTime !== 'composite'"
+          class="mb-4! flex items-start max-md:flex-col max-md:gap-1"
+        >
+          <div
+            class="text-text-heading flex h-7 w-47.5 shrink-0 items-center font-semibold max-md:w-auto"
+          >
+            {{ t("alerts.alertSettings.runbookUrl") }}
+            <OIcon name="info" size="sm" class="text-text-secondary ms-1 cursor-pointer" />
+            <OTooltip
+              :content="t('alerts.alertSettings.runbookUrlTooltip')"
+              side="right"
+              max-width="15.625rem"
+            />
+          </div>
+          <div class="w-100 min-w-0 max-md:w-full">
+            <OFormInput
+              name="runbook_url"
+              :aria-label="t('alerts.alertSettings.runbookUrl')"
+              data-test="alert-runbook-url-input"
+            />
+          </div>
+        </div>
+
         <!-- Creates Incident toggle — all alert types, enterprise/cloud with Incidents on -->
         <div v-if="incidentsEnabled" class="mb-4! flex items-start max-md:gap-3">
           <div class="text-text-heading flex h-7 w-47.5 items-center font-semibold max-md:w-auto">

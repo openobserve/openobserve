@@ -1,4 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
+import { h, type Component } from "vue";
+import { createMemoryHistory, createRouter } from "vue-router";
+import { createStore } from "vuex";
 import useEnterpriseRoutes from "./useEnterpriseRoutes";
 import enLocale from "@/locales/languages/en-US.json";
 import store from "@/stores";
@@ -89,6 +93,17 @@ vi.mock("@/views/User.vue", () => ({
   default: vi.fn(() => ({ name: "Users" })),
 }));
 
+// Vue unwraps the lazy default export only when the loader returns a marked module.
+vi.mock("@/components/incidents/IncidentPage.vue", () => ({
+  __esModule: true,
+  default: { render: () => h("div", { "data-test": "v2-incident-page" }) },
+}));
+
+vi.mock("@/components/alerts/IncidentDetailDrawer.vue", () => ({
+  __esModule: true,
+  default: { render: () => h("div", { "data-test": "legacy-incident-drawer" }) },
+}));
+
 describe("useEnterpriseRoutes.ts", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -97,6 +112,42 @@ describe("useEnterpriseRoutes.ts", () => {
     config.default.isCloud = "false";
     config.default.isEnterprise = "false";
   });
+
+  const incidentRouteCases: [boolean | undefined, string][] = [
+    [true, "v2-incident-page"],
+    [false, "legacy-incident-drawer"],
+    [undefined, "legacy-incident-drawer"],
+  ];
+
+  it.each(incidentRouteCases)(
+    "selects the incident detail with incidents_v2_enabled=%s",
+    async (enabled, testId) => {
+      const { component }: { component: () => Promise<{ default: Component }> } =
+        useEnterpriseRoutes().find((route: { name?: string }) => route.name === "incidentDetail");
+      const { default: IncidentDetail } = await component();
+      const zoConfig: { incidents_v2_enabled?: boolean } = {};
+      if (enabled !== undefined) zoConfig.incidents_v2_enabled = enabled;
+      const routeStore = createStore({ state: { zoConfig } });
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [{ path: "/incidents/:id", name: "incidentDetail", component: IncidentDetail }],
+      });
+      await router.push("/incidents/incident-1");
+      const wrapper = mount(IncidentDetail, { global: { plugins: [routeStore, router] } });
+      const selectedDetail = () => wrapper.find(`[data-test="${testId}"]`);
+      try {
+        await vi.dynamicImportSettled();
+        await flushPromises();
+        expect(selectedDetail().exists()).toBe(true);
+
+        routeStore.state.zoConfig.incidents_v2_enabled = enabled !== true;
+        await flushPromises();
+        expect(selectedDetail().exists()).toBe(true);
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
 
   describe("Basic Functionality", () => {
     // Test 1: Should return routes array

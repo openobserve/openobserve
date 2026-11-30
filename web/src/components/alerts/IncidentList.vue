@@ -20,9 +20,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       bleed
       :title="t('alerts.incidents.title')"
       icon="notifications-active"
-      :subtitle="t('alerts.incidents.subtitle')"
+      :subtitle="showDayOne ? undefined : t('alerts.incidents.subtitle')"
+      :header-class="showDayOne ? '[&_.app-page-header]:px-4!' : undefined"
     >
+      <template v-if="showDayOne" #actions>
+        <IncidentDayOneActions :key="orgIdForList" :is-admin="isSetupAdmin" />
+      </template>
+      <IncidentDayOne v-if="showDayOne" :key="orgIdForList" :is-admin="isSetupAdmin" />
       <OTable
+        v-else
         ref="qTableRef"
         :data="visibleIncidents"
         :columns="columns"
@@ -396,6 +402,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <template #empty>
           <div v-if="!loading" class="flex h-full w-full items-center justify-center">
             <OEmptyState
+              v-if="noIncidentsNeedResponse"
+              size="hero"
+              :title="t('alerts.incidents.v2.noResponseNeeded')"
+              :action-label="t('common.all')"
+              @action="filterByStatus('all')"
+            />
+            <OEmptyState
+              v-else
               size="hero"
               preset="no-incidents"
               :filtered="hasFilters"
@@ -412,6 +426,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 import { useDowntimeLookup } from "@/composables/downtimes/useDowntimeLookup";
 import { useOrgId } from "@/composables/query/useOrgId";
+import { fullConfigLoad } from "@/composables/useFullConfigLoad";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/vue-query";
 import { watchDebounced } from "@vueuse/core";
 import { incidentListQuery, updateIncidentStatusMutation } from "@/services/incidents.queries";
@@ -438,6 +453,8 @@ import {
   type ListIncidentsResponse,
 } from "@/services/incidents";
 import IncidentAiAnalysisCell from "@/components/alerts/IncidentAiAnalysisCell.vue";
+import IncidentDayOne from "@/components/incidents/IncidentDayOne.vue";
+import IncidentDayOneActions from "@/components/incidents/IncidentDayOneActions.vue";
 import { isLiveRca } from "@/utils/incidents/rcaCell";
 import { useListViewState } from "@/composables/useListViewState";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
@@ -490,6 +507,8 @@ export default defineComponent({
   name: "IncidentList",
   components: {
     IncidentMutedTag,
+    IncidentDayOne,
+    IncidentDayOneActions,
     OPageLayout,
     OEmptyState,
     OButton,
@@ -520,6 +539,12 @@ export default defineComponent({
 
     const qTableRef: any = ref(null);
     const orgIdForList = useOrgId();
+    const isSetupAdmin = computed(
+      () =>
+        !!orgIdForList.value &&
+        fullConfigLoad.loadedOrg === orgIdForList.value &&
+        store.state.zoConfig?.is_org_admin === true,
+    );
     const queryText = (key: string): string | undefined => {
       const value = route.query[key];
       return typeof value === "string" && value !== "" ? value : undefined;
@@ -685,6 +710,33 @@ export default defineComponent({
       if (currentCursor.value && (e?.response?.status ?? e?.status) === 400) resetPage();
     });
     const listData = computed(() => incidentsList.data.value as ListIncidentsResponse | undefined);
+    const checkDayOne = computed(
+      () =>
+        store.state.zoConfig?.incidents_v2_enabled === true &&
+        Boolean(orgIdForList.value) &&
+        incidentsList.isSuccess.value &&
+        !incidentsList.isPlaceholderData.value &&
+        listData.value?.total === 0 &&
+        !listParams.value.q &&
+        !listParams.value.severity &&
+        !listParams.value.cursor &&
+        Object.values(linkedFilters.value).every((value) => value === undefined) &&
+        (statusFilter.value === "active" || statusFilter.value === "all"),
+    );
+    const anyIncidents = useQuery(() => ({
+      ...incidentListQuery(orgIdForList.value, { limit: 1 }),
+      enabled: checkDayOne.value && statusFilter.value !== "all",
+    }));
+    const showDayOne = computed(
+      () =>
+        checkDayOne.value && (statusFilter.value === "all" || anyIncidents.data.value?.total === 0),
+    );
+    const noIncidentsNeedResponse = computed(
+      () =>
+        checkDayOne.value &&
+        statusFilter.value === "active" &&
+        (anyIncidents.data.value?.total ?? 0) > 0,
+    );
     const total = computed(() => listData.value?.total ?? 0);
     const nextCursor = computed(() => listData.value?.next_cursor ?? undefined);
     const nextPage = () => {
@@ -1237,6 +1289,10 @@ export default defineComponent({
       raw,
       t,
       loading,
+      showDayOne,
+      orgIdForList,
+      isSetupAdmin,
+      noIncidentsNeedResponse,
       fetching,
       lastUpdatedAt,
       forbidden,

@@ -111,15 +111,17 @@ const OTableStub = {
 
 const createIncident = (overrides: Partial<Incident> = {}): Incident => ({
   id: "incident-1",
+  org_id: "default",
   status: "open",
+  phase: overrides.status === "resolved" ? "resolved" : "open",
   severity: "P1",
   title: "Test Incident",
   group_values: { service: "test-service" },
   alert_count: 5,
+  first_alert_at: 1700000000000000,
   last_alert_at: 1700000000000000,
   created_at: 1700000000000000,
   updated_at: 1700000000000000,
-  related_incidents: [],
   rca: null,
   ...overrides,
 });

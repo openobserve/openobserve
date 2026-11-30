@@ -40,6 +40,7 @@ export interface Incident {
   id: string;
   org_id: string;
   status: "open" | "acknowledged" | "resolved";
+  phase: "open" | "mitigated" | "resolved" | "merged_away";
   severity: "P1" | "P2" | "P3" | "P4";
   group_values?: Record<string, string>;
   /** Display names keyed like `group_values`; never sent back, `group_values` stays the key. */
@@ -49,6 +50,17 @@ export interface Incident {
   first_alert_at: number;
   last_alert_at: number;
   resolved_at?: number;
+  impact_start_at?: number;
+  impact_end_at?: number;
+  fix_applied_at?: number;
+  fix_applied_by?: string;
+  fix_attempt_id?: string;
+  not_recovering_at?: number;
+  recovery_due_at?: number;
+  mitigated_at?: number;
+  impact_headline?: string;
+  cause_line?: string;
+  security_case?: boolean;
   alert_count: number;
   title?: string;
   assigned_to?: string;
@@ -66,6 +78,56 @@ export interface Incident {
   alert_groups?: { alert_id: string; alert_name: string; count: number }[];
   /** A security case only backfills over past data fired into. */
   historical?: boolean;
+}
+
+export interface IncidentBrief {
+  computed_at: number;
+  onset?: { at: number; precision_secs: number };
+  impact?: { availability: "measured" | "no_data" | "error" };
+  changes?: {
+    at_us: number;
+    onset_relation: "before" | "about" | "after";
+    kind: "deploy" | "rollback" | "redeploy" | "config" | "flag" | "infra" | "schema" | "other";
+    service: string;
+    env?: string;
+    region?: string;
+    ref?: string;
+    from_ref?: string;
+  }[];
+  change_coverage?: {
+    detected_deploys: boolean;
+    change_events: boolean;
+    unreadable_streams?: string[];
+    unavailable_sources?: string[];
+    truncated: boolean;
+  };
+  declared_no_alert?: boolean;
+  owner?: { lead?: string; comms?: string };
+  responders?: { responder?: string }[];
+}
+
+export interface IncidentRecoveryChecks {
+  checks: { check_id: string; state: string }[];
+  due_at: number | null;
+}
+
+export type IncidentEvent = {
+  timestamp: number;
+  seq?: number;
+  type: string;
+  data?: { user_id?: string | null; reason?: string | null } & Record<string, unknown>;
+};
+
+interface IncidentEventsResponse {
+  events: IncidentEvent[];
+  seq?: number;
+  delta?: boolean;
+  partial_reconstruction?: boolean;
+}
+
+interface IncidentContextMetadata {
+  kind: "logs" | "panel" | "traces" | "metrics" | "page";
+  role?: string;
 }
 
 export type RcaRunState = "running" | "waiting_input" | "completed" | "failed" | "cancelled";
@@ -716,6 +778,7 @@ export interface IncidentAlertDefinition {
   name: string;
   stream_name?: string;
   enabled?: boolean;
+  runbook_url?: string | null;
   [key: string]: unknown;
 }
 
@@ -917,10 +980,12 @@ const incidents = {
   /**
    * Get incident details with all correlated alerts
    */
-  get: (org_identifier: string, incident_id: string) => {
-    return http().get<IncidentWithAlerts>(
-      `/api/v2/${org_identifier}/alerts/incidents/${incident_id}`,
-    );
+  get: (org_identifier: string, incident_id: string, signal?: AbortSignal) => {
+    const url = `/api/v2/${org_identifier}/alerts/incidents/${incident_id}`;
+    const client = http();
+    return signal
+      ? client.get<IncidentWithAlerts>(url, { signal })
+      : client.get<IncidentWithAlerts>(url);
   },
 
   /**
@@ -1211,14 +1276,55 @@ const incidents = {
   /**
    * Get event timeline for an incident; with `seq`, an unchanged timeline answers 304 and no body.
    */
-  getEvents: (org_identifier: string, incident_id: string, seq?: number) => {
+  getEvents: (
+    org_identifier: string,
+    incident_id: string,
+    seq?: number,
+    since?: number,
+    signal?: AbortSignal,
+  ) => {
     const url = `/api/v2/${org_identifier}/alerts/incidents/${incident_id}/events`;
-    if (seq === undefined) return http().get(url);
-    return http().get(url, {
-      headers: { "If-None-Match": `"${seq}"` },
-      validateStatus: (status: number) => (status >= 200 && status < 300) || status === 304,
+    const client = http();
+    if (seq === undefined && !signal) return client.get<IncidentEventsResponse>(url);
+    return client.get<IncidentEventsResponse>(url, {
+      ...(since === undefined ? {} : { params: { since } }),
+      headers: seq === undefined ? undefined : { "If-None-Match": `"${seq}"` },
+      validateStatus: validateConditionalRead,
+      signal,
     });
   },
+
+  getBrief: (org: string, id: string, etag?: string, signal?: AbortSignal) =>
+    http().get<IncidentBrief>(`/api/v2/${org}/alerts/incidents/${id}/brief`, {
+      headers: etag ? { "If-None-Match": etag } : undefined,
+      validateStatus: validateConditionalRead,
+      signal,
+    }),
+
+  getContexts: (org: string, id: string) =>
+    http().get<IncidentContextMetadata[]>(`/api/v2/${org}/alerts/incidents/${id}/contexts`),
+
+  declare: (
+    org: string,
+    body: { title: string; severity: Incident["severity"]; page_team_id?: string },
+    requestKey: string,
+  ) =>
+    http()
+      .post<{ incident_id: string; created: boolean }>(
+        `/api/v2/${org}/alerts/incidents/declare`,
+        body,
+        { headers: { "Idempotency-Key": requestKey } },
+      )
+      .then((response) => {
+        if (response.data.created) analytics.track("incident_declared");
+        return response;
+      }),
+
+  getRecoveryChecks: (org: string, id: string, etag?: string) =>
+    http().get<IncidentRecoveryChecks>(`/api/v2/${org}/alerts/incidents/${id}/recovery_checks`, {
+      headers: etag ? { "If-None-Match": etag } : undefined,
+      validateStatus: validateConditionalRead,
+    }),
 
   /**
    * Post a comment on an incident
@@ -1248,3 +1354,7 @@ const incidents = {
 };
 
 export default incidents;
+
+function validateConditionalRead(status: number) {
+  return (status >= 200 && status < 300) || status === 304;
+}

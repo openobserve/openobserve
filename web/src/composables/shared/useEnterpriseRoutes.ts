@@ -400,15 +400,17 @@ const useEnterpriseRoutes = () => {
       component: IncidentList,
       meta: {
         titleKey: "menu.incidents",
+        allowOnEmptyData: true,
       },
       beforeEnter: withFeatureGate("incidents", routeGuard),
     }),
     withLicenseFeature("incidents", {
       path: "incidents/:id",
       name: "incidentDetail",
-      component: () => import("@/components/alerts/IncidentDetailDrawer.vue"),
+      component: () => import("@/components/incidents/IncidentDetailRoute.vue"),
       meta: {
         titleKey: "routeTitles.incidentDetail",
+        allowOnEmptyData: true,
       },
       beforeEnter: withFeatureGate("incidents", routeGuard),
     }),

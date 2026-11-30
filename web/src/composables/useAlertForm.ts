@@ -215,6 +215,7 @@ export const defaultAlertValue: any = () => {
     folder_id: "",
     creates_incident: false,
     incident_title_template: "",
+    runbook_url: "",
     // Off by default: a recovery is a new outbound message class, so it is opted into.
     notify_on_recovery: false,
     recovery_destinations: [],
@@ -2857,6 +2858,8 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     } else if (!data.context_attributes) {
       data.context_attributes = [];
     }
+
+    data.runbook_url = String(data.runbook_url ?? "");
 
     // VERSION DETECTION AND CONVERSION
     if (data.is_real_time === "composite") {

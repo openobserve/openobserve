@@ -29,6 +29,7 @@ import i18n from "@/locales";
 import config from "@/aws-exports";
 import AlertSettings from "./AlertSettings.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import {
   makeAlertSettingsShape,
   makeSilenceSchema,
@@ -489,6 +490,88 @@ describe("AlertSettings — incident title preview", () => {
     );
     expect(host.find('[data-test="alert-incident-title-preview"]').text()).toContain(
       "HighErrors: {service} on {host}",
+    );
+  });
+});
+
+describe("AlertSettings — runbook URL", () => {
+  const original = config.isEnterprise;
+  afterEach(() => {
+    config.isEnterprise = original;
+  });
+
+  it.each([
+    { mode: "true", incidentsEnabled: false },
+    { mode: "true", incidentsEnabled: true },
+    { mode: "false", incidentsEnabled: false },
+    { mode: "false", incidentsEnabled: true },
+  ])("shows the runbook field for mode $mode with Incidents $incidentsEnabled", (caseData) => {
+    const { mode, incidentsEnabled } = caseData;
+    config.isEnterprise = "true";
+    const host = mount(makeDescendantHost(mode, { runbook_url: "" }), {
+      global: { plugins: [makeStore({ incidents_enabled: incidentsEnabled }), i18n] },
+    });
+
+    const input = host.get('[data-test="alert-runbook-url-input"] input');
+    expect(input.attributes("aria-label")).toBe("Runbook URL");
+    expect(input.attributes("placeholder")).toBeUndefined();
+    expect(host.find('[data-test="alert-creates-incident-toggle"]').exists()).toBe(
+      incidentsEnabled,
+    );
+    expect(host.findAllComponents(OTooltip).map((tooltip) => tooltip.props("content"))).toContain(
+      "Link shown on incidents and pages for this alert.",
+    );
+    host.unmount();
+  });
+
+  it.each([
+    { value: "wiki/runbooks/x", message: "Enter a full URL starting with http:// or https://" },
+    { value: `https://a.b/${"x".repeat(2037)}`, message: "URL is too long (max 2048 characters)" },
+  ])("blocks submit and shows $message under the input", async ({ value, message }) => {
+    const host = mountDescendant("false", { runbook_url: "" });
+    const form = hostForm(host);
+    const field = host.get('[data-test="alert-runbook-url-input"]');
+    await field.get("input").setValue(value);
+    await form.handleSubmit();
+    await flushPromises();
+
+    expect(form.state.isValid).toBe(false);
+    expect(field.get('[role="alert"]').text()).toBe(message);
+    host.unmount();
+  });
+});
+
+describe("AlertSettings.schema — runbook URL", () => {
+  const invalid = "Enter a full URL starting with http:// or https://";
+  const tooLong = "URL is too long (max 2048 characters)";
+  const schema = createAlertSettingsSchema(t, false);
+
+  it.each([
+    { name: "empty", value: "", messages: [] },
+    { name: "spaces only", value: "  ", messages: [] },
+    { name: "Unicode whitespace only", value: "\u0085", messages: [] },
+    { name: "HTTPS URL with a path", value: "https://a.b/x", messages: [] },
+    { name: "uppercase scheme", value: "HTTPS://a.b", messages: [] },
+    { name: "padded HTTP URL", value: "  http://a.b/x  ", messages: [] },
+    { name: "relative path", value: "wiki/runbooks/x", messages: [invalid] },
+    { name: "unsupported scheme", value: "ftp://a.b", messages: [invalid] },
+    { name: "empty host", value: "https:///x", messages: [invalid] },
+    { name: "whitespace in URL", value: "https://a b", messages: [invalid] },
+    { name: "Unicode whitespace in URL", value: "https://a\u0085b", messages: [invalid] },
+    { name: "2048 characters", value: `https://a.b/${"x".repeat(2036)}`, messages: [] },
+    {
+      name: "2048 Unicode characters",
+      value: `https://a.b/${"\u{1F600}".repeat(2036)}`,
+      messages: [],
+    },
+    { name: "2049 characters", value: `https://a.b/${"x".repeat(2037)}`, messages: [tooLong] },
+  ])("validates $name", ({ value, messages }) => {
+    const result = schema.safeParse({
+      trigger_condition: { silence: 10, period: 10 },
+      runbook_url: value,
+    });
+    expect(result.success ? [] : result.error.issues.map((issue) => issue.message)).toEqual(
+      messages,
     );
   });
 });
