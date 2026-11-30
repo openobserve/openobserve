@@ -60,6 +60,9 @@ const SETTLED_KEPT = 50;
 // Posts still waiting for their steer id, per chat; until they answer, an unread steer may be theirs.
 const steersPosting = reactive(new Map<Sid, number>());
 
+// Messages taken from a chat's queue whose turn is not admitted yet; stored until it is, so a reload keeps them.
+const sending = new Map<Sid, QueuedMessage[]>();
+
 export interface QueuedMessage {
   text: string;
   at: number;
@@ -98,7 +101,7 @@ type QueueComposer = Pick<
 
 type StoredQueue = Pick<
   ComposerState,
-  "text" | "chips" | "timeOverride" | "removedPageKeys" | "homeStarter"
+  "text" | "chips" | "timeOverride" | "removedPageKeys" | "homeStarter" | "queuedParts"
 > & { steerIds?: string[]; steering?: { id: string; text: string }[] };
 
 type SteerState = "sent" | "read" | "unread" | "pending";
@@ -155,7 +158,7 @@ export function queuedOf(sid: Sid | null): QueuedMessage[] {
 export function takeQueued(sid: Sid): QueuedMessage[] {
   const items = queues.get(sid) ?? [];
   queues.delete(sid);
-  if (items.length) writeStored(sid, []);
+  if (items.length) sending.set(sid, [...(sending.get(sid) ?? []), ...items]);
   return items;
 }
 
@@ -167,6 +170,8 @@ export function queueFirst(
   steerId?: string,
 ): void {
   if (steerId) settle(sid, steerId);
+  // Stop and a late refusal of the same post can both hand it back; it waits once.
+  if (steerId && queuedOf(sid).some((queued) => queued.steerIds?.includes(steerId))) return;
   const item: QueuedMessage = {
     text: snapshot.text,
     at: Date.now(),
@@ -342,6 +347,7 @@ export function resetComposerQueueForTests(): void {
   steersInFlight.clear();
   settledSteers.clear();
   steersPosting.clear();
+  sending.clear();
   drain?.scope.stop();
   drain = null;
 }
@@ -405,6 +411,7 @@ function sendQueued(store: QueueStore, sid: Sid, items: QueuedMessage[]): void {
   } catch (error) {
     sent = Promise.reject(error);
   }
+  forgetOnceAdmitted(store, sid, items);
   void sent.then(
     (result) => result?.state === "refused" && handBack(store, sid, items, snapshot),
     () => handBack(store, sid, items, snapshot),
@@ -418,9 +425,29 @@ function handBack(
   items: QueuedMessage[],
   snapshot: ComposerSnapshot,
 ): void {
+  letGo(sid, items);
   const composer = store.state.sessions[sid]?.composer;
   if (composer && composer.text === snapshot.text && holdsDraft(composer)) return;
   putQueued(sid, [...items.map((item) => ({ ...item, held: true as const })), ...queuedOf(sid)]);
+}
+
+// Past `queued` and `connecting` the server holds the turn, so its taken messages leave storage.
+function forgetOnceAdmitted(store: QueueStore, sid: Sid, items: QueuedMessage[]): void {
+  const waiting = ["idle", "queued", "connecting", "awaiting_consent"];
+  const admitted = () => !waiting.includes(store.state.sessions[sid]?.turn.state ?? "done");
+  if (admitted()) return letGo(sid, items);
+  const stop = watch(admitted, (yes) => {
+    if (!yes) return;
+    stop();
+    letGo(sid, items);
+  });
+}
+
+function letGo(sid: Sid, items: QueuedMessage[]): void {
+  const left = (sending.get(sid) ?? []).filter((item) => !items.includes(item));
+  if (left.length) sending.set(sid, left);
+  else sending.delete(sid);
+  writeStored(sid, queuedOf(sid));
 }
 
 function putQueued(sid: Sid, items: QueuedMessage[]): void {
@@ -430,20 +457,22 @@ function putQueued(sid: Sid, items: QueuedMessage[]): void {
 }
 
 // Kept in the store's own draft storage under sibling keys, so sign-out's sweep of the user's drafts removes them too; images stay in memory.
-function writeStored(sid: Sid, items: QueuedMessage[]): void {
+function writeStored(sid: Sid, queued: QueuedMessage[]): void {
   const store = drain?.store;
   const session = store?.state.sessions[sid];
   if (!store || !session?.userOrgKey || session.record?.ephemeral) return;
+  const items = [...(sending.get(sid) ?? []), ...queued];
   queuedDraftSids(sid).forEach((key, index) => {
     const item = items[index];
     if (!item) return store.drafts.remove(session.userOrgKey, key);
-    const { text, chips, timeOverride, removedPageKeys, homeStarter } = item.snapshot;
+    const { text, chips, timeOverride, removedPageKeys, homeStarter, queuedParts } = item.snapshot;
     store.drafts.schedule(session.userOrgKey, key, {
       text,
       chips,
       timeOverride,
       removedPageKeys: removedPageKeys ?? [],
       ...(homeStarter && { homeStarter }),
+      ...(queuedParts && { queuedParts }),
       ...(item.steerIds?.length && { steerIds: item.steerIds }),
     });
   });
@@ -505,6 +534,7 @@ function restoreStored(store: QueueStore, sid: Sid): void {
       timeOverride: stored.timeOverride,
       removedPageKeys: stored.removedPageKeys,
       ...(stored.homeStarter && { homeStarter: true }),
+      ...(stored.queuedParts && { queuedParts: stored.queuedParts }),
     };
     items.push({
       text: stored.text,
@@ -558,12 +588,34 @@ function settleSteers(store: QueueStore): void {
   }
 }
 
-// A queued copy of a steer the agent read after all is no longer needed.
+// A queued copy of a steer the agent read after all is no longer needed; a merged item keeps its other parts.
 function dropArrived(sid: Sid, steers: Map<string, { state: SteerState }>): void {
   const items = queuedOf(sid);
-  const arrived = (id: string) => ["read", "pending"].includes(steers.get(id)?.state ?? "");
-  const kept = items.filter((item) => !item.steerIds?.length || !item.steerIds.every(arrived));
-  if (kept.length !== items.length) putQueued(sid, kept);
+  const arrived = (id?: string) => ["read", "pending"].includes(steers.get(id ?? "")?.state ?? "");
+  if (!items.some((item) => item.steerIds?.some(arrived))) return;
+  putQueued(
+    sid,
+    items.flatMap((item) => {
+      if (!item.steerIds?.some(arrived)) return [item];
+      const parts = item.snapshot.queuedParts?.filter((part) => !arrived(part.steerId)) ?? [];
+      return parts.length ? [withParts(item, parts)] : [];
+    }),
+  );
+}
+
+function withParts(
+  item: QueuedMessage,
+  parts: NonNullable<ComposerSnapshot["queuedParts"]>,
+): QueuedMessage {
+  const text = parts.map((part) => part.text).join("\n\n");
+  const steerIds = parts.flatMap((part) => (part.steerId ? [part.steerId] : []));
+  return {
+    text,
+    at: item.at,
+    snapshot: { ...item.snapshot, text, queuedParts: steerIds.length ? parts : undefined },
+    ...(item.held && { held: true as const }),
+    ...(steerIds.length && { steerIds }),
+  };
 }
 
 function lastSteers(session: { messages?: QueueMessage[] }): {

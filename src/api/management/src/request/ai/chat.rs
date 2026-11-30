@@ -2711,6 +2711,12 @@ fn steer_response(
         SteerRelayResult::NoActiveTurn => steer_refusal(StatusCode::CONFLICT, "no_active_turn"),
         SteerRelayResult::Finalizing => steer_refusal(StatusCode::CONFLICT, "turn_finalizing"),
         SteerRelayResult::SteerLimit => steer_refusal(StatusCode::TOO_MANY_REQUESTS, "steer_limit"),
+        SteerRelayResult::Forbidden => AiErrorEnvelope::new(
+            AiErrorCode::PermissionDenied,
+            "Only the user who started this answer can add to it",
+        )
+        .into_response(),
+        SteerRelayResult::NotFound => error::not_found("Unknown conversation"),
         SteerRelayResult::OwnerUnavailable
         | SteerRelayResult::Unreachable
         | SteerRelayResult::Timeout => {
@@ -4471,6 +4477,7 @@ async fn direct_turn(turn: StreamTurn) -> Response {
         .as_deref()
         .and_then(openobserve_core::ai_chat::admission::normalize_uuid)
         .unwrap_or_else(|| trace_id.clone());
+    let forward_headers = Some(with_direct_turn_id(forward_headers, &charge_key));
     let ephemeral_registration = if ephemeral {
         let session_id = forward_headers
             .as_ref()
@@ -4696,6 +4703,20 @@ fn turn_principal(
     }
 }
 
+/// o2-ai reports a direct turn under the key the turn registry holds it by, so a steer finds it.
+#[cfg(any(feature = "enterprise", test))]
+fn with_direct_turn_id(
+    headers: Option<std::collections::HashMap<String, String>>,
+    turn_key: &str,
+) -> std::collections::HashMap<String, String> {
+    let mut headers = headers.unwrap_or_default();
+    headers.insert(
+        X_O2_ASSISTANT_TURN_ID.as_str().to_string(),
+        turn_key.to_string(),
+    );
+    headers
+}
+
 /// o2-ai names a session-less turn itself; naming it here lets a sign-out cancel it upstream.
 #[cfg(feature = "enterprise")]
 fn with_turn_session(
@@ -4874,6 +4895,30 @@ mod tests {
     #[tokio::test]
     async fn an_rca_turn_carries_no_personal_memory() {
         assert_eq!(memory_owner("u@example.com", RCA_AGENT_TYPE).await, None);
+    }
+
+    #[test]
+    fn a_direct_turn_tells_o2_ai_the_id_its_steer_relay_names() {
+        let session = std::collections::HashMap::from([(
+            X_O2_ASSISTANT_SESSION_ID.as_str().to_string(),
+            "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b".to_string(),
+        )]);
+        let key = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c";
+        let headers = with_direct_turn_id(Some(session), key);
+        // o2-ai's HEADER_TURN_ID; its test steers the turn under this id end to end.
+        assert_eq!(headers["x-o2-assistant-turn-id"], key);
+        assert!(headers.contains_key(X_O2_ASSISTANT_SESSION_ID.as_str()));
+        assert_eq!(with_direct_turn_id(None, key).len(), 1);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_steer_refused_by_the_owner_or_org_check_keeps_its_status() {
+        use o2_enterprise::enterprise::ai::client::SteerRelayResult;
+        let forbidden = steer_response("stg_x".into(), SteerRelayResult::Forbidden);
+        assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+        let unknown = steer_response("stg_x".into(), SteerRelayResult::NotFound);
+        assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
     }
 
     #[test]
