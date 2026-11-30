@@ -3966,6 +3966,15 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
         &admitted.turn_id,
     );
     if let Err(refusal) = charge.charge().await {
+        let settings = PersistSettings::from_config();
+        kept_prompt(
+            &admitted.row,
+            &admitted.owner,
+            &admitted.turn_id,
+            &query_req.query,
+        )
+        .keep(settings.retention_days, settings.max_event_bytes)
+        .await;
         openobserve_core::ai_chat::admission::abandon_turn(admitted, "usage_denied").await;
         audit
             .report(
@@ -4029,6 +4038,11 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
     let store = std::sync::Arc::new(openobserve_core::ai_chat::StreamChatStore::new(
         settings.retention_days,
     ));
+    let prompt = (
+        kept_prompt(&row, &owner, &turn_id, &query_req.query),
+        settings.retention_days,
+        settings.max_event_bytes,
+    );
     let identity = TurnIdentity {
         org_id,
         session_id,
@@ -4058,7 +4072,7 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
             lease,
             registration,
             // The span outlives this response, so the task ends it.
-            on_end: Some(turn_end(span, turn_mark)),
+            on_end: Some(turn_end(span, turn_mark, Some(prompt))),
             on_commit: Some(on_commit),
         },
         settings,
@@ -4111,14 +4125,39 @@ fn owner_wait_for(
 fn turn_end(
     span: Option<opentelemetry::Context>,
     mark: super::turn_marks::TurnMark,
+    prompt: Option<(openobserve_core::ai_chat::TurnPrompt, i64, usize)>,
 ) -> Box<dyn FnOnce(TurnEnd) + Send> {
-    Box::new(move |_end: TurnEnd| {
+    Box::new(move |end: TurnEnd| {
         drop(mark);
+        if let Some((prompt, retention_days, max_part_bytes)) = prompt
+            && prompt.lost_by(end.result, end.committed_seq)
+        {
+            tokio::spawn(prompt.keep(retention_days, max_part_bytes));
+        }
         if let Some(span_cx) = span {
             use opentelemetry::trace::TraceContextExt;
             span_cx.span().end();
         }
     })
+}
+
+/// The admitted turn's prompt, to keep if the turn ends with nothing committed.
+#[cfg(feature = "enterprise")]
+fn kept_prompt(
+    row: &infra::table::ai_chat_sessions::Model,
+    owner: &str,
+    turn_id: &str,
+    prompt: &str,
+) -> openobserve_core::ai_chat::TurnPrompt {
+    let ctx = o2_enterprise::enterprise::ai::chat::RecordContext {
+        org_id: row.org_id.clone(),
+        user_id: owner.to_string(),
+        session_id: row.session_id.clone(),
+        opencode_session_id: row.opencode_session_id.clone().unwrap_or_default(),
+        session_epoch: row.session_epoch,
+        turn_id: turn_id.to_string(),
+    };
+    openobserve_core::ai_chat::TurnPrompt::new(ctx, prompt, row.last_committed_seq)
 }
 
 /// Streams a turn straight from o2-ai; its answering is the acceptance that takes the credit.
@@ -6584,7 +6623,7 @@ mod tests {
         let flag = released.clone();
         let mark =
             super::super::turn_marks::TurnMark::new(move || flag.store(true, Ordering::SeqCst));
-        let on_end = turn_end(None, mark);
+        let on_end = turn_end(None, mark, None);
         // The browser's body, as `persisted_turn` builds it, holds no mark.
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Bytes>();
         let frames = futures::stream::unfold(rx, |mut rx| async move {
@@ -6609,7 +6648,7 @@ mod tests {
         let production = &source[..source.find("#[cfg(test)]\nmod tests").unwrap()];
         let start = production.find("async fn persisted_turn(").unwrap();
         let body = &production[start..start + production[start..].find("\n}\n").unwrap()];
-        assert!(body.contains("on_end: Some(turn_end(span, turn_mark))"));
+        assert!(body.contains("on_end: Some(turn_end(span, turn_mark, Some(prompt)))"));
         let inspect = &body[body.find(".inspect(").unwrap()..];
         assert!(!inspect[..inspect.find("});").unwrap()].contains("turn_mark"));
     }
