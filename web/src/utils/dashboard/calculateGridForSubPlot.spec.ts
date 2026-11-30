@@ -379,4 +379,65 @@ describe("calculateGridForSubPlot", () => {
       expect(Number.isFinite(result.panelHeight)).toBe(true);
     });
   });
+
+  describe("getTrellisGrid cellLabelRoom", () => {
+    const px = (pct: string, total: number) => (parseFloat(pct) * total) / 100;
+
+    it("is identical to the default layout when no room is asked for", () => {
+      expect(getTrellisGrid(800, 400, 6, 40, 3, 10, {})).toEqual(
+        getTrellisGrid(800, 400, 6, 40, 3),
+      );
+    });
+
+    it("adds the left room between every pair of columns", () => {
+      const base = getTrellisGrid(800, 400, 4, 40, 4);
+      const roomy = getTrellisGrid(800, 400, 4, 40, 4, 10, { left: 30 });
+      const gapPx = (grid: any) =>
+        px(grid.gridArray[1].left, 800) -
+        (px(grid.gridArray[0].left, 800) + px(grid.gridArray[0].width, 800));
+      expect(gapPx(roomy) - gapPx(base)).toBeCloseTo(30, 5);
+      expect(roomy.gridArray[0].left).toBe(base.gridArray[0].left);
+      // The columns still fit the panel width.
+      const last = roomy.gridArray[3];
+      expect(px(last.left, 800) + px(last.width, 800)).toBeLessThanOrEqual(800);
+    });
+
+    it("keeps positive cell widths at 16 columns", () => {
+      const roomy = getTrellisGrid(1200, 400, 16, 40, 16, 10, { left: 40 });
+      expect(roomy.gridArray).toHaveLength(16);
+      expect(roomy.gridArray.every((cell: any) => parseFloat(cell.width) > 0)).toBe(true);
+    });
+
+    it("counts label room only between columns that hold a cell", () => {
+      const base = getTrellisGrid(1060, 400, 6, 40, 16);
+      const roomy = getTrellisGrid(1060, 400, 6, 40, 16, 10, { left: 10 });
+      const widthPx = (grid: any) => px(grid.gridArray[0].width, 1060);
+      // Five gaps between six cells, spread over sixteen columns.
+      expect(widthPx(base) - widthPx(roomy)).toBeCloseTo((10 * 5) / 16, 5);
+      expect(roomy.labelRoomLeft).toBe(10);
+      expect(base.labelRoomLeft).toBeUndefined();
+    });
+
+    it("caps the label room at half the cell width it would otherwise have", () => {
+      const base = getTrellisGrid(1060, 400, 16, 40, 16);
+      const roomy = getTrellisGrid(1060, 400, 16, 40, 16, 10, { left: 500 });
+      const plainCellPx = px(base.gridArray[0].width, 1060);
+      expect(roomy.labelRoomLeft).toBe(Math.floor(plainCellPx * 0.5));
+      expect(px(roomy.gridArray[0].width, 1060)).toBeGreaterThan(plainCellPx * 0.5);
+    });
+
+    it("adds the bottom room between every pair of rows", () => {
+      const base = getTrellisGrid(800, 200, 4, 40, 1);
+      const roomy = getTrellisGrid(800, 200, 4, 40, 1, 10, { bottom: 20 });
+      expect((roomy.panelHeight as number) - (base.panelHeight as number)).toBeCloseTo(60, 5);
+      const gapPx = (grid: any) => {
+        const total = grid.panelHeight as number;
+        return (
+          px(grid.gridArray[1].top, total) -
+          (px(grid.gridArray[0].top, total) + px(grid.gridArray[0].height, total))
+        );
+      };
+      expect(gapPx(roomy) - gapPx(base)).toBeCloseTo(20, 5);
+    });
+  });
 });

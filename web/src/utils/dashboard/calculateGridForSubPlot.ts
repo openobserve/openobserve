@@ -59,6 +59,24 @@ const SPACING_CONFIG = {
   },
 };
 
+// Label room may take at most this share of the cell width it would otherwise have; the caller shrinks wider labels.
+const MAX_LABEL_ROOM_SHARE = 0.5;
+
+interface TrellisGridCell {
+  left: string;
+  top: string;
+  width: string;
+  height: string;
+}
+
+interface TrellisGrid {
+  gridArray: TrellisGridCell[];
+  gridNoOfRow?: number;
+  gridNoOfCol?: number;
+  panelHeight?: number;
+  labelRoomLeft?: number;
+}
+
 // it is used to create grid array for trellis chart
 export function getTrellisGrid(
   width: number,
@@ -67,7 +85,9 @@ export function getTrellisGrid(
   leftMargin: number,
   numOfColumns: number = -1,
   axisWidth: number | null = 10,
-) {
+  // Extra gap before every used column but the first (left) and after every row but the last (bottom).
+  cellLabelRoom: { left?: number; bottom?: number } = {},
+): TrellisGrid {
   if (width <= 0) {
     throw new Error("Width and height must be positive numbers");
   }
@@ -80,12 +100,7 @@ export function getTrellisGrid(
     throw new Error("Number of grids must be a non-negative number");
   }
 
-  const gridArray: Array<{
-    left: string;
-    top: string;
-    width: string;
-    height: string;
-  }> = [];
+  const gridArray: TrellisGridCell[] = [];
 
   // if no grid then return empty array
   if (numGrids <= 0) {
@@ -106,11 +121,26 @@ export function getTrellisGrid(
     console.error("Error in calculateGridPositions:", err?.message);
   }
 
-  const xSpacingBetweenInPx = SPACING_CONFIG.horizontal * (numCols - 1);
-  // How many cols
-  const xSpacingBetween = ((SPACING_CONFIG.horizontal * (numCols - 1)) / width) * 100;
-
   const leftPaddingInPx = Math.max(leftMargin, axisWidth || 0) + SPACING_CONFIG.padding.extraLeft;
+
+  const plainCellWidthPx =
+    (width -
+      (SPACING_CONFIG.padding.right + leftPaddingInPx) -
+      SPACING_CONFIG.horizontal * (numCols - 1)) /
+    numCols;
+  // Only columns that hold a cell need label room; trailing empty columns of a custom layout do not.
+  const usedCols = Math.max(1, Math.min(numCols, numGrids));
+  const labelRoomLeft = Math.max(
+    0,
+    Math.min(cellLabelRoom.left ?? 0, Math.floor(plainCellWidthPx * MAX_LABEL_ROOM_SHARE)),
+  );
+  const horizontalGap = SPACING_CONFIG.horizontal + labelRoomLeft;
+  const verticalGap = SPACING_CONFIG.vertical + (cellLabelRoom.bottom ?? 0);
+
+  const xSpacingBetweenInPx =
+    SPACING_CONFIG.horizontal * (numCols - 1) + labelRoomLeft * (usedCols - 1);
+  // How many cols
+  const xSpacingBetween = (xSpacingBetweenInPx / width) * 100;
 
   const leftPadding = (leftPaddingInPx / width) * 100;
   const rightPadding = (SPACING_CONFIG.padding.right / width) * 100;
@@ -126,7 +156,7 @@ export function getTrellisGrid(
 
   let totalChartHeight =
     cellHeightInPx * numRows +
-    SPACING_CONFIG.vertical * (numRows - 1) +
+    verticalGap * (numRows - 1) +
     SPACING_CONFIG.padding.top +
     SPACING_CONFIG.padding.bottom;
 
@@ -138,7 +168,7 @@ export function getTrellisGrid(
       height -
       SPACING_CONFIG.padding.top -
       SPACING_CONFIG.padding.bottom -
-      SPACING_CONFIG.vertical * (numRows - 1);
+      verticalGap * (numRows - 1);
     cellHeightInPx = availableForCells / numRows;
   }
 
@@ -153,8 +183,8 @@ export function getTrellisGrid(
         break;
       }
       const grid = {
-        left: `${col * cellWidth + col * ((SPACING_CONFIG.horizontal / width) * 100) + leftPadding}%`,
-        top: `${row * cellHeight + row * ((SPACING_CONFIG.vertical / totalChartHeight) * 100) + topPadding}%`,
+        left: `${col * cellWidth + col * ((horizontalGap / width) * 100) + leftPadding}%`,
+        top: `${row * cellHeight + row * ((verticalGap / totalChartHeight) * 100) + topPadding}%`,
         width: `${cellWidth}%`,
         height: `${cellHeight}%`,
       };
@@ -168,6 +198,7 @@ export function getTrellisGrid(
     gridNoOfRow: numRows,
     gridNoOfCol: numCols,
     panelHeight: totalChartHeight,
+    ...(labelRoomLeft > 0 ? { labelRoomLeft } : {}),
   };
 }
 

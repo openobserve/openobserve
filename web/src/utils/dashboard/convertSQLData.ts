@@ -49,6 +49,17 @@ import { isTimeSeries, isTimeStamp } from "./dateTimeUtils";
 import { fitStackedAxisBounds } from "./stackTotals";
 import { mergeBarTrackMax } from "./barTrack";
 import { breakdownValueLabel } from "./sqlProcessData";
+import {
+  TRELLIS_VALUE_LABEL_ROW_PX,
+  fitTrellisCellAxis,
+  isIndependentTrellisYAxis,
+  seriesValueExtent,
+  isTrellisValueAxisEdge,
+  trellisCellSplitNumber,
+  trellisIndependentAxisLabel,
+  trellisValueLabelWidth,
+  type TrellisCellExtent,
+} from "./trellisValueAxis";
 import type { SeriesLimitInfo } from "./panelDiagnostics";
 import { gt } from "@/types/i18n";
 import { addCommasToNumber } from "@/utils/formatters";
@@ -95,16 +106,6 @@ function reapplyTrellisLayout(
     });
 
     const numGrids = groups.size;
-    const gridData = getTrellisGrid(
-      chartPanelRef.value.offsetWidth,
-      chartPanelRef.value.offsetHeight,
-      numGrids,
-      0,
-      customCols,
-      panelSchema.config?.axis_width,
-    );
-
-    const gridNoOfCol = gridData.gridNoOfCol ?? 1;
 
     // Deep-clone helper (axis objects have nested axisLabel / nameTextStyle)
     const cloneObj = (o: any) => JSON.parse(JSON.stringify(o));
@@ -115,12 +116,57 @@ function reapplyTrellisLayout(
       Array.isArray(opts.yAxis) ? (opts.yAxis[0] ?? opts.yAxis) : opts.yAxis,
     );
 
+    // The per-query h-bar conversion has already swapped axes, so its value axis is the x axis.
+    const independent = isIndependentTrellisYAxis(panelSchema.config);
+    const valueAxisSource = isHorizontalChart ? opts.xAxis : opts.yAxis;
+    const baseValueAxis = Array.isArray(valueAxisSource) ? valueAxisSource[0] : valueAxisSource;
+    const cellExtents = independent
+      ? Array.from(groups.values()).map((seriesList) => seriesValueExtent(seriesList))
+      : [];
+    const valueLabelWidth = independent
+      ? trellisValueLabelWidth(cellExtents, baseValueAxis?.axisLabel?.formatter)
+      : 0;
+    const cellLabelRoom = !independent
+      ? {}
+      : isHorizontalChart
+        ? { bottom: TRELLIS_VALUE_LABEL_ROW_PX }
+        : { left: valueLabelWidth };
+
+    const gridData = getTrellisGrid(
+      chartPanelRef.value.offsetWidth,
+      chartPanelRef.value.offsetHeight,
+      numGrids,
+      independent && !isHorizontalChart ? valueLabelWidth : 0,
+      customCols,
+      panelSchema.config?.axis_width,
+      cellLabelRoom,
+    );
+
+    const gridNoOfCol = gridData.gridNoOfCol ?? 1;
+
     // Rebuild grid, axes, titles, series
     opts.grid = gridData.gridArray;
     opts.xAxis = [];
     opts.yAxis = [];
     opts.title = [];
     opts.series = [];
+
+    const fitIndependentCellAxis = (
+      axis: any,
+      extent: TrellisCellExtent | null,
+      cell: { width: string; height: string } | undefined,
+    ) => {
+      fitTrellisCellAxis(axis, panelSchema.config, extent);
+      const cellLengthPx = isHorizontalChart
+        ? (parseFloat(cell?.width ?? "0") * chartPanelRef.value.offsetWidth) / 100
+        : (parseFloat(cell?.height ?? "0") * ((gridData.panelHeight as number) || 0)) / 100;
+      axis.splitNumber = trellisCellSplitNumber(cellLengthPx, isHorizontalChart ? 70 : 30);
+      axis.axisLabel = {
+        ...axis.axisLabel,
+        ...trellisIndependentAxisLabel(isHorizontalChart, valueLabelWidth, gridData.labelRoomLeft),
+      };
+      if (axis.axisTick) axis.axisTick.length = 5;
+    };
 
     let gridIdx = 0;
     groups.forEach((seriesList: any[], groupName: string) => {
@@ -158,15 +204,16 @@ function reapplyTrellisLayout(
         xAxis.name = "";
         xAxis.nameGap = 0;
       }
+      if (independent && isHorizontalChart) {
+        fitIndependentCellAxis(xAxis, cellExtents[gridIdx], gridData.gridArray[gridIdx]);
+      }
       opts.xAxis.push(xAxis);
 
       // --- yAxis for this subplot ---
       const yAxis = cloneObj(baseYAxis);
       yAxis.gridIndex = gridIdx;
       // Show y-axis labels only on the first column (or bottom row for h-charts)
-      const showYLabel = isHorizontalChart
-        ? gridIdx >= numGrids - gridNoOfCol
-        : gridIdx % gridNoOfCol === 0;
+      const showYLabel = isTrellisValueAxisEdge(gridIdx, numGrids, gridNoOfCol, isHorizontalChart);
       if (yAxis.axisLabel) {
         yAxis.axisLabel.show = showYLabel;
         yAxis.axisLabel.margin = showYLabel ? 5 : 0;
@@ -174,6 +221,9 @@ function reapplyTrellisLayout(
       if (!showYLabel) {
         yAxis.name = "";
         yAxis.nameGap = 0;
+      }
+      if (independent && !isHorizontalChart) {
+        fitIndependentCellAxis(yAxis, cellExtents[gridIdx], gridData.gridArray[gridIdx]);
       }
       opts.yAxis.push(yAxis);
 
