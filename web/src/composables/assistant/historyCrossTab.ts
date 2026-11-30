@@ -15,7 +15,7 @@
 
 import { watch } from "vue";
 
-import type { ChatDetail } from "@/services/assistant";
+import assistant, { type ChatDetail } from "@/services/assistant";
 import { assistantChatQuery } from "@/services/assistant.queries";
 import { raw } from "@/types/i18n";
 
@@ -308,6 +308,8 @@ export function createHistoryCrossTab(ctx: HistoryCtx, records: HistoryRecords) 
       if (elsewhere.views[hint.sid]) elsewhere.start(hint.sid, { approval: true, turnId: null });
     }),
     deps.hints.on("history_changed", (hint) => {
+      const org = deps.org();
+      if (org) assistant.noteListChange(org, true);
       if (hint.op === "delete" || hint.op === "clear")
         deletedThere(hint.op === "clear" ? null : hint.sid);
       if (hint.op === "rename" || hint.op === "pin") void changedThere(hint.sid, hint.op);

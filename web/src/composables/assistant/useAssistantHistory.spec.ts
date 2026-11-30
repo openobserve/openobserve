@@ -597,6 +597,15 @@ describe("useAssistantHistory across tabs", () => {
     expect(Object.keys(fake.store.state.sessions)).toHaveLength(0);
   });
 
+  it("asks the next list reads for the change another tab's history hint proves", async () => {
+    const note = vi.spyOn(assistant, "noteListChange");
+    const fake = withBus({}, [record(1)]);
+    await flushPromises();
+    fake.hints.fire({ type: "history_changed", sid: record(1).sessionId!, op: "rename" });
+    await flushPromises();
+    expect(note).toHaveBeenCalledWith("default", true);
+  });
+
   it("keeps a pin another tab set when this tab saves the same chat", async () => {
     const fake = withBus({}, [record(1)]);
     await flushPromises();

@@ -233,6 +233,63 @@ describe("listActiveChats", () => {
   });
 });
 
+describe("list versions", () => {
+  const tag = (version: number) => `W/"v${version}-o0123456789abcdef"`;
+  const page = (version: number, chats: unknown[]) => ({
+    status: 200,
+    headers: { etag: tag(version) },
+    data: { chats, valid_for_ms: 60_000 },
+  });
+
+  it("revalidates the active list while its answer is valid and returns the cached page on 304", async () => {
+    const clock = vi.spyOn(performance, "now").mockReturnValue(1_000);
+    const get = vi
+      .fn()
+      .mockResolvedValueOnce(page(4, [{ session_id: "s1", active_turn: true }]))
+      .mockResolvedValueOnce({ status: 304, headers: { etag: tag(4) }, data: "" })
+      .mockResolvedValueOnce(page(5, []));
+    (http as any).mockReturnValue({ get });
+    const first = await assistant.listActiveChats("versions");
+    expect(get.mock.calls[0][1].params.min_v).toBeUndefined();
+    expect(get.mock.calls[0][1].headers).toBeUndefined();
+
+    const again = await assistant.listActiveChats("versions");
+    expect(get.mock.calls[1][1].params.min_v).toBe("4");
+    expect(get.mock.calls[1][1].headers).toEqual({ "If-None-Match": tag(4) });
+    expect(get.mock.calls[1][1].validateStatus(304)).toBe(true);
+    expect(again).toBe(first);
+
+    clock.mockReturnValue(61_001);
+    const fresh = await assistant.listActiveChats("versions");
+    expect(get.mock.calls[2][1].headers).toBeUndefined();
+    expect(fresh.chats).toEqual([]);
+  });
+
+  it("asks for a version past its last read after a hint, and the history's first page once", async () => {
+    const get = vi.fn(async (_url: string, config: { params: Record<string, string> }) => {
+      if (config.params.pinned === "true") return { data: { chats: [] } };
+      return config.params.min_v
+        ? { status: 200, headers: { etag: `W/"v7"` }, data: { chats: [] } }
+        : { status: 200, headers: {}, data: { chats: [] } };
+    });
+    (http as any).mockReturnValue({ get });
+    const reads = () => get.mock.calls.filter(([, config]) => config.params.pinned !== "true");
+
+    await assistant.listChats("hinted");
+    expect(reads()[0][1].params.min_v).toBeUndefined();
+    assistant.noteListChange("hinted", true);
+    await assistant.listChats("hinted");
+    expect(reads()[1][1].params.min_v).toBe("1");
+    await assistant.listChats("hinted");
+    expect(reads()[2][1].params.min_v).toBeUndefined();
+    await assistant.listActiveChats("hinted");
+    expect(reads()[3][1].params.min_v).toBe("7");
+    assistant.noteListChange("hinted");
+    await assistant.listActiveChats("hinted");
+    expect(reads()[4][1].params.min_v).toBe("8");
+  });
+});
+
 describe("listChats pinned", () => {
   it("adds every pinned chat older than the first page, once, from one read (TA4-02)", async () => {
     const get = vi.fn(async (_url: string, config: { params: Record<string, string> }) =>

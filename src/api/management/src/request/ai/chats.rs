@@ -24,7 +24,7 @@ use std::{
 use axum::{
     Json,
     extract::{Path, Query},
-    http::StatusCode,
+    http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
 use bytes::Bytes;
@@ -32,12 +32,16 @@ use config::{
     meta::oncall::confidence::ToolsetNames,
     utils::hash::{Sum64, fnv},
 };
-use infra::table::{
-    ai_approvals, ai_chat_feedback, ai_chat_imports,
-    ai_chat_sessions::{self, ListCursor, ListFilter, Model, NO_SEQ, NewImport, STATUS_ACTIVE},
-    ai_chat_turns::{
-        self, Model as TurnRecord, TURN_CANCELLED, TURN_COMPLETED, TURN_FAILED, TURN_INTERRUPTED,
-        TURN_RUNNING,
+use infra::{
+    db::{get_orm_client_ro, get_orm_client_rw},
+    table::{
+        ai_approvals, ai_chat_feedback, ai_chat_imports,
+        ai_chat_sessions::{self, ListCursor, ListFilter, Model, NO_SEQ, NewImport, STATUS_ACTIVE},
+        ai_chat_turns::{
+            self, Model as TurnRecord, TURN_CANCELLED, TURN_COMPLETED, TURN_FAILED,
+            TURN_INTERRUPTED, TURN_RUNNING,
+        },
+        ai_chat_user_versions, ai_turn_marks,
     },
 };
 use o2_enterprise::enterprise::{
@@ -56,6 +60,7 @@ use openobserve_core::ai_chat::{
     },
     projection::{DeleteRequest, delete_confirmation_requests},
 };
+use sea_orm::{AccessMode, ConnectionTrait, DbBackend, IsolationLevel, TransactionTrait};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
@@ -68,6 +73,10 @@ static OPEN_TAILS: LazyLock<Mutex<HashMap<String, usize>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 /// `org/owner` keys with an import running on this node (see [`ImportSlot`]).
 static IMPORTING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+/// Since when (micros) every online node has run this build without a break; see [`gate_step`].
+static BUILD_GATE_OPEN_SINCE: Mutex<Option<i64>> = Mutex::new(None);
+#[cfg(test)]
+static FORCE_BUILD_GATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The trace id the server gave a turn at admission, so a refused turn's Details can show it.
 pub const X_O2_TRACE_ID: &str = "x-o2-trace-id";
@@ -133,6 +142,9 @@ const IMPORT_QUOTA: &str = "quota_exceeded";
 const IMPORT_BUSY: &str = "import_busy";
 const ORIGIN_INCIDENT: &str = "incident";
 const STATE_ACTIVE: &str = "active";
+/// A list answer never claims to stay current for longer than this.
+const MAX_VALID_FOR_MS: i64 = 3_600_000;
+const MICROS_PER_MS: i64 = 1_000;
 const PATCH_SHAPE: &str = "Expected {\"title\"?: string, \"pinned\"?: boolean, \"seen\"?: boolean}";
 
 /// One chat in the user's list.
@@ -240,6 +252,9 @@ pub struct ChatListResponse {
     /// Pass back as `cursor` for the next page; absent on the last page.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
+    /// With `state=active`: milliseconds until a listed chat can change by time alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub valid_for_ms: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -252,6 +267,8 @@ pub struct ListParams {
     pub pinned: Option<bool>,
     /// `active`: only the chats in progress.
     pub state: Option<String>,
+    /// The newest list version the caller has seen; an older replica is not read.
+    pub min_v: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -699,6 +716,29 @@ impl ListMarkers {
     }
 }
 
+/// One page of the caller's list to read in a consistent snapshot.
+struct ListQuery<'a> {
+    org_id: &'a str,
+    owner: &'a str,
+    user_email: &'a str,
+    cursor: Option<&'a ListCursor>,
+    limit: u64,
+    filter: &'a ListFilter,
+    running_since: i64,
+    now: i64,
+}
+
+/// A page, the database rows its markers come from, and the list version they all reflect.
+struct ListRead {
+    version: i64,
+    rows: Vec<Model>,
+    next_cursor: Option<String>,
+    newest: Vec<TurnRecord>,
+    running: Vec<TurnRecord>,
+    cards: Vec<ai_approvals::Model>,
+    seen: HashMap<String, Vec<String>>,
+}
+
 /// What a client's `state_version` says about its copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct StateVersion {
@@ -1060,7 +1100,10 @@ pub(super) fn lease_busy(active_turn_id: Option<String>) -> AiErrorEnvelope {
                    not seen it; a page may then hold fewer chats than `limit`, or none, and \
                    still name a `next_cursor`. Each chat with a turn carries \
                    `last_turn_status`, `last_turn_ended_at` and `seen`; `state=active` adds \
-                   `active_turn_client_id`, the `x-o2-assistant-client-id` that started the turn.",
+                   `active_turn_client_id`, the `x-o2-assistant-client-id` that started the turn. \
+                   A `state=active` read, and a first page with `min_v`, carry the caller's list \
+                   version in `ETag` and never read a replica behind `min_v`; the plain active \
+                   first page answers 304 to a current `If-None-Match`.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -1070,9 +1113,11 @@ pub(super) fn lease_busy(active_turn_id: Option<String>) -> AiErrorEnvelope {
         ("agent_type" = Option<Vec<String>>, Query, description = "Agent types to keep; `!type` leaves one out (repeatable)"),
         ("pinned" = Option<bool>, Query, description = "Only pinned chats"),
         ("state" = Option<String>, Query, description = "`active`: only the chats in progress"),
+        ("min_v" = Option<i64>, Query, description = "Newest list version the caller has seen"),
     ),
     responses(
         (status = 200, description = "A page of conversations", body = inline(ChatListResponse)),
+        (status = 304, description = "The caller's active list is current"),
         (status = 400, description = "Invalid cursor or state", body = Object),
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "list"})), ("x-o2-mcp" = json!({"enabled": false})))
@@ -1114,6 +1159,30 @@ pub async fn list(
     if in_progress {
         filter.updated_since = Some(running_since.min(now - PENDING_APPROVAL_MAX_AGE));
     }
+    if in_progress || (cursor.is_none() && params.min_v.is_some()) {
+        let page = ListQuery {
+            org_id: &org_id,
+            owner: &owner,
+            user_email: &user_email,
+            cursor: cursor.as_ref(),
+            limit,
+            filter: &filter,
+            running_since,
+            now,
+        };
+        let conditional = if in_progress
+            && conditional_shape(&params, in_req.uri().query())
+            && conditional_reads_allowed(now).await
+        {
+            in_req
+                .headers()
+                .get(header::IF_NONE_MATCH)
+                .and_then(|v| v.to_str().ok())
+        } else {
+            None
+        };
+        return list_consistent(&page, params.min_v, in_progress, conditional).await;
+    }
     // One extra row tells whether there is a next page.
     let mut rows = match ai_chat_sessions::list_for_user(
         &org_id,
@@ -1137,31 +1206,13 @@ pub async fn list(
         None
     };
     let markers = list_markers(&org_id, &user_email, &rows, running_since).await;
-    let clients = if in_progress {
-        registry::active_client_ids(&org_id).await
-    } else {
-        HashMap::new()
-    };
-    let chats = rows
-        .into_iter()
-        .map(|row| {
-            let session_id = row.session_id.clone();
-            let last = markers.newest.get(&session_id);
-            let seen = last.is_some_and(|last| markers.seen_by_caller(last, now));
-            let mut chat = ChatSummary::from(row)
-                .with_markers(
-                    markers.running.get(&session_id),
-                    markers.pending.get(&session_id),
-                )
-                .with_last_turn(last, seen, running_since);
-            if chat.active_turn {
-                chat.active_turn_client_id = clients.get(&session_id).cloned();
-            }
-            chat
-        })
-        .filter(|chat| !in_progress || chat.in_progress())
-        .collect();
-    Json(ChatListResponse { chats, next_cursor }).into_response()
+    let chats = summaries(rows, &markers, &HashMap::new(), (now, running_since), false);
+    Json(ChatListResponse {
+        chats,
+        next_cursor,
+        valid_for_ms: None,
+    })
+    .into_response()
 }
 
 /// GetAiChat
@@ -2214,34 +2265,355 @@ async fn list_pending(
     newest: &[TurnRecord],
 ) -> Result<HashMap<String, String>, openobserve_core::ai_chat::ReadError> {
     let now = config::utils::time::now_micros();
-    let chats: Vec<(&Model, &str, i64)> = newest
+    let chats = confirmation_chats(rows, newest, now);
+    let (requests, cards) = tokio::join!(
+        openobserve_core::ai_chat::pending_confirmations(org_id, &chats),
+        ai_approvals::list_waiting(org_id, now),
+    );
+    let cards = cards.unwrap_or_else(|e| {
+        log::warn!("[AI-CHAT] cannot read the waiting approvals of {org_id}: {e}");
+        Vec::new()
+    });
+    Ok(merge_pending(&requests?, newest, &cards, user_email, now))
+}
+
+/// The listed chats whose newest turn is recent enough to search for a confirmation request.
+fn confirmation_chats<'a>(
+    rows: &'a [Model],
+    newest: &'a [TurnRecord],
+    now: i64,
+) -> Vec<(&'a Model, &'a str, i64)> {
+    newest
         .iter()
         .filter(|turn| recent_turn(turn, now))
         .filter_map(|turn| {
             let row = rows.iter().find(|r| r.session_id == turn.session_id)?;
             Some((row, turn.turn_id.as_str(), turn.started_at))
         })
-        .collect();
-    let (pending, cards) = tokio::join!(
-        openobserve_core::ai_chat::pending_confirmations(org_id, &chats),
-        ai_approvals::list_waiting(org_id, now),
-    );
-    let mut pending: HashMap<String, String> = pending?
-        .into_iter()
+        .collect()
+}
+
+/// The call (or card) each chat waits on: an unanswered request first, else a waiting card.
+fn merge_pending(
+    requests: &HashMap<String, Vec<(String, DeleteRequest)>>,
+    newest: &[TurnRecord],
+    cards: &[ai_approvals::Model],
+    user_email: &str,
+    now: i64,
+) -> HashMap<String, String> {
+    let mut pending: HashMap<String, String> = requests
+        .iter()
         .filter_map(|(session_id, requests)| {
-            let newest = newest.iter().find(|r| r.session_id == session_id);
-            let call = waiting_call(&requests, &answers_of(newest), now)?;
-            Some((session_id, call))
+            let newest = newest.iter().find(|r| &r.session_id == session_id);
+            let call = waiting_call(requests, &answers_of(newest), now)?;
+            Some((session_id.clone(), call))
         })
         .collect();
-    let cards = cards.unwrap_or_else(|e| {
-        log::warn!("[AI-CHAT] cannot read the waiting approvals of {org_id}: {e}");
-        Vec::new()
-    });
-    for (session_id, id) in waiting_cards(&cards, user_email, now) {
+    for (session_id, id) in waiting_cards(cards, user_email, now) {
         pending.entry(session_id).or_insert(id);
     }
-    Ok(pending)
+    pending
+}
+
+/// A list page read in one snapshot; 304 when `if_none_match` still names the caller's copy.
+async fn list_consistent(
+    page: &ListQuery<'_>,
+    min_v: Option<i64>,
+    in_progress: bool,
+    if_none_match: Option<&str>,
+) -> Response {
+    let clients = if in_progress {
+        registry::active_client_ids(page.org_id).await
+    } else {
+        HashMap::new()
+    };
+    if let Some(tag) = if_none_match {
+        match current_version(page.org_id, page.owner, min_v).await {
+            Ok(version) if etag_matches(tag, &list_etag(version, Some(&clients))) => {
+                return (
+                    StatusCode::NOT_MODIFIED,
+                    conditional_headers(&list_etag(version, Some(&clients))),
+                )
+                    .into_response();
+            }
+            Ok(_) => {}
+            Err(e) => log::warn!(
+                "[AI-CHAT] cannot read the list version of {}: {e}",
+                page.org_id
+            ),
+        }
+    }
+    let read = match consistent_read(page, min_v).await {
+        Ok(read) => read,
+        Err(e) => {
+            log::error!(
+                "[AI-CHAT] cannot list chats of {}/{}: {e}",
+                page.org_id,
+                page.owner
+            );
+            return error::history_unavailable("Chat history is unavailable; please retry");
+        }
+    };
+    let chats = confirmation_chats(&read.rows, &read.newest, page.now);
+    let requests = openobserve_core::ai_chat::pending_confirmations(page.org_id, &chats)
+        .await
+        .unwrap_or_else(|e| {
+            log::warn!(
+                "[AI-CHAT] cannot read the pending approvals of {}: {e}",
+                page.org_id
+            );
+            HashMap::new()
+        });
+    let valid_for_ms = in_progress.then(|| list_valid_for_ms(page, &read, &requests));
+    let markers = ListMarkers {
+        pending: merge_pending(
+            &requests,
+            &read.newest,
+            &read.cards,
+            page.user_email,
+            page.now,
+        ),
+        running: by_session(read.running),
+        newest: by_session(read.newest),
+        seen: read.seen,
+    };
+    let etag = list_etag(read.version, in_progress.then_some(&clients));
+    let times = (page.now, page.running_since);
+    let body = ChatListResponse {
+        chats: summaries(read.rows, &markers, &clients, times, in_progress),
+        next_cursor: read.next_cursor,
+        valid_for_ms,
+    };
+    (StatusCode::OK, conditional_headers(&etag), Json(body)).into_response()
+}
+
+fn by_session(records: Vec<TurnRecord>) -> HashMap<String, TurnRecord> {
+    records
+        .into_iter()
+        .map(|r| (r.session_id.clone(), r))
+        .collect()
+}
+
+/// Each row with its markers; with `in_progress`, only the chats in progress.
+fn summaries(
+    rows: Vec<Model>,
+    markers: &ListMarkers,
+    clients: &HashMap<String, String>,
+    (now, running_since): (i64, i64),
+    in_progress: bool,
+) -> Vec<ChatSummary> {
+    rows.into_iter()
+        .map(|row| {
+            let session_id = row.session_id.clone();
+            let last = markers.newest.get(&session_id);
+            let seen = last.is_some_and(|last| markers.seen_by_caller(last, now));
+            let mut chat = ChatSummary::from(row)
+                .with_markers(
+                    markers.running.get(&session_id),
+                    markers.pending.get(&session_id),
+                )
+                .with_last_turn(last, seen, running_since);
+            if chat.active_turn {
+                chat.active_turn_client_id = clients.get(&session_id).cloned();
+            }
+            chat
+        })
+        .filter(|chat| !in_progress || chat.in_progress())
+        .collect()
+}
+
+/// Reads the replica, and the primary instead when the replica is behind `min_v`.
+async fn consistent_read(
+    page: &ListQuery<'_>,
+    min_v: Option<i64>,
+) -> Result<ListRead, infra::errors::Error> {
+    let read = read_snapshot(get_orm_client_ro().await, page).await?;
+    if min_v.is_some_and(|min_v| read.version < min_v) {
+        return read_snapshot(get_orm_client_rw().await, page).await;
+    }
+    Ok(read)
+}
+
+/// The version first, then the page and its markers, all in one read-only snapshot.
+async fn read_snapshot<C: ConnectionTrait + TransactionTrait>(
+    conn: &C,
+    page: &ListQuery<'_>,
+) -> Result<ListRead, infra::errors::Error> {
+    let db_err = |e: sea_orm::DbErr| infra::errors::Error::Message(e.to_string());
+    // SQLite ignores both settings and warns on every call; its one writer serializes anyway.
+    let txn = if conn.get_database_backend() == DbBackend::Sqlite {
+        conn.begin().await
+    } else {
+        conn.begin_with_config(
+            Some(IsolationLevel::RepeatableRead),
+            Some(AccessMode::ReadOnly),
+        )
+        .await
+    }
+    .map_err(db_err)?;
+    let org_id = page.org_id;
+    let version = ai_chat_user_versions::get_with(&txn, org_id, page.owner).await?;
+    let mut rows = ai_chat_sessions::list_for_user_with(
+        &txn,
+        (org_id, page.owner),
+        (page.cursor, page.limit + 1),
+        page.filter,
+        page.running_since,
+    )
+    .await?;
+    let next_cursor = if rows.len() as u64 > page.limit {
+        rows.truncate(page.limit as usize);
+        rows.last().map(encode_cursor)
+    } else {
+        None
+    };
+    let session_ids: Vec<String> = rows.iter().map(|r| r.session_id.clone()).collect();
+    let keys: Vec<(String, String)> = rows
+        .iter()
+        .filter_map(|r| Some((r.session_id.clone(), r.last_turn_id.clone()?)))
+        .collect();
+    let newest = ai_chat_turns::get_many_with(&txn, org_id, &keys).await?;
+    let running =
+        ai_chat_turns::running_for_sessions_with(&txn, org_id, &session_ids, page.running_since)
+            .await?;
+    let cards = ai_approvals::list_waiting_with(&txn, org_id, page.now).await?;
+    let seen = ai_turn_marks::values_per_session_with(
+        &txn,
+        (org_id, page.user_email),
+        ai_turn_marks::KIND_SEEN,
+        &session_ids,
+        page.now,
+    )
+    .await?;
+    txn.commit().await.map_err(db_err)?;
+    Ok(ListRead {
+        version,
+        rows,
+        next_cursor,
+        newest,
+        running,
+        cards,
+        seen,
+    })
+}
+
+/// The caller's list version for a 304; from the primary when the replica is behind `min_v`.
+async fn current_version(
+    org_id: &str,
+    owner: &str,
+    min_v: Option<i64>,
+) -> Result<i64, infra::errors::Error> {
+    let version = ai_chat_user_versions::get_with(get_orm_client_ro().await, org_id, owner).await?;
+    if min_v.is_some_and(|min_v| version < min_v) {
+        return ai_chat_user_versions::get_with(get_orm_client_rw().await, org_id, owner).await;
+    }
+    Ok(version)
+}
+
+/// The version, plus on the active list the running turns' tabs, which no version covers.
+fn list_etag(version: i64, clients: Option<&HashMap<String, String>>) -> String {
+    let Some(clients) = clients else {
+        return format!("W/\"v{version}\"");
+    };
+    let mut pairs: Vec<String> = clients
+        .iter()
+        .map(|(session_id, client_id)| format!("{session_id}={client_id}"))
+        .collect();
+    pairs.sort_unstable();
+    let digest = infra::idempotency::canonical_sha256(&serde_json::json!(pairs));
+    format!("W/\"v{version}-o{}\"", &digest[..16])
+}
+
+fn etag_matches(if_none_match: &str, etag: &str) -> bool {
+    if_none_match.split(',').any(|tag| tag.trim() == etag)
+}
+
+fn conditional_headers(etag: &str) -> [(header::HeaderName, String); 2] {
+    [
+        (header::ETAG, etag.to_string()),
+        (header::CACHE_CONTROL, "no-store".to_string()),
+    ]
+}
+
+/// Only the plain first page of the active list may answer 304; anything else changes its body.
+fn conditional_shape(params: &ListParams, raw_query: Option<&str>) -> bool {
+    let plain = raw_query
+        .unwrap_or_default()
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .all(|pair| {
+            let key = pair.split('=').next().unwrap_or_default();
+            matches!(key, "state" | "limit" | "min_v" | "lr")
+        });
+    plain && params.cursor.is_none() && params.limit.is_none_or(|limit| limit == MAX_PAGE)
+}
+
+/// Whether a 304 may stand for the list: an older build writes no version bump.
+async fn conditional_reads_allowed(now: i64) -> bool {
+    #[cfg(test)]
+    if FORCE_BUILD_GATE.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
+    let open = infra::cluster::all_online_nodes_run_this_build().await;
+    let mut since = BUILD_GATE_OPEN_SINCE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    gate_step(&mut since, open, now, build_gate_grace_micros())
+}
+
+/// Open once the gate has held for `grace`: an old node leaves the online list before it drains.
+fn gate_step(since: &mut Option<i64>, open: bool, now: i64, grace: i64) -> bool {
+    if !open {
+        *since = None;
+        return false;
+    }
+    now - *since.get_or_insert(now) >= grace
+}
+
+fn build_gate_grace_micros() -> i64 {
+    let drain = config::get_config().limit.http_shutdown_timeout.max(1) as i64;
+    (2 * drain + 60).max(600) * MICROS_PER_SEC
+}
+
+/// Milliseconds until the earliest row, marker or card on the page can flip by time alone.
+fn list_valid_for_ms(
+    page: &ListQuery<'_>,
+    read: &ListRead,
+    requests: &HashMap<String, Vec<(String, DeleteRequest)>>,
+) -> i64 {
+    let now = page.now;
+    let window = page.filter.updated_since.map(|since| now - since);
+    let running_window = now - page.running_since;
+    let rows = read
+        .rows
+        .iter()
+        .filter_map(|row| Some(row.updated_at + window?));
+    let running = read.running.iter().map(|r| r.started_at + running_window);
+    let newest = read.newest.iter().flat_map(|r| {
+        [
+            r.started_at + PENDING_APPROVAL_MAX_AGE,
+            r.ended_at.unwrap_or(r.started_at) + PENDING_APPROVAL_MAX_AGE,
+        ]
+    });
+    let cards = read
+        .cards
+        .iter()
+        .filter(|c| c.user_email == page.user_email)
+        .map(|c| c.expires_at);
+    let asked = requests
+        .values()
+        .flatten()
+        .filter_map(|(_, request)| request.expires_at)
+        .map(|ms| ms * MICROS_PER_MS);
+    rows.chain(running)
+        .chain(newest)
+        .chain(cards)
+        .chain(asked)
+        .filter(|at| *at > now)
+        .min()
+        .map_or(MAX_VALID_FOR_MS, |at| {
+            ((at - now) / MICROS_PER_MS).min(MAX_VALID_FOR_MS)
+        })
 }
 
 /// The call (maybe empty) of the newest request `now` can still answer and no answer covers.
@@ -4879,6 +5251,7 @@ mod tests {
             q: q.map(str::to_string),
             pinned,
             state: None,
+            min_v: None,
         }
     }
 
@@ -5135,5 +5508,213 @@ mod tests {
         assert!(ImportSlot::take("o", "u2").is_some());
         drop(first);
         assert!(ImportSlot::take("o", "u1").is_some());
+    }
+
+    /// Chat persistence on until the guard drops; the flag is process-wide.
+    async fn persistence_on() -> tokio::sync::MutexGuard<'static, ()> {
+        static SWITCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let guard = SWITCH.lock().await;
+        // SAFETY: only holders of this lock write the variable, and they read config after it.
+        unsafe { std::env::set_var("O2_AI_CHAT_PERSISTENCE_ENABLED", "true") };
+        o2_enterprise::enterprise::common::config::refresh_config().unwrap();
+        guard
+    }
+
+    async fn list_req(
+        org: &str,
+        email: &str,
+        query: &str,
+        if_none_match: Option<&str>,
+    ) -> Response {
+        let mut req = axum::http::Request::builder()
+            .uri(format!("/api/{org}/ai/chats?{query}"))
+            .header("user_id", email);
+        if let Some(tag) = if_none_match {
+            req = req.header(header::IF_NONE_MATCH, tag);
+        }
+        let req = req.body(axum::body::Body::empty()).unwrap();
+        let params = Query::<ListParams>::try_from_uri(req.uri()).unwrap();
+        list(Path(org.to_string()), params, req).await
+    }
+
+    fn etag_of(resp: &Response) -> String {
+        resp.headers()[header::ETAG].to_str().unwrap().to_string()
+    }
+
+    /// The headers and body of a 200, or a failure that shows the body.
+    async fn ok_body(resp: Response) -> (axum::http::HeaderMap, Value) {
+        let (status, headers) = (resp.status(), resp.headers().clone());
+        let body = body_of(resp).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        (headers, body)
+    }
+
+    #[tokio::test]
+    async fn the_active_list_answers_304_until_a_write_bumps_the_version() {
+        if !super::super::memory::tests::meta_store().await {
+            return;
+        }
+        let _persistence = persistence_on().await;
+        let org = format!("live_sync_{}", config::ider::uuid());
+        let (owner, email) = super::super::memory::tests::member_with_email(&org, "list").await;
+        let (sid, turn) = (config::ider::uuid(), config::ider::uuid());
+        let now = config::utils::time::now_micros();
+        ai_chat_sessions::get_or_create(&org, &sid, &owner, &email, "o2-ai", now)
+            .await
+            .unwrap();
+        ai_chat_turns::admit(&org, &sid, &turn, 0, now)
+            .await
+            .unwrap();
+        ai_chat_sessions::begin_turn(&org, &sid, &turn, now)
+            .await
+            .unwrap();
+        FORCE_BUILD_GATE.store(true, std::sync::atomic::Ordering::Relaxed);
+        let active = "limit=200&state=active";
+
+        let (headers, body) = ok_body(list_req(&org, &email, active, None).await).await;
+        let tag = headers[header::ETAG].to_str().unwrap().to_string();
+        assert!(tag.starts_with("W/\"v2-o"), "{tag}");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        assert_eq!(body["chats"][0]["session_id"], serde_json::json!(sid));
+        assert!(body["valid_for_ms"].as_i64().is_some_and(|ms| ms > 0));
+
+        let same = list_req(&org, &email, active, Some(&tag)).await;
+        assert_eq!(same.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(etag_of(&same), tag);
+        let hinted = list_req(&org, &email, &format!("{active}&min_v=2"), Some(&tag)).await;
+        assert_eq!(
+            hinted.status(),
+            StatusCode::NOT_MODIFIED,
+            "min_v the replica has"
+        );
+
+        let paged = list_req(&org, &email, &format!("{active}&q=x"), Some(&tag)).await;
+        assert_eq!(
+            paged.status(),
+            StatusCode::OK,
+            "another request shape never answers 304"
+        );
+
+        FORCE_BUILD_GATE.store(false, std::sync::atomic::Ordering::Relaxed);
+        let gated = list_req(&org, &email, active, Some(&tag)).await;
+        assert_eq!(
+            gated.status(),
+            StatusCode::OK,
+            "a closed build gate never answers 304"
+        );
+        FORCE_BUILD_GATE.store(true, std::sync::atomic::Ordering::Relaxed);
+
+        // The producers: the first batch and the turn's end each bump, so the old tag goes stale.
+        ai_chat_sessions::advance_watermark(&org, &sid, 1, NO_SEQ, 0, now, now, now + 1, false)
+            .await
+            .unwrap();
+        ai_chat_turns::finish(&org, &sid, &turn, TURN_COMPLETED, None, None, None, now + 1)
+            .await
+            .unwrap();
+        let (headers, body) = ok_body(list_req(&org, &email, active, Some(&tag)).await).await;
+        assert!(
+            headers[header::ETAG]
+                .to_str()
+                .unwrap()
+                .starts_with("W/\"v4-o")
+        );
+        assert_eq!(
+            body["chats"][0]["last_turn_status"],
+            serde_json::json!(TURN_COMPLETED)
+        );
+        FORCE_BUILD_GATE.store(false, std::sync::atomic::Ordering::Relaxed);
+
+        let history = list_req(&org, &email, "limit=50&min_v=4", None).await;
+        assert_eq!(history.status(), StatusCode::OK);
+        assert_eq!(
+            etag_of(&history),
+            "W/\"v4\"",
+            "a hinted history read names its version"
+        );
+        let later = list_req(&org, &email, "limit=50", None).await;
+        assert!(
+            later.headers().get(header::ETAG).is_none(),
+            "an unhinted history read is as before"
+        );
+    }
+
+    #[test]
+    fn the_build_gate_opens_only_after_holding_for_the_grace_and_resets_on_a_break() {
+        let mut since = None;
+        assert!(!gate_step(&mut since, true, 100, 50), "just opened");
+        assert!(!gate_step(&mut since, true, 149, 50));
+        assert!(gate_step(&mut since, true, 150, 50), "held for the grace");
+        assert!(
+            !gate_step(&mut since, false, 160, 50),
+            "an old node came back"
+        );
+        assert!(
+            !gate_step(&mut since, true, 170, 50),
+            "the grace starts again"
+        );
+        assert!(gate_step(&mut since, true, 220, 50));
+    }
+
+    #[test]
+    fn only_the_plain_first_active_page_may_answer_304() {
+        let params = |query: &str| {
+            Query::<ListParams>::try_from_uri(&format!("/x?{query}").parse().unwrap())
+                .unwrap()
+                .0
+        };
+        for (query, plain) in [
+            ("state=active", true),
+            ("limit=200&state=active&min_v=4&lr=h1", true),
+            ("limit=50&state=active", false),
+            ("state=active&cursor=abc", false),
+            ("state=active&q=x", false),
+            ("state=active&pinned=true", false),
+            ("state=active&agent_type=sre", false),
+        ] {
+            assert_eq!(
+                conditional_shape(&params(query), Some(query)),
+                plain,
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
+    fn valid_for_ms_is_the_earliest_time_driven_flip_capped_at_an_hour() {
+        let now = 1_000 * MICROS_PER_DAY;
+        let filter = ListFilter {
+            updated_since: Some(now - MICROS_PER_DAY),
+            ..Default::default()
+        };
+        let page = ListQuery {
+            org_id: "o",
+            owner: "u",
+            user_email: "a@x",
+            cursor: None,
+            limit: 200,
+            filter: &filter,
+            running_since: now - 3_600 * MICROS_PER_SEC,
+            now,
+        };
+        let empty = ListRead {
+            version: 1,
+            rows: Vec::new(),
+            next_cursor: None,
+            newest: Vec::new(),
+            running: Vec::new(),
+            cards: Vec::new(),
+            seen: HashMap::new(),
+        };
+        assert_eq!(
+            list_valid_for_ms(&page, &empty, &HashMap::new()),
+            MAX_VALID_FOR_MS
+        );
+        let request = DeleteRequest {
+            call: "c".to_string(),
+            asked_at: None,
+            expires_at: Some(now / 1000 + 90_000),
+        };
+        let requests = HashMap::from([("s".to_string(), vec![("c".to_string(), request)])]);
+        assert_eq!(list_valid_for_ms(&page, &empty, &requests), 90_000);
     }
 }
