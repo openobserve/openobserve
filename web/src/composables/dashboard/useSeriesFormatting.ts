@@ -230,6 +230,14 @@ export const serializeSeriesOverrides = (drafts: SeriesOverrideDraft[]): SeriesO
     .map((draft) => serializeSeriesOverride(draft))
     .filter((entry): entry is SeriesOverrideEntry => entry !== null);
 
+/** Each query-numbered series' drawn name mapped to the name it had before its number. */
+export const getSeriesMatchNames = (options: any): Record<string, string> =>
+  Object.fromEntries(
+    (Array.isArray(options?.series) ? options.series : [])
+      .filter((s: any) => typeof s?.name === "string" && typeof s?._matchName === "string")
+      .map((s: any) => [s.name, s._matchName]),
+  );
+
 /** Legend series names of converted chart options, read per chart type like Color by series; state-timeline rows come from `extras.rowEntities`. */
 export const getLegendSeriesNames = (options: any, chartType: string, extras?: any): string[] => {
   const series: any[] = Array.isArray(options?.series) ? options.series : [];
@@ -408,14 +416,14 @@ const convertWithOverrides = async (
   );
 };
 
-/** The legend names of the panel's data before any override, read from a detached conversion. */
+/** The legend names of the panel's data before any override, and the earlier names of query-numbered series. */
 export const readOriginalNames = async (
   source: SeriesOverridePreviewSource,
   chartType: string,
   store: any,
-): Promise<string[]> => {
+): Promise<{ names: string[]; matchNames: Record<string, string> }> => {
   if (chartType === "metric" && source.panelSchema?.queryType === "promql") {
-    return getPromqlMetricSeriesNames(source, store);
+    return { names: await getPromqlMetricSeriesNames(source, store), matchNames: {} };
   }
   const probe = document.createElement("div");
   Object.defineProperties(probe, {
@@ -423,7 +431,10 @@ export const readOriginalNames = async (
     offsetHeight: { value: NAME_PROBE_SIZE.height },
   });
   const result = await convertWithOverrides(source, [], store, { value: probe });
-  return getLegendSeriesNames(result?.options, chartType, result?.extras);
+  return {
+    names: getLegendSeriesNames(result?.options, chartType, result?.extras),
+    matchNames: getSeriesMatchNames(result?.options),
+  };
 };
 
 /** Converts the editor's fetched data twice: without overrides for the original legend names, and with the draft for the preview. */
@@ -436,6 +447,7 @@ export const useSeriesOverridePreview = (options: {
 }) => {
   const store = useStore();
   const baseNames = ref<string[] | null>(null);
+  const baseMatchNames = ref<Record<string, string>>({});
   const previewData = shallowRef<any>(null);
   let baseGeneration = 0;
   let previewGeneration = 0;
@@ -451,14 +463,19 @@ export const useSeriesOverridePreview = (options: {
       const generation = ++baseGeneration;
       if (!active || !hasPreviewData(source)) {
         baseNames.value = null;
+        baseMatchNames.value = {};
         return;
       }
       try {
-        const names = await readOriginalNames(source!, options.chartType.value, store);
+        const original = await readOriginalNames(source!, options.chartType.value, store);
         if (generation !== baseGeneration) return;
-        baseNames.value = names;
+        baseNames.value = original.names;
+        baseMatchNames.value = original.matchNames;
       } catch {
-        if (generation === baseGeneration) baseNames.value = null;
+        if (generation === baseGeneration) {
+          baseNames.value = null;
+          baseMatchNames.value = {};
+        }
       }
     },
     { immediate: true },
@@ -512,5 +529,5 @@ export const useSeriesOverridePreview = (options: {
     previewGeneration++;
   });
 
-  return { baseNames, previewData };
+  return { baseNames, baseMatchNames, previewData };
 };

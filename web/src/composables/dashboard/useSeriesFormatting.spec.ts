@@ -18,6 +18,7 @@ import { describe, expect, it } from "vitest";
 import {
   emptySeriesOverrideDraft,
   getLegendSeriesNames,
+  getSeriesMatchNames,
   getSeriesOverrideEntries,
   isSeriesOverrideEntry,
   parseDecimals,
@@ -173,6 +174,16 @@ describe("getLegendSeriesNames", () => {
 
   it("returns an empty list without options", () => {
     expect(getLegendSeriesNames(undefined, "line")).toEqual([]);
+  });
+});
+
+describe("getSeriesMatchNames", () => {
+  it("maps each query-numbered series to the name it had before its number", () => {
+    const options = {
+      series: [{ name: "count" }, { name: "count (Query 2)", _matchName: "count" }],
+    };
+    expect(getSeriesMatchNames(options)).toEqual({ "count (Query 2)": "count" });
+    expect(getSeriesMatchNames(undefined)).toEqual({});
   });
 });
 
