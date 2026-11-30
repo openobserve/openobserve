@@ -1,6 +1,7 @@
 const { test, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
+const { BRAND } = require('../../../utils/brand.js');
 
 const LOCKED_ROWS = [
   { group: 'reliability', item: 'incidentList', text: 'Incidents is available in OpenObserve Enterprise' },
@@ -21,8 +22,8 @@ test.describe("OSS locked feature explanation Regression", () => {
 
   test("the header AI button explains that it needs Enterprise @bug-16805 @P3 @regression @oss", async () => {
     await pm.editionFeaturesPage.expectAiButtonExplains(
-      'Autobot, Enterprise and Cloud feature',
-      'Autobot is part of OpenObserve Enterprise and Cloud',
+      `${BRAND.autobot}, Enterprise and Cloud feature`,
+      `${BRAND.autobot} is part of OpenObserve Enterprise and Cloud`,
     );
   });
 
