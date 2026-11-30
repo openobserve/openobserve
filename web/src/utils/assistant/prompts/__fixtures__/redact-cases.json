@@ -70,5 +70,9 @@
     "{\"password\": [redacted], \"user\": \"bob\"}"
   ],
   ["Authorization: \"Bearer ab\\\"SECRETTAIL\" ok", "Authorization: [redacted] ok"],
-  ["éBearer abc123.def456x sent", "éBearer [redacted] sent"]
+  ["éBearer abc123.def456x sent", "éBearer [redacted] sent"],
+  [
+    "{\"password\": \"ab\\\ncd\", \"user\": \"bob\"}",
+    "{\"password\": [redacted], \"user\": \"bob\"}"
+  ]
 ]
