@@ -10539,11 +10539,47 @@
     "showChart": "Hiển thị biểu đồ",
     "dataViewEmpty": "Không có hàng nào được trả về",
     "dataViewCapped": "Đang hiển thị {shown} hàng đầu tiên trong số {total} hàng",
+    "pointExplore": {
+      "viewLogs": "Xem nhật ký",
+      "viewTraces": "Xem trace",
+      "viewMetrics": "Xem chỉ số",
+      "slice": "{start}–{end}",
+      "wholeRange": "Toàn bộ khoảng {start}–{end}",
+      "detail": "{slice} · {filters}",
+      "withNote": "{detail} · {note}",
+      "seriesNotFiltered": "chuỗi không được lọc",
+      "panelFilterNotApplied": "bộ lọc panel không được áp dụng",
+      "tracesForService": "Trace cho dịch vụ {service} · {slice}",
+      "metricsForService": "Chỉ số cho dịch vụ {service} · {slice}",
+      "findingService": "Đang tìm dịch vụ cho điểm này…"
+    },
+    "traceExplorer": {
+      "title": "Trình khám phá trace",
+      "filter": "Bộ lọc",
+      "openInTraces": "Mở trong Trace",
+      "noTraces": "Không có trace trong khoảng này",
+      "pageRange": "{from}–{to}",
+      "prevTrace": "Trace trước",
+      "nextTrace": "Trace tiếp theo"
+    },
+    "metricsExplorer": {
+      "title": "Trình khám phá chỉ số",
+      "openInMetrics": "Mở trong Chỉ số",
+      "openSample": "Mở mẫu",
+      "prevSample": "Mẫu trước",
+      "nextSample": "Mẫu tiếp theo",
+      "noSamples": "Không có mẫu nào khớp với bộ lọc này"
+    },
     "logExplorer": {
       "title": "Trình khám phá nhật ký",
       "openInLogs": "Mở trong Nhật ký",
       "invalidParams": "Tham số drilldown không hợp lệ",
       "noEvents": "Không có sự kiện nào khớp với bộ lọc này",
+      "pagerCounting": "{start}-{end} trên …",
+      "pagerRange": "{start}-{end}",
+      "pagerEmptyPage": "Không có gì trên trang này",
+      "searchFailed": "Tìm kiếm thất bại",
+      "queryFailed": "Không thể chạy truy vấn",
       "filterHint": "Nhấp để khám phá nhật ký liên quan",
       "timestamp": "Dấu thời gian",
       "queryMode": "SQL",
@@ -10592,12 +10628,7 @@
         "contextHint": "Sự kiện gần dấu thời gian này",
         "contextTooltip": "Các sự kiện khác từ stream này trong 3 phút trước và sau sự kiện này — cho biết điều gì khác đang diễn ra tại cùng thời điểm.",
         "contextEmpty": "Không tìm thấy sự kiện xung quanh"
-      },
-      "pagerCounting": "{start}-{end} trên …",
-      "pagerRange": "{start}-{end}",
-      "pagerEmptyPage": "Không có gì trên trang này",
-      "searchFailed": "Tìm kiếm thất bại",
-      "queryFailed": "Không thể chạy truy vấn"
+      }
     },
     "addJoin": "Thêm kết nối",
     "removeJoin": "Xóa kết nối",
@@ -10625,38 +10656,7 @@
     "wellSubgroup": "Nhóm con",
     "wellSize": "Kích thước",
     "wellCategory": "Danh mục",
-    "value": "Giá trị",
-    "pointExplore": {
-      "viewLogs": "Xem nhật ký",
-      "viewTraces": "Xem trace",
-      "viewMetrics": "Xem chỉ số",
-      "slice": "{start}–{end}",
-      "wholeRange": "Toàn bộ khoảng {start}–{end}",
-      "detail": "{slice} · {filters}",
-      "withNote": "{detail} · {note}",
-      "seriesNotFiltered": "chuỗi không được lọc",
-      "panelFilterNotApplied": "bộ lọc panel không được áp dụng",
-      "tracesForService": "Trace cho dịch vụ {service} · {slice}",
-      "metricsForService": "Chỉ số cho dịch vụ {service} · {slice}",
-      "findingService": "Đang tìm dịch vụ cho điểm này…"
-    },
-    "traceExplorer": {
-      "title": "Trình khám phá trace",
-      "filter": "Bộ lọc",
-      "openInTraces": "Mở trong Trace",
-      "noTraces": "Không có trace trong khoảng này",
-      "pageRange": "{from}–{to}",
-      "prevTrace": "Trace trước",
-      "nextTrace": "Trace tiếp theo"
-    },
-    "metricsExplorer": {
-      "title": "Trình khám phá chỉ số",
-      "openInMetrics": "Mở trong Chỉ số",
-      "openSample": "Mở mẫu",
-      "prevSample": "Mẫu trước",
-      "nextSample": "Mẫu tiếp theo",
-      "noSamples": "Không có mẫu nào khớp với bộ lọc này"
-    }
+    "value": "Giá trị"
   },
   "home": {
     "alertsOverviewSection": "Phần tổng quan cảnh báo",
@@ -13856,8 +13856,8 @@
       "originFilterNotApplied": "Bộ lọc của bộ phát hiện chưa được áp dụng: đang hiển thị toàn bộ stream xung quanh điểm bất thường",
       "originMeasureFallback": "Giá trị bộ phát hiện",
       "originWindow": "{start}-{end} UTC",
-      "originValues": "{measure}: thực tế {actual}, dự kiến {lower} – {upper}, {window}",
-      "originValuesNoWindow": "{measure}: thực tế {actual}, dự kiến {lower} – {upper}",
+      "originValues": "{measure}: thực tế {actual}, mong đợi {lower} – {upper}, {window}",
+      "originValuesNoWindow": "{measure}: thực tế {actual}, mong đợi {lower} – {upper}",
       "originValuesExpected": "{measure}: thực tế {actual}, dự kiến {expected}, {window}",
       "originValuesExpectedNoWindow": "{measure}: thực tế {actual}, dự kiến {expected}",
       "originValuesActual": "{measure}: thực tế {actual}, {window}",
@@ -15507,6 +15507,17 @@
       "partialTitle": "Giám sát {title} đã được thiết lập, {count} mục chưa được tạo | Giám sát {title} đã được thiết lập, {count} mục chưa được tạo",
       "partialNote": "Phần còn lại đã sẵn sàng. Hãy thử lại một mục bên dưới, hoặc thử lại tất cả.",
       "partialSubtitle": "Đã tạo {made} trên {total} · {failed} chưa tạo"
+    },
+    "offer": {
+      "title": "Gói khởi đầu cho dữ liệu của bạn",
+      "fitCount": "{count} phù hợp với stream của bạn | {count} phù hợp với stream của bạn",
+      "packsFit": "{packs} phù hợp với dữ liệu của bạn | {packs} phù hợp với dữ liệu của bạn",
+      "totalItems": "{count} bảng điều khiển, cảnh báo hoặc chế độ xem đã lưu | {count} bảng điều khiển, cảnh báo và chế độ xem đã lưu",
+      "askWhichFit": "Hỏi gói nào phù hợp nhất",
+      "checking": "Đang kiểm tra dữ liệu của bạn để tìm gói khởi đầu…",
+      "readyWhenYouAre": "Sẵn sàng khi bạn muốn",
+      "question": "Gói khởi đầu nào phù hợp với dữ liệu của tôi và mỗi gói sẽ tạo ra gì?",
+      "chipShort": "Gói khởi đầu"
     }
   },
   "alert_library": {

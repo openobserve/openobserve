@@ -10539,11 +10539,47 @@
     "showChart": "Diagramm anzeigen",
     "dataViewEmpty": "Keine Zeilen zurückgegeben",
     "dataViewCapped": "Die ersten {shown} von {total} Zeilen werden angezeigt",
+    "pointExplore": {
+      "viewLogs": "Logs anzeigen",
+      "viewTraces": "Traces anzeigen",
+      "viewMetrics": "Metriken anzeigen",
+      "slice": "{start}–{end}",
+      "wholeRange": "Gesamter Bereich {start}–{end}",
+      "detail": "{slice} · {filters}",
+      "withNote": "{detail} · {note}",
+      "seriesNotFiltered": "Serie nicht gefiltert",
+      "panelFilterNotApplied": "Panel-Filter nicht angewendet",
+      "tracesForService": "Traces für Service {service} · {slice}",
+      "metricsForService": "Metriken für Service {service} · {slice}",
+      "findingService": "Service für diesen Punkt wird ermittelt…"
+    },
+    "traceExplorer": {
+      "title": "Traces-Explorer",
+      "filter": "Filter",
+      "openInTraces": "In Traces öffnen",
+      "noTraces": "Keine Traces in diesem Abschnitt",
+      "pageRange": "{from}–{to}",
+      "prevTrace": "Vorheriger Trace",
+      "nextTrace": "Nächster Trace"
+    },
+    "metricsExplorer": {
+      "title": "Metriken-Explorer",
+      "openInMetrics": "In Metriken öffnen",
+      "openSample": "Messwert öffnen",
+      "prevSample": "Vorheriger Messwert",
+      "nextSample": "Nächster Messwert",
+      "noSamples": "Keine Messwerte entsprechen diesem Filter"
+    },
     "logExplorer": {
       "title": "Logs-Explorer",
       "openInLogs": "In Logs öffnen",
       "invalidParams": "Ungültige Drilldown-Parameter",
       "noEvents": "Keine Ereignisse passen zu diesem Filter",
+      "pagerCounting": "{start}-{end} von …",
+      "pagerRange": "{start}-{end}",
+      "pagerEmptyPage": "Nichts auf dieser Seite",
+      "searchFailed": "Suche fehlgeschlagen",
+      "queryFailed": "Die Abfrage konnte nicht ausgeführt werden",
       "filterHint": "Klicken, um verwandte Logs zu erkunden",
       "timestamp": "Zeitstempel",
       "queryMode": "SQL",
@@ -10592,12 +10628,7 @@
         "contextHint": "Ereignisse in der Nähe dieses Zeitstempels",
         "contextTooltip": "Andere Ereignisse aus diesem Stream in den 3 Minuten vor und nach diesem Ereignis — zeigt, was sonst noch im selben Moment geschah.",
         "contextEmpty": "Keine umgebenden Ereignisse gefunden"
-      },
-      "pagerCounting": "{start}-{end} von …",
-      "pagerRange": "{start}-{end}",
-      "pagerEmptyPage": "Nichts auf dieser Seite",
-      "searchFailed": "Suche fehlgeschlagen",
-      "queryFailed": "Die Abfrage konnte nicht ausgeführt werden"
+      }
     },
     "addJoin": "Join hinzufügen",
     "removeJoin": "Join entfernen",
@@ -10625,38 +10656,7 @@
     "wellSubgroup": "Untergruppe",
     "wellSize": "Größe",
     "wellCategory": "Kategorie",
-    "value": "Wert",
-    "pointExplore": {
-      "viewLogs": "Logs anzeigen",
-      "viewTraces": "Traces anzeigen",
-      "viewMetrics": "Metriken anzeigen",
-      "slice": "{start}–{end}",
-      "wholeRange": "Gesamter Bereich {start}–{end}",
-      "detail": "{slice} · {filters}",
-      "withNote": "{detail} · {note}",
-      "seriesNotFiltered": "Serie nicht gefiltert",
-      "panelFilterNotApplied": "Panel-Filter nicht angewendet",
-      "tracesForService": "Traces für Service {service} · {slice}",
-      "metricsForService": "Metriken für Service {service} · {slice}",
-      "findingService": "Service für diesen Punkt wird ermittelt…"
-    },
-    "traceExplorer": {
-      "title": "Traces-Explorer",
-      "filter": "Filter",
-      "openInTraces": "In Traces öffnen",
-      "noTraces": "Keine Traces in diesem Abschnitt",
-      "pageRange": "{from}–{to}",
-      "prevTrace": "Vorheriger Trace",
-      "nextTrace": "Nächster Trace"
-    },
-    "metricsExplorer": {
-      "title": "Metriken-Explorer",
-      "openInMetrics": "In Metriken öffnen",
-      "openSample": "Messwert öffnen",
-      "prevSample": "Vorheriger Messwert",
-      "nextSample": "Nächster Messwert",
-      "noSamples": "Keine Messwerte entsprechen diesem Filter"
-    }
+    "value": "Wert"
   },
   "home": {
     "alertsOverviewSection": "Alarmübersicht",
@@ -13856,8 +13856,8 @@
       "originFilterNotApplied": "Detektor-Filter nicht angewendet: Der gesamte Stream rund um die Anomalie wird angezeigt",
       "originMeasureFallback": "Detektor-Wert",
       "originWindow": "{start}-{end} UTC",
-      "originValues": "{measure}: Ist {actual}, erwartet {lower} – {upper}, {window}",
-      "originValuesNoWindow": "{measure}: Ist {actual}, erwartet {lower} – {upper}",
+      "originValues": "{measure}: tatsächlich {actual}, erwartet {lower} – {upper}, {window}",
+      "originValuesNoWindow": "{measure}: tatsächlich {actual}, erwartet {lower} – {upper}",
       "originValuesExpected": "{measure}: Ist {actual}, erwartet {expected}, {window}",
       "originValuesExpectedNoWindow": "{measure}: Ist {actual}, erwartet {expected}",
       "originValuesActual": "{measure}: Ist {actual}, {window}",
@@ -15507,6 +15507,17 @@
       "partialTitle": "{title}-Überwachung ist eingerichtet, {count} Element wurde nicht erstellt | {title}-Überwachung ist eingerichtet, {count} Elemente wurden nicht erstellt",
       "partialNote": "Der Rest ist bereit. Wiederholen Sie ein Element unten oder wiederholen Sie alle.",
       "partialSubtitle": "{made} von {total} erstellt · {failed} nicht erstellt"
+    },
+    "offer": {
+      "title": "Starter-Pakete für Ihre Daten",
+      "fitCount": "{count} passt zu Ihren Streams | {count} passen zu Ihren Streams",
+      "packsFit": "{packs} passt zu Ihren Daten | {packs} passen zu Ihren Daten",
+      "totalItems": "{count} Dashboard, Alarm oder gespeicherte Ansicht insgesamt | {count} Dashboards, Alarme und gespeicherte Ansichten insgesamt",
+      "askWhichFit": "Fragen, welche am besten passen",
+      "checking": "Ihre Daten werden auf Starter-Pakete geprüft…",
+      "readyWhenYouAre": "Bereit, wenn Sie es sind",
+      "question": "Welche Starter-Pakete passen zu meinen Daten, und was erzeugt jedes davon?",
+      "chipShort": "Starter-Pakete"
     }
   },
   "alert_library": {

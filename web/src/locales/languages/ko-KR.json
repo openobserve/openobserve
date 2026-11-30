@@ -10539,11 +10539,47 @@
     "showChart": "차트 표시",
     "dataViewEmpty": "반환된 행이 없습니다",
     "dataViewCapped": "{total}개 행 중 처음 {shown}개 표시 중",
+    "pointExplore": {
+      "viewLogs": "로그 보기",
+      "viewTraces": "트레이스 보기",
+      "viewMetrics": "메트릭 보기",
+      "slice": "{start}–{end}",
+      "wholeRange": "전체 범위 {start}–{end}",
+      "detail": "{slice} · {filters}",
+      "withNote": "{detail} · {note}",
+      "seriesNotFiltered": "시리즈가 필터링되지 않음",
+      "panelFilterNotApplied": "패널 필터가 적용되지 않음",
+      "tracesForService": "서비스 {service}의 트레이스 · {slice}",
+      "metricsForService": "서비스 {service}의 메트릭 · {slice}",
+      "findingService": "이 지점의 서비스를 찾는 중…"
+    },
+    "traceExplorer": {
+      "title": "트레이스 탐색기",
+      "filter": "필터",
+      "openInTraces": "트레이스에서 열기",
+      "noTraces": "이 슬라이스에 트레이스가 없습니다",
+      "pageRange": "{from}–{to}",
+      "prevTrace": "이전 트레이스",
+      "nextTrace": "다음 트레이스"
+    },
+    "metricsExplorer": {
+      "title": "메트릭 탐색기",
+      "openInMetrics": "메트릭에서 열기",
+      "openSample": "샘플 열기",
+      "prevSample": "이전 샘플",
+      "nextSample": "다음 샘플",
+      "noSamples": "이 필터와 일치하는 샘플이 없습니다"
+    },
     "logExplorer": {
       "title": "로그 탐색기",
       "openInLogs": "로그에서 열기",
       "invalidParams": "잘못된 드릴다운 매개변수",
       "noEvents": "이 필터와 일치하는 이벤트가 없습니다",
+      "pagerCounting": "{start}-{end} / …",
+      "pagerRange": "{start}-{end}",
+      "pagerEmptyPage": "이 페이지에 아무것도 없습니다",
+      "searchFailed": "검색 실패",
+      "queryFailed": "쿼리를 실행할 수 없습니다",
       "filterHint": "클릭하여 관련 로그 탐색",
       "timestamp": "타임스탬프",
       "queryMode": "SQL",
@@ -10592,12 +10628,7 @@
         "contextHint": "이 타임스탬프 근처의 이벤트",
         "contextTooltip": "이 이벤트 전후 3분 동안 이 스트림의 다른 이벤트 — 같은 순간에 어떤 일이 일어났는지 보여줍니다.",
         "contextEmpty": "주변 이벤트를 찾을 수 없습니다"
-      },
-      "pagerCounting": "{start}-{end} / …",
-      "pagerRange": "{start}-{end}",
-      "pagerEmptyPage": "이 페이지에 아무것도 없습니다",
-      "searchFailed": "검색 실패",
-      "queryFailed": "쿼리를 실행할 수 없습니다"
+      }
     },
     "addJoin": "조인 추가",
     "removeJoin": "조인 제거",
@@ -10625,38 +10656,7 @@
     "wellSubgroup": "하위 그룹",
     "wellSize": "크기",
     "wellCategory": "범주",
-    "value": "값",
-    "pointExplore": {
-      "viewLogs": "로그 보기",
-      "viewTraces": "트레이스 보기",
-      "viewMetrics": "메트릭 보기",
-      "slice": "{start}–{end}",
-      "wholeRange": "전체 범위 {start}–{end}",
-      "detail": "{slice} · {filters}",
-      "withNote": "{detail} · {note}",
-      "seriesNotFiltered": "시리즈가 필터링되지 않음",
-      "panelFilterNotApplied": "패널 필터가 적용되지 않음",
-      "tracesForService": "서비스 {service}의 트레이스 · {slice}",
-      "metricsForService": "서비스 {service}의 메트릭 · {slice}",
-      "findingService": "이 지점의 서비스를 찾는 중…"
-    },
-    "traceExplorer": {
-      "title": "트레이스 탐색기",
-      "filter": "필터",
-      "openInTraces": "트레이스에서 열기",
-      "noTraces": "이 슬라이스에 트레이스가 없습니다",
-      "pageRange": "{from}–{to}",
-      "prevTrace": "이전 트레이스",
-      "nextTrace": "다음 트레이스"
-    },
-    "metricsExplorer": {
-      "title": "메트릭 탐색기",
-      "openInMetrics": "메트릭에서 열기",
-      "openSample": "샘플 열기",
-      "prevSample": "이전 샘플",
-      "nextSample": "다음 샘플",
-      "noSamples": "이 필터와 일치하는 샘플이 없습니다"
-    }
+    "value": "값"
   },
   "home": {
     "alertsOverviewSection": "알림 개요 섹션",
@@ -15507,6 +15507,17 @@
       "partialTitle": "{title} 모니터링이 설정되었습니다. {count}개 항목이 생성되지 않았습니다 | {title} 모니터링이 설정되었습니다. {count}개 항목이 생성되지 않았습니다",
       "partialNote": "나머지는 준비되었습니다. 아래 항목을 다시 시도하거나 모두 다시 시도하세요.",
       "partialSubtitle": "{made} / {total} 생성됨 · {failed} 생성되지 않음"
+    },
+    "offer": {
+      "title": "데이터를 위한 스타터 팩",
+      "fitCount": "{count}개가 스트림에 적합 | {count}개가 스트림에 적합",
+      "packsFit": "{packs}개가 데이터에 적합 | {packs}개가 데이터에 적합",
+      "totalItems": "총 대시보드, 알림 또는 저장된 뷰 {count}개 | 총 대시보드, 알림 및 저장된 뷰 {count}개",
+      "askWhichFit": "가장 적합한 항목 물어보기",
+      "checking": "데이터에서 스타터 팩을 확인하는 중…",
+      "readyWhenYouAre": "준비되면 시작하세요",
+      "question": "내 데이터에 맞는 스타터 팩은 무엇이며, 각 팩은 무엇을 생성하나요?",
+      "chipShort": "스타터 팩"
     }
   },
   "alert_library": {
