@@ -67,9 +67,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           type="logsResultChip"
           value="neutral"
           class="me-2.5 tabular-nums"
-          :aria-busy="countState.loading ? 'true' : undefined"
+          :aria-busy="sqlRowsLoading ? 'true' : undefined"
         >
-          <span class="transition-opacity" :class="{ 'opacity-60': headerDimmed }">
+          <template v-if="sqlRowsLoading">
+            <OSkeleton
+              type="text"
+              animation="none"
+              class="w-11"
+              data-test="traces-sql-rows-count-skeleton"
+              aria-hidden="true"
+            />
+            <span class="sr-only">{{ t("common.loading") }}</span>
+          </template>
+          <span v-else class="transition-opacity" :class="{ 'opacity-60': headerDimmed }">
             {{ sqlRowsLabel }}
           </span>
         </OTag>
@@ -743,11 +753,15 @@ export default defineComponent({
         ? resultKeys(hits.value, sqlInfo.value.selectNames, sqlInfo.value.selectExplicit)
         : [],
     );
-    const sqlShape = computed<TracesSqlShape>(() =>
-      sqlInfo.value && hits.value.length
-        ? resultShape(sqlKeys.value, sqlInfo.value.selectAll)
-        : "spans",
-    );
+    const sqlRowsLoading = computed(() => searchObj.loading && !hits.value.length);
+    // Before any hit arrives, the select list decides the table, so span columns do not flash in first.
+    const sqlShape = computed<TracesSqlShape>(() => {
+      const info = sqlInfo.value;
+      if (!info) return "spans";
+      if (hits.value.length) return resultShape(sqlKeys.value, info.selectAll);
+      if (searchObj.loading && !info.selectAll) return resultShape(info.selectNames, false);
+      return "spans";
+    });
     const sqlColumns = computed(() => {
       const hint = t("traces.sqlMode.maybeInAll", {
         column: store.state.zoConfig?.all_fields_name || "_all",
@@ -755,7 +769,7 @@ export default defineComponent({
       const hints = Object.fromEntries(
         allNullColumns(hits.value, sqlKeys.value).map((key) => [key, hint]),
       );
-      return buildResultColumns(sqlKeys.value, hints);
+      return buildResultColumns(sqlKeys.value, hints, sqlInfo.value?.notDurationNames);
     });
     const offerAddTraceId = computed(
       () => sqlShape.value === "rows" && !!sqlInfo.value && canAddTraceId(sqlInfo.value),
@@ -861,7 +875,9 @@ export default defineComponent({
     const countState = computed(() => countSettled.state.value);
     const headerDimmed = computed(() => countSettled.dimmed.value);
     const pagerShown = computed(
-      () => searchObj.meta.resultGrid.showPagination || countState.value.loading,
+      () =>
+        (searchObj.meta.resultGrid.showPagination || countState.value.loading) &&
+        !sqlRowsOnly.value,
     );
     const pagerInert = computed(() => headerDimmed.value || countState.value.loading);
     const shownTotal = computed(() => {
@@ -988,6 +1004,7 @@ export default defineComponent({
       histogramLoss,
       sqlInfo,
       sqlRowsOnly,
+      sqlRowsLoading,
       sqlShape,
       sqlColumns,
       matchAllFix,
