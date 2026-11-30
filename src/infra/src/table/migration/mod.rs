@@ -1184,7 +1184,7 @@ mod tests {
             178,
             "m20261229_000001_add_source_stream_to_llm_annotation_queue_items",
         ),
-        (180, "m20261231_000001_fold_ai_assistant_tables"),
+        (179, "m20261231_000001_fold_ai_assistant_tables"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
