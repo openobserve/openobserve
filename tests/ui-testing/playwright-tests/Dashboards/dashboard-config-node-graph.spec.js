@@ -33,9 +33,9 @@ const SELF_MARK = "↻";
 // ConfigPanel's sentinel for an option left on Default, which the toggle group reports.
 const DEFAULT_VALUE = "__auto__";
 const LAYOUT_LABELS = ["Default (Force)", "Force", "Circular"];
-// The panel's edge curveness, which tells the two layouts apart on the live chart.
-const FORCE_CURVENESS = 0.12;
-const CIRCULAR_CURVENESS = 0.3;
+// Circular puts every node the same distance from the centre; the force layout does not (pixels).
+const RING_MAX_SPREAD = 3;
+const FORCE_MIN_SPREAD = 10;
 
 // Builder hints and panelValidation messages for a node graph (en-US).
 const EMPTY_HINT = "Add 1 field here";
@@ -46,14 +46,6 @@ const VALUE_ERROR = "Add one field for the value";
 // Intercepted drilldown target, so the new tab never leaves the test network.
 const DRILLDOWN_HOST = "https://example.com";
 const DRILLDOWN_NAME = "Node Drilldown";
-
-const sortedNames = (state) => state.nodes.map((n) => n.name).sort();
-const sortedPairs = (state) => state.edges.map((e) => `${e.source}->${e.target}`).sort();
-const centroid = (nodes) => ({
-  x: nodes.reduce((sum, n) => sum + n.x, 0) / nodes.length,
-  y: nodes.reduce((sum, n) => sum + n.y, 0) / nodes.length,
-});
-const positionsByName = (state) => Object.fromEntries(state.nodes.map((n) => [n.name, [n.x, n.y]]));
 
 test.describe.configure({ mode: "parallel" });
 
@@ -83,13 +75,12 @@ test.describe("ConfigPanel — Node Graph Settings", () => {
       await expect(selector.getSankeyValueLayout()).toContainText(`sum(${VALUE})`);
 
       const state = await actions.waitForNodeGraph();
-      expect(state.layout).toBe("none");
-      expect(state.draggable).toBe(true);
-      expect(state.curveness).toBe(FORCE_CURVENESS);
-      expect(state.edgeLabels).toBe(false);
-      expect(sortedNames(state)).toEqual(NODE_NAMES);
+      // Force layout by default: the nodes are not on a ring, and no edge value is drawn.
+      expect(actions.nodeGraphRingSpread(state).spread).toBeGreaterThan(FORCE_MIN_SPREAD);
+      expect(actions.nodeGraphDrawnEdgeLabels(state)).toHaveLength(0);
+      expect(actions.nodeGraphNodeNames(state)).toEqual(NODE_NAMES);
       // The repeated web → api rows become one edge, and the self call adds no edge.
-      expect(sortedPairs(state)).toEqual(EDGE_PAIRS.map(([s, t]) => `${s}->${t}`).sort());
+      expect(actions.nodeGraphEdgePairs(state)).toEqual(EDGE_PAIRS.map(([s, t]) => `${s}->${t}`).sort());
       expect(actions.nodeGraphEdge(state, SELF_NODE, SELF_NODE)).toBeUndefined();
 
       // web → api sums 600 + 600 against api → db's 300, so it is four times as heavy.
@@ -117,7 +108,7 @@ test.describe("ConfigPanel — Node Graph Settings", () => {
       await configs.expectNodeGraphLayout(DEFAULT_VALUE);
       await configs.expectNodeGraphShowEdgeLabels(false);
       await actions.waitForChartToRender();
-      expect(sortedNames(await actions.waitForNodeGraph())).toEqual(NODE_NAMES);
+      expect(actions.nodeGraphNodeNames(await actions.waitForNodeGraph())).toEqual(NODE_NAMES);
       await actions.savePanel();
       await cleanupTestDashboard(page, pm, dashboardName);
     }
@@ -135,40 +126,37 @@ test.describe("ConfigPanel — Node Graph Settings", () => {
       await setupNodeGraphPanelWithConfig(page, pm, dashboardName);
       await actions.waitForChartToRender();
       const force = await actions.waitForNodeGraph();
-      expect(force.curveness).toBe(FORCE_CURVENESS);
+      expect(actions.nodeGraphRingSpread(force).spread).toBeGreaterThan(FORCE_MIN_SPREAD);
 
       await configs.selectNodeGraphLayout("Circular", "circular");
       await actions.applyDashboardBtn();
       await actions.waitForChartToRender();
-      await expect.poll(async () => (await actions.getNodeGraphState())?.curveness).toBe(CIRCULAR_CURVENESS);
-      const circular = await actions.waitForNodeGraph();
       // On a ring every node sits the same distance from the centre.
-      const centre = centroid(circular.nodes);
-      const radii = circular.nodes.map((n) => Math.hypot(n.x - centre.x, n.y - centre.y));
-      expect(Math.max(...radii) - Math.min(...radii)).toBeLessThan(3);
-      expect(Math.min(...radii)).toBeGreaterThan(20);
+      await expect.poll(() => actions.getNodeGraphRingSpread()).toBeLessThan(RING_MAX_SPREAD);
+      const circular = await actions.waitForNodeGraph();
+      expect(actions.nodeGraphRingSpread(circular).minRadius).toBeGreaterThan(20);
       // Same graph, new positions.
-      expect(sortedNames(circular)).toEqual(NODE_NAMES);
-      expect(positionsByName(circular)).not.toEqual(positionsByName(force));
+      expect(actions.nodeGraphNodeNames(circular)).toEqual(NODE_NAMES);
+      expect(actions.nodeGraphPositions(circular)).not.toEqual(actions.nodeGraphPositions(force));
 
       await actions.savePanel();
       testLogger.info("Verifying Layout = Circular persists after save");
       await reopenPanelConfig(page, pm);
       await configs.expectNodeGraphLayout("circular");
       await actions.waitForChartToRender();
-      await expect.poll(async () => (await actions.getNodeGraphState())?.curveness).toBe(CIRCULAR_CURVENESS);
+      await expect.poll(() => actions.getNodeGraphRingSpread()).toBeLessThan(RING_MAX_SPREAD);
 
       // Default drops the key, so the graph falls back to the force layout.
       await configs.selectNodeGraphLayout("Default (Force)", DEFAULT_VALUE);
       await actions.applyDashboardBtn();
       await actions.waitForChartToRender();
-      await expect.poll(async () => (await actions.getNodeGraphState())?.curveness).toBe(FORCE_CURVENESS);
+      await expect.poll(() => actions.getNodeGraphRingSpread()).toBeGreaterThan(FORCE_MIN_SPREAD);
       await actions.savePanel();
 
       await reopenPanelConfig(page, pm);
       await configs.expectNodeGraphLayout(DEFAULT_VALUE);
       await actions.waitForChartToRender();
-      await expect.poll(async () => (await actions.getNodeGraphState())?.curveness).toBe(FORCE_CURVENESS);
+      await expect.poll(() => actions.getNodeGraphRingSpread()).toBeGreaterThan(FORCE_MIN_SPREAD);
       await actions.savePanel();
       await cleanupTestDashboard(page, pm, dashboardName);
     }
@@ -186,22 +174,21 @@ test.describe("ConfigPanel — Node Graph Settings", () => {
       await setupNodeGraphPanelWithConfig(page, pm, dashboardName);
       await actions.waitForChartToRender();
       let state = await actions.waitForNodeGraph();
-      expect(state.edges.some((e) => e.labelShown)).toBe(false);
+      expect(actions.nodeGraphDrawnEdgeLabels(state)).toHaveLength(0);
       expect(actions.nodeGraphNode(state, SELF_NODE).labelText).not.toContain(SELF_MARK);
 
       await configs.setNodeGraphShowEdgeLabels(true);
       await actions.applyDashboardBtn();
       await actions.waitForChartToRender();
-      await expect.poll(async () => (await actions.getNodeGraphState())?.edgeLabels).toBe(true);
-      // A label that would overlap another or leave the panel shows on hover only, so at least one is drawn.
-      await expect
-        .poll(async () => (await actions.getNodeGraphState())?.edges.filter((e) => e.labelText).length)
-        .toBeGreaterThan(0);
+      // web → api is the heaviest edge, so its label is placed first and drawn, shortened ("1.2K").
+      await expect.poll(() => actions.getNodeGraphEdgeLabel("web", "api")).not.toBe("");
       state = await actions.waitForNodeGraph();
-      // Values of 1000 and up are shortened ("1.2K"); smaller ones are written out.
-      for (const edge of state.edges.filter((e) => e.labelText)) {
-        if (edge.value >= 1000) expect(edge.labelText).toMatch(/^\d+(\.\d)?[KMB]$/);
-        else expect(edge.labelText).not.toMatch(/[KMB]$/);
+      const webApi = actions.nodeGraphEdge(state, "web", "api");
+      expect(webApi.value).toBeGreaterThanOrEqual(1000);
+      expect(webApi.labelText).toBe(`${(webApi.value / 1000).toFixed(1)}K`);
+      // Values under 1000 are written out in full.
+      for (const edge of actions.nodeGraphDrawnEdgeLabels(state).filter((e) => e.value < 1000)) {
+        expect(edge.labelText).not.toMatch(/[KMB]$/);
       }
       // The self call has no edge to carry its value, so it is written under the node name.
       await expect
@@ -213,15 +200,15 @@ test.describe("ConfigPanel — Node Graph Settings", () => {
       await reopenPanelConfig(page, pm);
       await configs.expectNodeGraphShowEdgeLabels(true);
       await actions.waitForChartToRender();
-      await expect.poll(async () => (await actions.getNodeGraphState())?.edgeLabels).toBe(true);
+      await expect.poll(() => actions.getNodeGraphEdgeLabel("web", "api")).not.toBe("");
 
       // Off is the default, so the key is dropped and the labels go.
       await configs.setNodeGraphShowEdgeLabels(false);
       await actions.applyDashboardBtn();
       await actions.waitForChartToRender();
-      await expect.poll(async () => (await actions.getNodeGraphState())?.edgeLabels).toBe(false);
+      await expect.poll(() => actions.getNodeGraphEdgeLabel("web", "api")).toBe("");
       state = await actions.waitForNodeGraph();
-      expect(state.edges.filter((e) => e.labelText)).toHaveLength(0);
+      expect(actions.nodeGraphDrawnEdgeLabels(state)).toHaveLength(0);
       expect(actions.nodeGraphNode(state, SELF_NODE).labelText).not.toContain(SELF_MARK);
       await actions.savePanel();
 
@@ -247,20 +234,15 @@ test.describe("ConfigPanel — Node Graph Settings", () => {
       const before = await actions.waitForNodeGraph();
       const start = actions.nodeGraphNode(before, NODE);
       // Halfway towards the graph's centre, so the drop always lands inside the panel.
-      const centre = centroid(before.nodes);
+      const centre = actions.nodeGraphCentre(before);
       const dx = Math.round((centre.x - start.x) / 2) || 40;
       const dy = Math.round((centre.y - start.y) / 2) || 40;
 
       await actions.dragNodeGraphNode(NODE, dx, dy);
       testLogger.info("Dragged node graph node", { node: NODE, dx, dy });
-      // null while the chart is mid-redraw, so a poll waits instead of throwing.
-      const movedTo = async () => {
-        const state = await actions.getNodeGraphState();
-        return state ? actions.nodeGraphNode(state, NODE) : null;
-      };
       await expect
         .poll(async () => {
-          const node = await movedTo();
+          const node = await actions.getNodeGraphNodeOrNull(NODE);
           return node ? Math.hypot(node.x - start.x - dx, node.y - start.y - dy) : Infinity;
         })
         .toBeLessThan(8);
@@ -275,13 +257,13 @@ test.describe("ConfigPanel — Node Graph Settings", () => {
       // Another layout places every node afresh, so going back to Force restores the original spot.
       await configs.selectNodeGraphLayout("Circular", "circular");
       await actions.applyDashboardBtn();
-      await expect.poll(async () => (await actions.getNodeGraphState())?.curveness).toBe(CIRCULAR_CURVENESS);
+      await expect.poll(() => actions.getNodeGraphRingSpread()).toBeLessThan(RING_MAX_SPREAD);
       await configs.selectNodeGraphLayout("Force", "force");
       await actions.applyDashboardBtn();
-      await expect.poll(async () => (await actions.getNodeGraphState())?.curveness).toBe(FORCE_CURVENESS);
+      await expect.poll(() => actions.getNodeGraphRingSpread()).toBeGreaterThan(FORCE_MIN_SPREAD);
       await expect
         .poll(async () => {
-          const node = await movedTo();
+          const node = await actions.getNodeGraphNodeOrNull(NODE);
           return node ? Math.hypot(node.x - start.x, node.y - start.y) : Infinity;
         })
         .toBeLessThan(3);
@@ -328,7 +310,7 @@ test.describe("ConfigPanel — Node Graph Settings", () => {
       await actions.applyDashboardBtn();
       await actions.waitForChartToRender();
       await expect(actions.dashboardErrorItems).toHaveCount(0);
-      expect(sortedNames(await actions.waitForNodeGraph())).toEqual(NODE_NAMES);
+      expect(actions.nodeGraphNodeNames(await actions.waitForNodeGraph())).toEqual(NODE_NAMES);
       // Clear the earlier error toasts so savePanel() waits for the real navigation.
       await actions.dismissErrorToasts();
       await actions.savePanel();
@@ -368,13 +350,16 @@ test.describe("ConfigPanel — Node Graph Settings", () => {
       await selector.expectChartTypeSelected("node-graph");
       await configs.expandAllConfigSections();
       await expect(configs.nodeGraphLayout).toBeVisible();
+      // The Circular choice made before the switch is kept, and the graph is drawn on a ring again.
+      await configs.expectNodeGraphLayout("circular");
       await configs.expectNodeGraphShowEdgeLabels(false);
       await actions.applyDashboardBtn();
       await actions.waitForChartToRender();
       await expect(actions.dashboardErrorItems).toHaveCount(0);
+      await expect.poll(() => actions.getNodeGraphRingSpread()).toBeLessThan(RING_MAX_SPREAD);
       const state = await actions.waitForNodeGraph();
-      expect(sortedNames(state)).toEqual(NODE_NAMES);
-      expect(sortedPairs(state)).toHaveLength(EDGE_PAIRS.length);
+      expect(actions.nodeGraphNodeNames(state)).toEqual(NODE_NAMES);
+      expect(actions.nodeGraphEdgePairs(state)).toHaveLength(EDGE_PAIRS.length);
 
       await discardAndCleanupTestDashboard(page, dashboardName);
     }

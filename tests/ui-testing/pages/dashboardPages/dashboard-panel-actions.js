@@ -1239,8 +1239,8 @@ export default class DashboardactionPage {
     return stage;
   }
 
-  // Canvas-painted, so read off the live ECharts instance. series.layout is always "none", so the force and
-  // circular layouts are told apart by edge curveness (0.12 vs 0.3).
+  // Canvas-painted, so the drawn nodes (page positions, label text) and edges (drawn label text) are read
+  // off the live ECharts instance.
   async getNodeGraphState(scopeSelector = this.chartRendererSelector) {
     return this._withLiveCharts(scopeSelector, (findCharts, { scopeSel }) => {
       const found = findCharts(scopeSel)
@@ -1283,17 +1283,9 @@ export default class DashboardactionPage {
         source: String(link.source),
         target: String(link.target),
         value: Number(link.value ?? 0),
-        labelShown: link.label?.show === true,
         labelText: shownText(edgeData.getItemGraphicEl(i)?.getTextContent?.()),
       }));
-      return {
-        layout: series.layout ?? null,
-        curveness: series.lineStyle?.curveness ?? null,
-        edgeLabels: series.edgeLabel?.show === true,
-        draggable: series.draggable === true,
-        nodes,
-        edges,
-      };
+      return { nodes, edges };
     });
   }
 
@@ -1319,6 +1311,61 @@ export default class DashboardactionPage {
   /** The source → target edge of a node graph state, or undefined when it is not drawn. */
   nodeGraphEdge(state, source, target) {
     return state?.edges.find((e) => e.source === source && e.target === target);
+  }
+
+  /** The named node as drawn now, or null while the chart is mid-redraw (so a poll waits instead of throwing). */
+  async getNodeGraphNodeOrNull(name) {
+    const state = await this.getNodeGraphState();
+    return state?.nodes.find((n) => n.name === name) ?? null;
+  }
+
+  /** Drawn value label of the source → target edge: "" when hidden, null while the chart is mid-redraw. */
+  async getNodeGraphEdgeLabel(source, target) {
+    const state = await this.getNodeGraphState();
+    if (!state?.nodes?.length) return null;
+    return this.nodeGraphEdge(state, source, target)?.labelText ?? "";
+  }
+
+  /** Node names, sorted. */
+  nodeGraphNodeNames(state) {
+    return state.nodes.map((n) => n.name).sort();
+  }
+
+  /** Edges as sorted "source->target" strings. */
+  nodeGraphEdgePairs(state) {
+    return state.edges.map((e) => `${e.source}->${e.target}`).sort();
+  }
+
+  /** Edges whose value label is drawn (not hover-only). */
+  nodeGraphDrawnEdgeLabels(state) {
+    return state.edges.filter((e) => e.labelText);
+  }
+
+  /** Page position of each node, by name. */
+  nodeGraphPositions(state) {
+    return Object.fromEntries(state.nodes.map((n) => [n.name, [n.x, n.y]]));
+  }
+
+  /** Centre of the drawn nodes, in page pixels. */
+  nodeGraphCentre(state) {
+    const count = state.nodes.length;
+    return {
+      x: state.nodes.reduce((sum, n) => sum + n.x, 0) / count,
+      y: state.nodes.reduce((sum, n) => sum + n.y, 0) / count,
+    };
+  }
+
+  /** Spread of the nodes' distances from their centre: near 0 on a ring (circular layout), larger otherwise. */
+  nodeGraphRingSpread(state) {
+    const centre = this.nodeGraphCentre(state);
+    const radii = state.nodes.map((n) => Math.hypot(n.x - centre.x, n.y - centre.y));
+    return { spread: Math.max(...radii) - Math.min(...radii), minRadius: Math.min(...radii) };
+  }
+
+  /** Current ring spread, or null while the chart is mid-redraw (fails any numeric matcher, so a poll retries). */
+  async getNodeGraphRingSpread() {
+    const state = await this.getNodeGraphState();
+    return state?.nodes?.length ? this.nodeGraphRingSpread(state).spread : null;
   }
 
   /** Click the named node at its drawn centre; returns the node clicked. */
