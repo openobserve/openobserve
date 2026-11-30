@@ -10915,7 +10915,7 @@
       "changedAt": "{time} に変更",
       "investigate": "調査する",
       "investigateName": "{row} を調査する",
-      "investigateFallback": "アシスタントのクレジットを使い切っています。調査すると {target} が開きます",
+      "investigateFallback": "@:{'brand.autobot'} のクレジットを使い切っています。調査すると {target} が開きます",
       "notSent": {
         "runCap": "未送信: {n} 件のチャットが実行中",
         "generic": "未送信"
@@ -18704,7 +18704,7 @@
       "pageEmpty": "ページ {page} に結果がありません"
     },
     "assistantSet": {
-      "label": "アシスタントによる設定",
+      "label": "@:{'brand.autobot'} による設定",
       "name": "{field} was set by @:{'brand.autobot'}",
       "field": {
         "query": "クエリ",
@@ -36618,10 +36618,10 @@
         "title": "あなたのロールでは {product} を利用できなくなりました。メッセージは送信されていません。"
       },
       "permission_denied_tool": {
-        "action": "アシスタントの権限を開く",
-        "actionAdmin": "アシスタントの権限を開く",
+        "action": "@:{'brand.autobot'} の権限を開く",
+        "actionAdmin": "@:{'brand.autobot'} の権限を開く",
         "actionMember": "管理者に依頼",
-        "body": "組織のアシスタントポリシーによりブロックされています。",
+        "body": "組織の @:{'brand.autobot'} ポリシーによりブロックされています。",
         "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
       },
       "persistence_failed": {
@@ -37145,7 +37145,7 @@
       "revert": "元に戻す",
       "revertAi": "Revert to the version from @:{'brand.autobot'}",
       "revertMine": "自分の元のバージョンに戻す",
-      "revertName": "アシスタントの変更を元に戻す",
+      "revertName": "@:{'brand.autobot'} の変更を元に戻す",
       "short": "AI",
       "shortName": "AI、{label}",
       "written": "{product} による作成"
@@ -37245,7 +37245,7 @@
         "changeLevel": "レベルを変更",
         "managePaidUsage": "有料利用を管理",
         "openIamRoles": "IAM ロールを開く",
-        "openSettings": "アシスタント設定を開く",
+        "openSettings": "@:{'brand.autobot'} の設定を開く",
         "reloadChat": "チャットを再読み込み",
         "sendAgain": "再送信",
         "signIn": "サインイン",
@@ -37684,7 +37684,7 @@
       "refresh": "更新",
       "reload": "再読み込み",
       "resetWidth": "幅をリセット",
-      "resizeHandle": "アシスタントのサイズを変更",
+      "resizeHandle": "@:{'brand.autobot'} のサイズを変更",
       "resizeHandleValue": "{width} rem",
       "sheetExpand": "さらに表示",
       "sheetPeek": "表示を減らす",

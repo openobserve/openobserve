@@ -10915,7 +10915,7 @@
       "changedAt": "Geändert {time}",
       "investigate": "Untersuchen",
       "investigateName": "{row} untersuchen",
-      "investigateFallback": "Assistenten-Credits sind aufgebraucht. Untersuchen öffnet {target}",
+      "investigateFallback": "@:{'brand.autobot'}-Credits sind aufgebraucht. Untersuchen öffnet {target}",
       "notSent": {
         "runCap": "Nicht gesendet: {n} laufende Chats",
         "generic": "Nicht gesendet"
@@ -18704,7 +18704,7 @@
       "pageEmpty": "Seite {page} hat keine Ergebnisse"
     },
     "assistantSet": {
-      "label": "Vom Assistenten festgelegt",
+      "label": "Von @:{'brand.autobot'} festgelegt",
       "name": "{field} was set by @:{'brand.autobot'}",
       "field": {
         "query": "Abfrage",
@@ -36618,10 +36618,10 @@
         "title": "Ihre Rolle kann {product} nicht mehr verwenden. Ihre Nachricht wurde nicht gesendet."
       },
       "permission_denied_tool": {
-        "action": "Assistentenberechtigungen öffnen",
-        "actionAdmin": "Assistentenberechtigungen öffnen",
+        "action": "@:{'brand.autobot'}-Berechtigungen öffnen",
+        "actionAdmin": "@:{'brand.autobot'}-Berechtigungen öffnen",
         "actionMember": "Administrator fragen",
-        "body": "Die Assistenten-Richtlinie Ihrer Organisation blockiert dies.",
+        "body": "Die @:{'brand.autobot'}-Richtlinie Ihrer Organisation blockiert dies.",
         "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
       },
       "persistence_failed": {
@@ -37145,7 +37145,7 @@
       "revert": "Zurücksetzen",
       "revertAi": "Revert to the version from @:{'brand.autobot'}",
       "revertMine": "Auf mein Original zurücksetzen",
-      "revertName": "Änderung des Assistenten zurücksetzen",
+      "revertName": "Änderung von @:{'brand.autobot'} zurücksetzen",
       "short": "KI",
       "shortName": "KI, {label}",
       "written": "Geschrieben von {product}"
@@ -37245,7 +37245,7 @@
         "changeLevel": "Stufe ändern",
         "managePaidUsage": "Kostenpflichtige Nutzung verwalten",
         "openIamRoles": "IAM-Rollen öffnen",
-        "openSettings": "Assistenten-Einstellungen öffnen",
+        "openSettings": "@:{'brand.autobot'}-Einstellungen öffnen",
         "reloadChat": "Chat neu laden",
         "sendAgain": "Erneut senden",
         "signIn": "Anmelden",
@@ -37684,7 +37684,7 @@
       "refresh": "Aktualisieren",
       "reload": "Neu laden",
       "resetWidth": "Breite zurücksetzen",
-      "resizeHandle": "Assistentengröße ändern",
+      "resizeHandle": "Größe von @:{'brand.autobot'} ändern",
       "resizeHandleValue": "{width} rem",
       "sheetExpand": "Mehr anzeigen",
       "sheetPeek": "Weniger anzeigen",
