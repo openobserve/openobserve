@@ -54,8 +54,10 @@ export const LLM_COLUMN_IDS = new Set(["input_tokens", "output_tokens", "cost"])
 /** IDs of the Spans-view columns derived per row — never stored in selectedFields. */
 export const SPAN_DERIVED_COLUMN_IDS = new Set([SPAN_ERROR_COLUMN_ID, SPAN_EVENTS_COLUMN_ID]);
 
-// Typed-SQL columns formatted by name; kept explicit so a user's own column is not reformatted by accident.
+// Typed-SQL columns formatted by name, kept explicit so a user's own column is not reformatted by accident;
+// a computed item that reads no duration or span time is never shown as a duration.
 const RESULT_TIME_COLUMNS = new Set(["_timestamp", "first_seen", "last_seen"]);
+const EXACT_NS_KEYS = new Set(["start_time", "end_time"]);
 const RESULT_DURATION_COLUMN = /^(duration|trace_duration|p(50|75|90|95|99)(_duration)?)$/;
 
 /**
@@ -220,7 +222,9 @@ export function fillLastColumn<TRow>(cols: OTableColumnDef<TRow>[], timestampCol
 export function buildResultColumns(
   keys: string[],
   hints: Record<string, I18nText> = {},
+  notDurationNames: string[] = [],
 ): OTableColumnDef<Record<string, any>>[] {
+  const notDuration = new Set(notDurationNames.map((name) => name.toLowerCase()));
   const cols: OTableColumnDef<Record<string, any>>[] = keys.map((key) => ({
     id: key,
     header: hints[key]
@@ -236,9 +240,13 @@ export function buildResultColumns(
           ])
       : raw(key),
     size: 160,
-    meta: hints[key] ? { headerTooltip: hints[key] } : {},
+    meta: {
+      ...(hints[key] ? { headerTooltip: hints[key] } : {}),
+      ...(notDuration.has(key.toLowerCase()) ? { notDuration: true } : {}),
+    },
     accessorFn: (row: any) => {
-      const value = row?.[key];
+      // JSON.parse rounds 19-digit ns times; nsFieldsPatch keeps the exact digits in a string copy.
+      const value = EXACT_NS_KEYS.has(key) ? (row?.[`_${key}_ns`] ?? row?.[key]) : row?.[key];
       return value !== null && typeof value === "object" ? JSON.stringify(value) : value;
     },
   }));
@@ -250,13 +258,14 @@ export function buildResultColumns(
 export function resultColumnFormat(
   key: string,
   timezone: string,
+  notDuration = false,
 ): ((value: unknown) => unknown) | undefined {
   if (RESULT_TIME_COLUMNS.has(key))
     return (value) =>
       typeof value === "number"
         ? timestampToTimezoneDate(value / 1000, timezone, "yyyy-MM-dd HH:mm:ss.SSS")
         : value;
-  if (RESULT_DURATION_COLUMN.test(key))
+  if (!notDuration && RESULT_DURATION_COLUMN.test(key))
     return (value) => (typeof value === "number" ? formatTimeWithSuffix(value) : value);
   return undefined;
 }

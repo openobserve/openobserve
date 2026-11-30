@@ -30,10 +30,10 @@ test.describe("Logs v0.40.0 regressions", () => {
   // Without this the seeded stream accumulates in the org on every nightly run.
   test.afterEach(async () => {
     if (seededStream) {
-      await pm.logsPage.deleteStream(seededStream).catch((e) =>
-        testLogger.warn(`Failed to delete stream ${seededStream}: ${e.message}`)
-      );
+      const stream = seededStream;
       seededStream = undefined;
+      const { status } = await pm.logsPage.deleteStream(stream);
+      expect(status, `the seeded stream ${stream} must be deleted`).toBe(200);
     }
   });
 
@@ -60,6 +60,71 @@ test.describe("Logs v0.40.0 regressions", () => {
 
     testLogger.info('PASSED: SQL LIMIT honoured on the first search (Bug #10602)');
   });
+
+  test(
+    "an OFFSET with no LIMIT skips rows instead of becoming the page size, and LIMIT with OFFSET pages exactly",
+    {
+      tag: [
+        "@bug-16964",
+        "@P2",
+        "@regression",
+        "@logsRegression",
+        "@logsRegressionLimit",
+      ],
+    },
+    async () => {
+      const stream = `e2e_offset_${Date.now().toString(36)}`;
+      const nowUs = Date.now() * 1000;
+      const rows = Array.from({ length: 30 }, (_, i) => ({
+        _timestamp: nowUs - (i + 1) * 10e6,
+        tag: `row-${String(i).padStart(2, "0")}`,
+      }));
+      seededStream = stream;
+      const ingest = await pm.logsPage.ingestLogs(
+        getOrgIdentifier() || "default",
+        stream,
+        rows,
+      );
+      expect(
+        ingest.status?.[0]?.successful,
+        `Precondition: all rows ingest into ${stream}`,
+      ).toBe(rows.length);
+      await pm.logsPage.waitForStreamRowCount(
+        getOrgIdentifier() || "default",
+        stream,
+        rows.length,
+      );
+
+      await pm.logsPage.openLogsWithSqlQuery(
+        stream,
+        `SELECT * FROM "${stream}" ORDER BY _timestamp DESC OFFSET 5`,
+        "1h",
+      );
+      await pm.logsPage.runQueryAndWaitForResults();
+      expect(
+        await pm.logsPage.getResultHitsCount(),
+        "OFFSET 5 over 30 rows leaves 25, not a 5-row page",
+      ).toBe(25);
+      const offsetRows = await pm.logsPage.getLogsTableRowTexts(30);
+      expect(offsetRows.length).toBe(25);
+      expect(offsetRows[0], "the first row shown is the 6th newest").toContain(
+        "row-05",
+      );
+
+      await pm.logsPage.clearAndFillQueryEditor(
+        `SELECT * FROM "${stream}" ORDER BY _timestamp DESC LIMIT 10 OFFSET 5`,
+      );
+      await pm.logsPage.runQueryAndWaitForResults();
+      expect(
+        await pm.logsPage.getResultHitsCount(),
+        "LIMIT 10 OFFSET 5 returns 10 rows",
+      ).toBe(10);
+      const limitRows = await pm.logsPage.getLogsTableRowTexts(30);
+      expect(limitRows.length).toBe(10);
+      expect(limitRows[0]).toContain("row-05");
+      expect(limitRows[9]).toContain("row-14");
+    },
+  );
 
   test("the stream list must keep its top rows rendered after a scroll", {
     tag: ['@bug-10602', '@P2', '@regression', '@logsRegression', '@logsRegressionStreamList']
