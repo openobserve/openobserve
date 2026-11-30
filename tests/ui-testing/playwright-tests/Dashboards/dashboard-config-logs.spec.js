@@ -75,7 +75,7 @@ test.describe("ConfigPanel — Logs Panel Settings", () => {
       expect(headers[1]).toBe("message");
 
       // Newest first: the rendered times never increase down the list.
-      const times = (await logsPanel.getRenderedRows()).map((row) => row.cells._timestamp);
+      const times = (await logsPanel.getRenderedRows()).map((row) => row.cells[logsPanel.timeColumnId]);
       times.forEach((time) => expect(time).toMatch(TIME_CELL));
       expect(times).toEqual([...times].sort().reverse());
 
@@ -119,7 +119,7 @@ test.describe("ConfigPanel — Logs Panel Settings", () => {
       expect(rows.map((row) => row.cells.message)).toEqual(logsPanelMessages(0, 7));
 
       // Rows are one second apart, newest first.
-      const seconds = rows.map((row) => Number(row.cells._timestamp.slice(17, 19)));
+      const seconds = rows.map((row) => Number(row.cells[logsPanel.timeColumnId].slice(17, 19)));
       seconds.slice(1).forEach((second, i) => expect((seconds[i] - second + 60) % 60).toBe(1));
 
       // Levels cycle info, warn, error, debug from row 0.
@@ -191,7 +191,7 @@ test.describe("ConfigPanel — Logs Panel Settings", () => {
       await setupLogsPanelWithConfig(page, pm, dashboardName, { streamName: STREAM, sql: logsPanelRowsSql(run.runId, { limit: 6 }) });
       await logsPanel.waitForRows(6);
       await logsPanel.scrollToTop();
-      const autoTimes = (await logsPanel.getRenderedRows()).map((row) => row.cells._timestamp);
+      const autoTimes = (await logsPanel.getRenderedRows()).map((row) => row.cells[logsPanel.timeColumnId]);
 
       await configs.setLogsField("message", "svc");
       await configs.setLogsField("level", "lvl");
@@ -203,8 +203,8 @@ test.describe("ConfigPanel — Logs Panel Settings", () => {
         await logsPanel.scrollToTop();
         const rows = await logsPanel.getRenderedRows();
         expect(rows.map((row) => row.cells.svc)).toEqual(seqs.map((seq) => `svc-${seq % 3}`));
-        // ts_ms holds the same instant as _timestamp, so the shown times are identical.
-        expect(rows.map((row) => row.cells.ts_ms)).toEqual(autoTimes);
+        // ts_ms holds the same instant as _timestamp, so the time column shows identical times.
+        expect(rows.map((row) => row.cells[logsPanel.timeColumnId])).toEqual(autoTimes);
         for (const seq of [0, 1]) {
           expect(await logsPanel.getRailLevel(`svc-${seq % 3}`)).toBe(RAIL_BY_LVL[seq % 2 === 0 ? "err" : "warn"]);
         }

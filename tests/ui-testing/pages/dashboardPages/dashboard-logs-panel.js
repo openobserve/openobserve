@@ -16,6 +16,8 @@ export default class DashboardLogsPanel {
     // Selectors used inside evaluate() calls, kept here with the locators.
     this.cellTestIdPrefix = "dashboard-logs-panel-cell-";
     this.rowTestIdPrefix = "o2-table-row-";
+    // The time column has its own fixed id, whichever field feeds it (LogsPanelRenderer TIME_COLUMN_ID).
+    this.timeColumnId = "_logs_panel_time";
     // Elements an XSS payload in a log line would create if it were rendered as HTML.
     this.injectedElementsSelector = [
       '[data-test="dashboard-logs-panel"] img[src="x"]',
