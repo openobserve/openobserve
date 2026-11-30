@@ -1630,8 +1630,8 @@
     "userDefinedSchemaLabel": "Schéma défini par l'utilisateur",
     "allFieldsLabel": "Tous les champs",
     "nlQueryGenerationFailed": "Impossible de générer la requête. Veuillez réessayer.",
-    "askAIPlaceholder": "Demandez à l'IA de vous aider avec votre requête…",
-    "askAIFunctionPlaceholder": "Demandez à l'IA de vous aider avec votre fonction…",
+    "askAIPlaceholder": "@:{'brand.askAutobot'} : aide pour votre requête...",
+    "askAIFunctionPlaceholder": "@:{'brand.askAutobot'} : aide pour votre fonction...",
     "askAIPlaceholderRotation": {
       "one": "Montrez-moi les erreurs de la dernière heure...",
       "two": "Trouvez des requêtes lentes qui prennent plus de 5 secondes...",
@@ -2110,7 +2110,7 @@
     "serviceGraph": "Graphe des services",
     "services": "Catalogue des services",
     "aiObservability": "Observabilité de l'IA",
-    "aiAssistant": "Assistant IA",
+    "aiAssistant": "@:{'brand.askAutobot'}",
     "signOut": "Se déconnecter",
     "ingestion": "Sources de données",
     "metrics": "Métriques",
@@ -4162,7 +4162,7 @@
           "note": "Opérations et informations SRE automatisées"
         },
         "ai_assistant": {
-          "name": "Assistant O2",
+          "name": "@:{'brand.autobot'}",
           "note": "Assistance intelligente aux requêtes et à l'analyse"
         },
         "anomaly_detection": {
@@ -6614,7 +6614,7 @@
     "vrlfunction": "Fonction VRL",
     "jsFunctionHint": "Utilisez l'objet `row` pour accéder aux champs du log et les modifier. Exemple : row.new_field = row.existing_field + ' processed';",
     "vrlFunctionHint": "Utilisez `.` pour représenter l'événement en cours. Exemple : .new_field = .existing_field + ' processed'",
-    "askAIFunctionPlaceholder": "Demandez à l'IA de vous aider à écrire votre fonction...",
+    "askAIFunctionPlaceholder": "@:{'brand.askAutobot'} : aide pour votre fonction...",
     "enterFunctionPrompt": "Saisissez un prompt pour générer une fonction",
     "associatedFunctionHeader": "Fonctions associées",
     "enrichmentTables": "Tables d'enrichissement",
@@ -11065,7 +11065,7 @@
       "wave": "👋",
       "taglineDash": "—",
       "taglineLead": "Je suis",
-      "taglineHighlight": "Assistant O2",
+      "taglineHighlight": "@:{'brand.askAutobot'}",
       "taglineTail": ". Je peux écrire pour vous du",
       "taglineSql": "SQL",
       "taglineVrl": "VRL",
@@ -11255,7 +11255,7 @@
     "aiPayerSubscribeMessage": "La facturation de cette organisation est gérée par {payer}. Demandez à un administrateur de {payer} de s'abonner ; l'utilisation supplémentaire est facturée sur sa facture.",
     "aiFreeUsedLabel": "crédits gratuits utilisés",
     "aiFreeOneTime": "Une allocation unique.",
-    "aiUsedByFeature": "Assistant IA et génération de requêtes : {chat} · Analyse d'incident : {incident} · Réanalyse : {reanalysis}",
+    "aiUsedByFeature": "@:{'brand.autobot'} et génération de requêtes : {chat} · @:{'brand.autobotInvestigate'} : {incident} · Réanalyse : {reanalysis}",
     "aiPaygMessage": "Crédits gratuits épuisés — utilisation facturée à l'abonnement",
     "billingGroup": {
       "tabLabel": "Groupe de facturation",
@@ -12822,7 +12822,7 @@
       "eventsAndCommentsAppearHere": "Les événements et commentaires apparaîtront ici",
       "scrollToTop": "Revenir en haut",
       "scrollToBottom": "Aller en bas",
-      "aiSreBadge": "SRE IA",
+      "aiSreBadge": "@:{'brand.autobotInvestigate'}",
       "aiAnalysis": {
         "column": "Analyse IA",
         "analyze": "Analyser",
@@ -16768,7 +16768,7 @@
     "orgSubtitle": "Noms des champs, rétention des données et fonctionnalités automatiques pour {org}.",
     "passwordPolicySubtitle": "Règles pour les comptes natifs avec e-mail et mot de passe.",
     "cipherKeysDesc": "Clés de chiffrement pour les champs sensibles",
-    "aiToolsetsDesc": "Serveurs MCP et compétences que l'assistante IA peut utiliser",
+    "aiToolsetsDesc": "Serveurs MCP et compétences que @:{'brand.autobot'} peut utiliser",
     "regexPatternsDesc": "Motifs regex réutilisables pour le masquage",
     "domainManagementDesc": "Analyse des revendications SSO et restrictions de connexion par domaine",
     "passwordPolicy": "Politique de mots de passe",
@@ -24574,7 +24574,8 @@
       "downtimes": "Périodes de maintenance",
       "fleetConfigEditor": "Éditeur de configuration",
       "fleetOverview": "Pipelines de flotte",
-      "securityRecord": "Sécurité — enregistrement ouvert"
+      "securityRecord": "Sécurité — enregistrement ouvert",
+      "assistant": "@:{'brand.autobot'}"
     },
     "actions": {
       "openCheatsheet": "Ouvrir l'aide-mémoire des raccourcis clavier",
@@ -27283,13 +27284,13 @@
       "subtitle": "Performances et santé des requêtes sur vos bases de données"
     },
     "ai": {
-      "suggestFix": "Demander à l'IA comment corriger ceci",
-      "suggestFixHint": "Ouvre l'assistant IA avec cette requête, son moteur et ses chiffres de latence, et demande ce qu'il faut modifier. Il ne modifie rien lui-même.",
-      "rowSuggestFix": "Demander à l'IA comment corriger ceci",
+      "suggestFix": "@:{'brand.askAutobot'} : comment corriger ceci",
+      "suggestFixHint": "Ouvre @:{'brand.autobot'} avec cette requête, son moteur et ses chiffres de latence, et demande quoi modifier. Il ne change rien lui-même.",
+      "rowSuggestFix": "@:{'brand.askAutobot'} : comment corriger ceci",
       "deadlockFix": "Comment résoudre cet interblocage ?",
-      "deadlockFixHint": "Envoie les deux instructions conflictuelles et la preuve de l'ordre des lignes à l'assistant IA.",
+      "deadlockFixHint": "Envoie les deux instructions conflictuelles et la preuve de l'ordre des lignes à @:{'brand.autobot'}.",
       "blockingFix": "Pourquoi cela bloque-t-il ?",
-      "blockingFixHint": "Envoie à l'assistant IA l'instruction de la session racine, son temps d'inactivité et le nombre de sessions bloquées derrière elle."
+      "blockingFixHint": "Envoie à @:{'brand.autobot'} l'instruction de la session racine, son temps d'inactivité et le nombre de sessions bloquées derrière elle."
     },
     "filters": {
       "allEngines": "Tous les moteurs",
@@ -28995,8 +28996,8 @@
     "removeStep": "Supprimer l'étape",
     "channels": "Canaux",
     "policySaved": "Politique enregistrée",
-    "verdictTitle": "Verdict du SRE IA",
-    "reportTitle": "Ce que le SRE IA a trouvé",
+    "verdictTitle": "Verdict de @:{'brand.autobot'}",
+    "reportTitle": "Ce que @:{'brand.autobot'} a trouvé",
     "l0P1Lead": "Alerter immédiatement.",
     "l0P1Desc": "L'analyse IA s'exécute en parallèle — les notifications critiques ne sont jamais retardées.",
     "l0P4Lead": "Analyse IA uniquement.",
@@ -29016,7 +29017,7 @@
     "l0MaxLevelsOption": "jusqu'à {count} niveau | jusqu'à {count} niveaux",
     "l0ParallelSentence": "envoyée immédiatement ; l'agent agit en parallèle",
     "l0OnlySentence": "l'agent enquête ; cette priorité n'envoie de notification que si vos niveaux le prévoient",
-    "l0OffSentence": "aucun SRE IA n'intervient ; la notification se comporte exactement comme sans triage IA",
+    "l0OffSentence": "@:{'brand.autobotInvestigate'} n'intervient pas ; la notification se comporte exactement comme sans triage IA",
     "l0BudgetRange": "Entre 30 et 600 secondes — le serveur refuse les valeurs en dehors de cet intervalle plutôt que de les borner",
     "l0BudgetInvalidNotSaved": "Le délai d'attente doit être compris entre 30 et 600 secondes.",
     "l0AllowSuppress": "Bloquer la notification",
@@ -29043,7 +29044,7 @@
     "eventKind_page": "Notification",
     "eventKind_ack": "Acquittement",
     "eventKind_note": "Note",
-    "eventKind_rca": "RCA",
+    "eventKind_rca": "@:{'brand.autobotInvestigate'}",
     "eventKind_handoff": "Transfert",
     "eventKind_recovery": "Rétablissement",
     "eventKind_state": "État",
@@ -29705,7 +29706,7 @@
     "ladderAddStep": "Ajouter une étape",
     "ladderRightNow": "Actuellement, c'est",
     "ladderSameLadder": "même séquence d'escalade",
-    "ladderL0Off": "Aucun SRE IA",
+    "ladderL0Off": "Pas de @:{'brand.autobotInvestigate'}",
     "ladderStaleDefaultTag": "Séquence antérieure aux rotations",
     "ladderStaleDefaultHint": "Chaque niveau notifie toute l'équipe, mais cette équipe a des rotations — la séquence d'escalade a été créée avant elles. Ajoutez ou retirez un membre pour réappliquer la configuration par défaut, ou modifiez la séquence une fois manuellement.",
     "reachShortNoSmtp": "e-mail uniquement · pas de transport SMTP",
@@ -30042,7 +30043,7 @@
     "updateFailed": "Impossible de mettre à jour l'utilisation payante de l'IA. Réessayez.",
     "declinedNotice": "L'utilisation payante de l'IA est désactivée, cette requête n'a donc pas été envoyée.",
     "consentRequiredMessage": "Les crédits gratuits sont épuisés. Activez cette option pour continuer à utiliser l'IA.",
-    "consentScope": "S'applique à toute l'organisation : Assistant IA, génération de requêtes et analyse des incidents. Vous pouvez désactiver cette option à tout moment sur la page Plans.",
+    "consentScope": "S'applique à toute l'organisation : @:{'brand.autobot'}, génération de requêtes et analyse des incidents. Vous pouvez la désactiver à tout moment sur la page Plans.",
     "managePaidUsage": "Activer l'utilisation payante",
     "switchLabel": "Utilisation payante de l'IA",
     "adminsOnly": "Seuls les administrateurs peuvent modifier ceci",
@@ -31524,7 +31525,7 @@
         "auth_test": "Jeton du bot",
         "last_event": "Événements",
         "sockets": "Sockets",
-        "agent": "Assistant IA",
+        "agent": "@:{'brand.autobot'}",
         "test_post": "Message de test"
       },
       "connectedOrgs": "Organisations connectées",
@@ -34178,7 +34179,7 @@
       "openService": "Ouvrir le service",
       "reviewServices": "Vérifier les services",
       "openInCalibration": "Ouvrir dans Calibration des alertes",
-      "askAi": "Demander à l'IA",
+      "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Demander aux administrateurs",
       "dismiss": "Ignorer…",
       "markIntendedReport": "Marquer comme rapport intentionnel",
