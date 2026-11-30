@@ -56,6 +56,7 @@ use super::{
         ConfidenceGrade, GradeTrust, ToolCallRecord, UnverifiedCitation, apply_outcome,
         grade_confidence_with,
     },
+    response::ResolutionCause,
 };
 
 /// Version of [RcaRunRecord] written to `rca_runs.result`.
@@ -113,6 +114,8 @@ pub struct SubmittedVerdict {
     pub probable_cause: String,
     pub claimed_confidence: Confidence,
     pub claimed_outcome: RcaOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause_class: Option<ResolutionCause>,
     #[serde(default)]
     pub suspect_change: Option<SubmittedSuspectChange>,
     #[serde(default)]
@@ -433,6 +436,7 @@ fn parse_verdict(input: &Value, defects: &mut Vec<String>) -> Option<SubmittedVe
         probable_cause,
         claimed_confidence: r.required("claimed_confidence", Confidence::Low, "low"),
         claimed_outcome: r.required("claimed_outcome", RcaOutcome::Inconclusive, "inconclusive"),
+        cause_class: r.optional("cause_class"),
         suspect_change: r.optional("suspect_change"),
         impacted_services: r.list("impacted_services"),
         impact: r.optional("impact"),
@@ -506,6 +510,8 @@ fn evidence_label(e: &EvidenceEntry) -> String {
 pub struct VerdictClaims {
     pub confidence: Confidence,
     pub outcome: RcaOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause_class: Option<ResolutionCause>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspect_change_state: Option<SuspectChangeState>,
 }
@@ -686,6 +692,7 @@ pub fn record_run_end_with(input: &RunEndInput, trust: &GradeTrust) -> RunEndRes
         claims: submitted.map(|v| VerdictClaims {
             confidence: v.claimed_confidence,
             outcome: v.claimed_outcome,
+            cause_class: v.cause_class,
             suspect_change_state: v.suspect_change.as_ref().map(|c| c.state),
         }),
         impact: submitted.and_then(|v| v.impact.clone()),
@@ -861,6 +868,7 @@ pub(crate) mod fixtures {
             probable_cause: cause.into(),
             claimed_confidence: claimed,
             claimed_outcome: RcaOutcome::RootCauseIdentified,
+            cause_class: None,
             suspect_change: None,
             impacted_services: vec![],
             impact: None,
@@ -962,6 +970,40 @@ mod tests {
         })
     }
 
+    #[test]
+    fn gaps_b1_parse_submit_accepts_cause_classes_and_drops_invalid_values() {
+        let mut payload = full_payload();
+        let parsed = parse_submit(&payload).unwrap();
+        let verdict = parsed.verdict.unwrap();
+        assert_eq!(verdict.cause_class, None);
+        assert!(parsed.defects.is_empty());
+        let stored = serde_json::to_value(&verdict).unwrap();
+        assert!(stored.get("cause_class").is_none());
+        assert_eq!(
+            serde_json::from_value::<SubmittedVerdict>(stored).unwrap(),
+            verdict
+        );
+
+        for cause in ResolutionCause::ALL {
+            payload["verdict"]["cause_class"] = json!(cause.as_str());
+            let parsed = parse_submit(&payload).unwrap();
+            assert!(parsed.defects.is_empty(), "{cause}");
+            let verdict = parsed.verdict.unwrap();
+            assert_eq!(verdict.cause_class, Some(cause));
+            assert_eq!(
+                serde_json::to_value(verdict).unwrap()["cause_class"],
+                cause.as_str()
+            );
+        }
+
+        for invalid in [json!("unknown_class"), json!(42), json!("")] {
+            payload["verdict"]["cause_class"] = invalid;
+            let parsed = parse_submit(&payload).unwrap();
+            assert_eq!(parsed.verdict.unwrap().cause_class, None);
+            assert_eq!(parsed.defects, ["verdict.cause_class: invalid, dropped"]);
+        }
+    }
+
     /// Every field of the payload reaches `RcaSubmit`.
     #[test]
     fn a_full_submit_payload_parses_every_field() {
@@ -977,6 +1019,7 @@ mod tests {
                 probable_cause: "fd leak introduced by querier v0.14.2".into(),
                 claimed_confidence: Confidence::Medium,
                 claimed_outcome: RcaOutcome::RootCauseIdentified,
+                cause_class: None,
                 suspect_change: Some(SubmittedSuspectChange {
                     kind: ChangeKind::Deploy,
                     reference: "querier v0.14.2".into(),

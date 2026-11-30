@@ -313,6 +313,7 @@ mod m20270101_000001_create_rca_feedback;
 mod m20270102_000001_add_oncall_delivery_claim_token;
 mod m20270103_000001_add_number_to_alert_incidents;
 mod m20270104_000001_create_incident_reviews;
+mod m20270105_000001_add_incident_list_fields;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1055,6 +1056,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270103_000001_add_number_to_alert_incidents::Migration),
             Box::new(m20261229_000001_add_source_stream_to_llm_annotation_queue_items::Migration),
             Box::new(m20270104_000001_create_incident_reviews::Migration),
+            Box::new(m20270105_000001_add_incident_list_fields::Migration),
         ]
     }
 }
@@ -1233,6 +1235,7 @@ mod tests {
             "m20261229_000001_add_source_stream_to_llm_annotation_queue_items",
         ),
         (189, "m20270104_000001_create_incident_reviews"),
+        (190, "m20270105_000001_add_incident_list_fields"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail

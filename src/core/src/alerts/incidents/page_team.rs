@@ -13,18 +13,20 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::collections::{HashMap, HashSet};
+
 use config::meta::{
     alerts::{
         incidents::{IncidentEvent, IncidentEventType},
         priority::AlertPriority,
     },
-    oncall::{MICROS_PER_MINUTE, Response},
+    oncall::{MICROS_PER_MINUTE, Response, resolve_owner},
 };
 use infra::{
     db::{clock_micros, get_orm_client_rw},
     table::{
-        alert_incidents, entity::alert_incidents as incident, incident_events, oncall_responses,
-        oncall_teams,
+        alert_incidents, entity::alert_incidents as incident, incident_events, oncall_ownership,
+        oncall_responses, oncall_teams,
     },
 };
 use o2_enterprise::enterprise::oncall::escalation::page_team_for_incident;
@@ -66,6 +68,21 @@ pub enum PageState {
     Sent,
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OwningTeams {
+    pub teams: Vec<OwningTeam>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OwningTeam {
+    pub service: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub team_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub team_name: Option<String>,
+    pub on_incident: bool,
+}
+
 pub async fn page(org: &str, id: &str, team: &str, actor: &str) -> Result<TeamPage, DeclareError> {
     if team.trim().is_empty() {
         return Err(DeclareError::BadRequest("Provide team_id".to_owned()));
@@ -83,6 +100,67 @@ pub async fn page(org: &str, id: &str, team: &str, actor: &str) -> Result<TeamPa
         response = send(&incident, team).await;
     }
     Ok(TeamPage::new(paged_at, response))
+}
+
+pub async fn owning_teams(
+    row: &incident::Model,
+    services: &str,
+) -> Result<OwningTeams, DeclareError> {
+    let services = owning_team_services(services)?;
+    let org = &row.org_id;
+    let rules = oncall_ownership::list_cached(org).await?;
+    let on_incident: HashSet<_> = oncall_responses::list_for_incident(org, &row.id)
+        .await?
+        .into_iter()
+        .filter_map(|response| response.team_id)
+        .chain(row.owner_team_id.iter().cloned())
+        .collect();
+    let mut dimensions: HashMap<_, _> = row
+        .group_values
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
+        .collect();
+    let mut teams = Vec::with_capacity(services.len());
+    for service in services {
+        dimensions.insert("service".to_owned(), service.to_owned());
+        let team_id = resolve_owner(&rules, &dimensions).map(|rule| rule.team_id.clone());
+        let team_name = match team_id.as_deref() {
+            Some(id) => oncall_teams::get_cached(org, id)
+                .await?
+                .map(|team| team.name),
+            None => None,
+        };
+        teams.push(OwningTeam {
+            service: service.to_owned(),
+            on_incident: team_id.as_ref().is_some_and(|id| on_incident.contains(id)),
+            team_id,
+            team_name,
+        });
+    }
+    Ok(OwningTeams { teams })
+}
+
+fn owning_team_services(services: &str) -> Result<Vec<&str>, DeclareError> {
+    let mut seen = HashSet::new();
+    let mut names = Vec::new();
+    for name in services.split(',').map(str::trim) {
+        if name.is_empty() || name.chars().count() > 256 {
+            return Err(DeclareError::BadRequest(
+                "Each service name must be 1–256 characters".to_owned(),
+            ));
+        }
+        if seen.insert(name) {
+            names.push(name);
+        }
+        if names.len() > 20 {
+            return Err(DeclareError::BadRequest(
+                "Provide at most 20 services".to_owned(),
+            ));
+        }
+    }
+    Ok(names)
 }
 
 async fn is_paged_responder(org: &str, id: &str, actor: &str) -> Result<bool, DeclareError> {

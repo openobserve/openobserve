@@ -83,6 +83,8 @@ pub struct Model {
     pub cause_reviewed_by: Option<String>,
     pub cause_reviewed_at: Option<i64>,
     pub impact_headline: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub impact_source: Option<String>,
     pub cause_line: Option<String>,
     pub group_fingerprint: Option<String>,
     pub merged_into_id: Option<String>,

@@ -508,9 +508,21 @@ pub struct Incident {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub impact_headline: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub impact_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declared_from: Option<ContextKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cause_line: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub security_case: bool,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ListViewCounts {
+    pub needs_response: u64,
+    pub assigned_to_me: u64,
+    pub my_team: u64,
+    pub all: u64,
 }
 
 /// One alert's firings within an incident, for the list row.
@@ -689,6 +701,17 @@ pub enum ContextKind {
 }
 
 impl ContextKind {
+    pub fn from_str_opt(value: &str) -> Option<Self> {
+        match value {
+            "logs" => Some(Self::Logs),
+            "panel" => Some(Self::Panel),
+            "traces" => Some(Self::Traces),
+            "metrics" => Some(Self::Metrics),
+            "page" => Some(Self::Page),
+            _ => None,
+        }
+    }
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Logs => "logs",
@@ -3376,6 +3399,8 @@ mod tests {
             recovery_due_at: None,
             mitigated_at: None,
             impact_headline: None,
+            impact_source: None,
+            declared_from: None,
             cause_line: None,
             security_case: false,
         }

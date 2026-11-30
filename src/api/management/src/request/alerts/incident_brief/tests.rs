@@ -691,3 +691,53 @@ async fn cross_incident_history_is_recorded_only_when_a_body_is_returned() {
         .unwrap();
     assert!(rca_fence::read_history(&run));
 }
+
+#[tokio::test]
+async fn gaps_b1_default_recovery_does_not_record_cross_incident_history() {
+    use axum::extract::{Path, Query};
+    use o2_enterprise::enterprise::common::config::with_incidents_v2;
+    use openobserve_api_common::extractors::Headers;
+    use openobserve_core::auth::UserEmail;
+
+    use crate::request::alerts::incident_recovery_checks::{DefaultRecoveryQuery, get_default};
+
+    if config::get_config().common.meta_store != "postgres" {
+        return;
+    }
+    let origin = incident(json!({})).await;
+    let target = alert_incidents::create(
+        &origin.org_id,
+        "P2",
+        json!({}),
+        "AlertId",
+        now_micros(),
+        None,
+    )
+    .await
+    .unwrap();
+    let agent = format!("o2-sre-agent.org-{}@openobserve.internal", origin.org_id);
+    let (run_id, headers) = bound_run(&origin, &agent).await;
+    let before = rca_runs::get_rw(&origin.org_id, &run_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let response = with_incidents_v2(
+        true,
+        get_default(
+            Path((target.org_id, target.id)),
+            Headers(UserEmail { user_id: agent }),
+            headers,
+            Ok(Query(DefaultRecoveryQuery {
+                expect_effect_secs: Some(60),
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body(response).await["state"], "no_signal");
+    let after = rca_runs::get_rw(&origin.org_id, &run_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after, before);
+}

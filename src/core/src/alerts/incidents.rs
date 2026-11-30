@@ -5650,8 +5650,9 @@ pub async fn get_incident_with_alerts(
     incident_id: &str,
     user_id: &str,
 ) -> Result<Option<IncidentWithAlerts>, anyhow::Error> {
+    let db = infra::db::get_orm_client_ro().await;
     let mut found = incident_with_alerts(
-        infra::db::get_orm_client_ro().await,
+        db,
         org_id,
         incident_id,
         true,
@@ -5661,6 +5662,7 @@ pub async fn get_incident_with_alerts(
     )
     .await?;
     if let Some(found) = found.as_mut() {
+        add_declared_sources(db, org_id, std::slice::from_mut(&mut found.incident)).await?;
         crate::service_identity::display_feed::ensure(org_id).await;
         let identities = crate::service_identity::display_feed::identities(org_id).await;
         crate::service_identity::display_feed::decorate_incident(
@@ -5973,6 +5975,7 @@ pub async fn list_incidents_page(
         .then_some(&keep as &infra::table::alert_incidents::ListKeep<'_>);
     let mut page = infra::table::alert_incidents::list_page(org_id, query, keep).await?;
     let mut incidents = incidents_with_counts(std::mem::take(&mut page.rows)).await?;
+    add_declared_sources(infra::db::get_orm_client_ro().await, org_id, &mut incidents).await?;
 
     crate::service_identity::display_feed::ensure(org_id).await;
     let identities = crate::service_identity::display_feed::identities(org_id).await;
@@ -5980,6 +5983,19 @@ pub async fn list_incidents_page(
         crate::service_identity::display_feed::decorate_incident(org_id, incident, &identities);
     }
     Ok((incidents, page))
+}
+
+async fn add_declared_sources(
+    db: &sea_orm::DatabaseConnection,
+    org_id: &str,
+    incidents: &mut [Incident],
+) -> Result<(), sea_orm::DbErr> {
+    let ids: Vec<_> = incidents.iter().map(|row| row.id.as_str()).collect();
+    let mut kinds = infra::table::incident_contexts::declared_kinds(db, org_id, &ids).await?;
+    for incident in incidents {
+        incident.declared_from = kinds.remove(&incident.id);
+    }
+    Ok(())
 }
 
 /// The trimmed `service` and lower-cased `q`; a blank one filters nothing.
@@ -7304,6 +7320,8 @@ fn model_to_incident_with_topology(
         recovery_due_at: db_model.recovery_due_at,
         mitigated_at: db_model.mitigated_at,
         impact_headline: db_model.impact_headline,
+        impact_source: db_model.impact_source,
+        declared_from: None,
         cause_line: db_model.cause_line,
         security_case: db_model.security_case,
     }
@@ -12835,6 +12853,183 @@ mod tests {
             assert_eq!(wire.cause_line.as_deref(), Some("Payment overload"));
             assert!(wire.security_case);
         }
+    }
+
+    #[tokio::test]
+    async fn gaps_b1_service_and_text_search_page_through_each_new_sort() {
+        use std::collections::HashSet;
+
+        use infra::{
+            db::get_orm_client_rw,
+            table::{
+                alert_incidents::{self, ListCursor, ListPageQuery, ListSort},
+                entity::alert_incidents::ActiveModel,
+            },
+        };
+        use sea_orm::{ActiveModelTrait, Set};
+        use serde_json::json;
+
+        if config::get_config().common.meta_store != "postgres"
+            || !declare::tests::initialize_meta_store().await
+        {
+            return;
+        }
+        let org = config::ider::generate();
+        let db = get_orm_client_rw().await;
+        let mut expected = HashSet::new();
+        for index in 0..9 {
+            let service = if index == 7 { "edge" } else { "checkout" };
+            let title = if index == 8 { "Latency" } else { "Pool errors" };
+            let row = alert_incidents::create(
+                &org,
+                if index < 5 { "P1" } else { "P2" },
+                json!({"service": service}),
+                "AlertId",
+                10 * (index / 2 + 1),
+                Some(title.to_owned()),
+            )
+            .await
+            .unwrap();
+            if index < 7 {
+                expected.insert(row.id.clone());
+            }
+            let mut edit: ActiveModel = row.into();
+            edit.updated_at = Set(index / 2 + 1);
+            edit.impact_start_at = Set((index % 2 == 0).then_some(10 * (index / 2 + 1)));
+            if index == 3 || index == 4 {
+                edit.assigned_to = Set(Some("ops@example.com".to_owned()));
+            }
+            if index == 5 || index == 6 {
+                edit.status = Set("resolved".to_owned());
+            }
+            edit.update(db).await.unwrap();
+        }
+
+        for sort in ["updated_at", "impact_start_at", "needs_response"] {
+            let mut query = ListPageQuery {
+                sort: ListSort::parse(sort).unwrap(),
+                limit: 2,
+                ..Default::default()
+            };
+            let mut seen = HashSet::new();
+            for page_index in 0..4 {
+                let (rows, page) =
+                    list_incidents_page(&org, &query, Some("checkout"), Some("pool"))
+                        .await
+                        .unwrap();
+                assert_eq!(page.total, 7, "{sort}");
+                assert_eq!(rows.len(), if page_index < 3 { 2 } else { 1 }, "{sort}");
+                for row in rows {
+                    assert!(seen.insert(row.id), "{sort} repeated an incident");
+                }
+                query.after = page
+                    .next
+                    .map(|cursor| ListCursor::decode(&cursor.encode()).unwrap());
+                assert_eq!(query.after.is_some(), page_index < 3, "{sort}");
+            }
+            assert_eq!(seen, expected, "{sort}");
+        }
+    }
+
+    #[tokio::test]
+    async fn gaps_b1_list_and_detail_expose_only_the_live_declared_kind_and_impact_source() {
+        use config::meta::alerts::incidents::ContextKind;
+        use infra::{
+            db::get_orm_client_rw,
+            table::{
+                alert_incidents::{self, ImpactSource},
+                entity::incident_contexts::Model as ContextRow,
+                incident_contexts,
+            },
+        };
+        use sea_orm::TransactionTrait;
+        use serde_json::json;
+
+        if config::get_config().common.meta_store != "postgres"
+            || !declare::tests::initialize_meta_store().await
+        {
+            return;
+        }
+        let org = config::ider::generate();
+        let caller = "ops@example.com";
+        let declared = alert_incidents::create(&org, "P2", json!({}), "AlertId", 1, None)
+            .await
+            .unwrap();
+        let other = alert_incidents::create(&org, "P2", json!({}), "AlertId", 2, None)
+            .await
+            .unwrap();
+        let txn = get_orm_client_rw().await.begin().await.unwrap();
+        for (incident, role, kind, deleted_at) in [
+            (&declared.id, "declared", "traces", Some(2)),
+            (&declared.id, "declared", "panel", None),
+            (&other.id, "declared", "metrics", Some(2)),
+            (&other.id, "added", "logs", None),
+        ] {
+            assert!(
+                incident_contexts::insert_in(
+                    &txn,
+                    ContextRow {
+                        id: config::ider::generate(),
+                        org_id: org.clone(),
+                        incident_id: incident.clone(),
+                        role: role.to_owned(),
+                        kind: kind.to_owned(),
+                        title: "Private context title".to_owned(),
+                        note: None,
+                        target: json!({"sql": "SELECT private_column"}).to_string(),
+                        origin: "{}".to_owned(),
+                        start_at: 1,
+                        end_at: 2,
+                        result_summary: None,
+                        bytes: 0,
+                        client_key: None,
+                        created_by: caller.to_owned(),
+                        deleted_at,
+                        created_at: 1,
+                        updated_at: 1,
+                    },
+                )
+                .await
+                .unwrap()
+            );
+        }
+        txn.commit().await.unwrap();
+        assert!(
+            alert_incidents::set_impact_snapshot(
+                &org,
+                &declared.id,
+                "Checkout unavailable",
+                ImpactSource::Slo,
+            )
+            .await
+            .unwrap()
+        );
+
+        let query = infra::table::alert_incidents::ListPageQuery {
+            limit: 20,
+            ..Default::default()
+        };
+        let (rows, _) = list_incidents_page(&org, &query, None, None).await.unwrap();
+        let row = rows.iter().find(|row| row.id == declared.id).unwrap();
+        assert_eq!(row.declared_from, Some(ContextKind::Panel));
+        let wire = serde_json::to_value(row).unwrap();
+        assert_eq!(wire["declared_from"], "panel");
+        assert_eq!(wire["impact_source"], "slo");
+        assert_eq!(wire["impact_headline"], "Checkout unavailable");
+        let serialized = wire.to_string();
+        assert!(!serialized.contains("Private context title"));
+        assert!(!serialized.contains("private_column"));
+        let row = rows.iter().find(|row| row.id == other.id).unwrap();
+        let wire = serde_json::to_value(row).unwrap();
+        assert!(wire.get("declared_from").is_none());
+        assert!(wire.get("impact_source").is_none());
+
+        let detail = get_incident_with_alerts(&org, &declared.id, caller)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(detail.incident.declared_from, Some(ContextKind::Panel));
+        assert_eq!(detail.incident.impact_source.as_deref(), Some("slo"));
     }
 
     #[test]

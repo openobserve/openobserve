@@ -23,6 +23,7 @@ pub mod relapse_repage;
 mod v2_fields;
 
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     future::Future,
 };
@@ -30,17 +31,18 @@ use std::{
 use config::meta::alerts::{
     incident_fields::ResolutionDetails,
     incidents::{
-        IncidentAlertGroup, IncidentEvent, IncidentEventType, KeyType, MANUAL_REOPEN_REASON,
+        IncidentAlertGroup, IncidentEvent, IncidentEventType, KeyType, ListViewCounts,
+        MANUAL_REOPEN_REASON,
     },
     rca_runs::{V1_PREVIOUS_REPORTS_KEY, V1_REPORT_KEY},
     recovery::transitions::RecoveryEvent,
 };
 use futures::TryStreamExt;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
-    EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait,
-    Set, Statement, StreamTrait, TransactionTrait, TryIntoModel,
-    sea_query::{Expr, JoinType, LockType, Query, SimpleExpr},
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
+    DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    QueryTrait, RelationTrait, Set, Statement, StreamTrait, TransactionTrait, TryIntoModel,
+    sea_query::{Expr, Func, IntoCondition, JoinType, LockType, Order, Query, SimpleExpr},
 };
 use svix_ksuid::KsuidLike;
 
@@ -63,7 +65,7 @@ pub use self::{
 use super::{
     entity::{
         alert_incident_alerts, alert_incident_numbers, alert_incidents, alert_states, alerts,
-        oncall_responses,
+        oncall_responses, rca_feedback,
     },
     incident_recovery_checks,
 };
@@ -222,7 +224,7 @@ impl CaseFilter {
     }
 }
 
-/// A stored column the incident list sorts on; `id` breaks ties in the same direction.
+/// The incident list's sort, with `id` breaking any remaining ties.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ListSortColumn {
     #[default]
@@ -231,6 +233,9 @@ pub enum ListSortColumn {
     Severity,
     AlertCount,
     Title,
+    UpdatedAt,
+    ImpactStartAt,
+    NeedsResponse,
 }
 
 impl ListSortColumn {
@@ -241,6 +246,9 @@ impl ListSortColumn {
             Self::Severity => "severity",
             Self::AlertCount => "alert_count",
             Self::Title => "title",
+            Self::UpdatedAt => "updated_at",
+            Self::ImpactStartAt => "impact_start_at",
+            Self::NeedsResponse => "needs_response",
         }
     }
 
@@ -251,48 +259,57 @@ impl ListSortColumn {
             Self::Severity,
             Self::AlertCount,
             Self::Title,
+            Self::UpdatedAt,
+            Self::ImpactStartAt,
+            Self::NeedsResponse,
         ]
         .into_iter()
         .find(|column| column.as_str() == name)
     }
 
-    // A NULL title would make every keyset comparison NULL, so it sorts as ''.
-    fn expr(self) -> SimpleExpr {
-        match self {
-            Self::LastAlertAt => Expr::col(alert_incidents::Column::LastAlertAt).into(),
-            Self::FirstAlertAt => Expr::col(alert_incidents::Column::FirstAlertAt).into(),
-            Self::Severity => Expr::col(alert_incidents::Column::Severity).into(),
-            Self::AlertCount => Expr::col(alert_incidents::Column::AlertCount).into(),
-            Self::Title => sea_orm::sea_query::Func::coalesce([
-                Expr::col(alert_incidents::Column::Title).into(),
-                Expr::val("").into(),
-            ])
-            .into(),
-        }
-    }
-
     fn key_of(self, row: &alert_incidents::Model) -> SortKey {
-        self.key(
-            (row.last_alert_at, row.first_alert_at, row.alert_count),
-            &row.severity,
-            row.title.as_deref(),
-        )
+        self.key(ListSortRow {
+            last_alert_at: row.last_alert_at,
+            first_alert_at: row.first_alert_at,
+            alert_count: row.alert_count,
+            severity: &row.severity,
+            title: row.title.as_deref(),
+            updated_at: row.updated_at,
+            impact_start_at: row.impact_start_at,
+            status: &row.status,
+            assigned: row.assigned_to.is_some(),
+        })
     }
 
-    fn key(
-        self,
-        (last, first, count): (i64, i64, i32),
-        severity: &str,
-        title: Option<&str>,
-    ) -> SortKey {
+    fn key(self, row: ListSortRow<'_>) -> SortKey {
         match self {
-            Self::LastAlertAt => SortKey::Int(last),
-            Self::FirstAlertAt => SortKey::Int(first),
-            Self::Severity => SortKey::Text(severity.to_string()),
-            Self::AlertCount => SortKey::Int(count.into()),
-            Self::Title => SortKey::Text(title.unwrap_or_default().to_string()),
+            Self::LastAlertAt => SortKey::Int(row.last_alert_at),
+            Self::FirstAlertAt => SortKey::Int(row.first_alert_at),
+            Self::Severity => SortKey::Text(row.severity.to_owned()),
+            Self::AlertCount => SortKey::Int(row.alert_count.into()),
+            Self::Title => SortKey::Text(row.title.unwrap_or_default().to_owned()),
+            Self::UpdatedAt => SortKey::Int(row.updated_at),
+            Self::ImpactStartAt => SortKey::Int(row.impact_start_at.unwrap_or(row.first_alert_at)),
+            Self::NeedsResponse => SortKey::Tuple(
+                i32::from(row.status == "resolved"),
+                row.severity.to_owned(),
+                i32::from(row.assigned),
+                row.impact_start_at.unwrap_or(row.first_alert_at),
+            ),
         }
     }
+}
+
+struct ListSortRow<'a> {
+    last_alert_at: i64,
+    first_alert_at: i64,
+    alert_count: i32,
+    severity: &'a str,
+    title: Option<&'a str>,
+    updated_at: i64,
+    impact_start_at: Option<i64>,
+    status: &'a str,
+    assigned: bool,
 }
 
 /// The list's order, written `column:desc` or `column:asc`; newest activity first by default.
@@ -305,21 +322,49 @@ pub struct ListSort {
 impl ListSort {
     /// `None` for a column the list does not sort on or a direction other than `asc`/`desc`.
     pub fn parse(param: &str) -> Option<Self> {
-        let (name, direction) = param.split_once(':').unwrap_or((param, "desc"));
-        let descending = match direction {
-            "desc" => true,
-            "asc" => false,
+        let mut parts = param.splitn(2, ':');
+        let name = parts.next()?;
+        let column = ListSortColumn::parse(name)?;
+        let descending = match parts.next() {
+            None => column != ListSortColumn::NeedsResponse,
+            Some("desc") if column != ListSortColumn::NeedsResponse => true,
+            Some("asc") => false,
             _ => return None,
         };
-        Some(Self {
-            column: ListSortColumn::parse(name)?,
-            descending,
-        })
+        Some(Self { column, descending })
     }
 
     pub fn as_param(self) -> String {
         let direction = if self.descending { "desc" } else { "asc" };
         format!("{}:{direction}", self.column.as_str())
+    }
+
+    fn keys(self) -> Vec<(SimpleExpr, bool)> {
+        use alert_incidents::Column;
+
+        let id = Expr::col(Column::Id).into();
+        let primary = match self.column {
+            ListSortColumn::LastAlertAt => Expr::col(Column::LastAlertAt).into(),
+            ListSortColumn::FirstAlertAt => Expr::col(Column::FirstAlertAt).into(),
+            ListSortColumn::Severity => Expr::col(Column::Severity).into(),
+            ListSortColumn::AlertCount => Expr::col(Column::AlertCount).into(),
+            // A NULL title would make every keyset comparison NULL, so it sorts as ''.
+            ListSortColumn::Title => {
+                Func::coalesce([Expr::col(Column::Title).into(), Expr::val("").into()]).into()
+            }
+            ListSortColumn::UpdatedAt => Expr::col(Column::UpdatedAt).into(),
+            ListSortColumn::ImpactStartAt => list_impact_start(),
+            ListSortColumn::NeedsResponse => {
+                return vec![
+                    (list_flag(Column::Status.eq("resolved")), false),
+                    (Expr::col(Column::Severity).into(), false),
+                    (list_flag(Column::AssignedTo.is_not_null()), false),
+                    (list_impact_start(), true),
+                    (id, true),
+                ];
+            }
+        };
+        vec![(primary, self.descending), (id, self.descending)]
     }
 }
 
@@ -338,13 +383,20 @@ impl Default for ListSort {
 pub enum SortKey {
     Int(i64),
     Text(String),
+    Tuple(i32, String, i32, i64),
 }
 
 impl SortKey {
-    fn value(&self) -> sea_orm::Value {
+    fn values(&self) -> Vec<sea_orm::Value> {
         match self {
-            Self::Int(value) => (*value).into(),
-            Self::Text(value) => value.clone().into(),
+            Self::Int(value) => vec![(*value).into()],
+            Self::Text(value) => vec![value.clone().into()],
+            Self::Tuple(resolved, severity, assigned, started) => vec![
+                (*resolved).into(),
+                severity.clone().into(),
+                (*assigned).into(),
+                (*started).into(),
+            ],
         }
     }
 }
@@ -370,11 +422,123 @@ impl ListCursor {
     pub fn decode(raw: &str) -> Option<Self> {
         let json = config::utils::base64::decode_url(raw).ok()?;
         let cursor: Self = serde_json::from_str(&json).ok()?;
-        let text = matches!(
-            ListSort::parse(&cursor.sort)?.column,
-            ListSortColumn::Severity | ListSortColumn::Title
-        );
-        (text == matches!(cursor.key, SortKey::Text(_))).then_some(cursor)
+        let valid = match ListSort::parse(&cursor.sort)?.column {
+            ListSortColumn::NeedsResponse => {
+                matches!(cursor.key, SortKey::Tuple(0 | 1, _, 0 | 1, _))
+            }
+            ListSortColumn::Severity | ListSortColumn::Title => {
+                matches!(cursor.key, SortKey::Text(_))
+            }
+            ListSortColumn::LastAlertAt
+            | ListSortColumn::FirstAlertAt
+            | ListSortColumn::AlertCount
+            | ListSortColumn::UpdatedAt
+            | ListSortColumn::ImpactStartAt => matches!(cursor.key, SortKey::Int(_)),
+        };
+        valid.then_some(cursor)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListPhase {
+    Open,
+    Mitigated,
+    Resolved,
+    FixApplied,
+    NotRecovering,
+}
+
+impl ListPhase {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "open" => Some(Self::Open),
+            "mitigated" => Some(Self::Mitigated),
+            "resolved" => Some(Self::Resolved),
+            "fix_applied" => Some(Self::FixApplied),
+            "not_recovering" => Some(Self::NotRecovering),
+            _ => None,
+        }
+    }
+
+    fn condition(self) -> Condition {
+        use alert_incidents::Column;
+
+        let unmerged = || Condition::all().add(Column::MergedIntoId.is_null());
+        let open = || {
+            unmerged()
+                .add(Column::Status.is_in(["open", "acknowledged"]))
+                .add(Column::MitigatedAt.is_null())
+        };
+        match self {
+            Self::Open => open(),
+            Self::Resolved => unmerged().add(Column::Status.eq("resolved")),
+            Self::Mitigated => unmerged()
+                .add(Column::Status.ne("resolved"))
+                .add(Column::MitigatedAt.is_not_null()),
+            Self::FixApplied => open()
+                .add(Column::FixAttemptId.is_not_null())
+                .add(Column::NotRecoveringAt.is_null()),
+            Self::NotRecovering => open()
+                .add(Column::FixAttemptId.is_not_null())
+                .add(Column::NotRecoveringAt.is_not_null()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListAiOutcome {
+    Correct,
+    Partly,
+    Wrong,
+    CannotTell,
+    None,
+}
+
+impl ListAiOutcome {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "correct" => Some(Self::Correct),
+            "partly" => Some(Self::Partly),
+            "wrong" => Some(Self::Wrong),
+            "cannot_tell" => Some(Self::CannotTell),
+            "none" => Some(Self::None),
+            _ => None,
+        }
+    }
+
+    fn verdict(self) -> Option<&'static str> {
+        match self {
+            Self::Correct => Some("correct"),
+            Self::Partly => Some("partly"),
+            Self::Wrong => Some("wrong"),
+            Self::CannotTell => Some("cannot_tell"),
+            Self::None => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListAssignee {
+    User(String),
+    Unassigned,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImpactSource {
+    Declared,
+    Slo,
+    Alert,
+    TracesRed,
+}
+
+impl ImpactSource {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Declared => "declared",
+            Self::Slo => "slo",
+            Self::Alert => "alert",
+            Self::TracesRed => "traces_red",
+        }
     }
 }
 
@@ -385,8 +549,10 @@ pub struct ListPageQuery {
     pub statuses: Vec<String>,
     /// Empty keeps every severity; [`ListPage::counts_by_severity`] ignores it.
     pub severities: Vec<String>,
-    pub assigned_to: Option<String>,
-    pub owner_team_id: Option<String>,
+    pub phases: Vec<ListPhase>,
+    pub ai_outcomes: Vec<ListAiOutcome>,
+    pub assigned_to: Vec<ListAssignee>,
+    pub owner_team_ids: Option<Vec<String>>,
     /// Inclusive bounds on `first_alert_at`, in microseconds.
     pub start_time: Option<i64>,
     pub end_time: Option<i64>,
@@ -435,6 +601,9 @@ struct CandidateRow {
     last_alert_at: i64,
     first_alert_at: i64,
     alert_count: i32,
+    updated_at: i64,
+    impact_start_at: Option<i64>,
+    assigned_to: Option<String>,
     after_cursor: i32,
 }
 
@@ -664,6 +833,7 @@ fn new_incident(
         cause_reviewed_by: Set(None),
         cause_reviewed_at: Set(None),
         impact_headline: Set(None),
+        impact_source: Set(None),
         cause_line: Set(None),
         merged_into_id: Set(None),
         reopen_count: Set(0),
@@ -2242,32 +2412,42 @@ pub async fn list_page_on(
     query: &ListPageQuery,
     keep: Option<&ListKeep<'_>>,
 ) -> Result<ListPage, errors::Error> {
-    let mut page = list_page_with(replica, org_id, query, keep).await?;
-    if query.cases == CaseFilter::All || page.rows.is_empty() {
-        return Ok(page);
-    }
-    let cases: HashMap<_, _> = alert_incidents::Entity::find()
-        .select_only()
-        .column(alert_incidents::Column::Id)
-        .column(alert_incidents::Column::SecurityCase)
-        .filter(alert_incidents::Column::OrgId.eq(org_id))
-        .filter(alert_incidents::Column::Id.is_in(page.rows.iter().map(|row| row.id.as_str())))
-        .into_tuple::<(String, bool)>()
-        .all(primary)
-        .await
-        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?
-        .into_iter()
-        .collect();
-    page.rows.retain(|row| {
-        let kept = cases
-            .get(&row.id)
-            .is_some_and(|&security_case| query.cases.keeps(security_case));
-        if !kept {
-            decrement_list_counts(&mut page.total, &mut page.counts_by_severity, &row.severity);
+    let mut rejected = Vec::new();
+    loop {
+        let mut page = list_page_excluding(replica, org_id, query, keep, &rejected).await?;
+        if query.cases == CaseFilter::All || page.rows.is_empty() {
+            return Ok(page);
         }
-        kept
-    });
-    Ok(page)
+        let permitted: HashSet<_> = alert_incidents::Entity::find()
+            .select_only()
+            .column(alert_incidents::Column::Id)
+            .column(alert_incidents::Column::SecurityCase)
+            .filter(alert_incidents::Column::OrgId.eq(org_id))
+            .filter(alert_incidents::Column::Id.is_in(page.rows.iter().map(|row| row.id.as_str())))
+            .into_tuple::<(String, bool)>()
+            .all(primary)
+            .await
+            .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?
+            .into_iter()
+            .filter_map(|(id, security_case)| query.cases.keeps(security_case).then_some(id))
+            .collect();
+        page.rows.retain(|row| {
+            if permitted.contains(&row.id) {
+                return true;
+            }
+            rejected.push(row.id.clone());
+            decrement_list_counts(&mut page.total, &mut page.counts_by_severity, &row.severity);
+            false
+        });
+        if page
+            .next
+            .as_ref()
+            .is_none_or(|cursor| permitted.contains(&cursor.id))
+        {
+            return Ok(page);
+        }
+        // The next request uses replica order, which can differ from primary order during lag.
+    }
 }
 
 /// [`list_page`] on a given connection. Without `keep` the page, `total` and the counts are
@@ -2278,10 +2458,25 @@ pub async fn list_page_with<C: ConnectionTrait + StreamTrait>(
     query: &ListPageQuery,
     keep: Option<&ListKeep<'_>>,
 ) -> Result<ListPage, errors::Error> {
-    match keep {
-        Some(keep) => list_page_kept(client, org_id, query, keep).await,
-        None => list_page_sql(client, org_id, query).await,
-    }
+    list_page_excluding(client, org_id, query, keep, &[]).await
+}
+
+pub async fn list_view_counts(
+    org_id: &str,
+    cases: CaseFilter,
+    user: &str,
+    team_ids: &[String],
+) -> Result<ListViewCounts, Error> {
+    list_view_counts_with(get_orm_client_ro().await, org_id, cases, user, team_ids).await
+}
+
+pub async fn set_impact_snapshot(
+    org_id: &str,
+    id: &str,
+    headline: &str,
+    source: ImpactSource,
+) -> Result<bool, Error> {
+    set_impact_snapshot_with(get_orm_client_rw().await, org_id, id, headline, source).await
 }
 
 /// The org's incidents with an `alert_kind` trigger, newest first, each with its first one.
@@ -3750,18 +3945,33 @@ fn list_columns(
         .column(alert_incidents::Column::RecoveryDueAt)
         .column(alert_incidents::Column::MitigatedAt)
         .column(alert_incidents::Column::ImpactHeadline)
+        .column(alert_incidents::Column::ImpactSource)
         .column(alert_incidents::Column::CauseLine)
         .column(alert_incidents::Column::MergedIntoId)
         // Not null, so the row cannot decode without it.
         .column(alert_incidents::Column::ReopenCount)
 }
 
+async fn list_page_excluding<C: ConnectionTrait + StreamTrait>(
+    client: &C,
+    org_id: &str,
+    query: &ListPageQuery,
+    keep: Option<&ListKeep<'_>>,
+    excluded: &[String],
+) -> Result<ListPage, errors::Error> {
+    match keep {
+        Some(keep) => list_page_kept(client, org_id, query, keep, excluded).await,
+        None => list_page_sql(client, org_id, query, excluded).await,
+    }
+}
+
 async fn list_page_sql<C: ConnectionTrait>(
     client: &C,
     org_id: &str,
     query: &ListPageQuery,
+    excluded: &[String],
 ) -> Result<ListPage, errors::Error> {
-    let counted = list_stored_filters(query, org_id)
+    let counted = list_stored_filters(query, org_id, excluded)
         .select_only()
         .column(alert_incidents::Column::Severity)
         .column_as(alert_incidents::Column::Id.count(), "n")
@@ -3780,16 +3990,9 @@ async fn list_page_sql<C: ConnectionTrait>(
             page.total += n;
         }
     }
-    let mut select = list_columns(list_stored_filters(query, org_id));
-    if !query.severities.is_empty() {
-        select = select.filter(alert_incidents::Column::Severity.is_in(query.severities.clone()));
-    }
+    let mut select = list_columns(list_row_filters(query, org_id, excluded));
     if let Some(cursor) = &query.after {
-        select = select.filter(keyset_after(
-            query.sort.column.expr(),
-            query.sort.descending,
-            cursor,
-        ));
+        select = select.filter(keyset_after(&query.sort.keys(), cursor));
     }
     let mut rows = list_order(select, query.sort)
         .offset(query.offset)
@@ -3813,8 +4016,29 @@ async fn list_page_kept<C: ConnectionTrait + StreamTrait>(
     org_id: &str,
     query: &ListPageQuery,
     keep: &ListKeep<'_>,
+    excluded: &[String],
 ) -> Result<ListPage, errors::Error> {
-    let mut candidates = list_page_candidates(query, org_id)
+    let mut scan = Cow::Borrowed(query);
+    loop {
+        let (page, resume) = list_page_kept_batch(client, org_id, &scan, keep, excluded).await?;
+        let Some(resume) = resume else {
+            return Ok(page);
+        };
+        // An empty batch cannot publish a cursor, but its ordered boundary can advance the scan.
+        let scan = scan.to_mut();
+        scan.after = Some(resume);
+        scan.offset = 0;
+    }
+}
+
+async fn list_page_kept_batch<C: ConnectionTrait + StreamTrait>(
+    client: &C,
+    org_id: &str,
+    query: &ListPageQuery,
+    keep: &ListKeep<'_>,
+    excluded: &[String],
+) -> Result<(ListPage, Option<ListCursor>), errors::Error> {
+    let mut candidates = list_page_candidates(query, org_id, excluded)
         .into_model::<CandidateRow>()
         .stream(client)
         .await
@@ -3827,11 +4051,6 @@ async fn list_page_kept<C: ConnectionTrait + StreamTrait>(
         .await
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?
     {
-        let key = query.sort.column.key(
-            (row.last_alert_at, row.first_alert_at, row.alert_count),
-            &row.severity,
-            row.title.as_deref(),
-        );
         let candidate = ListCandidate {
             id: row.id,
             number: row.number,
@@ -3857,6 +4076,17 @@ async fn list_page_kept<C: ConnectionTrait + StreamTrait>(
             skipped += 1;
             continue;
         }
+        let key = query.sort.column.key(ListSortRow {
+            last_alert_at: row.last_alert_at,
+            first_alert_at: row.first_alert_at,
+            alert_count: row.alert_count,
+            severity: &candidate.severity,
+            title: candidate.title.as_deref(),
+            updated_at: row.updated_at,
+            impact_start_at: row.impact_start_at,
+            status: &candidate.status,
+            assigned: row.assigned_to.is_some(),
+        });
         picked.push((candidate.id, key, candidate.severity));
     }
     drop(candidates);
@@ -3865,18 +4095,12 @@ async fn list_page_kept<C: ConnectionTrait + StreamTrait>(
     let more = picked.len() as u64 > query.limit;
     picked.truncate(query.limit as usize);
     let ids: Vec<String> = picked.iter().map(|(id, ..)| id.clone()).collect();
-    let mut select = list_columns(alert_incidents::Entity::find())
-        .filter(alert_incidents::Column::OrgId.eq(org_id))
-        .filter(alert_incidents::Column::Id.is_in(ids.clone()));
-    if let Some(condition) = case_condition(query.cases) {
-        select = select.filter(condition);
-    }
-    let mut rows = select
+    let mut rows = list_columns(list_row_filters(query, org_id, excluded))
+        .filter(alert_incidents::Column::Id.is_in(ids.clone()))
         .all(client)
         .await
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
     rows.sort_by_key(|row| ids.iter().position(|id| *id == row.id));
-    // A row reclassified out of the case filter after the pass leaves the counts and the cursor.
     let reread: HashSet<&str> = rows.iter().map(|row| row.id.as_str()).collect();
     for (_, _, severity) in picked
         .iter()
@@ -3885,18 +4109,27 @@ async fn list_page_kept<C: ConnectionTrait + StreamTrait>(
         decrement_list_counts(&mut page.total, &mut page.counts_by_severity, severity);
     }
     // The cursor keeps the key the pass ordered by; the re-read above may see a newer one.
-    page.next = picked
-        .iter()
-        .rev()
-        .find(|(id, ..)| reread.contains(id.as_str()))
-        .filter(|_| more)
-        .map(|(id, key, _)| ListCursor {
-            sort: query.sort.as_param(),
-            key: key.clone(),
-            id: id.clone(),
-        });
+    let cursor_for = |(id, key, _): &(String, SortKey, String)| ListCursor {
+        sort: query.sort.as_param(),
+        key: key.clone(),
+        id: id.clone(),
+    };
+    page.next = more
+        .then(|| {
+            picked
+                .iter()
+                .rev()
+                .find(|(id, ..)| reread.contains(id.as_str()))
+        })
+        .flatten()
+        .map(cursor_for);
+    let resume = if more && rows.is_empty() {
+        picked.last().map(cursor_for)
+    } else {
+        None
+    };
     page.rows = rows;
-    Ok(page)
+    Ok((page, resume))
 }
 
 fn decrement_list_counts(total: &mut u64, counts_by_severity: &mut [u64; 4], severity: &str) {
@@ -3906,27 +4139,66 @@ fn decrement_list_counts(total: &mut u64, counts_by_severity: &mut [u64; 4], sev
     }
 }
 
+fn list_row_filters(
+    query: &ListPageQuery,
+    org_id: &str,
+    excluded: &[String],
+) -> sea_orm::Select<alert_incidents::Entity> {
+    let select = list_stored_filters(query, org_id, excluded);
+    if query.severities.is_empty() {
+        select
+    } else {
+        select.filter(alert_incidents::Column::Severity.is_in(query.severities.clone()))
+    }
+}
+
 /// The org's rows that the list's stored-column filters keep, other than severity.
 fn list_stored_filters(
     query: &ListPageQuery,
     org_id: &str,
+    excluded: &[String],
 ) -> sea_orm::Select<alert_incidents::Entity> {
-    let mut select =
-        alert_incidents::Entity::find().filter(alert_incidents::Column::OrgId.eq(org_id));
+    use alert_incidents::Column;
+
+    let mut select = alert_incidents::Entity::find().filter(Column::OrgId.eq(org_id));
+    if !excluded.is_empty() {
+        select = select.filter(Column::Id.is_not_in(excluded.iter().map(String::as_str)));
+    }
     if !query.statuses.is_empty() {
-        select = select.filter(alert_incidents::Column::Status.is_in(query.statuses.clone()));
+        select = select.filter(Column::Status.is_in(query.statuses.clone()));
     }
-    if let Some(assignee) = &query.assigned_to {
-        select = select.filter(alert_incidents::Column::AssignedTo.eq(assignee.as_str()));
+    if !query.phases.is_empty() {
+        select = select.filter(
+            query
+                .phases
+                .iter()
+                .fold(Condition::any(), |any, phase| any.add(phase.condition())),
+        );
     }
-    if let Some(team) = &query.owner_team_id {
-        select = select.filter(alert_incidents::Column::OwnerTeamId.eq(team.as_str()));
+    if !query.ai_outcomes.is_empty() {
+        select = select.filter(list_ai_outcome_condition(&query.ai_outcomes));
+    }
+    if !query.assigned_to.is_empty() {
+        select = select.filter(
+            query
+                .assigned_to
+                .iter()
+                .fold(Condition::any(), |any, assignee| {
+                    any.add(match assignee {
+                        ListAssignee::User(user) => Column::AssignedTo.eq(user.as_str()),
+                        ListAssignee::Unassigned => Column::AssignedTo.is_null(),
+                    })
+                }),
+        );
+    }
+    if let Some(teams) = &query.owner_team_ids {
+        select = select.filter(Column::OwnerTeamId.is_in(teams.clone()));
     }
     if let Some(start) = query.start_time {
-        select = select.filter(alert_incidents::Column::FirstAlertAt.gte(start));
+        select = select.filter(Column::FirstAlertAt.gte(start));
     }
     if let Some(end) = query.end_time {
-        select = select.filter(alert_incidents::Column::FirstAlertAt.lte(end));
+        select = select.filter(Column::FirstAlertAt.lte(end));
     }
     if let Some(condition) = case_condition(query.cases) {
         select = select.filter(condition);
@@ -3934,32 +4206,143 @@ fn list_stored_filters(
     select
 }
 
+fn list_ai_outcome_condition(outcomes: &[ListAiOutcome]) -> Condition {
+    use rca_feedback::Column;
+
+    let latest_verdict = Query::select()
+        .column(Column::Verdict)
+        .from(rca_feedback::Entity)
+        .and_where(Column::TargetKind.eq("run"))
+        .and_where(Column::DeletedAt.is_null())
+        .and_where(
+            Expr::col((rca_feedback::Entity, Column::RunId))
+                .equals((alert_incidents::Entity, alert_incidents::Column::RcaRunId)),
+        )
+        .and_where(
+            Expr::col((rca_feedback::Entity, Column::OrgId))
+                .equals((alert_incidents::Entity, alert_incidents::Column::OrgId)),
+        )
+        .order_by(Column::UpdatedAt, Order::Desc)
+        .order_by(Column::Id, Order::Desc)
+        .limit(1)
+        .to_owned();
+    let verdict = SimpleExpr::SubQuery(None, Box::new(latest_verdict.into_sub_query_statement()));
+    let selected: Vec<_> = outcomes
+        .iter()
+        .filter_map(|outcome| outcome.verdict())
+        .collect();
+    Condition::any()
+        .add_option((!selected.is_empty()).then(|| Expr::expr(verdict.clone()).is_in(selected)))
+        .add_option(
+            outcomes
+                .contains(&ListAiOutcome::None)
+                .then(|| Expr::expr(verdict).is_null()),
+        )
+}
+
+async fn list_view_counts_with(
+    client: &impl ConnectionTrait,
+    org_id: &str,
+    cases: CaseFilter,
+    user: &str,
+    team_ids: &[String],
+) -> Result<ListViewCounts, Error> {
+    use alert_incidents::Column;
+
+    let unresolved = Condition::all()
+        .add(Column::Status.ne("resolved"))
+        .add(Column::MergedIntoId.is_null());
+    let mut query = alert_incidents::Entity::find()
+        .select_only()
+        .expr_as(
+            conditional_sum(ListPhase::Open.condition()),
+            "needs_response",
+        )
+        .expr_as(
+            conditional_sum(unresolved.clone().add(Column::AssignedTo.eq(user))),
+            "assigned_to_me",
+        )
+        .expr_as(
+            conditional_sum(unresolved.add(Column::OwnerTeamId.is_in(team_ids.iter().cloned()))),
+            "my_team",
+        )
+        .column_as(Column::Id.count(), "all")
+        .filter(Column::OrgId.eq(org_id));
+    if let Some(condition) = case_condition(cases) {
+        query = query.filter(condition);
+    }
+    let (needs_response, assigned_to_me, my_team, all) = query
+        .into_tuple::<(i64, i64, i64, i64)>()
+        .one(client)
+        .await?
+        .ok_or_else(|| Error::Message("Incident view count query returned no row".to_owned()))?;
+    Ok(ListViewCounts {
+        needs_response: needs_response as u64,
+        assigned_to_me: assigned_to_me as u64,
+        my_team: my_team as u64,
+        all: all as u64,
+    })
+}
+
+async fn set_impact_snapshot_with(
+    client: &impl ConnectionTrait,
+    org_id: &str,
+    id: &str,
+    headline: &str,
+    source: ImpactSource,
+) -> Result<bool, Error> {
+    use alert_incidents::Column;
+
+    let updated = alert_incidents::Entity::update_many()
+        .col_expr(Column::ImpactHeadline, Expr::value(headline))
+        .col_expr(Column::ImpactSource, Expr::value(source.as_str()))
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Id.eq(id))
+        .exec(client)
+        .await?;
+    Ok(updated.rows_affected == 1)
+}
+
+fn conditional_sum(condition: Condition) -> SimpleExpr {
+    Func::coalesce([Func::sum(list_flag(condition)).into(), Expr::cust("0")]).into()
+}
+
+fn list_flag(condition: impl IntoCondition) -> SimpleExpr {
+    Expr::case(condition, Expr::cust("1"))
+        .finally(Expr::cust("0"))
+        .into()
+}
+
+fn list_impact_start() -> SimpleExpr {
+    Func::coalesce([
+        Expr::col(alert_incidents::Column::ImpactStartAt).into(),
+        Expr::col(alert_incidents::Column::FirstAlertAt).into(),
+    ])
+    .into()
+}
+
 fn list_order(
     select: sea_orm::Select<alert_incidents::Entity>,
     sort: ListSort,
 ) -> sea_orm::Select<alert_incidents::Entity> {
-    use sea_orm::sea_query::Order;
-
-    let order = if sort.descending {
-        Order::Desc
-    } else {
-        Order::Asc
-    };
-    select
-        .order_by(sort.column.expr(), order.clone())
-        .order_by(alert_incidents::Column::Id, order)
+    sort.keys()
+        .into_iter()
+        .fold(select, |select, (expr, desc)| {
+            select.order_by(expr, if desc { Order::Desc } else { Order::Asc })
+        })
 }
 
 /// Every row the SQL filters but severity keep, in list order, flagged 1 past the cursor.
 fn list_page_candidates(
     query: &ListPageQuery,
     org_id: &str,
+    excluded: &[String],
 ) -> sea_orm::Select<alert_incidents::Entity> {
     let after = match &query.after {
-        Some(cursor) => keyset_after(query.sort.column.expr(), query.sort.descending, cursor),
+        Some(cursor) => keyset_after(&query.sort.keys(), cursor),
         None => Expr::cust("1 = 1"),
     };
-    let select = list_stored_filters(query, org_id)
+    let select = list_stored_filters(query, org_id, excluded)
         .select_only()
         .column(alert_incidents::Column::Id)
         .column(alert_incidents::Column::Number)
@@ -3970,29 +4353,35 @@ fn list_page_candidates(
         .column(alert_incidents::Column::LastAlertAt)
         .column(alert_incidents::Column::FirstAlertAt)
         .column(alert_incidents::Column::AlertCount)
-        .expr_as(
-            Expr::case(after, Expr::cust("1")).finally(Expr::cust("0")),
-            "after_cursor",
-        );
+        .column(alert_incidents::Column::UpdatedAt)
+        .column(alert_incidents::Column::ImpactStartAt)
+        .column(alert_incidents::Column::AssignedTo)
+        .expr_as(list_flag(after), "after_cursor");
     list_order(select, query.sort)
 }
 
-/// `(sort, id)` past the cursor's row in the list's direction, compared by the database itself.
-fn keyset_after(sort: SimpleExpr, descending: bool, cursor: &ListCursor) -> SimpleExpr {
-    let key = cursor.key.value();
-    let id = Expr::col(alert_incidents::Column::Id);
-    let (past_key, past_id) = if descending {
-        (
-            Expr::expr(sort.clone()).lt(key.clone()),
-            id.lt(cursor.id.as_str()),
+/// SQL compares every cursor key in its own order so ties use the database's collation.
+fn keyset_after(keys: &[(SimpleExpr, bool)], cursor: &ListCursor) -> SimpleExpr {
+    let mut values = cursor.key.values();
+    values.push(cursor.id.clone().into());
+    keys.iter()
+        .zip(values)
+        .rfold(
+            None,
+            |tail: Option<SimpleExpr>, ((expr, descending), value)| {
+                let left = Expr::expr(expr.clone());
+                let past = if *descending {
+                    left.clone().lt(value.clone())
+                } else {
+                    left.clone().gt(value.clone())
+                };
+                Some(match tail {
+                    Some(tail) => past.or(left.eq(value).and(tail)),
+                    None => past,
+                })
+            },
         )
-    } else {
-        (
-            Expr::expr(sort.clone()).gt(key.clone()),
-            id.gt(cursor.id.as_str()),
-        )
-    };
-    past_key.or(Expr::expr(sort).eq(key).and(past_id))
+        .unwrap_or_else(|| Expr::cust("1 = 0"))
 }
 
 fn severity_slot(severity: &str) -> Option<usize> {
@@ -5242,28 +5631,35 @@ mod tests {
     /// SQLite, then a Postgres schema of its own when `ZO_META_POSTGRES_DSN` is set.
     async fn list_backends() -> Vec<(&'static str, DatabaseConnection, Option<String>)> {
         let mut out = vec![("sqlite", incidents_db().await, None)];
-        let dsn = std::env::var("ZO_META_POSTGRES_DSN").unwrap_or_default();
-        if !dsn.trim().is_empty() {
-            let schema = format!("ail_test_{}", config::ider::generate().to_ascii_lowercase());
-            let admin = Database::connect(&dsn).await.unwrap();
-            admin
-                .execute_unprepared(&format!(r#"CREATE SCHEMA "{schema}""#))
-                .await
-                .unwrap();
-            let mut options = sea_orm::ConnectOptions::new(dsn);
-            options
-                .max_connections(1)
-                .set_schema_search_path(schema.clone());
-            let db = Database::connect(options).await.unwrap();
-            let backend = db.get_database_backend();
-            let stmt = Schema::new(backend).create_table_from_entity(alert_incidents::Entity);
-            db.execute(backend.build(&stmt)).await.unwrap();
+        if let Some((db, schema)) = postgres_list_backend().await {
             crate::table::migration::create_incident_recovery_checks_for_test(&db)
                 .await
                 .unwrap();
             out.insert(0, ("postgres", db, Some(schema)));
         }
         out
+    }
+
+    async fn postgres_list_backend() -> Option<(DatabaseConnection, String)> {
+        let dsn = std::env::var("ZO_META_POSTGRES_DSN").unwrap_or_default();
+        if dsn.trim().is_empty() {
+            return None;
+        }
+        let schema = format!("ail_test_{}", config::ider::generate().to_ascii_lowercase());
+        let admin = Database::connect(&dsn).await.unwrap();
+        admin
+            .execute_unprepared(&format!(r#"CREATE SCHEMA "{schema}""#))
+            .await
+            .unwrap();
+        let mut options = sea_orm::ConnectOptions::new(dsn);
+        options
+            .max_connections(1)
+            .set_schema_search_path(schema.clone());
+        let db = Database::connect(options).await.unwrap();
+        let backend = db.get_database_backend();
+        let stmt = Schema::new(backend).create_table_from_entity(alert_incidents::Entity);
+        db.execute(backend.build(&stmt)).await.unwrap();
+        Some((db, schema))
     }
 
     async fn drop_list_schema(schema: Option<String>) {
@@ -5354,6 +5750,87 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn gaps_b1_list_cursors_never_anchor_to_a_case_rejected_by_primary() {
+        let Some((replica, replica_schema)) = postgres_list_backend().await else {
+            return;
+        };
+        let (primary, primary_schema) = postgres_list_backend().await.unwrap();
+        for (id, started, case) in [
+            ("first-visible", 50, false),
+            ("hidden-boundary", 40, true),
+            ("hidden-next", 30, true),
+            ("second-visible", 20, false),
+            ("third-visible", 10, false),
+        ] {
+            let primary_start = if id == "second-visible" { 5 } else { started };
+            for (db, marked, impact_start) in
+                [(&replica, false, started), (&primary, case, primary_start)]
+            {
+                listed(db, "P2", "open", started, |row| {
+                    row.id = Set(id.into());
+                    row.impact_start_at = Set(Some(impact_start));
+                    row.security_case = Set(marked);
+                })
+                .await;
+            }
+        }
+        let keep = |row: &ListCandidate| row.group_values["service"] == "payments";
+        for keep in [None, Some(&keep as &ListKeep<'_>)] {
+            for (limit, offset, expected_pages) in [
+                (
+                    2,
+                    0,
+                    vec![
+                        vec!["first-visible", "second-visible"],
+                        vec!["third-visible"],
+                    ],
+                ),
+                (
+                    1,
+                    0,
+                    vec![
+                        vec!["first-visible"],
+                        vec!["second-visible"],
+                        vec!["third-visible"],
+                    ],
+                ),
+                (1, 1, vec![vec!["second-visible"], vec!["third-visible"]]),
+            ] {
+                let mut query = ListPageQuery {
+                    cases: CaseFilter::NoCases,
+                    sort: ListSort::parse("needs_response").unwrap(),
+                    limit,
+                    offset,
+                    ..Default::default()
+                };
+                let mut pages = expected_pages.into_iter().peekable();
+                while let Some(expected) = pages.next() {
+                    let page = list_page_on(&replica, &primary, "acme", &query, keep)
+                        .await
+                        .unwrap();
+                    let ids: Vec<_> = page.rows.iter().map(|row| row.id.as_str()).collect();
+                    assert_eq!(ids, expected);
+                    if ids.contains(&"second-visible") {
+                        assert_eq!(page.total, 3);
+                        assert_eq!(page.counts_by_severity, [0, 3, 0, 0]);
+                    }
+                    assert_eq!(page.next.is_some(), pages.peek().is_some());
+                    query.after = page.next.map(|cursor| {
+                        let cursor = ListCursor::decode(&cursor.encode()).unwrap();
+                        let row = page.rows.last().unwrap();
+                        assert_eq!(cursor.id, row.id);
+                        assert_eq!(cursor.key, query.sort.column.key_of(row));
+                        cursor
+                    });
+                    query.offset = 0;
+                }
+            }
+        }
+        drop_list_schema(Some(replica_schema)).await;
+        drop_list_schema(Some(primary_schema)).await;
+    }
+
+    #[tokio::test]
     async fn list_pages_read_the_stored_recovery_fields_and_snapshots() {
         let db = incidents_db().await;
         let id = listed(&db, "P2", "resolved", 20, |row| {
@@ -5426,6 +5903,135 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn gaps_b1_kept_list_rereads_phase_outcome_assignee_team_and_severity() {
+        let Some((db, schema)) = postgres_list_backend().await else {
+            return;
+        };
+        crate::table::migration::create_rca_feedback_for_test(&db)
+            .await
+            .unwrap();
+        let owner = "owner@acme.io";
+        for (index, id) in [
+            "phase", "outcome", "assignee", "team", "severity", "visible",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let run_id = format!("{id}-run");
+            listed(&db, "P2", "open", index as i64 + 1, |row| {
+                row.id = Set(id.into());
+                row.assigned_to = Set(Some(owner.into()));
+                row.owner_team_id = Set(Some("ops".into()));
+                row.rca_run_id = Set(Some(run_id.clone()));
+            })
+            .await;
+            rca_feedback::ActiveModel {
+                id: Set(format!("{id}-feedback")),
+                org_id: Set("acme".into()),
+                incident_id: Set(id.into()),
+                run_id: Set(run_id.clone()),
+                target_kind: Set("run".into()),
+                target_id: Set(run_id),
+                verdict: Set("correct".into()),
+                author_email: Set(owner.into()),
+                created_at: Set(1),
+                updated_at: Set(1),
+                ..Default::default()
+            }
+            .insert(&db)
+            .await
+            .unwrap();
+        }
+        let query = ListPageQuery {
+            phases: vec![ListPhase::Open],
+            ai_outcomes: vec![ListAiOutcome::Correct],
+            assigned_to: vec![ListAssignee::User(owner.into())],
+            owner_team_ids: Some(vec!["ops".into()]),
+            severities: vec!["P2".into()],
+            limit: 10,
+            ..Default::default()
+        };
+        let race = crate::race::Barriers::new();
+        race.arm("alert_incidents.list_before_reread", 2)
+            .arm("alert_incidents.list_resume_reread", 2);
+        let keep = |row: &ListCandidate| row.group_values["service"] == "payments";
+        let read = race.run(page_of(&db, &query, Some(&keep)));
+        let update = async {
+            use alert_incidents::Column;
+
+            race.wait("alert_incidents.list_before_reread").await;
+            for (id, column, value) in [
+                ("phase", Column::MitigatedAt, Expr::value(2_i64)),
+                ("assignee", Column::AssignedTo, Expr::value("other@acme.io")),
+                ("team", Column::OwnerTeamId, Expr::value("other")),
+                ("severity", Column::Severity, Expr::value("P1")),
+            ] {
+                alert_incidents::Entity::update_many()
+                    .col_expr(column, value)
+                    .filter(Column::Id.eq(id))
+                    .exec(&db)
+                    .await
+                    .unwrap();
+            }
+            rca_feedback::Entity::update_many()
+                .col_expr(rca_feedback::Column::Verdict, Expr::value("wrong"))
+                .filter(rca_feedback::Column::IncidentId.eq("outcome"))
+                .exec(&db)
+                .await
+                .unwrap();
+            race.wait("alert_incidents.list_resume_reread").await;
+        };
+        let ((ids, page), ()) = tokio::join!(read, update);
+        race.assert_all_met();
+        assert_eq!(ids, ["visible"]);
+        assert_eq!(page.total, 1);
+        assert_eq!(page.counts_by_severity, [0, 1, 0, 0]);
+        assert!(page.next.is_none());
+        drop_list_schema(Some(schema)).await;
+    }
+
+    #[tokio::test]
+    async fn gaps_b1_kept_list_continues_when_the_entire_batch_is_reclassified() {
+        let Some((db, schema)) = postgres_list_backend().await else {
+            return;
+        };
+        let hidden = listed(&db, "P2", "open", 30, |_| {}).await;
+        let first_visible = listed(&db, "P2", "open", 20, |_| {}).await;
+        let second_visible = listed(&db, "P2", "open", 10, |_| {}).await;
+        let mut query = ListPageQuery {
+            cases: CaseFilter::NoCases,
+            limit: 1,
+            ..Default::default()
+        };
+        let race = crate::race::Barriers::new();
+        race.arm("alert_incidents.list_before_reread", 2)
+            .arm("alert_incidents.list_resume_reread", 2);
+        let keep = |row: &ListCandidate| row.group_values["service"] == "payments";
+        let read = race.run(page_of(&db, &query, Some(&keep)));
+        let reclassify = async {
+            race.wait("alert_incidents.list_before_reread").await;
+            alert_incidents::Entity::update_many()
+                .col_expr(alert_incidents::Column::SecurityCase, Expr::value(true))
+                .filter(alert_incidents::Column::Id.eq(hidden.as_str()))
+                .exec(&db)
+                .await
+                .unwrap();
+            race.wait("alert_incidents.list_resume_reread").await;
+        };
+        let ((ids, page), ()) = tokio::join!(read, reclassify);
+        race.assert_all_met();
+        assert_eq!(ids, std::slice::from_ref(&first_visible));
+        assert_eq!(page.total, 2);
+        let cursor = page.next.unwrap();
+        assert_eq!(cursor.id, first_visible);
+        query.after = Some(cursor);
+        let (ids, page) = page_of(&db, &query, Some(&keep)).await;
+        assert_eq!(ids, [second_visible]);
+        assert!(page.next.is_none());
+        drop_list_schema(Some(schema)).await;
+    }
+
+    #[tokio::test]
     async fn list_pages_neither_repeat_nor_skip_when_a_newer_incident_arrives() {
         for (backend, db, schema) in list_backends().await {
             // The tied pair's ids differ by a digit only, so every collation orders them alike.
@@ -5464,6 +6070,400 @@ mod tests {
             assert_eq!(page.next, None, "{backend}: the last page has no cursor");
             drop_list_schema(schema).await;
         }
+    }
+
+    #[tokio::test]
+    async fn gaps_b1_list_phases_filter_by_stored_state() {
+        let Some((db, schema)) = postgres_list_backend().await else {
+            return;
+        };
+        for (id, status, last, mitigated, fix, stalled, merged) in [
+            ("open", "open", 10, false, false, false, false),
+            (
+                "acknowledged",
+                "acknowledged",
+                20,
+                false,
+                false,
+                false,
+                false,
+            ),
+            ("fix", "open", 30, false, true, false, false),
+            ("stalled", "acknowledged", 40, false, true, true, false),
+            ("mitigated", "acknowledged", 50, true, true, true, false),
+            ("resolved", "resolved", 60, true, true, true, false),
+            ("merged", "open", 70, false, true, true, true),
+        ] {
+            listed(&db, "P2", status, last, |row| {
+                row.id = Set(id.into());
+                row.mitigated_at = Set(mitigated.then_some(last));
+                row.fix_attempt_id = Set(fix.then(|| "attempt".into()));
+                row.not_recovering_at = Set(stalled.then_some(i64::MAX));
+                row.merged_into_id = Set(merged.then(|| "open".into()));
+            })
+            .await;
+        }
+        use ListPhase::*;
+        for (phases, expected) in [
+            (vec![Open], vec!["stalled", "fix", "acknowledged", "open"]),
+            (vec![Mitigated], vec!["mitigated"]),
+            (vec![Resolved], vec!["resolved"]),
+            (vec![FixApplied], vec!["fix"]),
+            (vec![NotRecovering], vec!["stalled"]),
+            (vec![FixApplied, Resolved], vec!["resolved", "fix"]),
+        ] {
+            let query = ListPageQuery {
+                phases,
+                limit: 10,
+                ..Default::default()
+            };
+            let (ids, page) = page_of(&db, &query, None).await;
+            assert_eq!(ids, expected);
+            assert_eq!(page.total, expected.len() as u64);
+        }
+        drop_list_schema(Some(schema)).await;
+    }
+
+    #[tokio::test]
+    async fn gaps_b1_list_ai_outcomes_keep_the_latest_live_run_verdict() {
+        let Some((db, schema)) = postgres_list_backend().await else {
+            return;
+        };
+        crate::table::migration::create_rca_feedback_for_test(&db)
+            .await
+            .unwrap();
+        for (last, id) in [
+            "correct",
+            "partly",
+            "wrong",
+            "cannot_tell",
+            "unreviewed",
+            "without_run",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            listed(&db, "P2", "open", last as i64, |row| {
+                row.id = Set(id.into());
+                row.rca_run_id = Set((id != "without_run").then(|| format!("{id}-run")));
+            })
+            .await;
+        }
+        for (id, incident, kind, verdict, updated_at, deleted_at) in [
+            ("a", "correct", "run", "correct", 10, None),
+            ("b", "partly", "run", "partly", 10, None),
+            ("c", "cannot_tell", "run", "cannot_tell", 10, None),
+            ("d", "wrong", "run", "correct", 10, None),
+            ("e", "wrong", "run", "partly", 20, None),
+            ("f", "wrong", "run", "wrong", 20, None),
+            ("g", "wrong", "run", "correct", 40, Some(41)),
+            ("h", "wrong", "finding", "correct", 50, None),
+            ("i", "unreviewed", "run", "correct", 60, Some(61)),
+        ] {
+            rca_feedback::ActiveModel {
+                id: Set(id.into()),
+                org_id: Set("acme".into()),
+                incident_id: Set(incident.into()),
+                run_id: Set(format!("{incident}-run")),
+                target_kind: Set(kind.into()),
+                target_id: Set(format!("{incident}-run")),
+                verdict: Set(verdict.into()),
+                author_email: Set(format!("{id}@acme.io")),
+                created_at: Set(1),
+                updated_at: Set(updated_at),
+                deleted_at: Set(deleted_at),
+                ..Default::default()
+            }
+            .insert(&db)
+            .await
+            .unwrap();
+        }
+        use ListAiOutcome::{CannotTell, Correct, None as NoVerdict, Partly, Wrong};
+        for (ai_outcomes, expected) in [
+            (vec![Correct], vec!["correct"]),
+            (vec![Partly], vec!["partly"]),
+            (vec![Wrong], vec!["wrong"]),
+            (vec![CannotTell], vec!["cannot_tell"]),
+            (vec![NoVerdict], vec!["without_run", "unreviewed"]),
+            (
+                vec![Wrong, NoVerdict],
+                vec!["without_run", "unreviewed", "wrong"],
+            ),
+        ] {
+            let query = ListPageQuery {
+                ai_outcomes,
+                limit: 10,
+                ..Default::default()
+            };
+            let (ids, page) = page_of(&db, &query, None).await;
+            assert_eq!(ids, expected);
+            assert_eq!(page.total, expected.len() as u64);
+        }
+        drop_list_schema(Some(schema)).await;
+    }
+
+    #[tokio::test]
+    async fn gaps_b1_list_filters_by_multiple_teams_and_resolved_assignees() {
+        let Some((db, schema)) = postgres_list_backend().await else {
+            return;
+        };
+        for (id, last, team, assignee) in [
+            ("lead", 10, "ops", Some("lead@acme.io")),
+            ("other", 20, "db", Some("other@acme.io")),
+            ("unassigned", 30, "ops", None),
+            ("outside_team", 40, "search", Some("lead@acme.io")),
+            ("outside_assignees", 50, "ops", Some("outside@acme.io")),
+        ] {
+            listed(&db, "P2", "open", last, |row| {
+                row.id = Set(id.into());
+                row.owner_team_id = Set(Some(team.into()));
+                row.assigned_to = Set(assignee.map(str::to_owned));
+            })
+            .await;
+        }
+        let mut query = ListPageQuery {
+            owner_team_ids: Some(vec!["ops".into(), "db".into()]),
+            assigned_to: vec![
+                ListAssignee::User("lead@acme.io".into()),
+                ListAssignee::User("other@acme.io".into()),
+                ListAssignee::Unassigned,
+            ],
+            limit: 10,
+            ..Default::default()
+        };
+        let (ids, _) = page_of(&db, &query, None).await;
+        assert_eq!(ids, ["unassigned", "other", "lead"]);
+        query.owner_team_ids = Some(Vec::new());
+        let (ids, page) = page_of(&db, &query, None).await;
+        assert!(ids.is_empty());
+        assert_eq!(page.total, 0);
+        drop_list_schema(Some(schema)).await;
+    }
+
+    #[tokio::test]
+    async fn gaps_b1_list_new_sorts_page_through_ties_and_null_impact_starts() {
+        let Some((db, schema)) = postgres_list_backend().await else {
+            return;
+        };
+        for (id, status, severity, first, impact, updated, assigned) in [
+            ("a", "open", "P2", 90, None, 100, false),
+            ("b", "acknowledged", "P2", 90, Some(90), 100, false),
+            ("c", "open", "P1", 19, Some(10), 70, true),
+            ("d", "open", "P2", 200, Some(150), 100, true),
+            ("e", "resolved", "P1", 220, None, 70, false),
+            ("f", "open", "P2", 80, None, 120, false),
+            ("g", "resolved", "P2", 110, Some(100), 55, true),
+        ] {
+            listed(&db, severity, status, first + 1, |row| {
+                row.id = Set(id.into());
+                row.impact_start_at = Set(impact);
+                row.updated_at = Set(updated);
+                row.assigned_to = Set(assigned.then(|| "owner@acme.io".into()));
+            })
+            .await;
+        }
+        listed(&db, "P4", "open", 500, |row| {
+            row.group_values = Set(serde_json::json!({"service": "search"}));
+        })
+        .await;
+        let payments = |row: &ListCandidate| row.group_values["service"] == "payments";
+        for (sort, expected) in [
+            ("updated_at:desc", ["f", "d", "b", "a", "e", "c", "g"]),
+            ("updated_at:asc", ["g", "c", "e", "a", "b", "d", "f"]),
+            ("impact_start_at:desc", ["e", "d", "g", "b", "a", "f", "c"]),
+            ("impact_start_at:asc", ["c", "f", "a", "b", "g", "d", "e"]),
+            ("needs_response", ["c", "b", "a", "f", "d", "e", "g"]),
+        ] {
+            for (keep, severities) in [
+                (None, vec!["P1".into(), "P2".into()]),
+                (Some(&payments as &ListKeep<'_>), Vec::new()),
+            ] {
+                let mut query = ListPageQuery {
+                    severities,
+                    sort: ListSort::parse(sort).unwrap(),
+                    limit: 2,
+                    ..Default::default()
+                };
+                let mut seen = Vec::new();
+                for page_index in 0..4 {
+                    let page = list_page_on(&db, &db, "acme", &query, keep).await.unwrap();
+                    assert_eq!(page.total, 7, "{sort}");
+                    seen.extend(page.rows.into_iter().map(|row| row.id));
+                    if page_index == 3 {
+                        assert_eq!(page.next, None, "{sort}");
+                    } else {
+                        let next = page.next.expect("three pages have a successor");
+                        query.after = Some(ListCursor::decode(&next.encode()).unwrap());
+                        if sort == "needs_response" && page_index == 0 {
+                            let wrong_shape = ListCursor {
+                                key: SortKey::Int(100),
+                                ..next
+                            };
+                            assert!(ListCursor::decode(&wrong_shape.encode()).is_none());
+                        }
+                    }
+                }
+                assert_eq!(seen, expected, "{sort}");
+            }
+        }
+        drop_list_schema(Some(schema)).await;
+    }
+
+    #[tokio::test]
+    async fn gaps_b1_incident_view_counts_apply_the_case_filter_and_org() {
+        let Some((db, schema)) = postgres_list_backend().await else {
+            return;
+        };
+        let user = "lead@acme.io";
+        for (status, is_case, assigned, team, mitigated, merged) in [
+            ("open", false, Some(user), Some("ops"), false, false),
+            ("acknowledged", false, Some(user), Some("db"), true, false),
+            ("resolved", false, Some(user), Some("ops"), false, false),
+            ("open", false, Some(user), Some("ops"), false, true),
+            ("acknowledged", true, Some(user), Some("ops"), false, false),
+            ("open", true, None, None, false, false),
+            (
+                "open",
+                true,
+                Some("other@acme.io"),
+                Some("search"),
+                false,
+                false,
+            ),
+        ] {
+            listed(&db, "P2", status, 10, |row| {
+                row.security_case = Set(is_case);
+                row.assigned_to = Set(assigned.map(str::to_owned));
+                row.owner_team_id = Set(team.map(str::to_owned));
+                row.mitigated_at = Set(mitigated.then_some(11));
+                row.merged_into_id = Set(merged.then(|| "another".into()));
+            })
+            .await;
+        }
+        listed(&db, "P2", "open", 10, |row| {
+            row.org_id = Set("other".into());
+            row.assigned_to = Set(Some(user.into()));
+            row.owner_team_id = Set(Some("ops".into()));
+        })
+        .await;
+        let teams = ["ops".to_owned(), "db".to_owned()];
+        for (cases, team_ids, expected) in [
+            (CaseFilter::NoCases, teams.as_slice(), (1, 2, 2, 4)),
+            (CaseFilter::OnlyCases, teams.as_slice(), (3, 1, 1, 3)),
+            (CaseFilter::All, teams.as_slice(), (4, 3, 3, 7)),
+            (CaseFilter::All, &[][..], (4, 3, 0, 7)),
+        ] {
+            let counts = list_view_counts_with(&db, "acme", cases, user, team_ids)
+                .await
+                .unwrap();
+            assert_eq!(
+                (
+                    counts.needs_response,
+                    counts.assigned_to_me,
+                    counts.my_team,
+                    counts.all
+                ),
+                expected,
+                "{cases:?}"
+            );
+        }
+        assert_eq!(
+            list_view_counts_with(&db, "empty", CaseFilter::All, user, &teams)
+                .await
+                .unwrap(),
+            ListViewCounts::default()
+        );
+        drop_list_schema(Some(schema)).await;
+    }
+
+    #[tokio::test]
+    async fn gaps_b1_set_impact_snapshot_updates_both_list_fields_for_the_incident_org() {
+        let Some((db, schema)) = postgres_list_backend().await else {
+            return;
+        };
+        let id = listed(&db, "P2", "open", 10, |_| {}).await;
+        assert!(
+            !set_impact_snapshot_with(&db, "other", &id, "Wrong org", ImpactSource::Alert)
+                .await
+                .unwrap()
+        );
+        for (headline, source, expected) in [
+            ("Alert fired", ImpactSource::Alert, "alert"),
+            ("Checkout failed", ImpactSource::Declared, "declared"),
+            ("Burn rate high", ImpactSource::Slo, "slo"),
+            ("Errors increased", ImpactSource::TracesRed, "traces_red"),
+        ] {
+            assert!(
+                set_impact_snapshot_with(&db, "acme", &id, headline, source)
+                    .await
+                    .unwrap()
+            );
+            let query = ListPageQuery {
+                limit: 10,
+                ..Default::default()
+            };
+            let (ids, page) = page_of(&db, &query, None).await;
+            assert_eq!(ids, std::slice::from_ref(&id));
+            assert_eq!(page.rows[0].impact_headline.as_deref(), Some(headline));
+            assert_eq!(page.rows[0].impact_source.as_deref(), Some(expected));
+        }
+        drop_list_schema(Some(schema)).await;
+    }
+
+    #[tokio::test]
+    async fn gaps_b1_migration_190_preserves_incidents_and_installs_list_indexes() {
+        use crate::table::migration::{Migrator, MigratorTrait, SchemaManager};
+
+        let Some((db, schema)) = postgres_list_backend().await else {
+            return;
+        };
+        let id = listed(&db, "P2", "open", 100, |row| {
+            row.impact_headline = Set(Some("Checkout failed".into()));
+            row.impact_start_at = Set(None);
+        })
+        .await;
+        db.execute_unprepared("ALTER TABLE alert_incidents DROP COLUMN impact_source")
+            .await
+            .unwrap();
+        let manager = SchemaManager::new(&db);
+        let migration = Migrator::migrations()
+            .into_iter()
+            .find(|migration| migration.name() == "m20270105_000001_add_incident_list_fields")
+            .unwrap();
+        migration.up(&manager).await.unwrap();
+        migration.up(&manager).await.unwrap();
+
+        let query = ListPageQuery {
+            limit: 10,
+            ..Default::default()
+        };
+        let (ids, page) = page_of(&db, &query, None).await;
+        assert_eq!(ids, std::slice::from_ref(&id));
+        assert_eq!(page.rows[0].impact_start_at, None);
+        assert_eq!(
+            page.rows[0].impact_headline.as_deref(),
+            Some("Checkout failed")
+        );
+        assert_eq!(page.rows[0].impact_source, None);
+
+        let indexes = [
+            "alert_incidents_org_updated_idx",
+            "alert_incidents_org_impact_start_idx",
+        ];
+        for index in indexes {
+            assert!(manager.has_index("alert_incidents", index).await.unwrap());
+        }
+        migration.down(&manager).await.unwrap();
+        assert!(
+            !manager
+                .has_column("alert_incidents", "impact_source")
+                .await
+                .unwrap()
+        );
+        for index in indexes {
+            assert!(!manager.has_index("alert_incidents", index).await.unwrap());
+        }
+        drop_list_schema(Some(schema)).await;
     }
 
     #[tokio::test]
@@ -5515,7 +6515,7 @@ mod tests {
             );
 
             let assigned = ListPageQuery {
-                assigned_to: Some("me@acme.io".into()),
+                assigned_to: vec![ListAssignee::User("me@acme.io".into())],
                 ..base.clone()
             };
             let (rows, page) = page_of(&db, &assigned, None).await;
@@ -5531,7 +6531,7 @@ mod tests {
             assert_eq!(rows, all(&[&d, &c, &b]), "{backend}: bounds are inclusive");
 
             let owned = ListPageQuery {
-                owner_team_id: Some("team-db".into()),
+                owner_team_ids: Some(vec!["team-db".into()]),
                 ..base.clone()
             };
             let (rows, page) = page_of(&db, &owned, None).await;

@@ -26,7 +26,7 @@ use config::meta::alerts::incident_fields::ImpactWindow;
 #[cfg(feature = "enterprise")]
 use config::meta::alerts::incident_fields::ResolutionDetails;
 use config::meta::{
-    alerts::{incident_fields::CustomerImpact, reviews::ReviewState},
+    alerts::{incident_fields::CustomerImpact, incidents::ListViewCounts, reviews::ReviewState},
     oncall::response::ResolutionCause,
 };
 #[cfg(feature = "enterprise")]
@@ -51,12 +51,20 @@ pub struct ListIncidentsQuery {
     /// Comma list of P1, P2, P3, P4
     #[serde(default)]
     pub severity: Option<String>,
-    /// Only `me`: incidents assigned to the caller
+    /// Comma list of emails, `me` or `none`
     #[serde(default)]
     pub assigned_to: Option<String>,
-    /// Only incidents owned by this on-call team id
+    /// Comma list of team ids or `mine`
     #[serde(default)]
     pub owner_team: Option<String>,
+    /// Comma list of open, mitigated, resolved, fix_applied or not_recovering
+    #[serde(default)]
+    pub phase: Option<String>,
+    /// Comma list of correct, partly, wrong, cannot_tell or none
+    #[serde(default)]
+    pub ai_outcome: Option<String>,
+    #[serde(default)]
+    pub view_counts: bool,
     #[serde(default)]
     pub review_state: Option<ReviewState>,
     /// Exact `service` dimension
@@ -71,7 +79,7 @@ pub struct ListIncidentsQuery {
     /// Latest `first_alert_at`, in microseconds
     #[serde(default)]
     pub end_time: Option<i64>,
-    /// `column:desc|asc` on last_alert_at, first_alert_at, severity, alert_count or title
+    /// `needs_response` accepts only `:asc`. Other sorts accept `:asc` or `:desc`.
     #[serde(default)]
     pub sort: Option<String>,
     /// `next_cursor` of the previous page, read under the same sort
@@ -267,6 +275,8 @@ pub struct ListIncidentsResponse {
     pub total: u64,
     /// Absent on the last page
     pub next_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view_counts: Option<ListViewCounts>,
 }
 
 /// Incidents per severity
@@ -368,6 +378,7 @@ pub async fn create_incident(
     ),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = ListIncidentsResponse),
+        (status = 409, description = "Incidents v2 is off", body = MetaHttpResponse),
         (status = 500, description = "Internal error", content_type = "application/json", body = ()),
     ),
     extensions(
@@ -381,6 +392,9 @@ pub async fn list_incidents(
     Headers(user_email): Headers<UserEmail>,
     headers: axum::http::HeaderMap,
 ) -> Response {
+    if list_v2_refused(&query) {
+        return common::meta::incidents_v2::incidents_v2_off_response();
+    }
     let rca = security::rca_scope::rca_caller(&org_id, &user_email.user_id, &headers).await;
     let empty_page = || {
         MetaHttpResponse::json(ListIncidentsResponse {
@@ -388,6 +402,7 @@ pub async fn list_incidents(
             counts_by_severity: SeverityCounts::default(),
             total: 0,
             next_cursor: None,
+            view_counts: None,
         })
     };
     if !rca.history_allowed() {
@@ -423,6 +438,11 @@ pub async fn list_incidents(
     if rca.is_rca() {
         page_query.cases = infra::table::alert_incidents::CaseFilter::NoCases;
     }
+    let caller_teams =
+        match list_caller_teams(&org_id, &user_email.user_id, &query, &mut page_query).await {
+            Ok(teams) => teams,
+            Err(error) => return MetaHttpResponse::internal_error(error),
+        };
     (page_query.limit, page_query.offset) = bounded_page(page_query.limit, page_query.offset);
     match openobserve_core::alerts::incidents::list_incidents_page(
         &org_id,
@@ -458,9 +478,25 @@ pub async fn list_incidents(
                     };
                 incidents.retain(|incident| states.get(&incident.id) == Some(&state));
             }
-            let has_history = incidents
-                .iter()
-                .any(|incident| security::rca_scope::incident_has_history(&rca, incident));
+            let view_counts = if query.view_counts {
+                match infra::table::alert_incidents::list_view_counts(
+                    &org_id,
+                    page_query.cases,
+                    &user_email.user_id,
+                    &caller_teams,
+                )
+                .await
+                {
+                    Ok(counts) => Some(counts),
+                    Err(error) => return MetaHttpResponse::internal_error(error),
+                }
+            } else {
+                None
+            };
+            let has_history = view_counts.is_some()
+                || incidents
+                    .iter()
+                    .any(|incident| security::rca_scope::incident_has_history(&rca, incident));
             if !security::rca_scope::record_history_response(&org_id, &rca, has_history).await {
                 return empty_page();
             }
@@ -469,6 +505,7 @@ pub async fn list_incidents(
                 counts_by_severity: page.counts_by_severity.into(),
                 total: page.total,
                 next_cursor: page.next.map(|cursor| cursor.encode()),
+                view_counts,
             })
         }
         Err(e) => MetaHttpResponse::internal_error(e),
@@ -515,16 +552,21 @@ pub async fn get_incident(
     )
     .await
     {
-        Ok(Some(incident)) => {
-            let touches_siem = incident
-                .alerts
-                .iter()
-                .any(|alert| security::marks_siem(alert.context_attributes.as_ref()))
-                || security::incident_touches_siem(&org_id, &incident_id).await;
+        Ok(Some(mut incident)) => {
             if let Err(resp) =
-                security::guard_siem_case(&org_id, &user_email.user_id, "GET", touches_siem).await
+                security::guard_case(&org_id, &user_email.user_id, "GET", &incident_id).await
             {
                 return resp;
+            }
+            let is_detection = |alert: &config::meta::alerts::alert::Alert| {
+                security::marks_siem(alert.context_attributes.as_ref())
+            };
+            if incident.alerts.iter().any(is_detection)
+                && security::guard_siem(&org_id, &user_email.user_id, "GET", true)
+                    .await
+                    .is_err()
+            {
+                incident.alerts.retain(|alert| !is_detection(alert));
             }
             let history_allowed =
                 security::rca_scope::may_read_run_history(&org_id, &rca, &incident_id).await;
@@ -3004,6 +3046,7 @@ pub async fn trigger_incident_rca(_path: Path<(String, String)>) -> Response {
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = ListIncidentsResponse),
         (status = 403, description = "Enterprise feature", content_type = "application/json", body = ()),
+        (status = 409, description = "Incidents v2 is off", body = MetaHttpResponse),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"})),
@@ -3015,6 +3058,9 @@ pub async fn list_incidents(
     Query(query): Query<ListIncidentsQuery>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
+    if list_v2_refused(&query) {
+        return common::meta::incidents_v2::incidents_v2_off_response();
+    }
     if let Err(message) = list_page_query(&query, &user_email.user_id) {
         return MetaHttpResponse::bad_request(message);
     }
@@ -3023,6 +3069,7 @@ pub async fn list_incidents(
         counts_by_severity: SeverityCounts::default(),
         total: 0,
         next_cursor: None,
+        view_counts: None,
     })
 }
 
@@ -3430,12 +3477,60 @@ pub async fn resume_incident_rca_run(
     MetaHttpResponse::forbidden("Resuming an analysis is only available in enterprise")
 }
 
-/// The list's SQL filters from its query string; the error is the 400's message.
+fn list_v2_refused(query: &ListIncidentsQuery) -> bool {
+    use infra::table::alert_incidents::{ListSort, ListSortColumn};
+
+    !common::meta::incidents_v2::incidents_v2_enabled()
+        && (query.phase.is_some()
+            || query.ai_outcome.is_some()
+            || query.view_counts
+            || query
+                .sort
+                .as_deref()
+                .and_then(|sort| ListSort::parse(sort.trim()))
+                .is_some_and(|sort| {
+                    matches!(
+                        sort.column,
+                        ListSortColumn::UpdatedAt
+                            | ListSortColumn::ImpactStartAt
+                            | ListSortColumn::NeedsResponse
+                    )
+                }))
+}
+
+#[cfg(feature = "enterprise")]
+async fn list_caller_teams(
+    org: &str,
+    caller: &str,
+    query: &ListIncidentsQuery,
+    page_query: &mut infra::table::alert_incidents::ListPageQuery,
+) -> Result<Vec<String>, infra::errors::Error> {
+    let mine = page_query
+        .owner_team_ids
+        .as_mut()
+        .filter(|teams| teams.iter().any(|team| team == "mine"));
+    if mine.is_none() && !query.view_counts {
+        return Ok(Vec::new());
+    }
+    let caller_teams: Vec<_> = infra::table::oncall_teams::list_for_user(org, caller)
+        .await?
+        .into_iter()
+        .map(|team| team.id)
+        .collect();
+    if let Some(teams) = mine {
+        teams.retain(|team| team != "mine");
+        teams.extend(caller_teams.iter().cloned());
+    }
+    Ok(caller_teams)
+}
+
 fn list_page_query(
     query: &ListIncidentsQuery,
     caller: &str,
 ) -> Result<infra::table::alert_incidents::ListPageQuery, String> {
-    use infra::table::alert_incidents::{ListCursor, ListPageQuery, ListSort};
+    use infra::table::alert_incidents::{
+        ListAiOutcome, ListCursor, ListPageQuery, ListPhase, ListSort,
+    };
 
     let mut statuses = Vec::new();
     for status in comma_list(query.status.as_deref()) {
@@ -3455,11 +3550,17 @@ fn list_page_query(
     {
         return Err(format!("unknown severity `{bad}`"));
     }
-    let assigned_to = match query.assigned_to.as_deref().map(str::trim) {
-        None | Some("") => None,
-        Some("me") => Some(caller.to_string()),
-        Some(_) => return Err("assigned_to accepts only `me`".to_string()),
-    };
+    let phases = comma_list(query.phase.as_deref())
+        .into_iter()
+        .map(|phase| ListPhase::parse(&phase).ok_or_else(|| format!("unknown phase `{phase}`")))
+        .collect::<Result<_, _>>()?;
+    let ai_outcomes = comma_list(query.ai_outcome.as_deref())
+        .into_iter()
+        .map(|outcome| {
+            ListAiOutcome::parse(&outcome).ok_or_else(|| format!("unknown ai_outcome `{outcome}`"))
+        })
+        .collect::<Result<_, _>>()?;
+    let teams = comma_list(query.owner_team.as_deref());
     if let (Some(start), Some(end)) = (query.start_time, query.end_time)
         && start > end
     {
@@ -3482,13 +3583,10 @@ fn list_page_query(
     Ok(ListPageQuery {
         statuses,
         severities,
-        assigned_to,
-        owner_team_id: query
-            .owner_team
-            .as_deref()
-            .map(str::trim)
-            .filter(|team| !team.is_empty())
-            .map(str::to_string),
+        phases,
+        ai_outcomes,
+        assigned_to: list_assignees(query.assigned_to.as_deref(), caller)?,
+        owner_team_ids: (!teams.is_empty()).then_some(teams),
         start_time: query.start_time,
         end_time: query.end_time,
         sort,
@@ -3498,6 +3596,27 @@ fn list_page_query(
         limit: query.limit.clamp(1, MAX_LIST_LIMIT),
         ..Default::default()
     })
+}
+
+fn list_assignees(
+    raw: Option<&str>,
+    caller: &str,
+) -> Result<Vec<infra::table::alert_incidents::ListAssignee>, String> {
+    use infra::table::alert_incidents::ListAssignee;
+
+    let assignees = comma_list(raw);
+    if assignees.len() > 20 {
+        return Err("assigned_to accepts at most 20 values".to_string());
+    }
+    assignees
+        .into_iter()
+        .map(|assignee| match assignee.as_str() {
+            "me" => Ok(ListAssignee::User(caller.to_string())),
+            "none" => Ok(ListAssignee::Unassigned),
+            email if email.chars().count() <= 256 => Ok(ListAssignee::User(assignee)),
+            _ => Err("assigned_to accepts at most 256 characters per value".to_string()),
+        })
+        .collect()
 }
 
 fn comma_list(raw: Option<&str>) -> Vec<String> {
@@ -3618,6 +3737,220 @@ mod tests {
         serde_json::from_value(params).unwrap()
     }
 
+    async fn list_response(org: &str, user: &str, query: &str) -> Response {
+        use axum::{Router, body::Body, http::Request, routing::get};
+        use tower::ServiceExt;
+
+        Router::new()
+            .route("/api/v2/{org}/alerts/incidents", get(list_incidents))
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v2/{org}/alerts/incidents?{query}"))
+                    .header("user_id", user)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn gaps_b1_v2_list_parameters_return_conflict_while_disabled() {
+        let requests = async {
+            for query in [
+                "phase=open",
+                "ai_outcome=none",
+                "view_counts=true",
+                "sort=updated_at",
+                "sort=impact_start_at:asc",
+                "sort=needs_response",
+            ] {
+                let response = list_response("org", "ops@example.com", query).await;
+                assert_eq!(
+                    response.status(),
+                    axum::http::StatusCode::CONFLICT,
+                    "{query}"
+                );
+                let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(body["message"], "Incidents v2 is off on this deployment");
+            }
+        };
+        #[cfg(feature = "enterprise")]
+        o2_enterprise::enterprise::common::config::with_incidents_v2(false, requests).await;
+        #[cfg(not(feature = "enterprise"))]
+        requests.await;
+    }
+
+    #[cfg(feature = "enterprise")]
+    mod list_regressions {
+        use std::collections::BTreeSet;
+
+        use axum::http::StatusCode;
+        use infra::table::{alert_incidents, oncall_teams};
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+        use serde_json::{Value, json};
+
+        use super::{list_response, status_and_body};
+        use crate::request::security::tests::{grant, meta_store};
+
+        async fn postgres_org() -> Option<String> {
+            if config::get_config().common.meta_store != "postgres" {
+                eprintln!("skipped: set ZO_META_STORE=postgres for incident list DB tests");
+                return None;
+            }
+            meta_store().await;
+            Some(format!("list_{}", config::ider::uuid()))
+        }
+
+        async fn ids(org: &str, caller: &str, query: &str) -> BTreeSet<String> {
+            let (status, body) = status_and_body(list_response(org, caller, query).await).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            body["incidents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["id"].as_str().unwrap().to_owned())
+                .collect()
+        }
+
+        #[tokio::test]
+        async fn gaps_b1_list_matches_multiple_teams_and_expands_mine() {
+            let Some(org) = postgres_org().await else {
+                return;
+            };
+            let caller = format!("ops-{org}@example.com");
+            let other = format!("other-{org}@example.com");
+            grant(&caller, &[]);
+            grant(&other, &[]);
+            let mut teams = Vec::new();
+            let mut incidents = Vec::new();
+            for name in ["Edge", "Storage", "Database"] {
+                let team = oncall_teams::create(&org, name, "UTC", None).await.unwrap();
+                let row = alert_incidents::create(&org, "P2", json!({}), "AlertId", 1, None)
+                    .await
+                    .unwrap();
+                assert!(
+                    alert_incidents::set_owner_team_if_unset(&org, &row.id, &team.id)
+                        .await
+                        .unwrap()
+                );
+                teams.push(team.id);
+                incidents.push(row.id);
+            }
+            for team in &teams[..2] {
+                oncall_teams::add_member(team, &caller).await.unwrap();
+            }
+            with_incidents_v2(false, async {
+                assert_eq!(
+                    ids(
+                        &org,
+                        &caller,
+                        &format!("owner_team={},{}", teams[0], teams[2])
+                    )
+                    .await,
+                    BTreeSet::from([incidents[0].clone(), incidents[2].clone()])
+                );
+                assert_eq!(
+                    ids(&org, &caller, "owner_team=mine").await,
+                    BTreeSet::from([incidents[0].clone(), incidents[1].clone()])
+                );
+                assert!(ids(&org, &other, "owner_team=mine").await.is_empty());
+            })
+            .await;
+
+            let query = format!("owner_team={}&view_counts=true", teams[2]);
+            let (status, body) = with_incidents_v2(true, async {
+                status_and_body(list_response(&org, &caller, &query).await).await
+            })
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(body["total"], 1);
+            assert_eq!(
+                body["view_counts"],
+                json!({"needs_response": 3, "assigned_to_me": 0, "my_team": 2, "all": 3})
+            );
+        }
+
+        #[tokio::test]
+        async fn gaps_b1_list_matches_any_assignee_me_and_unassigned() {
+            let Some(org) = postgres_org().await else {
+                return;
+            };
+            let caller = format!("ops-{org}@example.com");
+            grant(&caller, &[]);
+            let mut incidents = Vec::new();
+            for assignee in [Some(caller.as_str()), Some("other@example.com"), None] {
+                let row = alert_incidents::create(&org, "P3", json!({}), "AlertId", 1, None)
+                    .await
+                    .unwrap();
+                alert_incidents::update_assigned_to(&org, &row.id, assignee)
+                    .await
+                    .unwrap();
+                incidents.push(row.id);
+            }
+            with_incidents_v2(false, async {
+                for (query, index) in [
+                    ("assigned_to=me", 0),
+                    ("assigned_to=%20other%40example.com%20", 1),
+                    ("assigned_to=none", 2),
+                ] {
+                    assert_eq!(
+                        ids(&org, &caller, query).await,
+                        BTreeSet::from([incidents[index].clone()])
+                    );
+                }
+                assert_eq!(
+                    ids(&org, &caller, "assigned_to=me,none,other%40example.com").await,
+                    incidents.into_iter().collect::<BTreeSet<_>>()
+                );
+            })
+            .await;
+        }
+
+        #[tokio::test]
+        async fn gaps_b1_list_omits_view_counts_when_rca_history_is_refused() {
+            let (status, body) = with_incidents_v2(true, async {
+                status_and_body(
+                    list_response(
+                        "org",
+                        "o2-sre-agent.org-org@openobserve.internal",
+                        "view_counts=true",
+                    )
+                    .await,
+                )
+                .await
+            })
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(body["incidents"], json!([]));
+            assert!(body.get("view_counts").is_none());
+        }
+
+        #[tokio::test]
+        async fn gaps_b1_list_rejects_unknown_values_and_invalid_sort_directions() {
+            with_incidents_v2(true, async {
+                let values = vec!["me"; 21].join(",");
+                let too_many_assignees = format!("assigned_to={values}");
+                let long_email = format!("assigned_to={}%40example.com", "a".repeat(257));
+                for query in [
+                    "phase=invalid",
+                    "ai_outcome=invalid",
+                    "sort=needs_response:desc",
+                    &too_many_assignees,
+                    &long_email,
+                ] {
+                    let (status, body): (_, Value) =
+                        status_and_body(list_response("org", "ops@example.com", query).await).await;
+                    assert_eq!(status, StatusCode::BAD_REQUEST, "{query}: {body}");
+                }
+            })
+            .await;
+        }
+    }
+
     #[test]
     fn test_list_incidents_query_defaults() {
         let query = list_query(serde_json::json!({}));
@@ -3645,15 +3978,14 @@ mod tests {
         let page = list_page_query(&query, "me@acme.io").unwrap();
         assert_eq!(page.statuses, ["open", "acknowledged", "resolved"]);
         assert_eq!(page.severities, ["P1", "P3"]);
-        assert_eq!(
-            page.assigned_to.as_deref(),
-            Some("me@acme.io"),
-            "`me` is the caller"
-        );
+        assert!(matches!(
+            page.assigned_to.as_slice(),
+            [infra::table::alert_incidents::ListAssignee::User(user)] if user == "me@acme.io"
+        ));
         assert_eq!((page.start_time, page.end_time), (Some(10), Some(20)));
         assert_eq!(page.sort.as_param(), "title:asc");
         assert_eq!((page.limit, page.offset), (200, 4));
-        assert_eq!(page.owner_team_id.as_deref(), Some("team-9"));
+        assert_eq!(page.owner_team_ids.unwrap(), ["team-9"]);
     }
 
     #[test]
@@ -3675,7 +4007,6 @@ mod tests {
         };
         refused(serde_json::json!({"status": "closed"}));
         refused(serde_json::json!({"severity": "P5"}));
-        refused(serde_json::json!({"assigned_to": "someone@acme.io"}));
         refused(serde_json::json!({"start_time": 2, "end_time": 1}));
         refused(serde_json::json!({"sort": "phase:desc"}));
         refused(serde_json::json!({"cursor": "garbage"}));
@@ -3705,6 +4036,7 @@ mod tests {
             counts_by_severity: [1, 0, 2, 0].into(),
             total: 0,
             next_cursor: None,
+            view_counts: None,
         };
         let json = serde_json::to_value(&response).unwrap();
         assert_eq!(
@@ -3712,6 +4044,7 @@ mod tests {
             serde_json::json!({"P1": 1, "P2": 0, "P3": 2, "P4": 0})
         );
         assert_eq!(json["next_cursor"], serde_json::Value::Null);
+        assert!(json.get("view_counts").is_none());
     }
 
     #[test]
@@ -3758,6 +4091,8 @@ mod tests {
             recovery_due_at: None,
             mitigated_at: None,
             impact_headline: None,
+            impact_source: None,
+            declared_from: None,
             cause_line: None,
             security_case: false,
         };
@@ -3767,6 +4102,7 @@ mod tests {
             counts_by_severity: SeverityCounts::default(),
             total: 1,
             next_cursor: None,
+            view_counts: None,
         };
         assert_eq!(response.incidents.len(), 1);
         assert_eq!(response.total, 1);
@@ -4507,6 +4843,8 @@ mod tests {
             recovery_due_at: None,
             mitigated_at: None,
             impact_headline: None,
+            impact_source: None,
+            declared_from: None,
             cause_line: None,
             security_case: false,
         };

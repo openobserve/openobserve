@@ -16,6 +16,7 @@
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
+    future::Future,
     num::NonZeroUsize,
     str::FromStr,
     sync::{LazyLock, Mutex},
@@ -29,11 +30,11 @@ use config::{
         alerts::{
             AlertConditionParams, ConditionList, Operator, QueryCondition, QueryType,
             TriggerCondition,
-            alert::Alert,
+            alert::{Alert, is_siem_detection},
             incident_fields::{OnsetDirection, QueryMeasurement, median, recovery_alert_sql},
             incidents::{ContextKind, ContextTarget},
             level::threshold_context,
-            recovery::Verdict,
+            recovery::{Verdict, transitions::RecoveryEvent},
             state::ROLLUP_GROUP_KEY,
         },
         oncall::confidence::SignalClass,
@@ -70,19 +71,24 @@ use sqlparser::{
     parser::Parser,
 };
 use svix_ksuid::Ksuid;
+use utoipa::ToSchema;
 
 use super::{
-    Check, MAX_PER_ATTEMPT, MINUTE, MitigationError, PreparedWatch, Signal, SignalKind, Watch,
-    incident, watch_inputs,
+    Check, DEFAULT_VOLUME_FLOOR_PCT, MAX_PER_ATTEMPT, MINUTE, MitigationError, PreparedWatch,
+    Signal, SignalKind, Watch, WatchReadSources, ensure_open, ensure_recordable, incident,
+    validate_effect_secs, watch_inputs,
 };
 use crate::{
     alerts::{
         QueryConditionExt, ScheduledEvaluation,
         alert::{AlertError, get_by_id_db},
         build_sql,
-        incidents::declare::{
-            capture::{QueryRunner, onset_measurement, record_extreme},
-            source,
+        incidents::{
+            can_read_alert,
+            declare::{
+                capture::{QueryRunner, onset_measurement, record_extreme},
+                context_source_readable, source,
+            },
         },
     },
     authz::{
@@ -96,6 +102,64 @@ const SECOND: i64 = 1_000_000;
 const PROBE_LABEL: &str = "zo_recovery_probe";
 static READ_ACCESS: LazyLock<Mutex<LruCache<String, ReadAccess>>> =
     LazyLock::new(|| Mutex::new(LruCache::new(NonZeroUsize::new(4096).unwrap())));
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DefaultRecoveryCondition {
+    state: DefaultRecoveryState,
+    expect_effect_secs: i32,
+    volume_floor_pct: i32,
+    scopes: usize,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    condition: Option<DefaultRecoveryDetails>,
+}
+
+impl DefaultRecoveryCondition {
+    fn without_values(state: DefaultRecoveryState, expect_effect_secs: i32) -> Self {
+        Self {
+            state,
+            expect_effect_secs,
+            volume_floor_pct: DEFAULT_VOLUME_FLOOR_PCT,
+            scopes: 0,
+            condition: None,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum DefaultRecoveryState {
+    Ready,
+    NoSignal,
+    CannotMeasure,
+    NotReadable,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+struct DefaultRecoveryDetails {
+    signal: DefaultRecoverySignal,
+    comparator: RecoveryComparator,
+    unit: String,
+    alert_threshold: f64,
+    recover_threshold: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    baseline: Option<f64>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+struct DefaultRecoverySignal {
+    kind: SignalKind,
+    #[serde(rename = "ref")]
+    source_ref: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum RecoveryComparator {
+    Gt,
+    Lt,
+}
 
 #[derive(Serialize)]
 struct Target {
@@ -293,116 +357,71 @@ impl BaselineSeries {
     }
 }
 
-pub async fn prepare_watch(
+pub async fn prepare_watch<F>(
     row: &incident::Model,
     actor: &str,
     watch: Option<&Watch>,
     expect_effect_secs: i32,
-    guard_logs: impl AsyncFnOnce(Vec<String>) -> Result<(), MitigationError>,
-) -> Result<PreparedWatch, MitigationError> {
-    let inputs = watch_inputs(get_orm_client_rw().await, row, watch).await?;
-    let signal = match watch.and_then(|w| w.signal.clone()) {
-        Some(signal) => signal,
-        None => match default_signal(row, inputs.opening_alert.as_deref()).await? {
-            Some(signal) => signal,
-            None => return Ok(PreparedWatch::None),
+    guard_sources: impl FnOnce(WatchReadSources) -> F + Send,
+) -> Result<PreparedWatch, MitigationError>
+where
+    F: Future<Output = Result<(), MitigationError>> + Send,
+{
+    prepare_watch_with_signal_guard(
+        row,
+        actor,
+        watch,
+        expect_effect_secs,
+        |_| std::future::ready(Ok(())),
+        guard_sources,
+    )
+    .await
+}
+
+pub async fn default_recovery_condition<F>(
+    row: &incident::Model,
+    viewer: &str,
+    expect_effect_secs: Option<i32>,
+    guard_logs: impl FnOnce(Vec<String>) -> F + Send,
+) -> Result<DefaultRecoveryCondition, MitigationError>
+where
+    F: Future<Output = Result<(), MitigationError>> + Send,
+{
+    validate_effect_secs(expect_effect_secs)?;
+    ensure_recordable(row)?;
+    ensure_open(row, RecoveryEvent::Record)?;
+    let effect = expect_effect_secs.unwrap_or_else(|| recovery_settings().expect_effect_secs);
+    let mut signal = None;
+    let preview_signal = &mut signal;
+    let prepared = prepare_watch_with_signal_guard(
+        row,
+        viewer,
+        None,
+        effect,
+        move |source| async move {
+            default_recovery_signal(row, viewer, source)
+                .await
+                .map(|_| ())
         },
-    };
-    let Some(plan) = load_plan(row, signal).await? else {
-        return Ok(PreparedWatch::CannotMeasure);
-    };
-    authorize_query_sources(actor, &plan.target.sources)
-        .await
-        .map_err(|_| MitigationError::Forbidden)?;
-    let sources = resolve_query_sources(&plan.target.sources);
-    if let Some(promql) = &plan.target.query.promql {
-        let Some((_, _, counter)) = promql_measure(promql, None) else {
-            return Ok(PreparedWatch::CannotMeasure);
-        };
-        let schema = infra::schema::get(&row.org_id, &counter, StreamType::Metrics)
-            .await
-            .map_err(anyhow::Error::from)?;
-        if !crate::metrics::get_prom_metadata_from_schema(&schema)
-            .is_some_and(|metadata| metadata.metric_type == MetricType::Counter)
-        {
-            return Ok(PreparedWatch::CannotMeasure);
+        move |sources: WatchReadSources| async move {
+            guard_logs(sources.logs).await?;
+            *preview_signal = Some(default_recovery_signal(row, viewer, sources.signal).await?);
+            Ok(())
+        },
+    )
+    .await;
+    let state = match prepared {
+        Ok(PreparedWatch::Checks(rows, inputs)) => {
+            let signal = signal.context("Missing prepared recovery signal")?;
+            return default_recovery_details(signal, effect, &rows, inputs.regions.len());
         }
-    }
-    let logs = sources
-        .streams
-        .into_iter()
-        .filter(|s| s.org_id == row.org_id && s.stream_type == StreamType::Logs)
-        .map(|s| s.name)
-        .collect();
-    guard_logs(logs).await?;
-    let regions = &inputs.regions;
-    let minute = inputs.onset_minute;
-    let settings = recovery_settings();
-    let timeout = Duration::from_secs(settings.query_timeout_secs as u64);
-    let observed_at = now_micros();
-    let mut rows = Vec::with_capacity(regions.len());
-    let mut measurements = Vec::with_capacity(regions.len());
-    for region in regions {
-        let Some(measure) = scope_measure(&plan, region.as_deref()) else {
-            return Ok(PreparedWatch::CannotMeasure);
-        };
-        measurements.push(measure);
-    }
-    let reads = measurements.iter().zip(regions).map(|(measure, region)| {
-        read_signal(
-            &plan,
-            measure,
-            QueryRunner {
-                org: &row.org_id,
-                user: actor,
-                target: &plan.target.query,
-                timeout_secs: settings.query_timeout_secs,
-            },
-            (minute, observed_at),
-            region.as_deref(),
-            timeout,
-        )
-    });
-    let target = serde_json::to_string(&plan.target).map_err(anyhow::Error::from)?;
-    let reads = futures::future::join_all(reads).await;
-    if let (Some(slo), Some(revision)) = (&plan.slo, plan.measure.slo_alert_revision)
-        && !tokio::time::timeout(
-            timeout,
-            alert_revision_matches(get_orm_client_rw().await, slo, revision),
-        )
-        .await
-        .context("Recovery source alert revision lookup timed out")??
-    {
-        return Ok(PreparedWatch::CannotMeasure);
-    }
-    for ((region, measure), read) in regions.iter().cloned().zip(measurements).zip(reads) {
-        let (readings, history, interval) = match read {
-            Ok(readings) => readings,
-            Err(error) => {
-                log::warn!(
-                    "[INCIDENTS] Recovery baseline unavailable for {}: {error}",
-                    row.id
-                );
-                return Ok(PreparedWatch::CannotMeasure);
-            }
-        };
-        let Some(check) = scoped_check(
-            row,
-            actor,
-            &plan,
-            watch,
-            expect_effect_secs,
-            &target,
-            (region, measure, readings),
-        )?
-        else {
-            return Ok(PreparedWatch::CannotMeasure);
-        };
-        let history = post_onset(history, interval, &check);
-        rows.push((check, history));
-    }
-    let rows = pack_scopes(rows, plan.eval_period_secs, &settings).map_err(anyhow::Error::from)?;
-    Ok(PreparedWatch::Checks(rows, inputs))
+        Ok(PreparedWatch::None) => DefaultRecoveryState::NoSignal,
+        Ok(PreparedWatch::CannotMeasure | PreparedWatch::Budget)
+        | Err(MitigationError::BadRequest(_)) => DefaultRecoveryState::CannotMeasure,
+        Err(MitigationError::Forbidden) => DefaultRecoveryState::NotReadable,
+        Err(error) => return Err(error),
+    };
+    Ok(DefaultRecoveryCondition::without_values(state, effect))
 }
 
 pub(in crate::alerts::incidents) async fn may_read(viewer: &str, row: &Check) -> bool {
@@ -511,6 +530,246 @@ pub(in crate::alerts::incidents) async fn measure(
         reading.verification_blocked = true;
     }
     Ok(reading)
+}
+
+async fn prepare_watch_with_signal_guard<SignalFuture, SourcesFuture>(
+    row: &incident::Model,
+    actor: &str,
+    watch: Option<&Watch>,
+    expect_effect_secs: i32,
+    guard_signal: impl Fn(Signal) -> SignalFuture + Send + Sync,
+    guard_sources: impl FnOnce(WatchReadSources) -> SourcesFuture + Send,
+) -> Result<PreparedWatch, MitigationError>
+where
+    SignalFuture: Future<Output = Result<(), MitigationError>> + Send,
+    SourcesFuture: Future<Output = Result<(), MitigationError>> + Send,
+{
+    let inputs = watch_inputs(get_orm_client_rw().await, row, watch).await?;
+    let signal = match watch.and_then(|w| w.signal.clone()) {
+        Some(signal) => signal,
+        None => match default_signal(row, inputs.opening_alert.as_deref(), &guard_signal).await? {
+            Some(signal) => signal,
+            None => return Ok(PreparedWatch::None),
+        },
+    };
+    guard_signal(signal.clone()).await?;
+    let Some(plan) = load_plan(row, signal).await? else {
+        return Ok(PreparedWatch::CannotMeasure);
+    };
+    authorize_query_sources(actor, &plan.target.sources)
+        .await
+        .map_err(|_| MitigationError::Forbidden)?;
+    let sources = resolve_query_sources(&plan.target.sources);
+    if let Some(promql) = &plan.target.query.promql {
+        let Some((_, _, counter)) = promql_measure(promql, None) else {
+            return Ok(PreparedWatch::CannotMeasure);
+        };
+        let schema = infra::schema::get(&row.org_id, &counter, StreamType::Metrics)
+            .await
+            .map_err(anyhow::Error::from)?;
+        if !crate::metrics::get_prom_metadata_from_schema(&schema)
+            .is_some_and(|metadata| metadata.metric_type == MetricType::Counter)
+        {
+            return Ok(PreparedWatch::CannotMeasure);
+        }
+    }
+    let logs = sources
+        .streams
+        .into_iter()
+        .filter(|s| s.org_id == row.org_id && s.stream_type == StreamType::Logs)
+        .map(|s| s.name)
+        .collect();
+    guard_sources(WatchReadSources {
+        logs,
+        signal: Signal {
+            kind: plan.kind,
+            source_ref: plan.reference.clone(),
+        },
+    })
+    .await?;
+    let regions = &inputs.regions;
+    let minute = inputs.onset_minute;
+    let settings = recovery_settings();
+    let timeout = Duration::from_secs(settings.query_timeout_secs as u64);
+    let observed_at = now_micros();
+    let mut rows = Vec::with_capacity(regions.len());
+    let mut measurements = Vec::with_capacity(regions.len());
+    for region in regions {
+        let Some(measure) = scope_measure(&plan, region.as_deref()) else {
+            return Ok(PreparedWatch::CannotMeasure);
+        };
+        measurements.push(measure);
+    }
+    let reads = measurements.iter().zip(regions).map(|(measure, region)| {
+        read_signal(
+            &plan,
+            measure,
+            QueryRunner {
+                org: &row.org_id,
+                user: actor,
+                target: &plan.target.query,
+                timeout_secs: settings.query_timeout_secs,
+            },
+            (minute, observed_at),
+            region.as_deref(),
+            timeout,
+        )
+    });
+    let target = serde_json::to_string(&plan.target).map_err(anyhow::Error::from)?;
+    let reads = futures::future::join_all(reads).await;
+    if let (Some(slo), Some(revision)) = (&plan.slo, plan.measure.slo_alert_revision)
+        && !tokio::time::timeout(
+            timeout,
+            alert_revision_matches(get_orm_client_rw().await, slo, revision),
+        )
+        .await
+        .context("Recovery source alert revision lookup timed out")??
+    {
+        return Ok(PreparedWatch::CannotMeasure);
+    }
+    for ((region, measure), read) in regions.iter().cloned().zip(measurements).zip(reads) {
+        let (readings, history, interval) = match read {
+            Ok(readings) => readings,
+            Err(error) => {
+                log::warn!(
+                    "[INCIDENTS] Recovery baseline unavailable for {}: {error}",
+                    row.id
+                );
+                return Ok(PreparedWatch::CannotMeasure);
+            }
+        };
+        let Some(check) = scoped_check(
+            row,
+            actor,
+            &plan,
+            watch,
+            expect_effect_secs,
+            &target,
+            (region, measure, readings),
+        )?
+        else {
+            return Ok(PreparedWatch::CannotMeasure);
+        };
+        let history = post_onset(history, interval, &check);
+        rows.push((check, history));
+    }
+    let rows = pack_scopes(rows, plan.eval_period_secs, &settings).map_err(anyhow::Error::from)?;
+    Ok(PreparedWatch::Checks(rows, inputs))
+}
+
+fn default_recovery_details(
+    signal: DefaultRecoverySignal,
+    effect: i32,
+    checks: &[Check],
+    scopes: usize,
+) -> Result<DefaultRecoveryCondition, MitigationError> {
+    let Some(first) = checks.first() else {
+        return Ok(DefaultRecoveryCondition::without_values(
+            DefaultRecoveryState::CannotMeasure,
+            effect,
+        ));
+    };
+    let (comparator, worst) = match first.comparator.as_str() {
+        "gt" => (RecoveryComparator::Gt, f64::max as fn(f64, f64) -> f64),
+        "lt" => (RecoveryComparator::Lt, f64::min as fn(f64, f64) -> f64),
+        _ => return Err(anyhow::anyhow!("Unknown recovery threshold comparator").into()),
+    };
+    let measure: Measure = serde_json::from_str(&first.measure).map_err(anyhow::Error::from)?;
+    Ok(DefaultRecoveryCondition {
+        state: DefaultRecoveryState::Ready,
+        expect_effect_secs: effect,
+        volume_floor_pct: first.volume_floor_pct,
+        scopes,
+        condition: Some(DefaultRecoveryDetails {
+            signal,
+            comparator,
+            unit: measure.unit.into_owned(),
+            alert_threshold: checks
+                .iter()
+                .map(|check| check.alert_threshold)
+                .fold(first.alert_threshold, worst),
+            recover_threshold: checks
+                .iter()
+                .map(|check| check.recover_threshold)
+                .fold(first.recover_threshold, worst),
+            baseline: checks
+                .iter()
+                .filter_map(|check| check.baseline)
+                .reduce(worst),
+        }),
+    })
+}
+
+async fn default_recovery_signal(
+    row: &incident::Model,
+    viewer: &str,
+    signal: Signal,
+) -> Result<DefaultRecoverySignal, MitigationError> {
+    let org = &row.org_id;
+    let reference = &signal.source_ref;
+    let db = get_orm_client_rw().await;
+    let name = match signal.kind {
+        SignalKind::Alert => {
+            recovery_alert_for_viewer(db, org, viewer, reference)
+                .await?
+                .name
+        }
+        SignalKind::Slo => {
+            let slo = slos::get(db, org, reference)
+                .await
+                .map_err(anyhow::Error::from)?
+                .ok_or(MitigationError::Forbidden)?;
+            if !can_read_alert(org, viewer, reference, &slo.folder_id).await {
+                return Err(MitigationError::Forbidden);
+            }
+            if let SliConfig::Alert { alert_id } = &slo.definition.sli_config {
+                recovery_alert_for_viewer(db, org, viewer, alert_id).await?;
+            } else {
+                authorize_query_sources(viewer, &slo_sources(&slo))
+                    .await
+                    .map_err(|_| MitigationError::Forbidden)?;
+            }
+            slo.name
+        }
+        SignalKind::Query => {
+            let context = infra::table::incident_contexts::get(db, org, &row.id, reference)
+                .await?
+                .ok_or(MitigationError::Forbidden)?;
+            if !context_source_readable(org, viewer, &context.target, &context.kind).await {
+                return Err(MitigationError::Forbidden);
+            }
+            context.title
+        }
+        SignalKind::TracesRed => reference.to_owned(),
+    };
+    Ok(DefaultRecoverySignal {
+        kind: signal.kind,
+        source_ref: signal.source_ref,
+        name: Some(name),
+    })
+}
+
+async fn recovery_alert_for_viewer(
+    db: &DatabaseConnection,
+    org: &str,
+    viewer: &str,
+    reference: &str,
+) -> Result<Alert, MitigationError> {
+    let id = reference.parse().map_err(anyhow::Error::from)?;
+    let (folder, alert) = alert_table::get_by_id(db, org, id)
+        .await
+        .map_err(anyhow::Error::from)?
+        .ok_or(MitigationError::Forbidden)?;
+    if !can_read_alert(org, viewer, reference, &folder.folder_id).await
+        || is_siem_detection(alert.context_attributes.as_ref())
+            && !crate::security::security_allowed(org, viewer, "GET").await
+    {
+        return Err(MitigationError::Forbidden);
+    }
+    authorize_query_sources(viewer, &alert_sources(org, &alert))
+        .await
+        .map_err(|_| MitigationError::Forbidden)?;
+    Ok(alert)
 }
 
 async fn query_read_denial(
@@ -1004,7 +1263,9 @@ fn scoped_check(
         target: target.to_owned(),
         measure: serde_json::to_string(&measure).map_err(anyhow::Error::from)?,
         baseline_volume: readings.volume,
-        volume_floor_pct: watch.and_then(|w| w.volume_floor_pct).unwrap_or(50),
+        volume_floor_pct: watch
+            .and_then(|w| w.volume_floor_pct)
+            .unwrap_or(DEFAULT_VOLUME_FLOOR_PCT),
         scope: region.map(|region| json!({"region": region}).to_string()),
         comparator: if plan.direction == OnsetDirection::Up {
             "gt"
@@ -1030,18 +1291,29 @@ fn kind_name(kind: SignalKind) -> &'static str {
     }
 }
 
-async fn default_signal(
+async fn default_signal<F>(
     row: &incident::Model,
     opening_alert: Option<&str>,
-) -> Result<Option<Signal>, MitigationError> {
+    guard_signal: &(impl Fn(Signal) -> F + Sync),
+) -> Result<Option<Signal>, MitigationError>
+where
+    F: Future<Output = Result<(), MitigationError>> + Send,
+{
     if let Some(id) = opening_alert
         && let Some(alert) = load_alert(&row.org_id, id).await?
     {
         return Ok(Some(match alert.query_condition.slo_condition {
-            Some(cond) => Signal {
-                kind: SignalKind::Slo,
-                source_ref: cond.slo_id,
-            },
+            Some(cond) => {
+                guard_signal(Signal {
+                    kind: SignalKind::Alert,
+                    source_ref: id.to_owned(),
+                })
+                .await?;
+                Signal {
+                    kind: SignalKind::Slo,
+                    source_ref: cond.slo_id,
+                }
+            }
             None => Signal {
                 kind: SignalKind::Alert,
                 source_ref: id.to_owned(),

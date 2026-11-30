@@ -13,6 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::collections::HashMap;
+
+use config::meta::alerts::incidents::ContextKind;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait,
     FromQueryResult, QueryFilter, QueryOrder, QuerySelect, Select, sea_query::Query,
@@ -68,6 +71,35 @@ pub async fn declared<C: ConnectionTrait>(
         .order_by_asc(Column::Id)
         .one(conn)
         .await
+}
+
+pub async fn declared_kinds<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    incidents: &[&str],
+) -> Result<HashMap<String, ContextKind>, DbErr> {
+    if incidents.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = Entity::find()
+        .filter(Column::OrgId.eq(org))
+        .filter(Column::IncidentId.is_in(incidents.iter().copied()))
+        .filter(Column::Role.eq("declared"))
+        .filter(Column::DeletedAt.is_null())
+        .order_by_asc(Column::CreatedAt)
+        .order_by_asc(Column::Id)
+        .select_only()
+        .columns([Column::IncidentId, Column::Kind])
+        .into_tuple::<(String, String)>()
+        .all(conn)
+        .await?;
+    let mut kinds = HashMap::new();
+    for (incident, kind) in rows {
+        if let Some(kind) = ContextKind::from_str_opt(&kind) {
+            kinds.entry(incident).or_insert(kind);
+        }
+    }
+    Ok(kinds)
 }
 
 pub async fn has_declared<C: ConnectionTrait>(

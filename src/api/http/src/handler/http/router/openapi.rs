@@ -224,6 +224,7 @@ const MCP_OPT_OUT_CATEGORIES: [&str; 2] = ["authorization", "users"];
         openobserve_api_management::request::alerts::incident_declare::list_contexts,
         openobserve_api_management::request::alerts::incident_declare::get_context,
         openobserve_api_management::request::alerts::incident_page_team::page,
+        openobserve_api_management::request::alerts::incident_page_team::owning_teams,
         openobserve_api_management::request::alerts::incident_mitigations::record,
         openobserve_api_management::request::alerts::incident_mitigations::retract,
         openobserve_api_management::request::alerts::incident_mitigations::claim,
@@ -231,6 +232,7 @@ const MCP_OPT_OUT_CATEGORIES: [&str; 2] = ["authorization", "users"];
         openobserve_api_management::request::alerts::incident_links::post,
         openobserve_api_management::request::alerts::incident_links::patch,
         openobserve_api_management::request::alerts::incident_recovery_checks::get,
+        openobserve_api_management::request::alerts::incident_recovery_checks::get_default,
         openobserve_api_management::request::alerts::incident_recovery_checks::patch,
         openobserve_api_management::request::alerts::incident_recovery_checks::delete,
         openobserve_api_management::request::alerts::incident_reviews::get,
@@ -2623,7 +2625,9 @@ mod tests {
         let incident = "/api/v2/{org_id}/alerts/incidents/{incident_id}";
         for (suffix, method) in [
             ("page_team", "post"),
+            ("owning_teams", "get"),
             ("recovery_checks", "get"),
+            ("recovery_checks/default", "get"),
             ("recovery_checks/{check_id}", "patch"),
             ("recovery_checks/{check_id}", "delete"),
         ] {

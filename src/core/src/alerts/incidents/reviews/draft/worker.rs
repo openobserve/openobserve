@@ -191,8 +191,7 @@ async fn attempt(row: &Model) -> Result<Map<String, Value>, Failure> {
         .map_err(|_| Failure::new("credentials"))?;
     authorize_quota(&row.org_id).await?;
     let auth = crate::auth::build_basic_auth_header(&email, &token);
-    let mut request = QueryRequest::new(QUERY.to_string(), input);
-    request.ephemeral = true;
+    let request = build_query_request(row, input);
     let reply = tokio::time::timeout(
         CALL_TIMEOUT,
         client.query(REVIEW_AGENT_TYPE, request, &auth),
@@ -202,6 +201,14 @@ async fn attempt(row: &Model) -> Result<Map<String, Value>, Failure> {
     .map_err(|error| upstream_failure(&error))?;
     response::parse(&reply.response, requested.as_deref())
         .ok_or_else(|| Failure::new("invalid_response"))
+}
+
+fn build_query_request(row: &Model, mut context: Value) -> QueryRequest {
+    // The draft context builder always returns an object.
+    context["org_id"] = Value::String(row.org_id.clone());
+    let mut request = QueryRequest::new(QUERY.to_string(), context);
+    request.ephemeral = true;
+    request
 }
 
 async fn settings(org: &str) -> Result<OrgAiSettings, Failure> {
@@ -337,6 +344,20 @@ mod tests {
     use sea_orm::{DbBackend, QueryTrait};
 
     use super::*;
+
+    #[test]
+    fn gaps_b1_review_request_carries_its_org_in_context() {
+        let row = Model {
+            org_id: "review-org".into(),
+            ..Default::default()
+        };
+        let context = serde_json::json!({"review_draft_version": 1});
+        let request = build_query_request(&row, context);
+        assert_eq!(request.query, QUERY);
+        assert!(request.ephemeral);
+        assert_eq!(request.context["org_id"], row.org_id.as_str());
+        assert_eq!(request.context["review_draft_version"], 1);
+    }
 
     #[test]
     fn claim_sql_requires_request_or_expired_claim() {

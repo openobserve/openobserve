@@ -181,6 +181,7 @@ fn verdict(cause: &str, claimed: Confidence) -> SubmittedVerdict {
         probable_cause: cause.to_string(),
         claimed_confidence: claimed,
         claimed_outcome: RcaOutcome::RootCauseIdentified,
+        cause_class: None,
         suspect_change: None,
         impacted_services: Vec::new(),
         impact: None,
