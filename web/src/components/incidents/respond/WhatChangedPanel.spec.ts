@@ -13,6 +13,8 @@ const change: ChangeRow = {
   ref: "v2",
   from_ref: "v1",
   verdict: "regressed",
+  integration_id: "integration",
+  integration_created_by: "Sam Patel",
 };
 const run: RcaRunSummary = {
   run_id: "run",
@@ -41,6 +43,7 @@ describe("WhatChangedPanel", () => {
   it("uses the wire precision band and never calls an in-band change after onset", async () => {
     const wrapper = mount(WhatChangedPanel, { props, global });
     expect(wrapper.text()).toContain("about when errors began 13:57 · detected · CI");
+    expect(wrapper.text()).toContain("created by Sam Patel");
     await wrapper.setProps({ changes: [{ ...change, onset_relation: "after" }] });
     expect(wrapper.text()).toContain("after errors began 13:57");
     wrapper.unmount();

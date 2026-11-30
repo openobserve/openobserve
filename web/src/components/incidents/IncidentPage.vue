@@ -347,13 +347,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :brief="brief.data.value"
                   :declared-source="useDeclaredSource ? startedSource : undefined"
                   :service="displayService"
-                  :service-key="incident?.group_values?.service"
-                  :topology="incident?.topology_context"
                   :events="events.data.value"
-                  :org="org"
                   :timezone="timezone"
                   :lens="lens"
-                  :active="!isLine(panel)"
                   :loading="briefLoading"
                   :error="briefError"
                   @retry="briefPoll.refresh()"
@@ -446,6 +442,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :teams="owningTeams.data.value"
                 :team-responders="brief.data.value?.responders"
                 :options="applied.nextOptions ?? []"
+                :changes="brief.data.value?.changes"
                 :can-copy="canCopy"
                 :phone="phone"
                 :ownership-target="recordOwnershipTarget"
@@ -454,8 +451,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :record-in-header="primaryAction === 'record'"
                 :action-error="recordError ?? claimError"
                 :busy="recordBusy || claiming"
-                :next-check="respondWireGaps.nextCheckText"
-                :next-check-url="nextCheckUrl"
+                :next-check="completedRcaSummary?.card.next_check"
+                :next-check-evidence="nextCheckEvidence"
+                :option-citations="optionCitations"
                 :rollbacks="applied.rollbackConfirmations"
                 :applied="appliedOption"
                 :show-applied-attempt="showAppliedAttempt"
@@ -468,6 +466,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @record-other="openRecord()"
                 @claim="claim"
                 @paged="refreshPageTeam"
+                @inspect-evidence="inspectNextEvidence"
               />
             </IncidentRespondPanel>
             <p v-if="retractError" role="alert" class="text-badge-error-soft-text text-compact">
@@ -621,13 +620,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :phone="phone"
       @resolved="refreshRecovery"
     />
+    <ODialog
+      v-if="inspectedEvidence"
+      open
+      :bottom-sheet="phone"
+      :title="t('alerts.incidents.rcaSummary.evidence')"
+      @update:open="!$event && (inspectedCitation = undefined)"
+    >
+      <RcaEvidenceCard :entry="inspectedEvidence" :hypotheses="[]" :org="org" with-header />
+    </ODialog>
   </OPageLayout>
 </template>
 
 <script setup lang="ts">
 import { isCancelledError, useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
 import { computed, defineAsyncComponent, nextTick, ref, shallowRef, useId, watch } from "vue";
-import { useRoute, useRouter, type LocationQueryRaw } from "vue-router";
+import { useRoute, useRouter, type LocationQueryRaw, type RouteLocationRaw } from "vue-router";
 import { useStore } from "vuex";
 import { useOrgId } from "@/composables/query/useOrgId";
 import { fullConfigLoad } from "@/composables/useFullConfigLoad";
@@ -638,6 +646,7 @@ import { useDeferredLayout } from "@/composables/incidents/useDeferredLayout";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import incidents, {
   incidentRequestError,
   type Incident,
@@ -648,6 +657,7 @@ import incidents, {
   type IncidentWithAlerts,
   type IncidentUpdate,
   type RcaRunFeedback,
+  type RcaRunSummary,
 } from "@/services/incidents";
 import { alertSqlQuery, firingAlertsQuery } from "@/services/alerts.queries";
 import { incidentKeys } from "@/services/incidents.querykeys";
@@ -702,9 +712,9 @@ import {
   firstFiring,
   impactSummary,
   respondDuplicates,
+  respondEvidenceHref,
   respondRunbook,
   respondTime,
-  respondWireGaps,
   startedHereSource,
 } from "@/utils/incidents/respondAdapter";
 import { causeState, causeLabel } from "@/utils/incidents/respondCause";
@@ -756,6 +766,9 @@ const IncidentPhoneSummary = defineAsyncComponent(
   () => import("./header/IncidentPhoneSummary.vue"),
 );
 const NextActionCard = defineAsyncComponent(() => import("./respond/NextActionCard.vue"));
+const RcaEvidenceCard = defineAsyncComponent(
+  () => import("@/components/alerts/rca/RcaEvidenceCard.vue"),
+);
 const RecoveryCard = defineAsyncComponent(() => import("./respond/RecoveryCard.vue"));
 const RecordFixDialog = defineAsyncComponent(() => import("./respond/RecordFixDialog.vue"));
 const JoinerConfirmDialog = defineAsyncComponent(() => import("./respond/JoinerConfirmDialog.vue"));
@@ -1201,20 +1214,51 @@ const startedOpen = computed(() => {
     label: t(`alerts.incidents.v2.respond.started.open.${link.page}`),
   };
 });
-const nextCheckUrl = computed(() => {
-  const evidence = respondWireGaps.nextCheckEvidence;
-  const link =
-    evidence &&
-    rcaEvidenceLink(evidence, org.value, {
-      incident: id.value,
-      back: incidentBack.value,
-    });
-  if (!link) return undefined;
-  return {
-    href: router.resolve(link.route).href,
-    label: t(`alerts.incidents.v2.respond.started.open.${link.page}`),
-  };
+function nextActionEvidence(summary: RcaRunSummary | null, numbers: readonly number[] = []) {
+  if (!summary) return [];
+  return numbers.flatMap((number) => {
+    const entry = summary.evidence.find((item) => item.number === number);
+    if (!entry) return [];
+    return [
+      {
+        number,
+        runId: summary.run_id,
+        href: respondEvidenceHref(router, entry, org.value, id.value, incidentBack.value),
+      },
+    ];
+  });
+}
+
+const nextCheckEvidence = computed(() => {
+  const summary = completedRcaSummary.value;
+  return nextActionEvidence(summary, summary?.card.next_check_evidence);
 });
+const optionCitations = computed(() => {
+  const summary = completedRcaSummary.value;
+  if (!summary) return {};
+  return Object.fromEntries(
+    (applied.value?.nextOptions ?? []).flatMap(({ key, citations }) =>
+      citations?.runId === summary.run_id
+        ? [[key, nextActionEvidence(summary, citations.numbers)] as const]
+        : [],
+    ),
+  );
+});
+const inspectedCitation = shallowRef<{ runId: string; number: number }>();
+const inspectedEvidence = computed(() => {
+  const citation = inspectedCitation.value;
+  const summary = completedRcaSummary.value;
+  if (!citation || !summary || citation.runId !== summary.run_id) return undefined;
+  return summary.evidence.find((entry) => entry.number === citation.number);
+});
+watch(inspectedEvidence, (entry) => {
+  if (!entry) inspectedCitation.value = undefined;
+});
+function inspectNextEvidence(runId: string, number: number) {
+  if (completedRcaSummary.value?.run_id === runId) {
+    inspectedCitation.value = { runId, number };
+  }
+}
 const startedBadge = computed(() => {
   const source = startedSource.value;
   if (!source) return undefined;
@@ -1387,9 +1431,9 @@ const changeMissing = computed(() => {
   const message = changeCoverage.value?.missing;
   return message ? formatRespondMessage(t, message, timezone.value) : undefined;
 });
-const changeSetupRoute = computed(() =>
-  admin.value && changeCoverage.value?.complete === false
-    ? respondWireGaps.changeEventsSetupRoute
+const changeSetupRoute = computed<RouteLocationRaw | undefined>(() =>
+  admin.value && changeCoverage.value?.complete === false && router.hasRoute("alertSources")
+    ? { name: "alertSources", query: { org_identifier: org.value } }
     : undefined,
 );
 const hiddenChanges = computed(() => [
@@ -1555,7 +1599,9 @@ const rankedOptions = computed(() => {
     detail.status === "acknowledged" ||
     detail.acknowledged_at ||
     responses.data.value?.some((record) => Boolean(record.acked_by));
-  return rankNextActions({
+  const summary = completedRcaSummary.value;
+  const proposals = summary?.card.proposed_actions;
+  const options = rankNextActions({
     changes: facts.changes ?? [],
     onset: facts.onset?.at,
     affectedServices: affectedServices.value,
@@ -1565,7 +1611,7 @@ const rankedOptions = computed(() => {
     region: detail.group_values?.region,
     regions: facts.impact?.scope?.regions,
     runbook: respondRunbook(detail),
-    proposals: finished ? rca.reportVerdict.value?.proposedActions : undefined,
+    proposals: finished ? (proposals ?? rca.reportVerdict.value?.proposedActions) : undefined,
     canFillPrimary: Boolean(
       detail.phase === "open" &&
       lead &&
@@ -1576,6 +1622,13 @@ const rankedOptions = computed(() => {
       detail.not_recovering_at != null || relapsedAt.value != null
         ? appliedMitigationKey.value
         : undefined,
+  });
+  if (!summary || !proposals?.length) return options;
+  return options.map((option) => {
+    const title = formatRespondMessage(t, option.label, timezone.value);
+    const kind = option.tier === 3 ? "runbook" : option.mitigationKind;
+    const numbers = proposals.find((item) => item.title === title && item.kind === kind)?.evidence;
+    return numbers?.length ? { ...option, citations: { runId: summary.run_id, numbers } } : option;
   });
 });
 
@@ -1687,9 +1740,9 @@ const target = computed(() => {
         ).length,
         declaredNoAlert: facts?.declared_no_alert,
         possibleDuplicates: respondDuplicates(facts),
-        trafficRatio: respondWireGaps.trafficRatio,
-        topEdgeErrorShare: respondWireGaps.topEdgeErrorShare,
-        topEdgeName: respondWireGaps.topEdgeName,
+        trafficRatio: facts?.impact?.traffic?.ratio,
+        topEdgeErrorShare: facts?.impact?.dependency?.top_share,
+        topEdgeName: facts?.impact?.dependency?.edges[0]?.server,
       },
       timeline: {
         appliedBy: who,
@@ -1791,7 +1844,7 @@ const causeTime = computed(() => {
   const at = finished
     ? (run.current_run?.ended_at ?? run.report_run?.ended_at)
     : state === "theory"
-      ? respondWireGaps.causeTheoryPostedAt
+      ? card.summary?.card.leading?.since_us
       : undefined;
   if (at == null) return undefined;
   return t(
@@ -1852,6 +1905,7 @@ watch(
 );
 const visiblePanels = [...RESPOND_AREAS.evidence, ...RESPOND_AREAS.action, ...recordPanels];
 watch(layoutKey, (key) => {
+  inspectedCitation.value = undefined;
   visitLayout.value = undefined;
   initialChanges.value = undefined;
   changedRankAt.value = undefined;

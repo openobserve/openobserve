@@ -34,6 +34,13 @@
             >
               {{ details }}
             </p>
+            <p v-if="row.integration_created_by" class="text-text-secondary text-xs">
+              {{
+                t("alerts.incidents.v2.respond.changes.createdBy", {
+                  name: row.integration_created_by,
+                })
+              }}
+            </p>
           </div>
           <div class="flex flex-wrap items-center justify-end gap-1">
             <OBadge v-if="rollback" variant="default-soft" size="sm" shape="rounded">
@@ -82,6 +89,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
+import type { RouteLocationRaw } from "vue-router";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -101,7 +109,7 @@ const props = defineProps<{
   run?: RcaRunSummary | null;
   hidden?: readonly string[];
   missing?: string;
-  setupRoute?: string;
+  setupRoute?: RouteLocationRaw;
   rollbacks?: RespondLayout["rollbackConfirmations"];
   failedRollback?: boolean;
   historical?: boolean;

@@ -77,6 +77,9 @@ describe("DeclareIncidentDialog", () => {
     push.mockReset().mockResolvedValue(undefined);
     toast.mockReset();
     vi.spyOn(incidents, "declarePreview").mockResolvedValue(axiosReply(routed));
+    vi.spyOn(incidents, "declarePageableTeams").mockResolvedValue(
+      axiosReply({ teams: [{ team_id: "team", team_name: "Checkout SRE", is_member: false }] }),
+    );
     vi.spyOn(oncallService, "listTeams").mockResolvedValue(
       axiosReply([
         {
@@ -101,6 +104,7 @@ describe("DeclareIncidentDialog", () => {
       expect.any(AbortSignal),
     );
     expect(wrapper.get('[data-test="declare-consequence"]').text()).toContain("Checkout SRE");
+    expect(incidents.declarePageableTeams).not.toHaveBeenCalled();
     expect(wrapper.get('[data-test="declare-impact-start"]').text()).toContain("detected");
     expect(wrapper.get('[data-test="declare-attached-query"]').text()).toContain("1,284 rows");
     close();
@@ -199,6 +203,7 @@ describe("DeclareIncidentDialog", () => {
       .mockResolvedValue(axiosReply({ incident_id: "new", created: true }));
     const { wrapper, submit, close } = dialog();
     await flushPromises();
+    expect(incidents.declarePageableTeams).toHaveBeenCalledWith("default", expect.any(AbortSignal));
     await submit();
     expect(write).not.toHaveBeenCalled();
     wrapper.getComponent(OSelect).vm.$emit("update:modelValue", "team");
@@ -218,12 +223,57 @@ describe("DeclareIncidentDialog", () => {
     close();
   });
 
+  it.each(["failed", "removed"] as const)(
+    "blocks a selected team after a %s refresh",
+    async (scenario) => {
+      vi.mocked(incidents.declarePreview).mockImplementation(async (_org, request) =>
+        axiosReply(
+          request.page_team_id
+            ? routed
+            : { ...routed, routing: { no_route: true, responders: [] } },
+        ),
+      );
+      const teams = vi.mocked(incidents.declarePageableTeams);
+      const write = vi.spyOn(incidents, "declare");
+      const { client, wrapper, submit, close } = dialog();
+      try {
+        await flushPromises();
+        const select = () => wrapper.getComponent(OSelect);
+        select().vm.$emit("update:modelValue", "team");
+        await flushPromises();
+        expect(select().props("modelValue")).toBe("team");
+
+        if (scenario === "failed") teams.mockRejectedValue(apiError(403, "No longer allowed"));
+        else teams.mockResolvedValue(axiosReply({ teams: [] }));
+        await client.invalidateQueries({
+          queryKey: [...incidentKeys.all("default"), "declare-pageable-teams"],
+        });
+        await flushPromises();
+
+        expect(select().props("options")).toEqual([]);
+        expect(select().props("modelValue")).toBe("");
+        if (scenario === "failed") expect(select().props("disabled")).toBe(true);
+        else {
+          expect(incidents.declarePreview).toHaveBeenLastCalledWith(
+            "default",
+            expect.objectContaining({ page_team_id: undefined }),
+            expect.any(AbortSignal),
+          );
+        }
+        await submit();
+        expect(write).not.toHaveBeenCalled();
+      } finally {
+        close();
+      }
+    },
+  );
+
   it("reuses the key after a failure and opens Respond for a 201", async () => {
     const write = vi
       .spyOn(incidents, "declare")
       .mockRejectedValueOnce(apiError(500, "Failed"))
       .mockResolvedValueOnce({
-        ...axiosReply({ incident_id: "new", context_id: "context", created: true }),
+        ...axiosReply({ incident_id: "new", context_id: "context", created: true, number: 2490 }),
         status: 201,
       });
     const { wrapper, submit, close } = dialog();
@@ -238,24 +288,57 @@ describe("DeclareIncidentDialog", () => {
       params: { id: "new" },
       query: { org_identifier: "default", view: "respond", context: "context" },
     });
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ message: "Declared INC-2490" }));
     close();
   });
 
   it("keeps the current page and gives the toast a link for a 200 attachment", async () => {
     vi.spyOn(incidents, "declare").mockResolvedValue(
-      axiosReply({ incident_id: "existing", context_id: "context", created: false }),
+      axiosReply({ incident_id: "existing", context_id: "context", created: false, number: 2491 }),
     );
-    vi.spyOn(incidents, "get").mockRejectedValue(apiError(403, "Unauthorized Access"));
+    const get = vi.spyOn(incidents, "get");
     const { submit, close } = dialog();
     await flushPromises();
     await submit();
     expect(push).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
     expect(toast).toHaveBeenCalledWith(
       expect.objectContaining({
-        message: "Added to existing",
+        message: "Added to INC-2491",
         action: expect.objectContaining({ handler: expect.any(Function) }),
       }),
     );
+    close();
+  });
+
+  it("displays the preview candidate number without reading incident details", async () => {
+    vi.mocked(incidents.declarePreview).mockResolvedValue(
+      axiosReply({
+        ...routed,
+        candidate: { incident_id: "existing", number: 2491, reason: "", scope_match: "exact" },
+      }),
+    );
+    const get = vi.spyOn(incidents, "get");
+    const { wrapper, close } = dialog();
+    await flushPromises();
+    expect(wrapper.get('[data-test="declare-candidate"]').text()).toContain("INC-2491");
+    expect(get).not.toHaveBeenCalled();
+    close();
+  });
+
+  it.each([
+    [403, "You cannot read stream logs/orders"],
+    [409, "Incidents v2 is off on this deployment"],
+  ])("shows the server's %i access message on preview and submit", async (status, message) => {
+    vi.mocked(incidents.declarePreview).mockRejectedValueOnce(apiError(status, message));
+    vi.spyOn(incidents, "declare").mockRejectedValue(apiError(status, message));
+    const { wrapper, submit, close } = dialog();
+    await flushPromises();
+    expect(wrapper.get('[data-test="declare-consequence"]').text()).toContain(message);
+    await wrapper.get('[data-test="declare-retry"]').trigger("click");
+    await flushPromises();
+    await submit();
+    expect(wrapper.get('[role="alert"]').text()).toBe(message);
     close();
   });
 

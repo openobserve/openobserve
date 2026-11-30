@@ -159,7 +159,7 @@
           {{ t("alerts.incidents.declare.checkingRouting") }}
         </div>
         <div v-else-if="previewQuery.isError.value" class="flex flex-wrap items-center gap-2">
-          {{ t("alerts.incidents.declare.routingFailed") }}
+          {{ previewAccessError ?? t("alerts.incidents.declare.routingFailed") }}
           <OButton size="sm" variant="ghost" data-test="declare-retry" @click="refreshPreview">
             {{ t("alerts.incidents.declare.retry") }}
           </OButton>
@@ -195,14 +195,14 @@
 
       <OSelect
         v-if="needsTeam"
-        :model-value="teamId"
+        :model-value="selectedTeam?.team_id ?? ''"
         :options="teamOptions"
         :label="t('alerts.incidents.declare.pageTeam')"
-        :error="teamError"
-        :error-message="teamError ? t('alerts.incidents.declare.noTeam') : undefined"
+        :error="!!teamErrorMessage"
+        :error-message="teamErrorMessage"
         :required="true"
         data-test="declare-team"
-        :disabled="writeLocked"
+        :disabled="writeLocked || !pageableTeams"
         @update:model-value="setTeam"
       />
 
@@ -245,7 +245,7 @@
 </template>
 
 <script setup lang="ts">
-import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
+import { useMutation, useQuery } from "@tanstack/vue-query";
 import { isAxiosError } from "axios";
 import { cloneDeep } from "lodash-es";
 import { DateTime } from "luxon";
@@ -269,8 +269,8 @@ import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import type { DeclareRequest, Incident } from "@/services/incidents";
 import {
   declareIncidentMutation,
+  declarePageableTeamsQuery,
   declarePreviewQuery,
-  incidentQuery,
 } from "@/services/incidents.queries";
 import { servicesListQuery } from "@/services/service_streams.queries";
 import { oncallTeamsQuery } from "@/services/oncall.queries";
@@ -281,7 +281,12 @@ import { incidentDisplayId } from "@/utils/incidents/incidentNumber";
 import { getUUID } from "@/utils/uuid";
 import { declareIncidentSchema } from "./DeclareIncidentDialog.schema";
 import { lastDeclareCandidate } from "./declareActionState";
-import { captureOptions, incidentTime, incidentWriteError } from "./declarePresentation";
+import {
+  captureOptions,
+  declareAccessError,
+  incidentTime,
+  incidentWriteError,
+} from "./declarePresentation";
 
 const props = defineProps<{ org: string; captures: IncidentCapture[] }>();
 const emit = defineEmits<{
@@ -291,7 +296,6 @@ const emit = defineEmits<{
 
 const { t, n } = useI18nTyped();
 const router = useRouter();
-const queryClient = useQueryClient();
 const route = useRoute();
 const store = useStore();
 const timezone = computed<string>(() => store.state.timezone || "UTC");
@@ -403,7 +407,7 @@ const preview = computed(() =>
     ? previewQuery.data.value
     : undefined,
 );
-const pagingBlocked = computed(() => !retryRequest.value && pages.value && !preview.value);
+const previewAccessError = computed(() => declareAccessError(previewQuery.error.value, t));
 const needsTeam = computed(
   () =>
     pages.value &&
@@ -412,20 +416,37 @@ const needsTeam = computed(
       (preview.value?.oncall_enabled && preview.value.routing.no_route)),
 );
 const teams = useQuery(() => ({
-  ...oncallTeamsQuery(props.org),
-  enabled: pages.value && (needsTeam.value || preview.value?.oncall_enabled === true),
+  ...declarePageableTeamsQuery(props.org),
+  enabled: needsTeam.value,
 }));
-const teamOptions = computed(
-  () => teams.data.value?.map((team) => ({ value: team.id, label: raw(team.name) })) ?? [],
+const pageableTeams = computed(() =>
+  teams.isSuccess.value && !teams.isFetching.value ? teams.data.value : undefined,
 );
+const selectedTeam = computed(() =>
+  pageableTeams.value?.find((team) => team.team_id === teamId.value),
+);
+const teamOptions = computed(
+  () =>
+    pageableTeams.value?.map((team) => ({ value: team.team_id, label: raw(team.team_name) })) ?? [],
+);
+const pagingBlocked = computed(
+  () =>
+    !retryRequest.value &&
+    (Boolean(previewAccessError.value) ||
+      (pages.value && !preview.value) ||
+      (needsTeam.value && !pageableTeams.value)),
+);
+const teamErrorMessage = computed(() => {
+  if (teams.isError.value) {
+    return (
+      declareAccessError(teams.error.value, t) ?? t("alerts.incidents.declare.teamsUnavailable")
+    );
+  }
+  return teamError.value ? t("alerts.incidents.declare.noTeam") : undefined;
+});
 const candidateId = computed(() => preview.value?.candidate?.incident_id ?? "");
-const candidateDetail = useQuery(() => ({
-  ...incidentQuery(props.org, candidateId.value, true),
-  enabled: !!candidateId.value,
-  retry: false,
-}));
 const displayCandidate = computed(() =>
-  candidateDetail.data.value ? incidentDisplayId(candidateDetail.data.value) : candidateId.value,
+  incidentDisplayId({ id: candidateId.value, number: preview.value?.candidate?.number }),
 );
 const candidateMessage = computed(() => {
   const candidate = preview.value?.candidate;
@@ -464,11 +485,23 @@ const onsetLabel = computed(() => {
   );
 });
 const { nameOf } = useOrgUserNames(() => !!preview.value?.routing.responders.length);
-const routingTeamId = computed(() => preview.value?.routing.team ?? teamId.value);
+const routingTeamId = computed(() =>
+  needsTeam.value ? selectedTeam.value?.team_id : preview.value?.routing.team,
+);
 const muted = computed(() => !!preview.value?.downtime && !pageAnyway.value);
+const showRoutedTeam = computed(
+  () => pages.value && preview.value?.oncall_enabled && !muted.value && !!routingTeamId.value,
+);
+const routedTeams = useQuery(() => ({
+  ...oncallTeamsQuery(props.org),
+  enabled: !!showRoutedTeam.value && !needsTeam.value,
+}));
 const routedTeam = computed(() => {
-  if (!pages.value || !preview.value?.oncall_enabled || muted.value) return;
-  return teams.data.value?.find((team) => team.id === routingTeamId.value)?.name;
+  if (!showRoutedTeam.value) return;
+  if (needsTeam.value) {
+    return selectedTeam.value?.team_name;
+  }
+  return routedTeams.data.value?.find((team) => team.id === routingTeamId.value)?.name;
 });
 const responders = computed(() =>
   (preview.value?.routing.responders ?? [])
@@ -490,6 +523,17 @@ const consequence = computed(() => {
 
 const mutation = useMutation(() => declareIncidentMutation(props.org));
 
+watch(
+  pageableTeams,
+  (choices) => {
+    if (choices && teamId.value && !selectedTeam.value) {
+      forceTeam.value = true;
+      teamId.value = "";
+      teamError.value = true;
+    }
+  },
+  { flush: "sync" },
+);
 watch(
   [service, severity, queryIndex],
   () => {
@@ -536,7 +580,7 @@ function chooseQuery(value: unknown) {
 }
 
 function setTeam(value: unknown) {
-  teamId.value = typeof value === "string" ? value : "";
+  teamId.value = pageableTeams.value?.find((team) => team.team_id === value)?.team_id ?? "";
   teamError.value = false;
 }
 
@@ -562,7 +606,7 @@ async function submit(values: DeclareFormValues) {
   let request = retryRequest.value;
   if (!request) {
     if (pagingBlocked.value) return;
-    if (needsTeam.value && !teamId.value) {
+    if (needsTeam.value && !selectedTeam.value) {
       teamError.value = true;
       return;
     }
@@ -583,26 +627,19 @@ async function submit(values: DeclareFormValues) {
       query: { org_identifier: props.org, view: "respond", context: result.context_id },
     };
     emit("close");
-    if (result.created) {
-      if (route.path === origin) void router.push(destination);
-    } else {
-      const candidate = candidateDetail.data.value;
-      const attachedTo =
-        candidate?.id === result.incident_id
-          ? candidate
-          : await queryClient
-              .fetchQuery({ ...incidentQuery(props.org, result.incident_id, true), retry: false })
-              .catch(() => undefined);
-      const id = attachedTo ? incidentDisplayId(attachedTo) : result.incident_id;
-      toast({
-        variant: "success",
-        message: t("alerts.incidents.declare.added", { incident: id }),
-        action: {
-          label: t("alerts.incidents.declare.openIncident"),
-          handler: () => void router.push(destination),
-        },
-      });
-    }
+    if (result.created && route.path === origin) void router.push(destination);
+    const incident = incidentDisplayId({ id: result.incident_id, number: result.number });
+    toast({
+      variant: "success",
+      message: t(
+        result.created ? "alerts.incidents.declare.created" : "alerts.incidents.declare.added",
+        { incident },
+      ),
+      action: {
+        label: t("alerts.incidents.declare.openIncident"),
+        handler: () => void router.push(destination),
+      },
+    });
   } catch (error) {
     if (
       isAxiosError<{ message?: string }>(error) &&
@@ -616,7 +653,7 @@ async function submit(values: DeclareFormValues) {
     }
     const status = isAxiosError(error) ? error.response?.status : undefined;
     if (!status || status === 408 || status >= 500) retryRequest.value = request;
-    errorMessage.value = incidentWriteError(error, t);
+    errorMessage.value = declareAccessError(error, t) ?? incidentWriteError(error, t);
   }
 }
 </script>
