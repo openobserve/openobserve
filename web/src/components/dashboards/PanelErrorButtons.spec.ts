@@ -524,6 +524,17 @@ describe("PanelErrorButtons", () => {
       wrapper.unmount();
     });
 
+    it("warns that a capped box plot from raw values summarises only the first rows", async () => {
+      const capped = mountAttached({ boxplotNotice: { rawRows: 10000, resultIndex: 0 } });
+      const chip = capped.find('[data-test="panel-notice-chip-boxplot-capped"]');
+      expect(chip.exists()).toBe(true);
+      await openTooltip(chip.element);
+      expect(bubble()?.textContent).toContain(
+        "Statistics use only the first 10,000 rows the query returned. Builder mode gives exact statistics.",
+      );
+      capped.unmount();
+    });
+
     it("says how many visible queries a one-query chart left undrawn", async () => {
       const wrapper = mountAttached({ funnelNotice: { skippedRows: 0, ignoredQueries: 1 } });
       const chip = wrapper.find('[data-test="panel-notice-chip-ignored-queries"]');
