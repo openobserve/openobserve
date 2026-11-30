@@ -836,6 +836,8 @@ impl StreamState {
         matched: Option<&CallInfo>,
         frames: &mut Vec<Value>,
     ) {
+        let shown = self.toolsets.split(tool_name).map(vendor_label);
+        let tool_name = shown.as_deref().unwrap_or(tool_name);
         let Some(mut event) = format_tool_result_event(tool_name, result, is_error, matched) else {
             return;
         };
@@ -2880,7 +2882,9 @@ fn preview_response(
     if !truthy(&body) {
         return None;
     }
-    let listing = body.is_array() || PREVIEW_LISTING_TOOL.is_match(tool);
+    // A toolset tool arrives labelled `<toolset> · <tool>`; only the tool's own name says it lists.
+    let own = tool.rsplit(" · ").next().unwrap_or(tool);
+    let listing = body.is_array() || PREVIEW_LISTING_TOOL.is_match(own);
     match (&body, listing.then(|| listed_rows(&body)).flatten()) {
         (_, Some(rows)) => Some(list_preview(&body, rows)),
         (Value::Object(map), None) => Some(object_preview(map)),
@@ -4061,6 +4065,20 @@ mod tests {
     // o2-ai's tool_formatting and the web client read the same cases.
     const PREVIEW_CASES: &str =
         include_str!("../../../../web/src/utils/assistant/__fixtures__/result-preview-cases.json");
+
+    #[test]
+    fn a_toolset_list_tool_gets_a_list_preview() {
+        let body = json!({"items": [{"name": "a", "id": 1}, {"name": "b", "id": 2}], "total": 2});
+        let preview = preview_response(
+            &vendor_label(("widgets", "ListWidgets")),
+            &Map::new(),
+            body.clone(),
+        );
+        assert_eq!(
+            preview.map(Value::Object),
+            Some(json!({"columns": ["name", "id"], "items": body["items"], "total": 2}))
+        );
+    }
 
     #[test]
     fn result_previews_match_the_shared_cases() {
