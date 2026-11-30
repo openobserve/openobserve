@@ -8361,6 +8361,7 @@ dependencies = [
  "argon2",
  "arrow",
  "arrow-schema",
+ "async-nats",
  "async-trait",
  "audit",
  "aws-sdk-sns",

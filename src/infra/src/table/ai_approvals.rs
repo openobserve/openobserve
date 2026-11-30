@@ -22,7 +22,11 @@ use sea_orm::{
 };
 
 pub use super::entity::ai_approvals::Model;
-use super::{ai_chat_user_versions as user_versions, entity::ai_approvals::*, fit};
+use super::{
+    ai_chat_user_versions::{self as user_versions, Change},
+    entity::ai_approvals::*,
+    fit,
+};
 use crate::{
     db::{get_orm_client_ro, get_orm_client_rw},
     errors,
@@ -59,13 +63,16 @@ fn db_err(e: impl ToString) -> errors::Error {
     errors::DbError::SeaORMError(e.to_string()).into()
 }
 
-/// Bumps the version of the owner of card `id`'s chat when the write `changed` it, then commits.
+/// Bumps the version of the owner of card `id`'s chat when the write `changed` it, commits, then
+/// announces `change` built from the card's session.
 async fn commit_bumping_card(
     txn: sea_orm::DatabaseTransaction,
     (org_id, id): (&str, &str),
     changed: bool,
     now: i64,
+    change: impl FnOnce(String) -> Change,
 ) -> Result<bool, errors::Error> {
+    let mut bumped = None;
     if changed {
         let session_id: Option<String> = Entity::find()
             .select_only()
@@ -77,11 +84,27 @@ async fn commit_bumping_card(
             .await
             .map_err(db_err)?;
         if let Some(session_id) = session_id {
-            user_versions::bump_for_session_with(&txn, org_id, &session_id, now).await?;
+            let owner =
+                user_versions::bump_for_session_with(&txn, org_id, &session_id, now).await?;
+            bumped = owner.map(|owner| (owner, session_id));
         }
     }
     txn.commit().await.map_err(db_err)?;
+    if let Some(((user_id, version), session_id)) = bumped {
+        user_versions::announce(org_id, &user_id, version, change(session_id));
+    }
     Ok(changed)
+}
+
+/// The resolution hint of card `id` decided as `status`.
+fn resolved_change(id: &str, status: &str) -> impl FnOnce(String) -> Change {
+    let card_id = id.to_string();
+    let approved = status == STATUS_APPROVED;
+    move |session_id| Change::ApprovalResolved {
+        session_id,
+        card_id,
+        approved,
+    }
 }
 
 /// Stores `approval` as pending; `false` when its id exists, which is never overwritten.
@@ -115,11 +138,21 @@ pub async fn insert_pending_with<C: ConnectionTrait + TransactionTrait>(
         .await
         .map_err(db_err)?
         > 0;
+    let mut bumped = None;
     if inserted {
         let session_id = fit(approval.session_id, 64);
-        user_versions::bump_for_session_with(&txn, approval.org_id, &session_id, now).await?;
+        bumped = user_versions::bump_for_session_with(&txn, approval.org_id, &session_id, now)
+            .await?
+            .map(|owner| (owner, session_id));
     }
     txn.commit().await.map_err(db_err)?;
+    if let Some(((user_id, version), session_id)) = bumped {
+        let change = Change::ApprovalPending {
+            session_id,
+            card_id: approval.id.to_string(),
+        };
+        user_versions::announce(approval.org_id, &user_id, version, change);
+    }
     Ok(inserted)
 }
 
@@ -155,7 +188,8 @@ pub async fn decide_with<C: ConnectionTrait + TransactionTrait>(
         .exec(&txn)
         .await
         .map_err(db_err)?;
-    commit_bumping_card(txn, (org_id, id), result.rows_affected == 1, now).await
+    let resolved = resolved_change(id, decision.status);
+    commit_bumping_card(txn, (org_id, id), result.rows_affected == 1, now, resolved).await
 }
 
 /// Replaces the stored resolution of a card already decided as `decision.status`, never its status.
@@ -184,7 +218,8 @@ pub async fn amend_resolution_with<C: ConnectionTrait + TransactionTrait>(
         .await
         .map_err(db_err)?;
     let now = config::utils::time::now_micros();
-    commit_bumping_card(txn, (org_id, id), result.rows_affected == 1, now).await
+    let resolved = resolved_change(id, decision.status);
+    commit_bumping_card(txn, (org_id, id), result.rows_affected == 1, now, resolved).await
 }
 
 /// Moves a pending card's expiry (microseconds) and stored frame to what o2-ai extended it to.
@@ -215,7 +250,11 @@ pub async fn extend_with<C: ConnectionTrait + TransactionTrait>(
         .await
         .map_err(db_err)?;
     let now = config::utils::time::now_micros();
-    commit_bumping_card(txn, (org_id, id), result.rows_affected == 1, now).await
+    let pending = |session_id| Change::ApprovalPending {
+        session_id,
+        card_id: id.to_string(),
+    };
+    commit_bumping_card(txn, (org_id, id), result.rows_affected == 1, now, pending).await
 }
 
 /// The org's card `id`, decided or not.

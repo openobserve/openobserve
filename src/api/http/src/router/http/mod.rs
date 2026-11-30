@@ -886,14 +886,39 @@ const STREAMING_ENDPOINTS: &[&str] = &[
     "/prometheus/api/v1/query_range",
 ];
 
+/// Streaming routes with path parameters; `{}` matches exactly one non-empty segment.
+const STREAMING_ROUTE_TEMPLATES: &[&str] = &[
+    "/api/{}/ai/chats/{}/turns/{}/stream",
+    "/api/v2/{}/autoresolve/runs/{}/live_stream",
+    "/api/{}/{}/traces/latest_stream",
+];
+
 /// Checks if the request path is for a streaming endpoint.
 fn is_streaming_endpoint(path: &str) -> bool {
     STREAMING_ENDPOINTS.iter().any(|&ep| path.ends_with(ep))
+        || STREAMING_ROUTE_TEMPLATES
+            .iter()
+            .any(|template| matches_route_template(path, template))
+}
+
+/// Whether the path ends with the template's segments; a base URI may precede `/api`.
+fn matches_route_template(path: &str, template: &str) -> bool {
+    let mut segments = path.rsplit('/');
+    template
+        .trim_start_matches('/')
+        .rsplit('/')
+        .all(|expected| match segments.next() {
+            Some(segment) if expected == "{}" => !segment.is_empty(),
+            Some(segment) => segment == expected,
+            None => false,
+        })
 }
 
 /// Whether the response must be streamed; `GET /mcp` is an endless SSE stream, its POSTs are not.
 fn is_streaming_request(method: &Method, path: &str) -> bool {
-    is_streaming_endpoint(path) || (method == Method::GET && is_mcp_endpoint(path))
+    is_streaming_endpoint(path)
+        || matches_route_template(path, "/api/{}/ai/events")
+        || (method == Method::GET && is_mcp_endpoint(path))
 }
 
 /// Reads payload bytes with error handling.
@@ -1067,6 +1092,22 @@ mod tests {
         let result = build_request_headers(&headers, true);
         let accept_encoding = result.get("accept-encoding").unwrap();
         assert_eq!(accept_encoding, "identity");
+    }
+
+    #[test]
+    fn the_ai_events_stream_matches_only_its_own_route() {
+        for path in ["/api/org/ai/events", "/base/api/org/ai/events"] {
+            assert!(is_streaming_request(&Method::GET, path), "{path}");
+        }
+        for path in [
+            "/api/org/x/ai/events",
+            "/api/ai/events",
+            "/api//ai/events",
+            "/api/org/ai/events/extra",
+            "/api/org/ai/chats",
+        ] {
+            assert!(!is_streaming_request(&Method::GET, path), "{path}");
+        }
     }
 
     #[test]

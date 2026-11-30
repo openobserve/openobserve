@@ -1452,6 +1452,7 @@ fn ai_chat_routes(router: Router) -> Router {
             "/{org_id}/ai/capabilities/test",
             post(ai::capabilities::test_capabilities),
         )
+        .route("/{org_id}/ai/events", get(ai::events::events))
         .route("/{org_id}/ai/chat", post(ai::chat::chat))
         .route("/{org_id}/ai/chat_stream", post(ai::chat::chat_stream))
         .route("/{org_id}/ai/feedback", post(ai::chat::feedback))

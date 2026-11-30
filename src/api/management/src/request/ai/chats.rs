@@ -267,6 +267,8 @@ pub struct ListParams {
     pub state: Option<String>,
     /// The newest list version the caller has seen; an older replica is not read.
     pub min_v: Option<i64>,
+    /// Why the client polls instead of following `/ai/events`; counted, never acted on.
+    pub lr: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1131,6 +1133,9 @@ pub async fn list(
         Ok(owner) => owner,
         Err(e) => return admit_error_response(e),
     };
+    if let Some(reason) = params.lr.as_deref() {
+        super::events::note_fallback(&org_id, &owner, reason);
+    }
     let cursor = match params.cursor.as_deref().map(decode_cursor) {
         Some(None) => return error::invalid_request("Invalid cursor"),
         Some(Some(c)) => Some(c),
@@ -2324,9 +2329,10 @@ async fn list_consistent(
     };
     if let Some(tag) = if_none_match.filter(|_| owned) {
         match current_version(page.org_id, page.owner, min_v).await {
-            Ok(version) => {
+            Ok((version, primary)) => {
                 let etag = list_etag(page.owner, version, Some(&clients), validates);
                 if etag_matches(tag, &etag) {
+                    count_list_read("304", primary);
                     return (StatusCode::NOT_MODIFIED, conditional_headers(&etag)).into_response();
                 }
             }
@@ -2337,7 +2343,12 @@ async fn list_consistent(
         }
     }
     let read = match consistent_read(page, min_v).await {
-        Ok(read) => read,
+        Ok((read, primary)) => {
+            if in_progress {
+                count_list_read("200", primary);
+            }
+            read
+        }
         Err(e) => {
             log::error!(
                 "[AI-CHAT] cannot list chats of {}/{}: {e}",
@@ -2475,23 +2486,28 @@ fn summaries(
         .collect()
 }
 
-/// Reads the replica, and the primary instead when the replica is behind `min_v`.
+/// Reads the replica, and the primary instead when the replica is behind `min_v`; `true` when
+/// the primary answered.
 async fn consistent_read(
     page: &ListQuery<'_>,
     min_v: Option<i64>,
-) -> Result<ListRead, infra::errors::Error> {
+) -> Result<(ListRead, bool), infra::errors::Error> {
+    let primary = || async {
+        let read = read_snapshot(get_orm_client_rw().await, page).await?;
+        Ok::<_, infra::errors::Error>((read, true))
+    };
     let read = match read_snapshot(get_orm_client_ro().await, page).await {
         Ok(read) => read,
         // A replica that has yet to replay a migration still leaves the primary to answer.
         Err(e) => {
             log::warn!("[AI-CHAT] replica list read of {} failed: {e}", page.org_id);
-            return read_snapshot(get_orm_client_rw().await, page).await;
+            return primary().await;
         }
     };
     if min_v.is_some_and(|min_v| read.version < min_v) {
-        return read_snapshot(get_orm_client_rw().await, page).await;
+        return primary().await;
     }
-    Ok(read)
+    Ok((read, false))
 }
 
 /// The version first, then the page and its markers, all in one read-only snapshot.
@@ -2570,19 +2586,28 @@ async fn current_version(
     org_id: &str,
     owner: &str,
     min_v: Option<i64>,
-) -> Result<i64, infra::errors::Error> {
-    let version = match ai_chat_user_versions::get_with(get_orm_client_ro().await, org_id, owner)
-        .await
-    {
-        Ok(version) => version,
-        Err(_) => {
-            return ai_chat_user_versions::get_with(get_orm_client_rw().await, org_id, owner).await;
-        }
+) -> Result<(i64, bool), infra::errors::Error> {
+    let primary = || async {
+        let version =
+            ai_chat_user_versions::get_with(get_orm_client_rw().await, org_id, owner).await?;
+        Ok::<_, infra::errors::Error>((version, true))
     };
+    let version =
+        match ai_chat_user_versions::get_with(get_orm_client_ro().await, org_id, owner).await {
+            Ok(version) => version,
+            Err(_) => return primary().await,
+        };
     if min_v.is_some_and(|min_v| version < min_v) {
-        return ai_chat_user_versions::get_with(get_orm_client_rw().await, org_id, owner).await;
+        return primary().await;
     }
-    Ok(version)
+    Ok((version, false))
+}
+
+fn count_list_read(result: &str, primary: bool) {
+    let primary = if primary { "true" } else { "false" };
+    config::metrics::AI_CHATS_LIST_REQUESTS_TOTAL
+        .with_label_values(&[result, primary])
+        .inc();
 }
 
 /// The version, plus on the active list the caller and their running chats' tabs, which no
@@ -2651,7 +2676,7 @@ fn conditional_shape(params: &ListParams, raw_query: Option<&str>) -> bool {
 }
 
 /// Whether a 304 may stand for the list: an older build writes no version bump.
-async fn conditional_reads_allowed(now: i64) -> bool {
+pub(super) async fn conditional_reads_allowed(now: i64) -> bool {
     #[cfg(test)]
     if FORCE_BUILD_GATE.load(std::sync::atomic::Ordering::Relaxed) {
         return true;
@@ -5266,6 +5291,7 @@ mod tests {
             pinned,
             state: None,
             min_v: None,
+            lr: None,
         }
     }
 

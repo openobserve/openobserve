@@ -1336,6 +1336,7 @@ pub struct ApiDoc;
     openobserve_api_management::request::ai::seeded::create_seeded,
     openobserve_api_management::request::ai::capabilities::get_capabilities,
     openobserve_api_management::request::ai::capabilities::test_capabilities,
+    openobserve_api_management::request::ai::events::events,
     openobserve_api_management::request::ai::chat::cancel,
     openobserve_api_management::request::ai::chat::chat,
     openobserve_api_management::request::ai::chat::chat_stream,

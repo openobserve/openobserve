@@ -16,7 +16,7 @@
 use std::{
     sync::{
         Arc, LazyLock as Lazy,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicU8, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -64,6 +64,8 @@ const LOCKER_STATE_RELEASED: u8 = 2;
 const LOCKER_STATE_LOST: u8 = 3;
 
 static NATS_CLIENT: OnceCell<Client> = OnceCell::const_new();
+/// Slow-consumer events of the shared client; a subscription's id is private, so only a count.
+static SLOW_CONSUMER_EVENTS: AtomicU64 = AtomicU64::new(0);
 static LOCAL_LOCKER: Lazy<Mutex<HashMap<String, Arc<Mutex<bool>>>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 
@@ -853,6 +855,11 @@ pub async fn try_get_nats_client() -> Result<&'static Client> {
     NATS_CLIENT.get_or_try_init(connect).await
 }
 
+/// How many slow-consumer events the shared client has reported since start.
+pub fn slow_consumer_events() -> u64 {
+    SLOW_CONSUMER_EVENTS.load(Ordering::Acquire)
+}
+
 pub async fn kv_store(key: &str) -> Result<jetstream::kv::Store> {
     let prefix = get_config().nats.prefix.clone();
     Ok(get_bucket_by_key(&prefix, key).await?.0)
@@ -913,7 +920,12 @@ async fn connect() -> Result<async_nats::Client> {
     }
 
     let mut opts = async_nats::ConnectOptions::new()
-        .connection_timeout(Duration::from_secs(cfg.nats.connect_timeout));
+        .connection_timeout(Duration::from_secs(cfg.nats.connect_timeout))
+        .event_callback(|event| async move {
+            if let async_nats::Event::SlowConsumer(_) = event {
+                SLOW_CONSUMER_EVENTS.fetch_add(1, Ordering::AcqRel);
+            }
+        });
     if cfg.nats.subscription_capacity > 0 {
         opts = opts.subscription_capacity(cfg.nats.subscription_capacity);
     }

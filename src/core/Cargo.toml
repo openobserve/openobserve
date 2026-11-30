@@ -69,6 +69,7 @@ axum.workspace = true
 http.workspace = true
 http-body-util.workspace = true
 anyhow.workspace = true
+async-nats.workspace = true
 argon2.workspace = true
 async-trait.workspace = true
 aws-sdk-sns.workspace = true
