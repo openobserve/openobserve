@@ -237,7 +237,8 @@ const AUTORESOLVE_SCOPE: &[ScopeRoute] = &[
     v2(&[Param, Lit("alerts")], GET),
     v2(&[Param, Lit("alerts"), ALERT_ID], GET),
     v2(&[Param, Lit("alerts"), Lit("incidents")], GET),
-    v2(&[Param, Lit("alerts"), Lit("incidents"), Param], GET),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), Lit("stats")], GET),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID], GET),
     v1(&[Param, Lit("mcp")], GET_POST),
     #[cfg(feature = "enterprise")]
     v2(&[Param, Lit("autoresolve"), Lit("runs"), Param, Lit("plan")], POST),

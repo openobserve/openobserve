@@ -626,6 +626,12 @@ const UNAVAILABLE_STUBS: &[(&str, &str, &str, &str)] = &[
         "/api/v2/{org_id}/alerts/incidents/{incident_id}/cause/confirm",
         "409",
     ),
+    (
+        "all",
+        "POST",
+        "/api/v2/{org_id}/alerts/incidents/{incident_id}/review/resolve_conflict",
+        "409",
+    ),
 ];
 
 /// `Option<Json<T>>` bodies and their schema: leaving the body out works, a JSON `null` is a 422.
