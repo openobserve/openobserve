@@ -254,5 +254,92 @@
       ],
       "total": 1
     }
+  },
+  {
+    "name": "an escaped quote inside a quoted credential does not end it",
+    "tool": "GetThing",
+    "body": {
+      "name": "probe-escaped",
+      "headers": "{\"Cookie\": \"sid=ab\\\"SECRETTAIL1; x=1\", \"Accept\": \"*/*\"}",
+      "config": "{\"password\": \"pa\\\"SECRETTAIL2\", \"region\": \"eu\"}",
+      "wrapped": "{\\\"Cookie\\\": \\\"sid=ab\\\\\\\"SECRETTAIL3\\\"}"
+    },
+    "preview": {
+      "fields": [
+        ["name", "probe-escaped"],
+        ["headers", "{\"Cookie\": [redacted], \"Accept\": \"*/*\"}"],
+        ["config", "{\"password\": [redacted], \"region\": \"eu\"}"],
+        ["wrapped", "{\\\"Cookie\\\": [redacted]}"]
+      ],
+      "name": "probe-escaped"
+    }
+  },
+  {
+    "name": "a Set-Cookie array is masked whole",
+    "tool": "GetThing",
+    "body": {
+      "name": "probe-cookies",
+      "raw": "{\"Set-Cookie\": [\"sid=SECRETA; Path=/\", \"t=SECRET\\\"B]\"], \"Vary\": \"Accept\"}"
+    },
+    "preview": {
+      "fields": [
+        ["name", "probe-cookies"],
+        ["raw", "{\"Set-Cookie\": [redacted], \"Vary\": \"Accept\"}"]
+      ],
+      "name": "probe-cookies"
+    }
+  },
+  {
+    "name": "a signature parameter is masked when its name or its URL is percent-encoded",
+    "tool": "GetThing",
+    "body": {
+      "name": "probe-signed",
+      "note": "Upload to https://b.example.com/o?X%2DAmz%2DSignature=deadbeef1&X-Amz-%53ignature=deadbeef2&next=https%3A%2F%2Fh.example.com%2Fp%3Fsig%3Dzz9secret%26a%3D1 done"
+    },
+    "preview": {
+      "fields": [
+        ["name", "probe-signed"],
+        [
+          "note",
+          "Upload to https://b.example.com/o?X%2DAmz%2DSignature=[redacted]&X-Amz-%53ignature=[redacted]&next=https%3A%2F%2Fh.example.com%2Fp%3Fsig%3D[redacted]%26a%3D1 done"
+        ]
+      ],
+      "name": "probe-signed"
+    }
+  },
+  {
+    "name": "a JWT cut by the scan limit is masked whole",
+    "tool": "GetThing",
+    "body": {
+      "name": "probe-jwt",
+      "note": "trace aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa eyJhbGciOiJIUzI1NiJ9.eyJbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "preview": {
+      "fields": [
+        ["name", "probe-jwt"],
+        [
+          "note",
+          "trace aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa [redacted]"
+        ]
+      ],
+      "name": "probe-jwt"
+    }
+  },
+  {
+    "name": "a whole-number total sent as a float is kept",
+    "tool": "ListThings",
+    "body": { "list": [{ "name": "a" }], "total": 42.0 },
+    "preview": { "columns": ["name"], "items": [{ "name": "a" }], "total": 42 }
+  },
+  {
+    "name": "a listing keeps the time it took",
+    "tool": "GetLatestTraces",
+    "body": { "hits": [{ "trace_id": "t1", "service_name": "api" }], "total": 42, "took": 7 },
+    "preview": {
+      "columns": ["trace_id", "service_name"],
+      "items": [{ "trace_id": "t1", "service_name": "api" }],
+      "total": 42,
+      "took": 7
+    }
   }
 ]

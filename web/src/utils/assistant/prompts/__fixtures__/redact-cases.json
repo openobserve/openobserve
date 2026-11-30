@@ -64,5 +64,11 @@
   [
     "{\"msg\":\"{\\\\\\\"authorization\\\\\\\":\\\\\\\"Token opaqueV4lue\\\\\\\",\\\\\\\"u\\\\\\\":1}\"}",
     "{\"msg\":\"{\\\\\\\"authorization\\\\\\\":[redacted]\"}"
-  ]
+  ],
+  [
+    "{\"password\": \"pa\\\"SECRETTAIL\", \"user\": \"bob\"}",
+    "{\"password\": [redacted], \"user\": \"bob\"}"
+  ],
+  ["Authorization: \"Bearer ab\\\"SECRETTAIL\" ok", "Authorization: [redacted] ok"],
+  ["éBearer abc123.def456x sent", "éBearer [redacted] sent"]
 ]

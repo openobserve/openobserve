@@ -117,6 +117,8 @@ const PREVIEW_LEAD_KEYS: [&str; 9] = [
 const PREVIEW_VERSIONS: [&str; 4] = ["v8", "v7", "v6", "v5"];
 // The redactor reads this far past the display cut, so a secret straddling the cut is seen whole.
 const PREVIEW_SCAN_CHARS: usize = 2 * PREVIEW_MAX_CHARS;
+// A query's rows keep the trail's longer cells; a preview's cells are cut at PREVIEW_MAX_CHARS.
+const HIT_MAX_CHARS: usize = 500;
 // A bare SearchSQL body, as opencode hands it over, carries at least one of these.
 const SQL_BODY_KEYS: [&str; 3] = ["hits", "total", "took"];
 const ERROR_DUMP_CHARS: usize = 500;
@@ -201,6 +203,8 @@ const STREAMLESS_TOOLS: [&str; 18] = [
     "testFunction",
     "create_navigation",
 ];
+// Streamless steps that list nothing; every other one lists objects no stream check covers.
+const UNLISTED_STREAMLESS_TOOLS: [&str; 2] = ["testFunction", "create_navigation"];
 const TRUNCATED_SUFFIX: &str = " (truncated)";
 // `error_type` of a call that never ran: queued behind a card, or refused by the org's policy.
 const APPROVAL_PENDING: &str = "approval_pending";
@@ -368,13 +372,33 @@ static PREVIEW_SECRET_KEY: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("valid preview secret key")
 });
-// A credential under a quoted key, as a JSON string holds it, and a signed URL's query parameters.
+// A credential under a key: a JSON string, a string inside one, or a list, each to its unescaped
+// end; and a JWT the scan cut before its last segment.
 static PREVIEW_SECRET_SHAPES: LazyLock<[Regex; 2]> = LazyLock::new(|| {
     [
-        r#"(?i)((?:authorization|cookie|private[-_]?key|passcode|access[-_]?key|credential)[a-z0-9_.-]*\\?["']?\s*[:=]\s*)(?:\\?"[^"]*(?:"|$)|\\?'[^']*(?:'|$)|[^\s&,;"'\\]+)"#,
-        r#"(?i)([?&][a-z0-9_.-]*(?:sig|signature|credential|token|key|auth|secret|session)[a-z0-9_.-]*=)[^&#\s"']+"#,
+        concat!(
+            r#"(?i)((?:authorization|cookie|private[-_]?key|passcode|access[-_]?key|credential|passw(?:or)?d|pwd|secret|token|api[-_]?key)[a-z0-9_.-]{0,64}\\?["']?\s*[:=]\s*)"#,
+            r#"(?:\\"(?:[^\\"]|\\[^"\\]|\\\\(?:[^\\]|\\[\s\S]))*(?:\\")?"#,
+            r#"|"(?:[^"\\]|\\[\s\S])*"?|'(?:[^'\\]|\\[\s\S])*'?"#,
+            r#"|\[(?:[^\]"\\]|"(?:[^"\\]|\\[\s\S])*"?"#,
+            r#"|\\"(?:[^\\"]|\\[^"\\]|\\\\(?:[^\\]|\\[\s\S]))*(?:\\")?|\\[^"])*\]?"#,
+            r#"|[^\s&,;"'\\\[]+)"#,
+        ),
+        r"(?i)()(?-u:\b)eyJ[a-z0-9_-]{8,}(?:\.[a-z0-9_-]*){0,2}$",
     ]
     .map(|pattern| Regex::new(pattern).expect("valid preview secret shape"))
+});
+// A signed URL's query parameter, whose name and separators may be percent-encoded.
+static SIGNED_PARAM: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:[?&]|%3[fF]|%26)((?:[A-Za-z0-9_.-]|%(?:[014-9A-Fa-f][0-9A-Fa-f]|2[0-57-9A-Fa-f]|3[0-9A-Ca-cEe])){1,128})(?:=|%3[dD])")
+        .expect("valid signed parameter")
+});
+static SIGNED_VALUE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"^(?:[^&#\s"'%]|%(?:[013-9A-Fa-f][0-9A-Fa-f]|2[0-57-9A-Fa-f]))+"#)
+        .expect("valid signed value")
+});
+static SIGNED_NAME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"sig|credential|token|key|auth|secret|session").expect("valid signed name")
 });
 // A webhook's secret is its path, so a URL under such a key keeps only its host.
 static PREVIEW_URL_KEY: LazyLock<Regex> =
@@ -1634,6 +1658,27 @@ pub fn for_audience(turns: &mut [Value], audience: Audience, view: &ReaderView<'
     }
 }
 
+/// Removes the rows of list steps, whose objects each carry their own permission, from a share.
+pub fn drop_list_previews(turns: &mut [Value]) {
+    let frames = turns
+        .iter_mut()
+        .filter_map(|turn| turn.get_mut("frames").and_then(Value::as_array_mut))
+        .flatten();
+    for frame in frames {
+        let tool = frame
+            .get("tool")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let listed = STREAMLESS_TOOLS.contains(&tool) && !UNLISTED_STREAMLESS_TOOLS.contains(&tool);
+        if listed
+            && frame_type(frame) == "tool_result"
+            && let Some(map) = frame.as_object_mut()
+        {
+            map.remove("response");
+        }
+    }
+}
+
 /// `text` with model ids replaced the way viewer transcripts read them.
 pub fn scrub_model_names(text: &str) -> String {
     let (pattern, replacement) = &*MODEL_NAME;
@@ -2868,7 +2913,10 @@ fn add_search_sql_details(event: &mut Map<String, Value>, body: &Value, is_error
             let mut formatted = Map::new();
             let hits = body.get("hits").cloned().unwrap_or(Value::Array(vec![]));
             if truthy(&hits) {
-                formatted.insert("hits".into(), py_slice(&hits, SEARCH_SQL_MAX_HITS));
+                formatted.insert(
+                    "hits".into(),
+                    redacted_rows("hits", &hits, SEARCH_SQL_MAX_HITS),
+                );
                 if py_len(&hits) > SEARCH_SQL_MAX_HITS {
                     formatted.insert("hits_truncated".into(), Value::Bool(true));
                 }
@@ -2931,7 +2979,7 @@ fn add_test_function_details(
         if truthy(&events) {
             formatted.insert(
                 "input".into(),
-                py_slice(&events, TEST_FUNCTION_MAX_INPUT_EVENTS),
+                redacted_rows("input", &events, TEST_FUNCTION_MAX_INPUT_EVENTS),
             );
         }
     }
@@ -2940,14 +2988,14 @@ fn add_test_function_details(
         if truthy(&results) {
             formatted.insert(
                 "output".into(),
-                py_slice(&results, TEST_FUNCTION_MAX_OUTPUT_RESULTS),
+                redacted_rows("output", &results, TEST_FUNCTION_MAX_OUTPUT_RESULTS),
             );
         }
     }
     let response = if !formatted.is_empty() {
         Value::Object(formatted)
     } else if body.is_object() {
-        body.clone()
+        redacted_hit(body)
     } else {
         Value::Null
     };
@@ -3044,9 +3092,9 @@ fn list_preview(body: &Value, rows: &[Value]) -> Map<String, Value> {
     columns.truncate(PREVIEW_MAX_COLUMNS);
     let total = body
         .get("total")
-        .filter(|stated| stated.as_u64().is_some_and(|n| n >= rows.len() as u64))
-        .cloned()
-        .unwrap_or_else(|| Value::from(rows.len()));
+        .and_then(whole_number)
+        .filter(|n| *n >= rows.len() as u64)
+        .map_or_else(|| Value::from(rows.len()), Value::from);
     let items = flat
         .iter()
         .map(|row| {
@@ -3068,6 +3116,9 @@ fn list_preview(body: &Value, rows: &[Value]) -> Map<String, Value> {
     );
     out.insert("items".into(), Value::Array(items));
     out.insert("total".into(), total);
+    if let Some(took) = body.get("took").filter(|took| took.is_number()) {
+        out.insert("took".into(), took.clone());
+    }
     out
 }
 
@@ -3218,6 +3269,10 @@ fn previewable(value: &Value) -> bool {
 /// A scalar masked by its key first, then cut and redacted; a list of strings joins; anything
 /// nested is `None`.
 fn preview_cell(key: &str, value: &Value) -> Option<Value> {
+    preview_cell_within(key, value, PREVIEW_MAX_CHARS)
+}
+
+fn preview_cell_within(key: &str, value: &Value, max: usize) -> Option<Value> {
     let secret = PREVIEW_SECRET_KEY.is_match(key);
     let text = match value {
         Value::Number(_) if secret => return Some(Value::String(REDACTED.into())),
@@ -3233,8 +3288,8 @@ fn preview_cell(key: &str, value: &Value) -> Option<Value> {
     if secret && !text.is_empty() {
         return Some(Value::String(REDACTED.into()));
     }
-    let scanned = redact_preview_text(key, &cut(&text, PREVIEW_SCAN_CHARS));
-    Some(Value::String(cut(&scanned, PREVIEW_MAX_CHARS)))
+    let scanned = redact_preview_text(key, &cut(&text, PREVIEW_SCAN_CHARS.max(2 * max)));
+    Some(Value::String(cut(&scanned, max)))
 }
 
 fn redact_preview_text(key: &str, text: &str) -> String {
@@ -3256,7 +3311,106 @@ fn redact_preview_text(key: &str, text: &str) -> String {
             .replace_all(&out, |c: &Captures| format!("{}{REDACTED}", &c[1]))
             .into_owned();
     }
+    mask_signed_params(&out)
+}
+
+fn mask_signed_params(text: &str) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    for param in SIGNED_PARAM.captures_iter(text) {
+        let (whole, name) = (param.get(0).unwrap(), &param[1]);
+        if whole.start() < at {
+            continue;
+        }
+        let value = SIGNED_VALUE.find(&text[whole.end()..]);
+        if let Some(value) = value
+            && SIGNED_NAME.is_match(&percent_decoded(name).to_ascii_lowercase())
+        {
+            out.push_str(&text[at..whole.end()]);
+            out.push_str(REDACTED);
+            at = whole.end() + value.end();
+        }
+    }
+    out.push_str(&text[at..]);
     out
+}
+
+/// `%XX` escapes as their low seven bits, which is all a parameter-name check reads.
+fn percent_decoded(name: &str) -> String {
+    let bytes = name.as_bytes();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = (bytes[i] == b'%')
+            .then(|| name.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match hex {
+            Some(byte) => {
+                out.push(char::from(byte & 0x7f));
+                i += 3;
+            }
+            None => {
+                out.push(char::from(bytes[i]));
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// The first `limit` rows, each as the web shows a query row; a non-list is one cell.
+fn redacted_rows(key: &str, rows: &Value, limit: usize) -> Value {
+    match rows {
+        Value::Array(items) => Value::Array(items.iter().take(limit).map(redacted_hit).collect()),
+        other => kept_cell(key, other),
+    }
+}
+
+/// A result row as the web shows it: each top-level value cut and redacted, nested ones as JSON.
+fn redacted_hit(row: &Value) -> Value {
+    let Value::Object(map) = row else {
+        return kept_cell("value", row);
+    };
+    Value::Object(
+        js_entries(map)
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), kept_cell(key, value)))
+            .collect(),
+    )
+}
+
+fn kept_cell(key: &str, value: &Value) -> Value {
+    let text = if previewable(value) {
+        value.clone()
+    } else {
+        Value::String(js_ordered(value).to_string())
+    };
+    preview_cell_within(key, &text, HIT_MAX_CHARS).unwrap_or(Value::Null)
+}
+
+/// `value` with every object's keys in JavaScript's order, so it serializes as `JSON.stringify`.
+fn js_ordered(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            js_entries(map)
+                .into_iter()
+                .map(|(key, inner)| (key.to_string(), js_ordered(inner)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(js_ordered).collect()),
+        other => other.clone(),
+    }
+}
+
+/// A count a JavaScript client reads as an integer, including `42.0`.
+fn whole_number(value: &Value) -> Option<u64> {
+    value.as_u64().or_else(|| {
+        value
+            .as_f64()
+            .filter(|n| n.fract() == 0.0 && *n >= 0.0 && *n < u64::MAX as f64)
+            .map(|n| n as u64)
+    })
 }
 
 fn cut(text: &str, max: usize) -> String {
@@ -3333,7 +3487,7 @@ fn parse_error(body: &Value, raw_result: Option<&Map<String, Value>>) -> (Value,
 fn scrub_event_text(mut event: Map<String, Value>) -> Map<String, Value> {
     for field in ["message", "response", "summary"] {
         if let Some(Value::String(text)) = event.get_mut(field) {
-            *text = redact_internal_details(text);
+            *text = redact_secrets(&redact_internal_details(text));
         }
     }
     event
@@ -3952,14 +4106,6 @@ fn py_len(value: &Value) -> usize {
     }
 }
 
-fn py_slice(value: &Value, n: usize) -> Value {
-    match value {
-        Value::Array(a) => Value::Array(a.iter().take(n).cloned().collect()),
-        Value::String(s) => Value::String(s.chars().take(n).collect()),
-        other => other.clone(),
-    }
-}
-
 /// Python `str.isspace` for one char.
 fn is_py_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
@@ -4119,6 +4265,63 @@ mod tests {
         let event =
             format_tool_result_event("SearchSQL", text.as_object().unwrap(), false, None).unwrap();
         assert_eq!(event["response"], Value::Null);
+    }
+
+    #[test]
+    fn search_sql_hits_leave_the_server_cut_and_redacted() {
+        let body = json!({"hits": [{
+            "headers": {"Authorization": "Bearer abcdef123456"},
+            "message": "x".repeat(65536),
+            "user": {"password": "pw1"},
+            "status": 200,
+        }], "total": 1});
+        let event =
+            format_tool_result_event("SearchSQL", body.as_object().unwrap(), false, None).unwrap();
+        assert_eq!(
+            event["response"]["hits"],
+            json!([{
+                "headers": "{\"Authorization\":[redacted]}",
+                "message": "x".repeat(500),
+                "user": "{\"password\":[redacted]}",
+                "status": 200,
+            }])
+        );
+    }
+
+    #[test]
+    fn a_vrl_test_result_leaves_the_server_redacted() {
+        let info = CallInfo {
+            tool: "testFunction".into(),
+            args: json!({"request_body": {"events": [{"password": "pw2", "msg": "ok"}]}})
+                .as_object()
+                .unwrap()
+                .clone(),
+        };
+        let body = json!({"results": [{"event": {"token": "tok3", "msg": "ok"}}]});
+        let result = json!({"content": [{"type": "text", "text": body.to_string()}]});
+        let event = format_tool_result_event(
+            "testFunction",
+            result.as_object().unwrap(),
+            false,
+            Some(&info),
+        )
+        .unwrap();
+        assert_eq!(
+            event["response"],
+            json!({
+                "input": [{"password": "[redacted]", "msg": "ok"}],
+                "output": [{"event": "{\"token\":[redacted],\"msg\":\"ok\"}"}],
+            })
+        );
+    }
+
+    #[test]
+    fn a_failed_step_never_echoes_a_credential() {
+        let text = r#"Error 401: {"code":401,"message":"bad token Bearer abc123def456 rejected"}"#;
+        let result = json!({"content": [{"type": "text", "text": text}]});
+        let event =
+            format_tool_result_event("GetAlert", result.as_object().unwrap(), true, None).unwrap();
+        assert_eq!(event["message"], "bad token Bearer [redacted] rejected");
     }
 
     #[test]

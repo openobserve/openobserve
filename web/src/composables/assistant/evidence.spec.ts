@@ -108,6 +108,22 @@ describe("stepsOf", () => {
     });
   });
 
+  it("reads a latest-traces step as a query with its row count and timing", () => {
+    const [step] = stepsOf(
+      answer([
+        {
+          type: "tool_call",
+          tool: "GetLatestTraces",
+          call_id: "t1",
+          stepState: "done",
+          result: { items: [{ trace_id: "a" }], total: 42, took: 7 },
+        },
+      ]),
+      "acme",
+    );
+    expect([step.kind, step.rows, step.tookMs]).toEqual(["traces", 42, 7]);
+  });
+
   it("never shows a step without its result as done; a stored one reads interrupted", () => {
     const facts = stepsOf(answer([{ type: "tool_call", tool: "SearchSQL", call_id: "c" }]), "acme");
     expect(facts[0].state).toBe("interrupted");

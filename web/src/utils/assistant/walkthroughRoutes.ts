@@ -38,12 +38,17 @@ const PAGE_ROUTES: Readonly<Record<ListPage, string>> = {
   functions: "functionList",
 };
 
+// These pages open on one folder, which their URL names.
+const FOLDER_PAGES: ReadonlySet<ListPage> = new Set(["alerts", "dashboards"]);
+
 /** The page that lists everything a listing step showed the first rows of; null for other tools. */
 export function listPageOf(
   tool: string,
   org: string,
+  folder?: string,
 ): { page: ListPage; route: RouteTarget } | null {
   const page = LIST_PAGES[tool.replace(/^o2_/, "")];
   if (!page) return null;
-  return { page, route: { name: PAGE_ROUTES[page], query: { org_identifier: org } } };
+  const query = { org_identifier: org, ...(folder && FOLDER_PAGES.has(page) && { folder }) };
+  return { page, route: { name: PAGE_ROUTES[page], query } };
 }
