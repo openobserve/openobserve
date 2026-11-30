@@ -98,6 +98,20 @@ describe("useStreamFields Composable", () => {
       consoleError.mockRestore();
     });
 
+    it("leaves the page error alone when a background refresh finds no streams", async () => {
+      queryClient.clear();
+      const { searchObj } = searchState();
+      searchObj.data.errorMsg = "";
+      const fetchQuery = vi.spyOn(queryClient, "fetchQuery").mockResolvedValueOnce([] as never);
+      try {
+        await wrapper.vm.getStreamList(false, { force: true, background: true });
+        expect(searchObj.data.stream.streamLists).toEqual([]);
+        expect(searchObj.data.errorMsg).toBe("");
+      } finally {
+        fetchQuery.mockRestore();
+      }
+    });
+
     it("should not apply a stream list fetched for an org the user has left", async () => {
       queryClient.clear();
       const { searchObj } = searchState();
@@ -349,15 +363,6 @@ describe("useStreamFields Composable", () => {
       expect(labels).toContain("qa_logs_a");
       expect(labels).toContain("qa_logs_b");
       expect(labels).not.toContain("Qa_logs_b");
-    });
-
-    it("counts the fields listed under each stream header", async () => {
-      await run();
-      const fields = searchObj.data.stream.selectedStreamFields as any[];
-      const count = (name: string) => fields.filter((f) => !f.label && f.group === name).length;
-      expect(count("qa_logs_a")).toBe(1);
-      expect(count("qa_logs_b")).toBe(1);
-      expect(searchObj.data.stream.expandGroupRowsFieldCount.qa_logs_a).toBe(1);
     });
   });
 

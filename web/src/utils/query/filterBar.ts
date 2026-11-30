@@ -696,11 +696,17 @@ export const nodePath = (root: FilterGroup, id: string, prefix = ""): string | n
   return null;
 };
 
+// A bare `null` reads as a null check, so the text value is quoted on the chip.
+const chipValueText = (value: string): string =>
+  value.toLowerCase() === "null" ? `"${value}"` : value;
+
 /** The value shown on a chip: `a, b` for lists, nothing for null checks; `emptyLabel` stands in for an empty string. */
 export const conditionValueLabel = (condition: FilterCondition, emptyLabel = ""): string =>
   OPERATORS[condition.operator].arity === "none"
     ? ""
-    : condition.values.map((value) => (value === "" ? emptyLabel : value)).join(", ");
+    : condition.values
+        .map((value) => (value === "" ? emptyLabel : chipValueText(value)))
+        .join(", ");
 
 const mixedTypeFields = (schemas: { name?: string; type?: string }[][]): Set<string> => {
   const types = new Map<string, FilterFieldType>();
