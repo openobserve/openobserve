@@ -170,6 +170,7 @@ const createIncident = (overrides: Partial<Incident> = {}): Incident => ({
   org_id: overrides.org_id || "org-1",
   key_type: overrides.key_type || "key-1",
   status: overrides.status || "open",
+  phase: overrides.phase ?? (overrides.status === "resolved" ? "resolved" : "open"),
   severity: overrides.severity || "P1",
   title: overrides.title || "Test Incident",
   group_values: overrides.group_values || { service: "test-service" },

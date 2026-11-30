@@ -336,7 +336,8 @@ defineExpose({ focus: startEdit });
         v-else
         ref="triggerRef"
         type="button"
-        :disabled="isDisabled"
+        :disabled="isDisabled && !focusableUnavailable"
+        :aria-disabled="isDisabled && focusableUnavailable ? true : undefined"
         :aria-label="ariaLabel"
         :data-test="dataTest ? `${dataTest}-trigger` : undefined"
         data-inline-edit-trigger

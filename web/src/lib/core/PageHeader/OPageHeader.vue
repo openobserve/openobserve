@@ -159,7 +159,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
           <!-- A page without a subtitle centres its title lower than one with a subtitle. -->
           <OText
-            v-if="hasSubtitle()"
+            v-if="hasSubtitle() && !separateMobileSubtitle"
             variant="meta"
             as="div"
             class="-mt-0.5 flex h-5 min-w-0 items-center max-md:hidden"
@@ -221,6 +221,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
     </div>
 
+    <OText v-if="separateMobileSubtitle && hasSubtitle()" variant="meta" as="div" class="pb-1.5">
+      <slot name="subtitle">{{ subtitle }}</slot>
+    </OText>
+
     <!-- Row 2: full-width section-tab strip (prototype's two-row header). The
          header draws its own bottom divider (see the border-b on <header> above)
          whenever it has tabs, and OTabs draws its active underline flush at its
@@ -277,6 +281,7 @@ const props = withDefaults(
      *  drop the #title slot (whose only purpose was attaching a test hook). */
     titleDataTest?: string;
     subtitle?: I18nText;
+    subtitleOnMobile?: boolean;
     icon?: IconName;
     /** Overlay/dialog back-pill ("‹ {label}") shown leading, before the icon. */
     back?: BackTarget;
@@ -316,7 +321,6 @@ const SIZE_CLASS = {
   lg: "max-w-5xl",
   xl: "max-w-7xl",
 } as const;
-const ownRow = computed(() => props.tabsBelow || !!props.contentSize);
 // Fixed h-15 so h-full slot content (inline tabs, dividers) spans the row; < lg it may wrap.
 // The @page half repeats the max-lg half against the page container: a wide viewport whose content column is narrow collapses the same way.
 const ROW_CLASS =
@@ -329,6 +333,10 @@ const slots = useSlots();
 const { t } = useI18nTyped();
 const { featureName } = useFeatureNames();
 const { isMobile, lgUp } = useBreakpoint();
+const separateMobileSubtitle = computed(() => props.subtitleOnMobile && isMobile.value);
+const ownRow = computed(
+  () => props.tabsBelow || !!props.contentSize || separateMobileSubtitle.value,
+);
 const { locked, feature: lockedFeature } = useFeatureLock();
 const lockedLabel = computed(() =>
   t("featureLock.headerLocked", {
