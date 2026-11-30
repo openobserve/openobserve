@@ -414,16 +414,25 @@ describe("calculateGridForSubPlot", () => {
       const widthPx = (grid: any) => px(grid.gridArray[0].width, 1060);
       // Five gaps between six cells, spread over sixteen columns.
       expect(widthPx(base) - widthPx(roomy)).toBeCloseTo((10 * 5) / 16, 5);
-      expect(roomy.labelRoomLeft).toBe(10);
-      expect(base.labelRoomLeft).toBeUndefined();
+      expect(roomy.valueLabelRoom).toEqual({
+        firstColumn: 40 + 16,
+        otherColumns: 25,
+      });
+      expect(base.valueLabelRoom).toBeUndefined();
     });
 
     it("caps the label room at half the cell width it would otherwise have", () => {
       const base = getTrellisGrid(1060, 400, 16, 40, 16);
       const roomy = getTrellisGrid(1060, 400, 16, 40, 16, 10, { left: 500 });
       const plainCellPx = px(base.gridArray[0].width, 1060);
-      expect(roomy.labelRoomLeft).toBe(Math.floor(plainCellPx * 0.5));
+      expect(roomy.valueLabelRoom?.otherColumns).toBe(15 + Math.floor(plainCellPx * 0.5));
       expect(px(roomy.gridArray[0].width, 1060)).toBeGreaterThan(plainCellPx * 0.5);
+    });
+
+    it("never narrows the column gap below a set axis width", () => {
+      const roomy = getTrellisGrid(1060, 400, 16, 40, 16, 80, { left: 500 });
+      expect(roomy.valueLabelRoom?.otherColumns).toBe(15 + 80);
+      expect(roomy.valueLabelRoom?.firstColumn).toBe(80 + 16);
     });
 
     it("adds the bottom room between every pair of rows", () => {

@@ -16,7 +16,7 @@
 import { calculateWidthText, calculateDynamicNameGap } from "../../chartDimensionUtils";
 import { formatUnitValue, getUnitValue } from "../../convertDataIntoUnitValue";
 import { formatAxisTickValue } from "../../axisTickFormat";
-import { getTrellisGrid } from "../../calculateGridForSubPlot";
+import { getTrellisGrid, type TrellisGrid } from "../../calculateGridForSubPlot";
 import { breakdownValueLabel } from "../../sqlProcessData";
 import { deepCopy } from "@/utils/zincutils";
 import { chartAxisTextColor } from "@/utils/chartTheme";
@@ -25,9 +25,14 @@ import {
   fitTrellisCellAxis,
   isIndependentTrellisYAxis,
   isTrellisValueAxisEdge,
+  seriesValueExtent,
   trellisCellExtent,
+  trellisCellLabelRoom,
   trellisCellSplitNumber,
   trellisIndependentAxisLabel,
+  trellisTickLabelWidth,
+  type TrellisSeries,
+  type TrellisValueAxis,
 } from "../../trellisValueAxis";
 
 export interface TrellisDeps {
@@ -90,7 +95,7 @@ export function createTrellisHelpers(deps: TrellisDeps) {
    * @param gridData
    */
   const updateYAxisOption = (yAxisNameGap: number, gridData: null | any = null) => {
-    if (isIndependentTrellisYAxis(panelSchema.config)) {
+    if (isIndependentTrellisYAxis(panelSchema.config) && gridData) {
       updateIndependentYAxisOption(yAxisNameGap, gridData);
       return;
     }
@@ -154,9 +159,33 @@ export function createTrellisHelpers(deps: TrellisDeps) {
     });
   };
 
-  const updateIndependentYAxisOption = (yAxisNameGap: number, gridData: any) => {
+  const formatValueTick = (value: number): string =>
+    String(
+      formatAxisTickValue(
+        value,
+        panelSchema.config?.unit,
+        panelSchema.config?.unit_custom,
+        panelSchema.config?.decimals,
+      ),
+    );
+
+  // Cells are measured as the layout below builds them: one per series, or one per breakdown value when grouped.
+  const independentLabelWidth = (groupByYAxis: boolean): number => {
+    const series: (TrellisSeries & { originalSeriesName?: unknown })[] = options.series;
+    const cells = new Map<unknown, TrellisSeries[]>();
+    series.forEach((s, index) => {
+      const key = groupByYAxis ? s.originalSeriesName : index;
+      cells.set(key, [...(cells.get(key) ?? []), s]);
+    });
+    const extents = Array.from(cells.values()).map((cell) => seriesValueExtent(cell));
+    return trellisTickLabelWidth(extents, panelSchema.config, formatValueTick);
+  };
+
+  const updateIndependentYAxisOption = (labelWidth: number, gridData: TrellisGrid) => {
     const panelWidth = chartPanelRef?.value?.offsetWidth ?? 0;
-    options.yAxis.forEach((it: any, index: number) => {
+    const panelHeight = gridData.panelHeight ?? 0;
+    const axes: TrellisValueAxis[] = options.yAxis;
+    axes.forEach((it, index) => {
       fitTrellisCellAxis(
         it,
         panelSchema.config,
@@ -165,33 +194,30 @@ export function createTrellisHelpers(deps: TrellisDeps) {
 
       const cell = gridData.gridArray[index];
       const cellLengthPx = isHorizontalChart
-        ? (parseFloat(cell?.width) * panelWidth) / 100
-        : (parseFloat(cell?.height) * gridData.panelHeight) / 100;
+        ? (parseFloat(cell?.width ?? "0") * panelWidth) / 100
+        : (parseFloat(cell?.height ?? "0") * panelHeight) / 100;
       it.splitNumber = trellisCellSplitNumber(cellLengthPx, isHorizontalChart ? 70 : 30);
 
       it.axisLabel = {
         color: chartAxisTextColor(),
         fontSize: 12,
-        formatter: function (value: any) {
-          return formatAxisTickValue(
-            value,
-            panelSchema.config?.unit,
-            panelSchema.config?.unit_custom,
-            panelSchema.config?.decimals,
-          );
-        },
-        ...trellisIndependentAxisLabel(isHorizontalChart, yAxisNameGap, gridData.labelRoomLeft),
+        formatter: formatValueTick,
+        ...trellisIndependentAxisLabel(
+          isHorizontalChart,
+          labelWidth,
+          trellisCellLabelRoom(gridData, index),
+        ),
       };
 
       // The axis name stays on one edge only, so it does not repeat in every cell.
       const showAxisName = isTrellisValueAxisEdge(
         index,
-        options.yAxis.length,
-        gridData.gridNoOfCol,
+        axes.length,
+        gridData.gridNoOfCol ?? 1,
         isHorizontalChart,
       );
-      it.nameGap = showAxisName ? (isHorizontalChart ? 25 : yAxisNameGap) : 0;
-      it.nameTextStyle.fontSize = 12;
+      it.nameGap = showAxisName ? (isHorizontalChart ? 25 : labelWidth) : 0;
+      it.nameTextStyle = { ...it.nameTextStyle, fontSize: 12 };
       if (!showAxisName) it.name = "";
     });
   };
@@ -278,17 +304,23 @@ export function createTrellisHelpers(deps: TrellisDeps) {
       const group_by_y_axis = panelSchema.config.trellis?.group_by_y_axis;
 
       // Calculate grid layout for trellis charts
-      const cellLabelRoom = !isIndependentTrellisYAxis(panelSchema.config)
+      const independent = isIndependentTrellisYAxis(panelSchema.config);
+      // An independent vertical cell draws its own rounded ticks, which can be wider than the raw data.
+      const valueLabelGap =
+        independent && !isHorizontalChart
+          ? Math.max(yAxisNameGap, independentLabelWidth(Boolean(group_by_y_axis)))
+          : yAxisNameGap;
+      const cellLabelRoom = !independent
         ? {}
         : isHorizontalChart
           ? { bottom: TRELLIS_VALUE_LABEL_ROW_PX }
-          : { left: yAxisNameGap };
+          : { left: valueLabelGap };
 
       const gridData = getTrellisGrid(
         chartPanelRef.value.offsetWidth,
         chartPanelRef.value.offsetHeight,
         group_by_y_axis ? options.series.length / yAxisKeys.length : options.series.length,
-        yAxisNameGap,
+        valueLabelGap,
         customCols,
         panelSchema.config?.axis_width,
         cellLabelRoom,
@@ -386,7 +418,7 @@ export function createTrellisHelpers(deps: TrellisDeps) {
         }
       });
 
-      updateYAxisOption(yAxisNameGap, gridData);
+      updateYAxisOption(valueLabelGap, gridData);
       updateXAxisOption(yAxisNameGap, gridData);
 
       options.legend.show = false;

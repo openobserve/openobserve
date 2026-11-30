@@ -69,12 +69,13 @@ interface TrellisGridCell {
   height: string;
 }
 
-interface TrellisGrid {
+export interface TrellisGrid {
   gridArray: TrellisGridCell[];
   gridNoOfRow?: number;
   gridNoOfCol?: number;
   panelHeight?: number;
-  labelRoomLeft?: number;
+  // Px left of a cell for value labels; set only when per-column label room was asked for.
+  valueLabelRoom?: { firstColumn: number; otherColumns: number };
 }
 
 // it is used to create grid array for trellis chart
@@ -130,10 +131,15 @@ export function getTrellisGrid(
     numCols;
   // Only columns that hold a cell need label room; trailing empty columns of a custom layout do not.
   const usedCols = Math.max(1, Math.min(numCols, numGrids));
-  const labelRoomLeft = Math.max(
-    0,
-    Math.min(cellLabelRoom.left ?? 0, Math.floor(plainCellWidthPx * MAX_LABEL_ROOM_SHARE)),
-  );
+  // A set axis width widens every column gap the same way it widens the first column.
+  const labelRoomLeft =
+    cellLabelRoom.left === undefined
+      ? 0
+      : Math.max(
+          0,
+          axisWidth || 0,
+          Math.min(cellLabelRoom.left, Math.floor(plainCellWidthPx * MAX_LABEL_ROOM_SHARE)),
+        );
   const horizontalGap = SPACING_CONFIG.horizontal + labelRoomLeft;
   const verticalGap = SPACING_CONFIG.vertical + (cellLabelRoom.bottom ?? 0);
 
@@ -198,7 +204,9 @@ export function getTrellisGrid(
     gridNoOfRow: numRows,
     gridNoOfCol: numCols,
     panelHeight: totalChartHeight,
-    ...(labelRoomLeft > 0 ? { labelRoomLeft } : {}),
+    ...(cellLabelRoom.left === undefined
+      ? {}
+      : { valueLabelRoom: { firstColumn: leftPaddingInPx, otherColumns: horizontalGap } }),
   };
 }
 

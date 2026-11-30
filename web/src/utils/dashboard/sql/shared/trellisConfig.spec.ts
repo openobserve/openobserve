@@ -18,7 +18,8 @@ import { createTrellisHelpers } from "@/utils/dashboard/sql/shared/trellisConfig
 import { getTrellisGrid } from "@/utils/dashboard/calculateGridForSubPlot";
 import { NULL_BREAKDOWN_VALUE } from "@/utils/dashboard/sqlProcessData";
 
-vi.mock("@/utils/dashboard/chartDimensionUtils", () => ({
+vi.mock("@/utils/dashboard/chartDimensionUtils", async () => ({
+  ...(await vi.importActual<object>("@/utils/dashboard/chartDimensionUtils")),
   calculateWidthText: vi.fn(() => 60),
   calculateDynamicNameGap: vi.fn(() => 25),
 }));

@@ -22,8 +22,11 @@ import {
   trellisCellExtent,
   trellisCellSplitNumber,
   trellisIndependentAxisLabel,
-  trellisValueLabelWidth,
+  echartsDefaultAxisLabel,
+  trellisCellLabelRoom,
+  trellisTickLabelWidth,
 } from "./trellisValueAxis";
+import { calculateWidthText } from "./chartDimensionUtils";
 
 describe("isIndependentTrellisYAxis", () => {
   it("is true only for the independent mode", () => {
@@ -127,14 +130,47 @@ describe("trellisCellSplitNumber", () => {
   });
 });
 
-describe("trellisValueLabelWidth", () => {
-  it("measures the widest formatted bound and adds the label margin", () => {
-    const narrow = trellisValueLabelWidth([{ min: 0, max: 1 }], (v: number) => String(v));
-    const wide = trellisValueLabelWidth(
-      [{ min: 0, max: 1 }, null, { min: 0, max: 123456 }],
-      (v: number) => String(v),
+describe("trellisTickLabelWidth", () => {
+  const plain = (v: number) => String(v);
+
+  it("measures the rounded ticks the axis draws, not the raw data", () => {
+    // Data peaking at 95 is drawn up to a 100 tick.
+    expect(trellisTickLabelWidth([{ min: 0, max: 95 }], {}, plain)).toBeGreaterThanOrEqual(
+      calculateWidthText("100") + 8,
     );
-    expect(narrow).toBeGreaterThanOrEqual(8);
-    expect(wide).toBeGreaterThan(narrow);
+    expect(trellisTickLabelWidth([null], {}, plain)).toBe(8);
+  });
+
+  it("includes soft and hard bounds the axis will print", () => {
+    const soft = trellisTickLabelWidth([{ min: 0, max: 1 }], { y_axis_max: 123456 }, plain);
+    expect(soft).toBeGreaterThanOrEqual(calculateWidthText("123456") + 8);
+    const hard = trellisTickLabelWidth([{ min: 0, max: 1 }], { y_axis_hard_max: 99999 }, plain);
+    expect(hard).toBeGreaterThanOrEqual(calculateWidthText("99999") + 8);
+  });
+
+  it("measures log ticks as powers of the base", () => {
+    const width = trellisTickLabelWidth([{ min: 3, max: 4000 }], { y_axis_scale: "log" }, plain);
+    expect(width).toBe(calculateWidthText("10000") + 8);
+  });
+});
+
+describe("echartsDefaultAxisLabel", () => {
+  it("groups thousands like ECharts and keeps decimals", () => {
+    expect(echartsDefaultAxisLabel(1400000)).toBe("1,400,000");
+    expect(echartsDefaultAxisLabel(-12345.5)).toBe("-12,345.5");
+    expect(echartsDefaultAxisLabel(950)).toBe("950");
+  });
+});
+
+describe("trellisCellLabelRoom", () => {
+  const grid = {
+    gridArray: [],
+    gridNoOfCol: 3,
+    valueLabelRoom: { firstColumn: 60, otherColumns: 40 },
+  };
+
+  it("gives the first column the panel padding and other columns the gap", () => {
+    expect([0, 1, 2, 3].map((i) => trellisCellLabelRoom(grid, i))).toEqual([60, 40, 40, 60]);
+    expect(trellisCellLabelRoom({ gridArray: [] }, 1)).toBeUndefined();
   });
 });
