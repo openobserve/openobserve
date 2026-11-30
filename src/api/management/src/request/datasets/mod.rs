@@ -531,7 +531,7 @@ pub async fn delete_dataset_item(
         (status = 400, description = "Bad Request", body = ()),
         (status = 404, description = "Not Found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": true})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "update"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "update"}))),
 )]
 pub async fn import_dataset_items(
     Path((org_id, dataset_id)): Path<(String, String)>,

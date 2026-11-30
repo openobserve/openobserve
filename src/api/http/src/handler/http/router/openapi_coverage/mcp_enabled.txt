@@ -230,7 +230,6 @@ all GetTraceDetails
 all GetTraceTimeRange
 all GetUserGroups
 all GetUserRoles
-ent ImportDatasetItems
 all JiraDestinationSetup
 all KeepAlertLease
 all ListAlertAcks
