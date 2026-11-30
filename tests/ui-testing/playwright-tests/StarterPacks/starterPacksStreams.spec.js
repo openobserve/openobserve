@@ -31,7 +31,7 @@ test.describe('Starter Packs · streams', { tag: ['@enterprise', '@starterPacks'
 
   test.beforeAll(async ({ request }) => {
     const probe = await sp.call(request, 'GET', `/api/${process.env.ORGNAME}/starter_packs/catalog`);
-    test.skip(probe.status !== 200, 'Starter Packs catalog unavailable (OSS build)');
+    sp.skipOrFail(test, probe.status !== 200, 'Starter Packs catalog unavailable (OSS build)');
     const tag = sp.runTag();
 
     colonOrg = tracker.org(await sp.createOrg(request, `sp_e2e_stc_${tag}`));

@@ -28,7 +28,7 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
 
   test.beforeAll(async ({ request }) => {
     const probe = await sp.call(request, 'GET', `/api/${process.env.ORGNAME}/starter_packs/catalog`);
-    test.skip(probe.status !== 200, 'Starter Packs catalog unavailable (OSS build)');
+    sp.skipOrFail(test, probe.status !== 200, 'Starter Packs catalog unavailable (OSS build)');
 
     org = tracker.org(await sp.createOrg(request, `sp_e2e_pm_${tag}`));
     const hosts = sp.hostRows();
@@ -66,8 +66,11 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
   });
 
   test('A setup an alerts-only role could not finish stops with its dashboard not made, and an admin can finish it', async ({ browser, request }) => {
+    const refused = await sp.failIfCatalogRefused(test, request, org, users.alertonly);
     const starter = await session(browser, users.alertonly);
-    await starter.packs.openReview(org, 'hosts');
+    await starter.packs.gotoHome(org);
+    await expect(starter.packs.chip, 'the member is offered starter packs').toBeVisible({ timeout: sp.catalogWait(refused, 90_000) });
+    await starter.packs.openReview(org, 'hosts', { navigate: false });
     await starter.packs.submitBtn.click();
     const stopped = await sp.waitForRecord(request, org, 'hosts', 'incomplete', 180_000);
     tracker.fromRecord(org, stopped);
@@ -144,8 +147,11 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
     }
   });
 
-  test('After an admin signs out, the next user in the same browser sees none of their packs or streams', async ({ browser }) => {
+  test('After an admin signs out, the next user in the same browser sees none of their packs or streams', async ({ browser, request }) => {
+    const refused = await sp.failIfCatalogRefused(test, request, org, users.user);
     const { context, page, packs } = await session(browser, users.admin);
+    // Routing turns off the HTTP cache, which would otherwise answer the next user's catalog read with the admin's 5-minute copy.
+    await context.route('**/starter_packs/catalog', (r) => r.continue());
     await packs.gotoHome(org);
     await packs.openPopup();
     await expect(packs.listStreamChips.first()).toBeVisible({ timeout: 30_000 });
@@ -162,7 +168,7 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
     await sp.signIn(page, users.user);
     await packs.gotoHome(org);
     // The banner shows only once Home has answered for this user, so the text check never reads a skeleton.
-    await expect(packs.homeAskAdminBanner).toBeVisible({ timeout: 60_000 });
+    await expect(packs.homeAskAdminBanner).toBeVisible({ timeout: sp.catalogWait(refused, 60_000) });
     await expect(packs.chip).toBeVisible();
     await packs.openPopup();
     await expect(packs.railRows.first()).toBeVisible({ timeout: 30_000 });
@@ -193,17 +199,19 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
     expect(await sp.packRecords(request, org, 'hosts')).toEqual([]);
   });
 
-  test('A member with no permissions is told on Home that they have no access', async ({ browser }) => {
+  test('A member with no permissions is told on Home that they have no access', async ({ browser, request }) => {
+    const refused = await sp.failIfCatalogRefused(test, request, r2Org, users.r2user);
     const user = await session(browser, users.r2user);
     try {
       await user.packs.gotoHome(r2Org);
-      await expect(user.packs.homeAskAdminBanner).toHaveText("You don't have access to starter packs in this org. Ask an admin.", { timeout: 60_000 });
+      await expect(user.packs.homeAskAdminBanner).toHaveText("You don't have access to starter packs in this org. Ask an admin.", { timeout: sp.catalogWait(refused, 60_000) });
     } finally {
       await user.context.close();
     }
   });
 
-  test('A member with no permissions is not offered packs whose match was refused', async ({ browser }) => {
+  test('A member with no permissions is not offered packs whose match was refused', async ({ browser, request }) => {
+    const refused = await sp.failIfCatalogRefused(test, request, r2Org, users.r2user);
     const root = await session(browser);
     await root.packs.gotoHome(r2Org);
     await root.packs.waitForChip();
@@ -213,15 +221,63 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
     const user = await session(browser, users.r2user);
     try {
       await user.packs.gotoHome(r2Org);
-      await user.packs.waitForChip();
+      await expect(user.packs.chip, 'the member is offered starter packs').toBeVisible({ timeout: sp.catalogWait(refused, 90_000) });
       const userCount = await user.packs.chipNumber();
       await user.packs.openPopup();
       const hostsRows = await user.packs.row('hosts').count();
       // useHomePacks.ts saves a 'forbidden' pack among the offered sources the chip counts.
-      test.fail(true, 'o2-enterprise#3718 item 2');
+      test.fail(!refused, 'o2-enterprise#3718 item 2');
       expect({ userCount, hostsRows }).toEqual({ userCount: 1, hostsRows: 0 });
     } finally {
       await user.context.close();
     }
+  });
+
+  test('On the AI Home tab, a member with no permissions is offered no pack to set up', async ({ browser, request }) => {
+    const user = await session(browser, users.r2user);
+    try {
+      sp.skipOrFail(test, !(await user.packs.gotoAiHome(r2Org)), sp.AI_TAB_ABSENT);
+      const refused = await sp.failIfCatalogRefused(test, request, r2Org, users.r2user);
+      if (!refused) {
+        sp.skipOrFail(test, !(await sp.waitForStreamStats(request, r2Org, 'metrics', ['k8s_pod_cpu_usage'])), sp.NO_STREAM_STATS);
+        await user.packs.gotoAiHome(r2Org);
+      }
+      // The chip shows once the catalog and match have answered, so the checks below never read an offer still loading.
+      await expect(user.packs.chip, 'the member is offered starter packs').toBeVisible({ timeout: sp.catalogWait(refused, 90_000) });
+      await expect(user.packs.aiOfferLoading).toHaveCount(0, { timeout: 60_000 });
+      await expect(user.packs.aiReviewCards).toHaveCount(0);
+      await expect(user.packs.aiPackCard('hosts')).toHaveCount(0);
+    } finally {
+      await user.context.close();
+    }
+  });
+
+  test('On the AI Home tab, a Viewer is asked to get an admin rather than offered a Set up that is refused', async ({ browser, request }) => {
+    test.fail(true, 'openobserve/o2-enterprise#3645: a Viewer is offered Set up');
+    const recordsBefore = (await sp.packRecords(request, org, 'hosts')).length;
+    const viewer = await session(browser, users.viewer);
+    const claims = [];
+    viewer.page.on('response', (r) => { if (r.request().method() === 'POST' && /\/kv\/starter_pack\.hosts\./.test(r.url())) claims.push(r.status()); });
+    try {
+      sp.skipOrFail(test, !(await viewer.packs.gotoAiHome(org)), sp.AI_TAB_ABSENT);
+      sp.skipOrFail(test, !(await sp.waitForStreamStats(request, org, 'metrics', ['system_cpu_time'])), sp.NO_STREAM_STATS);
+      await viewer.packs.gotoAiHome(org);
+      const card = viewer.packs.aiPackCard('hosts');
+      const askAdmin = viewer.packs.aiAskAdmin('hosts');
+      await expect(card.or(askAdmin).first()).toBeVisible({ timeout: 60_000 });
+      // Soft, so the no-setup and record checks below still run while the offer is wrong.
+      await expect.soft(askAdmin, 'the Viewer is asked to get an admin').toBeVisible();
+      await expect.soft(card, 'the Viewer is offered no Set up').toHaveCount(0);
+      if (await card.isVisible()) {
+        await card.click();
+        await expect(viewer.packs.submitBtn).toBeEnabled({ timeout: 90_000 });
+        await viewer.packs.submitBtn.click();
+        await expect.soft(viewer.packs.accessNotice).toBeVisible({ timeout: 10_000 });
+      }
+      expect(claims.filter((st) => st < 400), 'setup claims the Viewer made').toEqual([]);
+    } finally {
+      await viewer.context.close();
+    }
+    expect((await sp.packRecords(request, org, 'hosts')).length).toBe(recordsBefore);
   });
 });

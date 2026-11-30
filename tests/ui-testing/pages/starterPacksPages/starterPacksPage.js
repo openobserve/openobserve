@@ -23,6 +23,7 @@ export class StarterPacksPage {
   constructor(page) {
     this.page = page;
     this.chip = page.locator('[data-test="header-starter-packs-btn"]');
+    this.chipCount = this.chip.locator('[data-test="header-starter-packs-count"]');
     this.popup = page.locator('[data-test="starter-pack-popup"]');
     this.popupCloseBtn = page.locator('[data-test="starter-pack-popup-close-btn"]');
     this.primaryBtn = page.locator('[data-test="starter-pack-list-primary-btn"]');
@@ -47,6 +48,9 @@ export class StarterPacksPage {
       .or(this.drawer.getByRole('button', { name: /^(Undo|Remove)\b/i }));
     this.accessNotice = page.locator('[data-test="access-action-error"]');
     this.homeAskAdminBanner = page.locator('[data-test="home-pack-ask-admin"]');
+    this.aiHome = page.locator('[data-test="assistant-home-tab"]');
+    this.aiOfferLoading = this.aiHome.locator('[data-test="assistant-pack-offer-loading"]');
+    this.aiReviewCards = this.aiHome.locator('button[data-test^="assistant-home-pack-"]:not([data-test^="assistant-home-pack-offer"])');
     this.profileIcon = page.locator('[data-test="header-my-account-profile-icon"]');
     this.logoutItem = page.locator('[data-test="menu-link-logout-item"]');
     this.loginForm = page.locator('[data-test="login-user-id-field"], [data-test="login-as-internal-user"]');
@@ -78,20 +82,36 @@ export class StarterPacksPage {
     await this.adaptedQuestion(text).locator('[data-test="starter-pack-adapted-choose-btn"]').click();
   }
 
-  homeUrl(org) {
-    return `${process.env.ZO_BASE_URL.replace(/\/$/, '')}/web/?org_identifier=${org}`;
+  homeUrl(org, tab) {
+    return `${process.env.ZO_BASE_URL.replace(/\/$/, '')}/web/?org_identifier=${org}${tab ? `&tab=${tab}` : ''}`;
   }
 
-  /** Home's Overview tab is what runs the first match, and the chip shows only once one is saved. */
+  /** Opened on Overview by URL, since Home may otherwise land on, or switch an untouched Overview to, the AI tab. */
   async gotoHome(org) {
     const tab = this.page.getByRole('tab', { name: 'Overview' });
     this.watchApiErrors();
-    await this.page.goto(this.homeUrl(org), { waitUntil: 'domcontentloaded' });
+    await this.page.goto(this.homeUrl(org, 'overview'), { waitUntil: 'domcontentloaded' });
     // A slow shared env can leave Home on its skeleton; one reload is the recovery.
     if (!(await tab.waitFor({ state: 'visible', timeout: 90_000 }).then(() => true, () => false))) {
       await this.page.reload({ waitUntil: 'domcontentloaded' });
     }
     await tab.click({ timeout: 90_000 });
+  }
+
+  /** Opens Home's AI tab; false when this build has no usable assistant, so the tab never shows. */
+  async gotoAiHome(org) {
+    this.watchApiErrors();
+    await this.page.goto(this.homeUrl(org, 'ai'), { waitUntil: 'domcontentloaded' });
+    await this.page.locator('[data-test="home-tab-bar"]').waitFor({ state: 'visible', timeout: 90_000 });
+    return this.aiHome.waitFor({ state: 'visible', timeout: 30_000 }).then(() => true, () => false);
+  }
+
+  aiPackCard(packId) {
+    return this.aiHome.locator(`[data-test="assistant-home-pack-${packId}"]`);
+  }
+
+  aiAskAdmin(packId) {
+    return this.aiHome.locator(`[data-test="assistant-pack-offer-ask-admin-${packId}"]`);
   }
 
   /** A notice that lasts only while another run is going, so it is polled for rather than read once. */
@@ -110,9 +130,8 @@ export class StarterPacksPage {
   }
 
   async chipNumber() {
-    const text = await this.chip.innerText();
-    const m = text.match(/(\d+)\s*$/);
-    return m ? Number(m[1]) : null;
+    const text = (await this.chipCount.innerText().catch(() => '')).trim();
+    return /^\d+$/.test(text) ? Number(text) : null;
   }
 
   async openPopup() {

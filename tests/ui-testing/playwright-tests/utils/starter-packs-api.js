@@ -173,6 +173,44 @@ async function waitForStreams(request, org, type, names, timeoutMs = 60_000) {
   throw new Error(`streams ${names} not listed in ${org} (${type}); have ${have.length}`);
 }
 
+// ---------- known defects ----------
+
+const CATALOG_REFUSED_BUG = 'o2-enterprise#3802';
+const AI_TAB_ABSENT = 'Home has no AI tab: /config reports ai_enabled only with O2_AI_ENABLED, an agent target (O2_AGENT_URL or O2_AI_HA_ENABLED) and an AI licence';
+
+/** Skips locally when `missing`, but fails in CI, where a missing precondition means a broken shard. */
+function skipOrFail(test, missing, reason) {
+  if (!missing) return;
+  if (!process.env.CI) return test.skip(true, reason);
+  // An earlier test.fail() would otherwise count this as the expected failure.
+  test.info().expectedStatus = 'passed';
+  throw new Error(reason);
+}
+
+/** Expected failure when role checks refuse `who` the catalog; asked live, since an env without OpenFGA serves it. */
+async function failIfCatalogRefused(test, request, org, who) {
+  const refused = (await call(request, 'GET', `/api/${org}/starter_packs/catalog`, undefined, who)).status === 403;
+  test.fail(refused, CATALOG_REFUSED_BUG);
+  return refused;
+}
+
+/** A refused catalog never brings the UI it drives, so the expected failure is that missing UI, not a long wait. */
+const catalogWait = (refused, timeout) => (refused ? 10_000 : timeout);
+
+/** True once every named stream has stats, which Home's pack offer needs and which the server computes only every ZO_CALCULATE_STATS_INTERVAL. */
+async function waitForStreamStats(request, org, type, names, timeoutMs = 90_000) {
+  const deadline = Date.now() + timeoutMs;
+  do {
+    const r = await call(request, 'GET', `/api/${org}/streams?type=${type}`);
+    const counted = (r.body?.list ?? []).filter((s) => Number(s.stats?.doc_num ?? 0) > 0 || Number(s.stats?.doc_time_max ?? 0) > 0).map((s) => s.name);
+    if (names.every((n) => counted.includes(n))) return true;
+    await new Promise((res) => setTimeout(res, 3000));
+  } while (Date.now() < deadline);
+  return false;
+}
+
+const NO_STREAM_STATS = 'Stream stats not computed yet, so Home offers no packs: lower ZO_CALCULATE_STATS_INTERVAL and ZO_MAX_FILE_RETENTION_TIME';
+
 // ---------- users and roles ----------
 
 // A proxy 502 may hide a create that landed, so a resend's "already exists" counts as done.
@@ -406,9 +444,10 @@ async function disposePack(request, org, packId) {
 module.exports = {
   newSession, signIn, disposeRecord, disposePack, waitForRecord,
   base, MEMBER_PASSWORD, ROOT, runTag, call, createOrg, randomUUID,
-  hostRows, k8sRows, k8sEvents, plainLogs, metric, minuteSteps, ingestMetrics, ingestLogs, waitForStreams,
+  hostRows, k8sRows, k8sEvents, plainLogs, metric, minuteSteps, ingestMetrics, ingestLogs, waitForStreams, waitForStreamStats, NO_STREAM_STATS,
   createUser, createRole,
   recordKey, kvKeys, kvGet, kvPut, kvDelete, packRecords,
   dashboardIdOf, getAlert, getDashboard, getSavedView, listAlerts, listDashboards, itemStatuses,
   makeTracker, trackPackObjects,
+  CATALOG_REFUSED_BUG, AI_TAB_ABSENT, failIfCatalogRefused, catalogWait, skipOrFail,
 };
