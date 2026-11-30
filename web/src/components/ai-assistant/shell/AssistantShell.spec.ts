@@ -377,6 +377,26 @@ describe("AssistantShell states", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("offers the memory panel in the container actions before a chat exists, and in a chat", async () => {
+    const { wrapper, store } = setup({ placement: "docked" });
+    expect(root(wrapper).attributes("data-state")).toBe("empty");
+    expect(wrapper.findAll('[data-test="ai-memory-panel-btn"]')).toHaveLength(1);
+    expect(wrapper.find('[data-test="ai-memory-panel-btn"]').classes()).toEqual(
+      expect.arrayContaining([
+        "max-md:min-h-11",
+        "max-md:min-w-11",
+        "pointer-coarse:min-h-11",
+        "pointer-coarse:min-w-11",
+      ]),
+    );
+    const sid = store.createSession({
+      origin: { entryKind: "header_button", objectKind: "none", container: "docked" },
+    });
+    store.state.sessions[sid].messages.push({ role: "user", content: raw("hi") });
+    await flushPromises();
+    expect(wrapper.findAll('[data-test="ai-memory-panel-btn"]')).toHaveLength(1);
+  });
+
   it("renders the transcript slot once messages exist", async () => {
     const { wrapper, store } = setup();
     const sid = store.createSession({

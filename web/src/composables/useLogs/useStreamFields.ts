@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { inferResultFieldType } from "@/utils/logs/resultFieldType";
 import { CancelledError } from "@tanstack/vue-query";
 import { effectScope, getCurrentScope, nextTick, onScopeDispose, ref, type EffectScope } from "vue";
 import { byString } from "@/utils/json";
@@ -470,9 +471,10 @@ export const useStreamFields = () => {
                 searchObj.data.hasSearchDataTimestampField = true;
               }
               if (!fieldMap.has(key) && key !== "_stream_name") {
+                const resultType = inferResultFieldType(searchObj.data.queryResults.hits, key);
                 fieldMap.set(key, {
                   name: key,
-                  type: "Utf8",
+                  type: resultType,
                   ftsKey: false,
                   group: "",
                   isSchemaField: false,
@@ -480,7 +482,7 @@ export const useStreamFields = () => {
                   // Never interesting: a persisted entry would be re-added on every extract.
                   isInterestingField: false,
                   streams: [],
-                  dataType: "",
+                  dataType: resultType,
                 });
               }
             }
