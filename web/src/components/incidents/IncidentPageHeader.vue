@@ -132,6 +132,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template #actions>
         <slot v-if="!phone && !ownerBelow" name="owner" />
         <slot name="ownership" />
+        <slot name="primary" />
+        <span v-if="phoneAckInMenu" id="incident-phone-take-ownership" class="sr-only">
+          {{ t("alerts.incidents.record.takeOwnershipInMenu") }}
+        </span>
         <ODropdown v-if="incident" align="end">
           <template #trigger>
             <OButton
@@ -144,6 +148,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
           <ODropdownItem v-if="phoneAckInMenu" @select="emit('take-ownership')">
             {{ t("alerts.incidents.owner.takeOwnership") }}
+          </ODropdownItem>
+          <ODropdownItem v-if="canResolve" icon-left="task-alt" @select="emit('resolve')">
+            {{ t("alerts.incidents.resolve.submit") }}
+          </ODropdownItem>
+          <ODropdownItem v-if="canReopen" icon-left="undo" @select="emit('reopen')">
+            {{ t("alerts.incidents.resolve.reopen") }}
           </ODropdownItem>
           <ODropdownItem icon-left="link" @select="copy(windowLocation())">
             {{ t("alerts.incidents.v2.copyLink") }}
@@ -184,8 +194,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           }}</span>
         </OTag>
       </div>
+      <div
+        v-if="staleInFreshness"
+        class="text-badge-warning-soft-text ms-auto flex flex-wrap items-center gap-1 text-xs"
+        data-test="incident-freshness"
+      >
+        <span>{{ staleText }}</span>
+        <OButton variant="link" size="xs" data-respond-retry @click="emit('retry')">
+          {{ t("alerts.incidents.v2.retry") }}
+        </OButton>
+      </div>
       <time
-        v-if="updatedAt !== undefined"
+        v-else-if="!staleInStatus && updatedAt !== undefined"
         class="text-text-secondary ms-auto max-w-full shrink-0 text-end text-xs leading-tight"
         :datetime="new Date(updatedAt).toISOString()"
         :title="utc(updatedAt * 1_000)"
@@ -204,7 +224,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <div
         v-if="statusText"
-        class="text-compact rounded-default flex items-center gap-2 px-2.5 ring-1 ring-inset"
+        class="text-compact rounded-default flex flex-wrap items-center gap-x-2 px-2.5 ring-1 ring-inset"
         :class="[statusClasses, phone ? 'min-h-10' : 'max-incident-wide:min-h-12 min-h-7.5']"
       >
         <OIcon v-if="statusIcon" :name="statusIcon" size="sm" />
@@ -213,6 +233,30 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ statusText }}
           </OButton>
         </RouterLink>
+        <template v-else-if="dataIncomplete">
+          <span>{{ t("alerts.incidents.recovery.dataIncomplete") }}</span>
+          <span v-if="recoveryRunNowHref" aria-hidden="true">{{ raw("·") }}</span>
+          <OButton
+            v-if="recoveryRunNowHref"
+            as="a"
+            :href="recoveryRunNowHref"
+            variant="link"
+            size="xs"
+            class="text-inherit!"
+          >
+            {{ t("alerts.incidents.recovery.runNow") }}
+          </OButton>
+          <span v-if="canEditRecovery" aria-hidden="true">{{ raw("·") }}</span>
+          <OButton
+            v-if="canEditRecovery"
+            variant="link"
+            size="xs"
+            class="text-inherit!"
+            @click="emit('edit-recovery')"
+          >
+            {{ t("alerts.incidents.recovery.editAction") }}
+          </OButton>
+        </template>
         <span v-else>{{ statusText }}</span>
         <OButton
           v-if="staleInStatus"
@@ -290,7 +334,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         }}</span>
       </div>
       <div
-        v-if="staleInFreshness"
+        v-if="staleInFreshness && !phone"
         class="text-badge-warning-soft-text ms-auto flex items-center gap-1 text-xs"
         data-test="incident-freshness"
       >
@@ -374,6 +418,10 @@ const props = defineProps<{
   ownershipNotice?: I18nText;
   offerTakeOver?: boolean;
   phoneAckInMenu?: boolean;
+  canResolve?: boolean;
+  canReopen?: boolean;
+  canEditRecovery?: boolean;
+  recoveryRunNowHref?: string;
 }>();
 
 const emit = defineEmits<{
@@ -387,6 +435,9 @@ const emit = defineEmits<{
   "reset-view": [];
   "take-over": [];
   "take-ownership": [];
+  resolve: [];
+  reopen: [];
+  "edit-recovery": [];
 }>();
 
 const { t } = useI18nTyped();
@@ -438,12 +489,22 @@ const impactLabel = computed(() => {
   const start = incident.impact_start_at ?? incident.first_alert_at;
   const end = impactEnd.value;
   const age = formatIncidentElapsed(((end ?? props.now * 1_000) - start) / 1_000, t);
-  if (phase.value === "resolved") return t("alerts.incidents.v2.lasted", { age });
+  if (phase.value === "resolved") {
+    return incident.customer_impact === "none"
+      ? t("alerts.incidents.record.noCustomerImpact")
+      : t("alerts.incidents.v2.lasted", { age });
+  }
   if (end !== undefined) return t("alerts.incidents.v2.impactEnded", { age, time: clock(end) });
   return t("alerts.incidents.v2.impact", { age });
 });
 const formatMessage = (message: RespondMessage) => formatRespondMessage(t, message, props.timezone);
 const status = computed(() => props.respondLayout?.statusLine);
+const dataIncomplete = computed(
+  () => status.value?.message.key === "alerts.incidents.v2.respond.status.noData",
+);
+const verified = computed(
+  () => status.value?.message.key === "alerts.incidents.v2.respond.status.verified",
+);
 const urgentStatus = computed(() => {
   const notice = status.value;
   return notice?.kind === "relapse" || notice?.kind === "notRecovering" ? notice : undefined;
@@ -458,6 +519,15 @@ const statusText = computed(() => {
   if (urgentStatus.value) return formatMessage(urgentStatus.value.message);
   if (props.ownershipNotice) return "";
   if (staleInStatus.value) return staleText.value;
+  if (dataIncomplete.value) {
+    return [
+      t("alerts.incidents.recovery.dataIncomplete"),
+      props.recoveryRunNowHref && t("alerts.incidents.recovery.runNow"),
+      props.canEditRecovery && t("alerts.incidents.recovery.editAction"),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
   return status.value ? formatMessage(status.value.message) : "";
 });
 const statusTone = computed(() => status.value?.tone ?? "warning");
@@ -469,14 +539,15 @@ const downtime = computed(() => {
   const id = status.value?.downtimeId;
   return id && props.incident ? downtimeLink({ id }, props.incident.org_id) : undefined;
 });
-const statusClasses = computed(
-  () =>
-    ({
-      danger: "bg-badge-error-soft-bg text-badge-error-soft-text ring-badge-error-ol-border/30",
-      warning:
-        "bg-badge-warning-soft-bg text-badge-warning-soft-text ring-badge-warning-ol-border/30",
-      neutral: "bg-surface-subtle text-text-body ring-border-subtle",
-    })[statusTone.value],
+const statusClasses = computed(() =>
+  verified.value
+    ? "bg-badge-success-soft-bg text-badge-success-soft-text ring-border-subtle"
+    : {
+        danger: "bg-badge-error-soft-bg text-badge-error-soft-text ring-badge-error-ol-border/30",
+        warning:
+          "bg-badge-warning-soft-bg text-badge-warning-soft-text ring-badge-warning-ol-border/30",
+        neutral: "bg-surface-subtle text-text-body ring-border-subtle",
+      }[statusTone.value],
 );
 const staleInFreshness = computed(() =>
   Boolean(props.respondLayout?.staleInFreshnessSlot && staleText.value),

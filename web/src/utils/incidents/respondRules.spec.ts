@@ -136,7 +136,7 @@ const ruleCases: [string, () => void][] = [
       expect(rules(withFix).panels).toMatchObject({
         next: {
           state: "line",
-          reason: respondMessage("why.fixAppliedAt", { times: { time: AT - 12 * MINUTE } }),
+          reason: undefined,
         },
         recovery: { state: "expanded" },
       });
@@ -462,7 +462,7 @@ const cropCases: [string, () => void][] = [
       expect(output.reviewOnLoad).toBe(true);
       expect(output.panels.timeline.state).toBe("expanded");
       expect(output.panels.next.state).toBe("line");
-      expect(label(output.panels.next.reason)).toBe("Incident resolved");
+      expect(output.panels.next.reason).toBeUndefined();
     },
   ],
   [
@@ -610,7 +610,7 @@ const cropCases: [string, () => void][] = [
         timeline: { ...withFix.timeline, retractEligible: true, appliedSummary: "Rollback" },
       });
       expect(output.panels.next.state).toBe("line");
-      expect(label(output.panels.next.reason)).toBe("Fix applied 14:06");
+      expect(output.panels.next.reason).toBeUndefined();
       expect(label(output.panels.next.summary)).toBe("Rollback · applied by Priya 14:06");
       expect(label(output.retract?.touchDescription)).toBe("Remove record only");
     },
@@ -738,7 +738,7 @@ describe("Respond layout invariants", () => {
     expect(dynamic.panels.next.state).toBe("line");
     expect(control.panels.next.state).toBe("expanded");
     expect(label(control.panels.next.reason)).toBe("Rollback observed 14:08");
-    expect(control.panels.next.reason).toEqual(dynamic.panels.next.reason);
+    expect(dynamic.panels.next.reason).toBeUndefined();
 
     const arrived = rules(
       {
@@ -779,7 +779,7 @@ describe("Respond layout invariants", () => {
       alerts: "expanded",
     });
     expect(control.panels.similar.reason).toBeUndefined();
-    expect(control.panels.next.reason).toEqual(dynamic.panels.next.reason);
+    expect(dynamic.panels.next.reason).toBeUndefined();
     expect(control).toMatchObject({
       headerChip: dynamic.headerChip,
       statusLine: dynamic.statusLine,

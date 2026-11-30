@@ -255,7 +255,11 @@ describe("IncidentPageHeader", () => {
     try {
       const polite = wrapper.get('[role="status"]');
       const noData = { recovery: "nodata" } as const;
-      await wrapper.setProps({ respondLayout: respond(noData) });
+      await wrapper.setProps({
+        respondLayout: respond(noData),
+        canEditRecovery: true,
+        recoveryRunNowHref: "/logs",
+      });
       expect(polite.text()).toBe("Data incomplete · Run for now · Edit condition");
 
       await wrapper.setProps({ staleAge: "1m", respondLayout: respond(noData, true) });

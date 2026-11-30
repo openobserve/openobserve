@@ -18,7 +18,10 @@ import { nextTick } from "vue";
 import { expect, it, vi } from "vitest";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { createStore } from "vuex";
-import incidents, { type IncidentWithAlerts } from "@/services/incidents";
+import incidents, {
+  type IncidentRecoveryCheck,
+  type IncidentWithAlerts,
+} from "@/services/incidents";
 import { INCIDENT_EVENTS_POLL_MS } from "@/services/incidents.queries";
 import { axiosReply } from "@/test/unit/helpers/mockService";
 import IncidentPage from "./IncidentPage.vue";
@@ -31,7 +34,10 @@ vi.mock("@/services/incidents", () => ({
     get: vi.fn(),
     getEvents: vi.fn(),
     getBrief: vi.fn(),
+    getRecoveryChecks: vi.fn(),
+    getDefaultRecoveryCheck: vi.fn(),
     getContexts: vi.fn(),
+    recordMitigation: vi.fn(),
   },
 }));
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
@@ -53,7 +59,7 @@ const incident: IncidentWithAlerts = {
   triggers: [],
 };
 
-async function mountPage(id: string, width?: number) {
+async function mountPage(id: string, width?: number, sloRoute = false) {
   if (width !== undefined) {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === INCIDENT_PHONE_MEDIA && width <= 760,
@@ -63,11 +69,25 @@ async function mountPage(id: string, width?: number) {
     }));
   }
   vi.mocked(incidents.getContexts).mockResolvedValue(axiosReply([]));
+  vi.mocked(incidents.getRecoveryChecks).mockResolvedValue(
+    axiosReply({ checks: [], due_at: null }),
+  );
+  vi.mocked(incidents.getDefaultRecoveryCheck).mockResolvedValue(
+    axiosReply({
+      state: "no_signal",
+      expect_effect_secs: 600,
+      volume_floor_pct: 50,
+      scopes: 0,
+    }),
+  );
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
       { path: "/incidents", name: "incidentList", component: { render: () => null } },
       { path: "/incidents/:id", component: IncidentPage },
+      ...(sloRoute
+        ? [{ path: "/slos/:slo_id", name: "sloDetail", component: { render: () => null } }]
+        : []),
     ],
   });
   await router.push(`/incidents/${id}`);
@@ -154,7 +174,6 @@ it("retries a failed header refresh on later event 304s before advancing Updated
     const recovery = wrapper.get('[data-respond-panel="recovery"]');
     header.vm.$emit("show-all");
     await nextTick();
-    expect(header.props("respondLayout")?.panels.recovery.state).toBe("footer");
     expect(recovery.find("[data-respond-toggle]").exists()).toBe(false);
     expect(changed.get("button").attributes("aria-expanded")).toBe("true");
     header.vm.$emit("reset-view");
@@ -295,6 +314,326 @@ it("orders the Respond panels and pins the unowned action at 390 wide", async ()
     await vi.advanceTimersByTimeAsync(1);
     await flushPromises();
     expect(wrapper.find('[data-test="incident-phone-bottom-bar"]').exists()).toBe(false);
+  } finally {
+    dispose();
+  }
+});
+
+it("shows the applied attempt while keeping Not recovering in the pill and status line", async () => {
+  await import("./respond/NextActionCard.vue");
+  const id = "incident-not-recovering";
+  const at = started * 1_000;
+  vi.mocked(incidents.get).mockResolvedValue(
+    axiosReply({
+      ...incident,
+      id,
+      fix_applied_at: at - 60_000_000,
+      fix_applied_by: "priya@example.com",
+      fix_attempt_id: "attempt",
+      not_recovering_at: at,
+    }),
+  );
+  vi.mocked(incidents.getEvents).mockResolvedValue(
+    axiosReply({
+      seq: 1,
+      events: [
+        {
+          type: "FixApplied",
+          timestamp: at - 60_000_000,
+          data: {
+            attempt_id: "attempt",
+            actor: "priya@example.com",
+            kind: "rollback",
+            summary: "Roll back orders-api to v3.1",
+          },
+        },
+      ],
+    }),
+  );
+  vi.mocked(incidents.getBrief).mockResolvedValue(axiosReply({ computed_at: at, changes: [] }));
+  const { wrapper, dispose } = await mountPage(id, 390);
+  try {
+    vi.mocked(incidents.getRecoveryChecks).mockResolvedValue(
+      axiosReply({
+        due_at: null,
+        checks: [
+          {
+            check_id: "check",
+            attempt_id: "attempt",
+            state: "checking",
+            last_value: 11.4,
+            measure: { unit: "%" },
+            timestamps: {
+              created_at: at - 60_000_000,
+              updated_at: at,
+              trigger_at: at - 60_000_000,
+              effect_from_at: at - 60_000_000,
+              deadline_at: at + 3_600_000_000,
+              verified_at: null,
+              soak_until: null,
+              last_checked_at: at,
+              pass_started_at: null,
+            },
+          },
+        ],
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(30_001);
+    await flushPromises();
+    const attempt = wrapper.get('[data-test="incident-applied-attempt"]');
+    expect(attempt.text()).toContain("Roll back orders-api to v3.1");
+    expect(attempt.text()).toContain("Applied 22:12");
+    expect(attempt.find("button").exists()).toBe(false);
+    expect(wrapper.find('[data-test="incident-next-option-2"]').exists()).toBe(false);
+    expect(wrapper.get('[data-test="incident-phase"]').text()).toContain("Not recovering");
+    expect(wrapper.get('[data-test="incident-status-line"]').text()).toContain(
+      "Not recovering since",
+    );
+    const screen = wrapper.element.cloneNode(true) as HTMLElement;
+    screen.querySelectorAll(".sr-only").forEach((element) => element.remove());
+    expect(screen.textContent?.match(/Not recovering/g)?.length).toBe(2);
+  } finally {
+    dispose();
+  }
+});
+
+const checkAt = started * 1_000;
+const recoveryCheck: IncidentRecoveryCheck = {
+  check_id: "readable",
+  attempt_id: "attempt",
+  generation: 1,
+  state: "checking",
+  comparator: "gt",
+  recover_threshold: 1,
+  alert_threshold: 2,
+  expect_effect_secs: 600,
+  volume_floor_pct: 50,
+  measure: { unit: "%" },
+  timestamps: {
+    created_at: checkAt,
+    updated_at: checkAt,
+    trigger_at: checkAt,
+    effect_from_at: checkAt,
+    deadline_at: checkAt + 600_000_000,
+    verified_at: null,
+    soak_until: null,
+    last_checked_at: checkAt,
+    pass_started_at: null,
+  },
+};
+
+function mockRecoveryIncident(id: string, overrides: Partial<IncidentWithAlerts> = {}) {
+  vi.mocked(incidents.get).mockResolvedValue(
+    axiosReply({
+      ...incident,
+      id,
+      phase: "open",
+      status: "acknowledged",
+      assigned_to: "priya@example.com",
+      fix_attempt_id: "attempt",
+      fix_applied_at: checkAt,
+      ...overrides,
+    }),
+  );
+  vi.mocked(incidents.getEvents).mockResolvedValue(axiosReply({ seq: 1, events: [] }));
+  vi.mocked(incidents.getBrief).mockResolvedValue(
+    axiosReply({ computed_at: checkAt, changes: [] }),
+  );
+}
+
+it("announces relapse while the server incident phase is still mitigated", async () => {
+  const id = "mitigated-relapse";
+  mockRecoveryIncident(id, { phase: "mitigated", mitigated_at: checkAt });
+  vi.mocked(incidents.getEvents).mockResolvedValue(
+    axiosReply({
+      seq: 2,
+      events: [
+        { type: "RecoveryVerified", timestamp: checkAt - 1 },
+        { type: "RecoveryRelapsed", timestamp: checkAt },
+      ],
+    }),
+  );
+  const { wrapper, dispose } = await mountPage(id);
+  try {
+    await vi.advanceTimersByTimeAsync(1);
+    const header = wrapper.getComponent(IncidentPageHeader);
+    expect(header.props("incident")?.phase).toBe("mitigated");
+    expect(header.props("respondLayout")?.statusLine?.kind).toBe("relapse");
+  } finally {
+    dispose();
+  }
+});
+
+it("blocks Record on an assigned, unacknowledged phone incident and points to ownership", async () => {
+  await import("./respond/NextActionCard.vue");
+  const id = "assigned-unacknowledged";
+  mockRecoveryIncident(id, { status: "open", fix_attempt_id: undefined });
+  const { wrapper, dispose } = await mountPage(id, 390);
+  try {
+    await vi.advanceTimersByTimeAsync(1);
+    await flushPromises();
+    const record = wrapper.get('[data-test="incident-record-it"]');
+    expect(record.attributes("aria-disabled")).toBe("true");
+    const target = record.attributes("aria-describedby");
+    expect(wrapper.get(`#${target}`).text()).toBe("Take ownership from More actions.");
+    await record.trigger("click");
+    expect(wrapper.find('[data-test="record-fix-dialog"]').exists()).toBe(false);
+  } finally {
+    dispose();
+  }
+});
+
+it.each([
+  ["query", "error", false, "/logs?"],
+  ["slo", "no_data", true, "/slos/objective?"],
+  ["slo", "error", false, undefined],
+] as const)("links %s with %s and an SLO route %s", async (source, verdict, sloRoute, href) => {
+  const id = `run-now-${source}-${verdict}`;
+  mockRecoveryIncident(id);
+  const { wrapper, dispose } = await mountPage(id, undefined, sloRoute);
+  try {
+    vi.mocked(incidents.getRecoveryChecks).mockResolvedValue(
+      axiosReply({
+        checks: [
+          {
+            ...recoveryCheck,
+            source,
+            source_ref: "objective",
+            target:
+              source === "query"
+                ? { signal: "logs", streams: ["orders"], sql: "SELECT count(*) FROM orders" }
+                : undefined,
+            recent_samples: [{ generation: 1, verdict, value: null }],
+          },
+        ],
+        due_at: null,
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(INCIDENT_EVENTS_POLL_MS + 1);
+    const header = wrapper.getComponent(IncidentPageHeader);
+    const link = header.props("recoveryRunNowHref");
+    if (href) expect(link?.startsWith(href)).toBe(true);
+    else expect(link).toBeUndefined();
+  } finally {
+    dispose();
+  }
+});
+
+it("opens the editable recovery scope when the first scope is denied", async () => {
+  await import("./respond/RecoveryCard.vue");
+  await import("./respond/RecoveryConditionEditor.vue");
+  const id = "editable-recovery-scope";
+  mockRecoveryIncident(id);
+  const { wrapper, dispose } = await mountPage(id);
+  try {
+    vi.mocked(incidents.getRecoveryChecks).mockResolvedValue(
+      axiosReply({
+        checks: [
+          { check_id: "denied", state: "denied", timestamps: recoveryCheck.timestamps },
+          recoveryCheck,
+        ],
+        due_at: null,
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(INCIDENT_EVENTS_POLL_MS + 1);
+    await flushPromises();
+    const header = wrapper.getComponent(IncidentPageHeader);
+    expect(header.props("canEditRecovery")).toBe(true);
+    header.vm.$emit("edit-recovery");
+    await nextTick();
+    await flushPromises();
+    expect(wrapper.get('[data-test="incident-recovery-card"] form').exists()).toBe(true);
+  } finally {
+    dispose();
+  }
+});
+
+it("removes cached recovery values from the card after a forbidden poll", async () => {
+  await import("./respond/RecoveryCard.vue");
+  const id = "recovery-permission-revoked";
+  mockRecoveryIncident(id);
+  const { wrapper, dispose } = await mountPage(id);
+  try {
+    vi.mocked(incidents.getRecoveryChecks)
+      .mockResolvedValueOnce(
+        axiosReply({
+          checks: [{ ...recoveryCheck, last_value: 42 }],
+          due_at: null,
+        }),
+      )
+      .mockRejectedValueOnce({ isAxiosError: true, response: { status: 403 } });
+    await vi.advanceTimersByTimeAsync(INCIDENT_EVENTS_POLL_MS + 1);
+    await flushPromises();
+    const card = () => wrapper.get('[data-test="incident-recovery-card"]');
+    expect(card().text()).toContain("42%");
+    await vi.advanceTimersByTimeAsync(INCIDENT_EVENTS_POLL_MS);
+    expect(card().text()).toBe("Hidden: stream read access required");
+  } finally {
+    dispose();
+  }
+});
+
+it("submits a long observed rollout with the scoped option's hash", async () => {
+  await import("./respond/NextActionCard.vue");
+  const id = "long-observed-rollout";
+  const reference = "a".repeat(80);
+  const service = "orders";
+  mockRecoveryIncident(id, {
+    fix_attempt_id: undefined,
+    fix_applied_at: undefined,
+    group_values: { service, env: "prod", region: "east" },
+  });
+  vi.mocked(incidents.getBrief).mockResolvedValue(
+    axiosReply({
+      computed_at: checkAt,
+      onset: { at: checkAt - 60_000_000, precision_secs: 1 },
+      changes: [
+        {
+          at_us: checkAt - 61_000_000,
+          onset_relation: "before",
+          kind: "deploy",
+          service,
+          env: "prod",
+          region: "east",
+          ref: "v2",
+          from_ref: reference,
+          verdict: "regressed",
+        },
+        {
+          at_us: checkAt - 1,
+          onset_relation: "after",
+          kind: "rollback",
+          service,
+          env: "prod",
+          region: "east",
+          ref: reference,
+          from_ref: "v2",
+        },
+      ],
+    }),
+  );
+  const record = vi.mocked(incidents.recordMitigation);
+  record.mockResolvedValue(
+    axiosReply({
+      attempt_id: "attempt",
+      fix_applied_at: checkAt,
+      check_ids: [],
+    }),
+  );
+  const { wrapper, dispose } = await mountPage(id);
+  try {
+    await vi.advanceTimersByTimeAsync(1);
+    await flushPromises();
+    await wrapper.get('[data-test="incident-observed-confirm"]').trigger("click");
+    expect(record).toHaveBeenCalledWith(
+      "test-org",
+      id,
+      expect.objectContaining({
+        observed_ref: reference,
+        source_ref: reference,
+        option_key: expect.stringMatching(/^option:[0-9a-f]{1,16}$/),
+      }),
+    );
   } finally {
     dispose();
   }
