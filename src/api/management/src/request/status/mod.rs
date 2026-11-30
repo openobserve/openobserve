@@ -296,6 +296,7 @@ struct ConfigResponse<'a> {
     fleet_enabled: bool,
     alert_calibration_enabled: bool,
     autoresolve_enabled: bool,
+    incidents_v2_enabled: bool,
     service_streams_enabled: bool,
     model_pricing_enabled: bool,
     online_evals_enabled: bool,
@@ -862,6 +863,7 @@ pub async fn zo_config(
         fleet_enabled,
         alert_calibration_enabled,
         autoresolve_enabled,
+        incidents_v2_enabled: common::meta::incidents_v2::incidents_v2_enabled(),
         service_streams_enabled,
         model_pricing_enabled: cfg.common.model_pricing_enabled,
         online_evals_enabled,
@@ -3484,6 +3486,25 @@ mod tests {
                 && o2cfg.incidents.rca_enabled
                 && openobserve_core::alerts::incidents::rca_agent_available()
         );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_zo_config_serves_the_incidents_v2_switch() {
+        use o2_enterprise::enterprise::common::config::{get_config, with_incidents_v2};
+        let on = with_incidents_v2(true, zo_config_json()).await;
+        assert_eq!(
+            on["incidents_v2_enabled"],
+            !get_config().super_cluster.enabled
+        );
+        let off = with_incidents_v2(false, zo_config_json()).await;
+        assert_eq!(off["incidents_v2_enabled"], false);
+    }
+
+    #[cfg(not(feature = "enterprise"))]
+    #[tokio::test]
+    async fn test_zo_config_serves_incidents_v2_off_in_oss() {
+        assert_eq!(zo_config_json().await["incidents_v2_enabled"], false);
     }
 
     #[cfg(feature = "enterprise")]
