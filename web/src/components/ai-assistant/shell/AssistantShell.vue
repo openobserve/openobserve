@@ -259,280 +259,293 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
       </template>
     </AssistantHistoryList>
-    <div
-      v-show="!chatsOpen"
-      :class="[
-        'min-h-0 max-md:min-h-20',
-        centered ? 'flex-1 md:mt-auto md:flex-initial' : 'flex-1',
-        readingWidth,
-        state === 'conversation' ? 'flex flex-col overflow-hidden' : 'overflow-y-auto',
-      ]"
-      data-test="assistant-shell-body"
-      :data-centered="centered ? '' : undefined"
-    >
-      <AssistantForkSource
-        v-if="activeSid && (state === 'empty' || state === 'conversation')"
-        :key="activeSid"
-        :sid="activeSid"
-      />
-      <AssistantGateState
-        v-if="state === 'gate'"
-        :reason="gateReason"
-        size="inline"
-        :is-admin="capability.isAdmin"
-        :context="{ org, feature: 'chat' }"
-        :focus-on-mount="openedByUser"
-        @action="onGateAction"
-      />
-      <div
-        v-else-if="state === 'loading'"
-        class="flex flex-col gap-3 p-4"
-        data-test="assistant-shell-loading"
-      >
-        <span class="sr-only">{{ t("assistant.shell.loadingChat") }}</span>
-        <OSkeleton
-          v-for="width in LOADING_BARS"
-          :key="width"
-          type="text"
-          :class="['h-3', width]"
-          data-test="assistant-shell-loading-bar"
-        />
-      </div>
-      <OEmptyState
-        v-else-if="state === 'not_found' || state === 'deleted_elsewhere'"
-        size="block"
-        :backdrop="false"
-        :title="
-          state === 'not_found'
-            ? t('assistant.shell.notFound')
-            : deletedHere === 'tab'
-              ? t('assistant.shell.deletedInAnotherTab')
-              : t('assistant.shell.deletedElsewhere')
-        "
-        :action-label="t('assistant.shell.newChat')"
-        :data-test="state === 'not_found' ? 'assistant-shell-not-found' : 'assistant-shell-deleted'"
-        @action="newChat"
-      >
-        <template #illustration>
-          <AssistantMark size="lg" muted />
-        </template>
-      </OEmptyState>
-      <div
-        v-else-if="state === 'unavailable'"
-        class="px-3 pt-2"
-        data-test="assistant-shell-unavailable"
-      >
-        <AssistantErrorRow
-          :message="
-            loadTriedAt
-              ? t('assistant.shell.loadFailedAgain', { time: formatOrgTime(loadTriedAt) })
-              : t('assistant.shell.loadFailed')
-          "
-          retryable
-          :retry-label="t('common.retry')"
-          data-test="assistant-shell-unavailable-row"
-          @retry="retryHistory"
-        />
-      </div>
-      <AssistantWelcome
-        v-else-if="state === 'empty' && welcome"
-        :variant="density === 'roomy' ? 'roomy' : 'compact'"
-        :scope="welcome.scope.value"
-        :starters="welcomeStarters"
-        :loading="welcome.loading.value"
-        :container="container"
-        :sid="activeSid"
-        :opening="opening"
-        @select-starter="onStarter"
-        @open-chat="onOpenChat"
-      >
-        <template v-if="packsOffered" #before-starters>
-          <StarterPackCatalogGate :org="org">
-            <StarterPackOffer
-              :key="org"
-              :org="org"
-              variant="compact"
-              @digest="(text) => (packDigest = text)"
+    <div v-show="!chatsOpen" class="relative flex min-h-0 flex-1" data-test="assistant-shell-main">
+      <div ref="paneCovers" class="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div
+          v-show="!chatsOpen"
+          :class="[
+            'min-h-0 max-md:min-h-20',
+            centered ? 'flex-1 md:mt-auto md:flex-initial' : 'flex-1',
+            readingWidth,
+            state === 'conversation' ? 'flex flex-col overflow-hidden' : 'overflow-y-auto',
+          ]"
+          data-test="assistant-shell-body"
+          :data-centered="centered ? '' : undefined"
+        >
+          <AssistantForkSource
+            v-if="activeSid && (state === 'empty' || state === 'conversation')"
+            :key="activeSid"
+            :sid="activeSid"
+          />
+          <AssistantGateState
+            v-if="state === 'gate'"
+            :reason="gateReason"
+            size="inline"
+            :is-admin="capability.isAdmin"
+            :context="{ org, feature: 'chat' }"
+            :focus-on-mount="openedByUser"
+            @action="onGateAction"
+          />
+          <div
+            v-else-if="state === 'loading'"
+            class="flex flex-col gap-3 p-4"
+            data-test="assistant-shell-loading"
+          >
+            <span class="sr-only">{{ t("assistant.shell.loadingChat") }}</span>
+            <OSkeleton
+              v-for="width in LOADING_BARS"
+              :key="width"
+              type="text"
+              :class="['h-3', width]"
+              data-test="assistant-shell-loading-bar"
             />
-          </StarterPackCatalogGate>
-        </template>
-      </AssistantWelcome>
-      <slot v-else-if="state === 'conversation'" name="transcript">
-        <AssistantTranscript
-          ref="transcript"
-          :sid="activeSid ?? undefined"
-          :density="density"
-          @outcome-shown="onOutcomeShown"
-        >
-          <template #cards>
-            <slot name="cards">
-              <div
-                v-if="decisions"
-                class="flex min-w-0 flex-col gap-2"
-                data-test="assistant-decisions"
-              >
-                <AssistantActionTimeline
-                  v-if="decisions.ledger.length || decisions.unreviewed.length"
-                  :entries="decisions.ledger"
-                  :unreviewed="decisions.unreviewed"
-                  :sid="decisions.sid"
-                />
-                <AssistantApprovalCard
-                  v-if="approvalCard"
-                  :key="approvalCard.id"
-                  :card="approvalCard"
-                  :org="decisions.org"
-                  :org-name="orgNameOf(decisions.org)"
-                  :multi-org="(vuex.state.organizations?.length ?? 0) > 1"
-                  :sending="approvalSending"
-                  :extendable="capability.approvalExtend === true"
-                  :gated="capability.approvalExtendBudgets !== true"
-                  @decide="onDecide"
-                  @reply="onReply"
-                  @extend="onExtend"
-                  @announce="(text) => region?.announce(text)"
-                />
-                <AssistantApprovalResult
-                  v-else-if="approvalElsewhere"
-                  state="waiting_elsewhere"
-                  :sid="decisions.sid"
-                  @stop="stopElsewhere"
-                />
-                <O2AIPaidUsageConsent v-if="showConsent" />
-              </div>
-            </slot>
-          </template>
-        </AssistantTranscript>
-      </slot>
-    </div>
-
-    <div
-      v-if="state !== 'gate' && !isTerminalBody"
-      v-show="!chatsOpen"
-      ref="lower"
-      :class="[
-        'flex shrink-0 flex-col max-md:min-h-0 max-md:shrink max-md:overflow-y-auto',
-        centered && 'md:mb-auto md:pb-[8vh]',
-        readingWidth,
-      ]"
-      data-test="assistant-shell-lower"
-    >
-      <div
-        v-if="elsewhere"
-        class="border-border-default flex min-w-0 shrink-0 flex-col gap-1 border-t px-3 py-1"
-        data-test="assistant-shell-elsewhere"
-      >
-        <div class="flex min-w-0 flex-wrap items-center gap-2">
-          <OText
-            variant="meta"
-            as="p"
-            class="min-w-0 flex-1"
-            data-test="assistant-shell-elsewhere-status"
+          </div>
+          <OEmptyState
+            v-else-if="state === 'not_found' || state === 'deleted_elsewhere'"
+            size="block"
+            :backdrop="false"
+            :title="
+              state === 'not_found'
+                ? t('assistant.shell.notFound')
+                : deletedHere === 'tab'
+                  ? t('assistant.shell.deletedInAnotherTab')
+                  : t('assistant.shell.deletedElsewhere')
+            "
+            :action-label="t('assistant.shell.newChat')"
+            :data-test="
+              state === 'not_found' ? 'assistant-shell-not-found' : 'assistant-shell-deleted'
+            "
+            @action="newChat"
           >
-            {{ elsewhere.line }}
-          </OText>
-          <OButton
-            v-if="elsewhere.stalled"
-            variant="ghost"
-            size="sm"
-            class="shrink-0 max-md:min-h-11 pointer-coarse:min-h-11"
-            data-test="assistant-shell-elsewhere-refresh"
-            @click="refreshElsewhere"
+            <template #illustration>
+              <AssistantMark size="lg" muted />
+            </template>
+          </OEmptyState>
+          <div
+            v-else-if="state === 'unavailable'"
+            class="px-3 pt-2"
+            data-test="assistant-shell-unavailable"
           >
-            {{ t("assistant.shell.refresh") }}
-          </OButton>
-          <OButton
-            variant="outline"
-            size="sm"
-            :icon-left="assistantGlyph.stop"
-            class="shrink-0 max-md:min-h-11 pointer-coarse:min-h-11"
-            data-test="assistant-shell-elsewhere-stop"
-            @click="stopElsewhere"
+            <AssistantErrorRow
+              :message="
+                loadTriedAt
+                  ? t('assistant.shell.loadFailedAgain', { time: formatOrgTime(loadTriedAt) })
+                  : t('assistant.shell.loadFailed')
+              "
+              retryable
+              :retry-label="t('common.retry')"
+              data-test="assistant-shell-unavailable-row"
+              @retry="retryHistory"
+            />
+          </div>
+          <AssistantWelcome
+            v-else-if="state === 'empty' && welcome"
+            :variant="density === 'roomy' ? 'roomy' : 'compact'"
+            :scope="welcome.scope.value"
+            :starters="welcomeStarters"
+            :loading="welcome.loading.value"
+            :container="container"
+            :sid="activeSid"
+            :opening="opening"
+            @select-starter="onStarter"
+            @open-chat="onOpenChat"
           >
-            {{ t("assistant.shell.stop") }}
-          </OButton>
+            <template v-if="packsOffered" #before-starters>
+              <StarterPackCatalogGate :org="org">
+                <StarterPackOffer
+                  :key="org"
+                  :org="org"
+                  variant="compact"
+                  @digest="(text) => (packDigest = text)"
+                />
+              </StarterPackCatalogGate>
+            </template>
+          </AssistantWelcome>
+          <slot v-else-if="state === 'conversation'" name="transcript">
+            <AssistantTranscript
+              ref="transcript"
+              :sid="activeSid ?? undefined"
+              :density="density"
+              @outcome-shown="onOutcomeShown"
+            >
+              <template #cards>
+                <slot name="cards">
+                  <div
+                    v-if="decisions"
+                    class="flex min-w-0 flex-col gap-2"
+                    data-test="assistant-decisions"
+                  >
+                    <AssistantActionTimeline
+                      v-if="decisions.ledger.length || decisions.unreviewed.length"
+                      :entries="decisions.ledger"
+                      :unreviewed="decisions.unreviewed"
+                      :sid="decisions.sid"
+                    />
+                    <AssistantApprovalCard
+                      v-if="approvalCard"
+                      :key="approvalCard.id"
+                      :card="approvalCard"
+                      :org="decisions.org"
+                      :org-name="orgNameOf(decisions.org)"
+                      :multi-org="(vuex.state.organizations?.length ?? 0) > 1"
+                      :sending="approvalSending"
+                      :extendable="capability.approvalExtend === true"
+                      :gated="capability.approvalExtendBudgets !== true"
+                      @decide="onDecide"
+                      @reply="onReply"
+                      @extend="onExtend"
+                      @announce="(text) => region?.announce(text)"
+                    />
+                    <AssistantApprovalResult
+                      v-else-if="approvalElsewhere"
+                      state="waiting_elsewhere"
+                      :sid="decisions.sid"
+                      @stop="stopElsewhere"
+                    />
+                    <O2AIPaidUsageConsent v-if="showConsent" />
+                  </div>
+                </slot>
+              </template>
+            </AssistantTranscript>
+          </slot>
         </div>
-        <OText
-          v-if="elsewhere.approval"
-          variant="meta"
-          as="p"
-          data-test="assistant-shell-elsewhere-approval"
+
+        <div
+          v-if="state !== 'gate' && !isTerminalBody"
+          v-show="!chatsOpen"
+          ref="lower"
+          :class="[
+            'flex shrink-0 flex-col max-md:min-h-0 max-md:shrink max-md:overflow-y-auto',
+            centered && 'md:mb-auto md:pb-[8vh]',
+            readingWidth,
+          ]"
+          data-test="assistant-shell-lower"
         >
-          {{ t("assistant.shell.approvalNotAnswerableHere") }}
-        </OText>
+          <div
+            v-if="elsewhere"
+            class="border-border-default flex min-w-0 shrink-0 flex-col gap-1 border-t px-3 py-1"
+            data-test="assistant-shell-elsewhere"
+          >
+            <div class="flex min-w-0 flex-wrap items-center gap-2">
+              <OText
+                variant="meta"
+                as="p"
+                class="min-w-0 flex-1"
+                data-test="assistant-shell-elsewhere-status"
+              >
+                {{ elsewhere.line }}
+              </OText>
+              <OButton
+                v-if="elsewhere.stalled"
+                variant="ghost"
+                size="sm"
+                class="shrink-0 max-md:min-h-11 pointer-coarse:min-h-11"
+                data-test="assistant-shell-elsewhere-refresh"
+                @click="refreshElsewhere"
+              >
+                {{ t("assistant.shell.refresh") }}
+              </OButton>
+              <OButton
+                variant="outline"
+                size="sm"
+                :icon-left="assistantGlyph.stop"
+                class="shrink-0 max-md:min-h-11 pointer-coarse:min-h-11"
+                data-test="assistant-shell-elsewhere-stop"
+                @click="stopElsewhere"
+              >
+                {{ t("assistant.shell.stop") }}
+              </OButton>
+            </div>
+            <OText
+              v-if="elsewhere.approval"
+              variant="meta"
+              as="p"
+              data-test="assistant-shell-elsewhere-approval"
+            >
+              {{ t("assistant.shell.approvalNotAnswerableHere") }}
+            </OText>
+          </div>
+          <!-- A refusal stored nothing, so it sits above the composer that holds the restored prompt (`30` §4.2) -->
+          <div v-if="refusalRow" class="shrink-0 px-3 pt-1.5">
+            <AssistantTurnOutcome
+              kind="refused"
+              :error="refusalRow"
+              :role="capability.isAdmin ? 'admin' : 'member'"
+              :retry-snapshot-available="!!activeSid && store.canRetry(activeSid)"
+              :at="refusalAt"
+              :org="org"
+              :sid="activeSid ?? undefined"
+              :online="online"
+              :persistence="capability.persistence"
+              :signed-in="signedIn"
+              :popup-blocked="popupBlocked"
+              :credits="metered ? credits.refusal.value : undefined"
+              @action="(action) => onOutcomeAction(activeSid!, action, refusalRecord!)"
+              @open-here="openSignInHere"
+              @retry-ready="onRetryReady"
+            />
+          </div>
+          <p
+            v-if="unknownNotice"
+            class="text-text-secondary shrink-0 px-3 pb-1 text-xs"
+            data-test="assistant-gate-unknown-notice"
+          >
+            {{ t("assistant.gate.noPermission.unknownNotice", { product }) }}
+          </p>
+          <!-- With B-06 reporting down, the gate replaces the composer -->
+          <AssistantGateState
+            v-if="composerLocked"
+            reason="unhealthy"
+            size="inline"
+            :is-admin="capability.isAdmin"
+            :context="{ org }"
+          />
+          <slot v-else-if="!readOnlyHistory" name="composer">
+            <AssistantComposer
+              ref="composer"
+              :sid="activeSid"
+              :host="host"
+              :opening="opening"
+              :visible="visible"
+              :access-lost="accessLost"
+              :approval-elsewhere="approvalElsewhere || !!history.elsewhere(activeSid)?.approval"
+              :cooldown-reason="
+                turnLock
+                  ? t(turnLockKey(turnLock))
+                  : session?.record.historyUnavailable
+                    ? t('assistant.thread.loadToContinue')
+                    : coolingDown
+                      ? t('assistant.composer.rateLimited')
+                      : undefined
+              "
+              :low-credits="lowCredits"
+              :send-chips="digestSendChips"
+              @remove-send-chip="dismissDigest(digestKey)"
+              @send-chips-withdrawn="onDigestWithdrawn"
+              @show-running="openChats"
+              @low-credits="onLowCredits"
+            >
+              <template #chips>
+                <slot name="tray">
+                  <AssistantContextTray :sid="activeSid" />
+                </slot>
+              </template>
+            </AssistantComposer>
+          </slot>
+          <AssistantNewChatBelow
+            v-if="belowShown"
+            class="px-3 pt-5"
+            @ask="onAskStarter"
+            @open-chat="(sid) => onOpenChat({ sid })"
+            @view-all="viewAllOpen = true"
+          />
+        </div>
       </div>
-      <!-- A refusal stored nothing, so it sits above the composer that holds the restored prompt (`30` §4.2) -->
-      <div v-if="refusalRow" class="shrink-0 px-3 pt-1.5">
-        <AssistantTurnOutcome
-          kind="refused"
-          :error="refusalRow"
-          :role="capability.isAdmin ? 'admin' : 'member'"
-          :retry-snapshot-available="!!activeSid && store.canRetry(activeSid)"
-          :at="refusalAt"
-          :org="org"
-          :sid="activeSid ?? undefined"
-          :online="online"
-          :persistence="capability.persistence"
-          :signed-in="signedIn"
-          :popup-blocked="popupBlocked"
-          :credits="metered ? credits.refusal.value : undefined"
-          @action="(action) => onOutcomeAction(activeSid!, action, refusalRecord!)"
-          @open-here="openSignInHere"
-          @retry-ready="onRetryReady"
-        />
-      </div>
-      <p
-        v-if="unknownNotice"
-        class="text-text-secondary shrink-0 px-3 pb-1 text-xs"
-        data-test="assistant-gate-unknown-notice"
-      >
-        {{ t("assistant.gate.noPermission.unknownNotice", { product }) }}
-      </p>
-      <!-- With B-06 reporting down, the gate replaces the composer -->
-      <AssistantGateState
-        v-if="composerLocked"
-        reason="unhealthy"
-        size="inline"
-        :is-admin="capability.isAdmin"
-        :context="{ org }"
-      />
-      <slot v-else name="composer">
-        <AssistantComposer
-          ref="composer"
-          :sid="activeSid"
-          :host="host"
-          :opening="opening"
-          :visible="visible"
-          :access-lost="accessLost"
-          :cooldown-reason="
-            turnLock
-              ? t(turnLockKey(turnLock))
-              : session?.record.historyUnavailable
-                ? t('assistant.thread.loadToContinue')
-                : coolingDown
-                  ? t('assistant.composer.rateLimited')
-                  : undefined
-          "
-          :low-credits="lowCredits"
-          :send-chips="digestSendChips"
-          @remove-send-chip="dismissDigest(digestKey)"
-          @send-chips-withdrawn="onDigestWithdrawn"
-          @show-running="openChats"
-          @low-credits="onLowCredits"
-        >
-          <template #chips>
-            <slot name="tray">
-              <AssistantContextTray :sid="activeSid" />
-            </slot>
-          </template>
-        </AssistantComposer>
-      </slot>
-      <AssistantNewChatBelow
-        v-if="belowShown"
-        class="px-3 pt-5"
-        @ask="onAskStarter"
-        @open-chat="(sid) => onOpenChat({ sid })"
-        @view-all="viewAllOpen = true"
+      <AssistantWalkthroughPane
+        v-if="walkthrough?.entry.value && state === 'conversation'"
+        :entry="walkthrough.entry.value"
+        :covers="paneCovers"
+        @close="walkthrough.close()"
       />
     </div>
 
@@ -676,6 +689,7 @@ import { chatStatusWord } from "@/components/ai-assistant/history/chatStatus";
 import AiMemoryPanel from "@/components/ai_memory/AiMemoryPanel.vue";
 import AssistantForkSource from "@/components/ai-assistant/thread/AssistantForkSource.vue";
 import AssistantTranscript from "@/components/ai-assistant/transcript/AssistantTranscript.vue";
+import AssistantWalkthroughPane from "@/components/ai-assistant/evidence/AssistantWalkthroughPane.vue";
 import AssistantTurnOutcome, {
   outcomeActionLabel,
   outcomeActionOf,
@@ -697,6 +711,7 @@ import { STARTER_PACKS_ENABLED } from "@/constants/starterPacks";
 import {
   approvalOutcomeOf,
   assistantApprovals,
+  createWalkthroughHost,
   orgDisplayName,
   isRunning,
   MAX_CHIP_BYTES,
@@ -731,6 +746,7 @@ import {
   assistantEvidenceHostKey,
   assistantSessionSourceKey,
   assistantTranscriptHostKey,
+  assistantWalkthroughKey,
   pushFromThread,
   recordedLedger,
   homeQueryFrom,
@@ -830,10 +846,18 @@ const hasContent = computed(
   () => !!session.value?.messages.length || !!session.value?.composer.text.trim(),
 );
 const accessLost = computed(() => capability.gate.value === "no_permission" && hasContent.value);
+const historyOnly = computed(
+  () => capability.gate.value === "no_permission" && capability.value.canReadHistory === true,
+);
+// A role that may only read its chats gets no composer; a typed draft keeps it, as access loss does.
+const readOnlyHistory = computed(() => historyOnly.value && !session.value?.composer.text.trim());
 
 const state = computed<ShellState>(() => {
   const gate = capability.gate.value;
-  if (gate === "off_for_org" || (gate === "no_permission" && !hasContent.value)) return "gate";
+  // A read-only role still opens a chat of its own; with none open it sees the gate.
+  const reading = historyOnly.value && !!activeSid.value;
+  if (gate === "off_for_org" || (gate === "no_permission" && !hasContent.value && !reading))
+    return "gate";
   const routed = routeContext?.state.value ?? "idle";
   if (routed === "loading") return "loading";
   if (routed === "not_found") return "not_found";
@@ -1162,6 +1186,17 @@ const evidenceHost: AssistantEvidenceHost = {
   host: () => (props.placement === "docked" ? (props.host ?? null) : null),
 };
 provide(assistantEvidenceHostKey, evidenceHost);
+
+// Only the full page has room for the pane; side and floating keep the trail under the answer (D5).
+const walkthrough =
+  props.placement === "full"
+    ? createWalkthroughHost({
+        sid: () => activeSid.value,
+        userOrgKey: () => store.state.userOrgKey,
+      })
+    : null;
+if (walkthrough) provide(assistantWalkthroughKey, walkthrough);
+const paneCovers = ref<HTMLElement | null>(null);
 
 const role = computed(() => (capability.value.isAdmin ? "admin" : "member"));
 

@@ -369,6 +369,16 @@ describe("generateNavigationFromToolResult", () => {
     expect(generateNavigationFromToolResult("Search", null, {}, t)).toBeNull();
   });
 
+  it("keeps an alert's folder when the result names it only by folder_id", () => {
+    const action = generateNavigationFromToolResult(
+      "GetAlert",
+      { alert_id: "a1" },
+      { name: "checkout-5xx", folder_id: "payments" },
+      t,
+    )!;
+    expect(action.target).toEqual({ alert_id: "a1", name: "checkout-5xx", folder: "payments" });
+  });
+
   it("builds a load_query action from a search tool", () => {
     const action = generateNavigationFromToolResult("Search", searchArgs(), {}, t)!;
     expect(action.action).toBe("load_query");

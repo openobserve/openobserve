@@ -52,7 +52,8 @@ export interface ContentBlock {
     | "approval_result"
     | "plan"
     | "policy"
-    | "consent_note";
+    | "consent_note"
+    | "steer";
   // For tool_call type:
   tool?: string;
   message?: I18nText;

@@ -55,6 +55,7 @@ export type {
 export type { ElsewhereView } from "./historyElsewhere";
 export { LOCAL_CAP } from "./historyDb";
 export { useChatExport } from "./useChatExport";
+export { handoffSummary, type HandoffSummary } from "./handoffSummary";
 export {
   HOLD_MS,
   assistantFocusCard,
@@ -157,7 +158,7 @@ export {
   setLauncherDismissed,
 } from "./prefs";
 export { assistantDashboardDraft, clearDashboardDraft } from "./actions/appliers/drafts";
-export { queuedDraftSid } from "./drafts";
+export { QUEUE_LIMIT, queuedDraftSid, queuedDraftSids, steerLedgerSid } from "./drafts";
 export {
   assistantObjectNameKey,
   focusDockComposer,
@@ -222,6 +223,7 @@ export type { TurnStatusText } from "./turnStateMachine";
 export type { AssistantContextView } from "./context/useAssistantContext";
 export type { ChipState, SeesRow, TimeWindow } from "./context/contextChips";
 export type { RecallEntry } from "./prefs";
+export { createWalkthroughHost } from "./walkthrough";
 export type { DashboardDraft } from "./actions/registry";
 export type {
   AssistantDockHost,

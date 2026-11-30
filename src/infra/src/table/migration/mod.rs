@@ -305,6 +305,7 @@ mod m20261226_000001_create_autoresolve_corrections;
 mod m20261227_000001_add_autoresolve_plan_history;
 mod m20261228_000001_add_autoresolve_run_incident;
 mod m20261229_000001_add_source_stream_to_llm_annotation_queue_items;
+mod m20261230_000001_create_ai_chat_user_versions;
 mod m20261231_000001_fold_ai_assistant_tables;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
@@ -1019,6 +1020,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261127_000003_add_flags_to_ai_memory_revisions::Migration),
             Box::new(m20261127_000004_ai_memory_replication::Migration),
             Box::new(m20261229_000001_add_source_stream_to_llm_annotation_queue_items::Migration),
+            Box::new(m20261230_000001_create_ai_chat_user_versions::Migration),
             Box::new(m20261231_000001_fold_ai_assistant_tables::Migration),
         ]
     }
@@ -1184,6 +1186,7 @@ mod tests {
             178,
             "m20261229_000001_add_source_stream_to_llm_annotation_queue_items",
         ),
+        (179, "m20261230_000001_create_ai_chat_user_versions"),
         (180, "m20261231_000001_fold_ai_assistant_tables"),
     ];
 
@@ -1446,6 +1449,10 @@ mod tests {
             (
                 "m20261225_000008_add_history_to_ai_chat_sessions",
                 "m20261225_000015_ai_chat_sessions_branched_from",
+            ),
+            (
+                "m20261225_000015_ai_chat_sessions_branched_from",
+                "m20261230_000001_create_ai_chat_user_versions",
             ),
             (
                 "m20261225_000005_create_ai_actions",

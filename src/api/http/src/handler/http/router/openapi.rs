@@ -1333,10 +1333,13 @@ pub struct ApiDoc;
     openobserve_api_management::request::ai::activity::list_activity,
     openobserve_api_management::request::ai::activity::undo_action,
     openobserve_api_management::request::ai::branch::branch,
+    openobserve_api_management::request::ai::handoff::handoff_summary,
     openobserve_api_management::request::ai::seeded::create_seeded,
     openobserve_api_management::request::ai::capabilities::get_capabilities,
     openobserve_api_management::request::ai::capabilities::test_capabilities,
+    openobserve_api_management::request::ai::events::events,
     openobserve_api_management::request::ai::chat::cancel,
+    openobserve_api_management::request::ai::chat::steer,
     openobserve_api_management::request::ai::chat::chat,
     openobserve_api_management::request::ai::chat::chat_stream,
     openobserve_api_management::request::ai::chat::confirm_action,
@@ -1706,6 +1709,12 @@ struct WorkflowHttpTriggerApiDoc;
 ))]
 struct CloudQuotaApiDoc;
 
+/// The OSS build's stubs of enterprise assistant routes.
+#[cfg(not(feature = "enterprise"))]
+#[derive(OpenApi)]
+#[openapi(paths(openobserve_api_management::request::ai_oss::handoff_summary))]
+struct OssAiStubApiDoc;
+
 pub struct SecurityAddon;
 
 impl Modify for SecurityAddon {
@@ -1723,6 +1732,8 @@ impl Modify for SecurityAddon {
         overlay_doc(openapi, WorkflowHttpTriggerApiDoc::openapi());
         #[cfg(feature = "cloud")]
         overlay_doc(openapi, CloudQuotaApiDoc::openapi());
+        #[cfg(not(feature = "enterprise"))]
+        overlay_doc(openapi, OssAiStubApiDoc::openapi());
         // The hand-written history params cannot be cfg-gated, and `siem` is enterprise-only.
         #[cfg(not(feature = "enterprise"))]
         if let Some(params) = openapi
@@ -1840,7 +1851,6 @@ pub async fn openapi_info() -> OpenapiInfo {
     tag_operations
 }
 
-#[cfg(any(feature = "enterprise", feature = "cloud"))]
 fn overlay_doc(openapi: &mut utoipa::openapi::OpenApi, extra: utoipa::openapi::OpenApi) {
     overlay_paths(&mut openapi.paths, extra.paths);
     if let (Some(components), Some(extra_components)) =
@@ -1852,7 +1862,6 @@ fn overlay_doc(openapi: &mut utoipa::openapi::OpenApi, extra: utoipa::openapi::O
 }
 
 /// Lays `extra` over `paths` per method: its operations win, the base keeps methods `extra` lacks.
-#[cfg(any(feature = "enterprise", feature = "cloud"))]
 fn overlay_paths(paths: &mut utoipa::openapi::Paths, extra: utoipa::openapi::Paths) {
     for (path, mut item) in extra.paths {
         if let Some(base) = paths.paths.remove(&path) {

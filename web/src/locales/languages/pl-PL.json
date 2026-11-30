@@ -36215,10 +36215,26 @@
         "offline": "Offline · wersja robocza zachowana",
         "busyFor": "Zajęte · wyślij ponownie za {s} s",
         "pasteInline": "Wklej do wiadomości",
-        "enterQueues": "Odpowiedź trwa · Enter doda to do kolejki"
+        "enterQueues": "Odpowiedź trwa · Enter dodaje do kolejki · {mod} Enter wysyła teraz",
+        "steerOff": "Zdecyduj powyżej, aby kontynuować · {mod} Enter jest wyłączony, gdy czeka decyzja",
+        "enterQueuesAttached": "Odpowiedź trwa · Z załącznikiem {mod} Enter też dodaje do kolejki"
       },
       "queuedSentence": "Twoja następna wiadomość zostanie wysłana po zakończeniu tej odpowiedzi.",
-      "queuedAlreadySentence": "Jedna wiadomość jest już w kolejce."
+      "queuedAlreadySentence": "Jedna wiadomość jest już w kolejce.",
+      "queue": {
+        "waiting": "W kolejce · wysyłane po zakończeniu tej odpowiedzi",
+        "held": "Wstrzymane · zatrzymano odpowiedź",
+        "send": "Wyślij {count}",
+        "editItem": "Edytuj wiadomość {n} w kolejce",
+        "removeItem": "Usuń wiadomość {n} z kolejki",
+        "removed": "Usunięto z kolejki",
+        "full": "Kolejka mieści 5 wiadomości. Usuń jedną lub poczekaj na tę odpowiedź.",
+        "tooLong": "Wiadomość tutaj może mieć najwyżej 2000 znaków."
+      },
+      "steer": {
+        "queuedInstead": "Dodano do kolejki. Zostanie wysłana po zakończeniu tej odpowiedzi.",
+        "limit": "Za dużo wiadomości dla tej odpowiedzi. Spróbuj ponownie za chwilę."
+      }
     },
     "consent": {
       "aMember": "członka",
@@ -36653,7 +36669,8 @@
       },
       "run_limit_member": {
         "action": "Pokaż trwające czaty",
-        "title": "{n} czatów jest w toku lub oczekuje na Ciebie. Wiadomość nie została wysłana."
+        "title": "{n} czatów jest w toku lub oczekuje na Ciebie. Wiadomość nie została wysłana.",
+        "titleWaiting": "Oczekujące zatwierdzenia: {n}. Zatwierdź lub odrzuć jedno, aby kontynuować."
       },
       "run_limit_org": {
         "action": "Ponów",
@@ -37852,7 +37869,9 @@
         "more": "Więcej akcji",
         "newChat": "Nowy czat",
         "openAs": "Otwórz jako"
-      }
+      },
+      "copyForAgent": "Kopiuj dla agenta kodującego",
+      "copyForAgentBusy": "Poczekaj, aż odpowiedź się zakończy"
     },
     "toolsets": {
       "add": "Nowy zestaw narzędzi",
@@ -38232,6 +38251,43 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Serie"
+    },
+    "steer": {
+      "sent": "Wysłano · agent przeczyta ją w następnym kroku",
+      "read": "Przeczytane przez agenta",
+      "unread": "Nieprzeczytane · przeniesione do kolejki",
+      "pending": "Jeszcze nieprzeczytane · agent zobaczy to z następną wiadomością"
+    },
+    "codingAgent": {
+      "title": "Kopiuj dla agenta kodującego",
+      "mode": "Co skopiować",
+      "summary": "Prompt podsumowania",
+      "full": "Cała rozmowa",
+      "generating": "Generowanie podsumowania…",
+      "partial": "Podsumowano ostatnie {used} z {total} tur",
+      "partialCut": "Podsumowano część najnowszej tury; jest zbyt długa, by uwzględnić ją w całości",
+      "disclaimer": "Funkcja eksperymentalna. Sprawdź tekst przed wklejeniem. Sekrety są widoczne jako [redacted].",
+      "copy": "Kopiuj do schowka",
+      "copied": "Skopiowano",
+      "copyManually": "Nie udało się skopiować. Zaznacz tekst i naciśnij {keys}.",
+      "unsaved": "Podsumować można tylko zapisane czaty. Wybierz Cała rozmowa."
+    },
+    "walkthrough": {
+      "show": "Pokaż kroki agenta",
+      "hide": "Ukryj kroki agenta",
+      "title": "Kroki agenta",
+      "close": "Zamknij kroki agenta",
+      "results": "Wyniki",
+      "items": "{count} element | {count} elementów",
+      "showAll": "Pokaż wszystkie ({count})",
+      "openStreams": "Otwórz w strumieniach",
+      "openAlert": "Otwórz alert",
+      "openDashboard": "Otwórz pulpit",
+      "openIncident": "Otwórz incydent",
+      "alert": "Alert",
+      "dashboard": "Pulpit",
+      "incident": "Incydent",
+      "details": "Szczegóły"
     }
   },
   "llmObservability": {

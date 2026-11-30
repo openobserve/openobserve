@@ -32,8 +32,11 @@ describe("assistant copy renders through vue-i18n", () => {
   it("fills the strip and queue copy", () => {
     expect(t("assistant.composer.strip.busyFor", { s: 4 })).toBe("Busy · send again in 4 s");
     expect(t("assistant.composer.strip.offline")).toBe("Offline · draft kept");
-    expect(t("assistant.composer.strip.enterQueues")).toBe("Answer running · Enter queues this");
+    expect(t("assistant.composer.strip.enterQueues", { mod: "⌘" })).toBe(
+      "Answer running · Enter queues · ⌘ Enter sends now",
+    );
     expect(t("assistant.composer.queued", { count: 1 })).toBe("1 queued");
+    expect(t("assistant.composer.queue.send", { count: 2 })).toBe("Send 2");
     expect(t("assistant.composer.strip.pastedLines", { count: 2400 }, 2400)).toBe(
       "Pasted 2400 lines",
     );

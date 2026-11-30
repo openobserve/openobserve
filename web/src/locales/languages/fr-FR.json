@@ -36215,10 +36215,26 @@
         "offline": "Hors ligne · brouillon conservé",
         "busyFor": "Occupé · réessayez dans {s} s",
         "pasteInline": "Coller dans le message",
-        "enterQueues": "Réponse en cours · Entrée place ceci en file d’attente"
+        "enterQueues": "Réponse en cours · Entrée met en file d’attente · {mod} Entrée envoie maintenant",
+        "steerOff": "Décidez ci-dessus pour continuer · {mod} Entrée est désactivé tant qu’une décision attend",
+        "enterQueuesAttached": "Réponse en cours · Avec une pièce jointe, {mod} Entrée met aussi en file"
       },
       "queuedSentence": "Votre prochain message sera envoyé lorsque cette réponse sera terminée.",
-      "queuedAlreadySentence": "Un message est déjà en file d’attente."
+      "queuedAlreadySentence": "Un message est déjà en file d’attente.",
+      "queue": {
+        "waiting": "En file d’attente · envoyé à la fin de cette réponse",
+        "held": "En attente · vous avez arrêté la réponse",
+        "send": "Envoyer {count}",
+        "editItem": "Modifier le message en attente {n}",
+        "removeItem": "Retirer le message en attente {n}",
+        "removed": "Retiré de la file d’attente",
+        "full": "La file d’attente contient 5 messages au maximum. Retirez-en un ou attendez cette réponse.",
+        "tooLong": "Un message ici contient 2 000 caractères au maximum."
+      },
+      "steer": {
+        "queuedInstead": "Mis en file d’attente à la place. Il part à la fin de cette réponse.",
+        "limit": "Trop de messages pour cette réponse. Réessayez dans un instant."
+      }
     },
     "consent": {
       "aMember": "un membre",
@@ -36653,7 +36669,8 @@
       },
       "run_limit_member": {
         "action": "Afficher les conversations en cours",
-        "title": "{n} conversations sont en cours ou en attente. Votre message n'a pas été envoyé."
+        "title": "{n} conversations sont en cours ou en attente. Votre message n'a pas été envoyé.",
+        "titleWaiting": "Approbations en attente : {n}. Approuvez-en ou refusez-en une pour continuer."
       },
       "run_limit_org": {
         "action": "Réessayer",
@@ -37852,7 +37869,9 @@
         "more": "Plus d'actions",
         "newChat": "Nouvelle conversation",
         "openAs": "Ouvrir en tant que"
-      }
+      },
+      "copyForAgent": "Copier pour un agent de code",
+      "copyForAgentBusy": "Attendez la fin de la réponse"
     },
     "toolsets": {
       "add": "Nouvel ensemble d'outils",
@@ -38232,6 +38251,43 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Séries"
+    },
+    "steer": {
+      "sent": "Envoyé · l’agent le lit à sa prochaine étape",
+      "read": "Lu par l’agent",
+      "unread": "Non lu · déplacé dans la file d’attente",
+      "pending": "Pas encore lu · l’agent le verra avec votre prochain message"
+    },
+    "codingAgent": {
+      "title": "Copier pour un agent de code",
+      "mode": "Que copier",
+      "summary": "Prompt de résumé",
+      "full": "Conversation complète",
+      "generating": "Génération du résumé…",
+      "partial": "Résumé des {used} derniers tours sur {total}",
+      "partialCut": "Une partie du dernier tour a été résumée ; il est trop long pour être inclus en entier",
+      "disclaimer": "Expérimental. Vérifiez le texte avant de le coller. Les secrets apparaissent comme [redacted].",
+      "copy": "Copier dans le presse-papiers",
+      "copied": "Copié",
+      "copyManually": "Copie impossible. Sélectionnez le texte et appuyez sur {keys}.",
+      "unsaved": "Seules les conversations enregistrées peuvent être résumées. Choisissez Conversation complète."
+    },
+    "walkthrough": {
+      "show": "Afficher les étapes de l'agent",
+      "hide": "Masquer les étapes de l'agent",
+      "title": "Étapes de l'agent",
+      "close": "Fermer les étapes de l'agent",
+      "results": "Résultats",
+      "items": "{count} élément | {count} éléments",
+      "showAll": "Tout afficher ({count})",
+      "openStreams": "Ouvrir dans Streams",
+      "openAlert": "Ouvrir l'alerte",
+      "openDashboard": "Ouvrir le tableau de bord",
+      "openIncident": "Ouvrir l'incident",
+      "alert": "Alerte",
+      "dashboard": "Tableau de bord",
+      "incident": "Incident",
+      "details": "Détails"
     }
   },
   "llmObservability": {

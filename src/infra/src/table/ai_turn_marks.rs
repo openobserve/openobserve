@@ -15,6 +15,8 @@
 
 //! Service layer for `ai_turn_marks`: cluster-visible facts about a running assistant turn.
 
+use std::collections::HashMap;
+
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set, SqlErr};
 
 pub use super::entity::ai_turn_marks::Model;
@@ -28,6 +30,10 @@ use crate::{
 pub const KIND_TURN: &str = "turn";
 /// `user_email` asked the org's admins for assistant access on the UTC day in `value`.
 pub const KIND_ACCESS_REQUEST: &str = "access_request";
+/// A committed event at seq `value` asks `user_email` to confirm a delete.
+pub const KIND_ASKED: &str = "asked";
+/// The list reports a confirmation only while its turn is a day old or less.
+pub const ASKED_TTL_MICROS: i64 = 24 * 3600 * 1_000_000;
 
 const MICROS_PER_DAY: i64 = 24 * 3600 * 1_000_000;
 
@@ -138,6 +144,37 @@ pub async fn insert_access_request_with<C: ConnectionTrait>(
         Err(e) if matches!(e.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) => Ok(false),
         Err(e) => Err(db_err(e)),
     }
+}
+
+/// The `(created_at, seq)` of each unexpired [`KIND_ASKED`] mark per listed session.
+pub async fn asked_per_session_with<C: ConnectionTrait>(
+    conn: &C,
+    (org_id, user_email): (&str, &str),
+    session_ids: &[String],
+    now: i64,
+) -> Result<HashMap<String, Vec<(i64, i64)>>, errors::Error> {
+    if session_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::UserEmail.eq(user_email))
+        .filter(Column::Kind.eq(KIND_ASKED))
+        .filter(Column::SessionId.is_in(session_ids.iter().map(String::as_str)))
+        .filter(Column::ExpiresAt.gt(now))
+        .all(conn)
+        .await
+        .map_err(db_err)?;
+    let mut asked: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
+    for row in rows {
+        if let Some(seq) = row.value.and_then(|v| v.parse::<i64>().ok()) {
+            asked
+                .entry(row.session_id)
+                .or_default()
+                .push((row.created_at, seq));
+        }
+    }
+    Ok(asked)
 }
 
 /// Removes every expired mark, e.g. of a node that died mid-turn.
@@ -316,5 +353,28 @@ mod tests {
                 .await
                 .unwrap()
         );
+    }
+
+    #[tokio::test]
+    async fn no_mark_bumps_the_chat_owner() {
+        for db in
+            crate::table::ai_chat_user_versions::ai_chat_dbs_for_test("ai_turn_marks_bump").await
+        {
+            crate::table::ai_chat_sessions::get_or_create_with(
+                &db, "o", "s", "u", "a@x", "o2-ai", 1,
+            )
+            .await
+            .unwrap();
+            let version = || crate::table::ai_chat_user_versions::get_with(&db, "o", "u");
+            let start = version().await.unwrap();
+            for kind in [KIND_TURN, KIND_ASKED] {
+                insert_with(&db, &mark(kind, Some("1")), 2).await.unwrap();
+                assert_eq!(version().await.unwrap(), start, "{kind}");
+            }
+            insert_access_request_with(&db, "o", "a@x", 2)
+                .await
+                .unwrap();
+            assert_eq!(version().await.unwrap(), start, "access request");
+        }
     }
 }

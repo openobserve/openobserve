@@ -281,7 +281,7 @@ export function generateNavigationFromToolResult(
     target.name = name;
   }
 
-  const folder = data.folder;
+  const folder = data.folder || data.folder_id;
   if (folder || resourceType === "alert" || resourceType === "dashboard") {
     target.folder = folder || "default";
   }

@@ -1989,7 +1989,7 @@ pub(crate) mod tests {
     }
 
     /// A new member of `org` as `(user id, email)`.
-    async fn member_with_email(org: &str, label: &str) -> (String, String) {
+    pub(crate) async fn member_with_email(org: &str, label: &str) -> (String, String) {
         use config::meta::{organization::OrganizationType, user::UserRole};
         use infra::table::{org_users, organizations, users};
         let email = format!("{label}-{}@example.com", config::utils::time::now_micros());

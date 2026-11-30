@@ -117,6 +117,7 @@ const SESSION_KEYS = {
   windows: (k: string) => `o2.assistant.windows:${k}`,
   historyFilter: (k: string) => `o2.assistant.historyFilter:${k}`,
   tab: (k: string) => `o2.assistant.tab:${k}`,
+  walkthrough: (k: string) => `o2.assistant.walkthrough:${k}`,
 };
 
 // One restore per user+org per page load, so a later "New chat" is never undone by it (constraint 19).
@@ -153,6 +154,8 @@ export interface HintPrefs {
   launcherDismissed?: boolean;
   /** The dictation primer was accepted (`40` §1.8.2). */
   dictate?: boolean;
+  /** A chat was opened, so the launcher's mark no longer drifts after load. */
+  markIntro?: boolean;
 }
 
 export interface PlacementPrefs {
@@ -423,6 +426,26 @@ export function readHistoryFilter(userOrgKey: string): HistoryFilter | null {
 
 export function writeHistoryFilter(userOrgKey: string, filter: HistoryFilter): void {
   writeJson("session", SESSION_KEYS.historyFilter(userOrgKey), filter);
+}
+
+/** The answer whose walkthrough pane this tab has open, if any. */
+export function readWalkthrough(userOrgKey: string): { sid: Sid; turnId: string } | null {
+  const stored = readJson<{ sid?: unknown; turnId?: unknown }>(
+    "session",
+    SESSION_KEYS.walkthrough(userOrgKey),
+  );
+  return typeof stored?.sid === "string" && typeof stored.turnId === "string"
+    ? { sid: stored.sid as Sid, turnId: stored.turnId }
+    : null;
+}
+
+export function writeWalkthrough(
+  userOrgKey: string,
+  open: { sid: Sid; turnId: string } | null,
+): void {
+  const key = SESSION_KEYS.walkthrough(userOrgKey);
+  if (!open) return removeKey("session", key);
+  writeJson("session", key, open);
 }
 
 /** Every `o2.assistant.*` sessionStorage key of this user+org, drafts included (sign-out, SH-03 AC 8). */

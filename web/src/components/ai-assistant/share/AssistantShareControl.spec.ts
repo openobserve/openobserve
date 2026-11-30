@@ -336,6 +336,11 @@ describe("AssistantShareControl drawer", () => {
 });
 
 describe("AssistantShareControl", () => {
+  it("never reads the chat's links when the role cannot read shares", async () => {
+    await setup({ canShareRead: "no" }, { serverBacked: true });
+    expect(api.listForChat).not.toHaveBeenCalled();
+  });
+
   it("renders nothing without persistence (G5)", async () => {
     await setup({ persistence: false });
     expect(document.querySelector('[data-test="assistant-share-settings"]')).toBeNull();

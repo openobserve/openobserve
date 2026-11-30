@@ -36215,10 +36215,26 @@
         "offline": "Offline · Entwurf beibehalten",
         "busyFor": "Ausgelastet · erneut senden in {s} s",
         "pasteInline": "In die Nachricht einfügen",
-        "enterQueues": "Antwort läuft · Eingabetaste stellt in Warteschlange"
+        "enterQueues": "Antwort läuft · Eingabetaste stellt in Warteschlange · {mod} Eingabetaste sendet sofort",
+        "steerOff": "Oben entscheiden, um fortzufahren · {mod} Eingabetaste ist aus, solange eine Entscheidung wartet",
+        "enterQueuesAttached": "Antwort läuft · Mit Anhang reiht auch {mod} Eingabetaste ein"
       },
       "queuedSentence": "Ihre nächste Nachricht wird gesendet, wenn diese Antwort abgeschlossen ist.",
-      "queuedAlreadySentence": "Eine Nachricht ist bereits in der Warteschlange."
+      "queuedAlreadySentence": "Eine Nachricht ist bereits in der Warteschlange.",
+      "queue": {
+        "waiting": "In Warteschlange · wird gesendet, wenn diese Antwort fertig ist",
+        "held": "Angehalten · Sie haben die Antwort gestoppt",
+        "send": "{count} senden",
+        "editItem": "Nachricht {n} in der Warteschlange bearbeiten",
+        "removeItem": "Nachricht {n} aus der Warteschlange entfernen",
+        "removed": "Aus der Warteschlange entfernt",
+        "full": "Die Warteschlange fasst 5 Nachrichten. Entfernen Sie eine oder warten Sie auf diese Antwort.",
+        "tooLong": "Eine Nachricht hier hat höchstens 2.000 Zeichen."
+      },
+      "steer": {
+        "queuedInstead": "Stattdessen in die Warteschlange gestellt. Sie wird gesendet, wenn diese Antwort fertig ist.",
+        "limit": "Zu viele Nachrichten für diese Antwort. Versuchen Sie es gleich noch einmal."
+      }
     },
     "consent": {
       "aMember": "ein Mitglied",
@@ -36653,7 +36669,8 @@
       },
       "run_limit_member": {
         "action": "Laufende Chats anzeigen",
-        "title": "{n} Chats laufen oder warten auf Sie. Ihre Nachricht wurde nicht gesendet."
+        "title": "{n} Chats laufen oder warten auf Sie. Ihre Nachricht wurde nicht gesendet.",
+        "titleWaiting": "Auf Sie wartende Freigaben: {n}. Genehmigen oder lehnen Sie eine ab, um fortzufahren."
       },
       "run_limit_org": {
         "action": "Erneut versuchen",
@@ -37852,7 +37869,9 @@
         "more": "Weitere Aktionen",
         "newChat": "Neuer Chat",
         "openAs": "Öffnen als"
-      }
+      },
+      "copyForAgent": "Für Coding-Agent kopieren",
+      "copyForAgentBusy": "Warten Sie, bis die Antwort fertig ist"
     },
     "toolsets": {
       "add": "Neues Toolset",
@@ -38232,6 +38251,43 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Serien"
+    },
+    "steer": {
+      "sent": "Gesendet · der Agent liest sie beim nächsten Schritt",
+      "read": "Vom Agenten gelesen",
+      "unread": "Nicht gelesen · in die Warteschlange verschoben",
+      "pending": "Noch nicht gelesen · der Agent sieht sie mit Ihrer nächsten Nachricht"
+    },
+    "codingAgent": {
+      "title": "Für Coding-Agent kopieren",
+      "mode": "Was kopiert werden soll",
+      "summary": "Zusammenfassungs-Prompt",
+      "full": "Gesamte Unterhaltung",
+      "generating": "Zusammenfassung wird erstellt…",
+      "partial": "Die letzten {used} von {total} Runden zusammengefasst",
+      "partialCut": "Ein Teil der neuesten Runde wurde zusammengefasst; sie ist zu lang, um sie vollständig aufzunehmen",
+      "disclaimer": "Experimentell. Prüfen Sie den Text vor dem Einfügen. Geheimnisse erscheinen als [redacted].",
+      "copy": "In die Zwischenablage kopieren",
+      "copied": "Kopiert",
+      "copyManually": "Kopieren nicht möglich. Markieren Sie den Text und drücken Sie {keys}.",
+      "unsaved": "Nur gespeicherte Chats können zusammengefasst werden. Wählen Sie stattdessen Gesamte Unterhaltung."
+    },
+    "walkthrough": {
+      "show": "Agentenschritte anzeigen",
+      "hide": "Agentenschritte ausblenden",
+      "title": "Agentenschritte",
+      "close": "Agentenschritte schließen",
+      "results": "Ergebnisse",
+      "items": "{count} Eintrag | {count} Einträge",
+      "showAll": "Alle {count} anzeigen",
+      "openStreams": "In Streams öffnen",
+      "openAlert": "Alarm öffnen",
+      "openDashboard": "Dashboard öffnen",
+      "openIncident": "Vorfall öffnen",
+      "alert": "Alarm",
+      "dashboard": "Dashboard",
+      "incident": "Vorfall",
+      "details": "Details"
     }
   },
   "llmObservability": {

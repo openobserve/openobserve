@@ -17,20 +17,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <section
     v-if="steps.length || $slots['line-end']"
     ref="root"
-    :role="steps.length ? 'group' : undefined"
-    :aria-label="steps.length ? lineText : undefined"
+    :role="trailShown ? 'group' : undefined"
+    :aria-label="trailShown ? lineText : undefined"
     class="flex min-w-0 flex-col gap-1"
     data-test="assistant-queries-group"
   >
     <div
       class="text-text-secondary flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5"
     >
-      <OText v-if="hidden && steps.length" variant="meta" as="p" data-test="assistant-trail-hidden">
+      <OText v-if="hidden && trailShown" variant="meta" as="p" data-test="assistant-trail-hidden">
         {{ lineText }}
       </OText>
       <!-- The doubled selector outranks OButton's own important offset, so the ring hugs the chip -->
       <OButton
-        v-else-if="steps.length"
+        v-else-if="trailShown"
         variant="ghost"
         size="chip"
         :aria-expanded="open ? 'true' : 'false'"
@@ -87,7 +87,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </AssistantAskAdminPopover>
       </template>
     </div>
-    <div v-if="open && !hidden" class="flex min-w-0 flex-col" data-test="assistant-queries-rows">
+    <div
+      v-if="open && !hidden && !inPane"
+      class="flex min-w-0 flex-col"
+      data-test="assistant-queries-rows"
+    >
       <OText v-if="evaluated" variant="meta" as="p" data-test="assistant-queries-range">
         {{ evaluated }}
       </OText>
@@ -192,6 +196,7 @@ import {
   widerPeriodText,
   answerQueriesAllEmpty,
   assistantEvidenceHostKey,
+  assistantWalkthroughKey,
   isTerminal,
   queryCount,
   trailRowCount,
@@ -239,13 +244,16 @@ const props = withDefaults(
     turn?: AssistantTurnView | null;
     /** Citations the reader may not open; the line says why. */
     unavailable?: number;
+    /** The full page shows the steps in the walkthrough pane, so only the line's actions stay here. */
+    inPane?: boolean;
   }>(),
-  { readonly: false, turn: null, unavailable: 0 },
+  { readonly: false, turn: null, unavailable: 0, inPane: false },
 );
 
 const { t } = useI18nTyped();
 const router = useRouter();
 const evidence = props.readonly ? null : inject(assistantEvidenceHostKey, null);
+const walkthrough = props.inPane ? inject(assistantWalkthroughKey, null) : null;
 const root = ref<HTMLElement | null>(null);
 const open = ref(false);
 const expanded = ref<string[]>([]);
@@ -257,6 +265,7 @@ const memoryPage = computed(() => {
   return router.resolve({ name: "aiMemory", query: { org_identifier: org } });
 });
 const hidden = computed(() => props.turn?.hiddenByOwner === true);
+const trailShown = computed(() => steps.value.length > 0 && !props.inPane);
 const steps = computed(() => stepsOf(props.message, props.turn?.org ?? ""));
 const queries = computed(() => queryCount(steps.value));
 
@@ -433,9 +442,12 @@ function rerunWider(): void {
 }
 
 // A citation opens the line so its row exists; the row itself stays closed until the reader opens it.
+// The full page shows the rows in the walkthrough pane, so there the pane opens at the step.
 function onOpenStep(event: Event): void {
   const callId = (event as CustomEvent<{ callId?: string }>).detail?.callId;
-  if (callId && steps.value.some((step) => step.callId === callId)) open.value = true;
+  if (!callId || !steps.value.some((step) => step.callId === callId)) return;
+  if (props.inPane && walkthrough && props.turn) walkthrough.reveal(props.turn.turnId, callId);
+  else open.value = true;
 }
 
 watch(root, (el, _old, onCleanup) => {

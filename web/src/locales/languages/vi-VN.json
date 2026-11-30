@@ -36215,10 +36215,26 @@
         "offline": "Ngoại tuyến · đã giữ bản nháp",
         "busyFor": "Đang bận · gửi lại sau {s} giây",
         "pasteInline": "Dán vào tin nhắn",
-        "enterQueues": "Câu trả lời đang chạy · Enter đưa vào hàng chờ"
+        "enterQueues": "Đang trả lời · Enter xếp hàng · {mod} Enter gửi ngay",
+        "steerOff": "Quyết định ở trên để tiếp tục · {mod} Enter tắt khi đang chờ quyết định",
+        "enterQueuesAttached": "Đang trả lời · Khi có tệp đính kèm, {mod} Enter cũng đưa vào hàng đợi"
       },
       "queuedSentence": "Tin nhắn tiếp theo của bạn sẽ được gửi khi câu trả lời này hoàn tất.",
-      "queuedAlreadySentence": "Đã có một tin nhắn trong hàng chờ."
+      "queuedAlreadySentence": "Đã có một tin nhắn trong hàng chờ.",
+      "queue": {
+        "waiting": "Đang xếp hàng · gửi khi câu trả lời này xong",
+        "held": "Đang giữ · bạn đã dừng câu trả lời",
+        "send": "Gửi {count}",
+        "editItem": "Sửa tin nhắn đang chờ {n}",
+        "removeItem": "Xóa tin nhắn đang chờ {n}",
+        "removed": "Đã xóa khỏi hàng đợi",
+        "full": "Hàng đợi chứa tối đa 5 tin nhắn. Xóa một tin hoặc chờ câu trả lời này.",
+        "tooLong": "Tin nhắn ở đây tối đa 2.000 ký tự."
+      },
+      "steer": {
+        "queuedInstead": "Đã xếp hàng thay thế. Sẽ gửi khi câu trả lời này xong.",
+        "limit": "Quá nhiều tin nhắn cho câu trả lời này. Hãy thử lại sau giây lát."
+      }
     },
     "consent": {
       "aMember": "một thành viên",
@@ -36653,7 +36669,8 @@
       },
       "run_limit_member": {
         "action": "Xem các cuộc trò chuyện đang chạy",
-        "title": "{n} cuộc trò chuyện đang chạy hoặc đang chờ bạn. Tin nhắn của bạn chưa được gửi."
+        "title": "{n} cuộc trò chuyện đang chạy hoặc đang chờ bạn. Tin nhắn của bạn chưa được gửi.",
+        "titleWaiting": "Phê duyệt đang chờ bạn: {n}. Hãy phê duyệt hoặc từ chối một mục để tiếp tục."
       },
       "run_limit_org": {
         "action": "Thử lại",
@@ -37852,7 +37869,9 @@
         "more": "Thêm thao tác",
         "newChat": "Cuộc trò chuyện mới",
         "openAs": "Mở dưới dạng"
-      }
+      },
+      "copyForAgent": "Sao chép cho tác tử lập trình",
+      "copyForAgentBusy": "Hãy chờ câu trả lời hoàn tất"
     },
     "toolsets": {
       "add": "Bộ công cụ mới",
@@ -38232,6 +38251,43 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Chuỗi"
+    },
+    "steer": {
+      "sent": "Đã gửi · tác tử sẽ đọc ở bước tiếp theo",
+      "read": "Tác tử đã đọc",
+      "unread": "Chưa đọc · đã chuyển vào hàng đợi",
+      "pending": "Chưa đọc · tác tử sẽ thấy khi bạn gửi tin nhắn tiếp theo"
+    },
+    "codingAgent": {
+      "title": "Sao chép cho tác tử lập trình",
+      "mode": "Nội dung sao chép",
+      "summary": "Prompt tóm tắt",
+      "full": "Toàn bộ cuộc trò chuyện",
+      "generating": "Đang tạo bản tóm tắt…",
+      "partial": "Đã tóm tắt {used} lượt gần nhất trong {total} lượt",
+      "partialCut": "Đã tóm tắt một phần lượt mới nhất; lượt này quá dài để đưa vào đầy đủ",
+      "disclaimer": "Thử nghiệm. Hãy kiểm tra văn bản trước khi dán. Bí mật hiển thị là [redacted].",
+      "copy": "Sao chép vào bộ nhớ tạm",
+      "copied": "Đã sao chép",
+      "copyManually": "Không sao chép được. Hãy chọn văn bản và nhấn {keys}.",
+      "unsaved": "Chỉ có thể tóm tắt các cuộc trò chuyện đã lưu. Hãy chọn Toàn bộ cuộc trò chuyện."
+    },
+    "walkthrough": {
+      "show": "Hiện các bước của tác tử",
+      "hide": "Ẩn các bước của tác tử",
+      "title": "Các bước của tác tử",
+      "close": "Đóng các bước của tác tử",
+      "results": "Kết quả",
+      "items": "{count} mục | {count} mục",
+      "showAll": "Hiện tất cả {count}",
+      "openStreams": "Mở trong Luồng",
+      "openAlert": "Mở cảnh báo",
+      "openDashboard": "Mở bảng điều khiển",
+      "openIncident": "Mở sự cố",
+      "alert": "Cảnh báo",
+      "dashboard": "Bảng điều khiển",
+      "incident": "Sự cố",
+      "details": "Chi tiết"
     }
   },
   "llmObservability": {

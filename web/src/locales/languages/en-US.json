@@ -36213,10 +36213,26 @@
         "offline": "Offline · draft kept",
         "busyFor": "Busy · send again in {s} s",
         "pasteInline": "Paste into the message",
-        "enterQueues": "Answer running · Enter queues this"
+        "enterQueues": "Answer running · Enter queues · {mod} Enter sends now",
+        "steerOff": "Decide above to continue · {mod} Enter is off while a decision waits",
+        "enterQueuesAttached": "Answer running · With an attachment, {mod} Enter queues too"
       },
       "queuedSentence": "Your next message is sent when this answer finishes.",
-      "queuedAlreadySentence": "One message is already queued."
+      "queuedAlreadySentence": "One message is already queued.",
+      "queue": {
+        "waiting": "Queued · sent when this answer finishes",
+        "held": "Held · you stopped the answer",
+        "send": "Send {count}",
+        "editItem": "Edit queued message {n}",
+        "removeItem": "Remove queued message {n}",
+        "removed": "Removed from the queue",
+        "full": "The queue holds 5 messages. Remove one or wait for this answer.",
+        "tooLong": "A message here holds 2,000 characters at most."
+      },
+      "steer": {
+        "queuedInstead": "Queued instead. It goes when this answer finishes.",
+        "limit": "Too many messages for this answer. Try again in a moment."
+      }
     },
     "consent": {
       "aMember": "a member",
@@ -36651,7 +36667,8 @@
       },
       "run_limit_member": {
         "action": "Show running chats",
-        "title": "{n} chats are running or waiting for you. Your message wasn't sent."
+        "title": "{n} chats are running or waiting for you. Your message wasn't sent.",
+        "titleWaiting": "Approvals waiting for you: {n}. Approve or deny one to continue."
       },
       "run_limit_org": {
         "action": "Retry",
@@ -37850,7 +37867,9 @@
         "more": "More actions",
         "newChat": "New chat",
         "openAs": "Open as"
-      }
+      },
+      "copyForAgent": "Copy for coding agent",
+      "copyForAgentBusy": "Wait for the answer to finish"
     },
     "toolsets": {
       "add": "New toolset",
@@ -38230,6 +38249,43 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Series"
+    },
+    "steer": {
+      "sent": "Sent · the agent reads it at its next step",
+      "read": "Read by the agent",
+      "unread": "Not read · moved to the queue",
+      "pending": "Not read yet · the agent sees it with your next message"
+    },
+    "codingAgent": {
+      "title": "Copy for coding agent",
+      "mode": "What to copy",
+      "summary": "Summary prompt",
+      "full": "Full conversation",
+      "generating": "Generating summary…",
+      "partial": "Summarised the last {used} of {total} turns",
+      "partialCut": "Summarised part of the newest turn; it is too long to include whole",
+      "disclaimer": "Experimental. Check the text before you paste it. Secrets show as [redacted].",
+      "copy": "Copy to clipboard",
+      "copied": "Copied",
+      "copyManually": "Couldn't copy. Select the text and press {keys}.",
+      "unsaved": "Only saved chats can be summarised. Pick Full conversation instead."
+    },
+    "walkthrough": {
+      "show": "Show agent walkthrough",
+      "hide": "Hide agent walkthrough",
+      "title": "Agent walkthrough",
+      "close": "Close agent walkthrough",
+      "results": "Results",
+      "items": "{count} item | {count} items",
+      "showAll": "Show all {count}",
+      "openStreams": "Open in Streams",
+      "openAlert": "Open alert",
+      "openDashboard": "Open dashboard",
+      "openIncident": "Open incident",
+      "alert": "Alert",
+      "dashboard": "Dashboard",
+      "incident": "Incident",
+      "details": "Details"
     }
   },
   "llmObservability": {
