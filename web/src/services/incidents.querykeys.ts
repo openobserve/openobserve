@@ -29,5 +29,11 @@ export const incidentKeys = {
     orgKey(org, "incidents", "list", { status, limit, offset }),
   page: (org: string, params: IncidentListParams) => orgKey(org, "incidents", "page", params),
   detail: (org: string, id: string) => orgKey(org, "incidents", "detail", id),
-  events: (org: string, id: string) => orgKey(org, "incidents", "events", id),
+  events: (org: string, id: string, incremental = false) =>
+    incremental
+      ? orgKey(org, "incidents", "events", id, "incremental")
+      : orgKey(org, "incidents", "events", id),
+  brief: (org: string, id: string) => orgKey(org, "incidents", "brief", id),
+  contexts: (org: string, id: string) => orgKey(org, "incidents", "contexts", id),
+  recoveryChecks: (org: string, id: string) => orgKey(org, "incidents", "recovery-checks", id),
 };

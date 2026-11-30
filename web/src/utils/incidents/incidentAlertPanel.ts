@@ -15,6 +15,8 @@
 
 import { raw, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
 import type { AlertHistorySummaryRow } from "@/services/alerts.queries";
+import type { IncidentWithAlerts } from "@/services/incidents";
+import { trimRunbookUrl } from "@/utils/alerts/alertDataTransforms";
 import { isFiringOutcome } from "@/utils/alerts/runOutcome";
 import { formatTimestampInTimezone } from "@/utils/date";
 import { getCronIntervalInMinutes } from "@/utils/queryUtils";
@@ -128,6 +130,27 @@ const AGGREGATE: Record<string, I18nKey> = {
 };
 
 const PERCENTILE = /^p\d{2}$/;
+
+export function runbookOf(details: Pick<IncidentWithAlerts, "alerts" | "triggers"> | null) {
+  if (!details) return null;
+
+  const urls = new Map<string, string>();
+  for (const alert of details.alerts ?? []) {
+    const url = trimRunbookUrl(alert.runbook_url ?? "");
+    if (alert.id && url) urls.set(alert.id, url);
+  }
+
+  let firstFiredAt = Infinity;
+  let runbookUrl: string | null = null;
+  for (const trigger of details.triggers ?? []) {
+    const url = urls.get(trigger.alert_id);
+    if (url && trigger.alert_fired_at < firstFiredAt) {
+      firstFiredAt = trigger.alert_fired_at;
+      runbookUrl = url;
+    }
+  }
+  return runbookUrl;
+}
 
 const isOperator = (op: unknown): op is Operator => typeof op === "string" && op in SYMBOL;
 

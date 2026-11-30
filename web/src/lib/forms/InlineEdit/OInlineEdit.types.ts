@@ -38,6 +38,8 @@ export interface InlineEditProps {
   tone?: InlineEditTone;
   maxlength?: number;
   disabled?: boolean;
+  /** Keeps the disabled trigger focusable while activation stays blocked. */
+  focusableUnavailable?: boolean;
   /** Renders the value as plain text with no edit affordance at all. */
   readonly?: boolean;
   /** Invalid state — red border while editing, red value in display mode. */

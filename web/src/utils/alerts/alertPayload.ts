@@ -5,7 +5,7 @@
 import { cloneDeep } from "lodash-es";
 import { b64EncodeUnicode } from "@/utils/zincutils";
 import alertsService from "@/services/alerts";
-import { transformFEToBE } from "./alertDataTransforms";
+import { transformFEToBE, trimRunbookUrl } from "./alertDataTransforms";
 import { hasDeliveryTarget } from "./deliveryTarget";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { raw, type TranslateFn, type I18nText } from "@/types/i18n";
@@ -61,6 +61,7 @@ export interface PayloadFormData {
   row_template_type?: string;
   creates_incident?: boolean;
   incident_title_template?: string;
+  runbook_url?: string;
   notify_on_recovery?: boolean;
   recovery_destinations?: string[];
   keep_firing_for?: number;
@@ -362,6 +363,10 @@ export const getAlertPayload = (formData: PayloadFormData, context: PayloadConte
   const titleTemplate = payload.creates_incident ? payload.incident_title_template?.trim() : "";
   if (titleTemplate) payload.incident_title_template = titleTemplate;
   else delete payload.incident_title_template;
+
+  const runbookUrl = trimRunbookUrl(payload.runbook_url ?? "");
+  if (runbookUrl) payload.runbook_url = runbookUrl;
+  else delete payload.runbook_url;
 
   if (formData.query_condition.vrl_function) {
     payload.query_condition.vrl_function = b64EncodeUnicode(

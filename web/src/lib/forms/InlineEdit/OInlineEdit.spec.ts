@@ -2,6 +2,7 @@
 
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { flushPromises, mount, VueWrapper } from "@vue/test-utils";
+import { ref } from "vue";
 import OInlineEdit from "./OInlineEdit.vue";
 
 const mountInlineEdit = (props: Record<string, unknown> = {}) =>
@@ -377,6 +378,31 @@ describe("OInlineEdit", () => {
       await flushPromises();
 
       expect(document.activeElement).toBe(wrapper.find('[data-test="name-trigger"]').element);
+    });
+
+    it("restores focus when committing makes the trigger unavailable", async () => {
+      const Host = {
+        components: { OInlineEdit },
+        setup: () => ({ saving: ref(false) }),
+        template: `
+          <OInlineEdit
+            model-value="Panel one"
+            data-test="name"
+            :disabled="saving"
+            focusable-unavailable
+            @commit="saving = true"
+          />`,
+      };
+      wrapper = mount(Host, { attachTo: document.body, global: { stubs: { OIcon: true } } });
+      await wrapper.get('[data-test="name-trigger"]').trigger("click");
+      await wrapper.get('[data-test="name-input"]').trigger("keydown.enter");
+      await flushPromises();
+
+      const restored = wrapper.get('[data-test="name-trigger"]');
+      expect(restored.attributes("aria-disabled")).toBe("true");
+      expect(document.activeElement).toBe(restored.element);
+      await restored.trigger("click");
+      expect(wrapper.find('[data-test="name-input"]').exists()).toBe(false);
     });
 
     it("should return focus to the trigger on Escape", async () => {

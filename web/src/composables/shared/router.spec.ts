@@ -1469,6 +1469,11 @@ describe("useRoutes (router.ts)", () => {
       expect(route.path).toBe("alerts/add");
     });
 
+    it.each(["addAlert", "addSlo"])("allows day-one setup to reach %s on empty orgs", (name) => {
+      const { homeChildRoutes } = useRoutes();
+      expect(findRoute(homeChildRoutes, name)?.meta?.allowOnEmptyData).toBe(true);
+    });
+
     it("should include alertHistory route", () => {
       const { homeChildRoutes } = useRoutes();
       const route = findRoute(homeChildRoutes, "alertHistory");

@@ -1,0 +1,183 @@
+<!-- Copyright 2026 OpenObserve Inc.
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+-->
+
+<template>
+  <section
+    v-if="layout.state !== 'cut'"
+    ref="section"
+    :data-respond-panel="panel"
+    :aria-labelledby="titleId"
+    class="min-w-0"
+    :class="surface"
+  >
+    <OButton
+      v-if="railLine"
+      data-respond-toggle
+      variant="row"
+      size="sm"
+      class="h-10! w-full items-center gap-2! rounded-none px-3! text-xs motion-reduce:transition-none"
+      v-bind="toggleAttrs"
+      @click="toggle"
+    >
+      <OIcon v-if="icon" :name="icon" size="xs" class="text-text-secondary" />
+      <span :id="titleId" class="text-text-heading shrink-0 font-medium">{{ title }}</span>
+      <span class="text-text-secondary min-w-0 flex-1 truncate text-left">{{ summary }}</span>
+      <OIcon name="chevron-right" size="xs" class="text-text-secondary" />
+    </OButton>
+    <div
+      v-else
+      class="flex min-w-0 items-center"
+      :class="line ? 'h-9.5 gap-1.5 px-1.5' : 'h-9 gap-2 ps-1.5 pe-3'"
+    >
+      <OButton
+        v-if="panel !== 'timeline'"
+        data-respond-toggle
+        variant="ghost"
+        size="icon-xs-sq"
+        class="rounded-md motion-reduce:transition-none"
+        :class="layout.held ? heldClass : ''"
+        v-bind="toggleAttrs"
+        @click="toggle"
+      >
+        <OIcon :name="line ? 'chevron-right' : 'expand-more'" size="sm" class="size-4.5!" />
+      </OButton>
+      <h2
+        :id="titleId"
+        tabindex="-1"
+        class="text-text-heading text-compact flex shrink-0 items-center gap-1.5 font-semibold"
+      >
+        <OIcon v-if="icon" :name="icon" size="sm" class="text-text-secondary" />
+        {{ title }}
+      </h2>
+      <span
+        v-if="line || (panel === 'impact' && layout.deterioration)"
+        class="text-compact min-w-0 flex-1"
+        :class="[lineTone, layout.deterioration ? 'line-clamp-2' : 'truncate']"
+        :title="summary"
+      >
+        {{ summary }}
+      </span>
+      <span
+        v-if="reason"
+        tabindex="0"
+        :title="t('alerts.incidents.v2.respond.ruleHint')"
+        :class="line && layout.deterioration ? 'max-sm:hidden' : ''"
+        class="bg-surface-subtle text-text-heading inline-flex h-5 min-w-0 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium max-sm:max-w-28"
+      >
+        <OIcon name="info-outline" size="xs" class="text-text-secondary size-3.5" />
+        <span class="truncate" :title="reason">{{ reason }}</span>
+      </span>
+      <div v-if="$slots.right" class="ms-auto flex shrink-0 items-center">
+        <slot name="right" />
+      </div>
+    </div>
+    <div :id="bodyId" v-show="!line" :class="$slots.default ? 'px-3 pb-2.5' : ''">
+      <slot />
+    </div>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, ref, useId } from "vue";
+import OButton from "@/lib/core/Button/OButton.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
+import type { IconName } from "@/lib/core/Icon/OIcon.icons";
+import { useI18nTyped } from "@/types/i18n";
+import { formatRespondMessage, isRespondLine } from "@/utils/incidents/respondRules";
+import type {
+  RespondMessage,
+  RespondPanel,
+  RespondPanelLayout,
+} from "@/utils/incidents/respondRules.types";
+
+const props = defineProps<{
+  panel: RespondPanel;
+  layout: RespondPanelLayout;
+  timezone: string;
+}>();
+
+const emit = defineEmits<{ toggle: [] }>();
+const section = ref<HTMLElement | null>(null);
+const { t } = useI18nTyped();
+const id = useId();
+const titleId = `${id}-title`;
+const bodyId = `${id}-body`;
+
+const icons: Partial<Record<RespondPanel, IconName>> = {
+  started: "search",
+  impact: "trending-up",
+  cause: "auto-awesome",
+  changed: "history",
+  next: "bolt",
+  recovery: "stacked-line-chart",
+  alerts: "notifications-active",
+  similar: "history",
+};
+const icon = computed(() => icons[props.panel]);
+const title = computed(() => t(`alerts.incidents.v2.respond.panels.${props.panel}`));
+const line = computed(() => isRespondLine(props.layout.state));
+const railLine = computed(() => props.panel === "alerts" && line.value);
+const text = (message?: RespondMessage) =>
+  message ? formatRespondMessage(t, message, props.timezone) : undefined;
+const reason = computed(() => text(props.layout.reason));
+const summary = computed(() => text(props.layout.deterioration ?? props.layout.summary));
+
+const heldClass =
+  "bg-accent/22! text-accent-on-tint! inset-ring-[0.09375rem] inset-ring-accent dark:bg-accent/30!";
+const toggleAttrs = computed(() => ({
+  "aria-expanded": !line.value,
+  "aria-controls": bodyId,
+  "aria-label":
+    railLine.value && summary.value
+      ? t("alerts.incidents.v2.respond.expandWithSummary", {
+          panel: title.value,
+          summary: summary.value,
+        })
+      : t(line.value ? "alerts.incidents.v2.respond.expand" : "alerts.incidents.v2.respond.fold", {
+          panel: title.value,
+        }),
+  "aria-description": props.layout.held ? t("alerts.incidents.v2.respond.held") : undefined,
+}));
+const surface = computed(() => {
+  if (props.panel === "timeline") return "px-1.5";
+  if (railLine.value) {
+    return props.layout.held
+      ? `border-border-subtle border-y ${heldClass}`
+      : "border-border-subtle border-y";
+  }
+  const tone = props.panel === "next" && !line.value ? undefined : props.layout.tone;
+  const border =
+    tone === "danger"
+      ? "border-priority-p1"
+      : tone === "warning"
+        ? "border-badge-warning-soft-text"
+        : "border-border-default dark:border-border-subtle";
+  return `bg-surface-base dark:bg-surface-panel rounded-[0.625rem] border ${border}`;
+});
+function toggle(event: MouseEvent) {
+  const restoreFocus = props.panel === "alerts" && document.activeElement === event.currentTarget;
+  emit("toggle");
+  if (restoreFocus) {
+    void nextTick(() => section.value?.querySelector("button")?.focus({ preventScroll: true }));
+  }
+}
+
+const lineTone = computed(() => {
+  if (props.layout.tone === "danger") return "text-badge-error-soft-text";
+  if (props.layout.tone === "warning") return "text-badge-warning-soft-text";
+  return "text-text-body";
+});
+</script>

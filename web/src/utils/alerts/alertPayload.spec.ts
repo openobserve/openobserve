@@ -13,16 +13,19 @@
 // limitations under the License.
 
 import { describe, it, expect } from "vitest";
+import { raw } from "@/types/i18n";
 import { getAlertPayload } from "./alertPayload";
 
 describe("alertPayload", () => {
   describe("getAlertPayload", () => {
     const createBaseFormData = () => ({
       name: "Test Alert",
-      description: "  Test Description  ",
+      description: raw("  Test Description  "),
       is_real_time: "false",
+      pending_period_sec: 0,
       trigger_condition: {
         threshold: "100",
+        operator: ">=",
         period: "5",
         frequency: "60",
         silence: "300",
@@ -93,6 +96,25 @@ describe("alertPayload", () => {
       expect(payload.uuid).toBeUndefined(); // Should be deleted
       expect(payload.context_attributes).toHaveProperty("env");
       expect(payload.context_attributes.env).toBe("production");
+    });
+
+    it.each([true, false])("trims and keeps the runbook with creates_incident=%s", (creates) => {
+      const url = "https://wiki.example.com/runbooks/checkout";
+      const payload = getAlertPayload(
+        { ...createBaseFormData(), creates_incident: creates, runbook_url: `  ${url}  ` },
+        createBaseContext(),
+      );
+
+      expect(payload.runbook_url).toBe(url);
+    });
+
+    it.each(["", "  "])("omits a blank runbook URL %j", (runbookUrl) => {
+      const payload = getAlertPayload(
+        { ...createBaseFormData(), runbook_url: runbookUrl },
+        createBaseContext({ beingUpdated: true }),
+      );
+
+      expect(payload).not.toHaveProperty("runbook_url");
     });
 
     // ── Form-only keys must NOT reach the backend ───────────────────────────
