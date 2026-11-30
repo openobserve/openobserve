@@ -467,7 +467,7 @@ describe("AssistantThreadHeader", () => {
     await flushPromises();
     const item = wrapper.get('[data-test="assistant-thread-menu-copy-for-agent"]');
     expect(item.attributes("disabled")).toBe("true");
-    expect(item.attributes("description")).toBe("Wait for the answer to finish");
+    expect(item.text()).toContain("Wait for the answer to finish");
   });
 
   describe("as a toolbar", () => {

@@ -4918,12 +4918,12 @@ mod tests {
             X_O2_ASSISTANT_SESSION_ID.as_str().to_string(),
             "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b".to_string(),
         )]);
-        let key = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c";
-        let headers = with_direct_turn_id(Some(session), key);
+        let turn = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c";
+        let headers = with_direct_turn_id(Some(session), turn);
         // o2-ai's HEADER_TURN_ID; its test steers the turn under this id end to end.
-        assert_eq!(headers["x-o2-assistant-turn-id"], key);
+        assert_eq!(headers["x-o2-assistant-turn-id"], turn);
         assert!(headers.contains_key(X_O2_ASSISTANT_SESSION_ID.as_str()));
-        assert_eq!(with_direct_turn_id(None, key).len(), 1);
+        assert_eq!(with_direct_turn_id(None, turn).len(), 1);
     }
 
     #[cfg(feature = "enterprise")]

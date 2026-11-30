@@ -9,7 +9,7 @@
   ],
   ["?api_key=AbC123&page=2", "?api_key=[redacted]&page=2"],
   ["key AKIAIOSFODNN7EXAMPLE used", "key [redacted] used"],
-  ["jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N", "jwt [redacted]"],
+  ["jwt eyJhbGciOiJIUzI1NiJ9.cGF5bG9hZDEyMzQ1Ng.dozjgNryP4J3jVmNHl0w5N", "jwt [redacted]"],
   ["https://bob:hunter22@db.example.com/x", "https://bob:[redacted]@db.example.com/x"],
   ["sent basic dXNlcjpwYXNz upstream", "sent basic [redacted] upstream"],
   ["token ghp_abcdefghijklmnopqrstuvwxyz0123456789 leaked", "token [redacted] leaked"],

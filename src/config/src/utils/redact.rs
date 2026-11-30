@@ -65,6 +65,12 @@ static SECRET_TEXT: LazyLock<[Regex; 5]> = LazyLock::new(|| {
     .map(|pattern| Regex::new(pattern).expect("valid pattern"))
 });
 
+// A preview keeps the prose after an Authorization value; its own shapes mask cookie headers.
+static PREVIEW_AUTHORIZATION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)((?-u:\b)authorization\s*[:=]\s*)(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|[^\s,;]+(?:\s+[^\s,;]+)?)"#)
+        .expect("valid pattern")
+});
+
 static SCHEME_CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)((?-u:\b)(?:bearer|basic)\s+)([a-z0-9._~+/=-]{8,})").expect("valid pattern")
 });
@@ -103,34 +109,12 @@ pub fn redact_rca_details(text: &str, agent_url: &str) -> String {
 
 /// `text` with every secret shape replaced by `[redacted]`, the same patterns as the web client.
 pub fn redact_secrets(text: &str) -> String {
-    let labelled = |c: &Captures| format!("{}{REDACTED}", &c[1]);
-    let [authorization, keyed, aws, tokens, jwt] = &*SECRET_TEXT;
-    let mut out = authorization.replace_all(text, labelled).into_owned();
-    // A scheme word followed by prose ("Basic authentication failed") is not a credential.
-    out = SCHEME_CREDENTIAL
-        .replace_all(&out, |c: &Captures| {
-            if c[2].bytes().any(|b| !b.is_ascii_alphabetic()) {
-                format!("{}{REDACTED}", &c[1])
-            } else {
-                c[0].to_string()
-            }
-        })
-        .into_owned();
-    for pattern in [keyed, aws, tokens, jwt] {
-        out = pattern.replace_all(&out, labelled).into_owned();
-    }
-    out = URL_PASSWORD
-        .replace_all(&out, |c: &Captures| format!("{}{REDACTED}@", &c[1]))
-        .into_owned();
-    BASIC_WORD
-        .replace_all(&out, |c: &Captures| {
-            if is_basic_credential(&c[2]) {
-                format!("{}{REDACTED}", &c[1])
-            } else {
-                c[0].to_string()
-            }
-        })
-        .into_owned()
+    redact_with(&SECRET_TEXT[0], text)
+}
+
+/// [`redact_secrets`] for a tool-result preview, which bounds an Authorization value to two words.
+pub fn redact_preview_secrets(text: &str) -> String {
+    redact_with(&PREVIEW_AUTHORIZATION, text)
 }
 
 /// Scrub internal-architecture details (runtime, paths, endpoints) from outbound text.
@@ -160,6 +144,37 @@ fn is_basic_credential(value: &str) -> bool {
             .iter()
             .position(|b| *b == b':')
             .is_some_and(|at| at > 0)
+}
+
+fn redact_with(authorization: &Regex, text: &str) -> String {
+    let labelled = |c: &Captures| format!("{}{REDACTED}", &c[1]);
+    let [_, keyed, aws, tokens, jwt] = &*SECRET_TEXT;
+    let mut out = authorization.replace_all(text, labelled).into_owned();
+    // A scheme word followed by prose ("Basic authentication failed") is not a credential.
+    out = SCHEME_CREDENTIAL
+        .replace_all(&out, |c: &Captures| {
+            if c[2].bytes().any(|b| !b.is_ascii_alphabetic()) {
+                format!("{}{REDACTED}", &c[1])
+            } else {
+                c[0].to_string()
+            }
+        })
+        .into_owned();
+    for pattern in [keyed, aws, tokens, jwt] {
+        out = pattern.replace_all(&out, labelled).into_owned();
+    }
+    out = URL_PASSWORD
+        .replace_all(&out, |c: &Captures| format!("{}{REDACTED}@", &c[1]))
+        .into_owned();
+    BASIC_WORD
+        .replace_all(&out, |c: &Captures| {
+            if is_basic_credential(&c[2]) {
+                format!("{}{REDACTED}", &c[1])
+            } else {
+                c[0].to_string()
+            }
+        })
+        .into_owned()
 }
 
 #[cfg(test)]
