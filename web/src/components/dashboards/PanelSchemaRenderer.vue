@@ -1117,13 +1117,9 @@ export default defineComponent({
       t,
     );
 
-    // Shifted results follow the primaries ([A, B, A', B']), so an array index is not a query index.
+    // A query's time-shifted results sit beside it, so an array index is not a query index.
     const isHiddenAt = (index: number) =>
-      hiddenQueries.value.includes(
-        panelSchema.value?.queryType === "promql"
-          ? (metadata.value?.queries?.[index]?.panelQueryIndex ?? index)
-          : index,
-      );
+      hiddenQueries.value.includes(metadata.value?.queries?.[index]?.panelQueryIndex ?? index);
 
     // SQL buffers hold one row array per query; PromQL buffers hold { result } objects.
     const bufferHasRows = (buffer: any) =>
@@ -1147,18 +1143,38 @@ export default defineComponent({
     // PromQL: metadata.queries and resultMetaData stay index-aligned with filteredData.
     const filtersPromQLMeta = () =>
       panelSchema.value?.queryType === "promql" && hiddenQueries.value?.length > 0;
+    // The panel queries SQL still shows; filteredPanelSchema holds exactly these, in this order.
+    const shownQueryIndexes = computed((): number[] =>
+      (panelSchema.value?.queries ?? [])
+        .map((_: any, i: number) => i)
+        .filter((i: number) => !hiddenQueries.value.includes(i)),
+    );
+    // SQL converts each shown result with its own metadata, whose query index points into the shown queries.
+    const sqlShownMetadata = (queries: any[], kept: number[]) =>
+      kept.map((index: number) => ({
+        ...queries[index],
+        panelQueryIndex: shownQueryIndexes.value.indexOf(queries[index]?.panelQueryIndex ?? index),
+      }));
     const filteredMetadata = computed(() => {
       const queries = metadata.value?.queries;
-      if (!filtersPromQLMeta() || !Array.isArray(queries)) return metadata.value;
-      return {
-        ...metadata.value,
-        queries: queries.filter((_: any, index: number) => !isHiddenAt(index)),
-      };
+      if (!Array.isArray(queries)) return metadata.value;
+      if (filtersPromQLMeta()) {
+        return {
+          ...metadata.value,
+          queries: queries.filter((_: any, index: number) => !isHiddenAt(index)),
+        };
+      }
+      const kept = keptDataIndexes.value;
+      if (panelSchema.value?.queryType === "promql" || kept === null) return metadata.value;
+      return { ...metadata.value, queries: sqlShownMetadata(queries, kept) };
     });
     const filteredResultMetaData = computed(() => {
       const rmd = resultMetaData.value;
-      if (!filtersPromQLMeta() || !Array.isArray(rmd)) return rmd;
-      return rmd.filter((_: any, index: number) => !isHiddenAt(index));
+      if (!Array.isArray(rmd)) return rmd;
+      if (filtersPromQLMeta()) return rmd.filter((_: any, index: number) => !isHiddenAt(index));
+      const kept = keptDataIndexes.value;
+      if (panelSchema.value?.queryType === "promql" || kept === null) return rmd;
+      return kept.map((index: number) => rmd[index]);
     });
 
     // Keep metric sparkline hits index-aligned with filteredData (same filter).
@@ -1180,11 +1196,12 @@ export default defineComponent({
         return panelSchema.value;
       }
 
+      const shown = shownQueryIndexes.value;
       return {
         ...panelSchema.value,
-        queries: panelSchema.value.queries.filter(
-          (_: any, i: number) => !hiddenQueries.value.includes(i),
-        ),
+        queries: shown.map((i: number) => panelSchema.value.queries[i]),
+        // A series is numbered by its query's place in the panel, not among the shown queries.
+        panelQueryIndexes: shown,
       };
     });
 
