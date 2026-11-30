@@ -1,0 +1,345 @@
+<template>
+  <div data-test="incident-record-rail" class="flex flex-col gap-2">
+    <RespondCardState
+      :loading="loading"
+      :error="error"
+      skeleton-class="h-90"
+      @retry="emit('retry')"
+    >
+      <div class="max-h-96 flex-1 overflow-y-auto" :class="visible.length ? 'min-h-56' : ''">
+        <OButton v-if="earlier" variant="ghost-primary" size="xs" @click="showEarlier = true">
+          {{ t("alerts.incidents.v2.respond.timeline.earlier", { count: earlier }, earlier) }}
+        </OButton>
+        <OButton v-if="pending.length" variant="secondary" size="xs" @click="reveal">
+          {{
+            t("alerts.incidents.v2.respond.timeline.new", { count: pending.length }, pending.length)
+          }}
+        </OButton>
+        <ol v-if="visible.length" class="flex flex-col gap-1 text-xs">
+          <li
+            v-for="row in visible"
+            :key="row.key"
+            class="rounded-default grid grid-cols-[2.5rem_auto_minmax(0,1fr)] items-baseline gap-2 px-1 py-1"
+            :class="fresh.has(row.key) ? 'bg-surface-subtle border-accent border-s' : ''"
+          >
+            <time
+              :datetime="new Date(row.timestamp / 1000).toISOString()"
+              :title="respondTime(row.timestamp, 'UTC', 'yyyy-MM-dd HH:mm ZZZZ')"
+              class="text-text-secondary tabular-nums"
+            >
+              {{ respondTime(row.timestamp, timezone) }}
+            </time>
+            <span
+              aria-hidden="true"
+              class="size-1.5 self-center rounded-full"
+              :class="dots[row.category]"
+            />
+            <span class="wrap-anywhere whitespace-pre-wrap">{{ row.text }}</span>
+          </li>
+        </ol>
+        <p v-else class="text-text-secondary text-xs">
+          {{ t("alerts.incidents.v2.respond.timeline.empty") }}
+        </p>
+      </div>
+      <form class="grid gap-1" @submit.prevent="post">
+        <OTextarea
+          v-model="note"
+          :input-attrs="{ 'aria-label': t('alerts.incidents.v2.respond.timeline.note') }"
+          :placeholder="t('alerts.incidents.v2.respond.timeline.placeholder')"
+          autogrow
+          :max-rows="5"
+          size="sm"
+        >
+          <template #footer>
+            <p v-if="postFailed" class="text-badge-error-soft-text px-3 text-xs" role="status">
+              {{ t("alerts.incidents.v2.respond.timeline.postFailed") }}
+            </p>
+            <div class="flex justify-end px-2 pb-1.5">
+              <OButton
+                type="submit"
+                variant="secondary"
+                size="xs"
+                :loading="posting"
+                :disabled="!note.trim()"
+              >
+                {{ t("alerts.incidents.v2.respond.timeline.post") }}
+              </OButton>
+            </div>
+          </template>
+        </OTextarea>
+      </form>
+    </RespondCardState>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, ref, watch } from "vue";
+import OButton from "@/lib/core/Button/OButton.vue";
+import OTextarea from "@/lib/forms/Input/OTextarea.vue";
+import incidents, {
+  type IncidentEvent,
+  type RcaRunSummary,
+  type RcaSummary,
+} from "@/services/incidents";
+import type { EscalationProgressEntry } from "@/ts/interfaces/oncall";
+import { useI18nTyped } from "@/types/i18n";
+import { eventText, respondTime, respondWireGaps } from "@/utils/incidents/respondAdapter";
+import { HUMAN_STATE_EVENTS } from "@/utils/incidents/respondRules";
+import RespondCardState from "./RespondCardState.vue";
+
+type TimelineFilter = "all" | "human" | "ai" | "alerts";
+
+const props = defineProps<{
+  events?: readonly IncidentEvent[];
+  escalations?: readonly EscalationProgressEntry[];
+  openedAt: number;
+  run?: RcaSummary | null;
+  runSummary?: RcaRunSummary | null;
+  filter: TimelineFilter;
+  org: string;
+  incident: string;
+  timezone: string;
+  loading?: boolean;
+  error?: boolean;
+}>();
+const emit = defineEmits<{ retry: []; posted: [] }>();
+const { t } = useI18nTyped();
+
+const dots = {
+  human: "bg-text-secondary",
+  ai: "bg-badge-purple-soft-text",
+  alerts: "bg-badge-warning-soft-text",
+};
+const eventLabels = {
+  Created: "Created",
+  TeamPaged: "TeamPaged",
+  OwnerTeamChanged: "OwnerTeamChanged",
+  TitleChanged: "TitleChanged",
+  DimensionsUpgraded: "DimensionsUpgraded",
+  SplitFrom: "SplitFrom",
+  EventAttached: "EventAttached",
+  DetectionJoined: "DetectionJoined",
+  RecoveryHeld: "RecoveryHeld",
+  RecoveryConditionChanged: "RecoveryConditionChanged",
+  CauseReviewed: "CauseReviewed",
+  ResolutionRecorded: "ResolutionRecorded",
+  ai_analysis_steered: "AnalysisSteered",
+  FixRetracted: "FixRetracted",
+  FixSuperseded: "FixSuperseded",
+  HomeRegionMoved: "HomeRegionMoved",
+  AssignmentChanged: "AssignmentChanged",
+  Resolved: "Resolved",
+  Reopened: "Reopened",
+  FeedbackGiven: "FeedbackGiven",
+  ContextAttached: "ContextAttached",
+  SeverityOverride: "SeverityChanged",
+  SeverityUpgrade: "SeverityChanged",
+} as const;
+
+function description(event: IncidentEvent) {
+  const actor =
+    eventText(event, "user_id") ??
+    eventText(event, "actor") ??
+    eventText(event, "declared_by") ??
+    t("alerts.incidents.v2.respond.timeline.unknownActor");
+  const data = event.data;
+  switch (event.type) {
+    case "Comment":
+      return t("alerts.incidents.v2.respond.timeline.comment", {
+        actor,
+        comment: eventText(event, "comment") ?? "",
+      });
+    case "Alert":
+      return t("alerts.incidents.v2.respond.timeline.alert", {
+        name: eventText(event, "alert_name") ?? "",
+      });
+    case "Declared":
+      return t("alerts.incidents.v2.respond.timeline.declared", { actor });
+    case "Acknowledged":
+      return t(
+        respondWireGaps.acknowledgementSource === "slack"
+          ? "alerts.incidents.v2.respond.timeline.ackSlack"
+          : "alerts.incidents.v2.respond.timeline.ack",
+        { actor },
+      );
+    case "FixApplied":
+      return t("alerts.incidents.v2.respond.timeline.fixApplied", {
+        actor,
+        summary: eventText(event, "summary") ?? "",
+      });
+    case "RollbackObserved":
+      return t("alerts.incidents.v2.respond.timeline.rollback");
+    case "RecoveryVerified":
+      return t("alerts.incidents.v2.respond.timeline.recovered");
+    case "RecoveryFailed":
+      return t("alerts.incidents.v2.respond.timeline.recoveryFailed");
+    case "RecoveryRelapsed":
+      return t("alerts.incidents.v2.respond.timeline.relapsed");
+    case "ai_analysis_begin":
+      return t("alerts.incidents.v2.respond.timeline.started");
+    case "ai_analysis_failed":
+      return t("alerts.incidents.v2.respond.timeline.failed");
+    case "ai_analysis_cancelled":
+      return t("alerts.incidents.v2.respond.timeline.cancelled");
+    case "ai_analysis_needs_input":
+      return t("alerts.incidents.v2.respond.timeline.needsInput");
+    case "ai_analysis_complete": {
+      const card = props.runSummary?.card;
+      const time = props.run?.current_run?.ended_at ?? props.run?.report_run?.ended_at;
+      if (
+        time &&
+        props.run?.run_id === props.runSummary?.run_id &&
+        event.timestamp >= time &&
+        event.timestamp - time < 60_000_000
+      ) {
+        if (card?.outcome === "inconclusive")
+          return t("alerts.incidents.v2.respond.timeline.inconclusive");
+        const claim = card?.headline ?? card?.leading?.statement;
+        if (claim && card?.band)
+          return t("alerts.incidents.v2.respond.timeline.verdict", {
+            claim,
+            band: t(`alerts.incidents.v2.respond.cause.band.${card.band}`),
+          });
+      }
+      return t("alerts.incidents.v2.respond.timeline.finished");
+    }
+    case "AnalysisSkipped": {
+      const time = respondTime(event.timestamp, props.timezone);
+      const number = data?.covering_run_number;
+      return typeof number === "number"
+        ? t("alerts.incidents.v2.respond.timeline.skipped", { time, number })
+        : t("alerts.incidents.v2.respond.timeline.skippedUnknown", { time });
+    }
+    case "PageQuieted": {
+      const at = data?.recovery_check_at;
+      const severity = data?.severity;
+      if (typeof at !== "number" || typeof severity !== "string") return undefined;
+      return t(
+        data?.action === "downgrade"
+          ? "alerts.incidents.v2.respond.timeline.quieted"
+          : "alerts.incidents.v2.respond.timeline.suppressed",
+        {
+          time: respondTime(at, props.timezone),
+          severity,
+        },
+      );
+    }
+    case "CauseTheoryChanged": {
+      const was = eventText(event, "was");
+      return was
+        ? t("alerts.incidents.v2.respond.cause.changed", {
+            time: respondTime(event.timestamp, props.timezone),
+            claim: was,
+          })
+        : undefined;
+    }
+    case "PageEscalated":
+      return typeof data?.level === "number"
+        ? t("alerts.incidents.v2.respond.timeline.escalated", { level: data.level })
+        : undefined;
+    default: {
+      const label = Object.entries(eventLabels).find(([name]) => name === event.type)?.[1];
+      return label ? t(`alerts.incidents.v2.respond.timeline.event.${label}`) : undefined;
+    }
+  }
+}
+
+const rows = computed(() => {
+  const events = [...(props.events ?? []), ...(respondWireGaps.pageQuietedEvents ?? [])].flatMap(
+    (event, index) => {
+      const text = description(event);
+      if (!text) return [];
+      const ai =
+        event.type.startsWith("ai_analysis_") ||
+        ["AnalysisSkipped", "PageQuieted", "CauseTheoryChanged"].includes(event.type);
+      const alert = ["Alert", "SeverityUpgrade", "PageEscalated"].includes(event.type);
+      const category: Exclude<TimelineFilter, "all"> = ai ? "ai" : alert ? "alerts" : "human";
+      return [
+        {
+          key: String(event.seq ?? `${event.type}:${event.timestamp}:${index}`),
+          timestamp: event.timestamp,
+          text,
+          category,
+          human: category === "human" || HUMAN_STATE_EVENTS.has(event.type),
+        },
+      ];
+    },
+  );
+  const pages = (props.escalations ?? []).flatMap(({ response_id, fired }) =>
+    [...fired]
+      .sort((a, b) => a.after_micros - b.after_micros)
+      .flatMap((step, index) => {
+        if (step.reached_nobody || !step.reached?.length) return [];
+        const text =
+          index === 0
+            ? t("alerts.incidents.v2.respond.timeline.paged", { people: step.reached.join(", ") })
+            : t("alerts.incidents.v2.respond.timeline.escalated", { level: index + 1 });
+        return [
+          {
+            key: `page:${response_id}:${step.at}`,
+            timestamp: step.at,
+            text,
+            category: "alerts" as const,
+            human: index === 0,
+          },
+        ];
+      }),
+  );
+  return [...events, ...pages].sort((a, b) => a.timestamp - b.timestamp);
+});
+const seen = ref<Set<string>>();
+const fresh = ref(new Set<string>());
+const showEarlier = ref(false);
+const note = ref("");
+const posting = ref(false);
+const postFailed = ref(false);
+
+watch(
+  rows,
+  (current) => {
+    if (props.events !== undefined && !seen.value)
+      seen.value = new Set(current.map((row) => row.key));
+  },
+  { immediate: true },
+);
+const filtered = computed(() =>
+  rows.value.filter(
+    (row) =>
+      props.filter === "all" ||
+      (props.filter === "human" ? row.human : row.category === props.filter),
+  ),
+);
+const isNew = (row: (typeof rows.value)[number]) =>
+  Boolean(
+    seen.value &&
+    !seen.value.has(row.key) &&
+    (!row.key.startsWith("page:") || row.timestamp > props.openedAt),
+  );
+const pending = computed(() => filtered.value.filter(isNew));
+const shown = computed(() => filtered.value.filter((row) => !isNew(row)));
+const earlier = computed(() => (showEarlier.value ? 0 : Math.max(0, shown.value.length - 14)));
+const visible = computed(() => shown.value.slice(earlier.value));
+
+function reveal() {
+  fresh.value = new Set(pending.value.map((row) => row.key));
+  const keys = seen.value ?? new Set<string>();
+  fresh.value.forEach((id) => keys.add(id));
+  seen.value = keys;
+}
+
+async function post() {
+  const text = note.value.trim();
+  if (!text || posting.value) return;
+  posting.value = true;
+  postFailed.value = false;
+  try {
+    await incidents.postComment(props.org, props.incident, text);
+    if (note.value.trim() === text) note.value = "";
+    emit("posted");
+  } catch {
+    postFailed.value = true;
+  } finally {
+    posting.value = false;
+  }
+}
+</script>

@@ -34,6 +34,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :respond-layout="applied"
         :pending-count="pendingCount"
         :pending-identity="pendingIdentity"
+        :changed-rank-at="changedRankAt"
         :on-call="onCall"
         :declared-at="declared?.timestamp"
         :declared-by="declaredBy"
@@ -77,8 +78,144 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :panel="panel"
             :layout="applied.panels[panel]"
             :timezone="timezone"
+            :data-cause-verdict="
+              panel === 'cause' &&
+              causeCard?.state === 'verdict' &&
+              !causeCard.loading &&
+              !causeCard.error &&
+              !isLine(panel)
+                ? 'true'
+                : undefined
+            "
+            class="data-[cause-verdict=true]:border-s-badge-purple-soft-text data-[cause-verdict=true]:border-s-2"
             @toggle="togglePanel(panel)"
-          />
+          >
+            <template #title-adjacent>
+              <OBadge
+                v-if="panel === 'started' && startedBadge"
+                variant="default-soft"
+                size="sm"
+                shape="rounded"
+              >
+                {{ startedBadge }}
+              </OBadge>
+            </template>
+            <template #right>
+              <div
+                v-if="panel === 'started' && startedSource && !isLine(panel)"
+                class="flex min-w-0 flex-wrap items-center justify-end gap-1"
+              >
+                <RespondSegments
+                  v-if="canRunStartedQuery"
+                  v-model="queryWindow"
+                  :label="t('alerts.incidents.v2.respond.started.window')"
+                  :options="queryWindows"
+                />
+                <OButton
+                  v-if="startedOpen"
+                  as="a"
+                  :href="startedOpen.href"
+                  icon-left="open-in-new"
+                  variant="ghost"
+                  size="icon-xs-sq"
+                  :aria-label="startedOpen.label"
+                  :title="startedOpen.label"
+                />
+              </div>
+              <RespondSegments
+                v-else-if="panel === 'impact' && !isLine(panel)"
+                :model-value="lens"
+                :label="t('alerts.incidents.v2.respond.impact.lens')"
+                :options="impactLenses"
+                @update:model-value="selectedLens = $event"
+              />
+              <div
+                v-else-if="panel === 'cause' && !isLine(panel)"
+                class="flex w-full flex-wrap items-center gap-2"
+              >
+                <RespondAiBadge v-if="causeBadge" :label="causeBadge" />
+                <span v-if="causeTime" class="text-text-secondary ms-auto text-xs tabular-nums">{{
+                  causeTime
+                }}</span>
+              </div>
+              <span
+                v-else-if="panel === 'changed' && !isLine(panel) && changeWindow"
+                class="text-text-secondary text-xs tabular-nums"
+              >
+                {{ changeWindow }}
+              </span>
+              <RouterLink
+                v-else-if="panel === 'changed' && isLine(panel) && changeSetupRoute"
+                :to="changeSetupRoute"
+                class="text-accent text-xs underline"
+              >
+                {{ t("alerts.incidents.v2.respond.changes.setup") }}
+              </RouterLink>
+            </template>
+            <StartedHerePanel
+              v-if="panel === 'started' && !isLine(panel)"
+              :key="layoutKey"
+              :source="startedSource"
+              :org="org"
+              :timezone="timezone"
+              :impact-start="impactStart"
+              :run-now="queryWindow === 'now'"
+              @run-started="runEnd = $event"
+              :restricted="restrictedDeclaration"
+              :loading="sourceLoading"
+              :error="sourceError"
+              @retry="retrySource"
+            />
+            <ImpactPanel
+              v-else-if="panel === 'impact'"
+              :brief="brief.data.value"
+              :declared-source="useDeclaredSource ? startedSource : undefined"
+              :service="displayService"
+              :service-key="incident?.group_values?.service"
+              :topology="incident?.topology_context"
+              :events="events.data.value"
+              :org="org"
+              :timezone="timezone"
+              :lens="lens"
+              :active="!isLine(panel)"
+              :loading="briefLoading"
+              :error="briefError"
+              @retry="briefPoll.refresh()"
+            />
+            <CauseCard
+              v-else-if="panel === 'cause' && causeCard"
+              :key="layoutKey"
+              v-bind="causeCard"
+              :org="org"
+              :incident="id"
+              :incident-back="incidentBack"
+              :admin="admin"
+              :timezone="timezone"
+              :events="events.data.value"
+              :triggering="rca.triggering.value || rca.resuming.value"
+              @retry="retryCause"
+              @trigger="triggerCause"
+              @resume="rca.resume"
+              @feedback="saveFeedback"
+              @steered="eventsPoll.refresh()"
+            />
+            <WhatChangedPanel
+              v-else-if="panel === 'changed'"
+              :changes="brief.data.value?.changes"
+              :onset="brief.data.value?.onset?.at"
+              :run="completedRcaSummary"
+              :timezone="timezone"
+              :missing="changeMissing"
+              :hidden="hiddenChanges"
+              :setup-route="!isLine(panel) ? changeSetupRoute : undefined"
+              :rollbacks="applied.rollbackConfirmations"
+              :failed-rollback="incident?.not_recovering_at != null"
+              :historical="applied.changesHistorical"
+              :loading="briefLoading"
+              :error="briefError"
+              @retry="briefPoll.refresh()"
+            />
+          </IncidentRespondPanel>
         </template>
       </section>
       <section
@@ -96,13 +233,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :panel="panel"
             :layout="applied.panels[panel]"
             :timezone="timezone"
+            :hide-toggle="panel === 'recovery'"
             @toggle="togglePanel(panel)"
-          />
+          >
+            <NextActionCard
+              v-if="panel === 'next'"
+              :key="layoutKey"
+              :options="applied.nextOptions ?? []"
+              :can-copy="canCopy"
+              :next-check="respondWireGaps.nextCheckText"
+              :next-check-url="nextCheckUrl"
+              :rollbacks="applied.rollbackConfirmations"
+              :applied="appliedOption"
+              :onset="brief.data.value?.onset?.at"
+              :timezone="timezone"
+              :loading="briefLoading"
+              :error="briefError"
+              @retry="briefPoll.refresh()"
+            />
+          </IncidentRespondPanel>
         </template>
       </section>
       <aside
         :aria-label="t('alerts.incidents.v2.recordRail')"
-        data-test="incident-record-rail"
         class="border-border-default bg-surface-subtle dark:bg-surface-base min-w-0 border-s pt-3 max-[68.75rem]:col-span-2 max-[68.75rem]:border-s-0 max-[68.75rem]:border-t max-[47.5rem]:col-span-1"
       >
         <template v-if="applied">
@@ -114,7 +267,34 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :timezone="timezone"
             :class="panel === 'alerts' && !isRespondLine(applied.panels.alerts.state) ? 'mx-3' : ''"
             @toggle="togglePanel(panel)"
-          />
+          >
+            <template #right>
+              <RespondSegments
+                v-if="panel === 'timeline'"
+                :model-value="timelineFilter ?? applied.timelineFilter"
+                :label="t('alerts.incidents.v2.respond.timeline.filter')"
+                :options="timelineFilters"
+                @update:model-value="timelineFilter = $event"
+              />
+            </template>
+            <RecordRail
+              v-if="panel === 'timeline'"
+              :key="layoutKey"
+              :events="events.data.value"
+              :escalations="escalations.data.value"
+              :opened-at="openedAt"
+              :run="rca.summary.value"
+              :run-summary="currentRcaSummary"
+              :filter="timelineFilter ?? applied.timelineFilter"
+              :org="org"
+              :incident="id"
+              :timezone="timezone"
+              :loading="!events.data.value && !events.isError.value"
+              :error="events.isError.value"
+              @retry="eventsPoll.refresh()"
+              @posted="eventsPoll.refresh()"
+            />
+          </IncidentRespondPanel>
         </template>
       </aside>
     </div>
@@ -124,16 +304,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { isCancelledError, useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
 import { computed, nextTick, onMounted, ref, shallowRef, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { useRoute, useRouter, type LocationQueryRaw } from "vue-router";
 import { useStore } from "vuex";
 import { useOrgId } from "@/composables/query/useOrgId";
+import { fullConfigLoad } from "@/composables/useFullConfigLoad";
+import { useIncidentRca } from "@/composables/useIncidentRca";
 import { useOrgUserNames } from "@/composables/useOrgUserNames";
 import { useMediaQuery, useTimestamp } from "@vueuse/core";
 import { useDeferredLayout } from "@/composables/incidents/useDeferredLayout";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import type { Incident, IncidentBrief, IncidentEvent } from "@/services/incidents";
+import incidents, {
+  type Incident,
+  type IncidentBrief,
+  type IncidentEvent,
+  type IncidentWithAlerts,
+  type RcaRunFeedback,
+} from "@/services/incidents";
+import { alertSqlQuery } from "@/services/alerts.queries";
 import { incidentKeys } from "@/services/incidents.querykeys";
 import {
   incidentBriefQuery,
@@ -144,20 +333,46 @@ import {
   incidentRecoveryChecksQuery,
   updateIncidentMutation,
 } from "@/services/incidents.queries";
-import { responsesForIncidentQuery } from "@/services/oncall.queries";
+import { responsesForIncidentQuery, responsesProgressQuery } from "@/services/oncall.queries";
 import analytics from "@/services/product_analytics";
 import { useI18nTyped, type I18nKey } from "@/types/i18n";
 import { incidentZone } from "@/utils/incidents/incidentUnfold";
 import {
   evaluate,
+  formatRespondMessage,
   isRespondLine,
   RESPOND_AREAS,
   respondArm,
   respondMessage,
 } from "@/utils/incidents/respondRules";
-import type { RespondInput, RespondPanel } from "@/utils/incidents/respondRules.types";
+import type {
+  RespondInput,
+  RespondLayout,
+  RespondPanel,
+} from "@/utils/incidents/respondRules.types";
+import { changeRowKey, rankNextActions } from "@/utils/incidents/nextActions";
+import { rcaEvidenceLink } from "@/utils/incidents/rcaEvidenceLinks";
+import {
+  eventText,
+  firstFiring,
+  impactSummary,
+  respondRunbook,
+  respondTime,
+  respondWireGaps,
+  startedHereSource,
+} from "@/utils/incidents/respondAdapter";
+import { causeState, causeLabel } from "@/utils/incidents/respondCause";
 import IncidentPageHeader from "./IncidentPageHeader.vue";
 import IncidentRespondPanel from "./IncidentRespondPanel.vue";
+import OBadge from "@/lib/core/Badge/OBadge.vue";
+import CauseCard from "./respond/CauseCard.vue";
+import ImpactPanel from "./respond/ImpactPanel.vue";
+import NextActionCard from "./respond/NextActionCard.vue";
+import RecordRail from "./respond/RecordRail.vue";
+import RespondAiBadge from "./respond/RespondAiBadge.vue";
+import RespondSegments from "./respond/RespondSegments.vue";
+import StartedHerePanel from "./respond/StartedHerePanel.vue";
+import WhatChangedPanel from "./respond/WhatChangedPanel.vue";
 import {
   incidentLayoutKey,
   readIncidentLayout,
@@ -196,6 +411,96 @@ const detail = useQuery(() => ({
   enabled: ready.value,
 }));
 const incident = detail.data;
+const rcaIncident = ref<IncidentWithAlerts | null>(null);
+watch(
+  incident,
+  (value) => {
+    if (!value) {
+      rcaIncident.value = null;
+      return;
+    }
+    const current = rcaIncident.value;
+    const live = current?.id === value.id && current.org_id === value.org_id ? current.rca : null;
+    rcaIncident.value = {
+      ...value,
+      rca: live && live.updated_at > (value.rca?.updated_at ?? 0) ? live : value.rca,
+    };
+  },
+  { immediate: true },
+);
+const rca = useIncidentRca(
+  org,
+  rcaIncident,
+  computed(() => state.value.view === "respond"),
+);
+const admin = computed(
+  () => fullConfigLoad.loadedOrg === org.value && store.state.zoConfig?.is_org_admin === true,
+);
+const currentRcaSummary = computed(() =>
+  rca.runSummary.value?.run_id === rca.summary.value?.run_id ? rca.runSummary.value : null,
+);
+const feedbackKey = (run?: string) => [
+  ...incidentKeys.detail(org.value, id.value),
+  "run-feedback",
+  run,
+];
+const runFeedback = useQuery(() => ({
+  queryKey: feedbackKey(rca.summary.value?.run_id),
+  enabled:
+    ready.value &&
+    rca.summary.value?.state === "completed" &&
+    rca.summary.value.report_format !== "v1",
+  queryFn: async ({ signal }) => {
+    const run = rca.summary.value;
+    if (!run) return [];
+    return (await incidents.getRunFeedback(org.value, id.value, run.run_id, signal)).data;
+  },
+}));
+const wrongRun = computed(
+  () =>
+    runFeedback.data.value
+      ?.filter((item) => item.target_kind === "run" && item.verdict === "wrong")
+      .sort((a, b) => b.updated_at - a.updated_at)[0],
+);
+const cause = computed(() =>
+  causeState({
+    run: rca.summary.value,
+    summary: currentRcaSummary.value,
+    wrong: wrongRun.value,
+    offReason: incident.value?.rca_off_reason,
+  }),
+);
+const completedRcaSummary = computed(() =>
+  !wrongRun.value &&
+  rca.summary.value?.state === "completed" &&
+  currentRcaSummary.value?.state === "completed"
+    ? currentRcaSummary.value
+    : null,
+);
+const causeLoading = computed(
+  () =>
+    !incident.value ||
+    (rca.summary.value?.state === "completed" && rca.runSummaryStatus.value === "loading"),
+);
+const causeError = computed(
+  () =>
+    detail.isError.value ||
+    rca.runSummaryStatus.value === "unavailable" ||
+    (rca.summary.value?.state === "completed" && runFeedback.isError.value),
+);
+const triggerCause = (guidance?: string) => rca.trigger({ guidance });
+async function saveFeedback(run: string, rows: RcaRunFeedback[]) {
+  const key = feedbackKey(run);
+  await queryClient.cancelQueries({ queryKey: key, exact: true });
+  queryClient.setQueryData(key, rows);
+  void eventsPoll.refresh();
+}
+function retryCause() {
+  if (runFeedback.isError.value) void runFeedback.refetch();
+  if (detail.isError.value) void detail.refetch();
+  rca.retryLive();
+}
+
 const events = useQuery(() => ({
   ...incidentEventsQuery(org.value, id.value, true),
   enabled: false,
@@ -219,6 +524,17 @@ const responses = useQuery(() => ({
   enabled: ready.value && store.state.zoConfig?.oncall_enabled === true,
 }));
 
+const responseIds = computed(() =>
+  (responses.data.value ?? [])
+    .filter((record) => record.responder_role !== "impacted")
+    .map((record) => record.id)
+    .sort(),
+);
+const escalations = useQuery(() => ({
+  ...responsesProgressQuery(org.value, responseIds.value),
+  enabled: ready.value && responseIds.value.length > 0,
+}));
+
 const pollOptions = { cancelRefetch: false, throwOnError: true };
 const cancelRead = (queryKey: readonly unknown[]) =>
   queryClient.cancelQueries({ queryKey, exact: true });
@@ -235,6 +551,7 @@ const eventsPoll = useIncidentPoll(
       }
       throw error;
     }
+    if (responseIds.value.length) void escalations.refetch({ cancelRefetch: false });
     const changed = nextEvents !== synchronizedEvents;
     if (!changed && !detail.isError.value && reason !== "retry") return;
     // A 304 must keep retrying detail until the header reflects these events.
@@ -254,6 +571,8 @@ const eventsPoll = useIncidentPoll(
       ]),
   },
 );
+const briefLoading = computed(() => !brief.data.value && !brief.isError.value);
+const briefError = computed(() => brief.isError.value);
 const briefPoll = useIncidentPoll(BRIEF_POLL_MS, () => brief.refetch(pollOptions), {
   enabled: ready.value,
   cancel: () => cancelRead(incidentKeys.brief(org.value, id.value)),
@@ -283,8 +602,220 @@ const declared = computed(() => events.data.value?.find((event) => event.type ==
 const { nameOf } = useOrgUserNames(() => !!declared.value);
 const contexts = useQuery(() => ({
   ...incidentContextsQuery(org.value, id.value),
-  enabled: ready.value && !!declared.value,
+  enabled: ready.value && Boolean(declared.value || brief.data.value?.declared_no_alert),
 }));
+const declaredContext = computed(() =>
+  contexts.data.value?.find((context) => context.role === "declared"),
+);
+const context = useQuery(() => ({
+  queryKey: [...incidentKeys.contexts(org.value, id.value), declaredContext.value?.id],
+  enabled: ready.value && Boolean(declaredContext.value?.id),
+  queryFn: async ({ signal }) => {
+    const contextId = declaredContext.value?.id;
+    return contextId
+      ? (await incidents.getContext(org.value, id.value, contextId, signal)).data
+      : undefined;
+  },
+}));
+const isDeclared = computed(() => Boolean(declared.value || brief.data.value?.declared_no_alert));
+const restrictedDeclaration = computed(
+  () =>
+    isDeclared.value &&
+    !declaredContext.value &&
+    Boolean(contexts.data.value?.some((context) => !context.id)),
+);
+const useDeclaredSource = computed(
+  () =>
+    isDeclared.value &&
+    Boolean(declaredContext.value || restrictedDeclaration.value || contexts.isError.value),
+);
+const declarationPending = computed(() => isDeclared.value && contexts.isLoading.value);
+const firstAlert = computed(() => (incident.value ? firstFiring(incident.value).alert : undefined));
+const builderAlert = computed(() => {
+  const alert = firstAlert.value;
+  const condition = alert?.query_condition;
+  if (
+    useDeclaredSource.value ||
+    declarationPending.value ||
+    !alert?.stream_name ||
+    alert.stream_type !== "logs" ||
+    !condition ||
+    typeof condition !== "object" ||
+    !("type" in condition) ||
+    condition.type !== "custom"
+  )
+    return null;
+  return {
+    stream_name: alert.stream_name,
+    stream_type: alert.stream_type,
+    query_condition: condition,
+  };
+});
+const alertSql = useQuery(() => ({
+  ...alertSqlQuery(org.value, firstAlert.value?.id ?? "", builderAlert.value),
+  enabled: ready.value && Boolean(builderAlert.value),
+  retry: false,
+}));
+const startedSource = computed(() => {
+  const detail = incident.value;
+  if (!detail || declarationPending.value) return undefined;
+  return startedHereSource(
+    detail,
+    context.data.value ?? declaredContext.value,
+    useDeclaredSource.value,
+    brief.data.value?.onset?.at,
+    alertSql.data.value,
+  );
+});
+const canRunStartedQuery = computed(() => {
+  const target = startedSource.value?.target;
+  return Boolean(
+    target && (target.sql || target.promql || (target.signal === "traces" && target.streams[0])),
+  );
+});
+const sourceLoading = computed(() =>
+  useDeclaredSource.value ? context.isLoading.value : alertSql.isLoading.value,
+);
+const sourceError = computed(() =>
+  useDeclaredSource.value
+    ? contexts.isError.value || context.isError.value
+    : alertSql.isError.value,
+);
+function retrySource() {
+  if (contexts.isError.value) void contexts.refetch();
+  if (context.isError.value) void context.refetch();
+  if (alertSql.isError.value) void alertSql.refetch();
+}
+const incidentBack = computed(
+  () => router.resolve({ path: route.path, query: { ...route.query, view: "respond" } }).fullPath,
+);
+const runEnd = ref<number>();
+const startedOpen = computed(() => {
+  const source = startedSource.value;
+  const target = source?.target;
+  if (!target) return undefined;
+  const nowRange =
+    queryWindow.value === "now" && runEnd.value !== undefined
+      ? { start_us: Math.max(0, impactStart.value - 3_600_000_000), end_us: runEnd.value }
+      : undefined;
+  const origin = source?.origin;
+  if (
+    source?.kind === "panel" &&
+    origin?.dashboard_id &&
+    router.hasRoute("viewDashboard") &&
+    !nowRange
+  ) {
+    const variables: LocationQueryRaw = {};
+    for (const [key, value] of Object.entries(origin.variables ?? {})) {
+      if (typeof value === "string" || typeof value === "number") {
+        variables[`var-${key}`] = String(value);
+      } else if (Array.isArray(value) && value.every((item) => typeof item === "string")) {
+        variables[`var-${key}`] = value;
+      }
+    }
+    return {
+      href: router.resolve({
+        name: "viewDashboard",
+        query: {
+          ...variables,
+          dashboard: origin.dashboard_id,
+          folder: origin.folder_id,
+          tab: origin.tab_id,
+          from: target.start_us === undefined ? undefined : Math.floor(target.start_us / 1_000),
+          to: target.end_us === undefined ? undefined : Math.floor(target.end_us / 1_000),
+          org_identifier: org.value,
+          incident: id.value,
+          incident_back: incidentBack.value,
+        },
+      }).href,
+      label: t("alerts.incidents.v2.respond.started.open.panel"),
+    };
+  }
+  const link = rcaEvidenceLink(
+    { ...target, signal: target.stream_type ?? target.signal, ...nowRange },
+    org.value,
+  );
+  if (!link) return undefined;
+  const destination = router.resolve(link.route);
+  return {
+    href: router.resolve({
+      path: destination.path,
+      query: {
+        ...destination.query,
+        incident: id.value,
+        incident_back: incidentBack.value,
+      },
+    }).href,
+    label: t(`alerts.incidents.v2.respond.started.open.${link.page}`),
+  };
+});
+const nextCheckUrl = computed(() => {
+  const evidence = respondWireGaps.nextCheckEvidence;
+  const link = evidence && rcaEvidenceLink(evidence, org.value);
+  if (!link) return undefined;
+  const destination = router.resolve(link.route);
+  return {
+    href: router.resolve({
+      path: destination.path,
+      query: {
+        ...destination.query,
+        incident: id.value,
+        incident_back: incidentBack.value,
+      },
+    }).href,
+    label: t(`alerts.incidents.v2.respond.started.open.${link.page}`),
+  };
+});
+const startedBadge = computed(() => {
+  const source = startedSource.value;
+  if (!source) return undefined;
+  const kind = t(`alerts.incidents.v2.respond.started.kind.${source.kind}`);
+  return source.title && source.kind === "panel"
+    ? t("alerts.incidents.v2.respond.started.source", { kind, title: source.title })
+    : kind;
+});
+const impactStart = computed(
+  () =>
+    incident.value?.impact_start_at ??
+    brief.data.value?.onset?.at ??
+    incident.value?.first_alert_at ??
+    openedAt,
+);
+const displayService = computed(
+  () =>
+    incident.value?.group_values_display?.service ??
+    incident.value?.group_values?.service ??
+    brief.data.value?.impact?.scope?.services?.[0],
+);
+const affectedServices = computed(() => [
+  ...new Set([
+    ...(brief.data.value?.impact?.scope?.services ?? []),
+    ...(incident.value?.topology_context?.nodes ?? []).map((node) => node.service_name),
+    ...(incident.value?.group_values?.service ? [incident.value.group_values.service] : []),
+  ]),
+]);
+const queryWindow = ref<"original" | "now">("original");
+const queryWindows = computed(() => [
+  { value: "original" as const, label: t("alerts.incidents.v2.respond.started.original") },
+  { value: "now" as const, label: t("alerts.incidents.v2.respond.started.runNow") },
+]);
+const selectedLens = ref<RespondLayout["impactLens"]>();
+const impactLenses = computed(() =>
+  (["errors", "traffic", "dependency"] as const).map((value) => ({
+    value,
+    label: t(`alerts.incidents.v2.respond.impact.${value}`),
+    testId: `incident-impact-lens-${value}`,
+  })),
+);
+const timelineFilter = ref<"all" | "human" | "ai" | "alerts">();
+const timelineFilters = computed(() =>
+  (["all", "human", "ai", "alerts"] as const).map((value) => ({
+    value,
+    label: t(`alerts.incidents.v2.respond.timeline.${value}`),
+    testId: `incident-timeline-filter-${value}`,
+  })),
+);
+
 const declaredBy = computed(() => {
   const actor = declared.value?.data?.declared_by;
   return typeof actor === "string" ? nameOf(actor) : undefined;
@@ -320,17 +851,6 @@ const showAll = computed(() => visitLayout.value !== undefined);
 const changedWasLine = ref<boolean>();
 const initialChanges = shallowRef<Set<string>>();
 
-function changeKey(row: NonNullable<IncidentBrief["changes"]>[number]) {
-  return JSON.stringify([
-    row.at_us,
-    row.service,
-    row.env,
-    row.region,
-    row.kind,
-    row.from_ref,
-    row.ref,
-  ]);
-}
 const viewer = computed<RespondInput["viewer"]>(() => {
   const email: string | undefined = store.state.userInfo?.email;
   let role: RespondInput["viewer"]["role"] = "other";
@@ -350,6 +870,7 @@ const viewer = computed<RespondInput["viewer"]>(() => {
     role,
     width: phone.value ? "phone" : "desktop",
     changedWasLine: changedWasLine.value,
+    admin: admin.value,
   };
 });
 
@@ -377,6 +898,75 @@ const changeCoverage = computed(() => {
   return { complete, missing: complete ? undefined : respondMessage("why.coverageMissing") };
 });
 
+const changeWindow = computed(() => {
+  const at = brief.data.value?.onset?.at;
+  return at === undefined
+    ? undefined
+    : t("alerts.incidents.v2.respond.changes.window", {
+        from: respondTime(at - 7_200_000_000, timezone.value),
+      });
+});
+const changeMissing = computed(() => {
+  const message = changeCoverage.value?.missing;
+  return message ? formatRespondMessage(t, message, timezone.value) : undefined;
+});
+const changeSetupRoute = computed(() =>
+  admin.value && changeCoverage.value?.complete === false
+    ? respondWireGaps.changeEventsSetupRoute
+    : undefined,
+);
+const hiddenChanges = computed(() => [
+  ...new Set([
+    ...(brief.data.value?.change_coverage?.unreadable_streams ?? []),
+    ...(brief.data.value?.hidden ?? [])
+      .filter((item) => item.section === "changes")
+      .map((item) => item.stream),
+  ]),
+]);
+const appliedFixEvent = computed(() =>
+  events.data.value?.find(
+    (event) =>
+      incident.value?.fix_attempt_id &&
+      event.type === "FixApplied" &&
+      event.data?.attempt_id === incident.value.fix_attempt_id,
+  ),
+);
+const appliedDeploy = computed(() => {
+  const option = eventText(appliedFixEvent.value, "option_key");
+  return option ? /^deploy:([^:]+):(.+)$/.exec(option) : null;
+});
+const rankedOptions = computed(() => {
+  const detail = incident.value;
+  const facts = brief.data.value;
+  if (!detail || !facts) return [];
+  const finished =
+    rca.summary.value?.state === "completed" &&
+    !wrongRun.value &&
+    rca.summary.value.run_id === rca.displayedRunId.value &&
+    cause.value === "verdict";
+  const lead = facts.owner?.lead ?? detail.assigned_to;
+  const acked =
+    detail.status === "acknowledged" ||
+    detail.acknowledged_at ||
+    responses.data.value?.some((record) => Boolean(record.acked_by));
+  const tried = appliedDeploy.value;
+  return rankNextActions({
+    changes: facts.changes ?? [],
+    onset: facts.onset?.at,
+    affectedServices: affectedServices.value,
+    env:
+      detail.group_values?.env ??
+      (facts.impact?.scope?.envs.length === 1 ? facts.impact.scope.envs[0] : undefined),
+    region: detail.group_values?.region,
+    regions: facts.impact?.scope?.regions,
+    runbook: respondRunbook(detail),
+    proposals: finished ? rca.reportVerdict.value?.proposedActions : undefined,
+    canFillPrimary: Boolean(detail.phase === "open" && lead && acked && !detail.fix_attempt_id),
+    failedRollback:
+      detail.not_recovering_at != null && tried ? { service: tried[1], ref: tried[2] } : undefined,
+  });
+});
+
 const target = computed(() => {
   const detail = incident.value;
   if (!detail) return;
@@ -389,19 +979,13 @@ const target = computed(() => {
     service: row.service,
     env: row.env,
     region: row.region,
-    ref: row.ref,
-    fromRef: row.from_ref,
+    ref: row.ref ?? row.to_image,
+    fromRef: row.from_ref ?? row.from_image,
   }));
-  const appliedEvent = events.data.value?.find(
-    (event) =>
-      detail.fix_attempt_id &&
-      event.type === "FixApplied" &&
-      event.data?.attempt_id === detail.fix_attempt_id,
-  );
-  const summary = appliedEvent?.data?.summary;
-  const option = appliedEvent?.data?.option_key;
-  const deploy = typeof option === "string" ? /^deploy:([^:]+):(.+)$/.exec(option) : null;
-  const off = detail.rca ? undefined : detail.rca_off_reason;
+  const appliedEvent = appliedFixEvent.value;
+  const summary = eventText(appliedEvent, "summary");
+  const deploy = appliedDeploy.value;
+  const off = rca.summary.value ? undefined : detail.rca_off_reason;
   const analysisOff =
     off === "quota_exceeded" || off === "rca_disabled" || off === "ai_unavailable"
       ? off
@@ -411,12 +995,12 @@ const target = computed(() => {
       incident: {
         phase: detail.phase === "merged_away" ? "resolved" : detail.phase,
         createdAt: detail.created_at,
-        startedFrom:
-          declared.value || facts?.declared_no_alert
-            ? "declared"
-            : detail.alert_count > 0
-              ? "alert"
-              : undefined,
+        startedFrom: useDeclaredSource.value
+          ? "declared"
+          : startedSource.value
+            ? "alert"
+            : undefined,
+        causeOff: cause.value === "off",
         fixApplied: detail.fix_attempt_id,
         notRecoveringAt: detail.not_recovering_at,
         mitigatedAt: detail.mitigated_at,
@@ -431,17 +1015,32 @@ const target = computed(() => {
         onsetAt: facts?.onset?.at,
         changeCoverage: changeCoverage.value,
         changesSinceOpen: facts?.changes?.filter((row) =>
-          initialChanges.value ? !initialChanges.value.has(changeKey(row)) : row.at_us > openedAt,
+          initialChanges.value
+            ? !initialChanges.value.has(changeRowKey(row))
+            : row.at_us > openedAt,
         ).length,
         declaredNoAlert: facts?.declared_no_alert,
+        trafficRatio: respondWireGaps.trafficRatio,
+        topEdgeErrorShare: respondWireGaps.topEdgeErrorShare,
+        topEdgeName: respondWireGaps.topEdgeName,
       },
       timeline: {
-        appliedBy: detail.fix_applied_by,
+        appliedBy: detail.fix_applied_by ?? eventText(appliedEvent, "actor"),
         appliedAt: detail.fix_applied_at ?? appliedEvent?.timestamp,
         appliedTarget: deploy?.[1],
         appliedRef: deploy?.[2],
-        appliedSummary: typeof summary === "string" ? summary : undefined,
+        appliedSummary: summary,
       },
+      optionTargets: rankedOptions.value.flatMap((option) =>
+        option.rollbackTarget ? [option.rollbackTarget] : [],
+      ),
+      startedSummary: startedSource.value?.summary,
+      defaultRecoveryCondition:
+        respondWireGaps.defaultRecoveryCondition === undefined
+          ? undefined
+          : respondMessage("summary.value", {
+              params: { value: respondWireGaps.defaultRecoveryCondition },
+            }),
       viewer: viewer.value,
       overrides: visitLayout.value ?? layout.value,
       stale: staleAge.value !== undefined,
@@ -449,22 +1048,106 @@ const target = computed(() => {
     },
     { arm },
   );
+  layoutResult.panels.recovery.state = "footer";
+  layoutResult.panels.recovery.held = false;
+  const options = rankedOptions.value;
+  layoutResult.nextOptions = options.length ? options : undefined;
+  layoutResult.structural.nextOptions = true;
+  layoutResult.panels.impact.summary ??= impactSummary(facts?.impact);
+  layoutResult.panels.cause.summary ??= causeLabel(
+    cause.value,
+    currentRcaSummary.value?.card.band ?? rca.summary.value?.confidence,
+  );
+  layoutResult.causeCard = {
+    state: cause.value,
+    run: rca.summary.value,
+    summary: currentRcaSummary.value,
+    wrong: wrongRun.value,
+    offReason: detail.rca_off_reason,
+    question: rca.steering.value?.open_question,
+    canSteer: rca.steering.value?.can_steer,
+    resumeRunId: rca.resumeRunId.value,
+    loading: causeLoading.value,
+    error: causeError.value,
+  };
+  layoutResult.panels.next.summary ??=
+    options.find((option) => option.tier !== 5)?.label ?? respondMessage("next.empty");
+  const count = facts?.grouping?.alert_count ?? detail.alert_count;
+  const alertCount = respondMessage("summary.alertCount", { plural: count });
   layoutResult.panels.alerts.summary ??=
-    detail.alert_count > 0
-      ? respondMessage("summary.alertCount", { plural: detail.alert_count })
+    count > 0
+      ? facts?.grouping?.reason
+        ? respondMessage("timeline.grouped", {
+            params: {
+              alerts: alertCount,
+              reason: respondMessage(`timeline.grouping.${facts.grouping.reason}`),
+            },
+          })
+        : alertCount
       : respondMessage("summary.noAlerts");
   return layoutResult;
 });
 const initialDataReady = computed(() => Boolean(incident.value && brief.data.value));
-const { applied, pendingCount, pendingIdentity, show } = useDeferredLayout(target, main, {
+const { applied, canCopy, pendingCount, pendingIdentity, show } = useDeferredLayout(target, main, {
   initialDataReady,
+});
+const causeCard = computed(() => applied.value?.causeCard);
+const causeBadge = computed(() => {
+  const card = causeCard.value;
+  const summary = applied.value?.panels.cause.summary;
+  if (!card || card.loading || card.error || !summary) return undefined;
+  if (!["theory", "verdict", "inconclusive"].includes(card.state)) return undefined;
+  return formatRespondMessage(t, summary, timezone.value);
+});
+const causeTime = computed(() => {
+  const card = causeCard.value;
+  if (!card?.run || card.loading || card.error) return undefined;
+  const { run, state } = card;
+  const finished = run.state === "completed";
+  const at = finished
+    ? (run.current_run?.ended_at ?? run.report_run?.ended_at)
+    : state === "theory"
+      ? respondWireGaps.causeTheoryPostedAt
+      : undefined;
+  if (at == null) return undefined;
+  return t(
+    finished
+      ? "alerts.incidents.v2.respond.cause.finished"
+      : "alerts.incidents.v2.respond.cause.posted",
+    { time: respondTime(at, timezone.value) },
+  );
+});
+const changedRankAt = ref<number>();
+const factRank = computed(
+  () =>
+    applied.value?.nextOptions
+      ?.filter((option) => option.tier !== 5)
+      .map((option) => option.key)
+      .join("\n") ?? "",
+);
+watch([factRank, initialDataReady], ([rank, ready], [previous, wasReady]) => {
+  if (ready && wasReady && rank !== previous) changedRankAt.value = Date.now() * 1_000;
+});
+const lens = computed(() => selectedLens.value ?? applied.value?.impactLens ?? "errors");
+const isLine = (panel: RespondPanel) => {
+  const layout = applied.value?.panels[panel];
+  return layout ? isRespondLine(layout.state) : false;
+};
+const appliedOption = computed(() => {
+  const at = incident.value?.fix_applied_at ?? appliedFixEvent.value?.timestamp;
+  const target = appliedDeploy.value;
+  const option = applied.value?.nextOptions?.find(
+    (item) =>
+      target && item.rollbackTarget?.service === target[1] && item.rollbackTarget.ref === target[2],
+  );
+  return option && at !== undefined ? { key: option.key, at } : undefined;
 });
 watch(
   () => brief.data.value?.changes,
   (rows, previous) => {
     if (!rows) return;
     if (!initialChanges.value) {
-      initialChanges.value = new Set(rows.filter((row) => row.at_us <= openedAt).map(changeKey));
+      initialChanges.value = new Set(rows.filter((row) => row.at_us <= openedAt).map(changeRowKey));
     }
     if (previous && applied.value) {
       changedWasLine.value = isRespondLine(applied.value.panels.changed.state);
@@ -475,6 +1158,13 @@ watch(
 const visiblePanels = [...RESPOND_AREAS.evidence, ...RESPOND_AREAS.action, ...recordPanels];
 watch(layoutKey, (key) => {
   visitLayout.value = undefined;
+  initialChanges.value = undefined;
+  changedRankAt.value = undefined;
+  changedWasLine.value = undefined;
+  queryWindow.value = "original";
+  runEnd.value = undefined;
+  selectedLens.value = undefined;
+  timelineFilter.value = undefined;
   layout.value = readIncidentLayout(key);
   show(visiblePanels);
 });
@@ -495,6 +1185,7 @@ function showFindings(keyboard: boolean) {
 }
 
 function togglePanel(panel: RespondPanel) {
+  if (panel === "recovery") return;
   const current = applied.value?.panels[panel];
   if (!current) return;
   const choice = isRespondLine(current.state) ? "expanded" : "line";
@@ -505,7 +1196,9 @@ function togglePanel(panel: RespondPanel) {
 }
 
 function expandAll() {
-  visitLayout.value = Object.fromEntries(visiblePanels.map((panel) => [panel, "expanded"]));
+  visitLayout.value = Object.fromEntries(
+    visiblePanels.filter((panel) => panel !== "recovery").map((panel) => [panel, "expanded"]),
+  );
   show(visiblePanels);
 }
 

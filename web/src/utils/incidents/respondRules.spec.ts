@@ -46,13 +46,17 @@ const change: RespondChangeRow = {
   ref: "v2",
   service: "orders-api",
 };
+const optionTarget = { key: "rollback-orders-v1", service: "orders-api", ref: "v1" };
 const withFix = {
   incident: applied,
   timeline: { appliedBy: "Priya", appliedAt: AT - 12 * MINUTE },
 };
 
 function rules(fields: Partial<RespondInput> = {}, arm?: "dynamic" | "static") {
-  return evaluate({ incident, viewer, overrides: {}, now: AT, ...fields }, { arm });
+  return evaluate(
+    { incident, viewer, overrides: {}, now: AT, optionTargets: [optionTarget], ...fields },
+    { arm },
+  );
 }
 
 function label(message: RespondMessage | undefined) {
@@ -351,19 +355,21 @@ const ruleCases: [string, () => void][] = [
     () => {
       const newest = { ...change, atUs: rollback.at, fromRef: "v2", ref: "v1" };
       const brief = { changes: [change, newest], onsetAt: change.atUs };
-      expect(rules({ brief }).rollbackConfirmation).toEqual({ ...rollback, restartCheck: false });
+      expect(rules({ brief }).rollbackConfirmations).toEqual([
+        { ...rollback, optionKey: optionTarget.key, restartCheck: false },
+      ]);
       expect(
         rules({ brief: { ...brief, changes: [change, { ...newest, region: "other" }] } })
-          .rollbackConfirmation,
+          .rollbackConfirmations,
       ).toBeUndefined();
       expect(
         rules({
           brief: { ...brief, changes: [...brief.changes, { ...newest, atUs: AT, ref: "v3" }] },
-        }).rollbackConfirmation,
+        }).rollbackConfirmations,
       ).toBeUndefined();
       expect(
         rules({ incident: applied, timeline: { appliedTarget: "orders-api" }, brief })
-          .rollbackConfirmation?.restartCheck,
+          .rollbackConfirmations?.[0].restartCheck,
       ).toBe(true);
     },
   ],
@@ -499,7 +505,7 @@ const cropCases: [string, () => void][] = [
       const output = rules({ brief: { rollbackObserved: rollback } });
       expect(output.panels.next.state).toBe("expanded");
       expect(label(output.panels.next.reason)).toBe("Rollback observed 14:08");
-      expect(output.rollbackConfirmation?.target).toBe("orders-api");
+      expect(output.rollbackConfirmations?.[0].target).toBe("orders-api");
     },
   ],
   [
@@ -535,7 +541,7 @@ const cropCases: [string, () => void][] = [
       });
       expect(output.panels.changed.state).toBe("expanded");
       expect(output.panels.changed.reason).toBeUndefined();
-      expect(output.rollbackConfirmation).toBeUndefined();
+      expect(output.rollbackConfirmations).toBeUndefined();
     },
   ],
   [
@@ -792,6 +798,107 @@ describe("Respond layout invariants", () => {
       stale: true,
     };
     expect(rules(input)).toEqual(rules(input));
+  });
+});
+
+describe("Respond body summaries and option targets", () => {
+  it("R0 retains the alert and declared source summaries", () => {
+    const rows = respondMessage("started.rows", { plural: 12 });
+    const declaration = respondMessage("summary.startedRows", {
+      params: { source: respondMessage("started.kind.logs"), rows },
+    });
+    const firing = respondMessage("summary.alertSource", {
+      params: { name: "Checkout errors", summary: "orders" },
+    });
+    expect(
+      label(
+        rules({ incident: { ...incident, startedFrom: "declared" }, startedSummary: declaration })
+          .panels.started.summary,
+      ),
+    ).toBe("Logs · 12 rows");
+    expect(
+      label(
+        rules({ incident: { ...incident, startedFrom: "alert" }, startedSummary: firing }).panels
+          .started.summary,
+      ),
+    ).toBe("Checkout errors · orders");
+  });
+
+  it("R0 leaves a declaration without a source cut", () => {
+    const output = rules({ brief: { declaredNoAlert: true }, overrides: { started: "expanded" } });
+    expect(output.panels.started.state).toBe("cut");
+    expect(output.impactFromDeclaration).toBe(true);
+  });
+
+  it.each(["dynamic", "static"] as const)("defaults Cause off to a line in the %s arm", (arm) => {
+    const input = { incident: { ...incident, causeOff: true } };
+    const cause = rules(input, arm).panels.cause;
+    expect(cause.state).toBe("line");
+    expect(label(cause.summary)).toBe("Not running");
+    expect(rules({ ...input, overrides: { cause: "expanded" } }, arm).panels.cause.state).toBe(
+      "expanded",
+    );
+  });
+
+  it("R1 leaves the default recovery line blank until it has a condition", () => {
+    expect(rules().panels.recovery.summary).toBeUndefined();
+    expect(
+      label(
+        rules({
+          defaultRecoveryCondition: respondMessage("summary.value", {
+            params: { value: "5xx under 1%" },
+          }),
+        }).panels.recovery.summary,
+      ),
+    ).toBe("5xx under 1%");
+  });
+
+  it("R3 preserves the missing source and count in a held line", () => {
+    const output = rules({
+      brief: { changes: [], changeCoverage: { complete: false, missing } },
+      overrides: { changed: "line" },
+    });
+    expect(label(output.panels.changed.summary)).toBe("0 changes · No deploy markers for checkout");
+  });
+
+  it("R22 requires a ranked target with matching version and scope", () => {
+    const brief = { rollbackObserved: { ...rollback, env: "prod", region: "east" } };
+    expect(rules({ brief, optionTargets: [] }).rollbackConfirmations).toBeUndefined();
+    expect(rules({ brief }).rollbackConfirmations).toBeUndefined();
+    expect(
+      rules({ brief, optionTargets: [{ ...optionTarget, env: "prod", region: "east", ref: "v0" }] })
+        .rollbackConfirmations,
+    ).toBeUndefined();
+    expect(
+      rules({ brief, optionTargets: [{ ...optionTarget, env: "prod", region: "east" }] })
+        .rollbackConfirmations?.[0].optionKey,
+    ).toBe(optionTarget.key);
+  });
+
+  it("R22 marks every ranked option whose rollout returned to its target", () => {
+    const east = { ...change, env: "prod", region: "east" };
+    const west = { ...east, region: "west" };
+    const output = rules({
+      brief: {
+        onsetAt: change.atUs,
+        changes: [
+          east,
+          west,
+          { ...east, kind: "rollback", ref: "v1", fromRef: "v2", atUs: rollback.at },
+          { ...west, ref: "v1", fromRef: "v2", atUs: rollback.at + MINUTE },
+        ],
+      },
+      optionTargets: [
+        { ...optionTarget, env: "prod", region: "east" },
+        { ...optionTarget, key: "rollback-west", env: "prod", region: "west" },
+        { ...optionTarget, key: "rollback-test", env: "test", region: "east" },
+      ],
+    });
+    expect(output.rollbackConfirmations?.map(({ optionKey, at }) => [optionKey, at])).toEqual([
+      [optionTarget.key, rollback.at],
+      ["rollback-west", rollback.at + MINUTE],
+    ]);
+    expect(label(output.panels.next.reason)).toBe("Rollback observed 14:09");
   });
 });
 

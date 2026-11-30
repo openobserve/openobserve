@@ -218,7 +218,8 @@ interface IncidentAlert {
   alert_name: string;
   alert_kind?: "internal" | "external" | "autoobserve";
   alert_fired_at: number;
-  correlation_reason: "service_discovery" | "primary_match" | "secondary_match" | "alert_id";
+  correlation_reason:
+    "service_discovery" | "primary_match" | "secondary_match" | "alert_id" | "entity";
   created_at: number;
   source_url?: string | null;
   labels?: Record<string, string> | null;
