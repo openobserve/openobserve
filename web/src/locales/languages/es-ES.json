@@ -10544,11 +10544,47 @@
     "showChart": "Mostrar gráfico",
     "dataViewEmpty": "No se devolvieron filas",
     "dataViewCapped": "Mostrando las primeras {shown} de {total} filas",
+    "pointExplore": {
+      "viewLogs": "Ver logs",
+      "viewTraces": "Ver trazas",
+      "viewMetrics": "Ver métricas",
+      "slice": "{start}–{end}",
+      "wholeRange": "Intervalo completo {start}–{end}",
+      "detail": "{slice} · {filters}",
+      "withNote": "{detail} · {note}",
+      "seriesNotFiltered": "series sin filtrar",
+      "panelFilterNotApplied": "filtro del panel no aplicado",
+      "tracesForService": "Trazas del servicio {service} · {slice}",
+      "metricsForService": "Métricas del servicio {service} · {slice}",
+      "findingService": "Buscando el servicio para este punto…"
+    },
+    "traceExplorer": {
+      "title": "Explorador de trazas",
+      "filter": "Filtro",
+      "openInTraces": "Abrir en Trazas",
+      "noTraces": "No hay trazas en este intervalo",
+      "pageRange": "{from}–{to}",
+      "prevTrace": "Traza anterior",
+      "nextTrace": "Traza siguiente"
+    },
+    "metricsExplorer": {
+      "title": "Explorador de métricas",
+      "openInMetrics": "Abrir en Métricas",
+      "openSample": "Abrir muestra",
+      "prevSample": "Muestra anterior",
+      "nextSample": "Muestra siguiente",
+      "noSamples": "Ninguna muestra coincide con este filtro"
+    },
     "logExplorer": {
       "title": "Explorador de logs",
       "openInLogs": "Abrir en Logs",
       "invalidParams": "Parámetros de drilldown no válidos",
       "noEvents": "Ningún evento coincide con este filtro",
+      "pagerCounting": "{start}-{end} de …",
+      "pagerRange": "{start}-{end}",
+      "pagerEmptyPage": "No hay nada en esta página",
+      "searchFailed": "La búsqueda falló",
+      "queryFailed": "No se pudo ejecutar la consulta",
       "filterHint": "Haz clic para explorar logs relacionados",
       "timestamp": "Marca de tiempo",
       "queryMode": "SQL",
@@ -10597,12 +10633,7 @@
         "contextHint": "Eventos cercanos a esta marca de tiempo",
         "contextTooltip": "Otros eventos de este stream en los 3 minutos antes y después de este evento — muestra qué más estaba sucediendo en el mismo momento.",
         "contextEmpty": "No se encontraron eventos circundantes"
-      },
-      "pagerCounting": "{start}-{end} de …",
-      "pagerRange": "{start}-{end}",
-      "pagerEmptyPage": "No hay nada en esta página",
-      "searchFailed": "La búsqueda falló",
-      "queryFailed": "No se pudo ejecutar la consulta"
+      }
     },
     "addJoin": "Agregar unirse",
     "removeJoin": "Eliminar Join",
@@ -10630,38 +10661,7 @@
     "wellSubgroup": "Subgrupo",
     "wellSize": "Tamaño",
     "wellCategory": "Categoría",
-    "value": "Valor",
-    "pointExplore": {
-      "viewLogs": "Ver logs",
-      "viewTraces": "Ver trazas",
-      "viewMetrics": "Ver métricas",
-      "slice": "{start}–{end}",
-      "wholeRange": "Intervalo completo {start}–{end}",
-      "detail": "{slice} · {filters}",
-      "withNote": "{detail} · {note}",
-      "seriesNotFiltered": "series sin filtrar",
-      "panelFilterNotApplied": "filtro del panel no aplicado",
-      "tracesForService": "Trazas del servicio {service} · {slice}",
-      "metricsForService": "Métricas del servicio {service} · {slice}",
-      "findingService": "Buscando el servicio para este punto…"
-    },
-    "traceExplorer": {
-      "title": "Explorador de trazas",
-      "filter": "Filtro",
-      "openInTraces": "Abrir en Trazas",
-      "noTraces": "No hay trazas en este intervalo",
-      "pageRange": "{from}–{to}",
-      "prevTrace": "Traza anterior",
-      "nextTrace": "Traza siguiente"
-    },
-    "metricsExplorer": {
-      "title": "Explorador de métricas",
-      "openInMetrics": "Abrir en Métricas",
-      "openSample": "Abrir muestra",
-      "prevSample": "Muestra anterior",
-      "nextSample": "Muestra siguiente",
-      "noSamples": "Ninguna muestra coincide con este filtro"
-    }
+    "value": "Valor"
   },
   "home": {
     "alertsOverviewSection": "Sección de resumen de alertas",
@@ -15512,6 +15512,17 @@
       "partialTitle": "La monitorización de {title} está configurada, {count} elemento no se creó | La monitorización de {title} está configurada, {count} elementos no se crearon",
       "partialNote": "El resto está listo. Reintenta un elemento abajo o reinténtalos todos.",
       "partialSubtitle": "{made} de {total} creados · {failed} no creados"
+    },
+    "offer": {
+      "title": "Paquetes de inicio para tus datos",
+      "fitCount": "{count} encaja en tus streams | {count} encajan en tus streams",
+      "packsFit": "{packs} encaja en tus datos | {packs} encajan en tus datos",
+      "totalItems": "{count} dashboard, alerta o vista guardada en total | {count} dashboards, alertas y vistas guardadas en total",
+      "askWhichFit": "Preguntar cuáles encajan mejor",
+      "checking": "Comprobando tus datos en busca de paquetes de inicio…",
+      "readyWhenYouAre": "Listo cuando quieras",
+      "question": "¿Qué paquetes de inicio encajan en mis datos y qué creará cada uno?",
+      "chipShort": "Paquetes de inicio"
     }
   },
   "alert_library": {

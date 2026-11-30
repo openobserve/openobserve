@@ -1973,7 +1973,7 @@
     "startTimeGreaterThanEndTime": "Starttijd kan niet later zijn dan eindtijd",
     "unknownErrorOccurred": "Onbekende fout opgetreden",
     "aliasNotAllowed": "Alias '{alias}' is niet toegestaan.",
-    "commonGroupFields": "Gemeenschappelijke velden",
+    "commonGroupFields": "Algemene velden",
     "queryRangeHours": "{count} uur | {count} uur",
     "menuGroupAlerts": "Alarmen",
     "runQueryPendingLabel": "Query uitvoeren, wijzigingen nog niet toegepast",
@@ -10544,11 +10544,47 @@
     "showChart": "Grafiek tonen",
     "dataViewEmpty": "Geen rijen geretourneerd",
     "dataViewCapped": "De eerste {shown} van {total} rijen worden getoond",
+    "pointExplore": {
+      "viewLogs": "Logs bekijken",
+      "viewTraces": "Traces bekijken",
+      "viewMetrics": "Metrieken bekijken",
+      "slice": "{start}–{end}",
+      "wholeRange": "Volledig bereik {start}–{end}",
+      "detail": "{slice} · {filters}",
+      "withNote": "{detail} · {note}",
+      "seriesNotFiltered": "reeksen niet gefilterd",
+      "panelFilterNotApplied": "panelfilter niet toegepast",
+      "tracesForService": "Traces voor service {service} · {slice}",
+      "metricsForService": "Metrieken voor service {service} · {slice}",
+      "findingService": "Service voor dit punt zoeken…"
+    },
+    "traceExplorer": {
+      "title": "Traces Explorer",
+      "filter": "Filter",
+      "openInTraces": "Openen in Traces",
+      "noTraces": "Geen traces in deze slice",
+      "pageRange": "{from}–{to}",
+      "prevTrace": "Vorige trace",
+      "nextTrace": "Volgende trace"
+    },
+    "metricsExplorer": {
+      "title": "Metrics Explorer",
+      "openInMetrics": "Openen in Metrieken",
+      "openSample": "Sample openen",
+      "prevSample": "Vorige sample",
+      "nextSample": "Volgende sample",
+      "noSamples": "Geen samples voldoen aan dit filter"
+    },
     "logExplorer": {
       "title": "Logverkenner",
       "openInLogs": "Openen in Logs",
       "invalidParams": "Ongeldige drilldown-parameters",
       "noEvents": "Geen gebeurtenissen voldoen aan dit filter",
+      "pagerCounting": "{start}-{end} van …",
+      "pagerRange": "{start}-{end}",
+      "pagerEmptyPage": "Niets op deze pagina",
+      "searchFailed": "Zoeken mislukt",
+      "queryFailed": "De query kon niet worden uitgevoerd",
       "filterHint": "Klik om gerelateerde logs te verkennen",
       "timestamp": "Tijdstempel",
       "queryMode": "SQL",
@@ -10597,12 +10633,7 @@
         "contextHint": "Gebeurtenissen nabij dit tijdstempel",
         "contextTooltip": "Andere gebeurtenissen uit deze stream in de 3 minuten voor en na deze gebeurtenis — toont wat er op hetzelfde moment nog meer gebeurde.",
         "contextEmpty": "Geen omringende gebeurtenissen gevonden"
-      },
-      "pagerCounting": "{start}-{end} van …",
-      "pagerRange": "{start}-{end}",
-      "pagerEmptyPage": "Niets op deze pagina",
-      "searchFailed": "Zoeken mislukt",
-      "queryFailed": "De query kon niet worden uitgevoerd"
+      }
     },
     "addJoin": "Join toevoegen",
     "removeJoin": "Join verwijderen",
@@ -10630,38 +10661,7 @@
     "wellSubgroup": "Subgroep",
     "wellSize": "Grootte",
     "wellCategory": "Categorie",
-    "value": "Waarde",
-    "pointExplore": {
-      "viewLogs": "Logs bekijken",
-      "viewTraces": "Traces bekijken",
-      "viewMetrics": "Metrieken bekijken",
-      "slice": "{start}–{end}",
-      "wholeRange": "Volledig bereik {start}–{end}",
-      "detail": "{slice} · {filters}",
-      "withNote": "{detail} · {note}",
-      "seriesNotFiltered": "reeksen niet gefilterd",
-      "panelFilterNotApplied": "panelfilter niet toegepast",
-      "tracesForService": "Traces voor service {service} · {slice}",
-      "metricsForService": "Metrieken voor service {service} · {slice}",
-      "findingService": "Service voor dit punt zoeken…"
-    },
-    "traceExplorer": {
-      "title": "Traces Explorer",
-      "filter": "Filter",
-      "openInTraces": "Openen in Traces",
-      "noTraces": "Geen traces in deze slice",
-      "pageRange": "{from}–{to}",
-      "prevTrace": "Vorige trace",
-      "nextTrace": "Volgende trace"
-    },
-    "metricsExplorer": {
-      "title": "Metrics Explorer",
-      "openInMetrics": "Openen in Metrieken",
-      "openSample": "Sample openen",
-      "prevSample": "Vorige sample",
-      "nextSample": "Volgende sample",
-      "noSamples": "Geen samples voldoen aan dit filter"
-    }
+    "value": "Waarde"
   },
   "home": {
     "alertsOverviewSection": "Sectie overzicht van alarmen",
@@ -15512,6 +15512,17 @@
       "partialTitle": "{title}-monitoring is ingesteld, {count} item is niet aangemaakt | {title}-monitoring is ingesteld, {count} items zijn niet aangemaakt",
       "partialNote": "De rest is klaar. Probeer hieronder een item opnieuw, of probeer ze allemaal opnieuw.",
       "partialSubtitle": "{made} van {total} aangemaakt · {failed} niet aangemaakt"
+    },
+    "offer": {
+      "title": "Starterpakketten voor je gegevens",
+      "fitCount": "{count} past bij je streams | {count} passen bij je streams",
+      "packsFit": "{packs} past bij je gegevens | {packs} passen bij je gegevens",
+      "totalItems": "{count} dashboard, alarm of opgeslagen weergave in totaal | {count} dashboards, alarmen en opgeslagen weergaven in totaal",
+      "askWhichFit": "Vraag welke het beste passen",
+      "checking": "Je gegevens controleren op starterpakketten…",
+      "readyWhenYouAre": "Klaar wanneer jij dat bent",
+      "question": "Welke starterpakketten passen bij mijn gegevens, en wat maakt elk ervan aan?",
+      "chipShort": "Starterpakketten"
     }
   },
   "alert_library": {
