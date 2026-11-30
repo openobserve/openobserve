@@ -1360,6 +1360,8 @@ pub struct Trellis {
     pub num_of_columns: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group_by_y_axis: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y_axis_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Hash, Serialize, Deserialize, ToSchema, Default)]
