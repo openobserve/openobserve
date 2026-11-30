@@ -10542,11 +10542,47 @@
     "showChart": "Показать график",
     "dataViewEmpty": "Строки не возвращены",
     "dataViewCapped": "Показаны первые {shown} из {total} строк",
+    "pointExplore": {
+      "viewLogs": "Просмотреть логи",
+      "viewTraces": "Просмотреть трейсы",
+      "viewMetrics": "Просмотреть метрики",
+      "slice": "{start}–{end}",
+      "wholeRange": "Весь диапазон {start}–{end}",
+      "detail": "{slice} · {filters}",
+      "withNote": "{detail} · {note}",
+      "seriesNotFiltered": "серии не отфильтрованы",
+      "panelFilterNotApplied": "фильтр панели не применён",
+      "tracesForService": "Трейсы для сервиса {service} · {slice}",
+      "metricsForService": "Метрики для сервиса {service} · {slice}",
+      "findingService": "Поиск сервиса для этой точки…"
+    },
+    "traceExplorer": {
+      "title": "Проводник трейсов",
+      "filter": "Фильтр",
+      "openInTraces": "Открыть в трейсах",
+      "noTraces": "В этом интервале нет трейсов",
+      "pageRange": "{from}–{to}",
+      "prevTrace": "Предыдущий трейс",
+      "nextTrace": "Следующий трейс"
+    },
+    "metricsExplorer": {
+      "title": "Проводник метрик",
+      "openInMetrics": "Открыть в метриках",
+      "openSample": "Открыть образец",
+      "prevSample": "Предыдущий образец",
+      "nextSample": "Следующий образец",
+      "noSamples": "Нет образцов, соответствующих этому фильтру"
+    },
     "logExplorer": {
       "title": "Просмотр логов",
       "openInLogs": "Открыть в логах",
       "invalidParams": "Недопустимые параметры детализации",
       "noEvents": "Ни одно событие не соответствует этому фильтру",
+      "pagerCounting": "{start}-{end} из …",
+      "pagerRange": "{start}-{end}",
+      "pagerEmptyPage": "На этой странице ничего нет",
+      "searchFailed": "Ошибка поиска",
+      "queryFailed": "Не удалось выполнить запрос",
       "filterHint": "Нажмите, чтобы просмотреть связанные логи",
       "timestamp": "Временная метка",
       "queryMode": "SQL",
@@ -10595,12 +10631,7 @@
         "contextHint": "События рядом с этой временной меткой",
         "contextTooltip": "Другие события из этого потока за 3 минуты до и после этого события — показывает, что еще происходило в тот же момент времени.",
         "contextEmpty": "Окружающие события не найдены"
-      },
-      "pagerCounting": "{start}-{end} из …",
-      "pagerRange": "{start}-{end}",
-      "pagerEmptyPage": "На этой странице ничего нет",
-      "searchFailed": "Ошибка поиска",
-      "queryFailed": "Не удалось выполнить запрос"
+      }
     },
     "addJoin": "Добавить объединение",
     "removeJoin": "Удалить объединение",
@@ -10628,38 +10659,7 @@
     "wellSubgroup": "Подгруппа",
     "wellSize": "Размер",
     "wellCategory": "Категория",
-    "value": "Значение",
-    "pointExplore": {
-      "viewLogs": "Просмотреть логи",
-      "viewTraces": "Просмотреть трейсы",
-      "viewMetrics": "Просмотреть метрики",
-      "slice": "{start}–{end}",
-      "wholeRange": "Весь диапазон {start}–{end}",
-      "detail": "{slice} · {filters}",
-      "withNote": "{detail} · {note}",
-      "seriesNotFiltered": "серии не отфильтрованы",
-      "panelFilterNotApplied": "фильтр панели не применён",
-      "tracesForService": "Трейсы для сервиса {service} · {slice}",
-      "metricsForService": "Метрики для сервиса {service} · {slice}",
-      "findingService": "Поиск сервиса для этой точки…"
-    },
-    "traceExplorer": {
-      "title": "Проводник трейсов",
-      "filter": "Фильтр",
-      "openInTraces": "Открыть в трейсах",
-      "noTraces": "В этом интервале нет трейсов",
-      "pageRange": "{from}–{to}",
-      "prevTrace": "Предыдущий трейс",
-      "nextTrace": "Следующий трейс"
-    },
-    "metricsExplorer": {
-      "title": "Проводник метрик",
-      "openInMetrics": "Открыть в метриках",
-      "openSample": "Открыть образец",
-      "prevSample": "Предыдущий образец",
-      "nextSample": "Следующий образец",
-      "noSamples": "Нет образцов, соответствующих этому фильтру"
-    }
+    "value": "Значение"
   },
   "home": {
     "alertsOverviewSection": "Раздел обзора оповещений",
@@ -15510,6 +15510,17 @@
       "partialTitle": "Мониторинг {title} настроен, {count} элемент не создан | Мониторинг {title} настроен, {count} элементов не создано",
       "partialNote": "Остальное готово. Повторите попытку для элемента ниже или для всех сразу.",
       "partialSubtitle": "Создано {made} из {total} · не создано {failed}"
+    },
+    "offer": {
+      "title": "Стартовые наборы для ваших данных",
+      "fitCount": "{count} подходит для ваших потоков | {count} подходят для ваших потоков",
+      "packsFit": "{packs} подходит для ваших данных | {packs} подходят для ваших данных",
+      "totalItems": "{count} дашборд, оповещение или сохранённое представление всего | {count} дашбордов, оповещений и сохранённых представлений всего",
+      "askWhichFit": "Спросить, какие подходят лучше всего",
+      "checking": "Проверяем ваши данные на наличие стартовых наборов…",
+      "readyWhenYouAre": "Готовы, когда будете готовы",
+      "question": "Какие стартовые наборы подходят для моих данных и что создаст каждый из них?",
+      "chipShort": "Стартовые наборы"
     }
   },
   "alert_library": {

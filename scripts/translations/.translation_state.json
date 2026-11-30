@@ -4537,6 +4537,7 @@
         "addItems": "b4e00e800ef36726",
         "addTags": "9c29db454e3dd0f5",
         "alertFolders": "a6e2acee332f6d23",
+        "alertTagsHint": "dd4a2e07da275108",
         "appliesTo": "6687458beee57a58",
         "cancel": "19766ed6ccb2f4a3",
         "cardCaption": "e6b6a06a6c7a08c2",
@@ -35516,6 +35517,17 @@
       "minutesAgo": "6bf264f3fc92ac66"
     },
     "noPermission": "372d7fb44fe7b95a",
+    "offer": {
+      "askWhichFit": "d60e80abff7e88e4",
+      "checking": "506368550830538d",
+      "chipShort": "9456c8a6f907c914",
+      "fitCount": "25249a70a45d00b7",
+      "packsFit": "ca4218c802c2e04c",
+      "question": "a0bb25df88ec8906",
+      "readyWhenYouAre": "34ef570432852cd6",
+      "title": "f9280eb8316b84ad",
+      "totalItems": "dfbb43bfdafdd95f"
+    },
     "packs": {
       "argocd": {
         "title": "e32af138eab22e99"
