@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- Same cards as the pipeline destination type step (CreateDestinationForm), plus a one-line description. -->
+<!-- Same cards as the pipeline destination type step (CreateDestinationForm); the tooltip carries the description. -->
 <template>
   <div
     class="grid grid-cols-[repeat(auto-fill,minmax(8.75rem,1fr))] gap-3"
@@ -60,15 +60,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ tile.name }}
       </div>
-      <!-- One line inside the card; the card's tooltip carries the full text. -->
-      <OTruncatedText
-        as="div"
-        :tooltip="false"
-        data-test="ai-toolset-type-short"
-        class="text-2xs text-text-secondary mt-1 block w-full overflow-hidden text-center"
-      >
-        {{ tile.short }}
-      </OTruncatedText>
       <div
         v-if="modelValue === tile.id"
         class="bg-status-positive text-text-inverse absolute top-1.5 right-1.5 z-1 flex h-5 w-5 items-center justify-center overflow-hidden rounded-full"
@@ -85,13 +76,11 @@ import type { I18nText } from "@/types/i18n";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 
 export interface ToolsetTypeTile {
   /** A preset id, `custom-mcp` or `skill`. */
   id: string;
   name: I18nText;
-  short: I18nText;
   /** Full description, shown in the card's tooltip. */
   tip: I18nText;
   image?: string;

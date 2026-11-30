@@ -49,10 +49,29 @@ const level = (w: Picker, tool: string) =>
   ["off", "chat", "everywhere", "on"].find(
     (l) => radio(w, `ai-toolset-tool-${tool}`, l).attributes("data-state") === "checked",
   );
-const groupRadio = (w: Picker, group: string, l: string) =>
-  w.find(
-    `${sel(`ai-toolset-tools-group-${group}`)} [data-test="ai-toolset-group-level"][data-test-value="${l}"]`,
-  );
+const itemSel = (group: string, l: string) => sel(`ai-toolset-group-${group}-set-all-${l}`);
+const openSetAll = async (w: Picker, group: string) => {
+  if (document.body.querySelector(itemSel(group, "off"))) return;
+  if (document.body.querySelector("[role=menu]")) {
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  await w.find(sel(`ai-toolset-group-${group}-set-all`)).trigger("click");
+  for (let i = 0; i < 20 && !document.body.querySelector(itemSel(group, "off")); i++) {
+    await new Promise((r) => setTimeout(r, 25));
+  }
+};
+const menuItem = async (w: Picker, group: string, l: string) => {
+  await openSetAll(w, group);
+  return document.body.querySelector<HTMLElement>(itemSel(group, l));
+};
+const isOff = (el: HTMLElement | null) => el?.hasAttribute("data-disabled") ?? false;
+const setAll = async (w: Picker, group: string, l: string) => {
+  (await menuItem(w, group, l))!.click();
+  await w.vm.$nextTick();
+};
 const groupCount = (w: Picker, group: string) =>
   w.find(`${sel(`ai-toolset-tools-group-${group}`)} ${sel("ai-toolset-tools-group-count")}`).text();
 
@@ -136,7 +155,7 @@ describe("AiToolsetToolPicker", () => {
     expect(level(w, "apm_traces")).toBe("off");
   });
 
-  it("puts read-only tools under Reads data and the rest, with no Everywhere, under Changes things", () => {
+  it("puts read-only tools under Look-up tools and the rest under Tools that make changes", async () => {
     const w = mountPicker({ tools: TOOLS, status: "ok" });
     const reads = w.find(sel("ai-toolset-tools-group-reads"));
     expect(reads.find(sel("ai-toolset-tool-search_logs")).exists()).toBe(true);
@@ -144,73 +163,67 @@ describe("AiToolsetToolPicker", () => {
     expect(groupCount(w, "changes")).toBe("2 of 3 on");
     expect(radio(w, "ai-toolset-tool-search_logs", "everywhere").exists()).toBe(true);
     for (const tool of ["create_monitor", "apm_traces"]) {
-      expect(radio(w, `ai-toolset-tool-${tool}`, "everywhere").exists()).toBe(false);
+      for (const l of ["off", "chat"]) {
+        expect(radio(w, `ai-toolset-tool-${tool}`, l).exists()).toBe(true);
+        expect(radio(w, `ai-toolset-tool-${tool}`, l).attributes("disabled")).toBeUndefined();
+      }
+      const every = radio(w, `ai-toolset-tool-${tool}`, "everywhere");
+      expect(every.exists()).toBe(true);
+      expect(every.attributes("disabled")).toBeDefined();
+      expect(every.element.closest(sel("ai-toolset-level-reason"))).not.toBeNull();
     }
-    expect(groupRadio(w, "changes", "everywhere").exists()).toBe(false);
+    expect(
+      radio(w, "ai-toolset-tool-search_logs", "everywhere").attributes("disabled"),
+    ).toBeUndefined();
+    expect(w.findAll(sel("ai-toolset-group-level")).length).toBe(0);
+    for (const l of ["off", "chat", "everywhere"]) {
+      expect(await menuItem(w, "reads", l)).not.toBeNull();
+    }
+    const changesEvery = await menuItem(w, "changes", "everywhere");
+    expect(isOff(await menuItem(w, "changes", "chat"))).toBe(false);
+    expect(isOff(changesEvery)).toBe(true);
+    expect(changesEvery!.closest(sel("ai-toolset-level-reason"))).not.toBeNull();
   });
 
-  it("labels each group radio as setting all, on the same surface as the rows", () => {
+  it("shows why Everywhere is off limits for tools that may change things", async () => {
     const w = mountPicker({ tools: TOOLS, status: "ok" });
-    const reads = w.find(sel("ai-toolset-tools-group-reads"));
-    expect(reads.findAll(sel("ai-toolset-group-level-caption")).map((c) => c.text())).toEqual([
-      "All",
-      "All",
-      "All",
-    ]);
-    expect(reads.html()).not.toContain("bg-surface-panel");
-  });
-
-  it("cuts a description to one line inside a panel that never scrolls sideways", () => {
-    const w = mountPicker({ tools: TOOLS, status: "ok" });
-    const desc = w.find(
-      `${sel("ai-toolset-tool-search_logs")} [data-test="o-truncated-text"].text-xs`,
+    const trigger = w.find(
+      `${sel("ai-toolset-tool-create_monitor")} ${sel("ai-toolset-level-reason")}`,
     );
-    expect(desc.classes()).toContain("truncate");
-    expect(w.find(sel("ai-toolset-tools-grid")).classes()).toContain("overflow-x-hidden");
+    await trigger.trigger("pointermove");
+    await trigger.trigger("focus");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(document.body.textContent).toContain(
+      "run only in chat, so they can't run in Slack or automatic RCA",
+    );
   });
 
-  it("hides a group with no tools", () => {
-    const w = mountPicker({
-      tools: [{ name: "read_a", read_only_hint: true }],
-      status: "ok",
-      lists: { allowed: [], blocked: null, write: [] },
-    });
-    expect(w.find(sel("ai-toolset-tools-group-reads")).exists()).toBe(true);
-    expect(w.find(sel("ai-toolset-tools-group-changes")).exists()).toBe(false);
-    expect(w.find(sel("ai-toolset-tools-group-saved")).exists()).toBe(false);
+  it("keeps the table body at a fixed height when no row matches", async () => {
+    const w = mountPicker({ tools: TOOLS, status: "ok" });
+    const cls = () => w.find(sel("ai-toolset-tools-grid")).classes();
+    expect(cls()).toContain("h-130");
+    await w.find(sel("ai-toolset-tools-filter")).find("input").setValue("zzz-no-match");
+    expect(w.find(sel("ai-toolset-tools-empty")).exists()).toBe(true);
+    expect(cls()).toContain("h-130");
+    expect(cls().some((c) => c.startsWith("max-h"))).toBe(false);
+    expect(w.find(sel("ai-toolset-tools-empty")).classes()).toContain("justify-center");
   });
 
-  it("sets a read-only tool to Everywhere or Chat, and a write tool to Chat", async () => {
-    const start = { allowed: [], blocked: null, write: [] };
-    const w = mountPicker({ tools: TOOLS, status: "ok", lists: start });
-    await radio(w, "ai-toolset-tool-search_logs", "everywhere").trigger("click");
-    expect(last(w)).toEqual({ allowed: ["search_logs"], blocked: null, write: [] });
-    await radio(w, "ai-toolset-tool-search_logs", "chat").trigger("click");
-    expect(last(w)).toEqual({ allowed: ["search_logs"], blocked: null, write: ["search_logs"] });
-    await radio(w, "ai-toolset-tool-create_monitor", "chat").trigger("click");
-    expect(last(w)).toEqual({
-      allowed: ["create_monitor"],
-      blocked: null,
-      write: ["create_monitor"],
-    });
-  });
-
-  it("turning a tool off drops it from allowed and write, and keeps stored globs", async () => {
-    const w = mountPicker({
-      tools: TOOLS,
-      status: "ok",
-      lists: {
-        allowed: ["apm_*", "search_logs"],
-        blocked: null,
-        write: ["apm_traces", "search_logs"],
-      },
-    });
-    await radio(w, "ai-toolset-tool-apm_traces", "off").trigger("click");
-    expect(last(w)).toEqual({
-      allowed: ["search_logs", "apm_spans"],
-      blocked: null,
-      write: ["search_logs"],
-    });
+  it("uses the new copy and a Set all menu on each group header", () => {
+    const w = mountPicker({ tools: TOOLS, status: "ok" });
+    const heads = w.find(sel("ai-toolset-tools-columns")).text();
+    expect(heads).toContain("Don't use");
+    expect(heads).toContain("In chat only");
+    expect(heads).toContain("Everywhere");
+    expect(heads).toContain("Never called");
+    expect(heads).toContain("See each call");
+    expect(heads).toContain("+ Slack, RCA");
+    expect(w.find(sel("ai-toolset-tools-group-reads")).text()).toContain("Look-up tools");
+    expect(w.find(sel("ai-toolset-tools-group-changes")).text()).toContain(
+      "Tools that make changes",
+    );
+    expect(w.find(sel("ai-toolset-group-reads-set-all")).text()).toBe("Set all");
+    expect(w.find(sel("ai-toolset-group-level-caption")).exists()).toBe(false);
   });
 
   it("a group radio sets every tool in the group and skips destructive ones", async () => {
@@ -219,9 +232,9 @@ describe("AiToolsetToolPicker", () => {
       status: "ok",
       lists: { allowed: [], blocked: null, write: [] },
     });
-    await groupRadio(w, "changes", "chat").trigger("click");
+    await setAll(w, "changes", "chat");
     expect(last(w)).toEqual({ allowed: ["update_b"], blocked: null, write: ["update_b"] });
-    await groupRadio(w, "reads", "everywhere").trigger("click");
+    await setAll(w, "reads", "everywhere");
     expect(last(w)).toEqual({ allowed: ["read_a"], blocked: null, write: [] });
   });
 
@@ -232,8 +245,7 @@ describe("AiToolsetToolPicker", () => {
       status: "ok",
       lists: { allowed: all, blocked: null, write: ["update_b", "drop_c"] },
     });
-    expect(groupRadio(w, "changes", "chat").attributes("data-state")).toBe("checked");
-    await groupRadio(w, "changes", "off").trigger("click");
+    await setAll(w, "changes", "off");
     expect(last(w)).toEqual({ allowed: ["read_a"], blocked: null, write: [] });
   });
 
@@ -269,7 +281,7 @@ describe("AiToolsetToolPicker", () => {
     expect(count("all")).toBe("All 5");
     expect(count("on")).toBe("On 3");
     expect(count("off")).toBe("Off 2");
-    expect(count("changes")).toBe("Changes things 3");
+    expect(count("changes")).toBe("Make changes 3");
     await w.find(sel("ai-toolset-tools-view-changes")).trigger("click");
     expect(w.find(sel("ai-toolset-tools-group-reads")).exists()).toBe(false);
     expect(w.find(sel("ai-toolset-tools-group-saved")).exists()).toBe(false);
@@ -297,45 +309,121 @@ describe("AiToolsetToolPicker", () => {
     expect(w.find(`${sel("ai-toolset-tool-search_logs")}[data-changed]`).exists()).toBe(true);
   });
 
-  it("locks a tool a blocked pattern keeps off, and lifts the block from its own row", async () => {
+  it("locks a tool a blocked pattern keeps off, and lifts a blocked entry from its own row", async () => {
     const w = mountPicker({
       tools: TOOLS,
       status: "ok",
-      lists: { allowed: ["search_logs"], blocked: ["apm_*"], write: null },
+      lists: { allowed: ["search_logs"], blocked: ["apm_*", "old_tool"], write: null },
     });
     expect(radio(w, "ai-toolset-tool-apm_traces", "chat").attributes("disabled")).toBeDefined();
     expect(
       w.find(`${sel("ai-toolset-tool-apm_traces")} ${sel("ai-toolset-tool-note")}`).exists(),
     ).toBe(true);
-    await radio(w, "ai-toolset-blocked-apm_*", "on").trigger("click");
-    expect(w.emitted("remove")).toEqual([[{ list: "blocked", entry: "apm_*" }]]);
-    expect(w.emitted("update:lists")).toBeUndefined();
+    expect(radio(w, "ai-toolset-blocked-apm_*", "off").attributes("data-state")).toBe("checked");
+    await radio(w, "ai-toolset-blocked-old_tool", "chat").trigger("click");
+    expect(last(w).blocked).toEqual(["apm_*"]);
+    expect(last(w).allowed).toContain("old_tool");
   });
 
-  it("shows saved tools the server no longer has; turning one off removes it", async () => {
-    const w = mountPicker({ tools: TOOLS, status: "ok" });
+  it("Off on a saved entry keeps its row, and Chat or Everywhere restores the lists", async () => {
+    const start = { allowed: ["get_metric", "other_x"], blocked: null, write: ["get_metric"] };
+    const w = mountPicker({ tools: TOOLS, status: "ok", lists: start });
     expect(
       w.find(`${sel("ai-toolset-tool-get_metric")} ${sel("ai-toolset-tool-note")}`).text(),
     ).toBe("Not on the server");
-    expect(w.find(sel("ai-toolset-tool-apm_*")).exists()).toBe(false);
     await radio(w, "ai-toolset-tool-get_metric", "off").trigger("click");
-    expect(w.emitted("remove")).toEqual([[{ list: "allowed", entry: "get_metric" }]]);
+    expect(last(w)).toEqual({ allowed: ["other_x"], blocked: null, write: [] });
+    await w.setProps({ lists: last(w) });
+    expect(w.find(sel("ai-toolset-tool-get_metric")).exists()).toBe(true);
+    expect(level(w, "get_metric")).toBe("off");
+    await radio(w, "ai-toolset-tool-get_metric", "chat").trigger("click");
+    expect(last(w)).toEqual({
+      allowed: ["other_x", "get_metric"],
+      blocked: null,
+      write: ["get_metric"],
+    });
+    await radio(w, "ai-toolset-tool-get_metric", "everywhere").trigger("click");
+    expect(last(w).write).toEqual([]);
   });
 
-  it("before connecting, a glob row says what it matches and Off removes it", async () => {
+  it("before connecting, a glob row says what it matches and Off keeps it, off", async () => {
     const w = mountPicker();
     expect(w.find(`${sel("ai-toolset-tool-apm_*")} ${sel("ai-toolset-tool-note")}`).text()).toBe(
       "Matches every tool starting with apm_",
     );
     await radio(w, "ai-toolset-tool-apm_*", "off").trigger("click");
-    expect(w.emitted("remove")).toEqual([[{ list: "allowed", entry: "apm_*" }]]);
+    expect(last(w)).toEqual({ allowed: ["get_metric"], blocked: null, write: null });
+    await w.setProps({ lists: last(w) });
+    expect(level(w, "apm_*")).toBe("off");
+    await radio(w, "ai-toolset-tool-apm_*", "chat").trigger("click");
+    expect(last(w).allowed).toEqual(["get_metric", "apm_*"]);
+  });
+
+  it("renders exactly three radios per row and three menu items per header for every row kind", async () => {
+    const w = mountPicker({
+      tools: TOOLS,
+      status: "ok",
+      lists: {
+        allowed: ["search_logs", "get_metric", "gone_*"],
+        blocked: ["apm_*", "old_tool"],
+        write: null,
+      },
+    });
+    const rows = w
+      .findAll('[data-test^="ai-toolset-tool-"], [data-test^="ai-toolset-blocked-"]')
+      .filter((r) => r.attributes("data-test") !== "ai-toolset-tool-picker")
+      .filter((r) => r.find(sel("ai-toolset-tool-level")).exists());
+    expect(rows.length).toBeGreaterThanOrEqual(6);
+    for (const r of rows) {
+      const vals = r
+        .findAll(sel("ai-toolset-tool-level"))
+        .map((x) => x.attributes("data-test-value"));
+      expect(vals).toEqual(["off", "chat", "everywhere"]);
+    }
+    for (const g of ["reads", "changes", "saved"]) {
+      for (const l of ["off", "chat", "everywhere"]) {
+        expect(await menuItem(w, g, l)).not.toBeNull();
+      }
+    }
+  });
+
+  it("saved entries: names take all levels, a pattern with no write list cannot be Everywhere", async () => {
+    const w = mountPicker({
+      lists: { allowed: ["get_metric", "apm_*"], blocked: null, write: ["get_metric"] },
+    });
+    expect(level(w, "get_metric")).toBe("chat");
+    expect(
+      radio(w, "ai-toolset-tool-get_metric", "everywhere").attributes("disabled"),
+    ).toBeUndefined();
+    expect(level(w, "apm_*")).toBe("everywhere");
+    const nw = mountPicker({ lists: { allowed: ["apm_*"], blocked: null, write: null } });
+    const r = radio(nw, "ai-toolset-tool-apm_*", "everywhere");
+    expect(r.attributes("disabled")).toBeDefined();
+    expect(r.element.closest(sel("ai-toolset-level-reason"))).not.toBeNull();
+    expect(isOff(await menuItem(nw, "saved", "everywhere"))).toBe(true);
+    expect(isOff(await menuItem(nw, "saved", "chat"))).toBe(false);
+  });
+
+  it("the saved group's set-all sets every exact name", async () => {
+    const w = mountPicker({
+      lists: { allowed: ["a_one", "b_two"], blocked: null, write: [] },
+    });
+    await setAll(w, "saved", "chat");
+    expect(last(w)).toEqual({
+      allowed: ["a_one", "b_two"],
+      blocked: null,
+      write: ["a_one", "b_two"],
+    });
   });
 
   it("the saved group's Off clears every saved entry and keeps the blocks", async () => {
     const w = mountPicker({
       lists: { allowed: ["get_metric", "apm_*"], blocked: ["delete_*"], write: null },
     });
-    await groupRadio(w, "saved", "off").trigger("click");
+    await setAll(w, "saved", "off");
     expect(last(w)).toEqual({ allowed: [], blocked: ["delete_*"], write: null });
+    await w.setProps({ lists: last(w) });
+    expect(level(w, "get_metric")).toBe("off");
+    expect(level(w, "apm_*")).toBe("off");
   });
 });

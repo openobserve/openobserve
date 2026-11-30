@@ -136,6 +136,80 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+const SAVED_DATADOG = {
+  id: "ts_dd",
+  name: "datadog",
+  kind: "mcp",
+  description: "Logs and metrics",
+  data: {
+    schema: 2,
+    url: "https://mcp.datadoghq.com/api/mcp",
+    timeout_seconds: 45,
+    headers: { "DD-API-KEY": "***" },
+    allowed_tools: ["search_logs"],
+    tool_classes: [{ tool: "search_logs", class: "logs" }],
+    preset: { id: "datadog", revision: 3 },
+  },
+};
+
+const inputValue = (w: ReturnType<typeof mount>, test: string, tag = "input") =>
+  (w.find(`[data-test="${test}"] ${tag}`).element as HTMLInputElement | undefined)?.value;
+
+function expectSavedDatadog(w: ReturnType<typeof mount>) {
+  expect(inputValue(w, "ai-toolset-name-input")).toBe("datadog");
+  expect(inputValue(w, "ai-toolset-description-input", "textarea")).toBe("Logs and metrics");
+  expect(inputValue(w, "ai-toolset-mcp-url")).toBe("https://mcp.datadoghq.com/api/mcp");
+  expect(inputValue(w, "ai-toolset-mcp-timeout")).toBe("45");
+  expect(w.find('[data-test="ai-toolset-header-0-unchanged"]').exists()).toBe(true);
+}
+
+/** Mounts as the tab does: the route already says edit, and transitions really run. */
+async function mountEdit(h = settingsHarness()) {
+  await h.router.push({
+    path: "/settings/assistant/toolsets",
+    query: { action: "edit", id: SAVED_DATADOG.id },
+  });
+  const w = mount(AssistantToolsetForm, {
+    props: { mode: "edit", editId: SAVED_DATADOG.id, existing: [], mergeSecrets: true },
+    global: { plugins: h.plugins, stubs: { transition: false } },
+    attachTo: document.body,
+  });
+  await settle();
+  await settle();
+  return { w, h };
+}
+
+describe("AssistantToolsetForm edit loads the saved toolset", () => {
+  it("fills every field from the saved toolset", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: SAVED_DATADOG } as never);
+    const { w } = await mountEdit();
+    wrapper = w;
+    expectSavedDatadog(w);
+  });
+
+  it("fills them again when the toolset is already cached at mount", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: SAVED_DATADOG } as never);
+    const first = await mountEdit();
+    first.w.unmount();
+    const { w } = await mountEdit(first.h);
+    wrapper = w;
+    expectSavedDatadog(w);
+  });
+
+  it("keeps the saved values when the presets arrive after the toolset", async () => {
+    let answer: (value: unknown) => void = () => {};
+    vi.mocked(aiToolsets.prebuilt).mockImplementation(
+      () => new Promise((resolve) => (answer = resolve)) as never,
+    );
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: SAVED_DATADOG } as never);
+    const { w } = await mountEdit();
+    wrapper = w;
+    answer({ data: { presets: [DATADOG] } });
+    await settle();
+    expectSavedDatadog(w);
+  });
+});
+
 describe("AssistantToolsetForm", () => {
   it("keeps an unchanged secret as the mask on a merging server", async () => {
     vi.mocked(aiToolsets.get).mockResolvedValue({ data: STORED } as never);
@@ -324,7 +398,6 @@ describe("AssistantToolsetForm", () => {
 
   it("treats edit without an id as a load error, never a create form", async () => {
     const w = (wrapper = await mountForm({ mode: "edit" }));
-    expect(w.find('[data-test="ai-toolset-form-title"]').text()).toBe("Edit toolset");
     expect(w.find('[data-test="ai-toolset-form-load-error"]').exists()).toBe(true);
     expect(w.find('[data-test="ai-toolset-form-retry"]').exists()).toBe(false);
     expect(aiToolsets.get).not.toHaveBeenCalled();

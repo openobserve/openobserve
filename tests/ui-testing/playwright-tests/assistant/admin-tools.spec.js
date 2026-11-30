@@ -95,7 +95,7 @@ test.describe("assistant settings tools", () => {
     });
   });
 
-  test("ADMIN-08 health columns, the enabled switch and Test show only with toolset health", { tag: ["@mock"] }, async ({ context, page }) => {
+  test("ADMIN-08 health columns, the enable toggle and Test show only with toolset health", { tag: ["@mock"] }, async ({ context, page }) => {
     await start(context, page, {
       toolsetHealthEnabled: true,
       toolsetTestResults: [{ ok: false, duration_ms: 90, error: { code: "unauthorized", message: "The MCP server refused the credentials." } }],
@@ -104,9 +104,12 @@ test.describe("assistant settings tools", () => {
     await expect(control(page, "ai-toolset-pagerduty-status")).toContainText("Failing since");
     await expect(control(page, "ai-toolset-pagerduty-last-error")).toHaveText("The MCP server refused the credentials.");
     await expect(control(page, "ai-toolset-incident-triage-status")).toHaveText("OK");
-    await control(page, "ai-toolset-incident-triage-enabled").locator('[role="switch"]').click();
+    await control(page, "ai-toolset-incident-triage-enabled").click();
     await expect.poll(() => state.toolsetWrites.find((w) => w.method === "PATCH")?.body).toEqual({ enabled: false });
-    await control(page, "ai-toolset-pagerduty-test").click();
+    // Test sits in the row's More menu, after Edit and the enable toggle.
+    const pagerdutyRow = page.locator('[data-test^="o2-table-row-"]', { has: control(page, "ai-toolset-pagerduty-status") });
+    await pagerdutyRow.locator('[data-test="ai-toolsets-row-more-actions"]').click();
+    await control(page, "ai-toolset-pagerduty-test-menu").click();
     await expect(control(page, "ai-toolsets-announce")).toHaveText(
       "Test failed for pagerduty: The MCP server refused the credentials.",
     );
@@ -275,9 +278,7 @@ test.describe("assistant settings tools", () => {
 
   test("ADMIN-13 the MCP page links back to the assistant's toolsets", { tag: ["@mock", "@stack-ee"] }, async ({ context, page }) => {
     await start(context, page);
-    await openTab(page, "toolsets");
-    await control(page, "settings-assistant-mcp-link").click();
-    await expect(page).toHaveURL(/\/mcpServer/, { timeout: 30_000 });
+    await page.goto(url("/iam/mcpServer"), { waitUntil: "domcontentloaded" });
     await expect(page.locator('[data-test="mcp-server-assistant-parity"]')).toBeVisible({ timeout: 30_000 });
     await control(page, "mcp-server-assistant-toolsets-link").click();
     await expect(assistant.settings("toolsets")).toBeVisible({ timeout: 30_000 });

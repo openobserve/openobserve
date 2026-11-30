@@ -114,6 +114,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <template #empty>
             <OEmptyState
               size="hero"
+              illustration="box"
               :title="t('aiMemory.noMemories')"
               :description="t('aiMemory.noMemoriesHint')"
             />
@@ -199,6 +200,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <template #empty>
           <OEmptyState
             size="hero"
+            illustration="box"
             :title="t('aiMemory.noPending')"
             :description="t('aiMemory.noPendingHint')"
           />
@@ -321,6 +323,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OEmptyState
         v-else
         size="hero"
+        illustration="box"
         :title="t('aiMemory.noHistory')"
         :description="t('aiMemory.noHistoryHint')"
       />

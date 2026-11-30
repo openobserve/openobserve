@@ -16,15 +16,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <FeatureLockBoundary :feature="lockedFeature">
+    <!-- A toolset form takes the page header, with a back link to the list, as Settings editors do. -->
     <OPageLayout
-      :title="t('assistant.settings.pageTitle', name)"
-      :icon="assistantGlyph.assistant"
-      title-data-test="settings-assistant-page-title"
+      :title="pageTitle"
+      :icon="toolsetForm ? undefined : assistantGlyph.assistant"
+      :subtitle="toolsetForm ? undefined : t('assistant.settings.subtitle')"
+      :back="toolsetForm ? toolsetBack : undefined"
+      :title-data-test="toolsetForm ? 'ai-toolset-form-title' : 'settings-assistant-page-title'"
       data-assistant-surface
-      tabs-below
+      :tabs-below="!toolsetForm"
       bleed
     >
-      <template #header-tabs>
+      <template v-if="!toolsetForm" #header-tabs>
         <FeatureLockExempt>
           <OTabs :model-value="activeTab" align="left" data-test="settings-assistant-tabs">
             <ORouteTab
@@ -32,6 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :key="entry.id"
               :name="entry.id"
               :label="t(entry.labelKey)"
+              :icon="entry.icon"
               :to="{
                 name: 'assistantSettings',
                 params: { tab: entry.id },
@@ -41,13 +45,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             />
           </OTabs>
         </FeatureLockExempt>
-      </template>
-      <template #actions>
-        <ORefreshButton
-          :loading="refreshing"
-          data-test="settings-assistant-refresh"
-          @click="refresh"
-        />
       </template>
       <component
         :is="listTab ? 'div' : ConstrainedPage"
@@ -98,6 +95,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
+import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import type { I18nKey } from "@/types/i18n";
 
 export type AssistantSettingsTab =
@@ -119,19 +117,74 @@ export interface AssistantSettingsViewProps {
 export const SETTINGS_TABS: {
   id: AssistantSettingsTab;
   labelKey: I18nKey;
+  icon: IconName;
   writes: boolean;
   /** A table tab runs full width and height, like every Settings list; the rest sit in the form column. */
   list: boolean;
 }[] = [
-  { id: "status", labelKey: "assistant.settings.tabs.status", writes: true, list: false },
-  { id: "access", labelKey: "assistant.settings.tabs.access", writes: true, list: false },
-  { id: "data", labelKey: "assistant.settings.tabs.data", writes: true, list: false },
-  { id: "history", labelKey: "assistant.settings.tabs.history", writes: false, list: false },
-  { id: "usage", labelKey: "assistant.settings.tabs.usage", writes: false, list: false },
-  { id: "toolsets", labelKey: "assistant.settings.tabs.toolsets", writes: false, list: true },
-  { id: "memory", labelKey: "assistant.settings.tabs.memory", writes: false, list: true },
-  { id: "permissions", labelKey: "assistant.settings.tabs.permissions", writes: false, list: true },
-  { id: "activity", labelKey: "assistant.settings.tabs.activity", writes: false, list: true },
+  {
+    id: "status",
+    labelKey: "assistant.settings.tabs.status",
+    icon: "monitor-heart",
+    writes: true,
+    list: false,
+  },
+  {
+    id: "access",
+    labelKey: "assistant.settings.tabs.access",
+    icon: "manage-accounts",
+    writes: true,
+    list: false,
+  },
+  {
+    id: "data",
+    labelKey: "assistant.settings.tabs.data",
+    icon: "database",
+    writes: true,
+    list: false,
+  },
+  {
+    id: "history",
+    labelKey: "assistant.settings.tabs.history",
+    icon: "history",
+    writes: false,
+    list: false,
+  },
+  {
+    id: "usage",
+    labelKey: "assistant.settings.tabs.usage",
+    icon: "data-usage",
+    writes: false,
+    list: false,
+  },
+  {
+    id: "toolsets",
+    labelKey: "assistant.settings.tabs.toolsets",
+    icon: "build",
+    writes: false,
+    list: true,
+  },
+  {
+    id: "memory",
+    labelKey: "assistant.settings.tabs.memory",
+    icon: "psychology",
+    writes: false,
+    list: true,
+  },
+  {
+    id: "permissions",
+    labelKey: "assistant.settings.tabs.permissions",
+    icon: "verified-user",
+    writes: false,
+    list: true,
+  },
+  {
+    id: "activity",
+    labelKey: "assistant.settings.tabs.activity",
+    icon: "timeline",
+    writes: false,
+    list: true,
+  },
 ];
 </script>
 
@@ -149,7 +202,6 @@ import { useAssistantName } from "@/composables/assistant";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
-import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import ORouteTab from "@/lib/navigation/Tabs/ORouteTab.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import { useI18nTyped } from "@/types/i18n";
@@ -198,8 +250,7 @@ const name = useAssistantName();
 const router = useRouter();
 const page = useAssistantSettingsPage();
 
-const panel = ref<{ refresh?: () => Promise<unknown> | undefined } | null>(null);
-const refreshing = ref(false);
+const panel = ref<{ closeForm?: () => void } | null>(null);
 
 const known = computed(() => TABS.find((entry) => entry.id === props.tab));
 const activeTab = computed<AssistantSettingsTab>(() => known.value?.id ?? "status");
@@ -211,6 +262,20 @@ const lockedFeature = computed(() =>
 const adminHelper = computed(() => !page.isAdmin.value && (known.value?.writes ?? true));
 const offInDeployment = computed(() => !page.aiEnabled.value && activeTab.value !== "status");
 const listTab = computed(() => known.value?.list ?? false);
+const toolsetForm = computed(() => {
+  const action = router.currentRoute.value.query.action;
+  return activeTab.value === "toolsets" && (action === "add" || action === "edit") ? action : null;
+});
+const pageTitle = computed(() => {
+  if (toolsetForm.value === "edit") return t("assistant.toolsets.form.editTitle");
+  if (toolsetForm.value === "add") return t("assistant.toolsets.form.newTitle");
+  return t("assistant.settings.pageTitle", name);
+});
+const toolsetBack = computed(() => ({
+  label: t("assistant.settings.tabs.toolsets"),
+  onClick: () => panel.value?.closeForm?.(),
+  dataTest: "ai-toolset-back-btn",
+}));
 
 watch(
   () => props.tab,
@@ -224,14 +289,4 @@ watch(
   },
   { immediate: true },
 );
-
-async function refresh() {
-  if (refreshing.value) return;
-  refreshing.value = true;
-  try {
-    await panel.value?.refresh?.();
-  } finally {
-    refreshing.value = false;
-  }
-}
 </script>
