@@ -34,7 +34,7 @@ use sea_orm::{
 };
 
 use super::{
-    alert_incidents::{CaseFence, relapse_repage},
+    alert_incidents::{ArchivedIncident, CaseFence, get_locked, relapse_repage},
     entity::{oncall_response_events, oncall_responses},
 };
 use crate::{
@@ -273,10 +273,11 @@ pub(super) fn next_revision(now: i64) -> SimpleExpr {
 /// is computed in SQL — the caller cannot otherwise know the label its snapshot
 /// will be published under.
 async fn save(
+    conn: &impl ConnectionTrait,
     org_id: &str,
     id: &str,
     columns: Vec<(oncall_responses::Column, SimpleExpr)>,
-) -> Result<Option<Response>, errors::Error> {
+) -> Result<(), errors::Error> {
     let mut query = oncall_responses::Entity::update_many()
         .col_expr(
             oncall_responses::Column::UpdatedAt,
@@ -287,8 +288,8 @@ async fn save(
     for (column, value) in columns {
         query = query.col_expr(column, value);
     }
-    query.exec(get_orm_client_rw().await).await?;
-    get(org_id, id).await
+    query.exec(conn).await?;
+    Ok(())
 }
 
 async fn acknowledge_in(
@@ -1063,11 +1064,13 @@ pub async fn mark_exhausted(
         return Ok(to_response(existing));
     }
     save(
+        client,
         org_id,
         id,
         vec![(oncall_responses::Column::ExhaustedAt, Expr::value(at))],
     )
-    .await
+    .await?;
+    get(org_id, id).await
 }
 
 pub async fn snooze(
@@ -1097,6 +1100,7 @@ pub async fn snooze(
         until,
     );
     save(
+        client,
         org_id,
         id,
         vec![
@@ -1104,7 +1108,8 @@ pub async fn snooze(
             (oncall_responses::Column::LadderAnchor, Expr::value(anchor)),
         ],
     )
-    .await
+    .await?;
+    get(org_id, id).await
 }
 
 /// Ends a snooze at `now`, giving the ladder's clock back the quiet that was not used.
@@ -1124,6 +1129,7 @@ pub async fn unsnooze(org_id: &str, id: &str, now: i64) -> Result<Option<Respons
         now,
     );
     save(
+        client,
         org_id,
         id,
         vec![
@@ -1134,7 +1140,8 @@ pub async fn unsnooze(org_id: &str, id: &str, now: i64) -> Result<Option<Respons
             (oncall_responses::Column::LadderAnchor, Expr::value(anchor)),
         ],
     )
-    .await
+    .await?;
+    get(org_id, id).await
 }
 
 /// Replay must see the owed pairs whenever it sees their promoted priority.
@@ -2054,7 +2061,12 @@ pub async fn attach_incident(
     id: &str,
     incident_id: &str,
 ) -> Result<Option<Response>, errors::Error> {
+    let txn = get_orm_client_rw().await.begin().await?;
+    if let Some(incident) = get_locked(&txn, org_id, incident_id).await? {
+        ArchivedIncident::check(&incident)?;
+    }
     save(
+        &txn,
         org_id,
         id,
         vec![(
@@ -2062,7 +2074,9 @@ pub async fn attach_incident(
             Expr::value(incident_id),
         )],
     )
-    .await
+    .await?;
+    txn.commit().await?;
+    get(org_id, id).await
 }
 
 /// The paging record for an incident, newest firing first. Keyed on the column

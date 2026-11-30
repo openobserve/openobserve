@@ -100,6 +100,7 @@ const ALERT_ID: Seg = Id(ALERT_ID_LITERALS);
 /// Router literals that axum hands to their own routes instead of the `{incident_id}` slot.
 const INCIDENT_ID_LITERALS: &[&str] = &[
     "action_items",
+    "archive",
     "changes",
     "declare",
     "external-alerts",
@@ -1282,6 +1283,19 @@ mod tests {
             (Method::POST, "acme/kv/_around"),
             (Method::GET, "acme/users/_values"),
             (Method::GET, "acme/roles/traces/r1/details"),
+        ] {
+            assert!(!in_assistant_scope(&method, path), "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn s69_archive_is_outside_assistant_scope() {
+        for (method, path) in [
+            (Method::GET, "v2/acme/alerts/incidents/archive"),
+            (Method::GET, "v2/acme/alerts/incidents/archive/events"),
+            (Method::POST, "v2/acme/alerts/incidents/archive"),
+            (Method::POST, "v2/acme/alerts/incidents/inc-1/archive"),
+            (Method::POST, "v2/acme/alerts/incidents/inc-1/restore"),
         ] {
             assert!(!in_assistant_scope(&method, path), "{method} {path}");
         }

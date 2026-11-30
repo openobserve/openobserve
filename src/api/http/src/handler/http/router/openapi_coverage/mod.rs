@@ -63,6 +63,30 @@ const EDITION_GATES: &[(&str, &str)] =
 
 /// What a handler really answers on success: edition, method, path, status, content type, shape.
 const SUCCESS_CONTRACTS: &[ContractRow] = &[
+    (
+        "ent",
+        "POST",
+        "/api/v2/{org_id}/alerts/incidents/archive",
+        "200",
+        JSON,
+        "object",
+    ),
+    (
+        "ent",
+        "POST",
+        "/api/v2/{org_id}/alerts/incidents/{incident_id}/archive",
+        "200",
+        JSON,
+        "object",
+    ),
+    (
+        "ent",
+        "POST",
+        "/api/v2/{org_id}/alerts/incidents/{incident_id}/restore",
+        "200",
+        JSON,
+        "object",
+    ),
     ("ent", "POST", "/api/license", "201", JSON, "string"),
     (
         "all",
@@ -403,6 +427,13 @@ const MULTIPART_UPLOADS: &[(&str, &str, &str)] = &[
 /// passes only declared ones, and a required one is rejected when missing.
 const QUERY_PARAMS: &[(&str, &str, &str, &str, bool)] = &[
     (
+        "ent",
+        "GET",
+        "/api/v2/{org_id}/alerts/incidents",
+        "archived",
+        false,
+    ),
+    (
         "all",
         "POST",
         "/api/{org_id}/prometheus/api/v1/format_query",
@@ -450,6 +481,16 @@ const QUERY_PARAMS: &[(&str, &str, &str, &str, bool)] = &[
 /// Handlers that take no body, so a documented one would only mislead a generated client.
 const BODYLESS_ROUTES: &[(&str, &str, &str)] = &[
     (
+        "all",
+        "POST",
+        "/api/v2/{org_id}/alerts/incidents/{incident_id}/archive",
+    ),
+    (
+        "all",
+        "POST",
+        "/api/v2/{org_id}/alerts/incidents/{incident_id}/restore",
+    ),
+    (
         "cloud",
         "POST",
         "/api/{org_id}/billing_group/invites/{token}/accept",
@@ -494,6 +535,24 @@ const UNAVAILABLE_STUBS: &[(&str, &str, &str, &str)] = &[
     ("oss", "POST", "/api/{org_id}/settings/logo/text", "403"),
     ("oss", "DELETE", "/api/{org_id}/settings/logo/text", "403"),
     ("oss", "GET", "/api/{org_id}/starter_packs/catalog", "403"),
+    (
+        "oss",
+        "POST",
+        "/api/v2/{org_id}/alerts/incidents/archive",
+        "409",
+    ),
+    (
+        "oss",
+        "POST",
+        "/api/v2/{org_id}/alerts/incidents/{incident_id}/archive",
+        "409",
+    ),
+    (
+        "oss",
+        "POST",
+        "/api/v2/{org_id}/alerts/incidents/{incident_id}/restore",
+        "409",
+    ),
     (
         "oss",
         "POST",
@@ -640,6 +699,22 @@ const OPTIONAL_BODIES: &[(&str, &str, &str, &str)] =
 
 /// Body fields clients rely on: edition, method, path, request or status, fields, required fields.
 const BODY_FIELDS: &[BodyFieldsRow] = &[
+    (
+        "ent",
+        "POST",
+        "/api/v2/{org_id}/alerts/incidents/archive",
+        "request",
+        &["ids"],
+        &["ids"],
+    ),
+    (
+        "ent",
+        "POST",
+        "/api/v2/{org_id}/alerts/incidents/archive",
+        "200",
+        &["results"],
+        &["results"],
+    ),
     (
         "cloud",
         "GET",

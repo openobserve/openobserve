@@ -162,10 +162,13 @@ pub(super) async fn open_rechecked(
 }
 
 /// Opens the incident with no lock and no second look, in its own transaction.
-pub(super) async fn insert(new: &NewIncident<'_, '_>) -> Result<Opening, anyhow::Error> {
+pub(super) async fn insert(
+    new: &NewIncident<'_, '_>,
+    id: Option<&str>,
+) -> Result<Opening, anyhow::Error> {
     let db = infra::db::get_orm_client_rw().await;
     let txn = db.begin().await?;
-    let opening = insert_in(&txn, new).await?;
+    let opening = insert_in(&txn, new, id).await?;
     match opening {
         Opening::Opened(_) => txn.commit().await?,
         _ => txn.rollback().await?,
@@ -236,7 +239,7 @@ async fn open_rechecked_with(
         txn.rollback().await?;
         return Ok(Opened::Found(found));
     }
-    let opening = insert_in(&txn, new).await?;
+    let opening = insert_in(&txn, new, subject.incident_id.as_deref()).await?;
     match opening {
         Opening::Opened(_) => txn.commit().await?,
         _ => txn.rollback().await?,
@@ -272,6 +275,7 @@ async fn lock_local(key: &str) -> Result<MutexGuard<'static, ()>, Error> {
 async fn insert_in(
     txn: &sea_orm::DatabaseTransaction,
     new: &NewIncident<'_, '_>,
+    id: Option<&str>,
 ) -> Result<Opening, anyhow::Error> {
     let subject = new.subject;
     let group_values = serde_json::to_value(new.group_values)?;
@@ -282,7 +286,7 @@ async fn insert_in(
     if !subject.security_case {
         let opening = table::create_with_first_alert_in(
             txn,
-            subject.incident_id.as_deref(),
+            id,
             new.org_id,
             &new.severity,
             group_values,

@@ -17,6 +17,8 @@
 //!
 //! Correlates fired alerts into unified incidents to reduce alert fatigue.
 
+#[cfg(all(test, feature = "enterprise"))]
+mod archive_tests;
 mod auto_resolve;
 #[cfg(feature = "enterprise")]
 pub mod declare;
@@ -2581,6 +2583,7 @@ async fn find_open_siem_case_with<C: sea_orm::ConnectionTrait>(
             && let Some(incident) =
                 infra::table::alert_incidents::get_with(client, org_id, &candidate.id).await?
             && incident.status != "resolved"
+            && incident.archived_at.is_none()
         {
             open.push(incident);
         }
@@ -2698,9 +2701,9 @@ async fn absorb_roll_up(
 ) -> Result<(), anyhow::Error> {
     use o2_enterprise::enterprise::security::cases;
 
-    let links = infra::table::alert_incidents::get_incident_alerts(&roll_up.id).await?;
     let only_entity = cases::case_entities(&roll_up.group_values).len() <= 1;
-    if only_entity {
+    let links = if only_entity {
+        let links = infra::table::alert_incidents::get_incident_alerts(&roll_up.id).await?;
         let closed = infra::table::alert_incidents::merge_cases(
             org_id,
             &case.id,
@@ -2729,30 +2732,17 @@ async fn absorb_roll_up(
                 }
             }
         }
+        links
     } else {
-        // Links are per firing, not per entity, so each detection joins once at its latest firing.
-        let mut seen = std::collections::HashSet::new();
-        for link in links.iter().filter(|l| seen.insert(l.alert_id.clone())) {
-            let first = infra::table::alert_incidents::FirstAlert {
-                alert_id: &link.alert_id,
-                alert_name: &link.alert_name,
-                alert_kind: &link.alert_kind,
-                correlation_reason: cases::ENTITY_REASON,
-                labels: link.labels.as_deref(),
-                severity: link.severity.as_deref(),
-            };
-            infra::table::alert_incidents::add_labelled_alert_to_incident(
-                &case.id,
-                &first,
-                link.alert_fired_at,
-            )
-            .await?;
-        }
-        infra::table::alert_incidents::update_group_values(org_id, &roll_up.id, |dims| {
-            cases::unlist_entity(dims, entity)
-        })
-        .await?;
-    }
+        infra::table::alert_incidents::absorb_case_firings(
+            org_id,
+            &case.id,
+            &roll_up.id,
+            cases::ENTITY_REASON,
+            |dims| cases::unlist_entity(dims, entity),
+        )
+        .await?
+    };
     let mut seen = std::collections::HashSet::new();
     for link in links.iter().filter(|l| seen.insert(l.alert_id.clone())) {
         let detection =
@@ -3374,7 +3364,7 @@ async fn create_new_incident(
         muted_by,
     )
     .await?;
-    let opening = first_open::insert(&new).await?;
+    let opening = first_open::insert(&new, subject.incident_id.as_deref()).await?;
     settle_opening(&new, opening, service_name).await
 }
 
@@ -3414,20 +3404,15 @@ async fn settle_opening(
 ) -> Result<IncidentCorrelationOutcome, anyhow::Error> {
     let (org_id, subject, triggered_at, muted_by) =
         (new.org_id, new.subject, new.triggered_at, new.muted_by);
-    let incident = match opening {
-        infra::table::alert_incidents::Opening::Opened(incident) => *incident,
-        infra::table::alert_incidents::Opening::Held(incident_id) => {
-            return Ok(IncidentCorrelationOutcome::ExistingAlertRepeated {
-                incident_id,
-                service_name: service_name.to_string(),
-            });
-        }
+    let opening = match opening {
         infra::table::alert_incidents::Opening::IdTaken => {
             let incident_id = subject
                 .incident_id
                 .as_deref()
                 .ok_or_else(|| anyhow::anyhow!("a generated incident id was already taken"))?;
-            return join_taken_incident(
+            infra::race_point!("incidents.opening_before_join_taken");
+            infra::race_point!("incidents.opening_resume_join_taken");
+            let joined = join_taken_incident(
                 org_id,
                 incident_id,
                 subject,
@@ -3437,6 +3422,28 @@ async fn settle_opening(
                 muted_by,
             )
             .await;
+            match joined {
+                Err(error) if archived_join(&error) => {
+                    infra::race_point!("incidents.opening_retry_archived");
+                    subject.fence_at(FenceStep::Open).await?;
+                    // Keep the exact-firing check even if the old id is restored before retry.
+                    first_open::insert(new, Some(&config::ider::uuid())).await?
+                }
+                result => return result,
+            }
+        }
+        opening => opening,
+    };
+    let incident = match opening {
+        infra::table::alert_incidents::Opening::Opened(incident) => *incident,
+        infra::table::alert_incidents::Opening::Held(incident_id) => {
+            return Ok(IncidentCorrelationOutcome::ExistingAlertRepeated {
+                incident_id,
+                service_name: service_name.to_string(),
+            });
+        }
+        infra::table::alert_incidents::Opening::IdTaken => {
+            anyhow::bail!("a generated incident id was already taken");
         }
     };
     duplicates::suggest(&incident, None).await;
@@ -3895,6 +3902,7 @@ async fn select_correlation_candidate<C: sea_orm::ConnectionTrait>(
         let empty = stored_dimensions_empty(&incident.group_values);
         // The candidate list can be older than the row's case marker.
         if incident.status != "resolved"
+            && incident.archived_at.is_none()
             && !incident.security_case
             && candidate_can_join(&incident.group_values, incoming)
             && join_allowed(member, empty, triggered_at, incident.first_alert_at, window)
@@ -4383,7 +4391,10 @@ async fn correlate_finding(
     let cohort = cohort_of(f, config::utils::time::now_micros()).await?;
     subject.incident_id = cohort.next_id;
     if let Some(incident) = cohort.open {
-        return join_cohort(f, &incident, &subject).await;
+        match join_cohort(f, &incident, &subject).await {
+            Err(error) if archived_join(&error) => {}
+            result => return result,
+        }
     }
     create_new_incident(
         &f.org_id,
@@ -4869,7 +4880,7 @@ async fn join_found(
     eval_level: Option<config::meta::alerts::level::AlertLevel>,
     muted_by: Option<&str>,
 ) -> Result<Option<Correlation>, anyhow::Error> {
-    match found {
+    let joined = match found {
         first_open::Found::Exact(incident) => {
             join_exact_incident(
                 org_id,
@@ -4898,7 +4909,19 @@ async fn join_found(
             )
             .await
         }
+    };
+    match joined {
+        Err(error) if archived_join(&error) => Ok(None),
+        result => result,
     }
+}
+
+fn archived_join(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<infra::errors::Error>(),
+        Some(infra::errors::Error::OtherError(inner))
+            if inner.is::<infra::table::alert_incidents::ArchivedIncident>()
+    )
 }
 
 /// STEP 1's join of the incident its alert id or security case matched; `None` when separated.
@@ -5644,6 +5667,12 @@ async fn unmute_after_join(
     )
 }
 
+pub async fn model_to_incident(
+    db_model: infra::table::entity::alert_incidents::Model,
+) -> Result<Incident, anyhow::Error> {
+    model_to_incident_with(infra::db::get_orm_client_ro().await, db_model).await
+}
+
 /// The detail view: the incident, its RCA runs and the alert definitions `user_id` may read.
 pub async fn get_incident_with_alerts(
     org_id: &str,
@@ -5974,7 +6003,12 @@ pub async fn list_incidents_page(
     };
     let keep = (service.is_some() || needle.is_some())
         .then_some(&keep as &infra::table::alert_incidents::ListKeep<'_>);
-    let mut page = infra::table::alert_incidents::list_page(org_id, query, keep).await?;
+    let mut page = if common::meta::incidents_v2::incidents_v2_enabled() {
+        let primary = infra::db::get_orm_client_rw().await;
+        infra::table::alert_incidents::list_page_on(primary, primary, org_id, query, keep).await?
+    } else {
+        infra::table::alert_incidents::list_page(org_id, query, keep).await?
+    };
     let mut incidents = incidents_with_counts(std::mem::take(&mut page.rows)).await?;
     add_declared_sources(infra::db::get_orm_client_ro().await, org_id, &mut incidents).await?;
 
@@ -7223,13 +7257,6 @@ where
     Ok((seed.mode, fork))
 }
 
-/// Convert database model to domain model
-async fn model_to_incident(
-    db_model: infra::table::entity::alert_incidents::Model,
-) -> Result<Incident, anyhow::Error> {
-    model_to_incident_with(infra::db::get_orm_client_ro().await, db_model).await
-}
-
 async fn model_to_incident_with(
     db: &sea_orm::DatabaseConnection,
     db_model: infra::table::entity::alert_incidents::Model,
@@ -7308,6 +7335,8 @@ fn model_to_incident_with_topology(
         first_alert_at: db_model.first_alert_at,
         last_alert_at: db_model.last_alert_at,
         resolved_at: db_model.resolved_at,
+        archived_at: db_model.archived_at,
+        archived_by: db_model.archived_by,
         alert_count: db_model.alert_count,
         title: db_model.title,
         assigned_to: db_model.assigned_to,
@@ -7583,6 +7612,9 @@ async fn through_the_one_ack(
         }
         Err(AckError::CaseChanged(changed)) => {
             return Err(infra::errors::Error::OtherError(changed.into()).into());
+        }
+        Err(AckError::Archived(archived)) => {
+            return Err(infra::errors::Error::OtherError(archived.into()).into());
         }
         Err(AckError::NotFound) => anyhow::bail!("Incident not found"),
         Err(e) => anyhow::bail!("could not change the ack of {incident_id}: {e:?}"),
@@ -8062,9 +8094,7 @@ pub async fn attach_firings_to_case(
     let key_type = config::meta::alerts::incidents::KeyType::AlertId.to_string();
     let (case, opened_at) = match case_id {
         Some(id) => (
-            infra::table::alert_incidents::get_rw(org_id, id)
-                .await?
-                .ok_or_else(|| anyhow::anyhow!("Incident not found"))?,
+            infra::table::alert_incidents::prepare_case_attachment(org_id, id).await?,
             None,
         ),
         None => {
@@ -8096,9 +8126,6 @@ pub async fn attach_firings_to_case(
             (case, Some(first))
         }
     };
-    if opened_at.is_none() {
-        infra::table::alert_incidents::mark_security_case(org_id, &case.id).await?;
-    }
     if let Some(first) = opened_at
         && let Err(e) = publish_case_create(org_id, &key_type, severity, first, title).await
     {
@@ -8188,10 +8215,17 @@ pub async fn attach_event_to_case(
     user_id: &str,
 ) -> Result<Incident, anyhow::Error> {
     use o2_enterprise::enterprise::security::cases;
+
+    let attached = IncidentEvent::event_attached(user_id, &event.stream, event.at);
     let case = match case_id {
         Some(id) => {
-            infra::table::alert_incidents::widen_case_span(org_id, id, event.at, event.at).await?;
-            infra::table::alert_incidents::mark_security_case(org_id, id).await?;
+            infra::table::alert_incidents::attach_case_event(
+                org_id,
+                id,
+                event.at,
+                attached.clone(),
+            )
+            .await?;
             id.to_string()
         }
         None => {
@@ -8251,13 +8285,12 @@ pub async fn attach_event_to_case(
             case.id
         }
     };
-    if let Err(e) = crate::incidents::append_event(
-        org_id,
-        &case,
-        IncidentEvent::event_attached(user_id, &event.stream, event.at),
-    )
-    .await
-    {
+    let result = if case_id.is_some() {
+        crate::incidents::send_incident_event_trigger(org_id, &case, attached).await
+    } else {
+        crate::incidents::append_event(org_id, &case, attached).await
+    };
+    if let Err(e) = result {
         log::error!("[Incidents] Failed to record event attach: org_id: {org_id}, error: {e}");
     }
     if let Some(note) = event

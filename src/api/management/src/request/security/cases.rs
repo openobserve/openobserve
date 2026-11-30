@@ -22,7 +22,8 @@ use axum::{
     extract::{Path, Query},
     response::Response,
 };
-use config::meta::alerts::incidents::IncidentSeverity;
+use config::meta::alerts::incidents::{Incident, IncidentSeverity};
+use infra::table::alert_incidents::ArchivedIncident;
 use o2_enterprise::enterprise::security::{
     audit,
     cases::{AttachedFiring, CaseSettings, most_severe, sigma_severity},
@@ -34,7 +35,10 @@ use svix_ksuid::Ksuid;
 use utoipa::{IntoParams, ToSchema};
 
 use super::{guard_siem_case, security_allowed};
-use crate::common::meta::http::HttpResponse as MetaHttpResponse;
+use crate::{
+    common::meta::http::HttpResponse as MetaHttpResponse,
+    request::alerts::incident_archive::{ArchiveConflict, archived_cause, archived_conflict},
+};
 
 const MAX_LOOKUP_IDS: usize = 500;
 const MAX_PROMOTED_FIRINGS: usize = 100;
@@ -266,6 +270,7 @@ pub async fn lookup_cases(
         (status = 400, description = "Invalid firings or case", content_type = "application/json", body = ()),
         (status = 403, description = "Needs the Security triage grant", content_type = "application/json", body = ()),
         (status = 404, description = "Case not found", content_type = "application/json", body = ()),
+        (status = 409, description = "Case is archived", body = ArchiveConflict),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Security", "operation": "create"})),
@@ -362,7 +367,7 @@ pub async fn promote_to_case(
         (true, rule) => rule.unwrap_or_default(),
     };
     audit::mark();
-    match openobserve_core::alerts::incidents::attach_firings_to_case(
+    let result = openobserve_core::alerts::incidents::attach_firings_to_case(
         &org_id,
         req.case_id.as_deref(),
         &title,
@@ -370,14 +375,8 @@ pub async fn promote_to_case(
         &firings,
         &user_id,
     )
-    .await
-    {
-        Ok(case) => MetaHttpResponse::json(case),
-        Err(e) if e.to_string().contains("not found") => {
-            MetaHttpResponse::not_found("Incident not found")
-        }
-        Err(e) => MetaHttpResponse::internal_error(e),
-    }
+    .await;
+    promotion_response(result)
 }
 
 /// Opens a case from one event, or adds the event to an open case.
@@ -413,20 +412,29 @@ async fn promote_event(
         opening,
     };
     audit::mark();
-    match openobserve_core::alerts::incidents::attach_event_to_case(
+    let result = openobserve_core::alerts::incidents::attach_event_to_case(
         org_id,
         case_id,
         (!title.is_empty()).then_some(title),
         &event,
         user_id,
     )
-    .await
-    {
+    .await;
+    promotion_response(result)
+}
+
+fn promotion_response(result: Result<Incident, anyhow::Error>) -> Response {
+    match result {
         Ok(case) => MetaHttpResponse::json(case),
-        Err(e) if e.to_string().contains("not found") => {
-            MetaHttpResponse::not_found("Incident not found")
+        Err(e) => {
+            if let Some(archived) = archived_cause(&e) {
+                return archived_conflict(archived);
+            }
+            if e.to_string().contains("not found") {
+                return MetaHttpResponse::not_found("Incident not found");
+            }
+            MetaHttpResponse::internal_error(e)
         }
-        Err(e) => MetaHttpResponse::internal_error(e),
     }
 }
 
@@ -484,19 +492,22 @@ fn event_opening(
 
 /// `Ok` when `case_id` is an unresolved security case of the org.
 async fn open_security_case(org_id: &str, case_id: &str) -> Result<(), Response> {
-    match infra::table::alert_incidents::get(org_id, case_id).await {
+    match infra::table::alert_incidents::get_rw(org_id, case_id).await {
+        Ok(Some(case)) if case.security_case && case.archived_at.is_some() => {
+            return Err(archived_conflict(ArchivedIncident));
+        }
         Ok(Some(case)) if case.status == "resolved" => {
             return Err(MetaHttpResponse::bad_request(
                 "Reopen the case before adding to it",
             ));
         }
-        Ok(Some(_)) => {}
+        Ok(Some(case)) if case.security_case => {}
+        Ok(Some(_)) => return Err(MetaHttpResponse::bad_request("Not a Security case")),
         Ok(None) => return Err(MetaHttpResponse::not_found("Incident not found")),
         Err(e) => return Err(MetaHttpResponse::internal_error(e)),
     }
-    if !super::incident_touches_siem(org_id, case_id).await {
-        return Err(MetaHttpResponse::bad_request("Not a Security case"));
-    }
+    infra::race_point!("security.case_after_open_check");
+    infra::race_point!("security.case_before_attach");
     Ok(())
 }
 

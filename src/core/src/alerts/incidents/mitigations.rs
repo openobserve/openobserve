@@ -410,6 +410,11 @@ pub fn ensure_recordable(row: &incident::Model) -> Result<(), MitigationError> {
 }
 
 pub fn ensure_open(row: &incident::Model, event: RecoveryEvent) -> Result<(), MitigationError> {
+    if row.archived_at.is_some() {
+        return Err(MitigationError::Internal(
+            alert_incidents::ArchivedIncident.into(),
+        ));
+    }
     transitions::apply(
         (checks::phase(row), None),
         event,

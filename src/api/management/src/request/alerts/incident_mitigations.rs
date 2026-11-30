@@ -292,9 +292,10 @@ pub(super) fn error_response(error: MitigationError) -> Response {
         MitigationError::Refused(_) | MitigationError::Current(_) => {
             MetaHttpResponse::conflict(error)
         }
-        MitigationError::Db(_) | MitigationError::Internal(_) => {
-            MetaHttpResponse::internal_error(error)
-        }
+        MitigationError::Internal(error) => super::incident_archive::archived_cause(&error)
+            .map(super::incident_archive::archived_conflict)
+            .unwrap_or_else(|| MetaHttpResponse::internal_error(error)),
+        MitigationError::Db(_) => MetaHttpResponse::internal_error(error),
     }
 }
 

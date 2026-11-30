@@ -25,6 +25,8 @@ pub struct Model {
     pub first_alert_at: i64,
     pub last_alert_at: i64,
     pub resolved_at: Option<i64>,
+    pub archived_at: Option<i64>,
+    pub archived_by: Option<String>,
 
     pub alert_count: i32,
 

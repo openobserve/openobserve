@@ -17,6 +17,7 @@
 //!
 //! Provides CRUD operations for incidents and incident-alert associations.
 
+mod archive;
 mod guarded_close;
 mod ownership;
 pub mod relapse_repage;
@@ -36,6 +37,7 @@ use config::meta::alerts::{
     },
     rca_runs::{V1_PREVIOUS_REPORTS_KEY, V1_REPORT_KEY},
     recovery::transitions::RecoveryEvent,
+    reviews::ReviewState,
 };
 use futures::TryStreamExt;
 use sea_orm::{
@@ -47,6 +49,7 @@ use sea_orm::{
 use svix_ksuid::KsuidLike;
 
 pub use self::{
+    archive::{ArchiveError, ArchivedIncident, archive, restore},
     guarded_close::{
         CloseCaller, GuardedClose, KeptReason, SYSTEM_RESOLVER, has_open_firing, resolve_guarded,
         resolve_guarded_in,
@@ -65,7 +68,7 @@ pub use self::{
 use super::{
     entity::{
         alert_incident_alerts, alert_incident_numbers, alert_incidents, alert_states, alerts,
-        oncall_responses, rca_feedback,
+        incident_reviews, oncall_responses, rca_feedback,
     },
     incident_recovery_checks,
 };
@@ -529,6 +532,27 @@ pub enum ListAssignee {
     Unassigned,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ArchiveFilter {
+    #[default]
+    Exclude,
+    Only,
+    Include,
+}
+
+impl ArchiveFilter {
+    fn apply(
+        self,
+        select: sea_orm::Select<alert_incidents::Entity>,
+    ) -> sea_orm::Select<alert_incidents::Entity> {
+        match self {
+            Self::Exclude => select.filter(alert_incidents::Column::ArchivedAt.is_null()),
+            Self::Only => select.filter(alert_incidents::Column::ArchivedAt.is_not_null()),
+            Self::Include => select,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImpactSource {
     Declared,
@@ -563,6 +587,8 @@ pub struct ListPageQuery {
     pub start_time: Option<i64>,
     pub end_time: Option<i64>,
     pub cases: CaseFilter,
+    pub archived: ArchiveFilter,
+    pub review_state: Option<ReviewState>,
     pub sort: ListSort,
     pub after: Option<ListCursor>,
     /// Rows skipped after the cursor, for API clients that still page by offset.
@@ -799,6 +825,8 @@ fn new_incident(
         first_alert_at: Set(span.0),
         last_alert_at: Set(span.1),
         resolved_at: Set(None),
+        archived_at: Set(None),
+        archived_by: Set(None),
         alert_count: Set(0), // Will be incremented by add_alert_to_incident
         title: Set(title),
         assigned_to: Set(None),
@@ -871,13 +899,57 @@ async fn insert_numbered(
     Ok(incident)
 }
 
-/// Locks the alert's incidents in id order, then reads which one holds the firing.
-async fn firing_holder_locked<C: ConnectionTrait>(
-    txn: &C,
+async fn claim_opening_id(
+    txn: &DatabaseTransaction,
+    row: &mut alert_incidents::ActiveModel,
+    fixed_id: Option<&str>,
+    org: &str,
+) -> Result<bool, Error> {
+    let Some(id) = fixed_id else {
+        return insert_opening(txn, row.clone()).await;
+    };
+    let generated = std::mem::replace(&mut row.id, Set(id.to_owned()));
+    if insert_opening(txn, row.clone()).await? {
+        return Ok(true);
+    }
+    if get_locked(txn, org, id)
+        .await?
+        .is_none_or(|incident| incident.archived_at.is_none())
+    {
+        return Ok(false);
+    }
+    // An archived id remains reserved for history even when the new firing has the same key.
+    row.id = generated;
+    insert_opening(txn, row.clone()).await
+}
+
+async fn insert_opening(
+    txn: &DatabaseTransaction,
+    row: alert_incidents::ActiveModel,
+) -> Result<bool, Error> {
+    let inserted = alert_incidents::Entity::insert(row)
+        .on_conflict(
+            sea_orm::sea_query::OnConflict::column(alert_incidents::Column::Id)
+                .do_nothing()
+                .to_owned(),
+        )
+        .exec_without_returning(txn)
+        .await?;
+    Ok(inserted != 0)
+}
+
+async fn firing_holder_locked(
+    txn: &DatabaseTransaction,
     org_id: &str,
     alert_id: &str,
     fired_at: i64,
 ) -> Result<Option<alert_incidents::Model>, errors::Error> {
+    // An unplaced firing has no row to lock, even when retries choose different incident ids.
+    lock_correlation(
+        txn,
+        &format!("incident_firing/{org_id}/{alert_id}/{fired_at}"),
+    )
+    .await?;
     let holding = sea_orm::sea_query::Query::select()
         .column(alert_incident_alerts::Column::IncidentId)
         .from(alert_incident_alerts::Entity)
@@ -916,6 +988,7 @@ async fn link_firing<C: ConnectionTrait>(
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?
         .ok_or_else(|| Error::DbError(DbError::SeaORMError("Incident not found".to_string())))?;
 
+    ArchivedIncident::check(&incident)?;
     if incident.status == "resolved" {
         return Err(Error::DbError(DbError::SeaORMError(
             "Incident resolved before firing join; retry correlation".to_string(),
@@ -1144,6 +1217,7 @@ pub async fn declare_service_candidates<C: ConnectionTrait>(
         .filter(Col::OrgId.eq(org))
         .filter(Col::SecurityCase.eq(false))
         .filter(Col::Status.is_in(["open", "acknowledged"]))
+        .filter(Col::ArchivedAt.is_null())
         .filter(Col::MergedIntoId.is_null())
         .filter(Col::FirstAlertAt.lte(now))
         .filter(Col::ImpactEndAt.is_null().or(Col::ImpactEndAt.gte(cutoff)))
@@ -1197,20 +1271,20 @@ pub async fn mark_security_case_with<C: TransactionTrait>(
     )
     .one(&txn)
     .await?;
-    alert_incidents::Entity::update_many()
-        .col_expr(alert_incidents::Column::SecurityCase, Expr::value(true))
-        .filter(alert_incidents::Column::OrgId.eq(org_id))
-        .filter(alert_incidents::Column::Id.eq(id))
-        .exec(&txn)
-        .await?;
-    super::entity::rca_runs::Entity::update_many()
-        .col_expr(super::entity::rca_runs::Column::Fenced, Expr::value(true))
-        .filter(super::entity::rca_runs::Column::OrgId.eq(org_id))
-        .filter(super::entity::rca_runs::Column::IncidentId.eq(id))
-        .filter(super::entity::rca_runs::Column::State.is_in(["running", "waiting_input"]))
-        .exec(&txn)
-        .await?;
+    mark_security_case_in(&txn, org_id, id).await?;
     txn.commit().await
+}
+
+pub async fn prepare_case_attachment(
+    org_id: &str,
+    id: &str,
+) -> Result<alert_incidents::Model, Error> {
+    let txn = get_orm_client_rw().await.begin().await?;
+    let mut case = lock_case_for_attachment(&txn, org_id, id).await?;
+    mark_security_case_in(&txn, org_id, id).await?;
+    txn.commit().await?;
+    case.security_case = true;
+    Ok(case)
 }
 
 /// Records that a different detection joined the case at `at`, for the analysts working it.
@@ -1351,11 +1425,7 @@ pub async fn create_with_first_alert_in(
         muted_by_downtime_id,
         None,
     );
-    if let Some(id) = id {
-        row.id = Set(id.to_string());
-    }
     row.alert_count = Set(1);
-    let incident = row.clone().try_into_model().map_err(db_err)?;
     if id.is_some()
         && let Some(holder) =
             firing_holder_locked(txn, org_id, alert.alert_id, first_alert_at).await?
@@ -1363,18 +1433,10 @@ pub async fn create_with_first_alert_in(
         return Ok(Opening::Held(holder.id));
     }
     // The id is the claim: of two attempts at one firing, the second inserts nothing.
-    let inserted = alert_incidents::Entity::insert(row)
-        .on_conflict(
-            sea_orm::sea_query::OnConflict::column(alert_incidents::Column::Id)
-                .do_nothing()
-                .to_owned(),
-        )
-        .exec_without_returning(txn)
-        .await
-        .map_err(db_err)?;
-    if inserted == 0 {
+    if !claim_opening_id(txn, &mut row, id, org_id).await? {
         return Ok(Opening::IdTaken);
     }
+    let incident = row.try_into_model().map_err(db_err)?;
     let mut numbered: alert_incidents::ActiveModel = incident.into();
     number_incident_in(txn, &mut numbered).await?;
     let incident = numbered.update(txn).await?;
@@ -1597,48 +1659,31 @@ pub async fn update_group_values(
     else {
         return Ok(());
     };
-    let mut dims = incident.group_values.clone();
-    if !edit(&mut dims) {
-        return Ok(());
-    }
-    let mut active: alert_incidents::ActiveModel = incident.into();
-    active.group_values = Set(dims);
-    active.updated_at = Set(chrono::Utc::now().timestamp_micros());
-    active.update(&txn).await.map_err(db_err)?;
+    ArchivedIncident::check(&incident)?;
+    edit_group_values_in(&txn, incident, edit).await?;
     txn.commit().await.map_err(db_err)
 }
 
-/// Widens a case's first and last seen to cover an event an analyst attached.
-pub async fn widen_case_span(
+pub async fn attach_case_event(
     org_id: &str,
     id: &str,
-    first: i64,
-    last: i64,
-) -> Result<(), errors::Error> {
-    let client = get_orm_client_rw().await;
-    let Some(incident) = alert_incidents::Entity::find_by_id(id)
-        .filter(alert_incidents::Column::OrgId.eq(org_id))
-        .one(client)
-        .await
-        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?
-    else {
-        return Ok(());
-    };
-    let (new_first, new_last) = (
-        incident.first_alert_at.min(first),
-        incident.last_alert_at.max(last),
-    );
-    if (new_first, new_last) == (incident.first_alert_at, incident.last_alert_at) {
-        return Ok(());
+    event_at: i64,
+    event: IncidentEvent,
+) -> Result<(), Error> {
+    let txn = get_orm_client_rw().await.begin().await?;
+    let case = lock_case_for_attachment(&txn, org_id, id).await?;
+    if event_at < case.first_alert_at || event_at > case.last_alert_at {
+        let first = case.first_alert_at.min(event_at);
+        let last = case.last_alert_at.max(event_at);
+        let mut active: alert_incidents::ActiveModel = case.into();
+        active.first_alert_at = Set(first);
+        active.last_alert_at = Set(last);
+        active.updated_at = Set(chrono::Utc::now().timestamp_micros());
+        active.update(&txn).await?;
     }
-    let mut active: alert_incidents::ActiveModel = incident.into();
-    active.first_alert_at = Set(new_first);
-    active.last_alert_at = Set(new_last);
-    active.updated_at = Set(chrono::Utc::now().timestamp_micros());
-    active
-        .update(client)
-        .await
-        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    mark_security_case_in(&txn, org_id, id).await?;
+    super::incident_events::append_in(&txn, org_id, id, event).await?;
+    txn.commit().await?;
     Ok(())
 }
 
@@ -1851,6 +1896,7 @@ pub async fn reopen_in(
 
     let org = &prior.org_id;
     let id = &prior.id;
+    ArchivedIncident::check(&prior)?;
     if prior.merged_into_id.is_some() {
         return Err(Error::OtherError(anyhow::Error::new(
             incident_recovery_checks::ClosedIncident("merged away"),
@@ -2022,6 +2068,7 @@ pub async fn take_over_acknowledgement_row_with<C: ConnectionTrait + Transaction
         txn.rollback().await?;
         return Ok(None);
     };
+    ArchivedIncident::check(&row)?;
     if row.status != "acknowledged" || row.acknowledged_by.as_deref() != Some(previous_holder) {
         txn.rollback().await?;
         return Ok(None);
@@ -2127,6 +2174,9 @@ pub async fn clear_mute_for_member(
         .lock(LockType::Update)
         .one(&txn)
         .await?;
+    if let Some(row) = &locked {
+        ArchivedIncident::check(row)?;
+    }
     let member = locked.is_some() && has_member_in(&txn, id, alert_id).await?;
     if !member {
         txn.rollback().await?;
@@ -2178,6 +2228,7 @@ pub async fn replace_muted_by_downtime_id_with<C: ConnectionTrait>(
         )
         .filter(alert_incidents::Column::Id.eq(id))
         .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .filter(alert_incidents::Column::ArchivedAt.is_null())
         .filter(alert_incidents::Column::MutedByDowntimeId.eq(downtime_id))
         .exec(conn)
         .await?;
@@ -2392,6 +2443,7 @@ pub async fn list_with_cases<C: ConnectionTrait>(
 ) -> Result<Vec<alert_incidents::Model>, errors::Error> {
     let mut query = list_columns(alert_incidents::Entity::find())
         .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .filter(alert_incidents::Column::ArchivedAt.is_null())
         .order_by_desc(alert_incidents::Column::LastAlertAt);
 
     if let Some(s) = status {
@@ -2487,7 +2539,7 @@ pub async fn list_view_counts(
     user: &str,
     team_ids: &[String],
 ) -> Result<ListViewCounts, Error> {
-    list_view_counts_with(get_orm_client_ro().await, org_id, cases, user, team_ids).await
+    list_view_counts_with(get_orm_client_rw().await, org_id, cases, user, team_ids).await
 }
 
 pub async fn set_impact_snapshot(
@@ -2541,6 +2593,9 @@ pub async fn list_by_alert_kind_with<C: ConnectionTrait>(
     let mut incidents = alert_incidents::Entity::find()
         .filter(alert_incidents::Column::OrgId.eq(org_id))
         .filter(alert_incidents::Column::Id.in_subquery(with_kind))
+        .apply_if(only.is_none().then_some(()), |q, ()| {
+            q.filter(alert_incidents::Column::ArchivedAt.is_null())
+        })
         .apply_if(only, |q, id| q.filter(alert_incidents::Column::Id.eq(id)))
         .order_by_desc(alert_incidents::Column::FirstAlertAt)
         .order_by_desc(alert_incidents::Column::Id)
@@ -2584,6 +2639,7 @@ pub async fn open_with_alert_kind_since(
 ) -> Result<Vec<alert_incidents::Model>, errors::Error> {
     alert_incidents::Entity::find()
         .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .filter(alert_incidents::Column::ArchivedAt.is_null())
         .filter(alert_incidents::Column::Status.ne("resolved"))
         .filter(alert_incidents::Column::CreatedAt.gte(since))
         .filter(alert_incidents::Column::Id.in_subquery(with_alert_kind(alert_kind)))
@@ -2726,6 +2782,7 @@ pub async fn count_no_impact_resolutions(
         .filter(alert_incidents::Column::Status.eq("resolved"))
         .filter(alert_incidents::Column::CustomerImpact.eq(CustomerImpact::None.as_str()))
         .filter(alert_incidents::Column::ResolvedAt.gte(since))
+        .filter(alert_incidents::Column::ArchivedAt.is_null())
         .filter(alert_incidents::Column::SecurityCase.eq(false))
         .select_only()
         .column(alert_incident_alerts::Column::AlertId)
@@ -2887,6 +2944,7 @@ pub async fn find_open_incident_by_alert_id_with<C: ConnectionTrait>(
     // Step 2: find the open AlertId incident from those IDs
     let mut query = alert_incidents::Entity::find()
         .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .filter(alert_incidents::Column::ArchivedAt.is_null())
         .filter(alert_incidents::Column::Status.ne("resolved"))
         .filter(alert_incidents::Column::KeyType.eq("AlertId"))
         .filter(alert_incidents::Column::Id.is_in(incident_ids));
@@ -2913,6 +2971,7 @@ pub async fn find_open_incidents_by_alert_id_with<C: ConnectionTrait>(
         .into_query();
     let mut query = alert_incidents::Entity::find()
         .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .filter(alert_incidents::Column::ArchivedAt.is_null())
         .filter(alert_incidents::Column::Status.ne("resolved"))
         .filter(alert_incidents::Column::KeyType.eq("AlertId"))
         .filter(alert_incidents::Column::Id.in_subquery(holding));
@@ -3207,12 +3266,19 @@ pub async fn count_linked_firings_by_alert(
 
 /// Count open incidents for an org
 pub async fn count_open(org_id: &str) -> Result<u64, errors::Error> {
-    let client = get_orm_client_ro().await;
+    count_open_filtered(org_id, CaseFilter::All).await
+}
 
-    alert_incidents::Entity::find()
+pub async fn count_open_filtered(org_id: &str, cases: CaseFilter) -> Result<u64, errors::Error> {
+    let mut query = alert_incidents::Entity::find()
         .filter(alert_incidents::Column::OrgId.eq(org_id))
-        .filter(alert_incidents::Column::Status.ne("resolved"))
-        .count(client)
+        .filter(alert_incidents::Column::ArchivedAt.is_null())
+        .filter(alert_incidents::Column::Status.ne("resolved"));
+    if let Some(condition) = case_condition(cases) {
+        query = query.filter(condition);
+    }
+    query
+        .count(get_orm_client_ro().await)
         .await
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
@@ -3230,8 +3296,9 @@ pub async fn count_filtered(
 ) -> Result<u64, errors::Error> {
     let client = get_orm_client_ro().await;
 
-    let mut query =
-        alert_incidents::Entity::find().filter(alert_incidents::Column::OrgId.eq(org_id));
+    let mut query = alert_incidents::Entity::find()
+        .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .filter(alert_incidents::Column::ArchivedAt.is_null());
 
     if let Some(s) = status {
         query = query.filter(alert_incidents::Column::Status.eq(s));
@@ -3292,6 +3359,44 @@ pub async fn merge_cases(
     merge_cases_with(conn, org_id, target, sources, severity, resolved_by).await
 }
 
+pub async fn absorb_case_firings(
+    org: &str,
+    target: &str,
+    source: &str,
+    reason: &str,
+    edit_source: impl FnOnce(&mut serde_json::Value) -> bool,
+) -> Result<Vec<alert_incident_alerts::Model>, Error> {
+    let txn = get_orm_client_rw().await.begin().await?;
+    let mut rows = lock_case_endpoints(&txn, org, [target, source]).await?;
+    ArchivedIncident::check(
+        rows.get(target)
+            .ok_or_else(|| Error::Message("Target case not found".into()))?,
+    )?;
+    let source = rows
+        .remove(source)
+        .ok_or_else(|| Error::Message("Source case not found".into()))?;
+    ArchivedIncident::check(&source)?;
+    let links = get_incident_alerts_with(&txn, &source.id).await?;
+    let mut seen = HashSet::new();
+    for link in &links {
+        if !seen.insert(link.alert_id.as_str()) {
+            continue;
+        }
+        let firing = FirstAlert {
+            alert_id: &link.alert_id,
+            alert_name: &link.alert_name,
+            alert_kind: &link.alert_kind,
+            correlation_reason: reason,
+            labels: link.labels.as_deref(),
+            severity: link.severity.as_deref(),
+        };
+        link_firing(&txn, target, &firing, link.alert_fired_at, None).await?;
+    }
+    edit_group_values_in(&txn, source, edit_source).await?;
+    txn.commit().await?;
+    Ok(links)
+}
+
 /// [`merge_cases`] on a given connection.
 pub async fn merge_cases_with<C: TransactionTrait>(
     conn: &C,
@@ -3304,16 +3409,10 @@ pub async fn merge_cases_with<C: TransactionTrait>(
     let db_err = |e: sea_orm::DbErr| Error::DbError(DbError::SeaORMError(e.to_string()));
     let missing = || Error::DbError(DbError::SeaORMError("Incident not found".to_string()));
     let txn = conn.begin().await.map_err(db_err)?;
-    let found = |id: &str| {
-        alert_incidents::Entity::find_by_id(id.to_string())
-            .filter(alert_incidents::Column::OrgId.eq(org_id))
-            .lock(LockType::Update)
-    };
-    let into = found(target)
-        .one(&txn)
-        .await
-        .map_err(db_err)?
-        .ok_or_else(missing)?;
+    let ids = std::iter::once(target).chain(sources.iter().map(String::as_str));
+    let mut rows = lock_case_endpoints(&txn, org_id, ids).await?;
+    let into = rows.get(target).cloned().ok_or_else(missing)?;
+    ArchivedIncident::check(&into)?;
     if into.status == "resolved" {
         return Err(Error::DbError(DbError::SeaORMError(
             "Reopen the target case before merging into it".to_string(),
@@ -3325,11 +3424,8 @@ pub async fn merge_cases_with<C: TransactionTrait>(
     let mut count = into.alert_count;
     let mut closed = Vec::new();
     for source in sources {
-        let from = found(source)
-            .one(&txn)
-            .await
-            .map_err(db_err)?
-            .ok_or_else(missing)?;
+        let from = rows.remove(source).ok_or_else(missing)?;
+        ArchivedIncident::check(&from)?;
         let firings = alert_incident_alerts::Entity::find()
             .filter(alert_incident_alerts::Column::IncidentId.eq(source.as_str()))
             .all(&txn)
@@ -3378,7 +3474,8 @@ pub async fn merge_cases_with<C: TransactionTrait>(
             emptied.muted_by_downtime_id = Set(None);
             closed.push(source.clone());
         }
-        emptied.update(&txn).await.map_err(db_err)?;
+        let emptied = emptied.update(&txn).await.map_err(db_err)?;
+        rows.insert(emptied.id.clone(), emptied);
     }
     let mut active: alert_incidents::ActiveModel = into.into();
     active.alert_count = Set(count);
@@ -3586,6 +3683,7 @@ pub async fn open_incident_ids_holding_alert_with<C: ConnectionTrait>(
         .select_only()
         .column(alert_incidents::Column::Id)
         .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .filter(alert_incidents::Column::ArchivedAt.is_null())
         .filter(alert_incidents::Column::Status.ne("resolved"))
         .filter(alert_incidents::Column::Id.in_subquery(holding))
         .into_tuple()
@@ -3931,6 +4029,70 @@ async fn move_firings(
     Ok(opened.id)
 }
 
+async fn lock_case_for_attachment(
+    txn: &DatabaseTransaction,
+    org_id: &str,
+    id: &str,
+) -> Result<alert_incidents::Model, Error> {
+    let case = get_locked(txn, org_id, id)
+        .await?
+        .ok_or_else(|| Error::Message("Incident not found".to_string()))?;
+    ArchivedIncident::check(&case)?;
+    Ok(case)
+}
+
+async fn mark_security_case_in(
+    txn: &DatabaseTransaction,
+    org_id: &str,
+    id: &str,
+) -> Result<(), sea_orm::DbErr> {
+    alert_incidents::Entity::update_many()
+        .col_expr(alert_incidents::Column::SecurityCase, Expr::value(true))
+        .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .filter(alert_incidents::Column::Id.eq(id))
+        .exec(txn)
+        .await?;
+    super::entity::rca_runs::Entity::update_many()
+        .col_expr(super::entity::rca_runs::Column::Fenced, Expr::value(true))
+        .filter(super::entity::rca_runs::Column::OrgId.eq(org_id))
+        .filter(super::entity::rca_runs::Column::IncidentId.eq(id))
+        .filter(super::entity::rca_runs::Column::State.is_in(["running", "waiting_input"]))
+        .exec(txn)
+        .await?;
+    Ok(())
+}
+
+async fn lock_case_endpoints<'a>(
+    txn: &DatabaseTransaction,
+    org: &str,
+    ids: impl IntoIterator<Item = &'a str>,
+) -> Result<HashMap<String, alert_incidents::Model>, Error> {
+    // Opposite merges must wait on the same first row.
+    let rows = alert_incidents::Entity::find()
+        .filter(alert_incidents::Column::OrgId.eq(org))
+        .filter(alert_incidents::Column::Id.is_in(ids))
+        .order_by_asc(alert_incidents::Column::Id)
+        .lock(LockType::Update)
+        .all(txn)
+        .await?;
+    Ok(rows.into_iter().map(|row| (row.id.clone(), row)).collect())
+}
+
+async fn edit_group_values_in(
+    txn: &DatabaseTransaction,
+    row: alert_incidents::Model,
+    edit: impl FnOnce(&mut serde_json::Value) -> bool,
+) -> Result<(), Error> {
+    let mut dims = row.group_values.clone();
+    if edit(&mut dims) {
+        let mut active: alert_incidents::ActiveModel = row.into();
+        active.group_values = Set(dims);
+        active.updated_at = Set(chrono::Utc::now().timestamp_micros());
+        active.update(txn).await?;
+    }
+    Ok(())
+}
+
 /// Built apart from the call so its shape is testable without a database.
 fn security_case_search_query(
     org_id: &str,
@@ -3938,6 +4100,7 @@ fn security_case_search_query(
 ) -> sea_orm::Select<alert_incidents::Entity> {
     let mut query = alert_incidents::Entity::find()
         .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .filter(alert_incidents::Column::ArchivedAt.is_null())
         .filter(alert_incidents::Column::SecurityCase.eq(true))
         .order_by_desc(alert_incidents::Column::LastAlertAt);
     if !search.statuses.is_empty() {
@@ -3981,6 +4144,8 @@ fn list_columns(
         .column(alert_incidents::Column::FirstAlertAt)
         .column(alert_incidents::Column::LastAlertAt)
         .column(alert_incidents::Column::ResolvedAt)
+        .column(alert_incidents::Column::ArchivedAt)
+        .column(alert_incidents::Column::ArchivedBy)
         .column(alert_incidents::Column::AlertCount)
         .column(alert_incidents::Column::Title)
         .column(alert_incidents::Column::AssignedTo)
@@ -4221,7 +4386,9 @@ fn list_stored_filters(
 ) -> sea_orm::Select<alert_incidents::Entity> {
     use alert_incidents::Column;
 
-    let mut select = alert_incidents::Entity::find().filter(Column::OrgId.eq(org_id));
+    let mut select = query
+        .archived
+        .apply(alert_incidents::Entity::find().filter(Column::OrgId.eq(org_id)));
     if !excluded.is_empty() {
         select = select.filter(Column::Id.is_not_in(excluded.iter().map(String::as_str)));
     }
@@ -4263,6 +4430,16 @@ fn list_stored_filters(
     }
     if let Some(condition) = case_condition(query.cases) {
         select = select.filter(condition);
+    }
+    if let Some(state) = query.review_state {
+        let matching = incident_reviews::Entity::find()
+            .select_only()
+            .column(incident_reviews::Column::IncidentId)
+            .filter(incident_reviews::Column::OrgId.eq(org_id))
+            .filter(incident_reviews::Column::State.eq(state.as_str()))
+            .filter(incident_reviews::Column::DeletedAt.is_null())
+            .into_query();
+        select = select.filter(Column::Id.in_subquery(matching));
     }
     select
 }
@@ -4310,13 +4487,14 @@ async fn list_view_counts_with(
 ) -> Result<ListViewCounts, Error> {
     use alert_incidents::Column;
 
-    let unresolved = Condition::all()
+    let unarchived = || Condition::all().add(Column::ArchivedAt.is_null());
+    let unresolved = unarchived()
         .add(Column::Status.ne("resolved"))
         .add(Column::MergedIntoId.is_null());
     let mut query = alert_incidents::Entity::find()
         .select_only()
         .expr_as(
-            conditional_sum(ListPhase::Open.condition()),
+            conditional_sum(unarchived().add(ListPhase::Open.condition())),
             "needs_response",
         )
         .expr_as(
@@ -4327,13 +4505,17 @@ async fn list_view_counts_with(
             conditional_sum(unresolved.add(Column::OwnerTeamId.is_in(team_ids.iter().cloned()))),
             "my_team",
         )
-        .column_as(Column::Id.count(), "all")
+        .expr_as(conditional_sum(unarchived()), "all")
+        .expr_as(
+            conditional_sum(Condition::all().add(Column::ArchivedAt.is_not_null())),
+            "archived",
+        )
         .filter(Column::OrgId.eq(org_id));
     if let Some(condition) = case_condition(cases) {
         query = query.filter(condition);
     }
-    let (needs_response, assigned_to_me, my_team, all) = query
-        .into_tuple::<(i64, i64, i64, i64)>()
+    let (needs_response, assigned_to_me, my_team, all, archived) = query
+        .into_tuple::<(i64, i64, i64, i64, i64)>()
         .one(client)
         .await?
         .ok_or_else(|| Error::Message("Incident view count query returned no row".to_owned()))?;
@@ -4342,6 +4524,7 @@ async fn list_view_counts_with(
         assigned_to_me: assigned_to_me as u64,
         my_team: my_team as u64,
         all: all as u64,
+        archived: archived as u64,
     })
 }
 
@@ -4483,6 +4666,7 @@ async fn acknowledge_in_store(
         return Ok(None);
     };
     CaseFence::check_locked(&row)?;
+    ArchivedIncident::check(&row)?;
     let open = row.status == "open";
     let lead = lead_if_unset.filter(|actor| {
         row.assigned_to.is_none()
@@ -4539,6 +4723,9 @@ async fn write_status_with(
         .await?
         .ok_or_else(|| Error::Message("Incident not found".to_owned()))?;
     CaseFence::check_locked(&incident)?;
+    if matches!(status, "open" | "acknowledged") {
+        ArchivedIncident::check(&incident)?;
+    }
 
     let replaces_review = incident.cause_reviewed_at.is_some()
         && resolution
@@ -4737,6 +4924,7 @@ async fn reopen_with(
         .await?
         .ok_or_else(|| Error::DbError(DbError::SeaORMError("Incident not found".to_owned())))?;
     CaseFence::check_locked(&prior)?;
+    ArchivedIncident::check(&prior)?;
     if prior.merged_into_id.is_some() {
         return Err(Error::OtherError(anyhow::Error::new(
             incident_recovery_checks::ClosedIncident("merged away"),
@@ -4805,6 +4993,7 @@ fn correlation_candidates_query(
             alert_incidents::Column::FirstAlertAt,
         ])
         .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .filter(alert_incidents::Column::ArchivedAt.is_null())
         .filter(alert_incidents::Column::Status.ne("resolved"));
     if let Some(condition) = case_condition(cases) {
         query = query.filter(condition);
@@ -4976,6 +5165,7 @@ async fn find_open_incident_containing_alert_with<C: ConnectionTrait>(
 
     let mut query = alert_incidents::Entity::find()
         .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .filter(alert_incidents::Column::ArchivedAt.is_null())
         .filter(alert_incidents::Column::Status.ne("resolved"))
         .filter(alert_incidents::Column::Id.is_in(incident_ids));
     if let Some(condition) = case_condition(cases) {
@@ -5039,6 +5229,7 @@ async fn find_open_incidents_containing_alerts_with<C: ConnectionTrait>(
     let incident_ids: Vec<String> = links.iter().map(|l| l.incident_id.clone()).collect();
     let open: HashMap<String, alert_incidents::Model> = alert_incidents::Entity::find()
         .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .filter(alert_incidents::Column::ArchivedAt.is_null())
         .filter(alert_incidents::Column::Status.ne("resolved"))
         .filter(alert_incidents::Column::Id.is_in(incident_ids))
         .all(client)
@@ -6542,6 +6733,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn s69_migration_adds_archive_columns() {
+        use crate::table::migration::{Migrator, MigratorTrait, SchemaManager};
+
+        let Some((db, schema)) = postgres_list_backend().await else {
+            return;
+        };
+        let id = listed(&db, "P2", "resolved", 100, |row| {
+            row.title = Set(Some("Checkout failed".to_owned()));
+        })
+        .await;
+        db.execute_unprepared(
+            "ALTER TABLE alert_incidents DROP COLUMN archived_at, DROP COLUMN archived_by",
+        )
+        .await
+        .unwrap();
+        let manager = SchemaManager::new(&db);
+        let migration = Migrator::migrations()
+            .into_iter()
+            .find(|migration| migration.name() == "m20270106_000001_add_incident_archive")
+            .unwrap();
+        migration.up(&manager).await.unwrap();
+        migration.up(&manager).await.unwrap();
+
+        let row = get_with(&db, "acme", &id).await.unwrap().unwrap();
+        assert_eq!(row.status, "resolved");
+        assert_eq!(row.title.as_deref(), Some("Checkout failed"));
+        assert_eq!(row.archived_at, None);
+        assert_eq!(row.archived_by, None);
+        let index = "alert_incidents_org_archived_idx";
+        assert!(manager.has_index("alert_incidents", index).await.unwrap());
+
+        migration.down(&manager).await.unwrap();
+        assert!(!manager.has_index("alert_incidents", index).await.unwrap());
+        for column in ["archived_at", "archived_by"] {
+            assert!(!manager.has_column("alert_incidents", column).await.unwrap());
+        }
+        migration.up(&manager).await.unwrap();
+        assert_eq!(get_with(&db, "acme", &id).await.unwrap(), Some(row));
+        drop_list_schema(Some(schema)).await;
+    }
+
+    #[tokio::test]
     async fn list_filters_narrow_the_total_and_the_severity_counts_skip_only_severity() {
         for (backend, db, schema) in list_backends().await {
             let mine = |row: &mut alert_incidents::ActiveModel| {
@@ -6932,18 +7165,19 @@ mod tests {
     async fn correlation_candidates_project_all_unresolved_rows_in_newest_first_order() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared(
-            "CREATE TABLE alert_incidents (id TEXT, org_id TEXT, status TEXT, group_values TEXT, created_at BIGINT, first_alert_at BIGINT)",
+            "CREATE TABLE alert_incidents (id TEXT, org_id TEXT, status TEXT, group_values TEXT, \
+             created_at BIGINT, first_alert_at BIGINT, archived_at BIGINT)",
         )
         .await
         .unwrap();
         db.execute_unprepared(
             r#"INSERT INTO alert_incidents VALUES
-                ('old', 'acme', 'open', '{"ns":"prod"}', 1, 10),
-                ('resolved', 'acme', 'resolved', '{}', 5, 50),
-                ('other', 'other', 'open', '{}', 6, 60),
-                ('conflict', 'acme', 'open', '{"ns":"dev"}', 4, 40),
-                ('acknowledged', 'acme', 'acknowledged', '{"ns":"prod","db":"redis"}', 3, 30),
-                ('empty', 'acme', 'open', '{}', 2, 20)"#,
+                ('old', 'acme', 'open', '{"ns":"prod"}', 1, 10, NULL),
+                ('resolved', 'acme', 'resolved', '{}', 5, 50, NULL),
+                ('other', 'other', 'open', '{}', 6, 60, NULL),
+                ('conflict', 'acme', 'open', '{"ns":"dev"}', 4, 40, NULL),
+                ('acknowledged', 'acme', 'acknowledged', '{"ns":"prod","db":"redis"}', 3, 30, NULL),
+                ('empty', 'acme', 'open', '{}', 2, 20, NULL)"#,
         )
         .await
         .unwrap();

@@ -205,6 +205,7 @@ pub async fn candidate_contexts<C: ConnectionTrait>(
         .and_where(alert_incidents::Column::OrgId.eq(org))
         .and_where(alert_incidents::Column::SecurityCase.eq(false))
         .and_where(alert_incidents::Column::Status.is_in(["open", "acknowledged"]))
+        .and_where(alert_incidents::Column::ArchivedAt.is_null())
         .and_where(alert_incidents::Column::MergedIntoId.is_null())
         .to_owned();
     Entity::find()

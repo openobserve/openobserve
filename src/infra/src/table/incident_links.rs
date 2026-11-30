@@ -209,6 +209,7 @@ fn open_ops_incidents(org: &str) -> Select<alert_incidents::Entity> {
     alert_incidents::Entity::find()
         .filter(Col::OrgId.eq(org))
         .filter(Col::Status.is_in(["open", "acknowledged"]))
+        .filter(Col::ArchivedAt.is_null())
         .filter(Col::SecurityCase.eq(false))
         .filter(Col::MergedIntoId.is_null())
 }

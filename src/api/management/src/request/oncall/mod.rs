@@ -769,7 +769,9 @@ fn phone_answer_to(
     use openobserve_core::alerts::ack::AckError;
 
     match e {
-        AckError::Refused(_) | AckError::NotFound => Ok(PressOutcome::Refused),
+        AckError::Refused(_) | AckError::NotFound | AckError::Archived(_) => {
+            Ok(PressOutcome::Refused)
+        }
         e @ (AckError::Conflict(_) | AckError::CaseChanged(_) | AckError::Internal(_)) => {
             Err(anyhow::anyhow!("the rule could not be run: {e:?}"))
         }
@@ -2145,9 +2147,10 @@ fn ack_link_problem(e: openobserve_core::alerts::ack::AckError) -> Response {
             "You can't acknowledge this page from this link",
         ),
         AckError::NotFound => MetaHttpResponse::not_found("Response not found"),
-        e @ (AckError::Conflict(_) | AckError::CaseChanged(_) | AckError::Internal(_)) => {
-            crate::request::alerts::ack::error_response(e)
-        }
+        e @ (AckError::Conflict(_)
+        | AckError::Archived(_)
+        | AckError::CaseChanged(_)
+        | AckError::Internal(_)) => crate::request::alerts::ack::error_response(e),
     }
 }
 
@@ -2556,10 +2559,11 @@ async fn act_by_phone(
                     Err(error) => Err(AckError::Internal(error.to_string())),
                 },
             };
-            if let Err(e) = acked {
-                anyhow::bail!("acknowledge by phone: {e:?}");
+            match acked {
+                Ok(()) => service::phone_ack_outcome(&org_id, &response_id, &actor).await,
+                Err(error @ AckError::Archived(_)) => phone_answer_to(error),
+                Err(error) => anyhow::bail!("acknowledge by phone: {error:?}"),
             }
-            service::phone_ack_outcome(&org_id, &response_id, &actor).await
         }
         PhoneAction::Resolve => {
             let outcome = service::phone_resolve(&org_id, &response_id, &actor).await?;
