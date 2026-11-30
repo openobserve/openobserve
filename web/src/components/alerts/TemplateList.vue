@@ -170,7 +170,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             />
           </template>
           <template #cell-name="{ row }">
-            <div class="flex min-w-0 items-center gap-2">
+            <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               <OTruncatedText :data-test="`alert-template-list-${row.name}-name`">{{
                 row.name
               }}</OTruncatedText>
@@ -196,7 +196,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 v-if="!row.isPrebuilt && limitedKinds(row.applies_to).length"
                 variant="warning-soft"
                 size="sm"
-                class="shrink-0"
+                class="max-w-full leading-snug! wrap-anywhere whitespace-normal!"
                 :title="limitedNoteText(limitedKinds(row.applies_to), t)"
                 :data-test="`alert-template-list-${row.name}-limited-chip`"
                 >{{ limitedChipText(row) }}</OTag
