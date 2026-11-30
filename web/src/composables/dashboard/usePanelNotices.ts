@@ -24,6 +24,7 @@ import type { RegionJoinInfo } from "@/utils/dashboard/convertMapsData";
 import type { SankeyNotice } from "@/utils/dashboard/convertSankeyData";
 import type { TreemapNotice } from "@/utils/dashboard/convertTreemapData";
 import type { FunnelNotice } from "@/utils/dashboard/convertFunnelData";
+import type { BoxplotNotice } from "@/utils/dashboard/convertBoxplotData";
 
 /**
  * The notice state a PanelSchemaRenderer host keeps for PanelErrorButtons: server diagnostics,
@@ -37,6 +38,7 @@ export const usePanelNotices = (timezone: () => string) => {
   const sankeyNotice = shallowRef<SankeyNotice | null>(null);
   const treemapNotice = shallowRef<TreemapNotice | null>(null);
   const funnelNotice = shallowRef<FunnelNotice | null>(null);
+  const boxplotNotice = shallowRef<BoxplotNotice | null>(null);
   // Writable, so a host can still clear it with its other warnings.
   const maxQueryRangeWarning = ref("");
 
@@ -80,6 +82,10 @@ export const usePanelNotices = (timezone: () => string) => {
     funnelNotice.value = notice;
   };
 
+  const handleBoxplotNoticeUpdate = (notice: BoxplotNotice | null) => {
+    boxplotNotice.value = notice;
+  };
+
   const resetNotices = () => {
     resultMetadata.value = null;
     panelDiagnostics.value = null;
@@ -88,7 +94,16 @@ export const usePanelNotices = (timezone: () => string) => {
     sankeyNotice.value = null;
     treemapNotice.value = null;
     funnelNotice.value = null;
+    boxplotNotice.value = null;
     maxQueryRangeWarning.value = "";
+  };
+
+  // A box plot summarises one query, so only that query's row cap leaves its statistics partial.
+  const cappedBoxplotNotice = (): BoxplotNotice | null => {
+    const notice = boxplotNotice.value;
+    return notice && panelDiagnostics.value?.queries?.[notice.resultIndex]?.rowsCapped
+      ? notice
+      : null;
   };
 
   /** The PanelErrorButtons props these notices drive, bound with `v-bind`. */
@@ -98,6 +113,7 @@ export const usePanelNotices = (timezone: () => string) => {
     sankeyNotice: sankeyNotice.value,
     treemapNotice: treemapNotice.value,
     funnelNotice: funnelNotice.value,
+    boxplotNotice: cappedBoxplotNotice(),
     serverPartial: panelDiagnostics.value?.serverPartial ?? false,
     rowsCapped: panelDiagnostics.value?.rowsCapped ?? false,
     serverPartialReasons: panelDiagnostics.value?.partialReasons ?? [],
@@ -119,6 +135,7 @@ export const usePanelNotices = (timezone: () => string) => {
     handleSankeyNoticeUpdate,
     handleTreemapNoticeUpdate,
     handleFunnelNoticeUpdate,
+    handleBoxplotNoticeUpdate,
     resetNotices,
   };
 };

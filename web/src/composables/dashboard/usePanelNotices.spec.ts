@@ -72,6 +72,7 @@ describe("usePanelNotices", () => {
       sankeyNotice: { returnLinks: 2, skippedRows: 1 },
       treemapNotice: null,
       funnelNotice: null,
+      boxplotNotice: null,
       serverPartial: true,
       rowsCapped: true,
       serverPartialReasons: ["Warn: results are capped to meet default limit"],
@@ -100,6 +101,23 @@ describe("usePanelNotices", () => {
 
     notices.resetNotices();
     expect(notices.noticeProps.value.funnelNotice).toBeNull();
+  });
+
+  it("passes the box plot's notice only while the query it draws was capped, and clears it on reset", () => {
+    const notices = usePanelNotices(() => "UTC");
+    const capped = (rowsCapped: boolean) => ({ ...diagnostics([]), rowsCapped });
+    notices.handlePanelDiagnosticsUpdate({
+      ...capped(true),
+      queries: [capped(true), capped(false)] as any,
+    });
+    notices.handleBoxplotNoticeUpdate({ rawRows: 10000, resultIndex: 1 });
+    expect(notices.noticeProps.value.boxplotNotice).toBeNull();
+
+    notices.handleBoxplotNoticeUpdate({ rawRows: 10000, resultIndex: 0 });
+    expect(notices.noticeProps.value.boxplotNotice).toEqual({ rawRows: 10000, resultIndex: 0 });
+
+    notices.resetNotices();
+    expect(notices.noticeProps.value.boxplotNotice).toBeNull();
   });
 
   it("passes the maps region join to PanelErrorButtons and clears it on reset", () => {
