@@ -15814,6 +15814,8 @@
     "appliesToAll": "All kinds",
     "previewKind": "Kind",
     "previewAs": "Preview as",
+    "previewKindNotUsed": "{kind} · not used",
+    "previewKindNotUsedNote": "{kind} messages on these destinations do not use this template. They use prebuilt_default unless an override is set.",
     "previewAsHintAll": "This template is used for every kind. \"Preview as\" only changes the sample data.",
     "previewAsHintLimited": "\"Preview as\" only changes the sample data. See the note on the left for the kinds that use this template.",
     "emptyVariablesSummary": "{count} variable in this template is empty for {kind}: {names} | {count} variables in this template are empty for {kind}: {names}",

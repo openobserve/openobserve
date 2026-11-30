@@ -15816,6 +15816,8 @@
     "appliesToAll": "Alle Typen",
     "previewKind": "Typ",
     "previewAs": "Vorschau als",
+    "previewKindNotUsed": "{kind} · nicht verwendet",
+    "previewKindNotUsedNote": "{kind}-Nachrichten an diesen Zielen verwenden diese Vorlage nicht. Sie verwenden prebuilt_default, sofern keine Überschreibung gesetzt ist.",
     "previewAsHintAll": "Diese Vorlage wird für jeden Typ verwendet. \"Vorschau als\" ändert nur die Beispieldaten.",
     "previewAsHintLimited": "\"Vorschau als\" ändert nur die Beispieldaten. Die Hinweise links nennen die Typen, die diese Vorlage verwenden.",
     "emptyVariablesSummary": "{count} Variable in dieser Vorlage ist für {kind} leer: {names} | {count} Variablen in dieser Vorlage sind für {kind} leer: {names}",

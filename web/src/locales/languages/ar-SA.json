@@ -15816,6 +15816,8 @@
     "appliesToAll": "جميع الأنواع",
     "previewKind": "النوع",
     "previewAs": "معاينة كـ",
+    "previewKindNotUsed": "{kind} · غير مستخدم",
+    "previewKindNotUsedNote": "رسائل {kind} على هذه الوجهات لا تستخدم هذا القالب. تستخدم prebuilt_default ما لم يتم تعيين تجاوز.",
     "previewAsHintAll": "يُستخدم هذا القالب لكل الأنواع. \"معاينة كـ\" يغيّر بيانات المثال فقط.",
     "previewAsHintLimited": "\"معاينة كـ\" يغيّر بيانات المثال فقط. تذكر الملاحظة على اليسار الأنواع التي تستخدم هذا القالب.",
     "emptyVariablesSummary": "متغير واحد في هذا القالب فارغ لـ {kind}: {names} | {count} متغيرات في هذا القالب فارغة لـ {kind}: {names}",

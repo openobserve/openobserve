@@ -15816,6 +15816,8 @@
     "appliesToAll": "Todos los tipos",
     "previewKind": "Tipo",
     "previewAs": "Previsualizar como",
+    "previewKindNotUsed": "{kind} · no se usa",
+    "previewKindNotUsedNote": "Los mensajes de {kind} en estos destinos no usan esta plantilla. Usan prebuilt_default, salvo que haya una anulación.",
     "previewAsHintAll": "Esta plantilla se usa para todos los tipos. \"Previsualizar como\" solo cambia los datos de ejemplo.",
     "previewAsHintLimited": "\"Previsualizar como\" solo cambia los datos de ejemplo. La nota de la izquierda indica los tipos que usan esta plantilla.",
     "emptyVariablesSummary": "{count} variable de esta plantilla está vacía para {kind}: {names} | {count} variables de esta plantilla están vacías para {kind}: {names}",

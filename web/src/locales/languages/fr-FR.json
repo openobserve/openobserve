@@ -15959,6 +15959,8 @@
     "appliesToAll": "Tous les types",
     "previewKind": "Type",
     "previewAs": "Aperçu en tant que",
+    "previewKindNotUsed": "{kind} · non utilisé",
+    "previewKindNotUsedNote": "Les messages {kind} sur ces destinations n'utilisent pas ce modèle. Ils utilisent prebuilt_default, sauf si une substitution est définie.",
     "previewAsHintAll": "Ce modèle est utilisé pour tous les types. « Aperçu en tant que » ne change que les données d'exemple.",
     "previewAsHintLimited": "« Aperçu en tant que » ne change que les données d'exemple. La note à gauche indique les types qui utilisent ce modèle.",
     "emptyVariablesSummary": "{count} variable de ce modèle est vide pour {kind} : {names} | {count} variables de ce modèle sont vides pour {kind} : {names}",

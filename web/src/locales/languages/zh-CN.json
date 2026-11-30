@@ -15816,6 +15816,8 @@
     "appliesToAll": "所有类型",
     "previewKind": "类型",
     "previewAs": "预览类型",
+    "previewKindNotUsed": "{kind} · 未使用",
+    "previewKindNotUsedNote": "这些目标上的 {kind} 消息不使用此模板。除非设置了覆盖，否则使用 prebuilt_default。",
     "previewAsHintAll": "此模板用于所有类型。“预览类型”只改变示例数据。",
     "previewAsHintLimited": "“预览类型”只改变示例数据。使用此模板的类型见左侧说明。",
     "emptyVariablesSummary": "此模板中有 {count} 个变量对 {kind} 为空：{names} | 此模板中有 {count} 个变量对 {kind} 为空：{names}",

@@ -15816,6 +15816,8 @@
     "appliesToAll": "Alle typen",
     "previewKind": "Type",
     "previewAs": "Voorbeeld als",
+    "previewKindNotUsed": "{kind} · niet gebruikt",
+    "previewKindNotUsedNote": "{kind}-berichten op deze bestemmingen gebruiken deze sjabloon niet. Ze gebruiken prebuilt_default, tenzij een override is ingesteld.",
     "previewAsHintAll": "Deze sjabloon wordt voor elk type gebruikt. \"Voorbeeld als\" wijzigt alleen de voorbeeldgegevens.",
     "previewAsHintLimited": "\"Voorbeeld als\" wijzigt alleen de voorbeeldgegevens. De notitie links noemt de typen die deze sjabloon gebruiken.",
     "emptyVariablesSummary": "{count} variabele in deze sjabloon is leeg voor {kind}: {names} | {count} variabelen in deze sjabloon zijn leeg voor {kind}: {names}",

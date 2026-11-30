@@ -1019,7 +1019,7 @@ describe("AddTemplate - limited templates", () => {
   it("saves a clone of a limited template without applies_to and shows no note", async () => {
     const w = await mountComp({ template: { ...limited, name: "ops-card-copy" }, isClone: true });
     expect(note(w).exists()).toBe(false);
-    expect(panel(w).props("limited")).toBe(false);
+    expect(panel(w).props("limitedKinds")).toEqual([]);
     await submit(w);
     expect(templateService.create).toHaveBeenCalledTimes(1);
     expect(sentData(templateService.create)).not.toHaveProperty("applies_to");
@@ -1038,7 +1038,7 @@ describe("AddTemplate - limited templates", () => {
     expect(text).toContain("Limited to Synthetics and Downtime");
     expect(text).toContain("Incident, Anomaly, and On-call");
     expect(w.find('[data-test="add-template-use-all-kinds-btn"]').exists()).toBe(true);
-    expect(panel(w).props("limited")).toBe(true);
+    expect(panel(w).props("limitedKinds")).toEqual(["synthetics", "downtime"]);
   });
 
   it.each([
@@ -1055,7 +1055,7 @@ describe("AddTemplate - limited templates", () => {
     const w = await mountComp({ template });
     expect(note(w).exists()).toBe(false);
     expect(w.find('[data-test="add-template-use-all-kinds-btn"]').exists()).toBe(false);
-    expect(panel(w).props("limited")).toBe(false);
+    expect(panel(w).props("limitedKinds")).toEqual([]);
   });
 
   it("Use for all kinds, once confirmed, sends applies_to [] on save", async () => {
@@ -1068,7 +1068,7 @@ describe("AddTemplate - limited templates", () => {
     await flushPromises();
     expect(note(w).exists()).toBe(false);
     expect(w.find('[data-test="add-template-use-all-kinds-pending"]').exists()).toBe(true);
-    expect(panel(w).props("limited")).toBe(false);
+    expect(panel(w).props("limitedKinds")).toEqual([]);
 
     await submit(w);
     expect(sentData(templateService.update).applies_to).toEqual([]);
@@ -1112,7 +1112,7 @@ describe("AddTemplate - limited templates", () => {
   });
 });
 
-describe("AddTemplate - playground Kind drives the variables", () => {
+describe("AddTemplate - the variable guide Kind, apart from Preview as", () => {
   const groups = [
     { name: "common", variables: ["alert_name", "status_dot"] },
     { name: "alert", variables: ["alert_level"] },
@@ -1138,16 +1138,41 @@ describe("AddTemplate - playground Kind drives the variables", () => {
     vi.useRealTimers();
   });
 
-  it("shows common plus the previewed kind in the guide and the chips", async () => {
+  const guideSelect = (w: any) =>
+    w
+      .find('[data-test="add-template-variable-guide-kind-select"]')
+      .findComponent({ name: "OSelect" });
+  const allChips = [
+    "alert_level",
+    "anomaly_score",
+    "downtime_window",
+    "downtime_targets",
+    "alert_name",
+    "status_dot",
+  ];
+
+  it("shows every kind in the guide and the chips, and Preview as changes neither", async () => {
     const w = await mountComp();
     await panel(w).vm.$emit("variable-groups", groups);
     (w.vm as any).variableGuideOpen = true;
     await flushPromises();
-    expect(shownGroups(w)).toEqual(["common", "alert"]);
-    // The kind's own variables lead the chips so they are not behind "+N more".
-    expect(chips(w)).toEqual(["alert_level", "alert_name", "status_dot"]);
+    expect(guideSelect(w).props("modelValue")).toBe("all_kinds");
+    expect(shownGroups(w)).toEqual(["common", "alert", "anomaly", "downtime"]);
+    // The kinds' own variables lead the chips so they are not behind "+N more".
+    expect(chips(w)).toEqual(allChips);
 
-    await kindSelect(w).vm.$emit("update:modelValue", "downtime");
+    await kindSelect(w).vm.$emit("update:modelValue", "anomaly");
+    await flushPromises();
+    expect(shownGroups(w)).toEqual(["common", "alert", "anomaly", "downtime"]);
+    expect(chips(w)).toEqual(allChips);
+  });
+
+  it("narrows the guide and the chips with the guide Kind in the content editor", async () => {
+    const w = await mountComp();
+    await panel(w).vm.$emit("variable-groups", groups);
+    (w.vm as any).variableGuideOpen = true;
+    await flushPromises();
+    await guideSelect(w).vm.$emit("update:modelValue", "downtime");
     await flushPromises();
     expect(shownGroups(w)).toEqual(["common", "downtime"]);
     expect(chips(w)).toEqual(["downtime_window", "downtime_targets", "alert_name", "status_dot"]);
@@ -1220,7 +1245,16 @@ describe("AddTemplate - playground Kind drives the variables", () => {
       "downtime",
       "on_call",
     ]);
-    expect(shownGroups(w)).toEqual(["common", "alert"]);
+    // The stored kinds lead, in fixed order, then the other kinds.
+    expect(shownGroups(w)).toEqual(["common", "anomaly", "downtime", "alert"]);
+    expect(chips(w)).toEqual([
+      "anomaly_score",
+      "downtime_window",
+      "downtime_targets",
+      "alert_level",
+      "alert_name",
+      "status_dot",
+    ]);
   });
 
   it("lists every kind's group in the custom editor, which has no playground", async () => {

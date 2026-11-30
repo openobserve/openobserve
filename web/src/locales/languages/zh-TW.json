@@ -15811,6 +15811,8 @@
     "appliesToAll": "所有類型",
     "previewKind": "類型",
     "previewAs": "預覽類型",
+    "previewKindNotUsed": "{kind} · 未使用",
+    "previewKindNotUsedNote": "這些目的地上的 {kind} 訊息不使用此範本。除非設定了覆寫，否則使用 prebuilt_default。",
     "previewAsHintAll": "此範本用於所有類型。「預覽類型」只改變範例資料。",
     "previewAsHintLimited": "「預覽類型」只改變範例資料。使用此範本的類型見左側說明。",
     "emptyVariablesSummary": "此範本中有 {count} 個變數對 {kind} 為空：{names} | 此範本中有 {count} 個變數對 {kind} 為空：{names}",

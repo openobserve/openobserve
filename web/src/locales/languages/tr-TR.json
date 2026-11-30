@@ -15816,6 +15816,8 @@
     "appliesToAll": "Tüm türler",
     "previewKind": "Tür",
     "previewAs": "Şu olarak önizle",
+    "previewKindNotUsed": "{kind} · kullanılmıyor",
+    "previewKindNotUsedNote": "Bu hedeflerdeki {kind} mesajları bu şablonu kullanmaz. Bir geçersiz kılma ayarlanmadıkça prebuilt_default kullanırlar.",
     "previewAsHintAll": "Bu şablon her tür için kullanılır. \"Şu olarak önizle\" yalnızca örnek verileri değiştirir.",
     "previewAsHintLimited": "\"Şu olarak önizle\" yalnızca örnek verileri değiştirir. Bu şablonu kullanan türler soldaki notta yazar.",
     "emptyVariablesSummary": "Bu şablonda {kind} için {count} değişken boş: {names} | Bu şablonda {kind} için {count} değişken boş: {names}",

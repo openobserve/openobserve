@@ -15816,6 +15816,8 @@
     "appliesToAll": "Tutti i tipi",
     "previewKind": "Tipo",
     "previewAs": "Anteprima come",
+    "previewKindNotUsed": "{kind} · non usato",
+    "previewKindNotUsedNote": "I messaggi {kind} su queste destinazioni non usano questo modello. Usano prebuilt_default, salvo un override.",
     "previewAsHintAll": "Questo modello è usato per ogni tipo. \"Anteprima come\" cambia solo i dati di esempio.",
     "previewAsHintLimited": "\"Anteprima come\" cambia solo i dati di esempio. La nota a sinistra indica i tipi che usano questo modello.",
     "emptyVariablesSummary": "{count} variabile di questo modello è vuota per {kind}: {names} | {count} variabili di questo modello sono vuote per {kind}: {names}",

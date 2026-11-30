@@ -198,6 +198,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
     </div>
 
+    <div
+      v-if="previewKindNotUsed"
+      class="text-text-secondary text-xs"
+      role="status"
+      data-test="template-preview-panel-kind-not-used-note"
+    >
+      {{ t("alert_templates.previewKindNotUsedNote", { kind: t(kindLabelKey(previewKind)) }) }}
+    </div>
+
     <OTabs
       data-test="template-preview-panel-view-tabs"
       :model-value="view"
@@ -408,6 +417,7 @@ import type { ContentSpec } from "./contentSpec";
 import {
   NOTIFICATION_KINDS,
   kindLabelKey,
+  kindsSkippingLimited,
   type NotificationKind,
   type VariableGroup,
 } from "@/utils/alerts/notificationKinds";
@@ -468,17 +478,16 @@ interface PreviewResponseData {
 const props = withDefaults(
   defineProps<{
     spec: ContentSpec;
-    /** True for a template stored with only some kinds; changes the hint only. */
-    limited?: boolean;
+    /** The stored kinds of a template limited to some kinds; [] when it serves every kind. */
+    limitedKinds?: NotificationKind[];
     /** The first "Preview as" kind, for example from an override picker link. */
     initialKind?: NotificationKind;
   }>(),
-  { limited: false, initialKind: "alert" },
+  { limitedKinds: () => [], initialKind: "alert" },
 );
 
 const emit = defineEmits<{
   (e: "variable-groups", groups: VariableGroup[]): void;
-  (e: "kind-change", kind: NotificationKind): void;
 }>();
 
 const { t } = useI18nTyped();
@@ -536,18 +545,26 @@ const fidelityNote = computed(() => {
   }
 });
 
+const limited = computed(() => props.limitedKinds.length > 0);
+// Kinds whose sends skip this template; alerts always use the destination template.
+const skippedKinds = computed(() => kindsSkippingLimited(props.limitedKinds));
 // Every kind, also for a limited template: alerts still send it, and a user previews before widening.
 const kindOptions = computed(() =>
-  NOTIFICATION_KINDS.map((kind) => ({ label: t(kindLabelKey(kind)), value: kind })),
+  NOTIFICATION_KINDS.map((kind) => ({
+    label: skippedKinds.value.includes(kind)
+      ? t("alert_templates.previewKindNotUsed", { kind: t(kindLabelKey(kind)) })
+      : t(kindLabelKey(kind)),
+    value: kind,
+  })),
 );
 const previewKind = ref<NotificationKind>(props.initialKind);
+const previewKindNotUsed = computed(() => skippedKinds.value.includes(previewKind.value));
 watch(
   () => props.initialKind,
   (kind) => {
     previewKind.value = kind;
   },
 );
-watch(previewKind, (kind) => emit("kind-change", kind), { immediate: true });
 
 // Each kind's own severity words, sent as the level the backend sample renders with.
 const severityOptions = computed(() => {

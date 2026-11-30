@@ -15816,6 +15816,8 @@
     "appliesToAll": "すべての種類",
     "previewKind": "種類",
     "previewAs": "プレビューの種類",
+    "previewKindNotUsed": "{kind} · 未使用",
+    "previewKindNotUsedNote": "これらの宛先の {kind} メッセージはこのテンプレートを使用しません。オーバーライドが設定されていない限り、prebuilt_default を使用します。",
     "previewAsHintAll": "このテンプレートはすべての種類に使われます。「プレビューの種類」はサンプルデータだけを変えます。",
     "previewAsHintLimited": "「プレビューの種類」はサンプルデータだけを変えます。このテンプレートを使う種類は左のメモを参照してください。",
     "emptyVariablesSummary": "このテンプレートの変数 {count} 個が {kind} では空です: {names} | このテンプレートの変数 {count} 個が {kind} では空です: {names}",

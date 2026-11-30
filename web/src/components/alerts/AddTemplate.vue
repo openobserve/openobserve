@@ -254,11 +254,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             -->
             <TemplatePreviewPanel
               :spec="contentSpec"
-              :limited="limitedTemplateKinds.length > 0 && !widenAppliesTo"
+              :limited-kinds="servedKinds"
               :initial-kind="initialPreviewKind"
               data-test="add-template-preview-panel"
               @variable-groups="(groups) => (variableGroups = groups)"
-              @kind-change="(kind) => (previewKind = kind)"
             />
             <OSeparator class="-ms-2 me-2 mt-2" />
           </template>
@@ -268,7 +267,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-model="variableGuideOpen"
             data-test="add-template-variable-guide-collapsible"
           >
-            <div v-if="editorMode === 'custom'" class="px-1 pt-3">
+            <div class="px-1 pt-3">
               <OSelect
                 v-model="guideKind"
                 :label="t('alert_templates.previewKind')"
@@ -518,6 +517,8 @@ const limitedTemplateKinds = computed<NotificationKind[]>(() =>
 const limitedNote = computed(() => limitedNoteText(limitedTemplateKinds.value, t));
 // Set by "Use for all kinds"; the next save sends applies_to [] and nothing else changes it.
 const widenAppliesTo = ref(false);
+// The kinds the template will serve after save; [] means every kind.
+const servedKinds = computed(() => (widenAppliesTo.value ? [] : limitedTemplateKinds.value));
 const showWidenConfirm = ref(false);
 const widenConfirmMessage = computed(() =>
   raw(
@@ -531,24 +532,21 @@ const initialPreviewKind = ref<NotificationKind>("alert");
 
 // Filled from the preview response, which carries every group.
 const variableGroups = ref<VariableGroup[]>([]);
-const previewKind = ref<NotificationKind>("alert");
-// Custom mode has no playground, so the guide has its own Kind; ALL_KINDS shows every kind.
+// The guide and the chips have their own Kind, apart from "Preview as"; ALL_KINDS shows every kind.
 const guideKind = ref<NotificationKind | typeof ALL_KINDS>(ALL_KINDS);
-const guideKinds: NotificationKind[] = [...NOTIFICATION_KINDS];
 const guideKindOptions = computed(() => [
   { label: t("alert_templates.appliesToAll"), value: ALL_KINDS },
-  ...guideKinds.map((kind) => ({ label: t(kindLabelKey(kind)), value: kind })),
+  ...NOTIFICATION_KINDS.map((kind) => ({ label: t(kindLabelKey(kind)), value: kind })),
 ]);
+// Common first, then the kinds; a limited template's stored kinds lead the kinds.
 const shownVariableGroups = computed(() => {
   const kinds: string[] =
-    editorMode.value === "content"
-      ? [previewKind.value]
-      : guideKind.value === ALL_KINDS
-        ? guideKinds
-        : [guideKind.value];
-  return variableGroups.value.filter(
-    (g) => g.name === "common" || (kinds.includes(g.name) && g.variables.length > 0),
-  );
+    guideKind.value === ALL_KINDS
+      ? [...servedKinds.value, ...NOTIFICATION_KINDS.filter((k) => !servedKinds.value.includes(k))]
+      : [guideKind.value];
+  const group = (name: string) =>
+    variableGroups.value.find((g) => g.name === name && (name === "common" || g.variables.length));
+  return ["common", ...kinds].map(group).filter((g): g is VariableGroup => !!g);
 });
 // Kind groups lead so they are not behind "+N more"; `group.<label>` is a pattern, not a variable.
 const guideVariables = computed(() => [

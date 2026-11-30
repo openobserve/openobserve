@@ -15816,6 +15816,8 @@
     "appliesToAll": "Todos os tipos",
     "previewKind": "Tipo",
     "previewAs": "Pré-visualizar como",
+    "previewKindNotUsed": "{kind} · não usado",
+    "previewKindNotUsedNote": "As mensagens de {kind} nestes destinos não usam este modelo. Usam prebuilt_default, a menos que exista uma substituição.",
     "previewAsHintAll": "Este modelo é usado para todos os tipos. \"Pré-visualizar como\" só altera os dados de exemplo.",
     "previewAsHintLimited": "\"Pré-visualizar como\" só altera os dados de exemplo. A nota à esquerda indica os tipos que usam este modelo.",
     "emptyVariablesSummary": "{count} variável deste modelo está vazia para {kind}: {names} | {count} variáveis deste modelo estão vazias para {kind}: {names}",
