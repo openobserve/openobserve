@@ -1143,12 +1143,12 @@ describe("AddTemplate - the variable guide Kind, apart from Preview as", () => {
       .find('[data-test="add-template-variable-guide-kind-select"]')
       .findComponent({ name: "OSelect" });
   const allChips = [
+    "alert_name",
+    "status_dot",
     "alert_level",
     "anomaly_score",
     "downtime_window",
     "downtime_targets",
-    "alert_name",
-    "status_dot",
   ];
 
   it("shows every kind in the guide and the chips, and Preview as changes neither", async () => {
@@ -1158,7 +1158,7 @@ describe("AddTemplate - the variable guide Kind, apart from Preview as", () => {
     await flushPromises();
     expect(guideSelect(w).props("modelValue")).toBe("all_kinds");
     expect(shownGroups(w)).toEqual(["common", "alert", "anomaly", "downtime"]);
-    // The kinds' own variables lead the chips so they are not behind "+N more".
+    // The chips follow the guide: Common first, then each kind.
     expect(chips(w)).toEqual(allChips);
 
     await kindSelect(w).vm.$emit("update:modelValue", "anomaly");
@@ -1175,7 +1175,7 @@ describe("AddTemplate - the variable guide Kind, apart from Preview as", () => {
     await guideSelect(w).vm.$emit("update:modelValue", "downtime");
     await flushPromises();
     expect(shownGroups(w)).toEqual(["common", "downtime"]);
-    expect(chips(w)).toEqual(["downtime_window", "downtime_targets", "alert_name", "status_dot"]);
+    expect(chips(w)).toEqual(["alert_name", "status_dot", "downtime_window", "downtime_targets"]);
   });
 
   it("a cloned custom template lists every kind's group and its Kind narrows the guide", async () => {
@@ -1248,12 +1248,12 @@ describe("AddTemplate - the variable guide Kind, apart from Preview as", () => {
     // The stored kinds lead, in fixed order, then the other kinds.
     expect(shownGroups(w)).toEqual(["common", "anomaly", "downtime", "alert"]);
     expect(chips(w)).toEqual([
+      "alert_name",
+      "status_dot",
       "anomaly_score",
       "downtime_window",
       "downtime_targets",
       "alert_level",
-      "alert_name",
-      "status_dot",
     ]);
   });
 
@@ -1310,7 +1310,7 @@ describe("AddTemplate - forms QA (B27, B31)", () => {
     (w.vm as any).variableGuideOpen = true;
     await flushPromises();
     const chips = w.findComponent({ name: "ContentTemplateForm" }).props("variables");
-    expect(chips).toEqual(["alert_level", "alert_name"]);
+    expect(chips).toEqual(["alert_name", "alert_level"]);
     expect(w.find('[data-test="add-template-variable-episode-id"]').exists()).toBe(true);
     expect(w.find('[data-test="add-template-variable-rows"]').exists()).toBe(true);
   });

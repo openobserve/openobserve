@@ -548,15 +548,10 @@ const shownVariableGroups = computed(() => {
     variableGroups.value.find((g) => g.name === name && (name === "common" || g.variables.length));
   return ["common", ...kinds].map(group).filter((g): g is VariableGroup => !!g);
 });
-// Kind groups lead so they are not behind "+N more"; `group.<label>` is a pattern, not a variable.
+// The chips follow the guide order; `group.<label>` is a pattern, not a variable.
 const guideVariables = computed(() => [
   ...new Set(
-    [
-      ...shownVariableGroups.value.filter((g) => g.name !== "common"),
-      ...shownVariableGroups.value.filter((g) => g.name === "common"),
-    ]
-      .flatMap((g) => g.variables)
-      .filter((v) => !v.startsWith("group.")),
+    shownVariableGroups.value.flatMap((g) => g.variables).filter((v) => !v.startsWith("group.")),
   ),
 ]);
 const variableGroupLabel = (name: string) =>
