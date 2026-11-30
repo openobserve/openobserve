@@ -1263,7 +1263,7 @@ async function steerNow(): Promise<void> {
       assistantService.steerTurn(current.org, id, turnId, snapshot.text, steerId),
     );
     // A following tab hears of it only at its next poll, so the note shows now.
-    if (followed) showSentSteer(id, steerId, snapshot.text);
+    if (followed) showSentSteer(id, steerId, snapshot.text, turnId);
     trackAssistant("ai_composer_steer", { outcome: "sent" });
   } catch (error) {
     onSteerRefused(id, steerId, snapshot, error);
@@ -1272,8 +1272,11 @@ async function steerNow(): Promise<void> {
   }
 }
 
-function showSentSteer(id: Sid, steerId: string, text: string): void {
-  const blocks = store.state.sessions[id]?.messages.at(-1)?.contentBlocks;
+function showSentSteer(id: Sid, steerId: string, text: string, turnId: string): void {
+  const session = store.state.sessions[id];
+  // A later answer may have started before the reply came; the note belongs to the one it went into.
+  if ((session?.turnMeta.serverTurnId ?? session?.turnMeta.turnId) !== turnId) return;
+  const blocks = session?.messages.at(-1)?.contentBlocks;
   if (!blocks || blocks.some((block) => block.type === "steer" && block.steer?.id === steerId))
     return;
   blocks.push({ type: "steer", steer: { id: steerId, text, state: "sent" } });

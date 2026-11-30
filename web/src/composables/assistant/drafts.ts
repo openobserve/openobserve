@@ -25,7 +25,7 @@ const DRAFT_PREFIX = "o2.assistant.draft:";
 /** What survives a reload; images stay in memory, only their count is kept for the notice (`00` §10.4). */
 export type DraftPayload = Pick<
   ComposerState,
-  "text" | "chips" | "timeOverride" | "removedPageKeys" | "homeStarter"
+  "text" | "chips" | "timeOverride" | "removedPageKeys" | "homeStarter" | "queuedParts"
 > & {
   imageCount?: number;
   /** The pending picker choice (`00` §10.4). */
@@ -187,6 +187,13 @@ function toPayload(draft: DraftPayload): DraftPayload {
       draft.imageCount > 0 && { imageCount: draft.imageCount }),
     ...(agentIdOf(draft.agentId) && { agentId: agentIdOf(draft.agentId)! }),
     ...(draft.unsent === true && { unsent: true }),
+    ...(Array.isArray(draft.queuedParts) &&
+      draft.queuedParts.length > 0 && {
+        queuedParts: draft.queuedParts.map((part) => ({
+          text: String(part?.text ?? ""),
+          ...(typeof part?.steerId === "string" && { steerId: part.steerId }),
+        })),
+      }),
     ...(Array.isArray(draft.steerIds) &&
       draft.steerIds.length > 0 && { steerIds: draft.steerIds.map(String) }),
     ...(Array.isArray(draft.steering) &&

@@ -950,6 +950,21 @@ describe("serialize: a drained queue's steer ids (F1 dedupe)", () => {
     ]);
   });
 
+  it("keeps them when an attachment-only item follows the steer", () => {
+    const request = serialize(
+      session(),
+      snapshot({
+        text: "check the deploy",
+        queuedParts: [parts[0]!, { text: "" }],
+      }),
+      CLIENT,
+      turn(null),
+    );
+    expect(request.context.queued_steers).toEqual([
+      { text: "check the deploy", steer_id: "stg_2QabcdefghijklmnopqrstuvWXY" },
+    ]);
+  });
+
   it("leaves them out when the parts no longer start the message", () => {
     const request = serialize(
       session(),
