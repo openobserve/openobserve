@@ -478,7 +478,8 @@ pub struct Template {
     /// stored kind (sticky-kind rule, design §6.2).
     #[serde(default)]
     pub kind: Option<String>,
-    /// Kinds the template is meant for; [] is every kind. Absent on update keeps the stored list.
+    /// Advanced. Limits the kinds that use this template. Alerts always use a destination's
+    /// template. [] is every kind. Absent on update keeps the stored list.
     #[serde(default)]
     pub applies_to: Option<Vec<String>>,
 }

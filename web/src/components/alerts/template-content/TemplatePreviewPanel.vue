@@ -71,12 +71,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
           <OSelect
             v-model="previewKind"
-            :label="t('alert_templates.previewKind')"
+            :label="t('alert_templates.previewAs')"
             :options="kindOptions"
             width="sm"
             :searchable="false"
             data-test="template-preview-panel-kind-select"
           />
+        </div>
+        <div class="text-text-secondary text-xs" data-test="template-preview-panel-preview-as-hint">
+          {{
+            limited
+              ? t("alert_templates.previewAsHintLimited")
+              : t("alert_templates.previewAsHintAll")
+          }}
         </div>
       </div>
       <div v-if="!forbidden" class="border-border-default flex flex-col gap-1 border-s ps-4">
@@ -168,12 +175,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="template-preview-panel-empty-variables-chip"
       >
         {{
-          t("alert_templates.emptyVariables", {
-            kind: t(kindLabelKey(previewKind)),
-            names: emptyVariables.join(", "),
-          })
+          t(
+            "alert_templates.emptyVariablesSummary",
+            {
+              count: emptyVariables.length,
+              kind: t(kindLabelKey(previewKind)),
+              names: emptyVariablesText,
+            },
+            emptyVariables.length,
+          )
         }}
       </OTag>
+      <OButton
+        v-if="emptyVariables.length > EMPTY_VARIABLES_SHOWN"
+        variant="ghost-primary"
+        size="xs"
+        data-test="template-preview-panel-empty-variables-toggle"
+        @click="showAllEmptyVariables = !showAllEmptyVariables"
+        >{{
+          showAllEmptyVariables ? t("alert_templates.showLess") : t("alert_templates.showAll")
+        }}</OButton
+      >
     </div>
 
     <OTabs
@@ -446,10 +468,12 @@ interface PreviewResponseData {
 const props = withDefaults(
   defineProps<{
     spec: ContentSpec;
-    /** The kinds the template applies to; [] previews as any of the six. */
-    kinds?: NotificationKind[];
+    /** True for a template stored with only some kinds; changes the hint only. */
+    limited?: boolean;
+    /** The first "Preview as" kind, for example from an override picker link. */
+    initialKind?: NotificationKind;
   }>(),
-  { kinds: () => [] },
+  { limited: false, initialKind: "alert" },
 );
 
 const emit = defineEmits<{
@@ -512,17 +536,17 @@ const fidelityNote = computed(() => {
   }
 });
 
+// Every kind, also for a limited template: alerts still send it, and a user previews before widening.
 const kindOptions = computed(() =>
-  (props.kinds.length ? props.kinds : [...NOTIFICATION_KINDS]).map((kind) => ({
-    label: t(kindLabelKey(kind)),
-    value: kind,
-  })),
+  NOTIFICATION_KINDS.map((kind) => ({ label: t(kindLabelKey(kind)), value: kind })),
 );
-const previewKind = ref<NotificationKind>(kindOptions.value[0].value);
-// The select lists only the selected kinds, so a removed kind falls back to the first.
-watch(kindOptions, (options) => {
-  if (!options.some((o) => o.value === previewKind.value)) previewKind.value = options[0].value;
-});
+const previewKind = ref<NotificationKind>(props.initialKind);
+watch(
+  () => props.initialKind,
+  (kind) => {
+    previewKind.value = kind;
+  },
+);
 watch(previewKind, (kind) => emit("kind-change", kind), { immediate: true });
 
 // Each kind's own severity words, sent as the level the backend sample renders with.
@@ -576,6 +600,16 @@ const forbidden = ref(false);
 const previewModel = computed(() => previewData.value?.preview_model ?? null);
 const unknownVariables = computed(() => previewData.value?.unknown_variables ?? []);
 const emptyVariables = computed(() => previewData.value?.empty_variables ?? []);
+const EMPTY_VARIABLES_SHOWN = 2;
+const showAllEmptyVariables = ref(false);
+const emptyVariablesText = computed(() => {
+  const names = emptyVariables.value;
+  if (showAllEmptyVariables.value || names.length <= EMPTY_VARIABLES_SHOWN) return names.join(", ");
+  return t("alert_templates.emptyVariablesMore", {
+    names: names.slice(0, EMPTY_VARIABLES_SHOWN).join(", "),
+    count: names.length - EMPTY_VARIABLES_SHOWN,
+  });
+});
 
 const sanitizedBodyHtml = computed(() =>
   previewModel.value ? DOMPurify.sanitize(previewModel.value.body_html) : "",

@@ -58,32 +58,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
       </template>
 
-      <OBanner
-        v-if="allKindsNoticeCount > 0"
-        dense
-        variant="info"
-        class="mx-3 mt-2 shrink-0"
-        :content="t('alert_templates.allKindsNotice', { count: allKindsNoticeCount })"
-        data-test="template-list-all-kinds-notice"
-      >
-        <template #actions>
-          <OButton
-            variant="outline"
-            size="sm"
-            data-test="template-list-all-kinds-review"
-            @click="reviewAllKinds"
-            >{{ t("alert_templates.allKindsNoticeReview") }}</OButton
-          >
-          <OButton
-            variant="ghost"
-            size="sm"
-            data-test="template-list-all-kinds-dismiss"
-            @click="dismissAllKindsNotice"
-            >{{ t("common.dismiss") }}</OButton
-          >
-        </template>
-      </OBanner>
-
       <div class="bg-card-glass-bg min-h-0 flex-1 overflow-hidden">
         <OTable
           ref="oTableRef"
@@ -140,17 +114,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   {{ t("alert_templates.filterCustom") }}
                 </OToggleGroupItem>
               </OToggleGroup>
-              <OSelect
-                v-model="appliesToFilter"
-                :options="appliesToFilterOptions"
-                labelKey="label"
-                valueKey="value"
-                size="sm"
-                width="sm"
-                class="shrink-0"
-                :aria-label="t('alert_templates.appliesTo')"
-                data-test="template-list-applies-to-filter"
-              />
               <OSearchInput
                 v-model="filterQuery"
                 class="min-w-0 flex-1 max-md:min-w-40"
@@ -181,7 +144,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OEmptyState
               size="hero"
               preset="no-alert-templates"
-              :filtered="!!filterQuery || appliesToFilter !== 'any'"
+              :filtered="!!filterQuery"
               :actions="[
                 {
                   id: 'create',
@@ -208,7 +171,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
           <template #cell-name="{ row }">
             <div class="flex min-w-0 items-center gap-2">
-              <OTruncatedText>{{ row.name }}</OTruncatedText>
+              <OTruncatedText :data-test="`alert-template-list-${row.name}-name`">{{
+                row.name
+              }}</OTruncatedText>
               <EditorDraftDot
                 v-if="templateDrafts.ids.has(row.name)"
                 :saved-at="templateDrafts.savedAt(row.name)"
@@ -218,7 +183,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 v-if="row.isPrebuilt"
                 type="templateOrigin"
                 value="prebuilt"
-                :title="t('alert_templates.prebuiltBadgeHint')"
+                :title="prebuiltBadgeTitle(row)"
                 data-test="alert-template-prebuilt-badge"
               />
               <OTag
@@ -227,6 +192,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 value="custom"
                 data-test="alert-template-custom-badge"
               />
+              <OTag
+                v-if="!row.isPrebuilt && limitedKinds(row.applies_to).length"
+                variant="warning-soft"
+                size="sm"
+                class="shrink-0"
+                :title="limitedNoteText(limitedKinds(row.applies_to), t)"
+                :data-test="`alert-template-list-${row.name}-limited-chip`"
+                >{{ limitedChipText(row) }}</OTag
+              >
             </div>
           </template>
           <template #cell-actions="{ row }">
@@ -366,11 +340,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </ODropdownItem>
             </ODropdown>
           </template>
-          <template #cell-applies_to="{ row }">
-            <OTruncatedText :data-test="`alert-template-list-${row.name}-applies-to`">{{
-              appliesToText(row)
-            }}</OTruncatedText>
-          </template>
           <template #cell-used_by="{ row }">
             <DependencyUsageCell
               :graph="depGraph"
@@ -456,14 +425,7 @@ import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
-import OBanner from "@/lib/feedback/Banner/OBanner.vue";
-import OSelect from "@/lib/forms/Select/OSelect.vue";
-import {
-  NOTIFICATION_KINDS,
-  kindLabelKey,
-  templateAppliesTo,
-  type NotificationKind,
-} from "@/utils/alerts/notificationKinds";
+import { kindLabelKey, limitedKinds, limitedNoteText } from "@/utils/alerts/notificationKinds";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
@@ -519,16 +481,6 @@ const columns: OTableColumnDef[] = [
     meta: { align: "left", autoWidth: true },
   },
   {
-    id: "applies_to",
-    header: t("alert_templates.appliesTo"),
-    cell: " ",
-    sortable: false,
-    resizable: true,
-    hideable: true,
-    size: 200,
-    meta: { align: "left" },
-  },
-  {
     id: "used_by",
     header: t("alert_dependencies.usedByColumn"),
     cell: " ",
@@ -547,11 +499,10 @@ const columns: OTableColumnDef[] = [
     meta: { align: "center", actionCount: 4 },
   },
 ];
-// Below md the two 200px columns took the row and cut each name to a few letters.
+// Below md the 200px column took the row and cut each name to a few letters.
 // An explicit map, not undefined, so the columns come back when the viewport grows.
 const { isMobile } = useBreakpoint();
 const responsiveColumns = computed<Record<string, boolean>>(() => ({
-  applies_to: !isMobile.value,
   used_by: !isMobile.value,
 }));
 // Only the columns the user changed in the chooser, so a choice on one viewport
@@ -599,7 +550,6 @@ const viewState = useListViewState("alertTemplates", {
   pageSize: 20,
   sortBy: "",
   sortOrder: "asc" as "asc" | "desc",
-  appliesTo: "any" as AppliesToFilter,
 });
 const filterQuery = ref(viewState.filterQuery);
 const pageSize = ref(viewState.pageSize);
@@ -897,7 +847,7 @@ const cancelDeleteTemplate = () => {
 const toggleTemplateEditor = () => {
   showTemplateEditor.value = !showTemplateEditor.value;
   if (!showTemplateEditor.value) {
-    // `applies_to` seeds only the editor it opened; the next new template starts on Inferred.
+    // `applies_to` picks the first preview kind only for the editor it opened.
     const {
       action: _action,
       name: _name,
@@ -960,71 +910,19 @@ watch(
   { immediate: true },
 );
 
-// "any" shows every row, "all_kinds" only rows stored as every kind, a kind the rows that serve it.
-type AppliesToFilter = "any" | "all_kinds" | NotificationKind;
-const isAppliesToFilter = (v: unknown): v is AppliesToFilter =>
-  v === "any" || v === "all_kinds" || NOTIFICATION_KINDS.includes(v as NotificationKind);
-// A valid address value wins, then the filter kept from the last visit, then "any".
-const routeAppliesTo = router.currentRoute.value.query.applies_to;
-const appliesToFilter = ref<AppliesToFilter>(
-  isAppliesToFilter(routeAppliesTo)
-    ? routeAppliesTo
-    : isAppliesToFilter(viewState.appliesTo)
-      ? viewState.appliesTo
-      : "any",
-);
-watch(appliesToFilter, (value) => {
-  viewState.appliesTo = value;
-});
-const appliesToFilterOptions = computed(() => [
-  { label: t("alert_templates.appliesToAny"), value: "any" },
-  { label: t("alert_templates.appliesToAll"), value: "all_kinds" },
-  ...NOTIFICATION_KINDS.map((kind) => ({ label: t(kindLabelKey(kind)), value: kind })),
-]);
-const isAllKinds = (row: Template) => !row.applies_to?.length;
-// Other kinds skip a prebuilt channel template; only prebuilt_default serves every kind.
-const appliesToText = (row: Template) =>
-  row.isPrebuilt && row.name !== "prebuilt_default"
-    ? t(kindLabelKey("alert"))
-    : isAllKinds(row)
-      ? t("alert_templates.appliesToAll")
-      : raw(
-          NOTIFICATION_KINDS.filter((k) => row.applies_to?.includes(k))
-            .map((k) => String(t(kindLabelKey(k))))
-            .join(", "),
-        );
-
-// The upgrade stored every existing template as every kind; the notice stays until dismissed.
-const allKindsNoticeKey = computed(() => `o2-templates-all-kinds-notice:${orgIdForList.value}`);
-const allKindsNoticeDismissed = ref(false);
-const readAllKindsNotice = () => {
-  try {
-    allKindsNoticeDismissed.value = localStorage.getItem(allKindsNoticeKey.value) === "1";
-  } catch {
-    allKindsNoticeDismissed.value = false;
-  }
-};
-watch(allKindsNoticeKey, readAllKindsNotice, { immediate: true });
-const allKindsNoticeCount = computed(() =>
-  allKindsNoticeDismissed.value
-    ? 0
-    : templates.value.filter((row) => !row.isPrebuilt && isAllKinds(row)).length,
-);
-const dismissAllKindsNotice = () => {
-  allKindsNoticeDismissed.value = true;
-  try {
-    localStorage.setItem(allKindsNoticeKey.value, "1");
-  } catch {
-    // The notice still hides for this visit.
-  }
-};
+// Other kinds on a prebuilt channel template's destinations use prebuilt_default (org_default.rs).
+const prebuiltBadgeTitle = (row: Template) =>
+  row.name === "prebuilt_default"
+    ? t("alert_templates.prebuiltBadgeHint")
+    : `${t("alert_templates.prebuiltChannelBadgeHint")} ${t("alert_templates.prebuiltBadgeHint")}`;
+const limitedChipText = (row: Template) =>
+  t("alert_templates.limitedChip", {
+    kinds: limitedKinds(row.applies_to)
+      .map((k) => String(t(kindLabelKey(k))))
+      .join(", "),
+  });
 const clearListFilters = () => {
   filterQuery.value = "";
-  appliesToFilter.value = "any";
-};
-const reviewAllKinds = () => {
-  activeTab.value = "custom";
-  appliesToFilter.value = "all_kinds";
 };
 
 const visibleRows = computed(() => {
@@ -1035,15 +933,8 @@ const visibleRows = computed(() => {
       : activeTab.value === "custom"
         ? base.filter((t: any) => !t.isPrebuilt)
         : base;
-  const filter = appliesToFilter.value;
-  const byKind =
-    filter === "any"
-      ? byTab
-      : filter === "all_kinds"
-        ? byTab.filter(isAllKinds)
-        : byTab.filter((row) => templateAppliesTo(row, filter));
-  if (!filterQuery.value) return byKind;
-  return filterData(byKind, filterQuery.value);
+  if (!filterQuery.value) return byTab;
+  return filterData(byTab, filterQuery.value);
 });
 // Unselect rows that tab, filter, or search hide; selections on other pages stay.
 watch(visibleRows, (rows) => {

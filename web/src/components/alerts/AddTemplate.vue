@@ -79,46 +79,40 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               >
             </div>
 
-            <div class="w-full pb-3" data-test="add-template-applies-to">
-              <OSelect
-                :model-value="appliesToSelection"
-                :options="appliesToOptions"
-                labelKey="label"
-                valueKey="value"
-                multiple
-                :searchable="false"
-                :label="t('alert_templates.appliesTo')"
-                :placeholder="t('alert_templates.appliesToAll')"
-                :disabled="isPrebuiltTemplate"
-                :error="!!appliesToError"
-                :error-message="appliesToError ? raw(appliesToError) : undefined"
-                class="max-w-120"
-                data-test="add-template-applies-to-select"
-                @update:model-value="onAppliesToChange"
-              />
-              <div class="flex items-center gap-2 pt-1 text-xs">
-                <span class="text-text-secondary" data-test="add-template-applies-to-mode">{{
-                  appliesToMode === "inferred"
-                    ? t("alert_templates.appliesToInferred")
-                    : t("alert_templates.appliesToManual")
-                }}</span>
+            <OBanner
+              v-if="limitedTemplateKinds.length && !widenAppliesTo"
+              dense
+              variant="warning"
+              class="mb-3"
+              :content="raw(limitedNote)"
+              data-test="add-template-limited-note"
+            >
+              <template #actions>
                 <OButton
-                  v-if="appliesToMode === 'manual' && !isPrebuiltTemplate"
-                  variant="ghost-primary"
-                  size="xs"
-                  data-test="add-template-applies-to-reset"
-                  @click="resetAppliesTo"
-                  >{{ t("alert_templates.appliesToReset") }}</OButton
+                  variant="outline"
+                  size="sm"
+                  data-test="add-template-use-all-kinds-btn"
+                  @click="showWidenConfirm = true"
+                  >{{ t("alert_templates.useForAllKinds") }}</OButton
                 >
-              </div>
-              <div
-                v-if="appliesToMode === 'manual' && !appliesTo.length && !isPrebuiltTemplate"
-                class="text-text-secondary pt-1 text-xs"
-                data-test="add-template-applies-to-all-hint"
-              >
-                {{ t("alert_templates.appliesToAllHint") }}
-              </div>
-            </div>
+              </template>
+            </OBanner>
+            <OBanner
+              v-else-if="limitedTemplateKinds.length"
+              dense
+              variant="info"
+              class="mb-3"
+              :content="t('alert_templates.useForAllKindsPending')"
+              data-test="add-template-use-all-kinds-pending"
+            />
+            <ConfirmDialog
+              v-model="showWidenConfirm"
+              :title="t('alert_templates.useForAllKindsTitle')"
+              :message="widenConfirmMessage"
+              :ok-label="t('alert_templates.useForAllKinds')"
+              data-test="add-template-use-all-kinds-dialog"
+              @update:ok="widenAppliesTo = true"
+            />
 
             <template v-if="editorMode === 'content'">
               <ContentTemplateForm
@@ -260,7 +254,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             -->
             <TemplatePreviewPanel
               :spec="contentSpec"
-              :kinds="appliesTo"
+              :limited="limitedTemplateKinds.length > 0 && !widenAppliesTo"
+              :initial-kind="initialPreviewKind"
               data-test="add-template-preview-panel"
               @variable-groups="(groups) => (variableGroups = groups)"
               @kind-change="(kind) => (previewKind = kind)"
@@ -406,10 +401,14 @@ import TemplatePreviewPanel from "./template-content/TemplatePreviewPanel.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import templateService from "@/services/alert_templates";
 import { useStore } from "vuex";
+import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import {
   NOTIFICATION_KINDS,
-  inferAppliesTo,
+  asNotificationKind,
   kindLabelKey,
+  limitedKinds,
+  limitedNoteText,
   type NotificationKind,
   type VariableGroup,
 } from "@/utils/alerts/notificationKinds";
@@ -436,9 +435,8 @@ interface TemplateDraftData {
   values: AddTemplateForm;
   contentSpec: ContentSpec;
   customBodyStash: string | null;
-  // Optional because drafts saved before Applies to existed lack them.
-  appliesTo?: NotificationKind[];
-  appliesToMode?: "inferred" | "manual";
+  // Optional because older drafts lack it; their appliesTo and appliesToMode fields are ignored.
+  widenAppliesTo?: boolean;
 }
 
 const props = withDefaults(
@@ -510,68 +508,43 @@ const onTypeChange = (value: unknown) => {
 // as UI copy (design §7) — the tab labels come from kindContent/kindCustom.
 const editorMode = form.useStore((s: any) => s.values.kind as "content" | "custom");
 
-// "Applies to": inferred from the body until the author changes it, then manual.
-const appliesTo = ref<NotificationKind[]>([]);
-const appliesToMode = ref<"inferred" | "manual">("inferred");
-const appliesToError = ref<string | null>(null);
 const isPrebuiltTemplate = computed(() => !!props.template?.isPrebuilt && !props.isClone);
-// An empty list is stored for every kind; the select shows it as the ticked "All kinds" item.
+// Only a saved user template keeps its stored list; a clone and a new template save as every kind.
+const limitedTemplateKinds = computed<NotificationKind[]>(() =>
+  isUpdatingTemplate.value && !isPrebuiltTemplate.value
+    ? limitedKinds(props.template?.applies_to)
+    : [],
+);
+const limitedNote = computed(() => limitedNoteText(limitedTemplateKinds.value, t));
+// Set by "Use for all kinds"; the next save sends applies_to [] and nothing else changes it.
+const widenAppliesTo = ref(false);
+const showWidenConfirm = ref(false);
+const widenConfirmMessage = computed(() =>
+  raw(
+    `${t("alert_templates.useForAllKindsMessage")} ${t("alert_templates.useForAllKindsWebhook")}`,
+  ),
+);
 const ALL_KINDS = "all_kinds";
-const appliesToOptions = computed(() => [
-  { label: t("alert_templates.appliesToAll"), value: ALL_KINDS },
-  ...NOTIFICATION_KINDS.map((kind) => ({ label: t(kindLabelKey(kind)), value: kind })),
-]);
-const appliesToSelection = computed<string[]>(() =>
-  appliesTo.value.length ? appliesTo.value : [ALL_KINDS],
-);
-const isKind = (k: unknown): k is NotificationKind =>
-  NOTIFICATION_KINDS.includes(k as NotificationKind);
-
-// The text inference reads: the serialized spec in content mode, the raw body otherwise.
-const inferenceSource = computed(() =>
-  editorMode.value === "content" ? serializeContentSpec(contentSpec.value) : body.value,
-);
-
-const onAppliesToChange = (value: unknown) => {
-  const picked = Array.isArray(value) ? value : [];
-  const allKindsJustTicked = picked.includes(ALL_KINDS) && appliesTo.value.length > 0;
-  const next = allKindsJustTicked ? [] : NOTIFICATION_KINDS.filter((k) => picked.includes(k));
-  // Clicking the ticked "All kinds" item changes nothing, so it keeps inference on.
-  if (!next.length && !appliesTo.value.length) return;
-  appliesTo.value = next;
-  appliesToMode.value = "manual";
-  appliesToError.value = null;
-};
-
-const resetAppliesTo = () => {
-  appliesToMode.value = "inferred";
-  appliesTo.value = inferAppliesTo(inferenceSource.value);
-  appliesToError.value = null;
-};
+const isKind = (k: unknown): k is NotificationKind => asNotificationKind(k) !== undefined;
+// An override picker link opens the editor with ?applies_to=<kind>; it only picks the first preview.
+const initialPreviewKind = ref<NotificationKind>("alert");
 
 // Filled from the preview response, which carries every group.
 const variableGroups = ref<VariableGroup[]>([]);
-// The playground's Kind; the panel only offers kinds inside Applies to, so it narrows that list.
 const previewKind = ref<NotificationKind>("alert");
-// Custom mode has no playground, so the guide has its own Kind; ALL_KINDS shows every kind applied to.
+// Custom mode has no playground, so the guide has its own Kind; ALL_KINDS shows every kind.
 const guideKind = ref<NotificationKind | typeof ALL_KINDS>(ALL_KINDS);
-const guideKinds = computed<NotificationKind[]>(() =>
-  appliesTo.value.length ? appliesTo.value : [...NOTIFICATION_KINDS],
-);
+const guideKinds: NotificationKind[] = [...NOTIFICATION_KINDS];
 const guideKindOptions = computed(() => [
   { label: t("alert_templates.appliesToAll"), value: ALL_KINDS },
-  ...guideKinds.value.map((kind) => ({ label: t(kindLabelKey(kind)), value: kind })),
+  ...guideKinds.map((kind) => ({ label: t(kindLabelKey(kind)), value: kind })),
 ]);
-watch(guideKinds, (kinds) => {
-  if (guideKind.value !== ALL_KINDS && !kinds.includes(guideKind.value))
-    guideKind.value = ALL_KINDS;
-});
 const shownVariableGroups = computed(() => {
   const kinds: string[] =
     editorMode.value === "content"
       ? [previewKind.value]
       : guideKind.value === ALL_KINDS
-        ? guideKinds.value
+        ? guideKinds
         : [guideKind.value];
   return variableGroups.value.filter(
     (g) => g.name === "common" || (kinds.includes(g.name) && g.variables.length > 0),
@@ -609,7 +582,7 @@ const fetchVariableGroups = async () => {
       data: {
         definition: starterContentSpec(),
         channel: "slack",
-        kind: appliesTo.value[0] ?? "alert",
+        kind: "alert",
       },
     });
     variableGroups.value = res.data?.variable_groups ?? [];
@@ -628,10 +601,6 @@ const modeTabs = computed(() => [
 // — the same bridging pattern already used for the bare Monaco `body` field
 // below. Kept as a local ref; ContentTemplateForm owns no state of its own.
 const contentSpec = ref<ContentSpec>(emptyContentSpec());
-// Registered after contentSpec: the watch reads it at once.
-watch(inferenceSource, (text) => {
-  if (appliesToMode.value === "inferred") appliesTo.value = inferAppliesTo(text);
-});
 /**
  * True only while showing a brand-new template still carrying the untouched
  * starter seed. The seed has optional content by design (rows on, three
@@ -874,25 +843,9 @@ const applyTemplateData = () => {
     next.kind = "content";
   }
 
-  appliesToError.value = null;
-  if (props.template) {
-    appliesTo.value = NOTIFICATION_KINDS.filter((k) => props.template?.applies_to?.includes(k));
-    const stored =
-      next.kind === "content" ? serializeContentSpec(contentSpec.value) : props.template.body;
-    // A saved list is the author's choice, so editing the body must never narrow a stored "All kinds".
-    appliesToMode.value =
-      !isUpdatingTemplate.value &&
-      appliesTo.value.length === 0 &&
-      inferAppliesTo(stored ?? "").length === 0
-        ? "inferred"
-        : "manual";
-  } else if (isKind(params.applies_to)) {
-    appliesTo.value = [params.applies_to];
-    appliesToMode.value = "manual";
-  } else {
-    appliesToMode.value = "inferred";
-    appliesTo.value = inferAppliesTo(serializeContentSpec(contentSpec.value));
-  }
+  widenAppliesTo.value = false;
+  showWidenConfirm.value = false;
+  initialPreviewKind.value = asNotificationKind(params.applies_to) ?? "alert";
 
   // A ?type= query param (e.g. deep link) preselects the tab. Guard the cast so
   // an unexpected value can never enter the enum-typed form.
@@ -920,8 +873,7 @@ const serverTemplate = () =>
         type: props.template.type ?? "",
         title: String(props.template.title ?? ""),
         kind: props.template.kind ?? "",
-        appliesTo: NOTIFICATION_KINDS.filter((k) => props.template?.applies_to?.includes(k)),
-        appliesToMode: "manual",
+        widenAppliesTo: false,
       }
     : null;
 
@@ -935,17 +887,12 @@ const templateDraft = useEditorDraft<TemplateDraftData>({
     values: { ...formValues.value },
     contentSpec: contentSpec.value,
     customBodyStash: customBodyStash.value,
-    appliesTo: [...appliesTo.value],
-    appliesToMode: appliesToMode.value,
+    widenAppliesTo: widenAppliesTo.value,
   }),
   apply: (data) => {
     contentSpec.value = data.contentSpec;
     customBodyStash.value = data.customBodyStash;
-    if (Array.isArray(data.appliesTo)) appliesTo.value = data.appliesTo.filter(isKind);
-    if (data.appliesToMode === "inferred" || data.appliesToMode === "manual") {
-      appliesToMode.value = data.appliesToMode;
-    }
-    appliesToError.value = null;
+    widenAppliesTo.value = data.widenAppliesTo === true && limitedTemplateKinds.value.length > 0;
     isSeededTemplate.value =
       isSeededTemplate.value &&
       serializeContentSpec(data.contentSpec) === serializeContentSpec(starterContentSpec());
@@ -1043,6 +990,9 @@ async function saveTemplate(value: AddTemplateForm) {
     timeout: 0,
   });
 
+  // Without the field, create stores [] and update keeps the stored list (templates.rs save rule).
+  const widenField =
+    widenAppliesTo.value && limitedTemplateKinds.value.length ? { applies_to: [] as string[] } : {};
   // Content-mode templates always save as `type: "http"` with the
   // ContentSpec JSON-serialized into `body` (brief: "Mode model"). Custom
   // mode keeps sending the raw body/type/title the pre-migration form built.
@@ -1055,7 +1005,7 @@ async function saveTemplate(value: AddTemplateForm) {
         type: "http" as const,
         title: contentSpec.value.title,
         kind: "content" as const,
-        applies_to: [...appliesTo.value],
+        ...widenField,
       }
     : {
         name: value.name.trim(),
@@ -1063,7 +1013,7 @@ async function saveTemplate(value: AddTemplateForm) {
         type: value.type,
         title: value.title,
         kind: "custom" as const,
-        applies_to: [...appliesTo.value],
+        ...widenField,
       };
 
   const onSuccess = () => {
@@ -1084,15 +1034,6 @@ async function saveTemplate(value: AddTemplateForm) {
   const onError = (err: any) => {
     dismiss();
     if (err.response?.status == 403) {
-      return;
-    }
-    const message: string = err.response?.data?.message ?? err.response?.data?.error ?? "";
-    // The applies_to rules answer 400 with a message that names the field or the binding.
-    if (
-      err.response?.status == 400 &&
-      (message.startsWith("applies_to:") || message.startsWith("template is used for"))
-    ) {
-      appliesToError.value = message;
       return;
     }
     toast({
