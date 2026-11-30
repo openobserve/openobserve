@@ -26,6 +26,7 @@ use super::entity::{
     incident_contexts::{Column, Entity, Model},
 };
 
+pub const ALERT_ROLE: &str = "alert";
 pub const MAX_ROW_BYTES: usize = 16 * 1024;
 pub const MAX_INCIDENT_BYTES: usize = 1024 * 1024;
 pub const MAX_INCIDENT_ROWS: usize = 100;
@@ -109,6 +110,23 @@ pub async fn has_declared<C: ConnectionTrait>(
 ) -> Result<bool, DbErr> {
     let id = live_contexts(org, incident)
         .filter(Column::Role.eq("declared"))
+        .select_only()
+        .column(Column::Id)
+        .into_tuple::<String>()
+        .one(conn)
+        .await?;
+    Ok(id.is_some())
+}
+
+pub async fn has_alert_capture<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    incident: &str,
+) -> Result<bool, DbErr> {
+    let id = Entity::find()
+        .filter(Column::OrgId.eq(org))
+        .filter(Column::IncidentId.eq(incident))
+        .filter(Column::Role.eq(ALERT_ROLE))
         .select_only()
         .column(Column::Id)
         .into_tuple::<String>()

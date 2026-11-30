@@ -773,6 +773,8 @@ impl ContextTarget {
 pub struct ContextOrigin {
     pub route: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub alert_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub dashboard_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder_id: Option<String>,
