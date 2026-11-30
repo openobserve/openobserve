@@ -283,6 +283,78 @@ impl DimensionRelationship {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkKind {
+    Similar,
+    Recurrence,
+    Duplicate,
+    MergedInto,
+    SplitFrom,
+    Related,
+}
+
+impl LinkKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Similar => "similar",
+            Self::Recurrence => "recurrence",
+            Self::Duplicate => "duplicate",
+            Self::MergedInto => "merged_into",
+            Self::SplitFrom => "split_from",
+            Self::Related => "related",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkState {
+    Suggested,
+    Confirmed,
+    Dismissed,
+    Undone,
+}
+
+impl LinkState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Suggested => "suggested",
+            Self::Confirmed => "confirmed",
+            Self::Dismissed => "dismissed",
+            Self::Undone => "undone",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct IncidentLink {
+    pub id: String,
+    pub org_id: String,
+    pub incident_id: String,
+    pub related_incident_id: String,
+    pub kind: LinkKind,
+    pub score: Option<f64>,
+    pub reasons: Vec<String>,
+    pub merge_record: Option<serde_json::Value>,
+    pub source: String,
+    pub state: LinkState,
+    pub created_by: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub deleted_at: Option<i64>,
+}
+
+impl IncidentLink {
+    pub fn other_incident(&self, incident: &str) -> &str {
+        if self.incident_id == incident {
+            &self.related_incident_id
+        } else {
+            &self.incident_id
+        }
+    }
+}
+
 /// Alert flow graph showing how alerts cascaded across services over time
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 pub struct IncidentTopology {
@@ -290,8 +362,6 @@ pub struct IncidentTopology {
     pub nodes: Vec<AlertNode>,
     /// Edges showing temporal and service dependency relationships
     pub edges: Vec<AlertEdge>,
-    /// Related incident IDs (for cross-incident correlation)
-    pub related_incident_ids: Vec<String>,
 }
 
 /// Node in the alert flow graph
@@ -2809,7 +2879,6 @@ mod tests {
         let topology = IncidentTopology::default();
         assert!(topology.nodes.is_empty());
         assert!(topology.edges.is_empty());
-        assert!(topology.related_incident_ids.is_empty());
     }
 
     #[test]
@@ -2874,14 +2943,12 @@ mod tests {
         let topology = IncidentTopology {
             nodes: vec![node1, node2],
             edges: vec![edge],
-            related_incident_ids: vec!["incident-1".to_string()],
         };
 
         assert_eq!(topology.nodes.len(), 2);
         assert_eq!(topology.edges.len(), 1);
         assert_eq!(topology.nodes[0].alert_id, "alert_cpu_high");
         assert_eq!(topology.nodes[1].service_name, "database");
-        assert_eq!(topology.related_incident_ids.len(), 1);
     }
 
     #[test]

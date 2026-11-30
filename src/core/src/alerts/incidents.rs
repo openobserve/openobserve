@@ -20,6 +20,7 @@
 mod auto_resolve;
 #[cfg(feature = "enterprise")]
 pub mod declare;
+mod duplicates;
 pub mod feedback;
 mod first_open;
 pub mod mitigations;
@@ -3435,6 +3436,7 @@ async fn settle_opening(
             .await;
         }
     };
+    duplicates::suggest(&incident, None).await;
     let opened = Opened {
         incident_id: &incident.id,
         key_type: new.key_type,
@@ -6879,7 +6881,6 @@ async fn launch_incident_rca(
     launch: RcaLaunch,
     saved_session: Option<String>,
 ) -> Result<Option<super::rca_turn::TurnStarted>, super::rca_turn::RcaTurnError> {
-    #[cfg_attr(not(feature = "cloud"), allow(unused_variables))]
     let RcaLaunch {
         trigger,
         user_email,
@@ -7000,7 +7001,9 @@ async fn launch_incident_rca(
         &incident_id,
         previous_analysis,
         evidence,
-        None,
+        super::rca_context::IncidentContextPrincipal::Run(
+            trigger.is_user_started().then_some(user_email.as_str()),
+        ),
     )
     .await;
     let context = rca_service::rca_context_json(&context);
@@ -11535,6 +11538,115 @@ mod tests {
                     .unwrap();
             let joined = found.outcome.incident_id() == existing.id;
             assert_eq!(joined, joins, "{stored} {alert} newer: {newer}");
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn opening_alerts_suggest_duplicates_only_within_the_window_and_outside_cases() {
+        use config::meta::alerts::incidents::{KeyType, LinkState};
+        use infra::table::{alert_incidents, incident_links};
+
+        if !declare::tests::initialize_meta_store().await {
+            return;
+        }
+        let at = config::utils::time::now_micros();
+        let minute = 60_000_000;
+        for distance in [10, 40] {
+            let org = config::ider::generate();
+            let groups = HashMap::from([("service".to_string(), "checkout".to_string())]);
+            let open = |name: &'static str, at| {
+                let org = &org;
+                let groups = &groups;
+                async move {
+                    let subject = CorrelationSubject {
+                        id: name.to_string(),
+                        name: name.to_string(),
+                        org_id: org.clone(),
+                        kind: AlertKind::Internal,
+                        base_destinations: vec![],
+                        severity: None,
+                        evaluated_severity: None,
+                        title_inputs: None,
+                        labels: None,
+                        case_title: None,
+                        siem_case_window: None,
+                        security_case: false,
+                        historical: false,
+                        case_activity: None,
+                        case_entity: None,
+                        incident_id: None,
+                        fence: None,
+                        entity_case: None,
+                        detection: None,
+                    };
+                    let found = find_or_create_incident(
+                        org,
+                        groups,
+                        KeyType::AlertId,
+                        &subject,
+                        at,
+                        "alert_id",
+                        "checkout",
+                        None,
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                    assert!(found.created);
+                    found.outcome.incident_id().to_owned()
+                }
+            };
+            let first = open("first", at).await;
+            let case = alert_incidents::create_security_case(
+                &org,
+                "P3",
+                serde_json::json!({"service": "checkout"}),
+                "Primary",
+                alert_incidents::CaseActivity {
+                    first_event_at: at + minute,
+                    last_event_at: at + minute,
+                    historical: false,
+                },
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+            let second = open("second", at + distance * minute).await;
+            let conn = infra::db::get_orm_client_rw().await;
+            let links = incident_links::list_for(conn, &org, &second).await.unwrap();
+            assert!(
+                incident_links::list_for(conn, &org, &case.id)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            if distance == 40 {
+                assert!(links.is_empty());
+                continue;
+            }
+            let [link] = links.as_slice() else {
+                panic!("expected one duplicate: {links:?}");
+            };
+            assert_eq!(link.incident_id, second);
+            assert_eq!(link.related_incident_id, first);
+            assert_eq!(link.state, LinkState::Suggested);
+            incident_links::set_state(conn, &org, &link.id, LinkState::Dismissed)
+                .await
+                .unwrap()
+                .unwrap();
+            open("third", at + 20 * minute).await;
+            let second_row = alert_incidents::get_rw(&org, &second)
+                .await
+                .unwrap()
+                .unwrap();
+            duplicates::suggest(&second_row, None).await;
+            let links = incident_links::list_for(conn, &org, &first).await.unwrap();
+            assert_eq!(
+                links.iter().find(|row| row.id == link.id).unwrap().state,
+                LinkState::Dismissed
+            );
         }
     }
 

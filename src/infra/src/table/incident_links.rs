@@ -1,0 +1,256 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+use std::collections::HashSet;
+
+use config::{
+    meta::alerts::incidents::{IncidentLink, LinkState},
+    utils::time::now_micros,
+};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, QueryTrait, Select,
+    sea_query::{Expr, OnConflict},
+};
+
+use super::entity::{
+    alert_incidents,
+    incident_links::{ActiveModel, Column, Entity, Model},
+};
+
+const DUPLICATE_WINDOW_US: i64 = 30 * 60 * 1_000_000;
+const MAX_CANDIDATES: u64 = 200;
+
+pub async fn insert_suggested_in<C: ConnectionTrait>(
+    conn: &C,
+    rows: Vec<Model>,
+) -> Result<(), DbErr> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    Entity::insert_many(rows.into_iter().map(ActiveModel::from))
+        .on_conflict(pair_conflict())
+        .exec_without_returning(conn)
+        .await?;
+    Ok(())
+}
+
+pub async fn insert_confirmed_in<C: ConnectionTrait>(
+    conn: &C,
+    row: IncidentLink,
+) -> Result<Option<IncidentLink>, DbErr> {
+    let model = ActiveModel::from(Model {
+        id: row.id.clone(),
+        org_id: row.org_id.clone(),
+        incident_id: row.incident_id.clone(),
+        related_incident_id: row.related_incident_id.clone(),
+        kind: row.kind.as_str().to_owned(),
+        score: row.score,
+        reasons: "[]".to_owned(),
+        merge_record: None,
+        source: row.source.clone(),
+        state: row.state.as_str().to_owned(),
+        created_by: row.created_by.clone(),
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+        deleted_at: None,
+    });
+    let written = Entity::insert(model)
+        .on_conflict(pair_conflict())
+        .exec_without_returning(conn)
+        .await?;
+    Ok((written > 0).then_some(row))
+}
+
+pub async fn list_for<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    incident: &str,
+) -> Result<Vec<IncidentLink>, DbErr> {
+    live_links(org, incident)
+        .order_by_desc(Column::CreatedAt)
+        .order_by_asc(Column::Id)
+        .all(conn)
+        .await?
+        .into_iter()
+        .map(decode)
+        .collect()
+}
+
+pub async fn get_for<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    incident: &str,
+    id: &str,
+) -> Result<Option<IncidentLink>, DbErr> {
+    live_links(org, incident)
+        .filter(Column::Id.eq(id))
+        .one(conn)
+        .await?
+        .map(decode)
+        .transpose()
+}
+
+pub async fn set_state<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    id: &str,
+    state: LinkState,
+) -> Result<Option<IncidentLink>, DbErr> {
+    let allowed = match state {
+        LinkState::Confirmed => &["suggested"][..],
+        LinkState::Dismissed => &["suggested", "confirmed"][..],
+        LinkState::Suggested | LinkState::Undone => return Ok(None),
+    };
+    let updated = Entity::update_many()
+        .filter(Column::OrgId.eq(org))
+        .filter(Column::Id.eq(id))
+        .filter(Column::DeletedAt.is_null())
+        .filter(Column::State.is_in(allowed.iter().copied()))
+        .col_expr(Column::State, Expr::value(state.as_str()))
+        .col_expr(Column::UpdatedAt, Expr::value(now_micros()))
+        .exec_with_returning(conn)
+        .await?;
+    updated.into_iter().next().map(decode).transpose()
+}
+
+pub fn canonical_pair<'a>(
+    left: &'a alert_incidents::Model,
+    right: &'a alert_incidents::Model,
+) -> (&'a alert_incidents::Model, &'a alert_incidents::Model) {
+    if (left.created_at, &left.id) > (right.created_at, &right.id) {
+        (left, right)
+    } else {
+        (right, left)
+    }
+}
+
+pub async fn lock_duplicate_incidents(
+    txn: &DatabaseTransaction,
+    incident: &alert_incidents::Model,
+    possible: Option<&str>,
+) -> Result<Vec<alert_incidents::Model>, DbErr> {
+    use alert_incidents::Column as Col;
+    let opened = incident.first_alert_at;
+    let mut window = Col::FirstAlertAt.between(
+        opened.saturating_sub(DUPLICATE_WINDOW_US),
+        opened.saturating_add(DUPLICATE_WINDOW_US),
+    );
+    let mut query = open_ops_incidents(&incident.org_id);
+    if let Some(possible) = possible {
+        let selected = Col::Id.eq(possible);
+        window = window.or(selected.clone());
+        query = query.order_by_desc(selected);
+    }
+    let candidates = query
+        .filter(Col::Id.ne(&incident.id))
+        .filter(Col::Severity.is_in(["P1", "P2", "P3", "P4"]))
+        .filter(window)
+        .order_by_desc(Col::FirstAlertAt)
+        .order_by_asc(Col::Id)
+        .limit(MAX_CANDIDATES)
+        .select_only()
+        .column(Col::Id)
+        .into_query();
+    // Matching lock order prevents deadlocks with link edits and case reclassification.
+    open_ops_incidents(&incident.org_id)
+        .filter(Col::Id.eq(&incident.id).or(Col::Id.in_subquery(candidates)))
+        .order_by_asc(Col::Id)
+        .lock_shared()
+        .all(txn)
+        .await
+}
+
+pub async fn readable_endpoint_ids<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    ids: &[&str],
+    include_cases: bool,
+) -> Result<HashSet<String>, DbErr> {
+    use alert_incidents::Column as Col;
+    let mut query = alert_incidents::Entity::find()
+        .filter(Col::OrgId.eq(org))
+        .filter(Col::Id.is_in(ids.iter().copied()));
+    if !include_cases {
+        query = query.filter(Col::SecurityCase.eq(false));
+    }
+    Ok(query
+        .select_only()
+        .column(Col::Id)
+        .into_tuple::<String>()
+        .all(conn)
+        .await?
+        .into_iter()
+        .collect())
+}
+
+pub async fn delete_by_org<C: ConnectionTrait>(conn: &C, org: &str) -> Result<(), DbErr> {
+    Entity::delete_many()
+        .filter(Column::OrgId.eq(org))
+        .exec(conn)
+        .await?;
+    Ok(())
+}
+
+fn open_ops_incidents(org: &str) -> Select<alert_incidents::Entity> {
+    use alert_incidents::Column as Col;
+    alert_incidents::Entity::find()
+        .filter(Col::OrgId.eq(org))
+        .filter(Col::Status.is_in(["open", "acknowledged"]))
+        .filter(Col::SecurityCase.eq(false))
+        .filter(Col::MergedIntoId.is_null())
+}
+
+fn live_links(org: &str, incident: &str) -> Select<Entity> {
+    Entity::find()
+        .filter(Column::OrgId.eq(org))
+        .filter(Column::DeletedAt.is_null())
+        .filter(
+            Column::IncidentId
+                .eq(incident)
+                .or(Column::RelatedIncidentId.eq(incident)),
+        )
+}
+
+fn pair_conflict() -> OnConflict {
+    OnConflict::columns([Column::IncidentId, Column::RelatedIncidentId, Column::Kind])
+        .do_nothing()
+        .to_owned()
+}
+
+fn decode(row: Model) -> Result<IncidentLink, DbErr> {
+    let invalid = |err: serde_json::Error| DbErr::Custom(err.to_string());
+    Ok(IncidentLink {
+        id: row.id,
+        org_id: row.org_id,
+        incident_id: row.incident_id,
+        related_incident_id: row.related_incident_id,
+        kind: serde_json::from_value(serde_json::Value::String(row.kind)).map_err(invalid)?,
+        score: row.score,
+        reasons: serde_json::from_str(&row.reasons).map_err(invalid)?,
+        merge_record: row
+            .merge_record
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(invalid)?,
+        source: row.source,
+        state: serde_json::from_value(serde_json::Value::String(row.state)).map_err(invalid)?,
+        created_by: row.created_by,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+        deleted_at: row.deleted_at,
+    })
+}

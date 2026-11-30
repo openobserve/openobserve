@@ -3340,15 +3340,22 @@ pub async fn remove_member(
         .all(&txn)
         .await
         .map_err(db_err)?;
-    if removed.is_empty() || kept.is_empty() {
+    if removed.is_empty() {
         txn.rollback().await.map_err(db_err)?;
-        let refused = if removed.is_empty() {
-            RemovalRefused::NotAMember
-        } else {
-            RemovalRefused::LastAlert
-        };
-        return Ok(Err(refused));
+        return Ok(Err(RemovalRefused::NotAMember));
     }
+    let declared_at = if kept.is_empty() {
+        let declared = super::incident_contexts::declared(&txn, org_id, incident_id)
+            .await
+            .map_err(db_err)?;
+        let Some(declared) = declared else {
+            txn.rollback().await.map_err(db_err)?;
+            return Ok(Err(RemovalRefused::LastAlert));
+        };
+        Some(declared.created_at)
+    } else {
+        None
+    };
     let moved_to = move_firings(&txn, &incident, &removed, (moved_to, muted_by), split).await?;
     // The original incident keeps nothing of the moved alert, its firing entries included.
     super::incident_events::forget_alert_in(&txn, org_id, incident_id, alert_id)
@@ -3372,8 +3379,18 @@ pub async fn remove_member(
     let now = chrono::Utc::now().timestamp_micros();
     let mut active: alert_incidents::ActiveModel = incident.clone().into();
     active.alert_count = Set(kept.len() as i32);
-    active.first_alert_at = Set(kept.iter().map(|l| l.alert_fired_at).min().unwrap_or(0));
-    active.last_alert_at = Set(kept.iter().map(|l| l.alert_fired_at).max().unwrap_or(0));
+    active.first_alert_at = Set(kept
+        .iter()
+        .map(|l| l.alert_fired_at)
+        .min()
+        .or(declared_at)
+        .unwrap_or(incident.first_alert_at));
+    active.last_alert_at = Set(kept
+        .iter()
+        .map(|l| l.alert_fired_at)
+        .max()
+        .or(declared_at)
+        .unwrap_or(incident.last_alert_at));
     active.updated_at = Set(now);
     if let Some(topology) = without_alert_node(incident.topology_context.as_ref(), alert_id) {
         active.topology_context = Set(Some(topology));
@@ -4136,7 +4153,10 @@ fn topology_for_storage(
     for node in &mut stored.nodes {
         node.display_name = None;
     }
-    serde_json::to_value(&stored)
+    let mut value = serde_json::to_value(&stored)?;
+    // Older nodes require this key to decode the topology during a rolling upgrade.
+    value["related_incident_ids"] = serde_json::json!([]);
+    Ok(value)
 }
 
 async fn find_open_incident_containing_alert_with<C: ConnectionTrait>(
@@ -5301,7 +5321,6 @@ mod tests {
         let topology = config::meta::alerts::incidents::IncidentTopology {
             nodes: vec![node1, node2],
             edges: vec![edge],
-            related_incident_ids: vec![],
         };
 
         // Serialize to JSON
@@ -6566,9 +6585,13 @@ mod tests {
                 display_name: Some("CheckoutService".into()),
             }],
             edges: vec![],
-            related_incident_ids: vec![],
         };
         let stored = topology_for_storage(&topology).unwrap();
+        assert_eq!(stored["related_incident_ids"], serde_json::json!([]));
+        let mut legacy = stored.clone();
+        legacy["related_incident_ids"] = serde_json::json!(["legacy-incident"]);
+        let decoded: IncidentTopology = serde_json::from_value(legacy).unwrap();
+        assert_eq!(decoded.nodes[0].alert_id, "a");
         assert_eq!(stored["nodes"][0]["service_name"], "checkoutservice");
         assert!(stored["nodes"][0].get("display_name").is_none());
         assert!(topology.nodes[0].display_name.is_some());

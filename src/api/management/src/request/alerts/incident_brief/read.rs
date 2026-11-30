@@ -34,8 +34,8 @@ use config::{
             alert::Alert,
             change_events::CHANGE_EVENTS_STREAM,
             incidents::{
-                AlertKind, CorrelationReason, IncidentEventType, IncidentTopology,
-                affected_services,
+                AlertKind, CorrelationReason, IncidentEventType, IncidentTopology, LinkKind,
+                LinkState, affected_services,
             },
             what_changed::WhatChanged,
         },
@@ -49,7 +49,7 @@ use infra::{
     table::{
         alert_incidents,
         entity::{alert_incident_alerts::Model as Firing, alert_incidents::Model as Incident},
-        incident_events, oncall_responses, oncall_teams, rca_fence,
+        incident_events, incident_links, oncall_responses, oncall_teams, rca_fence,
     },
 };
 use openobserve_core::alerts::what_changed::{
@@ -65,9 +65,12 @@ use super::{
 };
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
-    request::security::{
-        self,
-        rca_scope::{self, RcaCaller},
+    request::{
+        alerts::incident_links::{recheck_link_endpoints, visible_link_incident},
+        security::{
+            self,
+            rca_scope::{self, RcaCaller},
+        },
     },
 };
 
@@ -170,8 +173,9 @@ pub(super) async fn brief(
     let body = cache_brief(plan, &access, viewer, seq, query)
         .await
         .map_err(MetaHttpResponse::internal_error)?;
-    let response = brief_response(&body, headers);
     infra::race_point!("incident_brief.before_response");
+    let related_active = related_active(org, id, viewer, headers, &access.caller).await?;
+    let response = brief_response(&body, related_active, headers)?;
     finish_read(&access, org, id, viewer, headers, response.status()).await?;
     Ok(response)
 }
@@ -218,8 +222,52 @@ async fn finish_read(
     Ok(())
 }
 
-fn brief_response(brief: &Brief, request: &HeaderMap) -> Response {
-    let etag = format!("\"{}\"", brief.computed_at);
+async fn related_active(
+    org: &str,
+    incident: &str,
+    viewer: &str,
+    headers: &HeaderMap,
+    caller: &RcaCaller,
+) -> Result<Vec<String>, Response> {
+    let mut related = Vec::new();
+    for link in incident_links::list_for(get_orm_client_rw().await, org, incident)
+        .await
+        .map_err(MetaHttpResponse::internal_error)?
+    {
+        if link.kind != LinkKind::Duplicate || link.state == LinkState::Dismissed {
+            continue;
+        }
+        let other = link.other_incident(incident);
+        if visible_link_incident(org, other, viewer, headers, caller)
+            .await?
+            .is_some_and(|row| {
+                matches!(row.status.as_str(), "open" | "acknowledged")
+                    && row.merged_into_id.is_none()
+            })
+        {
+            related.push(other.to_owned());
+        }
+    }
+    if !related.is_empty() {
+        let ids: Vec<_> = related.iter().map(String::as_str).collect();
+        let rechecked = recheck_link_endpoints(org, viewer, &ids).await?;
+        related.retain(|id| rechecked.contains(id));
+    }
+    Ok(related)
+}
+
+fn brief_response(
+    brief: &Brief,
+    related_active: Vec<String>,
+    request: &HeaderMap,
+) -> Result<Response, Response> {
+    let related = json!(related_active);
+    // Link changes do not advance the incident event sequence behind the brief cache.
+    let etag = if related_active.is_empty() {
+        format!("\"{}\"", brief.computed_at)
+    } else {
+        format!("\"{}-{}\"", brief.computed_at, canonical_sha256(&related))
+    };
     let matched = request
         .get_all(header::IF_NONE_MATCH)
         .iter()
@@ -230,7 +278,9 @@ fn brief_response(brief: &Brief, request: &HeaderMap) -> Response {
     let mut response = if matched {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
-        Json(brief).into_response()
+        let mut body = serde_json::to_value(brief).map_err(MetaHttpResponse::internal_error)?;
+        body["related_active"] = related;
+        Json(body).into_response()
     };
     if let Ok(value) = HeaderValue::from_str(&etag) {
         response.headers_mut().insert(header::ETAG, value);
@@ -243,7 +293,7 @@ fn brief_response(brief: &Brief, request: &HeaderMap) -> Response {
         header::VARY,
         HeaderValue::from_static("Authorization, Cookie"),
     );
-    response
+    Ok(response)
 }
 
 async fn prepare(incident: Incident, viewer: &str) -> anyhow::Result<BriefPlan> {

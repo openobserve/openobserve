@@ -140,6 +140,7 @@ const ASSISTANT_SCOPE: &[ScopeRoute] = &[
     v2(&[Param, Lit("alerts"), Param, Lit("groups")], GET),
     v2(&[Param, Lit("alerts"), Param, Lit("groups"), Lit("transitions")], GET),
     v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("brief")], GET),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("links")], GET),
     v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("contexts")], GET),
     v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("contexts"), Param], GET),
     v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("events")], GET),
@@ -1326,6 +1327,16 @@ mod tests {
             &Method::GET,
             "v2/acme/alerts/incidents/declare/contexts"
         ));
+    }
+
+    #[test]
+    fn assistant_scope_allows_links_reads_only() {
+        let links = "v2/acme/alerts/incidents/inc-1/links";
+        let link = "v2/acme/alerts/incidents/inc-1/links/link-1";
+        assert!(in_assistant_scope(&Method::GET, links));
+        assert!(!in_assistant_scope(&Method::POST, links));
+        assert!(!in_assistant_scope(&Method::PATCH, link));
+        assert!(!in_slack_action_scope(&Method::GET, links));
     }
 
     #[test]

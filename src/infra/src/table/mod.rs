@@ -71,6 +71,7 @@ pub mod incident_contexts;
 pub mod incident_declare_keys;
 pub mod incident_events;
 pub mod incident_integrations;
+pub mod incident_links;
 pub mod incident_membership;
 pub mod incident_recovery_checks;
 pub mod kv_store;

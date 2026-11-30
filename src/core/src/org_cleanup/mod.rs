@@ -1325,7 +1325,7 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
         autoresolve, autoresolve_corrections, autoresolve_run_connections, autoresolve_runs,
         autoresolve_steps, compactor_manual_jobs, distinct_values, external_alerts, gen_ai_agents,
         incident_contexts, incident_declare_keys, incident_events, incident_integrations,
-        incident_recovery_checks, llm_eval, llm_prompts, llm_secrets, oncall_teams,
+        incident_links, incident_recovery_checks, llm_eval, llm_prompts, llm_secrets, oncall_teams,
         online_eval_jobs, org_ai_toolsets, org_telephony, providers, query_history, ratelimit,
         rca_feedback, rca_runs, rca_steering, re_pattern, re_pattern_stream_map, rum_pa,
         score_configs, scorers, search_queue, slack_alert_messages, slo, slo_backfill_jobs,
@@ -1341,6 +1341,7 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     rca_feedback::delete_by_org(conn, org_id).await?;
     incident_recovery_checks::delete_by_org(conn, org_id).await?;
     incident_contexts::delete_by_org(conn, org_id).await?;
+    incident_links::delete_by_org(conn, org_id).await?;
     incident_declare_keys::delete_by_org(conn, org_id).await?;
     alert_incidents::delete_by_org(org_id)
         .await

@@ -270,6 +270,7 @@ all ListFleets
 all ListFolders
 all ListGenAiAgents
 all ListGroups
+ent ListIncidentLinks
 ent ListIncidentRcaFeedback
 all ListIncidentRcaRuns
 all ListIncidents

@@ -126,6 +126,9 @@ pub async fn separated_with<C: ConnectionTrait>(
     incident_id: &str,
     alert_id: &str,
 ) -> Result<bool, errors::Error> {
+    if super::incident_contexts::has_declared(conn, org_id, incident_id).await? {
+        return Ok(false);
+    }
     let Some(opener) = opener_with(conn, incident_id).await? else {
         return Ok(false);
     };

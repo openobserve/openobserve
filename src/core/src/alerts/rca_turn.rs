@@ -2334,8 +2334,18 @@ pub async fn turn_run_of(run: &RunRow) -> anyhow::Result<RcaTurnRun> {
         None
     };
     // A later turn's session already holds the bundle its first turn read.
-    let context =
-        super::rca_context::incident_context(&run.org_id, &incident_id, previous, None, None).await;
+    let principal = item
+        .trigger
+        .is_user_started()
+        .then_some(run.started_by.as_str());
+    let context = super::rca_context::incident_context(
+        &run.org_id,
+        &incident_id,
+        previous,
+        None,
+        super::rca_context::IncidentContextPrincipal::Run(principal),
+    )
+    .await;
     Ok(RcaTurnRun {
         org_id: run.org_id.clone(),
         run_id: run.run_id.clone(),
