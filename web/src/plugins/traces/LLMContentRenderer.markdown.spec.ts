@@ -129,6 +129,56 @@ describe.each([
     },
   ],
 ] as const)("%s Markdown behavior", (_name, renderMessage) => {
+  it("renders keyboard input and highlighted text as HTML", () => {
+    const message = renderMessage("Press <kbd>Ctrl</kbd> to <mark>highlight</mark>.");
+    expect(message.querySelector("kbd")?.textContent).toBe("Ctrl");
+    expect(message.querySelector("mark")?.textContent).toBe("highlight");
+    expect(message.textContent?.trim()).toBe("Press Ctrl to highlight.");
+  });
+
+  it.each([
+    ["abbr", '<abbr title="Hypertext Markup Language">HTML</abbr>'],
+    ["article", "<article>\n*literal*\n</article>\n\n**after**"],
+    ["aside", "<aside>\n*literal*\n</aside>\n\n**after**"],
+    ["big", "A <big>large</big> word"],
+    ["caption", "<table><caption>Names</caption><tr><td>Alice</td></tr></table>"],
+    ["center", "<center>\n*literal*\n</center>\n\n**after**"],
+    ["cite", "A <cite>reference</cite>"],
+    ["col", '<table><colgroup><col span="2"></colgroup><tr><td>Alice</td></tr></table>'],
+    ["colgroup", "<table><colgroup><col></colgroup><tr><td>Alice</td></tr></table>"],
+    ["dd", "<dl>\n<dt>Name</dt>\n<dd>Alice</dd>\n</dl>"],
+    ["details", "<details>\n<summary>More</summary>\n*literal*\n</details>\n\n**after**"],
+    ["dl", "<dl>\n<dt>Name</dt>\n<dd>Alice</dd>\n</dl>\n\n**after**"],
+    ["dt", "<dl>\n<dt>Name</dt>\n<dd>Alice</dd>\n</dl>"],
+    ["figcaption", "<figure>\n<figcaption>Alice</figcaption>\n</figure>"],
+    ["figure", "<figure>\n<figcaption>Alice</figcaption>\n*literal*\n</figure>\n\n**after**"],
+    ["font", '<font color="red">colored</font>'],
+    ["footer", "<footer>\n*literal*\n</footer>\n\n**after**"],
+    ["header", "<header>\n*literal*\n</header>\n\n**after**"],
+    ["ins", "An <ins>insertion</ins>"],
+    ["kbd", "Press <kbd>Enter</kbd>"],
+    ["main", "<main>\n*literal*\n</main>\n\n**after**"],
+    ["mark", "A <mark>highlight</mark>"],
+    ["nav", "<nav>\n*literal*\n</nav>\n\n**after**"],
+    ["q", '<q cite="https://example.com">A quote</q>'],
+    ["samp", "Output: <samp>done</samp>"],
+    ["section", "<section>\n*literal*\n</section>\n\n**after**"],
+    ["small", "A <small>note</small>"],
+    ["summary", "<details>\n<summary>More</summary>\n<p>Details</p>\n</details>"],
+    ["time", '<time datetime="2026-11-30">today</time>'],
+    ["tt", "A <tt>teletype</tt> word"],
+    ["u", "An <u>underline</u>"],
+    ["var", "Variable <var>x</var>"],
+    ["wbr", "first<wbr>second"],
+  ])("matches native supported HTML: %s", (tag, content) => {
+    const native = new Marked({ gfm: true, breaks: false });
+    const expected = document.createElement("div");
+    expected.innerHTML = DOMPurify.sanitize(native.parse(content) as string);
+    const message = renderMessage(content);
+    expect(message.querySelector(tag)).not.toBeNull();
+    expect(message.innerHTML).toBe(expected.innerHTML);
+  });
+
   it.each([
     ["table", "<table>\n<tr><td>Alice</td></tr>\n</table>"],
     ["div containing a paragraph", "<div>\n  <p>hi</p>\n</div>"],
@@ -213,15 +263,18 @@ describe.each([
     expect(message.querySelector("table")).toBeNull();
   });
 
-  it.each(["div", "pre", "code"])("preserves placeholders and entities inside %s", (tag) => {
-    const message = renderMessage(
-      `<${tag}>\n<EMAIL_ADDRESS> <span>${token}</span> <PERSON_1> &amp;\n</${tag}>`,
-    );
-    expect(message.querySelector(tag)?.textContent?.trim()).toBe(
-      `<EMAIL_ADDRESS> ${token} <PERSON_1> &`,
-    );
-    expect(message.querySelector("span")?.textContent).toBe(token);
-  });
+  it.each(["div", "pre", "code", "article", "details", "section", "kbd", "mark"])(
+    "preserves placeholders and entities inside %s",
+    (tag) => {
+      const message = renderMessage(
+        `<${tag}>\n<EMAIL_ADDRESS> <span>${token}</span> <PERSON_1> &amp;\n</${tag}>`,
+      );
+      expect(message.querySelector(tag)?.textContent?.trim()).toBe(
+        `<EMAIL_ADDRESS> ${token} <PERSON_1> &`,
+      );
+      expect(message.querySelector("span")?.textContent).toBe(token);
+    },
+  );
 
   it("preserves placeholders in raw HTML table cells", () => {
     const message = renderMessage(`<table>\n<tr><td>${token} <PERSON_1></td></tr>\n</table>`);
@@ -269,6 +322,16 @@ describe.each([
     const links = message.querySelectorAll("a");
     expect(links).toHaveLength(2);
     expect(Array.from(links, (link) => link.getAttribute("href"))).toEqual([null, null]);
+  });
+
+  it("sanitizes unsafe attributes and URLs on newly supported markup", () => {
+    const message = renderMessage(
+      '<details open ontoggle="alert(1)"><summary onclick="alert(2)">More</summary><kbd onmouseover="alert(3)">Ctrl</kbd><mark onclick="alert(4)">highlight</mark><q cite="javascript:alert(5)">quote</q><ins cite="javascript:alert(6)">added</ins><font color="red" onclick="alert(7)">red</font></details>',
+    );
+    expect(message.querySelectorAll("details, summary, kbd, mark, q, ins, font")).toHaveLength(7);
+    expect(message.querySelector("details")?.hasAttribute("open")).toBe(true);
+    expect(message.querySelector("font")?.getAttribute("color")).toBe("red");
+    expect(message.querySelector("[ontoggle], [onclick], [onmouseover], [cite]")).toBeNull();
   });
 
   it("keeps unsafe element tags as text outside and inside raw HTML", () => {
