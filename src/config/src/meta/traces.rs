@@ -126,6 +126,14 @@ pub const GEN_AI_UDS_KEEP_FIELDS: &[&str] = &[
     "session_id",
     "llm_session_id",
     "llm_user_id",
+    // skill and MCP usage (Insights reads them at query time; not provisioned)
+    "gen_ai_skill_name",
+    "gen_ai_skill_resource_name",
+    "gen_ai_skill_source_uri",
+    "mcp_method_name",
+    "server_address",
+    "server_port",
+    "error_type",
     // legacy llm_* schema reads
     "llm_usage_tokens_input",
     "llm_usage_tokens_output",
@@ -514,6 +522,26 @@ mod tests {
         }
         for name in ["session_id", "gen_ai_conversation_id", "llm_session_id"] {
             assert!(keep.contains(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn uds_keep_list_keeps_skill_and_mcp_columns() {
+        let keep: HashSet<&str> = GEN_AI_UDS_KEEP_FIELDS.iter().copied().collect();
+        for name in [
+            "gen_ai_skill_name",
+            "gen_ai_skill_resource_name",
+            "gen_ai_skill_source_uri",
+            "mcp_method_name",
+            "server_address",
+            "server_port",
+            "error_type",
+        ] {
+            assert!(keep.contains(name), "{name}");
+            assert!(
+                GEN_AI_SCHEMA_FIELDS.iter().all(|f| f.name() != name),
+                "{name} must not be provisioned"
+            );
         }
     }
 }

@@ -73,6 +73,10 @@ export interface TraceListSelection {
   startedTo?: number;
   /** The panel read LLM spans only: a trace is matched, dated and failed by its LLM spans. */
   llmSpans?: boolean;
+  /** A span predicate that selects the traces (a Skills & MCP row); replaces the series. */
+  spanSql?: string;
+  /** For a usage row, the failure rule of the matched span, rather than the status of the whole trace. */
+  spanErrorSql?: string;
 }
 
 export const TRACE_LIST_LIMIT = 50;
@@ -102,9 +106,12 @@ export function traceListSql(
 ): string {
   const { having } = traceListFilter(sel);
   // The row's status follows the panel's rule, so a trace listed as OK is not shown as failed.
-  const errorSpans = sel.llmSpans
-    ? `sum(CASE WHEN ${LLM_SPAN_FILTER} AND span_status = 'ERROR' THEN 1 ELSE 0 END)`
-    : TRACE_ERROR_SPANS_SQL;
+  const errorSpans =
+    sel.spanSql && sel.spanErrorSql
+      ? `sum(CASE WHEN (${sel.spanSql}) AND (${sel.spanErrorSql}) THEN 1 ELSE 0 END)`
+      : sel.llmSpans
+        ? `sum(CASE WHEN ${LLM_SPAN_FILTER} AND span_status = 'ERROR' THEN 1 ELSE 0 END)`
+        : TRACE_ERROR_SPANS_SQL;
   const where = traceIds
     ? whereScope(scope, `trace_id IN (${traceIds.map(sqlLiteral).join(", ")})`)
     : scope
@@ -206,9 +213,10 @@ function traceListFilter(sel: TraceListSelection): {
 } {
   const having: string[] = [];
   const series =
-    sel.seriesSql && sel.seriesValue !== undefined
+    sel.spanSql ??
+    (sel.seriesSql && sel.seriesValue !== undefined
       ? `${sel.seriesSql} = ${sqlLiteral(sel.seriesValue)}`
-      : "";
+      : "");
   // The spans the panel counted: those of the series, kept to LLM spans where it read only those.
   const spans = [series, sel.llmSpans ? LLM_SPAN_FILTER : ""].filter(Boolean).join(" AND ");
   const anySpan = (predicate: string) => `max(CASE WHEN ${predicate} THEN 1 ELSE 0 END)`;

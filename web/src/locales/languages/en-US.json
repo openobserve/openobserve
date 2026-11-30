@@ -33355,6 +33355,56 @@
     "previousScore": "Previous score",
     "nextScore": "Next score"
   },
+  "llmSkillMcpUsage": {
+    "title": "Skills & MCP",
+    "sortLabel": "Usage ranking",
+    "dimensionLabel": "Usage type",
+    "dims": {
+      "skill": "Skills",
+      "mcpServer": "MCP servers",
+      "mcpTool": "MCP tools"
+    },
+    "sorts": {
+      "calls": "Most called",
+      "tokens": "Most tokens"
+    },
+    "columns": {
+      "skill": "Skill",
+      "server": "Server",
+      "tool": "Tool",
+      "calls": "Calls",
+      "failed": "Failed",
+      "reads": "Resource reads",
+      "traces": "Traces",
+      "tokensSkill": "Tokens in traces that loaded it",
+      "tokensMcp": "Tokens in traces that called it"
+    },
+    "notReported": "not reported",
+    "sources": "{n} sources",
+    "unset": "No span in this stream sets `{attribute}`.",
+    "emptySkill": "No skill was loaded in this window.",
+    "emptyMcp": "No MCP tool was called in this window.",
+    "loadFailed": "Could not load skill and MCP usage",
+    "incomplete": "Usage results are incomplete. Shorten the time range or narrow the scope and try again.",
+    "tokensAtLeast": "≥ {tokens}",
+    "coverage": {
+      "skillSpans": "{spans} of {tools} tool spans name a skill",
+      "skillTraces": "{traces} of {total} traces loaded one",
+      "mcpSpans": "{spans} of {tools} tool spans are MCP tool calls",
+      "mcpTraces": "{traces} of {total} traces called one",
+      "tokens": "{tokens} of {all} tokens are in those traces",
+      "noTokensRows": "none of those traces reported token usage",
+      "noTokensWindow": "no trace in this window reported token usage"
+    },
+    "skillOther": "{n} spans name a skill but are neither a load nor a resource read; they are not counted.",
+    "overlap": "Rows overlap: a trace that used several is counted in each, so rows do not add up to these totals.",
+    "more": "Top {n} shown",
+    "drill": {
+      "skill": "Skill {skill}",
+      "mcpServer": "MCP server {server}",
+      "mcpTool": "MCP tool {tool} on {server}"
+    }
+  },
   "llmInsightsDrill": {
     "all": "All",
     "searchPlaceholder": "Filter by span field, e.g. user_id = 'u_1'",
