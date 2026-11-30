@@ -44,14 +44,16 @@ use o2_enterprise::enterprise::{
     ai::{
         chat::{
             batcher::DurableEvent,
-            registry::{self, CancelReason, FeedItem, FeedRecv, TurnFeed, TurnRefusal},
+            registry::{self, CancelReason, FeedItem, FeedRecv, TurnFeed},
         },
         client::{GENERATE_QUERY_AGENT_TYPE, get_agent_client},
     },
     common::config::get_config as get_o2_config,
 };
 use openobserve_core::ai_chat::{
-    admission::{AdmitError, TURN_LIMIT, is_uuid, normalize_uuid, prompt_title, resolve_owner},
+    admission::{
+        AdmitError, TURN_LIMIT, TurnLimited, is_uuid, normalize_uuid, prompt_title, resolve_owner,
+    },
     projection::{DeleteRequest, delete_confirmation_requests},
 };
 use serde::{Deserialize, Serialize};
@@ -962,7 +964,11 @@ pub(super) fn user_email(req: &axum::extract::Request) -> Option<String> {
 }
 
 /// A 429 typed by its cap, whose reason stays `turn_limit` in the legacy `error_code` (E2E #5).
-pub(super) fn turn_limit_response(refusal: TurnRefusal) -> Response {
+pub(super) fn turn_limit_response(limited: TurnLimited) -> Response {
+    let TurnLimited {
+        refusal,
+        waiting_approvals,
+    } = limited;
     let code = match refusal.scope {
         "user" => AiErrorCode::RunLimitMember,
         "org" => AiErrorCode::RunLimitOrg,
@@ -976,11 +982,14 @@ pub(super) fn turn_limit_response(refusal: TurnRefusal) -> Response {
     } else {
         "Too many AI responses are running at once; please wait for one to finish"
     };
-    let body = AiErrorEnvelope::new(code, message)
+    let mut body = AiErrorEnvelope::new(code, message)
         .legacy_code(TURN_LIMIT)
         .with("scope", refusal.scope)
         .with("limit", refusal.limit)
         .with("active", refusal.active);
+    if waiting_approvals > 0 {
+        body = body.with("waiting_approvals", waiting_approvals);
+    }
     match refusal.retry_after_ms {
         Some(wait) if admission => body
             .with("retry_after_ms", wait)
@@ -3002,7 +3011,7 @@ mod tests {
             ("org", "run_limit_org"),
             ("node", "turn_limit"),
         ] {
-            let resp = admit_error_response(AdmitError::TurnLimit(refusal(scope, None)));
+            let resp = admit_error_response(AdmitError::TurnLimit(refusal(scope, None).into()));
             assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
             let body = body_of(resp).await;
             assert_eq!(body["code"], code);
@@ -3056,7 +3065,16 @@ mod tests {
 
     #[tokio::test]
     async fn a_run_limit_says_how_full_it_is_and_only_a_shared_cap_says_when_to_retry() {
-        let body = body_of(turn_limit_response(refusal("user", None))).await;
+        let body = body_of(turn_limit_response(refusal("user", None).into())).await;
+        assert!(body.get("waiting_approvals").is_none());
+        let waiting = TurnLimited {
+            refusal: refusal("user", None),
+            waiting_approvals: 2,
+        };
+        assert_eq!(
+            body_of(turn_limit_response(waiting)).await["waiting_approvals"],
+            2
+        );
         assert_eq!(body["code"], "run_limit_member");
         assert_eq!(
             (body["limit"].as_u64(), body["active"].as_u64()),
@@ -3065,15 +3083,15 @@ mod tests {
         assert!(body.get("retry_after_ms").is_none());
         assert_eq!(body["retryable"], true);
 
-        let body = body_of(turn_limit_response(refusal("org", Some(15_000)))).await;
+        let body = body_of(turn_limit_response(refusal("org", Some(15_000)).into())).await;
         assert_eq!(body["code"], "run_limit_org");
         assert_eq!(body["retry_after_ms"], 15_000);
 
-        let body = body_of(turn_limit_response(refusal("node", Some(15_000)))).await;
+        let body = body_of(turn_limit_response(refusal("node", Some(15_000)).into())).await;
         assert_eq!(body["code"], "turn_limit");
         assert_eq!(body["scope"], "node");
 
-        let busy = turn_limit_response(refusal("admission", Some(1_000)));
+        let busy = turn_limit_response(refusal("admission", Some(1_000)).into());
         assert_eq!(busy.status(), StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(busy.headers()["retry-after"], "1");
         let body = body_of(busy).await;
@@ -3319,8 +3337,11 @@ mod tests {
         assert_eq!(row["branched_from"], source);
     }
 
-    fn refusal(scope: &'static str, retry_after_ms: Option<u64>) -> TurnRefusal {
-        TurnRefusal {
+    fn refusal(
+        scope: &'static str,
+        retry_after_ms: Option<u64>,
+    ) -> o2_enterprise::enterprise::ai::chat::registry::TurnRefusal {
+        o2_enterprise::enterprise::ai::chat::registry::TurnRefusal {
             scope,
             limit: 3,
             active: 3,

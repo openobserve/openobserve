@@ -36680,7 +36680,8 @@
       },
       "run_limit_member": {
         "action": "Xem các cuộc trò chuyện đang chạy",
-        "title": "{n} cuộc trò chuyện đang chạy hoặc đang chờ bạn. Tin nhắn của bạn chưa được gửi."
+        "title": "{n} cuộc trò chuyện đang chạy hoặc đang chờ bạn. Tin nhắn của bạn chưa được gửi.",
+        "titleWaiting": "Phê duyệt đang chờ bạn: {n}. Hãy phê duyệt hoặc từ chối một mục để tiếp tục."
       },
       "run_limit_org": {
         "action": "Thử lại",

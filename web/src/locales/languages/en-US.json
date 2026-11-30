@@ -36679,7 +36679,8 @@
       },
       "run_limit_member": {
         "action": "Show running chats",
-        "title": "{n} chats are running or waiting for you. Your message wasn't sent."
+        "title": "{n} chats are running or waiting for you. Your message wasn't sent.",
+        "titleWaiting": "Approvals waiting for you: {n}. Approve or deny one to continue."
       },
       "run_limit_org": {
         "action": "Retry",

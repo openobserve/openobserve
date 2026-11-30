@@ -36680,7 +36680,8 @@
       },
       "run_limit_member": {
         "action": "Pokaż trwające czaty",
-        "title": "{n} czatów jest w toku lub oczekuje na Ciebie. Wiadomość nie została wysłana."
+        "title": "{n} czatów jest w toku lub oczekuje na Ciebie. Wiadomość nie została wysłana.",
+        "titleWaiting": "Oczekujące zatwierdzenia: {n}. Zatwierdź lub odrzuć jedno, aby kontynuować."
       },
       "run_limit_org": {
         "action": "Ponów",

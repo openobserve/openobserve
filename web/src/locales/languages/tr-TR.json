@@ -36680,7 +36680,8 @@
       },
       "run_limit_member": {
         "action": "Çalışan sohbetleri göster",
-        "title": "{n} sohbet çalışıyor veya sizi bekliyor. Mesajınız gönderilmedi."
+        "title": "{n} sohbet çalışıyor veya sizi bekliyor. Mesajınız gönderilmedi.",
+        "titleWaiting": "Onayınızı bekleyenler: {n}. Devam etmek için birini onaylayın veya reddedin."
       },
       "run_limit_org": {
         "action": "Yeniden dene",

@@ -124,6 +124,11 @@ describe("viewFor and chatRef", () => {
     expect(viewFor(gate, admin)).toBe(view);
   });
 
+  it("opens a read-only role's own chat in the shell, and only a chat", () => {
+    expect(viewFor("no_permission", false, true)).toBe("shell");
+    expect(viewFor("off_for_org", false, true)).toBe("gate");
+  });
+
   it("reads a session id or a local chat id from the route", () => {
     expect(chatRef(SID)).toEqual({ sid: SID });
     expect(chatRef("1723456789012")).toEqual({ chatId: 1723456789012 });

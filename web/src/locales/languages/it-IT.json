@@ -36680,7 +36680,8 @@
       },
       "run_limit_member": {
         "action": "Mostra chat in esecuzione",
-        "title": "{n} chat sono in esecuzione o in attesa di te. Il tuo messaggio non è stato inviato."
+        "title": "{n} chat sono in esecuzione o in attesa di te. Il tuo messaggio non è stato inviato.",
+        "titleWaiting": "Approvazioni in attesa: {n}. Approvane o rifiutane una per continuare."
       },
       "run_limit_org": {
         "action": "Riprova",

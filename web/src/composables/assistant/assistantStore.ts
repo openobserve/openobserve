@@ -1517,7 +1517,10 @@ function createLifecycleSlice(core: StoreCore, openSession: AssistantStoreApi["o
   };
 
   const updateReady = () => {
-    const ready = !!state.userOrgKey && !INERT_GATES.has(state.capability.gate);
+    const { gate, canReadHistory } = state.capability;
+    // A role that may only read its chats still opens them; it gets no composer.
+    const readsHistory = gate === "no_permission" && canReadHistory === true;
+    const ready = !!state.userOrgKey && (!INERT_GATES.has(gate) || readsHistory);
     state.ready = ready;
     if (!ready || !state.userOrgKey) return;
     restoreTab(state.userOrgKey);
