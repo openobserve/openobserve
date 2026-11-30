@@ -32441,6 +32441,8 @@
       "loadFailed": "Kan gebruikers niet laden",
       "noStream": "Nog geen LLM-traces",
       "noStreamHint": "Stuur traces vanuit een LLM-app naar deze organisatie om de gebruikers hier te zien.",
+      "noLlmSpans": "Geen LLM-spans in {stream} in dit tijdsbereik",
+      "noLlmSpansHint": "Kies een langer tijdsbereik of een andere stream om de gebruikers te zien.",
       "sessionsNoTenant": "Sessies heeft geen tenantfilter: alle sessies van deze gebruiker worden getoond."
     }
   },

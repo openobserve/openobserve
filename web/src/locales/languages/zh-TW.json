@@ -32436,6 +32436,8 @@
       "loadFailed": "無法載入使用者",
       "noStream": "尚無 LLM 追蹤",
       "noStreamHint": "將 LLM 應用程式的追蹤傳送至這個組織，即可在此查看其使用者。",
+      "noLlmSpans": "此時間範圍內 {stream} 中沒有 LLM Span",
+      "noLlmSpansHint": "選擇更長的時間範圍或其他串流以查看其使用者。",
       "sessionsNoTenant": "工作階段沒有租用戶篩選條件：會列出此使用者的所有工作階段。"
     }
   },

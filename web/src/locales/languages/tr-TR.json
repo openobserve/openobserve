@@ -32441,6 +32441,8 @@
       "loadFailed": "Kullanıcılar yüklenemedi",
       "noStream": "Henüz LLM izi yok",
       "noStreamHint": "Kullanıcılarını burada görmek için bir LLM uygulamasından bu kuruluşa izler gönderin.",
+      "noLlmSpans": "Bu zaman aralığında {stream} içinde LLM span'i yok",
+      "noLlmSpansHint": "Kullanıcılarını görmek için daha uzun bir zaman aralığı veya başka bir akış seçin.",
       "sessionsNoTenant": "Oturumlar için kiracı filtresi yok: bu kullanıcının tüm oturumlarını listeler."
     }
   },

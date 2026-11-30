@@ -32441,6 +32441,8 @@
       "loadFailed": "Nie udało się wczytać użytkowników",
       "noStream": "Brak jeszcze trace LLM",
       "noStreamHint": "Wyślij trace z aplikacji LLM do tej organizacji, aby zobaczyć tutaj jej użytkowników.",
+      "noLlmSpans": "Brak spanów LLM w {stream} w tym zakresie czasu",
+      "noLlmSpansHint": "Wybierz dłuższy zakres czasu lub inny strumień, aby zobaczyć jego użytkowników.",
       "sessionsNoTenant": "Widok Sesje nie ma filtra klienta: wyświetla wszystkie sesje tego użytkownika."
     }
   },

@@ -19,6 +19,7 @@ import { TRACE_ERRORED_SQL } from "./llmTraceOutcome";
 import {
   agentFallbackUsage,
   agentParentsJoin,
+  LLM_SPAN_FILTER,
   llmCallUsageSum,
   MODEL_SERIES_SQL,
   topLevelAgentUsage,
@@ -195,6 +196,11 @@ export function toAttributionRows(
   };
 }
 
+/** One row when the window holds an LLM span; the scan stops at the first one. */
+export const llmSpanProbeSql = (stream: string) =>
+  `SELECT 1 AS found FROM ${quoteStream(stream)} WHERE ${LLM_SPAN_FILTER} LIMIT 1`;
+
+/** Users of traces that hold an LLM span, so a mixed stream's plain HTTP users stay out. */
 export function usersSql(
   stream: string,
   opts: {
@@ -222,7 +228,7 @@ export function usersSql(
     `${unpricedTokensSum(!!opts.hasCostStatus)} AS unpriced, ` +
     `${TRACE_ERRORED_SQL} AS failed, MAX(_timestamp) AS last_ts ` +
     `FROM ${quoteStream(stream)}${agentParentsJoin(stream, opts.hasParentSpan)}${where(opts.scope)} ` +
-    `GROUP BY trace_id) ` +
+    `GROUP BY trace_id HAVING COUNT(*) FILTER (WHERE ${LLM_SPAN_FILTER}) > 0) ` +
     `WHERE ${filters.join(" AND ")} GROUP BY user_id ORDER BY cost DESC LIMIT ${USERS_LIMIT}`
   );
 }

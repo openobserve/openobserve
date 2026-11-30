@@ -70,13 +70,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <div
         v-if="noStream"
-        class="text-compact text-text-secondary flex flex-1 flex-col items-center justify-center gap-1"
+        class="flex min-h-0 flex-1 items-center justify-center"
         data-test="ai-users-no-stream"
       >
-        <span class="text-text-heading font-semibold">{{
-          t("llmAttribution.users.noStream")
-        }}</span>
-        <span>{{ t("llmAttribution.users.noStreamHint") }}</span>
+        <OEmptyState
+          size="block"
+          illustration="constellation"
+          :title="t('llmAttribution.users.noStream')"
+          :description="t('llmAttribution.users.noStreamHint')"
+        />
+      </div>
+      <div
+        v-else-if="emptyStream"
+        class="flex min-h-0 flex-1 items-center justify-center"
+        data-test="ai-users-no-llm-spans"
+      >
+        <OEmptyState
+          size="block"
+          illustration="constellation"
+          :title="t('llmAttribution.users.noLlmSpans', { stream: emptyStream })"
+          :description="t('llmAttribution.users.noLlmSpansHint')"
+        />
       </div>
       <template v-else>
         <OTable
@@ -149,11 +163,17 @@ import { COL, type OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { useAiDateController } from "@/enterprise/composables/useAiDateController";
 import { useLlmPageScope } from "@/enterprise/composables/useLlmPageScope";
 import useStreams from "@/composables/useStreams";
 import { useLLMStreamQuery } from "@/plugins/traces/composables/useLLMStreamQuery";
-import { ATTRIBUTION_COLUMNS, USERS_LIMIT, usersSql } from "@/plugins/traces/llmAttribution";
+import {
+  ATTRIBUTION_COLUMNS,
+  llmSpanProbeSql,
+  USERS_LIMIT,
+  usersSql,
+} from "@/plugins/traces/llmAttribution";
 import { PARENT_SPAN_FIELD } from "@/plugins/traces/config/llmInsightsPanels";
 import LLMCostCell from "@/plugins/traces/LLMCostCell.vue";
 import { formatCost, formatTokens } from "@/utils/llmUtils";
@@ -202,6 +222,8 @@ let seq = 0;
 
 // The org has no LLM trace stream at all: nothing to instrument with user.id yet.
 const noStream = computed(() => ready.value && !availableStreams.value.length);
+// The picked LLM stream, once its window turns out to hold no LLM span.
+const emptyStream = ref("");
 
 // Only unnarrowed loads refresh this, so picking one tenant keeps the others on offer.
 const knownTenants = ref<string[]>([]);
@@ -275,20 +297,49 @@ const columns: OTableColumnDef[] = [
   { id: "actions", header: raw(""), isAction: true, size: 110, meta: { align: "right" } },
 ];
 
+// One probe per stream and window: a filter change reuses it, a refresh or a new range asks again.
+let probe: { key: string; found: Promise<boolean> } | null = null;
+function hasLlmSpans(name: string, startTime: number, endTime: number): Promise<boolean> {
+  const key = `${name}|${startTime}|${endTime}`;
+  if (probe?.key !== key) {
+    const found = executeQuery(llmSpanProbeSql(name), startTime, endTime).then(
+      (hits) => hits.length > 0,
+    );
+    probe = { key, found };
+    // A failed probe is no answer: the next load asks again.
+    found.catch(() => {
+      if (probe?.found === found) probe = null;
+    });
+  }
+  return probe.found;
+}
+
 async function reload() {
   const { startTime, endTime } = timeRange.value;
-  if (!stream.value) {
+  const name = stream.value;
+  if (!name) {
     rows.value = [];
     return;
   }
   const mine = ++seq;
   loading.value = true;
   failed.value = false;
+  emptyStream.value = "";
   try {
-    const schema = await getStream(stream.value, "traces", true).catch(() => null);
+    // A failed schema read fails the load: an empty column set would read as "no LLM spans".
+    const schema = await getStream(name, "traces", true);
     const names = new Set((schema?.schema ?? []).map((f: any) => f.name));
+    // Without LLM spans there are no LLM users to list: skip the trace scan.
+    const hasSpans =
+      names.has("gen_ai_operation_name") && (await hasLlmSpans(name, startTime, endTime));
+    if (mine !== seq) return;
+    if (!hasSpans) {
+      rows.value = [];
+      emptyStream.value = name;
+      return;
+    }
     if (!names.has(ATTRIBUTION_COLUMNS.user)) {
-      if (mine === seq) rows.value = [];
+      rows.value = [];
       return;
     }
     hasTenant.value = names.has(ATTRIBUTION_COLUMNS.tenant);
@@ -326,6 +377,7 @@ async function reload() {
 /** Filter watchers stay quiet while the scope settles, so one load runs one users query. */
 async function loadAll() {
   ready.value = false;
+  probe = null;
   const { startTime, endTime } = timeRange.value;
   await loadScope(startTime, endTime);
   const urlAgent = queryString(route.query.agent);
