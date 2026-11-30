@@ -68,12 +68,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             <span :title="utc(declaredAt ?? incident.created_at)">{{ identity }}</span>
           </OTruncatedText>
-          <OTag
-            v-if="respondLayout?.headerChip"
-            variant="warning-outline"
-            size="sm"
-            :label="formatMessage(respondLayout.headerChip.label)"
-          />
+          <span v-if="incident && respondLayout?.headerChip" class="ms-1.5 shrink-0">
+            <DuplicateChip
+              :org="incident.org_id"
+              :incident-id="incident.id"
+              :ids="respondLayout.headerChip.ids"
+              @dismissed="emit('duplicate-dismissed')"
+            />
+          </span>
         </span>
       </template>
       <template v-if="!phone" #subtitle>
@@ -350,6 +352,7 @@ import type {
   RespondMessage,
   RespondStatusLine,
 } from "@/utils/incidents/respondRules.types";
+import DuplicateChip from "./header/DuplicateChip.vue";
 import { formatIncidentElapsed } from "./useIncidentPoll";
 
 const props = defineProps<{
@@ -378,6 +381,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   rename: [title: string];
   "change-severity": [severity: Incident["severity"]];
+  "duplicate-dismissed": [];
   retry: [];
   respond: [];
   "show-all": [];

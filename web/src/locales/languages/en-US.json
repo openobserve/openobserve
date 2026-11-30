@@ -12996,6 +12996,10 @@
           "findingsAnnouncement": "{findings} Show",
           "show": "Show",
           "duplicate": "Possible duplicate: {id}",
+          "openDuplicate": "Open {id}",
+          "keepDuplicateSeparate": "Keep separate",
+          "keepDuplicateSeparateFrom": "Keep {id} separate",
+          "keepDuplicateSeparateError": "Could not keep the incidents separate",
           "retractConsequence": "Remove record only",
           "why": {
             "noChanges": "No changes 2h before errors began",

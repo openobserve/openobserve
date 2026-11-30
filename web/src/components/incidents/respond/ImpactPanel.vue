@@ -240,6 +240,8 @@ const chart = computed<EChartsOption>(() => {
   const last = series.at(-1)?.[0];
   const marks = [];
   const onset = props.brief?.onset?.at;
+  const onsetOnLeft =
+    onset !== undefined && first !== undefined && last !== undefined && onset < (first + last) / 2;
   if (onset !== undefined) marks.push({ at: onset, label: "began" as const });
   for (const event of props.events ?? []) {
     if (event.type === "FixApplied")
@@ -304,9 +306,9 @@ const chart = computed<EChartsOption>(() => {
                 label: {
                   position: label === "began" ? ("end" as const) : ("insideEndTop" as const),
                   ...(label === "began" && {
-                    align: "right" as const,
+                    align: onsetOnLeft ? ("left" as const) : ("right" as const),
                     distance: 5,
-                    padding: [0, 4, 0, 0],
+                    padding: onsetOnLeft ? [0, 0, 0, 4] : [0, 4, 0, 0],
                   }),
                   formatter: t(`alerts.incidents.v2.respond.impact.${label}`, {
                     time: respondTime(at, props.timezone),

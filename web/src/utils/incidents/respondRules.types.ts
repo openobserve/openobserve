@@ -164,7 +164,7 @@ export interface RespondLayout {
   phase: RespondPhase;
   impactLens: "errors" | "traffic" | "dependency";
   timelineFilter: "all" | "human";
-  headerChip?: { ids: readonly string[]; label: RespondMessage };
+  headerChip?: { ids: readonly string[] };
   statusLine?: RespondStatusLine;
   recoveryNotice?: RespondStatusLine;
   staleInFreshnessSlot: boolean;

@@ -132,6 +132,13 @@ export const incidentBriefQuery = (org: string, id: string) =>
     staleTime: LIVE_STALE_TIME,
   });
 
+export const incidentLinksQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: incidentKeys.links(org, id),
+    queryFn: async ({ signal }) => (await incidents.listLinks(org, id, signal)).data,
+    staleTime: LIVE_STALE_TIME,
+  });
+
 export const incidentContextsQuery = (org: string, id: string) =>
   queryOptions({
     queryKey: incidentKeys.contexts(org, id),
@@ -151,6 +158,38 @@ export const incidentRecoveryChecksQuery = (org: string, id: string) =>
   });
 
 // ── Writes ──────────────────────────────────────────────────────────────────
+
+export const dismissDuplicateIncidentMutation = (org: string, id: string) =>
+  mutationOptions({
+    mutationFn: async (duplicateId: string, { client }) => {
+      const links = await client.fetchQuery(incidentLinksQuery(org, id));
+      const link = links.find(
+        (row) =>
+          row.kind === "duplicate" &&
+          (row.state === "suggested" || row.state === "confirmed") &&
+          ((row.incident_id === id && row.related_incident_id === duplicateId) ||
+            (row.related_incident_id === id && row.incident_id === duplicateId)),
+      );
+      if (!link) throw new Error("Duplicate incident link not found");
+
+      const { data } = await incidents.updateLink(org, id, link.id, { state: "dismissed" });
+      const queryKey = incidentKeys.brief(org, id);
+      // A brief read started before the PATCH could restore the dismissed id.
+      await client.cancelQueries({ queryKey, exact: true });
+      client.setQueryData<ConditionalRead<IncidentBrief>>(queryKey, (cached) => {
+        if (!cached?.body.related_active?.includes(duplicateId)) return cached;
+        const related_active = cached.body.related_active.filter((other) => other !== duplicateId);
+        return { body: { ...cached.body, related_active } };
+      });
+      void client.invalidateQueries({ queryKey: incidentKeys.brief(org, duplicateId), exact: true });
+      void client.invalidateQueries({ queryKey: incidentKeys.links(org, duplicateId), exact: true });
+      return data;
+    },
+    meta: {
+      invalidates: [incidentKeys.brief(org, id), incidentKeys.links(org, id)],
+      silentError: true,
+    },
+  });
 
 export const declareIncidentMutation = (org: string) =>
   mutationOptions({

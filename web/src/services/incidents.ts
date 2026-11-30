@@ -107,6 +107,7 @@ export interface IncidentBrief {
     truncated: boolean;
   };
   declared_no_alert?: boolean;
+  related_active?: string[];
   owner?: { lead?: string; comms?: string };
   responders?: {
     responder?: string;
@@ -115,6 +116,23 @@ export interface IncidentBrief {
     team_name?: string;
     ack_state: "triggered" | "triaged" | "acknowledged" | "resolved";
   }[];
+}
+
+export interface IncidentLink {
+  id: string;
+  org_id: string;
+  incident_id: string;
+  related_incident_id: string;
+  kind: "similar" | "recurrence" | "duplicate" | "merged_into" | "split_from" | "related";
+  score: number | null;
+  reasons: string[];
+  merge_record: Record<string, unknown> | null;
+  source: "auto" | "human";
+  state: "suggested" | "confirmed" | "dismissed" | "undone";
+  created_by: string;
+  created_at: number;
+  updated_at: number;
+  deleted_at: number | null;
 }
 
 export type IncidentImpactSource =
@@ -816,7 +834,6 @@ export interface ResumeRcaResponse {
 export interface IncidentTopology {
   nodes: AlertNode[];
   edges: AlertEdge[];
-  related_incident_ids: string[];
 }
 
 export interface AlertNode {
@@ -1398,6 +1415,22 @@ const incidents = {
       headers: etag ? { "If-None-Match": etag } : undefined,
       validateStatus: validateConditionalRead,
       signal,
+    }),
+
+  listLinks: (org: string, id: string, signal?: AbortSignal) =>
+    http().get<IncidentLink[]>(`/api/v2/${org}/alerts/incidents/${id}/links`, {
+      signal,
+      skipAccessToast: true,
+    }),
+
+  updateLink: (
+    org: string,
+    id: string,
+    linkId: string,
+    body: { state: "confirmed" | "dismissed" },
+  ) =>
+    http().patch<IncidentLink>(`/api/v2/${org}/alerts/incidents/${id}/links/${linkId}`, body, {
+      skipAccessToast: true,
     }),
 
   getContexts: (org: string, id: string) =>

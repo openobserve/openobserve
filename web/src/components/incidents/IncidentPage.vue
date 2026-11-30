@@ -48,6 +48,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :can-reset="showAll || Object.keys(layout).length > 0"
         @rename="rename"
         @change-severity="changeSeverity"
+        @duplicate-dismissed="refreshDuplicateChip"
         @retry="retry"
         @take-over="takeOwnership?.takeOver()"
         @take-ownership="takeOwnership?.takeOwnership()"
@@ -99,6 +100,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @take-over="takeOwnership?.takeOver()"
           @saved="refreshOwnership"
         />
+        <template v-if="duplicateIds.length" #duplicates>
+          <span class="inline-flex max-w-full" data-respond-duplicates>
+            <DuplicateChip
+              :org="org"
+              :incident-id="id"
+              :ids="duplicateIds"
+              @dismissed="refreshDuplicateChip"
+            />
+          </span>
+        </template>
       </IncidentPhoneSummary>
 
       <div v-if="detail.isError.value && !incident" class="flex items-center gap-2 p-4">
@@ -467,6 +478,7 @@ import {
   eventText,
   firstFiring,
   impactSummary,
+  respondDuplicates,
   respondRunbook,
   respondTime,
   respondWireGaps,
@@ -474,6 +486,7 @@ import {
 } from "@/utils/incidents/respondAdapter";
 import { causeState, causeLabel } from "@/utils/incidents/respondCause";
 import IncidentPageHeader from "./IncidentPageHeader.vue";
+import DuplicateChip from "./header/DuplicateChip.vue";
 import OwnerBlock from "./header/OwnerBlock.vue";
 import TakeOwnershipButton from "./header/TakeOwnershipButton.vue";
 import IncidentRespondPanel from "./IncidentRespondPanel.vue";
@@ -1214,6 +1227,7 @@ const target = computed(() => {
             : row.at_us > openedAt,
         ).length,
         declaredNoAlert: facts?.declared_no_alert,
+        possibleDuplicates: respondDuplicates(facts),
         trafficRatio: respondWireGaps.trafficRatio,
         topEdgeErrorShare: respondWireGaps.topEdgeErrorShare,
         topEdgeName: respondWireGaps.topEdgeName,
@@ -1287,6 +1301,11 @@ const initialDataReady = computed(() => Boolean(incident.value && brief.data.val
 const { applied, canCopy, pendingCount, pendingIdentity, show } = useDeferredLayout(target, main, {
   initialDataReady,
 });
+const duplicateIds = computed(() => applied.value?.headerChip?.ids ?? []);
+function refreshDuplicateChip() {
+  show(["headerChip"]);
+  void briefPoll.refresh();
+}
 const causeCard = computed(() => applied.value?.causeCard);
 const causeBadge = computed(() => {
   const card = causeCard.value;

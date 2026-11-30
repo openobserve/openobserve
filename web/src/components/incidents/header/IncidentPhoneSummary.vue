@@ -1,6 +1,6 @@
 <template>
   <section
-    class="border-border-subtle bg-surface-base grid gap-2 border-b px-3 py-2"
+    class="border-border-subtle bg-surface-base @container/phone-summary grid gap-2 border-b px-3 py-2"
     data-test="incident-phone-summary"
   >
     <h2 class="text-text-heading text-base! font-semibold! wrap-anywhere">
@@ -24,6 +24,7 @@
         </template>
         <slot />
       </OPopover>
+      <slot name="duplicates" />
     </div>
   </section>
 </template>

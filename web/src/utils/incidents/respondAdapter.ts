@@ -80,6 +80,10 @@ export function respondTime(at: number, timezone: string, format = "HH:mm") {
   return DateTime.fromMillis(at / 1_000, { zone: timezone }).toFormat(format);
 }
 
+export function respondDuplicates(brief: IncidentBrief | undefined) {
+  return brief?.related_active;
+}
+
 export function eventText(event: IncidentEvent | undefined, field: string) {
   const value = event?.data?.[field];
   return typeof value === "string" ? value : undefined;
