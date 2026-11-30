@@ -10915,7 +10915,7 @@
       "changedAt": "Modifié {time}",
       "investigate": "Analyser",
       "investigateName": "Analyser {row}",
-      "investigateFallback": "Les crédits de l'assistant sont épuisés. Analyser ouvre {target}",
+      "investigateFallback": "Les crédits de @:{'brand.autobot'} sont épuisés. Analyser ouvre {target}",
       "notSent": {
         "runCap": "Non envoyé : {n} conversations en cours",
         "generic": "Non envoyé"
