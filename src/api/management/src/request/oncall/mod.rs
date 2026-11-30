@@ -770,7 +770,7 @@ fn phone_answer_to(
 
     match e {
         AckError::Refused(_) | AckError::NotFound => Ok(PressOutcome::Refused),
-        e @ (AckError::Conflict(_) | AckError::Internal(_)) => {
+        e @ (AckError::Conflict(_) | AckError::CaseChanged(_) | AckError::Internal(_)) => {
             Err(anyhow::anyhow!("the rule could not be run: {e:?}"))
         }
     }
@@ -2145,7 +2145,7 @@ fn ack_link_problem(e: openobserve_core::alerts::ack::AckError) -> Response {
             "You can't acknowledge this page from this link",
         ),
         AckError::NotFound => MetaHttpResponse::not_found("Response not found"),
-        e @ (AckError::Conflict(_) | AckError::Internal(_)) => {
+        e @ (AckError::Conflict(_) | AckError::CaseChanged(_) | AckError::Internal(_)) => {
             crate::request::alerts::ack::error_response(e)
         }
     }

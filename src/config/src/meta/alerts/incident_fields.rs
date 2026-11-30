@@ -59,6 +59,12 @@ impl CustomerImpact {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ImpactWindow {
+    pub start: i64,
+    pub end: Option<i64>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, ToSchema)]
 pub struct ResolutionDetails {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -67,6 +73,8 @@ pub struct ResolutionDetails {
     pub resolution_note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub customer_impact: Option<CustomerImpact>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub impact_window: Option<ImpactWindow>,
 }
 
 impl ResolutionDetails {
@@ -74,6 +82,7 @@ impl ResolutionDetails {
         self.resolution_cause.is_none()
             && self.resolution_note.is_none()
             && self.customer_impact.is_none()
+            && self.impact_window.is_none()
     }
 }
 

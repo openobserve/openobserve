@@ -800,6 +800,8 @@ pub(crate) mod tests {
                     resolution_cause: None,
                     resolution_note: None,
                     customer_impact: None,
+                    impact_start_at: None,
+                    impact_end_at: None,
                 }),
             )
             .await;

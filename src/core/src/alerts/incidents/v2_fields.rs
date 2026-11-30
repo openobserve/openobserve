@@ -23,7 +23,7 @@ use config::meta::{
         AggFunction, Operator, QueryType,
         alert::Alert,
         incident_fields::{self, OnsetDirection},
-        incidents::Incident,
+        incidents::{Incident, IncidentEvent},
     },
     cluster::RoleGroup,
     oncall::Response,
@@ -58,13 +58,23 @@ pub async fn update_fields(
     let Some(edited) = table::edit_fields(org_id, incident_id, edit, user_id).await? else {
         return Ok(None);
     };
-    if let Some(event) = edited.event
-        && let Err(e) =
-            crate::incidents::send_incident_event_trigger(org_id, incident_id, event).await
+    dispatch_edit_event(org_id, incident_id, edited.event).await;
+    Ok(Some(model_to_incident(edited.row).await?))
+}
+
+pub(super) async fn dispatch_edit_event(
+    org_id: &str,
+    incident_id: &str,
+    event: Option<IncidentEvent>,
+) {
+    let Some(event) = event else {
+        return;
+    };
+    infra::race_point!("incident_fields.before_edit_workflows");
+    if let Err(e) = crate::incidents::send_incident_event_trigger(org_id, incident_id, event).await
     {
         log::error!("[incidents] workflows of the edit of {org_id}/{incident_id}: {e}");
     }
-    Ok(Some(model_to_incident(edited.row).await?))
 }
 
 /// Stamps `first_opened_at` for a qualifying responder (PB-22) and returns the stored value;

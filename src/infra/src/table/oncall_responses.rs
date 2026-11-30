@@ -34,7 +34,7 @@ use sea_orm::{
 };
 
 use super::{
-    alert_incidents::relapse_repage,
+    alert_incidents::{CaseFence, relapse_repage},
     entity::{oncall_response_events, oncall_responses},
 };
 use crate::{
@@ -292,6 +292,23 @@ async fn save(
 }
 
 async fn acknowledge_in(
+    client: &(impl ConnectionTrait + TransactionTrait),
+    org_id: &str,
+    id: &str,
+    user_email: &str,
+    previous_holder: Option<&str>,
+) -> Result<Option<Response>, errors::Error> {
+    if !CaseFence::checks_ack_effect(org_id) {
+        return write_acknowledgement(client, org_id, id, user_email, previous_holder).await;
+    }
+    let txn = client.begin().await?;
+    CaseFence::check_ack_effect_in(&txn, org_id).await?;
+    let response = write_acknowledgement(&txn, org_id, id, user_email, previous_holder).await?;
+    txn.commit().await?;
+    Ok(response)
+}
+
+async fn write_acknowledgement(
     client: &impl ConnectionTrait,
     org_id: &str,
     id: &str,
@@ -1496,6 +1513,7 @@ async fn hand_over_as_in(
     crate::race_point!("oncall_responses.handoff_after_read");
     crate::race_point!("oncall_responses.handoff_before_write");
     let txn = client.begin().await?;
+    CaseFence::check_ack_effect_in(&txn, org_id).await?;
     if let Some(fence) = relapse_repage::current(org_id) {
         let Some(locked) = fence
             .lock_current_page_ack(&txn, id)
@@ -4425,6 +4443,81 @@ mod tests {
             .insert(db)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn gaps_a_g2_ack_retry_rechecks_case_under_the_page_restart_lock() {
+        use super::super::{
+            alert_incidents::CaseChanged, entity::alert_incidents as incidents, incident_events,
+        };
+        use crate::race::Barriers;
+
+        for db in ownership_backends().await {
+            let id = "ack_retry_case";
+            let org = "default";
+            owned_orphan_page(&db, id, false).await;
+            let before = oncall_responses::Entity::find_by_id(id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
+            let race = Barriers::new();
+            let after_read = "oncall_responses.handoff_after_read";
+            let before_write = "oncall_responses.handoff_before_write";
+            race.arm(after_read, 2).arm(before_write, 2);
+            let retry = race.run(
+                CaseFence {
+                    checked_case: false,
+                }
+                .run(CaseFence::run_ack_effects(
+                    org,
+                    id,
+                    hand_over_as_in(
+                        &db,
+                        org,
+                        id,
+                        HandoffEdit {
+                            to_team_id: None,
+                            expected_holder: Some("ana"),
+                            actor: Some("ana"),
+                            now: 10_000,
+                        },
+                    ),
+                )),
+            );
+            let promote = async {
+                race.wait(after_read).await;
+                incidents::Entity::update_many()
+                    .col_expr(incidents::Column::SecurityCase, Expr::value(true))
+                    .filter(incidents::Column::Id.eq(id))
+                    .exec(&db)
+                    .await
+                    .unwrap();
+                race.wait(before_write).await;
+            };
+            let (result, ()) = tokio::join!(retry, promote);
+            race.assert_all_met();
+            assert!(matches!(result, Err(Error::OtherError(error)) if error.is::<CaseChanged>()));
+            assert_eq!(
+                oncall_responses::Entity::find_by_id(id)
+                    .one(&db)
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                before
+            );
+            let incident = incidents::Entity::find_by_id(id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(incident.security_case);
+            assert_eq!(incident.assigned_to.as_deref(), Some("ana"));
+            assert_eq!(
+                incident_events::get_with(&db, org, id).await.unwrap().len(),
+                1
+            );
+        }
     }
 
     #[tokio::test]

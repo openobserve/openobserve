@@ -661,6 +661,7 @@ pub(in crate::alerts::incidents) mod tests {
                     resolution_cause: Some(ResolutionCause::DependencyFailure),
                     resolution_note: Some(note.to_owned()),
                     customer_impact: Some(CustomerImpact::Confirmed),
+                    ..Default::default()
                 },
             )
             .await

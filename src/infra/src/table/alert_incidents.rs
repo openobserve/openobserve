@@ -22,7 +22,10 @@ mod ownership;
 pub mod relapse_repage;
 mod v2_fields;
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+};
 
 use config::meta::alerts::{
     incident_fields::ResolutionDetails,
@@ -69,6 +72,11 @@ use crate::{
     errors::{self, DbError, Error},
 };
 
+tokio::task_local! {
+    static CASE_FENCE: CaseFence;
+    static ACK_CASE_SOURCE: (String, String);
+}
+
 /// A stalled lock holder must fail the create instead of tying up waiters' connections.
 pub const CORRELATION_LOCK_TIMEOUT_SECS: u64 = 30;
 
@@ -96,6 +104,86 @@ pub struct Reopened {
 #[derive(Debug, thiserror::Error)]
 #[error("The requested details were not recorded for this resolution")]
 pub struct ResolutionConflict;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("The incident became a security case; reload it and try again")]
+pub struct CaseChanged;
+
+pub struct CaseFence {
+    pub checked_case: bool,
+}
+
+impl CaseFence {
+    pub async fn run<T>(self, effect: impl Future<Output = T>) -> T {
+        CASE_FENCE.scope(self, effect).await
+    }
+
+    /// The one ack may write related rows without updating the source incident.
+    pub async fn run_ack_effects<T>(
+        org_id: &str,
+        incident_id: &str,
+        effects: impl Future<Output = T>,
+    ) -> T {
+        if Self::needs_check() {
+            ACK_CASE_SOURCE
+                .scope((org_id.to_owned(), incident_id.to_owned()), effects)
+                .await
+        } else {
+            effects.await
+        }
+    }
+
+    pub fn is_active() -> bool {
+        CASE_FENCE.try_with(|_| ()).is_ok()
+    }
+
+    /// A retry can skip the row write and still reach the effects it would have started.
+    pub async fn check_current(org: &str, id: &str) -> Result<(), Error> {
+        if !Self::needs_check() {
+            return Ok(());
+        }
+        let txn = get_orm_client_rw().await.begin().await?;
+        if let Some(row) = get_locked(&txn, org, id).await? {
+            Self::check_locked(&row)?;
+        }
+        txn.commit().await?;
+        Ok(())
+    }
+
+    pub(crate) fn checks_ack_effect(org_id: &str) -> bool {
+        ACK_CASE_SOURCE
+            .try_with(|(org, _)| org == org_id)
+            .unwrap_or(false)
+    }
+
+    pub(crate) async fn check_ack_effect_in(
+        txn: &DatabaseTransaction,
+        org_id: &str,
+    ) -> Result<(), Error> {
+        let Ok(Some(incident_id)) =
+            ACK_CASE_SOURCE.try_with(|(org, id)| (org == org_id).then(|| id.clone()))
+        else {
+            return Ok(());
+        };
+        let row = get_locked(txn, org_id, &incident_id)
+            .await?
+            .ok_or_else(|| Error::Message("Incident not found".to_owned()))?;
+        Self::check_locked(&row)
+    }
+
+    fn check_locked(row: &alert_incidents::Model) -> Result<(), Error> {
+        if row.security_case && Self::needs_check() {
+            return Err(Error::OtherError(CaseChanged.into()));
+        }
+        Ok(())
+    }
+
+    fn needs_check() -> bool {
+        CASE_FENCE
+            .try_with(|fence| !fence.checked_case)
+            .unwrap_or(false)
+    }
+}
 
 /// Which incidents a stale sweep may resolve.
 #[derive(Clone, Copy, Debug)]
@@ -1535,7 +1623,11 @@ pub async fn update_status_by_with(
             .await;
         return Ok(reopened.row);
     }
-    write_status_with(conn, org_id, id, status, resolved_by, None).await
+    Ok(
+        write_status_with(conn, org_id, id, status, resolved_by, None)
+            .await?
+            .row,
+    )
 }
 
 pub async fn update_resolution_with(
@@ -1545,6 +1637,20 @@ pub async fn update_resolution_with(
     actor: &str,
     details: &ResolutionDetails,
 ) -> Result<alert_incidents::Model, errors::Error> {
+    Ok(
+        update_resolution_with_event(conn, org_id, id, actor, details)
+            .await?
+            .row,
+    )
+}
+
+pub async fn update_resolution_with_event(
+    conn: &DatabaseConnection,
+    org_id: &str,
+    id: &str,
+    actor: &str,
+    details: &ResolutionDetails,
+) -> Result<Edited, errors::Error> {
     write_status_with(conn, org_id, id, "resolved", Some(actor), Some(details)).await
 }
 
@@ -1643,29 +1749,25 @@ pub async fn acknowledge_with(
     id: &str,
     user_id: &str,
 ) -> Result<Option<alert_incidents::Model>, errors::Error> {
-    let txn = conn.begin().await?;
-    let Some(row) = alert_incidents::Entity::find_by_id(id)
-        .filter(alert_incidents::Column::OrgId.eq(org_id))
-        .lock(LockType::Update)
-        .one(&txn)
+    Ok(acknowledge_in_store(conn, org_id, id, user_id, None)
         .await?
-    else {
-        txn.rollback().await?;
-        return Ok(None);
-    };
-    if row.status != "open" {
-        txn.rollback().await?;
-        return Ok(Some(row));
-    }
-    let now = chrono::Utc::now().timestamp_micros();
-    let mut active: alert_incidents::ActiveModel = row.into();
-    active.status = Set("acknowledged".to_string());
-    active.acknowledged_by = Set(Some(user_id.to_string()));
-    active.acknowledged_at = Set(Some(now));
-    active.updated_at = Set(now);
-    let row = active.update(&txn).await?;
-    txn.commit().await?;
-    Ok(Some(row))
+        .map(|edited| edited.row))
+}
+
+/// Keeps the lead assignment under the same case check as the acknowledgement.
+pub async fn acknowledge_with_lead(
+    org_id: &str,
+    id: &str,
+    user_id: &str,
+) -> Result<Option<Edited>, errors::Error> {
+    acknowledge_in_store(
+        get_orm_client_rw().await,
+        org_id,
+        id,
+        user_id,
+        Some(user_id),
+    )
+    .await
 }
 
 /// Moves the incident's ack to `user_id` only while `previous_holder` holds it; false otherwise.
@@ -1917,21 +2019,19 @@ pub async fn update_title(
     id: &str,
     title: &str,
 ) -> Result<alert_incidents::Model, errors::Error> {
-    let client = get_orm_client_rw().await;
-    let now = chrono::Utc::now().timestamp_micros();
-
-    let incident = get(org_id, id)
+    let txn = get_orm_client_rw().await.begin().await?;
+    let incident = get_locked(&txn, org_id, id)
         .await?
         .ok_or_else(|| Error::DbError(DbError::SeaORMError("Incident not found".to_string())))?;
+    CaseFence::check_locked(&incident)?;
 
     let mut active: alert_incidents::ActiveModel = incident.into();
     active.title = Set(Some(title.to_string()));
-    active.updated_at = Set(now);
+    active.updated_at = Set(chrono::Utc::now().timestamp_micros());
 
-    active
-        .update(client)
-        .await
-        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
+    let updated = active.update(&txn).await?;
+    txn.commit().await?;
+    Ok(updated)
 }
 
 /// Sets or clears the incident's assignee.
@@ -1989,15 +2089,11 @@ where
         + Send,
 {
     let txn = get_orm_client_rw().await.begin().await?;
-    let Some(incident) = alert_incidents::Entity::find_by_id(id)
-        .filter(alert_incidents::Column::OrgId.eq(org_id))
-        .lock(LockType::Update)
-        .one(&txn)
-        .await?
-    else {
+    let Some(incident) = get_locked(&txn, org_id, id).await? else {
         txn.rollback().await?;
         return Ok(None);
     };
+    CaseFence::check_locked(&incident)?;
     let firings = alert_incident_alerts::Entity::find()
         .filter(alert_incident_alerts::Column::IncidentId.eq(id))
         .all(&txn)
@@ -2129,7 +2225,49 @@ pub async fn list_page(
     query: &ListPageQuery,
     keep: Option<&ListKeep<'_>>,
 ) -> Result<ListPage, errors::Error> {
-    list_page_with(get_orm_client_ro().await, org_id, query, keep).await
+    list_page_on(
+        get_orm_client_ro().await,
+        get_orm_client_rw().await,
+        org_id,
+        query,
+        keep,
+    )
+    .await
+}
+
+pub async fn list_page_on(
+    replica: &DatabaseConnection,
+    primary: &DatabaseConnection,
+    org_id: &str,
+    query: &ListPageQuery,
+    keep: Option<&ListKeep<'_>>,
+) -> Result<ListPage, errors::Error> {
+    let mut page = list_page_with(replica, org_id, query, keep).await?;
+    if query.cases == CaseFilter::All || page.rows.is_empty() {
+        return Ok(page);
+    }
+    let cases: HashMap<_, _> = alert_incidents::Entity::find()
+        .select_only()
+        .column(alert_incidents::Column::Id)
+        .column(alert_incidents::Column::SecurityCase)
+        .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .filter(alert_incidents::Column::Id.is_in(page.rows.iter().map(|row| row.id.as_str())))
+        .into_tuple::<(String, bool)>()
+        .all(primary)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?
+        .into_iter()
+        .collect();
+    page.rows.retain(|row| {
+        let kept = cases
+            .get(&row.id)
+            .is_some_and(|&security_case| query.cases.keeps(security_case));
+        if !kept {
+            decrement_list_counts(&mut page.total, &mut page.counts_by_severity, &row.severity);
+        }
+        kept
+    });
+    Ok(page)
 }
 
 /// [`list_page`] on a given connection. Without `keep` the page, `total` and the counts are
@@ -2351,6 +2489,7 @@ pub async fn get_incident_alerts_with<C: ConnectionTrait>(
     alert_incident_alerts::Entity::find()
         .filter(alert_incident_alerts::Column::IncidentId.eq(incident_id))
         .order_by_desc(alert_incident_alerts::Column::AlertFiredAt)
+        .order_by_asc(alert_incident_alerts::Column::AlertId)
         .all(client)
         .await
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
@@ -3007,7 +3146,15 @@ pub async fn get_topology(
     org_id: &str,
     id: &str,
 ) -> Result<Option<config::meta::alerts::incidents::IncidentTopology>, errors::Error> {
-    let incident = get(org_id, id).await?;
+    get_topology_with(get_orm_client_ro().await, org_id, id).await
+}
+
+pub async fn get_topology_with<C: ConnectionTrait>(
+    client: &C,
+    org_id: &str,
+    id: &str,
+) -> Result<Option<config::meta::alerts::incidents::IncidentTopology>, errors::Error> {
+    let incident = get_with(client, org_id, id).await?;
 
     match incident {
         Some(inc) => match inc.topology_context {
@@ -3735,10 +3882,7 @@ async fn list_page_kept<C: ConnectionTrait + StreamTrait>(
         .iter()
         .filter(|(id, ..)| !reread.contains(id.as_str()))
     {
-        page.total = page.total.saturating_sub(1);
-        if let Some(slot) = severity_slot(severity) {
-            page.counts_by_severity[slot] = page.counts_by_severity[slot].saturating_sub(1);
-        }
+        decrement_list_counts(&mut page.total, &mut page.counts_by_severity, severity);
     }
     // The cursor keeps the key the pass ordered by; the re-read above may see a newer one.
     page.next = picked
@@ -3753,6 +3897,13 @@ async fn list_page_kept<C: ConnectionTrait + StreamTrait>(
         });
     page.rows = rows;
     Ok(page)
+}
+
+fn decrement_list_counts(total: &mut u64, counts_by_severity: &mut [u64; 4], severity: &str) {
+    *total = total.saturating_sub(1);
+    if let Some(slot) = severity_slot(severity) {
+        counts_by_severity[slot] = counts_by_severity[slot].saturating_sub(1);
+    }
 }
 
 /// The org's rows that the list's stored-column filters keep, other than severity.
@@ -3869,6 +4020,54 @@ fn with_alert_kind(alert_kind: &str) -> sea_orm::sea_query::SelectStatement {
         .to_owned()
 }
 
+async fn acknowledge_in_store(
+    conn: &DatabaseConnection,
+    org_id: &str,
+    id: &str,
+    user_id: &str,
+    lead_if_unset: Option<&str>,
+) -> Result<Option<Edited>, Error> {
+    let txn = conn.begin().await?;
+    let Some(row) = get_locked(&txn, org_id, id).await? else {
+        txn.rollback().await?;
+        return Ok(None);
+    };
+    CaseFence::check_locked(&row)?;
+    let open = row.status == "open";
+    let lead = lead_if_unset.filter(|actor| {
+        row.assigned_to.is_none()
+            && (open
+                || (row.status == "acknowledged"
+                    && row.acknowledged_at.is_some()
+                    && row
+                        .acknowledged_by
+                        .as_deref()
+                        .is_some_and(|holder| holder.eq_ignore_ascii_case(actor))))
+    });
+    if !open && lead.is_none() {
+        txn.rollback().await?;
+        return Ok(Some(Edited { row, event: None }));
+    }
+    let now = chrono::Utc::now().timestamp_micros();
+    let mut active: alert_incidents::ActiveModel = row.into();
+    if open {
+        active.status = Set("acknowledged".to_string());
+        active.acknowledged_by = Set(Some(user_id.to_string()));
+        active.acknowledged_at = Set(Some(now));
+    }
+    active.updated_at = Set(now);
+    let event = if let Some(lead) = lead {
+        active.assigned_to = Set(Some(lead.to_owned()));
+        let event = IncidentEvent::assignment_changed_via_ack(None, Some(lead.to_owned()), lead);
+        Some(ownership::append_assignment_in(&txn, org_id, id, event).await?)
+    } else {
+        None
+    };
+    let row = active.update(&txn).await?;
+    txn.commit().await?;
+    Ok(Some(Edited { row, event }))
+}
+
 async fn write_status_with(
     conn: &DatabaseConnection,
     org_id: &str,
@@ -3876,11 +4075,12 @@ async fn write_status_with(
     status: &str,
     resolved_by: Option<&str>,
     resolution: Option<&ResolutionDetails>,
-) -> Result<alert_incidents::Model, errors::Error> {
+) -> Result<Edited, errors::Error> {
     let txn = conn.begin().await?;
     let incident = get_locked(&txn, org_id, id)
         .await?
         .ok_or_else(|| Error::Message("Incident not found".to_owned()))?;
+    CaseFence::check_locked(&incident)?;
 
     let replaces_review = incident.cause_reviewed_at.is_some()
         && resolution
@@ -3889,8 +4089,7 @@ async fn write_status_with(
     let correcting_closed = incident.status == "resolved" && replaces_review;
     if incident.status == "resolved"
         && let Some(details) = resolution
-        && !correcting_closed
-        && !has_resolution_details(&txn, &incident, details).await?
+        && !has_resolution_details(&txn, &incident, details, correcting_closed).await?
     {
         return Err(Error::OtherError(ResolutionConflict.into()));
     }
@@ -3899,7 +4098,10 @@ async fn write_status_with(
         || (resolution.is_some() && incident.status == "resolved" && !correcting_closed)
     {
         txn.commit().await?;
-        return Ok(incident);
+        return Ok(Edited {
+            row: incident,
+            event: None,
+        });
     }
     let now = chrono::Utc::now().timestamp_micros();
     let closing = status == "resolved" && !correcting_closed;
@@ -3913,7 +4115,23 @@ async fn write_status_with(
     } else {
         now
     };
-    let mut active: alert_incidents::ActiveModel = incident.into();
+    let (mut active, event) = if closing
+        && let Some(window) = resolution.and_then(|details| details.impact_window)
+        && let Some(actor) = resolved_by
+    {
+        let mut active = incident.clone().into();
+        let edit = FieldEdit::ImpactWindow {
+            start: window.start,
+            end: window.end,
+        };
+        let event = edit.apply(&incident, &mut active, actor).flatten();
+        if let Some(event) = &event {
+            super::incident_events::append_in(&txn, org_id, id, event.clone()).await?;
+        }
+        (active, event)
+    } else {
+        (incident.into(), None)
+    };
     active.status = Set(status.to_string());
     active.updated_at = Set(recorded_at);
     if replaces_review {
@@ -3934,19 +4152,23 @@ async fn write_status_with(
     {
         record_resolution_in(&txn, &mut active, details, org_id, id, actor, recorded_at).await?;
     }
-    let updated = active.update(&txn).await?;
+    let row = active.update(&txn).await?;
     txn.commit().await?;
     incident_recovery_checks::retire_stopped_triggers(conn, org_id, stopped).await;
-    Ok(updated)
+    Ok(Edited { row, event })
 }
 
 async fn has_resolution_details(
     txn: &sea_orm::DatabaseTransaction,
     incident: &alert_incidents::Model,
     requested: &ResolutionDetails,
+    correcting_closed: bool,
 ) -> Result<bool, sea_orm::DbErr> {
+    if correcting_closed && requested.impact_window.is_none() {
+        return Ok(true);
+    }
     let events = super::incident_events::get_with(txn, &incident.org_id, &incident.id).await?;
-    let recorded = events
+    let mut recorded = events
         .iter()
         .rev()
         .take_while(|event| {
@@ -3959,7 +4181,7 @@ async fn has_resolution_details(
                     }
                 )
         })
-        .find_map(|event| match &event.event_type {
+        .filter_map(|event| match &event.event_type {
             IncidentEventType::ResolutionRecorded { details, .. }
                 if incident.resolved_at.is_some_and(|at| event.timestamp >= at) =>
             {
@@ -3967,8 +4189,18 @@ async fn has_resolution_details(
             }
             _ => None,
         });
-    Ok(recorded.is_some_and(|details| {
-        requested
+    let Some(details) = recorded.next() else {
+        return Ok(false);
+    };
+    // A reviewed-cause correction can append a record without the original window.
+    let matches_window = requested.impact_window.is_none_or(|window| {
+        details
+            .impact_window
+            .or_else(|| recorded.find_map(|details| details.impact_window))
+            == Some(window)
+    });
+    let matches_details = correcting_closed
+        || (requested
             .resolution_cause
             .is_none_or(|cause| details.resolution_cause == Some(cause))
             && requested
@@ -3977,8 +4209,8 @@ async fn has_resolution_details(
                 .is_none_or(|note| details.resolution_note.as_ref() == Some(note))
             && requested
                 .customer_impact
-                .is_none_or(|impact| details.customer_impact == Some(impact))
-    }))
+                .is_none_or(|impact| details.customer_impact == Some(impact)));
+    Ok(matches_window && matches_details)
 }
 
 async fn record_resolution_in(
@@ -4040,6 +4272,7 @@ async fn reopen_with(
     let prior = get_locked(&txn, org, id)
         .await?
         .ok_or_else(|| Error::DbError(DbError::SeaORMError("Incident not found".to_owned())))?;
+    CaseFence::check_locked(&prior)?;
     if prior.merged_into_id.is_some() {
         return Err(Error::OtherError(anyhow::Error::new(
             incident_recovery_checks::ClosedIncident("merged away"),
@@ -5084,6 +5317,40 @@ mod tests {
             assert_eq!(page, every, "the SQL page and the Rust pass disagree");
         }
         (page.rows.iter().map(|r| r.id.clone()).collect(), page)
+    }
+
+    #[tokio::test]
+    async fn gaps_a_g1_list_pages_exclude_cases_hidden_by_replica_lag() {
+        use crate::table::migration::sqlite_and_postgres_for_test;
+
+        let replicas = sqlite_and_postgres_for_test("list_cases_replica").await;
+        let primaries = sqlite_and_postgres_for_test("list_cases_primary").await;
+        for (replica, primary) in replicas.into_iter().zip(primaries) {
+            for (db, security_case) in [(&replica, false), (&primary, true)] {
+                let backend = db.get_database_backend();
+                let stmt = Schema::new(backend).create_table_from_entity(alert_incidents::Entity);
+                db.execute(backend.build(&stmt)).await.unwrap();
+                listed(db, "P2", "open", 100, |row| {
+                    row.id = Set("incident-1".to_string());
+                    row.security_case = Set(security_case);
+                })
+                .await;
+            }
+            let query = ListPageQuery {
+                cases: CaseFilter::NoCases,
+                limit: 10,
+                ..Default::default()
+            };
+            let keep = |_: &ListCandidate| true;
+            for filter in [None, Some(&keep as &ListKeep<'_>)] {
+                let page = list_page_on(&replica, &primary, "acme", &query, filter)
+                    .await
+                    .unwrap();
+                assert!(page.rows.is_empty());
+                assert_eq!(page.total, 0);
+                assert_eq!(page.counts_by_severity, [0; 4]);
+            }
+        }
     }
 
     #[tokio::test]

@@ -5651,6 +5651,7 @@ pub async fn get_incident_with_alerts(
     user_id: &str,
 ) -> Result<Option<IncidentWithAlerts>, anyhow::Error> {
     let mut found = incident_with_alerts(
+        infra::db::get_orm_client_ro().await,
         org_id,
         incident_id,
         true,
@@ -5676,7 +5677,14 @@ pub async fn get_incident_with_triggers(
     org_id: &str,
     incident_id: &str,
 ) -> Result<Option<IncidentWithAlerts>, anyhow::Error> {
-    incident_with_alerts(org_id, incident_id, false, |_, _| std::future::ready(true)).await
+    incident_with_alerts(
+        infra::db::get_orm_client_ro().await,
+        org_id,
+        incident_id,
+        false,
+        |_, _| std::future::ready(true),
+    )
+    .await
 }
 
 /// Whether `user_id` may GET the alert, checked as the `GET /v2/{org}/alerts/{id}` route checks it.
@@ -5727,6 +5735,7 @@ where
 }
 
 async fn incident_with_alerts<F>(
+    db: &sea_orm::DatabaseConnection,
     org_id: &str,
     incident_id: &str,
     with_rca_runs: bool,
@@ -5735,12 +5744,13 @@ async fn incident_with_alerts<F>(
 where
     F: Future<Output = bool>,
 {
-    let incident = match infra::table::alert_incidents::get(org_id, incident_id).await? {
+    let incident = match infra::table::alert_incidents::get_with(db, org_id, incident_id).await? {
         Some(i) => i,
         None => return Ok(None),
     };
 
-    let incident_alerts = infra::table::alert_incidents::get_incident_alerts(incident_id).await?;
+    let incident_alerts =
+        infra::table::alert_incidents::get_incident_alerts_with(db, incident_id).await?;
 
     // Store org_id before moving incident
     let incident_org_id = incident.org_id.clone();
@@ -5760,7 +5770,7 @@ where
 
     // Convert to config types
     let security_case = incident.security_case;
-    let mut incident_data = model_to_incident(incident).await?;
+    let mut incident_data = model_to_incident_with(db, incident).await?;
     if let Some(rca) = rca {
         incident_data.rca = rca;
     }
@@ -5850,64 +5860,45 @@ where
         }
     }
 
-    // Get unique alert names from triggers
-    let unique_alert_names: std::collections::HashSet<String> = incident_alerts
-        .iter()
-        .map(|a| a.alert_name.clone())
-        .collect();
-
-    // Fetch full alert details for each unique alert name
+    let mut seen_alert_ids = std::collections::HashSet::new();
     let mut alerts = Vec::new();
     let mut composite_alerts = Vec::new();
-    for alert_name in unique_alert_names {
-        // We need to fetch by name, but we don't have stream_type and stream_name
-        // We'll need to get these from the alert record itself
-        // For now, let's try to get the alert by ID from the first matching trigger
-        if let Some(trigger) = incident_alerts.iter().find(|a| a.alert_name == alert_name) {
-            // Parse alert_id as Ksuid
-            if let Ok(alert_ksuid) = trigger.alert_id.parse() {
-                match super::alert::get_by_id(
-                    infra::db::get_orm_client_ro().await,
-                    &incident_org_id,
-                    alert_ksuid,
-                )
-                .await
-                {
-                    Ok((folder, alert)) => {
-                        alerts.push((trigger.alert_id.clone(), folder.folder_id, alert))
+    for trigger in &incident_alerts {
+        if !seen_alert_ids.insert(trigger.alert_id.as_str()) {
+            continue;
+        }
+        let Ok(alert_ksuid) = trigger.alert_id.parse() else {
+            continue;
+        };
+        match super::alert::get_by_id(db, &incident_org_id, alert_ksuid).await {
+            Ok((folder, alert)) => alerts.push((trigger.alert_id.clone(), folder.folder_id, alert)),
+            Err(e) => {
+                // A composite has no `alerts` row, so fall back to the composite graph (§9.6).
+                match super::composite::get_composite(&incident_org_id, &trigger.alert_id).await {
+                    Ok(Some(composite)) => {
+                        composite_alerts.push(CompositeAlertSummary {
+                            id: composite.definition.id,
+                            name: composite.definition.name,
+                            alert_type: "composite".to_string(),
+                            enabled: composite.definition.enabled,
+                            folder_id: composite.definition.folder_id,
+                        });
                     }
-                    Err(e) => {
-                        // Not an ordinary alert — a composite has no `alerts`
-                        // row, so fall back to the composite graph (§9.6).
-                        match super::composite::get_composite(&incident_org_id, &trigger.alert_id)
-                            .await
-                        {
-                            Ok(Some(composite)) => {
-                                composite_alerts.push(CompositeAlertSummary {
-                                    id: composite.definition.id,
-                                    name: composite.definition.name,
-                                    alert_type: "composite".to_string(),
-                                    enabled: composite.definition.enabled,
-                                    folder_id: composite.definition.folder_id,
-                                });
-                            }
-                            Ok(None) => {
-                                log::warn!(
-                                    "Failed to fetch alert details for {}/{}: {}",
-                                    incident_org_id,
-                                    trigger.alert_id,
-                                    e
-                                );
-                            }
-                            Err(composite_error) => {
-                                log::warn!(
-                                    "Failed to fetch composite details for {}/{}: {}",
-                                    incident_org_id,
-                                    trigger.alert_id,
-                                    composite_error
-                                );
-                            }
-                        }
+                    Ok(None) => {
+                        log::warn!(
+                            "Failed to fetch alert details for {}/{}: {}",
+                            incident_org_id,
+                            trigger.alert_id,
+                            e
+                        );
+                    }
+                    Err(composite_error) => {
+                        log::warn!(
+                            "Failed to fetch composite details for {}/{}: {}",
+                            incident_org_id,
+                            trigger.alert_id,
+                            composite_error
+                        );
                     }
                 }
             }
@@ -7196,11 +7187,19 @@ where
 async fn model_to_incident(
     db_model: infra::table::entity::alert_incidents::Model,
 ) -> Result<Incident, anyhow::Error> {
+    model_to_incident_with(infra::db::get_orm_client_ro().await, db_model).await
+}
+
+async fn model_to_incident_with(
+    db: &sea_orm::DatabaseConnection,
+    db_model: infra::table::entity::alert_incidents::Model,
+) -> Result<Incident, anyhow::Error> {
     // Load topology context (including RCA analysis) from database
-    let topology = infra::table::alert_incidents::get_topology(&db_model.org_id, &db_model.id)
-        .await
-        .ok()
-        .flatten();
+    let topology =
+        infra::table::alert_incidents::get_topology_with(db, &db_model.org_id, &db_model.id)
+            .await
+            .ok()
+            .flatten();
 
     Ok(model_to_incident_with_topology(db_model, topology))
 }
@@ -7336,13 +7335,17 @@ async fn record_muted_auto_resolve<C: sea_orm::ConnectionTrait + sea_orm::Transa
     Ok(())
 }
 
+pub(super) fn can_claim_lead(acker: &crate::alerts::ack::Caller) -> bool {
+    !acker.ai && !acker.email.is_empty() && !acker.email.eq_ignore_ascii_case(SYSTEM_USER_EMAIL)
+}
+
 pub async fn ensure_lead(
     org_id: &str,
     incident_id: &str,
     acker: &crate::alerts::ack::Caller,
     source: infra::table::alert_incidents::LeadAck<'_>,
 ) -> Result<bool, anyhow::Error> {
-    if acker.ai || acker.email.is_empty() || acker.email.eq_ignore_ascii_case(SYSTEM_USER_EMAIL) {
+    if !can_claim_lead(acker) {
         return Ok(false);
     }
     let Some(edited) = infra::table::alert_incidents::ensure_lead_for_human(
@@ -7513,16 +7516,26 @@ async fn through_the_one_ack(
         incident_id: incident_id.to_string(),
     };
     let source = config::meta::alerts::ack::AckSource::Incident;
-    let done = if status == "acknowledged" {
-        ack::acknowledge(&problem, user_id, source)
-            .await
-            .map(|_| ())
-    } else {
-        ack::unack(&problem, user_id, source).await.map(|_| ())
-    };
+    let done =
+        infra::table::alert_incidents::CaseFence::run_ack_effects(org_id, incident_id, async {
+            if status == "acknowledged" {
+                ack::acknowledge(&problem, user_id, source)
+                    .await
+                    .map(|_| ())
+            } else {
+                ack::unack(&problem, user_id, source).await.map(|_| ())
+            }
+        })
+        .await;
     match done {
         // A resolved incident has nothing to acknowledge; the answer is the incident as it stands.
-        Ok(()) | Err(AckError::Conflict(_)) => {}
+        Ok(()) => {}
+        Err(AckError::Conflict(_)) => {
+            infra::table::alert_incidents::CaseFence::check_current(org_id, incident_id).await?;
+        }
+        Err(AckError::CaseChanged(changed)) => {
+            return Err(infra::errors::Error::OtherError(changed.into()).into());
+        }
         Err(AckError::NotFound) => anyhow::bail!("Incident not found"),
         Err(e) => anyhow::bail!("could not change the ack of {incident_id}: {e:?}"),
     }
@@ -7585,7 +7598,7 @@ async fn change_status_in(
     let again = status == "resolved" && before.as_ref().is_some_and(|m| m.status == "resolved");
     let by = resolver_of(user_id);
     let (updated, reopened) = if let Some(details) = resolution {
-        let row = infra::table::alert_incidents::update_resolution_with(
+        let edited = infra::table::alert_incidents::update_resolution_with_event(
             infra::db::get_orm_client_rw().await,
             org_id,
             incident_id,
@@ -7593,10 +7606,15 @@ async fn change_status_in(
             details,
         )
         .await?;
-        (row, None)
+        v2_fields::dispatch_edit_event(org_id, incident_id, edited.event).await;
+        (edited.row, None)
     } else {
         match before {
-            Some(m) if again => (m, None),
+            Some(m) if again => {
+                infra::table::alert_incidents::CaseFence::check_current(org_id, incident_id)
+                    .await?;
+                (m, None)
+            }
             _ if status == "open" => {
                 infra::table::alert_incidents::reopen_by(org_id, incident_id, user_id).await?
             }
@@ -14519,6 +14537,118 @@ mod tests {
         assert_eq!(names, ["allowed"]);
         let ids: Vec<_> = composites.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, ["c_allowed"]);
+    }
+
+    #[tokio::test]
+    async fn gaps_a_g3_incident_details_keep_both_alerts_with_the_same_name() {
+        use config::meta::folder::FolderType;
+        use infra::table::entity::{alert_incident_alerts, alerts as alert_rows, folders};
+        use sea_orm::{ActiveModelTrait, ConnectionTrait, Schema, Set};
+
+        let name = "checkout_errors";
+        let runbooks = [
+            "https://example.com/runbooks/checkout-east",
+            "https://example.com/runbooks/checkout-west",
+        ];
+        let alert_ids = ["000000000000000000000000001", "000000000000000000000000002"];
+        for db in mitigations::tests::backends("incident_alert_ids").await {
+            let backend = db.get_database_backend();
+            let schema = Schema::new(backend);
+            for table in [
+                schema.create_table_from_entity(folders::Entity),
+                schema.create_table_from_entity(alert_rows::Entity),
+            ] {
+                db.execute(backend.build(&table)).await.unwrap();
+            }
+            let row = store_correlation_incident(&db, "same-name", 1, serde_json::json!({})).await;
+            for ((folder_id, id), runbook_url) in
+                ["east", "west"].into_iter().zip(alert_ids).zip(runbooks)
+            {
+                let folder_pk = config::ider::uuid();
+                folders::ActiveModel {
+                    id: Set(folder_pk.clone()),
+                    org: Set(row.org_id.clone()),
+                    folder_id: Set(folder_id.to_owned()),
+                    name: Set(folder_id.to_owned()),
+                    r#type: Set(FolderType::Alerts as i16),
+                    ..Default::default()
+                }
+                .insert(&db)
+                .await
+                .unwrap();
+                alert_rows::ActiveModel {
+                    id: Set(id.to_owned()),
+                    org: Set(row.org_id.clone()),
+                    folder_id: Set(folder_pk),
+                    name: Set(name.to_owned()),
+                    stream_type: Set("logs".to_owned()),
+                    stream_name: Set("checkout".to_owned()),
+                    runbook_url: Set(Some(runbook_url.to_owned())),
+                    is_real_time: Set(false),
+                    destinations: Set(serde_json::json!([])),
+                    row_template_type: Set(0),
+                    enabled: Set(true),
+                    tz_offset: Set(0),
+                    query_type: Set(0),
+                    trigger_threshold_operator: Set(">".to_owned()),
+                    trigger_period_seconds: Set(60),
+                    trigger_threshold_count: Set(1),
+                    trigger_frequency_type: Set(1),
+                    trigger_frequency_seconds: Set(300),
+                    trigger_silence_seconds: Set(600),
+                    align_time: Set(false),
+                    dedup_enabled: Set(false),
+                    creates_incident: Set(true),
+                    workflows: Set(serde_json::json!([])),
+                    pending_period_sec: Set(0),
+                    ..Default::default()
+                }
+                .insert(&db)
+                .await
+                .unwrap();
+            }
+            for (alert_id, fired_at) in [(alert_ids[1], 20), (alert_ids[0], 20), (alert_ids[0], 10)]
+            {
+                let link = alert_incident_alerts::Model {
+                    incident_id: row.id.clone(),
+                    alert_id: alert_id.to_string(),
+                    alert_fired_at: fired_at,
+                    alert_name: name.to_string(),
+                    alert_kind: "internal".to_string(),
+                    correlation_reason: None,
+                    created_at: fired_at,
+                    resolved_at: None,
+                    labels: None,
+                    severity: None,
+                };
+                let link: alert_incident_alerts::ActiveModel = link.into();
+                link.reset_all().insert(&db).await.unwrap();
+            }
+
+            let details = incident_with_alerts(&db, &row.org_id, &row.id, false, |_, _| {
+                std::future::ready(true)
+            })
+            .await
+            .unwrap()
+            .unwrap();
+            let returned: Vec<_> = details
+                .alerts
+                .iter()
+                .map(|alert| {
+                    (
+                        alert.id.unwrap().to_string(),
+                        alert.runbook_url.as_deref().unwrap(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                returned,
+                [
+                    (alert_ids[0].to_owned(), runbooks[0]),
+                    (alert_ids[1].to_owned(), runbooks[1])
+                ]
+            );
+        }
     }
 
     #[test]
