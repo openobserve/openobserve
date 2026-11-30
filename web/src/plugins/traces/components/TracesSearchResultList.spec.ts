@@ -37,6 +37,20 @@ const { mockQCopyToClipboard, cellActionsColumnRef } = vi.hoisted(() => ({
     meta: { disableCellAction: false },
   },
 }));
+vi.mock("@/components/ai-assistant/entry/AiEntryButton.vue", async () => {
+  const { defineComponent, h } = await import("vue");
+  return {
+    __esModule: true,
+    default: defineComponent({
+      inheritAttrs: false,
+      setup:
+        (_, { attrs }) =>
+        () =>
+          h("i", { "data-test": attrs.dataTest }),
+    }),
+  };
+});
+
 vi.mock("@/utils/clipboard", () => ({
   copyToClipboard: mockQCopyToClipboard,
 }));
@@ -54,7 +68,7 @@ const sharedSearchObj = {
     },
   },
   data: {
-    stream: { selectedStreamFields: [] as string[], addToFilter: "" },
+    stream: { selectedStreamFields: [] as string[], addToFilter: "", addToFilterMode: "replace" },
     resultGrid: { columns: [] as any[], pageRequest: null as any, pageLoad: null as any },
   },
 };
@@ -199,6 +213,7 @@ describe("TracesSearchResultList", () => {
     vi.clearAllMocks();
     // Reset shared searchObj state between tests
     sharedSearchObj.data.stream.addToFilter = "";
+    sharedSearchObj.data.stream.addToFilterMode = "replace";
     sharedSearchObj.data.stream.selectedStreamFields = [];
     sharedSearchObj.data.resultGrid.columns = [];
     // Reset the column ref so copy tests don't bleed into each other
@@ -468,6 +483,16 @@ describe("TracesSearchResultList", () => {
         item()!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
         await flushPromises();
         expect(wrapper.emitted("open-in-new-tab")![0]).toEqual([hit]);
+      });
+
+      it("has no AI items, as on main", async () => {
+        await openMenu({});
+        expect(
+          wrapper.element.querySelector('[data-test="trace-context-menu-field"]'),
+        ).not.toBeNull();
+        await vi.dynamicImportSettled();
+        await flushPromises();
+        expect(document.querySelector('[data-test^="ai-entry-trace-"]')).toBeNull();
       });
 
       it("omits open in new tab when the parent gives no href", async () => {
@@ -870,6 +895,17 @@ describe("TracesSearchResultList", () => {
       } finally {
         (sharedSearchObj.meta as any).sqlMode = false;
       }
+    });
+
+    it.each([
+      ["include", "my-svc"],
+      ["exclude", "my-svc"],
+      ["exclude", ""],
+    ])("writes %s of %j in append mode, so it adds to the filter", async (action, value) => {
+      wrapper = mount_({ hits: [hit], loading: false });
+      const cellActions = wrapper.findComponent({ name: "CellActions" });
+      await cellActions.vm.$emit("add-search-term", "service_name", value, action);
+      expect(sharedSearchObj.data.stream.addToFilterMode).toBe("append");
     });
 
     it("should use != operator for exclude action", async () => {

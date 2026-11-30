@@ -4,25 +4,15 @@
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
-const { ingestTraces } = require('../utils/trace-ingestion.js');
+const { seedSearchableTraces } = require('../utils/trace-ingestion.js');
 
 test.describe("Traces Groups view testcases", () => {
-  test.describe.configure({ mode: 'serial' });
+  test.describe.configure({ mode: 'parallel' });
   let pm;
 
   test.beforeAll(async ({ browser }) => {
     test.setTimeout(120000);
-    const context = await browser.newContext({
-      storageState: 'playwright-tests/utils/auth/user.json',
-    });
-    const page = await context.newPage();
-    try {
-      await ingestTraces(page, 6, { forceScenario: 'success' });
-    } catch (e) {
-      testLogger.warn('Groups trace seeding failed (continuing)', { error: e.message });
-    } finally {
-      await context.close();
-    }
+    await seedSearchableTraces(browser, 6, { forceScenario: 'success' });
   });
 
   test.beforeEach(async ({ page }, testInfo) => {
@@ -75,6 +65,22 @@ test.describe("Traces Groups view testcases", () => {
     await pm.tracesPage.expectQueryEditorValue(`service_name = '${service}'`);
     await expect(pm.tracesPage.getGroupsTable()).toHaveCount(0, { timeout: 20000 });
     await expect(pm.tracesPage.getSearchResultList()).toBeVisible({ timeout: 20000 });
+  });
+
+  test("P1: Clicking a group under an OR filter brackets the filter", {
+    tag: ['@tracesGroups', '@traces', '@query', '@P1', '@all']
+  }, async () => {
+    const orFilter = "span_status = 'OK' OR span_status = 'UNSET'";
+    await pm.tracesPage.setQueryEditorValue(orFilter);
+    await pm.tracesPage.runSearch();
+    await pm.tracesPage.pickGroupBy('service_name');
+    const first = pm.tracesPage.getGroupsValues().first();
+    await expect(first).toBeVisible({ timeout: 20000 });
+    const service = (await first.textContent()).trim();
+
+    await pm.tracesPage.getGroupsRowByValue(service).click();
+
+    await pm.tracesPage.expectQueryEditorValue(`(${orFilter}) and service_name = '${service}'`);
   });
 
   test("P2: Exclude term from the row menu stays in the Groups view", {
