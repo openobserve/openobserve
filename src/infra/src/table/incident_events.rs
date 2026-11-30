@@ -13,13 +13,14 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use config::meta::alerts::incidents::{CaseVerdict, IncidentEvent, IncidentEventType};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
-    QuerySelect, Select, Set, TransactionTrait,
-    sea_query::{Expr, LockType, Query},
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait,
+    FromQueryResult, JoinType, QueryFilter, QuerySelect, RelationDef, Select, Set,
+    TransactionTrait,
+    sea_query::{Expr, IntoCondition, LockType, Query},
 };
 use serde::{Deserialize, Serialize};
 
@@ -36,6 +37,11 @@ pub enum ReopenEffect {
     Workflow(String),
     AutoReopen,
     Repage(Option<String>),
+}
+
+#[derive(FromQueryResult)]
+struct CauseTheoryIncident {
+    security_case: bool,
 }
 
 /// Encode events for storage, surfacing failures instead of writing a null column.
@@ -389,6 +395,64 @@ pub async fn get_page_with<C: ConnectionTrait>(
     }))
 }
 
+pub async fn retain_visible_cause_theory_changes(
+    org_id: &str,
+    incident_id: &str,
+    events: &mut Vec<IncidentEvent>,
+) -> Result<bool, sea_orm::DbErr> {
+    use super::{
+        entity::{alert_incidents, rca_runs},
+        rca_fence,
+    };
+
+    let run_ids: HashSet<_> = events
+        .iter()
+        .filter_map(|event| match &event.event_type {
+            IncidentEventType::CauseTheoryChanged { run_id, .. } => Some(run_id.clone()),
+            _ => None,
+        })
+        .collect();
+    let org = org_id.to_owned();
+    let relation: RelationDef = rca_runs::Entity::belongs_to(alert_incidents::Entity)
+        .from(rca_runs::Column::IncidentId)
+        .to(alert_incidents::Column::Id)
+        .into();
+    let relation = relation.rev().on_condition(move |_, run| {
+        Expr::col((run.clone(), rca_runs::Column::OrgId))
+            .eq(org.clone())
+            .and(Expr::col((run, rca_runs::Column::RunId)).is_in(run_ids.iter().cloned()))
+            .into_condition()
+    });
+    // The case marker and the run's provenance must agree during reclassification.
+    let rows = alert_incidents::Entity::find_by_id(incident_id)
+        .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .select_only()
+        .column(alert_incidents::Column::SecurityCase)
+        .join(JoinType::LeftJoin, relation)
+        .select_also(rca_runs::Entity)
+        .into_model::<CauseTheoryIncident, rca_runs::Model>()
+        .all(get_orm_client_rw().await)
+        .await?;
+    let case = rows.first().map(|(incident, _)| incident.security_case);
+    let readable: HashMap<_, _> = rows
+        .into_iter()
+        .filter_map(|(_, run)| run)
+        .map(|run| {
+            let withheld = rca_fence::row_fenced(&run)
+                || (case == Some(true) && rca_fence::read_history(&run));
+            (run.run_id, !withheld)
+        })
+        .collect();
+    // A pruned row cannot prove that a case revision was produced without reading RCA history.
+    events.retain(|event| match &event.event_type {
+        IncidentEventType::CauseTheoryChanged { run_id, .. } => {
+            readable.get(run_id).copied().unwrap_or(case == Some(false))
+        }
+        _ => true,
+    });
+    Ok(case.unwrap_or_default())
+}
+
 /// The row's `seq` alone, without reading the events; 0 when the incident has no row yet.
 pub async fn seq(org_id: &str, incident_id: &str) -> Result<i64, sea_orm::DbErr> {
     seq_with(get_orm_client_ro().await, org_id, incident_id).await
@@ -624,6 +688,43 @@ pub async fn append_verdict_once(
     let appended = append_unless_in(&txn, org_id, incident_id, event.clone(), duplicate).await?;
     txn.commit().await?;
     Ok(appended.then_some(event))
+}
+
+pub async fn append_cause_theory_changes(
+    org_id: &str,
+    run_id: &str,
+    changes: &[IncidentEvent],
+) -> Result<(), sea_orm::DbErr> {
+    let txn = get_orm_client_rw().await.begin().await?;
+    let Some(held) = super::rca_fence::lock_run(&txn, org_id, run_id).await? else {
+        return Ok(());
+    };
+    let Some(incident) = held.incident else {
+        return Ok(());
+    };
+    if super::rca_fence::row_fenced(&held.run)
+        || (incident.security_case && super::rca_fence::read_history(&held.run))
+    {
+        return Ok(());
+    }
+
+    open_empty_in(&txn, org_id, &incident.id).await?;
+    for event in changes {
+        let IncidentEventType::CauseTheoryChanged { part_id, .. } = &event.event_type else {
+            return Err(sea_orm::DbErr::Custom(
+                "Expected a cause theory change".into(),
+            ));
+        };
+        append_unless_in(&txn, org_id, &incident.id, event.clone(), |events| {
+            events.iter().any(|previous| {
+                matches!(&previous.event_type, IncidentEventType::CauseTheoryChanged {
+                    run_id: recorded_run, part_id: recorded_part, ..
+                } if recorded_run == run_id && recorded_part == part_id)
+            })
+        })
+        .await?;
+    }
+    txn.commit().await
 }
 
 /// [append] on a given connection, in its own transaction (a savepoint when `db` is one).

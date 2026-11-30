@@ -23,7 +23,7 @@ mod ledger;
 mod outcome;
 mod summary;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 pub use coverage::{CallCoverage, ComparisonCitation, call_coverage};
 pub use evidence::{
@@ -35,13 +35,13 @@ pub use ledger::{
     DisproofCheckResult, EvidenceItem, EvidenceLedger, Hypothesis, HypothesisStatus, LeadingEntry,
     LedgerCall, LedgerCounts, LedgerTool, MAX_BLIND_SPOTS, MAX_EVIDENCE_ITEMS, MAX_HYPOTHESES,
     MAX_QUERY_BYTES, MAX_TEXT_CHARS, MAX_TITLE_CHARS, Polarity, StatusChange, Strength,
-    build_ledger, leading, leading_history, status_rank, subject,
+    build_ledger, leading, leading_history, leading_history_with_calls, status_rank, subject,
 };
 pub use outcome::{EndedBy, OutcomeReason, derive_outcome};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 pub use summary::{
-    RcaRunSummary, ShownChangeState, SummaryCard, SummaryCause, SummaryHypothesis,
+    RcaRunSummary, ShownChangeState, SummaryAction, SummaryCard, SummaryCause, SummaryHypothesis,
     SummaryStatusChange, SummarySuspectChange, SummaryTimelineEntry, TimelineView, VerdictSoFar,
     VerdictSoFarLabel, hypotheses_view, summary_from_record, summary_legacy, summary_live,
 };
@@ -72,6 +72,8 @@ pub const RCA_STAGES: [(&str, &str); 7] = [
     ("metrics", "Metrics"),
     ("converge", "Converge"),
 ];
+
+const MAX_CITATION_IDS: usize = 10;
 
 pub fn protocol_stage(stage: &str) -> Option<&'static str> {
     RCA_STAGES
@@ -460,6 +462,10 @@ pub fn to_analysis_verdict(
     grade: &ConfidenceGrade,
     evidence: &[EvidenceEntry],
 ) -> AnalysisVerdict {
+    let verified_ids: HashSet<&str> = evidence
+        .iter()
+        .flat_map(|entry| entry.ids.iter().map(String::as_str))
+        .collect();
     AnalysisVerdict {
         probable_cause: v.probable_cause.clone(),
         confidence: grade.band,
@@ -480,9 +486,23 @@ pub fn to_analysis_verdict(
             })
             .collect(),
         page_recommendation: v.page_recommendation.clone(),
-        proposed_actions: v.proposed_actions.clone(),
+        proposed_actions: v
+            .proposed_actions
+            .iter()
+            .map(|action| ProposedAction {
+                title: action.title.clone(),
+                kind: action.kind,
+                detail: action.detail.clone(),
+                evidence_ids: verified_citation_ids(&action.evidence_ids, &verified_ids),
+            })
+            .collect(),
         report_ref: v.report_ref.clone(),
-        next_step: v.next_step.clone(),
+        next_step: v.next_step.as_ref().map(|step| SubmittedNextStep {
+            action: step.action.clone(),
+            leads: step.leads.clone(),
+            why: step.why.clone(),
+            evidence_ids: verified_citation_ids(&step.evidence_ids, &verified_ids),
+        }),
     }
 }
 
@@ -719,6 +739,15 @@ pub fn record_run_end_with(input: &RunEndInput, trust: &GradeTrust) -> RunEndRes
     }
 }
 
+fn verified_citation_ids(ids: &[String], verified_ids: &HashSet<&str>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    ids.iter()
+        .filter(|id| verified_ids.contains(id.as_str()) && seen.insert(id.as_str()))
+        .take(MAX_CITATION_IDS)
+        .cloned()
+        .collect()
+}
+
 /// Builders shared by the ledger, evidence, outcome, summary and grade tests.
 #[cfg(test)]
 pub(crate) mod fixtures {
@@ -747,6 +776,7 @@ pub(crate) mod fixtures {
     pub(crate) fn hyp_input(seq: i64, input: Value) -> LedgerCall {
         LedgerCall {
             seq,
+            part_id: String::new(),
             at_us: seq * 1_000_000,
             tool: LedgerTool::Hypothesis,
             input,
@@ -780,6 +810,7 @@ pub(crate) mod fixtures {
     pub(crate) fn spot(seq: i64, id: &str, axis: &str, fix: &str, title: &str) -> LedgerCall {
         LedgerCall {
             seq,
+            part_id: String::new(),
             at_us: seq * 1_000_000,
             tool: LedgerTool::BlindSpot,
             input: json!({"id": id, "axis": axis, "title": title, "why": "why", "fix": fix}),
@@ -1004,6 +1035,85 @@ mod tests {
         }
     }
 
+    #[test]
+    fn gaps_b3_submit_keeps_up_to_ten_distinct_verified_ids_per_action_and_step() {
+        use fixtures::{PROM, cited, hyp, prom};
+
+        let mut payload = full_payload();
+        let mut ids = vec![json!(17), json!({"id": "e12"}), json!("e999"), json!("e12")];
+        ids.extend((1..=11).map(|id| json!(format!("e{id}"))));
+        ids.insert(5, json!("e1"));
+        payload["verdict"]["proposed_actions"][0]["evidence_ids"] = json!(ids);
+        payload["verdict"]["proposed_actions"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "title": "Check", "kind": "other", "detail": "Pool", "evidence_ids": 42
+            }));
+        payload["verdict"]["next_step"] =
+            json!({"leads": ["B1"], "why": "Check the pool", "evidence_ids": ids});
+        let parsed = parse_submit(&payload).unwrap();
+        assert!(parsed.defects.is_empty());
+        let submitted = parsed.verdict.as_ref().unwrap();
+        assert_eq!(submitted.proposed_actions.len(), 2);
+        assert!(submitted.proposed_actions[1].evidence_ids.is_empty());
+
+        let calls = [
+            hyp(
+                1,
+                "h1",
+                "testing",
+                (1..=10)
+                    .map(|id| cited(&format!("e{id}"), PROM, "data", "supports"))
+                    .collect(),
+            ),
+            hyp(
+                2,
+                "h2",
+                "testing",
+                vec![
+                    cited("e11", PROM, "data", "supports"),
+                    cited("e12", PROM, "missing", "supports"),
+                ],
+            ),
+        ];
+        let end = record_run_end(&RunEndInput {
+            submit: Some(&parsed),
+            calls: &calls,
+            tool_log: &[prom("data", "pool_active", 1)],
+            stages_run: &[],
+            ended_by: EndedBy::Agent,
+            completed: true,
+            steer_authors: &BTreeMap::new(),
+            ended_at_us: fixtures::RUN_END_US,
+        });
+        let verdict = serde_json::to_value(end.record.verdict.unwrap()).unwrap();
+        let kept = json!((1..=10).map(|id| format!("e{id}")).collect::<Vec<_>>());
+        assert_eq!(verdict["proposed_actions"][0]["evidence_ids"], kept);
+        assert!(verdict["proposed_actions"][1].get("evidence_ids").is_none());
+        assert_eq!(verdict["next_step"]["evidence_ids"], kept);
+        assert_eq!(verdict["next_step"]["leads"], json!(["B1"]));
+        assert_eq!(end.record.unverified.len(), 1);
+        assert_eq!(end.record.unverified[0].evidence_id, "e12");
+    }
+
+    #[test]
+    fn gaps_b3_submit_keeps_optional_citations_omitted_when_absent_or_not_an_array() {
+        let mut payload = full_payload();
+        payload["verdict"]["next_step"] = json!({"leads": ["B1"], "why": "Check the pool"});
+        let without_ids = parse_submit(&payload).unwrap();
+        assert!(without_ids.defects.is_empty());
+        let wire = serde_json::to_value(without_ids.verdict.as_ref().unwrap()).unwrap();
+        assert_eq!(wire["next_step"], payload["verdict"]["next_step"]);
+        assert_eq!(
+            wire["proposed_actions"],
+            payload["verdict"]["proposed_actions"]
+        );
+
+        payload["verdict"]["next_step"]["evidence_ids"] = json!("e1");
+        assert_eq!(parse_submit(&payload).unwrap(), without_ids);
+    }
+
     /// Every field of the payload reaches `RcaSubmit`.
     #[test]
     fn a_full_submit_payload_parses_every_field() {
@@ -1045,6 +1155,7 @@ mod tests {
                     title: "Roll back the querier".into(),
                     kind: ActionKind::Rollback,
                     detail: "to v0.14.1".into(),
+                    evidence_ids: Vec::new(),
                 }],
                 report_ref: "inc_9/rca/1".into(),
                 next_step: None,
@@ -1089,6 +1200,7 @@ mod tests {
             action: action.map(str::to_string),
             leads: leads.iter().map(|l| l.to_string()).collect(),
             why: why.to_string(),
+            evidence_ids: Vec::new(),
         };
         let cases = [
             (full_payload(), None, vec![]),

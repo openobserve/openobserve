@@ -36,8 +36,8 @@ use svix_ksuid::KsuidLike;
 
 use super::{
     alert_incidents::CaseFilter,
-    entity::{alert_incident_alerts, alert_incidents, rca_runs},
-    incident_events,
+    entity::{alert_incident_alerts, alert_incidents, kv_store as repair_rows, rca_runs},
+    incident_events, kv_store,
     rca_delivery_obligations::{self, Obligation, ObligationKind, Recipient},
     rca_skipped_pages::{self, NewSkippedPage},
     rca_steering,
@@ -61,6 +61,7 @@ const ORG_SCAN_BATCH: u64 = 200;
 const ORG_SCAN_MAX: usize = 5_000;
 /// Skipped pages a subject keeps per run of its history limit.
 const SKIPPED_PAGES_PER_HISTORY_RUN: usize = 4;
+const CAUSE_REPAIR_PREFIX: &str = "/rca/cause-repair/";
 
 /// The row [start_run] inserts.
 #[derive(Debug, Clone)]
@@ -163,6 +164,7 @@ pub struct RunUpdate {
     pub continuations_inc: bool,
     /// Final stats cannot change lifecycle state; partial result is filled only if absent.
     pub final_stats_only: bool,
+    pub queue_cause_theory_repair: bool,
     pub withhold_if_case: bool,
     /// Appended to the incident's timeline in the same transaction (incident subjects).
     pub event: Option<IncidentEvent>,
@@ -286,6 +288,17 @@ pub async fn start_run_with<C: TransactionTrait>(
     guards: StartGuards<'_>,
     begin_event: Option<IncidentEvent>,
     guidance_row: Option<SteerRecord>,
+) -> Result<StartResult, DbErr> {
+    start_run_with_repair(db, new, guards, begin_event, guidance_row, false).await
+}
+
+pub async fn start_run_with_repair<C: TransactionTrait>(
+    db: &C,
+    new: NewRun,
+    guards: StartGuards<'_>,
+    begin_event: Option<IncidentEvent>,
+    guidance_row: Option<SteerRecord>,
+    repair_stale_cause_theory: bool,
 ) -> Result<StartResult, DbErr> {
     let txn = db.begin().await?;
     let now = guards.now_us;
@@ -416,7 +429,14 @@ pub async fn start_run_with<C: TransactionTrait>(
             && seen_state
                 .is_some_and(|state| is_stale(state, seen_updated_at, now, guards.rca_timeout_secs))
         {
-            replaced_stale = fail_stale_with(&txn, &new.org_id, seen_run_id, now).await?;
+            replaced_stale = fail_stale_with(
+                &txn,
+                &new.org_id,
+                seen_run_id,
+                now,
+                repair_stale_cause_theory,
+            )
+            .await?;
             replaced_run_id = replaced_stale.is_some().then(|| seen_run_id.to_string());
         }
     }
@@ -687,6 +707,7 @@ async fn fail_stale_with(
     org_id: &str,
     run_id: &str,
     now: i64,
+    repair_cause_theory: bool,
 ) -> Result<Option<RunTrigger>, DbErr> {
     let Some(run) = locked(
         txn,
@@ -731,6 +752,9 @@ async fn fail_stale_with(
         .await?;
     if ended.rows_affected == 0 {
         return Ok(None);
+    }
+    if repair_cause_theory && run.session_id.is_some() && run.incident_id.is_some() {
+        queue_cause_theory_repair_in(txn, org_id, run_id).await?;
     }
     rca_delivery_obligations::settle_in(txn, org_id, run_id, ObligationKind::NoVerdict, now)
         .await?;
@@ -777,7 +801,7 @@ async fn prune_with(
         .iter()
         .find(|(_, state)| state == RunState::Completed.as_str())
         .map(|(id, _)| id.clone());
-    let doomed: Vec<String> = runs
+    let mut doomed: Vec<String> = runs
         .into_iter()
         .skip(keep)
         .filter(|(id, state)| {
@@ -786,6 +810,10 @@ async fn prune_with(
         })
         .map(|(id, _)| id)
         .collect();
+    if doomed.is_empty() {
+        return Ok(());
+    }
+    retain_repairable_runs(txn, org_id, &mut doomed).await?;
     if doomed.is_empty() {
         return Ok(());
     }
@@ -803,6 +831,40 @@ async fn prune_with(
         ]))
         .exec(txn)
         .await?;
+    Ok(())
+}
+
+async fn retain_repairable_runs(
+    txn: &DatabaseTransaction,
+    org_id: &str,
+    doomed: &mut Vec<String>,
+) -> Result<(), DbErr> {
+    let keys: std::collections::HashSet<_> = repair_rows::Entity::find()
+        .select_only()
+        .column(repair_rows::Column::Key)
+        .filter(repair_rows::Column::OrgId.eq(org_id))
+        .filter(repair_rows::Column::Key.is_in(doomed.iter().map(|id| cause_repair_key(id))))
+        .into_tuple::<String>()
+        .all(txn)
+        .await?
+        .into_iter()
+        .collect();
+    doomed.retain(|id| !keys.contains(&cause_repair_key(id)));
+    Ok(())
+}
+
+fn cause_repair_key(run_id: &str) -> String {
+    format!("{CAUSE_REPAIR_PREFIX}{run_id}")
+}
+
+async fn queue_cause_theory_repair_in<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    run_id: &str,
+) -> Result<(), DbErr> {
+    kv_store::compare_and_set_in(conn, org_id, &cause_repair_key(run_id), None, b"")
+        .await
+        .map_err(|error| DbErr::Custom(error.to_string()))?;
     Ok(())
 }
 
@@ -1144,6 +1206,12 @@ pub async fn update_run_applied_with<C: TransactionTrait>(
     // The deliveries this run owes become due in the transaction that ends it.
     let mut owed = Vec::new();
     if let Some(state) = upd.state.filter(|s| s.is_terminal()) {
+        if upd.queue_cause_theory_repair
+            && held.run.session_id.is_some()
+            && held.run.incident_id.is_some()
+        {
+            queue_cause_theory_repair_in(&txn, org_id, run_id).await?;
+        }
         let kind = if state == RunState::Completed {
             ObligationKind::Verdict
         } else {
@@ -1564,6 +1632,55 @@ pub async fn list_running(limit: u64) -> Result<Vec<Model>, DbErr> {
         .await
 }
 
+pub fn is_cause_theory_repair_key(key: &str) -> bool {
+    key.starts_with(CAUSE_REPAIR_PREFIX)
+}
+
+pub async fn due_cause_theory_repairs(
+    now: i64,
+    limit: u64,
+) -> Result<Vec<(String, String)>, DbErr> {
+    let rows = repair_rows::Entity::find()
+        .select_only()
+        .columns([repair_rows::Column::OrgId, repair_rows::Column::Key])
+        .filter(repair_rows::Column::Key.starts_with(CAUSE_REPAIR_PREFIX))
+        .filter(repair_rows::Column::UpdatedAt.lte(now))
+        .order_by_asc(repair_rows::Column::UpdatedAt)
+        .order_by_asc(repair_rows::Column::Key)
+        .limit(limit)
+        .into_tuple::<(String, String)>()
+        .all(get_orm_client_rw().await)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(org, key)| Some((org, key.strip_prefix(CAUSE_REPAIR_PREFIX)?.to_owned())))
+        .collect())
+}
+
+pub async fn defer_cause_theory_repair(
+    org_id: &str,
+    run_id: &str,
+    until: i64,
+) -> Result<(), DbErr> {
+    repair_rows::Entity::update_many()
+        .col_expr(repair_rows::Column::UpdatedAt, Expr::value(until))
+        .filter(repair_rows::Column::OrgId.eq(org_id))
+        .filter(repair_rows::Column::Key.eq(cause_repair_key(run_id)))
+        .filter(repair_rows::Column::UpdatedAt.lt(until))
+        .exec(get_orm_client_rw().await)
+        .await?;
+    Ok(())
+}
+
+pub async fn finish_cause_theory_repair(org_id: &str, run_id: &str) -> Result<(), DbErr> {
+    repair_rows::Entity::delete_many()
+        .filter(repair_rows::Column::OrgId.eq(org_id))
+        .filter(repair_rows::Column::Key.eq(cause_repair_key(run_id)))
+        .exec(get_orm_client_rw().await)
+        .await?;
+    Ok(())
+}
+
 /// Live rows (`running`, `waiting_input`) on an alert or its incident; staleness is the caller's.
 pub async fn list_live_for_alert(
     org_id: &str,
@@ -1922,6 +2039,7 @@ mod tests {
             schema.create_table_from_entity(crate::table::entity::rca_steering::Entity),
             schema.create_table_from_entity(crate::table::entity::rca_delivery_obligations::Entity),
             schema.create_table_from_entity(crate::table::entity::rca_skipped_pages::Entity),
+            schema.create_table_from_entity(repair_rows::Entity),
         ] {
             db.execute(backend.build(&stmt)).await.unwrap();
         }

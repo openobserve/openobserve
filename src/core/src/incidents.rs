@@ -320,6 +320,9 @@ async fn get_event_metadata(
             metadata.push(("question", question.into()));
             metadata.push(("deadline_at", deadline_at.into()));
         }
+        IncidentEventType::CauseTheoryChanged { .. } => {
+            anyhow::bail!("Cause theory changes are timeline events");
+        }
         IncidentEventType::AnalysisSkipped {
             reason,
             covering_run_id,

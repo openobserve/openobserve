@@ -199,6 +199,12 @@ pub struct ProposedAction {
     pub title: String,
     pub kind: ActionKind,
     pub detail: String,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_citation_ids",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub evidence_ids: Vec<String>,
 }
 
 /// What the agent concluded, emitted at the end of every autonomous RCA run.
@@ -239,6 +245,12 @@ pub struct SubmittedNextStep {
     pub leads: Vec<String>,
     /// At most [MAX_STEP_WHY_CHARS]; the engine drops a longer one.
     pub why: String,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_citation_ids",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub evidence_ids: Vec<String>,
 }
 
 // §3 — the analysis state that rides the escalation row
@@ -1101,6 +1113,24 @@ pub fn is_false_suppress(
         || refired_severity.is_more_urgent_than(suppressed_severity)
 }
 
+fn deserialize_citation_ids<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde_json::Value;
+
+    let Value::Array(items) = Value::deserialize(deserializer)? else {
+        return Ok(Vec::new());
+    };
+    Ok(items
+        .into_iter()
+        .filter_map(|item| match item {
+            Value::String(id) => Some(id),
+            _ => None,
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1195,6 +1225,7 @@ mod tests {
                 title: "Restart q-4, q-6, q-7".into(),
                 kind: ActionKind::Restart,
                 detail: "buys time; then roll back v0.14.2".into(),
+                evidence_ids: Vec::new(),
             }],
             report_ref: "inc_9/rca/1".into(),
             next_step: None,
@@ -3386,6 +3417,7 @@ mod tests {
             title: "Roll back payments deploy 4f2c1a".into(),
             kind: ActionKind::Rollback,
             detail: "reverts to 4f2c19".into(),
+            evidence_ids: Vec::new(),
         };
         let json = serde_json::to_value(&action).unwrap();
         let object = json.as_object().unwrap();
