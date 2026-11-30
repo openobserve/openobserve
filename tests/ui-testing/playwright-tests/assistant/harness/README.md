@@ -203,7 +203,8 @@ Read by the stream shim in the page (set at `installMocks`, changed later with
 
 Toolsets, grants, activity and credits: `toolsets` (rows behind `GET …/ai/toolsets`, default
 `TOOLSET_RECORDS`), `toolsetsStatus`, `toolsetsDelayMs`, `toolsetWrites` (every POST/PUT/PATCH/DELETE
-as `{ method, id, body }`), `toolsetHealthEnabled` (B-15 fields from `TOOLSET_HEALTH` and the
+as `{ method, id, body }`), `toolsetDiscovers` (every `POST …/_discover` body, answered with no
+tools), `toolsetHealthEnabled` (B-15 fields from `TOOLSET_HEALTH` and the
 `…/test` route, 404 while off), `toolsetTestResults`, `secretMergeEnabled` (the capabilities
 answer's `toolset_secret_merge`), `grantsEnabled` / `grants` (B-16, 404 while off; a revoke logs
 `REVOKE grant {id}`), `activityEnabled` / `activity` (B-17, 404 while off; undo marks the row undone),

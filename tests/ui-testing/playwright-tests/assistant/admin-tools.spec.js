@@ -169,14 +169,20 @@ test.describe("assistant settings tools", () => {
     await expect(key).toHaveAttribute("readonly", "", { timeout: 30_000 });
     await control(page, "ai-toolset-description-input").locator("textarea").fill("Pages the on-call");
     await control(page, "ai-toolset-cancel-btn").click();
-    const guard = control(page, "assistant-shell-leave-guard");
-    await expect(guard).toBeVisible();
-    await control(page, "assistant-shell-leave-guard-keep").click();
+    const leave = control(page, "editor-draft-leave-dialog");
+    await expect(leave).toBeVisible();
+    // Closing the dialog is the stay choice; its "Keep draft" button leaves the form.
+    await leave.locator('[data-test="o-dialog-close-btn"]').click();
+    await expect(leave).toBeHidden();
     await expect(control(page, "ai-toolset-form")).toBeVisible();
+    await expect(control(page, "ai-toolset-description-input").locator("textarea")).toHaveValue("Pages the on-call");
+    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith("o2_draft:")))).toBe(true);
     await page.goBack();
-    await expect(guard).toBeVisible();
-    await control(page, "assistant-shell-leave-guard-discard").click();
+    await expect(leave).toBeVisible();
+    await leave.locator('[data-test="o-dialog-neutral-btn"]').click();
     await expect(control(page, "settings-assistant-toolsets-tab")).toBeVisible({ timeout: 30_000 });
+    await expect(control(page, "ai-toolset-form")).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith("o2_draft:")))).toBe(false);
     expect(state.toolsetWrites).toEqual([]);
   });
 
