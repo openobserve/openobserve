@@ -17,6 +17,8 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ChatMessage, ContentBlock } from "@/ts/interfaces/chat";
+import { assistantWalkthroughKey } from "@/composables/assistant/pure";
+import { createWalkthroughHost } from "@/composables/assistant/walkthrough";
 import { raw } from "@/types/i18n";
 
 import { trackAssistant } from "@/services/assistantAnalytics";
@@ -147,23 +149,36 @@ describe("AssistantWalkthroughPane", () => {
     ]);
   });
 
-  it("shows a list step's first rows under the app's column names, with one link to the list page", async () => {
+  it("shows a cut list's first rows under the app's column names, with one Show all link", async () => {
     const { wrapper, host, sid } = mountPane(blocks);
     await open(wrapper, "c1");
     const card = wrapper.get('[data-test="assistant-walkthrough-card-c1"]');
     expect(card.text()).toContain("42 streams");
     expect(card.findAll("tbody tr")).toHaveLength(10);
     expect(card.findAll("th").map((th) => th.text())).toEqual(["Name", "Stream Type"]);
+    expect(wrapper.find('[data-test="assistant-walkthrough-open-c1"]').exists()).toBe(false);
+    const all = wrapper.get('[data-test="assistant-walkthrough-show-all-c1"]');
+    expect(all.text()).toBe("Show all 42");
+    expect(all.attributes("href")).toContain("/streams");
+    await all.trigger("click");
+    expect(host.dispatch).toHaveBeenCalledWith(sid, {
+      kind: "navigate",
+      target: { name: "logstreams", query: { org_identifier: "default" } },
+      label: "Show all 42",
+    });
+  });
+
+  it("opens a whole list from its header link", async () => {
+    const whole: ContentBlock = {
+      ...blocks[0],
+      result: { items: streams, columns: ["name", "stream_type"], total: 10 },
+    };
+    const { wrapper } = mountPane([whole]);
+    await open(wrapper, "c1");
     expect(wrapper.find('[data-test="assistant-walkthrough-show-all-c1"]').exists()).toBe(false);
     const link = wrapper.get('[data-test="assistant-walkthrough-open-c1"]');
     expect(link.text()).toBe("Open in Streams");
     expect(link.attributes("href")).toContain("/streams");
-    await link.trigger("click");
-    expect(host.dispatch).toHaveBeenCalledWith(sid, {
-      kind: "navigate",
-      target: { name: "logstreams", query: { org_identifier: "default" } },
-      label: "Open in Streams",
-    });
   });
 
   it("keeps Open on a failed query step, as the trail does", async () => {
@@ -242,6 +257,64 @@ describe("AssistantWalkthroughPane", () => {
     wrapper.unmount();
     expect(covered.hasAttribute("inert")).toBe(false);
     vi.unstubAllGlobals();
+  });
+
+  it("takes focus from the transcript it comes to cover on a resize, and closes on Escape", async () => {
+    let listener: (() => void) | null = null;
+    const query = { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    query.addEventListener.mockImplementation((_: string, fn: () => void) => (listener = fn));
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => query),
+    );
+    const covered = document.createElement("div");
+    const composer = document.createElement("textarea");
+    covered.append(composer);
+    document.body.append(covered);
+    composer.focus();
+    const evidence = fakeEvidence();
+    const wrapper = mount(AssistantWalkthroughPane, {
+      props: {
+        entry: { message: message(blocks), turn: evidence.turn({}), live: false },
+        covers: covered,
+      },
+      attachTo: document.body,
+      global: { plugins: [fakeRouter([])], provide: evidence.provide },
+    });
+    await flushPromises();
+    expect(document.activeElement).toBe(composer);
+    query.matches = true;
+    listener!();
+    await flushPromises();
+    expect(covered.hasAttribute("inert")).toBe(true);
+    expect(wrapper.element.contains(document.activeElement)).toBe(true);
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    await flushPromises();
+    expect(wrapper.emitted("close")).toHaveLength(1);
+    wrapper.unmount();
+    vi.unstubAllGlobals();
+  });
+
+  it("rings and focuses the step a citation names", async () => {
+    const evidence = fakeEvidence();
+    const walkthrough = createWalkthroughHost({ sid: () => "s1" as never, userOrgKey: () => null });
+    walkthrough.reveal("t1", "c2");
+    mount(AssistantWalkthroughPane, {
+      props: { entry: { message: message(blocks), turn: evidence.turn({}), live: false } },
+      attachTo: document.body,
+      global: {
+        plugins: [fakeRouter([])],
+        provide: { ...evidence.provide, [assistantWalkthroughKey as symbol]: walkthrough },
+      },
+    });
+    await flushPromises();
+    const trigger = document.querySelector(
+      '[data-test="assistant-walkthrough-step-c2"] button[aria-expanded]',
+    );
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger?.classList.contains("ring-2")).toBe(true);
   });
 
   it("shows a query step's text, rows and the Open in Logs the trail offers", async () => {

@@ -2046,8 +2046,15 @@
       "type": "tool_result",
       "tool": "SearchSQL",
       "success": true,
-      "message": "SearchSQL completed successfully",
-      "response": null,
+      "message": "Found 0 results",
+      "response": {
+       "total": 0,
+       "took": 16
+      },
+      "summary": {
+       "count": 0,
+       "took": 16
+      },
       "call_args": {
        "org_id": "default",
        "type": "logs",

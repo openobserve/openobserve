@@ -182,6 +182,7 @@ import {
   widerPeriodText,
   answerQueriesAllEmpty,
   assistantEvidenceHostKey,
+  assistantWalkthroughKey,
   isTerminal,
   queryCount,
   trailRowCount,
@@ -237,6 +238,7 @@ const props = withDefaults(
 const { t } = useI18nTyped();
 const router = useRouter();
 const evidence = props.readonly ? null : inject(assistantEvidenceHostKey, null);
+const walkthrough = props.inPane ? inject(assistantWalkthroughKey, null) : null;
 const root = ref<HTMLElement | null>(null);
 const open = ref(false);
 const expanded = ref<string[]>([]);
@@ -411,9 +413,12 @@ function rerunWider(): void {
 }
 
 // A citation opens the line so its row exists; the row itself stays closed until the reader opens it.
+// The full page shows the rows in the walkthrough pane, so there the pane opens at the step.
 function onOpenStep(event: Event): void {
   const callId = (event as CustomEvent<{ callId?: string }>).detail?.callId;
-  if (callId && steps.value.some((step) => step.callId === callId)) open.value = true;
+  if (!callId || !steps.value.some((step) => step.callId === callId)) return;
+  if (props.inPane && walkthrough && props.turn) walkthrough.reveal(props.turn.turnId, callId);
+  else open.value = true;
 }
 
 watch(root, (el, _old, onCleanup) => {

@@ -28,7 +28,7 @@ use config::{
     },
 };
 use o2_enterprise::enterprise::ai::chat::batcher::DurableEvent;
-use regex::{NoExpand, Regex};
+use regex::{Captures, NoExpand, Regex};
 use sha2::{Digest, Sha256};
 
 use super::{
@@ -108,6 +108,10 @@ const PREVIEW_LEAD_KEYS: [&str; 9] = [
     "stats.doc_num",
 ];
 const PREVIEW_VERSIONS: [&str; 4] = ["v8", "v7", "v6", "v5"];
+// The redactor reads this far past the display cut, so a secret straddling the cut is seen whole.
+const PREVIEW_SCAN_CHARS: usize = 2 * PREVIEW_MAX_CHARS;
+// A bare SearchSQL body, as opencode hands it over, carries at least one of these.
+const SQL_BODY_KEYS: [&str; 3] = ["hits", "total", "took"];
 const ERROR_DUMP_CHARS: usize = 500;
 const FIRST_ERR_CHARS: usize = 200;
 const SCRUB_TERMS_JSON: &str = include_str!("scrub_terms.json");
@@ -334,13 +338,21 @@ static PREVIEW_LISTING_TOOL: LazyLock<Regex> = LazyLock::new(|| {
 // The web builds a resource's link from these, so an object preview keeps them beside its fields.
 static PREVIEW_ID_KEY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(id|name|folder|.+_id|.+Id)$").expect("valid preview id key"));
-// The web redactor's secret keys, plus webhook and passcode fields, which are credentials whatever
-// they hold.
+// The web redactor's secret keys, plus webhook, passcode and access key fields, which are
+// credentials whatever they hold.
 static PREVIEW_SECRET_KEY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)token|secret|passw(or)?d|pwd|authorization|api[-_]?key|cookie|credential|private[-_]?key|webhook|passcode",
+        r"(?i)token|secret|passw(or)?d|pwd|authorization|api[-_]?key|cookie|credential|private[-_]?key|webhook|passcode|access[-_]?key",
     )
     .expect("valid preview secret key")
+});
+// A credential under a quoted key, as a JSON string holds it, and a signed URL's query parameters.
+static PREVIEW_SECRET_SHAPES: LazyLock<[Regex; 2]> = LazyLock::new(|| {
+    [
+        r#"(?i)((?:authorization|cookie|private[-_]?key|passcode|access[-_]?key|credential)[a-z0-9_.-]*\\?["']?\s*[:=]\s*)(?:\\?"[^"]*(?:"|$)|\\?'[^']*(?:'|$)|[^\s&,;"'\\]+)"#,
+        r#"(?i)([?&][a-z0-9_.-]*(?:sig|signature|credential|token|key|auth|secret|session)[a-z0-9_.-]*=)[^&#\s"']+"#,
+    ]
+    .map(|pattern| Regex::new(pattern).expect("valid preview secret shape"))
 });
 // A webhook's secret is its path, so a URL under such a key keeps only its host.
 static PREVIEW_URL_KEY: LazyLock<Regex> =
@@ -1301,6 +1313,13 @@ impl DeleteRequest {
     pub fn live(&self, now_ms: i64) -> bool {
         self.expires_at.is_none_or(|at| at > now_ms)
     }
+}
+
+/// One displayable cell of a preview row: its column, its full key and its raw value.
+struct PreviewCell<'a> {
+    column: String,
+    name: String,
+    value: &'a Value,
 }
 
 /// o2-ai's `project_events` output for ascending events, plus each turn's `first_seq`/`last_seq`.
@@ -2387,6 +2406,13 @@ fn format_tool_result_event(
     }
 
     if actual_tool == "SearchSQL" {
+        // opencode hands over the bare JSON body, not the MCP content wrapper.
+        if response_body.is_null()
+            && !is_error
+            && SQL_BODY_KEYS.iter().any(|key| result.contains_key(*key))
+        {
+            response_body = Value::Object(result.clone());
+        }
         add_search_sql_details(&mut event, &response_body, is_error);
     } else if actual_tool == "testFunction" {
         add_test_function_details(&mut event, &response_body, call_args, is_error);
@@ -2693,12 +2719,11 @@ fn listed_rows(body: &Value) -> Option<&Vec<Value>> {
 }
 
 fn list_preview(body: &Value, rows: &[Value]) -> Map<String, Value> {
-    let flat: Vec<Map<String, Value>> = rows
-        .iter()
-        .take(PREVIEW_MAX_ITEMS)
-        .map(preview_row)
-        .collect();
-    let mut columns = lead_first(flat.iter().flat_map(|row| row.keys().cloned()));
+    let flat: Vec<Vec<PreviewCell>> = rows.iter().take(PREVIEW_MAX_ITEMS).map(row_cells).collect();
+    let mut columns = lead_first(
+        flat.iter()
+            .flat_map(|row| row.iter().map(|cell| cell.column.clone())),
+    );
     columns.truncate(PREVIEW_MAX_COLUMNS);
     let total = body
         .get("total")
@@ -2708,9 +2733,14 @@ fn list_preview(body: &Value, rows: &[Value]) -> Map<String, Value> {
     let items = flat
         .iter()
         .map(|row| {
-            let kept = columns
+            let by_column: HashMap<&str, &PreviewCell> = row
                 .iter()
-                .filter_map(|key| row.get(key).map(|value| (key.clone(), value.clone())));
+                .map(|cell| (cell.column.as_str(), cell))
+                .collect();
+            let kept = columns.iter().filter_map(|key| {
+                let cell = by_column.get(key.as_str())?;
+                preview_cell(&cell.name, cell.value).map(|value| (key.clone(), value))
+            });
             Value::Object(kept.collect())
         })
         .collect();
@@ -2724,31 +2754,48 @@ fn list_preview(body: &Value, rows: &[Value]) -> Map<String, Value> {
     out
 }
 
-fn preview_row(row: &Value) -> Map<String, Value> {
-    let mut out = Map::new();
+/// A row's displayable cells, still unredacted, so only the kept columns pay for redaction.
+fn row_cells(row: &Value) -> Vec<PreviewCell<'_>> {
     let Value::Object(map) = row else {
-        if let Some(value) = preview_cell("value", row) {
-            out.insert("value".into(), value);
-        }
-        return out;
+        return if previewable(row) {
+            vec![PreviewCell {
+                column: "value".into(),
+                name: "value".into(),
+                value: row,
+            }]
+        } else {
+            Vec::new()
+        };
     };
-    for (key, value) in map {
-        let nested: Vec<(&str, &Value)> = match value {
-            Value::Object(inner) => inner.iter().map(|(k, v)| (k.as_str(), v)).collect(),
+    let mut out: Vec<PreviewCell> = Vec::new();
+    let mut at: HashMap<String, usize> = HashMap::new();
+    for (key, value) in js_entries(map) {
+        let nested = match value {
+            Value::Object(inner) => js_entries(inner),
             other => vec![("", other)],
         };
-        for (inner, item) in nested {
+        for (inner, item) in nested.into_iter().filter(|(_, item)| previewable(item)) {
             let name = if inner.is_empty() {
-                key.clone()
+                key.to_string()
             } else {
                 format!("{key}.{inner}")
             };
-            if let Some(cell) = preview_cell(&name, item) {
-                out.insert(cut(&name, PREVIEW_MAX_KEY_CHARS), cell);
+            let column = cut(&name, PREVIEW_MAX_KEY_CHARS);
+            let cell = PreviewCell {
+                column: column.clone(),
+                name,
+                value: item,
+            };
+            match at.get(&column) {
+                Some(&index) => out[index] = cell,
+                None => {
+                    at.insert(column, out.len());
+                    out.push(cell);
+                }
             }
         }
     }
-    out
+    js_order(out, |cell| cell.column.as_str())
 }
 
 fn object_preview(body: &Map<String, Value>) -> Map<String, Value> {
@@ -2756,16 +2803,20 @@ fn object_preview(body: &Map<String, Value>) -> Map<String, Value> {
         .iter()
         .find_map(|key| body.get(*key).and_then(Value::as_object))
         .unwrap_or(body);
-    let cells: Map<String, Value> = inner
-        .iter()
-        .filter_map(|(key, value)| preview_cell(key, value).map(|cell| (key.clone(), cell)))
+    let cells: Vec<(&str, &Value)> = js_entries(inner)
+        .into_iter()
+        .filter(|(_, value)| previewable(value))
         .collect();
-    let fields = lead_first(cells.keys().cloned())
+    let by_key: HashMap<&str, &Value> = cells.iter().copied().collect();
+    let fields = lead_first(cells.iter().map(|(key, _)| key.to_string()))
         .into_iter()
         .take(PREVIEW_MAX_FIELDS)
-        .map(|key| {
-            let name = Value::String(cut(&key, PREVIEW_MAX_KEY_CHARS));
-            Value::Array(vec![name, cells[&key].clone()])
+        .filter_map(|key| {
+            let cell = preview_cell(&key, by_key[key.as_str()])?;
+            Some(Value::Array(vec![
+                Value::String(cut(&key, PREVIEW_MAX_KEY_CHARS)),
+                cell,
+            ]))
         })
         .collect();
     let mut out = Map::new();
@@ -2792,17 +2843,44 @@ fn object_preview(body: &Map<String, Value>) -> Map<String, Value> {
     out
 }
 
+/// Entries in JavaScript's key order: array-index keys ascending, then the rest as inserted.
+fn js_entries(map: &Map<String, Value>) -> Vec<(&str, &Value)> {
+    js_order(
+        map.iter()
+            .map(|(key, value)| (key.as_str(), value))
+            .collect(),
+        |(key, _)| key,
+    )
+}
+
+fn js_order<T>(items: Vec<T>, key: impl Fn(&T) -> &str) -> Vec<T> {
+    let (mut index, rest): (Vec<T>, Vec<T>) = items
+        .into_iter()
+        .partition(|item| array_index(key(item)).is_some());
+    index.sort_by_key(|item| array_index(key(item)));
+    index.extend(rest);
+    index
+}
+
+/// The key as a JavaScript array index, which every object enumerates first.
+fn array_index(key: &str) -> Option<u32> {
+    let digits = !key.is_empty() && key.len() <= 10 && key.bytes().all(|b| b.is_ascii_digit());
+    if !digits || (key.len() > 1 && key.starts_with('0')) {
+        return None;
+    }
+    key.parse::<u64>()
+        .ok()
+        .filter(|n| *n < u64::from(u32::MAX))
+        .map(|n| n as u32)
+}
+
 /// Keys in first-seen order, with the ones a reader looks for first moved to the front.
 fn lead_first(keys: impl Iterator<Item = String>) -> Vec<String> {
-    let mut seen: Vec<String> = Vec::new();
-    for key in keys {
-        if !seen.contains(&key) {
-            seen.push(key);
-        }
-    }
+    let mut known: HashSet<String> = HashSet::new();
+    let seen: Vec<String> = keys.filter(|key| known.insert(key.clone())).collect();
     let mut ordered: Vec<String> = PREVIEW_LEAD_KEYS
         .iter()
-        .filter(|lead| seen.iter().any(|key| key == *lead))
+        .filter(|lead| known.contains(**lead))
         .map(|lead| lead.to_string())
         .collect();
     ordered.extend(
@@ -2812,41 +2890,56 @@ fn lead_first(keys: impl Iterator<Item = String>) -> Vec<String> {
     ordered
 }
 
-/// A scalar redacted, then bounded for display; a list of strings joins; anything nested is `None`.
+fn previewable(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => true,
+        Value::Array(items) => !items.is_empty() && items.iter().all(Value::is_string),
+        Value::Object(_) => false,
+    }
+}
+
+/// A scalar masked by its key first, then cut and redacted; a list of strings joins; anything
+/// nested is `None`.
 fn preview_cell(key: &str, value: &Value) -> Option<Value> {
+    let secret = PREVIEW_SECRET_KEY.is_match(key);
     let text = match value {
-        Value::String(text) => text.clone(),
+        Value::Number(_) if secret => return Some(Value::String(REDACTED.into())),
         Value::Null | Value::Bool(_) | Value::Number(_) => return Some(value.clone()),
-        Value::Array(items) if !items.is_empty() && items.iter().all(Value::is_string) => items
+        Value::String(text) => text.clone(),
+        Value::Array(items) if previewable(value) => items
             .iter()
             .filter_map(Value::as_str)
             .collect::<Vec<_>>()
             .join(", "),
         _ => return None,
     };
-    Some(Value::String(cut(
-        &redact_preview_text(key, &text),
-        PREVIEW_MAX_CHARS,
-    )))
+    if secret && !text.is_empty() {
+        return Some(Value::String(REDACTED.into()));
+    }
+    let scanned = redact_preview_text(key, &cut(&text, PREVIEW_SCAN_CHARS));
+    Some(Value::String(cut(&scanned, PREVIEW_MAX_CHARS)))
 }
 
 fn redact_preview_text(key: &str, text: &str) -> String {
-    if !text.is_empty() && PREVIEW_SECRET_KEY.is_match(key) {
-        return REDACTED.to_string();
+    let rewritten = PREVIEW_URL.captures(text).and_then(|url| {
+        let tail = &url[4];
+        if !PREVIEW_URL_KEY.is_match(key) && url.get(2).is_none() && !tail.contains('?') {
+            return None;
+        }
+        let path = if tail.is_empty() || tail == "/" {
+            String::new()
+        } else {
+            format!("/{REDACTED}")
+        };
+        Some(format!("{}{}{path}", &url[1], &url[3]))
+    });
+    let mut out = redact_secrets(rewritten.as_deref().unwrap_or(text));
+    for pattern in PREVIEW_SECRET_SHAPES.iter() {
+        out = pattern
+            .replace_all(&out, |c: &Captures| format!("{}{REDACTED}", &c[1]))
+            .into_owned();
     }
-    let Some(url) = PREVIEW_URL.captures(text) else {
-        return redact_secrets(text);
-    };
-    let tail = &url[4];
-    if !PREVIEW_URL_KEY.is_match(key) && url.get(2).is_none() && !tail.contains('?') {
-        return redact_secrets(text);
-    }
-    let path = if tail.is_empty() || tail == "/" {
-        String::new()
-    } else {
-        format!("/{REDACTED}")
-    };
-    redact_secrets(&format!("{}{}{path}", &url[1], &url[3]))
+    out
 }
 
 fn cut(text: &str, max: usize) -> String {
@@ -3681,6 +3774,36 @@ mod tests {
                 case["name"]
             );
         }
+    }
+
+    #[test]
+    fn a_bare_search_sql_body_keeps_its_hits_total_and_took() {
+        let body = json!({"hits": [{"msg": "a"}], "total": 1, "took": 7});
+        let event =
+            format_tool_result_event("SearchSQL", body.as_object().unwrap(), false, None).unwrap();
+        assert_eq!(event["response"], body);
+        assert_eq!(event["message"], "Found 1 result");
+        let empty = json!({"hits": [], "total": 0, "took": 3});
+        let event =
+            format_tool_result_event("SearchSQL", empty.as_object().unwrap(), false, None).unwrap();
+        assert_eq!(event["response"], json!({"total": 0, "took": 3}));
+        let text = json!({"output": "plain text"});
+        let event =
+            format_tool_result_event("SearchSQL", text.as_object().unwrap(), false, None).unwrap();
+        assert_eq!(event["response"], Value::Null);
+    }
+
+    #[test]
+    fn a_long_hyphenated_value_is_previewed_quickly() {
+        let body = json!({"note": "a-".repeat(4096), "other": "b.".repeat(4096)});
+        preview_response("GetThing", &Map::new(), body.clone());
+        let start = std::time::Instant::now();
+        let preview = preview_response("GetThing", &Map::new(), body).unwrap();
+        assert!(start.elapsed() < std::time::Duration::from_millis(50));
+        assert_eq!(
+            preview["fields"],
+            json!([["note", "a-".repeat(100)], ["other", "b.".repeat(100)]])
+        );
     }
 
     fn load(name: &str) -> (Vec<DurableEvent>, Value) {

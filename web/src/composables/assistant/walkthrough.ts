@@ -30,7 +30,10 @@ export function createWalkthroughHost(options: {
     open.value && open.value.sid === options.sid() ? open.value.turnId : null,
   );
 
+  const revealed = shallowRef<{ callId: string } | null>(null);
+
   function set(next: string | null): void {
+    revealed.value = null;
     const sid = options.sid();
     open.value = sid && next ? { sid, turnId: next } : null;
     const userOrg = options.userOrgKey();
@@ -45,5 +48,10 @@ export function createWalkthroughHost(options: {
       if (turnId.value && turnId.value !== id) set(id);
     },
     close: () => set(null),
+    reveal: (id, callId) => {
+      set(id);
+      revealed.value = { callId };
+    },
+    revealed,
   };
 }
