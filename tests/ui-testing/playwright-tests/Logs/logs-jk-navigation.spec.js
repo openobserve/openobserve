@@ -127,7 +127,7 @@ async function rowMessage(logs, n) {
 
 async function drawerShows(page, message) {
   await expect(page.locator(jsonContent)).toContainText(
-    new RegExp(`message: ${message}(?!\\d)`),
+    new RegExp(`message: "?${message}(?!\\d)`),
     {
       timeout: 30000,
     },
