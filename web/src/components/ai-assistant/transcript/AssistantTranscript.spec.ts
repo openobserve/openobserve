@@ -656,7 +656,12 @@ describe("AssistantTranscript", () => {
     const chip = wrapper.get('[data-test="assistant-walkthrough-chip"]');
     expect(chip.find('[data-test="assistant-turn-status"]').exists()).toBe(true);
     expect(wrapper.findAll('[data-test="assistant-turn-status"]')).toHaveLength(1);
-    expect(chip.attributes("aria-label")).toBe("Show agent walkthrough");
+    // Its accessible name is its text: the action, then the step and elapsed time it shows.
+    expect(chip.attributes("aria-label")).toBeUndefined();
+    const line = chip.get('[data-test="assistant-turn-status-text"]').text();
+    expect(line).not.toBe("");
+    expect(chip.text().startsWith("Show agent walkthrough")).toBe(true);
+    expect(chip.text()).toContain(line);
   });
 
   it.each([

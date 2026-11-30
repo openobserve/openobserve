@@ -44,21 +44,37 @@ const LISTING_TOOL = /^(list|search)|(list|history|traces|values|patterns)$/i;
 
 const ID_KEY = /^(id|name|folder|.+_id|.+Id)$/;
 
-// Beyond the shared secret keys: a webhook or passcode field is a credential whatever it holds.
-const PREVIEW_SECRET_KEY = /webhook|passcode/i;
+// Beyond the shared secret keys: a webhook, passcode or access key is a credential whatever it holds.
+const PREVIEW_SECRET_KEY = /webhook|passcode|access[-_]?key/i;
+
+// A credential under a quoted key, as a JSON string holds it, and a signed URL's query parameters.
+const PREVIEW_SECRET_SHAPES: readonly RegExp[] = [
+  /((?:authorization|cookie|private[-_]?key|passcode|access[-_]?key|credential)[a-z0-9_.-]*\\?["']?\s*[:=]\s*)(?:\\?"[^"]*(?:"|$)|\\?'[^']*(?:'|$)|[^\s&,;"'\\]+)/gi,
+  /([?&][a-z0-9_.-]*(?:sig|signature|credential|token|key|auth|secret|session)[a-z0-9_.-]*=)[^&#\s"']+/gi,
+];
+
+// The redactor reads this far past the display cut, so a secret straddling the cut is seen whole.
+const SCAN_CHARS = 2 * MAX_CHARS;
+
+// A query's rows keep the trail's longer cells; a preview's cells are cut at MAX_CHARS.
+const HIT_CHARS = 500;
 
 // A webhook's secret is its path, so a URL under such a key keeps only its host.
 const URL_KEY = /url|uri|endpoint|dsn/i;
 
 const URL_PARTS = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#@\s]*@)?([^/?#\s]*)([\s\S]*)$/i;
 
-const SKIP = Symbol("skip");
-
 // Shapes a current agent already sends: a query's hits, a preview, or a CLI or VRL result.
 const SENT_SHAPES = ["hits", "items", "fields", "stdout", "output", "input", "exit_code"];
 
 type Cell = string | number | boolean | null;
 type Body = Record<string, unknown>;
+
+/** A displayable cell before redaction: its full key and its raw value. */
+interface RawCell {
+  name: string;
+  value: unknown;
+}
 
 /** An older agent's raw tool body as the preview a current one sends; null when it has nothing to show. */
 export function previewResponse(tool: string, body: unknown): Body | null {
@@ -69,11 +85,17 @@ export function previewResponse(tool: string, body: unknown): Body | null {
   return Array.isArray(body) ? null : objectPreview(body as Body);
 }
 
-/** A tool response as the walkthrough reads it, building the preview an older agent did not send. */
+/** A tool response as the walkthrough reads it: always bounded and redacted, whichever agent sent it. */
 export function previewOrRaw(tool: string, raw: unknown): unknown {
   if (!raw || typeof raw !== "object") return raw;
-  if (!Array.isArray(raw) && SENT_SHAPES.some((key) => key in raw)) return raw;
-  return previewResponse(tool, raw) ?? raw;
+  if (Array.isArray(raw) || !SENT_SHAPES.some((key) => key in raw))
+    return previewResponse(tool, raw) ?? raw;
+  const sent = raw as Body;
+  const out: Body = { ...sent };
+  if (Array.isArray(sent.hits)) out.hits = sent.hits.map(redactedHit);
+  if (Array.isArray(sent.items)) Object.assign(out, sentList(sent, sent.items));
+  if (Array.isArray(sent.fields)) out.fields = sentFields(sent.fields);
+  return out;
 }
 
 function listedRows(body: object): unknown[] | null {
@@ -91,25 +113,68 @@ function listedRows(body: object): unknown[] | null {
 }
 
 function listPreview(body: object, rows: unknown[]): Body {
-  const flat = rows.slice(0, MAX_ITEMS).map(previewRow);
-  const columns = leadFirst(flat.flatMap((row) => Object.keys(row))).slice(0, MAX_COLUMNS);
-  const stated = Array.isArray(body) ? undefined : (body as Body).total;
-  const total =
-    typeof stated === "number" && Number.isInteger(stated) && stated >= rows.length
-      ? stated
-      : rows.length;
-  const items = flat.map((row) =>
-    Object.fromEntries(columns.filter((key) => key in row).map((key) => [key, row[key]])),
-  );
-  return { columns, items, total };
+  const flat = rows.slice(0, MAX_ITEMS).map(rowCells);
+  const columns = leadFirst(flat.flatMap((row) => [...row.keys()])).slice(0, MAX_COLUMNS);
+  return { columns, items: keptItems(flat, columns), total: totalOf(body, rows.length) };
 }
 
-function previewRow(row: unknown): Record<string, Cell> {
-  if (!row || typeof row !== "object" || Array.isArray(row)) {
-    const value = previewCell("value", row);
-    return value === SKIP ? {} : { value };
-  }
-  const out: Record<string, Cell> = {};
+// A current agent's rows keep the columns it named; an older agent's are chosen here.
+function sentList(body: Body, rows: unknown[]): Body {
+  const flat = rows.slice(0, MAX_ITEMS).map(rowCells);
+  const named = Array.isArray(body.columns)
+    ? body.columns.filter((key): key is string => typeof key === "string")
+    : null;
+  const columns = (named ?? leadFirst(flat.flatMap((row) => [...row.keys()])))
+    .map((key) => cut(key, MAX_KEY_CHARS))
+    .slice(0, MAX_COLUMNS);
+  return { columns, items: keptItems(flat, columns), total: totalOf(body, rows.length) };
+}
+
+function sentFields(raw: unknown[]): [string, Cell][] {
+  return raw
+    .filter(
+      (pair): pair is [string, unknown] =>
+        Array.isArray(pair) && pair.length === 2 && typeof pair[0] === "string",
+    )
+    .slice(0, MAX_FIELDS)
+    .map(([key, value]) => [cut(key, MAX_KEY_CHARS), keptCell(key, value, MAX_CHARS)]);
+}
+
+function redactedHit(row: unknown): unknown {
+  if (!row || typeof row !== "object" || Array.isArray(row))
+    return keptCell("value", row, HIT_CHARS);
+  return Object.fromEntries(
+    Object.entries(row).map(([key, value]) => [key, keptCell(key, value, HIT_CHARS)]),
+  );
+}
+
+// A nested value is shown as its JSON text, so it is redacted as text under its key.
+function keptCell(key: string, value: unknown, max: number): Cell {
+  if (previewable(value)) return previewCell(key, value, max);
+  return previewCell(key, JSON.stringify(value) ?? null, max);
+}
+
+function keptItems(flat: Map<string, RawCell>[], columns: string[]): Record<string, Cell>[] {
+  return flat.map((row) =>
+    Object.fromEntries(
+      columns.flatMap((key) => {
+        const cell = row.get(key);
+        return cell ? [[key, previewCell(cell.name, cell.value, MAX_CHARS)]] : [];
+      }),
+    ),
+  );
+}
+
+function totalOf(body: object, shown: number): number {
+  const stated = Array.isArray(body) ? undefined : (body as Body).total;
+  return typeof stated === "number" && Number.isInteger(stated) && stated >= shown ? stated : shown;
+}
+
+// A row's displayable cells, still unredacted, so only the kept columns pay for redaction.
+function rowCells(row: unknown): Map<string, RawCell> {
+  if (!row || typeof row !== "object" || Array.isArray(row))
+    return previewable(row) ? new Map([["value", { name: "value", value: row }]]) : new Map();
+  const out: Record<string, RawCell> = {};
   for (const [key, value] of Object.entries(row)) {
     const nested: [string, unknown][] =
       value && typeof value === "object" && !Array.isArray(value)
@@ -117,11 +182,10 @@ function previewRow(row: unknown): Record<string, Cell> {
         : [["", value]];
     for (const [inner, item] of nested) {
       const name = inner ? `${key}.${inner}` : key;
-      const cell = previewCell(name, item);
-      if (cell !== SKIP) out[cut(name, MAX_KEY_CHARS)] = cell;
+      if (previewable(item)) out[cut(name, MAX_KEY_CHARS)] = { name, value: item };
     }
   }
-  return out;
+  return new Map(Object.entries(out));
 }
 
 function objectPreview(body: Body): Body {
@@ -129,12 +193,11 @@ function objectPreview(body: Body): Body {
     (value) => !!value && typeof value === "object" && !Array.isArray(value),
   );
   const inner = (versioned as Body | undefined) ?? body;
-  const cells = new Map(
-    Object.entries(inner).map(([key, value]) => [key, previewCell(key, value)]),
-  );
-  const kept = leadFirst([...cells.keys()]).filter((key) => cells.get(key) !== SKIP);
+  const cells = new Map(Object.entries(inner).filter(([, value]) => previewable(value)));
   const out: Body = {
-    fields: kept.slice(0, MAX_FIELDS).map((key) => [cut(key, MAX_KEY_CHARS), cells.get(key)]),
+    fields: leadFirst([...cells.keys()])
+      .slice(0, MAX_FIELDS)
+      .map((key) => [cut(key, MAX_KEY_CHARS), previewCell(key, cells.get(key), MAX_CHARS)]),
   };
   const lifted = new Set<string>();
   for (const source of [body, inner]) {
@@ -145,7 +208,7 @@ function objectPreview(body: Body): Body {
       const name = cut(key, MAX_KEY_CHARS);
       if (!lifted.has(name) && lifted.size >= MAX_IDS) continue;
       lifted.add(name);
-      out[name] = previewCell(key, value);
+      out[name] = previewCell(key, value, MAX_CHARS);
     }
   }
   return out;
@@ -157,15 +220,27 @@ function leadFirst(keys: string[]): string[] {
   return [...lead, ...seen.filter((key) => !lead.includes(key))];
 }
 
-// A scalar is redacted before it is cut, so a secret straddling the cut never leaks its first half.
-function previewCell(key: string, value: unknown): Cell | typeof SKIP {
-  const joined =
-    Array.isArray(value) && value.length && value.every((item) => typeof item === "string")
-      ? value.join(", ")
-      : value;
-  if (typeof joined === "string") return cut(redactPreviewText(key, joined), MAX_CHARS);
-  if (joined === null || typeof joined === "boolean" || typeof joined === "number") return joined;
-  return SKIP;
+function previewable(value: unknown): boolean {
+  if (Array.isArray(value))
+    return value.length > 0 && value.every((item) => typeof item === "string");
+  return (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  );
+}
+
+// The key is checked before the value is cut, so a secret-named field never shows a prefix.
+function previewCell(key: string, value: unknown, max: number): Cell {
+  const joined = Array.isArray(value) ? value.join(", ") : value;
+  const secret = isPreviewSecret(key);
+  if (typeof joined === "string") {
+    if (joined && secret) return REDACTED;
+    return cut(redactPreviewText(key, cut(joined, Math.max(SCAN_CHARS, 2 * max))), max);
+  }
+  if (typeof joined === "number") return secret ? REDACTED : joined;
+  return typeof joined === "boolean" ? joined : null;
 }
 
 function isPreviewSecret(key: string): boolean {
@@ -173,13 +248,15 @@ function isPreviewSecret(key: string): boolean {
 }
 
 function redactPreviewText(key: string, text: string): string {
-  if (text && isPreviewSecret(key)) return REDACTED;
   const url = URL_PARTS.exec(text);
-  if (url && (URL_KEY.test(key) || url[2] || url[4].includes("?"))) {
-    const path = url[4] === "" || url[4] === "/" ? "" : `/${REDACTED}`;
-    return redactText(`${url[1]}${url[3]}${path}`);
-  }
-  return redactText(text);
+  const kept =
+    url && (URL_KEY.test(key) || url[2] || url[4].includes("?"))
+      ? `${url[1]}${url[3]}${url[4] === "" || url[4] === "/" ? "" : `/${REDACTED}`}`
+      : text;
+  return PREVIEW_SECRET_SHAPES.reduce(
+    (out, pattern) => out.replace(pattern, `$1${REDACTED}`),
+    redactText(kept),
+  );
 }
 
 function cut(text: string, max: number): string {

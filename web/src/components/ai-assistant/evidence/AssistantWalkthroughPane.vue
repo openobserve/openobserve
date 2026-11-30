@@ -65,6 +65,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @update:model-value="(value: boolean) => toggle(step.callId, value)"
             >
               <template #trigger="{ open: rowOpen }">
+                <span hidden :data-step-header="step.callId" />
                 <AssistantWalkthroughGlyph :state="step.state" />
                 <OTruncatedText class="min-w-0">{{ titleOf(step) }}</OTruncatedText>
                 <OIcon
@@ -153,7 +154,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </div>
               </div>
             </OCollapsible>
-            <span v-else :class="['self-start', PILL_CLASS]">
+            <span v-else tabindex="-1" data-step-row :class="['self-start', PILL_CLASS]">
+              <span hidden :data-step-header="step.callId" />
               <AssistantWalkthroughGlyph :state="step.state" />
               <OTruncatedText class="min-w-0">{{ titleOf(step) }}</OTruncatedText>
             </span>
@@ -172,6 +174,7 @@ import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import { TOUCH_TARGET_CLASS } from "@/components/ai-assistant/common/assistantUi";
 import {
   assistantEvidenceHostKey,
+  assistantWalkthroughKey,
   buildNavigationRoute,
   stepsOf,
   windowsOf,
@@ -194,7 +197,7 @@ import AssistantQueryText from "./AssistantQueryText.vue";
 import AssistantResultTable from "./AssistantResultTable.vue";
 import { WALKTHROUGH_PANE_ID } from "./AssistantWalkthroughChip.vue";
 import AssistantWalkthroughGlyph from "./AssistantWalkthroughGlyph.vue";
-import { clockRangeText, explorerLabel, stepLine, stepVerb } from "./evidenceText";
+import { clockRangeText, explorerLabel, revealStep, stepLine, stepVerb } from "./evidenceText";
 
 interface PaneLink {
   label: I18nText;
@@ -246,6 +249,7 @@ const emit = defineEmits<{ (e: "close"): void }>();
 const { t } = useI18nTyped();
 const router = useRouter();
 const evidence = inject(assistantEvidenceHostKey, null);
+const walkthrough = inject(assistantWalkthroughKey, null);
 const expanded = ref<string[]>([]);
 const root = ref<HTMLElement | null>(null);
 const overlay = ref(false);
@@ -265,6 +269,19 @@ const evaluated = computed<I18nText | null>(() => {
   });
   return t("assistant.footer.evaluated", { range });
 });
+
+// A citation's step is rung once its answer's rows are in the pane.
+let revealedStep: { callId: string } | null = null;
+watch(
+  [() => walkthrough?.revealed.value ?? null, steps],
+  ([target, list]) => {
+    if (!target || target === revealedStep || !list.some((step) => step.callId === target.callId))
+      return;
+    revealedStep = target;
+    void nextTick(() => revealStep(root.value, target.callId));
+  },
+  { immediate: true },
+);
 
 // Another answer in the pane starts with its rows closed, as the trail under an answer does.
 watch(
@@ -289,7 +306,10 @@ watch(
   ([el, on], previous) => {
     const before = previous?.[0];
     if (before && before !== el) before.removeAttribute("inert");
+    // Focus left in what turns inert is stranded, and Escape would never reach the pane.
+    const stranded = on && !!el?.contains(document.activeElement);
     el?.toggleAttribute("inert", on);
+    if (stranded) root.value?.focus();
   },
   { immediate: true },
 );
@@ -413,17 +433,19 @@ function linkOf(step: StepFacts): PaneLink | null {
     const label = t(OPEN_KEYS[kind]);
     return { label, href: hrefOf(target.route), route: target.route, explorer: false };
   }
-  return listLink(step, null);
+  // A cut list opens its page from Show all alone, so the header never repeats that link.
+  return cutList(step) ? null : listLink(step, null);
+}
+
+function cutList(step: StepFacts): boolean {
+  const result = step.result;
+  return !!result?.items && result.total !== undefined && result.total > result.items.length;
 }
 
 function showAllOf(step: StepFacts): PaneLink | null {
-  const result = step.result;
-  if (!result?.items || result.total === undefined || result.total <= result.items.length)
-    return null;
-  const all = listLink(
-    step,
-    t("assistant.walkthrough.showAll", { count: formatCount(result.total) }),
-  );
+  const total = step.result?.total;
+  if (!cutList(step) || total === undefined) return null;
+  const all = listLink(step, t("assistant.walkthrough.showAll", { count: formatCount(total) }));
   return all && all.href !== linkOf(step)?.href ? all : null;
 }
 
