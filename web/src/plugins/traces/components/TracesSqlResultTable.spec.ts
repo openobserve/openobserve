@@ -191,4 +191,13 @@ describe("TracesSqlResultTable", () => {
     expect(shown).toEqual(["2026-11-18 17:55:10.361", "14.24m", 12]);
     expect(columns.map((c: any) => c.accessorFn(row))).toEqual([1795024510361017, 854178798, 12]);
   });
+  it("shows a count aliased duration as a plain number", () => {
+    const row = { service_name: "cart", duration: 6000 };
+    const wrapper = mountTable({
+      hits: [row],
+      columns: buildResultColumns(["service_name", "duration"], {}, ["service_name", "duration"]),
+    });
+    const columns = wrapper.findComponent({ name: "OTable" }).props("columns");
+    expect(columns.map((c: any) => c.meta.format)).toEqual([undefined, undefined]);
+  });
 });

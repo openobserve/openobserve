@@ -383,7 +383,7 @@ async fn ingest_inner(
         bulk_plan,
     )
     .await;
-    // JsonColumnar::plan already refuses the fast path under enterprise, before this is consulted.
+    // JsonColumnar::plan already refuses the fast path for streams SDR acts on.
     let needs_json_records = extend_json.is_some() || needs.json_records(&stream_name);
     let StreamRecordNeeds {
         executable_pipelines,
@@ -860,6 +860,7 @@ async fn ingest_inner(
     );
     drop(streams_need_all_values_map);
 
+    let mut write_status = None;
     let (metric_rpt_status_code, response_body, stream_skipped) = {
         let mut status = if usage_type == UsageType::Bulk {
             IngestionStatus::Bulk(BulkResponse {
@@ -896,6 +897,7 @@ async fn ingest_inner(
             Ok(skipped) => ("200", stream_status, skipped),
             Err(e) => {
                 log::error!("[LOGS:JSON] Error while writing logs: org_id: {org_id}, error: {e}");
+                write_status = Some(crate::ingestion::write_error_status(&e).as_u16());
                 ("500", stream_status, false)
             }
         }
@@ -936,6 +938,7 @@ async fn ingest_inner(
     Ok(
         IngestionResponse::new(http::StatusCode::OK.into(), vec![response_body])
             .with_write_failed(metric_rpt_status_code == "500")
+            .with_write_status(write_status)
             .with_stream_skipped(stream_skipped),
     )
 }
@@ -959,6 +962,17 @@ pub(super) async fn resolve_stream_name(org_id: &str, in_stream_name: &str) -> R
     } else {
         format_stream_name(in_stream_name.to_string())
     })
+}
+
+/// Whether SDR rewrites or counts this stream's records, which it reads only as JSON.
+/// Fails toward JSON: without the pattern manager the fail-open evidence counts the JSON records.
+#[cfg(feature = "enterprise")]
+pub(super) async fn sdr_acts_on(org_id: &str, stream_name: &str) -> bool {
+    should_apply_sdr(org_id, stream_name)
+        && match get_pattern_manager().await {
+            Ok(manager) => manager.has_stream_associations(org_id, StreamType::Logs, stream_name),
+            Err(_) => true,
+        }
 }
 
 /// A body is an array of records or a single record.

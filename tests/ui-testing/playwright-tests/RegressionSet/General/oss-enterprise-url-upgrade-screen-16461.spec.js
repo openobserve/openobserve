@@ -10,7 +10,7 @@ const LOCKED_PAGES = [
   { route: 'alert-sources', key: 'incidents', pitch: 'Turn firing alerts into tracked incidents automatically.' },
   { route: 'alerts/anomaly/add', key: 'anomalyDetection', pitch: 'Catch unusual metric behavior automatically' },
   { route: 'alerts/import-semantic-groups', key: 'semanticGroups', pitch: 'Import semantic groups so related alerts correlate' },
-  { route: 'ai/shared/regression-token', key: 'aiAssistant', pitch: 'Ask AI to write queries and explain your data' },
+  { route: 'ai/shared/regression-token', key: 'aiAssistant', pitch: 'Ask Autobot to write queries and explain your data' },
   { route: 'synthetic/private-locations/regression-location', key: 'privateLocations', pitch: 'Run synthetic checks from agents inside your own network.' },
   { route: 'infra/databases/deadlocks', key: 'dbmInsights', pitch: 'Find deadlocks, blocked queries and unhealthy tables' },
   { route: 'infra/databases/blocking', key: 'dbmInsights', pitch: 'Find deadlocks, blocked queries and unhealthy tables' },

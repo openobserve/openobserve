@@ -134,11 +134,11 @@ const emit = defineEmits<{
 const { t } = useI18nTyped();
 const store = useStore();
 
-// Display-only: the cell value stays numeric, so the raw number is what a sort would compare.
+// Display-only: the cell keeps its raw value, so a sort compares that, not the formatted text.
 const displayColumns = computed(() => {
   const timezone = store?.state?.timezone ?? "UTC";
   return props.columns.map((col) => {
-    const format = resultColumnFormat(String(col.id), timezone);
+    const format = resultColumnFormat(String(col.id), timezone, col.meta?.notDuration === true);
     return format ? { ...col, meta: { ...col.meta, format } } : col;
   });
 });
