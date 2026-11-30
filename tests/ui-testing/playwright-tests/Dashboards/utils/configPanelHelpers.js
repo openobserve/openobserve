@@ -428,6 +428,23 @@ export async function setupFunnelPanelWithConfig(page, pm, dashboardName, {
 }
 
 /**
+ * Alert list panel: it lists alerts from the alerts API and has no query, so there is no
+ * stream or field to pick. Creates the dashboard, picks the type, names it, applies and
+ * opens the config sidebar with every section expanded.
+ */
+export async function setupAlertListPanelWithConfig(page, pm, dashboardName, {
+  panelName = "Test Panel",
+} = {}) {
+  await setupTestDashboard(page, pm, dashboardName);
+  await pm.dashboardCreate.addPanel();
+  await pm.chartTypeSelector.selectChartType("alert-list");
+  await pm.dashboardPanelActions.addPanelName(panelName);
+  await pm.dashboardPanelActions.applyDashboardBtn();
+  await pm.dashboardPanelConfigs.openConfigPanel();
+  testLogger.info("Alert list panel with config ready", { dashboardName, panelName });
+}
+
+/**
  * GeoMap chart panel — ingests geo data, builds panel with lat/lon fields, opens config sidebar.
  */
 export async function setupGeomapPanelWithConfig(page, pm, dashboardName, panelName = "Test Panel") {

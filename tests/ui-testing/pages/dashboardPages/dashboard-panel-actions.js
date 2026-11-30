@@ -63,6 +63,14 @@ export default class DashboardactionPage {
     this.errorToastDismissBtn = this.errorToast.locator('[data-test="o-toast-dismiss"]');
     // Panel validation messages listed under the chart (DashboardErrors.vue)
     this.dashboardErrorItems = page.locator('[data-test="dashboard-errors-list-item"]');
+    // Alert list panel (AlertListPanelRenderer.vue): an OTable whose rows carry a per-alert state cell.
+    this.alertListPanel = page.locator('[data-test="dashboard-alert-list-panel"]').first();
+    this.alertListRows = this.alertListPanel.locator(
+      // tr only: cells such as o2-table-row-drag-handle share the data-test prefix.
+      '[data-test="dashboard-alert-list-panel-table"] tr[data-test^="o2-table-row-"]'
+    );
+    this.alertListEmpty = this.alertListPanel.locator('[data-test="dashboard-alert-list-panel-empty"]');
+    this.alertListStateCellSelector = (alertId) => `[data-test="dashboard-alert-list-panel-state-${alertId}"]`;
     // Inline OForm field error under the panel name input (shown when the
     // panel name is empty on save — the form schema blocks submit before any
     // toast is produced).
@@ -1222,6 +1230,77 @@ export default class DashboardactionPage {
     await this.page.mouse.move(stage.x, stage.y);
     await this.page.mouse.click(stage.x, stage.y);
     return stage;
+  }
+
+  // ========== Alert list panel ==========
+
+  /** The row of the alert with this id; every row carries a state cell keyed by the alert id. */
+  alertListRowById(alertId) {
+    return this.alertListRows.filter({ has: this.page.locator(this.alertListStateCellSelector(alertId)) });
+  }
+
+  /** Alert names in the order the panel lists them (the first line of each Name cell). */
+  async getAlertListRowNames() {
+    return this.alertListRows.evaluateAll((rows) =>
+      rows.map((row) => (row.querySelector("td")?.innerText ?? "").split("\n")[0].trim())
+    );
+  }
+
+  /** Poll until the panel lists exactly these alert names, in this order. */
+  async expectAlertListRowNames(names, timeout = 20000) {
+    await expect
+      .poll(() => this.getAlertListRowNames(), { timeout, message: `alert list never showed ${JSON.stringify(names)}` })
+      .toEqual(names);
+  }
+
+  async expectAlertListVisible() {
+    await expect(this.alertListPanel).toBeVisible();
+  }
+
+  async expectAlertListAbsent() {
+    await expect(this.alertListPanel).toHaveCount(0);
+  }
+
+  /** The table is replaced by the empty state, with the given message. */
+  async expectAlertListEmpty(text) {
+    await expect(this.alertListEmpty).toBeVisible();
+    await expect(this.alertListEmpty).toContainText(text);
+    await expect(this.alertListRows).toHaveCount(0);
+  }
+
+  /** Click an alert's row in place (dashboard view navigates to the alert). */
+  async clickAlertListRow(alertId) {
+    await this.alertListRowById(alertId).click();
+  }
+
+  /** Click an alert's row in the panel editor, which opens the alert in a new tab; returns that tab. */
+  async clickAlertListRowExpectingNewTab(alertId) {
+    const [popup] = await Promise.all([
+      this.page.context().waitForEvent("page"),
+      this.alertListRowById(alertId).click(),
+    ]);
+    return popup;
+  }
+
+  /**
+   * Start recording search API calls: every /_search* endpoint a panel can use
+   * (_search, _search_stream, _search_multi, _search_partition). Returns the live list of
+   * URLs, so a panel that should never query the search API can assert it stayed empty.
+   */
+  recordSearchRequests() {
+    const urls = [];
+    this.page.on("request", (request) => {
+      if (/\/_search/.test(new URL(request.url()).pathname)) urls.push(request.url());
+    });
+    return urls;
+  }
+
+  /** Resolve with the next alerts-list response for this folder (the panel's own fetch). */
+  waitForAlertListFetch(folderId, timeout = 15000) {
+    return this.page.waitForResponse(
+      (response) => response.url().includes("/alerts?") && response.url().includes(`folder=${folderId}`),
+      { timeout }
+    );
   }
 
   // A box plot is canvas-painted: read its categories, five-number boxes and outlier points off the live
