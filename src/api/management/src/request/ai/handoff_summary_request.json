@@ -4,7 +4,7 @@
   "path": "/o2_agent/handoff-summary/query",
   "headers": {
     "accept": "*/*",
-    "authorization": "Basic YWxpY2VAYWNtZS5pbzpwdw==",
+    "authorization": "Basic __BASIC_CRED__",
     "content-type": "application/json",
     "traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
     "x-o2-internal-secret": "fixture-internal-secret"

@@ -365,7 +365,13 @@ mod tests {
 
     #[test]
     fn the_summary_request_is_the_one_o2_ai_replays() {
-        let fixture: Value = serde_json::from_str(HANDOFF_FIXTURE).unwrap();
+        let cred = config::utils::base64::encode(&format!("{}:{}", "alice@acme.io", "pw"));
+        let fixture: Value =
+            serde_json::from_str(&HANDOFF_FIXTURE.replace("__BASIC_CRED__", &cred)).unwrap();
+        assert_eq!(
+            fixture["headers"]["authorization"],
+            format!("Basic {cred}").as_str()
+        );
         let body = &fixture["body"];
         let transcript = body["query"].as_str().unwrap().to_string();
         let sent = serde_json::to_value(summary_request(transcript, "acme")).unwrap();
