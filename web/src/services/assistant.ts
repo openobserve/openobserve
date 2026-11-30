@@ -556,6 +556,8 @@ interface ListVersion {
   target: number;
   /** The next first page of the history list follows a `history_changed` hint. */
   historyHinted: boolean;
+  /** Counts history hints, so a read clears only the hints that arrived before it started. */
+  historyHints?: number;
   active?: { etag: string; validUntil: number; page: ChatsPage };
 }
 
@@ -593,11 +595,17 @@ function minVersion(version: ListVersion): Record<string, string> {
 function noteListChange(org: string, history = false): void {
   const version = listVersion(org);
   version.target = Math.max(version.target, version.applied + 1);
-  if (history) version.historyHinted = true;
+  if (history) {
+    version.historyHinted = true;
+    version.historyHints = (version.historyHints ?? 0) + 1;
+  }
 }
 
 // One read beside the first page in the common case; the page loads whatever this does.
-async function listPinnedChats(org: string): Promise<ChatSummaryWire[]> {
+async function listPinnedChats(
+  org: string,
+  floor: Record<string, string> = {},
+): Promise<ChatSummaryWire[]> {
   if ((pinnedIgnoredUntil.get(org) ?? 0) > Date.now()) return [];
   const pinned: ChatSummaryWire[] = [];
   const visited = new Set<string>();
@@ -609,7 +617,12 @@ async function listPinnedChats(org: string): Promise<ChatSummaryWire[]> {
       reads += 1;
       const res = await http().get<ChatsPage>(`/api/${enc(org)}/ai/chats`, {
         ...ASSISTANT_REQUEST,
-        params: { limit: String(PINNED_CHATS_PAGE), pinned: "true", ...(cursor && { cursor }) },
+        params: {
+          limit: String(PINNED_CHATS_PAGE),
+          pinned: "true",
+          ...(cursor && { cursor }),
+          ...(!cursor && floor),
+        },
       });
       const page = parseChatsPage(res.data);
       pinned.push(...page.chats.filter((chat) => chat.pinned === true));
@@ -785,13 +798,15 @@ const assistant = {
     const first = !params.cursor && !params.q;
     const version = listVersion(org);
     const hinted = first && version.historyHinted;
-    // Read after another tab's change, the first page must not come from a replica that lacks it.
-    if (hinted) Object.assign(query, minVersion(version));
+    const hints = version.historyHints;
+    // Read after another tab's change, neither first-page read may come from a replica that lacks it.
+    const floor = hinted ? minVersion(version) : {};
+    Object.assign(query, floor);
     const [res, pinned] = await Promise.all([
       http().get<ChatsPage>(`/api/${enc(org)}/ai/chats`, { ...ASSISTANT_REQUEST, params: query }),
-      first ? listPinnedChats(org) : Promise.resolve([]),
+      first ? listPinnedChats(org, floor) : Promise.resolve([]),
     ]);
-    if (hinted) version.historyHinted = false;
+    if (hinted && version.historyHints === hints) version.historyHinted = false;
     noteListRead(version, res.headers?.etag);
     const page = parseChatsPage(res.data);
     const listed = new Set(page.chats.map((chat) => chat.session_id));
@@ -805,9 +820,12 @@ const assistant = {
     const chats: ChatSummaryWire[] = [];
     const visited = new Set<string>();
     let cursor: string | undefined;
-    let first: { etag: unknown; validForMs: unknown } | null = null;
+    let first: unknown = null;
+    let pageVersion: number | null | undefined;
+    let validUntil = Infinity;
     do {
       if (cursor) visited.add(cursor);
+      const asked = performance.now();
       const cached = !cursor && version.active;
       const conditional = cached && performance.now() < cached.validUntil ? cached : undefined;
       const res = await http().get<ChatsPage>(`/api/${enc(org)}/ai/chats`, {
@@ -825,10 +843,15 @@ const assistant = {
       });
       noteListRead(version, res.headers?.etag);
       if (conditional && res.status === 304) return conditional.page;
-      first ??= {
-        etag: res.headers?.etag,
-        validForMs: (res.data as { valid_for_ms?: unknown } | undefined)?.valid_for_ms,
-      };
+      first ??= res.headers?.etag;
+      // Every page must name one version, else the assembled list mixes two and is never cached.
+      const read = etagVersion(res.headers?.etag);
+      pageVersion = pageVersion === undefined || pageVersion === read ? read : null;
+      const validForMs = (res.data as { valid_for_ms?: unknown } | undefined)?.valid_for_ms;
+      validUntil = Math.min(
+        validUntil,
+        typeof validForMs === "number" && validForMs > 0 ? asked + validForMs : -Infinity,
+      );
       const parsed = parseChatsPage(res.data);
       chats.push(...parsed.chats);
       // The server pages its recent rows before it filters them, so an empty page can still have a next one and a live chat may sit behind any number of them.
@@ -836,10 +859,9 @@ const assistant = {
       if (!parsed.chats.every(inProgress)) break;
     } while (cursor && !visited.has(cursor));
     const page = { chats };
-    const { etag, validForMs } = first ?? {};
     version.active =
-      typeof etag === "string" && typeof validForMs === "number" && validForMs > 0
-        ? { etag, validUntil: performance.now() + validForMs, page }
+      typeof first === "string" && pageVersion != null && validUntil > performance.now()
+        ? { etag: first, validUntil, page }
         : undefined;
     return page;
   },
