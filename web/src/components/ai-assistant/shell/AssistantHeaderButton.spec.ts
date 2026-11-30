@@ -16,7 +16,6 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ASSISTANT_MOTION } from "@/components/ai-assistant/common/assistantMotion";
 import { gateLearnOpen } from "@/components/ai-assistant/gate/AssistantGateState.vue";
 import type { AssistantCapability, GateCode } from "@/composables/assistant";
 import { isLauncherDismissed, setLauncherDismissed } from "@/composables/assistant/prefs";
@@ -285,44 +284,8 @@ describe("AssistantHeaderButton light", () => {
     expect(el.find("img").exists()).toBe(false);
     expect(el.classes().join(" ")).not.toContain("gradient-ai");
     expect(el.get('[data-test="assistant-spark"]').attributes("data-tone")).toBe("brand");
-    expect(el.get('[data-test="assistant-spark-main"]').classes()).toContain(
-      "forced-colors:fill-current",
-    );
+    expect(el.get("path").classes()).toContain("forced-colors:fill-current");
   });
-
-  it("lights the button with the glowing spark in a gradient ring", () => {
-    const el = button(setup().wrapper);
-    expect(el.classes()).toContain(ASSISTANT_MOTION.ring);
-    expect(el.get('[data-test="assistant-spark"]').attributes("data-glow")).toBe("");
-    expect(el.classes()).not.toContain(ASSISTANT_MOTION.ringThinking);
-  });
-
-  it("drifts after load until the first opened chat, then rests for good", async () => {
-    const first = setup();
-    expect(button(first.wrapper).classes()).toContain(ASSISTANT_MOTION.auroraIntro);
-    session(first.store, "Checkout");
-    first.store.open({ kind: "sidebar" }, { focus: "none" });
-    await flushPromises();
-    expect(button(first.wrapper).classes()).not.toContain(ASSISTANT_MOTION.auroraIntro);
-    first.wrapper.unmount();
-    document.body.innerHTML = "";
-    const again = setup();
-    await flushPromises();
-    expect(button(again.wrapper).classes()).not.toContain(ASSISTANT_MOTION.auroraIntro);
-  });
-
-  it.each(["not_entitled", "no_permission"] as const)(
-    "drops to one muted colour with no ring or glow when locked (%s)",
-    (gate) => {
-      const el = button(setup(gate).wrapper);
-      expect(el.attributes("data-state")).toBe("locked");
-      const spark = el.get('[data-test="assistant-spark"]');
-      expect(spark.attributes("data-tone")).toBe("muted");
-      expect(spark.find('[data-test="assistant-spark-bloom"]').exists()).toBe(false);
-      expect(el.classes()).not.toContain(ASSISTANT_MOTION.ring);
-      expect(el.classes()).not.toContain(ASSISTANT_MOTION.auroraIntro);
-    },
-  );
 
   it("shows open as a pressed state that hover alone never looks like", async () => {
     const { wrapper, store } = setup();
@@ -417,10 +380,7 @@ describe("AssistantHeaderButton light", () => {
     store.state.sessions[a].turn = { state: "responding.writing" };
     await flushPromises();
     expect(button(wrapper).attributes("data-state")).toBe("working");
-    expect(button(wrapper).get('[data-test="assistant-spark"]').attributes("data-working")).toBe(
-      "",
-    );
-    expect(button(wrapper).classes()).toContain(ASSISTANT_MOTION.ringThinking);
+    expect(button(wrapper).find('[data-test="assistant-spark-working"]').exists()).toBe(true);
     expect(button(wrapper).attributes("aria-label")).toBe(`${brandNames.autobot}, answering`);
     expect(tooltip(wrapper)).toBe("Answering: Checkout 5xx");
     expect(

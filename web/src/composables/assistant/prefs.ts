@@ -154,8 +154,6 @@ export interface HintPrefs {
   launcherDismissed?: boolean;
   /** The dictation primer was accepted (`40` §1.8.2). */
   dictate?: boolean;
-  /** A chat was opened, so the launcher's mark no longer drifts after load. */
-  markIntro?: boolean;
 }
 
 export interface PlacementPrefs {

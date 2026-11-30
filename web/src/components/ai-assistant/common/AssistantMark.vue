@@ -33,13 +33,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     ]"
   >
     <!-- The product and its default agent are the spark; another agent keeps its glyph on a tile -->
-    <AssistantSpark
-      v-if="spark"
-      :size="SPARK_SIZES[size]"
-      :muted="muted"
-      :working="working"
-      :glow="glow"
-    />
+    <AssistantSpark v-if="spark" :size="SPARK_SIZES[size]" :muted="muted" :working="working" />
     <OIcon v-else :name="glyph ?? assistantGlyph.assistant" :size="size" />
   </span>
 </template>
@@ -71,12 +65,10 @@ const props = withDefaults(
     muted?: boolean;
     /** Plays the one-off opening sparkle; the panel sets it only on the open that should animate. */
     sparkle?: boolean;
-    /** A turn is running: the spark thinks. */
+    /** A turn is running: the spark turns its colours. */
     working?: boolean;
-    /** The spark's outer bloom, for the panel header only. */
-    glow?: boolean;
   }>(),
-  { size: "sm", muted: false, glyph: undefined, sparkle: false, working: false, glow: false },
+  { size: "sm", muted: false, glyph: undefined, sparkle: false, working: false },
 );
 
 const chipSize = computed(() => CHIP_SIZES[props.size]);
