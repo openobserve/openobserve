@@ -35,8 +35,10 @@ use config::{
 use infra::{
     db::{get_orm_client_ro, get_orm_client_rw},
     table::{
-        ai_approvals, ai_chat_feedback, ai_chat_imports,
-        ai_chat_sessions::{self, ListCursor, ListFilter, Model, NO_SEQ, NewImport, STATUS_ACTIVE},
+        ai_approvals, ai_chat_feedback,
+        ai_chat_sessions::{
+            self, Imported, ListCursor, ListFilter, Model, NO_SEQ, NewImport, STATUS_ACTIVE,
+        },
         ai_chat_turns::{
             self, Model as TurnRecord, TURN_CANCELLED, TURN_COMPLETED, TURN_FAILED,
             TURN_INTERRUPTED, TURN_RUNNING,
@@ -712,19 +714,15 @@ struct ListMarkers {
     running: HashMap<String, TurnRecord>,
     pending: HashMap<String, String>,
     newest: HashMap<String, TurnRecord>,
-    /// The turn ids the caller has marked seen.
-    seen: HashMap<String, Vec<String>>,
+    /// The newest turn id the caller has marked seen.
+    seen: HashMap<String, String>,
 }
 
 impl ListMarkers {
     /// A turn older than the marks' life predates them or outlived them, so it is settled.
     fn seen_by_caller(&self, last: &TurnRecord, now: i64) -> bool {
         let settled = last.ended_at.unwrap_or(last.started_at) < now - PENDING_APPROVAL_MAX_AGE;
-        settled
-            || self
-                .seen
-                .get(&last.session_id)
-                .is_some_and(|turns| turns.contains(&last.turn_id))
+        settled || self.seen.get(&last.session_id) == Some(&last.turn_id)
     }
 }
 
@@ -748,7 +746,7 @@ struct ListRead {
     newest: Vec<TurnRecord>,
     running: Vec<TurnRecord>,
     cards: Vec<ai_approvals::Model>,
-    seen: HashMap<String, Vec<String>>,
+    seen: HashMap<String, String>,
     asked: HashMap<String, Vec<(i64, i64)>>,
 }
 
@@ -1330,7 +1328,7 @@ pub async fn get(
         .known_version
         .as_deref()
         .and_then(StateVersion::parse);
-    let answers = answers_in_newest(&org_id, &user_email, &row.session_id, records.last()).await;
+    let answers = answers_in_newest(cards.as_deref().unwrap_or_default(), records.last());
     // An answer since the copy may leave another request pending; only a full read can count.
     if params.known_seq == Some(row.last_committed_seq)
         && cards.is_some()
@@ -1388,7 +1386,7 @@ pub async fn get(
     attach_kept_prompts(&row, &mut turns, &records).await;
     // Imported turns precede every stored one, so only a read that reaches the start shows them.
     if history.partial_from_seq.is_none() && !history.has_more {
-        prepend_imported(&row, &mut turns).await;
+        prepend_imported(&row, &mut turns);
     }
     annotate_turns(&mut turns, &records, &feedback);
     let approvals: Option<Vec<Value>> = cards.map(|rows| rows.iter().map(approval_view).collect());
@@ -1399,9 +1397,11 @@ pub async fn get(
             now,
         );
     }
+    // An import's seed is its turns, already in `turns`.
     let seed = row
         .seed
         .as_deref()
+        .filter(|_| row.import_client_id.is_none())
         .and_then(|s| serde_json::from_str(s).ok());
     let origin = (history.partial_from_seq.is_none() && !history.has_more)
         .then(|| chat_origin(&turns))
@@ -1480,7 +1480,7 @@ pub async fn rename(
         Err(e) => return admit_error_response(e),
     };
     if patch.seen == Some(true)
-        && let Err(resp) = mark_seen(&org_id, &session_id, &owner, &user_email).await
+        && let Err(resp) = mark_seen(&org_id, &session_id, &owner).await
     {
         return resp;
     }
@@ -1659,7 +1659,7 @@ pub async fn import(Path(org_id): Path<String>, in_req: axum::extract::Request) 
             .with("reason", IMPORT_BUSY)
             .into_response();
     };
-    let mut room = match ai_chat_imports::count_for_org(&org_id).await {
+    let mut room = match ai_chat_sessions::count_imports(&org_id).await {
         Ok(held) => IMPORT_ORG_MAX_CHATS.saturating_sub(held),
         Err(e) => {
             log::error!("[AI-CHAT] cannot count the imports of {org_id}: {e}");
@@ -1836,18 +1836,25 @@ fn list_filter(params: &ListParams, raw_query: Option<&str>) -> Result<ListFilte
 }
 
 /// Marks the newest turn seen; a turn still running has no end to have seen yet.
-async fn mark_seen(
-    org_id: &str,
-    session_id: &str,
-    owner: &str,
-    user_email: &str,
-) -> Result<(), Response> {
+async fn mark_seen(org_id: &str, session_id: &str, owner: &str) -> Result<(), Response> {
     let row = owned_chat(org_id, session_id, owner).await?;
     let Some(last) = row.last_turn_id else {
         return Ok(());
     };
-    if running_turn_id(org_id, session_id).await.as_deref() != Some(&last) {
-        super::turn_marks::mark_seen(org_id, session_id, user_email, &last).await;
+    if running_turn_id(org_id, session_id).await.as_deref() == Some(&last) {
+        return Ok(());
+    }
+    let attempt = match ai_chat_turns::get(org_id, session_id, &last).await {
+        Ok(Some(record)) => record.started_at,
+        Ok(None) => return Ok(()),
+        Err(e) => {
+            log::warn!("[org_id:{org_id}] seen marker of {session_id} not written: {e}");
+            return Ok(());
+        }
+    };
+    // Best effort: the marker is a hint.
+    if let Err(e) = ai_chat_sessions::set_seen_turn(org_id, session_id, &last, attempt).await {
+        log::warn!("[org_id:{org_id}] seen marker of {session_id} not written: {e}");
     }
     Ok(())
 }
@@ -1944,24 +1951,13 @@ fn annotate_turns(turns: &mut [Value], records: &[TurnRecord], feedback: &HashMa
 }
 
 /// Puts a chat's carried turns (a door's seed, or an import's) before the ones stored since.
-async fn prepend_imported(row: &Model, turns: &mut Vec<Value>) {
+fn prepend_imported(row: &Model, turns: &mut Vec<Value>) {
     if let Some(seeded) = door_seed(row) {
         turns.splice(0..0, seeded);
-        return;
-    }
-    match ai_chat_imports::turns_for_session(&row.org_id, &row.session_id).await {
-        Ok(Some(Value::Array(imported))) => {
-            turns.splice(0..0, imported);
-        }
-        Ok(_) => {}
-        Err(e) => log::warn!(
-            "[AI-CHAT] cannot read the imported turns of {}: {e}",
-            row.session_id
-        ),
     }
 }
 
-/// A door's seeded chat's turns; a fork or a branch shows its seed itself, from `seed`.
+/// A door's or an import's turns; a fork or a branch shows its seed itself, from `seed`.
 fn door_seed(row: &Model) -> Option<Vec<Value>> {
     if row.forked_from_share.is_some() || row.branched_from.is_some() {
         return None;
@@ -1975,7 +1971,7 @@ async fn forget_content(org_id: &str, session_ids: &[String]) {
     if let Err(e) = ai_chat_feedback::delete_for_sessions(org_id, session_ids).await {
         log::warn!("[AI-CHAT] cannot delete the feedback of deleted chats in {org_id}: {e}");
     }
-    if let Err(e) = ai_chat_imports::delete_for_sessions(org_id, session_ids).await {
+    if let Err(e) = ai_chat_sessions::forget_imports(org_id, session_ids).await {
         log::warn!("[AI-CHAT] cannot delete the imports of deleted chats in {org_id}: {e}");
     }
 }
@@ -2009,19 +2005,20 @@ async fn import_one(
         title: &title,
         pinned: chat.pinned,
         search_text: &search_text,
+        client_id: &chat.client_id,
     };
-    let origin: String = chat.origin.chars().take(32).collect();
     let now = config::utils::time::now_micros();
+    let result = ai_chat_sessions::import_chat(&new, &prepared, now).await;
     let client_id = chat.client_id;
-    match ai_chat_imports::import_chat(&new, (&client_id, &origin), prepared, now).await {
-        Ok(ai_chat_imports::Imported::Created(session_id)) => {
+    match result {
+        Ok(Imported::Created(session_id)) => {
             response.imported.push(ImportedChat {
                 client_id,
                 session_id,
             });
             true
         }
-        Ok(ai_chat_imports::Imported::Existing(_)) => {
+        Ok(Imported::Existing(_)) => {
             response.skipped.push(client_id);
             false
         }
@@ -2289,11 +2286,14 @@ async fn list_markers(
             log::warn!("[AI-CHAT] cannot read the newest turns of {org_id}: {e}");
             Vec::new()
         });
-    let (running, pending, seen) = tokio::join!(
+    let (running, pending) = tokio::join!(
         ai_chat_turns::running_for_sessions(org_id, &session_ids, running_since),
         list_pending(org_id, user_email, rows, &newest),
-        super::turn_marks::seen_turns(org_id, user_email, &session_ids),
     );
+    let seen = rows
+        .iter()
+        .filter_map(|r| Some((r.session_id.clone(), r.seen_turn_id.clone()?)))
+        .collect();
     let running = running
         .unwrap_or_else(|e| {
             log::error!("[AI-CHAT] cannot read the running turns of {org_id}: {e}");
@@ -2615,14 +2615,10 @@ async fn read_snapshot<C: ConnectionTrait + TransactionTrait>(
         ai_chat_turns::running_for_sessions_with(&txn, org_id, &session_ids, page.running_since)
             .await?;
     let cards = ai_approvals::list_waiting_with(&txn, org_id, page.now).await?;
-    let seen = ai_turn_marks::values_per_session_with(
-        &txn,
-        (org_id, page.user_email),
-        ai_turn_marks::KIND_SEEN,
-        &session_ids,
-        page.now,
-    )
-    .await?;
+    let seen = rows
+        .iter()
+        .filter_map(|r| Some((r.session_id.clone(), r.seen_turn_id.clone()?)))
+        .collect();
     let asked = ai_turn_marks::asked_per_session_with(
         &txn,
         (org_id, page.user_email),
@@ -2840,21 +2836,17 @@ fn answers_of(newest: Option<&TurnRecord>) -> Vec<(Option<String>, i64)> {
         .collect()
 }
 
-/// How many confirmations the member answered in this chat since its newest turn started.
-async fn answers_in_newest(
-    org_id: &str,
-    user_email: &str,
-    session_id: &str,
-    newest: Option<&TurnRecord>,
-) -> usize {
+/// How many confirmations were answered in this chat since its newest turn started.
+/// A decision on the turn counts too: `/confirm` records it even when its card was never stored.
+fn answers_in_newest(cards: &[ai_approvals::Model], newest: Option<&TurnRecord>) -> usize {
     let Some(newest) = newest else {
         return 0;
     };
-    let sessions = [(session_id.to_string(), newest.started_at)];
-    super::turn_marks::answers_since(org_id, user_email, &sessions)
-        .await
-        .remove(session_id)
-        .unwrap_or(0)
+    let decided = cards
+        .iter()
+        .filter(|card| card.decided_at.is_some_and(|at| at >= newest.started_at))
+        .count();
+    decided + ai_chat_turns::decisions_of(newest).len()
 }
 
 /// The newest turn's delete requests by key, oldest first: one per call id, or per event without.
@@ -3905,6 +3897,8 @@ mod tests {
             seed: None,
             search_text: None,
             branched_from: None,
+            import_client_id: None,
+            seen_turn_id: None,
         }
     }
 
@@ -4085,17 +4079,20 @@ mod tests {
         let mut last = labelled(None, None);
         last.ended_at = Some(0);
         let session = last.session_id.clone();
-        let markers = |seen: Vec<String>| ListMarkers {
+        let markers = |seen: Option<&str>| ListMarkers {
             running: HashMap::new(),
             pending: HashMap::new(),
             newest: HashMap::new(),
-            seen: HashMap::from([(session.clone(), seen)]),
+            seen: seen
+                .map(|turn| (session.clone(), turn.to_string()))
+                .into_iter()
+                .collect(),
         };
         let now = PENDING_APPROVAL_MAX_AGE;
-        assert!(!markers(Vec::new()).seen_by_caller(&last, now));
-        assert!(!markers(vec!["older".to_string()]).seen_by_caller(&last, now));
-        assert!(markers(vec!["t1".to_string()]).seen_by_caller(&last, now));
-        assert!(markers(Vec::new()).seen_by_caller(&last, now + 1));
+        assert!(!markers(None).seen_by_caller(&last, now));
+        assert!(!markers(Some("older")).seen_by_caller(&last, now));
+        assert!(markers(Some("t1")).seen_by_caller(&last, now));
+        assert!(markers(None).seen_by_caller(&last, now + 1));
     }
 
     fn cut(cutoff: i64, known_seq: Option<i64>, limit: Option<usize>) -> Cut<'static> {
@@ -4801,6 +4798,42 @@ mod tests {
             vec![answer("call_old", 5), (None, 6)]
         );
         assert!(answers_of(None).is_empty());
+    }
+
+    #[test]
+    fn a_card_decided_since_the_newest_turn_started_counts_as_an_answer() {
+        let card = |id: &str, decided_at: Option<i64>| ai_approvals::Model {
+            id: id.into(),
+            org_id: "acme".into(),
+            session_id: "sid".into(),
+            user_email: "alice@acme.io".into(),
+            tool: Some("UpdateAlert".into()),
+            status: ai_approvals::STATUS_APPROVED.into(),
+            scope: None,
+            card: "{}".into(),
+            resolved: None,
+            expires_at: 1_000,
+            created_at: 1,
+            decided_at,
+        };
+        let newest = record("t2", TURN_RUNNING, (Some(3), None), 100);
+        let cards = [
+            card("apr_old", Some(99)),
+            card("apr_now", Some(100)),
+            card("apr_later", Some(150)),
+            card("apr_open", None),
+        ];
+        assert_eq!(answers_in_newest(&cards, Some(&newest)), 2);
+        assert_eq!(answers_in_newest(&cards[..1], Some(&newest)), 0);
+        assert_eq!(answers_in_newest(&cards, None), 0);
+    }
+
+    #[test]
+    fn a_turn_decision_without_a_stored_card_counts_as_an_answer() {
+        let mut newest = record("t2", TURN_RUNNING, (Some(3), None), 100);
+        assert_eq!(answers_in_newest(&[], Some(&newest)), 0);
+        newest.decisions = Some(r#"[{"id":"call_1","approved":true,"at":120}]"#.into());
+        assert_eq!(answers_in_newest(&[], Some(&newest)), 1);
     }
 
     #[test]
