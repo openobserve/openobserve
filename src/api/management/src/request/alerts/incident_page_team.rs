@@ -207,7 +207,7 @@ async fn owning_teams_request(
 fn error_response(error: DeclareError) -> Response {
     match error {
         DeclareError::BadRequest(message) => MetaHttpResponse::bad_request(message),
-        DeclareError::Forbidden | DeclareError::NoTeam => {
+        DeclareError::Forbidden | DeclareError::SourceForbidden(_) | DeclareError::NoTeam => {
             MetaHttpResponse::forbidden("Caller cannot page the team")
         }
         DeclareError::NotFound => MetaHttpResponse::not_found("Incident not found"),

@@ -6838,21 +6838,43 @@ fn l0_undecided(incident: &infra::table::entity::alert_incidents::Model) -> bool
     incident.rca_off_reason.is_none()
 }
 
-/// The run's `error.reason` and `error.details` for a turn that could not start.
 #[cfg(feature = "enterprise")]
 pub(crate) fn rca_turn_failure(
     error: &super::rca_turn::RcaTurnError,
-) -> (&'static str, Option<String>) {
+) -> config::meta::alerts::rca_runs::RunError {
+    use config::meta::alerts::rca_runs::{RunError, TurnLimitInfo};
+
     use super::{rca_runs, rca_turn::RcaTurnError};
 
+    let code = error.error_code();
     match error {
-        RcaTurnError::TurnLimit => (TURN_LIMIT_REASON, None),
-        RcaTurnError::Credentials(details) => (rca_runs::CREDENTIALS_REASON, Some(details.clone())),
-        RcaTurnError::AgentUnavailable(details) => {
-            (rca_runs::AGENT_UNAVAILABLE_REASON, Some(details.clone()))
+        RcaTurnError::TurnLimit {
+            scope,
+            limit,
+            active,
+        } => RunError {
+            // Admission lock contention can refuse a turn without reaching a cap.
+            turn_limit: (matches!(*scope, "user" | "org" | "node")
+                && common::meta::incidents_v2::incidents_v2_enabled())
+            .then(|| TurnLimitInfo {
+                scope: scope.to_string(),
+                limit: u32::try_from(*limit).unwrap_or(u32::MAX),
+                active: u32::try_from(*active).unwrap_or(u32::MAX),
+            }),
+            ..RunError::new(code, TURN_LIMIT_REASON, None)
+        },
+        RcaTurnError::Credentials(details) => {
+            RunError::new(code, rca_runs::CREDENTIALS_REASON, Some(details.clone()))
         }
-        RcaTurnError::Busy => (TURN_BUSY_REASON, None),
-        RcaTurnError::Other(details) => (rca_runs::AGENT_ERROR_REASON, Some(details.clone())),
+        RcaTurnError::AgentUnavailable(details) => RunError::new(
+            code,
+            rca_runs::AGENT_UNAVAILABLE_REASON,
+            Some(details.clone()),
+        ),
+        RcaTurnError::Busy => RunError::new(code, TURN_BUSY_REASON, None),
+        RcaTurnError::Other(details) => {
+            RunError::new(code, rca_runs::AGENT_ERROR_REASON, Some(details.clone()))
+        }
     }
 }
 
@@ -6907,7 +6929,7 @@ async fn launch_incident_rca(
         guidance,
         resume,
     } = launch;
-    use config::meta::alerts::rca_runs::RunMode;
+    use config::meta::alerts::rca_runs::{RunError, RunMode};
     use o2_enterprise::enterprise::{
         alerts::rca_service, common::config::get_config as get_o2_config,
     };
@@ -6916,7 +6938,7 @@ async fn launch_incident_rca(
         rca_runs::{
             AGENT_NOT_CONFIGURED_REASON, ERROR_AGENT_NOT_CONFIGURED, ERROR_L0_OFF,
             ERROR_RCA_DISABLED, ERROR_RESUME_FAILED, L0_OFF_REASON, RCA_DISABLED_REASON,
-            RESUME_FAILED_REASON, RunSubject, fail_run, newest_completed_report,
+            RESUME_FAILED_REASON, RunSubject, fail_run_with_error, newest_completed_report,
         },
         rca_turn::{
             RcaPrompt, RcaPromptSubject, RcaTurnError, RcaTurnRun, start_forked_rca_turn,
@@ -6926,8 +6948,10 @@ async fn launch_incident_rca(
 
     // Ends the run as failed and releases any triage hold: no verdict is coming.
     let has_guidance = guidance.is_some();
-    let end_failed = async |code: &str, reason: &str, details: Option<String>| {
-        if let Err(e) = fail_run(&org_id, &run_id, trigger, code, reason, details).await {
+    let end_failed = async |error: RunError| {
+        if let Err(e) =
+            fail_run_with_error(&org_id, &run_id, trigger, error, Default::default()).await
+        {
             log::error!("[INCIDENTS::RCA] Could not end run {run_id} as failed: {e}");
         }
         // The guidance no turn read ends `not_read`.
@@ -6942,12 +6966,11 @@ async fn launch_incident_rca(
         rca_service::skip_analysis_for_incident(&org_id, &incident_id).await;
     };
     let end_turn_failed = async |e: RcaTurnError| {
-        let (reason, details) = rca_turn_failure(&e);
         log::warn!(
             "[INCIDENTS::RCA] Run {run_id} for {org_id}/{incident_id} could not start its turn: {}",
             e.error_code()
         );
-        end_failed(e.error_code(), reason, details).await;
+        end_failed(rca_turn_failure(&e)).await;
         Err(e)
     };
 
@@ -6955,17 +6978,17 @@ async fn launch_incident_rca(
 
     if !incidents_enabled() || !config.incidents.rca_enabled {
         log::debug!("[INCIDENTS::RCA] RCA not enabled, ending run {run_id}");
-        end_failed(ERROR_RCA_DISABLED, RCA_DISABLED_REASON, None).await;
+        end_failed(RunError::new(ERROR_RCA_DISABLED, RCA_DISABLED_REASON, None)).await;
         return Ok(None);
     }
 
     if !config.ai.has_agent_target() {
         log::debug!("[INCIDENTS::RCA] RCA agent URL not set, ending run {run_id}");
-        end_failed(
+        end_failed(RunError::new(
             ERROR_AGENT_NOT_CONFIGURED,
             AGENT_NOT_CONFIGURED_REASON,
             None,
-        )
+        ))
         .await;
         return Ok(None);
     }
@@ -6973,7 +6996,7 @@ async fn launch_incident_rca(
     // The run must be refused before the billable turn.
     if !trigger.is_user_started() && rca_service::l0_off_for_incident(&org_id, &incident_id).await {
         log::debug!("[INCIDENTS::RCA] L0 is off for {incident_id}'s priority, ending run {run_id}");
-        end_failed(ERROR_L0_OFF, L0_OFF_REASON, None).await;
+        end_failed(RunError::new(ERROR_L0_OFF, L0_OFF_REASON, None)).await;
         return Ok(None);
     }
 
@@ -7051,11 +7074,11 @@ async fn launch_incident_rca(
                         log::info!(
                             "[INCIDENTS::RCA] Run {run_id} for {incident_id} ended without analysis: {error}"
                         );
-                        end_failed(
+                        end_failed(RunError::new(
                             super::rca_runs::ERROR_USAGE_DENIED,
                             super::rca_runs::USAGE_DENIED_REASON,
                             Some(error.to_string()),
-                        )
+                        ))
                         .await;
                         return Ok(None);
                     }
@@ -7082,11 +7105,11 @@ async fn launch_incident_rca(
                         "[INCIDENTS::RCA] Run {run_id} could not copy the session of run \
                          {source_run_id}: {e:#}"
                     );
-                    end_failed(
+                    end_failed(RunError::new(
                         ERROR_RESUME_FAILED,
                         RESUME_FAILED_REASON,
                         Some(format!("{e:#}")),
-                    )
+                    ))
                     .await;
                     return Ok(None);
                 }
@@ -7393,10 +7416,16 @@ pub async fn record_ack_change(
     org_id: &str,
     incident_id: &str,
     status: config::meta::alerts::incidents::IncidentStatus,
-    event: IncidentEvent,
+    mut event: IncidentEvent,
     caller: &crate::alerts::ack::Caller,
     acknowledged_at: Option<i64>,
 ) {
+    if let config::meta::alerts::incidents::IncidentEventType::Acknowledged { source, .. } =
+        &mut event.event_type
+        && !common::meta::incidents_v2::incidents_v2_enabled()
+    {
+        *source = None;
+    }
     if status == config::meta::alerts::incidents::IncidentStatus::Acknowledged
         && let Some(acknowledged_at) = acknowledged_at
         && let Err(e) = ensure_lead(
@@ -14546,7 +14575,11 @@ mod tests {
 
         for (error, code, reason, details) in [
             (
-                RcaTurnError::TurnLimit,
+                RcaTurnError::TurnLimit {
+                    scope: "org",
+                    limit: 10,
+                    active: 10,
+                },
                 "turn_limit",
                 TURN_LIMIT_REASON,
                 None,
@@ -14571,10 +14604,10 @@ mod tests {
                 Some("boom"),
             ),
         ] {
-            assert_eq!(error.error_code(), code);
-            let (got_reason, got_details) = rca_turn_failure(&error);
-            assert_eq!(got_reason, reason, "{error:?}");
-            assert_eq!(got_details.as_deref(), details, "{error:?}");
+            let failure = rca_turn_failure(&error);
+            assert_eq!(failure.code, code);
+            assert_eq!(failure.reason, reason, "{error:?}");
+            assert_eq!(failure.details.as_deref(), details, "{error:?}");
         }
     }
 
@@ -14594,7 +14627,11 @@ mod tests {
                     retry_after_ms: None,
                 }
             )),
-            RcaTurnError::TurnLimit
+            RcaTurnError::TurnLimit {
+                scope: "user",
+                limit: 1,
+                active: 1,
+            }
         );
         assert_eq!(RcaTurnError::from(AdmitError::Busy), RcaTurnError::Busy);
         assert!(matches!(
@@ -14609,6 +14646,93 @@ mod tests {
         ] {
             assert_eq!(RcaTurnError::from(other).error_code(), "agent_error");
         }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn gaps_b2_turn_limit_records_admission_counts_only_with_v2_on() {
+        use config::meta::alerts::rca_runs::{RunState, RunTrigger};
+        use o2_enterprise::enterprise::{ai::chat::TurnRefusal, common::config::with_incidents_v2};
+        use serde_json::json;
+
+        use crate::{
+            ai_chat::admission::AdmitError,
+            alerts::{
+                rca_runs::{
+                    fail_run_with_error,
+                    tests::{new_incident, s19_meta, start},
+                },
+                rca_turn::RcaTurnError,
+            },
+        };
+
+        if !s19_meta().await {
+            return;
+        }
+        let error = RcaTurnError::from(AdmitError::TurnLimit(TurnRefusal {
+            scope: "org",
+            limit: 10,
+            active: 12,
+            retry_after_ms: None,
+        }));
+        for enabled in [true, false] {
+            let (org, incident) = new_incident(None).await;
+            let run_id = start(&org, &incident, RunTrigger::Manual).await;
+            with_incidents_v2(enabled, async {
+                let failure = rca_turn_failure(&error);
+                let ended = fail_run_with_error(
+                    &org,
+                    &run_id,
+                    RunTrigger::Manual,
+                    failure,
+                    Default::default(),
+                )
+                .await
+                .unwrap();
+                assert!(ended.is_some());
+            })
+            .await;
+
+            let run = infra::table::rca_runs::get_rw(&org, &run_id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(run.state, RunState::Failed.as_str());
+            let wire: serde_json::Value = serde_json::from_str(&run.error.unwrap()).unwrap();
+            assert_eq!(wire["code"], "turn_limit");
+            assert_eq!(wire["reason"], TURN_LIMIT_REASON);
+            assert_eq!(wire["trigger_type"], "manual");
+            if enabled {
+                assert_eq!(
+                    wire["turn_limit"],
+                    json!({"scope": "org", "limit": 10, "active": 12})
+                );
+            } else {
+                assert!(wire.get("turn_limit").is_none());
+            }
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn gaps_b2_turn_limit_info_requires_an_active_turn_cap() {
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+        use crate::alerts::rca_turn::RcaTurnError;
+
+        with_incidents_v2(true, async {
+            for error in [
+                RcaTurnError::TurnLimit {
+                    scope: "admission",
+                    limit: 10,
+                    active: 2,
+                },
+                RcaTurnError::Busy,
+            ] {
+                assert!(rca_turn_failure(&error).turn_limit.is_none());
+            }
+        })
+        .await;
     }
 
     #[cfg(feature = "enterprise")]

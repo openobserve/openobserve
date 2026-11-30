@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::{
+    ack::AckSource,
     incident_fields::ResolutionDetails,
     rca_runs::SkipReason,
     rca_steering::SteerKind,
@@ -1143,6 +1144,8 @@ pub enum IncidentEventType {
     /// Status changed to Acknowledged
     Acknowledged {
         user_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<AckSource>,
     },
 
     /// Status changed to Resolved
@@ -1302,6 +1305,14 @@ pub enum IncidentEventType {
         question: String,
         /// Answer deadline, µs.
         deadline_at: i64,
+    },
+
+    CauseTheoryChanged {
+        run_id: String,
+        was: String,
+        theory: String,
+        part_id: String,
+        unconfirmed: bool,
     },
 
     /// An automatic page started no run because another run covered it.
@@ -1492,6 +1503,7 @@ impl IncidentEventType {
         "ai_analysis_cancelled",
         "ai_analysis_steered",
         "ai_analysis_needs_input",
+        "CauseTheoryChanged",
         "AnalysisSkipped",
         "SplitFrom",
         "Declared",
@@ -1607,9 +1619,10 @@ impl IncidentEvent {
         })
     }
 
-    pub fn acknowledged(user_id: impl Into<String>) -> Self {
+    pub fn acknowledged(user_id: impl Into<String>, source: Option<AckSource>) -> Self {
         Self::now(IncidentEventType::Acknowledged {
             user_id: user_id.into(),
+            source,
         })
     }
 
@@ -2092,7 +2105,7 @@ mod tests {
                 "an acknowledge and unacknowledge after the reopen keep the wait",
                 vec![
                     IncidentEvent::manually_reopened("u@x.io"),
-                    IncidentEvent::acknowledged("u@x.io"),
+                    IncidentEvent::acknowledged("u@x.io", None),
                     IncidentEvent::reopened("u@x.io", "Unacknowledged"),
                 ],
                 vec![true, false],
@@ -2428,6 +2441,7 @@ mod tests {
             },
             IncidentEventType::Acknowledged {
                 user_id: "u".into(),
+                source: None,
             },
             IncidentEventType::Resolved { user_id: None },
             IncidentEventType::Reopened {
@@ -2587,6 +2601,13 @@ mod tests {
                 cause_text: "cause".into(),
                 actor: "actor".into(),
                 transition_id: "transition".into(),
+            },
+            IncidentEventType::CauseTheoryChanged {
+                run_id: "run".into(),
+                was: "old".into(),
+                theory: "new".into(),
+                part_id: "part".into(),
+                unconfirmed: true,
             },
             IncidentEventType::FeedbackGiven {
                 run_id: "run".into(),
@@ -3595,13 +3616,28 @@ mod tests {
     }
 
     #[test]
-    fn test_incident_event_factory_acknowledged() {
-        let event = IncidentEvent::acknowledged("user@example.com");
-        assert!(event.timestamp > 0);
-        if let IncidentEventType::Acknowledged { user_id } = &event.event_type {
-            assert_eq!(user_id, "user@example.com");
-        } else {
-            panic!("Expected Acknowledged event");
+    fn gaps_b2_acknowledged_event_round_trips_with_and_without_source() {
+        for (source, wire_source) in [
+            (Some(AckSource::Ui), Some("ui")),
+            (Some(AckSource::Api), Some("api")),
+            (Some(AckSource::Slack), Some("slack")),
+            (Some(AckSource::Oncall), Some("oncall")),
+            (Some(AckSource::Incident), Some("incident")),
+            (None, None),
+        ] {
+            let event = IncidentEvent::acknowledged("user@example.com", source);
+            assert!(event.timestamp > 0);
+            let wire = serde_json::to_value(&event).unwrap();
+            assert_eq!(
+                wire["data"].get("source"),
+                wire_source.map(serde_json::Value::from).as_ref()
+            );
+            let decoded: IncidentEvent = serde_json::from_value(wire).unwrap();
+            assert!(matches!(
+                decoded.event_type,
+                IncidentEventType::Acknowledged { user_id, source: decoded_source }
+                    if user_id == "user@example.com" && decoded_source == source
+            ));
         }
     }
 

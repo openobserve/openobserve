@@ -51,6 +51,8 @@ const RECORD_BLIND_SPOT: &str = "record_blind_spot";
 const ACKNOWLEDGE_STEERING: &str = "acknowledge_steering";
 pub(crate) const ASK_RESPONDERS: &str = "ask_responders";
 
+type PartPosition = (i64, usize);
+
 /// A run's committed transcript as the verdict pipeline reads it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RunTranscript {
@@ -203,17 +205,6 @@ fn ack_of(call: &ToolPart<'_>) -> Option<TranscriptAck> {
     })
 }
 
-/// Only a hypothesis, blind spot, report or new question closes an open question.
-fn closes_question(call: &ToolPart<'_>) -> bool {
-    [
-        RECORD_HYPOTHESIS,
-        RECORD_BLIND_SPOT,
-        SUBMIT_REPORT,
-        ASK_RESPONDERS,
-    ]
-    .contains(&call.tool)
-}
-
 /// [`decode_run_with`] for an org without toolsets.
 #[cfg(test)]
 pub(crate) fn decode_run(events: &[DurableEvent]) -> RunTranscript {
@@ -247,29 +238,25 @@ pub async fn run_tool_classes(run: &rca_runs::Model) -> ToolClassMap {
         .with_toolsets(given_toolsets(run.context_used.as_deref()))
 }
 
+pub(crate) fn is_completed_hypothesis(part: &Map<String, Value>) -> bool {
+    ToolPart::of(part)
+        .is_some_and(|call| call.tool == RECORD_HYPOTHESIS && call.status == "completed")
+}
+
 /// Decode the committed events of an RCA session, grading toolset calls by `classes`.
 pub fn decode_run_with(events: &[DurableEvent], classes: &ToolClassMap) -> RunTranscript {
     let folded = Folded::fold(events);
-    let seqs: HashMap<String, i64> = events
-        .iter()
-        .flat_map(|event| {
-            let ids = event_parts(event)
-                .into_iter()
-                .filter_map(|part| Some(part.get("id")?.as_str()?.to_string()));
-            ids.map(|id| (id, event.seq)).collect::<Vec<_>>()
-        })
-        .collect();
+    let order = part_order(events);
 
     let mut transcript = RunTranscript::default();
-    let mut submits: Vec<(i64, Value)> = Vec::new();
+    let mut submits: Vec<(PartPosition, Value)> = Vec::new();
     let mut acks: Vec<(i64, TranscriptAck)> = Vec::new();
-    let mut questions: Vec<(i64, TranscriptQuestion)> = Vec::new();
+    let mut questions: Vec<(PartPosition, TranscriptQuestion)> = Vec::new();
     // Steers not read yet; the next assistant message reads them all.
     let mut unread: Vec<usize> = Vec::new();
     let mut unanswered_user: Option<usize> = None;
     let mut last_read_user: Option<usize> = None;
-    // The last completed closing sentinel: its seq, message position and question, if one.
-    let mut last_sentinel: Option<(i64, usize, Option<TranscriptQuestion>)> = None;
+    let mut last_sentinel: Option<(PartPosition, usize, Option<TranscriptQuestion>)> = None;
     let empty = Map::new();
     for (position, (msg_id, info)) in folded.infos.iter().enumerate() {
         let created_us = obj(info.get("time")).and_then(|t| ms_to_us(t.get("created")));
@@ -303,11 +290,9 @@ pub fn decode_run_with(events: &[DurableEvent], classes: &ToolClassMap) -> RunTr
             let Some(call) = ToolPart::of(part) else {
                 continue;
             };
-            let seq = part
-                .get("id")
-                .and_then(Value::as_str)
-                .and_then(|id| seqs.get(id).copied())
-                .unwrap_or(-1);
+            let part_id = part.get("id").and_then(Value::as_str).unwrap_or_default();
+            let part_position = order.get(part_id).copied().unwrap_or((-1, 0));
+            let (seq, _) = part_position;
             let mut question = None;
             match call.kind() {
                 ThreadPart::Step(Some(stage)) => {
@@ -321,7 +306,7 @@ pub fn decode_run_with(events: &[DurableEvent], classes: &ToolClassMap) -> RunTr
                         RECORD_HYPOTHESIS => Some(LedgerTool::Hypothesis),
                         RECORD_BLIND_SPOT => Some(LedgerTool::BlindSpot),
                         SUBMIT_REPORT => {
-                            submits.push((seq, Value::Object(call.args())));
+                            submits.push((part_position, Value::Object(call.args())));
                             None
                         }
                         ACKNOWLEDGE_STEERING => {
@@ -332,7 +317,7 @@ pub fn decode_run_with(events: &[DurableEvent], classes: &ToolClassMap) -> RunTr
                         }
                         ASK_RESPONDERS => {
                             let asked = question_of(&call);
-                            questions.push((seq, asked.clone()));
+                            questions.push((part_position, asked.clone()));
                             question = Some(asked);
                             None
                         }
@@ -341,6 +326,7 @@ pub fn decode_run_with(events: &[DurableEvent], classes: &ToolClassMap) -> RunTr
                     if let Some(tool) = tool {
                         transcript.calls.push(LedgerCall {
                             seq,
+                            part_id: part_id.to_owned(),
                             at_us: call.started_at().unwrap_or_default(),
                             tool,
                             input: Value::Object(call.args()),
@@ -354,22 +340,23 @@ pub fn decode_run_with(events: &[DurableEvent], classes: &ToolClassMap) -> RunTr
                     }
                 }
             }
-            if call.status == "completed"
-                && closes_question(&call)
-                && last_sentinel.as_ref().is_none_or(|(last, ..)| seq >= *last)
+            if is_completed_question_sentinel(&call)
+                && last_sentinel
+                    .as_ref()
+                    .is_none_or(|(last, ..)| part_position >= *last)
             {
-                last_sentinel = Some((seq, position, question));
+                last_sentinel = Some((part_position, position, question));
             }
         }
     }
-    transcript.calls.sort_by_key(|call| call.seq);
-    // A 2.x record holds a whole message: of its calls, the later one is the later submit.
-    submits.reverse();
-    submits.sort_by_key(|(seq, _)| std::cmp::Reverse(*seq));
+    transcript
+        .calls
+        .sort_by_key(|call| order.get(&call.part_id).copied().unwrap_or((-1, 0)));
+    submits.sort_by_key(|(position, _)| std::cmp::Reverse(*position));
     transcript.submit = submits.iter().find_map(|(_, input)| parse_submit(input));
     acks.sort_by_key(|(seq, _)| *seq);
     transcript.acks = acks.into_iter().map(|(_, ack)| ack).collect();
-    questions.sort_by_key(|(seq, _)| *seq);
+    questions.sort_by_key(|(position, _)| *position);
     transcript.questions = questions.into_iter().map(|(_, q)| q).collect();
     transcript.open_question = match last_sentinel {
         Some((_, position, Some(question)))
@@ -380,6 +367,34 @@ pub fn decode_run_with(events: &[DurableEvent], classes: &ToolClassMap) -> RunTr
         _ => None,
     };
     transcript
+}
+
+fn is_completed_question_sentinel(call: &ToolPart<'_>) -> bool {
+    call.status == "completed"
+        && matches!(
+            call.tool,
+            RECORD_HYPOTHESIS | RECORD_BLIND_SPOT | SUBMIT_REPORT | ASK_RESPONDERS
+        )
+}
+
+fn part_order(events: &[DurableEvent]) -> HashMap<String, PartPosition> {
+    let mut order = HashMap::new();
+    let mut first_completion = HashMap::new();
+    for event in events {
+        for (index, part) in event_parts(event).into_iter().enumerate() {
+            let Some(id) = part.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let position = (event.seq, index);
+            order.insert(id.to_owned(), position);
+            // A whole-message snapshot can repeat an already completed sentinel.
+            if ToolPart::of(&part).is_some_and(|call| is_completed_question_sentinel(&call)) {
+                first_completion.entry(id.to_owned()).or_insert(position);
+            }
+        }
+    }
+    order.extend(first_completion);
+    order
 }
 
 /// The tool log entry of a visible tool part that completed or failed.
@@ -1811,6 +1826,7 @@ pub(crate) mod tests {
         let without_seqs = |mut run: RunTranscript| {
             for call in &mut run.calls {
                 call.seq = 0;
+                call.part_id.clear();
             }
             run
         };
@@ -1820,6 +1836,108 @@ pub(crate) mod tests {
         assert_eq!(actual.calls.len(), 4);
         assert!(actual.open_question.is_some());
         assert_eq!(without_seqs(actual), without_seqs(expected));
+    }
+
+    #[test]
+    fn gaps_b3_repeated_snapshots_preserve_question_sentinel_order() {
+        use crate::ai_chat::record_v2::tests::to_v2;
+
+        for (tool, input) in [
+            (RECORD_HYPOTHESIS, hypothesis("h1", H1, "testing", vec![])),
+            (
+                RECORD_BLIND_SPOT,
+                json!({"id": "b1", "title": "No deploy history", "why": "Missing data"}),
+            ),
+            (SUBMIT_REPORT, json!({"markdown": "report"})),
+        ] {
+            let mut session = Session::new();
+            session.message("msg_first", "assistant", json!({"created": T}));
+            ask(
+                &mut session,
+                "msg_first",
+                "prt_q1",
+                "When did it deploy?",
+                200,
+            );
+            session.message("msg_close", "assistant", json!({"created": T + 210}));
+            session.tool(
+                "msg_close",
+                "prt_close",
+                tool,
+                "completed",
+                input,
+                json!({"output": "{}"}),
+                220,
+                221,
+            );
+            session.message("msg_next", "assistant", json!({"created": T + 230}));
+            ask(&mut session, "msg_next", "prt_q2", "Who deployed it?", 240);
+
+            let mut records = to_v2(&session.events);
+            let mut repeated_question = records[0].clone();
+            repeated_question.seq = 2;
+            let closed = decode_run(&[
+                records[0].clone(),
+                records[1].clone(),
+                repeated_question.clone(),
+            ]);
+            assert_eq!(closed.questions.len(), 1, "{tool}");
+            assert!(closed.open_question.is_none(), "{tool}");
+
+            let mut next_question = records.pop().unwrap();
+            next_question.seq = 3;
+            let mut repeated_close = records[1].clone();
+            repeated_close.seq = 4;
+            records.extend([repeated_question, next_question, repeated_close]);
+            let reopened = decode_run(&records);
+            let open = reopened.open_question.unwrap();
+            assert_eq!(open.question_id, "call_prt_q2", "{tool}");
+        }
+    }
+
+    #[test]
+    fn gaps_b3_repeated_message_snapshots_preserve_hypothesis_commit_order() {
+        use crate::ai_chat::record_v2::tests::to_v2;
+
+        let mut session = Session::new();
+        let mut records = Vec::new();
+        for (message, part, statement) in [
+            ("msg_a", "part_a", H1),
+            ("msg_b", "part_b", H2),
+            ("msg_a", "part_c", H1),
+        ] {
+            session.message(message, "assistant", json!({"created": T}));
+            session.tool(
+                message,
+                part,
+                "record_hypothesis",
+                "completed",
+                hypothesis("h1", statement, "likely", vec![]),
+                json!({}),
+                100,
+                110,
+            );
+            let mut record = to_v2(&session.events)
+                .into_iter()
+                .find(|record| record.data["message"]["id"] == message)
+                .unwrap();
+            record.seq = records.len() as i64;
+            records.push(record);
+        }
+
+        let run = decode_run(&records);
+        let history = config::meta::oncall::rca_run::leading_history_with_calls(&run.calls);
+        assert_eq!(
+            history
+                .iter()
+                .map(|(lead, call)| (lead.statement.as_str(), call.part_id.as_str(), call.seq))
+                .collect::<Vec<_>>(),
+            [
+                (H1, "call_part_a", 0),
+                (H2, "call_part_b", 1),
+                (H1, "call_part_c", 2)
+            ]
+        );
     }
 
     fn produced_record(id: &str, tool: &str, input: Value, body: Value) -> ToolCallRecord {
@@ -1876,6 +1994,7 @@ pub(crate) mod tests {
         let calls = [
             LedgerCall {
                 seq: 1,
+                part_id: String::new(),
                 at_us: 1,
                 tool: LedgerTool::Hypothesis,
                 input: hypothesis(
@@ -1896,6 +2015,7 @@ pub(crate) mod tests {
             },
             LedgerCall {
                 seq: 2,
+                part_id: String::new(),
                 at_us: 2,
                 tool: LedgerTool::Hypothesis,
                 input: hypothesis("h2", "DB host fault", "ruled_out", rules),
@@ -2338,6 +2458,7 @@ pub(crate) mod tests {
         hypothesis["checks"] = json!([{"check":"silence", "result":"unchecked"}]);
         let calls = [LedgerCall {
             seq: 1,
+            part_id: String::new(),
             at_us: 1,
             tool: LedgerTool::Hypothesis,
             input: hypothesis,
@@ -2415,6 +2536,7 @@ pub(crate) mod tests {
             let calls = [
                 LedgerCall {
                     seq: 1,
+                    part_id: String::new(),
                     at_us: 1,
                     tool: LedgerTool::Hypothesis,
                     input: hypothesis(
@@ -2426,6 +2548,7 @@ pub(crate) mod tests {
                 },
                 LedgerCall {
                     seq: 2,
+                    part_id: String::new(),
                     at_us: 2,
                     tool: LedgerTool::Hypothesis,
                     input: hypothesis("h2", "DB host fault", "ruled_out", vec![rule_item(&rule)]),

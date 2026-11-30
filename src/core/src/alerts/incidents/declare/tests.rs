@@ -42,7 +42,7 @@ use infra::{
     table::{
         alert_incidents,
         entity::{alert_incident_alerts, incident_contexts},
-        incident_declare_keys, incident_events, oncall_responses,
+        incident_declare_keys, incident_events, oncall_responses, oncall_teams,
     },
 };
 use sea_orm::{
@@ -53,8 +53,8 @@ use serde_json::json;
 
 use super::{
     DeclareError, DeclareResponse, DeclareRouting, DeclareRuntime, ScopeMatch, WriteResult,
-    add_context_with, declare_with, effects::Dispatch, prepare_write, preview_with, selected_team,
-    subject, write_declare,
+    add_context_with, declare_with, effects::Dispatch, pageable_teams, prepare_write, preview_with,
+    selected_team, subject, write_declare,
 };
 use crate::authz::{FakeStreamChecker, QuerySource, TypedStream, authorize_with};
 
@@ -118,7 +118,7 @@ impl DeclareRuntime for Runtime {
     async fn authorize(&self, user: &str, sources: &[QuerySource]) -> Result<(), DeclareError> {
         authorize_with(&self.checker, user, sources)
             .await
-            .map_err(|_| DeclareError::Forbidden)
+            .map_err(DeclareError::from)
     }
 
     async fn capture(&self, _org: &str, _user: &str, source: &ContextSource) -> ResultSummary {
@@ -481,6 +481,132 @@ async fn incident_declare_keys_replay_an_attach_after_resolution() {
 }
 
 #[tokio::test]
+async fn gaps_b3_pageable_teams_respects_membership_and_oncall_write() {
+    use common::infra::config::ORG_USERS;
+    use config::{DEFAULT_ORG, meta::user::UserRole};
+    use infra::table::org_users::OrgUserRecord;
+    use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+    if !initialize_meta_store().await {
+        return;
+    }
+    let fixture = Fixture::new();
+    let org = &fixture.org;
+    let writer = format!("writer-{org}@example.test");
+    let zebra = oncall_teams::create(org, "Zebra", "UTC", None)
+        .await
+        .unwrap();
+    let alpha = oncall_teams::create(org, "alpha", "UTC", None)
+        .await
+        .unwrap();
+    let alpha_tie = oncall_teams::create(org, "Alpha", "UTC", None)
+        .await
+        .unwrap();
+    let other = oncall_teams::create(&format!("other-{org}"), "Other", "UTC", None)
+        .await
+        .unwrap();
+    for (team, user) in [
+        (&zebra, &fixture.user),
+        (&alpha, &fixture.user),
+        (&alpha_tie, &writer),
+        (&other, &fixture.user),
+        (&other, &writer),
+    ] {
+        oncall_teams::add_member(&team.id, &user.to_ascii_uppercase())
+            .await
+            .unwrap();
+    }
+    with_incidents_v2(false, async {
+        assert!(
+            oncall_teams::list_for_user(org, &fixture.user)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            oncall_teams::list_for_user(org, &fixture.user.to_ascii_uppercase())
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
+    })
+    .await;
+    let member = with_incidents_v2(true, pageable_teams(org, &fixture.user))
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(member).unwrap(),
+        json!({"teams": [
+            {"team_id": &alpha.id, "team_name": &alpha.name, "is_member": true},
+            {"team_id": &zebra.id, "team_name": &zebra.name, "is_member": true},
+        ]})
+    );
+    let mut request = fixture.request(Subject::Service);
+    request.page_team_id = Some(alpha.id.clone());
+    let declared = with_incidents_v2(true, fixture.declare("pageable-team", request))
+        .await
+        .unwrap();
+    assert!(declared.created);
+
+    let root_key = format!("{DEFAULT_ORG}/{writer}");
+    ORG_USERS.insert(
+        root_key.clone(),
+        OrgUserRecord::new(DEFAULT_ORG, &writer, UserRole::Root, "", None),
+    );
+    let all = with_incidents_v2(true, pageable_teams(org, &writer))
+        .await
+        .unwrap();
+    ORG_USERS.remove(&root_key);
+    let mut alpha_teams = [(&alpha, false), (&alpha_tie, true)];
+    alpha_teams.sort_by(|(a, _), (b, _)| a.id.cmp(&b.id));
+    let expected: Vec<_> = alpha_teams
+        .into_iter()
+        .chain([(&zebra, false)])
+        .map(|(team, is_member)| {
+            json!({"team_id": &team.id, "team_name": &team.name, "is_member": is_member})
+        })
+        .collect();
+    assert_eq!(
+        serde_json::to_value(all).unwrap(),
+        json!({"teams": expected})
+    );
+}
+
+#[tokio::test]
+async fn gaps_b3_declare_number_survives_preview_attach_and_replay() {
+    use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+    if !initialize_meta_store().await {
+        return;
+    }
+    with_incidents_v2(true, async {
+        let fixture = Fixture::new();
+        let request = || fixture.request(Subject::Service);
+        let opened = fixture.declare("open", request()).await.unwrap();
+        assert!(opened.created);
+        assert_eq!(serde_json::to_value(&opened).unwrap()["number"], 1);
+
+        let preview = preview_with(&fixture.org, &fixture.user, request(), &fixture.runtime)
+            .await
+            .unwrap();
+        let candidate = preview.candidate.unwrap();
+        assert_eq!(candidate.incident_id, opened.incident_id);
+        assert_eq!(serde_json::to_value(candidate).unwrap()["number"], 1);
+
+        let attached = fixture.declare("attach", request()).await.unwrap();
+        assert!(!attached.created);
+        assert_eq!(attached.incident_id, opened.incident_id);
+        assert_eq!(serde_json::to_value(&attached).unwrap()["number"], 1);
+
+        let replay = fixture.declare("attach", request()).await.unwrap();
+        assert_eq!(replay, attached);
+        assert_eq!(serde_json::to_value(replay).unwrap()["number"], 1);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn declare_rejects_source_without_read_permission() {
     if !initialize_meta_store().await {
         return;
@@ -489,7 +615,10 @@ async fn declare_rejects_source_without_read_permission() {
     let result = fixture
         .declare("unauthorized", fixture.request(Subject::ServiceWithSource))
         .await;
-    assert!(matches!(result, Err(DeclareError::Forbidden)));
+    assert!(matches!(
+        result,
+        Err(DeclareError::SourceForbidden(streams)) if streams == [format!("logs/{STREAM}")]
+    ));
     assert_eq!(fixture.runtime.captures.load(Ordering::Relaxed), 0);
     assert_eq!(fixture.incident_count().await, 0);
 }

@@ -1881,7 +1881,8 @@ async fn carry_out(
         let won = match record {
             AckRecord::Incident { incident_id } => {
                 let won =
-                    write_incident(p.org_id(), incident_id, write, caller, g.facts.verb).await?;
+                    write_incident(p.org_id(), incident_id, write, caller, g.facts.verb, source)
+                        .await?;
                 if won {
                     incident_status = Some(status_after(write));
                 } else if *write == RecordWrite::Claim {
@@ -2088,6 +2089,7 @@ async fn write_incident(
     write: &RecordWrite,
     caller: &Caller,
     verb: Verb,
+    source: AckSource,
 ) -> Result<bool, AckError> {
     use config::meta::alerts::incidents::IncidentEvent;
     use infra::table::alert_incidents;
@@ -2096,27 +2098,35 @@ async fn write_incident(
     let (won, event, acknowledged_at) = match write {
         RecordWrite::Claim => {
             let fenced = CaseFence::is_active();
-            let edited = if fenced && crate::alerts::incidents::can_claim_lead(caller) {
-                alert_incidents::acknowledge_with_lead(org_id, incident_id, actor).await?
-            } else {
-                alert_incidents::acknowledge(org_id, incident_id, actor)
+            let lead_if_unset =
+                (fenced && crate::alerts::incidents::can_claim_lead(caller)).then_some(actor);
+            let Some(claim) =
+                alert_incidents::claim_acknowledgement(org_id, incident_id, actor, lead_if_unset)
                     .await?
-                    .map(|row| alert_incidents::Edited { row, event: None })
-            };
-            let Some(edited) = edited else {
+            else {
                 return Err(AckError::NotFound);
             };
-            if let Some(event) = edited.event
+            if let Some(event) = claim.event
                 && let Err(error) =
                     crate::incidents::send_incident_event_trigger(org_id, incident_id, event).await
             {
                 log::error!("[INCIDENTS] could not dispatch lead change of {incident_id}: {error}");
             }
-            let m = edited.row;
-            let won = m.status == "acknowledged"
-                && m.acknowledged_by.as_deref().is_some_and(|h| same(h, actor));
-            let acknowledged_at = if fenced { None } else { m.acknowledged_at };
-            (won, IncidentEvent::acknowledged(actor), acknowledged_at)
+            let row = claim.row;
+            if !claim.transitioned {
+                // Same-actor retries can finish page effects for the winning ack.
+                return Ok(row.status == "acknowledged"
+                    && row
+                        .acknowledged_by
+                        .as_deref()
+                        .is_some_and(|h| same(h, actor)));
+            }
+            let acknowledged_at = if fenced { None } else { row.acknowledged_at };
+            (
+                true,
+                IncidentEvent::acknowledged(actor, Some(source)),
+                acknowledged_at,
+            )
         }
         RecordWrite::Move { from } => {
             let moved =
@@ -2125,7 +2135,7 @@ async fn write_incident(
             let acknowledged_at = moved.as_ref().and_then(|row| row.acknowledged_at);
             (
                 moved.is_some(),
-                IncidentEvent::acknowledged(actor),
+                IncidentEvent::acknowledged(actor, Some(source)),
                 acknowledged_at,
             )
         }
@@ -2172,6 +2182,7 @@ async fn write_incident(
     _write: &RecordWrite,
     _caller: &Caller,
     _verb: Verb,
+    _source: AckSource,
 ) -> Result<bool, AckError> {
     Err(AckError::NotFound)
 }
@@ -2412,6 +2423,131 @@ fn siem_evaluates_through_silence(_alert: &config::meta::alerts::alert::Alert) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn gaps_b2_slack_incident_ack_records_its_source_only_with_v2_on() {
+        use infra::table::entity::incident_events;
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+        use sea_orm::EntityTrait;
+
+        use crate::alerts::rca_runs::tests::{new_incident, s19_meta};
+
+        if !s19_meta().await {
+            return;
+        }
+        let actor = Caller::person("ana@example.com");
+        let next = Caller::person("ben@example.com");
+        for enabled in [true, false] {
+            let (org, incident) = new_incident(None).await;
+            with_incidents_v2(enabled, async {
+                assert!(
+                    write_incident(
+                        &org,
+                        &incident,
+                        &RecordWrite::Claim,
+                        &actor,
+                        Verb::Acknowledge,
+                        AckSource::Slack,
+                    )
+                    .await
+                    .unwrap()
+                );
+                assert!(
+                    write_incident(
+                        &org,
+                        &incident,
+                        &RecordWrite::Move {
+                            from: actor.email.clone()
+                        },
+                        &next,
+                        Verb::TakeOver,
+                        AckSource::Slack,
+                    )
+                    .await
+                    .unwrap()
+                );
+            })
+            .await;
+
+            let row = incident_events::Entity::find_by_id((org, incident))
+                .one(infra::db::get_orm_client_rw().await)
+                .await
+                .unwrap()
+                .unwrap();
+            let acknowledgements: Vec<_> = row
+                .events
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|event| event["type"] == "Acknowledged")
+                .collect();
+            assert_eq!(acknowledgements.len(), 2);
+            for wire in acknowledgements {
+                if enabled {
+                    assert_eq!(wire["data"]["source"], "slack");
+                } else {
+                    assert!(wire["data"].get("source").is_none());
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn gaps_b2_stale_same_actor_claim_keeps_the_winners_source() {
+        use config::meta::alerts::incidents::IncidentEventType;
+        use infra::table::incident_events;
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+        use crate::alerts::rca_runs::tests::{new_incident, s19_meta};
+
+        if !s19_meta().await {
+            return;
+        }
+        let actor = Caller::person("ana@example.com");
+        for fenced in [false, true] {
+            let (org, incident) = new_incident(None).await;
+            let claims = async {
+                for source in [AckSource::Slack, AckSource::Api] {
+                    assert!(
+                        write_incident(
+                            &org,
+                            &incident,
+                            &RecordWrite::Claim,
+                            &actor,
+                            Verb::Acknowledge,
+                            source,
+                        )
+                        .await
+                        .unwrap()
+                    );
+                }
+            };
+            with_incidents_v2(true, async {
+                if fenced {
+                    CaseFence {
+                        checked_case: false,
+                    }
+                    .run(claims)
+                    .await;
+                } else {
+                    claims.await;
+                }
+            })
+            .await;
+
+            let events = incident_events::get_rw(&org, &incident).await.unwrap();
+            let sources: Vec<_> = events
+                .into_iter()
+                .filter_map(|event| match event.event_type {
+                    IncidentEventType::Acknowledged { source, .. } => Some(source),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(sources, [Some(AckSource::Slack)]);
+        }
+    }
 
     fn team(members: &[&str]) -> ResponderTeam {
         ResponderTeam {

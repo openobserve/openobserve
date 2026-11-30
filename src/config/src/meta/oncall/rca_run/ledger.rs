@@ -240,10 +240,21 @@ pub enum LedgerTool {
 pub struct LedgerCall {
     /// `seq` of the persisted event.
     pub seq: i64,
+    #[serde(skip)]
+    pub part_id: String,
     /// `state.time.start` of the tool part, microseconds.
     pub at_us: i64,
     pub tool: LedgerTool,
     pub input: serde_json::Value,
+}
+
+/// One leading hypothesis of the run, as it was led.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct LeadingEntry {
+    pub id: String,
+    pub statement: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since_us: Option<i64>,
 }
 
 /// What `build_ledger` cut, dropped and rewrote, for the ledger metrics.
@@ -724,16 +735,16 @@ pub fn subject(ledger: &EvidenceLedger) -> Option<&Hypothesis> {
         .or_else(|| leading(ledger))
 }
 
-/// One leading hypothesis of the run, as it was led.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct LeadingEntry {
-    pub id: String,
-    pub statement: String,
+pub fn leading_history(calls: &[LedgerCall]) -> Vec<LeadingEntry> {
+    leading_history_with_calls(calls)
+        .into_iter()
+        .map(|(entry, _)| entry)
+        .collect()
 }
 
-pub fn leading_history(calls: &[LedgerCall]) -> Vec<LeadingEntry> {
+pub fn leading_history_with_calls(calls: &[LedgerCall]) -> Vec<(LeadingEntry, &LedgerCall)> {
     let mut b = Builder::default();
-    let mut history: Vec<LeadingEntry> = Vec::new();
+    let mut history: Vec<(LeadingEntry, &LedgerCall)> = Vec::new();
     for call in calls {
         if !b.apply(call) {
             continue;
@@ -743,12 +754,16 @@ pub fn leading_history(calls: &[LedgerCall]) -> Vec<LeadingEntry> {
         };
         let repeat = history
             .last()
-            .is_some_and(|last| last.id == lead.id && last.statement == lead.statement);
+            .is_some_and(|(last, _)| last.id == lead.id && last.statement == lead.statement);
         if !repeat {
-            history.push(LeadingEntry {
-                id: lead.id.clone(),
-                statement: lead.statement.clone(),
-            });
+            history.push((
+                LeadingEntry {
+                    id: lead.id.clone(),
+                    statement: lead.statement.clone(),
+                    since_us: Some(call.at_us),
+                },
+                call,
+            ));
         }
     }
     history
@@ -1169,7 +1184,7 @@ mod tests {
 
     /// `h2` leads, then `h1`, then `h1` with a new statement: three entries.
     #[test]
-    fn leading_history_keeps_changes_of_id_or_statement() {
+    fn gaps_b2_leading_history_keeps_the_time_of_each_change() {
         let calls = [
             hyp(1, "h2", "testing", vec![]),
             hyp(2, "h2", "testing", vec![]),
@@ -1187,20 +1202,27 @@ mod tests {
             vec![
                 LeadingEntry {
                     id: "h2".into(),
-                    statement: "h2 statement".into()
+                    statement: "h2 statement".into(),
+                    since_us: Some(calls[0].at_us),
                 },
                 LeadingEntry {
                     id: "h1".into(),
-                    statement: "h1 statement".into()
+                    statement: "h1 statement".into(),
+                    since_us: Some(calls[3].at_us),
                 },
                 LeadingEntry {
                     id: "h1".into(),
-                    statement: "new".into()
+                    statement: "new".into(),
+                    since_us: Some(calls[4].at_us),
                 },
             ]
         );
         // Only symptoms: no entry.
         assert_eq!(leading_history(&[hyp(1, "h1", "symptom", vec![])]), vec![]);
+
+        let legacy: LeadingEntry =
+            serde_json::from_value(json!({"id": "h1", "statement": "old"})).unwrap();
+        assert_eq!(legacy.since_us, None);
     }
 
     #[test]

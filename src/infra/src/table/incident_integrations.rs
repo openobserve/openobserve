@@ -20,6 +20,9 @@
 //! the incident events ingestion endpoint. `incident_integration_senders`
 //! tracks distinct upstream senders observed per integration for visibility.
 
+use std::collections::HashMap;
+
+use config::meta::alerts::change_events::CHANGE_EVENTS_SOURCE_TYPE;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Set, SqlErr, TransactionTrait,
@@ -172,6 +175,23 @@ pub async fn list_by_org(org_id: &str) -> Result<Vec<IncidentIntegrationRecord>,
         .into_iter()
         .map(IncidentIntegrationRecord::from)
         .collect())
+}
+
+pub async fn change_event_creators<'a>(
+    org_id: &str,
+    ids: impl IntoIterator<Item = &'a str>,
+) -> Result<HashMap<String, String>, Error> {
+    let creators = Entity::find()
+        .select_only()
+        .columns([Column::Id, Column::CreatedBy])
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::SourceType.eq(CHANGE_EVENTS_SOURCE_TYPE))
+        .filter(Column::Id.is_in(ids.into_iter().map(str::to_owned)))
+        .into_tuple::<(String, String)>()
+        .all(get_orm_client_rw().await)
+        .await
+        .map_err(db_err)?;
+    Ok(creators.into_iter().collect())
 }
 
 /// Get-or-create the org's `auto` default integration named `"default"`.

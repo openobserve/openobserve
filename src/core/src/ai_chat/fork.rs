@@ -441,6 +441,9 @@ where
             .await
             .context("setting the title")?;
     }
+    if !ai_chat_sessions::set_run_fork_seed(org_id, &session_id, last_seq).await? {
+        bail!("the new session moved before recording the copied prefix");
+    }
     // Last: from here on the copy is the session's committed history.
     let advanced = store
         .advance_watermark(
@@ -1420,6 +1423,7 @@ pub(crate) mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(row.agent_type, RCA_AGENT_TYPE);
+        assert_eq!(row.fork_seed_seq, Some(cut as i64));
         assert_eq!(
             (row.user_id.as_str(), row.user_email.as_str()),
             (source.user_id.as_str(), source.user_email.as_str())

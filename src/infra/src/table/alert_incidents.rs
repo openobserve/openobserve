@@ -103,6 +103,12 @@ pub struct Reopened {
     pub stopped_checks: Vec<String>,
 }
 
+pub struct AckClaim {
+    pub row: alert_incidents::Model,
+    pub event: Option<IncidentEvent>,
+    pub transitioned: bool,
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("The requested details were not recorded for this resolution")]
 pub struct ResolutionConflict;
@@ -1930,12 +1936,26 @@ pub async fn acknowledge_with_lead(
     id: &str,
     user_id: &str,
 ) -> Result<Option<Edited>, errors::Error> {
+    Ok(claim_acknowledgement(org_id, id, user_id, Some(user_id))
+        .await?
+        .map(|claim| Edited {
+            row: claim.row,
+            event: claim.event,
+        }))
+}
+
+pub async fn claim_acknowledgement(
+    org_id: &str,
+    id: &str,
+    user_id: &str,
+    lead_if_unset: Option<&str>,
+) -> Result<Option<AckClaim>, errors::Error> {
     acknowledge_in_store(
         get_orm_client_rw().await,
         org_id,
         id,
         user_id,
-        Some(user_id),
+        lead_if_unset,
     )
     .await
 }
@@ -4415,7 +4435,7 @@ async fn acknowledge_in_store(
     id: &str,
     user_id: &str,
     lead_if_unset: Option<&str>,
-) -> Result<Option<Edited>, Error> {
+) -> Result<Option<AckClaim>, Error> {
     let txn = conn.begin().await?;
     let Some(row) = get_locked(&txn, org_id, id).await? else {
         txn.rollback().await?;
@@ -4435,7 +4455,11 @@ async fn acknowledge_in_store(
     });
     if !open && lead.is_none() {
         txn.rollback().await?;
-        return Ok(Some(Edited { row, event: None }));
+        return Ok(Some(AckClaim {
+            row,
+            event: None,
+            transitioned: false,
+        }));
     }
     let now = chrono::Utc::now().timestamp_micros();
     let mut active: alert_incidents::ActiveModel = row.into();
@@ -4454,7 +4478,11 @@ async fn acknowledge_in_store(
     };
     let row = active.update(&txn).await?;
     txn.commit().await?;
-    Ok(Some(Edited { row, event }))
+    Ok(Some(AckClaim {
+        row,
+        event,
+        transitioned: open,
+    }))
 }
 
 async fn write_status_with(

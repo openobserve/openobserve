@@ -98,7 +98,7 @@ async fn get_event_metadata(
             metadata.push(("user_id", user_id.into()));
         }
 
-        IncidentEventType::Acknowledged { user_id } => {
+        IncidentEventType::Acknowledged { user_id, .. } => {
             metadata.push(("event_type", "acknowledged".into()));
             metadata.push(("user_id", user_id.into()));
         }
@@ -319,6 +319,9 @@ async fn get_event_metadata(
             metadata.push(("need", need.into()));
             metadata.push(("question", question.into()));
             metadata.push(("deadline_at", deadline_at.into()));
+        }
+        IncidentEventType::CauseTheoryChanged { .. } => {
+            anyhow::bail!("Cause theory changes are timeline events");
         }
         IncidentEventType::AnalysisSkipped {
             reason,

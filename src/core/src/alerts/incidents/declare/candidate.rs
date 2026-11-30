@@ -31,6 +31,7 @@ impl Candidate {
     pub fn preview(self) -> DeclareCandidate {
         DeclareCandidate {
             incident_id: self.incident.id,
+            number: self.incident.number,
             title: self.incident.title,
             scope_match: self.scope,
             reason: self.reason.as_str().to_owned(),

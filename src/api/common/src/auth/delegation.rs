@@ -1330,6 +1330,14 @@ mod tests {
     }
 
     #[test]
+    fn gaps_b3_pageable_teams_is_outside_the_assistant_scope() {
+        assert!(!in_assistant_scope(
+            &Method::GET,
+            "v2/acme/alerts/incidents/declare/pageable_teams"
+        ));
+    }
+
+    #[test]
     fn assistant_scope_allows_links_reads_only() {
         let links = "v2/acme/alerts/incidents/inc-1/links";
         let link = "v2/acme/alerts/incidents/inc-1/links/link-1";

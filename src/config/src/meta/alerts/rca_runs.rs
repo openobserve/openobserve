@@ -207,6 +207,27 @@ pub struct RunError {
     pub details: Option<String>,
     #[serde(default)]
     pub trigger_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_limit: Option<TurnLimitInfo>,
+}
+
+impl RunError {
+    pub fn new(code: &str, reason: &str, details: Option<String>) -> Self {
+        Self {
+            code: code.to_string(),
+            reason: reason.to_string(),
+            details,
+            trigger_type: None,
+            turn_limit: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct TurnLimitInfo {
+    pub scope: String,
+    pub limit: u32,
+    pub active: u32,
 }
 
 /// `rca_runs.stats`.

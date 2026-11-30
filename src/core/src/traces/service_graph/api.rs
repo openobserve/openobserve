@@ -22,6 +22,9 @@ use common::meta::http::HttpResponse as MetaHttpResponse;
 use serde::Deserialize;
 
 #[cfg(feature = "enterprise")]
+use super::v4::history::EdgeFilter;
+
+#[cfg(feature = "enterprise")]
 const EDGE_HISTORY_WINDOW_MICROS: i64 = 24 * 60 * 60 * 1_000_000;
 // Allows clock skew while keeping every bound far from i64 overflow in the step alignment.
 #[cfg(any(feature = "enterprise", test))]
@@ -242,6 +245,22 @@ pub async fn get_edge_history(
     _query: EdgeHistoryQuery,
 ) -> HttpResponse {
     MetaHttpResponse::forbidden("Not Supported")
+}
+
+#[cfg(feature = "enterprise")]
+pub async fn downstream_edge_filter(
+    org_id: &str,
+    user_id: &str,
+    client: &str,
+) -> Option<EdgeFilter> {
+    let readable = readable_trace_streams(org_id, user_id).await;
+    let scope = scope_streams(None, readable)?;
+    Some(EdgeFilter {
+        client: Some(client.to_owned()),
+        trace_stream: scope.trace_stream,
+        visible_streams: scope.visible_streams,
+        ..Default::default()
+    })
 }
 
 /// GetCurrentTopology (OSS - Not Supported)

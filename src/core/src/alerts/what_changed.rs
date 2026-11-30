@@ -15,6 +15,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use common::meta::incidents_v2::incidents_v2_enabled;
 use config::{
     meta::{
         alerts::{
@@ -1239,6 +1240,8 @@ fn detected_row(
         risk: None,
         risk_reason: None,
         integration_name: None,
+        integration_id: None,
+        integration_created_by: None,
     }
 }
 
@@ -1287,6 +1290,12 @@ fn event_row(event: &Value) -> Result<ChangeRow, String> {
             .map_err(|error| format!("invalid event risk: {error}"))?,
         risk_reason: text("risk_reason"),
         integration_name: text("integration_name"),
+        integration_id: if incidents_v2_enabled() {
+            text("integration_id")
+        } else {
+            None
+        },
+        integration_created_by: None,
     };
     Ok(row)
 }
@@ -1517,6 +1526,23 @@ pub(crate) mod tests {
             schema.create_table_from_entity(table::entity::service_identity_rules::Entity),
         ] {
             conn.execute(builder.build(&statement)).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn gaps_b2_change_row_uses_server_integration_provenance_when_v2_is_on() {
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+        let mut event = event(Some(ONSET), Some("prod"), "deploy");
+        event["integration_created_by"] = serde_json::json!("untrusted");
+        for enabled in [true, false] {
+            let row = with_incidents_v2(enabled, async { event_row(&event).unwrap() }).await;
+            let wire = serde_json::to_value(row).unwrap();
+            assert_eq!(
+                wire.get("integration_id").and_then(Value::as_str),
+                enabled.then_some("ci-1"),
+            );
+            assert!(wire.get("integration_created_by").is_none());
         }
     }
 

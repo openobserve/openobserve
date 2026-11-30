@@ -108,6 +108,10 @@ pub struct ChangeRow {
     pub risk_reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integration_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integration_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integration_created_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -170,6 +174,8 @@ mod tests {
             risk: None,
             risk_reason: None,
             integration_name: None,
+            integration_id: None,
+            integration_created_by: None,
         };
         let json = serde_json::to_value(change).unwrap();
         assert_eq!(json["source"], "detected_ci");
@@ -188,6 +194,8 @@ mod tests {
             "rollback",
             "risk",
             "risk_reason",
+            "integration_id",
+            "integration_created_by",
             "integration_name",
         ] {
             assert!(json.get(key).is_none(), "{key}: {json}");

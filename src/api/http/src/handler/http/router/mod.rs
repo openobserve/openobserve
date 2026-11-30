@@ -1860,6 +1860,7 @@ fn service_route_table() -> Router {
         .route("/v2/{org_id}/alerts/incidents/external-alerts/{external_alert_id}/payload", get(alerts::incidents::get_external_alert_payload))
         .route("/v2/{org_id}/alerts/incidents/declare/preview", post(alerts::incident_declare::preview))
         .route("/v2/{org_id}/alerts/incidents/declare", post(alerts::incident_declare::declare))
+        .route("/v2/{org_id}/alerts/incidents/declare/pageable_teams", get(alerts::incident_declare::pageable_teams))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/contexts", get(alerts::incident_declare::list_contexts).post(alerts::incident_declare::add_context))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/contexts/{context_id}", get(alerts::incident_declare::get_context))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}", get(alerts::incidents::get_incident))

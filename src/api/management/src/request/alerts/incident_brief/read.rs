@@ -28,6 +28,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use common::meta::incidents_v2::incidents_v2_enabled;
 use config::{
     meta::{
         alerts::{
@@ -52,8 +53,9 @@ use infra::{
         incident_events, incident_links, oncall_responses, oncall_teams, rca_fence,
     },
 };
-use openobserve_core::alerts::what_changed::{
-    ChangeAccess, ChangeScope, ChangeSources, PreparedRead,
+use openobserve_core::{
+    alerts::what_changed::{ChangeAccess, ChangeScope, ChangeSources, PreparedRead},
+    traces::service_graph::{api::downstream_edge_filter, v4::history::EdgeFilter},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -109,6 +111,8 @@ struct BriefAccess {
     case_read: bool,
     history_read: bool,
     security_case: bool,
+    creators_read: bool,
+    dependency_filter: Option<EdgeFilter>,
 }
 
 impl BriefAccess {
@@ -124,6 +128,9 @@ impl BriefAccess {
                 "slos": impact.readable_slos,
                 "impact_query_access": impact.query_access,
                 "impact_denials": impact.hidden,
+                "incidents_v2": impact.incidents_v2,
+                "dependency_filter": self.dependency_filter,
+                "creators_read": self.creators_read,
                 "changes": changes,
                 "case_read": self.case_read,
                 "security_case": self.security_case,
@@ -131,6 +138,30 @@ impl BriefAccess {
             }),
             raw_streams,
         )
+    }
+
+    async fn recheck_enrichments(&self, org: &str, viewer: &str) -> Result<bool, Response> {
+        if !incidents_v2_enabled() {
+            return Ok(false);
+        }
+        let creators_unchanged =
+            !self.creators_read || changes::may_read_creators(org, viewer).await;
+        let scope_unchanged = if let Some(filter) = &self.dependency_filter
+            && let Some(client) = filter.client.as_deref()
+        {
+            downstream_edge_filter(org, viewer, client).await.as_ref() == Some(filter)
+        } else {
+            true
+        };
+        if !incidents_v2_enabled() {
+            return Ok(false);
+        }
+        if !(creators_unchanged && scope_unchanged) {
+            return Err(MetaHttpResponse::forbidden(
+                "The brief's access changed during the read",
+            ));
+        }
+        Ok(true)
     }
 }
 
@@ -160,24 +191,35 @@ pub(super) async fn brief(
         return Err(MetaHttpResponse::forbidden(security::case_refusal("GET")));
     }
 
-    let access = BriefAccess {
-        history_read: rca_scope::may_read_run_history(org, &caller, id).await,
-        caller,
-        case_read,
-        security_case: incident.security_case,
-    };
+    let security_case = incident.security_case;
     let plan = prepare(incident, viewer).await.map_err(|error| {
         log::error!("[incident brief] {org}/{id}: {error:#}");
         MetaHttpResponse::internal_error("Could not prepare incident brief")
     })?;
+    let access = BriefAccess {
+        history_read: rca_scope::may_read_run_history(org, &caller, id).await,
+        caller,
+        case_read,
+        security_case,
+        creators_read: plan.impact.incidents_v2 && changes::may_read_creators(org, viewer).await,
+        dependency_filter: plan.impact.dependency_filter.clone(),
+    };
     let body = cache_brief(plan, &access, viewer, seq, query)
         .await
         .map_err(MetaHttpResponse::internal_error)?;
     infra::race_point!("incident_brief.before_response");
     let related_active = related_active(org, id, viewer, headers, &access.caller).await?;
-    let response = brief_response(&body, related_active, headers)?;
-    finish_read(&access, org, id, viewer, headers, response.status()).await?;
-    Ok(response)
+    let strip_v2 = !incidents_v2_enabled();
+    let response = brief_response(&body, &related_active, headers, strip_v2)?;
+    let v2 = finish_read(&access, org, id, viewer, headers, response.status()).await?;
+    if strip_v2 || v2 {
+        return Ok(response);
+    }
+    let stripped = brief_response(&body, &related_active, headers, true)?;
+    if response.status() == StatusCode::NOT_MODIFIED && stripped.status() == StatusCode::OK {
+        finish_read(&access, org, id, viewer, headers, stripped.status()).await?;
+    }
+    Ok(stripped)
 }
 
 async fn finish_read(
@@ -187,7 +229,7 @@ async fn finish_read(
     viewer: &str,
     headers: &HeaderMap,
     status: StatusCode,
-) -> Result<(), Response> {
+) -> Result<bool, Response> {
     let forbidden = || MetaHttpResponse::forbidden("The brief's access changed during the read");
     let caller = rca_scope::rca_caller(org, viewer, headers).await;
     if caller != access.caller || !rca_scope::may_read_incident(org, &caller, id).await {
@@ -204,6 +246,7 @@ async fn finish_read(
     if incident.security_case != access.security_case || case_read != access.case_read {
         return Err(forbidden());
     }
+    let v2 = access.recheck_enrichments(org, viewer).await?;
     if let RcaCaller::Bound { run_id, .. } = &caller
         && caller.own_incident() != Some(id)
         && status == StatusCode::OK
@@ -219,7 +262,7 @@ async fn finish_read(
             return Err(forbidden());
         }
     }
-    Ok(())
+    Ok(v2 && incidents_v2_enabled())
 }
 
 async fn related_active(
@@ -258,15 +301,21 @@ async fn related_active(
 
 fn brief_response(
     brief: &Brief,
-    related_active: Vec<String>,
+    related_active: &[String],
     request: &HeaderMap,
+    strip_v2: bool,
 ) -> Result<Response, Response> {
     let related = json!(related_active);
+    let version = if strip_v2 { "-v2-off" } else { "" };
     // Link changes do not advance the incident event sequence behind the brief cache.
     let etag = if related_active.is_empty() {
-        format!("\"{}\"", brief.computed_at)
+        format!("\"{}{version}\"", brief.computed_at)
     } else {
-        format!("\"{}-{}\"", brief.computed_at, canonical_sha256(&related))
+        format!(
+            "\"{}{version}-{}\"",
+            brief.computed_at,
+            canonical_sha256(&related)
+        )
     };
     let matched = request
         .get_all(header::IF_NONE_MATCH)
@@ -280,6 +329,9 @@ fn brief_response(
     } else {
         let mut body = serde_json::to_value(brief).map_err(MetaHttpResponse::internal_error)?;
         body["related_active"] = related;
+        if strip_v2 {
+            strip_v2_fields(&mut body);
+        }
         Json(body).into_response()
     };
     if let Ok(value) = HeaderValue::from_str(&etag) {
@@ -294,6 +346,20 @@ fn brief_response(
         HeaderValue::from_static("Authorization, Cookie"),
     );
     Ok(response)
+}
+
+fn strip_v2_fields(body: &mut Value) {
+    if let Some(impact) = body["impact"].as_object_mut() {
+        for key in ["traffic", "dependency", "unit"] {
+            impact.remove(key);
+        }
+    }
+    if let Some(changes) = body["changes"].as_array_mut() {
+        for change in changes.iter_mut().filter_map(Value::as_object_mut) {
+            change.remove("integration_id");
+            change.remove("integration_created_by");
+        }
+    }
 }
 
 async fn prepare(incident: Incident, viewer: &str) -> anyhow::Result<BriefPlan> {
@@ -499,12 +565,15 @@ async fn cache_brief(
     }
 
     let sources = changes.sources().clone();
-    let body = Arc::new(compute(plan, changes, &raw_streams).await?);
-    *entry = Some(Arc::new(CacheEntry {
-        expires: Instant::now() + BRIEF_TTL,
-        body: Arc::clone(&body),
-        sources,
-    }));
+    let planned_v2 = plan.impact.incidents_v2;
+    let body = Arc::new(compute(plan, changes, &raw_streams, access.creators_read).await?);
+    if planned_v2 == incidents_v2_enabled() {
+        *entry = Some(Arc::new(CacheEntry {
+            expires: Instant::now() + BRIEF_TTL,
+            body: Arc::clone(&body),
+            sources,
+        }));
+    }
     Ok(body)
 }
 
@@ -512,6 +581,7 @@ async fn compute(
     plan: BriefPlan,
     changes: PreparedRead,
     raw_streams: &BTreeSet<String>,
+    creators_read: bool,
 ) -> anyhow::Result<Brief> {
     let BriefPlan {
         incident,
@@ -524,7 +594,14 @@ async fn compute(
     let onset = impact.onset;
     let (result, evidence_against_impact) = impact.read(computed_at, raw_streams).await;
     let mut hidden = impact.hidden;
-    let WhatChanged { changes, coverage } = changes::read(changes, &mut hidden, raw_streams).await;
+    let WhatChanged { changes, coverage } = changes::read(
+        &incident.org_id,
+        changes,
+        &mut hidden,
+        raw_streams,
+        creators_read,
+    )
+    .await;
     let responders = read_responders(&incident.org_id, &incident.id).await?;
     let owner = Owner {
         team_id: incident.owner_team_id,

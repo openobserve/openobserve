@@ -23,11 +23,14 @@ use std::{
     time::Duration,
 };
 
-use common::meta::organization::{AiDataSharingLevel, OrgAiSettings};
+use common::meta::{
+    incidents_v2::incidents_v2_enabled,
+    organization::{AiDataSharingLevel, OrgAiSettings},
+};
 use config::{
     meta::{
         alerts::{
-            incidents::IncidentEvent,
+            incidents::{IncidentEvent, IncidentEventType},
             rca_runs::{
                 RcaRunItem, RunMode, RunState, RunStats, RunSubjectType, RunTrigger,
                 STALE_GRACE_SECS, is_stale, stale_threshold_us,
@@ -37,8 +40,9 @@ use config::{
             SubjectRef,
             confidence::GradeTrust,
             rca_run::{
-                EndedBy, LedgerTool, RcaRunRecord, RcaSubmit, RunEndInput, RunEndResult,
-                protocol_stage, record_run_end, record_run_end_with, stage_index,
+                EndedBy, LedgerCall, LedgerTool, RcaRunRecord, RcaSubmit, RunEndInput,
+                RunEndResult, leading_history_with_calls, protocol_stage, record_run_end,
+                record_run_end_with, stage_index,
             },
         },
     },
@@ -54,7 +58,7 @@ use config::{
 };
 use futures::StreamExt;
 use infra::table::{
-    ai_chat_sessions, ai_chat_turns,
+    ai_chat_sessions, ai_chat_turns, incident_events,
     rca_delivery_obligations::Obligation,
     rca_runs::{self as runs_table, Model as RunRow, RunSummaryPatch, RunUpdate},
 };
@@ -81,7 +85,10 @@ use o2_enterprise::enterprise::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use tokio::{sync::mpsc, time::Instant};
+use tokio::{
+    sync::{mpsc, watch},
+    time::Instant,
+};
 
 use super::{
     rca_runs::{
@@ -94,14 +101,17 @@ use super::{
     rca_steering::reconcile_steering,
 };
 use crate::ai_chat::{
-    StreamChatStore,
+    CommittedPrefix, ReadError, StreamChatStore,
     admission::{self, AdmitError, AdmittedTurn},
     cancel::cancel_chat_turn,
     fork,
     projection::Folded,
-    rca_ledger::{RunTranscript, TranscriptQuestion, decode_run_with, run_tool_classes},
+    rca_ledger::{
+        RunTranscript, TranscriptQuestion, decode_run_with, is_completed_hypothesis,
+        run_tool_classes,
+    },
     rca_thread::{SUBMIT_REPORT, ThreadPart, ThreadStats, ToolPart, project_rca_thread},
-    read_committed_events,
+    read_committed_events, read_committed_prefix,
     record_v2::{event_parts, record_message},
 };
 
@@ -130,6 +140,7 @@ const CONTINUATION_RETRY_BACKOFF: [Duration; 4] = [
 const SWEEP_BATCH: u64 = 500;
 /// Running runs swept at once; a healthy turn's lease probe waits about a second in a cluster.
 const SWEEP_CONCURRENCY: usize = 16;
+const CAUSE_REPAIR_RETRY_US: i64 = 60_000_000;
 /// A run pauses for at most this many questions; a third one closes the deadline.
 const MAX_QUESTIONS: i32 = 2;
 /// `rca_questions_total{result}` of a wait the deadline ended.
@@ -306,7 +317,11 @@ pub struct TurnStarted {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RcaTurnError {
     /// The RCA active-turn cap is reached.
-    TurnLimit,
+    TurnLimit {
+        scope: &'static str,
+        limit: usize,
+        active: usize,
+    },
     Credentials(String),
     AgentUnavailable(String),
     /// Another turn of the run's session is running.
@@ -317,7 +332,7 @@ pub enum RcaTurnError {
 impl RcaTurnError {
     pub fn error_code(&self) -> &'static str {
         match self {
-            Self::TurnLimit => admission::TURN_LIMIT,
+            Self::TurnLimit { .. } => admission::TURN_LIMIT,
             Self::Credentials(_) => ERROR_CREDENTIALS,
             Self::AgentUnavailable(_) => ERROR_AGENT_UNAVAILABLE,
             Self::Busy => ERROR_BUSY,
@@ -334,7 +349,11 @@ impl RcaTurnError {
 impl From<AdmitError> for RcaTurnError {
     fn from(e: AdmitError) -> Self {
         match e {
-            AdmitError::TurnLimit(_) => Self::TurnLimit,
+            AdmitError::TurnLimit(refusal) => Self::TurnLimit {
+                scope: refusal.scope,
+                limit: refusal.limit,
+                active: refusal.active,
+            },
             AdmitError::Busy => Self::Busy,
             AdmitError::NotRegistered => {
                 Self::Credentials("SysRcaAgent has no user record".to_string())
@@ -490,6 +509,7 @@ async fn start_turn(
         caps,
     )
     .await?;
+    let admitted = guard_admitted_run(&run, admitted).await?;
 
     let settings = crate::ai_chat::org_settings(&run.org_id)
         .await
@@ -522,12 +542,7 @@ async fn start_turn(
     let store = Arc::new(StreamChatStore::new(settings.retention_days));
     // o2-ai binds one opencode session to the run and HA routes to its replica.
     let forward_headers = HashMap::from([(SESSION_ID_HEADER.to_string(), row.session_id.clone())]);
-    let on_commit = observer(
-        run.org_id.clone(),
-        run.run_id.clone(),
-        row.session_id.clone(),
-        row.last_committed_seq,
-    );
+    let on_commit = observer(&run, row.session_id.clone(), row.last_committed_seq);
     let identity = TurnIdentity {
         org_id: run.org_id.clone(),
         session_id: row.session_id.clone(),
@@ -569,6 +584,25 @@ async fn start_turn(
     // No reader; the turn forwards no frames and goes on to its end.
     spawn_headless_turn(spec, settings);
     Ok(started)
+}
+
+async fn guard_admitted_run(
+    run: &RcaTurnRun,
+    admitted: AdmittedTurn,
+) -> Result<AdmittedTurn, RcaTurnError> {
+    let reason = match runs_table::get_rw(&run.org_id, &run.run_id).await {
+        Ok(Some(row))
+            if runs_table::to_item(&row).state == RunState::Running
+                && row.session_id.as_deref() == Some(admitted.row.session_id.as_str()) =>
+        {
+            return Ok(admitted);
+        }
+        Ok(_) => format!("run {} no longer owns this turn", run.run_id),
+        Err(error) => format!("using the session of run {}: {error}", run.run_id),
+    };
+    // The lease keeps repair from retiring a cancelled run's marker before this check.
+    admission::abandon_turn(admitted, ERROR_INTERRUPTED).await;
+    Err(RcaTurnError::Other(reason))
 }
 
 /// Bound the agent health probe independently of the streaming timeout.
@@ -769,10 +803,7 @@ pub async fn finalize_rca_run(org_id: String, run_id: String, turn_id: String, e
     finalize(org_id, run_id, turn_id, end, None, false).await;
 }
 
-/// [finalize_rca_run]; `true` when this call ended the run.
-///
-/// `orphaned`: the caller proved the turn's node gone, so a transcript that cannot be read ends
-/// the run now instead of after the stale threshold.
+/// A proven orphan can end before the stale threshold unless transcript repair is pending.
 async fn finalize(
     org_id: String,
     run_id: String,
@@ -798,13 +829,18 @@ async fn finalize(
         Ok((events, turns)) => (Some(events), turns),
         Err(e) => {
             let timeout = get_o2_config().incidents.rca_timeout_secs;
+            let repair_theory = incidents_v2_enabled() && run.incident_id.is_some();
             if item.state.is_terminal()
-                || (!orphaned && !is_stale(item.state, run.updated_at, now_micros(), timeout))
+                || ((!orphaned || repair_theory)
+                    && !is_stale(item.state, run.updated_at, now_micros(), timeout))
             {
                 log::warn!(
                     "[RCA_TURN] cannot read the transcript of run {run_id}: {e:#}; the sweeper retries"
                 );
                 return false;
+            }
+            if repair_theory {
+                repair_cause_theory_before_stale_end(&run, read_committed_prefix).await;
             }
             log::warn!("[RCA_TURN] ending lost run {run_id} without its transcript: {e:#}");
             (None, Vec::new())
@@ -867,10 +903,7 @@ async fn read_session(
     };
     let primary = infra::db::get_orm_client_rw().await;
     let turns = ai_chat_turns::list_for_session_with(primary, org_id, session_id).await?;
-    let events = match ai_chat_sessions::get_with(primary, org_id, session_id).await? {
-        Some(row) => read_committed_events(&row, -1).await?,
-        None => Vec::new(),
-    };
+    let events = read_session_events(org_id, session_id).await?;
     Ok((events, turns))
 }
 
@@ -895,7 +928,7 @@ pub(crate) fn continuation_start_failure(
     error: &RcaTurnError,
 ) -> (&'static str, &'static str, String) {
     let code = error.error_code();
-    let details = match super::incidents::rca_turn_failure(error).1 {
+    let details = match super::incidents::rca_turn_failure(error).details {
         Some(details) => format!("start: {code}: {details}"),
         None => format!("start: {code}"),
     };
@@ -919,6 +952,9 @@ struct RunEnd {
 
 impl RunEnd {
     async fn end(&self, result: TurnResult, turn_id: &str, resume: Option<RcaTurnRun>) -> bool {
+        if !self.repair_cause_changes().await {
+            return false;
+        }
         if self.item.state.is_terminal() {
             // Counts only.
             self.write_final_stats().await;
@@ -928,6 +964,29 @@ impl RunEnd {
         let ended = self.end_live(result, turn_id, resume).await;
         self.reconcile(ended).await;
         ended.is_some()
+    }
+
+    async fn repair_cause_changes(&self) -> bool {
+        match self.write_cause_changes().await {
+            Ok(()) => true,
+            Err(error) => {
+                log::warn!(
+                    "[RCA_TURN] cannot repair cause theory changes for {}: {error}",
+                    self.run.run_id
+                );
+                false
+            }
+        }
+    }
+
+    async fn write_cause_changes(&self) -> anyhow::Result<()> {
+        if incidents_v2_enabled()
+            && let Some(transcript) = self.transcript.as_ref()
+            && self.run.incident_id.is_some()
+        {
+            repair_loaded_cause_changes(&self.run, transcript).await?;
+        }
+        Ok(())
     }
 
     async fn end_live(
@@ -1149,6 +1208,7 @@ impl RunEnd {
         let Some(thread) = self.thread.as_ref() else {
             return RunUpdate {
                 withhold_if_case: self.read_history(),
+                queue_cause_theory_repair: incidents_v2_enabled(),
                 ..Default::default()
             };
         };
@@ -1219,7 +1279,10 @@ impl RunEnd {
         };
         let result = if self.run.result.is_none() {
             let authors = self.steer_authors().await;
-            record_json(&self.run.run_id, &partial_end(transcript, &authors).record)
+            record_json(
+                &self.run.run_id,
+                &mut partial_end(transcript, &authors).record,
+            )
         } else {
             None
         };
@@ -1262,13 +1325,13 @@ impl RunEnd {
     }
 
     async fn complete(&self, transcript: &RunTranscript, submit: &RcaSubmit) -> Option<RunState> {
-        let submit = &self.with_report_ref(submit);
         let ended_by = if self.run.deadline_closed_at.is_some() {
             EndedBy::AnswerDeadline
         } else {
             EndedBy::Agent
         };
         let authors = self.steer_authors().await;
+        let submit = &self.prepare_submit(submit);
         let trust = run_grade_trust(&self.run, &self.org_id);
         let mut end = record_run_end_with(
             &RunEndInput {
@@ -1290,7 +1353,7 @@ impl RunEnd {
                 .and_then(|q| need_text(&q.need))
                 .map(str::to_string);
         }
-        let record = &end.record;
+        let record = &mut end.record;
         let mut patch = RunUpdate {
             outcome: record.outcome.as_ref().map(|o| o.as_str().to_string()),
             confidence: record.grade.as_ref().map(|g| g.band.as_str().to_string()),
@@ -1364,7 +1427,7 @@ impl RunEnd {
         let report = deadline_report(transcript.questions.last(), &end.record);
         let mut patch = RunUpdate {
             outcome: end.record.outcome.as_ref().map(|o| o.as_str().to_string()),
-            result: record_json(&self.run.run_id, &end.record),
+            result: record_json(&self.run.run_id, &mut end.record),
             ..self.counts()
         };
         if let Some(detail) = self.deadline_detail().or(end.summary_detail.clone()) {
@@ -1451,12 +1514,21 @@ impl RunEnd {
         }
     }
 
-    fn with_report_ref(&self, submit: &RcaSubmit) -> RcaSubmit {
+    fn prepare_submit(&self, submit: &RcaSubmit) -> RcaSubmit {
         let mut submit = submit.clone();
-        if let Some(verdict) = submit.verdict.as_mut()
-            && verdict.report_ref.trim().is_empty()
-        {
+        let Some(verdict) = submit.verdict.as_mut() else {
+            return submit;
+        };
+        if verdict.report_ref.trim().is_empty() {
             verdict.report_ref = format!("{}/rca/{}", self.run.subject_id, self.run.run_id);
+        }
+        if !common::meta::incidents_v2::incidents_v2_enabled() {
+            for action in &mut verdict.proposed_actions {
+                action.evidence_ids.clear();
+            }
+            if let Some(step) = verdict.next_step.as_mut() {
+                step.evidence_ids.clear();
+            }
         }
         submit
     }
@@ -1610,14 +1682,14 @@ impl RunEnd {
     }
 
     async fn fail(&self, code: &str, reason: &str, details: Option<String>) -> Option<RunState> {
-        let end = match self.transcript.as_ref() {
+        let mut end = match self.transcript.as_ref() {
             Some(transcript) => Some(partial_end(transcript, &self.steer_authors().await)),
             None => None,
         };
         let extra = RunUpdate {
             result: end
-                .as_ref()
-                .and_then(|end| record_json(&self.run.run_id, &end.record)),
+                .as_mut()
+                .and_then(|end| record_json(&self.run.run_id, &mut end.record)),
             ..self.counts()
         };
         match rca_runs::fail_run_with(
@@ -1839,7 +1911,12 @@ fn deadline_report(question: Option<&TranscriptQuestion>, record: &RcaRunRecord)
 }
 
 /// `rca_runs.result`; `None` (logged) when the record does not serialize.
-fn record_json(run_id: &str, record: &RcaRunRecord) -> Option<Value> {
+fn record_json(run_id: &str, record: &mut RcaRunRecord) -> Option<Value> {
+    if !common::meta::incidents_v2::incidents_v2_enabled() {
+        for entry in &mut record.leading_history {
+            entry.since_us = None;
+        }
+    }
     match serde_json::to_value(record) {
         Ok(value) => Some(value),
         Err(e) => {
@@ -2145,16 +2222,221 @@ impl Tally {
     }
 }
 
-pub fn observer(org_id: String, run_id: String, session_id: String, held_seq: i64) -> OnCommit {
+fn observer(run: &RcaTurnRun, session_id: String, held_seq: i64) -> OnCommit {
     let (tx, rx) = mpsc::unbounded_channel();
-    tokio::spawn(watch_progress(org_id, run_id, session_id, held_seq, rx));
+    let linked = match &run.subject {
+        RunSubject::Incident(_) => true,
+        RunSubject::Alert { incident_id, .. } => incident_id.is_some(),
+    };
+    let theory = linked.then(|| {
+        let (committed, batches) = watch::channel(held_seq);
+        tokio::spawn(watch_cause_changes(
+            run.org_id.clone(),
+            run.run_id.clone(),
+            session_id.clone(),
+            held_seq,
+            batches,
+        ));
+        committed
+    });
+    tokio::spawn(watch_progress(
+        run.org_id.clone(),
+        run.run_id.clone(),
+        session_id,
+        held_seq,
+        rx,
+    ));
     Arc::new(move |events: &[DurableEvent]| {
+        if incidents_v2_enabled()
+            && let Some(theory) = &theory
+            && let Some(last) = events.last()
+            && events.iter().any(|event| {
+                event_parts(event)
+                    .iter()
+                    .any(|part| is_completed_hypothesis(part))
+            })
+        {
+            theory.send_if_modified(|seq| {
+                let advanced = last.seq > *seq;
+                *seq = (*seq).max(last.seq);
+                advanced
+            });
+        }
         let progress = Progress::of(events);
         if !progress.is_empty() {
             // A closed task stopped writing on purpose.
             let _ = tx.send(progress);
         }
     })
+}
+
+async fn watch_cause_changes(
+    org_id: String,
+    run_id: String,
+    session_id: String,
+    mut after: i64,
+    mut batches: watch::Receiver<i64>,
+) {
+    while batches.changed().await.is_ok() {
+        let through = *batches.borrow_and_update();
+        if !incidents_v2_enabled() {
+            continue;
+        }
+        let events = match read_session_events(&org_id, &session_id).await {
+            Ok(events) => events,
+            Err(error) => {
+                log::warn!("[RCA_TURN] cannot read cause theory changes for {run_id}: {error:#}");
+                continue;
+            }
+        };
+        let end = events.partition_point(|event| event.seq <= through);
+        match write_observed_cause_changes(&org_id, &run_id, after, &events[..end]).await {
+            Ok(()) => after = through,
+            Err(error) => {
+                log::warn!("[RCA_TURN] cannot write cause theory changes for {run_id}: {error}");
+            }
+        }
+    }
+}
+
+async fn write_observed_cause_changes(
+    org_id: &str,
+    run_id: &str,
+    after: i64,
+    events: &[DurableEvent],
+) -> Result<(), sea_orm::DbErr> {
+    if !incidents_v2_enabled() {
+        return Ok(());
+    }
+    let transcript = decode_run_with(events, &Default::default());
+    append_cause_changes(org_id, run_id, &transcript.calls, after).await
+}
+
+async fn read_session_events(org_id: &str, session_id: &str) -> anyhow::Result<Vec<DurableEvent>> {
+    let primary = infra::db::get_orm_client_rw().await;
+    let Some(row) = ai_chat_sessions::get_with(primary, org_id, session_id).await? else {
+        return Ok(Vec::new());
+    };
+    Ok(read_committed_events(&row, ai_chat_sessions::NO_SEQ).await?)
+}
+
+async fn cause_fork_seed(run: &RunRow, session: &ai_chat_sessions::Model) -> anyhow::Result<i64> {
+    if let Some(seed) = session.fork_seed_seq {
+        return Ok(seed);
+    }
+    let used = runs_table::decode::<Value>(run.context_used.as_deref()).unwrap_or_default();
+    if used["resumed_from"]["run_id"].as_str().is_none() {
+        return Ok(ai_chat_sessions::NO_SEQ);
+    }
+    // Older forks recorded their first new seq at turn admission.
+    let primary = infra::db::get_orm_client_rw().await;
+    let turns =
+        ai_chat_turns::list_for_session_with(primary, &run.org_id, &session.session_id).await?;
+    Ok(turns
+        .iter()
+        .filter_map(|turn| turn.start_seq)
+        .min()
+        .map_or(session.last_committed_seq, |first| first.saturating_sub(1)))
+}
+
+async fn repair_loaded_cause_changes(
+    run: &RunRow,
+    transcript: &RunTranscript,
+) -> anyhow::Result<()> {
+    let after = match run.session_id.as_deref() {
+        Some(session_id) => {
+            let primary = infra::db::get_orm_client_rw().await;
+            let Some(session) =
+                ai_chat_sessions::get_with(primary, &run.org_id, session_id).await?
+            else {
+                return Ok(());
+            };
+            if session.status != ai_chat_sessions::STATUS_ACTIVE {
+                return Ok(());
+            }
+            cause_fork_seed(run, &session).await?
+        }
+        None => ai_chat_sessions::NO_SEQ,
+    };
+    append_cause_changes(&run.org_id, &run.run_id, &transcript.calls, after).await?;
+    Ok(())
+}
+
+async fn repair_cause_theory_prefix(
+    run: &RunRow,
+    session_id: &str,
+    read: impl AsyncFn(&ai_chat_sessions::Model, i64) -> Result<CommittedPrefix, ReadError>,
+) -> anyhow::Result<bool> {
+    if infra::table::rca_fence::is_fenced(run).await? {
+        return Ok(true);
+    }
+    let primary = infra::db::get_orm_client_rw().await;
+    let Some(session) = ai_chat_sessions::get_with(primary, &run.org_id, session_id).await? else {
+        return Ok(true);
+    };
+    if session.status != ai_chat_sessions::STATUS_ACTIVE {
+        return Ok(true);
+    }
+    let after = cause_fork_seed(run, &session).await?;
+    let prefix = read(&session, ai_chat_sessions::NO_SEQ).await?;
+    write_observed_cause_changes(&run.org_id, &run.run_id, after, &prefix.events).await?;
+    Ok(prefix.lost_from.is_none())
+}
+
+async fn repair_cause_theory_before_stale_end(
+    run: &RunRow,
+    read: impl AsyncFn(&ai_chat_sessions::Model, i64) -> Result<CommittedPrefix, ReadError>,
+) {
+    let Some(session_id) = run.session_id.as_deref() else {
+        return;
+    };
+    if let Err(error) = repair_cause_theory_prefix(run, session_id, read).await {
+        log::warn!(
+            "[RCA_TURN] cannot read cause theory prefix for {}: {error:#}",
+            run.run_id
+        );
+    }
+}
+
+async fn append_cause_changes(
+    org_id: &str,
+    run_id: &str,
+    calls: &[LedgerCall],
+    after: i64,
+) -> Result<(), sea_orm::DbErr> {
+    if !incidents_v2_enabled() {
+        return Ok(());
+    }
+    let changes: Vec<_> = leading_history_with_calls(calls)
+        .windows(2)
+        .filter_map(|pair| {
+            let [(old, _), (new, call)] = pair else {
+                return None;
+            };
+            if call.seq <= after
+                || call.part_id.is_empty()
+                || old.statement.trim().is_empty()
+                || new.statement.trim().is_empty()
+            {
+                return None;
+            }
+            Some(IncidentEvent {
+                timestamp: call.at_us,
+                seq: 0,
+                event_type: IncidentEventType::CauseTheoryChanged {
+                    run_id: run_id.to_owned(),
+                    was: old.statement.clone(),
+                    theory: new.statement.clone(),
+                    part_id: call.part_id.clone(),
+                    unconfirmed: true,
+                },
+            })
+        })
+        .collect();
+    if !changes.is_empty() {
+        incident_events::append_cause_theory_changes(org_id, run_id, &changes).await?;
+    }
+    Ok(())
 }
 
 async fn watch_progress(
@@ -2270,6 +2552,7 @@ where
 
     let cancel = RunUpdate {
         state: Some(RunState::Cancelled),
+        queue_cause_theory_repair: incidents_v2_enabled(),
         cancelled_by: Some(user_id.to_string()),
         event: Some(IncidentEvent::ai_analysis_cancelled(Some(
             user_id.to_string(),
@@ -2305,6 +2588,14 @@ where
     }
     // What the transcript shows read stays read; every other row is not read.
     let transcript = read_transcript(org_id, &run).await;
+    if incidents_v2_enabled()
+        && let Some(transcript) = transcript.as_ref()
+        && let Err(error) = repair_loaded_cause_changes(&run, transcript).await
+    {
+        log::warn!(
+            "[RCA_TURN] cannot repair cause theory changes for cancelled run {run_id}: {error}"
+        );
+    }
     observe_first_hypothesis(org_id, run.started_at, transcript.as_ref());
     reconcile_steering(org_id, &run, transcript.as_ref(), Some(RunState::Cancelled)).await;
     // No verdict is coming, so nothing may go on holding a page for one.
@@ -2433,7 +2724,61 @@ pub async fn sweep_rca_runs() -> anyhow::Result<usize> {
             Err(e) => log::warn!("[RCA_TURN] could not close the deadline of run {run_id}: {e:#}"),
         }
     }
+    if incidents_v2_enabled() {
+        sweep_cause_theory_repairs(now).await?;
+    }
     Ok(ended)
+}
+
+async fn sweep_cause_theory_repairs(now: i64) -> anyhow::Result<()> {
+    let repairs = runs_table::due_cause_theory_repairs(now, SWEEP_BATCH).await?;
+    let mut pending = futures::stream::iter(repairs)
+        .map(|(org, run_id)| async move { sweep_cause_theory_repair(&org, &run_id).await })
+        .buffer_unordered(SWEEP_CONCURRENCY);
+    while let Some(repair) = pending.next().await {
+        repair?;
+    }
+    Ok(())
+}
+
+async fn sweep_cause_theory_repair(org: &str, run_id: &str) -> Result<(), sea_orm::DbErr> {
+    match repair_queued_cause_changes(org, run_id, read_committed_prefix).await {
+        Ok(true) => return Ok(()),
+        Ok(false) => {}
+        Err(error) => log::warn!("[RCA_TURN] cause theory repair for {run_id}: {error:#}"),
+    }
+    let next_at = now_micros().saturating_add(CAUSE_REPAIR_RETRY_US);
+    runs_table::defer_cause_theory_repair(org, run_id, next_at).await
+}
+
+async fn repair_queued_cause_changes(
+    org: &str,
+    run_id: &str,
+    read: impl AsyncFn(&ai_chat_sessions::Model, i64) -> Result<CommittedPrefix, ReadError>,
+) -> anyhow::Result<bool> {
+    if !incidents_v2_enabled() {
+        return Ok(false);
+    }
+    if let Some(run) = runs_table::get_rw(org, run_id).await? {
+        if !runs_table::to_item(&run).state.is_terminal() {
+            return Ok(false);
+        }
+        if let Some(session_id) = run.session_id.as_deref() {
+            let Some(lease) = free_turn_lease(org, session_id).await else {
+                return Ok(false);
+            };
+            let complete = repair_cause_theory_prefix(&run, session_id, read).await;
+            lease.release().await;
+            if !complete? {
+                return Ok(false);
+            }
+        }
+    }
+    if !incidents_v2_enabled() {
+        return Ok(false);
+    }
+    runs_table::finish_cause_theory_repair(org, run_id).await?;
+    Ok(true)
 }
 
 async fn close_deadline(run: RunRow) -> anyhow::Result<bool> {
@@ -2516,6 +2861,9 @@ async fn end_at_deadline(org_id: &str, run_id: &str) -> bool {
         run,
         item,
     };
+    if !ending.repair_cause_changes().await {
+        return false;
+    }
     let ended = ending.complete_at_deadline().await;
     ending.reconcile(ended).await;
     ended.is_some()
@@ -2596,7 +2944,10 @@ async fn sweep_run(run: RunRow, now: i64, timeout_secs: u64) -> anyhow::Result<b
         runs_table::STALE_ERROR_CODE,
         runs_table::STALE_ERROR_REASON,
         None,
-        RunUpdate::default(),
+        RunUpdate {
+            queue_cause_theory_repair: incidents_v2_enabled(),
+            ..Default::default()
+        },
     )
     .await?
     else {
@@ -2722,7 +3073,7 @@ fn lost_turn_result(
 
 #[cfg(test)]
 mod tests {
-    use config::meta::oncall::{AnalysisStatus, rca_run::LedgerCall};
+    use config::meta::oncall::AnalysisStatus;
     use infra::table::entity::ai_chat_turns as turn_rows;
     use parking_lot::Mutex;
     use sea_orm::{ActiveModelTrait, EntityTrait};
@@ -2968,6 +3319,290 @@ mod tests {
             .await
             .end(result, "turn-1", None)
             .await
+    }
+
+    fn theory_batch(session: &mut Session, part: &str, theory: &str, at: i64) {
+        session.tool(
+            "msg_theory",
+            part,
+            "record_hypothesis",
+            "completed",
+            hypothesis("h1", theory, "likely", vec![]),
+            json!({}),
+            at,
+            at + 1,
+        );
+    }
+
+    async fn theory_timeline(org: &str, incident: &str) -> Vec<Value> {
+        infra::table::incident_events::get(org, incident)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|event| {
+                matches!(
+                    event.event_type,
+                    IncidentEventType::CauseTheoryChanged { .. }
+                )
+            })
+            .map(|event| serde_json::to_value(event).unwrap())
+            .collect()
+    }
+
+    async fn theory_session(org: &str, run: &str) -> String {
+        let id = sea_orm::prelude::Uuid::new_v4().to_string();
+        ai_chat_sessions::get_or_create(org, &id, "owner", "owner", RCA_AGENT_TYPE, now_micros())
+            .await
+            .unwrap();
+        with_session(org, run, &id).await;
+        id
+    }
+
+    fn theory_repair_events() -> Vec<DurableEvent> {
+        let mut session = Session::new();
+        session.message("msg_theory", "assistant", json!({"created": T}));
+        theory_batch(&mut session, "prt_a", H1, 10);
+        theory_batch(&mut session, "prt_b", H2, 20);
+        theory_batch(&mut session, "prt_c", H1, 30);
+        session.events
+    }
+
+    #[tokio::test]
+    async fn gaps_b3_finalizer_excludes_revisions_at_or_before_the_fork_seed() {
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+        if !crate::alerts::rca_runs::tests::s19_meta().await {
+            return;
+        }
+        with_incidents_v2(true, async {
+            let (org, incident) = new_incident(None).await;
+            let run = start(&org, &incident, RunTrigger::Resume).await;
+            let session = theory_session(&org, &run).await;
+            let events = theory_repair_events();
+            assert!(
+                ai_chat_sessions::set_run_fork_seed(&org, &session, events[2].seq)
+                    .await
+                    .unwrap()
+            );
+
+            assert!(end(&org, &run, &events, TurnResult::Persisted).await);
+            let changes = theory_timeline(&org, &incident).await;
+            assert_eq!(changes.len(), 1);
+            assert_eq!(changes[0]["data"]["part_id"], "prt_c");
+            assert_eq!(changes[0]["data"]["was"], H2);
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn gaps_b3_cancelled_run_repair_survives_read_failure() {
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+        if !crate::alerts::rca_runs::tests::s19_meta().await {
+            return;
+        }
+        with_incidents_v2(true, async {
+            let (org, incident) = new_incident(None).await;
+            let run = start(&org, &incident, RunTrigger::Manual).await;
+            theory_session(&org, &run).await;
+            let cancel = RunUpdate {
+                state: Some(RunState::Cancelled),
+                queue_cause_theory_repair: true,
+                ..Default::default()
+            };
+            assert!(rca_runs::update_run(&org, &run, cancel).await.unwrap());
+
+            let failed = repair_queued_cause_changes(&org, &run, async |_, _| {
+                Err(ReadError::Search("unavailable".into()))
+            })
+            .await;
+            assert!(failed.is_err());
+            assert!(
+                runs_table::due_cause_theory_repairs(now_micros(), 1_000)
+                    .await
+                    .unwrap()
+                    .contains(&(org.clone(), run.clone()))
+            );
+
+            assert!(
+                repair_queued_cause_changes(&org, &run, async |_, _| {
+                    Ok(CommittedPrefix {
+                        events: theory_repair_events(),
+                        lost_from: None,
+                    })
+                })
+                .await
+                .unwrap()
+            );
+            assert_eq!(theory_timeline(&org, &incident).await.len(), 2);
+            assert!(
+                !runs_table::due_cause_theory_repairs(now_micros(), 1_000)
+                    .await
+                    .unwrap()
+                    .contains(&(org, run))
+            );
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn gaps_b3_stale_run_repairs_verified_prefix_and_retries_the_tail() {
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+        if !crate::alerts::rca_runs::tests::s19_meta().await {
+            return;
+        }
+        with_incidents_v2(true, async {
+            let (org, incident) = new_incident(None).await;
+            let run = start(&org, &incident, RunTrigger::Manual).await;
+            theory_session(&org, &run).await;
+            let row = runs_table::get_rw(&org, &run).await.unwrap().unwrap();
+            repair_cause_theory_before_stale_end(&row, async |_, _| {
+                let mut events = theory_repair_events();
+                let lost_from = events.pop().map(|event| event.seq);
+                Ok(CommittedPrefix { events, lost_from })
+            })
+            .await;
+            assert_eq!(theory_timeline(&org, &incident).await.len(), 1);
+            let mut finalizer = ending(&org, &run, &[]).await;
+            finalizer.thread = None;
+            finalizer.transcript = None;
+            assert!(finalizer.end(TurnResult::Interrupted, "turn-1", None).await);
+            assert!(
+                runs_table::due_cause_theory_repairs(now_micros(), 1_000)
+                    .await
+                    .unwrap()
+                    .contains(&(org.clone(), run.clone()))
+            );
+
+            assert!(
+                repair_queued_cause_changes(&org, &run, async |_, _| {
+                    Ok(CommittedPrefix {
+                        events: theory_repair_events(),
+                        lost_from: None,
+                    })
+                })
+                .await
+                .unwrap()
+            );
+            let changes = theory_timeline(&org, &incident).await;
+            assert_eq!(changes.len(), 2);
+            assert_eq!(changes[1]["data"]["part_id"], "prt_c");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn gaps_b3_replacing_a_stale_run_queues_its_revisions() {
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+        use crate::alerts::rca_runs::tests::{age, s19_meta};
+
+        if !s19_meta().await {
+            return;
+        }
+        with_incidents_v2(true, async {
+            let (org, incident) = new_incident(None).await;
+            let stale = start(&org, &incident, RunTrigger::Manual).await;
+            theory_session(&org, &stale).await;
+            let timeout = get_o2_config().incidents.rca_timeout_secs;
+            age(&org, &incident, &stale, timeout as i64 + 121).await;
+
+            let new = start(&org, &incident, RunTrigger::Manual).await;
+            assert_ne!(new, stale);
+            assert_eq!(stored(&org, &stale).await.state, RunState::Failed);
+            assert!(
+                runs_table::due_cause_theory_repairs(now_micros(), 1_000)
+                    .await
+                    .unwrap()
+                    .contains(&(org.clone(), stale.clone()))
+            );
+            runs_table::finish_cause_theory_repair(&org, &stale)
+                .await
+                .unwrap();
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn gaps_b3_cause_theory_changes_are_written_once_and_repaired_at_finalize() {
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+        if !crate::alerts::rca_runs::tests::s19_meta().await {
+            return;
+        }
+        with_incidents_v2(true, async {
+            let (org, incident) = new_incident(None).await;
+            let run = start(&org, &incident, RunTrigger::Manual).await;
+            let mut session = Session::new();
+            session.message("msg_theory", "assistant", json!({"created": T}));
+            theory_batch(&mut session, "prt_empty", "", 5);
+            theory_batch(&mut session, "prt_a1", H1, 10);
+            let first = session.events.last().unwrap().seq;
+            write_observed_cause_changes(&org, &run, -1, &session.events)
+                .await
+                .unwrap();
+            assert!(theory_timeline(&org, &incident).await.is_empty());
+
+            theory_batch(&mut session, "prt_b1", H2, 20);
+            let (left, right) = tokio::join!(
+                write_observed_cause_changes(&org, &run, first, &session.events),
+                write_observed_cause_changes(&org, &run, first, &session.events),
+            );
+            left.unwrap();
+            right.unwrap();
+            let live = theory_timeline(&org, &incident).await;
+            assert_eq!(live.len(), 1);
+            assert_eq!(live[0]["type"], "CauseTheoryChanged");
+            assert_eq!(live[0]["timestamp"], (T + 20) * 1_000);
+            assert_eq!(
+                live[0]["data"],
+                json!({"run_id": run, "was": H1, "theory": H2, "part_id": "prt_b1", "unconfirmed": true}),
+            );
+            let second = session.events.last().unwrap().seq;
+
+            theory_batch(&mut session, "prt_a2", H1, 30);
+            write_observed_cause_changes(&org, &run, second, &session.events)
+                .await
+                .unwrap();
+            theory_batch(&mut session, "prt_b2", H2, 40);
+            assert!(end(&org, &run, &session.events, TurnResult::Persisted).await);
+            assert!(!end(&org, &run, &session.events, TurnResult::Persisted).await);
+            let changes = theory_timeline(&org, &incident).await;
+            assert_eq!(changes.len(), 3);
+            assert_eq!(changes[1]["data"]["part_id"], "prt_a2");
+            assert_eq!(changes[1]["data"]["theory"], H1);
+            assert_eq!(changes[2]["data"]["part_id"], "prt_b2");
+            assert_eq!(changes[2]["data"]["theory"], H2);
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn gaps_b3_cause_theory_changes_are_not_written_with_v2_off() {
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+        if !crate::alerts::rca_runs::tests::s19_meta().await {
+            return;
+        }
+        let (org, incident) = new_incident(None).await;
+        let run = start(&org, &incident, RunTrigger::Manual).await;
+        let mut session = Session::new();
+        session.message("msg_theory", "assistant", json!({"created": T}));
+        theory_batch(&mut session, "prt_a", H1, 10);
+        theory_batch(&mut session, "prt_b", H2, 20);
+        with_incidents_v2(false, async {
+            write_observed_cause_changes(&org, &run, -1, &session.events)
+                .await
+                .unwrap();
+            ending(&org, &run, &session.events)
+                .await
+                .write_cause_changes()
+                .await
+                .unwrap();
+        })
+        .await;
+        assert!(theory_timeline(&org, &incident).await.is_empty());
     }
 
     /// A session whose only report is `markdown`.
@@ -3227,6 +3862,7 @@ mod tests {
     fn ledger_call(seq: i64, tool: LedgerTool, started: i64, after_s: i64) -> LedgerCall {
         LedgerCall {
             seq,
+            part_id: String::new(),
             at_us: started + after_s * 1_000_000,
             tool,
             input: json!({}),
@@ -3492,7 +4128,7 @@ mod tests {
     /// What the finalizer computes from `events`; `ended_at_us` comes from the stored record.
     fn expected_end(events: &[DurableEvent], completed: bool, ended_at_us: i64) -> RunEndResult {
         let transcript = decode_run(events);
-        record_run_end(&RunEndInput {
+        let mut end = record_run_end(&RunEndInput {
             submit: transcript.submit.as_ref(),
             calls: &transcript.calls,
             tool_log: &transcript.tool_log,
@@ -3501,7 +4137,31 @@ mod tests {
             completed,
             steer_authors: &BTreeMap::new(),
             ended_at_us,
-        })
+        });
+        if !common::meta::incidents_v2::incidents_v2_enabled() {
+            for entry in &mut end.record.leading_history {
+                entry.since_us = None;
+            }
+        }
+        end
+    }
+
+    #[tokio::test]
+    async fn gaps_b2_run_record_omits_theory_times_with_v2_off() {
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+        let events = crate::alerts::rca_live::tests::hypothesis_events();
+        let transcript = decode_run(&events);
+        let mut record = partial_end(&transcript, &BTreeMap::new()).record;
+        let on = with_incidents_v2(true, async { record_json("run", &mut record).unwrap() }).await;
+        assert_eq!(on["leading_history"][0]["since_us"], 1_004_000);
+        assert_eq!(on["leading_history"][1]["since_us"], 1_005_000);
+
+        let off =
+            with_incidents_v2(false, async { record_json("run", &mut record).unwrap() }).await;
+        let history = off["leading_history"].as_array().unwrap();
+        assert_eq!(history.len(), 2);
+        assert!(history.iter().all(|entry| entry.get("since_us").is_none()));
     }
 
     fn run_end_time(record: &RcaRunRecord) -> i64 {
@@ -3516,6 +4176,64 @@ mod tests {
 
     fn record_of(run: &config::meta::alerts::rca_runs::RcaRun) -> RcaRunRecord {
         serde_json::from_value(run.result.clone().expect("a stored result")).unwrap()
+    }
+
+    #[tokio::test]
+    async fn gaps_b3_rca_citations_are_gated_at_finalize_and_summary_serve() {
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+        use crate::alerts::{
+            rca_live::{RunParts, RunSession, StoreReader},
+            rca_runs::tests::s19_meta,
+        };
+
+        if !s19_meta().await {
+            return;
+        }
+        let mut v = verdict(H1, "high", "root_cause_identified");
+        v["proposed_actions"] = json!([
+            {"title": "Scale", "kind": "scale", "detail": "Add capacity", "evidence_ids": ["e1"]}
+        ]);
+        v["next_step"] = json!({"leads": ["B1"], "why": "Check the pool", "evidence_ids": ["e1"]});
+        let events = reported(&ALL_STAGES, v);
+        for enabled in [true, false] {
+            let (org, inc) = new_incident(None).await;
+            let run_id = start(&org, &inc, RunTrigger::Manual).await;
+            assert!(
+                with_incidents_v2(enabled, end(&org, &run_id, &events, TurnResult::Persisted))
+                    .await
+            );
+            let run = runs_table::get_rw(&org, &run_id).await.unwrap().unwrap();
+            let result: Value = serde_json::from_str(run.result.as_deref().unwrap()).unwrap();
+            let verdict = &result["verdict"];
+            let expected_ids = enabled.then(|| json!(["e1"]));
+            assert_eq!(
+                verdict["proposed_actions"][0].get("evidence_ids"),
+                expected_ids.as_ref()
+            );
+            assert_eq!(
+                verdict["next_step"].get("evidence_ids"),
+                expected_ids.as_ref()
+            );
+
+            for serve_enabled in [true, false] {
+                let summary = with_incidents_v2(serve_enabled, async {
+                    RunParts::new(&org, &run, &RunSession::None, &StoreReader)
+                        .summary(Some(&[]))
+                        .await
+                        .unwrap()
+                })
+                .await;
+                let card = serde_json::to_value(summary.card).unwrap();
+                assert_eq!(card.get("proposed_actions").is_some(), serve_enabled);
+                let expected_numbers = (enabled && serve_enabled).then(|| json!([1]));
+                assert_eq!(card.get("next_check_evidence"), expected_numbers.as_ref());
+                if serve_enabled {
+                    let action_numbers = if enabled { json!([1]) } else { json!([]) };
+                    assert_eq!(card["proposed_actions"][0]["evidence"], action_numbers);
+                }
+            }
+        }
     }
 
     /// `rca_summary.detail` of the incident.
@@ -3829,7 +4547,7 @@ mod tests {
         submit(&mut s, "prt_p1", "completed", input, 4_000);
         let ending = ending(org, run_id, &s.events).await;
         let transcript = decode_run(&s.events);
-        let submitted = ending.with_report_ref(transcript.submit.as_ref().unwrap());
+        let submitted = ending.prepare_submit(transcript.submit.as_ref().unwrap());
         let delivered = record_run_end(&RunEndInput {
             submit: Some(&submitted),
             calls: &transcript.calls,
@@ -4245,7 +4963,15 @@ mod tests {
         let _db = db().await;
         for (error, can_retry, code) in [
             (RcaTurnError::Busy, true, "busy"),
-            (RcaTurnError::TurnLimit, true, "turn_limit"),
+            (
+                RcaTurnError::TurnLimit {
+                    scope: "org",
+                    limit: 10,
+                    active: 10,
+                },
+                true,
+                "turn_limit",
+            ),
             (
                 RcaTurnError::Credentials("no SA".to_string()),
                 true,
