@@ -52,7 +52,8 @@
     "answer_locale": true,
     "context_used": true,
     "attachments": true,
-    "data_sharing_level": "raw"
+    "data_sharing_level": "raw",
+    "live_sync": false
   },
   "custom": {
     "health": {
@@ -101,7 +102,8 @@
     "answer_locale": true,
     "context_used": true,
     "attachments": true,
-    "data_sharing_level": "raw"
+    "data_sharing_level": "raw",
+    "live_sync": false
   },
   "editor": {
     "health": {
@@ -156,7 +158,8 @@
     "answer_locale": true,
     "context_used": true,
     "attachments": true,
-    "data_sharing_level": "raw"
+    "data_sharing_level": "raw",
+    "live_sync": false
   },
   "user": {
     "health": {
@@ -207,7 +210,8 @@
     "answer_locale": true,
     "context_used": true,
     "attachments": true,
-    "data_sharing_level": "raw"
+    "data_sharing_level": "raw",
+    "live_sync": false
   },
   "viewer": {
     "health": {
@@ -264,6 +268,7 @@
     "answer_locale": true,
     "context_used": true,
     "attachments": true,
-    "data_sharing_level": "raw"
+    "data_sharing_level": "raw",
+    "live_sync": false
   }
 }
