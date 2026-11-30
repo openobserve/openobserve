@@ -15,6 +15,7 @@
 
 import { describe, expect, it } from "vitest";
 
+import cases from "./__fixtures__/redact-cases.json";
 import { REDACTED, isSecretKey, redactSecrets, redactText, withoutSecretKeys } from "./redact";
 
 describe("redactText", () => {
@@ -33,6 +34,11 @@ describe("redactText", () => {
     ["https://bob:hunter22@db.example.com/x", `https://bob:${REDACTED}@db.example.com/x`],
     ["sent basic dXNlcjpwYXNz upstream", `sent basic ${REDACTED} upstream`],
   ])("redacts %s", (input, output) => {
+    expect(redactText(input)).toBe(output);
+  });
+
+  // The server's port (src/config/src/utils/redact.rs) reads the same cases.
+  it.each(cases as [string, string][])("shared case %s", (input, output) => {
     expect(redactText(input)).toBe(output);
   });
 

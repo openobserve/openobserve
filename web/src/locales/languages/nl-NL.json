@@ -37792,7 +37792,9 @@
         "more": "Meer acties",
         "newChat": "Nieuwe chat",
         "openAs": "Openen als"
-      }
+      },
+      "copyForAgent": "Kopiëren voor codeeragent",
+      "copyForAgentBusy": "Wacht tot het antwoord klaar is"
     },
     "toolsets": {
       "add": "Nieuwe toolset",
@@ -38188,6 +38190,20 @@
       "read": "Gelezen door de agent",
       "unread": "Niet gelezen · naar de wachtrij verplaatst",
       "pending": "Nog niet gelezen · de agent ziet het bij je volgende bericht"
+    },
+    "codingAgent": {
+      "title": "Kopiëren voor codeeragent",
+      "mode": "Wat kopiëren",
+      "summary": "Samenvattingsprompt",
+      "full": "Volledig gesprek",
+      "generating": "Samenvatting maken…",
+      "partial": "Laatste {used} van {total} beurten samengevat",
+      "partialCut": "Een deel van de nieuwste beurt is samengevat; die is te lang om volledig op te nemen",
+      "disclaimer": "Experimenteel. Controleer de tekst voordat je hem plakt. Geheimen staan er als [redacted].",
+      "copy": "Naar klembord kopiëren",
+      "copied": "Gekopieerd",
+      "copyManually": "Kopiëren mislukt. Selecteer de tekst en druk op {keys}.",
+      "unsaved": "Alleen opgeslagen chats kunnen worden samengevat. Kies Volledig gesprek."
     }
   },
   "llmObservability": {

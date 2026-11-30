@@ -133,7 +133,11 @@ const NAVIGATION_ACTION: &str = "navigation_action";
 const STREAM_NAME_KEYS: [&str; 3] = ["stream_name", "stream", "streamName"];
 const STREAM_TYPE_KEYS: [&str; 3] = ["stream_type", "streamType", "type"];
 const SQL_TOOLS: [&str; 1] = ["SearchSQL"];
-const PROMQL_TOOLS: [&str; 2] = ["PrometheusQuery", "PrometheusRangeQuery"];
+const PROMQL_TOOLS: [&str; 3] = [
+    "PrometheusQuery",
+    "PrometheusRangeQuery",
+    "PrometheusRangeQueryPost",
+];
 const TRACE_TOOLS: [&str; 2] = ["SearchTraces", "GetLatestTraces"];
 // Below these a number is seconds or milliseconds, not microseconds.
 const SECONDS_MAX: f64 = 1e11;
@@ -3030,8 +3034,14 @@ fn widens_delete_scope(params: &Value) -> bool {
     }
 }
 
+/// Whether `typed_query` reads this tool's query.
+pub(crate) fn is_query_tool(tool: &str) -> bool {
+    let tool = strip_mcp_prefix(tool);
+    SQL_TOOLS.contains(&tool) || PROMQL_TOOLS.contains(&tool) || TRACE_TOOLS.contains(&tool)
+}
+
 /// o2-ai's `typed_query` of a SQL, PromQL or traces step: `{language, text, stream?, ...}`.
-fn typed_query(tool: &str, args: Option<&Map<String, Value>>) -> Option<Value> {
+pub(crate) fn typed_query(tool: &str, args: Option<&Map<String, Value>>) -> Option<Value> {
     let empty = Map::new();
     let mut args = args.unwrap_or(&empty);
     // A `tools_call` step records the wrapper `{tool, args}`; the query is in the inner args.
@@ -3041,7 +3051,6 @@ fn typed_query(tool: &str, args: Option<&Map<String, Value>>) -> Option<Value> {
         args = inner;
     }
     let tool = strip_mcp_prefix(tool);
-    let either = |a: &str, b: &str| args.get(a).or_else(|| args.get(b));
     if SQL_TOOLS.contains(&tool) {
         let body = obj(args.get("request_body"));
         let query = body.and_then(|b| obj(b.get("query"))).unwrap_or(&empty);
@@ -3073,9 +3082,15 @@ fn typed_query(tool: &str, args: Option<&Map<String, Value>>) -> Option<Value> {
         return Some(typed);
     }
     if PROMQL_TOOLS.contains(&tool) {
-        let text = text_arg(args, &["query", "promql"]);
+        // The POST variant nests its arguments in `request_body`, as o2-ai's `typed_query` reads.
+        let mut merged = args.clone();
+        if let Some(body) = obj(args.get("request_body")) {
+            merged.extend(body.clone());
+        }
+        let either = |a: &str, b: &str| merged.get(a).or_else(|| merged.get(b));
+        let text = text_arg(&merged, &["query", "promql"]);
         let span = (either("start", "time"), either("end", "time"));
-        return typed("promql", text, args, Some("metrics"), span);
+        return typed("promql", text, &merged, Some("metrics"), span);
     }
     if TRACE_TOOLS.contains(&tool) {
         let text = text_arg(args, &["filter", "query", "sql"]);

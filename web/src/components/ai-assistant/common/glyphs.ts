@@ -93,6 +93,7 @@ export const assistantGlyph = {
   copied: "check",
   regenerate: "refresh",
   markdown: "code",
+  codingAgent: "code",
   newTab: "open-in-new",
   run: "play-arrow",
   helpful: "thumb-up-off-alt",

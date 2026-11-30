@@ -37792,7 +37792,9 @@
         "more": "Altre azioni",
         "newChat": "Nuova chat",
         "openAs": "Apri come"
-      }
+      },
+      "copyForAgent": "Copia per agente di codice",
+      "copyForAgentBusy": "Attendi la fine della risposta"
     },
     "toolsets": {
       "add": "Nuovo toolset",
@@ -38188,6 +38190,20 @@
       "read": "Letto dall’agente",
       "unread": "Non letto · spostato in coda",
       "pending": "Non ancora letto · l’agente lo vedrà con il tuo prossimo messaggio"
+    },
+    "codingAgent": {
+      "title": "Copia per agente di codice",
+      "mode": "Cosa copiare",
+      "summary": "Prompt di riepilogo",
+      "full": "Conversazione completa",
+      "generating": "Generazione del riepilogo…",
+      "partial": "Riepilogati gli ultimi {used} turni su {total}",
+      "partialCut": "È stata riassunta parte del turno più recente; è troppo lungo per includerlo per intero",
+      "disclaimer": "Sperimentale. Controlla il testo prima di incollarlo. I segreti appaiono come [redacted].",
+      "copy": "Copia negli appunti",
+      "copied": "Copiato",
+      "copyManually": "Impossibile copiare. Seleziona il testo e premi {keys}.",
+      "unsaved": "Solo le chat salvate possono essere riepilogate. Scegli Conversazione completa."
     }
   },
   "llmObservability": {

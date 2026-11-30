@@ -37792,7 +37792,9 @@
         "more": "更多操作",
         "newChat": "新建聊天",
         "openAs": "打开方式"
-      }
+      },
+      "copyForAgent": "复制给编程智能体",
+      "copyForAgentBusy": "请等待回答完成"
     },
     "toolsets": {
       "add": "新建工具集",
@@ -38188,6 +38190,20 @@
       "read": "智能体已读",
       "unread": "未读 · 已移到队列",
       "pending": "尚未读取 · 智能体会在你的下一条消息中看到"
+    },
+    "codingAgent": {
+      "title": "复制给编程智能体",
+      "mode": "复制内容",
+      "summary": "摘要提示词",
+      "full": "完整对话",
+      "generating": "正在生成摘要…",
+      "partial": "已摘要 {total} 轮中最近的 {used} 轮",
+      "partialCut": "已总结最新一轮的部分内容；该轮内容过长，无法完整包含",
+      "disclaimer": "实验性功能。粘贴前请检查文本。密钥显示为 [redacted]。",
+      "copy": "复制到剪贴板",
+      "copied": "已复制",
+      "copyManually": "无法复制。请选中文本并按 {keys}。",
+      "unsaved": "只能摘要已保存的对话。请改选“完整对话”。"
     }
   },
   "llmObservability": {

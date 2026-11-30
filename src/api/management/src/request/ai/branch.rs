@@ -80,7 +80,7 @@ pub struct BranchSource {
 
 /// Why the source cannot be cut at the requested answer.
 #[derive(Debug, PartialEq, Eq)]
-enum CutError {
+pub(super) enum CutError {
     UnknownTurn,
     UnknownVersion,
     NotFinished,
@@ -257,12 +257,19 @@ fn retried(made: &ChatModel, owner: &str) -> Response {
 }
 
 /// The source's turns as its owner reads them: the turns it carries first, then its own.
-async fn source_turns(row: &ChatModel) -> Result<Vec<Value>, Response> {
-    let own = load_turns(row, None).await?;
-    let own = attach_turn_status_at(row, own, None).await;
-    let mut turns = carried_turns(row).await?;
+pub(super) async fn source_turns(row: &ChatModel) -> Result<Vec<Value>, Response> {
+    let (mut turns, own) = carried_and_own_turns(row).await?;
     turns.extend(own);
     Ok(turns)
+}
+
+/// [`source_turns`] split into the turns the chat started from and the ones it produced.
+pub(super) async fn carried_and_own_turns(
+    row: &ChatModel,
+) -> Result<(Vec<Value>, Vec<Value>), Response> {
+    let own = load_turns(row, None).await?;
+    let own = attach_turn_status_at(row, own, None).await;
+    Ok((carried_turns(row).await?, own))
 }
 
 /// The turns a chat starts from: a fork's or branch's stored seed, or its import.
@@ -288,7 +295,7 @@ async fn carried_turns(row: &ChatModel) -> Result<Vec<Value>, Response> {
 }
 
 /// `turns` through the answer of `turn_id` at `version`, every earlier answer at its newest.
-fn cut_at(
+pub(super) fn cut_at(
     turns: Vec<Value>,
     records: &[TurnRecord],
     turn_id: &str,
@@ -391,7 +398,7 @@ fn branch_title(source: &str) -> String {
     title
 }
 
-fn cut_error_response(e: CutError) -> Response {
+pub(super) fn cut_error_response(e: CutError) -> Response {
     match e {
         CutError::UnknownTurn => error::not_found("Unknown turn"),
         CutError::UnknownVersion => error::invalid_request("Unknown version of the turn"),

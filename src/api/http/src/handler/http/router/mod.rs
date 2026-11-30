@@ -1561,6 +1561,10 @@ fn ai_chat_routes(router: Router) -> Router {
             post(ai::branch::branch),
         )
         .route(
+            "/{org_id}/ai/chats/{session_id}/handoff_summary",
+            post(ai::handoff::handoff_summary),
+        )
+        .route(
             "/{org_id}/ai/chats/{session_id}/turns/{turn_id}/stream",
             get(ai::chats::stream_turn),
         )
@@ -1678,6 +1682,14 @@ fn service_route_table() -> Router {
             post(users::add_user_to_org)
                 .put(users::update)
                 .delete(users::delete),
+        );
+    }
+    // The assistant is enterprise-only; OSS answers its typed refusal instead of a 404.
+    #[cfg(not(feature = "enterprise"))]
+    {
+        router = router.route(
+            "/{org_id}/ai/chats/{session_id}/handoff_summary",
+            post(openobserve_api_management::request::ai_oss::handoff_summary),
         );
     }
     #[cfg(feature = "enterprise")]

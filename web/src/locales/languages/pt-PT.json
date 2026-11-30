@@ -37792,7 +37792,9 @@
         "more": "Mais ações",
         "newChat": "Nova conversa",
         "openAs": "Abrir como"
-      }
+      },
+      "copyForAgent": "Copiar para agente de código",
+      "copyForAgentBusy": "Aguarde que a resposta termine"
     },
     "toolsets": {
       "add": "Novo conjunto de ferramentas",
@@ -38188,6 +38190,20 @@
       "read": "Lido pelo agente",
       "unread": "Não lido · movido para a fila",
       "pending": "Ainda não lido · o agente vê-o com a sua próxima mensagem"
+    },
+    "codingAgent": {
+      "title": "Copiar para agente de código",
+      "mode": "O que copiar",
+      "summary": "Prompt de resumo",
+      "full": "Conversa completa",
+      "generating": "A gerar resumo…",
+      "partial": "Resumidas as últimas {used} de {total} interações",
+      "partialCut": "Foi resumida parte do turno mais recente; é demasiado longo para ser incluído na íntegra",
+      "disclaimer": "Experimental. Verifique o texto antes de o colar. Os segredos aparecem como [redacted].",
+      "copy": "Copiar para a área de transferência",
+      "copied": "Copiado",
+      "copyManually": "Não foi possível copiar. Selecione o texto e prima {keys}.",
+      "unsaved": "Só é possível resumir conversas guardadas. Escolha Conversa completa."
     }
   },
   "llmObservability": {
