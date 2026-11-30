@@ -48,6 +48,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OTruncatedText>{{ span.operation_name }}</OTruncatedText>
       </div>
 
+      <div class="flex shrink-0 items-center gap-0.5">
+        <AiEntryButton
+          v-if="hasSpanError"
+          v-bind="spanDoor('troubleshoot')"
+          appearance="toolbar-icon"
+        />
+        <AiEntryButton v-bind="spanDoor('explain')" appearance="toolbar-icon" />
+        <AiEntryButton v-bind="spanDoor('add_to_chat')" appearance="toolbar-icon" />
+      </div>
       <OButton
         :aria-label="t('common.close')"
         variant="ghost"
@@ -285,7 +294,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="trace-span-ask-ai-btn"
               @click.stop="askAiAboutSpan"
             >
-              <img :src="aiIconSrc" class="h-4 w-4 shrink-0" alt="" />
+              <AssistantSpark :size="16" />
               <OTooltip side="bottom" :content="t('traces.askAi.askAboutSpan')" />
             </OButton>
 
@@ -1109,6 +1118,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
+import { useLoadedOrg } from "@/utils/assistant/doorBinding";
+import { spanBuild } from "@/plugins/traces/tracesDoors";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import OTabPanels from "@/lib/navigation/Tabs/OTabPanels.vue";
@@ -1159,10 +1170,11 @@ import LicenseDeniedState from "@/components/common/LicenseDeniedState.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { valueErrorCause } from "@/lib/data/Value/valueErrorCause";
 import { formatTimeWithSuffix, convertTimeFromNsToUs, getImageURL } from "@/utils/zincutils";
-import { useAiIcon } from "@/composables/useAiIcon";
+import AssistantSpark from "@/components/ai-assistant/common/AssistantSpark.vue";
 import { buildSpanAiPayload } from "@/plugins/traces/utils/traceAiPayload";
 import useTraces from "@/composables/useTraces";
 import { useRouter } from "vue-router";
+import { useTraceNavigate } from "@/plugins/traces/composables/useTraceNavigation";
 import LogsHighLighting from "@/components/logs/LogsHighLighting.vue";
 import JsonPreview from "@/components/JsonPreview.vue";
 import CorrelatedLogsTable from "@/plugins/correlation/CorrelatedLogsTable.vue";
@@ -1216,11 +1228,7 @@ import { getOrSetServiceColor } from "@/utils/traces/serviceColorRegistry";
 import llmPromptsService from "@/services/llm-prompts.service";
 import { aiPromptsRoute } from "@/views/AIObservability/promptRoutes";
 import searchService from "@/services/search";
-import {
-  correlationWindow,
-  quoteSqlIdentifier,
-  quoteSqlLiteral,
-} from "@/utils/telemetryCorrelation";
+import { quoteSqlIdentifier, quoteSqlLiteral } from "@/utils/telemetryCorrelation";
 import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import { queryClient } from "@/composables/query/queryClient";
 import { streamNameListQuery, streamSchemaQuery } from "@/services/stream.queries";
@@ -1276,6 +1284,10 @@ export default defineComponent({
     span: {
       type: Object as PropType<Span>,
       default: () => null,
+    },
+    parentOperation: {
+      type: String,
+      default: undefined,
     },
     baseTracePosition: {
       type: Object,
@@ -1342,7 +1354,11 @@ export default defineComponent({
     },
   },
   components: {
+    AssistantSpark,
     TraceIssuesPanel,
+    AiEntryButton: defineAsyncComponent(
+      () => import("@/components/ai-assistant/entry/AiEntryButton.vue"),
+    ),
     OSeparator,
     OInlineNotice,
     OTabs,
@@ -1424,6 +1440,41 @@ export default defineComponent({
       events: [],
     });
 
+    // Span doors sit in the detail header, never on a bar's hover.
+    const spanDoor = (verb: "explain" | "troubleshoot" | "add_to_chat") => {
+      const ids = {
+        explain: "ai-entry-span-explain",
+        troubleshoot: "ai-entry-span-troubleshoot",
+        add_to_chat: "ai-entry-span-add",
+      } as const;
+      const labels = {
+        explain: "assistant.entry.explainSpan",
+        troubleshoot: "assistant.entry.troubleshootSpan",
+        add_to_chat: "assistant.entry.addSpan",
+      } as const;
+      const tooltips = {
+        explain: "assistant.entry.tooltip.explainSpan",
+        troubleshoot: "assistant.entry.tooltip.troubleshootSpan",
+        add_to_chat: "assistant.entry.tooltip.add",
+      } as const;
+      return {
+        verb,
+        entryKind: "object_verb" as const,
+        boundOrg: loadedOrg.value,
+        objectKind: "span" as const,
+        label: t(labels[verb]),
+        tooltip: t(tooltips[verb]),
+        dataTest: ids[verb],
+        objectKey: String((props.span as Record<string, unknown> | null)?.span_id ?? ""),
+        build: spanBuild(
+          () => ({ ...(props.span as Record<string, unknown>) }),
+          () => props.parentOperation,
+          verb === "troubleshoot" ? "troubleshoot" : "explain",
+          store.state,
+        ),
+      };
+    };
+
     const { hasSpanError, hasExceptionEvents } = useTraceDetails(
       computed(() => props.span),
       t,
@@ -1488,6 +1539,7 @@ export default defineComponent({
     });
     const { buildQueryDetails, navigateToLogs, navigateToCorrelatedLogs, searchObj } = useTraces();
     const router = useRouter();
+    const navigate = useTraceNavigate();
 
     const highlightTextMatch = (text: string, query: string): string => {
       if (!query) return escapeHtml(text);
@@ -1541,6 +1593,10 @@ export default defineComponent({
     };
 
     const store = useStore();
+    const loadedOrg = useLoadedOrg(
+      () => props.span,
+      () => store.state.selectedOrganization?.identifier ?? "",
+    );
     const promptAttributionTarget = ref<{
       entityId: string;
       version: number;
@@ -1587,7 +1643,7 @@ export default defineComponent({
     function openPromptAttribution() {
       const target = promptAttributionTarget.value;
       if (!target) return;
-      router.push(
+      navigate(
         aiPromptsRoute(String(store.state.selectedOrganization?.identifier ?? ""), {
           entityId: target.entityId,
           version: target.version,
@@ -2092,7 +2148,7 @@ export default defineComponent({
         return;
       }
       const outcome = correlationProps.value?.logStreams?.length
-        ? await navigateToCorrelatedLogs(correlationProps.value)
+        ? await navigateToCorrelatedLogs(correlationProps.value, navigate)
         : "none";
       if (spanKey(props.span) !== clickedSpan) return;
       if (outcome === "none") {
@@ -2111,7 +2167,7 @@ export default defineComponent({
 
     const viewSpanLogs = async () => {
       if (config.isEnterprise !== "true" || correlationLicenseLocked.value) {
-        navigateToLogs(buildQueryDetails(props.span));
+        navigateToLogs(buildQueryDetails(props.span), navigate);
         return;
       }
       logsNotice.value = null;
@@ -2251,8 +2307,6 @@ export default defineComponent({
       return { band, variant, tooltip };
     });
 
-    const { aiIconSrc } = useAiIcon();
-
     const askAiAboutSpan = () => {
       const trace = searchObj.data?.traceDetails?.selectedTrace;
       emit(
@@ -2374,7 +2428,7 @@ export default defineComponent({
       const req = spanProfileRequest.value;
       const match = spanProfileMatch.value;
       if (!req || !match) return;
-      router.push({
+      navigate({
         name: "profiles",
         query: {
           org_identifier: req.org,
@@ -2442,7 +2496,7 @@ export default defineComponent({
         });
         return;
       }
-      router.push(
+      navigate(
         aiPlaygroundRoute(store.state.selectedOrganization?.identifier ?? "", { fromSpan: true }),
       );
     };
@@ -2487,7 +2541,7 @@ export default defineComponent({
           return;
         }
 
-        router.push({
+        navigate({
           name: "traceDetails",
           query,
         });
@@ -2694,23 +2748,24 @@ export default defineComponent({
         // Merge span dimensions into context fields for semantic extraction
         Object.assign(context.fields, spanDimensions);
 
-        // Find related telemetry
+        const spanStartUs = convertTimeFromNsToUs(props.span.start_time);
+        const spanEndUs = convertTimeFromNsToUs(props.span.end_time);
+        const bufferUs = 5 * 60 * 1000000;
+        // `has_data` is judged over the request window, so it must be the window the panels query.
+        const panelWindow = { start: spanStartUs - bufferUs, end: spanEndUs + bufferUs };
+
         const result = await findRelatedTelemetry(
           context,
           "traces",
-          5, // 5 minute time window
+          5,
           props.streamName,
-          correlationWindow(convertTimeFromNsToUs(props.span.start_time)),
+          panelWindow,
+          true,
         );
         if (isStale()) return;
 
         if (result && result.correlationData) {
           const correlationData = result.correlationData;
-
-          // Calculate time range (span start/end with buffer)
-          const spanStartUs = convertTimeFromNsToUs(props.span.start_time);
-          const spanEndUs = convertTimeFromNsToUs(props.span.end_time);
-          const bufferUs = 5 * 60 * 1000000; // 5 minutes buffer
           // Microseconds, from the trace's own spans (TraceDetails).
           const selectedTrace = searchObj.data?.traceDetails?.selectedTrace;
 
@@ -2783,10 +2838,7 @@ export default defineComponent({
             // semantic group under different field names (F35).
             semanticGroups: semanticGroups.value,
             ftsFields: [],
-            timeRange: {
-              startTime: spanStartUs - bufferUs,
-              endTime: spanEndUs + bufferUs,
-            },
+            timeRange: { startTime: panelWindow.start, endTime: panelWindow.end },
             // Fallback window for when View Logs widens from the span to the trace.
             traceTimeRange:
               selectedTrace?.trace_start_time && selectedTrace?.trace_end_time
@@ -3030,11 +3082,11 @@ export default defineComponent({
       tags,
       hasExceptionEvents,
       hasSpanError,
+      spanDoor,
       spanHttpResendCount,
       navigateToError,
       getDuration,
       operationPercentile,
-      aiIconSrc,
       askAiAboutSpan,
       spanProfileMatch,
       viewSpanProfile,

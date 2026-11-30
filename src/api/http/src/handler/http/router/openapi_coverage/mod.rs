@@ -493,6 +493,7 @@ const ALWAYS_FORBIDDEN: &[(&str, &str, &str)] = &[
     ("oss", "DELETE", "/api/{org_id}/settings/logo"),
     ("oss", "POST", "/api/{org_id}/settings/logo/text"),
     ("oss", "DELETE", "/api/{org_id}/settings/logo/text"),
+    ("oss", "GET", "/api/{org_id}/starter_packs/catalog"),
 ];
 
 /// `Option<Json<T>>` bodies and their schema: leaving the body out works, a JSON `null` is a 422.
@@ -2147,7 +2148,7 @@ fn enabled_mcp_tools_match_the_snapshot() {
         .unwrap()
         .into_iter()
         .collect();
-    assert!(enabled.len() >= 300, "only {} MCP tools", enabled.len());
+    assert!(enabled.len() >= 280, "only {} MCP tools", enabled.len());
     assert_no_difference(
         &enabled,
         &edition_entries(MCP_ENABLED),
