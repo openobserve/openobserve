@@ -13,7 +13,7 @@ import { SPAN_KIND_MAP } from "@/utils/traces/constants";
 import { buildFieldValuesRequest } from "./fieldValuesRequest";
 import { escapeSingleQuotes } from "@/utils/queryUtils";
 import { relaxConditions } from "@/utils/query/sqlFilterBuilder";
-import { analyzeTracesSql, hasOwnCondition } from "@/utils/traces/tracesSql";
+import { analyzeTracesSql, fieldValuesSource, hasOwnCondition } from "@/utils/traces/tracesSql";
 import { activeScopePredicate, withScope } from "@/utils/traces/tracesScope";
 import type { FieldObj } from "@/utils/fieldCategories";
 import type { FieldValueEntry } from "@/composables/useFieldValuesStream";
@@ -365,11 +365,13 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
     persistColumns();
   };
 
-  // Typed SQL may alias its stream; a JOIN's names may belong to either side, and the values API drops a WITH query's WHERE, so both read the stream.
+  // The values API reads the stream itself, so a typed alias is dropped; a JOIN's names may belong to either side, and the values API drops a WITH query's WHERE, so both read the stream.
   const typedSql = computed(() => {
     if (!searchObj.meta.sqlMode) return null;
     const analyzed = analyzeTracesSql(searchObj.data.editorValue ?? "", tracesParser.value);
-    return analyzed.join || analyzed.withClause ? { where: "", fromClause: "" } : analyzed;
+    if (analyzed.join || analyzed.withClause) return { where: "", fromClause: "" };
+    const { from, where } = fieldValuesSource(analyzed);
+    return { where, fromClause: from };
   });
 
   // The editor holds a bare WHERE; durations and span kinds are rewritten to what the stream stores.

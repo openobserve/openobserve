@@ -882,10 +882,10 @@ describe("useTracesFieldSource", () => {
       return harness;
     };
 
-    it("keeps the typed FROM alias so the typed WHERE resolves", () => {
+    it("reads the stream without its alias, as the values API reads the stream itself", () => {
       sqlSource(`SELECT * FROM "default" d WHERE d.k8s_ns = '1' ORDER BY d.start_time`);
       harness.source.openField(fieldByName(harness.source, "service_name"));
-      expect(lastSql()).toBe(`SELECT * FROM "default" d WHERE d.k8s_ns = '1'`);
+      expect(lastSql()).toBe(`SELECT * FROM "default" WHERE k8s_ns = '1'`);
     });
 
     it("drops the opened field's own condition when it is written with the alias", () => {
@@ -893,10 +893,10 @@ describe("useTracesFieldSource", () => {
         `SELECT * FROM "default" d WHERE d.k8s_ns = '1' AND "d"."service_name" = 'a' AND (d.k8s_ns = '2' OR d.k8s_ns = '3')`,
       );
       harness.source.openField(fieldByName(harness.source, "k8s_ns"));
-      expect(lastSql()).toBe(`SELECT * FROM "default" d WHERE "d"."service_name" = 'a'`);
+      expect(lastSql()).toBe(`SELECT * FROM "default" WHERE "service_name" = 'a'`);
       harness.source.openField(fieldByName(harness.source, "service_name"));
       expect(lastSql()).toBe(
-        `SELECT * FROM "default" d WHERE d.k8s_ns = '1' AND (d.k8s_ns = '2' OR d.k8s_ns = '3')`,
+        `SELECT * FROM "default" WHERE k8s_ns = '1' AND (k8s_ns = '2' OR k8s_ns = '3')`,
       );
     });
 

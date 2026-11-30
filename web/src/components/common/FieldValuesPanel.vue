@@ -260,6 +260,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <span class="min-w-0">{{ fieldValues.errMsg }}</span>
         <OButton
+          v-if="fieldValues.hasMore"
           variant="ghost"
           size="xs"
           class="shrink-0"

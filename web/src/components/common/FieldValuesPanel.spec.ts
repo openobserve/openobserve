@@ -770,6 +770,14 @@ describe("FieldValuesPanel.vue", () => {
       expect(loads()).toBe(2);
     });
 
+    it("offers no Retry when the failed answer left no next page to ask for", async () => {
+      await mountInView({ fieldValues: page({}), ...startsFetch });
+      await settle({ errMsg: "failed", hasMore: false });
+      await nextTick();
+      expect(wrapper.find('[data-test="field-values-panel-load-error"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="field-values-panel-load-more-retry"]').exists()).toBe(false);
+    });
+
     it("pauses auto-loading after three full pages that add no values, until the user scrolls", async () => {
       await mountInView({ fieldValues: page({}), ...startsFetch });
       for (let i = 0; i < 3; i++) {
