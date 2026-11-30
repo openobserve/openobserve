@@ -17,9 +17,10 @@ use std::sync::{Arc, LazyLock as Lazy};
 
 use datafusion::{
     arrow::{
-        array::{ArrayRef, BooleanArray, StringArrayType},
+        array::{ArrayRef, AsArray, BooleanArray, StringArrayType},
         datatypes::DataType,
     },
+    common::exec_err,
     error::{DataFusionError, Result},
     logical_expr::{
         ColumnarValue, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, Volatility,
@@ -29,8 +30,7 @@ use datafusion::{
 
 use crate::datafusion::udf::{
     MATCH_FIELD_IGNORE_CASE_UDF_NAME, MATCH_FIELD_UDF_NAME, STR_MATCH_UDF_IGNORE_CASE_NAME,
-    STR_MATCH_UDF_NAME,
-    string_arg::{coerce_string_params, scalar_str, with_string_arrays},
+    STR_MATCH_UDF_NAME, string_arg::coerce_string_params,
 };
 
 /// Implementation of str_match
@@ -105,7 +105,7 @@ fn str_match_impl(args: &[ColumnarValue], case_insensitive: bool) -> Result<Colu
     // Parquet pushdown replaces constant or missing columns with scalars.
     let haystack = args[0].clone().into_array(1)?;
     let needle = match &args[1] {
-        ColumnarValue::Scalar(needle) => scalar_str(needle),
+        ColumnarValue::Scalar(needle) => needle.try_as_str().flatten(),
         ColumnarValue::Array(_) => None,
     };
     let Some(needle) = needle else {
@@ -124,11 +124,14 @@ fn str_match_impl(args: &[ColumnarValue], case_insensitive: bool) -> Result<Colu
     };
 
     let finder = memchr::memmem::Finder::new(needle.as_bytes());
-    let array = with_string_arrays!(
-        haystack.data_type(),
-        [haystack],
-        Ok(str_match_array(haystack, &finder, case_insensitive))
-    )?;
+    let array = match haystack.data_type() {
+        DataType::Utf8 => str_match_array(haystack.as_string::<i32>(), &finder, case_insensitive),
+        DataType::LargeUtf8 => {
+            str_match_array(haystack.as_string::<i64>(), &finder, case_insensitive)
+        }
+        DataType::Utf8View => str_match_array(haystack.as_string_view(), &finder, case_insensitive),
+        other => return exec_err!("str_match expects a string haystack, got {other}"),
+    };
     Ok(ColumnarValue::from(Arc::new(array) as ArrayRef))
 }
 
