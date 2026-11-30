@@ -34,7 +34,7 @@ use config::{
     },
     utils::time::now_micros,
 };
-use infra::table::alert_incidents::Episode;
+use infra::table::alert_incidents::{CaseChanged, CaseFence, Episode};
 
 use crate::alerts::lifecycle;
 
@@ -118,11 +118,17 @@ pub enum AckError {
     NotFound,
     Refused(ActRefusal),
     Conflict(AckConflict),
+    CaseChanged(CaseChanged),
     Internal(String),
 }
 
 impl From<infra::errors::Error> for AckError {
     fn from(e: infra::errors::Error) -> Self {
+        if let infra::errors::Error::OtherError(inner) = &e
+            && let Some(changed) = inner.downcast_ref::<CaseChanged>()
+        {
+            return Self::CaseChanged(*changed);
+        }
         Self::Internal(e.to_string())
     }
 }
@@ -1849,6 +1855,17 @@ async fn carry_out(
     source: AckSource,
     resolved_episode: Option<&Episode>,
 ) -> Result<Outcome, AckError> {
+    if let Problem::Incident {
+        org_id,
+        incident_id,
+    } = p
+        && !plan
+            .writes
+            .iter()
+            .any(|(record, _)| matches!(record, AckRecord::Incident { .. }))
+    {
+        CaseFence::check_current(org_id, incident_id).await?;
+    }
     let actor = caller.email.as_str();
     let mut views: HashMap<(String, String), AckView> =
         g.held.iter().map(|(k, a)| (k.clone(), a.view())).collect();
@@ -1925,7 +1942,7 @@ async fn carry_out(
     let (oncall, stepped) = if lost_named && !won_named {
         (None, false)
     } else {
-        step_pages(p.org_id(), g, plan, actor).await
+        step_pages(p.org_id(), g, plan, actor).await?
     };
     let page_only = matches!(plan.answer, Answer::NothingFiring | Answer::NotHeld);
     Ok(Outcome {
@@ -2078,12 +2095,28 @@ async fn write_incident(
     let actor = caller.email.as_str();
     let (won, event, acknowledged_at) = match write {
         RecordWrite::Claim => {
-            let Some(m) = alert_incidents::acknowledge(org_id, incident_id, actor).await? else {
+            let fenced = CaseFence::is_active();
+            let edited = if fenced && crate::alerts::incidents::can_claim_lead(caller) {
+                alert_incidents::acknowledge_with_lead(org_id, incident_id, actor).await?
+            } else {
+                alert_incidents::acknowledge(org_id, incident_id, actor)
+                    .await?
+                    .map(|row| alert_incidents::Edited { row, event: None })
+            };
+            let Some(edited) = edited else {
                 return Err(AckError::NotFound);
             };
+            if let Some(event) = edited.event
+                && let Err(error) =
+                    crate::incidents::send_incident_event_trigger(org_id, incident_id, event).await
+            {
+                log::error!("[INCIDENTS] could not dispatch lead change of {incident_id}: {error}");
+            }
+            let m = edited.row;
             let won = m.status == "acknowledged"
                 && m.acknowledged_by.as_deref().is_some_and(|h| same(h, actor));
-            (won, IncidentEvent::acknowledged(actor), m.acknowledged_at)
+            let acknowledged_at = if fenced { None } else { m.acknowledged_at };
+            (won, IncidentEvent::acknowledged(actor), acknowledged_at)
         }
         RecordWrite::Move { from } => {
             let moved =
@@ -2150,9 +2183,9 @@ async fn step_pages(
     g: &Gathered,
     plan: &AckPlan,
     actor: &str,
-) -> (Option<AckOncallOutcome>, bool) {
+) -> Result<(Option<AckOncallOutcome>, bool), AckError> {
     if plan.pages.is_empty() {
-        return (None, false);
+        return Ok((None, false));
     }
     let mut outcome = AckOncallOutcome {
         acknowledged: vec![],
@@ -2184,6 +2217,9 @@ async fn step_pages(
                 }
             }
             Err(e) => {
+                if let Some(changed) = page_case_changed(&e) {
+                    return Err(AckError::CaseChanged(changed));
+                }
                 log::error!("[ALERT_ACK] page {response_id}: {step:?} failed: {e}");
                 if matches!(step, PageStep::Stop { .. }) {
                     outcome.still_paging.push(page());
@@ -2191,7 +2227,7 @@ async fn step_pages(
             }
         }
     }
-    (Some(outcome), stepped)
+    Ok((Some(outcome), stepped))
 }
 
 #[cfg(not(feature = "enterprise"))]
@@ -2200,8 +2236,16 @@ async fn step_pages(
     _g: &Gathered,
     _plan: &AckPlan,
     _actor: &str,
-) -> (Option<AckOncallOutcome>, bool) {
-    (None, false)
+) -> Result<(Option<AckOncallOutcome>, bool), AckError> {
+    Ok((None, false))
+}
+
+#[cfg(feature = "enterprise")]
+fn page_case_changed(error: &anyhow::Error) -> Option<CaseChanged> {
+    match error.downcast_ref::<infra::errors::Error>()? {
+        infra::errors::Error::OtherError(inner) => inner.downcast_ref::<CaseChanged>().copied(),
+        _ => None,
+    }
 }
 
 /// One page step through the enterprise ladder functions; true when it changed the page.
@@ -2237,6 +2281,7 @@ async fn step_page(
         PageStep::Restart { holder } => {
             match escalation::reopen(org_id, response_id, actor, holder).await {
                 Ok(reopened) => Ok(reopened.is_some()),
+                Err(e) if page_case_changed(&e).is_some() => Err(e),
                 // `reopen` can fail after the restart committed; then the page did restart.
                 Err(e) => {
                     let after = infra::table::oncall_responses::get(org_id, response_id).await?;

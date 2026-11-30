@@ -612,6 +612,7 @@ pub(crate) fn error_response(e: AckError) -> Response {
         AckError::NotFound => MetaHttpResponse::not_found("alert not found"),
         AckError::Refused(refusal) => (StatusCode::FORBIDDEN, Json(refusal)).into_response(),
         AckError::Conflict(conflict) => (StatusCode::CONFLICT, Json(conflict)).into_response(),
+        AckError::CaseChanged(changed) => MetaHttpResponse::conflict(changed),
         AckError::Internal(message) => MetaHttpResponse::internal_error(message),
     }
 }

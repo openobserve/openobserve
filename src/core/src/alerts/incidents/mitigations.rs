@@ -41,12 +41,13 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "enterprise")]
-pub use signals::prepare_watch;
+pub use signals::{DefaultRecoveryCondition, default_recovery_condition, prepare_watch};
 use utoipa::ToSchema;
 
 const MINUTE: i64 = 60_000_000;
 const REPLAY_WINDOW: i64 = 10 * MINUTE;
 const MAX_PER_ATTEMPT: usize = 5;
+const DEFAULT_VOLUME_FLOOR_PCT: i32 = 50;
 // Each value lands in the incident timeline, which every read of the incident returns.
 const MAX_SUMMARY_CHARS: usize = 2000;
 const MAX_KEY_CHARS: usize = 64;
@@ -93,14 +94,7 @@ impl RecordRequest {
         {
             return Err(MitigationError::BadRequest(TOO_LONG));
         }
-        if self
-            .expect_effect_secs
-            .is_some_and(|seconds| !(60..=7200).contains(&seconds))
-        {
-            return Err(MitigationError::BadRequest(
-                "Expected effect must be 60–7200 seconds",
-            ));
-        }
+        validate_effect_secs(self.expect_effect_secs)?;
         if let Some(watch) = &self.watch {
             watch.validate()?;
         }
@@ -119,7 +113,7 @@ pub struct Watch {
 
 impl Watch {
     fn validate(&self) -> Result<(), MitigationError> {
-        if !(10..=100).contains(&self.volume_floor_pct.unwrap_or(50)) {
+        if !(10..=100).contains(&self.volume_floor_pct.unwrap_or(DEFAULT_VOLUME_FLOOR_PCT)) {
             return Err(MitigationError::BadRequest(
                 "Volume floor must be 10–100 percent",
             ));
@@ -136,7 +130,7 @@ pub struct Signal {
     pub source_ref: String,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SignalKind {
     Alert,
@@ -267,6 +261,12 @@ pub struct WatchInputs {
     opening_alert: Option<String>,
 }
 
+#[cfg(feature = "enterprise")]
+pub struct WatchReadSources {
+    pub logs: Vec<String>,
+    signal: Signal,
+}
+
 struct RecordSnapshot {
     row: incident::Model,
     events: Vec<IncidentEvent>,
@@ -370,6 +370,15 @@ pub(super) fn keeps_human_impact_end(row: &incident::Model, events: &[IncidentEv
         })
         .flatten();
     human_end.is_some() && human_end == row.impact_end_at
+}
+
+fn validate_effect_secs(effect: Option<i32>) -> Result<(), MitigationError> {
+    if effect.is_some_and(|seconds| !(60..=7200).contains(&seconds)) {
+        return Err(MitigationError::BadRequest(
+            "Expected effect must be 60–7200 seconds",
+        ));
+    }
+    Ok(())
 }
 
 async fn watch_inputs(

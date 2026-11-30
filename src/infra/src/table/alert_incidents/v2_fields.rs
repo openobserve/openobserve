@@ -35,7 +35,7 @@ pub enum FieldEdit {
 
 impl FieldEdit {
     /// Writes the edit into `row`; the event it owes, `None` when nothing changed or none is owed.
-    fn apply(
+    pub(super) fn apply(
         self,
         row: &alert_incidents::Model,
         active: &mut alert_incidents::ActiveModel,
@@ -101,14 +101,10 @@ pub async fn edit_fields_in(
     edit: FieldEdit,
     user_id: &str,
 ) -> Result<Option<Edited>, errors::Error> {
-    let Some(row) = alert_incidents::Entity::find_by_id(id)
-        .filter(alert_incidents::Column::OrgId.eq(org_id))
-        .lock(LockType::Update)
-        .one(txn)
-        .await?
-    else {
+    let Some(row) = super::get_locked(txn, org_id, id).await? else {
         return Ok(None);
     };
+    super::CaseFence::check_locked(&row)?;
     let mut active: alert_incidents::ActiveModel = row.clone().into();
     let Some(event) = edit.apply(&row, &mut active, user_id) else {
         return Ok(Some(Edited { row, event: None }));

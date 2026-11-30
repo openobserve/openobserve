@@ -23,7 +23,8 @@
 
 use anyhow::anyhow;
 use config::meta::system_settings::{
-    SettingCategory, SettingScope, SystemSetting, keys::AUTO_RESOLVE_AT_HELD,
+    SettingCategory, SettingScope, SystemSetting,
+    keys::{APPROVERS, AUTO_RESOLVE_AT_HELD, REVIEW_POLICY},
 };
 use sea_orm::{
     ActiveModelTrait,
@@ -256,7 +257,10 @@ pub async fn set_with(
     setting.validate().map_err(|e| anyhow!(e))?;
 
     let now = chrono::Utc::now().timestamp_micros();
-    let category = if setting.setting_key == AUTO_RESOLVE_AT_HELD {
+    let category = if matches!(
+        setting.setting_key.as_str(),
+        AUTO_RESOLVE_AT_HELD | APPROVERS | REVIEW_POLICY
+    ) {
         Some(SettingCategory::Incidents.as_str().to_owned())
     } else {
         setting.setting_category.clone()

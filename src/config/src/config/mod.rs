@@ -195,7 +195,8 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 186: add the on-call delivery claim token.
 // 187: preserve the per-org numbering sequence when legacy incidents are backfilled.
 // 188: add llm_annotation_queue_items.source_stream (178 on main).
-pub const DB_SCHEMA_VERSION: u64 = 188;
+// 189: create incident_reviews.
+pub const DB_SCHEMA_VERSION: u64 = 190;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables

@@ -37,9 +37,13 @@ pub mod tuning;
 
 use std::collections::HashSet;
 
+#[cfg(feature = "enterprise")]
+use axum::http::HeaderMap;
 use axum::{Json, extract::Path, response::Response};
 pub use config::meta::alerts::alert::SIEM_ATTRIBUTE;
 use hashbrown::HashMap;
+#[cfg(feature = "enterprise")]
+use infra::table::{alert_incidents, entity::alert_incidents::Model as IncidentRow, rca_fence};
 #[cfg(feature = "enterprise")]
 use o2_enterprise::enterprise::security::ocsf::{self, OcsfPack};
 #[cfg(feature = "enterprise")]
@@ -206,6 +210,84 @@ pub async fn guard_case_or_incidents(
     } else {
         Err(MetaHttpResponse::forbidden("Unauthorized Access"))
     }
+}
+
+#[cfg(feature = "enterprise")]
+pub(crate) async fn read_incident_for_v2(
+    org: &str,
+    incident: &str,
+    viewer: &str,
+    headers: &HeaderMap,
+) -> Result<(IncidentRow, rca_scope::RcaCaller), Response> {
+    let caller = rca_scope::rca_caller(org, viewer, headers).await;
+    let forbidden = || MetaHttpResponse::forbidden("This analysis cannot read that incident");
+    if !rca_scope::may_read_incident(org, &caller, incident).await {
+        return Err(forbidden());
+    }
+    let row = read_incident_v2_row(org, incident).await?;
+    guard_siem_case(org, viewer, "GET", row.security_case).await?;
+    Ok((row, caller))
+}
+
+#[cfg(feature = "enterprise")]
+pub(crate) async fn read_incident_v2_row(
+    org: &str,
+    incident: &str,
+) -> Result<IncidentRow, Response> {
+    alert_incidents::get_rw(org, incident)
+        .await
+        .map_err(|error| {
+            log::error!("[incidents] Could not read {org}/{incident}: {error:#}");
+            MetaHttpResponse::internal_error("Could not read the incident")
+        })?
+        .ok_or_else(|| MetaHttpResponse::not_found("Incident not found"))
+}
+
+#[cfg(feature = "enterprise")]
+pub(crate) async fn recheck_incident_v2_scope(
+    row: &IncidentRow,
+    caller: &rca_scope::RcaCaller,
+    viewer: &str,
+    headers: &HeaderMap,
+) -> Result<(), Response> {
+    if !caller.is_rca() {
+        return Ok(());
+    }
+    let current = rca_scope::rca_caller(&row.org_id, viewer, headers).await;
+    if &current != caller || !rca_scope::may_read_incident(&row.org_id, &current, &row.id).await {
+        return Err(MetaHttpResponse::forbidden(
+            "This analysis cannot read that incident",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "enterprise")]
+pub(crate) async fn finish_incident_v2_read(
+    row: &IncidentRow,
+    caller: &rca_scope::RcaCaller,
+    viewer: &str,
+    headers: &HeaderMap,
+) -> Result<(), Response> {
+    let rca_scope::RcaCaller::Bound { run_id, .. } = caller else {
+        return Ok(());
+    };
+    recheck_incident_v2_scope(row, caller, viewer, headers).await?;
+    let forbidden = || MetaHttpResponse::forbidden("This analysis cannot read that incident");
+    if caller.own_incident() == Some(row.id.as_str()) {
+        return Ok(());
+    }
+    let session = headers
+        .get(rca_scope::ASSISTANT_SESSION_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(forbidden)?;
+    let recorded = rca_fence::record_incident_history_read(&row.org_id, run_id, session, &row.id)
+        .await
+        .map_err(MetaHttpResponse::internal_error)?;
+    if !recorded {
+        return Err(forbidden());
+    }
+    Ok(())
 }
 
 /// Refuses unless the caller may read every named logs stream, since the search service checks
@@ -800,6 +882,8 @@ pub(crate) mod tests {
                     resolution_cause: None,
                     resolution_note: None,
                     customer_impact: None,
+                    impact_start_at: None,
+                    impact_end_at: None,
                 }),
             )
             .await;

@@ -222,6 +222,7 @@ pub async fn assign_lead_with(
         txn.rollback().await?;
         return Ok(None);
     };
+    super::CaseFence::check_locked(&row)?;
     if row.assigned_to.as_deref() == assignee {
         txn.rollback().await?;
         return Ok(Some(Edited { row, event: None }));
@@ -260,6 +261,9 @@ pub async fn clear_ack_lead_in(
     {
         return Ok(false);
     }
+    if super::CaseFence::checks_ack_effect(org_id) {
+        super::CaseFence::check_locked(&row)?;
+    }
     let mut active: alert_incidents::ActiveModel = row.clone().into();
     active.assigned_to = Set(None);
     active.updated_at = Set(chrono::Utc::now().timestamp_micros());
@@ -279,6 +283,7 @@ pub(super) async fn release_ack_in(
     let Some(row) = locked(txn, org_id, id).await? else {
         return Ok(None);
     };
+    super::CaseFence::check_locked(&row)?;
     if row.status != "acknowledged" || row.acknowledged_by.as_deref() != Some(holder) {
         return Ok(None);
     }
@@ -315,6 +320,17 @@ pub(super) async fn release_ack_in(
     }))
 }
 
+pub(super) async fn append_assignment_in(
+    txn: &DatabaseTransaction,
+    org_id: &str,
+    id: &str,
+    mut event: IncidentEvent,
+) -> Result<IncidentEvent, errors::Error> {
+    incident_events::append_in(txn, org_id, id, event.clone()).await?;
+    event.seq = incident_events::seq_with(txn, org_id, id).await?;
+    Ok(event)
+}
+
 async fn ack_source_matches(
     txn: &DatabaseTransaction,
     row: &alert_incidents::Model,
@@ -347,17 +363,6 @@ async fn ack_source_matches(
             }))
         }
     }
-}
-
-async fn append_assignment_in(
-    txn: &DatabaseTransaction,
-    org_id: &str,
-    id: &str,
-    mut event: IncidentEvent,
-) -> Result<IncidentEvent, errors::Error> {
-    incident_events::append_in(txn, org_id, id, event.clone()).await?;
-    event.seq = incident_events::seq_with(txn, org_id, id).await?;
-    Ok(event)
 }
 
 async fn locked(
@@ -603,6 +608,36 @@ mod tests {
             assert_eq!(events.len(), 1);
             assert!(matches!(&events[0].event_type,
                 IncidentEventType::AssignmentChanged { via: Some(via), .. } if via == "ack"));
+        }
+    }
+
+    #[tokio::test]
+    async fn gaps_a_g2_claim_retry_repairs_only_the_same_actors_lead() {
+        for db in backends().await {
+            let id = "claim_retry";
+            incident(&db, id).await;
+            ack_without_lead(&db, id, "ana", 500).await;
+
+            for (actor, expected, appends) in [
+                ("bo", None, false),
+                ("ana", Some("ana"), true),
+                ("ana", Some("ana"), false),
+            ] {
+                let edit = super::super::acknowledge_in_store(&db, "acme", id, actor, Some(actor))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(edit.row.assigned_to.as_deref(), expected);
+                assert_eq!(edit.row.acknowledged_by.as_deref(), Some("ana"));
+                assert_eq!(edit.row.acknowledged_at, Some(500));
+                assert_eq!(edit.event.is_some(), appends);
+            }
+            let events = incident_events::get_with(&db, "acme", id).await.unwrap();
+            assert_eq!(events.len(), 1);
+            assert!(matches!(
+                &events[0].event_type,
+                IncidentEventType::AssignmentChanged { via: Some(via), .. } if via == "ack"
+            ));
         }
     }
 

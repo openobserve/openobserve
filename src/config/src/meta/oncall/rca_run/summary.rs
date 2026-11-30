@@ -33,6 +33,7 @@ use crate::meta::{
             ConfidenceBreakdown, DATA_WINDOW_SLACK_US, SignalClass, ToolCallRecord,
             UnverifiedCitation, min_band, names_change,
         },
+        response::ResolutionCause,
     },
 };
 
@@ -65,6 +66,8 @@ pub struct SummaryCard {
     pub outcome: Option<RcaOutcome>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome_reason: Option<OutcomeReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause_class: Option<ResolutionCause>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headline: Option<String>,
     /// Live only.
@@ -451,6 +454,17 @@ pub fn summary_from_record(
     let card = SummaryCard {
         outcome: record.outcome,
         outcome_reason: record.outcome_reason,
+        cause_class: match (state, record.outcome) {
+            (
+                RunState::Completed,
+                Some(
+                    RcaOutcome::RootCauseIdentified
+                    | RcaOutcome::MultipleRootCauses
+                    | RcaOutcome::ContributingFactor,
+                ),
+            ) => record.claims.and_then(|claims| claims.cause_class),
+            _ => None,
+        },
         headline,
         leading: None,
         verdict_so_far: None,
@@ -621,6 +635,36 @@ mod tests {
 
     fn h(seq: i64, id: &str, status: &str) -> LedgerCall {
         hyp(seq, id, status, vec![])
+    }
+
+    #[test]
+    fn gaps_b1_summary_shows_cause_class_only_for_supported_completed_outcomes() {
+        let cause = ResolutionCause::ConfigChangeOrDeploy;
+        let mut verdict = submitted("pool", Confidence::High);
+        verdict.cause_class = Some(cause);
+        let stored = serde_json::to_value(record(&[], Some(verdict), true)).unwrap();
+        let mut record: RcaRunRecord = serde_json::from_value(stored).unwrap();
+        for (outcome, expected) in [
+            (Some(RcaOutcome::RootCauseIdentified), Some(cause)),
+            (Some(RcaOutcome::MultipleRootCauses), Some(cause)),
+            (Some(RcaOutcome::ContributingFactor), Some(cause)),
+            (Some(RcaOutcome::Inconclusive), None),
+            (Some(RcaOutcome::Blocked), None),
+            (None, None),
+        ] {
+            record.outcome = outcome;
+            let summary = summary_from_record("r", RunState::Completed, "v".into(), &record);
+            assert_eq!(summary.card.cause_class, expected, "{outcome:?}");
+            let card = serde_json::to_value(summary.card).unwrap();
+            assert_eq!(
+                card.get("cause_class").and_then(serde_json::Value::as_str),
+                expected.map(|cause| cause.as_str()),
+                "{outcome:?}"
+            );
+        }
+        record.outcome = Some(RcaOutcome::RootCauseIdentified);
+        let live = summary_from_record("r", RunState::Running, "v".into(), &record);
+        assert_eq!(live.card.cause_class, None);
     }
 
     /// An inconclusive card shows the subject statement; with no subject, none.

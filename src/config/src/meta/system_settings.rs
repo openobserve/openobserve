@@ -172,6 +172,8 @@ pub mod keys {
     pub const DARK_MODE_THEME_COLOR: &str = "dark_mode_theme_color";
     /// Instance-wide authentication policy for native users
     pub const PASSWORD_POLICY: &str = "password_policy";
+    pub const APPROVERS: &str = "approvers";
+    pub const REVIEW_POLICY: &str = "review_policy";
     pub const AUTO_RESOLVE_AT_HELD: &str = "auto_resolve_at_held";
 }
 

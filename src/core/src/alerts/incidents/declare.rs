@@ -413,6 +413,15 @@ pub(super) async fn may_page_team(org: &str, user: &str, team: &str) -> Result<b
         .await)
 }
 
+pub(super) async fn context_source_readable(
+    org: &str,
+    principal: &str,
+    target: &str,
+    kind: &str,
+) -> bool {
+    source::readable(org, principal, target, kind, &Live).await
+}
+
 pub(crate) async fn declared_rca_context(
     org: &str,
     incident: &str,
@@ -423,7 +432,7 @@ pub(crate) async fn declared_rca_context(
         return Ok(None);
     };
     let principal = principal.unwrap_or(&row.created_by);
-    if !source::readable(org, principal, &row.target, &row.kind, &Live).await {
+    if !context_source_readable(org, principal, &row.target, &row.kind).await {
         return Ok(None);
     }
     let target: ContextTarget = serde_json::from_str(&row.target)?;

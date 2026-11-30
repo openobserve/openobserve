@@ -23,7 +23,7 @@ use sea_orm::{
 };
 
 use super::{
-    alert_incidents::{Episode, hold_episode, relapse_repage},
+    alert_incidents::{CaseFence, Episode, hold_episode, relapse_repage},
     entity::{
         alert_acks::{ActiveModel, Column, Entity, Model},
         alert_states,
@@ -173,6 +173,7 @@ pub async fn claim_with_outbox_with<C: ConnectionTrait + TransactionTrait>(
     ack: &AlertAck,
 ) -> Result<Option<u64>, Error> {
     let txn = conn.begin().await?;
+    CaseFence::check_ack_effect_in(&txn, &ack.org_id).await?;
     // The upsert's own WHERE keeps the first of two racing acks of one firing.
     let mut on_conflict = local_upsert(ack.updated_at);
     on_conflict.action_and_where(
@@ -205,6 +206,7 @@ pub async fn take_over_with_outbox_with<C: ConnectionTrait + TransactionTrait>(
     from: &str,
 ) -> Result<Option<u64>, Error> {
     let txn = conn.begin().await?;
+    CaseFence::check_ack_effect_in(&txn, &ack.org_id).await?;
     let moved = Entity::update_many()
         .col_expr(Column::AckedBy, Expr::value(ack.acked_by.clone()))
         .col_expr(Column::AckedAt, Expr::value(ack.acked_at))
@@ -424,6 +426,7 @@ async fn unack_matching<C: ConnectionTrait + TransactionTrait>(
     unacked_at: i64,
 ) -> Result<bool, Error> {
     let txn = conn.begin().await?;
+    CaseFence::check_ack_effect_in(&txn, org_id).await?;
     if let Some(fence) = relapse_repage::current(org_id) {
         let Some(revision) =
             fence

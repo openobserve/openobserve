@@ -504,6 +504,20 @@ async fn get_event_metadata(
             metadata.push(("context_id", context_id.into()));
             metadata.push(("kind", kind.as_str().into()));
         }
+        IncidentEventType::ReviewStateChanged {
+            review_id,
+            from,
+            to,
+            version,
+            actor,
+        } => {
+            metadata.push(("event_type", "review_state_changed".into()));
+            metadata.push(("review_id", review_id.into()));
+            metadata.push(("from", from.as_str().into()));
+            metadata.push(("to", to.as_str().into()));
+            metadata.push(("version", version.into()));
+            metadata.push(("actor", actor.into()));
+        }
         IncidentEventType::Unknown(value) => {
             metadata.push(("event_type", "unknown".into()));
             metadata.push(("value", value));

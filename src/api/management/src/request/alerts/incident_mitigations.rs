@@ -36,7 +36,7 @@ use openobserve_core::alerts::{
     ack::Caller,
     incidents::mitigations::{
         self, ClaimRequest, Claimed, CurrentAttempt, MitigationError, RecordRequest, Recorded,
-        Retracted,
+        Retracted, WatchReadSources,
     },
 };
 use openobserve_core::auth::UserEmail;
@@ -299,6 +299,17 @@ pub(super) fn error_response(error: MitigationError) -> Response {
 }
 
 #[cfg(feature = "enterprise")]
+pub(super) async fn guard_recovery_logs(
+    org: &str,
+    actor: &str,
+    logs: Vec<String>,
+) -> Result<(), MitigationError> {
+    security::guard_stream_reads(org, actor, logs.iter().map(String::as_str))
+        .await
+        .map_err(|_| MitigationError::Forbidden)
+}
+
+#[cfg(feature = "enterprise")]
 async fn record_request(
     org: &str,
     id: &str,
@@ -352,11 +363,7 @@ async fn record_request(
             actor,
             watch.as_ref(),
             effect,
-            async |logs: Vec<String>| {
-                security::guard_stream_reads(org, actor, logs.iter().map(String::as_str))
-                    .await
-                    .map_err(|_| MitigationError::Forbidden)
-            },
+            move |sources: WatchReadSources| guard_recovery_logs(org, actor, sources.logs),
         )
         .await
     };

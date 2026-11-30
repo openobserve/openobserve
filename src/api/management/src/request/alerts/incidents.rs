@@ -21,9 +21,16 @@ use axum::{
     extract::{Path, Query},
     response::Response,
 };
+#[cfg(any(feature = "enterprise", test))]
+use config::meta::alerts::incident_fields::ImpactWindow;
 #[cfg(feature = "enterprise")]
 use config::meta::alerts::incident_fields::ResolutionDetails;
-use config::meta::{alerts::incident_fields::CustomerImpact, oncall::response::ResolutionCause};
+use config::meta::{
+    alerts::{incident_fields::CustomerImpact, incidents::ListViewCounts, reviews::ReviewState},
+    oncall::response::ResolutionCause,
+};
+#[cfg(feature = "enterprise")]
+use infra::table::alert_incidents::{CaseChanged, CaseFence};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use serde::{Deserialize, Serialize};
@@ -44,12 +51,22 @@ pub struct ListIncidentsQuery {
     /// Comma list of P1, P2, P3, P4
     #[serde(default)]
     pub severity: Option<String>,
-    /// Only `me`: incidents assigned to the caller
+    /// Comma list of emails, `me` or `none`
     #[serde(default)]
     pub assigned_to: Option<String>,
-    /// Only incidents owned by this on-call team id
+    /// Comma list of team ids or `mine`
     #[serde(default)]
     pub owner_team: Option<String>,
+    /// Comma list of open, mitigated, resolved, fix_applied or not_recovering
+    #[serde(default)]
+    pub phase: Option<String>,
+    /// Comma list of correct, partly, wrong, cannot_tell or none
+    #[serde(default)]
+    pub ai_outcome: Option<String>,
+    #[serde(default)]
+    pub view_counts: bool,
+    #[serde(default)]
+    pub review_state: Option<ReviewState>,
     /// Exact `service` dimension
     #[serde(default)]
     pub service: Option<String>,
@@ -62,7 +79,7 @@ pub struct ListIncidentsQuery {
     /// Latest `first_alert_at`, in microseconds
     #[serde(default)]
     pub end_time: Option<i64>,
-    /// `column:desc|asc` on last_alert_at, first_alert_at, severity, alert_count or title
+    /// `needs_response` accepts only `:asc`. Other sorts accept `:asc` or `:desc`.
     #[serde(default)]
     pub sort: Option<String>,
     /// `next_cursor` of the previous page, read under the same sort
@@ -130,7 +147,7 @@ impl IncidentStatus {
     }
 }
 
-/// One field per request; `deny_unknown_fields` rejects a payload that sends a second one.
+/// `deny_unknown_fields` prevents mixing edits from different variants.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum UpdatePayload {
@@ -151,6 +168,20 @@ pub enum UpdatePayload {
         resolution_note: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         customer_impact: Option<CustomerImpact>,
+        #[serde(
+            default,
+            deserialize_with = "optional_impact_timestamp",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[schema(value_type = Option<i64>)]
+        impact_start_at: Option<Option<i64>>,
+        #[serde(
+            default,
+            deserialize_with = "optional_impact_timestamp",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[schema(value_type = Option<i64>)]
+        impact_end_at: Option<Option<i64>>,
     },
     /// Assign the incident to an org member's email; an empty string unassigns it
     Assignee { assigned_to: String },
@@ -192,6 +223,14 @@ impl UpdatePayload {
                 }
                 | Self::Status {
                     customer_impact: Some(_),
+                    ..
+                }
+                | Self::Status {
+                    impact_start_at: Some(_),
+                    ..
+                }
+                | Self::Status {
+                    impact_end_at: Some(_),
                     ..
                 }
         )
@@ -236,6 +275,8 @@ pub struct ListIncidentsResponse {
     pub total: u64,
     /// Absent on the last page
     pub next_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view_counts: Option<ListViewCounts>,
 }
 
 /// Incidents per severity
@@ -337,6 +378,7 @@ pub async fn create_incident(
     ),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = ListIncidentsResponse),
+        (status = 409, description = "Incidents v2 is off", body = MetaHttpResponse),
         (status = 500, description = "Internal error", content_type = "application/json", body = ()),
     ),
     extensions(
@@ -350,6 +392,9 @@ pub async fn list_incidents(
     Headers(user_email): Headers<UserEmail>,
     headers: axum::http::HeaderMap,
 ) -> Response {
+    if list_v2_refused(&query) {
+        return common::meta::incidents_v2::incidents_v2_off_response();
+    }
     let rca = security::rca_scope::rca_caller(&org_id, &user_email.user_id, &headers).await;
     let empty_page = || {
         MetaHttpResponse::json(ListIncidentsResponse {
@@ -357,10 +402,21 @@ pub async fn list_incidents(
             counts_by_severity: SeverityCounts::default(),
             total: 0,
             next_cursor: None,
+            view_counts: None,
         })
     };
     if !rca.history_allowed() {
         return empty_page();
+    }
+    if query.review_state.is_some()
+        && crate::request::alerts::ack::is_ai_principal(
+            &org_id,
+            &user_email.user_id,
+            None,
+            &headers,
+        )
+    {
+        return MetaHttpResponse::forbidden("Only a person can filter by incident review state");
     }
     let mut page_query = match list_page_query(&query, &user_email.user_id) {
         Ok(page_query) => page_query,
@@ -382,6 +438,11 @@ pub async fn list_incidents(
     if rca.is_rca() {
         page_query.cases = infra::table::alert_incidents::CaseFilter::NoCases;
     }
+    let caller_teams =
+        match list_caller_teams(&org_id, &user_email.user_id, &query, &mut page_query).await {
+            Ok(teams) => teams,
+            Err(error) => return MetaHttpResponse::internal_error(error),
+        };
     (page_query.limit, page_query.offset) = bounded_page(page_query.limit, page_query.offset);
     match openobserve_core::alerts::incidents::list_incidents_page(
         &org_id,
@@ -391,10 +452,51 @@ pub async fn list_incidents(
     )
     .await
     {
-        Ok((incidents, page)) => {
-            let has_history = incidents
-                .iter()
-                .any(|incident| security::rca_scope::incident_has_history(&rca, incident));
+        Ok((mut incidents, page)) => {
+            if let Some(state) = query.review_state {
+                let ids = incidents
+                    .iter()
+                    .map(|incident| incident.id.clone())
+                    .collect::<Vec<_>>();
+                let include_cases =
+                    page_query.cases != infra::table::alert_incidents::CaseFilter::NoCases;
+                let states =
+                    match openobserve_core::alerts::incidents::reviews::states_for_incidents(
+                        &org_id,
+                        &ids,
+                        include_cases,
+                    )
+                    .await
+                    {
+                        Ok(states) => states,
+                        Err(error) => {
+                            log::error!("[incidents] Could not filter review states: {error:#}");
+                            return MetaHttpResponse::internal_error(
+                                "Could not filter incident reviews",
+                            );
+                        }
+                    };
+                incidents.retain(|incident| states.get(&incident.id) == Some(&state));
+            }
+            let view_counts = if query.view_counts {
+                match infra::table::alert_incidents::list_view_counts(
+                    &org_id,
+                    page_query.cases,
+                    &user_email.user_id,
+                    &caller_teams,
+                )
+                .await
+                {
+                    Ok(counts) => Some(counts),
+                    Err(error) => return MetaHttpResponse::internal_error(error),
+                }
+            } else {
+                None
+            };
+            let has_history = view_counts.is_some()
+                || incidents
+                    .iter()
+                    .any(|incident| security::rca_scope::incident_has_history(&rca, incident));
             if !security::rca_scope::record_history_response(&org_id, &rca, has_history).await {
                 return empty_page();
             }
@@ -403,6 +505,7 @@ pub async fn list_incidents(
                 counts_by_severity: page.counts_by_severity.into(),
                 total: page.total,
                 next_cursor: page.next.map(|cursor| cursor.encode()),
+                view_counts,
             })
         }
         Err(e) => MetaHttpResponse::internal_error(e),
@@ -449,16 +552,21 @@ pub async fn get_incident(
     )
     .await
     {
-        Ok(Some(incident)) => {
-            let touches_siem = incident
-                .alerts
-                .iter()
-                .any(|alert| security::marks_siem(alert.context_attributes.as_ref()))
-                || security::incident_touches_siem(&org_id, &incident_id).await;
+        Ok(Some(mut incident)) => {
             if let Err(resp) =
-                security::guard_siem_case(&org_id, &user_email.user_id, "GET", touches_siem).await
+                security::guard_case(&org_id, &user_email.user_id, "GET", &incident_id).await
             {
                 return resp;
+            }
+            let is_detection = |alert: &config::meta::alerts::alert::Alert| {
+                security::marks_siem(alert.context_attributes.as_ref())
+            };
+            if incident.alerts.iter().any(is_detection)
+                && security::guard_siem(&org_id, &user_email.user_id, "GET", true)
+                    .await
+                    .is_err()
+            {
+                incident.alerts.retain(|alert| !is_detection(alert));
             }
             let history_allowed =
                 security::rca_scope::may_read_run_history(&org_id, &rca, &incident_id).await;
@@ -502,7 +610,7 @@ pub async fn get_incident(
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = config::meta::alerts::incidents::Incident),
         (status = 403, description = "Enterprise feature", content_type = "application/json", body = ()),
-        (status = 409, description = "Incidents v2 is off"),
+        (status = 409, description = "Incidents v2 is off, the incident became a security case, or the status change conflicts"),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
@@ -532,6 +640,11 @@ pub async fn update_incident(
     if let Err(resp) = security::guard_siem_case(&org_id, &user_id, "PUT", is_case).await {
         return resp;
     }
+    infra::race_point!("incident_patch.after_case_guard");
+    infra::race_point!("incident_patch.before_write");
+    let case_fence = CaseFence {
+        checked_case: is_case,
+    };
 
     match body {
         UpdatePayload::Title { title } => {
@@ -542,33 +655,29 @@ pub async fn update_incident(
                 return MetaHttpResponse::bad_request("Title cannot exceed 255 characters");
             }
 
-            match openobserve_core::alerts::incidents::update_title(
-                &org_id,
-                &incident_id,
-                &title,
-                &user_id,
-            )
-            .await
-            {
+            let updated = case_fence
+                .run(openobserve_core::alerts::incidents::update_title(
+                    &org_id,
+                    &incident_id,
+                    &title,
+                    &user_id,
+                ))
+                .await;
+            match updated {
                 Ok(incident) => rca_fenced_response(&org_id, &user_id, &headers, incident).await,
-                Err(e) => {
-                    if e.to_string().contains("not found") {
-                        MetaHttpResponse::not_found("Incident not found")
-                    } else {
-                        MetaHttpResponse::internal_error(e)
-                    }
-                }
+                Err(e) => incident_update_error(e),
             }
         }
         UpdatePayload::Severity { severity } => {
-            match openobserve_core::alerts::incidents::update_severity(
-                &org_id,
-                &incident_id,
-                severity.as_str(),
-                &user_id,
-            )
-            .await
-            {
+            let updated = case_fence
+                .run(openobserve_core::alerts::incidents::update_severity(
+                    &org_id,
+                    &incident_id,
+                    severity.as_str(),
+                    &user_id,
+                ))
+                .await;
+            match updated {
                 Ok(incident) => {
                     let in_flight = incident
                         .rca
@@ -579,13 +688,7 @@ pub async fn update_incident(
                         analysis_in_flight: in_flight,
                     })
                 }
-                Err(e) => {
-                    if e.to_string().contains("not found") {
-                        MetaHttpResponse::not_found("Incident not found")
-                    } else {
-                        MetaHttpResponse::internal_error(e)
-                    }
-                }
+                Err(e) => incident_update_error(e),
             }
         }
         UpdatePayload::Assignee { assigned_to } => {
@@ -595,19 +698,17 @@ pub async fn update_incident(
             {
                 return MetaHttpResponse::bad_request("The assignee is not a member of this org");
             }
-            match openobserve_core::alerts::incidents::update_assignee(
-                &org_id,
-                &incident_id,
-                Some(assigned_to).filter(|a| !a.is_empty()),
-                &user_id,
-            )
-            .await
-            {
+            let updated = case_fence
+                .run(openobserve_core::alerts::incidents::update_assignee(
+                    &org_id,
+                    &incident_id,
+                    Some(assigned_to).filter(|a| !a.is_empty()),
+                    &user_id,
+                ))
+                .await;
+            match updated {
                 Ok(incident) => MetaHttpResponse::json(incident),
-                Err(e) if e.to_string().contains("not found") => {
-                    MetaHttpResponse::not_found("Incident not found")
-                }
-                Err(e) => MetaHttpResponse::internal_error(e),
+                Err(e) => incident_update_error(e),
             }
         }
         edit @ (UpdatePayload::OwnerTeam { .. }
@@ -623,7 +724,15 @@ pub async fn update_incident(
                     &headers,
                 ),
             };
-            update_v2_field(&org_id, &incident_id, &user_id, caller, edit).await
+            case_fence
+                .run(update_v2_field(
+                    &org_id,
+                    &incident_id,
+                    &user_id,
+                    caller,
+                    edit,
+                ))
+                .await
         }
         UpdatePayload::Status {
             status,
@@ -632,11 +741,29 @@ pub async fn update_incident(
             resolution_cause,
             resolution_note,
             customer_impact,
+            impact_start_at,
+            impact_end_at,
         } => {
+            let impact_window = match (impact_start_at, impact_end_at) {
+                (Some(Some(start)), end) => match impact_window(start, end.flatten()) {
+                    Ok(window) => Some(window),
+                    Err(e) => return MetaHttpResponse::bad_request(e),
+                },
+                (Some(None), _) => {
+                    return MetaHttpResponse::bad_request(
+                        "impact_start_at must be a time in microseconds",
+                    );
+                }
+                (None, Some(_)) => {
+                    return MetaHttpResponse::bad_request("impact_end_at requires impact_start_at");
+                }
+                (None, None) => None,
+            };
             let details = ResolutionDetails {
                 resolution_cause,
                 resolution_note,
                 customer_impact,
+                impact_window,
             };
             if let Some(response) = validate_resolution(status, &details) {
                 return response;
@@ -665,34 +792,32 @@ pub async fn update_incident(
             {
                 return crate::request::alerts::ack::error_response(e);
             }
-            let updated = if details.is_empty() {
-                openobserve_core::alerts::incidents::update_status(
-                    &org_id,
-                    &incident_id,
-                    status.as_str(),
-                    &user_id,
-                )
-                .await
-            } else {
-                openobserve_core::alerts::incidents::resolve_with_details(
-                    &org_id,
-                    &incident_id,
-                    &user_id,
-                    &details,
-                )
-                .await
-            };
+            let updated = case_fence
+                .run(async {
+                    if details.is_empty() {
+                        openobserve_core::alerts::incidents::update_status(
+                            &org_id,
+                            &incident_id,
+                            status.as_str(),
+                            &user_id,
+                        )
+                        .await
+                    } else {
+                        openobserve_core::alerts::incidents::resolve_with_details(
+                            &org_id,
+                            &incident_id,
+                            &user_id,
+                            &details,
+                        )
+                        .await
+                    }
+                })
+                .await;
             match updated {
                 Ok(incident) if status == IncidentStatus::Resolved => {
                     if let Some((verdict, reason)) = verdict
-                        && let Err(e) = openobserve_core::incidents::append_event(
-                            &org_id,
-                            &incident_id,
-                            config::meta::alerts::incidents::IncidentEvent::verdict(
-                                &user_id, verdict, reason,
-                            ),
-                        )
-                        .await
+                        && let Err(e) =
+                            record_case_verdict(&org_id, &incident, &user_id, verdict, reason).await
                     {
                         log::error!(
                             "[INCIDENTS] could not record the verdict of {incident_id}: {e}"
@@ -711,13 +836,7 @@ pub async fn update_incident(
                 {
                     MetaHttpResponse::conflict(e)
                 }
-                Err(e) => {
-                    if e.to_string().contains("not found") {
-                        MetaHttpResponse::not_found("Incident not found")
-                    } else {
-                        MetaHttpResponse::internal_error(e)
-                    }
-                }
+                Err(e) => incident_update_error(e),
             }
         }
     }
@@ -1299,8 +1418,54 @@ async fn update_v2_field(
     {
         Ok(Some(incident)) => MetaHttpResponse::json(incident),
         Ok(None) => MetaHttpResponse::not_found("Incident not found"),
-        Err(e) => MetaHttpResponse::internal_error(e),
+        Err(e) => case_changed_response(&e).unwrap_or_else(|| MetaHttpResponse::internal_error(e)),
     }
+}
+
+#[cfg(feature = "enterprise")]
+fn case_changed_response(error: &anyhow::Error) -> Option<Response> {
+    match error.downcast_ref::<infra::errors::Error>()? {
+        infra::errors::Error::OtherError(inner) if inner.is::<CaseChanged>() => {
+            Some(MetaHttpResponse::conflict(CaseChanged))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(feature = "enterprise")]
+fn incident_update_error(error: anyhow::Error) -> Response {
+    if let Some(response) = case_changed_response(&error) {
+        return response;
+    }
+    if error.to_string().contains("not found") {
+        MetaHttpResponse::not_found("Incident not found")
+    } else {
+        MetaHttpResponse::internal_error(error)
+    }
+}
+
+#[cfg(feature = "enterprise")]
+async fn record_case_verdict(
+    org_id: &str,
+    incident: &config::meta::alerts::incidents::Incident,
+    user_id: &str,
+    verdict: config::meta::alerts::incidents::CaseVerdict,
+    reason: String,
+) -> Result<(), anyhow::Error> {
+    if let Some(event) = infra::table::incident_events::append_verdict_once(
+        org_id,
+        &incident.id,
+        incident.resolved_at,
+        user_id,
+        verdict,
+        reason,
+    )
+    .await?
+    {
+        openobserve_core::incidents::send_incident_event_trigger(org_id, &incident.id, event)
+            .await?;
+    }
+    Ok(())
 }
 
 /// The checked edit; the error is the 400's message.
@@ -1337,7 +1502,8 @@ async fn v2_field_edit(
         UpdatePayload::ImpactWindow {
             impact_start_at,
             impact_end_at,
-        } => impact_window(impact_start_at, impact_end_at),
+        } => impact_window(impact_start_at, impact_end_at)
+            .map(|ImpactWindow { start, end }| FieldEdit::ImpactWindow { start, end }),
         UpdatePayload::CustomerImpact { customer_impact } => Ok(FieldEdit::CustomerImpact(
             customer_impact.as_str().to_string(),
         )),
@@ -1347,17 +1513,14 @@ async fn v2_field_edit(
 
 /// Start at or before the end; an open end means the impact still lasts.
 #[cfg(any(feature = "enterprise", test))]
-fn impact_window(
-    start: i64,
-    end: Option<i64>,
-) -> Result<infra::table::alert_incidents::FieldEdit, String> {
+fn impact_window(start: i64, end: Option<i64>) -> Result<ImpactWindow, String> {
     if start <= 0 {
         return Err("impact_start_at must be a time in microseconds".to_string());
     }
     if end.is_some_and(|end| end < start) {
         return Err("impact_start_at must not be after impact_end_at".to_string());
     }
-    Ok(infra::table::alert_incidents::FieldEdit::ImpactWindow { start, end })
+    Ok(ImpactWindow { start, end })
 }
 
 /// Requires the field to be present, while still accepting `null`.
@@ -1367,6 +1530,14 @@ where
     T: Deserialize<'de>,
 {
     Option::<T>::deserialize(deserializer)
+}
+
+/// Explicit null still opts in to window validation and the v2 gate.
+fn optional_impact_timestamp<'de, D>(deserializer: D) -> Result<Option<Option<i64>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    present_or_null(deserializer).map(Some)
 }
 
 #[cfg(feature = "enterprise")]
@@ -2875,6 +3046,7 @@ pub async fn trigger_incident_rca(_path: Path<(String, String)>) -> Response {
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = ListIncidentsResponse),
         (status = 403, description = "Enterprise feature", content_type = "application/json", body = ()),
+        (status = 409, description = "Incidents v2 is off", body = MetaHttpResponse),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"})),
@@ -2886,6 +3058,9 @@ pub async fn list_incidents(
     Query(query): Query<ListIncidentsQuery>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
+    if list_v2_refused(&query) {
+        return common::meta::incidents_v2::incidents_v2_off_response();
+    }
     if let Err(message) = list_page_query(&query, &user_email.user_id) {
         return MetaHttpResponse::bad_request(message);
     }
@@ -2894,6 +3069,7 @@ pub async fn list_incidents(
         counts_by_severity: SeverityCounts::default(),
         total: 0,
         next_cursor: None,
+        view_counts: None,
     })
 }
 
@@ -3301,12 +3477,60 @@ pub async fn resume_incident_rca_run(
     MetaHttpResponse::forbidden("Resuming an analysis is only available in enterprise")
 }
 
-/// The list's SQL filters from its query string; the error is the 400's message.
+fn list_v2_refused(query: &ListIncidentsQuery) -> bool {
+    use infra::table::alert_incidents::{ListSort, ListSortColumn};
+
+    !common::meta::incidents_v2::incidents_v2_enabled()
+        && (query.phase.is_some()
+            || query.ai_outcome.is_some()
+            || query.view_counts
+            || query
+                .sort
+                .as_deref()
+                .and_then(|sort| ListSort::parse(sort.trim()))
+                .is_some_and(|sort| {
+                    matches!(
+                        sort.column,
+                        ListSortColumn::UpdatedAt
+                            | ListSortColumn::ImpactStartAt
+                            | ListSortColumn::NeedsResponse
+                    )
+                }))
+}
+
+#[cfg(feature = "enterprise")]
+async fn list_caller_teams(
+    org: &str,
+    caller: &str,
+    query: &ListIncidentsQuery,
+    page_query: &mut infra::table::alert_incidents::ListPageQuery,
+) -> Result<Vec<String>, infra::errors::Error> {
+    let mine = page_query
+        .owner_team_ids
+        .as_mut()
+        .filter(|teams| teams.iter().any(|team| team == "mine"));
+    if mine.is_none() && !query.view_counts {
+        return Ok(Vec::new());
+    }
+    let caller_teams: Vec<_> = infra::table::oncall_teams::list_for_user(org, caller)
+        .await?
+        .into_iter()
+        .map(|team| team.id)
+        .collect();
+    if let Some(teams) = mine {
+        teams.retain(|team| team != "mine");
+        teams.extend(caller_teams.iter().cloned());
+    }
+    Ok(caller_teams)
+}
+
 fn list_page_query(
     query: &ListIncidentsQuery,
     caller: &str,
 ) -> Result<infra::table::alert_incidents::ListPageQuery, String> {
-    use infra::table::alert_incidents::{ListCursor, ListPageQuery, ListSort};
+    use infra::table::alert_incidents::{
+        ListAiOutcome, ListCursor, ListPageQuery, ListPhase, ListSort,
+    };
 
     let mut statuses = Vec::new();
     for status in comma_list(query.status.as_deref()) {
@@ -3326,11 +3550,17 @@ fn list_page_query(
     {
         return Err(format!("unknown severity `{bad}`"));
     }
-    let assigned_to = match query.assigned_to.as_deref().map(str::trim) {
-        None | Some("") => None,
-        Some("me") => Some(caller.to_string()),
-        Some(_) => return Err("assigned_to accepts only `me`".to_string()),
-    };
+    let phases = comma_list(query.phase.as_deref())
+        .into_iter()
+        .map(|phase| ListPhase::parse(&phase).ok_or_else(|| format!("unknown phase `{phase}`")))
+        .collect::<Result<_, _>>()?;
+    let ai_outcomes = comma_list(query.ai_outcome.as_deref())
+        .into_iter()
+        .map(|outcome| {
+            ListAiOutcome::parse(&outcome).ok_or_else(|| format!("unknown ai_outcome `{outcome}`"))
+        })
+        .collect::<Result<_, _>>()?;
+    let teams = comma_list(query.owner_team.as_deref());
     if let (Some(start), Some(end)) = (query.start_time, query.end_time)
         && start > end
     {
@@ -3353,13 +3583,10 @@ fn list_page_query(
     Ok(ListPageQuery {
         statuses,
         severities,
-        assigned_to,
-        owner_team_id: query
-            .owner_team
-            .as_deref()
-            .map(str::trim)
-            .filter(|team| !team.is_empty())
-            .map(str::to_string),
+        phases,
+        ai_outcomes,
+        assigned_to: list_assignees(query.assigned_to.as_deref(), caller)?,
+        owner_team_ids: (!teams.is_empty()).then_some(teams),
         start_time: query.start_time,
         end_time: query.end_time,
         sort,
@@ -3369,6 +3596,27 @@ fn list_page_query(
         limit: query.limit.clamp(1, MAX_LIST_LIMIT),
         ..Default::default()
     })
+}
+
+fn list_assignees(
+    raw: Option<&str>,
+    caller: &str,
+) -> Result<Vec<infra::table::alert_incidents::ListAssignee>, String> {
+    use infra::table::alert_incidents::ListAssignee;
+
+    let assignees = comma_list(raw);
+    if assignees.len() > 20 {
+        return Err("assigned_to accepts at most 20 values".to_string());
+    }
+    assignees
+        .into_iter()
+        .map(|assignee| match assignee.as_str() {
+            "me" => Ok(ListAssignee::User(caller.to_string())),
+            "none" => Ok(ListAssignee::Unassigned),
+            email if email.chars().count() <= 256 => Ok(ListAssignee::User(assignee)),
+            _ => Err("assigned_to accepts at most 256 characters per value".to_string()),
+        })
+        .collect()
 }
 
 fn comma_list(raw: Option<&str>) -> Vec<String> {
@@ -3489,6 +3737,220 @@ mod tests {
         serde_json::from_value(params).unwrap()
     }
 
+    async fn list_response(org: &str, user: &str, query: &str) -> Response {
+        use axum::{Router, body::Body, http::Request, routing::get};
+        use tower::ServiceExt;
+
+        Router::new()
+            .route("/api/v2/{org}/alerts/incidents", get(list_incidents))
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v2/{org}/alerts/incidents?{query}"))
+                    .header("user_id", user)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn gaps_b1_v2_list_parameters_return_conflict_while_disabled() {
+        let requests = async {
+            for query in [
+                "phase=open",
+                "ai_outcome=none",
+                "view_counts=true",
+                "sort=updated_at",
+                "sort=impact_start_at:asc",
+                "sort=needs_response",
+            ] {
+                let response = list_response("org", "ops@example.com", query).await;
+                assert_eq!(
+                    response.status(),
+                    axum::http::StatusCode::CONFLICT,
+                    "{query}"
+                );
+                let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(body["message"], "Incidents v2 is off on this deployment");
+            }
+        };
+        #[cfg(feature = "enterprise")]
+        o2_enterprise::enterprise::common::config::with_incidents_v2(false, requests).await;
+        #[cfg(not(feature = "enterprise"))]
+        requests.await;
+    }
+
+    #[cfg(feature = "enterprise")]
+    mod list_regressions {
+        use std::collections::BTreeSet;
+
+        use axum::http::StatusCode;
+        use infra::table::{alert_incidents, oncall_teams};
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+        use serde_json::{Value, json};
+
+        use super::{list_response, status_and_body};
+        use crate::request::security::tests::{grant, meta_store};
+
+        async fn postgres_org() -> Option<String> {
+            if config::get_config().common.meta_store != "postgres" {
+                eprintln!("skipped: set ZO_META_STORE=postgres for incident list DB tests");
+                return None;
+            }
+            meta_store().await;
+            Some(format!("list_{}", config::ider::uuid()))
+        }
+
+        async fn ids(org: &str, caller: &str, query: &str) -> BTreeSet<String> {
+            let (status, body) = status_and_body(list_response(org, caller, query).await).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            body["incidents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["id"].as_str().unwrap().to_owned())
+                .collect()
+        }
+
+        #[tokio::test]
+        async fn gaps_b1_list_matches_multiple_teams_and_expands_mine() {
+            let Some(org) = postgres_org().await else {
+                return;
+            };
+            let caller = format!("ops-{org}@example.com");
+            let other = format!("other-{org}@example.com");
+            grant(&caller, &[]);
+            grant(&other, &[]);
+            let mut teams = Vec::new();
+            let mut incidents = Vec::new();
+            for name in ["Edge", "Storage", "Database"] {
+                let team = oncall_teams::create(&org, name, "UTC", None).await.unwrap();
+                let row = alert_incidents::create(&org, "P2", json!({}), "AlertId", 1, None)
+                    .await
+                    .unwrap();
+                assert!(
+                    alert_incidents::set_owner_team_if_unset(&org, &row.id, &team.id)
+                        .await
+                        .unwrap()
+                );
+                teams.push(team.id);
+                incidents.push(row.id);
+            }
+            for team in &teams[..2] {
+                oncall_teams::add_member(team, &caller).await.unwrap();
+            }
+            with_incidents_v2(false, async {
+                assert_eq!(
+                    ids(
+                        &org,
+                        &caller,
+                        &format!("owner_team={},{}", teams[0], teams[2])
+                    )
+                    .await,
+                    BTreeSet::from([incidents[0].clone(), incidents[2].clone()])
+                );
+                assert_eq!(
+                    ids(&org, &caller, "owner_team=mine").await,
+                    BTreeSet::from([incidents[0].clone(), incidents[1].clone()])
+                );
+                assert!(ids(&org, &other, "owner_team=mine").await.is_empty());
+            })
+            .await;
+
+            let query = format!("owner_team={}&view_counts=true", teams[2]);
+            let (status, body) = with_incidents_v2(true, async {
+                status_and_body(list_response(&org, &caller, &query).await).await
+            })
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(body["total"], 1);
+            assert_eq!(
+                body["view_counts"],
+                json!({"needs_response": 3, "assigned_to_me": 0, "my_team": 2, "all": 3})
+            );
+        }
+
+        #[tokio::test]
+        async fn gaps_b1_list_matches_any_assignee_me_and_unassigned() {
+            let Some(org) = postgres_org().await else {
+                return;
+            };
+            let caller = format!("ops-{org}@example.com");
+            grant(&caller, &[]);
+            let mut incidents = Vec::new();
+            for assignee in [Some(caller.as_str()), Some("other@example.com"), None] {
+                let row = alert_incidents::create(&org, "P3", json!({}), "AlertId", 1, None)
+                    .await
+                    .unwrap();
+                alert_incidents::update_assigned_to(&org, &row.id, assignee)
+                    .await
+                    .unwrap();
+                incidents.push(row.id);
+            }
+            with_incidents_v2(false, async {
+                for (query, index) in [
+                    ("assigned_to=me", 0),
+                    ("assigned_to=%20other%40example.com%20", 1),
+                    ("assigned_to=none", 2),
+                ] {
+                    assert_eq!(
+                        ids(&org, &caller, query).await,
+                        BTreeSet::from([incidents[index].clone()])
+                    );
+                }
+                assert_eq!(
+                    ids(&org, &caller, "assigned_to=me,none,other%40example.com").await,
+                    incidents.into_iter().collect::<BTreeSet<_>>()
+                );
+            })
+            .await;
+        }
+
+        #[tokio::test]
+        async fn gaps_b1_list_omits_view_counts_when_rca_history_is_refused() {
+            let (status, body) = with_incidents_v2(true, async {
+                status_and_body(
+                    list_response(
+                        "org",
+                        "o2-sre-agent.org-org@openobserve.internal",
+                        "view_counts=true",
+                    )
+                    .await,
+                )
+                .await
+            })
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(body["incidents"], json!([]));
+            assert!(body.get("view_counts").is_none());
+        }
+
+        #[tokio::test]
+        async fn gaps_b1_list_rejects_unknown_values_and_invalid_sort_directions() {
+            with_incidents_v2(true, async {
+                let values = vec!["me"; 21].join(",");
+                let too_many_assignees = format!("assigned_to={values}");
+                let long_email = format!("assigned_to={}%40example.com", "a".repeat(257));
+                for query in [
+                    "phase=invalid",
+                    "ai_outcome=invalid",
+                    "sort=needs_response:desc",
+                    &too_many_assignees,
+                    &long_email,
+                ] {
+                    let (status, body): (_, Value) =
+                        status_and_body(list_response("org", "ops@example.com", query).await).await;
+                    assert_eq!(status, StatusCode::BAD_REQUEST, "{query}: {body}");
+                }
+            })
+            .await;
+        }
+    }
+
     #[test]
     fn test_list_incidents_query_defaults() {
         let query = list_query(serde_json::json!({}));
@@ -3516,15 +3978,14 @@ mod tests {
         let page = list_page_query(&query, "me@acme.io").unwrap();
         assert_eq!(page.statuses, ["open", "acknowledged", "resolved"]);
         assert_eq!(page.severities, ["P1", "P3"]);
-        assert_eq!(
-            page.assigned_to.as_deref(),
-            Some("me@acme.io"),
-            "`me` is the caller"
-        );
+        assert!(matches!(
+            page.assigned_to.as_slice(),
+            [infra::table::alert_incidents::ListAssignee::User(user)] if user == "me@acme.io"
+        ));
         assert_eq!((page.start_time, page.end_time), (Some(10), Some(20)));
         assert_eq!(page.sort.as_param(), "title:asc");
         assert_eq!((page.limit, page.offset), (200, 4));
-        assert_eq!(page.owner_team_id.as_deref(), Some("team-9"));
+        assert_eq!(page.owner_team_ids.unwrap(), ["team-9"]);
     }
 
     #[test]
@@ -3546,7 +4007,6 @@ mod tests {
         };
         refused(serde_json::json!({"status": "closed"}));
         refused(serde_json::json!({"severity": "P5"}));
-        refused(serde_json::json!({"assigned_to": "someone@acme.io"}));
         refused(serde_json::json!({"start_time": 2, "end_time": 1}));
         refused(serde_json::json!({"sort": "phase:desc"}));
         refused(serde_json::json!({"cursor": "garbage"}));
@@ -3576,6 +4036,7 @@ mod tests {
             counts_by_severity: [1, 0, 2, 0].into(),
             total: 0,
             next_cursor: None,
+            view_counts: None,
         };
         let json = serde_json::to_value(&response).unwrap();
         assert_eq!(
@@ -3583,6 +4044,7 @@ mod tests {
             serde_json::json!({"P1": 1, "P2": 0, "P3": 2, "P4": 0})
         );
         assert_eq!(json["next_cursor"], serde_json::Value::Null);
+        assert!(json.get("view_counts").is_none());
     }
 
     #[test]
@@ -3629,6 +4091,8 @@ mod tests {
             recovery_due_at: None,
             mitigated_at: None,
             impact_headline: None,
+            impact_source: None,
+            declared_from: None,
             cause_line: None,
             security_case: false,
         };
@@ -3638,6 +4102,7 @@ mod tests {
             counts_by_severity: SeverityCounts::default(),
             total: 1,
             next_cursor: None,
+            view_counts: None,
         };
         assert_eq!(response.incidents.len(), 1);
         assert_eq!(response.total, 1);
@@ -3689,6 +4154,8 @@ mod tests {
             resolution_cause: None,
             resolution_note: None,
             customer_impact: None,
+            impact_start_at: None,
+            impact_end_at: None,
         };
         let json = serde_json::to_string(&payload).unwrap();
         assert!(json.contains("acknowledged"));
@@ -3715,6 +4182,307 @@ mod tests {
                 ..
             } if note == "Upstream timeouts"
         ));
+    }
+
+    #[test]
+    fn gaps_a_g4_status_impact_fields_require_incidents_v2_and_a_person() {
+        use axum::http::StatusCode;
+
+        for field in ["impact_start_at", "impact_end_at"] {
+            for value in [serde_json::Value::Null, serde_json::json!(10)] {
+                let mut body = serde_json::json!({"status": "resolved"});
+                body[field] = value;
+                let request = payload(body).unwrap();
+                assert!(request.requires_human());
+                assert!(request.off_response(true).is_none());
+                assert_eq!(
+                    request.off_response(false).unwrap().status(),
+                    StatusCode::CONFLICT
+                );
+            }
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    mod patch_regressions {
+        use axum::{
+            Router,
+            body::{Body, to_bytes},
+            http::{Method, Request, StatusCode},
+            routing::patch,
+        };
+        use config::meta::alerts::incidents::{IncidentEvent, IncidentEventType};
+        use infra::table::{alert_incidents, entity::alert_incidents::Model, incident_events};
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+        use serde_json::{Value, json};
+        use tower::ServiceExt;
+
+        use super::*;
+
+        struct Fixture {
+            org: String,
+            id: String,
+            actor: String,
+        }
+
+        impl Fixture {
+            async fn new() -> Self {
+                use crate::request::security::tests::{grant, meta_store};
+
+                meta_store().await;
+                let org = format!("patch_{}", config::ider::uuid());
+                let actor = format!("ops-{org}@example.com");
+                grant(&actor, &[]);
+                let incident = alert_incidents::create(
+                    &org,
+                    "P2",
+                    json!({}),
+                    "AlertId",
+                    1,
+                    Some("Original title".to_owned()),
+                )
+                .await
+                .unwrap();
+                Self {
+                    org,
+                    id: incident.id,
+                    actor,
+                }
+            }
+
+            async fn patch(&self, body: Value) -> Response {
+                self.patch_raw(&body.to_string()).await
+            }
+
+            async fn patch_raw(&self, body: &str) -> Response {
+                let request = Request::builder()
+                    .method(Method::PATCH)
+                    .uri(format!(
+                        "/api/v2/{}/alerts/incidents/{}/update",
+                        self.org, self.id
+                    ))
+                    .header("user_id", self.actor.as_str())
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_owned()))
+                    .unwrap();
+                Router::new()
+                    .route(
+                        "/api/v2/{org}/alerts/incidents/{incident}/update",
+                        patch(update_incident),
+                    )
+                    .oneshot(request)
+                    .await
+                    .unwrap()
+            }
+
+            async fn row(&self) -> Model {
+                alert_incidents::get_rw(&self.org, &self.id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+            }
+
+            async fn events(&self) -> Vec<IncidentEvent> {
+                incident_events::get_rw(&self.org, &self.id).await.unwrap()
+            }
+        }
+
+        async fn assert_case_promotion_rejected(body: Value) {
+            let fixture = Fixture::new().await;
+            let before = fixture.row().await;
+            let events = fixture.events().await;
+            assert!(!before.security_case);
+            let barriers = infra::race::Barriers::new();
+            barriers.arm("incident_patch.after_case_guard", 2);
+            barriers.arm("incident_patch.before_write", 2);
+            let request = barriers.run(fixture.patch(body));
+            let promote = async {
+                barriers.wait("incident_patch.after_case_guard").await;
+                alert_incidents::mark_security_case(&fixture.org, &fixture.id)
+                    .await
+                    .unwrap();
+                let promoted = fixture.row().await;
+                barriers.wait("incident_patch.before_write").await;
+                promoted
+            };
+            let (response, promoted) = tokio::join!(request, promote);
+            barriers.assert_all_met();
+            assert_eq!(response.status(), StatusCode::CONFLICT);
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            let body: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(
+                body["message"],
+                "The incident became a security case; reload it and try again"
+            );
+            assert!(promoted.security_case);
+            assert_eq!(fixture.row().await, promoted);
+            assert_eq!(json!(fixture.events().await), json!(events));
+        }
+
+        #[tokio::test]
+        async fn gaps_a_g2_title_patch_rejects_promotion_after_the_guard() {
+            assert_case_promotion_rejected(json!({"title": "Replacement title"})).await;
+        }
+
+        #[tokio::test]
+        async fn gaps_a_g2_resolve_patch_rejects_promotion_after_the_guard() {
+            assert_case_promotion_rejected(json!({"status": "resolved"})).await;
+        }
+
+        #[tokio::test]
+        async fn gaps_a_g4_resolve_patch_writes_the_window_and_status_once() {
+            let fixture = Fixture::new().await;
+            let body = json!({"status": "resolved", "impact_start_at": 10, "impact_end_at": 20});
+            let workflows = infra::race::Barriers::new();
+            workflows.arm("incident_fields.before_edit_workflows", 1);
+            let patches = with_incidents_v2(true, async {
+                assert_eq!(fixture.patch(body.clone()).await.status(), StatusCode::OK);
+                let resolved = fixture.row().await;
+                assert_eq!(resolved.status, "resolved");
+                assert_eq!(
+                    (resolved.impact_start_at, resolved.impact_end_at),
+                    (Some(10), Some(20))
+                );
+                let events = fixture.events().await;
+                let impact_events: Vec<_> = events
+                    .iter()
+                    .filter_map(|event| match &event.event_type {
+                        IncidentEventType::ImpactWindowChanged {
+                            from_start,
+                            from_end,
+                            to_start,
+                            to_end,
+                            ..
+                        } => Some((*from_start, *from_end, *to_start, *to_end)),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(impact_events, vec![(Some(1), None, Some(10), Some(20))]);
+                assert_eq!(
+                    events
+                        .iter()
+                        .filter(|event| matches!(
+                            event.event_type,
+                            IncidentEventType::Resolved { .. }
+                        ))
+                        .count(),
+                    1
+                );
+                assert_eq!(fixture.patch(body).await.status(), StatusCode::OK);
+                assert_eq!(fixture.row().await, resolved);
+                assert_eq!(json!(fixture.events().await), json!(events));
+            });
+            workflows.run(patches).await;
+            assert_eq!(
+                workflows.arrived("incident_fields.before_edit_workflows"),
+                1
+            );
+        }
+
+        #[tokio::test]
+        async fn gaps_a_g4_resolve_conflict_leaves_the_window_and_events_unchanged() {
+            let fixture = Fixture::new().await;
+            with_incidents_v2(true, async {
+                assert_eq!(
+                    fixture
+                        .patch(json!({
+                            "status": "resolved", "impact_start_at": 10, "impact_end_at": 20,
+                        }))
+                        .await
+                        .status(),
+                    StatusCode::OK
+                );
+                let before = fixture.row().await;
+                assert_eq!(before.status, "resolved");
+                assert_eq!(
+                    (before.impact_start_at, before.impact_end_at),
+                    (Some(10), Some(20))
+                );
+                let events = fixture.events().await;
+                let response = fixture
+                    .patch(json!({
+                        "status": "resolved", "impact_start_at": 11, "impact_end_at": 22,
+                    }))
+                    .await;
+                assert_eq!(response.status(), StatusCode::CONFLICT);
+                assert_eq!(fixture.row().await, before);
+                assert_eq!(json!(fixture.events().await), json!(events));
+            })
+            .await;
+        }
+
+        #[tokio::test]
+        async fn gaps_a_g4_status_patch_rejects_invalid_impact_windows() {
+            let fixture = Fixture::new().await;
+            let before = fixture.row().await;
+            let events = fixture.events().await;
+            with_incidents_v2(true, async {
+                for body in [
+                    r#"{"status":"open","impact_start_at":10}"#,
+                    r#"{"status":"resolved","impact_end_at":20}"#,
+                    r#"{"status":"resolved","impact_start_at":0}"#,
+                    r#"{"status":"resolved","impact_start_at":20,"impact_end_at":10}"#,
+                    r#"{"status":"resolved","impact_start_at":null}"#,
+                    r#"{"status":"resolved","impact_end_at":null}"#,
+                ] {
+                    assert_eq!(
+                        fixture.patch_raw(body).await.status(),
+                        StatusCode::BAD_REQUEST,
+                        "{body}"
+                    );
+                }
+            })
+            .await;
+            assert_eq!(fixture.row().await, before);
+            assert_eq!(json!(fixture.events().await), json!(events));
+        }
+
+        #[tokio::test]
+        async fn gaps_a_g4_identical_case_resolve_retry_records_one_verdict() {
+            let fixture = Fixture::new().await;
+            crate::request::security::tests::grant(&fixture.actor, &["PUT"]);
+            alert_incidents::mark_security_case(&fixture.org, &fixture.id)
+                .await
+                .unwrap();
+            with_incidents_v2(true, async {
+                let body = json!({
+                    "status": "resolved", "impact_start_at": 10, "impact_end_at": null,
+                    "verdict": "benign", "reason": "Planned activity",
+                });
+                assert_eq!(fixture.patch(body.clone()).await.status(), StatusCode::OK);
+                let events = fixture.events().await;
+                assert_eq!(
+                    events
+                        .iter()
+                        .filter(|event| matches!(
+                            event.event_type,
+                            IncidentEventType::Verdict { .. }
+                        ))
+                        .count(),
+                    1
+                );
+                assert_eq!(fixture.patch(body.clone()).await.status(), StatusCode::OK);
+                assert_eq!(json!(fixture.events().await), json!(events));
+
+                let mut distinct = body.clone();
+                distinct["reason"] = json!("Confirmed maintenance");
+                assert_eq!(fixture.patch(distinct).await.status(), StatusCode::OK);
+                let events = fixture.events().await;
+                assert_eq!(
+                    events
+                        .iter()
+                        .filter(|event| matches!(
+                            event.event_type,
+                            IncidentEventType::Verdict { .. }
+                        ))
+                        .count(),
+                    2
+                );
+                assert_eq!(fixture.patch(body).await.status(), StatusCode::OK);
+                assert_eq!(json!(fixture.events().await), json!(events));
+            })
+            .await;
+        }
     }
 
     #[tokio::test]
@@ -4075,6 +4843,8 @@ mod tests {
             recovery_due_at: None,
             mitigated_at: None,
             impact_headline: None,
+            impact_source: None,
+            declared_from: None,
             cause_line: None,
             security_case: false,
         };

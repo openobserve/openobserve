@@ -30,6 +30,7 @@ pub mod page_team;
 pub mod recovery;
 #[cfg(feature = "enterprise")]
 mod relapse_repage;
+pub mod reviews;
 mod v2_fields;
 
 use std::{
@@ -257,6 +258,7 @@ pub(crate) enum FenceStep {
     OncallRecovery,
     StatusEvent,
     Analysis,
+    ReviewDraft,
     StatusPublish,
 }
 
@@ -269,6 +271,7 @@ impl FenceStep {
             Self::OncallRecovery => "recovering on-call",
             Self::StatusEvent => "recording the status event",
             Self::Analysis => "stopping or starting the analysis",
+            Self::ReviewDraft => "creating the review draft",
             Self::StatusPublish => "publishing the status",
         }
     }
@@ -5647,7 +5650,9 @@ pub async fn get_incident_with_alerts(
     incident_id: &str,
     user_id: &str,
 ) -> Result<Option<IncidentWithAlerts>, anyhow::Error> {
+    let db = infra::db::get_orm_client_ro().await;
     let mut found = incident_with_alerts(
+        db,
         org_id,
         incident_id,
         true,
@@ -5657,6 +5662,7 @@ pub async fn get_incident_with_alerts(
     )
     .await?;
     if let Some(found) = found.as_mut() {
+        add_declared_sources(db, org_id, std::slice::from_mut(&mut found.incident)).await?;
         crate::service_identity::display_feed::ensure(org_id).await;
         let identities = crate::service_identity::display_feed::identities(org_id).await;
         crate::service_identity::display_feed::decorate_incident(
@@ -5673,7 +5679,14 @@ pub async fn get_incident_with_triggers(
     org_id: &str,
     incident_id: &str,
 ) -> Result<Option<IncidentWithAlerts>, anyhow::Error> {
-    incident_with_alerts(org_id, incident_id, false, |_, _| std::future::ready(true)).await
+    incident_with_alerts(
+        infra::db::get_orm_client_ro().await,
+        org_id,
+        incident_id,
+        false,
+        |_, _| std::future::ready(true),
+    )
+    .await
 }
 
 /// Whether `user_id` may GET the alert, checked as the `GET /v2/{org}/alerts/{id}` route checks it.
@@ -5724,6 +5737,7 @@ where
 }
 
 async fn incident_with_alerts<F>(
+    db: &sea_orm::DatabaseConnection,
     org_id: &str,
     incident_id: &str,
     with_rca_runs: bool,
@@ -5732,12 +5746,13 @@ async fn incident_with_alerts<F>(
 where
     F: Future<Output = bool>,
 {
-    let incident = match infra::table::alert_incidents::get(org_id, incident_id).await? {
+    let incident = match infra::table::alert_incidents::get_with(db, org_id, incident_id).await? {
         Some(i) => i,
         None => return Ok(None),
     };
 
-    let incident_alerts = infra::table::alert_incidents::get_incident_alerts(incident_id).await?;
+    let incident_alerts =
+        infra::table::alert_incidents::get_incident_alerts_with(db, incident_id).await?;
 
     // Store org_id before moving incident
     let incident_org_id = incident.org_id.clone();
@@ -5757,7 +5772,7 @@ where
 
     // Convert to config types
     let security_case = incident.security_case;
-    let mut incident_data = model_to_incident(incident).await?;
+    let mut incident_data = model_to_incident_with(db, incident).await?;
     if let Some(rca) = rca {
         incident_data.rca = rca;
     }
@@ -5847,64 +5862,45 @@ where
         }
     }
 
-    // Get unique alert names from triggers
-    let unique_alert_names: std::collections::HashSet<String> = incident_alerts
-        .iter()
-        .map(|a| a.alert_name.clone())
-        .collect();
-
-    // Fetch full alert details for each unique alert name
+    let mut seen_alert_ids = std::collections::HashSet::new();
     let mut alerts = Vec::new();
     let mut composite_alerts = Vec::new();
-    for alert_name in unique_alert_names {
-        // We need to fetch by name, but we don't have stream_type and stream_name
-        // We'll need to get these from the alert record itself
-        // For now, let's try to get the alert by ID from the first matching trigger
-        if let Some(trigger) = incident_alerts.iter().find(|a| a.alert_name == alert_name) {
-            // Parse alert_id as Ksuid
-            if let Ok(alert_ksuid) = trigger.alert_id.parse() {
-                match super::alert::get_by_id(
-                    infra::db::get_orm_client_ro().await,
-                    &incident_org_id,
-                    alert_ksuid,
-                )
-                .await
-                {
-                    Ok((folder, alert)) => {
-                        alerts.push((trigger.alert_id.clone(), folder.folder_id, alert))
+    for trigger in &incident_alerts {
+        if !seen_alert_ids.insert(trigger.alert_id.as_str()) {
+            continue;
+        }
+        let Ok(alert_ksuid) = trigger.alert_id.parse() else {
+            continue;
+        };
+        match super::alert::get_by_id(db, &incident_org_id, alert_ksuid).await {
+            Ok((folder, alert)) => alerts.push((trigger.alert_id.clone(), folder.folder_id, alert)),
+            Err(e) => {
+                // A composite has no `alerts` row, so fall back to the composite graph (§9.6).
+                match super::composite::get_composite(&incident_org_id, &trigger.alert_id).await {
+                    Ok(Some(composite)) => {
+                        composite_alerts.push(CompositeAlertSummary {
+                            id: composite.definition.id,
+                            name: composite.definition.name,
+                            alert_type: "composite".to_string(),
+                            enabled: composite.definition.enabled,
+                            folder_id: composite.definition.folder_id,
+                        });
                     }
-                    Err(e) => {
-                        // Not an ordinary alert — a composite has no `alerts`
-                        // row, so fall back to the composite graph (§9.6).
-                        match super::composite::get_composite(&incident_org_id, &trigger.alert_id)
-                            .await
-                        {
-                            Ok(Some(composite)) => {
-                                composite_alerts.push(CompositeAlertSummary {
-                                    id: composite.definition.id,
-                                    name: composite.definition.name,
-                                    alert_type: "composite".to_string(),
-                                    enabled: composite.definition.enabled,
-                                    folder_id: composite.definition.folder_id,
-                                });
-                            }
-                            Ok(None) => {
-                                log::warn!(
-                                    "Failed to fetch alert details for {}/{}: {}",
-                                    incident_org_id,
-                                    trigger.alert_id,
-                                    e
-                                );
-                            }
-                            Err(composite_error) => {
-                                log::warn!(
-                                    "Failed to fetch composite details for {}/{}: {}",
-                                    incident_org_id,
-                                    trigger.alert_id,
-                                    composite_error
-                                );
-                            }
-                        }
+                    Ok(None) => {
+                        log::warn!(
+                            "Failed to fetch alert details for {}/{}: {}",
+                            incident_org_id,
+                            trigger.alert_id,
+                            e
+                        );
+                    }
+                    Err(composite_error) => {
+                        log::warn!(
+                            "Failed to fetch composite details for {}/{}: {}",
+                            incident_org_id,
+                            trigger.alert_id,
+                            composite_error
+                        );
                     }
                 }
             }
@@ -5979,6 +5975,7 @@ pub async fn list_incidents_page(
         .then_some(&keep as &infra::table::alert_incidents::ListKeep<'_>);
     let mut page = infra::table::alert_incidents::list_page(org_id, query, keep).await?;
     let mut incidents = incidents_with_counts(std::mem::take(&mut page.rows)).await?;
+    add_declared_sources(infra::db::get_orm_client_ro().await, org_id, &mut incidents).await?;
 
     crate::service_identity::display_feed::ensure(org_id).await;
     let identities = crate::service_identity::display_feed::identities(org_id).await;
@@ -5986,6 +5983,19 @@ pub async fn list_incidents_page(
         crate::service_identity::display_feed::decorate_incident(org_id, incident, &identities);
     }
     Ok((incidents, page))
+}
+
+async fn add_declared_sources(
+    db: &sea_orm::DatabaseConnection,
+    org_id: &str,
+    incidents: &mut [Incident],
+) -> Result<(), sea_orm::DbErr> {
+    let ids: Vec<_> = incidents.iter().map(|row| row.id.as_str()).collect();
+    let mut kinds = infra::table::incident_contexts::declared_kinds(db, org_id, &ids).await?;
+    for incident in incidents {
+        incident.declared_from = kinds.remove(&incident.id);
+    }
+    Ok(())
 }
 
 /// The trimmed `service` and lower-cased `q`; a blank one filters nothing.
@@ -7193,11 +7203,19 @@ where
 async fn model_to_incident(
     db_model: infra::table::entity::alert_incidents::Model,
 ) -> Result<Incident, anyhow::Error> {
+    model_to_incident_with(infra::db::get_orm_client_ro().await, db_model).await
+}
+
+async fn model_to_incident_with(
+    db: &sea_orm::DatabaseConnection,
+    db_model: infra::table::entity::alert_incidents::Model,
+) -> Result<Incident, anyhow::Error> {
     // Load topology context (including RCA analysis) from database
-    let topology = infra::table::alert_incidents::get_topology(&db_model.org_id, &db_model.id)
-        .await
-        .ok()
-        .flatten();
+    let topology =
+        infra::table::alert_incidents::get_topology_with(db, &db_model.org_id, &db_model.id)
+            .await
+            .ok()
+            .flatten();
 
     Ok(model_to_incident_with_topology(db_model, topology))
 }
@@ -7302,6 +7320,8 @@ fn model_to_incident_with_topology(
         recovery_due_at: db_model.recovery_due_at,
         mitigated_at: db_model.mitigated_at,
         impact_headline: db_model.impact_headline,
+        impact_source: db_model.impact_source,
+        declared_from: None,
         cause_line: db_model.cause_line,
         security_case: db_model.security_case,
     }
@@ -7333,13 +7353,17 @@ async fn record_muted_auto_resolve<C: sea_orm::ConnectionTrait + sea_orm::Transa
     Ok(())
 }
 
+pub(super) fn can_claim_lead(acker: &crate::alerts::ack::Caller) -> bool {
+    !acker.ai && !acker.email.is_empty() && !acker.email.eq_ignore_ascii_case(SYSTEM_USER_EMAIL)
+}
+
 pub async fn ensure_lead(
     org_id: &str,
     incident_id: &str,
     acker: &crate::alerts::ack::Caller,
     source: infra::table::alert_incidents::LeadAck<'_>,
 ) -> Result<bool, anyhow::Error> {
-    if acker.ai || acker.email.is_empty() || acker.email.eq_ignore_ascii_case(SYSTEM_USER_EMAIL) {
+    if !can_claim_lead(acker) {
         return Ok(false);
     }
     let Some(edited) = infra::table::alert_incidents::ensure_lead_for_human(
@@ -7510,16 +7534,26 @@ async fn through_the_one_ack(
         incident_id: incident_id.to_string(),
     };
     let source = config::meta::alerts::ack::AckSource::Incident;
-    let done = if status == "acknowledged" {
-        ack::acknowledge(&problem, user_id, source)
-            .await
-            .map(|_| ())
-    } else {
-        ack::unack(&problem, user_id, source).await.map(|_| ())
-    };
+    let done =
+        infra::table::alert_incidents::CaseFence::run_ack_effects(org_id, incident_id, async {
+            if status == "acknowledged" {
+                ack::acknowledge(&problem, user_id, source)
+                    .await
+                    .map(|_| ())
+            } else {
+                ack::unack(&problem, user_id, source).await.map(|_| ())
+            }
+        })
+        .await;
     match done {
         // A resolved incident has nothing to acknowledge; the answer is the incident as it stands.
-        Ok(()) | Err(AckError::Conflict(_)) => {}
+        Ok(()) => {}
+        Err(AckError::Conflict(_)) => {
+            infra::table::alert_incidents::CaseFence::check_current(org_id, incident_id).await?;
+        }
+        Err(AckError::CaseChanged(changed)) => {
+            return Err(infra::errors::Error::OtherError(changed.into()).into());
+        }
         Err(AckError::NotFound) => anyhow::bail!("Incident not found"),
         Err(e) => anyhow::bail!("could not change the ack of {incident_id}: {e:?}"),
     }
@@ -7582,7 +7616,7 @@ async fn change_status_in(
     let again = status == "resolved" && before.as_ref().is_some_and(|m| m.status == "resolved");
     let by = resolver_of(user_id);
     let (updated, reopened) = if let Some(details) = resolution {
-        let row = infra::table::alert_incidents::update_resolution_with(
+        let edited = infra::table::alert_incidents::update_resolution_with_event(
             infra::db::get_orm_client_rw().await,
             org_id,
             incident_id,
@@ -7590,10 +7624,15 @@ async fn change_status_in(
             details,
         )
         .await?;
-        (row, None)
+        v2_fields::dispatch_edit_event(org_id, incident_id, edited.event).await;
+        (edited.row, None)
     } else {
         match before {
-            Some(m) if again => (m, None),
+            Some(m) if again => {
+                infra::table::alert_incidents::CaseFence::check_current(org_id, incident_id)
+                    .await?;
+                (m, None)
+            }
             _ if status == "open" => {
                 infra::table::alert_incidents::reopen_by(org_id, incident_id, user_id).await?
             }
@@ -7643,7 +7682,16 @@ async fn finish_status_change(
     let episode = infra::table::alert_incidents::Episode::of(&updated);
     let mut repairs = Repairs::default();
     if status == "resolved" {
-        repairs = resolve_follow_ups(org_id, incident_id, user_id, muted, &episode, fence).await?;
+        repairs = resolve_follow_ups(
+            org_id,
+            incident_id,
+            user_id,
+            muted,
+            &episode,
+            updated.resolved_by.as_deref(),
+            fence,
+        )
+        .await?;
     } else if let Some(event) = reopened {
         reopen_follow_ups(org_id, incident_id, event, muted, fence).await;
     }
@@ -7668,6 +7716,7 @@ async fn resolve_follow_ups(
     user_id: &str,
     muted: bool,
     episode: &infra::table::alert_incidents::Episode,
+    resolved_by: Option<&str>,
     fence: &dyn TurnFence,
 ) -> Result<Repairs, anyhow::Error> {
     // Every resolution path lands here, so closing the record once covers all of them.
@@ -7711,6 +7760,22 @@ async fn resolve_follow_ups(
             "[INCIDENTS::RCA] Could not stop the paused run of {org_id}/{incident_id}: {e}"
         );
         repairs.failed.push("analysis stop");
+    }
+    if common::meta::incidents_v2::incidents_v2_enabled() {
+        let principal = resolved_by.filter(|by| {
+            !by.is_empty()
+                && !by.eq_ignore_ascii_case(SYSTEM_USER_EMAIL)
+                && *by != infra::table::alert_incidents::SYSTEM_RESOLVER
+                && !crate::organization::is_system_service_account(by)
+        });
+        let reviewed = turn_held(fence, FenceStep::ReviewDraft).await
+            && reviews::on_resolve(org_id, incident_id, principal, episode)
+                .await
+                .inspect_err(|e| log::error!("[Incidents] Failed to create review draft: {e}"))
+                .is_ok();
+        if !reviewed {
+            repairs.failed.push("review draft");
+        }
     }
     Ok(repairs)
 }
@@ -12790,6 +12855,183 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn gaps_b1_service_and_text_search_page_through_each_new_sort() {
+        use std::collections::HashSet;
+
+        use infra::{
+            db::get_orm_client_rw,
+            table::{
+                alert_incidents::{self, ListCursor, ListPageQuery, ListSort},
+                entity::alert_incidents::ActiveModel,
+            },
+        };
+        use sea_orm::{ActiveModelTrait, Set};
+        use serde_json::json;
+
+        if config::get_config().common.meta_store != "postgres"
+            || !declare::tests::initialize_meta_store().await
+        {
+            return;
+        }
+        let org = config::ider::generate();
+        let db = get_orm_client_rw().await;
+        let mut expected = HashSet::new();
+        for index in 0..9 {
+            let service = if index == 7 { "edge" } else { "checkout" };
+            let title = if index == 8 { "Latency" } else { "Pool errors" };
+            let row = alert_incidents::create(
+                &org,
+                if index < 5 { "P1" } else { "P2" },
+                json!({"service": service}),
+                "AlertId",
+                10 * (index / 2 + 1),
+                Some(title.to_owned()),
+            )
+            .await
+            .unwrap();
+            if index < 7 {
+                expected.insert(row.id.clone());
+            }
+            let mut edit: ActiveModel = row.into();
+            edit.updated_at = Set(index / 2 + 1);
+            edit.impact_start_at = Set((index % 2 == 0).then_some(10 * (index / 2 + 1)));
+            if index == 3 || index == 4 {
+                edit.assigned_to = Set(Some("ops@example.com".to_owned()));
+            }
+            if index == 5 || index == 6 {
+                edit.status = Set("resolved".to_owned());
+            }
+            edit.update(db).await.unwrap();
+        }
+
+        for sort in ["updated_at", "impact_start_at", "needs_response"] {
+            let mut query = ListPageQuery {
+                sort: ListSort::parse(sort).unwrap(),
+                limit: 2,
+                ..Default::default()
+            };
+            let mut seen = HashSet::new();
+            for page_index in 0..4 {
+                let (rows, page) =
+                    list_incidents_page(&org, &query, Some("checkout"), Some("pool"))
+                        .await
+                        .unwrap();
+                assert_eq!(page.total, 7, "{sort}");
+                assert_eq!(rows.len(), if page_index < 3 { 2 } else { 1 }, "{sort}");
+                for row in rows {
+                    assert!(seen.insert(row.id), "{sort} repeated an incident");
+                }
+                query.after = page
+                    .next
+                    .map(|cursor| ListCursor::decode(&cursor.encode()).unwrap());
+                assert_eq!(query.after.is_some(), page_index < 3, "{sort}");
+            }
+            assert_eq!(seen, expected, "{sort}");
+        }
+    }
+
+    #[tokio::test]
+    async fn gaps_b1_list_and_detail_expose_only_the_live_declared_kind_and_impact_source() {
+        use config::meta::alerts::incidents::ContextKind;
+        use infra::{
+            db::get_orm_client_rw,
+            table::{
+                alert_incidents::{self, ImpactSource},
+                entity::incident_contexts::Model as ContextRow,
+                incident_contexts,
+            },
+        };
+        use sea_orm::TransactionTrait;
+        use serde_json::json;
+
+        if config::get_config().common.meta_store != "postgres"
+            || !declare::tests::initialize_meta_store().await
+        {
+            return;
+        }
+        let org = config::ider::generate();
+        let caller = "ops@example.com";
+        let declared = alert_incidents::create(&org, "P2", json!({}), "AlertId", 1, None)
+            .await
+            .unwrap();
+        let other = alert_incidents::create(&org, "P2", json!({}), "AlertId", 2, None)
+            .await
+            .unwrap();
+        let txn = get_orm_client_rw().await.begin().await.unwrap();
+        for (incident, role, kind, deleted_at) in [
+            (&declared.id, "declared", "traces", Some(2)),
+            (&declared.id, "declared", "panel", None),
+            (&other.id, "declared", "metrics", Some(2)),
+            (&other.id, "added", "logs", None),
+        ] {
+            assert!(
+                incident_contexts::insert_in(
+                    &txn,
+                    ContextRow {
+                        id: config::ider::generate(),
+                        org_id: org.clone(),
+                        incident_id: incident.clone(),
+                        role: role.to_owned(),
+                        kind: kind.to_owned(),
+                        title: "Private context title".to_owned(),
+                        note: None,
+                        target: json!({"sql": "SELECT private_column"}).to_string(),
+                        origin: "{}".to_owned(),
+                        start_at: 1,
+                        end_at: 2,
+                        result_summary: None,
+                        bytes: 0,
+                        client_key: None,
+                        created_by: caller.to_owned(),
+                        deleted_at,
+                        created_at: 1,
+                        updated_at: 1,
+                    },
+                )
+                .await
+                .unwrap()
+            );
+        }
+        txn.commit().await.unwrap();
+        assert!(
+            alert_incidents::set_impact_snapshot(
+                &org,
+                &declared.id,
+                "Checkout unavailable",
+                ImpactSource::Slo,
+            )
+            .await
+            .unwrap()
+        );
+
+        let query = infra::table::alert_incidents::ListPageQuery {
+            limit: 20,
+            ..Default::default()
+        };
+        let (rows, _) = list_incidents_page(&org, &query, None, None).await.unwrap();
+        let row = rows.iter().find(|row| row.id == declared.id).unwrap();
+        assert_eq!(row.declared_from, Some(ContextKind::Panel));
+        let wire = serde_json::to_value(row).unwrap();
+        assert_eq!(wire["declared_from"], "panel");
+        assert_eq!(wire["impact_source"], "slo");
+        assert_eq!(wire["impact_headline"], "Checkout unavailable");
+        let serialized = wire.to_string();
+        assert!(!serialized.contains("Private context title"));
+        assert!(!serialized.contains("private_column"));
+        let row = rows.iter().find(|row| row.id == other.id).unwrap();
+        let wire = serde_json::to_value(row).unwrap();
+        assert!(wire.get("declared_from").is_none());
+        assert!(wire.get("impact_source").is_none());
+
+        let detail = get_incident_with_alerts(&org, &declared.id, caller)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(detail.incident.declared_from, Some(ContextKind::Panel));
+        assert_eq!(detail.incident.impact_source.as_deref(), Some("slo"));
+    }
+
     #[test]
     fn a_muted_firing_escalates_nothing_and_the_unmuting_firing_does() {
         use config::meta::alerts::{incidents::IncidentSeverity, level::AlertLevel};
@@ -14490,6 +14732,118 @@ mod tests {
         assert_eq!(names, ["allowed"]);
         let ids: Vec<_> = composites.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, ["c_allowed"]);
+    }
+
+    #[tokio::test]
+    async fn gaps_a_g3_incident_details_keep_both_alerts_with_the_same_name() {
+        use config::meta::folder::FolderType;
+        use infra::table::entity::{alert_incident_alerts, alerts as alert_rows, folders};
+        use sea_orm::{ActiveModelTrait, ConnectionTrait, Schema, Set};
+
+        let name = "checkout_errors";
+        let runbooks = [
+            "https://example.com/runbooks/checkout-east",
+            "https://example.com/runbooks/checkout-west",
+        ];
+        let alert_ids = ["000000000000000000000000001", "000000000000000000000000002"];
+        for db in mitigations::tests::backends("incident_alert_ids").await {
+            let backend = db.get_database_backend();
+            let schema = Schema::new(backend);
+            for table in [
+                schema.create_table_from_entity(folders::Entity),
+                schema.create_table_from_entity(alert_rows::Entity),
+            ] {
+                db.execute(backend.build(&table)).await.unwrap();
+            }
+            let row = store_correlation_incident(&db, "same-name", 1, serde_json::json!({})).await;
+            for ((folder_id, id), runbook_url) in
+                ["east", "west"].into_iter().zip(alert_ids).zip(runbooks)
+            {
+                let folder_pk = config::ider::uuid();
+                folders::ActiveModel {
+                    id: Set(folder_pk.clone()),
+                    org: Set(row.org_id.clone()),
+                    folder_id: Set(folder_id.to_owned()),
+                    name: Set(folder_id.to_owned()),
+                    r#type: Set(FolderType::Alerts as i16),
+                    ..Default::default()
+                }
+                .insert(&db)
+                .await
+                .unwrap();
+                alert_rows::ActiveModel {
+                    id: Set(id.to_owned()),
+                    org: Set(row.org_id.clone()),
+                    folder_id: Set(folder_pk),
+                    name: Set(name.to_owned()),
+                    stream_type: Set("logs".to_owned()),
+                    stream_name: Set("checkout".to_owned()),
+                    runbook_url: Set(Some(runbook_url.to_owned())),
+                    is_real_time: Set(false),
+                    destinations: Set(serde_json::json!([])),
+                    row_template_type: Set(0),
+                    enabled: Set(true),
+                    tz_offset: Set(0),
+                    query_type: Set(0),
+                    trigger_threshold_operator: Set(">".to_owned()),
+                    trigger_period_seconds: Set(60),
+                    trigger_threshold_count: Set(1),
+                    trigger_frequency_type: Set(1),
+                    trigger_frequency_seconds: Set(300),
+                    trigger_silence_seconds: Set(600),
+                    align_time: Set(false),
+                    dedup_enabled: Set(false),
+                    creates_incident: Set(true),
+                    workflows: Set(serde_json::json!([])),
+                    pending_period_sec: Set(0),
+                    ..Default::default()
+                }
+                .insert(&db)
+                .await
+                .unwrap();
+            }
+            for (alert_id, fired_at) in [(alert_ids[1], 20), (alert_ids[0], 20), (alert_ids[0], 10)]
+            {
+                let link = alert_incident_alerts::Model {
+                    incident_id: row.id.clone(),
+                    alert_id: alert_id.to_string(),
+                    alert_fired_at: fired_at,
+                    alert_name: name.to_string(),
+                    alert_kind: "internal".to_string(),
+                    correlation_reason: None,
+                    created_at: fired_at,
+                    resolved_at: None,
+                    labels: None,
+                    severity: None,
+                };
+                let link: alert_incident_alerts::ActiveModel = link.into();
+                link.reset_all().insert(&db).await.unwrap();
+            }
+
+            let details = incident_with_alerts(&db, &row.org_id, &row.id, false, |_, _| {
+                std::future::ready(true)
+            })
+            .await
+            .unwrap()
+            .unwrap();
+            let returned: Vec<_> = details
+                .alerts
+                .iter()
+                .map(|alert| {
+                    (
+                        alert.id.unwrap().to_string(),
+                        alert.runbook_url.as_deref().unwrap(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                returned,
+                [
+                    (alert_ids[0].to_owned(), runbooks[0]),
+                    (alert_ids[1].to_owned(), runbooks[1])
+                ]
+            );
+        }
     }
 
     #[test]

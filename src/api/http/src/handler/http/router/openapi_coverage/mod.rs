@@ -562,6 +562,12 @@ const UNAVAILABLE_STUBS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "oss",
+        "GET",
+        "/api/v2/{org_id}/alerts/incidents/{incident_id}/owning_teams",
+        "409",
+    ),
+    (
+        "oss",
         "POST",
         "/api/v2/{org_id}/alerts/incidents/{incident_id}/mitigations",
         "409",
@@ -582,6 +588,12 @@ const UNAVAILABLE_STUBS: &[(&str, &str, &str, &str)] = &[
         "oss",
         "GET",
         "/api/v2/{org_id}/alerts/incidents/{incident_id}/recovery_checks",
+        "409",
+    ),
+    (
+        "oss",
+        "GET",
+        "/api/v2/{org_id}/alerts/incidents/{incident_id}/recovery_checks/default",
         "409",
     ),
     (

@@ -1698,6 +1698,7 @@ async fn resolution_records_cause_impact_and_actor_once() {
             resolution_cause: Some(ResolutionCause::DependencyFailure),
             resolution_note: Some("Upstream timeouts".to_owned()),
             customer_impact: Some(CustomerImpact::Confirmed),
+            ..Default::default()
         };
         assert!(
             alert_incidents::unacknowledge_with(&db, &fixture.org, &fixture.id, "lead")

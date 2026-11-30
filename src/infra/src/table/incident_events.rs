@@ -15,7 +15,7 @@
 
 use std::collections::HashSet;
 
-use config::meta::alerts::incidents::{IncidentEvent, IncidentEventType};
+use config::meta::alerts::incidents::{CaseVerdict, IncidentEvent, IncidentEventType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
     QuerySelect, Select, Set, TransactionTrait,
@@ -584,6 +584,48 @@ pub async fn ensure_resolved(
     txn.commit().await
 }
 
+/// An identical verdict belongs to the same resolution even if its PATCH was retried.
+pub async fn append_verdict_once(
+    org_id: &str,
+    incident_id: &str,
+    resolved_at: Option<i64>,
+    actor: &str,
+    verdict: CaseVerdict,
+    reason: String,
+) -> Result<Option<IncidentEvent>, crate::errors::Error> {
+    let episode = super::alert_incidents::Episode {
+        status: "resolved".to_owned(),
+        resolved_at,
+    };
+    let db = get_orm_client_rw().await;
+    let Some(txn) = super::alert_incidents::hold_episode(db, org_id, incident_id, &episode).await?
+    else {
+        return Ok(None);
+    };
+    let mut event = IncidentEvent::verdict(actor, verdict, &reason);
+    if let Some(resolved_at) = resolved_at {
+        event.timestamp = event.timestamp.max(resolved_at);
+    }
+    let duplicate = |events: &[IncidentEvent]| {
+        events
+            .iter()
+            .filter(|previous| resolved_at.is_none_or(|at| previous.timestamp >= at))
+            .any(|previous| {
+                matches!(
+                    &previous.event_type,
+                    IncidentEventType::Verdict {
+                        user_id,
+                        verdict: recorded,
+                        reason: recorded_reason,
+                    } if user_id.as_str() == actor && *recorded == verdict && recorded_reason == &reason
+                )
+            })
+    };
+    let appended = append_unless_in(&txn, org_id, incident_id, event.clone(), duplicate).await?;
+    txn.commit().await?;
+    Ok(appended.then_some(event))
+}
+
 /// [append] on a given connection, in its own transaction (a savepoint when `db` is one).
 pub async fn append_with<C: TransactionTrait>(
     db: &C,
@@ -648,17 +690,32 @@ async fn append_once_in(
     txn: &DatabaseTransaction,
     org_id: &str,
     incident_id: &str,
-    mut event: IncidentEvent,
+    event: IncidentEvent,
     resolution: bool,
 ) -> Result<(), sea_orm::DbErr> {
+    let at = event.timestamp;
+    append_unless_in(txn, org_id, incident_id, event, |events| {
+        resolution && has_resolution(events, at)
+    })
+    .await?;
+    Ok(())
+}
+
+async fn append_unless_in(
+    txn: &DatabaseTransaction,
+    org_id: &str,
+    incident_id: &str,
+    mut event: IncidentEvent,
+    skip: impl FnOnce(&[IncidentEvent]) -> bool,
+) -> Result<bool, sea_orm::DbErr> {
     crate::race_point!("incident_events.before_row_read");
     let row = locked_row(txn, org_id, incident_id).one(txn).await?;
 
     match row {
         Some(model) => {
             let mut events = decode_events(org_id, incident_id, &model.events);
-            if resolution && has_resolution(&events, event.timestamp) {
-                return Ok(());
+            if skip(&events) {
+                return Ok(false);
             }
             event.seq = model.seq + 1;
             events.push(event);
@@ -666,7 +723,8 @@ async fn append_once_in(
         }
         // Row doesn't exist yet (incident created before events table)
         None => insert_in(txn, org_id, incident_id, vec![event]).await,
-    }
+    }?;
+    Ok(true)
 }
 
 /// Writes `events` over `model`'s row and raises its `seq` by one; the caller holds the row lock.
