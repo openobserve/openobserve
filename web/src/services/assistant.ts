@@ -56,6 +56,7 @@ export interface AssistantCapabilitiesResponse {
   history_search?: boolean;
   history_pins?: boolean;
   history_import?: boolean;
+  can_read_history?: boolean;
   /** `chat_stream` takes `replaces_turn_id`. */
   turn_versions?: boolean;
   rca_chat_mode?: boolean;

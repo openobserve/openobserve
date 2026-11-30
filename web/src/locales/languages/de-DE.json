@@ -36790,7 +36790,8 @@
       },
       "run_limit_member": {
         "action": "Laufende Chats anzeigen",
-        "title": "{n} Chats laufen oder warten auf Sie. Ihre Nachricht wurde nicht gesendet."
+        "title": "{n} Chats laufen oder warten auf Sie. Ihre Nachricht wurde nicht gesendet.",
+        "titleWaiting": "Auf Sie wartende Freigaben: {n}. Genehmigen oder lehnen Sie eine ab, um fortzufahren."
       },
       "run_limit_org": {
         "action": "Erneut versuchen",

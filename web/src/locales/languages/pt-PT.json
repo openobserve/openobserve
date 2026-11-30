@@ -36790,7 +36790,8 @@
       },
       "run_limit_member": {
         "action": "Mostrar conversas em execução",
-        "title": "{n} conversas estão em execução ou à sua espera. A sua mensagem não foi enviada."
+        "title": "{n} conversas estão em execução ou à sua espera. A sua mensagem não foi enviada.",
+        "titleWaiting": "Aprovações à sua espera: {n}. Aprove ou recuse uma para continuar."
       },
       "run_limit_org": {
         "action": "Tentar novamente",

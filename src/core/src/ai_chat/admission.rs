@@ -54,7 +54,7 @@ pub enum AdmitError {
     /// Another turn holds the chat's lease.
     Busy,
     /// An active-turn cap is reached.
-    TurnLimit(TurnRefusal),
+    TurnLimit(TurnLimited),
     /// This turn id already ran.
     AlreadySubmitted,
     /// The session index or the lease backend failed.
@@ -95,6 +95,22 @@ fn check_run_session(stored_agent_type: &str, agent_type: &str) -> Result<(), Ad
         return Err(AdmitError::RunSession);
     }
     Ok(())
+}
+
+/// A cap's refusal and how many of the member's other chats wait on their own approval card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TurnLimited {
+    pub refusal: TurnRefusal,
+    pub waiting_approvals: usize,
+}
+
+impl From<TurnRefusal> for TurnLimited {
+    fn from(refusal: TurnRefusal) -> Self {
+        Self {
+            refusal,
+            waiting_approvals: 0,
+        }
+    }
 }
 
 /// Where a turn came from, past its user; the default is a turn with no browser behind it.
@@ -219,7 +235,7 @@ pub async fn register_turn(
     user_id: &str,
     owner: TurnOwner<'_>,
     caps: TurnCaps,
-) -> Result<Registration, TurnRefusal> {
+) -> Result<Registration, TurnLimited> {
     let TurnKey {
         org_id,
         session_id,
@@ -234,7 +250,12 @@ pub async fn register_turn(
             Vec::new()
         });
     let waiting = waiting_chats(&cards, user_email);
-    registry::register_in_cluster(org_id, session_id, turn_id, user_id, owner, caps, &waiting).await
+    registry::register_in_cluster(org_id, session_id, turn_id, user_id, owner, caps, &waiting)
+        .await
+        .map_err(|refusal| TurnLimited {
+            refusal,
+            waiting_approvals: waiting_mine(&waiting, refusal.scope, session_id),
+        })
 }
 
 /// Whether the cluster runs only v2 nodes, which a chat's first hand-off and `agents[]` wait for.
@@ -306,7 +327,7 @@ pub async fn admit_signed_in_turn(
             log::warn!(
                 "[AI-CHAT] [trace_id:{trace_id}] {org_id}/{session_id} refused: {} \
                  active-turn limit reached",
-                refusal.scope
+                refusal.refusal.scope
             );
             return Err(AdmitError::TurnLimit(refusal));
         }
@@ -484,6 +505,19 @@ fn waiting_chats<'a>(
         .collect()
 }
 
+/// How many of the member's other chats wait on their own card; only a member-cap refusal says.
+fn waiting_mine(waiting: &[WaitingApproval<'_>], scope: &str, session_id: &str) -> usize {
+    if scope != "user" {
+        return 0;
+    }
+    waiting
+        .iter()
+        .filter(|w| w.mine && w.session_id != session_id)
+        .map(|w| w.session_id)
+        .collect::<std::collections::HashSet<_>>()
+        .len()
+}
+
 /// A node at this build's own version is as new as this one, so unversioned dev builds pass.
 fn at_v2(version: &str, own: &str) -> bool {
     if version == own {
@@ -571,6 +605,21 @@ mod tests {
         assert_eq!(check_run_session("o2-ai", "o2-ai"), Ok(()));
         assert_eq!(turn_budget_key("u1", "o2-ai"), "u1");
         assert_ne!(turn_budget_key("u1", run), "u1");
+    }
+
+    #[test]
+    fn a_member_refusal_counts_their_other_chats_waiting_on_a_card() {
+        let card = |session_id, mine| WaitingApproval { session_id, mine };
+        let waiting = [
+            card("s1", true),
+            card("s1", true),
+            card("s2", true),
+            card("s3", false),
+            card("now", true),
+        ];
+        assert_eq!(waiting_mine(&waiting, "user", "now"), 2);
+        assert_eq!(waiting_mine(&waiting, "org", "now"), 0);
+        assert_eq!(waiting_mine(&[], "user", "now"), 0);
     }
 
     #[test]

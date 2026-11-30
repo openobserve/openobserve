@@ -610,6 +610,8 @@ export interface AssistantCapability {
   historySearch?: boolean;
   historyPins?: boolean;
   historyImport?: boolean;
+  /** The role may list and read its chats; set only when the server says so. */
+  canReadHistory?: boolean;
   /** The server answers a turn's versions (`turn_versions`). */
   turnVersions?: boolean;
   /** `mode: "chat"` with `incident_id` reaches the interactive incident agent (`rca_chat_mode`). */
@@ -698,6 +700,8 @@ export interface AssistantError {
   /** A run-limit 429's own cap and count; the copy never assumes 3. */
   limit?: number;
   active?: number;
+  /** The member's own approval cards that hold run-limit slots while undecided. */
+  waitingApprovals?: number;
   action: AssistantErrorAction;
   httpStatus?: number;
   /** Raw server text, shown in Details only. */

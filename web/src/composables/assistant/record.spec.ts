@@ -405,6 +405,23 @@ describe("foldTurns: replay phase", () => {
     }
   });
 
+  it("replays a refused turn that stored no prompt with the refusal it showed live", () => {
+    const frame = {
+      type: "error",
+      code: "permission_denied",
+      error_code: "unauthorized",
+      message: "The response failed (unauthorized). Please try again.",
+    };
+    const refused = { turn_id: "t2", status: "failed" as const, user: null };
+    for (const frames of [[frame], []]) {
+      const [answer] = replay([{ ...refused, error_code: "unauthorized", frames }]);
+      expect(answer.contentBlocks?.at(-1)).toEqual({
+        type: "error",
+        errorType: "permission_denied",
+      });
+    }
+  });
+
   it("never marks a turn the server still runs as dropped", () => {
     const [, answer] = replay([
       {

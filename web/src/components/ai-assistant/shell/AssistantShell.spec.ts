@@ -265,6 +265,19 @@ describe("AssistantShell states", () => {
     expect(wrapper.find('[data-gate="no_permission"]').exists()).toBe(false);
   });
 
+  it("shows a read-only role its own chat with no composer", async () => {
+    const { wrapper, store, capability } = setup();
+    const sid = store.createSession({
+      origin: { entryKind: "header_button", objectKind: "none", container: "sidebar" },
+      messages: [{ role: "user", content: raw("why?") }],
+    });
+    store.setActive(sid);
+    capability.value = { ...capability.value, gate: "no_permission", canReadHistory: true };
+    await flushPromises();
+    expect(root(wrapper).attributes("data-state")).toBe("conversation");
+    expect(wrapper.find('[data-test="assistant-composer"]').exists()).toBe(false);
+  });
+
   it("opens the locked sidebar's full view in a new tab and closes the panel", async () => {
     openLockedPanel(null);
     const open = vi.spyOn(window, "open").mockReturnValue(null);

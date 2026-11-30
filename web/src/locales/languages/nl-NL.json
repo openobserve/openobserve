@@ -36790,7 +36790,8 @@
       },
       "run_limit_member": {
         "action": "Lopende chats tonen",
-        "title": "{n} chats zijn actief of wachten op je. Je bericht is niet verzonden."
+        "title": "{n} chats zijn actief of wachten op je. Je bericht is niet verzonden.",
+        "titleWaiting": "Goedkeuringen die op je wachten: {n}. Keur er een goed of af om verder te gaan."
       },
       "run_limit_org": {
         "action": "Opnieuw proberen",

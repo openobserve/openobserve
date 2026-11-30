@@ -722,6 +722,9 @@ fn audit_body(method: &Method, path: &str, content_type: Option<&str>, body: Vec
     if path.ends_with("/settings/logo") {
         return base64::engine::general_purpose::STANDARD.encode(&body);
     }
+    if is_ai_content_write(method, path) {
+        return ai_content_audit_body(&body);
+    }
     if body.is_empty() {
         return String::new();
     }
@@ -736,6 +739,80 @@ fn audit_body(method: &Method, path: &str, content_type: Option<&str>, body: Vec
         }
         Err(_) => format!("[REDACTED: non-JSON body, {} bytes]", body.len()),
     }
+}
+
+/// AI writes whose body is chat content: prompts, answers, titles, comments or approval replies.
+#[cfg(any(feature = "enterprise", test))]
+fn is_ai_content_write(method: &Method, path: &str) -> bool {
+    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    let segments = match segments.as_slice() {
+        ["api", rest @ ..] if rest.get(1) == Some(&"ai") => rest,
+        all => all,
+    };
+    if segments.get(1) != Some(&"ai") {
+        return false;
+    }
+    matches!(
+        (method, &segments[2..]),
+        (
+            &Method::POST,
+            ["chats", "import"] | ["chats", "seeded"] | ["feedback"] | ["confirm", _]
+        ) | (&Method::PATCH, ["chats", _])
+    )
+}
+
+/// What the audit trail keeps of an AI content write: its ids, flags, numbers and sizes.
+#[cfg(any(feature = "enterprise", test))]
+fn ai_content_audit_body(body: &[u8]) -> String {
+    const MAX_BYTES: usize = 4096;
+    let Ok(serde_json::Value::Object(fields)) = serde_json::from_slice(body) else {
+        return format!("[REDACTED: non-JSON body, {} bytes]", body.len());
+    };
+    let mut kept: serde_json::Map<String, serde_json::Value> = fields
+        .iter()
+        .map(|(name, value)| (name.clone(), content_free(name, value)))
+        .collect();
+    kept.insert("bytes".to_string(), body.len().into());
+    let text = serde_json::Value::Object(kept).to_string();
+    if text.len() <= MAX_BYTES {
+        return text;
+    }
+    serde_json::json!({"bytes": body.len(), "truncated": true}).to_string()
+}
+
+/// A field without its text: an id stays, a string becomes its length, a list its count and ids.
+#[cfg(any(feature = "enterprise", test))]
+fn content_free(name: &str, value: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::Null | Value::Bool(_) | Value::Number(_) => value.clone(),
+        Value::String(text) if is_audit_id(name, text) => value.clone(),
+        Value::String(text) => format!("[REDACTED: {} chars]", text.chars().count()).into(),
+        Value::Array(items) => {
+            let ids: Vec<Value> = items
+                .iter()
+                .filter_map(Value::as_object)
+                .flat_map(|item| {
+                    item.iter()
+                        .filter(|(key, v)| v.as_str().is_some_and(|text| is_audit_id(key, text)))
+                        .map(|(_, v)| v.clone())
+                })
+                .take(50)
+                .collect();
+            serde_json::json!({"count": items.len(), "ids": ids})
+        }
+        Value::Object(_) => "[REDACTED: object]".into(),
+    }
+}
+
+/// An id field holding an id-shaped value, which no sentence or secret-length text can pass for.
+#[cfg(any(feature = "enterprise", test))]
+fn is_audit_id(name: &str, value: &str) -> bool {
+    (name == "id" || name.ends_with("_id"))
+        && (1..=64).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
 }
 
 #[cfg(any(feature = "enterprise", test))]
@@ -4435,6 +4512,59 @@ mod tests {
 
     fn audited(method: Method, path: &str, body: &str) -> String {
         audit_body(&method, path, None, body.as_bytes().to_vec())
+    }
+
+    #[test]
+    fn ai_chat_content_never_reaches_the_audit_body_but_its_ids_do() {
+        const MARK: &str = "zq-marker-7731";
+        let cases = [
+            (
+                Method::POST,
+                "default/ai/chats/import",
+                serde_json::json!({"chats": [{
+                    "client_id": "c-1", "title": MARK, "origin": "none", "created": 1,
+                    "turns": [{"turn_id": "t-1", "user": {"text": MARK},
+                        "frames": [{"type": "message_delta", "content": MARK}]}],
+                }]}),
+                vec!["c-1"],
+            ),
+            (
+                Method::POST,
+                "api/default/ai/chats/seeded",
+                serde_json::json!({"session_id": "s-1", "title": MARK, "agent_type": "o2-ai",
+                    "origin": "logs", "turns": [{"user": {"text": MARK}}]}),
+                vec!["s-1"],
+            ),
+            (
+                Method::PATCH,
+                "default/ai/chats/s-1",
+                serde_json::json!({"title": MARK, "pinned": true}),
+                vec!["\"pinned\":true"],
+            ),
+            (
+                Method::POST,
+                "default/ai/feedback",
+                serde_json::json!({"session_id": "s-1", "turn_id": "t-1", "rating": "thumbs_down",
+                    "comment": MARK, "message": {"content": MARK}}),
+                vec!["s-1", "t-1"],
+            ),
+            (
+                Method::POST,
+                "default/ai/confirm/s-1",
+                serde_json::json!({"id": "apr_1", "approved": false, "reply": MARK,
+                    "items": ["x-1"]}),
+                vec!["apr_1", "\"approved\":false"],
+            ),
+        ];
+        for (method, path, body, kept) in cases {
+            let stored = audited(method.clone(), path, &body.to_string());
+            assert!(!stored.contains(MARK), "{method} {path}: {stored}");
+            for id in kept {
+                assert!(stored.contains(id), "{method} {path} lost {id}: {stored}");
+            }
+        }
+        let other = audited(Method::GET, "default/ai/chats/s-1", r#"{"title":"kept"}"#);
+        assert!(other.contains("kept"), "{other}");
     }
 
     #[test]
