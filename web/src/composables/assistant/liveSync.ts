@@ -379,6 +379,8 @@ function buildLiveSync(deps: LiveSyncDeps, dispose: () => void): LiveSync {
   // The user hash binds asynchronously and is not reactive, so the tick also retries the lock.
   const tick = setInterval(() => {
     clock.value = deps.now();
+    for (const [org, at] of orgSeen) if (clock.value - at >= STATE_STALE_MS) orgSeen.delete(org);
+    if (leading.value) stream.orgsChanged();
     postOrg();
     requestLock();
     if (leading.value)
@@ -439,8 +441,15 @@ function createReader(deps: LiveSyncDeps, visible: { value: boolean }) {
     await deps.read(org).catch(() => undefined);
     const target = targets.get(org) ?? 0;
     if (deps.versions.appliedListVersion(org) >= target) targets.delete(org);
-    else if (attempt < MAX_REREADS && deps.versions.noteListTarget(org, target))
-      await read(org, attempt + 1);
+    else if (!deps.versions.noteListTarget(org, target)) targets.delete(org);
+    else if (attempt < MAX_REREADS) await read(org, attempt + 1);
+    // A healthy stream stops the poll, so nothing else would read the announced version.
+    else if (visible.value)
+      timers.set(
+        org,
+        setTimeout(() => void read(org, 0), STATE_EVERY_MS),
+      );
+    else dirty.add(org);
   };
 
   const schedule = (org: string) => {
@@ -593,6 +602,8 @@ function createStream(deps: LiveSyncDeps, hooks: StreamHooks) {
     const afterMs = Number.isFinite(after) && after > 0 ? after * 1_000 : 1_000;
     if (conn !== c) return;
     if (res.status === 429 && info.scope === "cap") return fail(c, "cap", true);
+    // Signed out in another tab: retry slowly, or each tab queued on the lock asks again at once.
+    if (res.status === 401) return fail(c, "errors", true);
     if (res.status === 429) {
       teardown(c);
       hooks.setStates(orgs, "fallback", "errors");
@@ -645,7 +656,12 @@ function createStream(deps: LiveSyncDeps, hooks: StreamHooks) {
     clearTimeout(retryTimer);
     if (!running) return;
     if (conn) teardown(conn);
+    const before = orgs;
     orgs = hooks.wantedOrgs();
+    served = [];
+    // An org left out of the new set has no stream, so its tabs must poll again.
+    const dropped = before.filter((org) => !orgs.includes(org));
+    if (dropped.length) hooks.setStates(dropped, "fallback", "no_hello");
     if (!orgs.length) return;
     const c: Connection = {
       ctrl: new AbortController(),
@@ -683,7 +699,7 @@ function createStream(deps: LiveSyncDeps, hooks: StreamHooks) {
     orgsChanged() {
       if (!running) return;
       const next = hooks.wantedOrgs();
-      if (next.length === orgs.length && next.every((org, i) => org === orgs[i])) return;
+      if (next.length === orgs.length && next.every((org) => orgs.includes(org))) return;
       clearTimeout(settleTimer);
       settleTimer = setTimeout(connect, ORG_SET_SETTLE_MS);
     },

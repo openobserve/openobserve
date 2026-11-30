@@ -35,7 +35,10 @@ use openobserve_core::ai_chat::{
     live::{self, ByeReason, LiveStream, Refusal, Signal, Trigger, Wire},
 };
 use serde::Deserialize;
-use tokio::{sync::mpsc, time::sleep_until};
+use tokio::{
+    sync::{mpsc, watch},
+    time::sleep_until,
+};
 
 use super::error::{self, AiErrorCode, AiErrorEnvelope};
 
@@ -156,7 +159,8 @@ pub async fn events(
         Ok(stream) => stream,
         Err(refusal) => return refusal_response(refusal),
     };
-    let (session, degraded) = match attach(stream, &owner, &orgs).await {
+    let mut health = live::health();
+    let (session, degraded) = match attach(stream, &owner, &orgs, &mut health).await {
         Ok(attached) => attached,
         Err(resp) => return resp,
     };
@@ -167,7 +171,7 @@ pub async fn events(
         degraded,
     };
     let (tx, rx) = mpsc::channel::<Bytes>(STREAM_BUFFER);
-    tokio::spawn(serve(session, hello, tx));
+    tokio::spawn(serve(session, hello, health, tx));
     let body = futures::stream::unfold(rx, |mut rx| async move {
         rx.recv()
             .await
@@ -203,6 +207,9 @@ pub(super) fn note_fallback(org_id: &str, owner: &str, raw: &str) {
     let mut logged = FALLBACK_LOGGED.lock().unwrap_or_else(|e| e.into_inner());
     if logged.len() >= FALLBACK_LOG_MAX_KEYS {
         logged.retain(|_, at| now.duration_since(*at) < FALLBACK_LOG_EVERY);
+        if logged.len() >= FALLBACK_LOG_MAX_KEYS && !logged.contains_key(&key) {
+            return;
+        }
     }
     let due = logged
         .get(&key)
@@ -245,8 +252,10 @@ async fn attach(
     stream: LiveStream,
     owner: &str,
     orgs: &[String],
+    health: &mut watch::Receiver<live::LiveHealth>,
 ) -> Result<(Session, bool), Response> {
-    let mut degraded = live::health().borrow().degraded;
+    // Marks the snapshot seen on the receiver `run` keeps, so a later change still reaches it.
+    let mut degraded = health.borrow_and_update().degraded;
     for org in orgs {
         degraded |= !stream.attach(org, owner).await;
     }
@@ -271,23 +280,36 @@ async fn attach(
     Ok((session, degraded))
 }
 
-async fn serve(mut session: Session, hello: Wire, tx: mpsc::Sender<Bytes>) {
-    let reason = run(&mut session, hello, &tx).await;
+async fn serve(
+    mut session: Session,
+    hello: Wire,
+    health: watch::Receiver<live::LiveHealth>,
+    tx: mpsc::Sender<Bytes>,
+) {
+    let reason = run(&mut session, hello, health, &tx).await;
     live::count_close(reason);
 }
 
 /// Writes the stream until it ends; returns the close reason for the metric.
-async fn run(session: &mut Session, hello: Wire, tx: &mpsc::Sender<Bytes>) -> &'static str {
-    if tx.send(hello.encode()).await.is_err() {
+async fn run(
+    session: &mut Session,
+    hello: Wire,
+    mut health: watch::Receiver<live::LiveHealth>,
+    tx: &mpsc::Sender<Bytes>,
+) -> &'static str {
+    if !write(tx, hello.encode()).await {
         return "client";
     }
     let start = tokio::time::Instant::now();
     let deadline = start + session.lifetime;
     let mut attach_reread = Some(start + live::ATTACH_REREAD_DELAY);
-    let mut health = live::health();
-    health.mark_unchanged();
     let mut keepalive = tokio::time::interval_at(start + live::KEEPALIVE, live::KEEPALIVE);
     loop {
+        // A steady event flow can starve the timer branches below; the lifetime still holds.
+        if tokio::time::Instant::now() >= deadline {
+            let _ = write(tx, bye(ByeReason::MaxAge, 0)).await;
+            return "max_age";
+        }
         let pending = session
             .stream
             .shared
@@ -338,7 +360,7 @@ async fn run(session: &mut Session, hello: Wire, tx: &mpsc::Sender<Bytes>) -> &'
             Step::Expired => (vec![bye(ByeReason::MaxAge, 0)], Some("max_age")),
         };
         for chunk in chunks {
-            if tx.send(chunk).await.is_err() {
+            if !write(tx, chunk).await {
                 return "client";
             }
         }
@@ -346,6 +368,14 @@ async fn run(session: &mut Session, hello: Wire, tx: &mpsc::Sender<Bytes>) -> &'
             return reason;
         }
     }
+}
+
+/// A client that leaves a full buffer unread for a keepalive period is gone.
+async fn write(tx: &mpsc::Sender<Bytes>, chunk: Bytes) -> bool {
+    matches!(
+        tokio::time::timeout(live::KEEPALIVE, tx.send(chunk)).await,
+        Ok(Ok(()))
+    )
 }
 
 /// Re-reads every org's version on the primary; a moved one is sent as `version`.
@@ -400,6 +430,7 @@ fn disabled(reason: &'static str) -> Response {
 fn refusal_response(refusal: Refusal) -> Response {
     match refusal {
         Refusal::Draining => draining(),
+        Refusal::SignedOut => error::session_expired("Signed out"),
         Refusal::Cap => AiErrorEnvelope::new(
             AiErrorCode::RateLimited,
             "Too many live streams are open; the list is polled instead",

@@ -290,7 +290,9 @@ describe("list versions", () => {
   });
 
   it("asks for a version the server announced until a read returns it, and names why it polls", async () => {
-    const get = vi.fn(async () => page(3, []));
+    const get = vi.fn(async (_url: string, _config: { params: Record<string, string> }) =>
+      page(3, []),
+    );
     (http as any).mockReturnValue({ get });
     await assistant.listActiveChats("announced");
     expect(assistant.appliedListVersion("announced")).toBe(3);
@@ -329,6 +331,7 @@ describe("list versions", () => {
       .mockResolvedValue(paged(5, 60_000));
     (http as any).mockReturnValue({ get });
     await assistant.listActiveChats("paged");
+    expect(assistant.activeListValidFor("paged")).toBe(30_000);
     clock.mockReturnValue(31_001);
     await assistant.listActiveChats("paged");
     expect(get.mock.calls[2][1].headers).toBeUndefined();

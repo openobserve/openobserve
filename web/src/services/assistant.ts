@@ -564,6 +564,8 @@ interface ListVersion {
   /** Counts history hints, so a read clears only the hints that arrived before it started. */
   historyHints?: number;
   active?: { etag: string; validUntil: number; page: ChatsPage };
+  /** `performance.now()` time the last active read can change by time alone. */
+  activeValidUntil?: number;
 }
 
 const listVersions = new Map<string, ListVersion>();
@@ -622,6 +624,12 @@ function appliedListVersion(org: string): number {
   return listVersions.get(org)?.applied ?? 0;
 }
 
+/** Milliseconds until the last active read lapses by time alone; undefined when it never does. */
+function activeListValidFor(org: string): number | undefined {
+  const until = listVersions.get(org)?.activeValidUntil;
+  return until === undefined ? undefined : Math.max(0, until - performance.now());
+}
+
 // Why this tab polls an org instead of following live sync; sent as `lr`, so the server counts it.
 const liveFallbackReasons = new Map<string, string>();
 
@@ -672,6 +680,7 @@ const assistant = {
   noteListChange,
   noteListTarget,
   appliedListVersion,
+  activeListValidFor,
   noteLiveFallback,
 
   /** Whether this browser's session cookie is still signed in; a 401 never logs the page out. */
@@ -893,6 +902,7 @@ const assistant = {
       if (!parsed.chats.every(inProgress)) break;
     } while (cursor && !visited.has(cursor));
     const page = { chats };
+    version.activeValidUntil = Number.isFinite(validUntil) ? validUntil : undefined;
     version.active =
       typeof first === "string" && pageVersion != null && validUntil > performance.now()
         ? { etag: first, validUntil, page }

@@ -438,17 +438,31 @@ function watchActiveChats(
       QueryKey
     >;
   const observer = new QueryObserver(queryClient, options(live.polls(org)));
+  let lapse: ReturnType<typeof setTimeout> | undefined;
+  // Approval expiry and the running cutoff have no writer, so no stream event announces them.
+  const scheduleLapse = () => {
+    clearTimeout(lapse);
+    lapse = undefined;
+    const ms = assistantService.activeListValidFor(org);
+    if (live.polls(org) || ms === undefined) return;
+    lapse = setTimeout(() => void observer.refetch(), Math.min(ms, 2 ** 31 - 1));
+  };
   const report = (result: QueryObserverResult<ChatsPage, Error>) => {
     if ((result.isFetched || result.isError) && result.data) onChats(result.data.chats);
+    if (result.isFetched) scheduleLapse();
   };
   const stop = observer.subscribe(report);
   report(observer.getCurrentResult());
   // A healthy stream stops the 15 s poll; any fallback brings it back (D5).
   const stopPoll = watch(
     () => live.polls(org),
-    (poll) => observer.setOptions(options(poll)),
+    (poll) => {
+      observer.setOptions(options(poll));
+      scheduleLapse();
+    },
   );
   return () => {
+    clearTimeout(lapse);
     stopPoll();
     stop();
   };

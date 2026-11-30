@@ -23,6 +23,8 @@ import {
   HELLO_TIMEOUT_MS,
   LIVE_LOCK_PREFIX,
   SLOW_RETRY_MS,
+  STATE_EVERY_MS,
+  STATE_STALE_MS,
   createLiveSync,
   type LifecycleHandlers,
   type LiveSync,
@@ -289,6 +291,33 @@ describe("live sync", () => {
     expect(a.live.applied("o1")).toBe(9);
   });
 
+  it("keeps reading on a timer when every reread came back behind", async () => {
+    const a = new Tab(browser, {});
+    await flush();
+    a.read.mockImplementation(async () => undefined);
+    browser.last.send({ v: 1, k: "hello", versions: { o1: 9 }, refused: [], degraded: false });
+    await vi.advanceTimersByTimeAsync(COALESCE_MS);
+    expect(a.read).toHaveBeenCalledTimes(3);
+    expect(a.live.polls("o1")).toBe(false);
+    a.read.mockRestore();
+    await vi.advanceTimersByTimeAsync(STATE_EVERY_MS);
+    expect(a.live.applied("o1")).toBe(9);
+  });
+
+  it("puts an org that leaves the streamed set back on the poll", async () => {
+    const a = new Tab(browser, { org: "o1" });
+    await flush();
+    browser.last.send({ v: 1, k: "hello", versions: { o1: 1 }, refused: [], degraded: false });
+    await flush();
+    expect(a.live.polls("o1")).toBe(false);
+    a.org.value = "o2";
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(browser.last.url).toBe("/api/o2/ai/events?orgs=o1");
+    await vi.advanceTimersByTimeAsync(STATE_STALE_MS + STATE_EVERY_MS);
+    expect(browser.last.url).toBe("/api/o2/ai/events");
+    expect(a.live.polls("o1")).toBe(true);
+  });
+
   it("polls until hello, falls back on no hello in 10 s and retries with jitter", async () => {
     const a = new Tab(browser, {});
     await flush();
@@ -443,6 +472,14 @@ describe("live sync", () => {
     const a = new Tab(browser, {});
     await flush();
     browser.last.send({ v: 1, k: "bye", retry_ms: 0, reason: "signed_out" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(browser.fetch).toHaveBeenCalledTimes(1);
+    expect(a.live.polls("o1")).toBe(true);
+  });
+
+  it("retries slowly when the stream answers 401, so queued tabs do not hammer it", async () => {
+    browser.respond = () => new Response("{}", { status: 401 });
+    const a = new Tab(browser, {});
     await vi.advanceTimersByTimeAsync(60_000);
     expect(browser.fetch).toHaveBeenCalledTimes(1);
     expect(a.live.polls("o1")).toBe(true);

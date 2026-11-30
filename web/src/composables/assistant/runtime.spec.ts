@@ -42,6 +42,7 @@ vi.mock("@/services/assistant", () => ({
     testCapabilities: vi.fn(),
     noteListTarget: vi.fn(() => false),
     appliedListVersion: vi.fn(() => 0),
+    activeListValidFor: vi.fn(() => undefined),
     noteLiveFallback: vi.fn(),
   },
 }));
