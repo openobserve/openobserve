@@ -100,7 +100,7 @@ import incidents, {
 } from "@/services/incidents";
 import type { EscalationProgressEntry } from "@/ts/interfaces/oncall";
 import { useI18nTyped } from "@/types/i18n";
-import { eventText, respondTime, respondWireGaps } from "@/utils/incidents/respondAdapter";
+import { eventText, incidentEventIs, respondTime } from "@/utils/incidents/respondAdapter";
 import { HUMAN_STATE_EVENTS } from "@/utils/incidents/respondRules";
 import RespondCardState from "./RespondCardState.vue";
 
@@ -173,13 +173,15 @@ function description(event: IncidentEvent) {
       });
     case "Declared":
       return t("alerts.incidents.v2.respond.timeline.declared", { actor });
-    case "Acknowledged":
-      return t(
-        respondWireGaps.acknowledgementSource === "slack"
-          ? "alerts.incidents.v2.respond.timeline.ackSlack"
-          : "alerts.incidents.v2.respond.timeline.ack",
-        { actor },
-      );
+    case "Acknowledged": {
+      const source = incidentEventIs(event, "Acknowledged") ? event.data.source : undefined;
+      return source && source !== "ui"
+        ? t("alerts.incidents.v2.respond.timeline.ackSource", {
+            actor,
+            source: t(`alerts.incidents.v2.respond.timeline.ackSources.${source}`),
+          })
+        : t("alerts.incidents.v2.respond.timeline.ack", { actor });
+    }
     case "FixApplied":
       return t("alerts.incidents.v2.respond.timeline.fixApplied", {
         actor,
@@ -233,28 +235,17 @@ function description(event: IncidentEvent) {
         ? t("alerts.incidents.v2.respond.timeline.skipped", { time, number })
         : t("alerts.incidents.v2.respond.timeline.skippedUnknown", { time });
     }
-    case "PageQuieted": {
-      const at = data?.recovery_check_at;
-      const severity = data?.severity;
-      if (typeof at !== "number" || typeof severity !== "string") return undefined;
-      return t(
-        data?.action === "downgrade"
-          ? "alerts.incidents.v2.respond.timeline.quieted"
-          : "alerts.incidents.v2.respond.timeline.suppressed",
-        {
-          time: respondTime(at, props.timezone),
-          severity,
-        },
-      );
-    }
     case "CauseTheoryChanged": {
-      const was = eventText(event, "was");
-      return was
-        ? t("alerts.incidents.v2.respond.cause.changed", {
-            time: respondTime(event.timestamp, props.timezone),
-            claim: was,
+      if (!incidentEventIs(event, "CauseTheoryChanged")) return undefined;
+      const { was, theory, unconfirmed } = event.data;
+      if (!was || !theory) return undefined;
+      const text = t("alerts.incidents.v2.respond.timeline.theoryChanged", { was, theory });
+      return unconfirmed
+        ? t("alerts.incidents.v2.respond.join", {
+            first: text,
+            second: t("alerts.incidents.v2.respond.timeline.unconfirmed"),
           })
-        : undefined;
+        : text;
     }
     case "PageEscalated":
       return typeof data?.level === "number"
@@ -268,26 +259,24 @@ function description(event: IncidentEvent) {
 }
 
 const rows = computed(() => {
-  const events = [...(props.events ?? []), ...(respondWireGaps.pageQuietedEvents ?? [])].flatMap(
-    (event, index) => {
-      const text = description(event);
-      if (!text) return [];
-      const ai =
-        event.type.startsWith("ai_analysis_") ||
-        ["AnalysisSkipped", "PageQuieted", "CauseTheoryChanged"].includes(event.type);
-      const alert = ["Alert", "SeverityUpgrade", "PageEscalated"].includes(event.type);
-      const category: Exclude<TimelineFilter, "all"> = ai ? "ai" : alert ? "alerts" : "human";
-      return [
-        {
-          key: String(event.seq ?? `${event.type}:${event.timestamp}:${index}`),
-          timestamp: event.timestamp,
-          text,
-          category,
-          human: category === "human" || HUMAN_STATE_EVENTS.has(event.type),
-        },
-      ];
-    },
-  );
+  const events = (props.events ?? []).flatMap((event, index) => {
+    const text = description(event);
+    if (!text) return [];
+    const ai =
+      event.type.startsWith("ai_analysis_") ||
+      ["AnalysisSkipped", "CauseTheoryChanged"].includes(event.type);
+    const alert = ["Alert", "SeverityUpgrade", "PageEscalated"].includes(event.type);
+    const category: Exclude<TimelineFilter, "all"> = ai ? "ai" : alert ? "alerts" : "human";
+    return [
+      {
+        key: String(event.seq ?? `${event.type}:${event.timestamp}:${index}`),
+        timestamp: event.timestamp,
+        text,
+        category,
+        human: category === "human" || HUMAN_STATE_EVENTS.has(event.type),
+      },
+    ];
+  });
   const pages = (props.escalations ?? []).flatMap(({ response_id, fired }) =>
     [...fired]
       .sort((a, b) => a.after_micros - b.after_micros)

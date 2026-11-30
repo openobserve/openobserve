@@ -24,6 +24,7 @@ export interface NextActionOption {
   filled: boolean;
   service?: string;
   mitigationKind?: string;
+  citations?: { runId: string; numbers: readonly number[] };
 }
 
 interface NextActionInput {

@@ -12870,7 +12870,9 @@
         "queryWindowLabel": "Query window",
         "originalWindow": "Original window",
         "runForNow": "Run for now",
-        "back": "Back to {incident}"
+        "back": "Back to {incident}",
+        "created": "Declared {incident}",
+        "teamsUnavailable": "Could not load teams"
       },
       "owner": {
         "team": "Team",
@@ -13084,7 +13086,14 @@
             "observed": "observed {time}",
             "against": "Evidence against impact",
             "edge": "{client} → {server}",
-            "edgeShare": "Share of failed requests across shown dependency edges"
+            "edgeShare": "Share of failed requests across shown dependency edges",
+            "trafficHeadline": "{service} requests",
+            "genericTrafficHeadline": "Requests",
+            "perMinute": "{value}/min",
+            "failedPerMinute": "≈{value} failed requests/min",
+            "failedTotal": "{value} failed request total | {value} failed requests total",
+            "trafficSlo": "from SLO traffic",
+            "trafficTraces": "from traces"
           },
           "cause": {
             "state": {
@@ -13158,7 +13167,16 @@
             "wrongBy": "Marked wrong by {name}",
             "save": "Save",
             "cancel": "Cancel",
-            "writeFailed": "Could not send feedback"
+            "writeFailed": "Could not send feedback",
+            "busyOrg": "{count} analysis running in this org | {count} analyses running in this org",
+            "busyUser": "You have {count} analysis running | You have {count} analyses running",
+            "busyNode": "The analysis service is busy",
+            "capability": {
+              "serviceVersions": "service versions",
+              "serviceStreams": "service telemetry streams",
+              "incidentEvents": "incident events",
+              "serviceGraphEdgeTrend": "dependency trends"
+            }
           },
           "changes": {
             "window": "{from} – now",
@@ -13196,7 +13214,8 @@
             "empty": "No changes found",
             "setup": "Set up change events",
             "pastRollback": "Rollback {time} · did not recover",
-            "failedRollback": "Rollback {time} · errors still high"
+            "failedRollback": "Rollback {time} · errors still high",
+            "createdBy": "created by {name}"
           },
           "next": {
             "rollback": "Roll back {service} to {ref}",
@@ -13222,7 +13241,9 @@
               "rollback": "Regressed deploy on affected path",
               "runbook": "Firing alert has a runbook",
               "change": "Change after errors began"
-            }
+            },
+            "citations": "AI cites:",
+            "originWithCreator": "from change event · {integration}, created by {creator}"
           },
           "timeline": {
             "filter": "Timeline filter",
@@ -13292,7 +13313,16 @@
               "secondary_match": "secondary match",
               "alert_id": "alert ID",
               "entity": "entity"
-            }
+            },
+            "ackSource": "{actor} acknowledged the incident via {source}",
+            "ackSources": {
+              "api": "API",
+              "slack": "Slack",
+              "oncall": "on-call",
+              "incident": "the incident"
+            },
+            "theoryChanged": "Cause theory changed: {was} → {theory}",
+            "unconfirmed": "unconfirmed"
           },
           "panels": {
             "started": "Started here",

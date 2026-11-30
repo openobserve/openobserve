@@ -151,6 +151,14 @@ export const declarePreviewQuery = (org: string, body: DeclareRequest) =>
     gcTime: 0,
   });
 
+export const declarePageableTeamsQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...incidentKeys.all(org), "declare-pageable-teams"] as const,
+    queryFn: async ({ signal }) => (await incidents.declarePageableTeams(org, signal)).data.teams,
+    staleTime: LIVE_STALE_TIME,
+    retry: false,
+  });
+
 export const incidentContextsQuery = (org: string, id: string, quiet = false) =>
   queryOptions({
     queryKey: incidentKeys.contexts(org, id),

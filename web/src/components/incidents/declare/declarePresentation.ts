@@ -19,6 +19,18 @@ export function incidentTime(us: number, timezone: string): DateTime {
   return DateTime.fromMillis(us / 1000, { zone: timezone });
 }
 
+export function declareAccessError(error: unknown, t: Translate) {
+  if (!isAxiosError<{ message?: string }>(error)) return undefined;
+  const message = error.response?.data?.message;
+  if (error.response?.status === 403) {
+    return message ? raw(message) : t("alerts.incidents.declare.readDenied");
+  }
+  if (error.response?.status === 409 && message === "Incidents v2 is off on this deployment") {
+    return raw(message);
+  }
+  return undefined;
+}
+
 export function incidentWriteError(error: unknown, t: Translate) {
   const response = isAxiosError<{ message?: string }>(error) ? error.response : undefined;
   if (response?.status === 403) return t("alerts.incidents.declare.readDenied");

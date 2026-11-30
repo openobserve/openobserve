@@ -1,22 +1,18 @@
-import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { flushPromises, mount } from "@vue/test-utils";
+import type { EChartsOption } from "echarts";
 import { describe, expect, it, vi } from "vitest";
 import { createStore } from "vuex";
-import type { IncidentBrief, IncidentTopology } from "@/services/incidents";
-import serviceGraph from "@/services/service_graph";
-import { axiosReply } from "@/test/unit/helpers/mockService";
+import type { IncidentBrief, IncidentImpactSource } from "@/services/incidents";
 import ImpactPanel from "./ImpactPanel.vue";
 
-function panel(
-  brief: IncidentBrief,
-  lens: "errors" | "traffic" | "dependency" = "errors",
-  topology?: IncidentTopology,
-) {
+vi.mock("@/components/dashboards/panels/ChartRenderer.vue", () => ({
+  default: { name: "ChartRenderer", props: ["data"], render: () => null },
+}));
+
+function panel(brief: IncidentBrief, lens: "errors" | "traffic" | "dependency" = "errors") {
   return mount(ImpactPanel, {
-    props: { brief, org: "org", timezone: "UTC", lens, topology, active: true },
-    global: {
-      plugins: [[VueQueryPlugin, { queryClient: new QueryClient() }], createStore({ state: {} })],
-    },
+    props: { brief, timezone: "UTC", lens },
+    global: { plugins: [createStore({ state: {} })] },
   });
 }
 
@@ -52,75 +48,108 @@ describe("ImpactPanel", () => {
     wrapper.unmount();
   });
 
-  it.each([true, false])("restricts shares to known incident topology (%s)", async (known) => {
-    const topology = vi.spyOn(serviceGraph, "getCurrentTopology").mockResolvedValue(
-      axiosReply({
-        edges: [
-          { from: "orders", to: "db" },
-          { from: "orders", to: "other" },
-        ],
-      }),
-    );
-    const history = vi.spyOn(serviceGraph, "getEdgeHistory").mockResolvedValue(
-      axiosReply({
-        data_points: [
-          {
-            timestamp: 1,
-            total_requests: 10,
-            failed_requests: 2,
-            p50_latency_ns: 0,
-            p95_latency_ns: 0,
-            p99_latency_ns: 0,
+  it.each<{ source: IncidentImpactSource; label: string }>([
+    { source: { kind: "slo", id: "slo", name: "Orders" }, label: "from SLO traffic" },
+    {
+      source: { kind: "traces_red", service: "orders", stream: "requests" },
+      label: "from traces",
+    },
+  ])(
+    "shows the wire traffic rate, baseline and failed counts $label",
+    async ({ source, label }) => {
+      await import("@/components/dashboards/panels/ChartRenderer.vue");
+      const wrapper = panel(
+        {
+          computed_at: 60_000_001,
+          impact: {
+            availability: "measured",
+            value: 7,
+            traffic: {
+              source,
+              series: [[1, 6600]],
+              baseline: 2200,
+              value: 6600,
+              ratio: 3,
+              failed_per_min: 260,
+              failed_total: 520,
+            },
           },
-        ],
-      }),
-    );
-    const node = (service_name: string) => ({
-      service_name,
-      alert_id: service_name,
-      alert_name: service_name,
-      alert_count: 1,
-      first_fired_at: 1,
-      last_fired_at: 1,
-    });
+        },
+        "traffic",
+      );
+      expect(wrapper.text()).toContain("6,600/min");
+      expect(wrapper.text()).toContain("normal 2,200/min");
+      expect(wrapper.text()).toContain("≈260 failed requests/min");
+      expect(wrapper.text()).toContain("520 failed requests total");
+      expect(wrapper.text()).toContain(label);
+      await flushPromises();
+      const { options }: { options: EChartsOption } = wrapper
+        .getComponent({ name: "ChartRenderer" })
+        .props("data");
+      const { yAxis, grid } = options;
+      if (!yAxis || Array.isArray(yAxis) || yAxis.type !== "value") {
+        throw new Error("Expected a value axis");
+      }
+      const formatter = yAxis.axisLabel?.formatter;
+      if (typeof formatter !== "function" || !grid || Array.isArray(grid)) {
+        throw new Error("Expected a tick formatter and chart grid");
+      }
+      expect(formatter(2_400, 0, null)).toBe("2,400/min");
+      expect(grid.left).toBeGreaterThan(36);
+      wrapper.unmount();
+    },
+  );
+
+  it("uses the brief's dependency shares with the total across all edges", () => {
     const wrapper = panel(
       {
         computed_at: 10,
-        onset: { at: 1, precision_secs: 60 },
         impact: {
           availability: "measured",
           value: 7,
-          scope: { services: ["orders"], envs: [], regions: [] },
+          dependency: {
+            service: "orders",
+            edges: [
+              { server: "db", failed: 6_202, requests: 10_000 },
+              { server: "other", failed: 2_596, requests: 10_000 },
+              { server: "cache", failed: 1_202, requests: 10_000 },
+            ],
+            failed_total: 10_000,
+            top_share: 0.6202,
+          },
         },
       },
       "dependency",
-      known
-        ? {
-            nodes: [node("orders"), node("db")],
-            edges: [{ from_node_index: 0, to_node_index: 1, edge_type: "service_dependency" }],
-          }
-        : undefined,
     );
-    try {
-      await flushPromises();
-      await vi.waitFor(() => expect(wrapper.text()).toContain("orders → db"));
-      if (known) {
-        expect(history).toHaveBeenCalledExactlyOnceWith(
-          "org",
-          expect.objectContaining({ client_service: "orders", server_service: "db" }),
-          expect.any(AbortSignal),
-        );
-        expect(wrapper.text()).toContain("100%");
-        expect(wrapper.text()).not.toContain("orders → other");
-      } else {
-        expect(history).not.toHaveBeenCalled();
-        expect(wrapper.text()).toContain("orders → other");
-        expect(wrapper.text()).not.toContain("%");
-      }
-    } finally {
-      wrapper.unmount();
-      topology.mockRestore();
-      history.mockRestore();
-    }
+    expect(wrapper.text()).toContain("orders → db");
+    expect(wrapper.findAll("li").map((row) => row.get("span:last-child").text())).toEqual([
+      "62%",
+      "26%",
+      "12%",
+    ]);
+    wrapper.unmount();
   });
+
+  it.each([
+    ["count", 1_284, 2_468, "1,284", "normal 2,468"],
+    ["percent", 7, 3, "7%", "normal 3%"],
+    [undefined, 7, 3, "7%", "normal 3%"],
+  ] as const)(
+    "formats the error signal with unit %s",
+    (unit, value, baseline, headline, normal) => {
+      const wrapper = panel({
+        computed_at: 10,
+        impact: {
+          availability: "measured",
+          value,
+          baseline,
+          source: { kind: "slo", id: "slo", name: "Orders" },
+          unit,
+        },
+      });
+      expect(wrapper.text()).toContain(normal);
+      expect(wrapper.get("strong").text()).toBe(headline);
+      wrapper.unmount();
+    },
+  );
 });

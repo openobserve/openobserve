@@ -72,7 +72,10 @@ const displayId = computed(() => {
     return "";
   }
   if (incident?.org_id === org.value && incident.id === candidate.value) {
-    return incidentDisplayId(incident);
+    return incidentDisplayId({
+      id: incident.id,
+      number: fromPreview.value ? (match.value?.number ?? incident.number) : incident.number,
+    });
   }
   const error = detail.error.value;
   return isAxiosError(error) && error.response?.status === 403 ? candidate.value : "";

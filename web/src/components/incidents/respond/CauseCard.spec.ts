@@ -4,10 +4,12 @@ import { createMemoryHistory, createRouter } from "vue-router";
 import incidents, {
   type RcaEvidenceEntry,
   type RcaRunFeedback,
+  type RcaRunError,
   type RcaRunSummary,
   type RcaSteerResponse,
   type RcaSummary,
 } from "@/services/incidents";
+import { rcaRun } from "@/test/unit/fixtures/rcaThread";
 import { axiosReply } from "@/test/unit/helpers/mockService";
 import { causeState, type CauseState } from "@/utils/incidents/respondCause";
 import CauseCard from "./CauseCard.vue";
@@ -89,7 +91,7 @@ describe("CauseCard", () => {
     wrapper.unmount();
   });
 
-  it("shows distinct evidence target classes and blind spots when inconclusive", () => {
+  it("shows distinct evidence target classes and unavailable capabilities when inconclusive", () => {
     const evidence = (number: number, target: RcaEvidenceEntry["target"]): RcaEvidenceEntry => ({
       number,
       ids: [`e${number}`],
@@ -105,15 +107,7 @@ describe("CauseCard", () => {
     const view: RcaRunSummary = {
       ...summary,
       evidence: [evidence(1, "logs"), evidence(2, "change"), evidence(3, "logs")],
-      blind_spots: [
-        {
-          id: "missing-metrics",
-          axis: "metrics",
-          title: "orders-db metrics",
-          why: "No metrics were collected",
-          fix: "none",
-        },
-      ],
+      unavailable_capabilities: ["service_versions", "service_graph_edge_trend"],
     };
     const wrapper = mount(CauseCard, {
       props: { ...baseProps, state: "inconclusive", summary: view },
@@ -122,8 +116,79 @@ describe("CauseCard", () => {
     expect(wrapper.text()).toContain("Checked: logs, changes");
     expect(wrapper.text()).not.toContain("logs, changes, logs");
     expect(wrapper.get(".text-badge-warning-soft-text").text()).toContain(
-      "Unavailable: orders-db metrics",
+      "Unavailable: service versions, dependency trends",
     );
+    wrapper.unmount();
+  });
+
+  it("uses the newest event matching the run and revision before the summary timestamp", async () => {
+    const minute = 60_000_000;
+    const revision = {
+      type: "CauseTheoryChanged",
+      timestamp: 3 * minute,
+      data: {
+        run_id: run.run_id,
+        was: "Pool exhausted",
+        theory: "Database saturation",
+        part_id: "part",
+        unconfirmed: true,
+      },
+    };
+    const wrapper = mount(CauseCard, {
+      props: {
+        ...baseProps,
+        state: "theory",
+        summary: {
+          ...summary,
+          card: {
+            ...summary.card,
+            verdict_so_far: { label: "revised", was: "Pool exhausted", changed_at_us: minute },
+          },
+        },
+        events: [
+          revision,
+          { ...revision, timestamp: 2 * minute },
+          { ...revision, timestamp: 4 * minute, data: { ...revision.data, run_id: "other" } },
+          {
+            ...revision,
+            timestamp: 5 * minute,
+            data: { ...revision.data, theory: "Another cause" },
+          },
+        ],
+      },
+      global: { plugins: [router] },
+    });
+    expect(wrapper.text()).toContain("Changed 00:03 · was: Pool exhausted");
+    await wrapper.setProps({ events: [] });
+    expect(wrapper.text()).toContain("Changed 00:01 · was: Pool exhausted");
+    wrapper.unmount();
+  });
+
+  it.each<[NonNullable<RcaRunError["turn_limit"]>["scope"], string]>([
+    ["org", "2 analyses running in this org"],
+    ["user", "You have 2 analyses running"],
+    ["node", "The analysis service is busy"],
+  ])("uses the %s capacity message", (scope, message) => {
+    const wrapper = mount(CauseCard, {
+      props: {
+        ...baseProps,
+        state: "busy",
+        run: {
+          ...run,
+          current_run: rcaRun({
+            error: {
+              code: "turn_limit",
+              reason: "",
+              details: null,
+              trigger_type: null,
+              turn_limit: { scope, active: 2, limit: 2 },
+            },
+          }),
+        },
+      },
+      global: { plugins: [router] },
+    });
+    expect(wrapper.text()).toContain(message);
     wrapper.unmount();
   });
 

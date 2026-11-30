@@ -22,17 +22,21 @@
           <RespondAiBadge :label="t('alerts.incidents.v2.respond.next.ai')" />
         </div>
         <p>{{ nextCheck }}</p>
-        <OButton
-          v-if="nextCheckUrl"
-          as="a"
-          :href="nextCheckUrl.href"
-          icon-left="open-in-new"
-          variant="outline"
-          size="sm"
-          class="self-start"
-        >
-          {{ nextCheckUrl.label }}
-        </OButton>
+        <div v-if="nextCheckEvidence?.length" class="flex flex-wrap gap-1">
+          <OButton
+            v-for="item in nextCheckEvidence"
+            :key="item.number"
+            :as="item.href ? 'a' : 'button'"
+            :href="item.href"
+            variant="outline"
+            size="icon-xs-sq"
+            class="font-mono"
+            :aria-label="t('alerts.incidents.rcaSummary.openEvidence', { number: item.number })"
+            @click="!item.href && emit('inspect-evidence', item.runId, item.number)"
+          >
+            {{ item.number }}
+          </OButton>
+        </div>
       </div>
       <div
         v-for="{ option, rollback } in observed"
@@ -134,6 +138,26 @@
                 })
               }}
             </OBadge>
+            <div
+              v-if="row.citations.length"
+              class="text-text-secondary flex flex-wrap items-center gap-1 text-xs"
+            >
+              {{ t("alerts.incidents.v2.respond.next.citations") }}
+              <OButton
+                v-for="item in row.citations"
+                :key="item.number"
+                :as="item.href ? 'a' : 'button'"
+                :href="item.href"
+                variant="outline"
+                size="icon-xs-sq"
+                class="font-mono"
+                :aria-label="t('alerts.incidents.rcaSummary.openEvidence', { number: item.number })"
+                @click="!item.href && emit('inspect-evidence', item.runId, item.number)"
+              >
+                {{ item.number }}
+              </OButton>
+              · {{ t("alerts.incidents.v2.respond.timeline.unconfirmed") }}
+            </div>
             <template v-if="row.rollback">
               <p class="text-text-secondary text-xs">
                 {{
@@ -161,7 +185,7 @@
                   class="bg-surface-base border-border-subtle rounded-default border p-2 font-mono text-xs wrap-anywhere whitespace-pre-wrap"
                   >{{ row.option.command }}</pre>
               </template>
-              <p v-if="row.source" class="text-text-secondary text-xs">{{ label(row.source) }}</p>
+              <p v-if="row.source" class="text-text-secondary text-xs">{{ row.source }}</p>
               <div
                 v-if="row.option.command || row.option.change || row.option.href || recordable"
                 class="flex flex-wrap gap-2"
@@ -352,7 +376,7 @@ import type {
   IncidentOwningTeam,
 } from "@/services/incidents";
 import { raw, useI18nTyped } from "@/types/i18n";
-import { changeTitle, type NextActionOption } from "@/utils/incidents/nextActions";
+import { changeRowKey, changeTitle, type NextActionOption } from "@/utils/incidents/nextActions";
 import {
   activeFixClaims,
   appliedMitigationOption,
@@ -361,12 +385,14 @@ import {
   observedRolloutKey,
 } from "@/utils/incidents/recordRecovery";
 import { respondTime } from "@/utils/incidents/respondAdapter";
-import { formatRespondMessage, respondMessage } from "@/utils/incidents/respondRules";
+import { formatRespondMessage } from "@/utils/incidents/respondRules";
 import type { RespondLayout, RespondMessage } from "@/utils/incidents/respondRules.types";
 import RespondAiBadge from "./RespondAiBadge.vue";
 import RespondCardState from "./RespondCardState.vue";
 
 const PageTeamAction = defineAsyncComponent(() => import("./PageTeamAction.vue"));
+
+type EvidenceCitation = { number: number; runId: string; href?: string };
 
 const props = defineProps<{
   org: string;
@@ -381,8 +407,10 @@ const props = defineProps<{
   actionError?: string;
   busy?: boolean;
   options: readonly NextActionOption[];
+  changes?: readonly ChangeRow[];
   nextCheck?: string;
-  nextCheckUrl?: { href: string; label: string };
+  nextCheckEvidence?: readonly EvidenceCitation[];
+  optionCitations?: Record<string, readonly EvidenceCitation[]>;
   timezone: string;
   onset?: number;
   rollbacks?: RespondLayout["rollbackConfirmations"];
@@ -401,6 +429,7 @@ const emit = defineEmits<{
   "record-other": [];
   claim: [option: NextActionOption];
   paged: [];
+  "inspect-evidence": [runId: string, number: number];
 }>();
 const { t } = useI18nTyped();
 const displayedOptions = computed(() =>
@@ -427,6 +456,7 @@ const displayedOptions = computed(() =>
         ),
         rollback: props.rollbacks?.find((item) => item.optionKey === option.key),
         source: optionSource(option),
+        citations: props.optionCitations?.[option.key] ?? [],
       },
     ];
   }),
@@ -460,10 +490,21 @@ function openOption(option: NextActionOption) {
 }
 
 function optionSource(option: NextActionOption) {
-  if (option.source) return option.source;
+  if (option.source) return label(option.source);
   const integration = option.change?.integration_name;
-  if (integration) return respondMessage("next.origin", { params: { integration } });
-  return option.change?.source === "detected" ? respondMessage("next.marker") : undefined;
+  const change = option.change
+    ? props.changes?.find((row) => changeRowKey(row) === option.key)
+    : undefined;
+  const creator = change?.integration_created_by;
+  if (integration) {
+    return creator
+      ? t("alerts.incidents.v2.respond.next.originWithCreator", { integration, creator })
+      : t("alerts.incidents.v2.respond.next.origin", { integration });
+  }
+  if (creator) return t("alerts.incidents.v2.respond.changes.createdBy", { name: creator });
+  return option.change?.source === "detected"
+    ? t("alerts.incidents.v2.respond.next.marker")
+    : undefined;
 }
 
 async function copy(key: string, command?: string) {

@@ -98,6 +98,22 @@ export interface IncidentBrief {
     baseline?: number;
     trend?: "rising" | "falling" | "steady";
     series?: [number, number][];
+    traffic?: {
+      source: IncidentImpactSource;
+      series: [number, number][];
+      baseline?: number;
+      value?: number;
+      ratio?: number;
+      failed_per_min?: number;
+      failed_total?: number;
+    };
+    dependency?: {
+      service: string;
+      edges: { server: string; failed: number; requests: number }[];
+      failed_total: number;
+      top_share?: number;
+    };
+    unit?: "percent" | "count";
     source?: IncidentImpactSource | null;
     scope?: { services: string[]; envs: string[]; regions: string[] };
   };
@@ -164,6 +180,8 @@ export interface ChangeRow {
   url?: string;
   rollback?: string;
   integration_name?: string;
+  integration_id?: string;
+  integration_created_by?: string;
 }
 
 export interface IncidentRecoverySample {
@@ -288,12 +306,29 @@ export interface IncidentRecoveryChecks {
   due_at: number | null;
 }
 
-export type IncidentEvent = {
+export interface IncidentEventData {
+  Acknowledged: { source?: "ui" | "api" | "slack" | "oncall" | "incident" };
+  CauseTheoryChanged: {
+    run_id: string;
+    was: string;
+    theory: string;
+    part_id: string;
+    unconfirmed: boolean;
+  };
+}
+
+export type IncidentEvent<Type extends string = string> = {
   timestamp: number;
   seq?: number;
-  type: string;
-  data?: { user_id?: string | null; reason?: string | null } & Record<string, unknown>;
-};
+  type: Type;
+} & (Type extends keyof IncidentEventData
+  ? { data: IncidentEventData[Type] & IncidentEventFields }
+  : { data?: IncidentEventFields });
+
+type IncidentEventFields = { user_id?: string | null; reason?: string | null } & Record<
+  string,
+  unknown
+>;
 
 interface IncidentEventsResponse {
   events: IncidentEvent[];
@@ -356,6 +391,7 @@ export interface DeclareRequest {
 
 export interface DeclareCandidate {
   incident_id: string;
+  number?: number;
   title?: string | null;
   reason: string;
   scope_match: "exact" | "possible";
@@ -377,6 +413,11 @@ export interface DeclareResponse {
   incident_id: string;
   created: boolean;
   context_id?: string;
+  number?: number;
+}
+
+export interface DeclarePageableTeams {
+  teams: { team_id: string; team_name: string; is_member: boolean }[];
 }
 
 export interface IncidentContext extends IncidentContextMetadata {
@@ -497,6 +538,7 @@ export interface RcaRunError {
   reason: string;
   details: string | null;
   trigger_type: string | null;
+  turn_limit?: { scope: "user" | "org" | "node"; limit: number; active: number };
 }
 
 export interface RcaRunStats {
@@ -763,12 +805,14 @@ export type RcaSuspectShownState = "confirmed" | "not_read";
 export interface RcaLeadingEntry {
   id: string;
   statement: string;
+  since_us?: number;
 }
 
 /** Live card label. */
 export interface RcaVerdictSoFar {
   label: "preliminary" | "revised";
   was?: string;
+  changed_at_us?: number;
 }
 
 export interface RcaSummarySuspectChange {
@@ -816,6 +860,9 @@ export interface RcaSummaryCard {
   suspect_change?: RcaSummarySuspectChange;
   impact?: RcaImpact;
   needs?: string;
+  next_check?: string;
+  next_check_evidence?: number[];
+  proposed_actions?: (RcaProposedAction & { evidence: number[] })[];
   /** `multiple_root_causes` only: each root cause, in first-seen order. */
   causes?: RcaSummaryCause[];
 }
@@ -960,6 +1007,7 @@ export interface RcaRunSummary {
   evidence: RcaEvidenceEntry[];
   unverified: RcaUnverifiedCitation[];
   blind_spots: RcaBlindSpot[];
+  unavailable_capabilities?: string[];
 }
 
 /** The `data` of an `error` event of the live stream. */
@@ -1668,6 +1716,12 @@ const incidents = {
 
   declarePreview: (org: string, body: DeclareRequest, signal?: AbortSignal) =>
     http().post<DeclarePreview>(`/api/v2/${org}/alerts/incidents/declare/preview`, body, {
+      signal,
+      skipAccessToast: true,
+    }),
+
+  declarePageableTeams: (org: string, signal?: AbortSignal) =>
+    http().get<DeclarePageableTeams>(`/api/v2/${org}/alerts/incidents/declare/pageable_teams`, {
       signal,
       skipAccessToast: true,
     }),
