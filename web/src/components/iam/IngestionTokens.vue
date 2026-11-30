@@ -135,10 +135,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </span>
           </template>
 
+          <!-- Keyed on `fetching` so a refresh re-masks even when the value is unchanged. -->
           <!-- Copy yields the full ready-to-paste "Basic base64(name:token)" credential
                even while the cell is masked, so no manual base64 step is needed. -->
           <template #cell-token="{ row }">
             <OCodeCell
+              :key="`token-${fetching}`"
               :value="
                 isReservedIngestionTokenName(row.name) ? null : toBasicAuth(row.name, row.token)
               "
@@ -149,6 +151,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
           <template #cell-splunk_token="{ row }">
             <OCodeCell
+              :key="`splunk-${fetching}`"
               :value="row.splunk_token"
               :empty-label="t('ingestion.splunkTokenNone')"
               secret

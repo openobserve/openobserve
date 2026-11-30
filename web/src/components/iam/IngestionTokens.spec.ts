@@ -425,6 +425,19 @@ describe("IngestionTokens — system tokens", () => {
     wrapper.unmount();
   });
 
+  it("re-masks a revealed credential when a refresh returns the same value", async () => {
+    const row = { ...USER, splunk_token: "7b3d9f2c-4a11-4e55-9c8b-2f6a01c34d90" };
+    const wrapper = mountRows([row]);
+    await flushPromises();
+    const rowEl = () => rowOf(wrapper, row.name);
+    await rowEl().findAll('[data-test="o-code-cell-reveal"]')[1].trigger("click");
+    expect(rowEl().text()).toContain(row.splunk_token);
+    await (wrapper.vm as any).refreshTokens();
+    await flushPromises();
+    expect(rowEl().text()).not.toContain(row.splunk_token);
+    wrapper.unmount();
+  });
+
   it("publishes no _o2_ token to the snippet picker after a token is disabled", async () => {
     vi.mocked(organizationsService.enable_disable_org_ingestion_token).mockResolvedValue({
       data: {},
