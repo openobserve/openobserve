@@ -17,10 +17,10 @@
 
 use std::collections::HashMap;
 
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set, TransactionTrait};
 
 pub use super::entity::ai_turn_marks::Model;
-use super::{entity::ai_turn_marks::*, fit};
+use super::{ai_chat_user_versions as user_versions, entity::ai_turn_marks::*, fit};
 use crate::{
     db::{get_orm_client_ro, get_orm_client_rw},
     errors,
@@ -34,6 +34,10 @@ pub const KIND_CONFIRMATION: &str = "confirmation";
 pub const KIND_ANSWERED: &str = "answered";
 /// `user_email` saw the end of the turn in `value`.
 pub const KIND_SEEN: &str = "seen";
+/// A committed event at seq `value` asks `user_email` to confirm a delete.
+pub const KIND_ASKED: &str = "asked";
+/// The list reports a confirmation only while its turn is a day old or less.
+pub const ASKED_TTL_MICROS: i64 = 24 * 3600 * 1_000_000;
 
 /// One mark to store; the id and time are filled in.
 #[derive(Debug, Clone, Copy)]
@@ -50,12 +54,12 @@ fn db_err(e: impl ToString) -> errors::Error {
     errors::DbError::SeaORMError(e.to_string()).into()
 }
 
-/// Stores `mark` and returns its id.
+/// Stores `mark` and returns its id; a seen or answered mark bumps the owner's list version.
 pub async fn insert(mark: &NewMark<'_>, now: i64) -> Result<String, errors::Error> {
     insert_with(get_orm_client_rw().await, mark, now).await
 }
 
-pub async fn insert_with<C: ConnectionTrait>(
+pub async fn insert_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     mark: &NewMark<'_>,
     now: i64,
@@ -71,10 +75,26 @@ pub async fn insert_with<C: ConnectionTrait>(
         expires_at: Set(mark.expires_at),
         created_at: Set(now),
     };
+    let txn = conn.begin().await.map_err(db_err)?;
     Entity::insert(record)
-        .exec_without_returning(conn)
+        .exec_without_returning(&txn)
         .await
         .map_err(db_err)?;
+    let reason = match mark.kind {
+        KIND_SEEN => Some("seen"),
+        KIND_ANSWERED => Some("answered"),
+        _ => None,
+    };
+    let mut bumped = None;
+    if reason.is_some() {
+        bumped =
+            user_versions::bump_for_session_with(&txn, mark.org_id, mark.session_id, now).await?;
+    }
+    txn.commit().await.map_err(db_err)?;
+    if let (Some((user_id, version)), Some(reason)) = (bumped, reason) {
+        let change = user_versions::Change::list(mark.session_id, reason);
+        user_versions::announce(mark.org_id, &user_id, version, change);
+    }
     Ok(id)
 }
 
@@ -255,6 +275,37 @@ pub async fn values_per_session_with<C: ConnectionTrait>(
     Ok(values)
 }
 
+/// The `(created_at, seq)` of each unexpired [`KIND_ASKED`] mark per listed session.
+pub async fn asked_per_session_with<C: ConnectionTrait>(
+    conn: &C,
+    (org_id, user_email): (&str, &str),
+    session_ids: &[String],
+    now: i64,
+) -> Result<HashMap<String, Vec<(i64, i64)>>, errors::Error> {
+    if session_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::UserEmail.eq(user_email))
+        .filter(Column::Kind.eq(KIND_ASKED))
+        .filter(Column::SessionId.is_in(session_ids.iter().map(String::as_str)))
+        .filter(Column::ExpiresAt.gt(now))
+        .all(conn)
+        .await
+        .map_err(db_err)?;
+    let mut asked: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
+    for row in rows {
+        if let Some(seq) = row.value.and_then(|v| v.parse::<i64>().ok()) {
+            asked
+                .entry(row.session_id)
+                .or_default()
+                .push((row.created_at, seq));
+        }
+    }
+    Ok(asked)
+}
+
 /// Removes every expired mark, e.g. of a node that died mid-turn.
 pub async fn delete_expired(now: i64) -> Result<u64, errors::Error> {
     delete_expired_with(get_orm_client_rw().await, now).await
@@ -316,8 +367,14 @@ mod tests {
     async fn db() -> DatabaseConnection {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         let backend = db.get_database_backend();
-        let stmt = Schema::new(backend).create_table_from_entity(Entity);
-        db.execute(backend.build(&stmt)).await.unwrap();
+        let schema = Schema::new(backend);
+        for stmt in [
+            schema.create_table_from_entity(Entity),
+            schema.create_table_from_entity(crate::table::entity::ai_chat_sessions::Entity),
+            schema.create_table_from_entity(crate::table::entity::ai_chat_user_versions::Entity),
+        ] {
+            db.execute(backend.build(&stmt)).await.unwrap();
+        }
         db
     }
 
@@ -392,5 +449,36 @@ mod tests {
                 .await
                 .unwrap();
         assert!(someone_else.is_empty());
+    }
+
+    #[tokio::test]
+    async fn only_seen_and_answered_marks_bump_the_chat_owner() {
+        for db in
+            crate::table::ai_chat_user_versions::ai_chat_dbs_for_test("ai_turn_marks_bump").await
+        {
+            crate::table::ai_chat_sessions::get_or_create_with(
+                &db, "o", "s", "u", "a@x", "o2-ai", 1,
+            )
+            .await
+            .unwrap();
+            let start = crate::table::ai_chat_user_versions::get_with(&db, "o", "u")
+                .await
+                .unwrap();
+            for (kind, by) in [
+                (KIND_TURN, 0),
+                (KIND_CONFIRMATION, 0),
+                (KIND_SEEN, 1),
+                (KIND_ANSWERED, 2),
+            ] {
+                insert_with(&db, &mark(kind, None), 2).await.unwrap();
+                assert_eq!(
+                    crate::table::ai_chat_user_versions::get_with(&db, "o", "u")
+                        .await
+                        .unwrap(),
+                    start + by,
+                    "{kind}"
+                );
+            }
+        }
     }
 }

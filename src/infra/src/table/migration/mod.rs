@@ -304,6 +304,7 @@ mod m20261226_000001_add_oncall_team_to_incident_integrations;
 mod m20261226_000001_create_autoresolve_corrections;
 mod m20261227_000001_add_autoresolve_plan_history;
 mod m20261228_000001_add_autoresolve_run_incident;
+mod m20261230_000001_create_ai_chat_user_versions;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1016,6 +1017,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261127_000002_create_ai_memory::Migration),
             Box::new(m20261127_000003_add_flags_to_ai_memory_revisions::Migration),
             Box::new(m20261127_000004_ai_memory_replication::Migration),
+            Box::new(m20261230_000001_create_ai_chat_user_versions::Migration),
         ]
     }
 }
@@ -1176,6 +1178,7 @@ mod tests {
         (175, "m20261127_000002_create_ai_memory"),
         (176, "m20261127_000003_add_flags_to_ai_memory_revisions"),
         (177, "m20261127_000004_ai_memory_replication"),
+        (179, "m20261230_000001_create_ai_chat_user_versions"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1429,6 +1432,10 @@ mod tests {
             (
                 "m20261225_000008_add_history_to_ai_chat_sessions",
                 "m20261225_000015_ai_chat_sessions_branched_from",
+            ),
+            (
+                "m20261225_000015_ai_chat_sessions_branched_from",
+                "m20261230_000001_create_ai_chat_user_versions",
             ),
             (
                 "m20261225_000005_create_ai_actions",

@@ -3047,6 +3047,7 @@ mod tests {
             schema.create_table_from_entity(rca_runs::Entity),
             schema.create_table_from_entity(ai_chat_sessions::Entity),
             schema.create_table_from_entity(alert_incidents::Entity),
+            schema.create_table_from_entity(infra::table::entity::ai_chat_user_versions::Entity),
         ] {
             conn.execute(backend.build(table.if_not_exists()))
                 .await

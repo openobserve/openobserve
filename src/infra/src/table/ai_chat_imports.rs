@@ -23,6 +23,7 @@ use sea_orm::{
 pub use super::entity::ai_chat_imports::Model;
 use super::{
     ai_chat_sessions::{self, NewImport},
+    ai_chat_user_versions,
     entity::{ai_chat_imports::*, ai_chat_sessions as sessions},
 };
 use crate::{
@@ -100,8 +101,10 @@ pub async fn import_chat_with<C: ConnectionTrait + TransactionTrait>(
             _ => Err(db_err(e)),
         };
     }
-    ai_chat_sessions::insert_import_with(&txn, chat, now).await?;
+    let version = ai_chat_sessions::insert_import_with(&txn, chat, now).await?;
     txn.commit().await.map_err(db_err)?;
+    let change = ai_chat_user_versions::Change::history(chat.session_id, "create");
+    ai_chat_user_versions::announce(chat.org_id, chat.user_id, version, change);
     Ok(Imported::Created(chat.session_id.to_string()))
 }
 
@@ -252,6 +255,7 @@ mod tests {
         for stmt in [
             schema.create_table_from_entity(Entity),
             schema.create_table_from_entity(sessions::Entity),
+            schema.create_table_from_entity(crate::table::entity::ai_chat_user_versions::Entity),
         ] {
             db.execute(backend.build(&stmt)).await.unwrap();
         }
@@ -370,5 +374,33 @@ mod tests {
         .unwrap();
         sessions::Entity::delete_many().exec(&db).await.unwrap();
         assert_eq!(purge_orphans_with(&db).await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_imported_chat_bumps_its_owner_once() {
+        for db in
+            crate::table::ai_chat_user_versions::ai_chat_dbs_for_test("ai_chat_imports_bump").await
+        {
+            let turns = serde_json::json!([]);
+            import_chat_with(&db, &chat("s1", "u1"), ("c1", "browser"), turns.clone(), 5)
+                .await
+                .unwrap();
+            assert_eq!(
+                crate::table::ai_chat_user_versions::get_with(&db, "o", "u1")
+                    .await
+                    .unwrap(),
+                1
+            );
+            import_chat_with(&db, &chat("s2", "u1"), ("c1", "browser"), turns, 6)
+                .await
+                .unwrap();
+            assert_eq!(
+                crate::table::ai_chat_user_versions::get_with(&db, "o", "u1")
+                    .await
+                    .unwrap(),
+                1,
+                "the same chat again"
+            );
+        }
     }
 }

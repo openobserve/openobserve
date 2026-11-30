@@ -462,6 +462,7 @@ mod tests {
         for stmt in [
             schema.create_table_from_entity(Entity),
             schema.create_table_from_entity(ai_chat_sessions::Entity),
+            schema.create_table_from_entity(crate::table::entity::ai_chat_user_versions::Entity),
         ] {
             db.execute(backend.build(&stmt)).await.unwrap();
         }
