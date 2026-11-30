@@ -10915,7 +10915,7 @@
       "changedAt": "Gewijzigd {time}",
       "investigate": "Onderzoeken",
       "investigateName": "Onderzoek {row}",
-      "investigateFallback": "Assistent-credits zijn op. Onderzoeken opent {target}",
+      "investigateFallback": "@:{'brand.autobot'}-credits zijn op. Onderzoeken opent {target}",
       "notSent": {
         "runCap": "Niet verzonden: {n} chats actief",
         "generic": "Niet verzonden"
@@ -18704,7 +18704,7 @@
       "pageEmpty": "Pagina {page} heeft geen resultaten"
     },
     "assistantSet": {
-      "label": "Ingesteld door assistent",
+      "label": "Ingesteld door @:{'brand.autobot'}",
       "name": "{field} was set by @:{'brand.autobot'}",
       "field": {
         "query": "Query",
@@ -36634,10 +36634,10 @@
         "title": "Je rol kan {product} niet meer gebruiken. Je bericht is niet verzonden."
       },
       "permission_denied_tool": {
-        "action": "Assistentmachtigingen openen",
-        "actionAdmin": "Assistentmachtigingen openen",
+        "action": "@:{'brand.autobot'}-machtigingen openen",
+        "actionAdmin": "@:{'brand.autobot'}-machtigingen openen",
         "actionMember": "Vraag een beheerder",
-        "body": "Het assistentbeleid van je organisatie blokkeert dit.",
+        "body": "Het @:{'brand.autobot'}-beleid van je organisatie blokkeert dit.",
         "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
       },
       "persistence_failed": {
@@ -37162,7 +37162,7 @@
       "revert": "Terugdraaien",
       "revertAi": "Revert to the version from @:{'brand.autobot'}",
       "revertMine": "Terugdraaien naar mijn oorspronkelijke versie",
-      "revertName": "Wijziging van de assistent terugdraaien",
+      "revertName": "Wijziging van @:{'brand.autobot'} terugdraaien",
       "short": "AI",
       "shortName": "AI, {label}",
       "written": "Geschreven door {product}"
@@ -37262,7 +37262,7 @@
         "changeLevel": "Niveau wijzigen",
         "managePaidUsage": "Betaald gebruik beheren",
         "openIamRoles": "IAM-rollen openen",
-        "openSettings": "Assistentinstellingen openen",
+        "openSettings": "@:{'brand.autobot'}-instellingen openen",
         "reloadChat": "Chat herladen",
         "sendAgain": "Opnieuw verzenden",
         "signIn": "Inloggen",
@@ -37701,7 +37701,7 @@
       "refresh": "Vernieuwen",
       "reload": "Herladen",
       "resetWidth": "Breedte resetten",
-      "resizeHandle": "Grootte van assistent aanpassen",
+      "resizeHandle": "Grootte van @:{'brand.autobot'} aanpassen",
       "resizeHandleValue": "{width} rem",
       "sheetExpand": "Meer tonen",
       "sheetPeek": "Minder tonen",
