@@ -543,7 +543,7 @@ const { locked: anomalyLocked, lockedReason: anomalyLockedReason } =
 
 const alertId = computed(() => String(route.params.alert_id || ""));
 const orgId = computed(() => store.state.selectedOrganization?.identifier);
-// The GET carries no folder; entries navigate here with it, else the alert's list row names it.
+// The alert GET sends this folder so folder-scoped grants match; entries navigate here with it.
 const routeFolderId = computed(() => String(route.query.folder || ""));
 const downtimesEnabled = useDowntimesEnabled();
 
