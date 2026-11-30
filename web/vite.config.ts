@@ -99,7 +99,7 @@ const fontLicensePlugin = {
   },
 };
 
-// `en-US.json?without=a,b` is the file without those top-level keys and `en-US.json?block=a` is key `a`
+// `en-US.json?without=a,b.c` is the file without those keys (dotted = nested) and `en-US.json?block=b.c` is that key
 // alone, so a block can leave the entry chunk while en-US.json stays the one translation source.
 const localeBlocksPlugin = {
   name: "locale-blocks",
@@ -114,11 +114,21 @@ const localeBlocksPlugin = {
     }
     this.addWatchFile(file);
     const messages = JSON.parse(fs.readFileSync(file, "utf8"));
+    const parentOf = (path: string) => {
+      const keys = path.split(".");
+      const last = keys.pop()!;
+      const parent = keys.reduce((node, key) => node?.[key], messages);
+      if (!parent || !(last in parent)) throw new Error(`en-US.json has no key "${path}"`);
+      return { parent, last };
+    };
     if (block !== null) {
-      if (!(block in messages)) throw new Error(`en-US.json has no top-level key "${block}"`);
-      return JSON.stringify(messages[block]);
+      const { parent, last } = parentOf(block);
+      return JSON.stringify(parent[last]);
     }
-    for (const key of without!.split(",")) delete messages[key];
+    for (const path of without!.split(",")) {
+      const { parent, last } = parentOf(path);
+      delete parent[last];
+    }
     return JSON.stringify(messages);
   },
 };

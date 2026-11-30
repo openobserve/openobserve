@@ -32,7 +32,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-bind="toggleAttrs"
       @click="toggle"
     >
-      <OIcon v-if="icon" :name="icon" size="xs" class="text-text-secondary" />
+      <AssistantSpark v-if="panel === 'cause'" :size="16" muted />
+      <OIcon v-else-if="icon" :name="icon" size="xs" class="text-text-secondary" />
       <span :id="titleId" class="text-text-heading shrink-0 font-medium">{{ title }}</span>
       <span class="text-text-secondary min-w-0 flex-1 truncate text-left">{{ summary }}</span>
       <OIcon name="chevron-right" size="xs" class="text-text-secondary" />
@@ -47,7 +48,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-respond-toggle
         variant="ghost"
         size="icon-xs-sq"
-        class="rounded-md motion-reduce:transition-none"
+        class="rounded-default motion-reduce:transition-none"
         :class="layout.held ? heldClass : ''"
         v-bind="toggleAttrs"
         @click="toggle"
@@ -59,7 +60,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         tabindex="-1"
         class="text-text-heading text-compact flex shrink-0 items-center gap-1.5 font-semibold"
       >
-        <OIcon v-if="icon" :name="icon" size="sm" class="text-text-secondary" />
+        <AssistantSpark v-if="panel === 'cause'" :size="16" muted />
+        <OIcon v-else-if="icon" :name="icon" size="sm" class="text-text-secondary" />
         {{ title }}
       </h2>
       <slot v-if="!line" name="title-adjacent" />
@@ -76,7 +78,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         tabindex="0"
         :title="t('alerts.incidents.v2.respond.ruleHint')"
         :class="line && layout.deterioration ? 'max-sm:hidden' : ''"
-        class="bg-surface-subtle text-text-heading inline-flex h-5 min-w-0 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium max-sm:max-w-28"
+        class="bg-surface-subtle text-text-heading rounded-default inline-flex h-5 min-w-0 shrink-0 items-center gap-1 px-1.5 text-xs font-medium max-sm:max-w-28"
       >
         <OIcon name="info-outline" size="xs" class="text-text-secondary size-3.5" />
         <span class="truncate" :title="reason">{{ reason }}</span>
@@ -98,6 +100,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, nextTick, ref, useId } from "vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import AssistantSpark from "@/components/ai-assistant/common/AssistantSpark.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import { useI18nTyped } from "@/types/i18n";
@@ -125,7 +128,6 @@ const bodyId = `${id}-body`;
 const icons: Partial<Record<RespondPanel, IconName>> = {
   started: "search",
   impact: "trending-up",
-  cause: "auto-awesome",
   changed: "history",
   next: "bolt",
   recovery: "stacked-line-chart",
@@ -171,7 +173,7 @@ const surface = computed(() => {
       : tone === "warning"
         ? "border-badge-warning-soft-text"
         : "border-border-default dark:border-border-subtle";
-  return `bg-surface-base dark:bg-surface-panel rounded-[0.625rem] border ${border}`;
+  return `bg-surface-base dark:bg-surface-panel rounded-surface border ${border}`;
 });
 function toggle(event: MouseEvent) {
   const restoreFocus = props.panel === "alerts" && document.activeElement === event.currentTarget;
