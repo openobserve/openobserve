@@ -974,7 +974,6 @@ pub async fn get_partitions(
         query_fn: Default::default(),
         streaming_output: true,
         histogram_interval: req.query.histogram_interval,
-        sampling_ratio: req.query.sampling_ratio,
         search_type: req.search_type,
         timezone: req.query.timezone.clone(),
         raw_streams: req.raw_streams.clone(),

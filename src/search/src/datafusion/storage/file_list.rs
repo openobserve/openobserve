@@ -140,10 +140,16 @@ mod tests {
     async fn test_get_scan_selection_round_trip_with_account() {
         let trace_id = "trace_scan_selection_round_trip";
         let mut plain = FileKey::from_file_name("files/org/logs/s/2024/01/01/00/plain.parquet");
-        plain.with_selection(FileSelection::RowGroups(std::sync::Arc::new(vec![1])));
+        plain.with_selection(FileSelection::RowRanges(std::sync::Arc::new(vec![
+            1..2,
+            4..5,
+        ])));
         let mut multi = FileKey::from_file_name("files/org/logs/s/2024/01/01/00/multi.parquet");
         multi.account = "acct".to_string();
-        multi.with_selection(FileSelection::RowGroups(std::sync::Arc::new(vec![2])));
+        multi.with_selection(FileSelection::RowRanges(std::sync::Arc::new(vec![
+            2..3,
+            6..7,
+        ])));
         set(trace_id, "schema", "parquet", vec![plain, multi]).await;
 
         let locations: Vec<String> = get(&format!("{trace_id}/schema=schema/format=parquet"))
@@ -156,14 +162,14 @@ mod tests {
             let selection = get_scan_selection(location)
                 .unwrap_or_else(|| panic!("no selection for {location}"));
             let expected = if location.contains("/acct/::/") {
-                vec![2]
+                vec![2..3, 6..7]
             } else {
                 assert!(!location.contains("::"));
-                vec![1]
+                vec![1..2, 4..5]
             };
             assert_eq!(
                 selection,
-                FileSelection::RowGroups(std::sync::Arc::new(expected))
+                FileSelection::RowRanges(std::sync::Arc::new(expected))
             );
         }
         clear(trace_id);
