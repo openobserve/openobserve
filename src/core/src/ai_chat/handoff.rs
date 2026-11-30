@@ -17,9 +17,10 @@
 
 use std::sync::LazyLock;
 
+use common::meta::organization::AiDataSharingLevel;
 use config::utils::redact::redact_secrets;
 use regex::Regex;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::projection::{Audience, ReaderView, for_audience, is_query_tool, typed_query};
 
@@ -32,6 +33,18 @@ pub const TRANSCRIPT_CLOSE: &str = "</transcript>";
 /// What a withheld answer reads as, so the model knows the turn had one.
 pub const WITHHELD_ANSWER: &str =
     "(answer withheld: the org's data-sharing level no longer allows it)";
+pub const WITHHELD_QUESTION: &str =
+    "(question withheld: the org's data-sharing level no longer allows it)";
+pub const WITHHELD_QUERY: &str =
+    "(query withheld: the org's data-sharing level no longer allows it)";
+/// Marks, in memory only, a turn this chat did not produce itself (an import or a seed).
+pub const CARRIED_TURN: &str = "o2_carried";
+
+// What a withheld turn's step queries become: gone at Schema, literals masked at Aggregates.
+const QUERIES_KEY: &str = "o2_queries";
+const QUERIES_WITHHELD: &str = "withheld";
+const QUERIES_MASKED: &str = "masked";
+const MASKED_LITERAL: &str = "?";
 
 // Between the head and the tail of a turn too long for the budget.
 const CUT_MARKER: &str = "\n[... cut to fit ...]\n";
@@ -42,6 +55,13 @@ const QUERY_KEYS: [(&str, &str); 3] = [("sql", "sql"), ("promql", "promql"), ("q
 // Text inside the transcript must never close it or open a second one.
 static TRANSCRIPT_TAG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)<(\s*/?\s*transcript)").expect("valid regex"));
+
+static SINGLE_QUOTED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"'(?:[^'\\]|\\.|'')*'").expect("valid regex"));
+
+// In SQL a double-quoted name is an identifier; elsewhere it is a value.
+static DOUBLE_QUOTED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#""(?:[^"\\]|\\.)*""#).expect("valid regex"));
 
 /// The newest turns that fit the input budget, as plain text with secrets redacted.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,12 +131,18 @@ pub fn handoff_transcript(
     }
 }
 
-/// Drops the answer, findings and error of every turn not dated after `changed_at_ms`, keeping
-/// questions and step queries; `None` means the change time is unknown, so every turn.
-pub fn withhold_answers_before(turns: &mut [Value], changed_at_ms: Option<f64>) {
+/// Withholds what `level` no longer allows from every turn not dated after `changed_at_ms` and
+/// every carried turn: answers, findings, errors and questions; queries as [`QUERIES_KEY`] says.
+pub fn withhold_before(turns: &mut [Value], changed_at_ms: Option<f64>, level: AiDataSharingLevel) {
+    let queries = match level {
+        AiDataSharingLevel::Raw => return,
+        AiDataSharingLevel::Aggregates => QUERIES_MASKED,
+        AiDataSharingLevel::Schema => QUERIES_WITHHELD,
+    };
     for turn in turns.iter_mut().filter_map(Value::as_object_mut) {
+        let carried = turn.get(CARRIED_TURN).and_then(Value::as_bool) == Some(true);
         let created = turn.get("created").and_then(Value::as_f64);
-        if changed_at_ms.is_some_and(|at| created.is_some_and(|c| c > at)) {
+        if !carried && changed_at_ms.is_some_and(|at| created.is_some_and(|c| c > at)) {
             continue;
         }
         if let Some(Value::Array(frames)) = turn.get_mut("frames") {
@@ -127,8 +153,12 @@ pub fn withhold_answers_before(turns: &mut [Value], changed_at_ms: Option<f64>) 
                 )
             });
         }
+        if let Some(user) = turn.get_mut("user").and_then(Value::as_object_mut) {
+            user.insert("text".into(), WITHHELD_QUESTION.into());
+        }
         turn.insert("error".into(), Value::Null);
         turn.insert("answer_withheld".into(), Value::Bool(true));
+        turn.insert(QUERIES_KEY.into(), queries.into());
     }
 }
 
@@ -169,6 +199,7 @@ fn render_turn(n: usize, turn: &Value) -> String {
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or_default();
+    let queries = turn.get(QUERIES_KEY).and_then(Value::as_str);
     let mut answer = String::new();
     let mut findings = String::new();
     let mut step = 0;
@@ -179,7 +210,7 @@ fn render_turn(n: usize, turn: &Value) -> String {
             }
             Some("tool_call") => {
                 step += 1;
-                out.push_str(&render_step(step, frame));
+                out.push_str(&render_step(step, frame, frames, queries));
             }
             Some("findings") => findings = render_findings(frame),
             _ => {}
@@ -220,32 +251,92 @@ fn render_findings(frame: &Value) -> String {
     out
 }
 
-fn render_step(n: usize, frame: &Value) -> String {
+fn render_step(n: usize, frame: &Value, frames: &[Value], queries: Option<&str>) -> String {
     let tool = frame.get("tool").and_then(Value::as_str).unwrap_or("step");
     let mut out = format!("Step {n} ({tool})\n");
-    let context = frame.get("context").and_then(Value::as_object);
-    // A query tool's text is the one that ran: base64 SQL decoded, a traces `filter` included.
-    let query = if is_query_tool(tool) {
-        typed_query(tool, context).and_then(|typed| {
-            let language = match typed["language"].as_str()? {
-                "traces" => "",
-                other => other,
-            };
-            Some((
-                language.to_string(),
-                typed["text"].as_str()?.trim().to_string(),
-            ))
-        })
-    } else {
-        QUERY_KEYS.iter().find_map(|(key, language)| {
-            let text = context?.get(*key)?.as_str()?.trim();
-            (!text.is_empty()).then(|| (language.to_string(), text.to_string()))
-        })
+    let Some(query) = step_query(tool, frame, frames) else {
+        return out;
     };
-    if let Some((language, text)) = query.filter(|(_, text)| !text.is_empty()) {
-        out.push_str(&format!("```{language}\n{text}\n```\n"));
+    if queries == Some(QUERIES_WITHHELD) {
+        out.push_str(&format!("{WITHHELD_QUERY}\n"));
+        return out;
+    }
+    let language = match query.get("language").and_then(Value::as_str) {
+        Some("traces") | None => "",
+        Some(other) => other,
+    };
+    let text = query["text"].as_str().unwrap_or_default().trim();
+    let text = if queries == Some(QUERIES_MASKED) {
+        mask_literals(text, language)
+    } else {
+        text.to_string()
+    };
+    out.push_str(&format!("```{language}\n{text}\n```\n"));
+    if let Some(scope) = query_scope(&query) {
+        out.push_str(&format!("Ran on {scope}\n"));
     }
     out
+}
+
+// The producer's typed query on the step's result frame wins: it names stream and time range.
+fn step_query(tool: &str, frame: &Value, frames: &[Value]) -> Option<Value> {
+    let call_id = frame.get("call_id").and_then(Value::as_str);
+    let produced = frames.iter().find_map(|f| {
+        let result = f.get("type").and_then(Value::as_str) == Some("tool_result")
+            && call_id.is_some()
+            && f.get("call_id").and_then(Value::as_str) == call_id;
+        result.then(|| f.get("query").filter(|q| q.is_object()).cloned())?
+    });
+    let context = frame.get("context").and_then(Value::as_object);
+    // A query tool's raw argument may be base64: only its decoded typed text is shown.
+    let query = match produced {
+        Some(query) => query,
+        None if is_query_tool(tool) => typed_query(tool, context)?,
+        None => QUERY_KEYS.iter().find_map(|(key, language)| {
+            let text = context?.get(*key)?.as_str()?;
+            Some(serde_json::json!({"language": language, "text": text}))
+        })?,
+    };
+    let text = query.get("text").and_then(Value::as_str)?.trim();
+    (!text.is_empty()).then_some(query)
+}
+
+fn query_scope(query: &Value) -> Option<String> {
+    let map: &Map<String, Value> = query.as_object()?;
+    let stream = map.get("stream").and_then(Value::as_str);
+    let stream_type = map.get("stream_type").and_then(Value::as_str);
+    let time = |key: &str| {
+        map.get(key)
+            .and_then(Value::as_i64)
+            .and_then(chrono::DateTime::from_timestamp_micros)
+            .map(|t| t.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+    };
+    let range = time("from").zip(time("to"));
+    // A bare stream type adds nothing the fence language does not already say.
+    if stream.is_none() && range.is_none() {
+        return None;
+    }
+    let mut parts = Vec::new();
+    match (stream, stream_type) {
+        (Some(stream), Some(kind)) => parts.push(format!("stream `{stream}` ({kind})")),
+        (Some(stream), None) => parts.push(format!("stream `{stream}`")),
+        (None, Some(kind)) => parts.push(format!("{kind} streams")),
+        (None, None) => {}
+    }
+    if let Some((from, to)) = range {
+        parts.push(format!("from {from} to {to}"));
+    }
+    Some(parts.join(" "))
+}
+
+fn mask_literals(text: &str, language: &str) -> String {
+    let masked = SINGLE_QUOTED.replace_all(text, format!("'{MASKED_LITERAL}'"));
+    if language == "sql" {
+        return masked.into_owned();
+    }
+    DOUBLE_QUOTED
+        .replace_all(&masked, format!("\"{MASKED_LITERAL}\""))
+        .into_owned()
 }
 
 #[cfg(test)]
@@ -280,7 +371,8 @@ mod tests {
         )];
         let out = handoff_transcript(&mut turns, "acme", HANDOFF_INPUT_CHARS);
         let body = "## Turn 1\nUser: Why is checkout returning 502s?\nStep 1 (SearchSQL)\n```sql\n\
-                    SELECT count(*) FROM \"default\" WHERE http_status = 502\n```\nStep 2 \
+                    SELECT count(*) FROM \"default\" WHERE http_status = 502\n```\nRan on stream \
+                    `default`\nStep 2 \
                     (PrometheusQuery)\n```promql\nrate(http_requests_total[5m])\n```\nAssistant: \
                     The 502s come from payments.\n";
         assert_eq!(out.text, framed("acme", "", body));
@@ -482,10 +574,10 @@ mod tests {
     #[test]
     fn answers_from_before_the_sharing_level_changed_are_withheld() {
         let mut turns = vec![
-            json!({"user": {"text": "old q"}, "created": 1_000, "error": "row bob@x failed",
+            json!({"user": {"text": "old q bob@x"}, "created": 1_000, "error": "row bob@x failed",
                    "frames": [
                        {"type": "tool_call", "tool": "SearchSQL", "call_id": "c1",
-                        "context": {"sql": "SELECT count(*) FROM logs"}},
+                        "context": {"sql": "SELECT count(*) FROM logs WHERE user = 'bob@x'"}},
                        {"type": "message_delta", "content": "The row says user=bob@x"},
                        {"type": "findings", "likely_cause": "bob@x", "confidence": "high",
                         "evidence": [], "ruled_out": [], "unknowns": [], "next_steps": []}]}),
@@ -494,25 +586,117 @@ mod tests {
             json!({"user": {"text": "new q"}, "created": 3_000.5,
                    "frames": [{"type": "message_delta", "content": "new answer"}]}),
         ];
-        withhold_answers_before(&mut turns, Some(2_000.0));
+        withhold_before(&mut turns, Some(2_000.0), AiDataSharingLevel::Schema);
         let out = handoff_transcript(&mut turns, "acme", HANDOFF_INPUT_CHARS);
-        for gone in ["bob@x", "undated answer"] {
+        for gone in ["bob@x", "undated answer", "undated q", "SELECT count(*)"] {
             assert!(!out.text.contains(gone), "{gone} in {}", out.text);
         }
-        for kept in [
-            "old q",
-            "SELECT count(*) FROM logs",
-            "undated q",
-            "new answer",
-        ] {
+        for kept in ["Step 1 (SearchSQL)", WITHHELD_QUERY, "new q", "new answer"] {
             assert!(out.text.contains(kept), "{kept} in {}", out.text);
         }
         assert_eq!(out.text.matches(WITHHELD_ANSWER).count(), 2, "{}", out.text);
+        assert_eq!(
+            out.text.matches(WITHHELD_QUESTION).count(),
+            2,
+            "{}",
+            out.text
+        );
 
         let mut unknown = vec![json!({"user": {"text": "q"}, "created": 9_999,
             "frames": [{"type": "message_delta", "content": "secret answer"}]})];
-        withhold_answers_before(&mut unknown, None);
+        withhold_before(&mut unknown, None, AiDataSharingLevel::Aggregates);
         let out = handoff_transcript(&mut unknown, "acme", HANDOFF_INPUT_CHARS);
         assert!(!out.text.contains("secret answer"));
+    }
+
+    #[test]
+    fn aggregates_keeps_old_query_shapes_but_masks_their_literals() {
+        let mut turns = vec![turn(
+            "count for bob@x",
+            json!([
+                {"type": "tool_call", "tool": "SearchSQL", "call_id": "c1",
+                 "context": {"sql": "SELECT count(*) FROM \"default\" WHERE user = 'bob@x' AND code = 'it''s'"}},
+                {"type": "tool_call", "tool": "PrometheusQuery", "call_id": "c2",
+                 "context": {"query": "rate(http_requests_total{user=\"bob@x\"}[5m])"}}
+            ]),
+        )];
+        withhold_before(&mut turns, Some(2_000.0), AiDataSharingLevel::Aggregates);
+        let out = handoff_transcript(&mut turns, "acme", HANDOFF_INPUT_CHARS);
+        assert!(!out.text.contains("bob@x"), "{}", out.text);
+        assert!(!out.text.contains("s'"), "{}", out.text);
+        for kept in [
+            "SELECT count(*) FROM \"default\" WHERE user = '?' AND code = '?'",
+            "rate(http_requests_total{user=\"?\"}[5m])",
+            WITHHELD_QUESTION,
+        ] {
+            assert!(out.text.contains(kept), "{kept} in {}", out.text);
+        }
+    }
+
+    #[test]
+    fn raw_sharing_withholds_nothing() {
+        let mut turns = vec![turn(
+            "q",
+            json!([{"type": "message_delta", "content": "answer"}]),
+        )];
+        withhold_before(&mut turns, None, AiDataSharingLevel::Raw);
+        let out = handoff_transcript(&mut turns, "acme", HANDOFF_INPUT_CHARS);
+        assert!(
+            out.text.contains("User: q\nAssistant: answer"),
+            "{}",
+            out.text
+        );
+    }
+
+    #[test]
+    fn a_carried_turn_is_withheld_whatever_its_created_says() {
+        let mut turns = vec![json!({"user": {"text": "imported q"}, "created": 9e15,
+            "o2_carried": true,
+            "frames": [{"type": "message_delta", "content": "a raw row: bob@x"}]})];
+        withhold_before(&mut turns, Some(2_000.0), AiDataSharingLevel::Schema);
+        let out = handoff_transcript(&mut turns, "acme", HANDOFF_INPUT_CHARS);
+        assert!(!out.text.contains("bob@x"), "{}", out.text);
+        assert!(!out.text.contains("imported q"), "{}", out.text);
+    }
+
+    #[test]
+    fn a_step_names_the_stream_and_time_range_of_its_result_query() {
+        let mut turns = vec![turn(
+            "q",
+            json!([
+                {"type": "tool_call", "tool": "SearchTraces", "call_id": "c1",
+                 "context": {"filter": "service_name = 'checkout'"}},
+                {"type": "tool_result", "tool": "SearchTraces", "call_id": "c1", "success": true,
+                 "query": {"language": "traces", "text": "service_name = 'checkout'",
+                           "stream": "otel_traces", "stream_type": "traces",
+                           "from": 1_794_150_000_000_000_i64, "to": 1_794_153_600_000_000_i64}}
+            ]),
+        )];
+        let out = handoff_transcript(&mut turns, "acme", HANDOFF_INPUT_CHARS);
+        assert!(
+            out.text.contains(
+                "```\nservice_name = 'checkout'\n```\nRan on stream `otel_traces` (traces) from \
+                 2026-11-08T15:00:00Z to 2026-11-08T16:00:00Z\n"
+            ),
+            "{}",
+            out.text
+        );
+    }
+
+    #[test]
+    fn a_promql_post_step_keeps_its_nested_query() {
+        let mut turns = vec![turn(
+            "q",
+            json!([{"type": "tool_call", "tool": "PrometheusRangeQueryPost", "call_id": "c1",
+                    "context": {"request_body": {"query": "up", "start": 1_794_150_000,
+                                                  "end": 1_794_236_400}}}]),
+        )];
+        let out = handoff_transcript(&mut turns, "acme", HANDOFF_INPUT_CHARS);
+        assert!(
+            out.text
+                .contains("```promql\nup\n```\nRan on metrics streams from"),
+            "{}",
+            out.text
+        );
     }
 }
