@@ -10,6 +10,7 @@ pub mod ai_chat_imports;
 pub mod ai_chat_sessions;
 pub mod ai_chat_shares;
 pub mod ai_chat_turns;
+pub mod ai_factory_jobs;
 pub mod ai_grants;
 pub mod ai_memory;
 pub mod ai_memory_revisions;

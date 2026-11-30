@@ -1304,6 +1304,20 @@ pub struct ApiDoc;
     openobserve_api_management::request::db_monitoring::handler::get_dbm_deadlocks,
     openobserve_api_management::request::db_monitoring::handler::get_dbm_blocking,
     openobserve_api_management::request::db_monitoring::handler::get_dbm_table_health,
+    openobserve_api_management::request::ai_factory::handler::get_overview,
+    openobserve_api_management::request::ai_factory::handler::get_attribution,
+    openobserve_api_management::request::ai_factory::handler::get_racks,
+    openobserve_api_management::request::ai_factory::handler::get_rack,
+    openobserve_api_management::request::ai_factory::handler::get_host,
+    openobserve_api_management::request::ai_factory::handler::get_gpu,
+    openobserve_api_management::request::ai_factory::handler::get_workloads,
+    openobserve_api_management::request::ai_factory::handler::get_workload,
+    openobserve_api_management::request::ai_factory::handler::get_tenants,
+    openobserve_api_management::request::ai_factory::handler::get_tenant,
+    openobserve_api_management::request::ai_factory::handler::get_incident_impact,
+    openobserve_api_management::request::ai_factory::settings::get_ai_factory_settings,
+    openobserve_api_management::request::ai_factory::settings::put_ai_factory_settings,
+    openobserve_api_management::request::ai_factory::dashboards::get_ai_factory_dashboard,
     openobserve_api_management::request::anomaly_detection::list_configs,
     openobserve_api_management::request::anomaly_detection::get_config,
     openobserve_api_management::request::anomaly_detection::create_config,
@@ -1608,6 +1622,7 @@ pub struct ApiDoc;
 #[openapi(tags(
     (name = "AutoObserve", description = "Monitoring coverage, suggestions and entity marks from the AutoObserve engine (enterprise)"),
     (name = "AutoResolve", description = "Runs that plan changes through registered MCP connections and make them after a person approves (enterprise)"),
+    (name = "AI Factory", description = "Power, GPU, workload and tenant views of an AI factory, and their settings (enterprise)"),
 ))]
 #[openapi(components(schemas(
     openobserve_api_management::models::experiments::ExperimentResultRowSortBody,

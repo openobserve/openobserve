@@ -15,6 +15,7 @@
 
 #[cfg(feature = "enterprise")]
 pub mod ai;
+pub mod ai_factory;
 #[cfg(feature = "enterprise")]
 pub mod alert_calibration;
 #[cfg(feature = "enterprise")]

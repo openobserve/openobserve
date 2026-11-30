@@ -5,6 +5,20 @@
 oss unpublished GET /api/{org_id}/db_monitoring/blocking
 oss unpublished GET /api/{org_id}/db_monitoring/deadlocks
 oss unpublished GET /api/{org_id}/db_monitoring/table_health
+oss unpublished GET /api/{org_id}/ai_factory/overview
+oss unpublished GET /api/{org_id}/ai_factory/attribution
+oss unpublished GET /api/{org_id}/ai_factory/racks
+oss unpublished GET /api/{org_id}/ai_factory/racks/{rack}
+oss unpublished GET /api/{org_id}/ai_factory/hosts/{hostname}
+oss unpublished GET /api/{org_id}/ai_factory/gpus/{uuid}
+oss unpublished GET /api/{org_id}/ai_factory/workloads
+oss unpublished GET /api/{org_id}/ai_factory/workloads/{workload_id}
+oss unpublished GET /api/{org_id}/ai_factory/tenants
+oss unpublished GET /api/{org_id}/ai_factory/tenants/{tenant_id}
+oss unpublished GET /api/{org_id}/ai_factory/incidents/{incident_id}/impact
+oss unpublished GET /api/{org_id}/ai_factory/settings
+oss unpublished PUT /api/{org_id}/ai_factory/settings
+oss unpublished GET /api/{org_id}/ai_factory/dashboards/{name}
 
 # Existing published operations that break a rule.
 all response PATCH /api/v2/{org_id}/downtimes/move

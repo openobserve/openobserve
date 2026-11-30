@@ -390,6 +390,23 @@ export const NAV_GROUPS: NavGroupDef[] = [
         name: "infraKubernetes",
         feature: "kubernetes_monitoring",
       },
+      // The routes exist only in enterprise builds, so the child's own `hasRoute` filter hides it elsewhere.
+      {
+        titleKey: "menu.aiFactory",
+        icon: "memory",
+        name: "aiFactoryOverview",
+        feature: "ai_factory",
+        activeOnRoutes: [
+          "aiFactoryFleet",
+          "aiFactoryWorkloads",
+          "aiFactoryFacility",
+          "aiFactoryGpuFleet",
+          "aiFactoryFabric",
+          "aiFactoryComputeTrays",
+          "aiFactoryTenants",
+          "aiFactorySettings",
+        ],
+      },
     ],
   },
   {

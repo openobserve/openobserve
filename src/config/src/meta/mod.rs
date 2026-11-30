@@ -16,6 +16,7 @@
 pub mod agent_format;
 pub mod agent_signals;
 pub mod ai;
+pub mod ai_factory;
 pub mod alerts;
 pub mod anomaly_detection;
 pub mod autoobserve;

@@ -648,6 +648,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </OCard>
                   </div>
                 </div>
+                <AiFactoryImpactCard :incident-id="incidentDetails.id" />
                 <IncidentOverviewAlerts
                   :triggers="triggers"
                   :definitions="incidentDetails.alerts ?? []"
@@ -1299,6 +1300,7 @@ import { buildConditionsString } from "@/utils/alerts/conditionsFormatter";
 import TelemetryCorrelationDashboard from "@/plugins/correlation/TelemetryCorrelationDashboard.vue";
 import ServiceNameLabel from "@/components/shared/ServiceNameLabel.vue";
 import CorrelatedLogsTable from "@/plugins/correlation/CorrelatedLogsTable.vue";
+import AiFactoryImpactCard from "@/components/aiFactory/AiFactoryImpactCard.vue";
 import IncidentUnfoldGraph from "./IncidentUnfoldGraph.vue";
 import IncidentRCAAnalysis from "./IncidentRCAAnalysis.vue";
 import IncidentTimeline from "./IncidentTimeline.vue";
@@ -1431,6 +1433,7 @@ export default defineComponent({
     IncidentRCAAnalysis,
     IncidentTimeline,
     IncidentOverviewAlerts,
+    AiFactoryImpactCard,
     IncidentOverviewTimeline,
     ODropdown,
     OPopover,

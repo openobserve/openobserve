@@ -173,3 +173,17 @@ ent DELETE /api/{org_id}/security/allowlists/{list_id} | the handler answers ser
 ent DELETE /api/{org_id}/security/detections/{alert_id}/exceptions/{exception_id} | the handler answers serde_json::json!({deleted}) built in place
 ent DELETE /api/{org_id}/security/suppressions/{suppression_id} | the handler answers serde_json::json!({deleted}) built in place
 ent GET /api/{org_id}/security/sources/{stream_name}/schema | the handler answers the stream schema handler's body, which that route documents
+ent GET /api/{org_id}/ai_factory/overview | the AI Factory service assembles this body as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/attribution | the AI Factory service assembles this body as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/racks | the AI Factory service assembles this body as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/racks/{rack} | the AI Factory service assembles this body as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/hosts/{hostname} | the AI Factory service assembles this body as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/gpus/{uuid} | the AI Factory service assembles this body as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/workloads | the AI Factory service assembles this body as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/workloads/{workload_id} | the AI Factory service assembles this body as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/tenants | the AI Factory service assembles this body as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/tenants/{tenant_id} | the AI Factory service assembles this body as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/incidents/{incident_id}/impact | the AI Factory service assembles this body as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/settings | the AI Factory service assembles this body as a serde_json::Value
+ent PUT /api/{org_id}/ai_factory/settings | the AI Factory service validates and returns the settings document as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/dashboards/{name} | the AI Factory dashboard is a stored dashboard definition served as a serde_json::Value

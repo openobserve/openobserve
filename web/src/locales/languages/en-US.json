@@ -2159,7 +2159,8 @@
     "trialChoosePlanToast": "Choose a plan on this page to keep using {product}.",
     "trialFlyoutNote": "Your trial has ended. Pages with a lock need a plan.",
     "linkedAccounts": "Linked accounts",
-    "fleet": "Fleet management"
+    "fleet": "Fleet management",
+    "aiFactory": "AI Factory"
   },
   "profiles": {
     "title": "Profiles",
@@ -38318,5 +38319,395 @@
       "off": "The AI cannot change this memory."
     },
     "notesHint": "The AI reads org memory in every chat, and a toolset's memory only when it uses that toolset."
+  },
+  "aiFactory": {
+    "title": "AI Factory",
+    "subtitle": "Power, GPUs, workloads and tenants of the factory",
+    "tabs": {
+      "overview": "Overview",
+      "fleet": "Fleet",
+      "workloads": "Workloads",
+      "facility": "Facility",
+      "gpuFleet": "GPU Fleet",
+      "fabric": "Fabric",
+      "computeTrays": "Compute Trays",
+      "tenants": "Tenants",
+      "settings": "Settings"
+    },
+    "dashboardLinks": {
+      "title": "Open in",
+      "energy": "Facility: energy and PUE"
+    },
+    "common": {
+      "notMeasured": "not measured",
+      "dataTo": "data to {time}",
+      "dataToUnknown": "data time unknown",
+      "lagSeconds": "{seconds} s behind",
+      "sourceRaw": "Read from raw series for this entity only",
+      "clamped": "Range limited to the last few hours for raw reads",
+      "loading": "Loading…",
+      "loadFailed": "Could not load AI Factory data",
+      "retry": "Retry",
+      "back": "Back",
+      "close": "Close",
+      "tenant": "Tenant",
+      "allTenants": "All tenants",
+      "none": "None",
+      "gpus": "GPUs",
+      "gpuHours": "GPU-hours",
+      "hosts": "Hosts",
+      "racks": "Racks",
+      "workloads": "Workloads",
+      "tenants": "Tenants",
+      "incidents": "Incidents",
+      "logs": "Logs",
+      "metrics": "Metrics",
+      "openInSettings": "Open Settings",
+      "add": "Add",
+      "remove": "Remove",
+      "save": "Save settings",
+      "reset": "Discard changes",
+      "saved": "Settings saved",
+      "state": "State",
+      "model": "Model",
+      "rack": "Rack",
+      "host": "Host",
+      "gpu": "GPU",
+      "workload": "Workload",
+      "kind": "Kind",
+      "energy": "Energy",
+      "power": "Power",
+      "temperature": "Temperature",
+      "xid": "XID events"
+    },
+    "states": {
+      "fault": "Fault",
+      "throttled": "Throttled",
+      "idle": "Idle",
+      "productive": "Productive"
+    },
+    "missing": {
+      "title": "Some values are not measured",
+      "site_meter": "No site meter is configured, so site power and facility overhead are not measured.",
+      "cooling_meters": "No cooling meters are configured, so cooling power is not measured.",
+      "site_readings": "The site meter has no readings in this range, so site power and facility overhead are not measured.",
+      "cooling_readings": "The cooling meters have no readings in this range, so cooling power is not measured.",
+      "energy_price": "No energy price is configured, so energy cost is not shown.",
+      "rate_cards": "No rate cards are configured, so revenue is not shown.",
+      "slas": "No SLAs are configured, so SLA attainment and exposure are not shown.",
+      "pue": "PUE is not measured, so energy cost per 1M tokens is not shown. It needs the site meter and rack power on every GPU rack.",
+      "rollup": "The rollup has not produced data for this range yet.",
+      "rack_power": "Rack power is not measured, so IT power and stranded power are not shown.",
+      "rack_power_partial": "Only some GPU racks report rack power, so the bar and checks cover only those racks and PUE is not measured.",
+      "tap_meters": "No rack tap meter readings were found in the latest minute, so stranded power is not measured.",
+      "host_reads": "A read of the hosts' raw series failed, so the hosts, GPUs and workloads shown may be incomplete.",
+      "tenants": "No tenants are configured, so usage is not split by tenant.",
+      "gpu_energy": "GPU energy is not measured for this range.",
+      "unknown": "Not measured: {code}",
+      "settingsLink": "Configure in Settings"
+    },
+    "empty": {
+      "title": "No GPU telemetry found",
+      "description": "AI Factory needs dcgm-exporter metrics (streams starting with dcgm_fi_). Send them to this organization to populate the pages.",
+      "noRacks": "No racks reported in this range",
+      "noWorkloads": "No workloads in this range",
+      "noTenants": "No tenants are configured. Add tenants and mapping rules in Settings.",
+      "noIncidents": "No open incidents on factory racks"
+    },
+    "overview": {
+      "kpi": {
+        "trainingTokensPerMwh": "Training tokens / MWh",
+        "generatedTokensPerMwh": "Generated tokens / MWh",
+        "strandedMw": "Stranded power",
+        "recoverableMw": "Recoverable power",
+        "idleGpuPct": "Idle GPUs",
+        "throttledGpuPct": "Throttled GPUs",
+        "pue": "PUE",
+        "pueContext": "context",
+        "slaExposure": "SLA exposure",
+        "slaProjection": "linear projection",
+        "energyCost": "GPU energy cost / 1M tokens",
+        "energyCostTraining": "training",
+        "energyCostGenerated": "generated",
+        "energyCostNote": "PUE-adjusted, GPU energy only",
+        "gpuCount": "GPUs",
+        "rackCount": "Racks"
+      },
+      "attribution": {
+        "title": "Where the megawatts go",
+        "site": "Site",
+        "it": "IT",
+        "gpu": "GPU",
+        "racksMetered": "Racks metered: {metered} of {total}",
+        "buckets": {
+          "cooling": "Cooling",
+          "other_facility": "Other facility overhead",
+          "non_gpu_it": "Non-GPU IT",
+          "gpu_productive": "GPU productive",
+          "gpu_throttled": "GPU throttled",
+          "gpu_idle": "GPU idle",
+          "gpu_fault": "GPU fault"
+        },
+        "notMeasuredBucket": "{label}: not measured",
+        "checks": "Consistency checks",
+        "checkGpuLeIt": "GPU energy ≤ IT energy per rack",
+        "checkItLeSite": "IT ≤ site",
+        "checkCoverage": "Minutes in range with all meters reporting",
+        "failingRacks": "Failing racks: {racks}",
+        "pass": "pass",
+        "fail": "check",
+        "unknown": "not measured"
+      },
+      "trend": {
+        "title": "Tokens per MWh",
+        "training": "Training",
+        "generated": "Generated",
+        "empty": "No trend points in this range"
+      },
+      "racks": {
+        "title": "Racks by worst GPU state",
+        "hint": "Select a rack to open it in Fleet",
+        "gpusIn": "{count} GPUs"
+      },
+      "incidents": {
+        "title": "Open incidents, by GPUs affected",
+        "gpusAffected": "GPUs affected",
+        "started": "Started",
+        "severity": "Severity",
+        "racks": "Racks"
+      }
+    },
+    "fleet": {
+      "title": "Racks",
+      "columns": {
+        "rack": "Rack",
+        "state": "Worst state",
+        "gpus": "GPUs",
+        "hosts": "Hosts",
+        "itPower": "IT power",
+        "stranded": "Stranded",
+        "temp": "Max temp",
+        "xid": "XID",
+        "energy": "GPU energy",
+        "tenants": "Tenants"
+      },
+      "rack": {
+        "title": "Rack {rack}",
+        "gpusByState": "GPUs by state over time",
+        "powerTitle": "Power",
+        "gpuPower": "GPU power",
+        "itPower": "IT power",
+        "cooling": "Cooling",
+        "cdu": "CDU",
+        "supply": "Supply temperature",
+        "return": "Return temperature",
+        "flow": "Flow",
+        "noCooling": "No cooling data for this rack",
+        "fabricLeaf": "Fabric leaf",
+        "noFabric": "not measured",
+        "hosts": "Hosts",
+        "hostsEmpty": "No hosts reported"
+      },
+      "host": {
+        "title": "Host {host}",
+        "gpus": "GPUs",
+        "smActive": "SM active",
+        "tensorActive": "Tensor active",
+        "throttle": "Throttle reasons",
+        "xidLast": "Last XID",
+        "workload": "Workload",
+        "powerTitle": "Host power and SM activity",
+        "smAvg": "SM active (avg)",
+        "power": "Power"
+      },
+      "gpu": {
+        "title": "GPU {gpu}",
+        "uuid": "UUID",
+        "index": "Index",
+        "history": "Activity and power",
+        "tensor": "Tensor active",
+        "sm": "SM active",
+        "temp": "Temperature",
+        "power": "Power"
+      },
+      "links": {
+        "title": "Open for this entity",
+        "logs": "Logs",
+        "metrics": "Metrics",
+        "traces": "Traces",
+        "incidents": "Incidents"
+      },
+      "crumbFleet": "Fleet"
+    },
+    "workloads": {
+      "training": "Training",
+      "inference": "Inference",
+      "columns": {
+        "workload": "Workload",
+        "tenant": "Tenant",
+        "gpus": "GPUs",
+        "gpuHours": "GPU-hours",
+        "energy": "Energy",
+        "tokens": "Tokens",
+        "tokensPerMwh": "Tokens / MWh",
+        "models": "Models",
+        "diagnoses": "Diagnoses",
+        "gpuTime": "GPU time"
+      },
+      "none": "No diagnoses",
+      "diagnosis": {
+        "throttled": "Throttled",
+        "comm_bound": "Communication-bound",
+        "data_bound": "Data-loading-bound",
+        "memory_bound": "Memory-bound",
+        "idle_reservation": "Idle reservation",
+        "idle": "Idle",
+        "kv_cache_pressure": "KV-cache pressure",
+        "queueing": "Requests queueing"
+      },
+      "detail": {
+        "title": "Workload {id}",
+        "where": "Where GPU time went",
+        "phases": "Step phases",
+        "phasesNone": "Step-phase counters are not reported for this workload",
+        "trend": "Throughput and power",
+        "tokensPerS": "Tokens/s",
+        "gpuPower": "GPU power",
+        "racks": "Racks",
+        "hosts": "Hosts",
+        "cluster": "Cluster",
+        "job": "Job",
+        "account": "Account",
+        "partition": "Partition",
+        "user": "User",
+        "started": "Started",
+        "diagnoses": "Diagnoses",
+        "models": "Models"
+      }
+    },
+    "tenants": {
+      "columns": {
+        "tenant": "Tenant",
+        "gpus": "GPUs",
+        "utilisation": "Utilisation",
+        "energy": "Energy",
+        "trainingTokens": "Training tokens",
+        "generatedTokens": "Generated tokens",
+        "cost": "GPU energy cost / 1M tokens",
+        "attainment": "SLA attainment",
+        "exposure": "SLA exposure",
+        "revenue": "Revenue",
+        "incidents": "Open incidents"
+      },
+      "costTraining": "training",
+      "costGenerated": "generated",
+      "exposureProjection": "linear projection",
+      "attained": "{attained} of {target}",
+      "partialPeriod": "partial period",
+      "detail": {
+        "title": "Tenant {name}",
+        "workloads": "Workloads",
+        "incidents": "Open incidents",
+        "trend": "GPU-hours and throughput",
+        "gpuHours": "GPU-hours",
+        "tokensPerS": "Tokens/s",
+        "sla": "SLA",
+        "slaNone": "No SLA configured for this tenant"
+      }
+    },
+    "settings": {
+      "intro": "These settings define the site, tenants and thresholds. Rate cards and SLAs unlock money figures; without them no money is shown.",
+      "help": "Unknown fields are rejected by the server.",
+      "validation": "The server rejected the settings",
+      "site": {
+        "title": "Site",
+        "name": "Site name",
+        "meter": "Site meter id",
+        "cooling": "Cooling feeder meter ids",
+        "coolingHelp": "Comma-separated",
+        "price": "Energy price per kWh",
+        "currency": "Currency"
+      },
+      "tenants": {
+        "title": "Tenants and mapping rules",
+        "id": "Tenant id",
+        "displayName": "Display name",
+        "reservation": "Reservation",
+        "ruleKind": "Rule",
+        "ruleValues": "Values (comma-separated)",
+        "addTenant": "Add tenant",
+        "addRule": "Add rule",
+        "kinds": {
+          "slurm_account": "Slurm account",
+          "slurm_partition": "Slurm partition",
+          "k8s_namespace": "Kubernetes namespace",
+          "host_set": "Host set"
+        }
+      },
+      "thresholds": {
+        "title": "Diagnosis thresholds",
+        "noHelp": "No description provided"
+      },
+      "rateCards": {
+        "title": "Rate cards",
+        "gpuModel": "GPU model",
+        "reservation": "Reservation",
+        "price": "Price per GPU-hour",
+        "add": "Add rate card",
+        "reservations": {
+          "reserved": "Reserved",
+          "on_demand": "On demand",
+          "spot": "Spot"
+        }
+      },
+      "slas": {
+        "title": "SLAs",
+        "tenant": "Tenant",
+        "kind": "Throughput target",
+        "target": "Target (tokens/s)",
+        "period": "Period",
+        "creditPerPoint": "Credit per point below target (%)",
+        "maxCredit": "Maximum credit (%)",
+        "add": "Add SLA",
+        "kinds": {
+          "training_tokens_per_s": "Training tokens per second",
+          "generated_tokens_per_s": "Generated tokens per second"
+        },
+        "periods": {
+          "day": "Day",
+          "week": "Week",
+          "month": "Month"
+        }
+      }
+    },
+    "impact": {
+      "title": "AI Factory impact",
+      "blast": "Blast radius",
+      "racks": "Racks",
+      "hosts": "Hosts",
+      "gpusAffected": "GPUs affected",
+      "workloads": "Workload throughput: before vs during",
+      "workloadsNote": "A comparison with the hour before the incident, not a loss",
+      "columns": {
+        "workload": "Workload",
+        "tenant": "Tenant",
+        "baseline": "Before",
+        "during": "During",
+        "deficit": "Deficit"
+      },
+      "energy": "Energy in throttled and fault minutes",
+      "energyBound": "upper bound",
+      "tenants": "Tenant SLA exposure",
+      "tenantsNote": "Current exposure of the affected tenants, not attributed to this incident",
+      "window": "Window",
+      "openFactory": "Open in AI Factory",
+      "notes": {
+        "multi_rack_first_row_only": "An alert that fires for several racks at once is stored under its first row's labels only, so other affected racks may be missing here.",
+        "comparison_not_loss": "Throughput is compared with the same workload in the hour before the incident. It is a comparison, not a measured loss.",
+        "energy_upper_bound": "Energy in throttled and fault minutes is an upper bound: a throttled GPU still does work.",
+        "hosts_truncated": "Only the first 10 hosts of this incident were checked, so other affected hosts may be missing here.",
+        "window_truncated": "Only part of this incident's window was read (long incidents are capped, and host reads cover its last hours), so a GPU that faulted earlier may be missing here."
+      }
+    }
   }
 }

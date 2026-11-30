@@ -640,6 +640,7 @@ describe("groupNavLinks", () => {
       "infraHosts",
       "dbmDatabases",
       "infraKubernetes",
+      "aiFactoryOverview",
     ]);
   });
 
@@ -718,6 +719,23 @@ describe("groupNavLinks", () => {
     expect(NAV_SUBNAV.traces.some((c) => c.name === "dbmDatabases")).toBe(false);
   });
 
+  it("gates the AI Factory child on its licence feature and keeps it lit on every tab", () => {
+    const child = NAV_GROUPS.find((g) => g.key === "infra")?.children.find(
+      (c) => c.name === "aiFactoryOverview",
+    );
+    expect(child?.feature).toBe("ai_factory");
+    expect(child?.activeOnRoutes).toEqual([
+      "aiFactoryFleet",
+      "aiFactoryWorkloads",
+      "aiFactoryFacility",
+      "aiFactoryGpuFleet",
+      "aiFactoryFabric",
+      "aiFactoryComputeTrays",
+      "aiFactoryTenants",
+      "aiFactorySettings",
+    ]);
+  });
+
   it("emits Infra even though it absorbs nothing", () => {
     // The ≥2-children / hasAbsorbed rule that collapses the other groups would
     // silently drop Infra; `standalone` is the explicit opt-out. Without it this
@@ -725,7 +743,7 @@ describe("groupNavLinks", () => {
     const infra = NAV_GROUPS.find((g) => g.key === "infra");
     expect(infra?.standalone).toBe(true);
     expect(infra?.absorbs).toEqual([]);
-    expect(infra?.children).toHaveLength(3);
+    expect(infra?.children).toHaveLength(4);
     expect(infraGroup(groupNavLinks([link("home"), link("traces")]))).toBeTruthy();
   });
 

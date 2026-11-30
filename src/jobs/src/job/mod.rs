@@ -34,6 +34,8 @@ mod agent_signals;
 mod ai_actions_reaper;
 #[cfg(feature = "enterprise")]
 mod ai_chat_retention;
+#[cfg(feature = "enterprise")]
+mod ai_factory;
 mod alert_eval_ledger_reaper;
 mod alert_group_reaper;
 mod alert_lease_sweep;
@@ -1037,6 +1039,8 @@ pub async fn init() -> Result<(), anyhow::Error> {
     // enterprise-only, but this rollup works on ordinary database spans and is
     // identical in both builds (design §5/§7).
     tokio::task::spawn(db_monitoring::run());
+    #[cfg(feature = "enterprise")]
+    tokio::task::spawn(ai_factory::run());
     #[cfg(feature = "enterprise")]
     tokio::task::spawn(incidents::run());
     // Register enterprise callbacks before durable consumers and scheduler startup.
