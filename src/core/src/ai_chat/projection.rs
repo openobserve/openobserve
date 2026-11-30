@@ -4469,7 +4469,7 @@ mod tests {
                 data: json!({"steer_ids": [A, B]}),
             },
         ];
-        let projected = project(&events, "");
+        let projected = project(&events, "", &ToolsetNames::default());
         let turns = projected["turns"].as_array().unwrap();
         assert_eq!(turns.len(), 1, "{projected}");
         assert_eq!(turns[0]["user"]["text"], "why 502?");
@@ -4534,7 +4534,7 @@ mod tests {
                 "metadata": {"o2_user_text": typed}, "time": {"created": 3_000}}),
             ),
         ];
-        let projected = project(&events, "");
+        let projected = project(&events, "", &ToolsetNames::default());
         assert_eq!(
             projected["turns"].as_array().unwrap().len(),
             2,
