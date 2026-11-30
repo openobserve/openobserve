@@ -427,8 +427,11 @@ function watchActiveChats(
   org: string,
   onChats: (chats: ChatSummaryWire[]) => void,
   poll: boolean,
+  fresh = false,
 ): () => void {
-  return observe<ChatsPage>(assistantActiveChatsQuery(org, poll), (result) => {
+  const options = assistantActiveChatsQuery(org, poll);
+  const read = fresh ? { ...options, refetchOnMount: "always" as const } : options;
+  return observe<ChatsPage>(read, (result) => {
     if (result.data) onChats(result.data.chats);
   });
 }

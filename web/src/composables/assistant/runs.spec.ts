@@ -713,8 +713,15 @@ describe("createRuns active read requests", () => {
       org: () => "default",
       clientId: () => "me",
       serverMode: () => true,
-      watchActive: (org: string, onChats: (chats: ChatSummaryWire[]) => void, poll: boolean) => {
-        const observer = new QueryObserver(client, assistantActiveChatsQuery(org, poll) as never);
+      watchActive: (
+        org: string,
+        onChats: (chats: ChatSummaryWire[]) => void,
+        poll: boolean,
+        fresh?: boolean,
+      ) => {
+        const options = assistantActiveChatsQuery(org, poll);
+        const read = fresh ? { ...options, refetchOnMount: "always" as const } : options;
+        const observer = new QueryObserver(client, read as never);
         return observer.subscribe((result) => {
           if (result.data) onChats((result.data as ChatsPage).chats);
         });

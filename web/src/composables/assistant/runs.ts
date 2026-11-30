@@ -117,8 +117,13 @@ export interface RunsDeps {
   org(): string | null;
   clientId(): string;
   serverMode(): boolean;
-  /** Follows the `state=active` read, repeating it only with `poll`; returns its stop. */
-  watchActive(org: string, onChats: (chats: ChatSummaryWire[]) => void, poll: boolean): () => void;
+  /** Follows the `state=active` read, repeating it only with `poll`; `fresh` reads it on start. */
+  watchActive(
+    org: string,
+    onChats: (chats: ChatSummaryWire[]) => void,
+    poll: boolean,
+    fresh?: boolean,
+  ): () => void;
   invalidateActive(org: string): void;
   /** Shows the container on the active chat, wherever it lives. */
   reveal(invoker: HTMLElement | null): Promise<unknown>;
@@ -454,18 +459,20 @@ export function createRuns(deps: RunsDeps): AssistantRuns {
     }),
   );
   // An idle tab reads once; opening the list re-reads it, so another device's turn shows at once.
-  const stopOpen = watch(open, (isOpen) => {
-    const org = followedOrg();
-    if (isOpen && org) deps.invalidateActive(org);
-  });
-
   let stopActive: (() => void) | null = null;
   const stopFollow = watch(
-    [followedOrg, polls],
-    ([org, poll]) => {
+    [followedOrg, polls, open],
+    ([org, poll, isOpen], prev) => {
+      const opened = isOpen && prev?.[2] === false;
+      if (prev && org === prev[0] && poll === prev[1]) {
+        if (opened && org) deps.invalidateActive(org);
+        return;
+      }
       stopActive?.();
       stopActive = null;
-      if (org) stopActive = deps.watchActive(org, (next) => (chats.value = withMarks(next)), poll);
+      if (!org) return;
+      const onChats = (next: ChatSummaryWire[]) => (chats.value = withMarks(next));
+      stopActive = deps.watchActive(org, onChats, poll, opened);
     },
     { immediate: true },
   );
@@ -561,7 +568,6 @@ export function createRuns(deps: RunsDeps): AssistantRuns {
         stopServerSeen,
         stopLimit,
         stopKey,
-        stopOpen,
         stopFollow,
         stopTick,
         stopCleared,
