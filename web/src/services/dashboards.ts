@@ -13,7 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import type { AxiosRequestConfig } from "axios";
 import http from "./http";
+import { refreshOrgSummarySoon } from "./orgSummaryRefresh";
 import analytics from "./product_analytics";
 
 const dashboards = {
@@ -26,6 +28,7 @@ const dashboards = {
     organization: string,
     folderId: string,
     title: string,
+    options?: AxiosRequestConfig,
   ) => {
     const params: any = {
       page_num,
@@ -41,15 +44,20 @@ const dashboards = {
     if (title) {
       params.title = title;
     }
-    return http().get(`/api/${organization}/dashboards`, { params });
+    return http().get(`/api/${organization}/dashboards`, { ...options, params });
   },
   /** Every folder's dashboards: with no folder, a title param, even empty, lifts the default-folder limit. */
   listAcrossFolders: (organization: string) =>
     http().get(`/api/${organization}/dashboards`, { params: { title: "" } }),
   create: (organization: string, data: any, folderId?: string) => {
-    return http().post(`/api/${organization}/dashboards?folder=${folderId ?? "default"}`, data, {
-      headers: { "Content-Type": "application/json; charset=UTF-8" },
-    });
+    return http()
+      .post(`/api/${organization}/dashboards?folder=${folderId ?? "default"}`, data, {
+        headers: { "Content-Type": "application/json; charset=UTF-8" },
+      })
+      .then((res) => {
+        refreshOrgSummarySoon(organization);
+        return res;
+      });
   },
   delete: (organization: string, dashboardID: string, folderId?: string) => {
     return http().delete(
@@ -63,9 +71,15 @@ const dashboards = {
     }
     return http().delete(url, { data });
   },
-  get_Dashboard: (org_identifier: string, dashboardID: string, folderId?: string) => {
+  get_Dashboard: (
+    org_identifier: string,
+    dashboardID: string,
+    folderId?: string,
+    config?: AxiosRequestConfig,
+  ) => {
     return http().get(
       `/api/${org_identifier}/dashboards/${dashboardID}?folder=${folderId ?? "default"}`,
+      config,
     );
   },
   save: (organization: string, dashboardID: string, data: any, folderId?: string, hash?: any) => {

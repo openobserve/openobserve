@@ -24,11 +24,10 @@ import { requestOverviewFocus } from "@/composables/goto/goToRequests";
 import type { CapabilityAgent, GateCode, Starter } from "@/composables/assistant";
 import { raw } from "@/types/i18n";
 
-import { fakeAssistant, fakeRouter, fakeVuex } from "../__tests__/fakeAssistant";
+import { fakeAssistant, fakeRouter, fakeVuex, fakeVoiceEngine } from "../__tests__/fakeAssistant";
 import AssistantComposerPlusMenu, {
   type ComposerPlusAction,
 } from "../composer/AssistantComposerPlusMenu.vue";
-import { fakeVoiceEngine } from "../__tests__/fakeVoice";
 import { resetVoiceForTests, setVoiceOptIn } from "../composer/useAssistantVoice";
 import AssistantLauncher, { launcherState } from "./AssistantLauncher.vue";
 import AssistantLauncherAgent from "./AssistantLauncherAgent.vue";
@@ -208,6 +207,28 @@ describe("AssistantLauncher", () => {
     expect((input(wrapper).element as HTMLTextAreaElement).value).toBe("Help me write a query");
     expect(document.activeElement).toBe(input(wrapper).element);
     expect(open).not.toHaveBeenCalled();
+  });
+
+  it("replaces a filled chip that has the same id, so the ask carries its latest content", async () => {
+    const { wrapper } = setupOn({});
+    await flushPromises();
+    const chip = (data: string) => ({
+      id: "starter-pack-digest",
+      kind: "pasted_text" as const,
+      label: raw("Starter packs for your data"),
+      data,
+      sizeBytes: data.length,
+      provenance: "attach" as const,
+      sent: "serialized" as const,
+    });
+    const vm = wrapper.vm as unknown as {
+      fill(prompt: string, agent?: string, chips?: unknown[]): void;
+    };
+    vm.fill("Which packs fit?", undefined, [chip("old")]);
+    vm.fill("Which packs fit?", undefined, [chip("new")]);
+    await flushPromises();
+    await input(wrapper).trigger("keydown", { key: "Enter" });
+    expect(open.mock.calls[0][0].payload.chips).toEqual([chip("new")]);
   });
 
   it("picks the agent an example is for along with its prompt, when that agent can answer", async () => {
@@ -582,7 +603,8 @@ describe("AssistantLauncher", () => {
       pick(wrapper, [new File([new Uint8Array(4)], "a.gif", { type: "image/gif" })]);
       await vi.waitFor(() => expect(toastCall).toHaveBeenCalledTimes(2));
       expect(toastCall.mock.calls[1][0].message).toBe("Only PNG and JPEG images can be attached");
-      wrapper.findComponent(OFile).vm.$emit("size-error", [png("big.png", 3 * 1024 * 1024)]);
+      const big = png("big.png", 3 * 1024 * 1024);
+      wrapper.findComponent(OFile).vm.$emit("rejected", [{ file: big, reason: "too large" }]);
       expect(toastCall.mock.calls[2][0].message).toMatch(/^big\.png is .+ Up to 4 images/);
       await input(wrapper).setValue("why?");
       await input(wrapper).trigger("keydown", { key: "Enter" });

@@ -159,13 +159,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         ref="file"
         class="hidden"
         accept="image/png,image/jpeg"
-        :type-error-toast="false"
         multiple
         :model-value="null"
-        :max-file-size="MAX_IMAGE_SIZE_BYTES"
+        :max-size="MAX_IMAGE_SIZE_BYTES"
         @change="onPicked"
-        @size-error="(files) => files.forEach(refuseSize)"
-        @type-error="() => refuse('type', t('assistant.context.imageType'))"
+        @rejected="onRejected"
       />
       <span role="status" aria-live="polite" class="sr-only" data-test="assistant-launcher-status">
         <span v-if="status" :key="status.seq">{{ status.text }}</span>
@@ -218,7 +216,6 @@ import AssistantChipTray, {
   useChipCollapse,
 } from "@/components/ai-assistant/context/AssistantChipTray.vue";
 import AssistantHiddenChipRow from "@/components/ai-assistant/context/AssistantHiddenChipRow.vue";
-import { useComposerWidth } from "@/components/ai-assistant/composer/useComposerWidth";
 import AssistantContextChip from "@/components/ai-assistant/context/AssistantContextChip.vue";
 import AssistantMentionMenu, {
   type MentionOption,
@@ -237,7 +234,7 @@ import { onOverviewFocusRequest } from "@/composables/goto/goToRequests";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import OFile from "@/lib/forms/File/OFile.vue";
-import type { FileValue } from "@/lib/forms/File/OFile.types";
+import type { FileRejection, FileValue } from "@/lib/forms/File/OFile.types";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import { MAX_IMAGE_SIZE_BYTES, type ImageAttachment } from "@/ts/interfaces/chat";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
@@ -255,7 +252,11 @@ import {
   type NoticeAction,
 } from "@/components/ai-assistant/composer/composerNotice";
 import AssistantComposerFrame from "@/components/ai-assistant/composer/AssistantComposerFrame.vue";
-import { announceComposer, composerUi } from "@/components/ai-assistant/composer/composerUi";
+import {
+  announceComposer,
+  composerUi,
+  useComposerWidth,
+} from "@/components/ai-assistant/composer/composerUi";
 import AssistantComposerPlusMenu, {
   type ComposerPlusAction,
 } from "@/components/ai-assistant/composer/AssistantComposerPlusMenu.vue";
@@ -538,6 +539,13 @@ function refuseSize(picked: File): void {
   refuse("size", imageTooBigLine(t, picked));
 }
 
+// The hidden field refuses by type or size before onPicked runs; say why with the launcher's own lines.
+function onRejected(rejections: FileRejection[]): void {
+  const tooBig = rejections.filter(({ file }) => file.size > MAX_IMAGE_SIZE_BYTES);
+  tooBig.forEach(({ file }) => refuseSize(file));
+  if (tooBig.length < rejections.length) refuse("type", t("assistant.context.imageType"));
+}
+
 function focusField(clear: boolean): void {
   if (clear) text.value = "";
   input.value?.focus();
@@ -626,8 +634,12 @@ defineExpose({
   /** Focus on arrival; skipped when the field is gated or the user is elsewhere. */
   focusAsk: () => focusWhenReady(() => input.value?.textarea),
   /** Puts an example prompt in the field, with the agent it is for when that one can answer, and focuses it. */
-  fill: (prompt: string, forAgent?: AgentId) => {
+  fill: (prompt: string, forAgent?: AgentId, chips: ContextChip[] = []) => {
     text.value = prompt;
+    // A chip with the same id is replaced, so a second fill carries its latest content.
+    const ids = new Set(chips.map((chip) => chip.id));
+    if (chips.length)
+      mentionChips.value = [...mentionChips.value.filter((held) => !ids.has(held.id)), ...chips];
     const usable = capability.value.agents?.some((row) => row.id === forAgent && row.available);
     if (forAgent && usable && !props.fixedAgent) agent.value = forAgent;
     void nextTick(() => input.value?.textarea?.focus());

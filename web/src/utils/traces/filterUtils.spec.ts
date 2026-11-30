@@ -233,6 +233,13 @@ describe("replaceExistingFieldCondition", () => {
 // ---------------------------------------------------------------------------
 
 describe("applyFilterTerm", () => {
+  it("appends without replacing the field's condition in append mode", () => {
+    expect(applyFilterTerm("svc != 'b'", "svc != 'a'", "append")).toBe("svc != 'a' and svc != 'b'");
+    expect(applyFilterTerm("svc='null'", "svc != 'a'", "append")).toBe(
+      "svc != 'a' and svc is null",
+    );
+  });
+
   describe("null value normalisation", () => {
     it("should convert ='null' to IS NULL before applying", () => {
       const result = applyFilterTerm("error_code='null'", "");
@@ -242,6 +249,33 @@ describe("applyFilterTerm", () => {
     it("should convert !='null' to IS NOT NULL before applying", () => {
       const result = applyFilterTerm("error_code!='null'", "");
       expect(result).toBe("error_code is not null");
+    });
+  });
+
+  describe("top-level OR in the base value", () => {
+    it("brackets a top-level OR before ANDing the term", () => {
+      expect(
+        applyFilterTerm(
+          "operation_name = 'POST /charge'",
+          "service_name='web-frontend' OR service_name='payment-service'",
+        ),
+      ).toBe(
+        "(service_name='web-frontend' OR service_name='payment-service') and operation_name = 'POST /charge'",
+      );
+    });
+
+    it("brackets an OR that follows an AND", () => {
+      expect(applyFilterTerm("d='4'", "a='1' and b='2' or c='3'")).toBe(
+        "(a='1' and b='2' or c='3') and d='4'",
+      );
+    });
+
+    it("does not replace a condition inside one OR branch", () => {
+      expect(applyFilterTerm("a='9'", "a='1' or b='2'")).toBe("(a='1' or b='2') and a='9'");
+    });
+
+    it("leaves a bracketed OR as one condition", () => {
+      expect(applyFilterTerm("c='3'", "(a='1' or b='2')")).toBe("(a='1' or b='2') and c='3'");
     });
   });
 
