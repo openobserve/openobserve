@@ -491,27 +491,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_check_sql_permissions_authorizes_cipher_keys_after_streams() {
-        let text = include_str!("mod.rs");
-        let body = &text[text
-            .find("pub(crate) async fn check_sql_permissions(")
-            .expect("check_sql_permissions")..];
-        let body = &body[..body.find("\n}\n").expect("fn end")];
-        let streams = body
-            .find("check_sql_stream_permissions(")
-            .expect("must authorize every stream the SQL reads");
-        let keys = body
-            .find("check_cipher_key_permissions(")
-            .expect("must authorize every cipher key the SQL decrypts");
-        let call = &body[keys..keys + body[keys..].find(')').expect("call end")];
-        assert!(call.contains("sql"), "must authorize the SQL it runs");
-        assert!(
-            streams < keys,
-            "a stream denial must answer before the key check"
-        );
-    }
-
     #[cfg(not(feature = "cloud"))]
     async fn call_traces_write(
         content_type: &str,

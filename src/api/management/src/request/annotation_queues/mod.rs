@@ -231,7 +231,7 @@ async fn ensure_requested_score_configs_visible(
 }
 
 /// Forbidden naming `stream` unless the caller may search that traces stream; one OpenFGA Check.
-async fn ensure_source_stream_readable(
+pub(crate) async fn ensure_source_stream_readable(
     org_id: &str,
     user_id: &str,
     stream: &str,
@@ -310,7 +310,7 @@ fn hide_unreadable_previews(
     tag = "AnnotationQueues",
     operation_id = "EnqueueAnnotationQueueItem",
     summary = "Add a discovered item to an Annotation Queue",
-    description = "Adds a discovered span, trace, or session to one Annotation Queue. Returns a conflict when the same reference is already in the Queue.",
+    description = "Adds a discovered span, trace, or session to one Annotation Queue. Returns a conflict when the same reference is already in the Queue. Requires read access to the item's traces stream.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -320,6 +320,7 @@ fn hide_unreadable_previews(
     responses(
         (status = 200, body = inline(AnnotationQueueItemResponseBody)),
         (status = 400, description = "Bad Request", body = ()),
+        (status = 403, description = "No read access to the item's traces stream", body = ()),
         (status = 404, description = "Annotation Queue not found", body = ()),
         (status = 409, description = "Item is already queued in this Annotation Queue", body = ()),
     ),
@@ -364,7 +365,7 @@ pub async fn enqueue_annotation_queue_item(
     tag = "AnnotationQueues",
     operation_id = "GetAnnotationQueueItem",
     summary = "Get one hydrated Annotation Queue Item",
-    description = "Uses the Queue Item's stored trace start time through now to load its latest machine Scores, resolve the source trace stream, and hydrate its business input, output, and trace context.",
+    description = "Uses the Queue Item's stored trace start time through now to load its latest machine Scores, resolve the source trace stream, and hydrate its business input, output, and trace context. Requires read access to that traces stream.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -373,6 +374,7 @@ pub async fn enqueue_annotation_queue_item(
     ),
     responses(
         (status = 200, body = inline(AnnotationQueueItemDetailResponseBody)),
+        (status = 403, description = "No read access to the item's traces stream", body = ()),
         (status = 404, description = "Queue or Queue Item not found", body = ()),
         (status = 500, description = "Score lookup or source hydration failed", body = ()),
     ),
@@ -583,7 +585,7 @@ pub async fn clear_annotation_queue_items(
     tag = "AnnotationQueues",
     operation_id = "ListAnnotationQueueItems",
     summary = "List Annotation Queue Items",
-    description = "Lists queue memberships across every visible Annotation Queue in the organization. Each membership is returned independently, even when queues reference the same target.",
+    description = "Lists queue memberships across every visible Annotation Queue in the organization. Each membership is returned independently, even when queues reference the same target. `inputPreview` is null for items whose traces stream the caller cannot read.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),

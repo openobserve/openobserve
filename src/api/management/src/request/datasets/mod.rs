@@ -26,7 +26,9 @@ use crate::{
         PushDatasetItemRequestBody, PushDatasetItemResponseBody, UpdateDatasetItemRequestBody,
         UpdateDatasetRequestBody, UpsertDatasetItemsRequestBody, UpsertDatasetItemsResponseBody,
     },
-    request::annotation_queues::ensure_annotation_queue_score_configs_visible,
+    request::annotation_queues::{
+        ensure_annotation_queue_score_configs_visible, ensure_source_stream_readable,
+    },
 };
 
 const MAX_DATASET_IMPORT_BYTES: usize = 10 * 1024 * 1024;
@@ -343,6 +345,7 @@ pub async fn delete_dataset(Path((org_id, dataset_id)): Path<(String, String)>) 
     responses(
         (status = 200, body = inline(PushDatasetItemResponseBody)),
         (status = 400, description = "Bad Request", body = ()),
+        (status = 403, description = "A telemetry item needs read access to its traces stream", body = ()),
         (status = 404, description = "Not Found", body = ()),
     ),
     extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "update"}))),
@@ -352,6 +355,17 @@ pub async fn push_dataset_item(
     Headers(user): Headers<UserEmail>,
     axum::Json(body): axum::Json<PushDatasetItemRequestBody>,
 ) -> Response {
+    if let PushDatasetItemRequestBody::Telemetry { source_stream, .. } = &body
+        && let Err(response) = ensure_source_stream_readable(
+            &org_id,
+            &user.user_id,
+            source_stream.trim(),
+            "add this trace",
+        )
+        .await
+    {
+        return response;
+    }
     match datasets::push_item(&org_id, &dataset_id, &user.user_id, body.into()).await {
         Ok(result) => MetaHttpResponse::json(PushDatasetItemResponseBody::from(result)),
         Err(err) => dataset_error_response(err),
@@ -600,7 +614,7 @@ pub async fn import_dataset_items(
     responses(
         (status = 200, body = inline(PushDatasetItemResponseBody)),
         (status = 400, description = "Bad Request", body = ()),
-        (status = 403, description = "Forbidden", body = ()),
+        (status = 403, description = "No access to the Dataset or to the item's traces stream", body = ()),
         (status = 404, description = "Not Found", body = ()),
         (status = 409, description = "Conflict", body = ()),
     ),
@@ -639,15 +653,24 @@ pub async fn push_annotation_queue_item_to_dataset(
     ) {
         return MetaHttpResponse::forbidden("Unauthorized Access");
     }
-    match datasets::push_queue_item(
+    let resolved =
+        match datasets::resolve_push_queue_item(&org_id, &queue_id, &queue_item_id, body.into())
+            .await
+        {
+            Ok(resolved) => resolved,
+            Err(err) => return dataset_error_response(err),
+        };
+    if let Err(response) = ensure_source_stream_readable(
         &org_id,
-        &queue_id,
-        &queue_item_id,
         &user.user_id,
-        body.into(),
+        resolved.source_stream(),
+        "push this item",
     )
     .await
     {
+        return response;
+    }
+    match datasets::insert_resolved_queue_item(resolved, &user.user_id).await {
         Ok(result) => MetaHttpResponse::json(PushDatasetItemResponseBody::from(result)),
         Err(err) => dataset_error_response(err),
     }

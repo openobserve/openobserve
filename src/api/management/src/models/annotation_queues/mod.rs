@@ -156,7 +156,8 @@ pub struct AnnotationQueueItemResponseBody {
     pub ref_id: String,
     pub ref_trace_id: Option<String>,
     pub ref_trace_start_time: i64,
-    /// Bounded first-user-turn excerpt captured at enqueue; null when unavailable.
+    /// First-user-turn excerpt captured at enqueue; null when unavailable or its stream is
+    /// unreadable.
     pub input_preview: Option<String>,
     pub status: String,
     pub reviewed_at: Option<i64>,
