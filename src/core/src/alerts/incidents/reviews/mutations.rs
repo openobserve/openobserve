@@ -372,7 +372,7 @@ async fn observed_state(org: &str, incident: &str, version: i32) -> Result<Strin
         });
     }
     // Approve changes state at the same version, so competing requests must see the same state.
-    infra::race::point("incident_review_before_lock").await;
+    infra::race_point!("incident_review_before_lock");
     Ok(row.state)
 }
 
