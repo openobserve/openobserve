@@ -1393,22 +1393,26 @@ pub async fn delete_by_org_except_repurging(
     delete_by_org_except_repurging_with(get_orm_client_rw().await, org_id, repurge_since).await
 }
 
-pub async fn delete_by_org_except_repurging_with<C: ConnectionTrait>(
+pub async fn delete_by_org_except_repurging_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
     repurge_since: i64,
 ) -> Result<u64, errors::Error> {
+    let matching = Condition::all().add(Column::OrgId.eq(org_id)).add(
+        Condition::any()
+            .add(Column::Status.ne(STATUS_DELETED))
+            .add(Column::ReplicaPurgedAt.is_null())
+            .add(Column::ReplicaPurgedAt.lte(repurge_since)),
+    );
+    // Locked in the bulk writers' order first: an unordered DELETE can deadlock with retention.
+    let txn = conn.begin().await.map_err(db_err)?;
+    lock_in_order(&txn, matching.clone()).await?;
     let result = Entity::delete_many()
-        .filter(Column::OrgId.eq(org_id))
-        .filter(
-            Condition::any()
-                .add(Column::Status.ne(STATUS_DELETED))
-                .add(Column::ReplicaPurgedAt.is_null())
-                .add(Column::ReplicaPurgedAt.lte(repurge_since)),
-        )
-        .exec(conn)
+        .filter(matching)
+        .exec(&txn)
         .await
         .map_err(db_err)?;
+    txn.commit().await.map_err(db_err)?;
     Ok(result.rows_affected)
 }
 
