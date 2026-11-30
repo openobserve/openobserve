@@ -4765,7 +4765,7 @@
       "presetDetectionEngineerTitle": "Ingeniero de detección",
       "presetDetectionEngineerDescription": "Crear, ajustar, activar y ejecutar detecciones, instalar contenido, conectar fuentes con sus funciones y pipelines, y mantener tablas de enriquecimiento como listas de inteligencia de amenazas, con acceso de lectura a Seguridad, casos y flujos",
       "presetSecurityAdminTitle": "Administrador de Seguridad",
-      "presetSecurityAdminDescription": "Gestionar toda la Seguridad, incluido eliminar detecciones y casos y excluir fuentes, con incidentes, funciones, pipelines y tablas de enriquecimiento, y acceso de lectura a flujos",
+      "presetSecurityAdminDescription": "Gestionar toda la Seguridad, incluido eliminar detecciones y casos y excluir fuentes, con incidentes, funciones, pipelines, tablas de enriquecimiento y claves de cifrado, y acceso de lectura a flujos",
       "presetSecurityViewerTitle": "Visor de Seguridad",
       "presetSecurityViewerDescription": "Ver Seguridad, sus casos, detecciones y flujos de origen sin modificarlos"
     },

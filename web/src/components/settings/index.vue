@@ -57,7 +57,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          fallthrough `title` would clobber their own `:title` prop and blank the
          header (regression seen on Query Management / Nodes). -->
     <section v-else class="h-full min-h-0 min-w-0 overflow-x-hidden overflow-y-auto">
-      <router-view v-if="!cipherKeysHeld()" />
+      <router-view />
     </section>
   </OPageLayout>
 </template>
@@ -207,21 +207,8 @@ export default defineComponent({
       const slackConfigLoaded = typeof store.state.zoConfig?.slack_enabled === "boolean";
       if (name === "slack" && slackConfigLoaded && !slackVisible.value) {
         toGeneral();
-        return;
-      }
-      const cipherKeysConfigLoaded = typeof store.state.zoConfig?.cipher_keys_enabled === "boolean";
-      if (
-        name === "cipherKeys" &&
-        cipherKeysConfigLoaded &&
-        !cipherKeysEnabled(store.state.zoConfig)
-      ) {
-        toGeneral();
       }
     };
-
-    // The route guard admits a cold deep link before /config lands; the page mounts only once the flag is true.
-    const cipherKeysHeld = () =>
-      router.currentRoute.value.name === "cipherKeys" && !cipherKeysEnabled(store.state.zoConfig);
 
     onBeforeMount(handleSettingsRouting);
     onActivated(handleSettingsRouting);
@@ -591,7 +578,6 @@ export default defineComponent({
       isConstrainedSection,
       SAVE_BAR_SLOT_ID,
       PAGE_ACTIONS_SLOT_ID,
-      cipherKeysHeld,
       HEADER_ACTION_SECTIONS,
       activeSectionItem,
       pageSubtitles,

@@ -281,6 +281,7 @@ For organizations that need enterprise-grade features and support, an Enterprise
 - **Audit trails** — comprehensive immutable audit logs with configurable retention
 - **Federated search** — query across multiple clusters and regions with Super Cluster
 - **Sensitive Data Redaction (SDR)** — automatically redact PII at ingestion and query time
+- **Advanced encryption** — AES-256 SIV cipher keys with Google Tink KeySet and Akeyless integration
 - **Query & workload management (QoS)** — control query resource usage and priorities in multi-tenant environments
 
 **Support & SLAs**

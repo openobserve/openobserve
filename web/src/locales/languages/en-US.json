@@ -4765,7 +4765,7 @@
       "presetDetectionEngineerTitle": "Detection Engineer",
       "presetDetectionEngineerDescription": "Create, tune, enable and run detections, install content, attach sources with their functions and pipelines, and maintain enrichment tables such as threat-intel lists, with read access to Security, cases and streams",
       "presetSecurityAdminTitle": "Security Admin",
-      "presetSecurityAdminDescription": "Manage all of Security, including deleting detections and cases and excluding sources, with incidents, functions, pipelines and enrichment tables, and read access to streams",
+      "presetSecurityAdminDescription": "Manage all of Security, including deleting detections and cases and excluding sources, with incidents, functions, pipelines, enrichment tables and cipher keys, and read access to streams",
       "presetSecurityViewerTitle": "Security Viewer",
       "presetSecurityViewerDescription": "See Security, its cases, detections and source streams without changing them"
     },

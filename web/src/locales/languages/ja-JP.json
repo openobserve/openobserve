@@ -4765,7 +4765,7 @@
       "presetDetectionEngineerTitle": "検出エンジニア",
       "presetDetectionEngineerDescription": "検出の作成・調整・有効化・実行、コンテンツのインストール、関数とパイプラインを伴うソースの接続、脅威インテリジェンスリストなどのエンリッチメントテーブルの管理を行い、セキュリティ、ケース、ストリームへの読み取りアクセスを持ちます",
       "presetSecurityAdminTitle": "セキュリティ管理者",
-      "presetSecurityAdminDescription": "検出とケースの削除やソースの除外を含め、インシデント、関数、パイプライン、エンリッチメントテーブルとともにセキュリティ全体を管理し、ストリームへの読み取りアクセスを持ちます",
+      "presetSecurityAdminDescription": "検出とケースの削除やソースの除外を含め、インシデント、関数、パイプライン、エンリッチメントテーブル、暗号鍵とともにセキュリティ全体を管理し、ストリームへの読み取りアクセスを持ちます",
       "presetSecurityViewerTitle": "セキュリティ閲覧者",
       "presetSecurityViewerDescription": "セキュリティ、そのケース、検出、ソースストリームを変更せずに閲覧します"
     },

@@ -51,8 +51,6 @@ const MCP_OPT_OUT_TAGS: [&str; 12] = [
 ];
 const MCP_OPT_OUT_SEGMENTS: [&str; 4] = ["billings", "billing_group", "quota", "retention"];
 const MCP_OPT_OUT_CATEGORIES: [&str; 2] = ["authorization", "users"];
-const CIPHER_KEYS_PATH_PREFIX: &str = "/api/{org_id}/cipher_keys";
-const CIPHER_KEYS_TAG: &str = "Keys";
 
 #[derive(OpenApi)]
 #[openapi(
@@ -1773,20 +1771,9 @@ impl Modify for SecurityAddon {
     }
 }
 
-/// The document Swagger, the MCP tool registry and the rate-limit module list serve; no cipher
-/// key operation unless enabled.
-pub fn served_openapi() -> utoipa::openapi::OpenApi {
-    let doc = ApiDoc::openapi();
-    if status::startup_cipher_keys_enabled() {
-        doc
-    } else {
-        without_cipher_keys(doc)
-    }
-}
-
 #[cfg(feature = "enterprise")]
 pub async fn openapi_info() -> OpenapiInfo {
-    let api = served_openapi();
+    let api = ApiDoc::openapi();
 
     // Group endpoints by tags with full operation details
     let mut tag_operations: OpenapiInfo = std::collections::HashMap::new();
@@ -1873,16 +1860,6 @@ fn overlay_paths(paths: &mut utoipa::openapi::Paths, extra: utoipa::openapi::Pat
         }
         paths.paths.insert(path, item);
     }
-}
-
-fn without_cipher_keys(mut doc: utoipa::openapi::OpenApi) -> utoipa::openapi::OpenApi {
-    doc.paths
-        .paths
-        .retain(|path, _| !path.starts_with(CIPHER_KEYS_PATH_PREFIX));
-    if let Some(tags) = doc.tags.as_mut() {
-        tags.retain(|tag| tag.name != CIPHER_KEYS_TAG);
-    }
-    doc
 }
 
 /// Marks every change the assistant may not make `x-o2-mcp: {"enabled": false}`.
@@ -3857,116 +3834,5 @@ mod tests {
         for name in ["AppSettings", "PutAppSettings"] {
             assert!(schemas.contains_key(name), "schema {name} missing");
         }
-    }
-
-    fn documented_operations(
-        doc: &utoipa::openapi::OpenApi,
-    ) -> Vec<&utoipa::openapi::path::Operation> {
-        doc.paths
-            .paths
-            .values()
-            .flat_map(|item| {
-                [
-                    &item.get,
-                    &item.put,
-                    &item.post,
-                    &item.delete,
-                    &item.patch,
-                    &item.head,
-                    &item.options,
-                    &item.trace,
-                ]
-            })
-            .filter_map(|operation| operation.as_ref())
-            .collect()
-    }
-
-    fn is_cipher_key_operation(operation: &&utoipa::openapi::path::Operation) -> bool {
-        let tagged = operation.tags.iter().flatten().any(|tag| tag == "Keys");
-        let rate_limited = operation
-            .extensions
-            .as_ref()
-            .and_then(|extensions| extensions.get("x-o2-ratelimit"))
-            .is_some_and(|limit| limit["module"] == "Cipher Keys");
-        tagged || rate_limited
-    }
-
-    fn tag_names(doc: &utoipa::openapi::OpenApi) -> Vec<String> {
-        doc.tags
-            .iter()
-            .flatten()
-            .map(|tag| tag.name.clone())
-            .collect()
-    }
-
-    #[test]
-    fn without_cipher_keys_drops_exactly_the_cipher_key_surface() {
-        let full = ApiDoc::openapi();
-        assert!(
-            documented_operations(&full)
-                .iter()
-                .any(is_cipher_key_operation),
-            "the full document must carry cipher key operations for this test to discriminate"
-        );
-        assert!(tag_names(&full).contains(&"Keys".to_string()));
-
-        let stripped = super::without_cipher_keys(full.clone());
-
-        let mut dropped: Vec<&str> = full
-            .paths
-            .paths
-            .keys()
-            .filter(|path| !stripped.paths.paths.contains_key(*path))
-            .map(String::as_str)
-            .collect();
-        dropped.sort_unstable();
-        let expected = vec![
-            "/api/{org_id}/cipher_keys",
-            // `keys::delete_bulk` is documented only in enterprise builds.
-            #[cfg(feature = "enterprise")]
-            "/api/{org_id}/cipher_keys/bulk",
-            "/api/{org_id}/cipher_keys/{key_name}",
-        ];
-        assert_eq!(dropped, expected);
-        let removed_tags: Vec<String> = tag_names(&full)
-            .into_iter()
-            .filter(|tag| !tag_names(&stripped).contains(tag))
-            .collect();
-        assert_eq!(removed_tags, vec!["Keys".to_string()]);
-        assert!(
-            !documented_operations(&stripped)
-                .iter()
-                .any(is_cipher_key_operation)
-        );
-    }
-
-    #[test]
-    fn served_openapi_holds_cipher_keys_exactly_when_enabled() {
-        let served = super::served_openapi();
-        let enabled = super::status::startup_cipher_keys_enabled();
-        assert_eq!(
-            served.paths.paths.contains_key("/api/{org_id}/cipher_keys"),
-            enabled
-        );
-        assert_eq!(
-            documented_operations(&served)
-                .iter()
-                .any(is_cipher_key_operation),
-            enabled
-        );
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[tokio::test]
-    async fn openapi_info_lists_cipher_keys_only_while_enabled() {
-        let info = super::openapi_info().await;
-        let enabled = super::status::startup_cipher_keys_enabled();
-        assert_eq!(info.contains_key("Keys"), enabled);
-        let cipher_key_paths = info
-            .values()
-            .flatten()
-            .filter(|(_, path, ..)| path.starts_with("/api/{org_id}/cipher_keys"))
-            .count();
-        assert_eq!(cipher_key_paths > 0, enabled);
     }
 }

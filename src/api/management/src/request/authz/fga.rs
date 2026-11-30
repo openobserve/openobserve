@@ -1277,15 +1277,9 @@ pub async fn get_resources(Path(org_id): Path<String>) -> Response {
         .into_iter()
         .filter(|r| !remove_keys.contains(&r.key))
         .collect::<Vec<&Resource>>();
-    let resources = hide_resource_unless_enabled(
+    let resources = hide_slack_unless_enabled(
         resources,
-        "slack",
         o2_enterprise::enterprise::slack::enabled_for(&org_id),
-    );
-    let resources = hide_resource_unless_enabled(
-        resources,
-        "cipher_keys",
-        crate::request::status::startup_cipher_keys_enabled(),
     );
     Json(resources).into_response()
 }
@@ -1487,20 +1481,19 @@ pub async fn delete_group(Path(_path): Path<(String, String)>) -> Response {
 }
 
 #[cfg(feature = "enterprise")]
-fn hide_resource_unless_enabled<'a, 'b>(
+fn hide_slack_unless_enabled<'a, 'b>(
     resources: Vec<&'b o2_openfga::meta::mapping::Resource<'a>>,
-    model: &str,
-    enabled: bool,
+    slack_enabled: bool,
 ) -> Vec<&'b o2_openfga::meta::mapping::Resource<'a>> {
-    let hidden_key = o2_openfga::meta::mapping::OFGA_MODELS
-        .get(model)
+    let slack_key = o2_openfga::meta::mapping::OFGA_MODELS
+        .get("slack")
         .map(|r| r.key);
-    if enabled || hidden_key.is_none() {
+    if slack_enabled || slack_key.is_none() {
         return resources;
     }
     resources
         .into_iter()
-        .filter(|r| Some(r.key) != hidden_key)
+        .filter(|r| Some(r.key) != slack_key)
         .collect()
 }
 
@@ -2391,41 +2384,12 @@ mod tests {
             resources.iter().map(|r| r.key.to_string()).collect()
         };
         let all: Vec<&Resource> = OFGA_MODELS.values().collect();
-        let off = hide_resource_unless_enabled(all.clone(), "slack", false);
+        let off = hide_slack_unless_enabled(all.clone(), false);
         assert!(!keys(&off).contains(&"slack_integration".to_string()));
         assert_eq!(off.len(), all.len() - 1);
-        let on = hide_resource_unless_enabled(all.clone(), "slack", true);
+        let on = hide_slack_unless_enabled(all.clone(), true);
         assert!(keys(&on).contains(&"slack_integration".to_string()));
         assert_eq!(on.len(), all.len());
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[tokio::test]
-    async fn cipher_keys_resource_is_listed_only_while_enabled() {
-        use o2_openfga::meta::mapping::{OFGA_MODELS, Resource};
-        let keys = |resources: &[&Resource]| -> Vec<String> {
-            resources.iter().map(|r| r.key.to_string()).collect()
-        };
-        let all: Vec<&Resource> = OFGA_MODELS.values().collect();
-        assert!(
-            keys(&all).contains(&"cipher_keys".to_string()),
-            "OFGA_MODELS must keep cipher_keys: only the /resources response is filtered"
-        );
-        let off = hide_resource_unless_enabled(all.clone(), "cipher_keys", false);
-        assert!(!keys(&off).contains(&"cipher_keys".to_string()));
-        assert_eq!(off.len(), all.len() - 1);
-        let on = hide_resource_unless_enabled(all.clone(), "cipher_keys", true);
-        assert_eq!(keys(&on), keys(&all));
-
-        let resp = get_resources(Path("default".to_string())).await;
-        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let served: Vec<serde_json::Value> = serde_json::from_slice(&body).unwrap();
-        assert_eq!(
-            served.iter().any(|r| r["key"] == "cipher_keys"),
-            crate::request::status::startup_cipher_keys_enabled()
-        );
     }
 
     #[cfg(feature = "enterprise")]

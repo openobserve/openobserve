@@ -4765,7 +4765,7 @@
       "presetDetectionEngineerTitle": "Ingegnere dei rilevamenti",
       "presetDetectionEngineerDescription": "Creare, ottimizzare, attivare ed eseguire rilevamenti, installare contenuti, collegare sorgenti con le relative funzioni e pipeline e gestire tabelle di arricchimento come gli elenchi di threat intelligence, con accesso in lettura a Sicurezza, casi e stream",
       "presetSecurityAdminTitle": "Amministratore Sicurezza",
-      "presetSecurityAdminDescription": "Gestire tutta la Sicurezza, inclusa l'eliminazione di rilevamenti e casi e l'esclusione di sorgenti, con incidenti, funzioni, pipeline e tabelle di arricchimento, e accesso in lettura agli stream",
+      "presetSecurityAdminDescription": "Gestire tutta la Sicurezza, inclusa l'eliminazione di rilevamenti e casi e l'esclusione di sorgenti, con incidenti, funzioni, pipeline, tabelle di arricchimento e chiavi di cifratura, e accesso in lettura agli stream",
       "presetSecurityViewerTitle": "Visualizzatore Sicurezza",
       "presetSecurityViewerDescription": "Visualizzare Sicurezza, i suoi casi, rilevamenti e stream sorgente senza modificarli"
     },

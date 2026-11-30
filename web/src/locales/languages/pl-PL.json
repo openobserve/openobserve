@@ -4765,7 +4765,7 @@
       "presetDetectionEngineerTitle": "Inżynier wykryć",
       "presetDetectionEngineerDescription": "Tworzenie, dostrajanie, włączanie i uruchamianie wykryć, instalowanie treści, podłączanie źródeł wraz z ich funkcjami i potokami oraz utrzymywanie tabel wzbogacania, takich jak listy analizy zagrożeń, z dostępem do odczytu Bezpieczeństwa, spraw i strumieni",
       "presetSecurityAdminTitle": "Administrator bezpieczeństwa",
-      "presetSecurityAdminDescription": "Zarządzanie całym Bezpieczeństwem, w tym usuwanie wykryć i spraw oraz wykluczanie źródeł, z incydentami, funkcjami, potokami i tabelami wzbogacania oraz dostępem do odczytu strumieni",
+      "presetSecurityAdminDescription": "Zarządzanie całym Bezpieczeństwem, w tym usuwanie wykryć i spraw oraz wykluczanie źródeł, z incydentami, funkcjami, potokami, tabelami wzbogacania i kluczami szyfrowania oraz dostępem do odczytu strumieni",
       "presetSecurityViewerTitle": "Przeglądający bezpieczeństwo",
       "presetSecurityViewerDescription": "Podgląd Bezpieczeństwa, spraw, wykryć i strumieni źródłowych bez ich zmieniania"
     },

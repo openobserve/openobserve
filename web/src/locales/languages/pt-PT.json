@@ -4765,7 +4765,7 @@
       "presetDetectionEngineerTitle": "Engenheiro de deteção",
       "presetDetectionEngineerDescription": "Criar, ajustar, ativar e executar deteções, instalar conteúdo, ligar fontes com as respetivas funções e pipelines e manter tabelas de enriquecimento como listas de informações sobre ameaças, com acesso de leitura a Segurança, casos e streams",
       "presetSecurityAdminTitle": "Administrador de Segurança",
-      "presetSecurityAdminDescription": "Gerir toda a Segurança, incluindo eliminar deteções e casos e excluir fontes, com incidentes, funções, pipelines e tabelas de enriquecimento, e acesso de leitura a streams",
+      "presetSecurityAdminDescription": "Gerir toda a Segurança, incluindo eliminar deteções e casos e excluir fontes, com incidentes, funções, pipelines, tabelas de enriquecimento e chaves de cifra, e acesso de leitura a streams",
       "presetSecurityViewerTitle": "Visualizador de Segurança",
       "presetSecurityViewerDescription": "Ver a Segurança, os seus casos, deteções e streams de origem sem os alterar"
     },

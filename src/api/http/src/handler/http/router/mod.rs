@@ -65,6 +65,7 @@ use tower_http::{
     cors::{AllowOrigin, CorsLayer},
     decompression::RequestDecompressionLayer,
 };
+use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 #[cfg(feature = "enterprise")]
 use {
@@ -1266,7 +1267,7 @@ pub fn basic_routes() -> Router {
     // Swagger UI
     if get_config().common.swagger_enabled {
         router = router.merge(
-            SwaggerUi::new("/swagger").url("/api-doc/openapi.json", openapi::served_openapi()),
+            SwaggerUi::new("/swagger").url("/api-doc/openapi.json", openapi::ApiDoc::openapi()),
         );
         router = router.route("/docs", get(|| async { Redirect::permanent("/swagger/") }));
     }
@@ -2298,6 +2299,11 @@ fn service_route_table() -> Router {
             // search inspector
             .route("/{org_id}/search/profile", get(search::search_inspector::get_search_profile))
 
+            // Keys
+            .route("/{org_id}/cipher_keys", get(keys::list).post(keys::save))
+            .route("/{org_id}/cipher_keys/bulk", delete(keys::delete_bulk))
+            .route("/{org_id}/cipher_keys/{key_name}", get(keys::get).put(keys::update).delete(keys::delete))
+
             // Rate limits
             .route("/{org_id}/ratelimit/api_modules", get(ratelimit::api_modules))
             .route("/{org_id}/ratelimit/module_list", get(ratelimit::list_module_ratelimit))
@@ -2563,11 +2569,6 @@ fn service_route_table() -> Router {
     #[cfg(feature = "enterprise")]
     if get_o2_config().oncall.enabled {
         router = oncall_routes(router);
-    }
-
-    #[cfg(feature = "enterprise")]
-    if openobserve_api_management::request::status::startup_cipher_keys_enabled() {
-        router = cipher_key_routes(router);
     }
 
     #[cfg(feature = "cloud")]
@@ -3139,18 +3140,6 @@ fn oncall_routes(router: Router) -> Router {
         )
 }
 
-/// Cipher key management routes; the caller mounts them only when `cipher_keys_enabled` is set.
-#[cfg(feature = "enterprise")]
-fn cipher_key_routes(router: Router) -> Router {
-    router
-        .route("/{org_id}/cipher_keys", get(keys::list).post(keys::save))
-        .route("/{org_id}/cipher_keys/bulk", delete(keys::delete_bulk))
-        .route(
-            "/{org_id}/cipher_keys/{key_name}",
-            get(keys::get).put(keys::update).delete(keys::delete),
-        )
-}
-
 // Private and before the next `pub fn`, so the ROUTE_PERMISSIONS router scrape still reads it.
 #[cfg(feature = "enterprise")]
 fn fleet_routes(router: Router) -> Router {
@@ -3616,7 +3605,6 @@ mod tests {
     use axum::{body::Body, http::Request};
     use serde_json::Value;
     use tower::ServiceExt;
-    use utoipa::OpenApi;
 
     use super::*;
 
@@ -7091,39 +7079,10 @@ mod tests {
     }
 
     #[cfg(feature = "enterprise")]
-    async fn teapot_with_matched_path(req: Request<Body>, _next: Next) -> Response {
-        let matched = req
-            .extensions()
-            .get::<axum::extract::MatchedPath>()
-            .map(|p| p.as_str().to_string())
-            .unwrap_or_default();
-        (StatusCode::IM_A_TEAPOT, matched).into_response()
-    }
-
-    /// The matched route template, or `None` when no layered route served the request.
-    #[cfg(feature = "enterprise")]
-    async fn matched_route(app: &Router, method: Method, uri: &str) -> Option<String> {
-        let req = Request::builder()
-            .method(method)
-            .uri(uri)
-            .body(Body::empty())
-            .unwrap();
-        let resp = app.clone().oneshot(req).await.unwrap();
-        if resp.status() != StatusCode::IM_A_TEAPOT {
-            return None;
-        }
-        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        Some(String::from_utf8_lossy(&bytes).into_owned())
-    }
-
-    #[cfg(feature = "enterprise")]
     /// An unrouted documented path meets the auth layer's 401, failing its MCP tool.
     #[tokio::test]
     async fn every_openapi_operation_reaches_the_route_it_documents() {
-        // On-call and cipher keys are mounted only when enabled at runtime; the spec documents
-        // both.
+        // On-call is mounted only when enabled at runtime; the spec documents it regardless.
         let mut routes = if get_o2_config().oncall.enabled {
             local_routes()
         } else {
@@ -7133,10 +7092,16 @@ mod tests {
         if !get_o2_config().autoresolve.enabled {
             routes = routes.nest("/api", autoresolve_routes(Router::new()));
         }
-        if !openobserve_api_management::request::status::startup_cipher_keys_enabled() {
-            routes = routes.nest("/api", cipher_key_routes(Router::new()));
-        }
-        let app = routes.route_layer(middleware::from_fn(teapot_with_matched_path));
+        let app = routes.route_layer(middleware::from_fn(
+            |req: Request<Body>, _next: Next| async move {
+                let matched = req
+                    .extensions()
+                    .get::<axum::extract::MatchedPath>()
+                    .map(|p| p.as_str().to_string())
+                    .unwrap_or_default();
+                (StatusCode::IM_A_TEAPOT, matched).into_response()
+            },
+        ));
         let spec = super::openapi::ApiDoc::openapi();
         let mut unrouted = Vec::new();
         for (template, item) in &spec.paths.paths {
@@ -7177,42 +7142,6 @@ mod tests {
             unrouted, allowed,
             "each documented operation must resolve to the route of the same template; fix the \
              utoipa `path`, or list a path no local route serves in UNROUTED_OPENAPI_OPERATIONS"
-        );
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[tokio::test]
-    async fn cipher_key_routes_are_mounted_only_when_enabled() {
-        let helper = Router::new()
-            .nest("/api", cipher_key_routes(Router::new()))
-            .route_layer(middleware::from_fn(teapot_with_matched_path));
-        for (method, uri, template) in [
-            (
-                Method::GET,
-                "/api/zz/cipher_keys",
-                "/api/{org_id}/cipher_keys",
-            ),
-            (
-                Method::DELETE,
-                "/api/zz/cipher_keys/bulk",
-                "/api/{org_id}/cipher_keys/bulk",
-            ),
-            (
-                Method::GET,
-                "/api/zz/cipher_keys/k",
-                "/api/{org_id}/cipher_keys/{key_name}",
-            ),
-        ] {
-            let matched = matched_route(&helper, method.clone(), uri).await;
-            assert_eq!(matched.as_deref(), Some(template), "{method} {uri}");
-        }
-
-        let local = local_routes().route_layer(middleware::from_fn(teapot_with_matched_path));
-        let matched = matched_route(&local, Method::GET, "/api/zz/cipher_keys").await;
-        assert_eq!(
-            matched.as_deref() == Some("/api/{org_id}/cipher_keys"),
-            openobserve_api_management::request::status::startup_cipher_keys_enabled(),
-            "local_routes() must serve cipher keys exactly when the flag is on"
         );
     }
 }
