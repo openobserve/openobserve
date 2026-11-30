@@ -17,12 +17,15 @@
 
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
-    QuerySelect, QueryTrait, Set, SqlErr, TransactionTrait,
-    sea_query::{Expr, Func, LikeExpr},
+    QuerySelect, QueryTrait, Set, TransactionTrait,
+    sea_query::{Expr, Func, LikeExpr, OnConflict},
 };
 
 pub use super::entity::ai_chat_sessions::Model;
-use super::entity::{ai_chat_imports, ai_chat_sessions::*, ai_chat_turns};
+use super::{
+    ai_chat_user_versions as user_versions,
+    entity::{ai_chat_imports, ai_chat_sessions::*, ai_chat_turns},
+};
 use crate::{
     db::{get_orm_client_ro, get_orm_client_rw},
     errors,
@@ -160,6 +163,35 @@ fn not_before(column: Column, value: i64) -> sea_orm::sea_query::SimpleExpr {
         .into()
 }
 
+fn watermark_update(
+    (org_id, session_id): (&str, &str),
+    epoch: i64,
+    (expected_prev_seq, new_seq): (i64, i64),
+    (first_event_at, last_event_at): (i64, i64),
+    now: i64,
+) -> sea_orm::UpdateMany<Entity> {
+    Entity::update_many()
+        .col_expr(Column::LastCommittedSeq, Expr::value(new_seq))
+        .col_expr(
+            Column::LastEventAt,
+            not_before(Column::LastEventAt, last_event_at),
+        )
+        .col_expr(
+            Column::FirstEventAt,
+            Func::coalesce([
+                Expr::col(Column::FirstEventAt).into(),
+                Expr::value(first_event_at),
+            ])
+            .into(),
+        )
+        .col_expr(Column::UpdatedAt, Expr::value(now))
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::SessionId.eq(session_id))
+        .filter(Column::SessionEpoch.eq(epoch))
+        .filter(Column::LastCommittedSeq.eq(expected_prev_seq))
+        .filter(Column::Status.eq(STATUS_ACTIVE))
+}
+
 fn db_err(e: impl ToString) -> errors::Error {
     errors::DbError::SeaORMError(e.to_string()).into()
 }
@@ -169,6 +201,46 @@ fn capped_search_text(text: &str) -> String {
     let lower = text.to_lowercase();
     let skip = lower.chars().count().saturating_sub(SEARCH_TEXT_MAX_CHARS);
     lower.chars().skip(skip).collect()
+}
+
+/// [`hand_off_with`] plus the owner's list version, which follows the agent filter.
+async fn hand_off_bumping<C: TransactionTrait>(
+    conn: &C,
+    org_id: &str,
+    session_id: &str,
+    agent_type: &str,
+) -> Result<bool, errors::Error> {
+    let txn = conn.begin().await.map_err(db_err)?;
+    let moved = hand_off_with(&txn, org_id, session_id, agent_type).await?;
+    let now = config::utils::time::now_micros();
+    commit_bumping_session(txn, (org_id, session_id), moved, now).await?;
+    Ok(moved)
+}
+
+/// Bumps `user_id`'s version last when the write `changed` anything, then commits.
+async fn commit_bumping_user(
+    txn: sea_orm::DatabaseTransaction,
+    (org_id, user_id): (&str, &str),
+    changed: bool,
+    now: i64,
+) -> Result<(), errors::Error> {
+    if changed {
+        user_versions::bump_with(&txn, org_id, user_id, now).await?;
+    }
+    txn.commit().await.map_err(db_err)
+}
+
+/// Bumps the session owner's version last when the write `changed` anything, then commits.
+async fn commit_bumping_session(
+    txn: sea_orm::DatabaseTransaction,
+    (org_id, session_id): (&str, &str),
+    changed: bool,
+    now: i64,
+) -> Result<(), errors::Error> {
+    if changed {
+        user_versions::bump_for_session_with(&txn, org_id, session_id, now).await?;
+    }
+    txn.commit().await.map_err(db_err)
 }
 
 pub(crate) fn escape_like(text: &str) -> String {
@@ -218,7 +290,7 @@ pub async fn get_or_create(
     .await
 }
 
-pub async fn get_or_create_with<C: ConnectionTrait>(
+pub async fn get_or_create_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
     session_id: &str,
@@ -256,13 +328,21 @@ pub async fn get_or_create_with<C: ConnectionTrait>(
         search_text: Set(None),
         branched_from: Set(None),
     };
-    if let Err(e) = Entity::insert(record).exec(conn).await {
-        match e.sql_err() {
-            // Lost the race with a concurrent first turn: the row exists now.
-            Some(SqlErr::UniqueConstraintViolation(_)) => {}
-            _ => return Err(db_err(e)),
-        }
+    let txn = conn.begin().await.map_err(db_err)?;
+    let inserted = Entity::insert(record)
+        .on_conflict(
+            OnConflict::columns([Column::OrgId, Column::SessionId])
+                .do_nothing()
+                .to_owned(),
+        )
+        .exec_without_returning(&txn)
+        .await
+        .map_err(db_err)?;
+    // Zero rows: a concurrent first turn won the insert, and the row exists now.
+    if inserted > 0 {
+        user_versions::bump_with(&txn, org_id, user_id, now).await?;
     }
+    txn.commit().await.map_err(db_err)?;
     get_with(conn, org_id, session_id)
         .await?
         .ok_or_else(|| errors::Error::Message("ai_chat_sessions row vanished after insert".into()))
@@ -273,7 +353,7 @@ pub async fn insert_fork(fork: &NewFork<'_>, now: i64) -> Result<Model, errors::
     insert_fork_with(get_orm_client_rw().await, fork, now).await
 }
 
-pub async fn insert_fork_with<C: ConnectionTrait>(
+pub async fn insert_fork_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     fork: &NewFork<'_>,
     now: i64,
@@ -304,7 +384,10 @@ pub async fn insert_fork_with<C: ConnectionTrait>(
         search_text: Set(None),
         branched_from: Set(None),
     };
-    Entity::insert(record).exec(conn).await.map_err(db_err)?;
+    let txn = conn.begin().await.map_err(db_err)?;
+    Entity::insert(record).exec(&txn).await.map_err(db_err)?;
+    user_versions::bump_with(&txn, fork.org_id, fork.user_id, now).await?;
+    txn.commit().await.map_err(db_err)?;
     get_with(conn, fork.org_id, fork.session_id)
         .await?
         .ok_or_else(|| errors::Error::Message("ai_chat_sessions row vanished after insert".into()))
@@ -315,7 +398,7 @@ pub async fn insert_branch(branch: &NewBranch<'_>, now: i64) -> Result<Model, er
     insert_branch_with(get_orm_client_rw().await, branch, now).await
 }
 
-pub async fn insert_branch_with<C: ConnectionTrait>(
+pub async fn insert_branch_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     branch: &NewBranch<'_>,
     now: i64,
@@ -346,13 +429,17 @@ pub async fn insert_branch_with<C: ConnectionTrait>(
         search_text: Set(None),
         branched_from: Set(branch.branched_from.map(|v| v.to_string())),
     };
-    Entity::insert(record).exec(conn).await.map_err(db_err)?;
+    let txn = conn.begin().await.map_err(db_err)?;
+    Entity::insert(record).exec(&txn).await.map_err(db_err)?;
+    user_versions::bump_with(&txn, branch.org_id, branch.user_id, now).await?;
+    txn.commit().await.map_err(db_err)?;
     get_with(conn, branch.org_id, branch.session_id)
         .await?
         .ok_or_else(|| errors::Error::Message("ai_chat_sessions row vanished after insert".into()))
 }
 
 /// Create an imported chat's index row; its title counts as the user's, so nothing renames it.
+/// Bumps the owner's version, so call it as the last write of the caller's transaction.
 pub async fn insert_import_with<C: ConnectionTrait>(
     conn: &C,
     import: &NewImport<'_>,
@@ -388,6 +475,7 @@ pub async fn insert_import_with<C: ConnectionTrait>(
         .exec_without_returning(conn)
         .await
         .map_err(db_err)?;
+    user_versions::bump_with(conn, import.org_id, import.user_id, now).await?;
     Ok(())
 }
 
@@ -464,7 +552,7 @@ pub async fn hand_off(
     session_id: &str,
     agent_type: &str,
 ) -> Result<bool, errors::Error> {
-    hand_off_with(get_orm_client_rw().await, org_id, session_id, agent_type).await
+    hand_off_bumping(get_orm_client_rw().await, org_id, session_id, agent_type).await
 }
 
 pub async fn hand_off_with<C: ConnectionTrait + TransactionTrait>(
@@ -624,6 +712,7 @@ pub async fn bump_epoch_with<C: ConnectionTrait>(
 }
 
 /// Moves the watermark from exactly `expected_prev_seq` to `new_seq` at `epoch`; `false`: fenced.
+/// The first batch, or one the caller flags with `bump`, also bumps the owner's list version.
 #[allow(clippy::too_many_arguments)]
 pub async fn advance_watermark(
     org_id: &str,
@@ -634,6 +723,7 @@ pub async fn advance_watermark(
     first_event_at: i64,
     last_event_at: i64,
     now: i64,
+    bump: bool,
 ) -> Result<bool, errors::Error> {
     advance_watermark_with(
         get_orm_client_rw().await,
@@ -645,12 +735,13 @@ pub async fn advance_watermark(
         first_event_at,
         last_event_at,
         now,
+        bump,
     )
     .await
 }
 
 #[allow(clippy::too_many_arguments)]
-pub async fn advance_watermark_with<C: ConnectionTrait>(
+pub async fn advance_watermark_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
     session_id: &str,
@@ -660,31 +751,27 @@ pub async fn advance_watermark_with<C: ConnectionTrait>(
     first_event_at: i64,
     last_event_at: i64,
     now: i64,
+    bump: bool,
 ) -> Result<bool, errors::Error> {
-    let result = Entity::update_many()
-        .col_expr(Column::LastCommittedSeq, Expr::value(new_seq))
-        .col_expr(
-            Column::LastEventAt,
-            not_before(Column::LastEventAt, last_event_at),
-        )
-        .col_expr(
-            Column::FirstEventAt,
-            Func::coalesce([
-                Expr::col(Column::FirstEventAt).into(),
-                Expr::value(first_event_at),
-            ])
-            .into(),
-        )
-        .col_expr(Column::UpdatedAt, Expr::value(now))
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Column::SessionId.eq(session_id))
-        .filter(Column::SessionEpoch.eq(epoch))
-        .filter(Column::LastCommittedSeq.eq(expected_prev_seq))
-        .filter(Column::Status.eq(STATUS_ACTIVE))
-        .exec(conn)
-        .await
-        .map_err(db_err)?;
-    Ok(result.rows_affected == 1)
+    let update = watermark_update(
+        (org_id, session_id),
+        epoch,
+        (expected_prev_seq, new_seq),
+        (first_event_at, last_event_at),
+        now,
+    );
+    // Later batches only reorder the list, and bumping them would wake every tab twice a second.
+    if !bump && expected_prev_seq != NO_SEQ {
+        let result = update.exec(conn).await.map_err(db_err)?;
+        return Ok(result.rows_affected == 1);
+    }
+    let txn = conn.begin().await.map_err(db_err)?;
+    let advanced = update.exec(&txn).await.map_err(db_err)?.rows_affected == 1;
+    if advanced {
+        user_versions::bump_for_session_with(&txn, org_id, session_id, now).await?;
+    }
+    txn.commit().await.map_err(db_err)?;
+    Ok(advanced)
 }
 
 /// A provisional title from the first prompt, only while the chat has none.
@@ -697,14 +784,15 @@ pub async fn set_prompt_title(
     set_prompt_title_with(get_orm_client_rw().await, org_id, session_id, title, now).await
 }
 
-pub async fn set_prompt_title_with<C: ConnectionTrait>(
+pub async fn set_prompt_title_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
     session_id: &str,
     title: &str,
     now: i64,
 ) -> Result<(), errors::Error> {
-    Entity::update_many()
+    let txn = conn.begin().await.map_err(db_err)?;
+    let result = Entity::update_many()
         .col_expr(Column::Title, Expr::value(title.to_string()))
         .col_expr(
             Column::TitleSource,
@@ -714,10 +802,10 @@ pub async fn set_prompt_title_with<C: ConnectionTrait>(
         .filter(Column::OrgId.eq(org_id))
         .filter(Column::SessionId.eq(session_id))
         .filter(Column::TitleSource.eq(""))
-        .exec(conn)
+        .exec(&txn)
         .await
         .map_err(db_err)?;
-    Ok(())
+    commit_bumping_session(txn, (org_id, session_id), result.rows_affected == 1, now).await
 }
 
 /// The title opencode generated; replaces a provisional one, never the user's ([`rename`]).
@@ -730,14 +818,15 @@ pub async fn set_auto_title(
     set_auto_title_with(get_orm_client_rw().await, org_id, session_id, title, now).await
 }
 
-pub async fn set_auto_title_with<C: ConnectionTrait>(
+pub async fn set_auto_title_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
     session_id: &str,
     title: &str,
     now: i64,
 ) -> Result<(), errors::Error> {
-    Entity::update_many()
+    let txn = conn.begin().await.map_err(db_err)?;
+    let result = Entity::update_many()
         .col_expr(Column::Title, Expr::value(title.to_string()))
         .col_expr(
             Column::TitleSource,
@@ -748,10 +837,10 @@ pub async fn set_auto_title_with<C: ConnectionTrait>(
         .filter(Column::SessionId.eq(session_id))
         .filter(Column::TitleSource.ne(TITLE_FROM_USER))
         .filter(Column::Title.ne(title))
-        .exec(conn)
+        .exec(&txn)
         .await
         .map_err(db_err)?;
-    Ok(())
+    commit_bumping_session(txn, (org_id, session_id), result.rows_affected == 1, now).await
 }
 
 /// The user's title; `false` without an active chat of `user_id`. A rename is not activity.
@@ -771,13 +860,14 @@ pub async fn rename(
     .await
 }
 
-pub async fn rename_with<C: ConnectionTrait>(
+pub async fn rename_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
     session_id: &str,
     user_id: &str,
     title: &str,
 ) -> Result<bool, errors::Error> {
+    let txn = conn.begin().await.map_err(db_err)?;
     let result = Entity::update_many()
         .col_expr(Column::Title, Expr::value(title.to_string()))
         .col_expr(
@@ -788,10 +878,13 @@ pub async fn rename_with<C: ConnectionTrait>(
         .filter(Column::SessionId.eq(session_id))
         .filter(Column::UserId.eq(user_id))
         .filter(Column::Status.eq(STATUS_ACTIVE))
-        .exec(conn)
+        .exec(&txn)
         .await
         .map_err(db_err)?;
-    Ok(result.rows_affected == 1)
+    let renamed = result.rows_affected == 1;
+    let now = config::utils::time::now_micros();
+    commit_bumping_user(txn, (org_id, user_id), renamed, now).await?;
+    Ok(renamed)
 }
 
 /// Pins or unpins the user's active chat; `false` without one.
@@ -811,12 +904,13 @@ pub async fn set_pinned(
     .await
 }
 
-pub async fn set_pinned_with<C: ConnectionTrait>(
+pub async fn set_pinned_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     (org_id, session_id, user_id): (&str, &str, &str),
     pinned: bool,
     now: i64,
 ) -> Result<bool, errors::Error> {
+    let txn = conn.begin().await.map_err(db_err)?;
     let result = Entity::update_many()
         .col_expr(Column::Pinned, Expr::value(pinned))
         .col_expr(Column::PinnedAt, Expr::value(pinned.then_some(now)))
@@ -824,10 +918,12 @@ pub async fn set_pinned_with<C: ConnectionTrait>(
         .filter(Column::SessionId.eq(session_id))
         .filter(Column::UserId.eq(user_id))
         .filter(Column::Status.eq(STATUS_ACTIVE))
-        .exec(conn)
+        .exec(&txn)
         .await
         .map_err(db_err)?;
-    Ok(result.rows_affected == 1)
+    let changed = result.rows_affected == 1;
+    commit_bumping_user(txn, (org_id, user_id), changed, now).await?;
+    Ok(changed)
 }
 
 /// Adds a typed prompt to what `q` searches; best effort, so a lost race only loses one prompt.
@@ -875,13 +971,14 @@ pub async fn mark_deleted(
     mark_deleted_with(get_orm_client_rw().await, org_id, session_id, user_id, now).await
 }
 
-pub async fn mark_deleted_with<C: ConnectionTrait>(
+pub async fn mark_deleted_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
     session_id: &str,
     user_id: &str,
     now: i64,
 ) -> Result<bool, errors::Error> {
+    let txn = conn.begin().await.map_err(db_err)?;
     let result = Entity::update_many()
         .col_expr(Column::Status, Expr::value(STATUS_DELETED.to_string()))
         .col_expr(Column::UpdatedAt, Expr::value(now))
@@ -889,10 +986,12 @@ pub async fn mark_deleted_with<C: ConnectionTrait>(
         .filter(Column::SessionId.eq(session_id))
         .filter(Column::UserId.eq(user_id))
         .filter(Column::Status.eq(STATUS_ACTIVE))
-        .exec(conn)
+        .exec(&txn)
         .await
         .map_err(db_err)?;
-    Ok(result.rows_affected == 1)
+    let deleted = result.rows_affected == 1;
+    commit_bumping_user(txn, (org_id, user_id), deleted, now).await?;
+    Ok(deleted)
 }
 
 /// Tombstone every active chat `user_id` owns in `org_id`; returns their session ids.
@@ -904,12 +1003,13 @@ pub async fn mark_all_deleted(
     mark_all_deleted_with(get_orm_client_rw().await, org_id, user_id, now).await
 }
 
-pub async fn mark_all_deleted_with<C: ConnectionTrait>(
+pub async fn mark_all_deleted_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
     user_id: &str,
     now: i64,
 ) -> Result<Vec<String>, errors::Error> {
+    let txn = conn.begin().await.map_err(db_err)?;
     let session_ids: Vec<String> = Entity::find()
         .select_only()
         .column(Column::SessionId)
@@ -917,7 +1017,7 @@ pub async fn mark_all_deleted_with<C: ConnectionTrait>(
         .filter(Column::UserId.eq(user_id))
         .filter(Column::Status.eq(STATUS_ACTIVE))
         .into_tuple()
-        .all(conn)
+        .all(&txn)
         .await
         .map_err(db_err)?;
     let mut deleted = Vec::with_capacity(session_ids.len());
@@ -930,11 +1030,12 @@ pub async fn mark_all_deleted_with<C: ConnectionTrait>(
             .filter(Column::UserId.eq(user_id))
             .filter(Column::Status.eq(STATUS_ACTIVE))
             .filter(Column::SessionId.is_in(chunk.iter().cloned()))
-            .exec(conn)
+            .exec(&txn)
             .await
             .map_err(db_err)?;
         deleted.extend_from_slice(chunk);
     }
+    commit_bumping_user(txn, (org_id, user_id), !deleted.is_empty(), now).await?;
     Ok(deleted)
 }
 
@@ -1090,26 +1191,42 @@ pub async fn purge_expired(org_id: &str, cutoff: i64) -> Result<u64, errors::Err
     purge_expired_with(get_orm_client_rw().await, org_id, cutoff).await
 }
 
-pub async fn purge_expired_with<C: ConnectionTrait>(
+pub async fn purge_expired_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
     cutoff: i64,
 ) -> Result<u64, errors::Error> {
-    let result = Entity::delete_many()
+    let expired = Condition::any()
+        .add(Column::FirstEventAt.lt(cutoff))
+        // Never committed anything: its age is its last update.
+        .add(
+            Condition::all()
+                .add(Column::FirstEventAt.is_null())
+                .add(Column::UpdatedAt.lt(cutoff)),
+        );
+    let txn = conn.begin().await.map_err(db_err)?;
+    let owners: Vec<String> = Entity::find()
+        .select_only()
+        .column(Column::UserId)
+        .distinct()
         .filter(Column::OrgId.eq(org_id))
-        .filter(
-            Condition::any()
-                .add(Column::FirstEventAt.lt(cutoff))
-                // Never committed anything: its age is its last update.
-                .add(
-                    Condition::all()
-                        .add(Column::FirstEventAt.is_null())
-                        .add(Column::UpdatedAt.lt(cutoff)),
-                ),
-        )
-        .exec(conn)
+        .filter(expired.clone())
+        .order_by_asc(Column::UserId)
+        .into_tuple()
+        .all(&txn)
         .await
         .map_err(db_err)?;
+    let result = Entity::delete_many()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(expired)
+        .exec(&txn)
+        .await
+        .map_err(db_err)?;
+    let now = config::utils::time::now_micros();
+    for user_id in &owners {
+        user_versions::bump_with(&txn, org_id, user_id, now).await?;
+    }
+    txn.commit().await.map_err(db_err)?;
     Ok(result.rows_affected)
 }
 
@@ -1389,6 +1506,7 @@ mod tests {
             schema.create_table_from_entity(Entity),
             schema.create_table_from_entity(ai_chat_turns::Entity),
             schema.create_table_from_entity(ai_chat_imports::Entity),
+            schema.create_table_from_entity(crate::table::entity::ai_chat_user_versions::Entity),
         ] {
             db.execute(backend.build(&stmt)).await.unwrap();
         }
@@ -1513,7 +1631,7 @@ mod tests {
 
         // First batch 0..=4 continues the empty prefix (-1).
         assert!(
-            advance_watermark_with(&db, ORG, SID, 1, NO_SEQ, 4, 100, 110, 111)
+            advance_watermark_with(&db, ORG, SID, 1, NO_SEQ, 4, 100, 110, 111, false)
                 .await
                 .unwrap()
         );
@@ -1524,19 +1642,19 @@ mod tests {
 
         // A batch that does not start right after the watermark is fenced.
         assert!(
-            !advance_watermark_with(&db, ORG, SID, 1, 6, 9, 200, 210, 211)
+            !advance_watermark_with(&db, ORG, SID, 1, 6, 9, 200, 210, 211, false)
                 .await
                 .unwrap()
         );
         // So is the right batch under a stale epoch.
         assert!(
-            !advance_watermark_with(&db, ORG, SID, 2, 4, 9, 200, 210, 211)
+            !advance_watermark_with(&db, ORG, SID, 2, 4, 9, 200, 210, 211, false)
                 .await
                 .unwrap()
         );
         // The contiguous next batch advances, and first_event_at is kept.
         assert!(
-            advance_watermark_with(&db, ORG, SID, 1, 4, 9, 200, 210, 211)
+            advance_watermark_with(&db, ORG, SID, 1, 4, 9, 200, 210, 211, false)
                 .await
                 .unwrap()
         );
@@ -1549,7 +1667,7 @@ mod tests {
         // A deleted chat accepts nothing more.
         assert!(mark_deleted_with(&db, ORG, SID, ALICE, 300).await.unwrap());
         assert!(
-            !advance_watermark_with(&db, ORG, SID, 1, 9, 12, 300, 310, 311)
+            !advance_watermark_with(&db, ORG, SID, 1, 9, 12, 300, 310, 311, false)
                 .await
                 .unwrap()
         );
@@ -1577,7 +1695,7 @@ mod tests {
             bound
         );
         assert!(
-            advance_watermark_with(&db, ORG, SID, 1, NO_SEQ, 7, 100, 110, 111)
+            advance_watermark_with(&db, ORG, SID, 1, NO_SEQ, 7, 100, 110, 111, false)
                 .await
                 .unwrap()
         );
@@ -1609,7 +1727,7 @@ mod tests {
         let db = db().await;
         chat(&db, SID, ALICE, 10).await;
         assert!(
-            advance_watermark_with(&db, ORG, SID, 1, NO_SEQ, 3, 100, 110, 111)
+            advance_watermark_with(&db, ORG, SID, 1, NO_SEQ, 3, 100, 110, 111, false)
                 .await
                 .unwrap()
         );
@@ -1621,13 +1739,13 @@ mod tests {
         assert_eq!(bump_epoch_with(&db, ORG, SID, 1, 121).await.unwrap(), None);
         // The previous owner, still on epoch 1, can no longer commit.
         assert!(
-            !advance_watermark_with(&db, ORG, SID, 1, 3, 5, 200, 210, 211)
+            !advance_watermark_with(&db, ORG, SID, 1, 3, 5, 200, 210, 211, false)
                 .await
                 .unwrap()
         );
         // The watermark carries over: the restored session continues the log.
         assert!(
-            advance_watermark_with(&db, ORG, SID, 2, 3, 5, 200, 210, 211)
+            advance_watermark_with(&db, ORG, SID, 2, 3, 5, 200, 210, 211, false)
                 .await
                 .unwrap()
         );
@@ -1688,7 +1806,7 @@ mod tests {
         for (sid, first, last) in [("old", 50, 100), ("recent", 600, 900), ("deleted", 50, 60)] {
             chat(&db, sid, ALICE, 10).await;
             assert!(
-                advance_watermark_with(&db, ORG, sid, 1, NO_SEQ, 3, first, last, last)
+                advance_watermark_with(&db, ORG, sid, 1, NO_SEQ, 3, first, last, last, false)
                     .await
                     .unwrap()
             );
@@ -1696,7 +1814,7 @@ mod tests {
         // Oldest events gone even though it was used lately: purged too.
         chat(&db, "long-lived", ALICE, 10).await;
         assert!(
-            advance_watermark_with(&db, ORG, "long-lived", 1, NO_SEQ, 3, 50, 900, 900)
+            advance_watermark_with(&db, ORG, "long-lived", 1, NO_SEQ, 3, 50, 900, 900, false)
                 .await
                 .unwrap()
         );
@@ -1738,7 +1856,7 @@ mod tests {
         for (sid, first, last) in [("in-use", 50, 900), ("idle", 50, 100), ("fresh", 700, 900)] {
             chat(&db, sid, ALICE, 10).await;
             assert!(
-                advance_watermark_with(&db, ORG, sid, 1, NO_SEQ, 3, first, last, last)
+                advance_watermark_with(&db, ORG, sid, 1, NO_SEQ, 3, first, last, last, false)
                     .await
                     .unwrap()
             );
@@ -1772,7 +1890,7 @@ mod tests {
                 .unwrap()
         );
         assert!(
-            advance_watermark_with(&db, ORG, "in-use", 1, 3, 5, 950, 950, 950)
+            advance_watermark_with(&db, ORG, "in-use", 1, 3, 5, 950, 950, 950, false)
                 .await
                 .unwrap()
         );
@@ -1793,7 +1911,7 @@ mod tests {
     async fn used_chat(db: &sea_orm::DatabaseConnection, sid: &str, user: &str, now: i64) {
         chat(db, sid, user, now).await;
         assert!(
-            advance_watermark_with(db, ORG, sid, 1, NO_SEQ, 0, now, now, now)
+            advance_watermark_with(db, ORG, sid, 1, NO_SEQ, 0, now, now, now, false)
                 .await
                 .unwrap()
         );
@@ -2129,7 +2247,7 @@ mod tests {
         get_or_create_with(&db, ORG, "s3", ALICE, "a@x", "sre", 102)
             .await
             .unwrap();
-        advance_watermark_with(&db, ORG, "s3", 1, NO_SEQ, 0, 102, 102, 102)
+        advance_watermark_with(&db, ORG, "s3", 1, NO_SEQ, 0, 102, 102, 102, false)
             .await
             .unwrap();
         assert!(
@@ -2202,5 +2320,152 @@ mod tests {
         assert_eq!(capped.chars().count(), SEARCH_TEXT_MAX_CHARS);
         assert!(capped.ends_with("tail"));
         assert_eq!(escape_like("a%b_c\\"), "a\\%b\\_c\\\\");
+    }
+
+    async fn version(db: &sea_orm::DatabaseConnection, user: &str) -> i64 {
+        user_versions::get_with(db, ORG, user).await.unwrap()
+    }
+
+    /// Asserts each step moved ALICE's version by exactly `by`.
+    struct Counter {
+        seen: i64,
+    }
+
+    impl Counter {
+        async fn step(&mut self, db: &sea_orm::DatabaseConnection, by: i64, what: &str) {
+            let now = version(db, ALICE).await;
+            assert_eq!(now - self.seen, by, "{what}");
+            self.seen = now;
+        }
+    }
+
+    #[tokio::test]
+    async fn every_list_changing_session_write_bumps_the_owner_and_a_no_op_does_not() {
+        for db in
+            crate::table::ai_chat_user_versions::ai_chat_dbs_for_test("every_list_changing_").await
+        {
+            let mut c = Counter { seen: 0 };
+            chat(&db, SID, ALICE, 1).await;
+            c.step(&db, 1, "a new chat").await;
+            chat(&db, SID, ALICE, 2).await;
+            c.step(&db, 0, "an existing chat").await;
+            set_prompt_title_with(&db, ORG, SID, "first", 3)
+                .await
+                .unwrap();
+            c.step(&db, 1, "the prompt title").await;
+            set_prompt_title_with(&db, ORG, SID, "second", 4)
+                .await
+                .unwrap();
+            c.step(&db, 0, "a refused prompt title").await;
+            set_auto_title_with(&db, ORG, SID, "generated", 5)
+                .await
+                .unwrap();
+            c.step(&db, 1, "the generated title").await;
+            set_auto_title_with(&db, ORG, SID, "generated", 6)
+                .await
+                .unwrap();
+            c.step(&db, 0, "the same generated title").await;
+            assert!(rename_with(&db, ORG, SID, ALICE, "mine").await.unwrap());
+            c.step(&db, 1, "a rename").await;
+            assert!(!rename_with(&db, ORG, SID, BOB, "theirs").await.unwrap());
+            c.step(&db, 0, "another user's rename").await;
+            assert_eq!(version(&db, BOB).await, 0);
+            assert!(
+                set_pinned_with(&db, (ORG, SID, ALICE), true, 7)
+                    .await
+                    .unwrap()
+            );
+            c.step(&db, 1, "a pin").await;
+            assert!(
+                advance_watermark_with(&db, ORG, SID, 1, NO_SEQ, 2, 8, 8, 8, false)
+                    .await
+                    .unwrap()
+            );
+            c.step(&db, 1, "the first committed batch").await;
+            assert!(
+                advance_watermark_with(&db, ORG, SID, 1, 2, 4, 9, 9, 9, false)
+                    .await
+                    .unwrap()
+            );
+            c.step(&db, 0, "a later batch").await;
+            assert!(
+                advance_watermark_with(&db, ORG, SID, 1, 4, 6, 10, 10, 10, true)
+                    .await
+                    .unwrap()
+            );
+            c.step(&db, 1, "a batch carrying a confirmation").await;
+            assert!(
+                !advance_watermark_with(&db, ORG, SID, 1, 4, 8, 11, 11, 11, true)
+                    .await
+                    .unwrap()
+            );
+            c.step(&db, 0, "a fenced batch").await;
+            assert!(hand_off_bumping(&db, ORG, SID, "sre").await.unwrap());
+            c.step(&db, 1, "a hand-off").await;
+            assert!(!hand_off_bumping(&db, ORG, SID, "sre").await.unwrap());
+            c.step(&db, 0, "a hand-off to the same agent").await;
+            assert!(mark_deleted_with(&db, ORG, SID, ALICE, 12).await.unwrap());
+            c.step(&db, 1, "a delete").await;
+            assert!(!mark_deleted_with(&db, ORG, SID, ALICE, 13).await.unwrap());
+            c.step(&db, 0, "a repeated delete").await;
+        }
+    }
+
+    #[tokio::test]
+    async fn new_chats_clear_all_and_retention_bump_their_owners() {
+        for db in
+            crate::table::ai_chat_user_versions::ai_chat_dbs_for_test("new_chats_clear_all_").await
+        {
+            let mut c = Counter { seen: 0 };
+            let fork = NewFork {
+                org_id: ORG,
+                session_id: "fork",
+                user_id: ALICE,
+                user_email: "a@x",
+                agent_type: "o2-ai",
+                title: "copy",
+                share_id: "share-1",
+                seed_seq: 1,
+                seed: None,
+            };
+            insert_fork_with(&db, &fork, 1).await.unwrap();
+            c.step(&db, 1, "a fork").await;
+            let seed = serde_json::json!({"turns": []});
+            let branch = NewBranch {
+                org_id: ORG,
+                session_id: "branch",
+                user_id: ALICE,
+                user_email: "a@x",
+                agent_type: "o2-ai",
+                title: "branch",
+                seed: &seed,
+                branched_from: None,
+            };
+            insert_branch_with(&db, &branch, 2).await.unwrap();
+            c.step(&db, 1, "a branch").await;
+            assert_eq!(
+                mark_all_deleted_with(&db, ORG, ALICE, 3)
+                    .await
+                    .unwrap()
+                    .len(),
+                2
+            );
+            c.step(&db, 1, "clear all").await;
+            assert!(
+                mark_all_deleted_with(&db, ORG, ALICE, 4)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            c.step(&db, 0, "clear all with nothing left").await;
+
+            chat(&db, "bob-chat", BOB, 5).await;
+            let bob = version(&db, BOB).await;
+            assert_eq!(purge_expired_with(&db, ORG, 100).await.unwrap(), 3);
+            c.step(&db, 1, "a retention purge").await;
+            assert_eq!(version(&db, BOB).await, bob + 1);
+            assert_eq!(purge_expired_with(&db, ORG, 100).await.unwrap(), 0);
+            c.step(&db, 0, "a purge with nothing to purge").await;
+        }
     }
 }

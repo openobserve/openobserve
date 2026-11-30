@@ -621,6 +621,9 @@ pub(crate) mod tests {
                     schema.create_table_from_entity(oncall_responses::Entity),
                     schema.create_table_from_entity(ai_chat_sessions::Entity),
                     schema.create_table_from_entity(ai_chat_turns::Entity),
+                    schema.create_table_from_entity(
+                        infra::table::entity::ai_chat_user_versions::Entity,
+                    ),
                     schema.create_table_from_entity(infra::table::entity::alert_states::Entity),
                     schema.create_table_from_entity(
                         infra::table::entity::alert_pair_verdicts::Entity,

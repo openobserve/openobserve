@@ -117,6 +117,7 @@ impl ChatStore for StreamChatStore {
         new_seq: i64,
         first_event_at: i64,
         last_event_at: i64,
+        bump: bool,
     ) -> Result<bool> {
         let now = now_micros();
         let advanced = ai_chat_sessions::advance_watermark(
@@ -128,6 +129,7 @@ impl ChatStore for StreamChatStore {
             first_event_at,
             last_event_at,
             now,
+            bump,
         )
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
