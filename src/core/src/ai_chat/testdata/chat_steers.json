@@ -1,0 +1,214 @@
+{
+ "events": [
+  {
+   "id": "evt_0",
+   "aggregateID": "ses_steer",
+   "seq": 0,
+   "type": "session.created.2",
+   "data": {
+    "info": {
+     "id": "ses_steer",
+     "title": "why 502",
+     "time": {
+      "created": 1000
+     }
+    }
+   }
+  },
+  {
+   "id": "evt_1",
+   "aggregateID": "ses_steer",
+   "seq": 1,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_u",
+     "type": "user",
+     "text": "[Context]\norg_id: default\n\nwhy 502?",
+     "metadata": {
+      "o2_user_text": "why 502?"
+     },
+     "time": {
+      "created": 1000
+     }
+    }
+   }
+  },
+  {
+   "id": "evt_2",
+   "aggregateID": "ses_steer",
+   "seq": 2,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_a1",
+     "type": "assistant",
+     "time": {
+      "created": 2000
+     },
+     "content": [
+      {
+       "type": "text",
+       "text": "Looking at checkout."
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "evt_3",
+   "aggregateID": "ses_steer",
+   "seq": 3,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_s1",
+     "type": "user",
+     "text": "[o2-steer id=stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ1 at=2026-11-29T10:00:03Z kind=chat]\nThe user added this while you were working. Use it from your next step.\nalso check the 13:55 deploy",
+     "metadata": {
+      "o2_user_text": "[o2-steer id=stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ1 at=2026-11-29T10:00:03Z kind=chat]\nThe user added this while you were working. Use it from your next step.\nalso check the 13:55 deploy"
+     },
+     "time": {
+      "created": 3000
+     }
+    }
+   }
+  },
+  {
+   "id": "evt_4",
+   "aggregateID": "ses_steer",
+   "seq": 4,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_a2",
+     "type": "assistant",
+     "time": {
+      "created": 4000
+     },
+     "content": [
+      {
+       "type": "text",
+       "text": "The deploy changed timeouts."
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "evt_5",
+   "aggregateID": "ses_steer",
+   "seq": 5,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_s2",
+     "type": "user",
+     "text": "[o2-steer id=stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ2 at=2026-11-29T10:00:05Z kind=chat]\nThe user added this while you were working. Use it from your next step.\nkeep it to 6 h",
+     "metadata": {
+      "o2_user_text": "[o2-steer id=stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ2 at=2026-11-29T10:00:05Z kind=chat]\nThe user added this while you were working. Use it from your next step.\nkeep it to 6 h"
+     },
+     "time": {
+      "created": 5000
+     }
+    }
+   }
+  },
+  {
+   "id": "evt_6",
+   "aggregateID": "ses_steer",
+   "seq": 6,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_i",
+     "type": "idle",
+     "outcome": "interrupted",
+     "time": {
+      "created": 5500
+     }
+    }
+   }
+  },
+  {
+   "id": "evt_7",
+   "aggregateID": "ses_steer",
+   "seq": 7,
+   "type": "o2.steer.unread",
+   "data": {
+    "steers": [
+     {
+      "steer_id": "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ3",
+      "text": "and the 14:00 one"
+     }
+    ]
+   }
+  }
+ ],
+ "expected": {
+  "turns": [
+   {
+    "user_message_id": "msg_u",
+    "created": 1000,
+    "user": {
+     "text": "why 502?",
+     "images": []
+    },
+    "frames": [
+     {
+      "type": "message_delta",
+      "content": "Looking at checkout."
+     },
+     {
+      "type": "steer",
+      "steer_id": "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ1",
+      "text": "also check the 13:55 deploy",
+      "sent_at": 3000000
+     },
+     {
+      "type": "steer_read",
+      "steer_id": "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ1",
+      "read_at": 4000000
+     },
+     {
+      "type": "message_delta",
+      "content": "The "
+     },
+     {
+      "type": "message_delta",
+      "content": "deploy changed timeouts."
+     },
+     {
+      "type": "steer",
+      "steer_id": "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ2",
+      "text": "keep it to 6 h",
+      "sent_at": 5000000
+     },
+     {
+      "type": "steer",
+      "steer_id": "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ3",
+      "text": "and the 14:00 one"
+     },
+     {
+      "type": "steer_unread",
+      "steer_ids": [
+       "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ3"
+      ],
+      "pending_ids": [
+       "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ2"
+      ]
+     },
+     {
+      "type": "cancelled"
+     }
+    ],
+    "error": null,
+    "error_code": null,
+    "first_seq": 1,
+    "last_seq": 7
+   }
+  ],
+  "title": "why 502",
+  "last_seq": 7
+ }
+}

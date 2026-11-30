@@ -36140,10 +36140,26 @@
         "offline": "Offline · rascunho mantido",
         "busyFor": "Ocupado · envie novamente em {s} s",
         "pasteInline": "Colar na mensagem",
-        "enterQueues": "Resposta em curso · Enter coloca isto em fila"
+        "enterQueues": "Resposta em curso · Enter coloca na fila · {mod} Enter envia agora",
+        "steerOff": "Decida acima para continuar · {mod} Enter está desativado enquanto uma decisão aguarda",
+        "enterQueuesAttached": "Resposta em curso · Com um anexo, {mod} Enter também coloca na fila"
       },
       "queuedSentence": "A sua próxima mensagem é enviada quando esta resposta terminar.",
-      "queuedAlreadySentence": "Já existe uma mensagem em fila."
+      "queuedAlreadySentence": "Já existe uma mensagem em fila.",
+      "queue": {
+        "waiting": "Na fila · enviado quando esta resposta terminar",
+        "held": "Retido · parou a resposta",
+        "send": "Enviar {count}",
+        "editItem": "Editar a mensagem em fila {n}",
+        "removeItem": "Remover a mensagem em fila {n}",
+        "removed": "Removido da fila",
+        "full": "A fila aceita 5 mensagens. Remova uma ou aguarde esta resposta.",
+        "tooLong": "Uma mensagem aqui tem no máximo 2000 caracteres."
+      },
+      "steer": {
+        "queuedInstead": "Colocado na fila. Segue quando esta resposta terminar.",
+        "limit": "Demasiadas mensagens para esta resposta. Tente novamente daqui a pouco."
+      }
     },
     "consent": {
       "aMember": "um membro",
@@ -38166,6 +38182,12 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Séries"
+    },
+    "steer": {
+      "sent": "Enviado · o agente lê-o no próximo passo",
+      "read": "Lido pelo agente",
+      "unread": "Não lido · movido para a fila",
+      "pending": "Ainda não lido · o agente vê-o com a sua próxima mensagem"
     }
   },
   "llmObservability": {

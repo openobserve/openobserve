@@ -36169,10 +36169,26 @@
         "offline": "Offline · draft kept",
         "busyFor": "Busy · send again in {s} s",
         "pasteInline": "Paste into the message",
-        "enterQueues": "Answer running · Enter queues this"
+        "enterQueues": "Answer running · Enter queues · {mod} Enter sends now",
+        "steerOff": "Decide above to continue · {mod} Enter is off while a decision waits",
+        "enterQueuesAttached": "Answer running · With an attachment, {mod} Enter queues too"
       },
       "queuedSentence": "Your next message is sent when this answer finishes.",
-      "queuedAlreadySentence": "One message is already queued."
+      "queuedAlreadySentence": "One message is already queued.",
+      "queue": {
+        "waiting": "Queued · sent when this answer finishes",
+        "held": "Held · you stopped the answer",
+        "send": "Send {count}",
+        "editItem": "Edit queued message {n}",
+        "removeItem": "Remove queued message {n}",
+        "removed": "Removed from the queue",
+        "full": "The queue holds 5 messages. Remove one or wait for this answer.",
+        "tooLong": "A message here holds 2,000 characters at most."
+      },
+      "steer": {
+        "queuedInstead": "Queued instead. It goes when this answer finishes.",
+        "limit": "Too many messages for this answer. Try again in a moment."
+      }
     },
     "consent": {
       "aMember": "a member",
@@ -38187,6 +38203,12 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Series"
+    },
+    "steer": {
+      "sent": "Sent · the agent reads it at its next step",
+      "read": "Read by the agent",
+      "unread": "Not read · moved to the queue",
+      "pending": "Not read yet · the agent sees it with your next message"
     }
   },
   "llmObservability": {

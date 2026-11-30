@@ -648,6 +648,68 @@ describe("reduce: ask_user and follow_ups", () => {
   });
 });
 
+describe("reduce: steer frames (F1)", () => {
+  const lastBlocks = (state: StreamState) => state.messages.at(-1)?.contentBlocks ?? [];
+  const steers = (state: StreamState) =>
+    lastBlocks(state)
+      .filter((block) => block.type === "steer")
+      .map((block) => block.steer);
+  const live = () => makeCtx({ phase: "live" });
+
+  it("shows an injected message once, where it came in, and marks it read", () => {
+    const state = makeState();
+    reduce(state, { type: "message_delta", content: "Looking." }, live());
+    const frame = { type: "steer", steer_id: "stg_a", text: "check the deploy", sent_at: 1 };
+    reduce(state, frame, live());
+    reduce(state, frame, live());
+    reduce(state, { type: "steer_read", steer_id: "stg_a", read_at: 2 }, live());
+    expect(steers(state)).toEqual([{ id: "stg_a", text: "check the deploy", state: "read" }]);
+    expect(lastBlocks(state).map((block) => block.type)).toEqual(["text", "steer"]);
+  });
+
+  it("moves a settled steer to where the answer then was, the place a reload shows it", () => {
+    const state = makeState();
+    reduce(state, { type: "message_delta", content: "Looking at " }, live());
+    reduce(state, { type: "steer", steer_id: "stg_a", text: "check the deploy" }, live());
+    reduce(state, { type: "message_delta", content: "checkout." }, live());
+    reduce(state, { type: "steer_read", steer_id: "stg_a" }, live());
+    reduce(state, { type: "message_delta", content: " The deploy changed timeouts." }, live());
+    const blocks = lastBlocks(state);
+    expect(blocks.map((block) => block.type)).toEqual(["text", "text", "steer", "text"]);
+    expect(blocks.filter((block) => block.type === "text").map((block) => block.text)).toEqual([
+      "Looking at ",
+      "checkout.",
+      " The deploy changed timeouts.",
+    ]);
+  });
+
+  it("a steer the session holds is pending; one still sent at the end has no fate, so it is unread", () => {
+    const state = makeState();
+    reduce(state, { type: "steer", steer_id: "stg_a", text: "a" }, live());
+    reduce(state, { type: "steer", steer_id: "stg_b", text: "b" }, live());
+    reduce(state, { type: "steer_unread", steer_ids: [], pending_ids: ["stg_a"] }, live());
+    reduce(state, { type: "cancelled" }, live());
+    expect(steers(state).map((steer) => steer?.state)).toEqual(["unread", "pending"]);
+  });
+
+  it("a replayed pending steer turns read when a later snapshot shows a step read it", () => {
+    const state = makeState();
+    reduce(state, { type: "steer", steer_id: "stg_a", text: "a" }, live());
+    reduce(state, { type: "steer_unread", steer_ids: [], pending_ids: ["stg_a"] }, live());
+    reduce(state, { type: "steer_read", steer_id: "stg_a" }, live());
+    expect(steers(state).map((steer) => steer?.state)).toEqual(["read"]);
+  });
+
+  it("marks the ones no step read, and never takes a read mark back", () => {
+    const state = makeState();
+    reduce(state, { type: "steer", steer_id: "stg_a", text: "a" }, live());
+    reduce(state, { type: "steer", steer_id: "stg_b", text: "b" }, live());
+    reduce(state, { type: "steer_read", steer_id: "stg_a" }, live());
+    reduce(state, { type: "steer_unread", steer_ids: ["stg_a", "stg_b"] }, live());
+    expect(steers(state).map((steer) => steer?.state)).toEqual(["read", "unread"]);
+  });
+});
+
 describe("reduce: confirmation_required", () => {
   it("adds an inline confirmation block and scrolls", () => {
     const msg = assistant();

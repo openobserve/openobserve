@@ -339,6 +339,7 @@ const BUILT_IN_RENDERERS: [string, Component][] = [
   ["plan", AssistantPlanBlock],
   ["policy", AssistantPolicyNotice],
   ["consent_note", AssistantConsentNote],
+  ["steer", AssistantSteerNote],
 ];
 
 const FOOTER_BLOCK: ContentBlock = { type: "footer" };
@@ -453,6 +454,7 @@ import { formatOrgRange } from "@/utils/formatters";
 import { decisionsAfterProposal } from "@/components/ai-assistant/approvals/approvalText";
 
 import AssistantAttachmentBlock from "./AssistantAttachmentBlock.vue";
+import AssistantSteerNote from "./AssistantSteerNote.vue";
 import { PROSE_CLASSES } from "./markdownCore";
 import { splitFollowUps } from "./followUpsText";
 import {

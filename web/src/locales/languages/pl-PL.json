@@ -36140,10 +36140,26 @@
         "offline": "Offline · wersja robocza zachowana",
         "busyFor": "Zajęte · wyślij ponownie za {s} s",
         "pasteInline": "Wklej do wiadomości",
-        "enterQueues": "Odpowiedź trwa · Enter doda to do kolejki"
+        "enterQueues": "Odpowiedź trwa · Enter dodaje do kolejki · {mod} Enter wysyła teraz",
+        "steerOff": "Zdecyduj powyżej, aby kontynuować · {mod} Enter jest wyłączony, gdy czeka decyzja",
+        "enterQueuesAttached": "Odpowiedź trwa · Z załącznikiem {mod} Enter też dodaje do kolejki"
       },
       "queuedSentence": "Twoja następna wiadomość zostanie wysłana po zakończeniu tej odpowiedzi.",
-      "queuedAlreadySentence": "Jedna wiadomość jest już w kolejce."
+      "queuedAlreadySentence": "Jedna wiadomość jest już w kolejce.",
+      "queue": {
+        "waiting": "W kolejce · wysyłane po zakończeniu tej odpowiedzi",
+        "held": "Wstrzymane · zatrzymano odpowiedź",
+        "send": "Wyślij {count}",
+        "editItem": "Edytuj wiadomość {n} w kolejce",
+        "removeItem": "Usuń wiadomość {n} z kolejki",
+        "removed": "Usunięto z kolejki",
+        "full": "Kolejka mieści 5 wiadomości. Usuń jedną lub poczekaj na tę odpowiedź.",
+        "tooLong": "Wiadomość tutaj może mieć najwyżej 2000 znaków."
+      },
+      "steer": {
+        "queuedInstead": "Dodano do kolejki. Zostanie wysłana po zakończeniu tej odpowiedzi.",
+        "limit": "Za dużo wiadomości dla tej odpowiedzi. Spróbuj ponownie za chwilę."
+      }
     },
     "consent": {
       "aMember": "członka",
@@ -38166,6 +38182,12 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Serie"
+    },
+    "steer": {
+      "sent": "Wysłano · agent przeczyta ją w następnym kroku",
+      "read": "Przeczytane przez agenta",
+      "unread": "Nieprzeczytane · przeniesione do kolejki",
+      "pending": "Jeszcze nieprzeczytane · agent zobaczy to z następną wiadomością"
     }
   },
   "llmObservability": {

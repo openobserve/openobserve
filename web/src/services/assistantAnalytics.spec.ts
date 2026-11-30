@@ -84,6 +84,7 @@ const SAMPLES: { [N in AiEventName]: AiEventProps[N] } = {
   ai_composer_cap_hit: { cap: "rows" },
   ai_composer_enter_blocked: { reason: "running" },
   ai_composer_cleared: { reason: "new_chat", undone: false },
+  ai_composer_steer: { outcome: "sent" },
   ai_turn_sent: {
     input: "typed",
     chip_count: 2,
@@ -219,6 +220,7 @@ const CATALOGUE: Record<AiEventName, string[]> = {
   ai_composer_cap_hit: ["cap"],
   ai_composer_enter_blocked: ["reason"],
   ai_composer_cleared: ["reason", "undone"],
+  ai_composer_steer: ["outcome"],
   ai_turn_sent: [
     "input",
     "chip_count",
@@ -324,7 +326,7 @@ afterEach(() => {
 describe("event catalogue", () => {
   it("pins every event name of 99 §3.3", () => {
     expect([...AI_EVENT_NAMES].sort()).toEqual(Object.keys(CATALOGUE).sort());
-    expect(AI_EVENT_NAMES).toHaveLength(65);
+    expect(AI_EVENT_NAMES).toHaveLength(66);
   });
 
   it.each(AI_EVENT_NAMES)("%s carries exactly its catalogue properties", (name) => {
