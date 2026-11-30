@@ -1153,7 +1153,7 @@ describe("FlameGraphView keyboard, hint and deep stacks", () => {
     expect(plot.attributes("tabindex")).toBe("0");
     expect(plot.attributes("role")).toBe("group");
     const help = wrapper.get(`#${plot.attributes("aria-describedby")}`);
-    expect(help.text()).toContain("arrow keys");
+    expect(help.text()).toContain("Arrow keys");
   });
 
   it("moves between frames with the arrow keys, announces them and zooms with Enter", async () => {

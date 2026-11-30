@@ -311,9 +311,9 @@ describe("Profiles page", () => {
           column.meta?.headerTooltip,
         ]),
       );
-    expect(tooltips().self).toBe("Spent in this function itself, not in the functions it calls.");
-    expect(tooltips().total).toBe("Spent in this function and in everything it calls.");
-    expect(tooltips().selfPercent).toBe("Self as a share of all samples in this view.");
+    expect(tooltips().self).toBe("In this function only.");
+    expect(tooltips().total).toBe("In this function and its callees.");
+    expect(tooltips().selfPercent).toBe("Self as a share of all samples.");
   });
 
   it("names a Go contentions profile type as lock contention", async () => {

@@ -1033,9 +1033,7 @@ const heightClasses: Record<NonNullable<SelectProps["size"]>, string> = {
 };
 
 // The value text must follow the size, or an inner text-sm overrides the trigger's text-xs.
-const valueTextClass = computed(
-  () => heightClasses[props.size ?? "md"].split(" ").find((c) => c.startsWith("text-")) ?? "",
-);
+const valueTextClass = computed(() => (props.size === "xs" ? "text-xs" : "text-sm"));
 
 // Open-state tracking. Reka's PopoverTrigger / SelectTrigger expose
 // `data-state="open"`, but Vue can't reach across components with a
