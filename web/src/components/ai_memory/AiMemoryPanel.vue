@@ -16,6 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <OPopover
+    v-if="available"
     side="bottom"
     align="end"
     content-class="w-[min(26rem,calc(100vw-1.5rem))] max-h-[70vh] overflow-x-hidden overflow-y-auto p-3"
@@ -38,7 +39,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <AiMemoryEditor :target="{ scope: 'org' }" :title="t('aiMemory.orgMemory')" readonly compact>
         <template #actions>
           <OButton
-            v-if="hasPage"
             @click="openPage"
             variant="ghost"
             size="icon-xs"
@@ -57,6 +57,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, getCurrentInstance } from "vue";
 import { useStore } from "vuex";
+import { buildFeatureGateContext, checkFeatureAccess } from "@/utils/enterpriseFeatures";
+import { featureState } from "@/utils/featureGate";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -76,9 +78,13 @@ withDefaults(
 const { t } = useI18nTyped();
 const store = useStore();
 const org = computed(() => store.state.selectedOrganization?.identifier);
-// The page is registered only where its feature is offered (`useManagementRoutes`).
+// Memory and its settings tab ship with toolsets: the same edition gate and `ai_toolsets` license.
+const available = computed(
+  () =>
+    checkFeatureAccess("aiToolsets", buildFeatureGateContext(store.state.zoConfig)).allowed &&
+    featureState(store.state.zoConfig?.features, "ai_toolsets") === "enabled",
+);
 const router = getCurrentInstance()?.proxy?.$router;
-const hasPage = !!router?.hasRoute("aiMemory");
 
 function openPage() {
   void router?.push({ name: "aiMemory", query: { org_identifier: org.value } });

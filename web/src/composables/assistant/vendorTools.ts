@@ -42,6 +42,13 @@ const FIRST_PARTY_TOOLS = new Set([
 ]);
 const SERVER_NAME = /^[a-z0-9-]+$/;
 
+const VENDOR_SEPARATOR = " · ";
+
+/** A tool already relabelled `toolset · tool`, shown as written in every step state. */
+export function isVendorLabel(tool: string): boolean {
+  return tool.includes(VENDOR_SEPARATOR);
+}
+
 /** `toolset · tool` for a `<toolset>_<tool>` call of one of `toolsets`, as stored chats show it; else null. */
 export function vendorToolLabel(
   tool: string,
@@ -53,5 +60,5 @@ export function vendorToolLabel(
   const server = tool.slice(0, at);
   const bare = tool.slice(at + 1);
   if (!bare || !SERVER_NAME.test(server) || NOT_TOOLSET_SERVERS.has(server)) return null;
-  return toolsets.has(server) ? `${server} · ${bare}` : null;
+  return toolsets.has(server) ? `${server}${VENDOR_SEPARATOR}${bare}` : null;
 }
