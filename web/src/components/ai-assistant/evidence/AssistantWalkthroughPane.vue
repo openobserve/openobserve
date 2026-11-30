@@ -339,12 +339,15 @@ function onKeydown(event: KeyboardEvent): void {
   requestClose();
 }
 
-// A live answer that finished with no steps took its chip away, so focus falls back to the composer.
+// A live answer that finished with no steps took its chip away, so focus falls back to the
+// composer, or to any control when a gate replaced the composer.
 function requestClose(): void {
   const back =
     document.querySelector<HTMLElement>(
       `[aria-controls="${WALKTHROUGH_PANE_ID}"][aria-expanded="true"]`,
-    ) ?? props.covers?.querySelector<HTMLElement>("textarea");
+    ) ??
+    props.covers?.querySelector<HTMLElement>("textarea:not([disabled])") ??
+    props.covers?.querySelector<HTMLElement>("button:not([disabled]), a[href]");
   emit("close");
   void nextTick(() => back?.focus());
 }

@@ -350,19 +350,20 @@ static PREVIEW_SECRET_KEY: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("valid preview secret key")
 });
-// A credential under a key: a JSON string, a string inside one, or a list, each to its unescaped
-// end; and a JWT the scan cut before its last segment.
-static PREVIEW_SECRET_SHAPES: LazyLock<[Regex; 2]> = LazyLock::new(|| {
+// A cookie header to its line end; a credential under a key to its unescaped end; and a JWT the
+// scan cut before its last segment.
+static PREVIEW_SECRET_SHAPES: LazyLock<[Regex; 3]> = LazyLock::new(|| {
     [
+        r#"(?i)((?:set-)?cookie\s*:\s*)[^\r\n"'\\\[]+"#,
         concat!(
-            r#"(?i)((?:authorization|cookie|private[-_]?key|passcode|access[-_]?key|credential|passw(?:or)?d|pwd|secret|token|api[-_]?key)[a-z0-9_.-]{0,64}\\?["']?\s*[:=]\s*)"#,
+            r#"(?i)((?:authorization|cookie|private[-_]?key|passcode|access[-_]?key|credential|passw(?:or)?d|pwd|secret|token|api[-_]?key|webhook)[a-z0-9_.-]{0,64}\\?["']?\s*[:=]\s*)"#,
             r#"(?:\\"(?:[^\\"]|\\[^"\\]|\\\\(?:[^\\]|\\[\s\S]))*(?:\\")?"#,
             r#"|"(?:[^"\\]|\\[\s\S])*"?|'(?:[^'\\]|\\[\s\S])*'?"#,
             r#"|\[(?:[^\]"\\]|"(?:[^"\\]|\\[\s\S])*"?"#,
             r#"|\\"(?:[^\\"]|\\[^"\\]|\\\\(?:[^\\]|\\[\s\S]))*(?:\\")?|\\[^"])*\]?"#,
             r#"|[^\s&,;"'\\\[]+)"#,
         ),
-        r"(?i)()(?-u:\b)eyJ[a-z0-9_-]{8,}(?:\.[a-z0-9_-]*){0,2}$",
+        r"(?i)(^|[^a-z0-9_-])eyJ[a-z0-9_-]{8,}(?:\.[a-z0-9_-]*){0,2}$",
     ]
     .map(|pattern| Regex::new(pattern).expect("valid preview secret shape"))
 });
@@ -3170,7 +3171,7 @@ fn parse_error(body: &Value, raw_result: Option<&Map<String, Value>>) -> (Value,
 fn scrub_event_text(mut event: Map<String, Value>) -> Map<String, Value> {
     for field in ["message", "response", "summary"] {
         if let Some(Value::String(text)) = event.get_mut(field) {
-            *text = redact_secrets(&redact_internal_details(text));
+            *text = mask_signed_params(&redact_secrets(&redact_internal_details(text)));
         }
     }
     event

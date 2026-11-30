@@ -22,6 +22,7 @@ import {
 } from "@/utils/assistant/explorerRoutes";
 
 import { redactText } from "@/utils/assistant/prompts/redact";
+import { maskSignedParams } from "@/utils/assistant/resultPreview";
 
 import type { QueryRef } from "./actions/types";
 import type { ContextChip } from "./context/types";
@@ -745,7 +746,7 @@ function flatContext(context: Record<string, any> | undefined): Record<string, u
 // A tool's error can echo the credential it was sent, so every view reads it redacted.
 function redactedText(value: unknown): string | null {
   const text = bounded(value);
-  return text === null ? null : redactText(text);
+  return text === null ? null : maskSignedParams(redactText(text));
 }
 
 function folderOf(args: Record<string, unknown>): string | undefined {
