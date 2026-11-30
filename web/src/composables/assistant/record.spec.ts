@@ -405,6 +405,38 @@ describe("foldTurns: replay phase", () => {
     }
   });
 
+  it("replays a refused turn that stored no prompt with the refusal it showed live", () => {
+    const frame = {
+      type: "error",
+      code: "permission_denied",
+      error_code: "unauthorized",
+      message: "The response failed (unauthorized). Please try again.",
+    };
+    const refused = { turn_id: "t2", status: "failed" as const, user: null };
+    for (const frames of [[frame], []]) {
+      const [answer] = replay([{ ...refused, error_code: "unauthorized", frames }]);
+      expect(answer.contentBlocks?.at(-1)).toEqual({
+        type: "error",
+        errorType: "permission_denied",
+      });
+    }
+  });
+
+  it("replays a refused turn's kept prompt above the same refusal", () => {
+    const frame = {
+      type: "error",
+      code: "permission_denied",
+      error_code: "unauthorized",
+      message: "The response failed (unauthorized). Please try again.",
+    };
+    const stored = { turn_id: "t2", status: "failed" as const, error_code: "unauthorized" };
+    const [unsent] = replay([{ ...stored, user: null, frames: [frame] }]);
+    const kept = replay([{ ...stored, user: { text: "show me errors" }, frames: [frame] }]);
+    expect(kept).toHaveLength(2);
+    expect(kept[0]).toMatchObject({ role: "user", content: "show me errors", turnId: "t2" });
+    expect(kept[1].contentBlocks).toEqual(unsent.contentBlocks);
+  });
+
   it("never marks a turn the server still runs as dropped", () => {
     const [, answer] = replay([
       {

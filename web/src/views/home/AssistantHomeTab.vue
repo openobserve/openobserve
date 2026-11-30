@@ -103,7 +103,7 @@ const HOME_COLUMN_CLASS = "mx-auto w-full max-w-174";
 const { t } = useI18nTyped();
 const store = useStore();
 const { lgUp } = useBreakpoint();
-const { state, offReason } = useAgentHomeState();
+const { state, offReason, historyOnly } = useAgentHomeState();
 
 const org = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
 
@@ -116,8 +116,10 @@ const StarterPackOffer = defineAsyncComponent(
 );
 const packsShown = computed(() => STARTER_PACKS_ENABLED && !!org.value && !offReason.value);
 
-// Past chats stay readable with the credits used up; no agent, Open Source or a loading gate draws no rail.
-const railShown = computed(() => lgUp.value && (state.value === "ai" || state.value === "budget"));
+// Past chats stay readable without credits or chat access; no agent, Open Source or a loading gate draws no rail.
+const railShown = computed(
+  () => lgUp.value && (state.value === "ai" || state.value === "budget" || historyOnly.value),
+);
 onMounted(() => focusAsk());
 // A kept-alive return to Home is an arrival too; the first activation follows the mount, which already asked.
 let activatedOnce = false;

@@ -1395,6 +1395,9 @@ fn conflict_decided(body: &str) -> bool {
 /// o2-ai's refusal of a decision keeps its status (404 unknown or expired, 409 decided, 410).
 #[cfg(any(feature = "enterprise", test))]
 fn confirm_refusal(status: u16, body: &str) -> Response {
+    // o2-ai answers 401 to a credential not valid for the chat's org: an unknown chat to this
+    // caller.
+    let status = if status == 401 { 404 } else { status };
     let upstream: Value = serde_json::from_str(body).unwrap_or_default();
     let upstream = match upstream.get("detail") {
         Some(detail) if detail.is_object() => detail.clone(),
@@ -3924,6 +3927,15 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
         &admitted.turn_id,
     );
     if let Err(refusal) = charge.charge().await {
+        let settings = PersistSettings::from_config();
+        kept_prompt(
+            &admitted.row,
+            &admitted.owner,
+            &admitted.turn_id,
+            &query_req.query,
+        )
+        .keep(settings.retention_days, settings.max_event_bytes)
+        .await;
         openobserve_core::ai_chat::admission::abandon_turn(admitted, "usage_denied").await;
         audit
             .report(
@@ -3984,6 +3996,11 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
     let store = std::sync::Arc::new(openobserve_core::ai_chat::StreamChatStore::new(
         settings.retention_days,
     ));
+    let prompt = (
+        kept_prompt(&row, &owner, &turn_id, &query_req.query),
+        settings.retention_days,
+        settings.max_event_bytes,
+    );
     let identity = TurnIdentity {
         org_id,
         session_id,
@@ -4012,7 +4029,7 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
             lease,
             registration,
             // The span outlives this response, so the task ends it.
-            on_end: Some(turn_end(span, turn_mark)),
+            on_end: Some(turn_end(span, turn_mark, Some(prompt))),
             on_commit: Some(on_commit),
         },
         settings,
@@ -4065,14 +4082,39 @@ fn owner_wait_for(
 fn turn_end(
     span: Option<opentelemetry::Context>,
     mark: super::turn_marks::TurnMark,
+    prompt: Option<(openobserve_core::ai_chat::TurnPrompt, i64, usize)>,
 ) -> Box<dyn FnOnce(TurnEnd) + Send> {
-    Box::new(move |_end: TurnEnd| {
+    Box::new(move |end: TurnEnd| {
         drop(mark);
+        if let Some((prompt, retention_days, max_part_bytes)) = prompt
+            && prompt.lost_by(end.result, end.committed_seq)
+        {
+            tokio::spawn(prompt.keep(retention_days, max_part_bytes));
+        }
         if let Some(span_cx) = span {
             use opentelemetry::trace::TraceContextExt;
             span_cx.span().end();
         }
     })
+}
+
+/// The admitted turn's prompt, to keep if the turn ends with nothing committed.
+#[cfg(feature = "enterprise")]
+fn kept_prompt(
+    row: &infra::table::ai_chat_sessions::Model,
+    owner: &str,
+    turn_id: &str,
+    prompt: &str,
+) -> openobserve_core::ai_chat::TurnPrompt {
+    let ctx = o2_enterprise::enterprise::ai::chat::RecordContext {
+        org_id: row.org_id.clone(),
+        user_id: owner.to_string(),
+        session_id: row.session_id.clone(),
+        opencode_session_id: row.opencode_session_id.clone().unwrap_or_default(),
+        session_epoch: row.session_epoch,
+        turn_id: turn_id.to_string(),
+    };
+    openobserve_core::ai_chat::TurnPrompt::new(ctx, prompt, row.last_committed_seq)
 }
 
 /// Streams a turn straight from o2-ai; its answering is the acceptance that takes the credit.
@@ -4632,7 +4674,10 @@ mod tests {
             body.get("error_code").is_none(),
             "never the turn limit's error_code"
         );
-        let turn_limit = body_of(super::super::chats::turn_limit_response(refusal("node"))).await;
+        let turn_limit = body_of(super::super::chats::turn_limit_response(
+            refusal("node").into(),
+        ))
+        .await;
         assert_eq!(turn_limit["code"], "turn_limit");
         assert_ne!(turn_limit["code"], body["code"]);
     }
@@ -5143,9 +5188,9 @@ mod tests {
                 consent_required_error(serde_json::json!({"feature": "ai_credits"})).into_response()
             }
             "authorization_unavailable" => authorization_unavailable_error().into_response(),
-            "turn_limit" => chats::turn_limit_response(refusal("node")),
-            "run_limit_member" => chats::turn_limit_response(refusal("user")),
-            "run_limit_org" => chats::turn_limit_response(refusal("org")),
+            "turn_limit" => chats::turn_limit_response(refusal("node").into()),
+            "run_limit_member" => chats::turn_limit_response(refusal("user").into()),
+            "run_limit_org" => chats::turn_limit_response(refusal("org").into()),
             "agent_unreachable" => agent_unreachable_error(),
             "rate_limited" => {
                 upstream_failure(false, false, Some(429), Some(30), None).into_response()
@@ -5539,6 +5584,10 @@ mod tests {
             confirm_refusal(400, "not json").status(),
             StatusCode::BAD_REQUEST
         );
+
+        let other_org = confirm_refusal(401, r#"{"detail":"Invalid credentials."}"#);
+        assert_eq!(other_org.status(), StatusCode::NOT_FOUND);
+        assert_eq!(body_of(other_org).await["code"], "not_found");
 
         let failed = confirm_refusal(502, r#"{"code":"Weird Thing"}"#);
         assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
@@ -6523,7 +6572,7 @@ mod tests {
         let flag = released.clone();
         let mark =
             super::super::turn_marks::TurnMark::new(move || flag.store(true, Ordering::SeqCst));
-        let on_end = turn_end(None, mark);
+        let on_end = turn_end(None, mark, None);
         // The browser's body, as `persisted_turn` builds it, holds no mark.
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Bytes>();
         let frames = futures::stream::unfold(rx, |mut rx| async move {
@@ -6548,7 +6597,7 @@ mod tests {
         let production = &source[..source.find("#[cfg(test)]\nmod tests").unwrap()];
         let start = production.find("async fn persisted_turn(").unwrap();
         let body = &production[start..start + production[start..].find("\n}\n").unwrap()];
-        assert!(body.contains("on_end: Some(turn_end(span, turn_mark))"));
+        assert!(body.contains("on_end: Some(turn_end(span, turn_mark, Some(prompt)))"));
         let inspect = &body[body.find(".inspect(").unwrap()..];
         assert!(!inspect[..inspect.find("});").unwrap()].contains("turn_mark"));
     }

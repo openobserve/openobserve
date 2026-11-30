@@ -36733,7 +36733,8 @@
       },
       "run_limit_member": {
         "action": "Afficher les conversations en cours",
-        "title": "{n} conversations sont en cours ou en attente. Votre message n'a pas été envoyé."
+        "title": "{n} conversations sont en cours ou en attente. Votre message n'a pas été envoyé.",
+        "titleWaiting": "Approbations en attente : {n}. Approuvez-en ou refusez-en une pour continuer."
       },
       "run_limit_org": {
         "action": "Réessayer",

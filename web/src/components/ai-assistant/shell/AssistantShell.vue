@@ -496,7 +496,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :is-admin="capability.isAdmin"
         :context="{ org }"
       />
-      <slot v-else name="composer">
+      <slot v-else-if="!readOnlyHistory" name="composer">
         <AssistantComposer
           ref="composer"
           :sid="activeSid"
@@ -830,10 +830,18 @@ const hasContent = computed(
   () => !!session.value?.messages.length || !!session.value?.composer.text.trim(),
 );
 const accessLost = computed(() => capability.gate.value === "no_permission" && hasContent.value);
+const historyOnly = computed(
+  () => capability.gate.value === "no_permission" && capability.value.canReadHistory === true,
+);
+// A role that may only read its chats gets no composer; a typed draft keeps it, as access loss does.
+const readOnlyHistory = computed(() => historyOnly.value && !session.value?.composer.text.trim());
 
 const state = computed<ShellState>(() => {
   const gate = capability.gate.value;
-  if (gate === "off_for_org" || (gate === "no_permission" && !hasContent.value)) return "gate";
+  // A read-only role still opens a chat of its own; with none open it sees the gate.
+  const reading = historyOnly.value && !!activeSid.value;
+  if (gate === "off_for_org" || (gate === "no_permission" && !hasContent.value && !reading))
+    return "gate";
   const routed = routeContext?.state.value ?? "idle";
   if (routed === "loading") return "loading";
   if (routed === "not_found") return "not_found";

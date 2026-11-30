@@ -268,7 +268,8 @@ function foldTurn(
     if (state.halted) break;
     reduce(state, frame, ctx);
   }
-  if (ctx.phase === "replay") markReplayStatus(shown, own, state);
+  // The refusal's code is on the dropped frames, so the outcome reads the turn as stored.
+  if (ctx.phase === "replay") markReplayStatus(turn, own, state);
   else markTurnStatus(shown, own, 0, state, ctx, audience);
   stampTurnAgent(turn, own);
   messages.push(...own);

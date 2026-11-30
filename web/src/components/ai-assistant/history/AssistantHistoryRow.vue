@@ -145,6 +145,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OContextMenuSeparator v-if="isDestructive(action.id) && actions.length > 1" />
         <OContextMenuItem
           :variant="isDestructive(action.id) ? 'destructive' : 'default'"
+          :disabled="!!action.reason"
+          :focusable-unavailable="!!action.reason"
+          :description="action.reason"
           @select="run(action.id)"
         >
           {{ action.label }}
@@ -205,6 +208,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <ODropdownItem
             :icon-left="action.icon"
             :variant="isDestructive(action.id) ? 'destructive' : 'default'"
+            :disabled="!!action.reason"
+            :focusable-unavailable="!!action.reason"
+            :description="action.reason ?? null"
             :data-test="`assistant-history-row-${action.id}`"
             @select="run(action.id)"
           >
@@ -254,6 +260,8 @@ export interface AssistantHistoryRowProps {
   drafted?: boolean;
   /** Share shows only where a chat can really be shared. */
   shareable?: boolean;
+  /** Shown on a disabled Share when the row cannot be shared. */
+  shareReason?: I18nText | null;
 }
 
 type RowAction = "stop" | "rename" | "pin" | "share" | "export" | "delete" | "deleteDraft";
@@ -336,6 +344,8 @@ interface RowMenuAction {
   id: RowAction;
   label: I18nText;
   icon: IconName;
+  /** Why the action is unavailable; set, the item stays in the menu disabled. */
+  reason?: I18nText;
 }
 
 const { t } = useI18nTyped();
@@ -383,8 +393,13 @@ const actions = computed<RowMenuAction[]>(() => {
   if (!props.readonly && !browserOnly) {
     list.push({ id: "rename", label: t("assistant.history.rename"), icon: assistantGlyph.edit });
     list.push({ id: "pin", label: pinLabel.value, icon: assistantGlyph.pin });
-    if (props.shareable)
-      list.push({ id: "share", label: t("assistant.share.share"), icon: assistantGlyph.share });
+    if (props.shareable || props.shareReason)
+      list.push({
+        id: "share",
+        label: t("assistant.share.share"),
+        icon: assistantGlyph.share,
+        ...(!props.shareable && props.shareReason && { reason: props.shareReason }),
+      });
   }
   list.push({
     id: "export",

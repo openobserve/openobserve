@@ -647,7 +647,8 @@ const errorWithRows = computed(
 const shares = useQuery(
   computed(() => ({
     ...mySharesQuery(org.value),
-    enabled: history.mode.value === "server" && !!org.value,
+    enabled:
+      history.mode.value === "server" && !!org.value && capability.value.canShareRead !== "no",
   })),
   queryClient,
 );
@@ -681,6 +682,11 @@ const searchLabel = computed(() =>
 );
 const sharesOffered = computed(
   () => capability.value.persistence && capability.value.canShare !== "no",
+);
+const shareReason = computed(() =>
+  capability.value.persistence && capability.value.canShare === "no"
+    ? t("assistant.gate.noShare.tooltip")
+    : null,
 );
 const offersAgents = computed(() => rosterOffersChoice(capability.value.agents));
 const triedTime = computed(() => (triedAt.value ? formatOrgTime(triedAt.value) : ""));
@@ -892,6 +898,7 @@ function rowProps(row: HistoryRow) {
     compact: props.bare,
     drafted: drafted(row.sid),
     shareable: sharesOffered.value,
+    shareReason: shareReason.value,
   };
 }
 
