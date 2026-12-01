@@ -5874,17 +5874,22 @@ mod tests {
             set_up + 2,
             "the first batch and the turn's end each bump"
         );
-        let (headers, body) = ok_body(list_req(&org, &email, active, Some(&tag)).await).await;
-        let fresh = headers[header::ETAG].to_str().unwrap();
-        assert!(fresh.starts_with(&format!("W/\"v{ended}-o")), "{fresh}");
+        let (_, body) = ok_body(list_req(&org, &email, active, Some(&tag)).await).await;
         assert_eq!(
             body["chats"][0]["last_turn_status"],
             serde_json::json!(TURN_COMPLETED)
         );
+        // A 200 here carries no tag under enterprise (its search needs a querier node), so name it.
+        let fresh = list_etag(&owner, ended, Some(&HashMap::new()), true);
+        assert!(fresh.starts_with(&format!("W/\"v{ended}-o")), "{fresh}");
+        let current = list_req(&org, &email, active, Some(&fresh)).await;
+        assert_eq!(current.status(), StatusCode::NOT_MODIFIED);
         FORCE_BUILD_GATE.store(false, std::sync::atomic::Ordering::Relaxed);
 
         let history = list_req(&org, &email, &format!("limit=50&min_v={ended}"), None).await;
         assert_eq!(history.status(), StatusCode::OK);
+        // Under enterprise the committed chat's search needs a querier node, so no tag is issued.
+        #[cfg(not(feature = "enterprise"))]
         assert_eq!(
             etag_of(&history),
             format!("W/\"v{ended}\""),
