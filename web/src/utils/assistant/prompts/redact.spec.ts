@@ -38,7 +38,7 @@ describe("redactText", () => {
     expect(redactText(input)).toBe(output);
   });
 
-  // The server's port (src/config/src/utils/redact.rs) reads the same cases.
+  // The server port's tests (src/config/src/utils/redact/tests.rs) run the same cases.
   it.each(REDACT_CASES)("shared case %s", (input, output) => {
     expect(redactText(input)).toBe(output);
   });

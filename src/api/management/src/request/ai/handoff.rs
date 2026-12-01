@@ -360,7 +360,8 @@ mod tests {
         assert_eq!(summary_text(&format!("\n {notice}\n")), None);
     }
 
-    // Mirrors the request o2-enterprise records and o2-ai replays; keep the body in step with it.
+    // Byte copy of the fixture o2-enterprise records and o2-ai replays (they pin its sha256);
+    // `_comment` is hashed, so its stale OSS path stays until the fixture is re-recorded.
     const HANDOFF_FIXTURE: &str = r#"{
   "_comment": "Recorded by o2-enterprise ai::client::tests::handoff_summary_request_matches_the_o2_ai_fixture (O2_RECORD_AI_FIXTURE=<path> rewrites it); copy byte-identical into o2-ai tests/fixtures/ and openobserve src/api/management/src/request/ai/. The secret is a fixed test value.",
   "method": "POST",
@@ -384,7 +385,16 @@ mod tests {
     "history": [],
     "compacted": false
   }
-}"#;
+}
+"#;
+    const HANDOFF_FIXTURE_SHA256: &str =
+        "f32d7394b03199fd04d53b6077b3e50b9f43a277dcd21ffe5b1b8ef329eacdce";
+
+    #[test]
+    fn the_fixture_is_byte_identical_to_the_pinned_copy() {
+        let hash = config::meta::secret_store::digest::sha256_hex(HANDOFF_FIXTURE.as_bytes());
+        assert_eq!(hash, HANDOFF_FIXTURE_SHA256);
+    }
 
     #[test]
     fn the_summary_request_is_the_one_o2_ai_replays() {
