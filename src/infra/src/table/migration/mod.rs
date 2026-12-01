@@ -316,6 +316,7 @@ mod m20270104_000001_create_incident_reviews;
 mod m20270105_000001_add_incident_list_fields;
 mod m20270106_000001_add_incident_archive;
 mod m20270107_000001_create_incident_action_items;
+mod m20270110_000001_add_autoresolve_incident_columns;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -521,9 +522,11 @@ pub(crate) async fn create_alert_calibration_configs_for_test(
 pub async fn create_incident_recovery_checks_for_test(
     db: &sea_orm::DatabaseConnection,
 ) -> Result<(), DbErr> {
+    let manager = SchemaManager::new(db);
     m20261231_000001_create_incident_recovery_checks::Migration
-        .up(&SchemaManager::new(db))
-        .await
+        .up(&manager)
+        .await?;
+    m20270110_000001_add_autoresolve_incident_columns::add_recovery_check_columns(&manager).await
 }
 
 #[cfg(any(test, feature = "test-utils"))]
@@ -703,6 +706,21 @@ pub(crate) fn autoresolve_plan_history_migration_for_test()
 pub(crate) fn autoresolve_run_incident_migration_for_test()
 -> m20261228_000001_add_autoresolve_run_incident::Migration {
     m20261228_000001_add_autoresolve_run_incident::Migration
+}
+
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) async fn add_autoresolve_run_columns_for_test(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
+    m20270110_000001_add_autoresolve_incident_columns::add_run_columns(manager).await
+}
+
+#[cfg(test)]
+pub(crate) async fn create_autoresolve_incident_effects_for_test(
+    db: &sea_orm::DatabaseConnection,
+) -> Result<(), DbErr> {
+    m20270110_000001_add_autoresolve_incident_columns::create_effects_table(&SchemaManager::new(db))
+        .await
 }
 
 /// Run the v1 run-pointer backfill over the current rows, for tests in any crate.
@@ -1061,6 +1079,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270105_000001_add_incident_list_fields::Migration),
             Box::new(m20270106_000001_add_incident_archive::Migration),
             Box::new(m20270107_000001_create_incident_action_items::Migration),
+            Box::new(m20270110_000001_add_autoresolve_incident_columns::Migration),
         ]
     }
 }
@@ -1242,6 +1261,7 @@ mod tests {
         (190, "m20270105_000001_add_incident_list_fields"),
         (191, "m20270106_000001_add_incident_archive"),
         (192, "m20270107_000001_create_incident_action_items"),
+        (195, "m20270110_000001_add_autoresolve_incident_columns"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail

@@ -919,6 +919,9 @@ fn new_incident(
         cause_line: Set(None),
         merged_into_id: Set(None),
         reopen_count: Set(0),
+        lifecycle_epoch: sea_orm::NotSet,
+        suggested_cause: sea_orm::NotSet,
+        cause_source: sea_orm::NotSet,
     }
 }
 

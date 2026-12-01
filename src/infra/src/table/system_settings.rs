@@ -26,7 +26,7 @@ use std::sync::OnceLock;
 use anyhow::anyhow;
 use config::meta::system_settings::{
     IncidentRecoveryDefaults, SettingCategory, SettingScope, SystemSetting,
-    is_incident_setting_key,
+    is_incident_route_only_key, is_incident_setting_key,
     keys::{AUTO_RESOLVE_AT_HELD, RECOVERY_DEFAULTS},
 };
 use sea_orm::{
@@ -126,6 +126,18 @@ pub async fn get_with(
         .map_err(|e| anyhow!("DbError# {e}"))?;
 
     Ok(result.map(model_to_setting))
+}
+
+pub async fn org_bool_with(
+    client: &impl ConnectionTrait,
+    org: &str,
+    key: &str,
+    default: bool,
+) -> Result<bool, anyhow::Error> {
+    Ok(get_with(client, &SettingScope::Org, Some(org), None, key)
+        .await?
+        .and_then(|setting| setting.setting_value.as_bool())
+        .unwrap_or(default))
 }
 
 /// Get a resolved setting value by checking all levels (user -> org -> system)
@@ -269,6 +281,7 @@ pub async fn set_with(
     let now = chrono::Utc::now().timestamp_micros();
     let category = if setting.setting_key == AUTO_RESOLVE_AT_HELD
         || is_incident_setting_key(&setting.setting_key)
+        || is_incident_route_only_key(&setting.setting_key)
     {
         Some(SettingCategory::Incidents.as_str().to_owned())
     } else {
@@ -486,7 +499,47 @@ fn validate_write(setting: &SystemSetting) -> Result<(), anyhow::Error> {
 
 #[cfg(test)]
 mod tests {
+    use config::meta::system_settings::keys;
+    use serde_json::json;
+
     use super::*;
+
+    #[tokio::test]
+    async fn org_bool_reads_only_org_booleans_and_incident_keys_use_incidents_category() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let backend = db.get_database_backend();
+        let table = Schema::new(backend).create_table_from_entity(Entity);
+        db.execute(backend.build(&table)).await.unwrap();
+
+        for key in [
+            keys::AUTO_RESOLVE_AUTORESOLVE_FIXES,
+            keys::AUTORESOLVE_REPLAN_ON_RELAPSE,
+            keys::AUTORESOLVE_APPROVE_IN_INCIDENT_CHANNEL,
+        ] {
+            assert!(org_bool_with(&db, "org", key, true).await.unwrap());
+            let setting = set_with(&db, &SystemSetting::new_org("org", key, json!(false)))
+                .await
+                .unwrap();
+            assert_eq!(
+                setting.setting_category.as_deref(),
+                Some(SettingCategory::Incidents.as_str())
+            );
+            assert!(!org_bool_with(&db, "org", key, true).await.unwrap());
+        }
+
+        let key = "untyped_setting";
+        set_with(
+            &db,
+            &SystemSetting::new_user("org", "user", key, json!(true)),
+        )
+        .await
+        .unwrap();
+        assert!(!org_bool_with(&db, "org", key, false).await.unwrap());
+        set_with(&db, &SystemSetting::new_org("org", key, json!("true")))
+            .await
+            .unwrap();
+        assert!(!org_bool_with(&db, "org", key, false).await.unwrap());
+    }
 
     #[tokio::test]
     async fn s38_shared_write_checks_recovery_defaults() {

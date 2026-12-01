@@ -30,7 +30,7 @@ use config::{
         alerts::auto_investigate::{AUTO_INVESTIGATE_GATE_SETTING_KEY, GateSettings},
         system_settings::{
             SettingCategory, SettingScope, SystemSetting, SystemSettingPayload, SystemSettingQuery,
-            is_incident_setting_key,
+            is_incident_route_only_key, is_incident_setting_key,
         },
         user::UserRole,
     },
@@ -42,13 +42,6 @@ use openobserve_core::auth::UserEmail;
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
-/// Keys owned by endpoints with stricter authorization than the generic settings API.
-fn is_reserved_key(key: &str) -> bool {
-    key.trim()
-        .to_ascii_lowercase()
-        .starts_with(db::prompt_settings::PROMPT_SETTINGS_PREFIX)
-}
-
 /// Keys of the retired org default templates level; nothing reads them, so they read as absent.
 const RETIRED_KEYS: [&str; 2] = ["default_templates", "default_alert_template"];
 /// System rows the template renames keep for every org; no org may read or write them here.
@@ -56,6 +49,13 @@ const INTERNAL_KEYS: [&str; 2] = [
     infra::table::templates::RENAMED_ALIASES_KEY,
     infra::table::templates::RENAMES_PENDING_KEY,
 ];
+
+/// Keys owned by endpoints with stricter authorization than the generic settings API.
+fn is_reserved_key(key: &str) -> bool {
+    key.trim()
+        .to_ascii_lowercase()
+        .starts_with(db::prompt_settings::PROMPT_SETTINGS_PREFIX)
+}
 
 /// A key this API treats as absent: retired, or internal to the server.
 fn is_hidden_key(key: &str) -> bool {
@@ -69,6 +69,17 @@ fn hidden_key_response() -> Response {
 
 fn reserved_key_response() -> Response {
     MetaHttpResponse::forbidden("This setting is managed by /prompts/settings")
+}
+
+fn incident_route_only_response() -> Response {
+    MetaHttpResponse::forbidden("This setting is managed by the incidents settings")
+}
+
+fn reserved_write_response(key: &str) -> Option<Response> {
+    if is_incident_route_only_key(key) {
+        return Some(incident_route_only_response());
+    }
+    is_reserved_key(key).then(reserved_key_response)
 }
 
 /// Typed keys are refused here, since their readers silently fall back to defaults on a bad value.
@@ -301,8 +312,8 @@ pub async fn set_org_setting(
     Headers(user_email): Headers<UserEmail>,
     Json(payload): Json<SystemSettingPayload>,
 ) -> Response {
-    if is_reserved_key(&payload.setting_key) {
-        return reserved_key_response();
+    if let Some(response) = reserved_write_response(&payload.setting_key) {
+        return response;
     }
     if let Some(response) = incident_setting_off(&payload.setting_key) {
         return response;
@@ -368,8 +379,8 @@ pub async fn set_user_setting(
     Headers(user_email): Headers<UserEmail>,
     Json(payload): Json<SystemSettingPayload>,
 ) -> Response {
-    if is_reserved_key(&payload.setting_key) {
-        return reserved_key_response();
+    if let Some(response) = reserved_write_response(&payload.setting_key) {
+        return response;
     }
     if is_hidden_key(&payload.setting_key) {
         return MetaHttpResponse::bad_request("This setting is not writable here");
@@ -436,8 +447,8 @@ pub async fn delete_org_setting(
     Path((org_id, key)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if is_reserved_key(&key) {
-        return reserved_key_response();
+    if let Some(response) = reserved_write_response(&key) {
+        return response;
     }
     if is_hidden_key(&key) {
         return hidden_key_response();
@@ -487,8 +498,8 @@ pub async fn delete_user_setting(
     Path((org_id, user_id, key)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if is_reserved_key(&key) {
-        return reserved_key_response();
+    if let Some(response) = reserved_write_response(&key) {
+        return response;
     }
     if is_hidden_key(&key) {
         return hidden_key_response();
@@ -519,6 +530,51 @@ mod tests {
         assert!(is_reserved_key(" PROMPT_SETTINGS/default"));
         assert!(!is_reserved_key("gen_ai_agent_mapping"));
         assert!(!is_reserved_key("my_prompt_settings/default"));
+    }
+
+    #[tokio::test]
+    async fn generic_api_rejects_incidents_route_only_writes() {
+        use config::meta::system_settings::keys;
+
+        assert!(reserved_write_response(keys::AUTO_RESOLVE_AT_HELD).is_none());
+        assert!(reserved_write_response(keys::GEN_AI_AGENT_MAPPING).is_none());
+
+        let org = "default".to_string();
+        let email = "u@x.com";
+        for key in [
+            keys::AUTO_RESOLVE_AUTORESOLVE_FIXES,
+            keys::AUTORESOLVE_REPLAN_ON_RELAPSE,
+            keys::AUTORESOLVE_APPROVE_IN_INCIDENT_CHANNEL,
+        ] {
+            for key in [key.to_owned(), format!(" {} ", key.to_ascii_uppercase())] {
+                let payload = || incident_setting(&key, serde_json::json!(true));
+                for response in [
+                    set_org_setting(Path(org.clone()), caller(email), payload()).await,
+                    set_user_setting(
+                        Path((org.clone(), email.to_owned())),
+                        caller(email),
+                        payload(),
+                    )
+                    .await,
+                    delete_org_setting(Path((org.clone(), key.clone())), caller(email)).await,
+                    delete_user_setting(
+                        Path((org.clone(), email.to_owned(), key.clone())),
+                        caller(email),
+                    )
+                    .await,
+                ] {
+                    assert_eq!(response.status(), StatusCode::FORBIDDEN, "{key}");
+                    let body = axum::body::to_bytes(response.into_body(), 1024)
+                        .await
+                        .unwrap();
+                    let error: MetaHttpResponse = serde_json::from_slice(&body).unwrap();
+                    assert_eq!(
+                        error.message,
+                        "This setting is managed by the incidents settings"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

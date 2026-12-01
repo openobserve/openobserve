@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use strum::{EnumString, IntoStaticStr};
 use utoipa::ToSchema;
 
 use crate::meta::oncall::{
@@ -152,7 +153,7 @@ impl RunState {
     pub fn can_move_to(self, next: RunState) -> bool {
         use RunState::*;
         match self {
-            Investigating => matches!(next, WaitingApproval | NoChange | Failed),
+            Investigating => matches!(next, WaitingApproval | NoChange | Failed | Declined),
             WaitingApproval => matches!(next, Proceeding | Declined | Lapsed | Investigating),
             Proceeding => matches!(
                 next,
@@ -261,6 +262,91 @@ impl Verdict {
         }
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, EnumString, IntoStaticStr)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum PlatformVerdict {
+    Checking,
+    Verified,
+    Held,
+    NotRecovering,
+    Worse,
+    Relapsed,
+    Expired,
+    Unverified,
+    NoSignal,
+    Superseded,
+    Cancelled,
+    Retracted,
+}
+
+impl PlatformVerdict {
+    pub const REDUCTION_ORDER: &[Self] = &[
+        Self::Worse,
+        Self::Relapsed,
+        Self::NotRecovering,
+        Self::Expired,
+        Self::Unverified,
+        Self::Checking,
+        Self::Verified,
+        Self::Held,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
+
+    /// A relapse ends an attempt only during the post-resolve soak, so it needs event context.
+    pub const fn is_terminal(self) -> bool {
+        matches!(
+            self,
+            Self::NoSignal | Self::Superseded | Self::Cancelled | Self::Retracted
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, EnumString, IntoStaticStr)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum EffectOutcome {
+    Started,
+    SkippedBusy,
+    SkippedCap,
+    SkippedTerminal,
+}
+
+impl EffectOutcome {
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, EnumString, IntoStaticStr)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum CauseSource {
+    Person,
+    AiVerdict,
+    AutoresolveConfirmed,
+}
+
+impl CauseSource {
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuggestedCause {
+    pub class: String,
+    pub text: String,
+    pub run_id: String,
+    pub revision: i32,
+    pub band: String,
+}
+
+pub type PreFixValues = BTreeMap<String, f64>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -541,6 +627,11 @@ impl std::fmt::Display for RefError {
 }
 
 impl std::error::Error for RefError {}
+
+/// Attempt IDs have at most 27 characters, so even the longest generation fits the key column.
+pub fn replan_effect_key(attempt_id: &str, generation: i64) -> String {
+    format!("replan:{attempt_id}:{generation}")
+}
 
 pub fn canonical_json(v: &Value) -> String {
     let mut out = String::new();
@@ -1099,6 +1190,7 @@ mod tests {
         use RunState::*;
         let cases = [
             (Investigating, WaitingApproval, true),
+            (Investigating, Declined, true),
             (WaitingApproval, Proceeding, true),
             (Proceeding, WaitingApproval, true),
             (Proceeding, NoChange, true),
@@ -1114,6 +1206,139 @@ mod tests {
         for (from, to, ok) in cases {
             assert_eq!(from.can_move_to(to), ok, "{from:?} -> {to:?}");
         }
+    }
+
+    #[test]
+    fn investigating_to_declined_is_the_only_new_move() {
+        use RunState::*;
+        let states = [
+            Investigating,
+            WaitingApproval,
+            Proceeding,
+            Checking,
+            Worked,
+            NoChange,
+            Worse,
+            Declined,
+            Lapsed,
+            StepFailed,
+            OutcomeUnknown,
+            Failed,
+        ];
+        for from in states {
+            for to in states {
+                let previously_allowed = match from {
+                    Investigating => matches!(to, WaitingApproval | NoChange | Failed),
+                    WaitingApproval => matches!(to, Proceeding | Declined | Lapsed | Investigating),
+                    Proceeding => matches!(
+                        to,
+                        Checking
+                            | StepFailed
+                            | OutcomeUnknown
+                            | WaitingApproval
+                            | Failed
+                            | NoChange
+                    ),
+                    Checking => matches!(to, Worked | NoChange | Worse | Failed | OutcomeUnknown),
+                    Worse | Worked | OutcomeUnknown | NoChange => to == Investigating,
+                    Declined | Lapsed | StepFailed | Failed => false,
+                };
+                assert_eq!(
+                    from.can_move_to(to),
+                    previously_allowed || (from, to) == (Investigating, Declined),
+                    "{from:?} -> {to:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn platform_verdict_strings_round_trip() {
+        use PlatformVerdict::*;
+        for (verdict, name, terminal) in [
+            (Checking, "checking", false),
+            (Verified, "verified", false),
+            (Held, "held", false),
+            (NotRecovering, "not_recovering", false),
+            (Worse, "worse", false),
+            (Relapsed, "relapsed", false),
+            (Expired, "expired", false),
+            (Unverified, "unverified", false),
+            (NoSignal, "no_signal", true),
+            (Superseded, "superseded", true),
+            (Cancelled, "cancelled", true),
+            (Retracted, "retracted", true),
+        ] {
+            assert!(name.len() <= 16);
+            assert_eq!(verdict.as_str(), name);
+            assert_eq!(name.parse::<PlatformVerdict>().unwrap(), verdict);
+            assert_eq!(serde_json::to_value(verdict).unwrap(), json!(name));
+            assert_eq!(
+                serde_json::from_value::<PlatformVerdict>(json!(name)).unwrap(),
+                verdict
+            );
+            assert_eq!(verdict.is_terminal(), terminal);
+        }
+        assert_eq!(
+            PlatformVerdict::REDUCTION_ORDER,
+            &[
+                Worse,
+                Relapsed,
+                NotRecovering,
+                Expired,
+                Unverified,
+                Checking,
+                Verified,
+                Held
+            ]
+        );
+    }
+
+    #[test]
+    fn effect_outcome_strings_round_trip() {
+        use EffectOutcome::*;
+        for (outcome, name) in [
+            (Started, "started"),
+            (SkippedBusy, "skipped_busy"),
+            (SkippedCap, "skipped_cap"),
+            (SkippedTerminal, "skipped_terminal"),
+        ] {
+            assert_eq!(outcome.as_str(), name);
+            assert_eq!(name.parse::<EffectOutcome>().unwrap(), outcome);
+            assert_eq!(serde_json::to_value(outcome).unwrap(), json!(name));
+            assert_eq!(
+                serde_json::from_value::<EffectOutcome>(json!(name)).unwrap(),
+                outcome
+            );
+        }
+    }
+
+    #[test]
+    fn cause_source_strings_round_trip() {
+        use CauseSource::*;
+        for (source, name) in [
+            (Person, "person"),
+            (AiVerdict, "ai_verdict"),
+            (AutoresolveConfirmed, "autoresolve_confirmed"),
+        ] {
+            assert_eq!(source.as_str(), name);
+            assert_eq!(name.parse::<CauseSource>().unwrap(), source);
+            assert_eq!(serde_json::to_value(source).unwrap(), json!(name));
+            assert_eq!(
+                serde_json::from_value::<CauseSource>(json!(name)).unwrap(),
+                source
+            );
+        }
+    }
+
+    #[test]
+    fn replan_effect_key_includes_attempt_and_generation() {
+        let attempt_id = "012345678901234567890123456";
+        assert_eq!(
+            replan_effect_key(attempt_id, 42),
+            "replan:012345678901234567890123456:42"
+        );
+        assert!(replan_effect_key(attempt_id, i64::MIN).len() <= 128);
     }
 
     #[test]

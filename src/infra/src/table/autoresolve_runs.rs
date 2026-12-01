@@ -198,6 +198,12 @@ pub async fn insert_with<C: ConnectionTrait + TransactionTrait>(
         check_retried_at_us: Set(None),
         plan_history: Set(None),
         incident_id: Set(run.incident_id),
+        attempt_id: sea_orm::NotSet,
+        platform_verdict: sea_orm::NotSet,
+        platform_verdict_at_us: sea_orm::NotSet,
+        platform_verdict_n: sea_orm::NotSet,
+        verdict_incident_id: sea_orm::NotSet,
+        incident_slack_ref: sea_orm::NotSet,
     }
     .insert(&txn)
     .await
@@ -480,18 +486,20 @@ pub async fn create_tables_for_tests(
 ) -> Result<(), sea_orm::DbErr> {
     use sea_orm_migration::{MigrationTrait, SchemaManager};
 
+    let manager = SchemaManager::new(db);
     crate::table::migration::autoresolve_migration_for_test()
-        .up(&SchemaManager::new(db))
+        .up(&manager)
         .await?;
     crate::table::migration::autoresolve_corrections_migration_for_test()
-        .up(&SchemaManager::new(db))
+        .up(&manager)
         .await?;
     crate::table::migration::autoresolve_plan_history_migration_for_test()
-        .up(&SchemaManager::new(db))
+        .up(&manager)
         .await?;
     crate::table::migration::autoresolve_run_incident_migration_for_test()
-        .up(&SchemaManager::new(db))
-        .await
+        .up(&manager)
+        .await?;
+    crate::table::migration::add_autoresolve_run_columns_for_test(&manager).await
 }
 
 pub(crate) async fn list_with<C: ConnectionTrait>(
@@ -509,6 +517,13 @@ pub(crate) async fn list_with<C: ConnectionTrait>(
     Ok((paginator.fetch_page(page).await?, total))
 }
 
+pub(super) fn unique_violation(e: sea_orm::DbErr) -> Error {
+    match e.sql_err() {
+        Some(SqlErr::UniqueConstraintViolation(_)) => Error::DbError(DbError::UniqueViolation),
+        _ => e.into(),
+    }
+}
+
 fn set<V: Into<SimpleExpr>>(
     update: UpdateMany<Entity>,
     col: Column,
@@ -517,13 +532,6 @@ fn set<V: Into<SimpleExpr>>(
     match value {
         Some(v) => update.col_expr(col, Expr::value(v)),
         None => update,
-    }
-}
-
-fn unique_violation(e: sea_orm::DbErr) -> Error {
-    match e.sql_err() {
-        Some(SqlErr::UniqueConstraintViolation(_)) => Error::DbError(DbError::UniqueViolation),
-        _ => e.into(),
     }
 }
 

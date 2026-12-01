@@ -34,6 +34,7 @@ pub mod anomaly_detection_config;
 pub mod anomaly_detection_models;
 pub mod autoresolve;
 pub mod autoresolve_corrections;
+pub mod autoresolve_incident_effects;
 pub mod autoresolve_run_connections;
 pub mod autoresolve_runs;
 pub mod autoresolve_steps;

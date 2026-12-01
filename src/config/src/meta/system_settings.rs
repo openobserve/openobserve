@@ -180,6 +180,10 @@ pub mod keys {
     pub const UPDATE_INTERVAL_MIN: &str = "update_interval_min";
     pub const RECOVERY_DEFAULTS: &str = "recovery_defaults";
     pub const AUTO_RESOLVE_AT_HELD: &str = "auto_resolve_at_held";
+    pub const AUTO_RESOLVE_AUTORESOLVE_FIXES: &str = "auto_resolve_autoresolve_fixes";
+    pub const AUTORESOLVE_REPLAN_ON_RELAPSE: &str = "autoresolve_replan_on_relapse";
+    pub const AUTORESOLVE_APPROVE_IN_INCIDENT_CHANNEL: &str =
+        "autoresolve_approve_in_incident_channel";
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, ToSchema)]
@@ -329,6 +333,14 @@ impl SystemSetting {
         {
             return Err("auto_resolve_at_held requires an org-level boolean".to_owned());
         }
+        if is_incident_route_only_key(&self.setting_key)
+            && (self.scope != SettingScope::Org || !self.setting_value.is_boolean())
+        {
+            return Err(format!(
+                "{} requires an org-level boolean",
+                self.setting_key
+            ));
+        }
         self.validate_incident_setting()?;
         match self.scope {
             SettingScope::System => {
@@ -433,6 +445,21 @@ pub fn is_incident_setting_key(key: &str) -> bool {
     .any(|known| key.trim().eq_ignore_ascii_case(known))
 }
 
+pub fn autoresolve_incident_setting_default(key: &str) -> Option<bool> {
+    let key = key.trim();
+    [
+        (keys::AUTO_RESOLVE_AUTORESOLVE_FIXES, false),
+        (keys::AUTORESOLVE_REPLAN_ON_RELAPSE, true),
+        (keys::AUTORESOLVE_APPROVE_IN_INCIDENT_CHANNEL, true),
+    ]
+    .into_iter()
+    .find_map(|(known, default)| key.eq_ignore_ascii_case(known).then_some(default))
+}
+
+pub fn is_incident_route_only_key(key: &str) -> bool {
+    autoresolve_incident_setting_default(key).is_some()
+}
+
 fn validate_review_policy(value: &serde_json::Value) -> Result<(), String> {
     let Some(fields) = value.as_object() else {
         return Err("review_policy must be an object".to_owned());
@@ -490,6 +517,40 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn autoresolve_incident_settings_are_org_booleans_with_defaults() {
+        for (key, default) in [
+            (keys::AUTO_RESOLVE_AUTORESOLVE_FIXES, false),
+            (keys::AUTORESOLVE_REPLAN_ON_RELAPSE, true),
+            (keys::AUTORESOLVE_APPROVE_IN_INCIDENT_CHANNEL, true),
+        ] {
+            assert_eq!(autoresolve_incident_setting_default(key), Some(default));
+            for value in [true, false] {
+                assert!(
+                    SystemSetting::new_org("org", key, json!(value))
+                        .validate()
+                        .is_ok()
+                );
+            }
+            assert!(
+                SystemSetting::new_org("org", key, json!("true"))
+                    .validate()
+                    .is_err()
+            );
+            assert!(
+                SystemSetting::new_system(key, json!(true))
+                    .validate()
+                    .is_err()
+            );
+            assert!(
+                SystemSetting::new_user("org", "user", key, json!(true))
+                    .validate()
+                    .is_err()
+            );
+        }
+        assert_eq!(autoresolve_incident_setting_default("unknown"), None);
+    }
 
     #[test]
     fn s38_settings_validation_matrix() {

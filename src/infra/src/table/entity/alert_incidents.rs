@@ -92,6 +92,12 @@ pub struct Model {
     pub merged_into_id: Option<String>,
     #[sea_orm(default_value = 0)]
     pub reopen_count: i32,
+    #[sea_orm(default_value = 0)]
+    pub lifecycle_epoch: i64,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub suggested_cause: Option<String>,
+    #[sea_orm(column_type = "String(StringLen::N(32))", nullable)]
+    pub cause_source: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

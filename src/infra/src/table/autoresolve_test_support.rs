@@ -14,14 +14,8 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
-use sea_orm_migration::{MigrationTrait, SchemaManager};
 
-use crate::table::migration::{
-    autoresolve_corrections_migration_for_test as corrections,
-    autoresolve_migration_for_test as migration,
-    autoresolve_plan_history_migration_for_test as plan_history,
-    autoresolve_run_incident_migration_for_test as run_incident,
-};
+use super::autoresolve_runs;
 
 /// SQLite, then a fresh Postgres schema when `ZO_META_POSTGRES_DSN` is set; tables created.
 pub(crate) async fn backends() -> Vec<(&'static str, DatabaseConnection, Option<String>)> {
@@ -32,10 +26,7 @@ pub(crate) async fn backends() -> Vec<(&'static str, DatabaseConnection, Option<
         out.push(("postgres", pg_connection(&schema).await, Some(schema)));
     }
     for (_, db, _) in &out {
-        migration().up(&SchemaManager::new(db)).await.unwrap();
-        corrections().up(&SchemaManager::new(db)).await.unwrap();
-        plan_history().up(&SchemaManager::new(db)).await.unwrap();
-        run_incident().up(&SchemaManager::new(db)).await.unwrap();
+        autoresolve_runs::create_tables_for_tests(db).await.unwrap();
     }
     out
 }

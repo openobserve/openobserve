@@ -80,6 +80,17 @@ pub struct Model {
     pub plan_history: Option<String>,
     /// The incident this run works on; the incident has at most one live run.
     pub incident_id: Option<String>,
+    #[sea_orm(column_type = "String(StringLen::N(27))", nullable)]
+    pub attempt_id: Option<String>,
+    #[sea_orm(column_type = "String(StringLen::N(16))", nullable)]
+    pub platform_verdict: Option<String>,
+    pub platform_verdict_at_us: Option<i64>,
+    #[sea_orm(default_value = 0)]
+    pub platform_verdict_n: i64,
+    #[sea_orm(column_type = "String(StringLen::N(27))", nullable)]
+    pub verdict_incident_id: Option<String>,
+    #[sea_orm(column_type = "String(StringLen::N(256))", nullable)]
+    pub incident_slack_ref: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
