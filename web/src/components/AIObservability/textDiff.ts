@@ -54,10 +54,10 @@ function wordSegments(before: string, after: string): [DiffSegment[], DiffSegmen
   return [left, right];
 }
 
-/** Line diff of two texts, with word-level highlights on lines that were edited in place. */
 // Empty text has no lines, so a first version shows only additions.
 const toLines = (text: string): string[] => (text === "" ? [] : text.split("\n"));
 
+/** Line diff of two texts, with word-level highlights on lines that were edited in place. */
 export function diffLines(before: string, after: string): DiffRow[] {
   const ops = lcs(toLines(before), toLines(after));
   const rows: DiffRow[] = [];

@@ -337,10 +337,10 @@ pub async fn put_contact(
     .await
 }
 
-/// Applies a team's escalation policy.
-pub async fn put_policy(policy: &EscalationPolicy) -> Result<(), errors::Error> {
+/// Applies a team's escalation policy, storing `rungs` as the source region's JSON text.
+pub async fn put_policy(policy: &EscalationPolicy, rungs: &str) -> Result<(), errors::Error> {
     let client = get_orm_client_rw().await;
-    let rungs = serde_json::to_string(&policy.rungs)?;
+    let rungs = rungs.to_string();
     let destinations = serde_json::to_string(&policy.destinations)?;
     // §4's L0 block replicates with the rest of the policy, so a failover
     // gates the surviving cluster the way the team configured it.

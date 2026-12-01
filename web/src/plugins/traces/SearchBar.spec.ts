@@ -70,6 +70,7 @@ vi.mock("@/composables/useStreams", () => ({
 const suggestState = vi.hoisted(() => ({
   autoCompleteData: null as any,
   setValuesTimeRange: vi.fn(),
+  resolveFieldValuesDetailed: vi.fn(),
   updateFieldKeywords: null as any,
 }));
 const editorDiagnostics = vi.hoisted(() => ({ last: null as any }));
@@ -91,6 +92,7 @@ vi.mock("@/composables/useSuggestions", () => ({
     updateFieldKeywords: (suggestState.updateFieldKeywords = vi.fn()),
     updateStreamKeywords: vi.fn(),
     setValuesTimeRange: suggestState.setValuesTimeRange,
+    resolveFieldValuesDetailed: suggestState.resolveFieldValuesDetailed,
   }),
 }));
 
@@ -2021,6 +2023,22 @@ describe("SearchBar", () => {
       await flushPromises();
 
       expect(wrapper.findComponent(SqlFilterBuilder).props("freeText")).toBe(false);
+    });
+
+    it("passes the lookup's cap on, so an empty capped list names the window searched", async () => {
+      localStorage.setItem("o2.traces.queryInput", "builder");
+      searchObjInstance.meta.showQuery = true;
+      searchObjInstance.meta.sqlMode = false;
+      const capped = { values: [], cappedToHours: 24 };
+      suggestState.resolveFieldValuesDetailed.mockResolvedValueOnce(capped);
+      wrapper = mountSearchBar();
+      await flushPromises();
+
+      const loadValues = wrapper.findComponent(SqlFilterBuilder).props("loadValues");
+      await expect(loadValues("service_name", "che")).resolves.toEqual(capped);
+      expect(suggestState.resolveFieldValuesDetailed).toHaveBeenCalledWith("service_name", {
+        prefix: "che",
+      });
     });
   });
 

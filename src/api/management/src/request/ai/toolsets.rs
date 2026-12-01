@@ -35,7 +35,7 @@ use config::{
 };
 use infra::table::{
     ai_memory::ToolsetDelete,
-    org_ai_toolsets::{HealthOutcome, OrgToolset},
+    org_ai_toolsets::{HealthOutcome, OrgToolset, STATE_FAILING},
 };
 use o2_enterprise::enterprise::{
     ai::{
@@ -78,6 +78,10 @@ const MAX_PENDING_LINE: usize = 1 << 20;
 // A toolset used many times in a turn is written once a minute unless its state changes.
 const HEALTH_WRITE_INTERVAL: Duration = Duration::from_secs(60);
 const CALL_FAILED: &str = "The last call through this toolset failed";
+/// The agent reads a toolset as failing only this long after its last failure; the page keeps
+/// showing it until a call succeeds.
+const AGENT_FAILING_WINDOW_US: i64 = 60 * 1_000_000;
+const STALE_EDIT: &str = "This toolset was changed by someone else. Reload it and try again.";
 // One sentence for every network outcome, so a test never tells hosts or ports apart.
 const TEST_FAILED: &str = "The toolset's server did not list its tools";
 const TEST_INVALID: &str = "The toolset's configuration is not valid";
@@ -369,7 +373,7 @@ impl AgentToolset {
     }
 
     fn from_row(kind: ToolsetKind, row: OrgToolset, colliding: &HashSet<String>) -> Self {
-        let health = AgentToolsetHealth::of(&row);
+        let health = AgentToolsetHealth::of(&row, now_micros());
         let enabled = row.enabled;
         let mut toolset = Self {
             id: row.id,
@@ -461,9 +465,13 @@ pub struct AgentToolsetHealth {
 }
 
 impl AgentToolsetHealth {
-    /// `None` before the first use or test, and while the toolset is turned off.
-    fn of(row: &OrgToolset) -> Option<Self> {
+    /// `None` before the first use or test, while the toolset is turned off, and once its last
+    /// failure is older than [`AGENT_FAILING_WINDOW_US`].
+    fn of(row: &OrgToolset, now: i64) -> Option<Self> {
         let state = row.status_state.as_deref();
+        if state == Some(STATE_FAILING) && failing_expired(row, now) {
+            return None;
+        }
         let status = ToolsetStatus::from_stored(row.enabled, state, row.status_since, None);
         let health = |status| Self {
             status,
@@ -476,6 +484,14 @@ impl AgentToolsetHealth {
             ToolsetState::NeverUsed | ToolsetState::Disabled => None,
         }
     }
+}
+
+/// A failing toolset's last use was its last failure: `last_used_at` moves on every use while
+/// `status_since` stays at the first failure.
+fn failing_expired(row: &OrgToolset, now: i64) -> bool {
+    row.last_used_at
+        .or(row.status_since)
+        .is_none_or(|at| now.saturating_sub(at) > AGENT_FAILING_WINDOW_US)
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
@@ -600,16 +616,13 @@ pub async fn create(
         Ok(None) => {}
         Ok(Some(existing)) => {
             return MetaHttpResponse::conflict(format!(
-                "toolset '{existing}' in org '{org_id}' already has the name '{}' once \
-                 normalized; a second one would disable both",
+                "toolset '{existing}' already has the name '{}' once normalized; a second one \
+                 would disable both",
                 body.name
             ));
         }
         Err(infra::errors::Error::DbError(infra::errors::DbError::UniqueViolation)) => {
-            return MetaHttpResponse::conflict(format!(
-                "toolset '{}' already exists in org '{}'",
-                body.name, org_id
-            ));
+            return MetaHttpResponse::conflict(name_taken(&body.name));
         }
         Err(e) => return MetaHttpResponse::internal_error(e),
     }
@@ -843,7 +856,7 @@ pub async fn list_for_agent(
         ("id" = String, Path, description = "Toolset id (KSUID)"),
     ),
     request_body(
-        content = inline(ToolsetUpdateRequest),
+        content = inline(ToolsetUpdateBody),
         description = "Fields to update",
         content_type = "application/json",
     ),
@@ -852,16 +865,17 @@ pub async fn list_for_agent(
         (status = 200, description = "Toolset updated", content_type = "application/json", body = ToolsetResponse),
         (status = 400, description = "Invalid request, or a `***` secret kept while the URL or a `headers` entry changed (`invalid_request`, `error_code: destination_changed`, `fields`)", content_type = "application/json"),
         (status = 404, description = "Toolset not found", content_type = "application/json"),
+        (status = 409, description = "`base_updated_at` no longer matches the stored toolset's `updated_at`", content_type = "application/json"),
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
 )]
 pub async fn update(
     Path(path): Path<(String, String)>,
-    Json(body): Json<ToolsetUpdateRequest>,
+    Json(body): Json<ToolsetUpdateBody>,
 ) -> Response {
     let (org_id, id) = path;
 
-    let updated = match write_update(&org_id, &id, body).await {
+    let updated = match write_update(&org_id, &id, body.update, body.base_updated_at).await {
         Ok(t) => t,
         Err(resp) => return resp,
     };
@@ -1210,12 +1224,32 @@ fn hide_mcp_url(toolset: &mut ToolsetResponse) {
     }
 }
 
+/// A `PUT` body: the update plus the `updated_at` the editor loaded, when it sends one.
+#[derive(Deserialize, ToSchema)]
+pub struct ToolsetUpdateBody {
+    #[serde(flatten)]
+    pub update: ToolsetUpdateRequest,
+    /// The `updated_at` the edit started from; a different stored value refuses the update with
+    /// 409. Absent, the update applies over whatever is stored.
+    #[serde(default)]
+    pub base_updated_at: Option<i64>,
+}
+
+fn is_stale_edit(base_updated_at: Option<i64>, stored_updated_at: i64) -> bool {
+    base_updated_at.is_some_and(|base| base != stored_updated_at)
+}
+
+fn name_taken(name: &str) -> String {
+    format!("a toolset named '{name}' already exists")
+}
+
 /// Merges and writes an update against the primary's current row, re-reading when another update
 /// lands first.
 async fn write_update(
     org_id: &str,
     id: &str,
     body: ToolsetUpdateRequest,
+    base_updated_at: Option<i64>,
 ) -> Result<OrgToolset, Response> {
     const ATTEMPTS: usize = 3;
     let primary = infra::db::get_orm_client_rw().await;
@@ -1229,6 +1263,9 @@ async fn write_update(
             }
             Err(e) => return Err(MetaHttpResponse::internal_error(e)),
         };
+        if is_stale_edit(base_updated_at, existing.updated_at) {
+            return Err(MetaHttpResponse::conflict(STALE_EDIT));
+        }
         let update = updated_data(&existing.kind, existing.data.as_deref(), body.data.clone())
             .map_err(|e| update_refused(org_id, id, e))?;
         if let Ok(kind) = existing.kind.parse::<ToolsetKind>() {
@@ -2192,9 +2229,10 @@ mod tests {
         stored.description = Some("Datadog, production".to_string());
         stored.region_only = true;
         stored.status_state = Some("failing".to_string());
-        stored.status_since = Some(3);
+        let now = now_micros();
+        stored.status_since = Some(now - 3);
         stored.last_error = Some("401 v-secret".to_string());
-        stored.last_used_at = Some(5);
+        stored.last_used_at = Some(now - 1);
         let item = agent_list(vec![stored], &AgentListQuery::default()).remove(0);
         assert_eq!(
             item,
@@ -2213,8 +2251,8 @@ mod tests {
                 "region_only": true,
                 "health": {
                     "status": "failing",
-                    "since": 3,
-                    "last_used_at": 5
+                    "since": now - 3,
+                    "last_used_at": now - 1
                 }
             })
         );
@@ -2369,16 +2407,68 @@ mod tests {
     }
 
     #[test]
+    fn the_agent_reads_failing_for_a_minute_after_the_last_failure_and_the_page_until_a_success() {
+        const SECOND: i64 = 1_000_000;
+        let now = now_micros();
+        let mut stored = row("mcp", json!({"url": "https://mcp.example.com/mcp"}));
+        stored.status_state = Some("failing".to_string());
+        // Failing since long ago, but the last call failed 59s ago.
+        stored.status_since = Some(now - 3600 * SECOND);
+        stored.last_used_at = Some(now - 59 * SECOND);
+        let health = AgentToolsetHealth::of(&stored, now).unwrap();
+        assert_eq!(health.status, ToolsetHealthStatus::Failing);
+
+        stored.last_used_at = Some(now - 61 * SECOND);
+        assert!(AgentToolsetHealth::of(&stored, now).is_none());
+        stored.status_since = Some(now - 59 * SECOND);
+        assert!(AgentToolsetHealth::of(&stored, now).is_none());
+        stored.status_since = None;
+        stored.last_used_at = None;
+        assert!(AgentToolsetHealth::of(&stored, now).is_none());
+
+        stored.status_since = Some(now - 5 * 3600 * SECOND);
+        stored.last_used_at = Some(now - 5 * 3600 * SECOND);
+        let page = serde_json::to_value(ToolsetResponse::from_toolset(stored.clone())).unwrap();
+        assert_eq!(page["status"]["state"], "failing", "{page}");
+
+        stored.status_state = Some("ok".to_string());
+        let health = AgentToolsetHealth::of(&stored, now).unwrap();
+        assert_eq!(health.status, ToolsetHealthStatus::Ok);
+    }
+
+    #[test]
+    fn an_edit_from_an_older_version_is_stale() {
+        assert!(!is_stale_edit(None, 7));
+        assert!(!is_stale_edit(Some(7), 7));
+        assert!(is_stale_edit(Some(6), 7));
+
+        let body: ToolsetUpdateBody = serde_json::from_value(json!({
+            "description": "d",
+            "data": {"schema": 2, "url": "https://mcp.example.com/mcp"},
+            "base_updated_at": 6
+        }))
+        .unwrap();
+        assert_eq!(body.base_updated_at, Some(6));
+        assert_eq!(body.update.description.as_deref(), Some("d"));
+        assert_eq!(body.update.data.unwrap()["schema"], 2);
+
+        let body: ToolsetUpdateBody = serde_json::from_value(json!({"region_only": true})).unwrap();
+        assert_eq!(body.base_updated_at, None);
+        assert_eq!(body.update.region_only, Some(true));
+    }
+
+    #[test]
     fn the_agent_s_list_reads_health_from_the_toolset_s_status() {
+        let now = now_micros();
         let mut failing = row("mcp", json!({"url": "https://mcp.example.com/mcp"}));
         failing.status_state = Some("failing".to_string());
-        failing.status_since = Some(3);
+        failing.status_since = Some(now - 3);
         failing.last_error = Some("The last call through this toolset failed".to_string());
-        failing.last_used_at = Some(5);
+        failing.last_used_at = Some(now - 1);
         let item = agent_view(failing.clone());
         assert_eq!(
             item["health"],
-            json!({"status": "failing", "since": 3, "last_used_at": 5})
+            json!({"status": "failing", "since": now - 3, "last_used_at": now - 1})
         );
         assert!(!item.to_string().contains("failed"), "{item}");
 

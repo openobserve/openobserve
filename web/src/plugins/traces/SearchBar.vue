@@ -1266,6 +1266,7 @@ export default defineComponent({
       updateFieldKeywords,
       updateStreamKeywords,
       resolveFieldValues,
+      resolveFieldValuesDetailed,
       setValuesTimeRange,
     } = useSqlSuggestions();
 
@@ -1309,7 +1310,7 @@ export default defineComponent({
       toFilterFields(searchObj.data.stream.selectedStreamFields ?? []),
     );
     const loadFilterBuilderValues = (field: string, search: string) =>
-      resolveFieldValues(field, { prefix: search });
+      resolveFieldValuesDetailed(field, { prefix: search });
     // Returns whether the change should search now, the same rule a field-list click follows.
     const onFilterBuilderQuery = (sql: string): boolean => {
       searchObj.data.editorValue = sql;

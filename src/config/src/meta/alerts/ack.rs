@@ -30,6 +30,9 @@ pub enum AckSource {
     Teams,
     Oncall,
     Incident,
+    /// A source from a newer release; the original label is not kept.
+    #[serde(other)]
+    Unknown,
 }
 
 /// What an `ack_event` history row records.
@@ -318,6 +321,13 @@ mod tests {
                 "can_act": [{"email": "admin@acme.com", "name": "Ada"}],
             })
         );
+    }
+
+    #[test]
+    fn a_source_from_a_newer_release_decodes_as_unknown() {
+        let source: AckSource = serde_json::from_value(json!("mobile")).unwrap();
+        assert_eq!(source, AckSource::Unknown);
+        assert_eq!(serde_json::to_value(source).unwrap(), json!("unknown"));
     }
 
     #[test]

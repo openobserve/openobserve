@@ -15,6 +15,7 @@ defineOptions({ inheritAttrs: false });
 const props = withDefaults(defineProps<FormSecretInputProps>(), {
   required: false,
   disabled: false,
+  keepable: true,
 });
 const emit = defineEmits<FormSecretInputEmits>();
 
@@ -41,6 +42,7 @@ if (import.meta.env.DEV && !form) {
         :hide-label="props.hideLabel"
         :required="props.required"
         :disabled="props.disabled"
+        :keepable="props.keepable"
         :data-test="props.dataTest"
         :error="field.state.meta.errors.length > 0"
         :error-message="
