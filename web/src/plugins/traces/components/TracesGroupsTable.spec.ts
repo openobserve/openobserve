@@ -181,6 +181,29 @@ describe("TracesGroupsTable", () => {
     expect(wrapper.emitted("update:count")!.at(-1)).toEqual([1234]);
   });
 
+  it("stays loading until the distinct total past the row limit lands", async () => {
+    const fifty = Array.from({ length: 50 }, (_, i) => hit(`svc-${i}`, 100 - i, 0));
+    let landDistinct: (hits: Record<string, unknown>[]) => void = () => {};
+    respond(fifty, []);
+    mockSearch.mockReturnValueOnce(new Promise((resolve) => (landDistinct = resolve)));
+    const wrapper = await mountTable();
+    expect(wrapper.emitted("update:loading")!.at(-1)).toEqual([true]);
+    landDistinct([{ n: 1234 }]);
+    await flushPromises();
+    expect(wrapper.emitted("update:loading")!.at(-1)).toEqual([false]);
+    expect(wrapper.emitted("update:count")!.at(-1)).toEqual([1234]);
+  });
+
+  it("stops reporting loading when it leaves mid-load", async () => {
+    const fifty = Array.from({ length: 50 }, (_, i) => hit(`svc-${i}`, 100 - i, 0));
+    respond(fifty, []);
+    mockSearch.mockReturnValueOnce(new Promise(() => {}));
+    const wrapper = await mountTable();
+    expect(wrapper.emitted("update:loading")!.at(-1)).toEqual([true]);
+    wrapper.unmount();
+    expect(wrapper.emitted("update:loading")!.at(-1)).toEqual([false]);
+  });
+
   it("shows no footer when the count is not above 50", async () => {
     const fifty = Array.from({ length: 50 }, (_, i) => hit(`svc-${i}`, 100 - i, 0));
     respond(fifty, [], [{ n: 49 }]);

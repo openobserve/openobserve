@@ -819,7 +819,9 @@
       "spans": "spans",
       "traces": "traces",
       "logs": "logs",
-      "charts": "charts"
+      "charts": "charts",
+      "rows": "rows",
+      "groups": "groups"
     },
     "dismiss": "Dismiss",
     "exitFullscreen": "Exit full screen",
@@ -18069,7 +18071,7 @@
         "didYouMean": "Did you mean {field}?",
         "didYouMeanDesc": "Replaces {field} in the query, then runs it",
         "outOfMemoryTitle": "This query ran out of memory",
-        "outOfMemoryDesc": "Queries over long ranges can use more memory than the server allows.",
+        "outOfMemoryAdvice": "The query needed more memory than the server allows. Select fewer fields, group by fewer columns, or narrow the time range.",
         "useLastHour": "Use last 1 hour",
         "useLastHourDesc": "Narrows the time range, then runs the query",
         "missingStreamTitle": "Stream name missing after FROM",
@@ -18634,6 +18636,7 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} trace with a matching span | {count} traces with a matching span",
+      "countUnavailable": "Total count unavailable",
       "spansColumnTooltip": "Total spans in trace",
       "fieldValueCountsCaption": "Counts are spans with this value, in the current range",
       "errorColumn": "Error",
