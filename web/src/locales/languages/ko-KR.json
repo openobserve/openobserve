@@ -36482,7 +36482,6 @@
       "addedAnnounce": "채팅에 {count}개 항목 추가됨 | 채팅에 {count}개 항목 추가됨",
       "addedBehindCard": "채팅에 추가되었습니다. 보내려면 대기 중인 질문에 답하세요.",
       "addedToDraft": "메시지에 추가되었습니다. 준비되면 보내기를 누르세요.",
-      "addedToast": "채팅에 추가됨",
       "ask": "{product}에게 질문하기",
       "assistant": "@:{'brand.askAutobot'}",
       "buildFailed": "이 요청을 준비하지 못했습니다",

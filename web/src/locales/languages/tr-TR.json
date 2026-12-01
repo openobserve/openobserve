@@ -36482,7 +36482,6 @@
       "addedAnnounce": "Sohbete eklendi, {count} öğe | Sohbete eklendi, {count} öğe",
       "addedBehindCard": "Sohbete eklendi. Göndermek için bekleyen soruyu yanıtlayın.",
       "addedToDraft": "Mesajınıza eklendi. Hazır olduğunuzda Gönder'e basın.",
-      "addedToast": "Sohbete eklendi",
       "ask": "{product} ürününe sor",
       "assistant": "@:{'brand.askAutobot'}",
       "buildFailed": "Bu istek hazırlanamadı",

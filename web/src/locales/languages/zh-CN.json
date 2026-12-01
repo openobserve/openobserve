@@ -36482,7 +36482,6 @@
       "addedAnnounce": "已添加到对话，{count} 项 | 已添加到对话，{count} 项",
       "addedBehindCard": "已添加到对话。请回答待处理的问题后发送。",
       "addedToDraft": "已添加到您的消息。准备好后按发送。",
-      "addedToast": "已添加到对话",
       "ask": "向 {product} 提问",
       "assistant": "@:{'brand.askAutobot'}",
       "buildFailed": "无法准备此请求",

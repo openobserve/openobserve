@@ -36482,7 +36482,6 @@
       "addedAnnounce": "Added to chat, {count} item | Added to chat, {count} items",
       "addedBehindCard": "Added to chat. Answer the pending question to send.",
       "addedToDraft": "Added to your message. Press Send when ready.",
-      "addedToast": "Added to chat",
       "ask": "Ask {product}",
       "assistant": "@:{'brand.askAutobot'}",
       "buildFailed": "Couldn't prepare this request",

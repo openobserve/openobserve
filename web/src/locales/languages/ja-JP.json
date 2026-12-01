@@ -36482,7 +36482,6 @@
       "addedAnnounce": "チャットに追加しました（{count} 件） | チャットに追加しました（{count} 件）",
       "addedBehindCard": "チャットに追加しました。保留中の質問に回答すると送信されます。",
       "addedToDraft": "メッセージに追加しました。準備ができたら送信を押してください。",
-      "addedToast": "チャットに追加しました",
       "ask": "{product} に質問",
       "assistant": "@:{'brand.askAutobot'}",
       "buildFailed": "このリクエストを準備できませんでした",

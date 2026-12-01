@@ -36477,7 +36477,6 @@
       "addedAnnounce": "已加入對話，{count} 個項目 | 已加入對話，{count} 個項目",
       "addedBehindCard": "已加入對話。請回答待處理的問題以送出。",
       "addedToDraft": "已加入您的訊息。準備好後請按傳送。",
-      "addedToast": "已加入對話",
       "ask": "詢問 {product}",
       "assistant": "@:{'brand.askAutobot'}",
       "buildFailed": "無法準備此請求",
