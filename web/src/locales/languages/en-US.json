@@ -10913,7 +10913,7 @@
       "changedAt": "Changed {time}",
       "investigate": "Investigate",
       "investigateName": "Investigate {row}",
-      "investigateFallback": "Assistant credits are used up. Investigate opens {target}",
+      "investigateFallback": "@:{'brand.autobot'} credits are used up. Investigate opens {target}",
       "notSent": {
         "runCap": "Not sent: {n} chats running",
         "generic": "Not sent"
@@ -11710,7 +11710,24 @@
       "blipsWouldNotAlert": "Would not fire with the suggested hold",
       "checkInterval": "Check interval",
       "holdNow": "Hold for now",
-      "holdSuggested": "Suggested hold"
+      "holdSuggested": "Suggested hold",
+      "longEpisodes": "Longer firings, not removed",
+      "measuredClears": "Measured clears",
+      "undoneClears": "Clears undone within two checks",
+      "recoveryHoldNow": "Recovery hold now",
+      "recoveryHoldSuggested": "Suggested recovery hold",
+      "firingShare": "Share of time firing",
+      "span": "Span",
+      "firingsInSpan": "Firings in span",
+      "episodesInSpan": "Episodes in span",
+      "stretchStarted": "Current stretch began",
+      "longestEpisode": "Longest episode",
+      "stillFiring": "Still firing",
+      "lastResponse": "Last response",
+      "orgResponses": "Responses recorded in the org",
+      "noneRecorded": "None recorded",
+      "atLeastDuration": "At least {duration}",
+      "stillFiringFor": "Yes, for at least {duration}"
     },
     "errorClass": {
       "streamMissing": "Stream not found",
@@ -11759,7 +11776,10 @@
       "checkFieldNotFound": "Check the fields the query uses: evaluations recorded one as not found.",
       "checkQuerySyntax": "Check the alert's query: the search engine rejected it as not valid. The error does not say which part is wrong.",
       "reduceQueryTime": "The query keeps reaching its time limit. Each option makes it cheaper and costs some coverage:",
-      "reduceQueryMemory": "The query keeps running out of memory. Each option makes it cheaper and costs some coverage:"
+      "reduceQueryMemory": "The query keeps running out of memory. Each option makes it cheaper and costs some coverage:",
+      "addPendingPeriod": "Set a pending period, so the condition must hold that long before the alert fires.",
+      "addRecoveryHold": "Set Keep firing for, so a clear that the next check undoes does not end the firing.",
+      "reviewThreshold": "Review whether the threshold still marks a condition that needs a response. This card shows evidence only and suggests no value."
     },
     "resourceOption": {
       "window": "Shorter query window",
@@ -11783,7 +11803,12 @@
       "failureMayPredateWindow": "Failures were already happening when this window began, so the first failure may be earlier.",
       "editTimingOnly": "The latest edit is shown for timing only; it is not a confirmed cause.",
       "limitMayDiffer": "These evaluations stopped before this node's query time limit, so another limit may have applied; the options still help.",
-      "searchedWindow": "Searched only the last {window}; rarer matching rows are not ruled out."
+      "searchedWindow": "Searched only the last {window}; rarer matching rows are not ruled out.",
+      "attendedLowerBound": "Some responses could not be matched to one alert group, so the attended count is a minimum.",
+      "onScheduleEstimate": "Lengths are counted in checks on the alert's saved schedule; a missed check does not show.",
+      "durationUpperBound": "{count} short firing was paused by the alert's {cooldown} cooldown, so the suggested value follows the cooldown, not a measured firing length. | {count} short firings were paused by the alert's {cooldown} cooldown, so the suggested value follows the cooldown, not a measured firing length.",
+      "recoveryReportedLater": "With the hold, every recovery is reported up to {hold} later.",
+      "firingTimeLowerBound": "Firing time adds each episode's shortest possible length, so the share is a minimum."
     },
     "qualityReason": {
       "scanTruncated": "wider searches timed out",
@@ -11791,7 +11816,9 @@
       "errorClassesTimedOut": "error types were not read in time",
       "errorClassesFailed": "error types could not be read",
       "evaluationTimesUnread": "evaluation times were not read",
-      "scheduleUnreadable": "the alert's schedule could not be read"
+      "scheduleUnreadable": "the alert's schedule could not be read",
+      "transitionsTruncated": "not every state change was read",
+      "responsesTruncated": "not every response was read"
     },
     "headroom": {
       "title": "Alert calibration",
@@ -11846,7 +11873,12 @@
       "enrichmentTimeout": "Evidence read timed out",
       "other": "Another reason",
       "healthySilence": "Ran cleanly and never fired; quiet is not a problem by itself",
-      "definitionNotChecked": "Definition not checked"
+      "definitionNotChecked": "Definition not checked",
+      "insufficientShortEpisodes": "Too few short firings to suggest a pending period",
+      "insufficientShortClearGaps": "Too few short clears to suggest a recovery hold",
+      "candidateNotAboveCurrent": "The suggestion is not above the current setting, or removes no firing",
+      "silenceExceedsCap": "The cooldown pauses every firing past the longest suggested wait, so none counts as short",
+      "responseSignalUnusable": "Too few responses recorded in the org to read a missing one"
     },
     "notChecked": {
       "title": "Definition not checked",
@@ -11969,7 +12001,14 @@
       "proposedActions": "Proposed actions",
       "qualityReasons": "Reason: {reasons} | Reasons: {reasons}",
       "openAlert": "Open alert",
-      "advice": "What to check"
+      "advice": "What to check",
+      "declinedRequired": "{actual} of the {required} needed",
+      "declinedNotRead": "Not read; {required} needed",
+      "declinedCandidate": "Suggested {candidate}, now {current}",
+      "declinedCap": "Cooldown {silence}, limit {cap}",
+      "declinedHeld": "The alert already sets Keep firing for",
+      "routineHeading": "Counted, not listed",
+      "routineAlerts": "{count} alert | {count} alerts"
     },
     "dashboard": {
       "latestRunAgo": "Latest run {time}",
@@ -12036,6 +12075,11 @@
       "showingCappedUnread": "Showing {shown} findings: the search stopped at {count} records.",
       "countsPending": "Counts on the alerts you can access are not ready yet. Refresh shortly.",
       "countsPendingBadge": "Pending"
+    },
+    "noisePattern": {
+      "shortBlips": "Short blips",
+      "recoveryHold": "Recovery hold",
+      "sustainedNoResponse": "Sustained firing, no response"
     }
   },
   "alerts": {
@@ -13846,6 +13890,9 @@
       "stripIncomplete": "Last point may be incomplete",
       "stripIncompleteShort": "may be incomplete",
       "stripOpenData": "View data",
+      "stripViewLogs": "View logs",
+      "stripViewTraces": "View traces",
+      "stripViewMetrics": "View metrics",
       "pointAriaLabel": "Anomaly reading",
       "pointRange": "{start} – {end}",
       "pointRangeUtc": "{start} – {end} UTC",
@@ -18655,7 +18702,7 @@
       "pageEmpty": "Page {page} has no results"
     },
     "assistantSet": {
-      "label": "Set by assistant",
+      "label": "Set by @:{'brand.autobot'}",
       "name": "{field} was set by @:{'brand.autobot'}",
       "field": {
         "query": "Query",
@@ -36569,10 +36616,10 @@
         "title": "Your role can no longer use {product}. Your message wasn't sent."
       },
       "permission_denied_tool": {
-        "action": "Open assistant permissions",
-        "actionAdmin": "Open assistant permissions",
+        "action": "Open @:{'brand.autobot'} permissions",
+        "actionAdmin": "Open @:{'brand.autobot'} permissions",
         "actionMember": "Ask an admin",
-        "body": "Your organization's assistant policy blocks it.",
+        "body": "Your organization's @:{'brand.autobot'} policy blocks it.",
         "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
       },
       "persistence_failed": {
@@ -37096,7 +37143,7 @@
       "revert": "Revert",
       "revertAi": "Revert to the version from @:{'brand.autobot'}",
       "revertMine": "Revert to my original",
-      "revertName": "Revert assistant's change",
+      "revertName": "Revert the change by @:{'brand.autobot'}",
       "short": "AI",
       "shortName": "AI, {label}",
       "written": "Written by {product}"
@@ -37196,7 +37243,7 @@
         "changeLevel": "Change level",
         "managePaidUsage": "Manage paid usage",
         "openIamRoles": "Open IAM roles",
-        "openSettings": "Open assistant settings",
+        "openSettings": "Open @:{'brand.autobot'} settings",
         "reloadChat": "Reload chat",
         "sendAgain": "Send again",
         "signIn": "Sign in",
@@ -37635,7 +37682,7 @@
       "refresh": "Refresh",
       "reload": "Reload",
       "resetWidth": "Reset width",
-      "resizeHandle": "Resize assistant",
+      "resizeHandle": "Resize @:{'brand.autobot'}",
       "resizeHandleValue": "{width} rem",
       "sheetExpand": "Show more",
       "sheetPeek": "Show less",

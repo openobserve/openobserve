@@ -2360,7 +2360,7 @@ mod tests {
                 .clone()
         };
         let ai = by_key("ai");
-        assert_eq!(ai["display_name"], "O2 Assistant");
+        assert_eq!(ai["display_name"], "Autobot");
         assert_eq!(ai["group"], "assistant");
         assert!(ai["description"].as_str().is_some_and(|d| !d.is_empty()));
         for (key, label) in [
