@@ -325,6 +325,11 @@ pub async fn arm_escalation(org: &str, response_id: &str, at: i64, data: &str) -
     CLIENT.arm_escalation(org, response_id, at, data).await
 }
 
+/// Checkpoints a claimed job without changing its lease or retry state.
+pub async fn write_claim_data(current: &Trigger, data: &str) -> Result<bool> {
+    write_escalation_tick_data(current, data, None).await
+}
+
 /// A tick can merge data only over the row version it read.
 pub async fn write_escalation_tick_data(
     current: &Trigger,

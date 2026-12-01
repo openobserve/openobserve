@@ -588,6 +588,7 @@ impl MemberVerdict {
 pub enum InferredBy {
     Ai,
     AlertHistory,
+    Person,
     ServiceGraph,
     Workload,
 }
@@ -597,6 +598,7 @@ impl InferredBy {
         match self {
             Self::Ai => "ai",
             Self::AlertHistory => "alert_history",
+            Self::Person => "person",
             Self::ServiceGraph => "service_graph",
             Self::Workload => "workload",
         }
@@ -606,6 +608,7 @@ impl InferredBy {
         match s {
             "ai" => Some(Self::Ai),
             "alert_history" => Some(Self::AlertHistory),
+            "person" => Some(Self::Person),
             "service_graph" => Some(Self::ServiceGraph),
             "workload" => Some(Self::Workload),
             _ => None,
@@ -620,6 +623,8 @@ pub struct SplitNote {
     pub alert_name: String,
     pub inferred_by: InferredBy,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<String>,
 }
 
 /// A composite alert's light summary, for the incident's live-definition list.
@@ -1413,6 +1418,22 @@ pub enum IncidentEventType {
         alert_name: String,
         inferred_by: InferredBy,
         reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        actor: Option<String>,
+    },
+
+    Merged {
+        source: String,
+        target: String,
+        actor: String,
+        transition_id: String,
+    },
+
+    Unmerged {
+        source: String,
+        target: String,
+        actor: String,
+        transition_id: String,
     },
 
     Declared {
@@ -1594,6 +1615,8 @@ impl IncidentEventType {
         "CauseTheoryChanged",
         "AnalysisSkipped",
         "SplitFrom",
+        "Merged",
+        "Unmerged",
         "Declared",
         "ContextAttached",
         "FixApplied",
@@ -1694,6 +1717,7 @@ impl IncidentEvent {
             alert_name: split.alert_name.clone(),
             inferred_by: split.inferred_by,
             reason: split.reason.clone(),
+            actor: split.actor.clone(),
         })
     }
 
@@ -2763,6 +2787,19 @@ mod tests {
                 alert_name: "n".into(),
                 inferred_by: InferredBy::Ai,
                 reason: "r".into(),
+                actor: None,
+            },
+            IncidentEventType::Merged {
+                source: "source".into(),
+                target: "target".into(),
+                actor: "actor".into(),
+                transition_id: "transition".into(),
+            },
+            IncidentEventType::Unmerged {
+                source: "source".into(),
+                target: "target".into(),
+                actor: "actor".into(),
+                transition_id: "transition".into(),
             },
         ];
 

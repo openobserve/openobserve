@@ -1902,6 +1902,7 @@ fn service_route_table() -> Router {
         // Alerts - incidents must be before alerts to avoid route conflicts
         .route("/v2/{org_id}/alerts/incidents", get(alerts::incidents::list_incidents).post(alerts::incidents::create_incident))
         .route("/v2/{org_id}/alerts/incidents/stats", get(alerts::incidents::get_incident_stats))
+        .route("/v2/{org_id}/alerts/incidents/insights", get(alerts::incident_insights::get))
         .route("/v2/{org_id}/alerts/incidents/reviews", get(alerts::incident_reviews::list))
         .route("/v2/{org_id}/alerts/incidents/action_items", get(alerts::incident_action_items::list))
         .route("/v2/{org_id}/alerts/incidents/action_items/{aid}/accept", post(alerts::incident_action_items::accept))
@@ -1919,6 +1920,9 @@ fn service_route_table() -> Router {
         .route("/v2/{org_id}/alerts/incidents/{incident_id}", get(alerts::incidents::get_incident))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/archive", post(alerts::incident_archive::archive))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/restore", post(alerts::incident_archive::restore))
+        .route("/v2/{org_id}/alerts/incidents/{incident_id}/merge", post(alerts::incident_moves::merge))
+        .route("/v2/{org_id}/alerts/incidents/{incident_id}/unmerge", post(alerts::incident_moves::unmerge))
+        .route("/v2/{org_id}/alerts/incidents/{incident_id}/split", post(alerts::incident_moves::split))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/links", get(alerts::incident_links::get).post(alerts::incident_links::post))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/links/{link_id}", patch(alerts::incident_links::patch))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/page_team", post(alerts::incident_page_team::page))

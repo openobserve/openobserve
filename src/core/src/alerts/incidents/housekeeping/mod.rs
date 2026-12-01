@@ -17,6 +17,8 @@ pub(crate) mod ai_retry;
 mod brief_snapshot;
 pub(super) mod delivery;
 pub(super) mod notify;
+#[cfg(feature = "enterprise")]
+mod notify_move;
 pub(super) mod recovery_resync;
 mod similarity;
 mod tombstone_purge;
@@ -62,6 +64,10 @@ pub(crate) async fn handle(trigger: &Trigger) -> anyhow::Result<()> {
         }
         HousekeepingKind::FingerprintBackfill(org) => {
             return similarity::handle_backfill(trigger, org).await;
+        }
+        #[cfg(feature = "enterprise")]
+        HousekeepingKind::Notify(target, transition) if notify_move::is_move(&trigger.data) => {
+            return notify_move::handle(trigger, &format!("{target}:{transition}")).await;
         }
         _ => {}
     }

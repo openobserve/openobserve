@@ -99,10 +99,10 @@ mod tests {
             let mut context = RcaContext::new(SubjectType::Incident, "incident", "org");
             context.previous_analysis = Some("previous report".into());
             context.past_causes = vec!["past cause".into()];
-            context.similar_causes = vec!["reviewed cause".into()];
             context.history_reads_allowed = allowed;
             let mut json = serde_json::to_value(context).unwrap();
             json["is_reanalysis"] = Value::Bool(true);
+            json["similar_causes"] = serde_json::json!(["reviewed cause"]);
             enrich_context(&mut json, &rca_capabilities("org"));
             for key in [
                 "previous_analysis",

@@ -19,6 +19,7 @@
 
 mod archive;
 mod guarded_close;
+mod moves;
 mod ownership;
 pub mod relapse_repage;
 mod v2_fields;
@@ -53,6 +54,10 @@ pub use self::{
     guarded_close::{
         CloseCaller, GuardedClose, KeptReason, SYSTEM_RESOLVER, has_open_firing, resolve_guarded,
         resolve_guarded_in,
+    },
+    moves::{
+        MoveError, lock_move_transition, merge_incidents, record_incident_recovery,
+        recover_unmerged_firings, split_members, unmerge_incident,
     },
     ownership::{
         LeadAck, OwnershipRequest, OwnershipResult, assign_lead, assign_lead_for_notify,
@@ -744,6 +749,19 @@ pub enum RemovalRefused {
     NotAMember,
     LastAlert,
     Resolved,
+}
+
+#[derive(Clone, Copy)]
+enum FiringMove<'a> {
+    Model {
+        id: Option<&'a str>,
+        muted_by: Option<&'a str>,
+        split: &'a config::meta::alerts::incidents::SplitNote,
+    },
+    Person {
+        actor: &'a str,
+        title: Option<&'a str>,
+    },
 }
 
 /// Builds the pair a move out stores from the opener the move reads under its lock.
@@ -2942,23 +2960,14 @@ pub async fn resolve_firings_fired_by(
     fired_by: Option<i64>,
     resolved_at: i64,
 ) -> Result<u64, errors::Error> {
-    let client = get_orm_client_rw().await;
-    let mut update = alert_incident_alerts::Entity::update_many()
-        .col_expr(
-            alert_incident_alerts::Column::ResolvedAt,
-            Expr::value(Some(resolved_at)),
-        )
-        .filter(alert_incident_alerts::Column::IncidentId.eq(incident_id))
-        .filter(alert_incident_alerts::Column::AlertId.eq(alert_id))
-        .filter(alert_incident_alerts::Column::ResolvedAt.is_null());
-    if let Some(fired_by) = fired_by {
-        update = update.filter(alert_incident_alerts::Column::AlertFiredAt.lte(fired_by));
-    }
-    let res = update
-        .exec(client)
-        .await
-        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
-    Ok(res.rows_affected)
+    resolve_firings_fired_by_with(
+        get_orm_client_rw().await,
+        incident_id,
+        alert_id,
+        fired_by,
+        resolved_at,
+    )
+    .await
 }
 
 /// Get alerts for an incident
@@ -3621,89 +3630,7 @@ pub async fn merge_cases_with<C: TransactionTrait>(
     severity: Option<&str>,
     resolved_by: &str,
 ) -> Result<Vec<String>, errors::Error> {
-    let db_err = |e: sea_orm::DbErr| Error::DbError(DbError::SeaORMError(e.to_string()));
-    let missing = || Error::DbError(DbError::SeaORMError("Incident not found".to_string()));
-    let txn = conn.begin().await.map_err(db_err)?;
-    let ids = std::iter::once(target).chain(sources.iter().map(String::as_str));
-    let mut rows = lock_case_endpoints(&txn, org_id, ids).await?;
-    let into = rows.get(target).cloned().ok_or_else(missing)?;
-    ArchivedIncident::check(&into)?;
-    if into.status == "resolved" {
-        return Err(Error::DbError(DbError::SeaORMError(
-            "Reopen the target case before merging into it".to_string(),
-        )));
-    }
-    let now = chrono::Utc::now().timestamp_micros();
-    let (mut first, mut last) = (into.first_alert_at, into.last_alert_at);
-    let mut historical = into.historical;
-    let mut count = into.alert_count;
-    let mut closed = Vec::new();
-    for source in sources {
-        let from = rows.remove(source).ok_or_else(missing)?;
-        ArchivedIncident::check(&from)?;
-        let firings = alert_incident_alerts::Entity::find()
-            .filter(alert_incident_alerts::Column::IncidentId.eq(source.as_str()))
-            .all(&txn)
-            .await
-            .map_err(db_err)?;
-        let mut moved = 0;
-        for firing in firings {
-            let exists = alert_incident_alerts::Entity::find_by_id((
-                target.to_string(),
-                firing.alert_id.clone(),
-                firing.alert_fired_at,
-            ))
-            .one(&txn)
-            .await
-            .map_err(db_err)?
-            .is_some();
-            if !exists {
-                alert_incident_alerts::ActiveModel {
-                    incident_id: Set(target.to_string()),
-                    ..firing.clone().into()
-                }
-                .insert(&txn)
-                .await
-                .map_err(db_err)?;
-                moved += 1;
-            }
-        }
-        // One firing split over several entity cases shares one link, yet each case counted it.
-        count += moved.max(from.alert_count);
-        alert_incident_alerts::Entity::delete_many()
-            .filter(alert_incident_alerts::Column::IncidentId.eq(source.as_str()))
-            .exec(&txn)
-            .await
-            .map_err(db_err)?;
-        first = first.min(from.first_alert_at);
-        last = last.max(from.last_alert_at);
-        historical = historical && from.historical;
-        let was_open = from.status != "resolved";
-        let mut emptied: alert_incidents::ActiveModel = from.into();
-        emptied.alert_count = Set(0);
-        emptied.updated_at = Set(now);
-        if was_open {
-            emptied.status = Set("resolved".to_string());
-            emptied.resolved_at = Set(Some(now));
-            emptied.resolved_by = Set(Some(resolved_by.to_string()));
-            emptied.muted_by_downtime_id = Set(None);
-            closed.push(source.clone());
-        }
-        let emptied = emptied.update(&txn).await.map_err(db_err)?;
-        rows.insert(emptied.id.clone(), emptied);
-    }
-    let mut active: alert_incidents::ActiveModel = into.into();
-    active.alert_count = Set(count);
-    active.first_alert_at = Set(first);
-    active.last_alert_at = Set(last);
-    active.historical = Set(historical);
-    if let Some(severity) = severity {
-        active.severity = Set(severity.to_string());
-    }
-    active.updated_at = Set(now);
-    active.update(&txn).await.map_err(db_err)?;
-    txn.commit().await.map_err(db_err)?;
-    Ok(closed)
+    moves::merge_cases_with(conn, org_id, target, sources, severity, resolved_by).await
 }
 
 /// Get topology context from incident with proper deserialization
@@ -4132,7 +4059,17 @@ pub async fn remove_member(
     } else {
         None
     };
-    let moved_to = move_firings(&txn, &incident, &removed, (moved_to, muted_by), split).await?;
+    let moved_to = move_firings(
+        &txn,
+        &incident,
+        &removed,
+        FiringMove::Model {
+            id: moved_to,
+            muted_by,
+            split,
+        },
+    )
+    .await?;
     // The original incident keeps nothing of the moved alert, its firing entries included.
     super::incident_events::forget_alert_in(&txn, org_id, incident_id, alert_id)
         .await
@@ -4180,16 +4117,12 @@ pub async fn remove_member(
     }))
 }
 
-/// Opens the moved alert's own incident, as `id` when another region named it, resolved when no
-/// firing is open, and moves its firings and recovery episode there.
 async fn move_firings(
-    txn: &sea_orm::DatabaseTransaction,
+    txn: &DatabaseTransaction,
     from: &alert_incidents::Model,
     firings: &[alert_incident_alerts::Model],
-    (id, muted_by): (Option<&str>, Option<&str>),
-    split: &config::meta::alerts::incidents::SplitNote,
-) -> Result<String, errors::Error> {
-    use config::meta::alerts::incidents::KeyType;
+    mode: FiringMove<'_>,
+) -> Result<String, Error> {
     let first = firings.iter().map(|l| l.alert_fired_at).min().unwrap_or(0);
     let Some(latest) = firings.iter().max_by_key(|l| l.alert_fired_at) else {
         return Err(Error::Message("no firings to move".to_string()));
@@ -4206,42 +4139,77 @@ async fn move_firings(
         None,
         None,
     );
-    if let Some(id) = id {
-        row.id = Set(id.to_string());
-    }
     row.alert_count = Set(firings.len() as i32);
-    if latest.resolved_at.is_some() {
-        row.status = Set("resolved".to_string());
-        row.resolved_at = Set(firings.iter().filter_map(|l| l.resolved_at).max());
-    } else {
-        row.muted_by_downtime_id = Set(muted_by.map(str::to_string));
+    match mode {
+        FiringMove::Model { id, muted_by, .. } => {
+            if let Some(id) = id {
+                row.id = Set(id.to_string());
+            }
+            if latest.resolved_at.is_some() {
+                row.status = Set("resolved".to_string());
+                row.resolved_at = Set(firings.iter().filter_map(|l| l.resolved_at).max());
+            } else {
+                row.muted_by_downtime_id = Set(muted_by.map(str::to_string));
+            }
+        }
+        FiringMove::Person { title, .. } => {
+            row.owner_team_id = Set(from.owner_team_id.clone());
+            if let Some(title) = title {
+                row.title = Set(Some(title.to_owned()));
+            }
+        }
     }
     let opened = insert_numbered_in(txn, row).await?;
-    let event = config::meta::alerts::incidents::IncidentEvent::split_from(
-        split,
-        &from.id,
-        from.title.clone(),
-    );
-    super::incident_events::append_in(txn, &from.org_id, &opened.id, event).await?;
+    let mut alerts = HashSet::new();
+    for firing in firings {
+        if !alerts.insert(firing.alert_id.as_str()) {
+            continue;
+        }
+        let note = match mode {
+            FiringMove::Model { split, .. } => Cow::Borrowed(split),
+            FiringMove::Person { actor, .. } => {
+                use config::meta::alerts::incidents::{InferredBy, SplitNote};
+                Cow::Owned(SplitNote {
+                    alert_id: firing.alert_id.clone(),
+                    alert_name: firing.alert_name.clone(),
+                    inferred_by: InferredBy::Person,
+                    reason: "Split by a responder".to_string(),
+                    actor: Some(actor.to_owned()),
+                })
+            }
+        };
+        let event = IncidentEvent::split_from(&note, &from.id, from.title.clone());
+        super::incident_events::append_in(txn, &from.org_id, &opened.id, event).await?;
+    }
     alert_incident_alerts::Entity::update_many()
         .col_expr(
             alert_incident_alerts::Column::IncidentId,
             Expr::value(opened.id.clone()),
         )
         .filter(alert_incident_alerts::Column::IncidentId.eq(&from.id))
-        .filter(alert_incident_alerts::Column::AlertId.eq(&latest.alert_id))
+        .filter(alert_incident_alerts::Column::AlertId.is_in(alerts.iter().copied()))
         .exec(txn)
         .await?;
-    alert_states::Entity::update_many()
-        .col_expr(
-            alert_states::Column::EpisodeIncidentId,
-            Expr::value(opened.id.clone()),
-        )
-        .filter(alert_states::Column::AlertId.eq(&latest.alert_id))
-        .filter(alert_states::Column::EpisodeIncidentId.eq(&from.id))
-        .exec(txn)
-        .await?;
+    move_alert_episodes(txn, &from.id, &opened.id, alerts).await?;
     Ok(opened.id)
+}
+
+async fn move_alert_episodes(
+    txn: &DatabaseTransaction,
+    from: &str,
+    to: &str,
+    alerts: HashSet<&str>,
+) -> Result<(), sea_orm::DbErr> {
+    if alerts.is_empty() {
+        return Ok(());
+    }
+    alert_states::Entity::update_many()
+        .col_expr(alert_states::Column::EpisodeIncidentId, Expr::value(to))
+        .filter(alert_states::Column::AlertId.is_in(alerts))
+        .filter(alert_states::Column::EpisodeIncidentId.eq(from))
+        .exec(txn)
+        .await?;
+    Ok(())
 }
 
 async fn lock_case_for_attachment(
@@ -5215,7 +5183,9 @@ async fn reopen_with(
 fn reopen_for_retry(events: Vec<IncidentEvent>, actor: &str) -> Option<IncidentEvent> {
     for event in events.into_iter().rev() {
         match &event.event_type {
-            IncidentEventType::Resolved { .. } => return None,
+            IncidentEventType::Resolved { .. }
+            | IncidentEventType::Merged { .. }
+            | IncidentEventType::Unmerged { .. } => return None,
             IncidentEventType::Reopened {
                 user_id,
                 transition_id,
@@ -5424,6 +5394,25 @@ async fn find_open_incident_containing_alert_with<C: ConnectionTrait>(
         .one(client)
         .await
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
+}
+
+async fn resolve_firings_fired_by_with<C: ConnectionTrait>(
+    conn: &C,
+    incident_id: &str,
+    alert_id: &str,
+    fired_by: Option<i64>,
+    resolved_at: i64,
+) -> Result<u64, errors::Error> {
+    use alert_incident_alerts::{Column as Col, Entity};
+    let mut update = Entity::update_many()
+        .col_expr(Col::ResolvedAt, Expr::value(Some(resolved_at)))
+        .filter(Col::IncidentId.eq(incident_id))
+        .filter(Col::AlertId.eq(alert_id))
+        .filter(Col::ResolvedAt.is_null());
+    if let Some(fired_by) = fired_by {
+        update = update.filter(Col::AlertFiredAt.lte(fired_by));
+    }
+    Ok(update.exec(conn).await?.rows_affected)
 }
 
 async fn open_incidents_firing_with<C: ConnectionTrait>(
