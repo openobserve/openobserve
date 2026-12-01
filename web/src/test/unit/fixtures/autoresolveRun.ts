@@ -72,6 +72,7 @@ export function autoresolveRun(overrides: Partial<AutoResolveRun> = {}): AutoRes
     created_at_us: RCA_T0,
     ended_at_us: null,
     cant_fix: false,
+    plans_refused: false,
     no_longer_needed: false,
     changed_since_plan: [],
     approval_deadline_us: RCA_T0 + sec(1800),

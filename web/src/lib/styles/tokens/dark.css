@@ -465,6 +465,10 @@
   --color-checkbox-checked-fg: var(--color-button-primary-foreground);
   --color-checkbox-disabled-bg: var(--color-surface-subtle);
   --color-checkbox-disabled-border: var(--color-border-default);
+  /* A dimmed primary fill reads as enabled on the dark canvas, so a locked tick goes neutral. */
+  --color-checkbox-checked-disabled-bg: var(--color-surface-subtle);
+  --color-checkbox-checked-disabled-border: var(--color-border-strong);
+  --color-checkbox-checked-disabled-fg: var(--color-text-secondary);
 
   /* Radio (ORadio) */
   --color-radio-bg: var(--color-surface-panel);

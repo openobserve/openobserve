@@ -303,6 +303,25 @@ const useManagementRoutes = () => {
           component: () => import("@/components/settings/License.vue"),
           beforeEnter: withFeatureGate("license", routeGuard),
         },
+        {
+          path: "secrets",
+          name: "secrets",
+          component: () => import("@/views/Secrets/SecretsPage.vue"),
+          meta: {
+            keepAlive: true,
+            titleKey: "secrets.title",
+          },
+          beforeEnter: withFeatureGate("secrets", routeGuard),
+        },
+        {
+          path: "secret_store_status",
+          name: "secretStoreStatus",
+          component: () => import("@/views/Secrets/SecretStoreStatusPage.vue"),
+          meta: {
+            titleKey: "secrets.rootStatus.title",
+          },
+          beforeEnter: withFeatureGate("secrets", routeGuard),
+        },
       ],
     );
   }

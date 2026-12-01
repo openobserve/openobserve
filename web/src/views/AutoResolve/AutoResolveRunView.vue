@@ -136,6 +136,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :error="outcomeCardError"
             :hide-explanation="!!missingConnection"
             :cant-fix="shownState === 'cant_fix'"
+            :plans-refused="run.plans_refused"
+            :cause="run.plan?.cause ?? null"
             :not-needed="shownState === 'not_needed'"
           />
           <AutoResolveVerdictCheck
@@ -1013,7 +1015,9 @@ const planEntry = (plan: AutoResolvePlanRevision): TimelineEntry => {
     key: `plan-${plan.revision}`,
     kind: "plan",
     at: plan.planned_at_us,
-    title: t("autoresolve.run.timeline.planned"),
+    title: options.length
+      ? t("autoresolve.run.timeline.planned")
+      : t("autoresolve.run.timeline.plannedNoOption"),
     time: raw(evidenceTime(plan.planned_at_us)),
     details,
     variant: "primary",
