@@ -2575,35 +2575,7 @@ fn service_route_table() -> Router {
             .route("/{org_id}/ratelimit/role_list", get(ratelimit::list_role_ratelimit))
             .route("/{org_id}/ratelimit/update", put(ratelimit::update_ratelimit))
 
-            // AI
-            .route("/{org_id}/ai/toolsets", get(ai::toolsets::list).post(ai::toolsets::create))
-            .route("/{org_id}/ai/toolsets/_discover", post(ai::toolsets::discover))
-            .route("/{org_id}/ai/toolsets/_resync", post(ai::toolsets::resync))
-            .route("/{org_id}/ai/toolsets/prebuilt", get(ai::toolsets::prebuilt))
-            .route("/{org_id}/ai/toolsets/_list", get(ai::toolsets::list_for_agent))
-            .route("/{org_id}/ai/toolsets/{id}", get(ai::toolsets::get).put(ai::toolsets::update).patch(ai::toolsets::patch).delete(ai::toolsets::delete))
-            .route("/{org_id}/ai/toolsets/{id}/test", post(ai::toolsets::test))
-            .route("/{org_id}/ai/toolsets/{id}/memory", get(ai::memory::get_toolset_memory).put(ai::memory::update_toolset_memory))
-            .route("/{org_id}/ai/toolsets/{id}/memory/revisions", get(ai::memory::list_toolset_memory_revisions))
-            .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}", get(ai::memory::get_toolset_memory_revision))
-            .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/accept", post(ai::memory::accept_toolset_memory_revision))
-            .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/discard", post(ai::memory::discard_toolset_memory_revision))
-            .route("/{org_id}/ai/toolsets/{id}/memory/revert", post(ai::memory::revert_toolset_memory))
-            .route("/{org_id}/ai/memory/org", get(ai::memory::get_org_memory).put(ai::memory::update_org_memory))
-            .route("/{org_id}/ai/memory/org/revisions", get(ai::memory::list_org_memory_revisions))
-            .route("/{org_id}/ai/memory/org/revisions/{id}", get(ai::memory::get_org_memory_revision))
-            .route("/{org_id}/ai/memory/org/revisions/{id}/accept", post(ai::memory::accept_org_memory_revision))
-            .route("/{org_id}/ai/memory/org/revisions/{id}/discard", post(ai::memory::discard_org_memory_revision))
-            .route("/{org_id}/ai/memory/org/revert", post(ai::memory::revert_org_memory))
-            .route("/{org_id}/ai/memory/_resync", post(ai::memory::resync_memory))
-            .route("/{org_id}/ai/memory/pending", get(ai::memory::list_pending_memory_edits))
-            .route("/{org_id}/ai/memory/pending/accept", post(ai::memory::accept_pending_memory_edits))
-            .route("/{org_id}/ai/memory/pending/discard", post(ai::memory::discard_pending_memory_edits))
-            .route("/{org_id}/ai/memory/me", get(ai::memory::get_my_memory).put(ai::memory::update_my_memory).delete(ai::memory::delete_my_memory))
-            .route("/{org_id}/ai/memory/me/revisions", get(ai::memory::list_my_memory_revisions))
-            .route("/{org_id}/ai/memory/me/revisions/{id}", get(ai::memory::get_my_memory_revision))
-            .route("/{org_id}/ai/memory/me/revert", post(ai::memory::revert_my_memory))
-            .route("/v2/{org_id}/ai/memory/agent_edits", post(ai::memory::agent_edits))
+            .merge(ai_routes())
 
             // RE patterns
             .route("/{org_id}/re_patterns", get(re_pattern::list).post(re_pattern::save))
@@ -3044,6 +3016,41 @@ fn with_service_layers(router: Router) -> Router {
                 response
             }
         }))
+}
+
+/// The assistant's toolset and memory routes.
+#[cfg(feature = "enterprise")]
+#[rustfmt::skip]
+fn ai_routes() -> Router {
+    Router::new()
+        .route("/{org_id}/ai/toolsets", get(ai::toolsets::list).post(ai::toolsets::create))
+        .route("/{org_id}/ai/toolsets/_discover", post(ai::toolsets::discover))
+        .route("/{org_id}/ai/toolsets/_resync", post(ai::toolsets::resync))
+        .route("/{org_id}/ai/toolsets/prebuilt", get(ai::toolsets::prebuilt))
+        .route("/{org_id}/ai/toolsets/_list", get(ai::toolsets::list_for_agent))
+        .route("/{org_id}/ai/toolsets/{id}", get(ai::toolsets::get).put(ai::toolsets::update).patch(ai::toolsets::patch).delete(ai::toolsets::delete))
+        .route("/{org_id}/ai/toolsets/{id}/test", post(ai::toolsets::test))
+        .route("/{org_id}/ai/toolsets/{id}/memory", get(ai::memory::get_toolset_memory).put(ai::memory::update_toolset_memory))
+        .route("/{org_id}/ai/toolsets/{id}/memory/revisions", get(ai::memory::list_toolset_memory_revisions))
+        .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}", get(ai::memory::get_toolset_memory_revision))
+        .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/accept", post(ai::memory::accept_toolset_memory_revision))
+        .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/discard", post(ai::memory::discard_toolset_memory_revision))
+        .route("/{org_id}/ai/toolsets/{id}/memory/revert", post(ai::memory::revert_toolset_memory))
+        .route("/{org_id}/ai/memory/org", get(ai::memory::get_org_memory).put(ai::memory::update_org_memory))
+        .route("/{org_id}/ai/memory/org/revisions", get(ai::memory::list_org_memory_revisions))
+        .route("/{org_id}/ai/memory/org/revisions/{id}", get(ai::memory::get_org_memory_revision))
+        .route("/{org_id}/ai/memory/org/revisions/{id}/accept", post(ai::memory::accept_org_memory_revision))
+        .route("/{org_id}/ai/memory/org/revisions/{id}/discard", post(ai::memory::discard_org_memory_revision))
+        .route("/{org_id}/ai/memory/org/revert", post(ai::memory::revert_org_memory))
+        .route("/{org_id}/ai/memory/_resync", post(ai::memory::resync_memory))
+        .route("/{org_id}/ai/memory/pending", get(ai::memory::list_pending_memory_edits))
+        .route("/{org_id}/ai/memory/pending/accept", post(ai::memory::accept_pending_memory_edits))
+        .route("/{org_id}/ai/memory/pending/discard", post(ai::memory::discard_pending_memory_edits))
+        .route("/{org_id}/ai/memory/me", get(ai::memory::get_my_memory).put(ai::memory::update_my_memory).delete(ai::memory::delete_my_memory))
+        .route("/{org_id}/ai/memory/me/revisions", get(ai::memory::list_my_memory_revisions))
+        .route("/{org_id}/ai/memory/me/revisions/{id}", get(ai::memory::get_my_memory_revision))
+        .route("/{org_id}/ai/memory/me/revert", post(ai::memory::revert_my_memory))
+        .route("/v2/{org_id}/ai/memory/agent_edits", post(ai::memory::agent_edits))
 }
 
 /// Registered in both builds so OSS answers the handlers' 403 enterprise-only stub, not a 404.

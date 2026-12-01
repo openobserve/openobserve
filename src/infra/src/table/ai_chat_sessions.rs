@@ -3034,7 +3034,7 @@ mod tests {
             insert_branch_with(&db, &branch, 2).await.unwrap();
             c.step(&db, 1, "a branch").await;
             assert_eq!(
-                mark_all_deleted_with(&db, ORG, ALICE, 3)
+                mark_all_deleted_with(&db, ORG, ALICE, &[], 3)
                     .await
                     .unwrap()
                     .len(),
@@ -3042,7 +3042,7 @@ mod tests {
             );
             c.step(&db, 1, "clear all").await;
             assert!(
-                mark_all_deleted_with(&db, ORG, ALICE, 4)
+                mark_all_deleted_with(&db, ORG, ALICE, &[], 4)
                     .await
                     .unwrap()
                     .is_empty()
@@ -3145,10 +3145,12 @@ mod tests {
             chat(&db, "a1", ALICE, 1).await;
             chat(&db, "a2", ALICE, 1).await;
             let winner = db.begin().await.unwrap();
-            let won = mark_all_deleted_with(&winner, ORG, ALICE, 2).await.unwrap();
+            let won = mark_all_deleted_with(&winner, ORG, ALICE, &[], 2)
+                .await
+                .unwrap();
             assert_eq!(won.len(), 2);
             let before = version(&db, ALICE).await;
-            let (lost, ()) = tokio::join!(mark_all_deleted_with(&db, ORG, ALICE, 3), async {
+            let (lost, ()) = tokio::join!(mark_all_deleted_with(&db, ORG, ALICE, &[], 3), async {
                 until_a_writer_waits(&db).await;
                 winner.commit().await.unwrap();
             });
