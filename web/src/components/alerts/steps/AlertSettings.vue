@@ -134,6 +134,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :destinations="destinations"
             :workflows="workflows"
             :destination-options="formattedDestinations"
+            :hints="destinationHints"
             :error="destinationsError"
             :notifies-nobody="notifiesNobody"
             :oncall-team="formData?.oncall_team"
@@ -306,6 +307,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :destinations="destinations"
             :workflows="workflows"
             :destination-options="formattedDestinations"
+            :hints="destinationHints"
             :error="destinationsError"
             :notifies-nobody="notifiesNobody"
             :oncall-team="formData?.oncall_team"
@@ -491,6 +493,7 @@ import { renderTemplate, segmentClass } from "@/composables/alerts/useTemplatePr
 import { FORM_CONTEXT_KEY } from "@/lib/forms/Form/OForm.types";
 import { firstFieldError } from "@/lib/forms/Form/fieldError";
 import { convertMinutesToCron, getCronIntervalDifferenceInSeconds } from "@/utils/zincutils";
+import type { DestinationHints } from "@/composables/alerts/useDestinationDiscovery";
 
 export default defineComponent({
   name: "Step3AlertConditions",
@@ -546,6 +549,11 @@ export default defineComponent({
     destinationObjects: {
       type: Array as PropType<any[]>,
       default: () => [],
+    },
+    // Suggested destinations and each one's type and usage, for the firing picker only.
+    destinationHints: {
+      type: Object as PropType<DestinationHints>,
+      default: undefined,
     },
     // Empty = the recovery follows the firing's destinations.
     recoveryDestinations: {

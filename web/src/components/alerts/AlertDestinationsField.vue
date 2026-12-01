@@ -49,6 +49,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         "
         :locked-workflow-names="lockedTargetNames"
         :placeholder="placeholder"
+        :hints="hints"
         :error="!!error"
         @update:destinations="emit('update:destinations', $event)"
         @update:workflows="emit('update:workflows', $event)"
@@ -105,6 +106,7 @@ import { workflowsQuery } from "@/services/workflows.queries";
 import { queryClient } from "@/composables/query/queryClient";
 import { useLockedAffordance } from "@/composables/useLockedAffordance";
 import { useLicenseLock } from "@/composables/useFeatureLock";
+import type { DestinationHints } from "@/composables/alerts/useDestinationDiscovery";
 
 type RawOption = string | { label: I18nText; value: string };
 
@@ -135,6 +137,8 @@ const props = withDefaults(
      *  checks): the Workflows group and its fetch are skipped even on
      *  enterprise, so the picker cannot offer options that would not save. */
     supportsWorkflows?: boolean;
+    /** Opt-in two-line picker rows with a Suggested group. */
+    hints?: DestinationHints;
   }>(),
   { supportsWorkflows: true, notifiesNobody: false, showStatus: false, targetRequired: false },
 );

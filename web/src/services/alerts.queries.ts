@@ -83,7 +83,7 @@ export const alertsByTagsQuery = (org: string, tags: string[]) =>
  * across the alert, destination and template pages instead of re-downloading
  * the org's full alert list per page.
  */
-export const alertDependenciesQuery = (org: string) =>
+export const alertDependenciesQuery = (org: string, options?: { silentForbidden?: boolean }) =>
   queryOptions({
     queryKey: alertKeys.dependencies(org),
     queryFn: async (): Promise<any[]> => {
@@ -98,6 +98,7 @@ export const alertDependenciesQuery = (org: string) =>
         undefined,
         undefined,
         true,
+        options,
       );
       return res.data?.list ?? res.data ?? [];
     },

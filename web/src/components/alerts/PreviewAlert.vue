@@ -1442,7 +1442,7 @@ const verdictSegments = computed(() => {
   const sep = () => (out.length ? " · " : "");
   if (v.key) out.push({ text: v.key, strong: true });
   if (v.keyRest) out.push({ text: ` ${v.keyRest}`, strong: false });
-  if (v.key && rangeMinutes.value)
+  if (v.key && rangeMinutes.value && evaluationStatus.value?.facts?.kind !== "groups")
     out.push({ text: ` in ${rangeWords(rangeMinutes.value, t)}`, strong: false });
   for (const part of v.rest) out.push({ text: `${sep()}${part}`, strong: false });
   return out;

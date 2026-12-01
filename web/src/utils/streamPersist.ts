@@ -187,3 +187,28 @@ export function saveAlertStreamPick(
     // Storage can be full or disabled; the picker then just has no pick-based suggestions.
   }
 }
+
+const alertDestinationPicksKey = (orgId: string) => `oo_alert_destination_picks_${orgId}`;
+
+/** Times (ms) each destination was picked in the alert form, per org; entries older than 30 days dropped. */
+export function restoreAlertDestinationPicks(
+  orgId: string,
+  nowMs: number,
+): Record<string, number[]> {
+  try {
+    return prunePicks(JSON.parse(readStorage(alertDestinationPicksKey(orgId)) || "{}"), nowMs);
+  } catch {
+    return {};
+  }
+}
+
+export function saveAlertDestinationPicks(orgId: string, names: string[], nowMs: number): void {
+  if (!orgId || !names.length) return;
+  const picks = restoreAlertDestinationPicks(orgId, nowMs);
+  for (const name of names) picks[name] = [...(picks[name] ?? []), nowMs];
+  try {
+    localStorage.setItem(alertDestinationPicksKey(orgId), JSON.stringify(picks));
+  } catch {
+    // Storage can be full or disabled; the picker then just has no pick-based suggestions.
+  }
+}

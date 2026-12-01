@@ -15252,6 +15252,17 @@
     "siemDetection": {
       "notice": "This alert is a Security detection. Its query is compiled from its Sigma rule, so the rule, stream and schedule are edited in Security, which keeps the rule and the query in step.",
       "open": "Edit in Security"
+    },
+    "destinationPicker": {
+      "groupAll": "All Destinations",
+      "row": "{type} · {reason}",
+      "usedOnStream": "used by {count} alert on this stream | used by {count} alerts on this stream",
+      "usedInFolder": "used by {count} alert in this folder | used by {count} alerts in this folder",
+      "usedInOrg": "used by {count} alert | used by {count} alerts",
+      "notUsed": "not used yet",
+      "pickedThisWeek": "you picked this once this week | you picked this {count} times this week",
+      "pickedLastWeek": "you picked this last week",
+      "pickedThisMonth": "you picked this once this month | you picked this {count} times this month"
     }
   },
   "alert_dependencies": {

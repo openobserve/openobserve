@@ -450,13 +450,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :recoveryDestinations="formData.recovery_destinations"
                     :formattedDestinations="getFormattedDestinations"
                     :destinationObjects="destinations"
+                    :destinationHints="destinationPickerHints"
                     :workflows="formData.workflows"
                     :destinationRequired="destinationRequired"
                     @update:trigger="updateTriggerCondition"
                     @update:aggregation="updateAggregation"
                     @update:isAggregationEnabled="(val) => (isAggregationEnabled = val)"
                     @update:promqlCondition="updatePromqlCondition"
-                    @update:destinations="updateDestinations"
+                    @update:destinations="onDestinationsUpdate"
                     @update:recoveryDestinations="updateRecoveryDestinations"
                     @refresh:destinations="refreshDestinations"
                     @update:workflows="updateWorkflows"
@@ -773,7 +774,7 @@ import {
 } from "vue";
 import { useStore } from "vuex";
 import { useQuery } from "@tanstack/vue-query";
-import { alertsListQuery } from "@/services/alerts.queries";
+import { alertDependenciesQuery } from "@/services/alerts.queries";
 import {
   alertCountsByStream,
   recentActivity,
@@ -784,7 +785,13 @@ import {
   suggestedStreams,
   type DiscoveryStream,
 } from "@/composables/alerts/useStreamDiscovery";
-import { restoreAlertStreamPicks, saveAlertStreamPick } from "@/utils/streamPersist";
+import {
+  restoreAlertDestinationPicks,
+  restoreAlertStreamPicks,
+  saveAlertDestinationPicks,
+  saveAlertStreamPick,
+} from "@/utils/streamPersist";
+import { destinationHints, destinationUsage } from "@/composables/alerts/useDestinationDiscovery";
 import type { SelectOption } from "@/lib/forms/Select/OSelect.types";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
@@ -1163,10 +1170,10 @@ export default defineComponent({
     // relying on the OFormSelect field-change flush order), then refresh streams
     // (which also resets stream_name via setF).
     const orgId = () => store.state.selectedOrganization?.identifier ?? "";
-    // Org-wide list rows carry each alert's stream and folder; only a new alert needs them.
+    // Org-wide rows carry each alert's stream, folder and destinations, for both pickers' suggestions.
     const alertRows = useQuery(() =>
-      Object.assign(alertsListQuery(orgId(), "", undefined, undefined, { silentForbidden: true }), {
-        enabled: !!orgId() && !alertForm.beingUpdated.value,
+      Object.assign(alertDependenciesQuery(orgId(), { silentForbidden: true }), {
+        enabled: !!orgId(),
       }),
     );
     // Picks and past searches are read once per stream type, so a pick never reorders the open list.
@@ -1219,6 +1226,36 @@ export default defineComponent({
     });
     const shownFieldError = useVisibleFieldError(alertForm.form);
     const fieldErrorText = (message: string | undefined) => (message ? raw(message) : undefined);
+    // Read once per form, so a pick never reorders the open list.
+    const destinationPicks = restoreAlertDestinationPicks(orgId(), Date.now());
+    const destinationPickerHints = computed(() => {
+      const { stream_type, stream_name } = alertForm.formData.value;
+      const folder = alertForm.activeFolderId.value as string | string[];
+      return destinationHints(
+        props.destinations as Parameters<typeof destinationHints>[0],
+        {
+          usage: alertRows.data.value
+            ? destinationUsage(
+                alertRows.data.value,
+                { type: stream_type, name: stream_name },
+                String((Array.isArray(folder) ? folder[0] : folder) || "default"),
+              )
+            : undefined,
+          picks: destinationPicks,
+          nowMs: Date.now(),
+        },
+        alertForm.t,
+      );
+    });
+    const onDestinationsUpdate = (next: string[]) => {
+      const before = new Set(alertForm.formData.value.destinations ?? []);
+      saveAlertDestinationPicks(
+        orgId(),
+        next.filter((name) => !before.has(name)),
+        Date.now(),
+      );
+      alertForm.updateDestinations(next);
+    };
     const onStreamPicked = (name: string) => {
       saveAlertStreamPick(orgId(), alertForm.formData.value.stream_type, name, Date.now());
       return alertForm.updateStreamFields(name);
@@ -1358,6 +1395,8 @@ export default defineComponent({
       streamPickerOptions,
       streamRowSize,
       onStreamPicked,
+      destinationPickerHints,
+      onDestinationsUpdate,
       shownFieldError,
       fieldErrorText,
       queryModeName,
