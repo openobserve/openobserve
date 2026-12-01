@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { ChangeRow } from "@/services/incidents";
+import type { ChangeRow, SimilarIncident } from "@/services/incidents";
+import { gt } from "@/types/i18n";
 import { rankNextActions } from "./nextActions";
+import { formatRespondMessage } from "./respondRules";
 
 const rollback: ChangeRow = {
   at_us: 99,
@@ -18,9 +20,19 @@ const scope = { affectedServices: ["checkout", "orders"], env: "prod", region: "
 const runbook = { href: "https://docs.example.com/checkout", alert: "Checkout errors" };
 const proposal = { title: "Check DB pressure", kind: "other" as const, detail: "Read pool usage" };
 const after: ChangeRow = { ...rollback, onset_relation: "after", at_us: 101, ref: "v3" };
+const similar: SimilarIncident = {
+  incident_id: "past-1",
+  title: "Checkout errors",
+  first_alert_at: 20,
+  kind: "similar",
+  status: "resolved",
+  score: 0.6,
+  reasons: ["same_fingerprint"],
+  past_fix: { summary: "Fail over checkout", kind: "failover", verified: true, at: 25 },
+};
 
 describe("rankNextActions", () => {
-  it("fills three slots in fact-tier order and leaves tier 2 unused", () => {
+  it("fills three slots in fact-tier order when the brief has no past fixes", () => {
     const options = rankNextActions({
       ...scope,
       changes: [after, rollback],
@@ -39,6 +51,47 @@ describe("rankNextActions", () => {
       env: "prod",
       region: "east",
     });
+  });
+
+  it("ranks a matching past fix above the firing runbook without deriving a copy command", () => {
+    const options = rankNextActions({
+      ...scope,
+      changes: [rollback],
+      runbook,
+      similar: [similar],
+    });
+    expect(options.map((option) => option.tier)).toEqual([1, 2, 3]);
+    const past = options[1];
+    expect(formatRespondMessage(gt, past.label, "UTC")).toBe("Fail over checkout");
+    expect(past.reason && formatRespondMessage(gt, past.reason, "UTC")).toBe(
+      "Past fix for Checkout errors",
+    );
+    expect(past.command).toBeUndefined();
+  });
+
+  it("keeps the higher tier for the same scoped rollback and skips cause-only matches", () => {
+    const options = rankNextActions({
+      ...scope,
+      changes: [rollback],
+      similar: [
+        {
+          ...similar,
+          past_fix: {
+            summary: "Roll back checkout",
+            kind: "rollback",
+            verified: true,
+            at: 25,
+            option_key: 'deploy-scope:["checkout","v1","prod","east"]',
+          },
+        },
+        { ...similar, incident_id: "past-2", reasons: ["same_reviewed_cause:capacity_or_load"] },
+        { ...similar, incident_id: "past-3", reasons: ["services:1/2"] },
+      ],
+    });
+    expect(options.map(({ tier, pastIncidentId }) => [tier, pastIncidentId])).toEqual([
+      [1, undefined],
+      [2, "past-3"],
+    ]);
   });
 
   it("uses service overlap, distance and source order to break ties", () => {

@@ -13,12 +13,6 @@ import { rcaEvidenceLink } from "./rcaEvidenceLinks";
 import { respondMessage } from "./respondRules";
 import type { RespondMessage } from "./respondRules.types";
 
-export const respondWireGaps: {
-  pastFixes: readonly string[] | undefined;
-} = {
-  pastFixes: undefined,
-};
-
 export interface StartedHereSource {
   kind: NonNullable<IncidentContext["kind"]> | "alert";
   title?: string;

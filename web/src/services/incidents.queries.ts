@@ -21,11 +21,14 @@ import incidents, {
   type BulkArchiveResult,
   type DeclareRequest,
   type IncidentEvent,
+  type IncidentInsightsParams,
   type IncidentListParams,
   type IncidentRecoveryChecks,
   type IncidentUpdate,
   type IncidentWithAlerts,
   type ProblemAckRequest,
+  type MergeIncidentRequest,
+  type SplitIncidentRequest,
 } from "./incidents";
 import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert";
 import { incidentKeys } from "./incidents.querykeys";
@@ -166,6 +169,14 @@ export const incidentLinksQuery = (org: string, id: string) =>
     queryKey: incidentKeys.links(org, id),
     queryFn: async ({ signal }) => (await incidents.listLinks(org, id, signal)).data,
     staleTime: LIVE_STALE_TIME,
+  });
+
+export const incidentInsightsQuery = (org: string, params: IncidentInsightsParams) =>
+  queryOptions({
+    queryKey: [...incidentKeys.all(org), "insights", params] as const,
+    queryFn: async ({ signal }) => (await incidents.getInsights(org, params, signal)).data,
+    staleTime: LIVE_STALE_TIME,
+    retry: false,
   });
 
 export const declarePreviewQuery = (org: string, body: DeclareRequest) =>
@@ -319,6 +330,27 @@ export const updateIncidentMutation = (org: string) =>
   mutationOptions({
     mutationFn: (vars: { id: string; updates: IncidentUpdate }) =>
       incidents.updateIncident(org, vars.id, vars.updates),
+    meta: { invalidates: [incidentKeys.all(org)], silentError: true },
+  });
+
+export const mergeIncidentMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async ({ id, body }: { id: string; body: MergeIncidentRequest }) =>
+      (await incidents.mergeIncident(org, id, body)).data,
+    meta: { invalidates: [incidentKeys.all(org)], silentError: true },
+  });
+
+export const unmergeIncidentMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async ({ id, source }: { id: string; source?: string }) =>
+      (await incidents.unmergeIncident(org, id, source)).data,
+    meta: { invalidates: [incidentKeys.all(org)], silentError: true },
+  });
+
+export const splitIncidentMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async ({ id, body }: { id: string; body: SplitIncidentRequest }) =>
+      (await incidents.splitIncident(org, id, body)).data,
     meta: { invalidates: [incidentKeys.all(org)], silentError: true },
   });
 

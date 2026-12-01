@@ -15,7 +15,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <ODropdown v-if="duplicates.length" v-model:open="menuOpen">
+  <OPopover
+    v-if="duplicates.length"
+    v-model:open="menuOpen"
+    :aria-label="label"
+    content-class="w-100 max-w-[calc(100vw-2rem)] p-3"
+  >
     <template #trigger>
       <OTag
         variant="warning-soft"
@@ -30,41 +35,83 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OIcon name="expand-more" class="size-3.5!" />
       </OTag>
     </template>
-    <template v-for="duplicate in duplicates" :key="duplicate.id">
-      <RouterLink
-        v-slot="{ href, navigate }"
-        :to="{
-          name: 'incidentDetail',
-          params: { id: duplicate.id },
-          query: { org_identifier: org },
-        }"
-        custom
+    <div data-test="incident-duplicate-popover" class="grid gap-2">
+      <p class="text-compact font-semibold">{{ t("alerts.incidents.moves.possibleDuplicates") }}</p>
+      <div
+        v-for="duplicate in duplicates"
+        :key="duplicate.id"
+        class="border-border-default grid gap-1 border-b pb-2 last:border-b-0 last:pb-0"
       >
-        <ODropdownItem
-          as="a"
-          :href="href"
-          :data-test="`incident-duplicate-open-${duplicate.id}`"
-          @click="navigate"
-        >
-          {{ t("alerts.incidents.v2.respond.openDuplicate", { id: duplicate.displayId }) }}
-        </ODropdownItem>
-      </RouterLink>
-      <ODropdownItem
-        as="button"
-        :data-test="`incident-duplicate-keep-separate-${duplicate.id}`"
-        :disabled="dismiss.isPending.value"
-        @select="dismiss.mutate(duplicate.id)"
-      >
-        {{
-          duplicates.length === 1
-            ? t("alerts.incidents.v2.respond.keepDuplicateSeparate")
-            : t("alerts.incidents.v2.respond.keepDuplicateSeparateFrom", {
-                id: duplicate.displayId,
-              })
-        }}
-      </ODropdownItem>
-    </template>
-  </ODropdown>
+        <div class="flex flex-wrap items-center gap-2 text-sm">
+          <OTag
+            v-if="duplicate.incident"
+            type="incidentPriority"
+            :value="duplicate.incident.severity"
+          />
+          <RouterLink
+            :to="{
+              name: 'incidentDetail',
+              params: { id: duplicate.id },
+              query: { org_identifier: org },
+            }"
+            :data-test="`incident-duplicate-open-${duplicate.id}`"
+            class="text-text-heading font-medium hover:underline"
+          >
+            {{
+              duplicate.incident?.title ||
+              t("alerts.incidents.v2.respond.openDuplicate", { id: duplicate.displayId })
+            }}
+          </RouterLink>
+          <span v-if="duplicate.incident?.title" class="text-text-secondary text-xs">
+            {{ duplicate.displayId }}
+          </span>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <OButton
+            v-if="
+              canMoveIncident(current) && duplicate.incident && canMoveIncident(duplicate.incident)
+            "
+            size="xs"
+            variant="primary"
+            icon-left="merge"
+            :data-test="`incident-duplicate-merge-${duplicate.id}`"
+            @click="mergeWith(duplicate.incident)"
+          >
+            {{ t("alerts.incidents.moves.merge") }}
+          </OButton>
+          <RouterLink
+            :to="{
+              name: 'incidentDetail',
+              params: { id: duplicate.id },
+              query: { org_identifier: org },
+            }"
+            target="_blank"
+            rel="noopener noreferrer"
+            :aria-label="t('alerts.incidents.moves.compareWith', { id: duplicate.displayId })"
+            :data-test="`incident-duplicate-compare-${duplicate.id}`"
+            class="text-text-link text-xs hover:underline"
+          >
+            {{ t("alerts.incidents.moves.compare") }}
+          </RouterLink>
+          <OButton
+            size="xs"
+            variant="ghost"
+            :data-test="`incident-duplicate-keep-separate-${duplicate.id}`"
+            :disabled="dismiss.isPending.value"
+            @click="dismiss.mutate(duplicate.id)"
+          >
+            {{
+              duplicates.length === 1
+                ? t("alerts.incidents.v2.respond.keepDuplicateSeparate")
+                : t("alerts.incidents.v2.respond.keepDuplicateSeparateFrom", {
+                    id: duplicate.displayId,
+                  })
+            }}
+          </OButton>
+        </div>
+      </div>
+    </div>
+  </OPopover>
 </template>
 
 <script setup lang="ts">
@@ -74,15 +121,21 @@ import OTag from "@/lib/core/Badge/OTag.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
-import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
+import OPopover from "@/lib/overlay/Popover/OPopover.vue";
+import OButton from "@/lib/core/Button/OButton.vue";
+import { canMoveIncident, type MoveIncident } from "@/utils/incidents/incidentMoves";
 import { dismissDuplicateIncidentMutation, incidentQuery } from "@/services/incidents.queries";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { incidentDisplayId } from "@/utils/incidents/incidentNumber";
 import { apiErrorMessage } from "@/utils/oncall";
 
-const props = defineProps<{ org: string; incidentId: string; ids: readonly string[] }>();
-const emit = defineEmits<{ dismissed: [] }>();
+const props = defineProps<{
+  org: string;
+  incidentId: string;
+  ids: readonly string[];
+  current?: MoveIncident;
+}>();
+const emit = defineEmits<{ dismissed: []; merge: [other: MoveIncident] }>();
 const { t } = useI18nTyped();
 
 const menuOpen = ref(false);
@@ -97,7 +150,11 @@ const details = useQueries({
 const duplicates = computed(() =>
   shownIds.value.map((id, index) => {
     const incident = details.value[index]?.data;
-    return { id, displayId: incidentDisplayId(incident?.id === id ? incident : { id }) };
+    return {
+      id,
+      incident: incident?.id === id ? incident : undefined,
+      displayId: incidentDisplayId(incident?.id === id ? incident : { id }),
+    };
   }),
 );
 const label = computed(() =>
@@ -105,6 +162,11 @@ const label = computed(() =>
     ? t("alerts.incidents.v2.respond.duplicate", { id: duplicates.value[0].displayId })
     : t("alerts.incidents.v2.respond.why.duplicates", duplicates.value.length),
 );
+
+function mergeWith(other: MoveIncident) {
+  menuOpen.value = false;
+  emit("merge", other);
+}
 
 const dismiss = useMutation(() => ({
   ...dismissDuplicateIncidentMutation(props.org, props.incidentId),

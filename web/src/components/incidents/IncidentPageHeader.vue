@@ -73,6 +73,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :org="incident.org_id"
               :incident-id="incident.id"
               :ids="respondLayout.headerChip.ids"
+              :current="incident"
+              @merge="emit('merge-duplicate', $event)"
               @dismissed="emit('duplicate-dismissed')"
             />
           </span>
@@ -158,6 +160,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </ODropdownItem>
           <ODropdownItem v-if="!archived && canReopen" icon-left="undo" @select="emit('reopen')">
             {{ t("alerts.incidents.resolve.reopen") }}
+          </ODropdownItem>
+          <ODropdownItem v-if="canMerge" icon-left="merge" @select="emit('merge')">
+            {{ t("alerts.incidents.moves.mergeMenu") }}
+          </ODropdownItem>
+          <ODropdownItem
+            v-if="canUnmerge"
+            icon-left="undo"
+            :disabled="unmerging"
+            @select="emit('unmerge')"
+          >
+            {{ t("alerts.incidents.moves.unmerge") }}
+          </ODropdownItem>
+          <ODropdownItem v-if="canSplit" icon-left="fork-right" @select="emit('split')">
+            {{ t("alerts.incidents.moves.splitMenu") }}
           </ODropdownItem>
           <ODropdownItem icon-left="link" @select="copy(windowLocation())">
             {{ t("alerts.incidents.v2.copyLink") }}
@@ -431,6 +447,7 @@ import type {
   RespondMessage,
   RespondStatusLine,
 } from "@/utils/incidents/respondRules.types";
+import type { MoveIncident } from "@/utils/incidents/incidentMoves";
 import DuplicateChip from "./header/DuplicateChip.vue";
 import { formatIncidentElapsed } from "./useIncidentPoll";
 
@@ -460,6 +477,10 @@ const props = defineProps<{
   canResolve?: boolean;
   canReopen?: boolean;
   canEditRecovery?: boolean;
+  canMerge?: boolean;
+  canUnmerge?: boolean;
+  canSplit?: boolean;
+  unmerging?: boolean;
   recoveryRunNowHref?: string;
 }>();
 
@@ -478,6 +499,10 @@ const emit = defineEmits<{
   resolve: [];
   reopen: [];
   "edit-recovery": [];
+  merge: [];
+  "merge-duplicate": [other: MoveIncident];
+  unmerge: [];
+  split: [];
 }>();
 
 const { t } = useI18nTyped();

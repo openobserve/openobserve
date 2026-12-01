@@ -414,12 +414,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
           </div>
         </template>
-        <IncidentAlertTriggersTable
+        <InvestigateAlerts
           v-else-if="tab === 'alerts'"
-          :triggers="incident.triggers"
-          :is-dark-mode="dark"
-          :format-time="(us) => respondTime(us, timezone)"
-          table-id="incident-investigate-alerts"
+          :incident="incident"
+          :org="org"
+          :dark="dark"
+          :timezone="timezone"
+          :name-of="nameOf"
+          :merges="merges ?? []"
+          :unmerging="unmerging"
+          :focus-move="focusMove"
+          :owner-team="splitOwner"
+          :split-from="splitFrom"
+          @split="emit('split', $event)"
+          @unmerge="emit('unmerge', $event)"
+          @focused="emit('move-focused')"
         />
         <InvestigateTelemetry v-else :org="org" :incident="incident" :impact-start="impactStart" />
       </div>
@@ -535,6 +544,7 @@ import incidents, {
   incidentRequestError,
   type IncidentCauseRequest,
   type IncidentWithAlerts,
+  type IncidentLink,
   type RcaEvidenceVerdict,
   type RcaFeedbackRequest,
   type RcaHypothesisVerdict,
@@ -567,6 +577,8 @@ import {
 } from "@/utils/incidents/rcaReportMarkdown";
 import { parseIncidentUrl, replaceIncidentSubState } from "../incidentPageState";
 import RespondAiBadge from "../respond/RespondAiBadge.vue";
+import type { MoveIncident } from "@/utils/incidents/incidentMoves";
+import InvestigateAlerts from "./InvestigateAlerts.vue";
 import InvestigateEvidence from "./InvestigateEvidence.vue";
 import InvestigateHypotheses from "./InvestigateHypotheses.vue";
 import RunBar from "./RunBar.vue";
@@ -577,9 +589,6 @@ const RcaThreadColumn = defineAsyncComponent(
 );
 const RcaReportContent = defineAsyncComponent(
   () => import("@/components/alerts/rca/RcaReportContent.vue"),
-);
-const IncidentAlertTriggersTable = defineAsyncComponent(
-  () => import("@/components/alerts/IncidentAlertTriggersTable.vue"),
 );
 const InvestigateTelemetry = defineAsyncComponent(() => import("./InvestigateTelemetry.vue"));
 const RunFeedbackDialog = defineAsyncComponent(() => import("./RunFeedbackDialog.vue"));
@@ -595,11 +604,19 @@ const props = defineProps<{
   viewer?: string;
   nameOf: (email: string) => string;
   feedbackKey: (run?: string) => unknown[];
+  merges?: readonly { link: IncidentLink; incident?: MoveIncident }[];
+  unmerging?: boolean;
+  focusMove?: "split" | "unmerge";
+  splitOwner?: string;
+  splitFrom?: Pick<MoveIncident, "id" | "number">;
 }>();
 const emit = defineEmits<{
   confirmed: [];
   feedback: [run: string, rows: RcaRunFeedback[]];
   inspect: [id: string, rerun?: boolean, run?: string];
+  split: [id: string];
+  unmerge: [source: string];
+  "move-focused": [];
 }>();
 
 const { t } = useI18nTyped();
@@ -935,7 +952,8 @@ watch(feedbackMode, (open) => {
 });
 
 function tabCount(item: Tab) {
-  if (item === "alerts") return props.incident.alert_count;
+  if (item === "alerts")
+    return new Set(props.incident.triggers.map(({ alert_id }) => alert_id)).size;
   if (item === "evidence" && summary.value)
     return summary.value.evidence.length + summary.value.unverified.length;
   return undefined;

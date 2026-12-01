@@ -36,7 +36,7 @@ async function mountChip(ids: string[]) {
 
 function menuItem(action: string, id: string) {
   const item = document.querySelector(
-    `[role="menu"] [data-test="incident-duplicate-${action}-${id}"]`,
+    `[data-test="incident-duplicate-popover"] [data-test="incident-duplicate-${action}-${id}"]`,
   );
   if (!item) throw new Error(`Missing duplicate menu item ${action}-${id}`);
   return new DOMWrapper(item);
