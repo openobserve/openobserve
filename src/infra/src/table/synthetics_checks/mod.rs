@@ -111,6 +111,7 @@ pub async fn publish_saved(check: &Synthetic) {
 }
 
 /// Invalidates locally **and** tells every other node to do the same.
+/// Only for a write that changes no field of [`CheckSummary`]; others call [`publish_saved`].
 ///
 /// Write paths call this; the coordinator watcher calls the plain
 /// [`invalidate_cache`], which is what stops an event from echoing forever.
@@ -118,7 +119,7 @@ pub async fn publish_saved(check: &Synthetic) {
 /// A failed emit is logged, not propagated: the database write has already
 /// committed, and the cache TTL is the backstop for a dropped event. Failing
 /// the user's save because a cache hint did not send would be the worse trade.
-async fn invalidate_and_publish(org_id: &str, id: &str) {
+pub async fn invalidate_and_publish(org_id: &str, id: &str) {
     invalidate_cache(org_id, id);
     if let Err(e) = crate::coordinator::synthetics::emit_check_put(org_id, id).await {
         log::error!("[synthetics] emit check cache event failed for {org_id}/{id}: {e}");
