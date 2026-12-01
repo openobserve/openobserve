@@ -121,6 +121,15 @@ pub enum PutMode {
     Upsert,
 }
 
+/// A dashboard's identity without its body; `folder_id` is the folder's public id.
+#[derive(Clone, Debug, PartialEq, Eq, sea_orm::FromQueryResult)]
+pub struct DashboardRef {
+    pub org_id: String,
+    pub dashboard_id: String,
+    pub title: String,
+    pub folder_id: String,
+}
+
 /// Gets a dashboard by it's folder ID and dashboard ID.
 ///
 /// This method differs from [get_by_id] in that it will only return the
@@ -231,6 +240,19 @@ pub async fn labels_by_ids(
 
 pub async fn list_ids_by_org(org_id: &str) -> Result<Vec<(String, String)>, errors::Error> {
     Ok(list_ids_by_org_with(get_orm_client_ro().await, org_id).await?)
+}
+
+/// Every dashboard's [`DashboardRef`], read from the primary.
+pub async fn list_refs_primary() -> Result<Vec<DashboardRef>, errors::Error> {
+    Ok(list_refs_with(get_orm_client_rw().await).await?)
+}
+
+/// One dashboard's [`DashboardRef`], read from the primary.
+pub async fn get_ref_primary(
+    org_id: &str,
+    dashboard_id: &str,
+) -> Result<Option<DashboardRef>, errors::Error> {
+    Ok(get_ref_with(get_orm_client_rw().await, org_id, dashboard_id).await?)
 }
 
 /// Lists dashboards like [`list`], but logs and skips rows that do not convert.
@@ -588,6 +610,35 @@ async fn list_ids_by_org_with<C: ConnectionTrait>(
         .into_tuple::<(String, String)>()
         .all(db)
         .await
+}
+
+async fn list_refs_with<C: ConnectionTrait>(db: &C) -> Result<Vec<DashboardRef>, sea_orm::DbErr> {
+    refs_select().into_model().all(db).await
+}
+
+async fn get_ref_with<C: ConnectionTrait>(
+    db: &C,
+    org_id: &str,
+    dashboard_id: &str,
+) -> Result<Option<DashboardRef>, sea_orm::DbErr> {
+    refs_select()
+        .filter(folders::Column::Org.eq(org_id))
+        .filter(dashboards::Column::DashboardId.eq(dashboard_id))
+        .into_model()
+        .one(db)
+        .await
+}
+
+/// Selects the [`DashboardRef`] columns only, so no dashboard body is read.
+fn refs_select() -> sea_orm::Select<dashboards::Entity> {
+    dashboards::Entity::find()
+        .select_only()
+        .column_as(folders::Column::Org, "org_id")
+        .column(dashboards::Column::DashboardId)
+        .column(dashboards::Column::Title)
+        .column_as(folders::Column::FolderId, "folder_id")
+        .inner_join(folders::Entity)
+        .filter(folders::Column::Type.eq::<i16>(folder_type_into_i16(FolderType::Dashboards)))
 }
 
 async fn delete_from_folder_with<C: TransactionTrait>(
@@ -952,6 +1003,79 @@ mod tests {
                 ("valid".to_string(), "f-valid".to_string())
             ]
         );
+    }
+
+    /// Two orgs' dashboards, one whose body does not decode, and an alerts folder that is skipped.
+    async fn refs_test_db() -> DatabaseConnection {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let backend = db.get_database_backend();
+        let schema = sea_orm::Schema::new(backend);
+        for statement in [
+            schema.create_table_from_entity(folders::Entity),
+            schema.create_table_from_entity(dashboards::Entity),
+        ] {
+            db.execute(backend.build(&statement)).await.unwrap();
+        }
+        for (org, id, folder_type, version, data) in [
+            ("org", "valid", 0, 8, serde_json::json!({})),
+            ("org", "invalid", 0, 999, serde_json::Value::Null),
+            ("other", "elsewhere", 0, 8, serde_json::json!({})),
+            ("org", "in-alerts-folder", 1, 8, serde_json::json!({})),
+        ] {
+            folders::ActiveModel {
+                id: Set(format!("folder-{id}")),
+                org: Set(org.to_string()),
+                folder_id: Set(format!("f-{id}")),
+                name: Set(id.to_string()),
+                description: Set(None),
+                icon: Set(None),
+                r#type: Set(folder_type),
+            }
+            .insert(&db)
+            .await
+            .unwrap();
+            let mut model = make_model(version, data);
+            model.id = id.to_string();
+            model.dashboard_id = id.to_string();
+            model.title = format!("Title {id}");
+            model.folder_id = format!("folder-{id}");
+            model.into_active_model().insert(&db).await.unwrap();
+        }
+        db
+    }
+
+    fn dashboard_ref(org: &str, id: &str) -> DashboardRef {
+        DashboardRef {
+            org_id: org.to_string(),
+            dashboard_id: id.to_string(),
+            title: format!("Title {id}"),
+            folder_id: format!("f-{id}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn list_refs_reads_every_org_without_decoding_bodies() {
+        let db = refs_test_db().await;
+        let mut refs = list_refs_with(&db).await.unwrap();
+        refs.sort_by(|a, b| a.dashboard_id.cmp(&b.dashboard_id));
+        assert_eq!(
+            refs,
+            [
+                dashboard_ref("other", "elsewhere"),
+                dashboard_ref("org", "invalid"),
+                dashboard_ref("org", "valid"),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn get_ref_finds_only_the_named_orgs_dashboard() {
+        let db = refs_test_db().await;
+        assert_eq!(
+            get_ref_with(&db, "org", "invalid").await.unwrap(),
+            Some(dashboard_ref("org", "invalid"))
+        );
+        assert_eq!(get_ref_with(&db, "other", "valid").await.unwrap(), None);
     }
 
     async fn put_test_db() -> DatabaseConnection {
