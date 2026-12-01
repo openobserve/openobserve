@@ -500,8 +500,8 @@ fn resource_write_status(result: &Result<(), ResourceWriteError>) -> StatusCode 
     }
 }
 
-/// The SDKs want 202 with no body, since the shared response names internal streams to every
-/// browser; they retry a 5xx and drop a 4xx.
+/// Success is 202 with no body: the mobile SDKs drop any other 2xx as unexpected, and the body
+/// would show browsers internal stream names. Every SDK retries a 500 or 503 and drops a 400.
 fn ingest_response(result: Result<IngestionResponse, Error>) -> Response {
     match result {
         Ok(resp) => match failed_write_status(&resp) {

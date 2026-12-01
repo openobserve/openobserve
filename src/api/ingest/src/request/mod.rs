@@ -20,29 +20,29 @@ pub mod metrics;
 pub mod profiles;
 pub mod rum;
 
-/// An expired trial is the only quota answer; no other refusal should read as a quota problem.
-pub(crate) fn ingestion_not_allowed_response(e: infra::errors::Error) -> axum::response::Response {
-    use axum::{http::StatusCode, response::IntoResponse};
+use axum::{
+    Json,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use infra::errors::Error;
+use ingestion_common::IngestionResponse;
 
-    let status = if matches!(e, infra::errors::Error::TrialPeriodExpired) {
+use crate::common::meta::http::HttpResponse;
+
+/// An expired trial is the only quota answer; no other refusal should read as a quota problem.
+pub(crate) fn ingestion_not_allowed_response(e: Error) -> Response {
+    let status = if matches!(e, Error::TrialPeriodExpired) {
         StatusCode::TOO_MANY_REQUESTS
     } else {
         StatusCode::SERVICE_UNAVAILABLE
     };
-    (
-        status,
-        axum::Json(crate::common::meta::http::HttpResponse::error(status, e)),
-    )
-        .into_response()
+    (status, Json(HttpResponse::error(status, e))).into_response()
 }
 
 /// A logs write that failed after admission still returns `Ok`, so its status is read here:
 /// the write's own status (503 overload, 400 bad batch), else 500.
-pub(crate) fn failed_write_status(
-    resp: &ingestion_common::IngestionResponse,
-) -> Option<axum::http::StatusCode> {
-    use axum::http::StatusCode;
-
+pub(crate) fn failed_write_status(resp: &IngestionResponse) -> Option<StatusCode> {
     resp.write_failed.then(|| {
         resp.write_status
             .and_then(|status| StatusCode::from_u16(status).ok())
@@ -52,9 +52,6 @@ pub(crate) fn failed_write_status(
 
 #[cfg(test)]
 mod tests {
-    use axum::http::StatusCode;
-    use ingestion_common::IngestionResponse;
-
     use super::*;
 
     #[test]
