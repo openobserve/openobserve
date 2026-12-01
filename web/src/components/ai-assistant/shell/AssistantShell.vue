@@ -442,6 +442,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ t("assistant.shell.refresh") }}
           </OButton>
           <OButton
+            v-if="!session?.record.autoresolve"
             variant="outline"
             size="sm"
             :icon-left="assistantGlyph.stop"
@@ -453,7 +454,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </OButton>
         </div>
         <OText
-          v-if="elsewhere.approval"
+          v-if="elsewhere.approval && !session?.record.autoresolve"
           variant="meta"
           as="p"
           data-test="assistant-shell-elsewhere-approval"
@@ -496,6 +497,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :is-admin="capability.isAdmin"
         :context="{ org }"
       />
+      <!-- An AutoResolve run's chat refuses a person's turn, so the run page replaces the composer -->
+      <div v-else-if="session?.record.autoresolve" class="shrink-0 px-3 pb-3">
+        <OBanner
+          variant="info"
+          dense
+          :content="t('assistant.thread.autoresolveRun')"
+          data-test="assistant-shell-autoresolve"
+        >
+          <template #actions>
+            <OButton
+              variant="outline"
+              size="sm"
+              class="max-md:min-h-11"
+              data-test="assistant-shell-autoresolve-open"
+              @click="openAutoresolveRun(session.record.autoresolve.runId)"
+            >
+              {{ t("assistant.thread.openAutoresolveRun") }}
+            </OButton>
+          </template>
+        </OBanner>
+      </div>
       <slot v-else name="composer">
         <AssistantComposer
           ref="composer"
@@ -1215,10 +1237,11 @@ const decisions = computed(() => {
   return { sid: current.sid, org: current.org, ledger, unreviewed };
 });
 
+// An AutoResolve run's approvals are answered on its run page, never in its read-only chat.
 const approvalCard = computed<ApprovalCardView | null>(() => {
   const current = session.value;
   const pending = current?.pendingApproval;
-  if (!decisions.value || !current || !pending) return null;
+  if (!decisions.value || !current || !pending || current.record.autoresolve) return null;
   const block = current.messages
     .flatMap((message) => message.contentBlocks ?? [])
     .find((candidate) => candidate.approval?.id === pending.id)?.approval;
@@ -1231,7 +1254,10 @@ const approvalSending = computed(() => {
 });
 
 const approvalElsewhere = computed(
-  () => !!decisions.value && turnLock.value === "approval_elsewhere",
+  () =>
+    !!decisions.value &&
+    turnLock.value === "approval_elsewhere" &&
+    !session.value?.record.autoresolve,
 );
 
 // Another tab or device runs this turn: server truth by tail or poll, and Stop still reaches it.
@@ -1737,6 +1763,15 @@ function onStarter(starter: Starter): void {
   const draft = store.state.sessions[sid]?.composer.text.trim() ?? "";
   store.stage(sid, { ...payload, mode: draft ? "append" : "replace" });
   focusEntry();
+}
+
+function openAutoresolveRun(runId: string | null): void {
+  const query = { org_identifier: session.value?.org ?? org.value };
+  void router.push(
+    runId
+      ? { name: "autoresolveRun", params: { id: runId }, query }
+      : { name: "autoresolve", query: { ...query, tab: "runs" } },
+  );
 }
 
 function onAskStarter(prompt: string): void {

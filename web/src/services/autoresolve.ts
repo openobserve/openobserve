@@ -93,6 +93,8 @@ export interface AutoResolveRunRow {
   ended_at_us: number | null;
   /** The run ended because no MCP of the run can make the fix its plan needs. */
   cant_fix: boolean;
+  /** The run ended because OpenObserve refused every plan the agent made; `outcome.error` says why. */
+  plans_refused: boolean;
   /** The run's re-read before its first approved step found the change no longer needed. */
   no_longer_needed: boolean;
 }
@@ -443,6 +445,8 @@ export interface AutoResolveRun {
   ended_at_us: number | null;
   /** The run ended because no MCP of the run can make the fix its plan needs. */
   cant_fix: boolean;
+  /** The run ended because OpenObserve refused every plan the agent made; `outcome.error` says why. */
+  plans_refused: boolean;
   /** The run's re-read before its first approved step found the change no longer needed. */
   no_longer_needed: boolean;
   /** While it waits: other runs' changes to its MCPs since its plan, newest first. */

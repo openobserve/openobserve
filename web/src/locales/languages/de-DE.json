@@ -35457,6 +35457,7 @@
       "worked": "Hat funktioniert",
       "noChange": "Keine Änderung",
       "cantFix": "Mit diesen MCPs nicht behebbar",
+      "plansRefused": "Pläne haben die Prüfungen von OpenObserve nicht bestanden",
       "notNeeded": "Nicht mehr erforderlich",
       "worse": "Schlechter",
       "declined": "Abgelehnt",
@@ -35591,11 +35592,14 @@
       "outcome": {
         "checkedAt": "Geprüft um {time}",
         "endedAt": "Beendet um {time}",
-        "error": "Der Lauf hat einen Fehler gemeldet: {reason}"
+        "error": "Der Lauf hat einen Fehler gemeldet: {reason}",
+        "refusedReason": "Warum der letzte Plan abgelehnt wurde: {reason}",
+        "causeFound": "Vom Agenten ermittelte Ursache: {cause}"
       },
       "timeline": {
         "title": "Zeitleiste",
         "planned": "Agent hat einen Plan vorgeschlagen",
+        "plannedNoOption": "Agent hat keine Änderung vorgeschlagen",
         "optionBand": "{title} ({band})",
         "correctionOn": "Korrektur von {name} zu {option} gesendet: {kind}",
         "notFixedOn": "{option} hat es nicht behoben: {note}",
@@ -37965,6 +37969,8 @@
       "historyUnavailable": "Verlauf nicht verfügbar",
       "keepsAnswering": "„{title}“ antwortet weiter",
       "loadToContinue": "Chat laden, um fortzufahren",
+      "autoresolveRun": "Dieser Chat ist ein AutoResolve-Lauf. Verfolgen oder beantworten Sie ihn auf der Laufseite.",
+      "openAutoresolveRun": "Lauf öffnen",
       "newAnnounce": "Neuer Chat",
       "newChat": "Neuer Chat",
       "alreadyNew": "Dieser Chat ist bereits neu",

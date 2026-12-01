@@ -35470,7 +35470,8 @@
       "done": "Gotowe",
       "held": "Wstrzymane",
       "notRun": "Nie uruchomiono",
-      "superseded": "Zastąpione"
+      "superseded": "Zastąpione",
+      "plansRefused": "Plany nie przeszły weryfikacji OpenObserve"
     },
     "subtitle": "Wpisz, co ma zostać wykonane. Analizuje, pyta przed jakąkolwiek zmianą, kontynuuje i sprawdza.",
     "tabs": {
@@ -35591,7 +35592,9 @@
       "outcome": {
         "checkedAt": "Sprawdzono o {time}",
         "endedAt": "Zakończono o {time}",
-        "error": "Uruchomienie zgłosiło błąd: {reason}"
+        "error": "Uruchomienie zgłosiło błąd: {reason}",
+        "causeFound": "Przyczyna znaleziona przez agenta: {cause}",
+        "refusedReason": "Dlaczego ostatni plan został odrzucony: {reason}"
       },
       "timeline": {
         "title": "Oś czasu",
@@ -35599,7 +35602,8 @@
         "optionBand": "{title} ({band})",
         "correctionOn": "Korekta wysłana przez {name} dla {option}: {kind}",
         "notFixedOn": "{option} nie naprawiło tego: {note}",
-        "attemptEnded": "Zakończono: {result}"
+        "attemptEnded": "Zakończono: {result}",
+        "plannedNoOption": "Agent nie zaproponował żadnej zmiany"
       },
       "evidence": {
         "started": "Rozpoczęte przez {name}",
@@ -37993,7 +37997,9 @@
         "more": "Więcej akcji",
         "newChat": "Nowy czat",
         "openAs": "Otwórz jako"
-      }
+      },
+      "autoresolveRun": "Ten czat to uruchomienie AutoResolve. Śledź je lub odpowiadaj na stronie uruchomienia.",
+      "openAutoresolveRun": "Otwórz uruchomienie"
     },
     "toolsets": {
       "add": "Nowy zestaw narzędzi",

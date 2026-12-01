@@ -35470,7 +35470,8 @@
       "done": "Hoàn tất",
       "held": "Tạm giữ",
       "notRun": "Chưa chạy",
-      "superseded": "Đã bị thay thế"
+      "superseded": "Đã bị thay thế",
+      "plansRefused": "Các kế hoạch không vượt qua kiểm tra của OpenObserve"
     },
     "subtitle": "Nhập việc bạn muốn hoàn thành. Công cụ sẽ điều tra, hỏi trước khi thực hiện bất kỳ thay đổi nào, rồi tiếp tục và kiểm tra.",
     "tabs": {
@@ -35591,7 +35592,9 @@
       "outcome": {
         "checkedAt": "Đã kiểm tra lúc {time}",
         "endedAt": "Kết thúc lúc {time}",
-        "error": "Lượt chạy báo lỗi: {reason}"
+        "error": "Lượt chạy báo lỗi: {reason}",
+        "causeFound": "Nguyên nhân do tác nhân phát hiện: {cause}",
+        "refusedReason": "Lý do kế hoạch cuối cùng bị từ chối: {reason}"
       },
       "timeline": {
         "title": "Dòng thời gian",
@@ -35599,7 +35602,8 @@
         "optionBand": "{title} ({band})",
         "correctionOn": "Bản sửa do {name} gửi cho {option}: {kind}",
         "notFixedOn": "{option} đã không khắc phục được: {note}",
-        "attemptEnded": "Kết thúc: {result}"
+        "attemptEnded": "Kết thúc: {result}",
+        "plannedNoOption": "Tác nhân không đề xuất thay đổi nào"
       },
       "evidence": {
         "started": "Bắt đầu bởi {name}",
@@ -37993,7 +37997,9 @@
         "more": "Thêm thao tác",
         "newChat": "Cuộc trò chuyện mới",
         "openAs": "Mở dưới dạng"
-      }
+      },
+      "autoresolveRun": "Cuộc trò chuyện này là một lượt chạy AutoResolve. Hãy theo dõi hoặc trả lời trên trang lượt chạy.",
+      "openAutoresolveRun": "Mở lượt chạy"
     },
     "toolsets": {
       "add": "Bộ công cụ mới",

@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{cmp::max, num::NonZero, str::FromStr, sync::Arc};
+use std::{cmp::max, fmt, num::NonZero, str::FromStr, sync::Arc};
 
 use arrow_schema::Field;
 use config::{
@@ -442,6 +442,7 @@ impl TableBuilder {
         self
     }
 
+    /// Filters rows by the index condition in the files the index did not decide exactly.
     pub fn index_condition(mut self, index_condition: Option<IndexCondition>) -> Self {
         self.index_condition = index_condition;
         self
@@ -480,10 +481,9 @@ impl TableBuilder {
         let mut tables: Vec<Arc<dyn TableProvider>> = Vec::with_capacity(parts.len());
         for part in parts {
             log::info!(
-                "[trace_id: {}] scan part format: {:?}, timestamp_filter: {}, files: {}",
+                "[trace_id: {}] scan part {}, files: {}",
                 session.id,
-                part.format,
-                part.timestamp_filter.is_some(),
+                part.key,
                 part.files.len(),
             );
             let table = self
@@ -494,26 +494,31 @@ impl TableBuilder {
         Ok(tables)
     }
 
-    /// Groups the files by how they are read: by format, and by whether rows
-    /// outside the time range must be filtered.
+    /// How `file` is read: its format, and the filters its rows still need.
+    fn scan_key(&self, file: &FileKey) -> ScanKey {
+        let format = match FileFormat::from_extension(&file.key) {
+            Some(FileFormat::Vortex) => FileFormat::Vortex,
+            _ => FileFormat::Parquet,
+        };
+        let timestamp_filter = self
+            .timestamp_filter
+            .filter(|(start, end)| file.meta.min_ts < *start || file.meta.max_ts >= *end);
+        ScanKey {
+            format,
+            timestamp_filter,
+            index_filter: self.index_condition.is_some() && !file.index_exact(),
+        }
+    }
+
+    /// Groups the files by their `ScanKey`, keeping the first-seen order.
     fn split_files(&self, files: Vec<FileKey>) -> Vec<ScanPart> {
         let mut parts: Vec<ScanPart> = Vec::new();
         for file in files {
-            let format = match FileFormat::from_extension(&file.key) {
-                Some(FileFormat::Vortex) => FileFormat::Vortex,
-                _ => FileFormat::Parquet,
-            };
-            let timestamp_filter = self
-                .timestamp_filter
-                .filter(|(start, end)| file.meta.min_ts < *start || file.meta.max_ts >= *end);
-            match parts
-                .iter_mut()
-                .find(|p| p.format == format && p.timestamp_filter == timestamp_filter)
-            {
+            let key = self.scan_key(&file);
+            match parts.iter_mut().find(|part| part.key == key) {
                 Some(part) => part.files.push(file),
                 None => parts.push(ScanPart {
-                    format,
-                    timestamp_filter,
+                    key,
                     files: vec![file],
                 }),
             }
@@ -528,12 +533,8 @@ impl TableBuilder {
         schema: Arc<Schema>,
         target_partitions: usize,
     ) -> Result<Arc<dyn TableProvider>> {
-        let ScanPart {
-            format,
-            timestamp_filter,
-            files,
-        } = part;
-        let file_format: Arc<dyn DataFusionFileFormat> = match format {
+        let ScanPart { key, files } = part;
+        let file_format: Arc<dyn DataFusionFileFormat> = match key.format {
             FileFormat::Parquet => Arc::new(ParquetFormat::default()),
             FileFormat::Vortex => {
                 let vortex_session = VortexSession::default().with_tokio();
@@ -556,25 +557,14 @@ impl TableBuilder {
                 listing_options.with_file_sort_order(vec![self.sort_order.logical_sort_exprs()]);
         }
 
-        let schema_key = schema.hash_key();
-        let format = format.extension();
-        // file_list keys files by trace id, schema and format, so two parts of one
-        // format need different trace ids
-        let trace_id = &match timestamp_filter {
-            Some(_) => format!("{}-ts", session.id),
-            None => session.id.clone(),
+        // the file statistics cache keys files from `schema=` on, so the part name goes before it
+        let file_list_key = format!("{}/{key}/schema={}", session.id, schema.hash_key());
+        file_list::set(&file_list_key, files).await;
+        let scheme = match session.storage_type {
+            StorageType::Memory => "memory",
+            StorageType::Wal => "wal",
         };
-        let prefix = match session.storage_type {
-            StorageType::Memory => {
-                file_list::set(trace_id, &schema_key, format, files).await;
-                format!("memory:///{trace_id}/schema={schema_key}/format={format}/",)
-            }
-            StorageType::Wal => {
-                file_list::set(trace_id, &schema_key, format, files).await;
-                format!("wal:///{trace_id}/schema={schema_key}/format={format}/",)
-            }
-        };
-        let prefix = match ListingTableUrl::parse(prefix) {
+        let prefix = match ListingTableUrl::parse(format!("{scheme}:///{file_list_key}/")) {
             Ok(url) => url,
             Err(e) => {
                 return Err(DataFusionError::Execution(format!(
@@ -607,12 +597,13 @@ impl TableBuilder {
         };
         config = config.with_schema(schema);
         config = config.with_expr_adapter_factory(Arc::new(DefaultPhysicalExprAdapterFactory {}));
+        let index_condition = self.index_condition.clone().filter(|_| key.index_filter);
         let mut table = ListingTableAdapter::try_new(
             config,
-            trace_id.clone(),
+            session.id.clone(),
             self.sort_order,
-            self.index_condition.clone(),
-            timestamp_filter,
+            index_condition,
+            key.timestamp_filter,
             target_partitions,
         )?;
         if self.file_stat_cache.is_some() {
@@ -622,11 +613,32 @@ impl TableBuilder {
     }
 }
 
-/// Files that are read the same way: one format and one set of filters.
+/// Files that are read the same way.
 struct ScanPart {
+    key: ScanKey,
+    files: Vec<FileKey>,
+}
+
+/// How a file is read: its format, and the filters its rows still need.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ScanKey {
     format: FileFormat,
     timestamp_filter: Option<(i64, i64)>,
-    files: Vec<FileKey>,
+    index_filter: bool,
+}
+
+impl fmt::Display for ScanKey {
+    /// A short name such as `parquet`, `parquet-ts` or `vortex-ts-idx`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.format)?;
+        if self.timestamp_filter.is_some() {
+            f.write_str("-ts")?;
+        }
+        if self.index_filter {
+            f.write_str("-idx")?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(feature = "enterprise")]
@@ -665,6 +677,7 @@ mod tests {
 
     use arrow_schema::{DataType, Field, Schema};
     use config::get_config;
+    use itertools::Itertools;
 
     use super::*;
 
@@ -883,8 +896,8 @@ mod tests {
             .iter()
             .map(|p| {
                 (
-                    p.format,
-                    p.timestamp_filter.is_some(),
+                    p.key.format,
+                    p.key.timestamp_filter.is_some(),
                     p.files.iter().map(|f| f.key.as_str()).collect(),
                 )
             })
@@ -918,7 +931,7 @@ mod tests {
         assert!(
             parts
                 .iter()
-                .filter_map(|p| p.timestamp_filter)
+                .filter_map(|p| p.key.timestamp_filter)
                 .all(|range| range == (100, 200))
         );
 
@@ -940,6 +953,56 @@ mod tests {
         );
     }
 
+    fn index_exact(mut file: FileKey) -> FileKey {
+        file.with_selection(config::meta::stream::FileSelection::Rows {
+            rows: Arc::new(arrow::buffer::BooleanBuffer::new_set(1)),
+            exact: true,
+        });
+        file
+    }
+
+    #[test]
+    fn test_split_files_by_index_filter() {
+        let files = vec![
+            index_exact(file_in("exact.parquet", 100, 199)),
+            file_in("skipped.parquet", 100, 199),
+            index_exact(file_in("exact.vortex", 100, 199)),
+        ];
+        let summary = |builder: TableBuilder| {
+            builder
+                .split_files(files.clone())
+                .iter()
+                .map(|p| {
+                    (
+                        p.key.format,
+                        p.key.index_filter,
+                        p.files.iter().map(|f| f.key.as_str()).join(","),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            summary(TableBuilder::new().index_condition(Some(IndexCondition::default()))),
+            vec![
+                (FileFormat::Parquet, false, "exact.parquet".to_string()),
+                (FileFormat::Parquet, true, "skipped.parquet".to_string()),
+                (FileFormat::Vortex, false, "exact.vortex".to_string()),
+            ]
+        );
+        assert_eq!(
+            summary(TableBuilder::new()),
+            vec![
+                (
+                    FileFormat::Parquet,
+                    false,
+                    "exact.parquet,skipped.parquet".to_string()
+                ),
+                (FileFormat::Vortex, false, "exact.vortex".to_string()),
+            ]
+        );
+    }
+
     #[tokio::test]
     async fn test_build_registers_each_part_under_its_own_key() -> Result<()> {
         let session = SearchSession {
@@ -950,27 +1013,29 @@ mod tests {
         };
         let schema = create_test_schema();
         let files = vec![
-            file_in("a.parquet", 100, 199),
-            file_in("b.parquet", 50, 150),
-            file_in("c.parquet", 120, 130),
+            index_exact(file_in("a.parquet", 100, 199)),
+            index_exact(file_in("b.parquet", 50, 150)),
+            index_exact(file_in("c.parquet", 120, 130)),
+            file_in("d.parquet", 120, 130),
+            file_in("e.parquet", 50, 130),
         ];
         let tables = TableBuilder::new()
             .timestamp_filter((100, 200))
+            .index_condition(Some(IndexCondition::default()))
             .build(session, files, schema.clone())
             .await?;
-        assert_eq!(tables.len(), 2);
+        assert_eq!(tables.len(), 4);
 
         let schema_key = schema.hash_key();
-        let listed = |trace_id: &str| {
-            file_list::get(&format!(
-                "{trace_id}/schema={schema_key}/format={}",
-                FileFormat::Parquet.extension()
-            ))
-            .unwrap()
-            .len()
+        let listed = |part: &str| {
+            file_list::get(&format!("test-build-parts/{part}/schema={schema_key}"))
+                .unwrap()
+                .len()
         };
-        assert_eq!(listed("test-build-parts"), 2);
-        assert_eq!(listed("test-build-parts-ts"), 1);
+        assert_eq!(listed("parquet"), 2);
+        assert_eq!(listed("parquet-ts"), 1);
+        assert_eq!(listed("parquet-idx"), 1);
+        assert_eq!(listed("parquet-ts-idx"), 1);
         file_list::clear("test-build-parts");
         Ok(())
     }

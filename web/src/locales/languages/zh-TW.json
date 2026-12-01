@@ -35465,7 +35465,8 @@
       "done": "完成",
       "held": "已暫緩",
       "notRun": "未執行",
-      "superseded": "已被取代"
+      "superseded": "已被取代",
+      "plansRefused": "計畫未通過 OpenObserve 的檢查"
     },
     "subtitle": "輸入您希望完成的事項。它會先調查、在任何變更前詢問，然後繼續執行並檢查。",
     "tabs": {
@@ -35586,7 +35587,9 @@
       "outcome": {
         "checkedAt": "已於 {time} 檢查",
         "endedAt": "已於 {time} 結束",
-        "error": "執行回報錯誤：{reason}"
+        "error": "執行回報錯誤：{reason}",
+        "causeFound": "Agent 找到的原因：{cause}",
+        "refusedReason": "上一個計畫遭拒的原因：{reason}"
       },
       "timeline": {
         "title": "時間軸",
@@ -35594,7 +35597,8 @@
         "optionBand": "{title}（{band}）",
         "correctionOn": "由 {name} 針對 {option} 送出更正：{kind}",
         "notFixedOn": "{option} 未能修正：{note}",
-        "attemptEnded": "已結束：{result}"
+        "attemptEnded": "已結束：{result}",
+        "plannedNoOption": "Agent 未提出任何變更"
       },
       "evidence": {
         "started": "由 {name} 啟動",
@@ -37988,7 +37992,9 @@
         "more": "更多操作",
         "newChat": "新對話",
         "openAs": "開啟為"
-      }
+      },
+      "autoresolveRun": "此對話是 AutoResolve 的一次執行。請在執行頁面追蹤或回覆。",
+      "openAutoresolveRun": "開啟執行"
     },
     "toolsets": {
       "add": "新增工具集",

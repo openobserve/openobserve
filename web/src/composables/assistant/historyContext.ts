@@ -208,14 +208,15 @@ export function createHistoryContext(deps: HistoryDeps) {
   };
 }
 
-/** A helper chat (`generate_query`, ephemeral, or a helper prefix) is never a history row. */
+/** A helper chat (`generate_query`, ephemeral, or a helper prefix) or an AutoResolve run is never a history row. */
 export function isHelperChat(row: {
   agentType?: string | null;
   ephemeral?: boolean;
   firstPrompt?: string;
   title?: string;
 }): boolean {
-  if (row.agentType === "generate_query" || row.ephemeral) return true;
+  if (row.agentType === "generate_query" || row.agentType === "autoresolve" || row.ephemeral)
+    return true;
   const texts = [row.firstPrompt, row.title].filter((text): text is string => !!text);
   return texts.some((text) => HELPER_REQUEST_STARTS.some((start) => text.startsWith(start)));
 }

@@ -35470,7 +35470,8 @@
       "done": "完了",
       "held": "保留",
       "notRun": "未実行",
-      "superseded": "置き換え済み"
+      "superseded": "置き換え済み",
+      "plansRefused": "プランは OpenObserve のチェックに失敗しました"
     },
     "subtitle": "やりたいことを入力してください。調査し、変更前に承認を求め、実行してチェックします。",
     "tabs": {
@@ -35591,7 +35592,9 @@
       "outcome": {
         "checkedAt": "{time} に確認",
         "endedAt": "{time} に終了",
-        "error": "実行がエラーを報告しました: {reason}"
+        "error": "実行がエラーを報告しました: {reason}",
+        "causeFound": "エージェントが特定した原因: {cause}",
+        "refusedReason": "前回のプランが拒否された理由: {reason}"
       },
       "timeline": {
         "title": "タイムライン",
@@ -35599,7 +35602,8 @@
         "optionBand": "{title} ({band})",
         "correctionOn": "{name} が {option} について送信した修正: {kind}",
         "notFixedOn": "{option} では修正できませんでした: {note}",
-        "attemptEnded": "終了: {result}"
+        "attemptEnded": "終了: {result}",
+        "plannedNoOption": "エージェントは変更を提案しませんでした"
       },
       "evidence": {
         "started": "{name} が開始",
@@ -37993,7 +37997,9 @@
         "more": "その他の操作",
         "newChat": "新しいチャット",
         "openAs": "開く形式"
-      }
+      },
+      "autoresolveRun": "このチャットは AutoResolve の実行です。実行ページでフォローするか回答してください。",
+      "openAutoresolveRun": "実行を開く"
     },
     "toolsets": {
       "add": "新しいツールセット",

@@ -35470,7 +35470,8 @@
       "done": "已完成",
       "held": "已搁置",
       "notRun": "未运行",
-      "superseded": "已被取代"
+      "superseded": "已被取代",
+      "plansRefused": "计划未通过 OpenObserve 的检查"
     },
     "subtitle": "输入您希望完成的事项。它会先调查，在任何变更前询问，然后执行并检查。",
     "tabs": {
@@ -35591,7 +35592,9 @@
       "outcome": {
         "checkedAt": "已于 {time} 检查",
         "endedAt": "结束于 {time}",
-        "error": "运行报告错误：{reason}"
+        "error": "运行报告错误：{reason}",
+        "causeFound": "智能体发现的原因：{cause}",
+        "refusedReason": "上次计划被拒绝的原因：{reason}"
       },
       "timeline": {
         "title": "时间线",
@@ -35599,7 +35602,8 @@
         "optionBand": "{title}（{band}）",
         "correctionOn": "由 {name} 就 {option} 发送的更正：{kind}",
         "notFixedOn": "{option} 未能修复：{note}",
-        "attemptEnded": "已结束：{result}"
+        "attemptEnded": "已结束：{result}",
+        "plannedNoOption": "智能体未提出任何更改"
       },
       "evidence": {
         "started": "由 {name} 启动",
@@ -37993,7 +37997,9 @@
         "more": "更多操作",
         "newChat": "新建聊天",
         "openAs": "打开方式"
-      }
+      },
+      "autoresolveRun": "此对话是一次 AutoResolve 运行。请在运行页面上跟进或回复。",
+      "openAutoresolveRun": "打开运行"
     },
     "toolsets": {
       "add": "新建工具集",

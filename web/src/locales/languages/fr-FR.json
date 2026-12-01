@@ -35470,7 +35470,8 @@
       "done": "Terminé",
       "held": "Suspendu",
       "notRun": "Non exécuté",
-      "superseded": "Remplacé"
+      "superseded": "Remplacé",
+      "plansRefused": "Les plans ont échoué aux vérifications d'OpenObserve"
     },
     "subtitle": "Saisissez ce que vous voulez accomplir. Il analyse, demande avant toute modification, poursuit et vérifie.",
     "tabs": {
@@ -35591,7 +35592,9 @@
       "outcome": {
         "checkedAt": "Vérifié à {time}",
         "endedAt": "Terminé à {time}",
-        "error": "L'exécution a signalé une erreur : {reason}"
+        "error": "L'exécution a signalé une erreur : {reason}",
+        "causeFound": "Cause identifiée par l'agent : {cause}",
+        "refusedReason": "Pourquoi le dernier plan a été refusé : {reason}"
       },
       "timeline": {
         "title": "Chronologie",
@@ -35599,7 +35602,8 @@
         "optionBand": "{title} ({band})",
         "correctionOn": "Correction envoyée par {name} sur {option} : {kind}",
         "notFixedOn": "{option} n'a pas corrigé le problème : {note}",
-        "attemptEnded": "Terminé : {result}"
+        "attemptEnded": "Terminé : {result}",
+        "plannedNoOption": "L'agent n'a proposé aucun changement"
       },
       "evidence": {
         "started": "Démarré par {name}",
@@ -37993,7 +37997,9 @@
         "more": "Plus d'actions",
         "newChat": "Nouvelle conversation",
         "openAs": "Ouvrir en tant que"
-      }
+      },
+      "autoresolveRun": "Cette conversation est une exécution AutoResolve. Suivez-la ou répondez-y sur la page d'exécution.",
+      "openAutoresolveRun": "Ouvrir l'exécution"
     },
     "toolsets": {
       "add": "Nouvel ensemble d'outils",

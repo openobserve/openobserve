@@ -35457,6 +35457,7 @@
       "worked": "Funcionó",
       "noChange": "Sin cambios",
       "cantFix": "No se puede corregir con estos MCP",
+      "plansRefused": "Los planes no superaron las comprobaciones de OpenObserve",
       "notNeeded": "Ya no es necesario",
       "worse": "Peor",
       "declined": "Rechazado",
@@ -35591,11 +35592,14 @@
       "outcome": {
         "checkedAt": "Comprobado a las {time}",
         "endedAt": "Finalizado a las {time}",
-        "error": "La ejecución notificó un error: {reason}"
+        "error": "La ejecución notificó un error: {reason}",
+        "refusedReason": "Por qué se rechazó el último plan: {reason}",
+        "causeFound": "Causa encontrada por el agente: {cause}"
       },
       "timeline": {
         "title": "Cronología",
         "planned": "El agente propuso un plan",
+        "plannedNoOption": "El agente no propuso ningún cambio",
         "optionBand": "{title} ({band})",
         "correctionOn": "Corrección enviada por {name} sobre {option}: {kind}",
         "notFixedOn": "{option} no lo corrigió: {note}",
@@ -37965,6 +37969,8 @@
       "historyUnavailable": "Historial no disponible",
       "keepsAnswering": "“{title}” sigue respondiendo",
       "loadToContinue": "Carga el chat para continuar",
+      "autoresolveRun": "Este chat es una ejecución de AutoResolve. Síguela o respóndela en la página de la ejecución.",
+      "openAutoresolveRun": "Abrir ejecución",
       "newAnnounce": "Nuevo chat",
       "newChat": "Nuevo chat",
       "alreadyNew": "Este chat ya es nuevo",
