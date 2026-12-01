@@ -39,7 +39,12 @@ struct FolderCache {
 }
 
 impl FolderCache {
+    /// Replaces everything: a write made before `init` subscribed has no event to correct it.
     fn load(&self, folders: Vec<FolderRef>) {
+        // `orgs` first: a writer racing the clear can only leave a slot without its key,
+        // and that writer's own event, queued after the subscription, upserts both again.
+        self.orgs.clear();
+        self.keys.clear();
         for folder in folders {
             self.upsert(folder);
         }
@@ -323,6 +328,20 @@ mod tests {
         assert_eq!(cache.get_by_pk("missing"), None);
         assert_eq!(sorted(cache.list("a", FolderType::Alerts)), [ops, web]);
         assert!(cache.list("missing", FolderType::Alerts).is_empty());
+        assert_indexes_agree(&cache);
+    }
+
+    #[test]
+    fn the_startup_load_drops_entries_written_before_it_that_the_primary_no_longer_has() {
+        let cache = cache_of(vec![
+            folder("a", FolderType::Alerts, "gone", "pk1"),
+            folder("b", FolderType::Alerts, "kept", "pk2"),
+        ]);
+        let kept = renamed(folder("b", FolderType::Alerts, "kept", "pk2"), "Loaded");
+        cache.load(vec![kept.clone()]);
+        assert_eq!(cache.get_by_pk("pk1"), None);
+        assert!(!cache.orgs.contains_key("a"));
+        assert_eq!(cache.list("b", FolderType::Alerts), [kept]);
         assert_indexes_agree(&cache);
     }
 
