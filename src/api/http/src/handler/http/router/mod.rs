@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#[cfg(all(test, feature = "enterprise"))]
+mod authz_calls_tests;
 pub mod decompression;
 pub mod middlewares;
 #[cfg(all(test, feature = "enterprise"))]
@@ -769,12 +771,22 @@ fn fleet_mutation(method: &Method, path: &str) -> bool {
     module == Some("fleet") || (segments.get(org_at) == Some(&"v2") && module == Some("fleets"))
 }
 
+/// Routes whose handler writes its own audit entry, so their bodies never reach the generic one.
+#[cfg(feature = "enterprise")]
+fn audits_itself(path: &str) -> bool {
+    path.ends_with("ai/chat_stream")
+        || path.ends_with("ai/toolsets/_discover")
+        || path.ends_with("ai/memory/agent_edits")
+}
+
 #[cfg(feature = "enterprise")]
 fn skips_audit(method: &Method, path: &str, route: Option<&str>) -> bool {
     let path_columns = path.split('/').collect::<Vec<&str>>();
     let (_, after_org) = audit_org_and_next(&path_columns);
     after_org.ends_with("_stream")
-        || path.ends_with("ai/chat_stream")
+        || audits_itself(path)
+        || (*method == Method::PUT
+            && openobserve_api_management::request::ai::memory::audits_own_put(path))
         // The handler writes its own record: the body is the prompt, its images and context.
         || path.ends_with("ai/chat")
         || common::meta::ingestion_routes::is_ingestion_write(method, path, route)
@@ -982,7 +994,8 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
     response
 }
 
-/// The chat, confirm and cancel routes drive the assistant itself; `/{org}/mcp` checks each tool.
+/// The chat, confirm and cancel routes drive the assistant itself; `/{org}/mcp` checks each tool,
+/// and `agent_edits` checks the internal secret and the running turn.
 fn assistant_approval_exempt(path: &str) -> bool {
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     matches!(
@@ -991,6 +1004,7 @@ fn assistant_approval_exempt(path: &str) -> bool {
             | [_org, "ai", "chat" | "chat_stream"]
             | [_org, "ai", "confirm", _]
             | [_org, "ai", "chats", _, "cancel"]
+            | ["v2", _org, "ai", "memory", "agent_edits"]
     )
 }
 
@@ -1045,6 +1059,17 @@ pub async fn assistant_approval_middleware(request: Request, next: Next) -> Resp
             common::meta::http::HttpResponse::forbidden(refused.to_string())
         }
     }
+}
+
+/// Counts the OpenFGA calls of one request under its matched route template.
+#[cfg(feature = "enterprise")]
+pub async fn authz_calls_middleware(request: Request, next: Next) -> Response {
+    let route = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map_or("unmatched", MatchedPath::as_str)
+        .to_string();
+    openobserve_core::authz::accounting::count_request(&route, next.run(request)).await
 }
 
 /// Handler for /metrics endpoint
@@ -2287,8 +2312,33 @@ fn service_route_table() -> Router {
 
             // AI
             .route("/{org_id}/ai/toolsets", get(ai::toolsets::list).post(ai::toolsets::create))
+            .route("/{org_id}/ai/toolsets/_discover", post(ai::toolsets::discover))
+            .route("/{org_id}/ai/toolsets/_resync", post(ai::toolsets::resync))
+            .route("/{org_id}/ai/toolsets/prebuilt", get(ai::toolsets::prebuilt))
+            .route("/{org_id}/ai/toolsets/_list", get(ai::toolsets::list_for_agent))
             .route("/{org_id}/ai/toolsets/{id}", get(ai::toolsets::get).put(ai::toolsets::update).patch(ai::toolsets::patch).delete(ai::toolsets::delete))
             .route("/{org_id}/ai/toolsets/{id}/test", post(ai::toolsets::test))
+            .route("/{org_id}/ai/toolsets/{id}/memory", get(ai::memory::get_toolset_memory).put(ai::memory::update_toolset_memory))
+            .route("/{org_id}/ai/toolsets/{id}/memory/revisions", get(ai::memory::list_toolset_memory_revisions))
+            .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}", get(ai::memory::get_toolset_memory_revision))
+            .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/accept", post(ai::memory::accept_toolset_memory_revision))
+            .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/discard", post(ai::memory::discard_toolset_memory_revision))
+            .route("/{org_id}/ai/toolsets/{id}/memory/revert", post(ai::memory::revert_toolset_memory))
+            .route("/{org_id}/ai/memory/org", get(ai::memory::get_org_memory).put(ai::memory::update_org_memory))
+            .route("/{org_id}/ai/memory/org/revisions", get(ai::memory::list_org_memory_revisions))
+            .route("/{org_id}/ai/memory/org/revisions/{id}", get(ai::memory::get_org_memory_revision))
+            .route("/{org_id}/ai/memory/org/revisions/{id}/accept", post(ai::memory::accept_org_memory_revision))
+            .route("/{org_id}/ai/memory/org/revisions/{id}/discard", post(ai::memory::discard_org_memory_revision))
+            .route("/{org_id}/ai/memory/org/revert", post(ai::memory::revert_org_memory))
+            .route("/{org_id}/ai/memory/_resync", post(ai::memory::resync_memory))
+            .route("/{org_id}/ai/memory/pending", get(ai::memory::list_pending_memory_edits))
+            .route("/{org_id}/ai/memory/pending/accept", post(ai::memory::accept_pending_memory_edits))
+            .route("/{org_id}/ai/memory/pending/discard", post(ai::memory::discard_pending_memory_edits))
+            .route("/{org_id}/ai/memory/me", get(ai::memory::get_my_memory).put(ai::memory::update_my_memory).delete(ai::memory::delete_my_memory))
+            .route("/{org_id}/ai/memory/me/revisions", get(ai::memory::list_my_memory_revisions))
+            .route("/{org_id}/ai/memory/me/revisions/{id}", get(ai::memory::get_my_memory_revision))
+            .route("/{org_id}/ai/memory/me/revert", post(ai::memory::revert_my_memory))
+            .route("/v2/{org_id}/ai/memory/agent_edits", post(ai::memory::agent_edits))
 
             // RE patterns
             .route("/{org_id}/re_patterns", get(re_pattern::list).post(re_pattern::save))
@@ -3425,6 +3475,11 @@ pub fn create_app_router(ui_routes: fn(&str) -> Router) -> Router {
     app = app
         .layer(cors_layer())
         .layer(DefaultBodyLimit::max(cfg.limit.req_payload_limit));
+    // Outside every `auth_middleware`, so the route Check is counted with the handler's calls.
+    #[cfg(feature = "enterprise")]
+    {
+        app = app.layer(middleware::from_fn(authz_calls_middleware));
+    }
 
     // Apply base_uri if configured
     let mut outer = if cfg.common.base_uri.is_empty() || cfg.common.base_uri == "/" {
@@ -4162,6 +4217,16 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn toolset_discovery_bodies_never_reach_the_generic_audit() {
+        assert!(audits_itself("api/acme/ai/toolsets/_discover"));
+        assert!(audits_itself("api/acme/ai/chat_stream"));
+        assert!(audits_itself("api/v2/acme/ai/memory/agent_edits"));
+        assert!(!audits_itself("api/acme/ai/toolsets"));
+        assert!(!audits_itself("api/acme/ai/toolsets/t1"));
+    }
+
     fn audited(method: Method, path: &str, body: &str) -> String {
         audit_body(&method, path, None, body.as_bytes().to_vec())
     }
@@ -4334,6 +4399,26 @@ mod tests {
         }
         assert!(
             body.contains(r#""max_tokens":5"#) && body.contains("kept"),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn a_toolset_write_s_credentials_never_reach_the_audit() {
+        let body = audited(
+            Method::PUT,
+            "api/acme/ai/toolsets/t1",
+            r#"{"description":"kept","data":{"url":"https://m.example/mcp?k=u-1",
+                "headers":{"DD-API-KEY":"h-1","X-Tenant":"h-2"},
+                "auth":{"type":"oauth_client_credentials","token_url":"https://s.example/t?k=t-1",
+                    "client_id":"c-1","client_secret":"s-1","extra_params":{"assertion":"e-1"}},
+                "allowed_tools":["search_logs"]}}"#,
+        );
+        for secret in ["u-1", "h-1", "h-2", "t-1", "c-1", "s-1", "e-1"] {
+            assert!(!body.contains(secret), "{secret} leaked: {body}");
+        }
+        assert!(
+            body.contains("kept") && body.contains("search_logs"),
             "{body}"
         );
     }
@@ -5905,6 +5990,7 @@ mod tests {
             "/default/mcp/",
             "/ai/mcp",
             "/v2/ai/chat",
+            "/v2/default/ai/memory/agent_edits",
         ] {
             assert!(assistant_approval_exempt(path), "{path} should be exempt");
         }
@@ -5927,6 +6013,9 @@ mod tests {
             "/default/ai/grants/g1",
             "/default/ai/chats/s1/shares",
             "/default/ai/activity/a1/undo",
+            "/default/ai/memory/agent_edits",
+            "/v2/default/ai/memory/org",
+            "/v2/default/ai/memory/agent_edits/x",
             "/",
         ] {
             assert!(

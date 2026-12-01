@@ -505,10 +505,11 @@ describe("AssistantView", () => {
       .findAll("button")
       .map((button) => button.attributes("data-test"))
       .filter(Boolean);
-    // Every header carries New and the moves; what it sees opens from the composer.
+    // Every header carries New, Memory and the moves; what it sees opens from the composer.
     expect(ids).toEqual([
       "assistant-thread-heading-edit-trigger",
       "assistant-thread-new",
+      "ai-memory-panel-btn",
       "assistant-shell-place-full",
       "assistant-shell-place-sidebar",
       "assistant-thread-more",

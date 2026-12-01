@@ -798,11 +798,11 @@ async fn write_logs(
     // A chat-events ack lets the writer advance its watermark in the DB, so those bytes must
     // reach the OS before the ack: a kill after it must not lose them.
     let req_stats = if stream_name == config::meta::self_reporting::ai_chat::AI_CHAT_EVENTS_STREAM {
-        write_entries_synced(&writer, stream_name, entries).await?
+        write_entries_synced(&writer, &[stream_name], entries).await?
     } else {
         write_entries(
             &writer,
-            stream_name,
+            &[stream_name],
             entries,
             !cfg.common.wal_fsync_disabled,
         )

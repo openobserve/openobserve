@@ -331,7 +331,10 @@ fn is_expr_valid_for_index(
             | STR_MATCH_UDF_IGNORE_CASE_NAME
             | MATCH_FIELD_UDF_NAME
             | MATCH_FIELD_IGNORE_CASE_UDF_NAME => {
-                expr.args().len() == 2 && index_fields.contains(get_column_name(&expr.args()[0]))
+                // building the index condition panics on a needle that is not a non-null string
+                expr.args().len() == 2
+                    && index_fields.contains(get_column_name(&expr.args()[0]))
+                    && extract_string_literal(&expr.args()[1]).is_ok()
             }
             _ => false,
         };
@@ -1016,6 +1019,50 @@ mod tests {
                 "Failed for sql: {}",
                 sql
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_index_optimizer_skips_str_match_without_a_string_literal_needle() {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("_timestamp", DataType::Int64, false),
+            Field::new("name", DataType::Utf8, true),
+            Field::new("id", DataType::Utf8, true),
+        ]));
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(Int64Array::from(vec![1])),
+                Arc::new(StringArray::from(vec!["openobserve"])),
+                Arc::new(StringArray::from(vec!["open"])),
+            ],
+        )
+        .unwrap();
+        let ctx = SessionContext::new();
+        ctx.register_udf(str_match::STR_MATCH_UDF.clone());
+        ctx.register_udf(str_match::STR_MATCH_IGNORE_CASE_UDF.clone());
+        let provider = MemTable::try_new(schema, vec![vec![batch]]).unwrap();
+        ctx.register_table("t", Arc::new(provider)).unwrap();
+
+        for sql in [
+            "SELECT count(*) FROM t WHERE str_match(name, NULL)",
+            "SELECT count(*) FROM t WHERE str_match_ignore_case(name, NULL)",
+            "SELECT count(*) FROM t WHERE str_match(name, id)",
+        ] {
+            let plan = ctx.state().create_logical_plan(sql).await.unwrap();
+            let physical_plan = ctx.state().create_physical_plan(&plan).await.unwrap();
+            let index_condition = Arc::new(Mutex::new(None));
+            let mut rewriter = IndexOptimizer::new_with_config(
+                HashSet::from(["name".to_string(), "id".to_string()]),
+                HashSet::new(),
+                index_condition.clone(),
+                true,
+                true,
+            );
+            let _physical_plan = physical_plan.rewrite(&mut rewriter).unwrap().data;
+
+            assert_eq!(index_condition.lock().clone(), None, "{sql}");
+            assert!(!rewriter.can_optimize, "{sql}");
         }
     }
 }

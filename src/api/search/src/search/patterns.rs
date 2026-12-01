@@ -172,16 +172,6 @@ pub async fn extract_patterns(
             config::get_config().limit.query_default_limit,
         );
 
-        // Extraction deliberately does not use row-group sampling.
-        //
-        // The streaming layer splits the window into equal time slices and fetches
-        // each with its own limit, which both bounds the read (the limit stops the
-        // scan early on time-sorted files) and spreads the sample across the whole
-        // window. Row-group sampling on top of that made results non-deterministic:
-        // row-group time ranges are interpolated from file min/max, so a slice
-        // whose selected row group didn't actually overlap it returned nothing.
-        req.query.sampling_ratio = None;
-
         log::info!(
             "[PATTERNS trace_id {trace_id}] Query configuration - size: {}",
             req.query.size,

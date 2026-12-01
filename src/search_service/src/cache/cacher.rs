@@ -1083,7 +1083,6 @@ mod tests {
             timezone: None,
             histogram_offset: Some(0),
             sorted_by_time: true,
-            sampling_config: None,
             raw_streams: Default::default(),
         };
 
@@ -1132,7 +1131,6 @@ mod tests {
             timezone: None,
             histogram_offset: Some(0),
             sorted_by_time: true,
-            sampling_config: None,
             raw_streams: Default::default(),
         };
 
