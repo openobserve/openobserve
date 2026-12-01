@@ -2611,7 +2611,6 @@ mod tests {
         let dashboard = infra::table::dashboards::get_by_id(org, dashboard_id).await;
         assert_eq!(dashboard.unwrap().is_some(), present, "dashboard of {org}");
         let cached = db::dashboards::list_by_org(org)
-            .await
             .iter()
             .any(|d| d.dashboard_id == dashboard_id);
         assert_eq!(cached, present, "dashboards cache for {org}");

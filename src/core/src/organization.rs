@@ -217,7 +217,7 @@ pub async fn get_summary(org_id: &str) -> OrgSummary {
         pipelines: pipeline_summary,
         alerts: alert_summary,
         total_functions: functions.len() as i64,
-        total_dashboards: db::dashboards::list_by_org(org_id).await.len() as i64,
+        total_dashboards: db::dashboards::list_by_org(org_id).len() as i64,
     }
 }
 

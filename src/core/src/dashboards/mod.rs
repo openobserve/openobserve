@@ -656,7 +656,7 @@ pub async fn delete_dashboard(org_id: &str, dashboard_id: &str) -> Result<(), Da
     if let Err(e) = infra::coordinator::dashboards::emit_delete_event(org_id, dashboard_id).await {
         log::error!("[Dashboard] error emitting coordinator delete event for {dashboard_id}: {e}");
     }
-    db::dashboards::cache_remove(org_id, dashboard_id).await;
+    db::dashboards::cache_remove(org_id, dashboard_id);
     distinct_values::batch_remove(OriginType::Dashboard, dashboard_id).await?;
     remove_ownership(
         org_id,
@@ -692,7 +692,7 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), DashboardError> {
     .await?;
     let dashboards = table::dashboards::list_ids_by_org(org_id).await?;
     let local = |(dashboard_id, _): (String, String)| async move {
-        db::dashboards::cache_remove(org_id, &dashboard_id).await;
+        db::dashboards::cache_remove(org_id, &dashboard_id);
     };
     let broadcast = |(dashboard_id, _): (String, String)| async move {
         infra::coordinator::dashboards::emit_delete_event(org_id, &dashboard_id).await?;
@@ -888,8 +888,7 @@ async fn put(
             dashboard_id: id.to_string(),
             title,
             folder_id: new_folder_id.unwrap_or(folder_id).to_string(),
-        })
-        .await;
+        });
         if let Err(e) = infra::coordinator::dashboards::emit_put_event(org_id, id).await {
             log::error!("[Dashboard] error emitting coordinator put event for {id}: {e}");
         }
