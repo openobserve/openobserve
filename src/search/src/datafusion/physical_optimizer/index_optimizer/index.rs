@@ -73,21 +73,17 @@ impl IndexRule {
     pub fn new(
         index_fields: HashSet<String>,
         like_fts_fields: HashSet<String>,
+        fts_fields: Vec<String>,
         index_condition: Arc<Mutex<Option<IndexCondition>>>,
     ) -> Self {
         Self {
             index_fields,
             like_fts_fields,
-            fts_fields: Vec::new(),
+            fts_fields,
             index_condition,
             can_optimize: Arc::new(AtomicBool::new(false)),
             match_all: true,
         }
-    }
-
-    pub fn with_fts_fields(mut self, fts_fields: Vec<String>) -> Self {
-        self.fts_fields = fts_fields;
-        self
     }
 
     /// `match_all` reads the combined FTS terms, which hold raw values of redacted fields.
@@ -114,10 +110,10 @@ impl PhysicalOptimizerRule for IndexRule {
         let mut rewriter = IndexOptimizer::new(
             self.index_fields.clone(),
             self.like_fts_fields.clone(),
+            self.fts_fields.clone(),
             self.index_condition.clone(),
         );
         rewriter.match_all = self.match_all;
-        rewriter.fts_fields = self.fts_fields.clone();
         let plan = plan.rewrite(&mut rewriter).data()?;
 
         // If no filter was found at all (e.g., SELECT count(*) FROM table),
@@ -169,12 +165,13 @@ impl IndexOptimizer {
     pub fn new(
         index_fields: HashSet<String>,
         like_fts_fields: HashSet<String>,
+        fts_fields: Vec<String>,
         index_condition: Arc<Mutex<Option<IndexCondition>>>,
     ) -> Self {
         Self {
             index_fields,
             like_fts_fields,
-            fts_fields: Vec::new(),
+            fts_fields,
             index_condition,
             can_optimize: false,
             has_filter: false,
@@ -776,6 +773,7 @@ mod tests {
         let rule = IndexRule::new(
             HashSet::new(),
             HashSet::new(),
+            Vec::new(),
             Arc::new(parking_lot::Mutex::new(None)),
         );
         assert_eq!(rule.name(), "IndexConditionRule");
@@ -786,6 +784,7 @@ mod tests {
         let rule = IndexRule::new(
             HashSet::new(),
             HashSet::new(),
+            Vec::new(),
             Arc::new(parking_lot::Mutex::new(None)),
         );
         assert!(rule.schema_check());
@@ -796,6 +795,7 @@ mod tests {
         let rule = IndexRule::new(
             HashSet::new(),
             HashSet::new(),
+            Vec::new(),
             Arc::new(parking_lot::Mutex::new(None)),
         );
         assert!(!rule.can_optimize());

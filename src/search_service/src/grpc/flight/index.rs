@@ -89,9 +89,9 @@ pub(super) fn apply_index_rules(
     let mut index_rule = IndexRule::new(
         index_fields.clone(),
         settings.fts_fields_indexed_since(time_range.0),
+        settings.fts_fields.clone(),
         index_condition_ref.clone(),
-    )
-    .with_fts_fields(settings.fts_fields.clone());
+    );
     if settings.fts_index_disabled {
         index_rule = index_rule.without_match_all();
     }
