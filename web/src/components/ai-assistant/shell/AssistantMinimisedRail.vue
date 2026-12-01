@@ -30,13 +30,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       size="sm"
       :aria-label="t('assistant.tray.toggle', { count: pills.length }, pills.length)"
       :aria-expanded="open ? 'true' : 'false'"
-      class="bg-surface-base! border-border-default! pointer-events-auto relative h-10 translate-x-4 gap-1.5 rounded-s-full! rounded-e-none! border border-e-0 ps-3! pe-6! shadow-lg transition-transform group-focus-within/rail:translate-x-0 group-hover/rail:translate-x-0 group-data-[open]/rail:translate-x-0! motion-reduce:transition-none"
+      class="bg-ai-accent! bg-gradient-ai text-assistant-primary-foreground! shadow-ai-accent/40 rounded-s-surface! pointer-events-auto relative h-auto! w-10 translate-x-1 flex-col gap-1 rounded-e-none! px-0! py-2.5! shadow-lg transition-transform group-focus-within/rail:translate-x-0 group-hover/rail:translate-x-0 group-data-[open]/rail:translate-x-0! motion-reduce:transition-none"
       data-test="assistant-tray-toggle"
       @click="open = !open"
     >
-      <AssistantSpark :size="20" :working="urgent === 'running'" />
+      <OIcon :name="assistantGlyph.assistant" size="sm" />
       <span
-        class="bg-assistant-mark-bg text-assistant-mark-fg rounded-full px-1.5 text-xs font-semibold tabular-nums"
+        class="text-xs leading-none font-semibold tabular-nums"
         data-test="assistant-tray-count"
         >{{ pills.length }}</span
       >
@@ -130,7 +130,7 @@ export interface AssistantMinimisedRailProps {
 }
 
 /** The resting tab's width, which floating windows keep clear of while it shows. */
-export const RAIL_REM = 3.5;
+export const RAIL_REM = 3;
 
 const SHOWN = 6;
 
@@ -154,7 +154,6 @@ const STATE_WORD: Partial<Record<ThreadPill["signal"], I18nKey>> = {
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 
-import AssistantSpark from "@/components/ai-assistant/common/AssistantSpark.vue";
 import AssistantStatusDot from "@/components/ai-assistant/common/AssistantStatusDot.vue";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import { useAssistantStore } from "@/composables/assistant";
