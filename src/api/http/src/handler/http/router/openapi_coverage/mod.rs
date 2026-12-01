@@ -64,7 +64,7 @@ const EDITION_GATES: &[(&str, &str)] =
 /// What a handler really answers on success: edition, method, path, status, content type, shape.
 const SUCCESS_CONTRACTS: &[ContractRow] = &[
     (
-        "all",
+        "ent",
         "GET",
         "/api/v2/{org_id}/alerts/incidents/{incident_id}/action_items",
         "200",
@@ -112,7 +112,7 @@ const SUCCESS_CONTRACTS: &[ContractRow] = &[
         "object",
     ),
     (
-        "all",
+        "ent",
         "GET",
         "/api/v2/{org_id}/alerts/incidents/action_items",
         "200",
@@ -587,8 +587,14 @@ const BODYLESS_ROUTES: &[(&str, &str, &str)] = &[
     ("all", "DELETE", "/api/{org_id}/synthetics/locations/{id}"),
 ];
 
-/// Edition-specific stubs document the failure they always return.
+/// Stubs have no success response, so coverage checks the documented failure for each edition.
 const UNAVAILABLE_STUBS: &[(&str, &str, &str, &str)] = &[
+    (
+        "oss",
+        "GET",
+        "/api/v2/{org_id}/alerts/incidents/{incident_id}/action_items",
+        "409",
+    ),
     (
         "oss",
         "POST",
@@ -617,6 +623,12 @@ const UNAVAILABLE_STUBS: &[(&str, &str, &str, &str)] = &[
         "oss",
         "POST",
         "/api/v2/{org_id}/alerts/incidents/action_items/{aid}/tracker",
+        "409",
+    ),
+    (
+        "oss",
+        "GET",
+        "/api/v2/{org_id}/alerts/incidents/action_items",
         "409",
     ),
     ("noncloud", "GET", "/api/invites", "403"),
@@ -780,6 +792,12 @@ const UNAVAILABLE_STUBS: &[(&str, &str, &str, &str)] = &[
         "oss",
         "POST",
         "/api/v2/{org_id}/alerts/incidents/{incident_id}/cause/confirm",
+        "409",
+    ),
+    (
+        "all",
+        "POST",
+        "/api/v2/{org_id}/alerts/incidents/{incident_id}/review/resolve_conflict",
         "409",
     ),
 ];
