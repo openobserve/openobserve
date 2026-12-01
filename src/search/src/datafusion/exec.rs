@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{cmp::max, num::NonZero, str::FromStr, sync::Arc};
+use std::{cmp::max, fmt, num::NonZero, str::FromStr, sync::Arc};
 
 use arrow_schema::Field;
 use config::{
@@ -535,15 +535,12 @@ impl TableBuilder {
         schema: Arc<Schema>,
         target_partitions: usize,
     ) -> Result<Arc<dyn TableProvider>> {
-        let ScanPart {
-            key:
-                ScanKey {
-                    format,
-                    timestamp_filter,
-                    index_filter,
-                },
-            files,
-        } = part;
+        let ScanPart { key, files } = part;
+        let ScanKey {
+            format,
+            timestamp_filter,
+            index_filter,
+        } = key;
         let file_format: Arc<dyn DataFusionFileFormat> = match format {
             FileFormat::Parquet => Arc::new(ParquetFormat::default()),
             FileFormat::Vortex => {
@@ -567,29 +564,14 @@ impl TableBuilder {
                 listing_options.with_file_sort_order(vec![self.sort_order.logical_sort_exprs()]);
         }
 
-        let schema_key = schema.hash_key();
-        let format = format.extension();
-        // file_list keys files by trace id, schema and format, so two parts of one
-        // format need different trace ids
-        let mut trace_id = session.id.clone();
-        if timestamp_filter.is_some() {
-            trace_id.push_str("-ts");
-        }
-        if index_filter {
-            trace_id.push_str("-idx");
-        }
-        let trace_id = &trace_id;
-        let prefix = match session.storage_type {
-            StorageType::Memory => {
-                file_list::set(trace_id, &schema_key, format, files).await;
-                format!("memory:///{trace_id}/schema={schema_key}/format={format}/",)
-            }
-            StorageType::Wal => {
-                file_list::set(trace_id, &schema_key, format, files).await;
-                format!("wal:///{trace_id}/schema={schema_key}/format={format}/",)
-            }
+        // the file statistics cache keys files from `schema=` on, so the part name goes before it
+        let file_list_key = format!("{}/{key}/schema={}", session.id, schema.hash_key());
+        file_list::set(&file_list_key, files).await;
+        let scheme = match session.storage_type {
+            StorageType::Memory => "memory",
+            StorageType::Wal => "wal",
         };
-        let prefix = match ListingTableUrl::parse(prefix) {
+        let prefix = match ListingTableUrl::parse(format!("{scheme}:///{file_list_key}/")) {
             Ok(url) => url,
             Err(e) => {
                 return Err(DataFusionError::Execution(format!(
@@ -625,7 +607,7 @@ impl TableBuilder {
         let index_condition = self.index_condition.clone().filter(|_| index_filter);
         let mut table = ListingTableAdapter::try_new(
             config,
-            trace_id.clone(),
+            session.id.clone(),
             self.sort_order,
             index_condition,
             timestamp_filter,
@@ -650,6 +632,20 @@ struct ScanKey {
     format: FileFormat,
     timestamp_filter: Option<(i64, i64)>,
     index_filter: bool,
+}
+
+impl fmt::Display for ScanKey {
+    /// A short name such as `parquet`, `parquet-ts` or `vortex-ts-idx`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.format)?;
+        if self.timestamp_filter.is_some() {
+            f.write_str("-ts")?;
+        }
+        if self.index_filter {
+            f.write_str("-idx")?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(feature = "enterprise")]
@@ -1038,18 +1034,15 @@ mod tests {
         assert_eq!(tables.len(), 4);
 
         let schema_key = schema.hash_key();
-        let listed = |trace_id: &str| {
-            file_list::get(&format!(
-                "{trace_id}/schema={schema_key}/format={}",
-                FileFormat::Parquet.extension()
-            ))
-            .unwrap()
-            .len()
+        let listed = |part: &str| {
+            file_list::get(&format!("test-build-parts/{part}/schema={schema_key}"))
+                .unwrap()
+                .len()
         };
-        assert_eq!(listed("test-build-parts"), 2);
-        assert_eq!(listed("test-build-parts-ts"), 1);
-        assert_eq!(listed("test-build-parts-idx"), 1);
-        assert_eq!(listed("test-build-parts-ts-idx"), 1);
+        assert_eq!(listed("parquet"), 2);
+        assert_eq!(listed("parquet-ts"), 1);
+        assert_eq!(listed("parquet-idx"), 1);
+        assert_eq!(listed("parquet-ts-idx"), 1);
         file_list::clear("test-build-parts");
         Ok(())
     }

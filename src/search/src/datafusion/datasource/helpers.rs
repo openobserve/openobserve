@@ -238,15 +238,11 @@ mod tests {
         selection: FileSelection,
         num_rows: Option<usize>,
     ) -> PartitionedFile {
-        let format = FileFormat::from_extension(file_key).unwrap().to_string();
         let mut file = FileKey::from_file_name(file_key);
         file.with_selection(selection);
-        storage::file_list::set(trace_id, "schema", &format, vec![file]).await;
-        let location =
-            storage::file_list::get(&format!("{trace_id}/schema=schema/format={format}"))
-                .unwrap()
-                .remove(0)
-                .location;
+        let key = format!("{trace_id}/schema=schema");
+        storage::file_list::set(&key, vec![file]).await;
+        let location = storage::file_list::get(&key).unwrap().remove(0).location;
         let mut partitioned_file = PartitionedFile::new(location.to_string(), 100);
         if let Some(num_rows) = num_rows {
             let mut stats = Statistics::new_unknown(&Schema::empty());
