@@ -48,7 +48,7 @@ use serde_json::Value;
 
 use crate::{
     alerts::incidents::mitigations::{MitigationError, RollbackKey},
-    authz::{QuerySource, authorize_query_sources},
+    authz::{QuerySource, authorize_query_sources, list::AuthzUnavailable},
     service_identity::{
         access::ReadableStreams,
         signals::metrics::{self, ArmGrid},
@@ -111,14 +111,14 @@ impl ChangeAccess {
         org: &str,
         principal: &str,
         traces: HashSet<String>,
-    ) -> ReadableStreams {
-        let readable = ReadableStreams::load_for_traces(org, principal, traces).await;
+    ) -> Result<ReadableStreams, AuthzUnavailable> {
+        let readable = ReadableStreams::load_for_traces(org, principal, traces, true).await?;
         self.deploy_streams
             .extend(readable.traces.iter().map(|name| format!("traces/{name}")));
         if readable.rum {
             self.deploy_streams.insert("logs/_rumdata".into());
         }
-        readable
+        Ok(readable)
     }
 
     async fn read_deploy_source(&mut self, org: &str, principal: &str, stream: &str) -> bool {
@@ -163,7 +163,7 @@ impl ChangeSources {
             authorize_events(org, principal, &mut access).await;
         }
         if let Some(traces) = &self.deploy_traces {
-            access
+            let _ = access
                 .load_deploy_streams(org, principal, traces.clone())
                 .await;
         }
@@ -597,9 +597,18 @@ async fn load_deploys<C: ConnectionTrait>(
         }
     };
     let traces = ReadableStreams::trace_names(&summaries);
-    let readable = access
+    let readable = match access
         .load_deploy_streams(&input.org, &input.principal, traces.clone())
-        .await;
+        .await
+    {
+        Ok(readable) => readable,
+        Err(error) => {
+            coverage
+                .unavailable_sources
+                .push(format!("detected_deploys: {error}"));
+            return Vec::new();
+        }
+    };
     sources.deploy_traces = Some(traces);
     let summaries = readable.visible(&summaries);
     let identity = match table::service_identity_rules::list(conn, &input.org).await {
