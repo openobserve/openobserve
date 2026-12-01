@@ -217,7 +217,7 @@ mod tests {
     ) -> (WarmPlan, Schema) {
         let schema = schema();
         let default_field = schema.get_field(INDEX_FIELD_NAME_FOR_ALL).ok();
-        let mut index_condition = IndexCondition::new();
+        let mut index_condition = IndexCondition::new(Vec::new());
         index_condition.add_condition(condition);
         let (query, _) = index_condition
             .to_tantivy_query("test", schema.clone(), default_field)
@@ -340,7 +340,7 @@ mod tests {
         let first = Term::from_field_text(all, "first");
         let second = Term::from_field_text(all, "second");
         let query = PhraseQuery::new(vec![first.clone(), second.clone()]);
-        let mut condition = IndexCondition::new();
+        let mut condition = IndexCondition::new(Vec::new());
         condition.add_condition(Condition::StrMatch(
             INDEX_FIELD_NAME_FOR_ALL.into(),
             "needle".into(),
@@ -370,7 +370,7 @@ mod tests {
         let positioned = PhraseQuery::new(vec![term.clone(), other.clone()]);
         let query =
             tantivy::query::BooleanQuery::intersection(vec![Box::new(basic), Box::new(positioned)]);
-        let mut condition = IndexCondition::new();
+        let mut condition = IndexCondition::new(Vec::new());
         condition.add_condition(Condition::Equal("tag".into(), "value".into()));
         let plan = WarmPlan::build(&condition, &query, &None, &schema, true, false);
         assert_eq!(
@@ -433,7 +433,7 @@ mod tests {
         );
         let query =
             tantivy::query::BooleanQuery::intersection(vec![Box::new(left), Box::new(right)]);
-        let mut condition = IndexCondition::new();
+        let mut condition = IndexCondition::new(Vec::new());
         condition.add_condition(Condition::And(vec![
             Condition::Equal("tag".into(), "a".into()),
             Condition::Equal("tag".into(), "b".into()),
@@ -484,7 +484,7 @@ mod tests {
             Term::from_field_text(tag, "a"),
             tantivy::schema::IndexRecordOption::Basic,
         );
-        let mut condition = IndexCondition::new();
+        let mut condition = IndexCondition::new(Vec::new());
         condition.add_condition(Condition::Equal("tag".into(), "a".into()));
         let plan = WarmPlan::build(
             &condition,
