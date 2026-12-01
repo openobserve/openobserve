@@ -177,7 +177,11 @@ pub const SECRET_ROUTE_GATES: &[(&str, &str, Option<GateState>)] = &[
         (status = 409, description = "Conflict", body = SecretErrorBody, content_type = "application/json"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": cfg!(feature = "enterprise"), "category": "secrets"})),
+        ("x-o2-mcp" = json!(if cfg!(feature = "enterprise") {
+            serde_json::json!({"enabled": true, "category": "secrets"})
+        } else {
+            serde_json::json!({"enabled": false})
+        })),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "list"}))
     )
 )]
@@ -463,7 +467,11 @@ pub async fn put_create_grants(
         (status = 409, description = "Conflict", body = SecretErrorBody, content_type = "application/json"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": cfg!(feature = "enterprise"), "category": "secrets"})),
+        ("x-o2-mcp" = json!(if cfg!(feature = "enterprise") {
+            serde_json::json!({"enabled": true, "category": "secrets"})
+        } else {
+            serde_json::json!({"enabled": false})
+        })),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "get"}))
     )
 )]

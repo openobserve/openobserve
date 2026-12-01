@@ -1833,6 +1833,8 @@ impl Modify for SecurityAddon {
         {
             params.retain(|param| param.name != "siem");
         }
+        #[cfg(not(feature = "enterprise"))]
+        document_secret_stubs(openapi);
         opt_out_of_mcp(openapi);
         let cfg = get_config();
         if !cfg.common.base_uri.is_empty() {
@@ -1956,6 +1958,27 @@ fn overlay_paths(paths: &mut utoipa::openapi::Paths, extra: utoipa::openapi::Pat
             item.merge_operations(base);
         }
         paths.paths.insert(path, item);
+    }
+}
+
+/// The OSS secrets handlers are stubs, so they publish only the refusal they send.
+#[cfg(not(feature = "enterprise"))]
+fn document_secret_stubs(openapi: &mut utoipa::openapi::OpenApi) {
+    for item in openapi.paths.paths.values_mut() {
+        let operations = [
+            item.get.as_mut(),
+            item.post.as_mut(),
+            item.put.as_mut(),
+            item.delete.as_mut(),
+        ];
+        for operation in operations.into_iter().flatten() {
+            if operation.tags.iter().flatten().any(|tag| tag == "Secrets") {
+                let refusal = utoipa::openapi::Response::new("Not available in this edition");
+                operation.responses = utoipa::openapi::ResponsesBuilder::new()
+                    .response("403", refusal)
+                    .build();
+            }
+        }
     }
 }
 
