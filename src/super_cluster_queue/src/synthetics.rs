@@ -494,8 +494,8 @@ mod encrypt_on_apply_tests {
         .unwrap()
     }
 
-    /// Message 85 carries the S03 split entries (an HTTP body, a browser step value) and their
-    /// `#m/` metadata in clear, and the receiver stores them under its own key only.
+    /// Message 85 carries the write-only split entries (an HTTP body, a browser step value) and
+    /// their `#m/` metadata in clear, and the receiver stores them under its own key only.
     #[test]
     fn split_write_only_entries_cross_in_clear_and_land_under_the_receivers_key() {
         use config::meta::synthetics::SyntheticType;

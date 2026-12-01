@@ -59,7 +59,7 @@ const savedCheck = () =>
     },
   });
 
-describe("write-only check credentials (V39)", () => {
+describe("write-only check credentials", () => {
   it("never puts a kept value in the form model", () => {
     const check = savedCheck();
     expect(check.auth?.password).toBe("");
@@ -142,7 +142,7 @@ describe("write-only check credentials (V39)", () => {
   });
 });
 
-describe("no secrets in a check URL (V34, R15 F01)", () => {
+describe("no secrets in a check URL", () => {
   const secure = new Set(["CHECKOUT_PIN"]);
   it("refuses a secret ref, a secure variable and an auth placeholder", () => {
     expect(urlRefRefusal("https://h/x?k={{secrets.API_TOKEN}}", secure, true)).toMatchObject({
@@ -185,7 +185,7 @@ describe("ref texts for first-use binds", () => {
   });
 });
 
-describe("capture note trigger (R16 A-05)", () => {
+describe("capture note trigger", () => {
   it("is on for a kept credential and off for a plain check", () => {
     expect(carriesWriteOnly(savedCheck())).toBe(true);
     const plain = {
@@ -199,7 +199,7 @@ describe("capture note trigger (R16 A-05)", () => {
   });
 });
 
-describe("browser check write-only slots (U5b, D269)", () => {
+describe("browser check write-only slots", () => {
   const savedBrowser = () =>
     mapResponseToBrowserCheck({
       id: "b1",

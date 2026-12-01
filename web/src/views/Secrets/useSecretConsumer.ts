@@ -38,7 +38,7 @@ export interface SecretRefusal {
   usage?: UsageEntry[];
 }
 
-/** Codes a consumer save or test returns that name a secret and want the U4 card. */
+/** Codes a consumer save or test returns that name a secret and want the refusal card. */
 const REFUSAL_CODES = new Set([
   "secret_private_location_refused",
   "slot_value_required",
@@ -129,7 +129,7 @@ export const useSecretConsumer = (
   const referenced = computed(() => refNames(texts.value));
   const hasRef = computed(() => referenced.value.secrets.size + referenced.value.vars.size > 0);
 
-  /** Referenced secrets this save must pin or allow (V38, §3.6.1). */
+  /** Referenced secrets this save must pin or allow. */
   const toBind = computed(() =>
     Object.values(picked.value).filter(
       (item) => needsBind(item) && referenced.value.secrets.has(item.name),

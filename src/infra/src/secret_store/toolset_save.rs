@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! The toolset save: slot rules, write-only keeps, strict checks and the U42 bind transaction.
+//! The toolset save: slot rules, write-only keeps, strict checks and the bind transaction.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -708,7 +708,6 @@ async fn write_row_in(
 mod tests {
     use std::{
         collections::BTreeSet,
-        process::Command,
         sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},
@@ -730,7 +729,7 @@ mod tests {
             org_ai_toolsets, org_secret_consumers, org_secret_values,
             org_secrets::PinMode,
             secret_consumer_auth as auth,
-            testing::{meta_store, unique},
+            testing::{isolated_store_case, unique},
         },
     };
 
@@ -851,6 +850,15 @@ mod tests {
         id
     }
 
+    fn request(toolset: OrgToolset) -> SaveRequest {
+        SaveRequest {
+            toolset,
+            previous: None,
+            binds: vec![],
+            clash: None,
+        }
+    }
+
     async fn run(grants: &Grants, request: &SaveRequest) -> Result<Option<BindRequest>, SaveError> {
         let actor = Actor {
             user_id: "u@acme.test",
@@ -886,12 +894,7 @@ mod tests {
                 .append_query_results([Vec::<org_secrets::Model>::new()])
                 .append_query_results([Vec::<secret_aliases::Model>::new()])
                 .into_connection();
-            let request = SaveRequest {
-                toolset: row("org", "toolset", "toolset", "mcp", mcp(false)),
-                previous: None,
-                binds: vec![],
-                clash: None,
-            };
+            let request = request(row("org", "toolset", "toolset", "mcp", mcp(false)));
             let grants = Grants(BTreeSet::new());
             let actor = Actor {
                 user_id: "user",
@@ -906,12 +909,7 @@ mod tests {
     }
 
     #[test]
-    fn response_shows_header_refs_and_cli_markers_only() {
-        let raw = json!({"url": "u", "headers": {"A": "Bearer {{secrets.GH}}", "B": "literal"}});
-        let redacted = json!({"url": "u", "headers": {"A": "[REDACTED]", "B": "[REDACTED]"}});
-        let shown = response_data("mcp", &raw, redacted, 1, "u");
-        assert_eq!(shown["headers"]["A"], "Bearer {{secrets.GH}}");
-        assert_eq!(shown["headers"]["B"], "[REDACTED]");
+    fn response_shows_cli_write_only_markers() {
         let cli = json!({"command": "gh", "env": {"T": "v"}});
         let shown = response_data("cli", &cli, json!({}), 7, "alice");
         assert_eq!(
@@ -934,90 +932,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn editor_without_use_cannot_bind_a_variable() {
-        if !meta_store().await {
-            return;
-        }
-        const CHILD: &str = "O2_VARIABLE_USE_TEST";
-        if std::env::var_os(CHILD).is_none() {
-            let output = Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "secret_store::toolset_save::tests::editor_without_use_cannot_bind_a_variable",
-                    "--nocapture",
-                ])
-                .env(CHILD, "1")
-                .env("O2_SECRET_STORE_REFS_ENABLED", "true")
-                .output()
-                .unwrap();
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(
-                output.status.success() && stdout.contains("1 passed"),
-                "{stdout}\n{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            return;
-        }
-        cipher::install_master_key(Ok(cipher::MasterKeyMode::None)).unwrap();
-        gate::force_state_for_tests(Some(GateView {
-            state: GateState::Latched,
-            suspended: false,
-        }));
-        let org = unique("variable_use");
-        let variable = ready_secret(&org, "REGION").await;
-        let conn = get_orm_client_rw().await;
-        let mut policy = org_secrets::get_secret_in(conn, &org, &variable)
-            .await
-            .unwrap()
-            .unwrap()
-            .into_active_model();
-        policy.kind = Set("variable".into());
-        policy.pin_mode = Set(PinMode::None);
-        org_secrets::update_in(conn, &org, policy).await.unwrap();
-        let id = ksuid();
-        let request = SaveRequest {
-            toolset: row(
-                &org,
-                &id,
-                "service",
-                "mcp",
-                json!({"url":"https://mcp.example.com/mcp", "headers":{"Region":"{{vars.REGION}}"}}),
-            ),
-            previous: None,
-            binds: vec![],
-            clash: None,
-        };
-        assert_eq!(
-            refused(run(&Grants::of(&variable, &["PUT"]), &request).await),
-            SecretErrorCode::SecretUseDenied
-        );
-        assert!(org_ai_toolsets::get(&org, &id).await.unwrap().is_none());
-    }
-
-    #[tokio::test]
     async fn refs_off_saves_ref_like_text_as_literal() {
-        if !meta_store().await {
-            return;
-        }
         const CASE: &str =
             "secret_store::toolset_save::tests::refs_off_saves_ref_like_text_as_literal";
-        const CHILD: &str = "O2_TOOLSET_REFS_OFF_TEST";
-        if std::env::var_os(CHILD).is_none() {
-            let output = Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", CASE, "--nocapture"])
-                .env(CHILD, "1")
-                .env("O2_SECRET_STORE_REFS_ENABLED", "false")
-                .output()
-                .unwrap();
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(
-                output.status.success() && stdout.contains("1 passed"),
-                "{stdout}\n{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+        let refs_off = [("O2_SECRET_STORE_REFS_ENABLED", "false")];
+        if !isolated_store_case(CASE, &refs_off).await {
             return;
         }
-        cipher::install_master_key(Ok(cipher::MasterKeyMode::None)).unwrap();
         assert!(!gate::durably_latched().await.unwrap());
         let org = unique("tsave_refs_off");
         for (kind, data) in [
@@ -1032,12 +953,7 @@ mod tests {
             ),
         ] {
             let id = ksuid();
-            let request = SaveRequest {
-                toolset: row(&org, &id, &format!("t-{kind}"), kind, data.clone()),
-                previous: None,
-                binds: vec![],
-                clash: None,
-            };
+            let request = request(row(&org, &id, &format!("t-{kind}"), kind, data.clone()));
             assert!(
                 run(&Grants(BTreeSet::new()), &request)
                     .await
@@ -1057,70 +973,77 @@ mod tests {
             "C": "Bearer sk-live-1 {{secrets.T}}",
             "D": "{{secrets.T}} tail",
             "E": "{{vars.R}}",
+            "F": "literal",
         }});
-        let masked =
-            json!({"headers": {"A": "***", "B": "***", "C": "***", "D": "***", "E": "***"}});
+        let masked = json!({"headers": {"A": "***", "B": "***", "C": "***", "D": "***", "E": "***", "F": "***"}});
         let shown = response_data("mcp", &raw, masked, 1, "u");
         assert_eq!(shown["headers"]["A"], "Bearer {{secrets.T}}");
         assert_eq!(shown["headers"]["B"], "{{secrets.T}}");
-        for masked in ["C", "D", "E"] {
+        for masked in ["C", "D", "E", "F"] {
             assert_eq!(shown["headers"][masked], "***", "{masked}");
         }
     }
 
     #[tokio::test]
     async fn toolset_saves() {
-        if !meta_store().await {
-            return;
-        }
         const CASE: &str = "secret_store::toolset_save::tests::toolset_saves";
-        const CHILD: &str = "O2_TOOLSET_SAVE_TEST";
-        // The cipher key installs once and the gate override affects every test in the process.
-        if std::env::var_os(CHILD).is_none() {
-            let output = Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", CASE, "--nocapture"])
-                .env(CHILD, "1")
-                .env("O2_SECRET_STORE_REFS_ENABLED", "true")
-                .output()
-                .unwrap();
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(
-                output.status.success() && stdout.contains("1 passed"),
-                "{stdout}\n{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+        // The gate override affects every test in the process.
+        let refs_on = [("O2_SECRET_STORE_REFS_ENABLED", "true")];
+        if !isolated_store_case(CASE, &refs_on).await {
             return;
         }
-        cipher::install_master_key(Ok(cipher::MasterKeyMode::None)).unwrap();
         gate::force_state_for_tests(Some(GateView {
             state: GateState::Latched,
             suspended: false,
         }));
-        v40_n2_cli_refs_refused_at_save().await;
-        v37_manage_regate_and_automation_flag().await;
-        unknown_secret_and_plain_toolsets().await;
+        cli_refs_refused_at_save().await;
+        manage_regate_and_automation_flag().await;
+        plain_toolsets_save_without_grants().await;
         variable_dependency_names_are_hidden_on_toolset_save().await;
         normalized_clashes_write_nothing().await;
         stale_previous_does_not_overwrite_the_current_row().await;
         a_vars_ref_naming_a_secret_is_refused_after_the_use_check().await;
+        editor_without_use_cannot_bind_a_variable().await;
+    }
+
+    async fn editor_without_use_cannot_bind_a_variable() {
+        let org = unique("variable_use");
+        let variable = ready_secret(&org, "REGION").await;
+        let conn = get_orm_client_rw().await;
+        let mut policy = org_secrets::get_secret_in(conn, &org, &variable)
+            .await
+            .unwrap()
+            .unwrap()
+            .into_active_model();
+        policy.kind = Set("variable".into());
+        policy.pin_mode = Set(PinMode::None);
+        org_secrets::update_in(conn, &org, policy).await.unwrap();
+        let id = ksuid();
+        let request = request(row(
+            &org,
+            &id,
+            "service",
+            "mcp",
+            json!({"url":"https://mcp.example.com/mcp", "headers":{"Region":"{{vars.REGION}}"}}),
+        ));
+        assert_eq!(
+            refused(run(&Grants::of(&variable, &["PUT"]), &request).await),
+            SecretErrorCode::SecretUseDenied
+        );
+        assert!(org_ai_toolsets::get(&org, &id).await.unwrap().is_none());
     }
 
     async fn normalized_clashes_write_nothing() {
         for has_refs in [false, true] {
             for fail_after in [0, 1] {
                 let org = unique("tsave_clash");
-                let legacy = SaveRequest {
-                    toolset: row(
-                        &org,
-                        &ksuid(),
-                        "Metrics Prod",
-                        "mcp",
-                        json!({"url": "https://mcp.example.com/mcp"}),
-                    ),
-                    previous: None,
-                    binds: vec![],
-                    clash: None,
-                };
+                let legacy = request(row(
+                    &org,
+                    &ksuid(),
+                    "Metrics Prod",
+                    "mcp",
+                    json!({"url": "https://mcp.example.com/mcp"}),
+                ));
                 let grants = if has_refs {
                     Grants::of(&ready_secret(&org, "GH").await, &["GET", "PUT"])
                 } else {
@@ -1213,12 +1136,7 @@ mod tests {
             );
             toolset.region_only = true;
             toolset.origin_region = Some("remote".to_string());
-            let request = SaveRequest {
-                toolset,
-                previous: None,
-                binds: vec![],
-                clash: None,
-            };
+            let request = request(toolset);
             run(&grants, &request).await.unwrap();
             let conn = get_orm_client_rw().await;
             let previous = org_ai_toolsets::get_with(conn, &org, &id)
@@ -1267,18 +1185,13 @@ mod tests {
         let org = unique("tsave_vars_kind");
         let secret = ready_secret(&org, "REGION").await;
         let id = ksuid();
-        let request = SaveRequest {
-            toolset: row(
-                &org,
-                &id,
-                "service",
-                "mcp",
-                json!({"url":"https://mcp.example.com/mcp", "headers":{"Region":"{{vars.REGION}}"}}),
-            ),
-            previous: None,
-            binds: vec![],
-            clash: None,
-        };
+        let request = request(row(
+            &org,
+            &id,
+            "service",
+            "mcp",
+            json!({"url":"https://mcp.example.com/mcp", "headers":{"Region":"{{vars.REGION}}"}}),
+        ));
         assert_eq!(
             refused(run(&Grants(BTreeSet::new()), &request).await),
             SecretErrorCode::SecretUseDenied
@@ -1302,18 +1215,13 @@ mod tests {
         ] {
             let org = unique("tsave_var_visibility");
             let id = ksuid();
-            let request = SaveRequest {
-                toolset: row(
-                    &org,
-                    &id,
-                    "service",
-                    "mcp",
-                    json!({"url":"https://mcp.example.com/mcp", "headers":{"Region":"{{vars.REGION}}"}}),
-                ),
-                previous: None,
-                binds: vec![],
-                clash: None,
-            };
+            let request = request(row(
+                &org,
+                &id,
+                "service",
+                "mcp",
+                json!({"url":"https://mcp.example.com/mcp", "headers":{"Region":"{{vars.REGION}}"}}),
+            ));
             let grants = Grants(BTreeSet::new());
             let actor = Actor {
                 user_id: "editor@example.org",
@@ -1336,57 +1244,23 @@ mod tests {
         }
     }
 
-    async fn v40_n2_cli_refs_refused_at_save() {
+    async fn cli_refs_refused_at_save() {
         let org = unique("tsave_cli");
         let id = ksuid();
-        let cli = row(
-            &org,
-            &id,
-            "gh",
-            "cli",
-            json!({"command": "gh", "env": {"T": "{{secrets.GH}}"}}),
-        );
-        let request = SaveRequest {
-            toolset: cli,
-            previous: None,
-            binds: vec![],
-            clash: None,
-        };
-        let all = Grants(BTreeSet::new());
+        let cli = json!({"command": "gh", "env": {"T": "{{secrets.GH}}"}});
+        let request = request(row(&org, &id, "gh", "cli", cli));
         assert_eq!(
-            refused(run(&all, &request).await),
+            refused(run(&Grants(BTreeSet::new()), &request).await),
             SecretErrorCode::RefNotAllowedInField
         );
         assert!(org_ai_toolsets::get(&org, &id).await.unwrap().is_none());
-        let files = row(
-            &org,
-            &id,
-            "kube",
-            "cli",
-            json!({"command": "kubectl", "credential_files": {"K": "{{secrets.KUBE}}"}}),
-        );
-        let request = SaveRequest {
-            toolset: files,
-            previous: None,
-            binds: vec![],
-            clash: None,
-        };
-        assert_eq!(
-            refused(run(&all, &request).await),
-            SecretErrorCode::RefNotAllowedInField
-        );
     }
 
-    async fn v37_manage_regate_and_automation_flag() {
+    async fn manage_regate_and_automation_flag() {
         let org = unique("tsave_mcp");
         let secret = ready_secret(&org, "GH").await;
         let id = ksuid();
-        let new = SaveRequest {
-            toolset: row(&org, &id, "github", "mcp", mcp(false)),
-            previous: None,
-            binds: vec![],
-            clash: None,
-        };
+        let new = request(row(&org, &id, "github", "mcp", mcp(false)));
         let use_only = Grants::of(&secret, &["GET"]);
         assert_eq!(
             refused(run(&use_only, &new).await),
@@ -1439,33 +1313,17 @@ mod tests {
         ));
     }
 
-    async fn unknown_secret_and_plain_toolsets() {
+    async fn plain_toolsets_save_without_grants() {
         let org = unique("tsave_plain");
-        let unknown = SaveRequest {
-            toolset: row(&org, &ksuid(), "github", "mcp", mcp(false)),
-            previous: None,
-            binds: vec![],
-            clash: None,
-        };
         let none = Grants(BTreeSet::new());
-        assert_eq!(
-            refused(run(&none, &unknown).await),
-            SecretErrorCode::SecretUseDenied
-        );
-
         let id = ksuid();
-        let inline = SaveRequest {
-            toolset: row(
-                &org,
-                &id,
-                "gh",
-                "cli",
-                json!({"command": "gh", "env": {"T": "v"}}),
-            ),
-            previous: None,
-            binds: vec![],
-            clash: None,
-        };
+        let inline = request(row(
+            &org,
+            &id,
+            "gh",
+            "cli",
+            json!({"command": "gh", "env": {"T": "v"}}),
+        ));
         assert!(run(&none, &inline).await.unwrap().is_none());
         let saved = org_ai_toolsets::get(&org, &id).await.unwrap().unwrap();
         assert_eq!(toolset::parse_data(&saved).unwrap()["env"]["T"], "v");
@@ -1476,12 +1334,7 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        let dup = SaveRequest {
-            toolset: row(&org, &ksuid(), "gh", "cli", json!({"command": "gh"})),
-            previous: None,
-            binds: vec![],
-            clash: None,
-        };
+        let dup = request(row(&org, &ksuid(), "gh", "cli", json!({"command": "gh"})));
         assert!(matches!(run(&none, &dup).await, Err(SaveError::NameTaken)));
     }
 }

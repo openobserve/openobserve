@@ -74,7 +74,7 @@ describe("secret refs", () => {
     expect(formatTestOutcome(t, { ok: false })).toBe("Failed: unknown");
   });
 
-  // Wire shape of `SecretPickerItem` (config::meta::secret_store::api), rights included (T25).
+  // Wire shape of `SecretPickerItem` (config::meta::secret_store::api), rights included.
   it("lets a manage-access holder bind an any-host secret from the picker payload", () => {
     const payload = JSON.parse(`{
       "id": "s1", "name": "PD_KEY", "kind": "secret", "pin_mode": "any",

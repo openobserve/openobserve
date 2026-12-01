@@ -625,28 +625,10 @@ mod tests {
 
     #[tokio::test]
     async fn transactional_reauthorization() {
-        if !crate::table::testing::meta_store().await {
-            return;
-        }
         const CASE: &str = "secret_store::reauthorize::tests::transactional_reauthorization";
-        const CHILD: &str = "O2_REAUTHORIZE_TEST_CHILD";
-        // The cipher key installs once per process, and the cipher tests require an uninitialized
-        // key.
-        if std::env::var_os(CHILD).is_none() {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", CASE, "--nocapture"])
-                .env(CHILD, "1")
-                .output()
-                .unwrap();
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(
-                output.status.success() && stdout.contains("1 passed"),
-                "{stdout}\n{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+        if !crate::table::testing::isolated_store_case(CASE, &[]).await {
             return;
         }
-        cipher::install_master_key(Ok(cipher::MasterKeyMode::None)).unwrap();
         key_lookup_requires_an_existing_dek().await;
         every_writer_rejects_mismatched_and_recomputed_digests_before_mutation().await;
         every_writer_signs_the_written_image_and_refs().await;

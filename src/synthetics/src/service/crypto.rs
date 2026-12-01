@@ -356,7 +356,7 @@ pub(crate) async fn slot_origins_allowed_at_resolve(
     }
 }
 
-/// True when the snapshot holds a non-empty V39 or S03 write-only value; callers OR in
+/// True when the snapshot holds a non-empty write-only value or split slot; callers OR in
 /// `needs_lease` for store refs.
 pub fn carries_write_only(check: &Synthetic) -> bool {
     !stored_slots(check).is_empty()

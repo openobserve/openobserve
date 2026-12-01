@@ -32,7 +32,7 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-describe("store reads follow every page (T40)", () => {
+describe("store reads follow every page", () => {
   it("reads the whole list, page after page", async () => {
     vi.mocked(secrets.list)
       .mockResolvedValueOnce(page(["A"], "c1"))

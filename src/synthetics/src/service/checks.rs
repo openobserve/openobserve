@@ -1009,7 +1009,7 @@ pub(crate) async fn resolver_snapshot(
 }
 
 /// Refuses a `{{NAME}}` of a write-only value in any request URL, because the runner fills URLs
-/// from the same `env_inject` map that carries those values (D275 reversed, V40 N5).
+/// from the same `env_inject` map that carries those values.
 pub fn refuse_write_only_url_placeholders(
     snapshot: &Synthetic,
     shared_secret_names: &[String],
@@ -2682,7 +2682,7 @@ mod tests {
         }
     }
 
-    /// S3-04: the check is committed by then, so a failed latch lookup must not turn it into an
+    /// The check is committed by then, so a failed latch lookup must not turn it into an
     /// error.
     #[tokio::test]
     async fn a_failed_latch_lookup_after_a_save_answers_fully_redacted() {
@@ -2981,7 +2981,7 @@ mod tests {
         );
     }
 
-    /// N01: a node whose cached gate is stale or suspended still redacts once the latch is on
+    /// A node whose cached gate is stale or suspended still redacts once the latch is on
     /// record, and writes the marker for the nodes after it.
     #[tokio::test]
     async fn a_stale_gate_view_redacts_once_the_latch_is_on_record() {

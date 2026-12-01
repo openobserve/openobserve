@@ -127,7 +127,7 @@ describe("secret errors", () => {
     expect(secretErrorText(t, {}, "fb" as any)).toBe("fb");
   });
 
-  it("names the secret when a send was refused (L10)", () => {
+  it("names the secret when a send was refused", () => {
     const w = mount(SecretErrorCard, {
       props: { error: "secret_error:secret_deleted:PAGERDUTY_ROUTING_KEY" },
       global: { plugins: [i18n] },

@@ -48,7 +48,7 @@ const issues = (v: SecretPolicyForm, kind: "secret" | "variable" = "secret") => 
   return r.success ? [] : r.error.issues.map((i) => i.path.join("."));
 };
 
-describe("secret policy form (V38, R17)", () => {
+describe("secret policy form", () => {
   it("accepts the stored policy as is", () => {
     expect(issues(secretPolicyDefaults(detail()))).toEqual([]);
   });

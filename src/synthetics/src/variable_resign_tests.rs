@@ -31,7 +31,7 @@ use infra::{
     db::{get_orm_client_rw, sqlite::SqliteDb},
     secret_store::{
         bind::{BindPin, SecretBindOption},
-        capability::{FgaMode, LEVEL_P1_11, STORE_FLOOR_VERSION, own_record, write_record_in},
+        capability::{FgaMode, LEVEL_REFS, STORE_FLOOR_VERSION, own_record, write_record_in},
         gate,
     },
     secrets::CURRENT,
@@ -444,7 +444,7 @@ async fn latch_gate() {
     let coordinator = SqliteDb::new();
     let now = config::utils::time::now_micros();
     let mut record = own_record(FgaMode::On, now);
-    record.level = LEVEL_P1_11;
+    record.level = LEVEL_REFS;
     let mut nodes = Vec::new();
     for uuid in ["local", "peer"] {
         write_record_in(&coordinator, uuid, &record).await.unwrap();

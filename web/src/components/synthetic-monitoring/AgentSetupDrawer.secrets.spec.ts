@@ -77,7 +77,7 @@ const mountDrawer = (agents: SyntheticLocationAgent[] = []) =>
     },
   });
 
-describe("AgentSetupDrawer (J14, S1, S2)", () => {
+describe("AgentSetupDrawer secrets", () => {
   beforeEach(() => {
     queryClient.clear();
     vi.clearAllMocks();
@@ -201,7 +201,7 @@ describe("AgentSetupDrawer (J14, S1, S2)", () => {
     expect(box.text()).not.toContain("agent-us-2");
   });
 
-  it("lists old runners that will break (U6 banner)", async () => {
+  it("lists old runners that will break", async () => {
     asRole("editor");
     const w = mountDrawer([
       agent({ name: "private-eu-1", version: "1.8.2", runner_contract: 0 }),
