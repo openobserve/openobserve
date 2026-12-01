@@ -95,8 +95,7 @@ impl JsonEncoder {
                             let upper_bound = b.upper_bound(); // f64
                             let cumulative_count = b.cumulative_count(); // f64
 
-                            // the series hash reads a non-string label as empty
-                            upper_bounds.push(Value::String(json!(upper_bound).to_string()));
+                            upper_bounds.push(float_label(upper_bound));
                             cumulative_counts.push(json!(cumulative_count));
 
                             if upper_bound.is_sign_positive() && upper_bound.is_infinite() {
@@ -143,7 +142,7 @@ impl JsonEncoder {
                         let mut values = vec![];
 
                         for q in s.get_quantile() {
-                            quantiles.push(json!(q.quantile()));
+                            quantiles.push(float_label(q.quantile()));
                             values.push(q.value());
                         }
 
@@ -222,6 +221,18 @@ fn extra_info(map: &mut Map<String, Value>, mc: &proto::Metric) {
     for lp in mc.get_label() {
         map.insert(lp.name().to_string(), json!(lp.value()));
     }
+}
+
+// The series hash reads a non-string label as empty, and serde_json turns a
+// non-finite f64 into null, so `le` and `quantile` are written as Prometheus text.
+fn float_label(v: f64) -> Value {
+    let text = match v {
+        v if v.is_nan() => "NaN".to_string(),
+        v if v.is_infinite() && v.is_sign_positive() => POSITIVE_INF.to_string(),
+        v if v.is_infinite() => "-Inf".to_string(),
+        v => json!(v).to_string(),
+    };
+    Value::String(text)
 }
 
 trait WriteUtf8 {
@@ -460,5 +471,68 @@ mod tests {
         let result = encoder.encode_to_json(&[mf]);
         assert!(result.iter().any(|r| r["__name__"] == "test_summary_sum"));
         assert!(result.iter().any(|r| r["__name__"] == "test_summary_count"));
+    }
+
+    #[test]
+    fn test_encode_histogram_proto_inf_bucket_keeps_inf_le() {
+        use prometheus::proto::{Bucket, Histogram as ProtoHistogram, Metric, MetricType};
+
+        // the prometheus crate strips a trailing +Inf from its own histograms, so build the proto
+        let buckets = [(1.0, 1), (f64::INFINITY, 2)]
+            .into_iter()
+            .map(|(upper_bound, count)| {
+                let mut bucket = Bucket::new();
+                bucket.set_upper_bound(upper_bound);
+                bucket.set_cumulative_count(count);
+                bucket
+            })
+            .collect();
+        let mut h = ProtoHistogram::new();
+        h.set_bucket(buckets);
+        let mut m = Metric::new();
+        m.set_histogram(h);
+        let mut mf = MetricFamily::new();
+        mf.set_name("test_proto_inf".to_string());
+        mf.set_field_type(MetricType::HISTOGRAM);
+        mf.mut_metric().push(m);
+
+        let les: Vec<_> = JsonEncoder::new()
+            .encode_to_json(&[mf])
+            .into_iter()
+            .filter(|r| r["__name__"] == "test_proto_inf_bucket")
+            .map(|r| r["le"].clone())
+            .collect();
+        assert_eq!(les, vec![json!("1.0"), json!("+Inf")]);
+    }
+
+    #[test]
+    fn test_encode_summary_writes_quantile_as_string() {
+        use prometheus::proto::{Metric, MetricType, Quantile, Summary as ProtoSummary};
+
+        let quantiles = [0.5, 0.9, 0.99]
+            .into_iter()
+            .map(|q| {
+                let mut quantile = Quantile::new();
+                quantile.set_quantile(q);
+                quantile.set_value(1.0);
+                quantile
+            })
+            .collect();
+        let mut s = ProtoSummary::new();
+        s.set_quantile(quantiles);
+        let mut m = Metric::new();
+        m.set_summary(s);
+        let mut mf = MetricFamily::new();
+        mf.set_name("test_summary_q".to_string());
+        mf.set_field_type(MetricType::SUMMARY);
+        mf.mut_metric().push(m);
+
+        let quantiles: Vec<_> = JsonEncoder::new()
+            .encode_to_json(&[mf])
+            .into_iter()
+            .filter(|r| r.get("quantile").is_some())
+            .map(|r| r["quantile"].clone())
+            .collect();
+        assert_eq!(quantiles, vec![json!("0.5"), json!("0.9"), json!("0.99")]);
     }
 }

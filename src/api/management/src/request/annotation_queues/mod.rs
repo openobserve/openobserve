@@ -11,13 +11,15 @@ use axum::{
     extract::{Path, Query},
     response::Response,
 };
-use db::authz::{remove_ownership, set_ownership};
+use config::{meta::stream::StreamType, utils::str::into_ofga_supported_format};
+use db::authz::{list_permitted_objects, remove_ownership, set_ownership};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
     auth::{UserEmail, is_ofga_object_visible},
+    authz::{StreamPermissionResourceType, check_stream_permissions},
     llm_evaluations::annotation_queues::{
-        self, AnnotationQueue, AnnotationQueueError, ListAnnotationQueueItemsFilter,
-        PinnedScoreConfig,
+        self, AnnotationQueue, AnnotationQueueError, AnnotationQueueItem,
+        ListAnnotationQueueItemsFilter, PinnedScoreConfig,
     },
     self_reporting::llm_scores_writer,
 };
@@ -228,6 +230,78 @@ async fn ensure_requested_score_configs_visible(
     Ok(())
 }
 
+/// Forbidden naming `stream` unless the caller may search that traces stream; one OpenFGA Check.
+pub(crate) async fn ensure_source_stream_readable(
+    org_id: &str,
+    user_id: &str,
+    stream: &str,
+    action: &str,
+) -> Result<(), Response> {
+    match check_stream_permissions(
+        stream,
+        org_id,
+        user_id,
+        &StreamType::Traces,
+        StreamPermissionResourceType::Search,
+    )
+    .await
+    {
+        Some(_) => Err(MetaHttpResponse::forbidden(format!(
+            "Read access to traces stream '{stream}' is required to {action}"
+        ))),
+        None => Ok(()),
+    }
+}
+
+fn traces_ofga_key() -> &'static str {
+    o2_openfga::meta::mapping::OFGA_MODELS
+        .get("traces")
+        .map_or("traces", |model| model.key)
+}
+
+/// `items` with previews hidden where the caller cannot read the source stream; at most one List.
+async fn hide_previews_for_user(
+    org_id: &str,
+    user_id: &str,
+    items: Vec<AnnotationQueueItem>,
+) -> Result<Vec<AnnotationQueueItem>, Response> {
+    if items.iter().all(|item| item.input_preview.is_none()) {
+        return Ok(items);
+    }
+    let permitted = list_permitted_objects(org_id, user_id, "GET", traces_ofga_key())
+        .await
+        .map_err(|error| MetaHttpResponse::forbidden(error.to_string()))?;
+    Ok(hide_unreadable_previews(
+        org_id,
+        items,
+        permitted.as_deref(),
+    ))
+}
+
+/// Nulls each preview whose source stream `permitted` does not cover; `None` permits all. [pure]
+fn hide_unreadable_previews(
+    org_id: &str,
+    mut items: Vec<AnnotationQueueItem>,
+    permitted: Option<&[String]>,
+) -> Vec<AnnotationQueueItem> {
+    let Some(permitted) = permitted else {
+        return items;
+    };
+    for item in &mut items {
+        // An unresolved stream is readable only under the org-wide traces grant.
+        let object_id = item
+            .source_stream
+            .as_deref()
+            .map_or_else(|| format!("_all_{org_id}"), into_ofga_supported_format);
+        let readable =
+            is_ofga_object_visible(org_id, traces_ofga_key(), &object_id, Some(permitted));
+        if !readable {
+            item.input_preview = None;
+        }
+    }
+    items
+}
+
 /// EnqueueAnnotationQueueItem
 #[utoipa::path(
     post,
@@ -236,7 +310,7 @@ async fn ensure_requested_score_configs_visible(
     tag = "AnnotationQueues",
     operation_id = "EnqueueAnnotationQueueItem",
     summary = "Add a discovered item to an Annotation Queue",
-    description = "Adds a discovered span, trace, or session to one Annotation Queue. Returns a conflict when the same reference is already in the Queue.",
+    description = "Adds a discovered span, trace, or session to one Annotation Queue. Returns a conflict when the same reference is already in the Queue. Requires read access to the item's traces stream.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -246,10 +320,11 @@ async fn ensure_requested_score_configs_visible(
     responses(
         (status = 200, body = inline(AnnotationQueueItemResponseBody)),
         (status = 400, description = "Bad Request", body = ()),
+        (status = 403, description = "No read access to the item's traces stream", body = ()),
         (status = 404, description = "Annotation Queue not found", body = ()),
         (status = 409, description = "Item is already queued in this Annotation Queue", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "create"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "create"}))),
 )]
 pub async fn enqueue_annotation_queue_item(
     Path((org_id, queue_id)): Path<(String, String)>,
@@ -261,7 +336,22 @@ pub async fn enqueue_annotation_queue_item(
     {
         return response;
     }
-    match annotation_queues::enqueue_item(&org_id, &queue_id, body.into()).await {
+    let resolved =
+        match annotation_queues::resolve_enqueue_item(&org_id, &queue_id, body.into()).await {
+            Ok(resolved) => resolved,
+            Err(err) => return annotation_queue_error_response(err),
+        };
+    if let Err(response) = ensure_source_stream_readable(
+        &org_id,
+        &user.user_id,
+        resolved.source_stream(),
+        "add this item",
+    )
+    .await
+    {
+        return response;
+    }
+    match annotation_queues::insert_enqueue_item(resolved).await {
         Ok(item) => MetaHttpResponse::json(AnnotationQueueItemResponseBody::from(item)),
         Err(err) => annotation_queue_error_response(err),
     }
@@ -275,7 +365,7 @@ pub async fn enqueue_annotation_queue_item(
     tag = "AnnotationQueues",
     operation_id = "GetAnnotationQueueItem",
     summary = "Get one hydrated Annotation Queue Item",
-    description = "Uses the Queue Item's stored trace start time through now to load its latest machine Scores, resolve the source trace stream, and hydrate its business input, output, and trace context.",
+    description = "Uses the Queue Item's stored trace start time through now to load its latest machine Scores, resolve the source trace stream, and hydrate its business input, output, and trace context. Requires read access to that traces stream.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -284,10 +374,11 @@ pub async fn enqueue_annotation_queue_item(
     ),
     responses(
         (status = 200, body = inline(AnnotationQueueItemDetailResponseBody)),
+        (status = 403, description = "No read access to the item's traces stream", body = ()),
         (status = 404, description = "Queue or Queue Item not found", body = ()),
         (status = 500, description = "Score lookup or source hydration failed", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "get"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "get"}))),
 )]
 pub async fn get_annotation_queue_item(
     Path((org_id, queue_id, queue_item_id)): Path<(String, String, String)>,
@@ -298,7 +389,22 @@ pub async fn get_annotation_queue_item(
     {
         return response;
     }
-    match annotation_queues::get_item_detail(&org_id, &queue_id, &queue_item_id).await {
+    let resolved =
+        match annotation_queues::resolve_item_detail(&org_id, &queue_id, &queue_item_id).await {
+            Ok(resolved) => resolved,
+            Err(err) => return annotation_queue_error_response(err),
+        };
+    if let Err(response) = ensure_source_stream_readable(
+        &org_id,
+        &user.user_id,
+        resolved.source_stream(),
+        "open this item",
+    )
+    .await
+    {
+        return response;
+    }
+    match annotation_queues::hydrate_item_detail(resolved).await {
         Ok(item) => MetaHttpResponse::json(AnnotationQueueItemDetailResponseBody::from(item)),
         Err(err) => annotation_queue_error_response(err),
     }
@@ -326,7 +432,7 @@ pub async fn get_annotation_queue_item(
         (status = 404, description = "Queue or Queue Item not found", body = ()),
         (status = 409, description = "Stale bindings or archived Queue Item", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "update"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "update"}))),
 )]
 pub async fn review_annotation_queue_item(
     Path((org_id, queue_id, queue_item_id)): Path<(String, String, String)>,
@@ -374,7 +480,7 @@ pub async fn review_annotation_queue_item(
         (status = 200, description = "Complete review submissions", content_type = "application/json", body = ListQueueReviewsResponseBody),
         (status = 404, description = "Queue or Queue Item not found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "list"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "list"}))),
 )]
 pub async fn list_annotation_queue_item_reviews(
     Path((org_id, queue_id, queue_item_id)): Path<(String, String, String)>,
@@ -411,7 +517,7 @@ pub async fn list_annotation_queue_item_reviews(
         (status = 400, description = "Bad Request", body = ()),
         (status = 404, description = "Annotation Queue not found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "update"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "update"}))),
 )]
 pub async fn archive_annotation_queue_items(
     Path((org_id, queue_id)): Path<(String, String)>,
@@ -451,7 +557,7 @@ pub async fn archive_annotation_queue_items(
         (status = 400, description = "Bad Request", body = ()),
         (status = 404, description = "Annotation Queue not found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "delete"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "delete"}))),
 )]
 pub async fn clear_annotation_queue_items(
     Path((org_id, queue_id)): Path<(String, String)>,
@@ -479,7 +585,7 @@ pub async fn clear_annotation_queue_items(
     tag = "AnnotationQueues",
     operation_id = "ListAnnotationQueueItems",
     summary = "List Annotation Queue Items",
-    description = "Lists queue memberships across every visible Annotation Queue in the organization. Each membership is returned independently, even when queues reference the same target.",
+    description = "Lists queue memberships across every visible Annotation Queue in the organization. Each membership is returned independently, even when queues reference the same target. `inputPreview` is null for items whose traces stream the caller cannot read.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -489,7 +595,7 @@ pub async fn clear_annotation_queue_items(
         (status = 200, body = inline(ListAnnotationQueueItemsResponseBody)),
         (status = 400, description = "Bad Request", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "list"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "list"}))),
 )]
 pub async fn list_annotation_queue_items(
     Path(org_id): Path<String>,
@@ -516,7 +622,12 @@ pub async fn list_annotation_queue_items(
                 .into_iter()
                 .filter(|item| visible_queue_ids.contains(&item.queue_id))
                 .collect();
-            MetaHttpResponse::json(ListAnnotationQueueItemsResponseBody::from(items))
+            match hide_previews_for_user(&org_id, &user.user_id, items).await {
+                Ok(items) => {
+                    MetaHttpResponse::json(ListAnnotationQueueItemsResponseBody::from(items))
+                }
+                Err(response) => response,
+            }
         }
         Err(err) => annotation_queue_error_response(err),
     }
@@ -534,7 +645,7 @@ pub async fn list_annotation_queue_items(
     security(("Authorization" = [])),
     params(("org_id" = String, Path, description = "Organization name")),
     responses((status = 200, body = inline(ListAnnotationQueuesResponseBody))),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "list"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "list"}))),
 )]
 pub async fn list_annotation_queues(
     Path(org_id): Path<String>,
@@ -563,7 +674,7 @@ pub async fn list_annotation_queues(
         (status = 400, description = "Bad Request", body = ()),
         (status = 409, description = "Conflict", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "create"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "create"}))),
 )]
 pub async fn create_annotation_queue(
     Path(org_id): Path<String>,
@@ -602,7 +713,7 @@ pub async fn create_annotation_queue(
         (status = 200, body = inline(AnnotationQueueResponseBody)),
         (status = 404, description = "Not Found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "get"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "get"}))),
 )]
 pub async fn get_annotation_queue(
     Path((org_id, queue_id)): Path<(String, String)>,
@@ -635,7 +746,7 @@ pub async fn get_annotation_queue(
         (status = 404, description = "Not Found", body = ()),
         (status = 409, description = "Conflict", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "update"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "update"}))),
 )]
 pub async fn update_annotation_queue(
     Path((org_id, queue_id)): Path<(String, String)>,
@@ -676,7 +787,7 @@ pub async fn update_annotation_queue(
         (status = 200, description = "Deleted", content_type = "application/json", body = inline(MetaHttpResponse)),
         (status = 404, description = "Not Found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "delete"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "delete"}))),
 )]
 pub async fn delete_annotation_queue(
     Path((org_id, queue_id)): Path<(String, String)>,
@@ -699,6 +810,9 @@ pub async fn delete_annotation_queue(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Case name, permitted traces objects, item source stream, preview shown.
+    type PreviewCase<'a> = (&'a str, Option<&'a [String]>, Option<&'a str>, bool);
 
     fn pinned_score_config(entity_id: &str) -> PinnedScoreConfig {
         PinnedScoreConfig {
@@ -736,6 +850,44 @@ mod tests {
                 "score_config:config-2".to_string(),
             ]),
         ));
+    }
+
+    #[test]
+    fn hides_previews_of_unreadable_source_streams() {
+        let item = |source_stream: Option<&str>| AnnotationQueueItem {
+            id: "item-1".to_string(),
+            org_id: "org-1".to_string(),
+            queue_id: "queue-1".to_string(),
+            queue_name: None,
+            ref_type: "trace".to_string(),
+            ref_id: "trace-1".to_string(),
+            ref_trace_id: None,
+            ref_trace_start_time: 1,
+            input_preview: Some("secret prompt".to_string()),
+            source_stream: source_stream.map(str::to_string),
+            status: "pending".to_string(),
+            reviewed_at: None,
+            archived_at: None,
+            created_at: 1,
+            updated_at: 1,
+        };
+        let key = traces_ofga_key();
+        let own = vec![format!("{key}:s1")];
+        let other = vec![format!("{key}:s2")];
+        let all = vec![format!("{key}:_all_org-1")];
+        let cases: [PreviewCase; 7] = [
+            ("root or RBAC off", None, Some("s1"), true),
+            ("root or RBAC off, legacy row", None, None, true),
+            ("permitted stream", Some(&own), Some("s1"), true),
+            ("unpermitted stream", Some(&other), Some("s1"), false),
+            ("org-wide traces grant", Some(&all), Some("s1"), true),
+            ("legacy row, org-wide traces grant", Some(&all), None, true),
+            ("legacy row, single-stream grant", Some(&own), None, false),
+        ];
+        for (case, permitted, source_stream, shown) in cases {
+            let items = hide_unreadable_previews("org-1", vec![item(source_stream)], permitted);
+            assert_eq!(items[0].input_preview.is_some(), shown, "{case}");
+        }
     }
 
     #[test]

@@ -666,20 +666,12 @@ function handleRowClickSingleSelect(rekaStringValue: string) {
 function handleItemClickCapture(event: MouseEvent, rekaStringValue: string) {
   if (!props.rowClickSingleSelect) return;
 
-  // Find the separator line rendered inside this item. Anything clicked at or
-  // to the left of the separator is the "checkbox zone" — let Reka toggle normally.
-  // Anything to the right is the "label zone" — single-select and close.
-  const separator = (event.currentTarget as HTMLElement | null)?.querySelector(
-    "[data-select-separator]",
-  );
-
-  if (separator) {
-    const { right } = separator.getBoundingClientRect();
-    if (event.clientX <= right) return; // checkbox zone — let Reka handle
-  } else {
-    // Fallback: no separator means rowClickSingleSelect isn't active for this item
+  // The checkbox cell, or a click no pointer made (keyboard, script), adds; the rest of the row switches to that one option, in either direction.
+  if (
+    event.detail === 0 ||
+    (event.target as Element | null)?.closest?.("[data-select-checkbox-cell]")
+  )
     return;
-  }
 
   event.stopPropagation();
   handleRowClickSingleSelect(rekaStringValue);
@@ -1039,6 +1031,9 @@ const heightClasses: Record<NonNullable<SelectProps["size"]>, string> = {
   sm: "h-[2.125rem] text-sm",
   md: "h-[2.125rem] text-sm",
 };
+
+// The value text must follow the size, or an inner text-sm overrides the trigger's text-xs.
+const valueTextClass = computed(() => (props.size === "xs" ? "text-xs" : "text-sm"));
 
 // Open-state tracking. Reka's PopoverTrigger / SelectTrigger expose
 // `data-state="open"`, but Vue can't reach across components with a
@@ -1486,7 +1481,7 @@ const fieldWidthClass = computed(() => {
 
               <slot name="trigger" :value="modelValue">
                 <template v-if="multiple && allSelectedLabel && allSelected">
-                  <span class="text-select-text flex-1 truncate text-start text-sm">{{
+                  <span :class="['text-select-text flex-1 truncate text-start', valueTextClass]">{{
                     allSelectedLabel
                   }}</span>
                 </template>
@@ -1521,7 +1516,9 @@ const fieldWidthClass = computed(() => {
                       // An inline trigger is a word in a sentence: it grows to fit
                       // its value. `truncate` would also zero its min-content
                       // width, letting any ancestor squeeze it to a lone ellipsis.
-                      isInlineAppearance ? 'whitespace-nowrap' : 'flex-1 truncate text-sm',
+                      isInlineAppearance
+                        ? 'whitespace-nowrap'
+                        : ['flex-1 truncate', valueTextClass],
                       labelPosition === 'inside' && label ? 'text-xs leading-4' : '',
                       isDisabled
                         ? 'text-select-disabled-text'
@@ -1716,6 +1713,9 @@ const fieldWidthClass = computed(() => {
                    48px short of the space the popover actually had). -->
                 <div
                   ref="listboxScrollEl"
+                  role="listbox"
+                  :aria-multiselectable="multiple || undefined"
+                  :aria-label="($attrs['aria-label'] as string | undefined) || label || undefined"
                   :class="[
                     'overflow-auto',
                     multiple && rowClickSingleSelect ? 'min-h-24 flex-1' : 'max-h-72',
@@ -1867,6 +1867,46 @@ const fieldWidthClass = computed(() => {
                           <!-- Multi-select: always-visible checkbox indicator -->
                           <template v-if="multiple">
                             <span
+                              v-if="rowClickSingleSelect"
+                              class="rounded-default hover:border-checkbox-hover-border -ms-1.5 -me-1 flex size-6 shrink-0 items-center justify-center border border-transparent"
+                              data-select-checkbox-cell
+                            >
+                              <OTooltip
+                                :content="
+                                  selectedValues.includes(filteredOptions[vRow.index].value)
+                                    ? t('components.select.removeFromSelection')
+                                    : t('components.select.addToSelection')
+                                "
+                                side="left"
+                              />
+                              <span
+                                :class="[
+                                  'flex shrink-0 items-center justify-center',
+                                  'rounded-checkbox size-3.5 border transition-colors',
+                                  selectedValues.includes(filteredOptions[vRow.index].value)
+                                    ? 'bg-checkbox-checked-bg border-checkbox-checked-border'
+                                    : 'bg-checkbox-bg border-checkbox-border',
+                                ]"
+                                aria-hidden="true"
+                                data-select-checkbox
+                              >
+                                <svg
+                                  v-if="selectedValues.includes(filteredOptions[vRow.index].value)"
+                                  xmlns="http://www.w3.org/2000/svg"
+                                  viewBox="0 0 12 12"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  stroke-width="2"
+                                  stroke-linecap="round"
+                                  stroke-linejoin="round"
+                                  class="text-checkbox-checked-fg size-full p-0.5"
+                                >
+                                  <polyline points="2,6 5,9 10,3" />
+                                </svg>
+                              </span>
+                            </span>
+                            <span
+                              v-else
                               :class="[
                                 'flex shrink-0 items-center justify-center',
                                 'rounded-checkbox size-3.5 border transition-colors',
@@ -2107,6 +2147,14 @@ const fieldWidthClass = computed(() => {
           v-bind="controlAttrs"
           :aria-describedby="mergeDescribedBy(errorDescribedBy, controlAttrs)"
           :data-test="parentDataTest ? `${parentDataTest}-trigger` : undefined"
+          :data-test-selected-value="
+            multiple
+              ? selectedValues.map((v) => String(v)).join(',')
+              : selectedValues[0] !== undefined
+                ? String(selectedValues[0])
+                : ''
+          "
+          :data-test-selected-label="triggerDisplayLabel"
           :class="
             isInlineAppearance
               ? inlineTriggerClasses
@@ -2152,7 +2200,7 @@ const fieldWidthClass = computed(() => {
             <OTruncatedText
               v-else
               :class="[
-                'flex-1 text-start text-sm',
+                ['flex-1 text-start', valueTextClass],
                 labelPosition === 'inside' && label ? 'text-xs leading-4' : '',
                 triggerTextTone,
               ]"

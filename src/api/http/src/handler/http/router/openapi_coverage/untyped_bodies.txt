@@ -34,8 +34,6 @@ ent PUT /api/{org_id}/anomaly_detection/{config_id} | core anomaly_detection::up
 ent POST /api/{org_id}/anomaly_detection/{config_id}/detect | core anomaly_detection::detect_anomalies returns a serde_json::Value
 ent POST /api/{org_id}/anomaly_detection/{config_id}/train | core anomaly_detection::train_model returns a serde_json::Value
 cloud GET /api/{org_id}/aws-marketplace/activation-status | o2-enterprise build_activation_status_response returns a serde_json::Value
-all GET /api/{org_id}/cipher_keys | KeyListResponse lives in the enterprise-only cipher module; OSS publishes this op too
-all GET /api/{org_id}/cipher_keys/{key_name} | KeyGetResponse lives in the enterprise-only cipher module; OSS publishes this op too
 cloud GET /api/{org_id}/contracts/status | o2-enterprise ContractSyncStatus derives no schema
 cloud GET /api/{org_id}/contracts/{target_org_id}/invoices | o2-enterprise InvoiceView derives no schema
 cloud POST /api/{org_id}/contracts/{target_org_id}/invoices/{invoice_id}/resend | o2-enterprise InvoiceView derives no schema

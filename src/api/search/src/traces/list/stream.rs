@@ -179,7 +179,6 @@ async fn run(
         query_fn: None,
         streaming_output: false,
         histogram_interval: 0,
-        sampling_ratio: None,
         search_type: Some(config::meta::search::SearchEventType::UI),
         timezone: None,
         raw_streams: None,

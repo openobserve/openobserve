@@ -967,7 +967,7 @@ pub fn quieter_channels(channels: &[Channel]) -> Vec<Channel> {
         .copied()
         .filter(|c| match c {
             Channel::Email | Channel::Webhook => true,
-            Channel::Sms | Channel::Voice | Channel::Slack => false,
+            Channel::Sms | Channel::Voice | Channel::Slack | Channel::Unknown => false,
         })
         .collect()
 }
@@ -1069,7 +1069,12 @@ pub fn verdict_lines(analysis: &AnalysisState, decision: &SeverityDecision) -> V
 /// update — which is why the update is ledger-deduped and the edit is not.
 pub fn updates_in_place(channel: Channel) -> bool {
     match channel {
-        Channel::Email | Channel::Webhook | Channel::Sms | Channel::Voice | Channel::Slack => false,
+        Channel::Email
+        | Channel::Webhook
+        | Channel::Sms
+        | Channel::Voice
+        | Channel::Slack
+        | Channel::Unknown => false,
     }
 }
 

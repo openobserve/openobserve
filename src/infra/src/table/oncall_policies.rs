@@ -514,6 +514,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn test_rungs_naming_a_newer_channel_keep_the_real_ladder() {
+        let mut real = EscalationPolicy::default_for_team(
+            "pol_1",
+            "default",
+            "team_1",
+            "rot_primary",
+            Some("rot_secondary".into()),
+        );
+        let mut stored = serde_json::to_value(&real.rungs).unwrap();
+        stored[0]["channels"]
+            .as_array_mut()
+            .unwrap()
+            .push("push".into());
+        let p = to_policy(model(&stored.to_string()));
+        real.rungs[0]
+            .channels
+            .push(config::meta::oncall::Channel::Unknown);
+        assert_eq!(p, real);
+    }
+
     /// A policy that genuinely pages nobody is stored as valid JSON and must
     /// be honoured — that is a team's choice, not corruption.
     #[test]

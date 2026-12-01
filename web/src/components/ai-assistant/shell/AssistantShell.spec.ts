@@ -145,6 +145,17 @@ vi.mock("@/services/assistantAnalytics", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/assistantAnalytics")>()),
   trackAssistant: vi.fn(),
 }));
+// The memory panel ships with toolsets, an enterprise feature.
+vi.mock("@/utils/enterpriseFeatures", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/utils/enterpriseFeatures")>();
+  return {
+    ...actual,
+    checkFeatureAccess: (key: Parameters<typeof actual.checkFeatureAccess>[0], ctx: any) =>
+      key === "aiToolsets"
+        ? { ...actual.checkFeatureAccess(key, ctx), allowed: true }
+        : actual.checkFeatureAccess(key, ctx),
+  };
+});
 
 function setup(
   props: Partial<AssistantShellProps> = {},
@@ -375,6 +386,26 @@ describe("AssistantShell states", () => {
     const sid = store.state.shell.activeSid;
     expect(store.state.sessions[sid].composer.text).toBe("Why did errors spike?");
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("offers the memory panel in the container actions before a chat exists, and in a chat", async () => {
+    const { wrapper, store } = setup({ placement: "docked" });
+    expect(root(wrapper).attributes("data-state")).toBe("empty");
+    expect(wrapper.findAll('[data-test="ai-memory-panel-btn"]')).toHaveLength(1);
+    expect(wrapper.find('[data-test="ai-memory-panel-btn"]').classes()).toEqual(
+      expect.arrayContaining([
+        "max-md:min-h-11",
+        "max-md:min-w-11",
+        "pointer-coarse:min-h-11",
+        "pointer-coarse:min-w-11",
+      ]),
+    );
+    const sid = store.createSession({
+      origin: { entryKind: "header_button", objectKind: "none", container: "docked" },
+    });
+    store.state.sessions[sid].messages.push({ role: "user", content: raw("hi") });
+    await flushPromises();
+    expect(wrapper.findAll('[data-test="ai-memory-panel-btn"]')).toHaveLength(1);
   });
 
   it("renders the transcript slot once messages exist", async () => {

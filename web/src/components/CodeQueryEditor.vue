@@ -379,7 +379,7 @@ import { useTheme } from "@/composables/useTheme";
 import { debounce } from "lodash-es";
 import searchState from "@/composables/useLogs/searchState";
 import { useNLQuery } from "@/composables/useNLQuery";
-import { HELPER_PREFIXES } from "@/composables/assistant/pure";
+import { HELPER_PREFIXES, useAssistantName } from "@/composables/assistant/pure";
 import { type I18nText, useI18nTyped, raw } from "@/types/i18n";
 import useNotifications from "@/composables/useNotifications";
 import { isAuthError } from "@/utils/authErrors";
@@ -546,6 +546,8 @@ export default defineComponent({
     const editorRef: any = ref();
     let editorObj: any = null;
     let chordAction: { dispose(): void } | null = null;
+    // Monaco puts the caret at 1:1 on load and on a full rewrite, so it is the user's only once they focus or move it after that.
+    let editorHadFocus = false;
     // Monaco is a large chunk; until it mounts the query is drawn as plain text so it is readable at once.
     const editorReady = ref(false);
     const previewLines = computed(() => {
@@ -571,6 +573,10 @@ export default defineComponent({
       } finally {
         programmatic = previous;
       }
+    };
+    const rewriteAll = (edit: () => void) => {
+      asProgrammatic(edit);
+      editorHadFocus = false;
     };
     // Emits the editor's content immediately instead of waiting out the change
     // debounce. Assigned when the editor is created; see `commitModelChange`.
@@ -920,7 +926,7 @@ export default defineComponent({
           // Update editor value if different from current
           const currentValue = editorObj?.getValue();
           if (currentValue !== props.query?.trim()) {
-            asProgrammatic(() => editorObj.setValue(props.query?.trim() || ""));
+            rewriteAll(() => editorObj.setValue(props.query?.trim() || ""));
           }
 
           // Update readonly option if different
@@ -1152,7 +1158,7 @@ export default defineComponent({
       if (props.assistantChord)
         chordAction = editorObj.addAction({
           id: "o2.assistantOpen",
-          label: t("shortcuts.actions.assistantOpen"),
+          label: t("shortcuts.actions.assistantOpen", useAssistantName()),
           keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyI],
           // With no card or dock to focus, the chord stays Monaco's own suggest.
           run: () => {
@@ -1161,8 +1167,16 @@ export default defineComponent({
           },
         });
       editorObj.onDidFocusEditorWidget(() => {
+        editorHadFocus = true;
         emit("focus");
       });
+      editorObj.onDidChangeCursorSelection(
+        (event: MonacoEditor.editor.ICursorSelectionChangedEvent) => {
+          if (!programmatic && (event.source === "mouse" || event.source === "keyboard")) {
+            editorHadFocus = true;
+          }
+        },
+      );
 
       editorObj.onDidBlurEditorWidget(() => {
         const model = editorObj?.getModel();
@@ -1406,7 +1420,7 @@ export default defineComponent({
           (props.readOnly || !hasFocus) && currentValue?.trim() !== newValue?.trim();
 
         if (shouldUpdate) {
-          asProgrammatic(() => editorObj.getModel()?.setValue(newValue));
+          rewriteAll(() => editorObj.getModel()?.setValue(newValue));
         }
       },
     );
@@ -1415,7 +1429,7 @@ export default defineComponent({
       if (editorObj?.setValue) {
         // Monaco's setValue throws "Illegal argument" for null/undefined —
         // coerce to a string so mode switches (e.g. PromQL → SQL) can't crash the editor
-        asProgrammatic(() => editorObj.setValue(value ?? ""));
+        rewriteAll(() => editorObj.setValue(value ?? ""));
         editorObj?.layout();
       }
     };
@@ -1424,13 +1438,54 @@ export default defineComponent({
       const model = editorObj?.getModel?.();
       if (!model) return setValue(value);
       if (model.getValue() === value) return;
-      asProgrammatic(() => {
+      rewriteAll(() => {
         editorObj.pushUndoStop();
         editorObj.executeEdits("replace-value", [
           { range: model.getFullModelRange(), text: value },
         ]);
         editorObj.pushUndoStop();
       });
+    };
+
+    // Inserts at the live selection, so a caret at offset 0 is honoured, or at the end before the editor was ever focused; leaves the caret after the text.
+    const insertAtCursor = (text: string): boolean => {
+      const selection = editorObj?.getSelection?.();
+      const model = editorObj?.getModel?.();
+      if (!monaco || !selection || !model) return false;
+      const lastLine = model.getLineCount();
+      const end = {
+        startLineNumber: lastLine,
+        startColumn: model.getLineMaxColumn(lastLine),
+        endLineNumber: lastLine,
+        endColumn: model.getLineMaxColumn(lastLine),
+      };
+      // Collapsed to the selection's end so adding a field never overwrites the text the user selected.
+      const afterSelection = {
+        startLineNumber: selection.endLineNumber,
+        startColumn: selection.endColumn,
+        endLineNumber: selection.endLineNumber,
+        endColumn: selection.endColumn,
+      };
+      asProgrammatic(() => {
+        editorObj.pushUndoStop();
+        editorObj.executeEdits(
+          "insert-at-cursor",
+          [{ range: editorHadFocus ? afterSelection : end, text }],
+          (inverse: MonacoEditor.editor.IValidEditOperation[]) => {
+            const end = inverse[0].range;
+            return [
+              new monaco.Selection(
+                end.endLineNumber,
+                end.endColumn,
+                end.endLineNumber,
+                end.endColumn,
+              ),
+            ];
+          },
+        );
+        editorObj.pushUndoStop();
+      });
+      return true;
     };
 
     /**
@@ -2294,6 +2349,7 @@ export default defineComponent({
       },
       setValue,
       replaceValue,
+      insertAtCursor,
       resetEditorLayout,
       disableSuggestionPopup,
       triggerAutoComplete,

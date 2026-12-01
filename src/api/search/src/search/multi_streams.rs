@@ -581,7 +581,7 @@ pub async fn search_multi(
                         .into_iter()
                         .filter_map(|hit| {
                             let rows = hit.as_array().map_or(1, |a| a.len());
-                            let (ret_val, err) = transform::apply_vrl_fn_checked(
+                            let (ret_val, err) = transform::apply_vrl_row_checked(
                                 &mut runtime,
                                 &VRLResultResolver {
                                     program: program.program.clone(),

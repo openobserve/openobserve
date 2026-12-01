@@ -2388,7 +2388,6 @@ async fn publish_estimate(
                 query_fn: None,
                 streaming_output: false,
                 histogram_interval: 0,
-                sampling_ratio: None,
                 search_type: Some(search::SearchEventType::PublicDashboard),
                 timezone: None,
                 raw_streams: Some(search::RawStreams::default()),

@@ -95,7 +95,7 @@ test.describe("assistant settings tools", () => {
     });
   });
 
-  test("ADMIN-08 health columns, the enabled switch and Test show only with toolset health", { tag: ["@mock"] }, async ({ context, page }) => {
+  test("ADMIN-08 health columns, the enable toggle and Test show only with toolset health", { tag: ["@mock"] }, async ({ context, page }) => {
     await start(context, page, {
       toolsetHealthEnabled: true,
       toolsetTestResults: [{ ok: false, duration_ms: 90, error: { code: "unauthorized", message: "The MCP server refused the credentials." } }],
@@ -104,9 +104,12 @@ test.describe("assistant settings tools", () => {
     await expect(control(page, "ai-toolset-pagerduty-status")).toContainText("Failing since");
     await expect(control(page, "ai-toolset-pagerduty-last-error")).toHaveText("The MCP server refused the credentials.");
     await expect(control(page, "ai-toolset-incident-triage-status")).toHaveText("OK");
-    await control(page, "ai-toolset-incident-triage-enabled").locator('[role="switch"]').click();
+    await control(page, "ai-toolset-incident-triage-enabled").click();
     await expect.poll(() => state.toolsetWrites.find((w) => w.method === "PATCH")?.body).toEqual({ enabled: false });
-    await control(page, "ai-toolset-pagerduty-test").click();
+    // Test sits in the row's More menu, after Edit and the enable toggle.
+    const pagerdutyRow = page.locator('[data-test^="o2-table-row-"]', { has: control(page, "ai-toolset-pagerduty-status") });
+    await pagerdutyRow.locator('[data-test="ai-toolsets-row-more-actions"]').click();
+    await control(page, "ai-toolset-pagerduty-test-menu").click();
     await expect(control(page, "ai-toolsets-announce")).toHaveText(
       "Test failed for pagerduty: The MCP server refused the credentials.",
     );
@@ -116,6 +119,8 @@ test.describe("assistant settings tools", () => {
     await start(context, page);
     await openTab(page, "toolsets", "&action=edit&id=ts_2");
     await expect(control(page, "ai-toolset-retype-notice")).toBeVisible({ timeout: 30_000 });
+    // Save stays off until the form changes.
+    await control(page, "ai-toolset-description-input").locator("textarea").fill("Pages the on-call");
     await control(page, "ai-toolset-save-btn").click();
     await expect(control(page, "ai-toolset-form")).toContainText("Enter the value again");
     expect(state.toolsetWrites).toEqual([]);
@@ -133,6 +138,7 @@ test.describe("assistant settings tools", () => {
     await openTab(page, "toolsets", "&action=edit&id=ts_2");
     await expect(control(page, "ai-toolset-header-0-unchanged")).toBeVisible({ timeout: 30_000 });
     await expect(control(page, "ai-toolset-retype-notice")).toHaveCount(0);
+    await control(page, "ai-toolset-description-input").locator("textarea").fill("Pages the on-call");
     await control(page, "ai-toolset-save-btn").click();
     await expect.poll(() => state.toolsetWrites.length).toBe(1);
     expect(state.toolsetWrites[0].body.data.headers).toEqual({ Authorization: "***" });
@@ -166,14 +172,20 @@ test.describe("assistant settings tools", () => {
     await expect(key).toHaveAttribute("readonly", "", { timeout: 30_000 });
     await control(page, "ai-toolset-description-input").locator("textarea").fill("Pages the on-call");
     await control(page, "ai-toolset-cancel-btn").click();
-    const guard = control(page, "assistant-shell-leave-guard");
-    await expect(guard).toBeVisible();
-    await control(page, "assistant-shell-leave-guard-keep").click();
+    const leave = control(page, "editor-draft-leave-dialog");
+    await expect(leave).toBeVisible();
+    // Closing the dialog is the stay choice; its "Keep draft" button leaves the form.
+    await leave.locator('[data-test="o-dialog-close-btn"]').click();
+    await expect(leave).toBeHidden();
     await expect(control(page, "ai-toolset-form")).toBeVisible();
+    await expect(control(page, "ai-toolset-description-input").locator("textarea")).toHaveValue("Pages the on-call");
+    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith("o2_draft:")))).toBe(true);
     await page.goBack();
-    await expect(guard).toBeVisible();
-    await control(page, "assistant-shell-leave-guard-discard").click();
+    await expect(leave).toBeVisible();
+    await leave.locator('[data-test="o-dialog-neutral-btn"]').click();
     await expect(control(page, "settings-assistant-toolsets-tab")).toBeVisible({ timeout: 30_000 });
+    await expect(control(page, "ai-toolset-form")).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith("o2_draft:")))).toBe(false);
     expect(state.toolsetWrites).toEqual([]);
   });
 
@@ -275,9 +287,7 @@ test.describe("assistant settings tools", () => {
 
   test("ADMIN-13 the MCP page links back to the assistant's toolsets", { tag: ["@mock", "@stack-ee"] }, async ({ context, page }) => {
     await start(context, page);
-    await openTab(page, "toolsets");
-    await control(page, "settings-assistant-mcp-link").click();
-    await expect(page).toHaveURL(/\/mcpServer/, { timeout: 30_000 });
+    await page.goto(url("/iam/mcpServer"), { waitUntil: "domcontentloaded" });
     await expect(page.locator('[data-test="mcp-server-assistant-parity"]')).toBeVisible({ timeout: 30_000 });
     await control(page, "mcp-server-assistant-toolsets-link").click();
     await expect(assistant.settings("toolsets")).toBeVisible({ timeout: 30_000 });

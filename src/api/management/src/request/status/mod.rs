@@ -349,6 +349,7 @@ struct ConfigResponse<'a> {
     #[cfg(feature = "enterprise")]
     workflows_enabled: bool,
     workflow_hooks_enabled: bool,
+    cipher_keys_enabled: bool,
     #[cfg(feature = "enterprise")]
     feature_revision: u32,
     features: HashMap<Feature, FeatureState>,
@@ -743,6 +744,7 @@ pub async fn zo_config(
     let workflow_hooks_enabled = openobserve_core::workflows::http_trigger::hooks_enabled();
     #[cfg(not(feature = "enterprise"))]
     let workflow_hooks_enabled = false;
+    let cipher_keys_enabled = enterprise_value!(false, o2cfg.common.cipher_keys_enabled);
 
     #[cfg(feature = "enterprise")]
     let mut feature_locks: HashMap<Feature, &'static str> = HashMap::new();
@@ -933,6 +935,7 @@ pub async fn zo_config(
         #[cfg(feature = "enterprise")]
         workflows_enabled,
         workflow_hooks_enabled,
+        cipher_keys_enabled,
         #[cfg(feature = "enterprise")]
         feature_revision: runtime_definition().feature_revision,
         features: featuremap,
@@ -3505,6 +3508,18 @@ mod tests {
             .await
             .unwrap();
         serde_json::from_slice(&body).unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_zo_config_serves_cipher_keys_enabled() {
+        let json = zo_config_json().await;
+        let served = json["cipher_keys_enabled"]
+            .as_bool()
+            .expect("cipher_keys_enabled must be a bool");
+        assert_eq!(
+            served,
+            enterprise_value!(false, get_o2_config().common.cipher_keys_enabled)
+        );
     }
 
     #[cfg(feature = "enterprise")]
