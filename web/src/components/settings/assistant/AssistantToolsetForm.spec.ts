@@ -420,6 +420,7 @@ describe("AssistantToolsetForm", () => {
     }
     if (ready)
       expect(w.get('[data-test="ai-toolset-automation"]').text()).toContain("secret.export");
+    if (edit) await editDescription(w);
     await save(w);
     const body = edit
       ? vi.mocked(aiToolsets.update).mock.calls[0][2]
@@ -473,12 +474,28 @@ describe("AssistantToolsetForm", () => {
     });
   });
 
+  it("saves an edit that only turns automation off", async () => {
+    secretStore.ready = true;
+    vi.mocked(aiToolsets.get).mockResolvedValue({
+      data: { ...STORED, automation_allowed: true },
+    } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await w.get('[data-test="ai-toolset-automation-switch-btn"]').trigger("click");
+    await settle();
+    await save(w);
+    expect(vi.mocked(aiToolsets.update).mock.calls[0][2]).toHaveProperty(
+      "automation_allowed",
+      false,
+    );
+  });
+
   it("shows a store refusal on save instead of the view-only notice", async () => {
     vi.mocked(aiToolsets.get).mockResolvedValue({ data: STORED } as never);
     vi.mocked(aiToolsets.update).mockRejectedValue({
       response: { status: 403, data: { code: "secret_use_denied", secret: "PD_KEY" } },
     });
     const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await editDescription(w);
     await save(w);
     expect(w.find('[data-test="secret-save-refusal-code"]').text()).toBe("secret_use_denied");
     expect(w.find('[data-test="ai-toolset-form-error"]').exists()).toBe(false);

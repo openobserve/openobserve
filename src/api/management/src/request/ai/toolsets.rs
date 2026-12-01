@@ -2205,10 +2205,12 @@ mod tests {
         assert!(create.secret_binds.is_empty());
         let update: UpdateBody = serde_json::from_value(json!({
             "description": "updated",
-            "automation_allowed": false
+            "automation_allowed": false,
+            "base_updated_at": 6
         }))
         .unwrap();
-        assert_eq!(update.base.description.as_deref(), Some("updated"));
+        assert_eq!(update.base.update.description.as_deref(), Some("updated"));
+        assert_eq!(update.base.base_updated_at, Some(6));
         assert_eq!(update.automation_allowed, Some(false));
         assert!(update.secret_binds.is_empty());
     }
