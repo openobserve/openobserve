@@ -232,8 +232,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="incident-working-evidence"
           class="flex min-w-0 flex-col gap-2 px-4 py-3 max-sm:px-3"
         >
+          <p v-if="attachmentRestricted" class="text-text-secondary text-compact" role="status">
+            {{ t("alerts.incidents.v2.respond.restricted") }}
+          </p>
           <IncidentRespondPanel
-            v-if="attachedContextId"
+            v-if="showAttachment"
             panel="started"
             :layout="{ state: 'expanded', held: false }"
             :title-override="t('alerts.incidents.declare.attachedContext')"
@@ -360,7 +363,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :org="org"
                   :timezone="timezone"
                   :impact-start="impactStart"
-                  :run-now="queryWindow === 'now'"
+                  :run-now="queryWindow === 'now' && canRunStartedQuery"
                   @run-started="runEnd = $event"
                   :restricted="restrictedDeclaration"
                   :loading="sourceLoading"
@@ -505,6 +508,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :incident="incident"
               :layout="applied.panels.recovery"
               :checks="recovery.data.value"
+              :impact="brief.data.value?.impact"
+              :impact-start="incident.impact_start_at ?? brief.data.value?.onset?.at"
               :access-denied="recoveryAccessDenied"
               :preview="effectivePreview"
               :events="actionEvents"
@@ -730,7 +735,6 @@ import {
   currentRecoveryChecks,
   mitigationKind,
   mitigationOptionKey,
-  observedRolloutKey,
   recoveryStatusState,
   retractEligible,
 } from "@/utils/incidents/recordRecovery";
@@ -784,7 +788,6 @@ const router = useRouter();
 const store = useStore();
 const queryClient = useQueryClient();
 const org = useOrgId();
-const { canArchive, restoreMutation, restoreIncident } = useIncidentArchive(org);
 const id = computed(() => String(route.params.id ?? ""));
 const ready = computed(() => Boolean(org.value && id.value));
 const timezone = computed(() => incidentZone(store.state.timezone));
@@ -1030,6 +1033,12 @@ const eventsPoll = useIncidentPoll(
       ]),
   },
 );
+const { canArchive, restoreMutation, restoreIncident } = useIncidentArchive(
+  org,
+  (restoredOrg, restoredId) => {
+    if (org.value === restoredOrg && id.value === restoredId) void eventsPoll.refresh();
+  },
+);
 const briefLoading = computed(() => !brief.data.value && !brief.isError.value);
 const briefError = computed(() => brief.isError.value);
 const briefPoll = useIncidentPoll(BRIEF_POLL_MS, () => brief.refetch(pollOptions), {
@@ -1072,12 +1081,22 @@ const archivedByName = computed(() => {
   const actor = incident.value?.archived_by;
   return actor ? nameOf(actor) : undefined;
 });
-const contexts = useQuery(() => ({
-  ...incidentContextsQuery(org.value, id.value),
-  enabled:
-    ready.value &&
-    Boolean(state.value.context || declared.value || brief.data.value?.declared_no_alert),
-}));
+const contexts = useQuery(() => {
+  const detail = incident.value;
+  return {
+    ...incidentContextsQuery(org.value, id.value),
+    enabled: ready.value,
+    // Alert capture may finish after the first read because it runs outside incident creation.
+    refetchInterval: ({ state }) =>
+      detail &&
+      !detail.declared_from &&
+      Date.now() - detail.created_at / 1_000 < BRIEF_POLL_MS &&
+      !state.data?.some(({ role }) => role === "alert")
+        ? INCIDENT_EVENTS_POLL_MS
+        : false,
+  };
+});
+const alertContext = computed(() => contexts.data.value?.find(({ role }) => role === "alert"));
 const declaredContext = computed(() => {
   const entries = contexts.data.value;
   const selected = state.value.context;
@@ -1086,22 +1105,27 @@ const declaredContext = computed(() => {
     entries?.find((context) => context.role === "declared")
   );
 });
-const context = useQuery(() => ({
-  queryKey: [...incidentKeys.contexts(org.value, id.value), declaredContext.value?.id],
-  enabled: ready.value && Boolean(declaredContext.value?.id),
-  queryFn: async ({ signal }) => {
-    const contextId = declaredContext.value?.id;
-    return contextId
-      ? (await incidents.getContext(org.value, id.value, contextId, signal)).data
-      : undefined;
-  },
-}));
+const capture = computed(() => declaredContext.value ?? alertContext.value);
+const context = useQuery(() => {
+  const orgId = org.value;
+  const incidentId = id.value;
+  const entry = capture.value;
+  const contextId = entry?.id ?? "";
+  return {
+    queryKey: [...incidentKeys.contexts(orgId, incidentId), contextId],
+    // The list can carry counts without the stored query.
+    enabled: ready.value && !!contextId,
+    queryFn: async ({ signal }) =>
+      (await incidents.getContext(orgId, incidentId, contextId, signal)).data,
+  };
+});
 const attachedContextId = computed(() => {
   const selected = state.value.context;
   return !contexts.isPending.value &&
     selected &&
     /^[\w-]+$/.test(selected) &&
-    selected !== declaredContext.value?.id
+    selected !== declaredContext.value?.id &&
+    !contexts.data.value?.some(({ id, role }) => id === selected && role === "alert")
     ? selected
     : "";
 });
@@ -1117,6 +1141,17 @@ const attachment = useQuery(() => {
     retry: false,
   };
 });
+const attachmentRestricted = computed(() =>
+  Boolean(attachment.data.value && !attachment.data.value.id),
+);
+const showAttachment = computed(
+  () =>
+    !!attachedContextId.value &&
+    !attachmentRestricted.value &&
+    attachment.data.value?.role !== "alert" &&
+    (!attachment.isPending.value ||
+      contexts.data.value?.some(({ id }) => id === attachedContextId.value)),
+);
 const attachedSource = computed(() => {
   const detail = incident.value;
   const data = attachment.data.value;
@@ -1144,6 +1179,7 @@ const builderAlert = computed(() => {
   if (
     useDeclaredSource.value ||
     declarationPending.value ||
+    alertContext.value ||
     !alert?.stream_name ||
     alert.stream_type !== "logs" ||
     !condition ||
@@ -1166,9 +1202,18 @@ const alertSql = useQuery(() => ({
 const startedSource = computed(() => {
   const detail = incident.value;
   if (!detail || declarationPending.value) return undefined;
+  const entry = capture.value;
+  const stored = context.data.value;
+  let sourceContext = stored ?? entry;
+  if (entry?.role === "alert" && stored) {
+    sourceContext =
+      stored.role === "alert"
+        ? { ...entry, ...stored, result_summary: stored.result_summary ?? entry.result_summary }
+        : { ...stored, role: entry.role };
+  }
   return startedHereSource(
     detail,
-    context.data.value ?? declaredContext.value,
+    sourceContext,
     useDeclaredSource.value,
     brief.data.value?.onset?.at,
     alertSql.data.value,
@@ -1181,12 +1226,14 @@ const canRunStartedQuery = computed(() => {
   );
 });
 const sourceLoading = computed(() =>
-  useDeclaredSource.value ? context.isLoading.value : alertSql.isLoading.value,
+  useDeclaredSource.value
+    ? context.isLoading.value
+    : !alertContext.value && alertSql.isLoading.value,
 );
 const sourceError = computed(() =>
   useDeclaredSource.value
     ? contexts.isError.value || context.isError.value
-    : alertSql.isError.value,
+    : !alertContext.value && alertSql.isError.value,
 );
 function retrySource() {
   if (contexts.isError.value) void contexts.refetch();
@@ -2130,14 +2177,14 @@ function recordCustom(request: IncidentRecordRequest) {
 
 function recordOption(option: NextActionOption, observedRef?: string) {
   if (recordOwnershipTarget.value || !recordable.value || recordBusy.value) return;
+  const optionKey = optionKeyForWrite(option);
+  if (!optionKey) return;
   recordFlow.clear();
   attemptedObservation.value = observedRef ? option.rollbackTarget : undefined;
-  const observedKey =
-    observedRef && option.rollbackTarget ? observedRolloutKey(option.rollbackTarget) : undefined;
   requestInFlight.value = {
     kind: mitigationKind(option.mitigationKind),
     summary: formatRespondMessage(t, option.label, timezone.value).slice(0, 2_000),
-    option_key: observedKey ?? mitigationOptionKey(option),
+    option_key: optionKey,
     command: observedRef ? undefined : option.command,
     source_ref: option.rollbackTarget?.ref,
     observed_ref: observedRef,
@@ -2146,6 +2193,13 @@ function recordOption(option: NextActionOption, observedRef?: string) {
     watch: watchOverride.value,
   };
   void recordFlow.submit(requestInFlight.value);
+}
+
+function optionKeyForWrite(option: NextActionOption) {
+  const key = mitigationOptionKey(option);
+  if ([...key].length <= 1_024) return key;
+  toast({ variant: "error", message: t("alerts.incidents.record.optionKeyTooLong") });
+  return undefined;
 }
 
 async function applyRecord(result: IncidentRecorded) {
@@ -2201,7 +2255,8 @@ async function claim(option: NextActionOption) {
   const incidentId = id.value;
   const organization = org.value;
   if (!recordable.value || claiming.value) return;
-  const optionKey = mitigationOptionKey(option);
+  const optionKey = optionKeyForWrite(option);
+  if (!optionKey) return;
   const summary = formatRespondMessage(t, option.label, timezone.value).slice(0, 2_000);
   claiming.value = true;
   claimError.value = undefined;

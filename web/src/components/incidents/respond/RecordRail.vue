@@ -91,6 +91,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTextarea from "@/lib/forms/Input/OTextarea.vue";
 import incidents, {
@@ -124,6 +125,10 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ retry: []; posted: [] }>();
 const { t } = useI18nTyped();
+const store = useStore();
+const viewer = computed<{ email?: string; id?: string | number } | undefined>(
+  () => store?.state?.userInfo,
+);
 const startDay = computed(() =>
   props.startedAt === undefined
     ? undefined
@@ -168,11 +173,9 @@ const eventLabels = {
   SeverityUpgrade: "SeverityChanged",
 } as const;
 
-function description(event: IncidentEvent) {
+function description(event: IncidentEvent, author?: string) {
   const unknownActor = t("alerts.incidents.v2.respond.timeline.unknownActor");
-  const userId = eventText(event, "user_id");
-  const actor =
-    userId ?? eventText(event, "actor") ?? eventText(event, "declared_by") ?? unknownActor;
+  const actor = author ?? unknownActor;
   const data = event.data;
   switch (event.type) {
     case "Archived":
@@ -181,7 +184,7 @@ function description(event: IncidentEvent) {
         event.type === "Archived"
           ? "alerts.incidents.archive.timelineArchived"
           : "alerts.incidents.archive.timelineRestored",
-        { name: userId ? props.nameOf(userId) : unknownActor },
+        { name: author ? props.nameOf(author) : unknownActor },
       );
     case "Comment":
       return t("alerts.incidents.v2.respond.timeline.comment", {
@@ -280,8 +283,12 @@ function description(event: IncidentEvent) {
 }
 
 const rows = computed(() => {
+  const email = viewer.value?.email?.toLowerCase();
+  const id = String(viewer.value?.id ?? "");
   const events = (props.events ?? []).flatMap((event, index) => {
-    const text = description(event);
+    const author =
+      eventText(event, "user_id") ?? eventText(event, "actor") ?? eventText(event, "declared_by");
+    const text = description(event, author);
     if (!text) return [];
     const ai =
       event.type.startsWith("ai_analysis_") ||
@@ -295,6 +302,7 @@ const rows = computed(() => {
         text,
         category,
         human: category === "human" || HUMAN_STATE_EVENTS.has(event.type),
+        own: Boolean(author && (author === id || author.toLowerCase() === email)),
       },
     ];
   });
@@ -314,6 +322,7 @@ const rows = computed(() => {
             text,
             category: "alerts" as const,
             human: index === 0,
+            own: false,
           },
         ];
       }),
@@ -330,8 +339,14 @@ const postFailed = ref(false);
 watch(
   rows,
   (current) => {
-    if (props.events !== undefined && !seen.value)
+    if (props.events === undefined) return;
+    if (!seen.value) {
       seen.value = new Set(current.map((row) => row.key));
+      return;
+    }
+    for (const row of current) {
+      if (row.own) seen.value.add(row.key);
+    }
   },
   { immediate: true },
 );
@@ -345,6 +360,7 @@ const filtered = computed(() =>
 const isNew = (row: (typeof rows.value)[number]) =>
   Boolean(
     seen.value &&
+    !row.own &&
     !seen.value.has(row.key) &&
     (!row.key.startsWith("page:") || row.timestamp > props.openedAt),
   );

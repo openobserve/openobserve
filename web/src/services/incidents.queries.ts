@@ -34,6 +34,8 @@ import { LIVE_STALE_TIME } from "@/composables/query/cachePolicy";
 import { isAxiosError, type AxiosResponse } from "axios";
 import analytics from "./product_analytics";
 
+const pendingRestores = new WeakMap<object, { archivedAt: number; incident: Incident }>();
+
 export const incidentsQuery = (org: string, status: string, limit: number, offset: number) =>
   queryOptions({
     queryKey: incidentKeys.list(org, status, limit, offset),
@@ -51,9 +53,29 @@ export const incidentListQuery = (org: string, params: IncidentListParams) =>
 export const incidentQuery = (org: string, id: string, quiet = false) =>
   queryOptions({
     queryKey: incidentKeys.detail(org, id),
-    queryFn: async ({ signal }) =>
-      (quiet ? await incidents.get(org, id, signal, true) : await incidents.get(org, id, signal))
-        .data,
+    queryFn: async ({ client, queryKey, signal }) => {
+      const { data } = await (quiet
+        ? incidents.get(org, id, signal, true)
+        : incidents.get(org, id, signal));
+      if (signal.aborted) return data;
+      const query = client.getQueryCache().find({ queryKey, exact: true });
+      const restore = query && pendingRestores.get(query);
+      if (!query || !restore) return data;
+      // Archive changes leave updated_at unchanged, so the previous archive time also gates reads.
+      if (
+        data.updated_at < restore.incident.updated_at ||
+        (data.archived_at != null && data.archived_at <= restore.archivedAt)
+      ) {
+        return (
+          client.getQueryData<IncidentWithAlerts>(queryKey) ??
+          mergeArchiveDetail(data, restore.incident)
+        );
+      }
+      if (data.updated_at > restore.incident.updated_at || data.archived_at != null) {
+        pendingRestores.delete(query);
+      }
+      return data;
+    },
     staleTime: LIVE_STALE_TIME,
   });
 
@@ -322,22 +344,35 @@ function archiveMutationMeta(org: string) {
   return { invalidates: [incidentKeys.all(org)], awaitInvalidation: true, silentError: true };
 }
 
+function mergeArchiveDetail(detail: IncidentWithAlerts, archive: Incident): IncidentWithAlerts {
+  return {
+    ...detail,
+    ...archive,
+    archived_at: archive.archived_at,
+    archived_by: archive.archived_by,
+  };
+}
+
 const singleArchiveMutation = (org: string, request: typeof incidents.archiveIncident) =>
   mutationOptions({
     mutationFn: async (id: string) => (await request(org, id)).data,
-    onSuccess: async (data, id, _result, { client }) => {
+    onMutate: (id, { client }) =>
+      client.getQueryData<IncidentWithAlerts>(incidentKeys.detail(org, id))?.archived_at,
+    onSuccess: async (data, id, archivedAt, { client }) => {
       // The detail read can lag behind the write, even after awaited invalidation.
       const queryKey = incidentKeys.detail(org, id);
       await client.cancelQueries({ queryKey, exact: true });
+      const query = client.getQueryCache().find({ queryKey, exact: true });
+      if (query) {
+        if (archivedAt != null && data.archived_at == null) {
+          pendingRestores.set(query, { archivedAt, incident: data });
+        } else {
+          pendingRestores.delete(query);
+        }
+      }
       client.setQueryData<IncidentWithAlerts>(
         queryKey,
-        (cached) =>
-          cached && {
-            ...cached,
-            ...data,
-            archived_at: data.archived_at,
-            archived_by: data.archived_by,
-          },
+        (cached) => cached && mergeArchiveDetail(cached, data),
       );
     },
     onError: (error, _id, _result, { client }) => {

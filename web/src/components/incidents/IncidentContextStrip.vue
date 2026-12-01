@@ -9,6 +9,20 @@
     <OTruncatedText v-if="incident.title" class="min-w-0">
       {{ incident.title }}
     </OTruncatedText>
+    <ODimensionChip
+      v-for="{ key, value } in dimensions.slice(0, dimensionLimit)"
+      :key="key"
+      :dim-key="key"
+      :value="value"
+      class="max-w-48"
+    />
+    <OTag
+      v-if="dimensions.length > dimensionLimit"
+      :label="
+        t('alerts.incidents.declare.moreDimensions', { count: dimensions.length - dimensionLimit })
+      "
+      size="xs"
+    />
     <OTag type="incidentPriority" :value="incident.severity" class="shrink-0" />
     <OTag type="incidentPhase" :value="phase" :label="t(`alerts.incidents.v2.phase.${phase}`)" />
     <div class="ms-auto flex flex-wrap items-center gap-2">
@@ -44,6 +58,7 @@ import { computed } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useIncidentBack } from "@/composables/incidents/useIncidentBack";
 import OTag from "@/lib/core/Badge/OTag.vue";
+import ODimensionChip from "@/lib/core/Badge/ODimensionChip.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
@@ -62,6 +77,14 @@ const route = useRoute();
 const { incident, original, mode, back, selectWindow } = useIncidentBack(props.page);
 const phase = computed(() => incidentPhase(incident.value));
 const displayId = computed(() => (incident.value ? incidentDisplayId(incident.value) : ""));
+const dimensionLimit = 4;
+const dimensions = computed(() => {
+  const { service, env, environment, region, ...rest } = incident.value?.group_values ?? {};
+  const labels = incident.value?.group_values_display;
+  return Object.entries({ service, env, environment, region, ...rest }).flatMap(([key, value]) =>
+    value ? [{ key, value: labels?.[key] || value }] : [],
+  );
+});
 
 async function changeWindow(value: unknown) {
   if (value !== "original" && value !== "now") return;

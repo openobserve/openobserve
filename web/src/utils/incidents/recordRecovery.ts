@@ -135,22 +135,26 @@ export function canEditRecoveryCheck(check: IncidentRecoveryCheck) {
   return Boolean(check.attempt_id && ["checking", "soaking", "held"].includes(check.state));
 }
 
-// Observed confirmation checks the service and exact ref encoded in the key.
-export function observedRolloutKey(target: RollbackOptionTarget) {
+// Match only keys an older observed confirmation could have recorded.
+export function legacyObservedRolloutKey(target: RollbackOptionTarget) {
   const key = `deploy:${target.service}:${target.ref}`;
   return !target.service.includes(":") && [...key].length <= 64 ? key : undefined;
 }
 
 export function mitigationOptionKey(option: NextActionOption) {
   const target = option.rollbackTarget;
-  const identity = target
-    ? JSON.stringify([target.service, target.ref, target.env, target.region])
-    : option.key;
-  if (target) {
-    const scoped = `deploy-scope:${identity}`;
-    if ([...scoped].length <= 64) return scoped;
-  }
+  return target ? rollbackOptionKey(target) : option.key;
+}
 
+function rollbackOptionKey(target: RollbackOptionTarget) {
+  return `deploy-scope:${rollbackIdentity(target)}`;
+}
+
+function rollbackIdentity(target: RollbackOptionTarget) {
+  return JSON.stringify([target.service, target.ref, target.env ?? null, target.region ?? null]);
+}
+
+function hashedOptionKey(identity: string) {
   let hash = 0xcbf29ce484222325n;
   for (const char of identity) {
     hash = BigInt.asUintN(64, (hash ^ BigInt(char.codePointAt(0) ?? 0)) * 0x100000001b3n);
@@ -158,28 +162,42 @@ export function mitigationOptionKey(option: NextActionOption) {
   return `option:${hash.toString(16)}`;
 }
 
+function legacyHashedOptionKey(option: NextActionOption) {
+  const target = option.rollbackTarget;
+  if (!target) return hashedOptionKey(option.key);
+  if ([...rollbackOptionKey(target)].length > 64) {
+    return hashedOptionKey(rollbackIdentity(target));
+  }
+  return undefined;
+}
+
 export function appliedMitigationOption(options: readonly NextActionOption[], key?: string) {
   if (!key) return;
   const exact = options.find((option) => mitigationOptionKey(option) === key);
   if (exact) return exact;
   const legacy = options.filter(
-    (option) => option.rollbackTarget && observedRolloutKey(option.rollbackTarget) === key,
+    (option) =>
+      legacyHashedOptionKey(option) === key ||
+      (option.rollbackTarget && legacyObservedRolloutKey(option.rollbackTarget) === key),
   );
   return legacy.length === 1 ? legacy[0] : undefined;
 }
 
 export function activeFixClaims(
   events: readonly IncidentEvent[],
-  optionKey: string,
+  option: NextActionOption,
   nowUs: number,
   legacyRecordKey?: string,
 ) {
+  const optionKey = mitigationOptionKey(option);
+  const hashedKey = legacyHashedOptionKey(option);
   const claims = new Map<string, { actor: string; at: number }>();
   for (let index = events.length - 1; index >= 0; index--) {
     const event = events[index];
     const key = eventText(event, "option_key");
-    if (event.type === "FixApplied" && key && (key === optionKey || key === legacyRecordKey)) break;
-    if (key !== optionKey) continue;
+    const matched = key !== undefined && (key === optionKey || key === hashedKey);
+    if (event.type === "FixApplied" && (matched || (key && key === legacyRecordKey))) break;
+    if (!matched) continue;
     if (event.type !== "FixClaimed") continue;
     const actor = eventText(event, "actor");
     const expires = event.data?.expires_at;

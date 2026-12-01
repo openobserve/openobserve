@@ -84,17 +84,48 @@ it("resolves with the edited window and details in one PATCH", async () => {
   wrapper.unmount();
 });
 
-it("clears the prefilled window when impact is None and omits both timestamps", async () => {
+it("clears both stored impact timestamps when impact is None", async () => {
   const wrapper = render();
   await wrapper.get('[data-test="resolve-impact-none"]').trigger("click");
   expect(wrapper.find('[aria-label^="Edit Impact start"]').exists()).toBe(false);
-  expect(wrapper.text()).toContain("No impact window will be submitted");
+  expect(wrapper.text()).toContain("The impact window will be cleared");
   await wrapper.get('[data-test="resolve-submit"]').trigger("click");
   await flushPromises();
   expect(patch.mock.calls).toEqual([
-    [url, { status: "resolved", customer_impact: "none" }, { skipAccessToast: true }],
+    [
+      url,
+      {
+        status: "resolved",
+        customer_impact: "none",
+        impact_start_at: null,
+        impact_end_at: null,
+      },
+      { skipAccessToast: true },
+    ],
   ]);
   wrapper.unmount();
+});
+
+it("shows only matching no-impact counts and hides missing history", async () => {
+  const wrapper = render();
+  try {
+    await wrapper.setProps({
+      incident: {
+        ...incident,
+        alerts: [{ id: "checkout", name: "Checkout errors" }],
+        no_impact_resolutions: [
+          { alert_id: "checkout", count: 5 },
+          { alert_id: "other", count: 10 },
+        ],
+      },
+    });
+    await wrapper.get('[data-test="resolve-impact-none"]').trigger("click");
+    expect(wrapper.text()).toContain("Resolved as no impact 5 times in the last 90 days");
+    await wrapper.setProps({ incident });
+    expect(wrapper.text()).not.toContain("Resolved as no impact");
+  } finally {
+    wrapper.unmount();
+  }
 });
 
 it("leaves the form open and displays the server message on conflict", async () => {

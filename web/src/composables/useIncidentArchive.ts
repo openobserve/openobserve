@@ -23,8 +23,8 @@ interface ArchiveRequest {
 
 const denialKey = (org: string, actor: string) => JSON.stringify([org, actor]);
 
-export function useArchiveMutation<TData, TVariables>(
-  options: () => MutationOptions<TData, Error, TVariables>,
+export function useArchiveMutation<TData, TVariables, TOnMutateResult>(
+  options: () => MutationOptions<TData, Error, TVariables, TOnMutateResult>,
 ) {
   const client = useQueryClient();
   const isPending = shallowRef(false);
@@ -44,7 +44,10 @@ export function useArchiveMutation<TData, TVariables>(
   return { isPending, variables, mutateAsync };
 }
 
-export function useIncidentArchive(org: MaybeRefOrGetter<string>) {
+export function useIncidentArchive(
+  org: MaybeRefOrGetter<string>,
+  onRestored?: (org: string, id: string) => void,
+) {
   const store = useStore();
   const { t } = useI18nTyped();
   const viewer = computed<string>(
@@ -142,6 +145,7 @@ export function useIncidentArchive(org: MaybeRefOrGetter<string>) {
         message: t("alerts.incidents.archive.restored", { id: displayId }),
         action,
       });
+      onRestored?.(request.org, id);
       return incident;
     } catch (error) {
       reportArchiveError(error, request, () => void restoreIncident(id, displayId, action));

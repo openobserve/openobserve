@@ -28,6 +28,9 @@
         >
           {{ note }}
         </p>
+        <p v-if="!alert && noImpactCount !== undefined" class="text-text-secondary mt-2 text-xs">
+          {{ t("alerts.incidents.resolve.noImpactHistory", noImpactCount) }}
+        </p>
       </OCardSection>
     </OCard>
 
@@ -43,6 +46,9 @@
             {{ alert.name }}
           </dd>
         </dl>
+        <p v-if="noImpactCount !== undefined" class="text-text-secondary mt-2 text-xs">
+          {{ t("alerts.incidents.resolve.noImpactHistory", noImpactCount) }}
+        </p>
         <div class="mt-2 flex flex-wrap gap-2">
           <RouterLink v-slot="{ href }" :to="alert.route" custom>
             <OButton
@@ -107,7 +113,11 @@ import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import type { IncidentEvent, IncidentWithAlerts } from "@/services/incidents";
 import { useI18nTyped } from "@/types/i18n";
 import { MAX_DURATION_SECS } from "@/utils/downtimes/schedule";
-import { falseAlarmCause, incidentResolutionAlert } from "./resolutionAlert";
+import {
+  falseAlarmCause,
+  incidentResolutionAlert,
+  noImpactResolutionCount,
+} from "./resolutionAlert";
 
 const props = defineProps<{
   incident: IncidentWithAlerts;
@@ -119,6 +129,7 @@ const { t } = useI18nTyped();
 const downtimesEnabled = useDowntimesEnabled();
 const { mute, pending } = useAlertActions();
 const alert = computed(() => incidentResolutionAlert(props.incident));
+const noImpactCount = computed(() => noImpactResolutionCount(props.incident, alert.value?.alertId));
 const confirmMute = ref(false);
 const muted = ref(false);
 const note = computed(() => {

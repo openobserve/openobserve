@@ -22,6 +22,8 @@ import { fullConfigLoad } from "@/composables/useFullConfigLoad";
 import { RESPOND_IDLE_MS } from "@/composables/incidents/useDeferredLayout";
 import incidents, {
   type ChangeRow,
+  type IncidentContext,
+  type IncidentEvent,
   type IncidentRecoveryCheck,
   type IncidentWithAlerts,
 } from "@/services/incidents";
@@ -31,6 +33,7 @@ import { axiosReply } from "@/test/unit/helpers/mockService";
 import IncidentPage from "./IncidentPage.vue";
 import IncidentPageHeader from "./IncidentPageHeader.vue";
 import { INCIDENT_PHONE_MEDIA, incidentLayoutKey, saveIncidentLayout } from "./incidentLayout";
+import StartedHerePanel from "./respond/StartedHerePanel.vue";
 import { BRIEF_POLL_MS } from "./useIncidentPoll";
 
 vi.mock("@/services/incidents", () => ({
@@ -42,6 +45,7 @@ vi.mock("@/services/incidents", () => ({
     getRecoveryChecks: vi.fn(),
     getDefaultRecoveryCheck: vi.fn(),
     getContexts: vi.fn(),
+    getContext: vi.fn(),
     getRunFeedback: vi.fn(),
     openRcaLiveStream: vi.fn(),
     recordMitigation: vi.fn(),
@@ -67,7 +71,13 @@ const incident: IncidentWithAlerts = {
   triggers: [],
 };
 
-async function mountPage(id: string, width?: number, sloRoute = false, archiveAdmin?: boolean) {
+async function mountPage(
+  id: string,
+  width?: number,
+  sloRoute = false,
+  archiveAdmin?: boolean,
+  viewerEmail?: string,
+) {
   if (width !== undefined) {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === INCIDENT_PHONE_MEDIA && width <= 760,
@@ -93,6 +103,7 @@ async function mountPage(id: string, width?: number, sloRoute = false, archiveAd
     routes: [
       { path: "/incidents", name: "incidentList", component: { render: () => null } },
       { path: "/incidents/:id", component: IncidentPage },
+      { path: "/logs", component: { render: () => null } },
       ...(sloRoute
         ? [{ path: "/slos/:slo_id", name: "sloDetail", component: { render: () => null } }]
         : []),
@@ -104,6 +115,7 @@ async function mountPage(id: string, width?: number, sloRoute = false, archiveAd
   const store = createStore({
     state: {
       selectedOrganization: { identifier: "test-org" },
+      userInfo: viewerEmail ? { email: viewerEmail } : undefined,
       zoConfig:
         archiveAdmin === undefined
           ? {}
@@ -114,7 +126,7 @@ async function mountPage(id: string, width?: number, sloRoute = false, archiveAd
   vi.useFakeTimers();
   vi.setSystemTime(started);
   const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
-  const key = incidentLayoutKey(incident.org_id, "", id);
+  const key = incidentLayoutKey(incident.org_id, viewerEmail ?? "", id);
   saveIncidentLayout(key, {});
   const wrapper = mount(IncidentPage, {
     attachTo: document.body,
@@ -136,6 +148,7 @@ async function mountPage(id: string, width?: number, sloRoute = false, archiveAd
     },
   });
   return {
+    router,
     wrapper,
     dispose() {
       wrapper.unmount();
@@ -161,13 +174,33 @@ const archivedIncident: IncidentWithAlerts = {
   archived_by: "Sam Patel",
 };
 
-it("shows Restore in place of Reopen and returns to Resolved after restoring", async () => {
+it("keeps Restore applied across a stale detail read and refreshes the Record immediately", async () => {
+  const viewerEmail = "priya@example.com";
   const restored = { ...archivedIncident, archived_at: undefined, archived_by: undefined };
-  vi.mocked(incidents.get).mockResolvedValue(axiosReply(archivedIncident));
+  const restoredEvent: IncidentEvent = {
+    type: "Restored",
+    seq: 1,
+    timestamp: archiveDay,
+    data: { user_id: viewerEmail },
+  };
+  let detail = archivedIncident;
+  let events: IncidentEvent[] = [];
+  vi.mocked(incidents.get).mockImplementation(async () => axiosReply(detail));
   vi.mocked(incidents.getBrief).mockResolvedValue(axiosReply({ computed_at: archiveDay }));
-  vi.mocked(incidents.getEvents).mockResolvedValue(axiosReply({ seq: 0, events: [] }));
-  vi.mocked(incidents.restoreIncident).mockResolvedValue(axiosReply(restored));
-  const { wrapper, dispose } = await mountPage(archivedIncident.id, undefined, false, true);
+  const getEvents = vi
+    .mocked(incidents.getEvents)
+    .mockImplementation(async () => axiosReply({ seq: events.length, events }));
+  vi.mocked(incidents.restoreIncident).mockImplementation(async () => {
+    events = [restoredEvent];
+    return axiosReply(restored);
+  });
+  const { wrapper, dispose } = await mountPage(
+    archivedIncident.id,
+    undefined,
+    false,
+    true,
+    viewerEmail,
+  );
   try {
     await vi.advanceTimersByTimeAsync(1);
     const header = wrapper.getComponent(IncidentPageHeader);
@@ -184,6 +217,7 @@ it("shows Restore in place of Reopen and returns to Resolved after restoring", a
     expect(header.findAll("button").some((button) => button.text() === "Reopen")).toBe(false);
     const button = header.get('[data-test="incident-restore-btn"]');
     expect(button.text()).toBe("Restore");
+    const eventReads = getEvents.mock.calls.length;
     await button.trigger("click");
     await vi.advanceTimersByTimeAsync(1);
     expect(incidents.restoreIncident).toHaveBeenCalledWith("test-org", archivedIncident.id);
@@ -191,6 +225,19 @@ it("shows Restore in place of Reopen and returns to Resolved after restoring", a
     expect(header.find('[data-test="incident-restore-btn"]').exists()).toBe(false);
     expect(header.findAll("button").some((entry) => entry.text() === "Reopen")).toBe(true);
     expect(header.get('[data-test="incident-phase"]').text()).toBe("Resolved");
+    expect(getEvents).toHaveBeenCalledTimes(eventReads + 1);
+    expect(wrapper.get('[data-test="incident-record-rail"]').text()).toContain(
+      `${viewerEmail} restored the incident`,
+    );
+
+    detail = { ...restored, title: "Payment retries updated" };
+    events = [
+      restoredEvent,
+      { type: "Comment", seq: 2, timestamp: archiveDay + 1, data: { comment: "Follow-up" } },
+    ];
+    await vi.advanceTimersByTimeAsync(INCIDENT_EVENTS_POLL_MS);
+    expect(header.props("incident")?.title).toBe(detail.title);
+    expect(header.find('[data-test="incident-archived-status"]').exists()).toBe(false);
   } finally {
     dispose();
   }
@@ -442,6 +489,109 @@ it.each(["no_data", "error"] as const)(
       } finally {
         focus.mockRestore();
       }
+    } finally {
+      dispose();
+    }
+  },
+);
+
+it.each(["summary", "metadata"] as const)(
+  "uses alert capture for Started here and hides it as an attachment (%s list)",
+  async (listShape) => {
+    const id = "incident-alert-context";
+    const at = started * 1_000;
+    const start = at - 300_000_000;
+    const end = at - 60_000_000;
+    const target: IncidentContext["target"] =
+      listShape === "summary"
+        ? { signal: "logs", streams: ["orders_original"], sql: "SELECT * FROM orders_original" }
+        : undefined;
+    const capture: IncidentContext = {
+      id: "alert-capture",
+      kind: "logs",
+      role: "alert",
+      title: "Captured query",
+      start_at: start,
+      end_at: end,
+      result_summary: {
+        rows: 7,
+        buckets: [
+          [0, 2],
+          [1, 5],
+        ],
+      },
+    };
+    vi.mocked(incidents.get).mockResolvedValue(
+      axiosReply({
+        ...incident,
+        id,
+        alert_count: 1,
+        alerts: [
+          {
+            id: "opening",
+            name: "Checkout errors",
+            stream_name: "orders_current",
+            query_condition: { type: "sql", sql: "SELECT * FROM orders_current" },
+            trigger_condition: { period: 20 },
+          },
+        ],
+        triggers: [
+          {
+            incident_id: id,
+            alert_id: "opening",
+            alert_name: "Checkout errors",
+            alert_fired_at: at,
+            correlation_reason: "alert_id",
+            created_at: at,
+          },
+        ],
+      }),
+    );
+    vi.mocked(incidents.getEvents).mockResolvedValue(axiosReply({ seq: 0, events: [] }));
+    vi.mocked(incidents.getBrief).mockResolvedValue(axiosReply({ computed_at: at }));
+    const listedCapture =
+      listShape === "summary" ? capture : { ...capture, result_summary: undefined };
+    const getContexts = vi
+      .mocked(incidents.getContexts)
+      .mockClear()
+      .mockResolvedValueOnce(axiosReply([listedCapture]));
+    vi.mocked(incidents.getContext)
+      .mockClear()
+      .mockResolvedValue(axiosReply({ ...capture, target }));
+    const { router, wrapper, dispose } = await mountPage(id);
+    try {
+      await vi.advanceTimersByTimeAsync(1);
+      await flushPromises();
+      expect(getContexts.mock.lastCall?.slice(0, 2)).toEqual(["test-org", id]);
+      const panel = wrapper.get('[data-respond-panel="started"]');
+      expect(panel.text()).toContain("Captured query");
+      expect(panel.text()).toContain("7 rows");
+      await panel.get("[data-respond-toggle]").trigger("click");
+      const evidence = panel.get('[data-test="incident-started-here"]');
+      expect(panel.getComponent(StartedHerePanel).props("source")).toMatchObject({
+        start,
+        end,
+        title: "Captured query",
+        target: target && { ...target, start_us: start, end_us: end },
+      });
+      expect(evidence.text()).not.toContain("orders_current");
+      if (!target) expect(panel.text()).not.toContain("Original window");
+      expect(evidence.text()).toContain("7 rows");
+      const histogram = evidence.get('[role="img"][aria-label="Rows per minute"]');
+      expect(histogram.findAll("rect").map((bar) => bar.attributes("height"))).toEqual([
+        "40",
+        "100",
+      ]);
+
+      await router.push({ path: `/incidents/${id}`, query: { context: capture.id } });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(wrapper.find('[data-test="incident-attached-context"]').exists()).toBe(false);
+      expect(incidents.getContext).toHaveBeenCalledExactlyOnceWith(
+        "test-org",
+        id,
+        capture.id,
+        expect.any(AbortSignal),
+      );
     } finally {
       dispose();
     }
@@ -763,7 +913,10 @@ it("removes cached recovery values from the card after a forbidden poll", async 
   }
 });
 
-it("submits a long observed rollout with the scoped option's hash", async () => {
+it.each([
+  ["sends the full scope", "prod", true],
+  ["blocks a key over 1,024 characters", "p".repeat(1_024), false],
+] as const)("confirms a long observed rollout and %s", async (_, env, fits) => {
   await import("./respond/NextActionCard.vue");
   const id = "long-observed-rollout";
   const reference = "a".repeat(80);
@@ -771,7 +924,7 @@ it("submits a long observed rollout with the scoped option's hash", async () => 
   mockRecoveryIncident(id, {
     fix_attempt_id: undefined,
     fix_applied_at: undefined,
-    group_values: { service, env: "prod", region: "east" },
+    group_values: { service, env, region: "east" },
   });
   vi.mocked(incidents.getBrief).mockResolvedValue(
     axiosReply({
@@ -783,7 +936,7 @@ it("submits a long observed rollout with the scoped option's hash", async () => 
           onset_relation: "before",
           kind: "deploy",
           service,
-          env: "prod",
+          env,
           region: "east",
           ref: "v2",
           from_ref: reference,
@@ -794,7 +947,7 @@ it("submits a long observed rollout with the scoped option's hash", async () => 
           onset_relation: "after",
           kind: "rollback",
           service,
-          env: "prod",
+          env,
           region: "east",
           ref: reference,
           from_ref: "v2",
@@ -802,7 +955,7 @@ it("submits a long observed rollout with the scoped option's hash", async () => 
       ],
     }),
   );
-  const record = vi.mocked(incidents.recordMitigation);
+  const record = vi.mocked(incidents.recordMitigation).mockClear();
   record.mockResolvedValue(
     axiosReply({
       attempt_id: "attempt",
@@ -815,13 +968,17 @@ it("submits a long observed rollout with the scoped option's hash", async () => 
     await vi.advanceTimersByTimeAsync(1);
     await flushPromises();
     await wrapper.get('[data-test="incident-observed-confirm"]').trigger("click");
+    if (!fits) {
+      expect(record).not.toHaveBeenCalled();
+      return;
+    }
     expect(record).toHaveBeenCalledWith(
       "test-org",
       id,
       expect.objectContaining({
         observed_ref: reference,
         source_ref: reference,
-        option_key: expect.stringMatching(/^option:[0-9a-f]{1,16}$/),
+        option_key: `deploy-scope:${JSON.stringify([service, reference, env, "east"])}`,
       }),
     );
   } finally {

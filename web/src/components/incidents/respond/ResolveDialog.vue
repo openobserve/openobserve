@@ -143,6 +143,12 @@
             {{ t("alerts.incidents.resolve.tune") }}
           </OButton>
         </RouterLink>
+        <p
+          v-if="impact === 'none' && noImpactCount !== undefined"
+          class="text-text-secondary text-xs"
+        >
+          {{ t("alerts.incidents.resolve.noImpactHistory", noImpactCount) }}
+        </p>
       </div>
 
       <OInput
@@ -220,7 +226,11 @@ import { useI18nTyped } from "@/types/i18n";
 import { incidentZoneLabel } from "@/utils/incidents/incidentClock";
 import { unfoldDuration } from "@/utils/incidents/incidentUnfold";
 import RespondAiBadge from "./RespondAiBadge.vue";
-import { falseAlarmCause, incidentResolutionAlert } from "./resolutionAlert";
+import {
+  falseAlarmCause,
+  incidentResolutionAlert,
+  noImpactResolutionCount,
+} from "./resolutionAlert";
 
 const props = defineProps<{
   open: boolean;
@@ -354,6 +364,7 @@ const tuneTarget = computed(() => {
   if (impact.value !== "none" || !falseAlarmCause(cause.value)) return undefined;
   return incidentResolutionAlert(props.incident)?.route;
 });
+const noImpactCount = computed(() => noImpactResolutionCount(props.incident));
 
 const consequence = computed(() => {
   const end = props.soakUntil;
@@ -380,7 +391,10 @@ async function submit() {
     error.value = t("alerts.incidents.resolve.noteTooLong");
     return;
   }
-  if (impact.value !== "none") {
+  if (impact.value === "none") {
+    updates.impact_start_at = null;
+    updates.impact_end_at = null;
+  } else {
     const start = timestamp("start");
     const end = timestamp("end");
     if (

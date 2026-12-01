@@ -13,21 +13,37 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it, vi } from "vitest";
-import { mount } from "@vue/test-utils";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
 import { nextTick } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
+import { toast } from "@/lib/feedback/Toast/useToast";
 import type { Incident } from "@/services/incidents";
+import shortURL from "@/services/short_url";
+import { axiosReply } from "@/test/unit/helpers/mockService";
 import { gt, raw } from "@/types/i18n";
-import { copyToClipboard } from "@/utils/clipboard";
+import { copyPendingText, copyToClipboard } from "@/utils/clipboard";
 import { evaluate } from "@/utils/incidents/respondRules";
 import type { RespondInput } from "@/utils/incidents/respondRules.types";
 import IncidentPageHeader from "./IncidentPageHeader.vue";
 
 vi.mock("@/utils/clipboard", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/utils/clipboard")>()),
+  copyPendingText: vi.fn(async (value: Promise<string>) => {
+    await value;
+    return true;
+  }),
   copyToClipboard: vi.fn().mockResolvedValue(true),
 }));
+vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/feedback/Toast/useToast")>()),
+  toast: vi.fn(),
+}));
+vi.mock("@/services/short_url", () => ({ default: { create: vi.fn() } }));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
 
 const now = 1_700_000_000_000;
 const at = now * 1_000;
@@ -351,6 +367,48 @@ describe("IncidentPageHeader", () => {
         expect.any(Function),
         messages,
       );
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("offers Share after Copy link and copies the short URL for the current view", async () => {
+    const shortUrl = "https://o2.example/short/abc";
+    vi.mocked(shortURL.create).mockResolvedValueOnce(axiosReply({ short_url: shortUrl }));
+    const wrapper = await mountHeader();
+    const originalUrl = window.location.href;
+    try {
+      window.history.replaceState(null, "", "/incidents/incident-1?view=investigate&ev=e3");
+      const buttons = wrapper.findAll("button");
+      const copyIndex = buttons.findIndex((button) => button.text() === "Copy link");
+      expect(copyIndex).toBeGreaterThanOrEqual(0);
+      const share = buttons[copyIndex + 1];
+      expect(share.text()).toBe("Share");
+      await share.trigger("click");
+      await flushPromises();
+
+      expect(shortURL.create).toHaveBeenCalledWith(incident.org_id, window.location.href);
+      expect(copyPendingText).toHaveBeenCalledOnce();
+      await expect(vi.mocked(copyPendingText).mock.calls[0][0]).resolves.toBe(shortUrl);
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }));
+    } finally {
+      window.history.replaceState(null, "", originalUrl);
+      wrapper.unmount();
+    }
+  });
+
+  it("shows an error if the short URL request fails", async () => {
+    vi.mocked(shortURL.create).mockRejectedValueOnce(new Error("Short URL unavailable"));
+    const wrapper = await mountHeader();
+    try {
+      const share = wrapper.findAll("button").find((button) => button.text() === "Share");
+      if (!share) throw new Error("Missing Share action");
+      await share.trigger("click");
+      await flushPromises();
+
+      expect(toast).toHaveBeenCalledOnce();
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
+      expect(copyToClipboard).not.toHaveBeenCalled();
     } finally {
       wrapper.unmount();
     }

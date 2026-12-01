@@ -55,6 +55,48 @@ export function recoveryDuration(t: TranslateFn, seconds: number) {
 export function recoveryStateLine(
   t: TranslateFn,
   check: IncidentRecoveryCheck,
+  time: RecoveryStateTime,
+) {
+  const hidden = recoveryHiddenStreams(t, check);
+  const status = hidden ?? recoveryStatusLine(t, check, time);
+  const cadence = recoverySampleCadence(t, check);
+  if (!cadence) return status;
+  if (
+    check.state === "held" &&
+    !hidden &&
+    (!check.attempt_id || (time.relapsedAt === undefined && time.failedAt === undefined))
+  ) {
+    return t("alerts.incidents.recovery.heldCadence", { cadence });
+  }
+  return raw(`${status} · ${cadence}`);
+}
+
+export function recoverySampleCadence(t: TranslateFn, check: IncidentRecoveryCheck) {
+  const interval = check.sample_interval_secs;
+  if (!interval) return undefined;
+  const duration =
+    interval % 60
+      ? recoveryDuration(t, interval)
+      : t("alerts.incidents.recovery.cadenceMinutes", { minutes: interval / 60 });
+  return t(
+    check.state === "held"
+      ? "alerts.incidents.recovery.watchingCadence"
+      : "alerts.incidents.recovery.checkingCadence",
+    { duration },
+  );
+}
+
+export function recoveryHiddenStreams(t: TranslateFn, check: IncidentRecoveryCheck) {
+  const streams = check.denied_streams;
+  if (streams?.length) {
+    return t("alerts.incidents.v2.respond.hidden", { stream: streams.join(", ") });
+  }
+  return undefined;
+}
+
+function recoveryStatusLine(
+  t: TranslateFn,
+  check: IncidentRecoveryCheck,
   { now, timezone, dueAt, failedAt, relapsedAt }: RecoveryStateTime,
 ) {
   const time = (at: number) => respondTime(at, timezone);
@@ -83,7 +125,7 @@ export function recoveryStateLine(
       const latest = recent?.at(-1);
       const previous = recent?.at(-2);
       const spacing = latest && previous ? (latest.ts - previous.ts) / 1_000_000 : 0;
-      const interval = spacing > 0 ? spacing : 30;
+      const interval = check.sample_interval_secs || (spacing > 0 ? spacing : 30);
       const total = Math.ceil(window / interval) + 1;
       const duration = recoveryDuration(t, window);
       parts.push(
