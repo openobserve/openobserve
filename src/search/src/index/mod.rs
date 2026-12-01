@@ -190,42 +190,6 @@ impl IndexCondition {
     }
 }
 
-/// The index condition DataFusion must apply, and to which files: the index
-/// may already have decided the rows of the others exactly.
-#[derive(Clone, Debug)]
-pub struct IndexFilter {
-    condition: IndexCondition,
-    files: Option<HashSet<String>>,
-}
-
-impl IndexFilter {
-    /// Filter every file, e.g. files that have no index.
-    pub fn all(condition: IndexCondition) -> Self {
-        Self {
-            condition,
-            files: None,
-        }
-    }
-
-    /// Filter only the files with these keys.
-    pub fn only(condition: IndexCondition, files: HashSet<String>) -> Self {
-        Self {
-            condition,
-            files: Some(files),
-        }
-    }
-
-    pub fn condition(&self) -> &IndexCondition {
-        &self.condition
-    }
-
-    pub fn applies_to(&self, file_key: &str) -> bool {
-        self.files
-            .as_ref()
-            .is_none_or(|files| files.contains(file_key))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use datafusion::{physical_plan::expressions::Literal, scalar::ScalarValue};

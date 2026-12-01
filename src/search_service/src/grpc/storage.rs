@@ -40,7 +40,7 @@ use tracing::Instrument;
 use crate::{
     bloom_pruner,
     datafusion::sort_order::FileSortOrder,
-    index::{IndexCondition, IndexFilter},
+    index::IndexCondition,
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     tantivy::tantivy_search,
 };
@@ -80,8 +80,8 @@ pub async fn search(
     );
 
     let mut idx_took = 0;
-    let mut filter_back_files = HashSet::new();
-    if *use_inverted_index && !index_condition.as_ref().unwrap().is_condition_all() {
+    let search_index = *use_inverted_index && !index_condition.as_ref().unwrap().is_condition_all();
+    if search_index {
         // check bloom filter first
         let (bloom_took, ok) = check_bloom_filter(
             query.clone(),
@@ -114,7 +114,7 @@ pub async fn search(
         }
 
         // check tantivy index
-        (idx_took, filter_back_files, ..) = tantivy_search(
+        (idx_took, _) = tantivy_search(
             query.clone(),
             &mut files,
             index_condition.clone(),
@@ -263,7 +263,8 @@ pub async fn search(
         schema,
         sort_order,
         file_stat_cache,
-        index_condition.map(|condition| IndexFilter::only(condition, filter_back_files)),
+        // the filter only corrects rows the index narrowed, so it needs an index search
+        index_condition.filter(|_| search_index),
     )
     .await?;
 

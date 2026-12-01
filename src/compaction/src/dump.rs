@@ -630,6 +630,7 @@ async fn generate_dump(
         meta,
         deleted: false,
         selection: None,
+        index_exact: false,
     };
 
     Ok(Some(dump_file))

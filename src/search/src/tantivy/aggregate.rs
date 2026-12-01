@@ -54,7 +54,7 @@ pub async fn prepare_aggregate(
     )
     .await
     {
-        Ok((took, _, result)) => {
+        Ok((took, result)) => {
             let fallback_keys: HashSet<_> = fallback_files
                 .iter()
                 .map(|file| file.key.as_str())

@@ -429,6 +429,9 @@ pub struct FileKey {
     pub meta: FileMeta,
     pub deleted: bool,
     pub selection: Option<FileSelection>,
+    /// The index decided this file's rows exactly, so DataFusion need not apply
+    /// the index condition again.
+    pub index_exact: bool,
 }
 
 impl FileKey {
@@ -440,6 +443,7 @@ impl FileKey {
             meta,
             deleted,
             selection: None,
+            index_exact: false,
         }
     }
 
@@ -451,6 +455,7 @@ impl FileKey {
             meta: FileMeta::default(),
             deleted: false,
             selection: None,
+            index_exact: false,
         }
     }
 
@@ -798,6 +803,7 @@ impl From<&cluster_rpc::FileKey> for FileKey {
             meta: FileMeta::from(req.meta.as_ref().unwrap()),
             deleted: req.deleted,
             selection: None,
+            index_exact: false,
         }
     }
 }

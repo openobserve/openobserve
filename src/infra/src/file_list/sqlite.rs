@@ -2336,6 +2336,7 @@ mod tests {
             deleted,
             id: 0,
             selection: None,
+            index_exact: false,
         }
     }
 

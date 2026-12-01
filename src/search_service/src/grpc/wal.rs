@@ -53,7 +53,7 @@ use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use crate::{
     datafusion::{datasource::memtable::NewMemTable, sort_order::FileSortOrder},
     generate_filter_from_equal_items, generate_search_schema_diff,
-    index::{IndexCondition, IndexFilter},
+    index::IndexCondition,
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     match_source,
 };
@@ -240,7 +240,7 @@ async fn search_parquet_files(
         sort_order,
         // WAL files are deleted within minutes; caching their stats only churns the global cache.
         None,
-        index_condition.map(IndexFilter::all),
+        index_condition,
     )
     .await?;
 

@@ -1056,6 +1056,7 @@ impl From<&FileRecord> for FileKey {
             meta: r.into(),
             deleted: r.deleted,
             selection: None,
+            index_exact: false,
         }
     }
 }
@@ -1477,6 +1478,7 @@ mod tests {
             },
             deleted: false,
             selection: None,
+            index_exact: false,
         }
     }
 

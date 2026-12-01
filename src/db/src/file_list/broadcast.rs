@@ -318,6 +318,7 @@ mod tests {
                 meta: config::meta::stream::FileMeta::default(),
                 deleted: false,
                 selection: None,
+                index_exact: false,
             },
             FileKey {
                 id: 2,
@@ -326,6 +327,7 @@ mod tests {
                 meta: config::meta::stream::FileMeta::default(),
                 deleted: true,
                 selection: None,
+                index_exact: false,
             },
         ];
 
@@ -355,6 +357,7 @@ mod tests {
                 meta: config::meta::stream::FileMeta::default(),
                 deleted: false,
                 selection: None,
+                index_exact: false,
             });
 
             assert_eq!(queue.len(), initial_len + 1);
@@ -379,6 +382,7 @@ mod tests {
             meta: config::meta::stream::FileMeta::default(),
             deleted,
             selection: None,
+            index_exact: false,
         }
     }
 

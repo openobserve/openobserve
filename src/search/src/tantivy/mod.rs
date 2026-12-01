@@ -42,7 +42,7 @@ use config::{
     utils::{inverted_index::to_tantivy_name, size::bytes_to_human_readable},
 };
 use futures::{StreamExt, stream};
-use hashbrown::{HashMap, HashSet};
+use hashbrown::HashMap;
 use infra::{cache::file_data, errors::Error};
 use itertools::Itertools;
 pub use result::{TantivyMultiResult, TantivyMultiResultBuilder};
@@ -68,15 +68,15 @@ use crate::{
     types::QueryParams,
 };
 
-/// Filter file list using tantivy index. Also returns the keys of the files the
-/// index cannot decide exactly; DataFusion must apply the filter to them.
+/// Filter file list using tantivy index, and mark the files whose rows the index
+/// decided exactly with `index_exact`.
 #[tracing::instrument(name = "service:search:grpc:storage:tantivy_search", skip_all)]
 pub async fn tantivy_search(
     query: Arc<QueryParams>,
     file_list: &mut Vec<FileKey>,
     index_condition: Option<IndexCondition>,
     idx_optimize_mode: Option<IndexOptimizeMode>,
-) -> Result<(usize, HashSet<String>, TantivyMultiResult), Error> {
+) -> Result<(usize, TantivyMultiResult), Error> {
     let start = std::time::Instant::now();
     let cfg = get_config();
     let trace_id = &query.trace_id;
@@ -172,21 +172,10 @@ pub async fn tantivy_search(
     );
 
     let search_start = std::time::Instant::now();
-    let mut filter_back_files: HashSet<String> = {
-        let indexed: HashSet<&str> = index_file_names
-            .iter()
-            .map(|(_, f)| f.key.as_str())
-            .collect();
-        file_list_map
-            .keys()
-            .filter(|key| !indexed.contains(key.as_str()))
-            .cloned()
-            .collect()
-    };
-    if !filter_back_files.is_empty() {
+    if file_list_map.len() != index_file_names.len() {
         log::info!(
             "[trace_id {trace_id}] search->tantivy: {} of {} files have no tantivy index, the filter will be added back to datafusion for them",
-            filter_back_files.len(),
+            file_list_map.len() - index_file_names.len(),
             file_list_map.len(),
         );
     }
@@ -247,21 +236,20 @@ pub async fn tantivy_search(
                 }
             });
             tasks.push(async move {
-                let ret = task.await.unwrap_or_else(|e| {
+                task.await.unwrap_or_else(|e| {
                     Err(anyhow::anyhow!("index task for {file_key} failed: {e}"))
-                });
-                (file_key, ret)
+                })
             })
         }
 
         let mut tasks = stream::iter(tasks).buffer_unordered(target_partitions);
-        while let Some((file_key, result)) = tasks.next().await {
+        while let Some(result) = tasks.next().await {
             // Each result corresponds to a file in the file list
             match result {
                 Ok((file_name, result, has_skipped_conditions)) => {
                     // skipped conditions make the index result a superset of the matching rows
-                    if has_skipped_conditions {
-                        filter_back_files.insert(file_name.clone());
+                    if let Some(file) = file_list_map.get_mut(&file_name) {
+                        file.index_exact = !has_skipped_conditions;
                     }
                     match result {
                         TantivyResult::RowIdsSelection(row_ids) => {
@@ -305,7 +293,6 @@ pub async fn tantivy_search(
                     log::error!(
                         "[trace_id {trace_id}] search->tantivy: error filtering via index. Keep file to search, error: {e}"
                     );
-                    filter_back_files.insert(file_key);
                     continue;
                 }
             }
@@ -323,8 +310,7 @@ pub async fn tantivy_search(
         "{}",
         search_inspector_fields(
             format!(
-                "[trace_id {trace_id}] search->tantivy: total hits for index_condition: {index_condition:?} found {tantivy_result}, filter_back_files: {}, file_num: {}, took: {} ms",
-                filter_back_files.len(),
+                "[trace_id {trace_id}] search->tantivy: total hits for index_condition: {index_condition:?} found {tantivy_result}, file_num: {}, took: {} ms",
                 file_list_map.len(),
                 search_start.elapsed().as_millis()
             ),
@@ -335,8 +321,7 @@ pub async fn tantivy_search(
                 .search_role("follower".to_string())
                 .duration(search_start.elapsed().as_millis() as usize)
                 .desc(format!(
-                    "found {tantivy_result}, filter_back_files: {}, file_num: {}",
-                    filter_back_files.len(),
+                    "found {tantivy_result}, file_num: {}",
                     file_list_map.len(),
                 ))
                 .build()
@@ -344,11 +329,7 @@ pub async fn tantivy_search(
     );
 
     file_list.extend(file_list_map.into_values());
-    Ok((
-        start.elapsed().as_millis() as usize,
-        filter_back_files,
-        tantivy_result,
-    ))
+    Ok((start.elapsed().as_millis() as usize, tantivy_result))
 }
 
 pub async fn get_tantivy_directory(
@@ -658,9 +639,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_tantivy_search_marks_unindexed_files_for_filter_back() {
+    async fn test_tantivy_search_keeps_unindexed_files_not_exact() {
         let query = Arc::new(QueryParams {
-            trace_id: "test-filter-back".to_string(),
+            trace_id: "test-index-exact".to_string(),
             org_id: "org".to_string(),
             stream: "logs".into(),
             stream_type: StreamType::Logs,
@@ -674,12 +655,11 @@ mod tests {
             conditions: vec![Condition::Equal("service".to_string(), "api".to_string())],
             ..Default::default()
         };
-        let (_, filter_back_files, _) = tantivy_search(query, &mut files, Some(condition), None)
+        tantivy_search(query, &mut files, Some(condition), None)
             .await
             .unwrap();
         assert_eq!(files.len(), 2);
-        let expected: hashbrown::HashSet<String> = files.iter().map(|f| f.key.clone()).collect();
-        assert_eq!(filter_back_files, expected);
+        assert!(files.iter().all(|file| !file.index_exact));
     }
 
     #[test]
