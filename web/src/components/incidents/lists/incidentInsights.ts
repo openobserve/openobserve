@@ -23,7 +23,11 @@ export function useIncidentInsightsAvailability(
     ...incidentInsightsQuery(toValue(org), params),
     enabled: active.value,
   }));
-  return computed(() => active.value && Boolean(query.data.value?.by_severity_week.length));
+  return computed(
+    () =>
+      active.value &&
+      Boolean(query.data.value?.by_severity_week.length || query.data.value?.ai_accuracy),
+  );
 }
 
 export function formatInsightTime(

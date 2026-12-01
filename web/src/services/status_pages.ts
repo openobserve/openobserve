@@ -134,8 +134,11 @@ export interface StatusPageDomain {
 const statusPagesService = {
   list: (orgIdentifier: string) => http().get(`/api/${orgIdentifier}/status_pages`),
 
-  get: (orgIdentifier: string, id: string) =>
-    http().get(`/api/${orgIdentifier}/status_pages/${id}`),
+  get: (orgIdentifier: string, id: string, signal?: AbortSignal) =>
+    http().get<StatusPageListItem & { components?: StatusPageComponent[] }>(
+      `/api/${orgIdentifier}/status_pages/${encodeURIComponent(id)}`,
+      ...(signal ? [{ signal, skipAccessToast: true }] : []),
+    ),
 
   create: (orgIdentifier: string, payload: { name: string; description?: string }) =>
     http()

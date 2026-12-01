@@ -19,6 +19,14 @@ import store from "@/stores";
 import analytics from "./product_analytics";
 import type { ResolutionCause } from "@/ts/interfaces/oncall";
 import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert";
+import type {
+  AiAccuracy,
+  FieldValueInput,
+  IncidentFieldsResponse,
+  IncidentFieldView,
+  IncidentTypesResponse,
+  RunGrade,
+} from "@/ts/interfaces/incidentFieldsSurface";
 import type { TranslateFn } from "@/types/i18n";
 import serviceStreamsApi, {
   type CorrelationRequest,
@@ -38,7 +46,7 @@ import {
 import { correlationDisplayProps, type ServiceDisplayFields } from "@/types/serviceRef";
 
 // Types matching backend API responses
-export interface Incident {
+export interface Incident extends IncidentFieldView {
   id: string;
   number?: number;
   org_id: string;
@@ -91,10 +99,18 @@ export interface Incident {
   alert_groups?: { alert_id: string; alert_name: string; count: number }[];
   /** A security case only backfills over past data fired into. */
   historical?: boolean;
+  incident_type_id?: string | null;
+  chat_channel?: { name: string; url?: string } | null;
 }
 
-export interface IncidentBrief {
+export interface IncidentBrief extends IncidentFieldView {
   computed_at: number;
+  stakeholder_update?: {
+    last_sent_at?: number | null;
+    last_audience?: "team" | "leadership" | null;
+    interval_min: number;
+    next_due_at?: number | null;
+  };
   onset?: { at: number; precision_secs: number };
   impact?: {
     availability: "measured" | "no_data" | "error";
@@ -247,6 +263,7 @@ interface RecurrenceCounts {
 }
 
 export interface IncidentInsightsResponse {
+  ai_accuracy?: AiAccuracy | null;
   by_severity_week: (Record<Incident["severity"], number> & {
     week: number;
     impacting: number;
@@ -545,6 +562,8 @@ export interface DeclareRequest {
   impact_start_at?: number;
   page_team_id?: string;
   page_through_downtime?: boolean;
+  type_id?: string;
+  fields?: FieldValueInput[];
 }
 
 export interface DeclareCandidate {
@@ -733,6 +752,7 @@ export interface RcaRunStats {
 }
 
 export interface RcaRun {
+  grade?: RunGrade | null;
   run_id: string;
   /** Absent for runs created before numbering. */
   run_number?: number;
@@ -1412,6 +1432,8 @@ export interface IncidentListParams {
   assignedTo?: string;
   ownerTeam?: string;
   service?: string;
+  type?: string[];
+  fields?: Record<string, string[]>;
   q?: string;
   /** Bounds on `first_alert_at`, in microseconds. */
   startTime?: number;
@@ -1451,6 +1473,7 @@ export type CustomerImpact = "confirmed" | "none" | "unknown";
 
 export interface ResolveIncidentUpdate {
   status: "resolved";
+  fields?: FieldValueInput[];
   impact_start_at?: number | null;
   impact_end_at?: number | null;
   resolution_cause?: ResolutionCause;
@@ -1464,6 +1487,8 @@ export type IncidentUpdate =
   | { assigned_to: string }
   | { owner_team_id: string | null }
   | { comms_owner: string }
+  | { type_id: string | null }
+  | { fields: FieldValueInput[] }
   | { status: "open" }
   | ResolveIncidentUpdate;
 
@@ -1595,6 +1620,7 @@ const incidents = {
       ["assigned_to", params.assignedTo],
       ["owner_team", params.ownerTeam],
       ["service", params.service],
+      ["type", params.type?.join(",")],
       ["q", params.q],
       ["start_time", params.startTime],
       ["end_time", params.endTime],
@@ -1604,10 +1630,25 @@ const incidents = {
     for (const [key, value] of optional) {
       if (value !== undefined && value !== "") query.set(key, String(value));
     }
+    for (const [key, values] of Object.entries(params.fields ?? {})) {
+      if (values.length) query.set(`field.${key}`, values.join(","));
+    }
     return http().get<ListIncidentsResponse>(
       `/api/v2/${org_identifier}/alerts/incidents?${query.toString()}`,
     );
   },
+
+  getFields: (org: string, signal?: AbortSignal) =>
+    http().get<IncidentFieldsResponse>(`/api/v2/${org}/alerts/incidents/fields`, {
+      signal,
+      skipAccessToast: true,
+    }),
+
+  getTypes: (org: string, signal?: AbortSignal) =>
+    http().get<IncidentTypesResponse>(`/api/v2/${org}/alerts/incidents/types`, {
+      signal,
+      skipAccessToast: true,
+    }),
 
   archiveIncident: (org: string, id: string) =>
     http()

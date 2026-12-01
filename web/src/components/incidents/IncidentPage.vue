@@ -124,6 +124,45 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ t("alerts.incidents.archive.restore") }}
           </OButton>
         </template>
+        <template v-if="activeView === 'respond' && incident" #respond-meta>
+          <div
+            class="flex min-w-0 items-center gap-1.5 empty:hidden [&>*]:shrink-0"
+            :class="
+              phone ? 'basis-full flex-wrap' : '-m-1 [scrollbar-width:none] overflow-x-auto p-1'
+            "
+          >
+            <IncidentFieldChips
+              :incident="incident"
+              :brief="brief.data.value"
+              :readonly="archived"
+            />
+            <OButton
+              v-if="incident.chat_channel?.url && /^https?:\/\//i.test(incident.chat_channel.url)"
+              as="a"
+              :href="incident.chat_channel.url"
+              target="_blank"
+              rel="noopener noreferrer"
+              variant="outline"
+              size="chip"
+              icon-left="chat"
+              data-test="incident-chat-channel"
+              >{{ incident.chat_channel.name }}</OButton
+            >
+            <OTag
+              v-else-if="incident.chat_channel?.name"
+              variant="default-soft"
+              size="sm"
+              icon="chat"
+              :label="raw(incident.chat_channel.name)"
+              data-test="incident-chat-channel"
+            />
+            <IncidentStatusPage
+              :key="incident.id"
+              :incident="incident"
+              :affected-services="affectedServices"
+            />
+          </div>
+        </template>
         <template #ownership>
           <Teleport defer :to="'#' + bottomBarId" :disabled="!showPhoneBar">
             <TakeOwnershipButton
@@ -583,6 +622,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @retry="retryRecovery"
                 @changed="refreshRecovery"
               />
+              <IncidentStakeholderUpdate
+                v-if="incident && brief.data.value?.stakeholder_update && !archived"
+                :key="incident.id"
+                :incident="incident"
+              />
             </section>
           </Teleport>
           <aside
@@ -738,6 +782,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-if="resolveOpen && incident"
       v-model:open="resolveOpen"
       :incident="incident"
+      :field-view="brief.data.value"
       :timezone="timezone"
       :soak-until="soakUntil"
       :now="now * 1_000"
@@ -856,6 +901,10 @@ import {
 } from "@/utils/incidents/respondAdapter";
 import { causeState, causeLabel } from "@/utils/incidents/respondCause";
 import IncidentPageHeader from "./IncidentPageHeader.vue";
+import OTag from "@/lib/core/Badge/OTag.vue";
+import IncidentFieldChips from "./fields/IncidentFieldChips.vue";
+import IncidentStatusPage from "./respond/IncidentStatusPage.vue";
+import IncidentStakeholderUpdate from "./respond/IncidentStakeholderUpdate.vue";
 import DuplicateChip from "./header/DuplicateChip.vue";
 import OwnerBlock from "./header/OwnerBlock.vue";
 import TakeOwnershipButton from "./header/TakeOwnershipButton.vue";

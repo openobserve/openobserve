@@ -62,7 +62,9 @@
       @action="insights.refetch()"
     />
     <OEmptyState
-      v-else-if="!data || (!data.by_severity_week.length && !data.totals?.incidents)"
+      v-else-if="
+        !data || (!data.by_severity_week.length && !data.totals?.incidents && !data.ai_accuracy)
+      "
       size="inline"
       :title="t('alerts.incidents.insights.empty')"
     />
@@ -77,6 +79,8 @@
           :tone="item.tone"
         />
       </div>
+
+      <AiAccuracyPanel v-if="data.ai_accuracy" :accuracy="data.ai_accuracy" />
 
       <div class="grid gap-2 lg:grid-cols-2">
         <InsightsWeeklyChart :data="data.by_severity_week" :range="params" />
@@ -333,6 +337,7 @@ import { rcaBlindSpotFeature, rcaBlindSpotRoute } from "@/utils/incidents/rcaEvi
 import { respondTime } from "@/utils/incidents/respondAdapter";
 import { resolveBrowserTimezone } from "@/utils/timezone";
 import { formatMicrosDuration } from "@/utils/formatters";
+import AiAccuracyPanel from "./AiAccuracyPanel.vue";
 import InsightsWeeklyChart from "./InsightsWeeklyChart.vue";
 import {
   formatInsightTime,

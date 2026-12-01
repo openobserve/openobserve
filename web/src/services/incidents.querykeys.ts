@@ -37,4 +37,15 @@ export const incidentKeys = {
   links: (org: string, id: string) => orgKey(org, "incidents", "links", id),
   contexts: (org: string, id: string) => orgKey(org, "incidents", "contexts", id),
   recoveryChecks: (org: string, id: string) => orgKey(org, "incidents", "recovery-checks", id),
+  fields: (org: string) => orgKey(org, "incidents", "fields"),
+  types: (org: string) => orgKey(org, "incidents", "types"),
+  rcaRun: (org: string, id: string, run: string) =>
+    orgKey(org, "incidents", "detail", id, "rca-run", run),
+  statusPage: (org: string, id: string) => orgKey(org, "incidents", "status-page", id),
+  statusPagePreview: (org: string, id: string) =>
+    orgKey(org, "incidents", "status-page", id, "preview"),
+  statusPageDetails: (org: string, pageId: string) =>
+    orgKey(org, "incidents", "status-page-details", pageId),
+  stakeholderDraft: (org: string, id: string, audience: string) =>
+    orgKey(org, "incidents", "stakeholder-draft", id, audience),
 };

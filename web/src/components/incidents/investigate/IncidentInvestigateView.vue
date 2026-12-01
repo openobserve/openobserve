@@ -33,6 +33,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :runs="rca.history.value"
         :skipped-pages="rca.skippedPages.value"
         :selected="selectedRun"
+        :grade="selectedGrade"
+        :grade-author="gradeAuthor"
         :compare-with="comparisonRun"
         :timezone="timezone"
         :name-of="nameOf"
@@ -520,7 +522,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, defineAsyncComponent, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
-import { useQuery } from "@tanstack/vue-query";
+import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import type { useIncidentRca, RcaTriggerRequest } from "@/composables/useIncidentRca";
 import { useTheme } from "@/composables/useTheme";
 import { useRcaSteering } from "@/composables/useRcaSteering";
@@ -557,6 +559,8 @@ import incidents, {
 } from "@/services/incidents";
 import BillingService from "@/services/billings";
 import { incidentKeys } from "@/services/incidents.querykeys";
+import { incidentRcaRunQuery } from "@/services/incidents.queries";
+import type { IncidentGrade } from "@/ts/interfaces/incidentFieldsSurface";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { copyToClipboard } from "@/utils/clipboard";
 import { incidentDisplayId } from "@/utils/incidents/incidentNumber";
@@ -622,6 +626,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
+const queryClient = useQueryClient();
 const router = useRouter();
 const route = useRoute();
 const store = useStore();
@@ -752,6 +757,26 @@ const feedback = useQuery(() => {
         ? (await incidents.getRunFeedback(org, incident.id, selected.run_id, signal)).data
         : [],
   };
+});
+const runDetails = useQuery(() => ({
+  ...incidentRcaRunQuery(props.org, props.incident.id, selectedRun.value?.run_id ?? ""),
+  enabled: !!props.org && selectedRun.value?.state === "completed",
+}));
+const selectedGrade = computed(() => runDetails.data.value?.grade ?? undefined);
+const gradeVerdicts: Partial<Record<IncidentGrade, RcaRunVerdict>> = {
+  bullseye: "correct",
+  on_target: "partly",
+  miss: "wrong",
+  excluded: "cannot_tell",
+};
+const gradeAuthor = computed(() => {
+  const grade = selectedGrade.value;
+  if (grade?.source !== "person") return undefined;
+  const runVotes = (feedback.data.value ?? []).filter(({ target_kind }) => target_kind === "run");
+  const [vote] = runVotes;
+  if (runVotes.length !== 1 || !vote || vote.verdict !== gradeVerdicts[grade.grade])
+    return undefined;
+  return props.nameOf(vote.author_email);
 });
 const myFeedback = computed(() =>
   (feedback.data.value ?? []).filter((item) => item.author_email === props.viewer),
@@ -1047,8 +1072,12 @@ async function postFeedback(body: RcaFeedbackRequest) {
   const { org, incident } = props;
   return write(async () => {
     const response = await incidents.postRunFeedback(org, incident.id, run, body);
-    if (props.org === org && props.incident.id === incident.id)
+    if (props.org === org && props.incident.id === incident.id) {
       emit("feedback", run, response.data);
+    }
+    if (body.target_kind === "run") {
+      void queryClient.invalidateQueries({ queryKey: incidentKeys.rcaRun(org, incident.id, run) });
+    }
   });
 }
 async function saveRunFeedback(value: {
@@ -1077,7 +1106,9 @@ function gradeEvidence(id: string, verdict: RcaEvidenceVerdict) {
 }
 async function confirmCause(body: IncidentCauseRequest) {
   const saved = await write(async () => {
-    await incidents.confirmCause(props.org, props.incident.id, body);
+    const { org, incident } = props;
+    await incidents.confirmCause(org, incident.id, body);
+    void queryClient.invalidateQueries({ queryKey: incidentKeys.detail(org, incident.id) });
     emit("confirmed");
   });
   if (saved) feedbackMode.value = undefined;

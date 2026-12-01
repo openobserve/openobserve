@@ -179,6 +179,30 @@ export const incidentInsightsQuery = (org: string, params: IncidentInsightsParam
     retry: false,
   });
 
+export const incidentFieldsQuery = (org: string) =>
+  queryOptions({
+    queryKey: incidentKeys.fields(org),
+    queryFn: async ({ signal }) => (await incidents.getFields(org, signal)).data.fields,
+    staleTime: LIVE_STALE_TIME,
+    retry: false,
+  });
+
+export const incidentTypesQuery = (org: string) =>
+  queryOptions({
+    queryKey: incidentKeys.types(org),
+    queryFn: async ({ signal }) => (await incidents.getTypes(org, signal)).data.types,
+    staleTime: LIVE_STALE_TIME,
+    retry: false,
+  });
+
+export const incidentRcaRunQuery = (org: string, id: string, run: string) =>
+  queryOptions({
+    queryKey: incidentKeys.rcaRun(org, id, run),
+    queryFn: async ({ signal }) => (await incidents.getRcaRun(org, id, run, signal)).data,
+    staleTime: LIVE_STALE_TIME,
+    retry: false,
+  });
+
 export const declarePreviewQuery = (org: string, body: DeclareRequest) =>
   queryOptions({
     queryKey: [...incidentKeys.all(org), "declare-preview", body] as const,
