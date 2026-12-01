@@ -49,6 +49,8 @@ pub enum Channel {
     Voice,
     /// A DM from the org's Slack app to the person's linked Slack account.
     Slack,
+    /// A notification to the person's OpenObserve mobile app.
+    Push,
     /// A channel from a newer release; decoded so the row survives, never delivered.
     #[serde(other)]
     Unknown,
@@ -62,6 +64,7 @@ impl Channel {
             Self::Slack => 2,
             Self::Sms => 3,
             Self::Voice => 4,
+            Self::Push => 5,
             Self::Webhook => 7,
             // Never returned by `from_i32`, so a stored 0 reads back as no channel.
             Self::Unknown => 0,
@@ -74,6 +77,7 @@ impl Channel {
             2 => Some(Self::Slack),
             3 => Some(Self::Sms),
             4 => Some(Self::Voice),
+            5 => Some(Self::Push),
             7 => Some(Self::Webhook),
             _ => None,
         }
@@ -85,6 +89,7 @@ impl Channel {
             Self::Sms => "sms",
             Self::Voice => "voice",
             Self::Slack => "slack",
+            Self::Push => "push",
             Self::Webhook => "webhook",
             Self::Unknown => "unknown",
         }
@@ -94,6 +99,7 @@ impl Channel {
     pub fn deliverable() -> Vec<Self> {
         vec![
             Self::Email,
+            Self::Push,
             Self::Sms,
             Self::Voice,
             Self::Slack,
@@ -103,8 +109,9 @@ impl Channel {
 }
 
 /// The order a plan lists channels in; it orders and de-duplicates, and decides nothing else.
-pub const CHANNEL_ORDER: [Channel; 5] = [
+pub const CHANNEL_ORDER: [Channel; 6] = [
     Channel::Email,
+    Channel::Push,
     Channel::Sms,
     Channel::Voice,
     Channel::Slack,
@@ -115,7 +122,12 @@ pub const CHANNEL_ORDER: [Channel; 5] = [
 pub fn is_broadcast(channel: Channel) -> bool {
     match channel {
         Channel::Webhook => true,
-        Channel::Email | Channel::Sms | Channel::Voice | Channel::Slack | Channel::Unknown => false,
+        Channel::Email
+        | Channel::Sms
+        | Channel::Voice
+        | Channel::Slack
+        | Channel::Push
+        | Channel::Unknown => false,
     }
 }
 
@@ -148,7 +160,8 @@ pub fn channel_plan(channels: &[Channel]) -> ChannelPlan {
 }
 
 /// One person's channels: Email always, Sms and Voice with a pageable phone and an account, Slack
-/// with an account (the org's active install) and the person's active link. [pure]
+/// with an account (the org's active install) and the person's active link, Push with an
+/// account. [pure]
 pub fn personal_channels(
     channels: &[Channel],
     pageable: bool,
@@ -162,6 +175,7 @@ pub fn personal_channels(
             Channel::Email => true,
             Channel::Sms | Channel::Voice => pageable && account,
             Channel::Slack => account && slack_linked,
+            Channel::Push => account,
             Channel::Webhook | Channel::Unknown => false,
         })
         .collect()
@@ -647,10 +661,12 @@ impl EscalationPolicy {
             if !rung.steps.is_empty() && rung.channels.is_empty() {
                 return Err(PolicyError::NoChannels(rung.priority));
             }
-            let needs_email = rung
-                .channels
-                .iter()
-                .any(|c| matches!(c, Channel::Sms | Channel::Voice | Channel::Slack));
+            let needs_email = rung.channels.iter().any(|c| {
+                matches!(
+                    c,
+                    Channel::Sms | Channel::Voice | Channel::Slack | Channel::Push
+                )
+            });
             if !rung.steps.is_empty() && needs_email && !rung.channels.contains(&Channel::Email) {
                 return Err(PolicyError::PersonalWithoutEmail(rung.priority));
             }
@@ -820,7 +836,7 @@ impl std::fmt::Display for PolicyError {
             Self::PersonalWithoutEmail(p) => {
                 write!(
                     f,
-                    "priority `{p}` pages by SMS, voice or Slack, so it must also page by email"
+                    "priority `{p}` pages by SMS, voice, Slack or the mobile app, so it must also page by email"
                 )
             }
         }
@@ -856,6 +872,7 @@ mod tests {
             (Channel::Slack, 2, "slack"),
             (Channel::Sms, 3, "sms"),
             (Channel::Voice, 4, "voice"),
+            (Channel::Push, 5, "push"),
             (Channel::Webhook, 7, "webhook"),
         ];
         for (c, want, name) in all {
@@ -864,14 +881,14 @@ mod tests {
             assert_eq!(c.as_str(), name);
             assert_eq!(serde_json::to_string(&c).unwrap(), format!("\"{name}\""));
         }
-        for unused in [0, 5, 6, 8] {
+        for unused in [0, 6, 8] {
             assert_eq!(Channel::from_i32(unused), None, "{unused} is not a channel");
         }
     }
 
     #[test]
     fn test_a_channel_from_a_newer_release_decodes_as_unknown() {
-        let c: Channel = serde_json::from_str("\"push\"").unwrap();
+        let c: Channel = serde_json::from_str("\"pager\"").unwrap();
         assert_eq!(c, Channel::Unknown);
         assert_eq!(serde_json::to_string(&c).unwrap(), "\"unknown\"");
         assert_eq!(c.to_i32(), 0);
@@ -1344,6 +1361,7 @@ mod tests {
             Channel::deliverable(),
             vec![
                 Channel::Email,
+                Channel::Push,
                 Channel::Sms,
                 Channel::Voice,
                 Channel::Slack,
@@ -1380,13 +1398,20 @@ mod tests {
             Channel::Webhook,
             Channel::Slack,
             Channel::Voice,
+            Channel::Push,
             Channel::Email,
             Channel::Sms,
             Channel::Email,
         ]);
         assert_eq!(
             plan.personal,
-            vec![Channel::Email, Channel::Sms, Channel::Voice, Channel::Slack]
+            vec![
+                Channel::Email,
+                Channel::Push,
+                Channel::Sms,
+                Channel::Voice,
+                Channel::Slack
+            ]
         );
         assert_eq!(plan.broadcast, vec![Channel::Webhook]);
     }
@@ -1417,6 +1442,8 @@ mod tests {
             (&[Channel::Voice], true, true, vec![Channel::Voice]),
             (&[Channel::Voice], false, true, vec![]),
             (&[Channel::Webhook], true, true, vec![]),
+            (&[Channel::Push], false, true, vec![Channel::Push]),
+            (&[Channel::Push], true, false, vec![]),
             (&[], true, true, vec![]),
         ];
         for (ticked, pageable, account, want) in cases {
@@ -1467,6 +1494,11 @@ mod tests {
                 Err(PolicyError::PersonalWithoutEmail(AlertPriority::P1)),
             ),
             (&[Channel::Email, Channel::Slack], Ok(())),
+            (
+                &[Channel::Push],
+                Err(PolicyError::PersonalWithoutEmail(AlertPriority::P1)),
+            ),
+            (&[Channel::Email, Channel::Push], Ok(())),
         ];
         for (channels, want) in cases {
             let mut p = policy();

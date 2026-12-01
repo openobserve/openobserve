@@ -959,15 +959,17 @@ pub fn update_channels(channels: &[Channel]) -> Vec<Channel> {
         .collect()
 }
 
-/// The channel set a downgraded firing is notified on: SMS, voice and Slack dropped, order kept.
-/// [pure]
+/// The channel set a downgraded firing is notified on: SMS, voice, Slack and push dropped, order
+/// kept. [pure]
 pub fn quieter_channels(channels: &[Channel]) -> Vec<Channel> {
     channels
         .iter()
         .copied()
         .filter(|c| match c {
             Channel::Email | Channel::Webhook => true,
-            Channel::Sms | Channel::Voice | Channel::Slack | Channel::Unknown => false,
+            Channel::Sms | Channel::Voice | Channel::Slack | Channel::Push | Channel::Unknown => {
+                false
+            }
         })
         .collect()
 }
@@ -1074,6 +1076,7 @@ pub fn updates_in_place(channel: Channel) -> bool {
         | Channel::Sms
         | Channel::Voice
         | Channel::Slack
+        | Channel::Push
         | Channel::Unknown => false,
     }
 }
@@ -3186,6 +3189,7 @@ mod tests {
             (vec![Channel::Sms], vec![]),
             (vec![Channel::Voice], vec![]),
             (vec![Channel::Slack], vec![]),
+            (vec![Channel::Push], vec![]),
             (vec![Channel::Webhook], vec![Channel::Webhook]),
             (
                 vec![
