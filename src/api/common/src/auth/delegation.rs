@@ -1492,6 +1492,25 @@ mod tests {
     }
 
     #[test]
+    fn workflow_routes_are_outside_every_delegated_scope() {
+        for (method, path) in [
+            (Method::GET, "workflows"),
+            (Method::POST, "workflows"),
+            (Method::PUT, "workflows/wf-1"),
+            (Method::DELETE, "workflows/wf-1"),
+            (Method::POST, "workflows/wf-1/enable"),
+            (Method::POST, "workflows/wf-1/disable"),
+            (Method::POST, "workflows/preview"),
+            (Method::GET, "workflows/wf-1/runs"),
+        ] {
+            let path = format!("v2/acme/alerts/incidents/{path}");
+            assert!(!in_assistant_scope(&method, &path), "{method} {path}");
+            assert!(!in_slack_action_scope(&method, &path), "{method} {path}");
+            assert!(!in_autoresolve_scope(&method, &path), "{method} {path}");
+        }
+    }
+
+    #[test]
     fn each_link_refusal_is_403() {
         let acme = claims("acme");
         assert_eq!(

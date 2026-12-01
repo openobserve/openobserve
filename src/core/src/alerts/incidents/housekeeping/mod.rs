@@ -34,7 +34,9 @@ use config::{
 use infra::{
     db::get_orm_client_rw,
     scheduler,
-    table::{entity::alert_incidents, incident_activity},
+    table::{
+        entity::alert_incidents, incident_activity, incident_chat_rooms, incident_workflow_runs,
+    },
 };
 #[cfg(feature = "enterprise")]
 pub(crate) use notify::queue_transition_in;
@@ -43,7 +45,7 @@ use sea_orm::{EntityTrait, QuerySelect};
 pub(crate) use self::similarity::{
     enqueue_for_cause_review_in, enqueue_similarity, seed_backfills,
 };
-use super::fanout;
+use super::{fanout, workflows};
 
 #[cfg(test)]
 tokio::task_local! {
@@ -55,6 +57,7 @@ const MINUTE: i64 = 60_000_000;
 const DAY: i64 = 24 * 60 * MINUTE;
 const REMIND: &str = "remind";
 const FANOUT_INTERVAL_US: i64 = 15_000_000;
+const GRADE_RECONCILE_INTERVAL_US: i64 = 10 * MINUTE;
 
 pub(crate) async fn handle(trigger: &Trigger) -> anyhow::Result<()> {
     if !v2_enabled() {
@@ -72,6 +75,30 @@ pub(crate) async fn handle(trigger: &Trigger) -> anyhow::Result<()> {
                 log::warn!("[INCIDENT FANOUT] sweep for {org}: {error:#}");
             }
             return finish(trigger, Some(now_micros() + FANOUT_INTERVAL_US)).await;
+        }
+        HousekeepingKind::GradeReconcile(org) if *org == trigger.org => {
+            if let Err(error) = fanout::reconcile_grades(org).await {
+                log::warn!("[INCIDENT GRADING] reconciliation for {org}: {error:#}");
+            }
+            return finish(trigger, Some(now_micros() + GRADE_RECONCILE_INTERVAL_US)).await;
+        }
+        HousekeepingKind::ChatArchive(org) if *org == trigger.org => {
+            return match fanout::sweep_archive(org).await {
+                Ok(delay) => {
+                    finish(
+                        trigger,
+                        Some(now_micros().saturating_add(delay.unwrap_or(MINUTE))),
+                    )
+                    .await
+                }
+                Err(error) => retry(trigger, &error).await,
+            };
+        }
+        HousekeepingKind::WorkflowRuns(org) if *org == trigger.org => {
+            return match workflows::executor::reclaim(org).await {
+                Ok(()) => finish(trigger, Some(now_micros() + FANOUT_INTERVAL_US)).await,
+                Err(error) => retry(trigger, &error).await,
+            };
         }
         HousekeepingKind::Similarity(id) => {
             return similarity::handle_similarity(trigger, id).await;
@@ -123,7 +150,11 @@ pub(crate) async fn seed_existing_orgs() -> anyhow::Result<()> {
 pub(super) async fn seed_org(org: &str) -> anyhow::Result<()> {
     let now = now_micros();
     if v2_enabled() {
-        incident_activity::arm_sweep(get_orm_client_rw().await, org, now).await?;
+        let db = get_orm_client_rw().await;
+        incident_activity::arm_sweep(db, org, now).await?;
+        incident_activity::arm_grading_reconcile(db, org, now).await?;
+        incident_chat_rooms::arm_archive(db, org, now).await?;
+        incident_workflow_runs::arm_reclaim(db, org, now).await?;
     }
     arm(org, HousekeepingKind::RecoveryResync(org.to_owned()), now).await?;
     arm(
@@ -198,7 +229,10 @@ async fn dispatch(
         | HousekeepingKind::RecoveryResync(_)
         | HousekeepingKind::Similarity(_)
         | HousekeepingKind::FingerprintBackfill(_)
-        | HousekeepingKind::Fanout(_) => Ok(None),
+        | HousekeepingKind::Fanout(_)
+        | HousekeepingKind::GradeReconcile(_)
+        | HousekeepingKind::ChatArchive(_)
+        | HousekeepingKind::WorkflowRuns(_) => Ok(None),
     }
 }
 

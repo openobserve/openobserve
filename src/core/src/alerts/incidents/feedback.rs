@@ -20,8 +20,11 @@ use std::{
 
 use config::{
     meta::{
-        alerts::incidents::{Incident, IncidentEvent, IncidentEventType},
-        oncall::{ResolutionCause, Response},
+        alerts::{
+            incidents::{Incident, IncidentEvent, IncidentEventType},
+            rca_runs::is_v1_run_id,
+        },
+        oncall::{ResolutionCause, Response, rca_run::accuracy::GradeSource},
         self_reporting::llm_scores::{
             LlmScoreDataLevel, LlmScoreDataSourceType, LlmScoreDataType, LlmScoreRecord,
             LlmScoreTargetScope,
@@ -35,7 +38,7 @@ use infra::{
     db::get_orm_client_rw,
     table::{
         alert_incidents,
-        entity::{alert_incidents::Model as IncidentRow, rca_runs::Model as Run},
+        entity::{alert_incidents::Model as IncidentRow, rca_run_grades},
         incident_events, oncall_responses, rca_feedback, rca_runs,
     },
 };
@@ -82,6 +85,15 @@ pub struct RunKey<'a> {
     pub org: &'a str,
     pub incident: &'a str,
     pub run: &'a str,
+}
+
+struct Run {
+    run_id: String,
+    org_id: String,
+    confidence: Option<String>,
+    outcome: Option<String>,
+    session_id: Option<String>,
+    started_at: i64,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, ToSchema)]
@@ -295,6 +307,47 @@ pub async fn confirm(
     Ok(super::model_to_incident(review.incident).await?)
 }
 
+pub(super) async fn publish_grade_score(
+    row: &rca_run_grades::Model,
+    source: GradeSource,
+    author: &str,
+    started_at: i64,
+    session_id: Option<String>,
+) {
+    let source_type = match source {
+        GradeSource::Person => LlmScoreDataSourceType::Feedback,
+        GradeSource::Judge => LlmScoreDataSourceType::LlmJudge,
+        GradeSource::None => return,
+    };
+    let score = LlmScoreRecord {
+        id: config::ider::uuid(),
+        org_id: row.org_id.clone(),
+        target_scope: LlmScoreTargetScope::Session,
+        target_id: score_target(&row.incident_id, &row.run_id),
+        name: "rca_grade".to_owned(),
+        evaluation_key: "rca_grade".to_owned(),
+        score_version: 1,
+        session_id,
+        ref_timestamp: Some(started_at),
+        level: LlmScoreDataLevel::Session,
+        value_categorical: Some(row.grade.clone()),
+        data_type: LlmScoreDataType::Categorical,
+        source_type,
+        author: Some(author.to_owned()),
+        _timestamp: row.graded_at,
+        ..Default::default()
+    };
+    if let Err(error) =
+        crate::self_reporting::llm_scores_writer::publish(&row.org_id, &[score]).await
+    {
+        log::warn!(
+            "[incidents] RCA grade score for {}/{}: {error:#}",
+            row.org_id,
+            row.run_id
+        );
+    }
+}
+
 async fn confirm_with<F>(
     db: &DatabaseConnection,
     org: &str,
@@ -344,8 +397,8 @@ async fn list_with(
     may_access_cases: bool,
 ) -> Result<Vec<Feedback>, FeedbackError> {
     let txn = db.begin().await?;
-    checked_incident(&txn, key.org, key.incident, may_access_cases).await?;
-    require_run(&txn, key).await?;
+    let incident = checked_incident(&txn, key.org, key.incident, may_access_cases).await?;
+    require_run(&txn, &incident, key.run).await?;
     let rows = rca_feedback::list_for_run(&txn, key.org, key.incident, key.run).await?;
     txn.commit().await?;
     Ok(rows)
@@ -359,11 +412,16 @@ async fn post_with(
     publish: impl AsyncFnOnce(LlmScoreRecord) -> anyhow::Result<()>,
 ) -> Result<Vec<Feedback>, FeedbackError> {
     request.validate()?;
+    if is_v1_run_id(key.run) && !matches!(request.target_kind, TargetKind::Run) {
+        return Err(FeedbackError::BadRequest(
+            "Legacy analysis accepts run feedback only",
+        ));
+    }
     infra::race_point!("rca_feedback_upsert");
     let txn = db.begin().await?;
-    checked_incident(&txn, key.org, key.incident, actor.may_access_cases).await?;
-    let run = require_run(&txn, key).await?;
-    let score = feedback_score(&run, &request, actor.email);
+    let incident = checked_incident(&txn, key.org, key.incident, actor.may_access_cases).await?;
+    let run = require_run(&txn, &incident, key.run).await?;
+    let score = feedback_score(&run, key.incident, &request, actor.email);
     let row = request.into_row(run, key.incident, actor.email, score._timestamp);
     let event = IncidentEvent {
         timestamp: row.updated_at,
@@ -406,20 +464,60 @@ async fn checked_incident(
     Ok(row)
 }
 
-async fn require_run(conn: &impl ConnectionTrait, key: RunKey<'_>) -> Result<Run, FeedbackError> {
-    rca_runs::get_with(conn, key.org, key.run)
+async fn require_run(
+    conn: &impl ConnectionTrait,
+    incident: &IncidentRow,
+    run_id: &str,
+) -> Result<Run, FeedbackError> {
+    if is_v1_run_id(run_id) {
+        let report = rca_runs::v1_reports_for_incident(conn, incident)
+            .await?
+            .into_iter()
+            .find(|report| report.run_id == run_id)
+            .ok_or(FeedbackError::NotFound)?;
+        return Ok(Run {
+            run_id: report.run_id,
+            org_id: incident.org_id.clone(),
+            confidence: None,
+            outcome: None,
+            session_id: None,
+            started_at: report.at,
+        });
+    }
+    let run = rca_runs::get_with(conn, &incident.org_id, run_id)
         .await?
-        .filter(|run| run.incident_id.as_deref() == Some(key.incident))
-        .ok_or(FeedbackError::NotFound)
+        .filter(|run| run.incident_id.as_deref() == Some(incident.id.as_str()))
+        .ok_or(FeedbackError::NotFound)?;
+    Ok(Run {
+        run_id: run.run_id,
+        org_id: run.org_id,
+        confidence: run.confidence,
+        outcome: run.outcome,
+        session_id: run.session_id,
+        started_at: run.started_at,
+    })
 }
 
-fn feedback_score(run: &Run, request: &FeedbackRequest, actor: &str) -> LlmScoreRecord {
+fn score_target(incident: &str, run: &str) -> String {
+    if is_v1_run_id(run) {
+        format!("{incident}/{run}")
+    } else {
+        run.to_owned()
+    }
+}
+
+fn feedback_score(
+    run: &Run,
+    incident: &str,
+    request: &FeedbackRequest,
+    actor: &str,
+) -> LlmScoreRecord {
     let evaluation_key = format!("rca_feedback/{}", request.target_kind.as_str());
     LlmScoreRecord {
         id: config::ider::uuid(),
         org_id: run.org_id.clone(),
         target_scope: LlmScoreTargetScope::Session,
-        target_id: run.run_id.clone(),
+        target_id: score_target(incident, &run.run_id),
         name: evaluation_key.clone(),
         evaluation_key,
         score_version: 1,
@@ -449,7 +547,10 @@ async fn confirm_in(
     }
     let txn = db.begin().await?;
     let row = checked_incident(&txn, org, incident, actor.may_access_cases).await?;
-    let now = now_micros();
+    let now = now_micros().max(
+        row.cause_reviewed_at
+            .map_or(i64::MIN, |rev| rev.saturating_add(1)),
+    );
     let transition_id = config::ider::generate_ulid(now);
     let updated = row.cause_reviewed_at.is_some();
     let source = alert_incidents::cause_source_for(

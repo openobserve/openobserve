@@ -15,14 +15,27 @@
 
 #[path = "fanout/autoresolve.rs"]
 mod autoresolve;
+#[path = "fanout/chat.rs"]
+mod chat;
+#[path = "fanout/grading.rs"]
+mod grading;
+#[path = "fanout/status_page.rs"]
+mod status_page;
 #[path = "fanout/stream.rs"]
 mod stream;
 
-use std::time::Duration;
+#[cfg(feature = "enterprise")]
+use std::collections::BTreeMap;
+use std::{future::Future, time::Duration};
 
 #[cfg(not(feature = "enterprise"))]
 use common::meta::incidents_v2::incidents_v2_enabled as v2_enabled;
-use config::{ider, meta::alerts::incidents::Consumer};
+use config::{
+    ider,
+    meta::alerts::{incident_chat::ChatProvider, incidents::Consumer},
+};
+#[cfg(feature = "enterprise")]
+use infra::table::rca_run_grades;
 use infra::{
     db::{clock_micros, get_orm_client_rw},
     table::{
@@ -34,10 +47,15 @@ use sea_orm::DatabaseConnection;
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
 
 #[cfg(feature = "enterprise")]
+pub(super) use self::chat::sweep_archive;
+#[cfg(feature = "enterprise")]
 use super::housekeeping::v2_enabled;
+use super::workflows;
 
 const RENEW_AFTER: Duration = Duration::from_secs(30);
 const BATCH_SIZE: u64 = 500;
+#[cfg(feature = "enterprise")]
+const RECONCILE_LIMIT: i64 = 100;
 
 struct DeliveryError {
     message: String,
@@ -66,6 +84,60 @@ pub(super) async fn sweep(org: &str) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(feature = "enterprise")]
+pub(super) async fn reconcile_grades(org: &str) -> anyhow::Result<()> {
+    let db = get_orm_client_rw().await;
+    let mut by_incident = BTreeMap::<_, Vec<_>>::new();
+    for run in rca_run_grades::ungraded_confirmed(db, org, RECONCILE_LIMIT).await? {
+        by_incident
+            .entry(run.incident_id)
+            .or_default()
+            .push(run.run_id);
+    }
+    for (incident, runs) in by_incident {
+        if let Err(error) = reconcile_incident(db, org, &incident, &runs).await {
+            log::warn!("[INCIDENT GRADING] reconciliation for {org}/{incident}: {error:#}");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "enterprise")]
+async fn reconcile_incident(
+    db: &DatabaseConnection,
+    org: &str,
+    incident: &str,
+    runs: &[String],
+) -> anyhow::Result<()> {
+    let owner = ider::uuid();
+    let lease = Lease {
+        org,
+        incident,
+        consumer: Consumer::Grading,
+        owner: &owner,
+    };
+    let now = clock_micros(db).await?;
+    incident_activity::ensure_grading_cursor(db, org, incident, now).await?;
+    if incident_activity::claim(db, &lease, now).await?.is_none() {
+        return Ok(());
+    }
+    let grade = grading::grade_runs(db, org, incident, Some(runs));
+    let Some(result) = with_lease(db, &lease, grade).await? else {
+        return Ok(());
+    };
+    let now = clock_micros(db).await?;
+    match result {
+        Ok(()) => {
+            incident_activity::release(db, &lease, now).await?;
+            Ok(())
+        }
+        Err(error) => {
+            incident_activity::fail(db, &lease, now, None, &error.to_string()).await?;
+            Err(error)
+        }
+    }
 }
 
 pub(super) fn nudge(org: &str, incident: &str) {
@@ -106,52 +178,85 @@ async fn drive(org: &str, incident: &str, consumer: Consumer) -> anyhow::Result<
         if !incident_activity::renew(db, &lease, clock_micros(db).await?).await? {
             break;
         }
-        let Some(result) = deliver_with_lease(db, &lease, &rows).await? else {
+        let delivery = deliver(db, &lease, &rows);
+        let Some(result) = with_lease(db, &lease, delivery).await? else {
             break;
         };
         let now = clock_micros(db).await?;
-        if let Err(error) = result {
-            incident_activity::fail(db, &lease, now, error.retry_after_us, &error.message).await?;
-            break;
-        }
+        let run_ids = match result {
+            Ok(run_ids) => run_ids,
+            Err(error) => {
+                incident_activity::fail(db, &lease, now, error.retry_after_us, &error.message)
+                    .await?;
+                break;
+            }
+        };
         if !incident_activity::advance(db, &lease, last.n, now).await? {
             break;
         }
+        workflows::executor::nudge(run_ids);
     }
     Ok(())
 }
 
-async fn deliver_with_lease(
+async fn with_lease<T>(
     db: &DatabaseConnection,
     lease: &Lease<'_>,
-    rows: &[Model],
-) -> anyhow::Result<Option<Result<(), DeliveryError>>> {
+    send: impl Future<Output = T>,
+) -> anyhow::Result<Option<T>> {
     let mut renew = interval_at(Instant::now() + RENEW_AFTER, RENEW_AFTER);
     renew.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let send = deliver(lease.consumer, lease.org, rows);
-    tokio::pin!(send);
-    loop {
-        tokio::select! {
-            biased;
-            _ = renew.tick() => {
-                if !incident_activity::renew(db, lease, clock_micros(db).await?).await? {
-                    return Ok(None);
-                }
+    let renew_until_lost = async {
+        loop {
+            renew.tick().await;
+            if !incident_activity::renew(db, lease, clock_micros(db).await?).await? {
+                return Ok::<(), anyhow::Error>(());
             }
-            result = &mut send => return Ok(Some(result)),
         }
+    };
+    tokio::pin!(send);
+    tokio::select! {
+        biased;
+        renewal = renew_until_lost => {
+            #[cfg(feature = "enterprise")]
+            if lease.consumer == Consumer::ChatSlack {
+                // A canceled request could apply after the next incident lock holder's edit.
+                let _ = send.as_mut().await;
+            }
+            renewal.map(|()| None)
+        }
+        result = &mut send => Ok(Some(result)),
     }
 }
 
-async fn deliver(consumer: Consumer, org: &str, rows: &[Model]) -> Result<(), DeliveryError> {
-    match consumer {
-        Consumer::Stream => stream::send(org, rows).await,
-        Consumer::AutoResolve => autoresolve::send(get_orm_client_rw().await, org, rows).await,
-    }
-    .map_err(|error| DeliveryError {
+async fn deliver(
+    db: &DatabaseConnection,
+    lease: &Lease<'_>,
+    rows: &[Model],
+) -> Result<Vec<String>, DeliveryError> {
+    let result = match lease.consumer {
+        Consumer::Stream => stream::send(lease.org, rows).await,
+        Consumer::AutoResolve => autoresolve::send(db, lease.org, rows).await,
+        Consumer::Grading => grading::deliver(db, lease.org, lease.incident, rows).await,
+        Consumer::StatusPage => status_page::send(lease.org, rows).await,
+        Consumer::ChatSlack => {
+            chat::deliver(db, lease.org, ChatProvider::Slack, rows).await?;
+            return Ok(Vec::new());
+        }
+        Consumer::Workflows => {
+            return workflows::consumer::enqueue(db, lease.org, rows)
+                .await
+                .map_err(delivery_error);
+        }
+    };
+    result.map(|()| Vec::new()).map_err(delivery_error)
+}
+
+fn delivery_error(error: anyhow::Error) -> DeliveryError {
+    DeliveryError {
         message: error.to_string(),
         retry_after_us: None,
-    })
+    }
 }
 
 #[cfg(test)]

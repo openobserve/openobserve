@@ -466,6 +466,7 @@ pub async fn update_notice_runtime<C: ConnectionTrait>(
         )
         .col_expr(status_page_notices::Column::UpdatedAt, Expr::value(now))
         .filter(status_page_notices::Column::Id.eq(id))
+        .filter(status_page_notices::Column::Source.eq(0))
         // A tick that read the notice before a false alarm mark must not write its old open
         // state over the mark.
         .filter(status_page_notices::Column::FalseAlarmAt.is_null())
@@ -614,7 +615,14 @@ pub async fn get_page_by_id(
     org_id: &str,
     id: &str,
 ) -> Result<Option<status_pages::Model>, errors::Error> {
-    let conn = get_orm_client_ro().await;
+    get_page_by_id_with(get_orm_client_ro().await, org_id, id).await
+}
+
+pub async fn get_page_by_id_with(
+    conn: &impl ConnectionTrait,
+    org_id: &str,
+    id: &str,
+) -> Result<Option<status_pages::Model>, errors::Error> {
     Ok(status_pages::Entity::find_by_id(id)
         .filter(status_pages::Column::OrgId.eq(org_id))
         .one(conn)
@@ -1419,6 +1427,7 @@ mod tests {
             kind: 0,
             impact: 0,
             source: 0,
+            incident_id: None,
             title: String::new(),
             body: String::new(),
             state: 1,

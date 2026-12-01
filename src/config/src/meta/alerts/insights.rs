@@ -18,9 +18,12 @@ use utoipa::{IntoParams, ToSchema};
 
 use super::{incidents::IncidentSeverity, similarity::RECURRENCE_WINDOWS_DAYS};
 use crate::meta::oncall::{
-    rca_run::{BlindSpotAxis, BlindSpotFix},
+    rca_run::{BlindSpotAxis, BlindSpotFix, accuracy::GradeSource},
     response::ResolutionCause,
 };
+
+const DAY_US: i64 = 24 * 60 * 60 * 1_000_000;
+const WEEK_US: i64 = 7 * DAY_US;
 
 #[derive(Clone, Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -40,7 +43,69 @@ pub struct InsightsResponse {
     pub reviews_overdue: usize,
     pub top_blind_spots: Vec<BlindSpotAggregate>,
     pub noisiest_alerts: Vec<AlertAggregate>,
+    pub ai_accuracy: AiAccuracy,
     pub computed_at: i64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, ToSchema)]
+pub struct AiAccuracy {
+    pub runs: usize,
+    pub graded: usize,
+    pub by_source: AccuracySourceCounts,
+    pub excluded: AccuracyExclusions,
+    pub legacy_person: usize,
+    pub headline: AccuracySummary,
+    pub judge_series: AccuracySummary,
+    pub by_band: Vec<AccuracyBand>,
+    pub by_coverage: Vec<AccuracyCoverage>,
+    pub trend: Vec<AccuracyWeek>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, ToSchema)]
+pub struct AccuracySourceCounts {
+    pub person: usize,
+    pub judge: usize,
+}
+
+#[derive(Clone, Debug, Default, Serialize, ToSchema)]
+pub struct AccuracyExclusions {
+    pub cannot_tell: usize,
+    pub disputed: usize,
+}
+
+#[derive(Clone, Debug, Default, Serialize, ToSchema)]
+pub struct AccuracySummary {
+    pub n: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hit_rate: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mean_score: Option<f64>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct AccuracyBand {
+    pub band: Option<String>,
+    pub source: GradeSource,
+    #[serde(flatten)]
+    pub summary: AccuracySummary,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct AccuracyCoverage {
+    pub complete: bool,
+    pub source: GradeSource,
+    pub n: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mean_score: Option<f64>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct AccuracyWeek {
+    pub week: i64,
+    pub source: GradeSource,
+    pub n: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mean_score: Option<f64>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, ToSchema)]
@@ -159,4 +224,9 @@ pub struct AlertAggregate {
     pub alert_id: String,
     pub name: String,
     pub incidents: usize,
+}
+
+pub fn utc_monday(at: i64) -> i64 {
+    let days_from_monday = (at.rem_euclid(WEEK_US) + 3 * DAY_US).rem_euclid(WEEK_US);
+    at.saturating_sub(days_from_monday)
 }

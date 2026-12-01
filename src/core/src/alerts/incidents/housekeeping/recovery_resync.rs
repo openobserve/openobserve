@@ -166,11 +166,11 @@ async fn reconcile_event(
     }
     if let IncidentEventType::TeamPaged {
         team_id,
+        actor,
         transition_id,
-        ..
     } = &event.event_type
     {
-        page_team::reconcile(row, team_id, transition_id).await?;
+        page_team::reconcile(row, team_id, transition_id, actor).await?;
     }
     Ok(())
 }

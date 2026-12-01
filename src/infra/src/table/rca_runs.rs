@@ -22,8 +22,8 @@ use config::meta::{
         incidents::{IncidentEvent, IncidentEventType},
         rca_runs::{
             RcaRun, RcaRunItem, RcaSummary, ReportFormat, RunError, RunMode, RunState, RunStats,
-            RunSubjectType, RunSummaryFields, RunTrigger, SkipReason, is_live_blocking, is_stale,
-            is_v1_run_id, next_previous,
+            RunSubjectType, RunSummaryFields, RunTrigger, SkipReason, V1Report, has_v1_reports,
+            is_live_blocking, is_stale, is_v1_run_id, next_previous, v1_reports,
         },
         rca_steering::SteerRecord,
     },
@@ -1652,20 +1652,23 @@ pub async fn newest_completed_for_incident(
     org_id: &str,
     incident_id: &str,
 ) -> Result<Option<Model>, DbErr> {
-    newest_completed_with(
-        get_orm_client_ro().await,
-        org_id,
-        Condition::all().add(rca_runs::Column::IncidentId.eq(incident_id)),
-    )
-    .await
+    newest_completed_for_incident_with(get_orm_client_ro().await, org_id, incident_id).await
 }
 
 pub async fn newest_completed_for_incident_rw(
     org_id: &str,
     incident_id: &str,
 ) -> Result<Option<Model>, DbErr> {
+    newest_completed_for_incident_with(get_orm_client_rw().await, org_id, incident_id).await
+}
+
+pub async fn newest_completed_for_incident_with(
+    conn: &impl ConnectionTrait,
+    org_id: &str,
+    incident_id: &str,
+) -> Result<Option<Model>, DbErr> {
     newest_completed_with(
-        get_orm_client_rw().await,
+        conn,
         org_id,
         Condition::all().add(rca_runs::Column::IncidentId.eq(incident_id)),
     )
@@ -1754,6 +1757,41 @@ pub async fn first_started_at_for_incident(
     org_id: &str,
     incident_id: &str,
 ) -> Result<Option<i64>, DbErr> {
+    first_started_at_with(get_orm_client_ro().await, org_id, incident_id).await
+}
+
+pub async fn v1_reports_for_incident(
+    db: &impl ConnectionTrait,
+    incident: &alert_incidents::Model,
+) -> Result<Vec<V1Report>, DbErr> {
+    let Some(topology) = incident
+        .topology_context
+        .as_ref()
+        .filter(|raw| has_v1_reports(raw))
+    else {
+        return Ok(Vec::new());
+    };
+    let org = &incident.org_id;
+    let id = &incident.id;
+    let first_run = first_started_at_with(db, org, id).await?;
+    let mut completed_at: Vec<_> = incident_events::get_with(db, org, id)
+        .await?
+        .into_iter()
+        .filter(|event| {
+            matches!(event.event_type, IncidentEventType::AIAnalysisComplete)
+                && first_run.is_none_or(|first| event.timestamp < first)
+        })
+        .map(|event| event.timestamp)
+        .collect();
+    completed_at.sort_unstable_by(|a, b| b.cmp(a));
+    Ok(v1_reports(topology, &completed_at, incident.created_at))
+}
+
+async fn first_started_at_with(
+    db: &impl ConnectionTrait,
+    org_id: &str,
+    incident_id: &str,
+) -> Result<Option<i64>, DbErr> {
     rca_runs::Entity::find()
         .select_only()
         .column(rca_runs::Column::StartedAt)
@@ -1761,7 +1799,7 @@ pub async fn first_started_at_for_incident(
         .filter(rca_runs::Column::IncidentId.eq(incident_id))
         .order_by_asc(rca_runs::Column::StartedAt)
         .into_tuple::<i64>()
-        .one(get_orm_client_ro().await)
+        .one(db)
         .await
 }
 
@@ -2099,6 +2137,7 @@ pub fn to_run(mut m: Model) -> RcaRun {
         stats,
         run_id: m.run_id,
         run_number: None,
+        grade: None,
         subject_id: m.subject_id,
         incident_id: m.incident_id,
         started_by: m.started_by,

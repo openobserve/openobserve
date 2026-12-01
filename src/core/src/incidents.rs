@@ -546,6 +546,39 @@ async fn get_event_metadata(
             metadata.push(("destination_id", destination_id.into()));
             metadata.push(("transition_id", transition_id.into()));
         }
+        IncidentEventType::StatusPagePosted {
+            page_id,
+            notice_id,
+            by,
+        } => {
+            metadata.push(("event_type", "status_page_posted".into()));
+            metadata.push(("page_id", page_id.into()));
+            metadata.push(("notice_id", notice_id.into()));
+            metadata.push(("actor", by.into()));
+        }
+        IncidentEventType::StatusPageUpdated { notice_id } => {
+            metadata.push(("event_type", "status_page_updated".into()));
+            metadata.push(("notice_id", notice_id.into()));
+        }
+        IncidentEventType::StatusPageResolved { rule } => {
+            metadata.push(("event_type", "status_page_resolved".into()));
+            metadata.push(("rule", rule.into()));
+        }
+        IncidentEventType::ChatRoomCreated { provider, channel } => {
+            metadata.push(("event_type", "chat_room_created".into()));
+            metadata.push(("provider", provider.as_str().into()));
+            metadata.push(("channel", channel.into()));
+        }
+        IncidentEventType::ChatRoomArchived {
+            provider,
+            channel,
+            reason,
+        } => {
+            metadata.push(("event_type", "chat_room_archived".into()));
+            metadata.push(("provider", provider.as_str().into()));
+            metadata.push(("channel", channel.into()));
+            metadata.push(("reason", reason.into()));
+        }
         IncidentEventType::CauseReviewed {
             cause_class,
             cause_text,
@@ -609,6 +642,16 @@ async fn get_event_metadata(
             metadata.push(("event_type", "context_attached".into()));
             metadata.push(("context_id", context_id.into()));
             metadata.push(("kind", kind.as_str().into()));
+        }
+        IncidentEventType::WorkflowRan {
+            workflow_id,
+            name,
+            results,
+        } => {
+            metadata.push(("event_type", "workflow_ran".into()));
+            metadata.push(("workflow_id", workflow_id.into()));
+            metadata.push(("name", name.into()));
+            metadata.push(("results", serde_json::json!(results)));
         }
         IncidentEventType::ReviewStateChanged {
             review_id,

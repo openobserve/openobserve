@@ -27,6 +27,8 @@ pub mod custom_fields;
 #[cfg(feature = "enterprise")]
 pub mod declare;
 mod duplicates;
+#[cfg(feature = "enterprise")]
+mod facts;
 pub(crate) mod fanout;
 pub mod feedback;
 mod first_open;
@@ -42,9 +44,11 @@ pub mod recovery;
 #[cfg(feature = "enterprise")]
 mod relapse_repage;
 pub mod reviews;
+pub mod status_page;
 #[cfg(feature = "enterprise")]
 pub mod status_update;
 pub mod v2_fields;
+pub mod workflows;
 
 use std::{
     collections::HashMap,
@@ -6024,6 +6028,7 @@ where
         alerts,
         composite_alerts,
         no_impact_resolutions: Vec::new(),
+        chat: Vec::new(),
     }))
 }
 

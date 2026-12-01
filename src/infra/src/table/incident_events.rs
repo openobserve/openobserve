@@ -21,7 +21,7 @@ use std::{
 use config::{
     meta::{
         alerts::incidents::{
-            ActivityKind, ActorKind, CaseVerdict, IncidentEvent, IncidentEventType,
+            ActivityKind, ActivityOrigin, ActorKind, CaseVerdict, IncidentEvent, IncidentEventType,
             StakeholderAudience,
         },
         triggers::Trigger,
@@ -1156,6 +1156,22 @@ pub async fn append_in(
 ) -> Result<(), sea_orm::DbErr> {
     append_once_in(txn, org_id, incident_id, event, false).await?;
     Ok(())
+}
+
+pub async fn append_with_origin_in(
+    txn: &DatabaseTransaction,
+    org_id: &str,
+    incident_id: &str,
+    event: IncidentEvent,
+    origin: &ActivityOrigin,
+) -> Result<(), sea_orm::DbErr> {
+    incident_activity::with_origin(
+        org_id,
+        incident_id,
+        origin,
+        append_in(txn, org_id, incident_id, event),
+    )
+    .await
 }
 
 /// An inherited fix keeps its original occurrence, so it cannot emit a new lifecycle activity.
@@ -2338,6 +2354,55 @@ mod tests {
         assert_eq!(rows[0].detail.as_deref(), Some("region"));
         let snapshot: ActivitySnapshot = serde_json::from_str(&rows[0].snapshot).unwrap();
         assert_eq!(snapshot.fields["region"], "West");
+        drop_event_schema(Some(schema)).await;
+    }
+
+    #[tokio::test]
+    async fn workflow_activity_preserves_the_root_and_increments_depth() {
+        let Some((schema, db)) = activity_db().await else {
+            return;
+        };
+        incident_activity::with_enabled(true, async {
+            init_with(&db, "demo-org", "inc").await.unwrap();
+            let rows = incident_activity::after(&db, "demo-org", "inc", 0, 1)
+                .await
+                .unwrap();
+            let opened = &rows[0];
+            assert_eq!(opened.depth, 0);
+            assert_eq!(opened.root_id, opened.id);
+
+            let origin = ActivityOrigin::workflow("workflow", &opened.root_id, opened.depth);
+            let txn = db.begin().await.unwrap();
+            append_with_origin_in(
+                &txn,
+                "demo-org",
+                "inc",
+                IncidentEvent {
+                    timestamp: 20,
+                    seq: 0,
+                    event_type: IncidentEventType::WorkflowRan {
+                        workflow_id: "workflow".into(),
+                        name: "Example".into(),
+                        results: Vec::new(),
+                    },
+                },
+                &origin,
+            )
+            .await
+            .unwrap();
+            txn.commit().await.unwrap();
+
+            let rows = incident_activity::after(&db, "demo-org", "inc", opened.n, 1)
+                .await
+                .unwrap();
+            let ran = &rows[0];
+            assert_eq!(ran.kind, ActivityKind::WorkflowRan.as_str());
+            assert_eq!(ran.actor_kind, "workflow");
+            assert_eq!(ran.actor_id.as_deref(), Some("workflow:workflow"));
+            assert_eq!(ran.root_id, opened.id);
+            assert_eq!(ran.depth, 1);
+        })
+        .await;
         drop_event_schema(Some(schema)).await;
     }
 

@@ -30,7 +30,7 @@ use config::{
         alerts::auto_investigate::{AUTO_INVESTIGATE_GATE_SETTING_KEY, GateSettings},
         system_settings::{
             SettingCategory, SettingScope, SystemSetting, SystemSettingPayload, SystemSettingQuery,
-            is_incident_route_only_key, is_incident_setting_key,
+            is_chat_setting_key, is_incident_route_only_key, is_incident_setting_key,
         },
         user::UserRole,
     },
@@ -75,15 +75,22 @@ fn incident_route_only_response() -> Response {
     MetaHttpResponse::forbidden("This setting is managed by the incidents settings")
 }
 
+fn status_page_setting_response() -> Response {
+    MetaHttpResponse::forbidden("This setting is managed by the incidents settings")
+}
+
 fn reserved_write_response(key: &str) -> Option<Response> {
-    if is_incident_route_only_key(key) {
+    if is_incident_route_only_key(key) || is_chat_setting_key(key) {
         return Some(incident_route_only_response());
+    }
+    if config::meta::system_settings::is_status_page_setting_key(key) {
+        return Some(status_page_setting_response());
     }
     is_reserved_key(key).then(reserved_key_response)
 }
 
 /// Typed keys are refused here, since their readers silently fall back to defaults on a bad value.
-fn invalid_value_response(key: &str, value: &Value) -> Option<Response> {
+pub(crate) fn invalid_value_response(key: &str, value: &Value) -> Option<Response> {
     #[cfg(feature = "enterprise")]
     if key == config::meta::system_settings::keys::RECOVERY_DEFAULTS {
         use config::meta::system_settings::IncidentRecoveryDefaults;
@@ -574,6 +581,46 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn generic_api_refuses_status_page_settings_in_all_four_writers() {
+        let org = "default".to_owned();
+        let email = "u@x.com";
+        let key = " STATUS_PAGE_MODE ".to_owned();
+        let payload = || incident_setting(&key, serde_json::json!("auto"));
+        for response in [
+            set_org_setting(Path(org.clone()), caller(email), payload()).await,
+            set_user_setting(
+                Path((org.clone(), email.to_owned())),
+                caller(email),
+                payload(),
+            )
+            .await,
+            delete_org_setting(Path((org.clone(), key.clone())), caller(email)).await,
+            delete_user_setting(Path((org, email.to_owned(), key)), caller(email)).await,
+        ] {
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            let body = axum::body::to_bytes(response.into_body(), 1024)
+                .await
+                .unwrap();
+            let error: MetaHttpResponse = serde_json::from_slice(&body).unwrap();
+            assert_eq!(
+                error.message,
+                "This setting is managed by the incidents settings"
+            );
+        }
+    }
+
+    #[test]
+    fn generic_api_reserves_incident_chat_settings() {
+        for key in config::meta::system_settings::CHAT_SETTING_KEYS {
+            let key = format!(" {} ", key.to_uppercase());
+            assert_eq!(
+                reserved_write_response(&key).unwrap().status(),
+                StatusCode::FORBIDDEN
+            );
         }
     }
 

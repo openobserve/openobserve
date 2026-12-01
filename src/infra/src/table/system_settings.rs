@@ -25,7 +25,7 @@ use std::sync::OnceLock;
 
 use anyhow::anyhow;
 use config::meta::system_settings::{
-    IncidentRecoveryDefaults, SettingCategory, SettingScope, SystemSetting,
+    IncidentRecoveryDefaults, SettingCategory, SettingScope, SystemSetting, is_chat_setting_key,
     is_incident_route_only_key, is_incident_setting_key,
     keys::{AUTO_RESOLVE_AT_HELD, RECOVERY_DEFAULTS},
 };
@@ -165,6 +165,27 @@ pub async fn get_resolved(
     get(&SettingScope::System, None, None, key).await
 }
 
+pub async fn incident_values_with(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    keys: &[&str],
+) -> Result<std::collections::BTreeMap<String, serde_json::Value>, sea_orm::DbErr> {
+    use sea_orm::QuerySelect;
+
+    Ok(Entity::find()
+        .filter(Column::Scope.eq(SettingScope::Org.as_str()))
+        .filter(Column::OrgId.eq(org))
+        .filter(Column::UserId.is_null())
+        .filter(Column::SettingKey.is_in(keys.iter().copied()))
+        .select_only()
+        .columns([Column::SettingKey, Column::SettingValue])
+        .into_tuple::<(String, serde_json::Value)>()
+        .all(conn)
+        .await?
+        .into_iter()
+        .collect())
+}
+
 /// List all settings for a given scope
 pub async fn list(
     scope: Option<&SettingScope>,
@@ -282,6 +303,8 @@ pub async fn set_with(
     let category = if setting.setting_key == AUTO_RESOLVE_AT_HELD
         || is_incident_setting_key(&setting.setting_key)
         || is_incident_route_only_key(&setting.setting_key)
+        || is_chat_setting_key(&setting.setting_key)
+        || config::meta::system_settings::is_status_page_setting_key(&setting.setting_key)
     {
         Some(SettingCategory::Incidents.as_str().to_owned())
     } else {

@@ -126,6 +126,7 @@ async fn assert_intent_is_committed(intent: &SendIntent) {
 fn update(audience: StakeholderAudience) -> StakeholderSendRequest {
     StakeholderSendRequest {
         audience,
+        also_status_page: Some(false),
         text: "Checkout unavailable".to_owned(),
     }
 }

@@ -20,7 +20,11 @@ use config::{
     meta::{
         alerts::{
             housekeeping::HousekeepingKind,
-            incidents::{ActivityKind, ActivitySnapshot, ActorKind, Consumer, affected_services},
+            incidents::{
+                ActivityKind, ActivityOrigin, ActivitySnapshot, ActorKind, Consumer,
+                affected_services,
+            },
+            recovery::transitions::CheckState,
         },
         triggers::{Trigger, TriggerModule},
     },
@@ -31,8 +35,12 @@ use sea_orm::{
     TransactionTrait, Value,
 };
 
-use super::{alert_incidents, entity, incident_field_values, users};
+use super::{alert_incidents, entity, incident_field_values, incident_recovery_checks, users};
 use crate::{db::clock_micros, scheduler};
+
+tokio::task_local! {
+    static ORIGIN: ScopedOrigin;
+}
 
 #[cfg(test)]
 tokio::task_local! {
@@ -44,6 +52,12 @@ const LEASE_US: i64 = 60 * SECOND_US;
 const DUE_LIMIT: i64 = 200;
 static GATE: OnceLock<fn() -> bool> = OnceLock::new();
 static NUDGE: OnceLock<fn(&str, &str)> = OnceLock::new();
+
+struct ScopedOrigin {
+    org: String,
+    incident: String,
+    origin: ActivityOrigin,
+}
 
 pub struct Lease<'a> {
     pub org: &'a str,
@@ -72,7 +86,7 @@ pub fn install_nudge(nudge: fn(&str, &str)) {
     NUDGE.get_or_init(|| nudge);
 }
 
-pub(super) fn nudge_if_recorded(org: &str, incident: &str, recorded: bool) {
+pub fn nudge_if_recorded(org: &str, incident: &str, recorded: bool) {
     if recorded && let Some(nudge) = NUDGE.get() {
         nudge(org, incident);
     }
@@ -95,6 +109,24 @@ pub(super) async fn lock_incident(
         return Ok(None);
     }
     alert_incidents::get_locked(txn, org, incident).await
+}
+
+pub async fn with_origin<T>(
+    org: &str,
+    incident: &str,
+    origin: &ActivityOrigin,
+    future: impl std::future::Future<Output = T>,
+) -> T {
+    ORIGIN
+        .scope(
+            ScopedOrigin {
+                org: org.to_owned(),
+                incident: incident.to_owned(),
+                origin: origin.clone(),
+            },
+            future,
+        )
+        .await
 }
 
 pub async fn record_in(
@@ -164,6 +196,12 @@ pub(super) async fn record_locked_in(
 
     let org = incident.org_id.clone();
     let incident_id = incident.id.clone();
+    let origin = ORIGIN
+        .try_with(|scope| {
+            (scope.org == org && scope.incident == incident_id).then(|| scope.origin.clone())
+        })
+        .ok()
+        .flatten();
     if kind == ActivityKind::Opened
         && incident_activity::Entity::find()
             .filter(Column::OrgId.eq(&org))
@@ -180,12 +218,21 @@ pub(super) async fn record_locked_in(
     }
 
     let actor_id = match actor_id {
-        Some(email) if email.contains('@') => users::get_id_by_email_with(txn, &email)
-            .await
-            .map_err(|error| DbErr::Custom(error.to_string()))?,
+        Some(email) if origin.is_none() && email.contains('@') => {
+            users::get_id_by_email_with(txn, &email)
+                .await
+                .map_err(|error| DbErr::Custom(error.to_string()))?
+        }
         id => id,
     };
-    let snapshot = serde_json::to_string(&snapshot(txn, &incident).await?)
+    // Recovery may change again before fanout consumes the activity.
+    let measured_end = match kind {
+        ActivityKind::Resolved | ActivityKind::RecoveryHeld if !incident.security_case => {
+            measured_recovery_end(txn, &incident).await?
+        }
+        _ => None,
+    };
+    let snapshot = serde_json::to_string(&snapshot(txn, &incident, measured_end).await?)
         .map_err(|error| DbErr::Custom(error.to_string()))?;
     let now = clock_micros(txn).await?;
     let n = incident.activity_n + 1;
@@ -194,8 +241,17 @@ pub(super) async fn record_locked_in(
     active.update(txn).await?;
 
     let id = ider::uuid();
+    let (actor_kind, actor_id, root_id, depth) = match origin {
+        Some(origin) => (
+            origin.actor_kind,
+            Some(origin.actor_id),
+            origin.root_id,
+            origin.depth,
+        ),
+        None => (actor_kind, actor_id, id.clone(), 0),
+    };
     incident_activity::ActiveModel {
-        id: Set(id.clone()),
+        id: Set(id),
         org_id: Set(org.clone()),
         incident_id: Set(incident_id.clone()),
         n: Set(n),
@@ -205,8 +261,8 @@ pub(super) async fn record_locked_in(
         actor_id: Set(actor_id),
         snapshot: Set(snapshot),
         detail: Set(detail),
-        root_id: Set(id),
-        depth: Set(0),
+        root_id: Set(root_id),
+        depth: Set(depth),
         created_at: Set(now),
     }
     .insert(txn)
@@ -214,6 +270,7 @@ pub(super) async fn record_locked_in(
 
     if insert_cursors(txn, &org, &incident_id, n - 1, now).await? {
         arm_sweep(txn, &org, now).await?;
+        arm_grading_reconcile(txn, &org, now).await?;
     }
     Ok(true)
 }
@@ -225,6 +282,24 @@ pub async fn arm_sweep(conn: &impl ConnectionTrait, org: &str, now: i64) -> Resu
             org: org.to_owned(),
             module: TriggerModule::IncidentHousekeeping,
             module_key: HousekeepingKind::Fanout(org.to_owned()).key(),
+            next_run_at: now,
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+pub async fn arm_grading_reconcile(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    now: i64,
+) -> Result<(), DbErr> {
+    scheduler::push_if_missing_with(
+        conn,
+        &Trigger {
+            org: org.to_owned(),
+            module: TriggerModule::IncidentHousekeeping,
+            module_key: HousekeepingKind::GradeReconcile(org.to_owned()).key(),
             next_run_at: now,
             ..Default::default()
         },
@@ -245,6 +320,32 @@ pub async fn claim(
         .await?
         .map(|row| row.try_get("", "n"))
         .transpose()
+}
+
+pub async fn ensure_grading_cursor(
+    db: &impl TransactionTrait,
+    org: &str,
+    incident: &str,
+    now: i64,
+) -> Result<(), DbErr> {
+    let txn = db.begin().await?;
+    if let Some(row) = alert_incidents::get_locked(&txn, org, incident).await? {
+        txn.execute(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "INSERT INTO incident_activity_cursors
+             (org_id, incident_id, consumer, n, attempts, next_at, updated_at)
+             VALUES ($1, $2, $3, $4, 0, $5, $5) ON CONFLICT DO NOTHING",
+            [
+                org.into(),
+                incident.into(),
+                Consumer::Grading.as_str().into(),
+                row.activity_n.into(),
+                now.into(),
+            ],
+        ))
+        .await?;
+    }
+    txn.commit().await
 }
 
 pub async fn renew(
@@ -404,9 +505,39 @@ pub(super) fn enabled() -> bool {
     GATE.get().is_some_and(|gate| gate())
 }
 
+async fn measured_recovery_end(
+    conn: &impl ConnectionTrait,
+    incident: &entity::alert_incidents::Model,
+) -> Result<Option<i64>, DbErr> {
+    let Some(attempt) = &incident.fix_attempt_id else {
+        return Ok(None);
+    };
+    let checks = incident_recovery_checks::list(conn, &incident.org_id, &incident.id).await?;
+    Ok(verified_impact_end(
+        checks
+            .iter()
+            .filter(|check| &check.attempt_id == attempt)
+            .map(|check| (CheckState::parse(&check.state), check.pass_started_at)),
+    ))
+}
+
+fn verified_impact_end(
+    checks: impl IntoIterator<Item = (Option<CheckState>, Option<i64>)>,
+) -> Option<i64> {
+    let mut end = None;
+    for (state, pass_started_at) in checks {
+        if !matches!(state, Some(CheckState::Soaking | CheckState::Held)) {
+            return None;
+        }
+        end = end.max(Some(pass_started_at?));
+    }
+    end
+}
+
 async fn snapshot(
     txn: &DatabaseTransaction,
     incident: &entity::alert_incidents::Model,
+    measured_end: Option<i64>,
 ) -> Result<ActivitySnapshot, DbErr> {
     let topology = incident
         .topology_context
@@ -422,6 +553,7 @@ async fn snapshot(
         security_case: incident.security_case,
         impact_start_us: incident.impact_start_at,
         impact_end_us: incident.impact_end_at,
+        measured_recovery_end_us: measured_end,
         customer_impact: incident.customer_impact.clone(),
         cause_class: incident.resolution_cause.clone(),
     })
@@ -457,4 +589,26 @@ async fn insert_cursors(
 
 async fn update_lease(conn: &impl ConnectionTrait, statement: Statement) -> Result<bool, DbErr> {
     Ok(conn.execute(statement).await?.rows_affected() == 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_current_check_must_have_measured_recovery() {
+        use CheckState::{Checking, Held, Soaking};
+
+        assert_eq!(verified_impact_end([]), None);
+        assert_eq!(verified_impact_end([(Some(Checking), Some(3))]), None);
+        assert_eq!(verified_impact_end([(Some(Soaking), None)]), None);
+        assert_eq!(
+            verified_impact_end([(Some(Soaking), Some(3)), (Some(Held), Some(5))]),
+            Some(5)
+        );
+        assert_eq!(
+            verified_impact_end([(Some(Soaking), Some(3)), (Some(Checking), Some(5))]),
+            None
+        );
+    }
 }

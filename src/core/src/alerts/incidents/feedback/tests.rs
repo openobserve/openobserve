@@ -1074,3 +1074,30 @@ async fn oversized_cause_text_does_not_change_incident_or_timeline() {
         assert!(fixture.events().await.is_empty());
     }
 }
+
+#[tokio::test]
+async fn legacy_run_feedback_is_scoped_to_the_incident() {
+    for db in databases("legacy_run_feedback").await {
+        for verdict in ["correct", "wrong"] {
+            let fixture = Fixture::new(&db).await;
+            let mut incident: incident::ActiveModel = fixture.incident.into();
+            incident.topology_context = Set(Some(serde_json::json!({
+                "suggested_root_cause": "A legacy report",
+            })));
+            let incident = incident.update(&db).await.unwrap();
+            let key = RunKey {
+                org: &incident.org_id,
+                incident: &incident.id,
+                run: "v1-0",
+            };
+            let rows = post_with(&db, key, writer(ANA), request(verdict), |_| async {
+                Ok(())
+            })
+            .await
+            .unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].verdict, verdict);
+            assert!(rows[0].target_id.is_empty());
+        }
+    }
+}

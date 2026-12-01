@@ -424,6 +424,16 @@ where
             return Err(AuthExtractorRejection::unauthorized("Unauthorized Access"));
         }
 
+        if let Some(feature) = incident_status_route_feature(&method, route) {
+            let auth = extract_auth_str_from_headers(&parts.headers).await;
+            if auth.is_empty() {
+                return Err(AuthExtractorRejection::unauthorized("Unauthorized Access"));
+            }
+            let mut extractor = AuthExtractor::bypass(auth, folder);
+            extractor.feature = Some(feature);
+            return Ok(extractor);
+        }
+
         // Resolve permission via the declarative route table.
         // Falls back to the legacy if-else for routes not yet in the table.
         let resolve = if query.contains_key("folder") {
@@ -972,6 +982,23 @@ pub fn build_basic_auth_header(email: &str, token: &str) -> String {
     let credentials = format!("{email}:{token}");
     let encoded = base64::engine::general_purpose::STANDARD.encode(credentials.as_bytes());
     format!("Basic {encoded}")
+}
+
+#[cfg(feature = "enterprise")]
+fn incident_status_route_feature(method: &str, route: Option<&str>) -> Option<&'static [Feature]> {
+    let (_, path) = route?.rsplit_once("/v2/")?;
+    match (method, path) {
+        ("GET" | "PUT", "{org_id}/alerts/incidents/settings") => Some(&[Feature::Alerts]),
+        ("GET" | "POST", "{org_id}/alerts/incidents/{incident_id}/status_page")
+        | ("GET", "{org_id}/alerts/incidents/{incident_id}/status_page/preview")
+        | (
+            "POST",
+            "{org_id}/alerts/incidents/{incident_id}/status_page/updates"
+            | "{org_id}/alerts/incidents/{incident_id}/status_page/resolve"
+            | "{org_id}/alerts/incidents/{incident_id}/status_page/relink",
+        ) => Some(&[Feature::Alerts, Feature::Synthetics]),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

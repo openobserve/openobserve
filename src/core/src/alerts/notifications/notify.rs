@@ -34,6 +34,8 @@ use crate::alerts::{alert::send_http_notification, destinations, slack_publish};
 /// The destination metadata key that forces the legacy body or the rendered envelope (D1).
 pub const PAYLOAD_FORMAT_KEY: &str = "payload_format";
 
+pub(crate) const INCIDENT_WORKFLOW_TEMPLATE: &str = "internal/incident_workflow";
+
 /// The `template_source` of a send whose body is the producer's legacy JSON.
 pub const SOURCE_LEGACY: &str = "legacy";
 pub const SOURCE_PLATFORM_RESOLVE: &str = "platform_resolve";

@@ -641,6 +641,7 @@ fn to_response(e: anyhow::Error) -> Response {
         | Some(OncallError::TeamNamedByAlerts { .. })
         | Some(OncallError::TeamNamedByIntegrations { .. })
         | Some(OncallError::TeamHasOpenPages { .. })
+        | Some(OncallError::LeftProblem)
         | Some(OncallError::PathTaken(_)) => StatusCode::CONFLICT,
         Some(OncallError::Invalid(_)) => StatusCode::BAD_REQUEST,
         Some(OncallError::Verification(refusal)) => return refusal_response(refusal),
@@ -3607,6 +3608,7 @@ pub async fn snooze_response(
             &user_email.user_id,
             body.minutes,
             config::utils::time::now_micros(),
+            None,
         )
         .await
         {

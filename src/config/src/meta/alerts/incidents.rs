@@ -21,11 +21,14 @@ use utoipa::ToSchema;
 use super::{
     ack::AckSource,
     action_items::ActionItemChange,
+    incident_chat::{ChatProvider, ChatRoomView},
     incident_custom_fields::FieldValueInput,
     incident_fields::ResolutionDetails,
+    incident_workflows::ActionOutcome,
     rca_runs::SkipReason,
     rca_steering::SteerKind,
     recovery::{RecoveryCondition, transitions::Phase},
+    reviews::ReviewState,
 };
 use crate::meta::{
     autoresolve::{PlatformVerdict, RunState, StepState, TriggerKind},
@@ -78,7 +81,9 @@ impl std::str::FromStr for IncidentStatus {
 }
 
 /// Incident severity levels (P1 = highest priority)
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize, ToSchema,
+)]
 pub enum IncidentSeverity {
     P1,
     P2,
@@ -663,6 +668,8 @@ pub struct IncidentWithAlerts {
     pub composite_alerts: Vec<CompositeAlertSummary>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub no_impact_resolutions: Vec<AlertNoImpactCount>,
+    #[serde(default)]
+    pub chat: Vec<ChatRoomView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -1157,6 +1164,8 @@ pub struct StakeholderSendRequest {
     pub audience: StakeholderAudience,
     #[schema(max_length = 4000)]
     pub text: String,
+    #[serde(default)]
+    pub also_status_page: Option<bool>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -1637,6 +1646,26 @@ pub enum IncidentEventType {
         destination_id: String,
         transition_id: String,
     },
+    StatusPagePosted {
+        page_id: String,
+        notice_id: String,
+        by: String,
+    },
+    StatusPageUpdated {
+        notice_id: String,
+    },
+    StatusPageResolved {
+        rule: String,
+    },
+    ChatRoomCreated {
+        provider: ChatProvider,
+        channel: String,
+    },
+    ChatRoomArchived {
+        provider: ChatProvider,
+        channel: String,
+        reason: String,
+    },
     CauseReviewed {
         cause_class: ResolutionCause,
         cause_text: String,
@@ -1664,6 +1693,11 @@ pub enum IncidentEventType {
         transition_id: String,
     },
 
+    WorkflowRan {
+        workflow_id: String,
+        name: String,
+        results: Vec<ActionOutcome>,
+    },
     ReviewStateChanged {
         review_id: String,
         from: super::reviews::ReviewState,
@@ -1770,11 +1804,17 @@ impl IncidentEventType {
         "RecoveryFailed",
         "TeamPaged",
         "StakeholderUpdateSent",
+        "StatusPagePosted",
+        "StatusPageUpdated",
+        "StatusPageResolved",
+        "ChatRoomCreated",
+        "ChatRoomArchived",
         "CauseReviewed",
         "FeedbackGiven",
         "ResolutionRecorded",
         "RecoveryConditionChanged",
         "ReviewStateChanged",
+        "WorkflowRan",
         "ActionItemChanged",
         "FieldChanged",
         "TypeChanged",
@@ -1819,8 +1859,13 @@ pub enum ActivityKind {
     CauseReviewed,
     FeedbackGiven,
     ReclassifiedCase,
+    StatusPagePosted,
+    StatusPageUpdated,
+    StatusPageResolved,
     FieldChanged,
     TypeChanged,
+    ReviewPublished,
+    WorkflowRan,
 }
 
 impl ActivityKind {
@@ -1848,8 +1893,13 @@ impl ActivityKind {
             Self::CauseReviewed => "cause_reviewed",
             Self::FeedbackGiven => "feedback_given",
             Self::ReclassifiedCase => "reclassified_case",
+            Self::StatusPagePosted => "status_page_posted",
+            Self::StatusPageUpdated => "status_page_updated",
+            Self::StatusPageResolved => "status_page_resolved",
             Self::FieldChanged => "field_changed",
             Self::TypeChanged => "type_changed",
+            Self::ReviewPublished => "review_published",
+            Self::WorkflowRan => "workflow_ran",
         }
     }
 
@@ -1944,8 +1994,27 @@ impl ActivityKind {
             E::TeamPaged { team_id, actor, .. } => {
                 (Self::TeamPaged, Some(actor.as_str()), Some(team_id.clone()))
             }
+            E::StatusPagePosted {
+                page_id,
+                notice_id,
+                by,
+            } => (
+                Self::StatusPagePosted,
+                Some(by.as_str()),
+                Some(format!("{page_id}:{notice_id}")),
+            ),
+            E::StatusPageUpdated { notice_id } => {
+                (Self::StatusPageUpdated, None, Some(notice_id.clone()))
+            }
+            E::StatusPageResolved { rule } => (Self::StatusPageResolved, None, Some(rule.clone())),
             E::CauseReviewed { actor, .. } => (Self::CauseReviewed, Some(actor.as_str()), None),
-            E::FeedbackGiven { actor, .. } => (Self::FeedbackGiven, Some(actor.as_str()), None),
+            E::FeedbackGiven {
+                actor, target_kind, ..
+            } => (
+                Self::FeedbackGiven,
+                Some(actor.as_str()),
+                (target_kind == "run").then(|| "run".to_owned()),
+            ),
             E::FieldChanged { field_key, by, .. } => (
                 Self::FieldChanged,
                 Some(by.as_str()),
@@ -1960,6 +2029,14 @@ impl ActivityKind {
                     to.as_deref().unwrap_or("")
                 )),
             ),
+            E::ReviewStateChanged {
+                to: ReviewState::Published,
+                actor,
+                ..
+            } => (Self::ReviewPublished, Some(actor.as_str()), None),
+            E::WorkflowRan { workflow_id, .. } => {
+                (Self::WorkflowRan, None, Some(workflow_id.clone()))
+            }
             E::MissingFields { .. }
             | E::Alert { .. }
             | E::Archived { .. }
@@ -1991,6 +2068,8 @@ impl ActivityKind {
             | E::FixClaimed { .. }
             | E::RollbackObserved { .. }
             | E::StakeholderUpdateSent { .. }
+            | E::ChatRoomCreated { .. }
+            | E::ChatRoomArchived { .. }
             | E::ReviewStateChanged { .. }
             | E::ActionItemChanged { .. }
             | E::Unknown(_) => return None,
@@ -2036,6 +2115,25 @@ impl ActorKind {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ActivityOrigin {
+    pub actor_kind: ActorKind,
+    pub actor_id: String,
+    pub root_id: String,
+    pub depth: i16,
+}
+
+impl ActivityOrigin {
+    pub fn workflow(workflow_id: &str, root_id: &str, trigger_depth: i16) -> Self {
+        Self {
+            actor_kind: ActorKind::Workflow,
+            actor_id: format!("workflow:{workflow_id}"),
+            root_id: root_id.to_owned(),
+            depth: trigger_depth + 1,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ActivitySnapshot {
     pub severity: String,
@@ -2047,6 +2145,8 @@ pub struct ActivitySnapshot {
     pub security_case: bool,
     pub impact_start_us: Option<i64>,
     pub impact_end_us: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured_recovery_end_us: Option<i64>,
     pub customer_impact: Option<String>,
     pub cause_class: Option<String>,
 }
@@ -2056,15 +2156,30 @@ pub struct ActivitySnapshot {
 pub enum Consumer {
     Stream,
     AutoResolve,
+    Grading,
+    StatusPage,
+    ChatSlack,
+    Workflows,
 }
 
 impl Consumer {
-    pub const ALL: [Self; 2] = [Self::Stream, Self::AutoResolve];
+    pub const ALL: [Self; 6] = [
+        Self::Stream,
+        Self::AutoResolve,
+        Self::Grading,
+        Self::StatusPage,
+        Self::ChatSlack,
+        Self::Workflows,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Stream => "stream",
             Self::AutoResolve => "autoresolve",
+            Self::Grading => "grading",
+            Self::StatusPage => "status_page",
+            Self::ChatSlack => "chat_slack",
+            Self::Workflows => "workflows",
         }
     }
 }
@@ -2647,6 +2762,23 @@ mod tests {
     }
 
     #[test]
+    fn chat_room_events_are_timeline_only() {
+        for event in [
+            IncidentEventType::ChatRoomCreated {
+                provider: ChatProvider::Slack,
+                channel: "C01".into(),
+            },
+            IncidentEventType::ChatRoomArchived {
+                provider: ChatProvider::Slack,
+                channel: "C01".into(),
+                reason: "resolved".into(),
+            },
+        ] {
+            assert!(ActivityKind::of(&event).is_none());
+        }
+    }
+
+    #[test]
     fn a_manual_reopen_sends_the_next_firing_once() {
         let title = || IncidentEvent::title_changed("old", "new", "u@x.io");
         let cases: Vec<(&str, Vec<IncidentEvent>, Vec<bool>)> = vec![
@@ -2985,6 +3117,29 @@ mod tests {
         assert!(serde_json::from_value::<DeclareRequest>(request).is_err());
     }
 
+    #[test]
+    fn only_publication_maps_to_review_published_activity() {
+        for to in [
+            ReviewState::Draft,
+            ReviewState::InReview,
+            ReviewState::Published,
+            ReviewState::Skipped,
+        ] {
+            let event = IncidentEventType::ReviewStateChanged {
+                review_id: "review".into(),
+                from: ReviewState::InReview,
+                to,
+                version: 1,
+                actor: "person".into(),
+            };
+            let kind = ActivityKind::of(&event).map(|(kind, ..)| kind);
+            assert_eq!(
+                kind,
+                (to == ReviewState::Published).then_some(ActivityKind::ReviewPublished)
+            );
+        }
+    }
+
     /// `KNOWN_TAGS` must list exactly the tags the enum actually serializes.
     ///
     /// Guards the hand-maintained list: a new variant whose tag is not added here would
@@ -3233,6 +3388,26 @@ mod tests {
                 destination_id: "destination".into(),
                 transition_id: "transition".into(),
             },
+            IncidentEventType::StatusPagePosted {
+                page_id: "page".into(),
+                notice_id: "notice".into(),
+                by: "system".into(),
+            },
+            IncidentEventType::StatusPageUpdated {
+                notice_id: "notice".into(),
+            },
+            IncidentEventType::StatusPageResolved {
+                rule: "manual".into(),
+            },
+            IncidentEventType::ChatRoomCreated {
+                provider: ChatProvider::Slack,
+                channel: "C01".into(),
+            },
+            IncidentEventType::ChatRoomArchived {
+                provider: ChatProvider::Slack,
+                channel: "C01".into(),
+                reason: "resolved".into(),
+            },
             IncidentEventType::CauseReviewed {
                 cause_class: ResolutionCause::GenuineDefect,
                 cause_text: "cause".into(),
@@ -3257,6 +3432,11 @@ mod tests {
                 transition_id: "transition".into(),
                 actor: "actor".into(),
                 details: ResolutionDetails::default(),
+            },
+            IncidentEventType::WorkflowRan {
+                workflow_id: "workflow".into(),
+                name: "Workflow".into(),
+                results: Vec::new(),
             },
             IncidentEventType::ReviewStateChanged {
                 review_id: "review".into(),

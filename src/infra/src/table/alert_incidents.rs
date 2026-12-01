@@ -63,6 +63,7 @@ pub use self::{
         CloseCaller, GuardedClose, KeptReason, SYSTEM_RESOLVER, fix_running, has_open_firing,
         resolve_guarded, resolve_guarded_in,
     },
+    lock_incidents_in_order as lock_similarity_incidents,
     moves::{
         MoveError, lock_move_transition, merge_incidents, record_incident_recovery,
         recover_unmerged_firings, split_members, unmerge_incident,
@@ -1315,7 +1316,7 @@ pub(super) fn incident_id_byte_order(conn: &impl ConnectionTrait) -> SimpleExpr 
     )
 }
 
-pub async fn lock_similarity_incidents(
+pub async fn lock_incidents_in_order(
     txn: &DatabaseTransaction,
     org: &str,
     ids: &[&str],
@@ -4109,6 +4110,7 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), errors::Error> {
         .filter(alert_incidents::Column::OrgId.eq(org_id))
         .exec(&txn)
         .await?;
+    super::rca_run_grades::delete_by_org(&txn, org_id).await?;
     alert_incident_numbers::Entity::delete_by_id(org_id)
         .exec(&txn)
         .await?;

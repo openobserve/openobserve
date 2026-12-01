@@ -15,6 +15,7 @@
 
 //! RCA report parsing, evidence grading and final run-record policy.
 
+pub mod accuracy;
 mod capture;
 pub mod coverage;
 mod evidence;

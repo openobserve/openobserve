@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 
 use config::meta::{
     alerts::{
-        incidents::{IncidentEvent, IncidentEventType},
+        incidents::{ActivityOrigin, IncidentEvent, IncidentEventType},
         priority::AlertPriority,
     },
     oncall::{MICROS_PER_MINUTE, Response, resolve_owner},
@@ -25,12 +25,14 @@ use config::meta::{
 use infra::{
     db::{clock_micros, get_orm_client_rw},
     table::{
-        alert_incidents, entity::alert_incidents as incident, incident_events, oncall_ownership,
-        oncall_responses, oncall_teams,
+        alert_incidents,
+        entity::alert_incidents as incident,
+        incident_events::{self, ReopenEffect},
+        oncall_ownership, oncall_responses, oncall_teams,
     },
 };
 use o2_enterprise::enterprise::oncall::escalation::page_team_for_incident;
-use sea_orm::TransactionTrait;
+use sea_orm::{DatabaseTransaction, TransactionTrait};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -68,6 +70,11 @@ pub enum PageState {
     Sent,
 }
 
+pub(super) enum WorkflowPageOutcome {
+    Applied(Option<String>),
+    Pending,
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct OwningTeams {
     pub teams: Vec<OwningTeam>,
@@ -88,13 +95,25 @@ struct RecordedPage {
     transition: String,
 }
 
+struct PageCaller<'a> {
+    actor: &'a str,
+    may_page: bool,
+    reservation_key: Option<&'a str>,
+    origin: Option<&'a ActivityOrigin>,
+}
+
+struct Reservation {
+    at: i64,
+    transition: Option<String>,
+}
+
+struct SystemPage {
+    page: TeamPage,
+    settled: bool,
+}
+
 pub async fn page(org: &str, id: &str, team: &str, actor: &str) -> Result<TeamPage, DeclareError> {
-    if team.trim().is_empty() {
-        return Err(DeclareError::BadRequest("Provide team_id".to_owned()));
-    }
-    if oncall_teams::get(org, team).await?.is_none() {
-        return Err(DeclareError::Forbidden);
-    }
+    check_team(org, team).await?;
     let may_page = declare::may_page_team(org, actor, team).await?
         || is_paged_responder(org, id, actor).await?;
     let (paged_at, recorded) = reserve_page(org, id, team, actor, may_page).await?;
@@ -106,6 +125,34 @@ pub async fn page(org: &str, id: &str, team: &str, actor: &str) -> Result<TeamPa
         None => oncall_responses::open_for_incident_team(org, id, team).await?,
     };
     Ok(TeamPage::new(paged_at, response))
+}
+
+pub async fn page_as_system(
+    org: &str,
+    id: &str,
+    team: &str,
+    reservation_key: &str,
+) -> Result<TeamPage, DeclareError> {
+    Ok(
+        page_as_system_with_origin(org, id, team, reservation_key, None)
+            .await?
+            .page,
+    )
+}
+
+pub(super) async fn page_for_workflow(
+    org: &str,
+    id: &str,
+    team: &str,
+    reservation_key: &str,
+    origin: &ActivityOrigin,
+) -> Result<WorkflowPageOutcome, DeclareError> {
+    let result = page_as_system_with_origin(org, id, team, reservation_key, Some(origin)).await?;
+    Ok(if result.settled {
+        WorkflowPageOutcome::Applied(result.page.response_id)
+    } else {
+        WorkflowPageOutcome::Pending
+    })
 }
 
 pub async fn owning_teams(
@@ -152,10 +199,12 @@ pub(super) async fn reconcile(
     incident: &incident::Model,
     team: &str,
     transition: &str,
+    actor: &str,
 ) -> anyhow::Result<()> {
     if incident.archived_at.is_some()
         || incident.status == "resolved"
         || incident.merged_into_id.is_some()
+        || (incident.security_case && oncall_responses::is_automated_team_page(actor))
     {
         return Ok(());
     }
@@ -205,6 +254,57 @@ async fn is_paged_responder(org: &str, id: &str, actor: &str) -> Result<bool, De
     Ok(false)
 }
 
+async fn check_team(org: &str, team: &str) -> Result<(), DeclareError> {
+    if team.trim().is_empty() {
+        return Err(DeclareError::BadRequest("Provide team_id".to_owned()));
+    }
+    if oncall_teams::get(org, team).await?.is_none() {
+        return Err(DeclareError::Forbidden);
+    }
+    Ok(())
+}
+
+async fn page_as_system_with_origin(
+    org: &str,
+    id: &str,
+    team: &str,
+    reservation_key: &str,
+    origin: Option<&ActivityOrigin>,
+) -> Result<SystemPage, DeclareError> {
+    check_team(org, team).await?;
+    if reservation_key.is_empty() {
+        return Err(DeclareError::BadRequest(
+            "Provide a reservation key".to_owned(),
+        ));
+    }
+    let caller = PageCaller {
+        actor: origin.map_or("system", |origin| origin.actor_id.as_str()),
+        may_page: true,
+        reservation_key: Some(reservation_key),
+        origin,
+    };
+    let (paged_at, recorded) = reserve(org, id, team, caller).await?;
+    let (response, settled) = match recorded {
+        Some(recorded) => {
+            infra::race_point!("s38.team_page_committed");
+            let response = send_reserved(&recorded.incident, team, &recorded.transition).await?;
+            let settled = response.is_some()
+                || incident_events::completed_reopen_effects(org, id, reservation_key)
+                    .await?
+                    .contains(&ReopenEffect::TeamPage);
+            (response, settled)
+        }
+        None => (
+            oncall_responses::open_for_incident_team(org, id, team).await?,
+            true,
+        ),
+    };
+    Ok(SystemPage {
+        page: TeamPage::new(paged_at, response),
+        settled,
+    })
+}
+
 async fn reserve_page(
     org: &str,
     id: &str,
@@ -212,76 +312,181 @@ async fn reserve_page(
     actor: &str,
     may_page: bool,
 ) -> Result<(i64, Option<RecordedPage>), DeclareError> {
+    reserve(
+        org,
+        id,
+        team,
+        PageCaller {
+            actor,
+            may_page,
+            reservation_key: None,
+            origin: None,
+        },
+    )
+    .await
+}
+
+async fn reserve(
+    org: &str,
+    id: &str,
+    team: &str,
+    caller: PageCaller<'_>,
+) -> Result<(i64, Option<RecordedPage>), DeclareError> {
     let txn = get_orm_client_rw().await.begin().await?;
     let row = alert_incidents::get_locked(&txn, org, id)
         .await?
         .ok_or(DeclareError::NotFound)?;
     infra::race_point!("page_team_lock");
-    if !may_page
+    if !caller.may_page
         && !row
             .assigned_to
             .as_deref()
-            .is_some_and(|lead| lead.eq_ignore_ascii_case(actor))
+            .is_some_and(|lead| lead.eq_ignore_ascii_case(caller.actor))
     {
         return Err(DeclareError::Forbidden);
     }
-    if row.security_case && !crate::security::security_allowed(org, actor, "PUT").await {
+    if row.security_case
+        && (caller.reservation_key.is_some()
+            || !crate::security::security_allowed(org, caller.actor, "PUT").await)
+    {
         return Err(DeclareError::Forbidden);
     }
     if row.status == "resolved" || row.merged_into_id.is_some() {
         return Err(DeclareError::Conflict("Incident is closed"));
     }
     let now = clock_micros(&txn).await?;
-    let events = incident_events::get_with(&txn, org, id).await?;
-    if let Some(recent) = events.iter().rev().find(|event| {
-        matches!(&event.event_type, IncidentEventType::TeamPaged { team_id, .. } if team_id == team)
-    }) && now.saturating_sub(recent.timestamp) < PAGE_WINDOW
-    {
-        txn.commit().await?;
-        return Ok((recent.timestamp, None));
-    }
-    let transition = config::ider::generate_ulid(now);
-    let intent = IncidentEvent {
-        timestamp: now,
-        seq: 0,
-        event_type: IncidentEventType::TeamPaged {
-            team_id: team.to_owned(),
-            actor: actor.to_owned(),
-            transition_id: transition.clone(),
-        },
-    };
-    incident_events::append_in(&txn, org, id, intent).await?;
+    let Reservation { at, transition } = reserve_intent(&txn, &row, team, &caller, now).await?;
     txn.commit().await?;
     Ok((
-        now,
-        Some(RecordedPage {
+        at,
+        transition.map(|transition| RecordedPage {
             incident: row,
             transition,
         }),
     ))
 }
 
+async fn reserve_intent(
+    txn: &DatabaseTransaction,
+    row: &incident::Model,
+    team: &str,
+    caller: &PageCaller<'_>,
+    now: i64,
+) -> Result<Reservation, DeclareError> {
+    let org = &row.org_id;
+    let id = &row.id;
+    let events = incident_events::get_with(txn, org, id).await?;
+    if let Some(key) = caller.reservation_key {
+        if let Some(previous) = reservation_for_key(&events, team, key) {
+            return Ok(previous);
+        }
+        let handled = incident_events::completed_reopen_effects_with(txn, org, id, key).await?;
+        if handled.contains(&ReopenEffect::TeamPage) {
+            return Ok(Reservation {
+                at: now,
+                transition: None,
+            });
+        }
+    }
+    if let Some(recent) = events
+        .iter()
+        .rev()
+        .find(|event| page_transition(event, team).is_some())
+        && now.saturating_sub(recent.timestamp) < PAGE_WINDOW
+    {
+        if let Some(key) = caller.reservation_key {
+            // A reclaimed run must keep the suppression decision after the window expires.
+            incident_events::claim_reopen_effect_in(txn, org, id, key, ReopenEffect::TeamPage)
+                .await?;
+        }
+        return Ok(Reservation {
+            at: recent.timestamp,
+            transition: None,
+        });
+    }
+    let transition = caller
+        .reservation_key
+        .map_or_else(|| config::ider::generate_ulid(now), str::to_owned);
+    let intent = IncidentEvent {
+        timestamp: now,
+        seq: 0,
+        event_type: IncidentEventType::TeamPaged {
+            team_id: team.to_owned(),
+            actor: caller.actor.to_owned(),
+            transition_id: transition.clone(),
+        },
+    };
+    match caller.origin {
+        Some(origin) => {
+            incident_events::append_with_origin_in(txn, org, id, intent, origin).await?
+        }
+        None => incident_events::append_in(txn, org, id, intent).await?,
+    };
+    Ok(Reservation {
+        at: now,
+        transition: Some(transition),
+    })
+}
+
+fn reservation_for_key(events: &[IncidentEvent], team: &str, key: &str) -> Option<Reservation> {
+    let mut same_episode = true;
+    for event in events.iter().rev() {
+        if matches!(event.event_type, IncidentEventType::Reopened { .. }) {
+            same_episode = false;
+        }
+        if page_transition(event, team) == Some(key) {
+            return Some(Reservation {
+                at: event.timestamp,
+                transition: same_episode.then(|| key.to_owned()),
+            });
+        }
+    }
+    None
+}
+
+fn page_transition<'a>(event: &'a IncidentEvent, team: &str) -> Option<&'a str> {
+    match &event.event_type {
+        IncidentEventType::TeamPaged {
+            team_id,
+            transition_id,
+            ..
+        } if team_id == team => Some(transition_id),
+        _ => None,
+    }
+}
+
 async fn send(incident: &incident::Model, team: &str, transition: &str) -> Option<Response> {
+    match send_reserved(incident, team, transition).await {
+        Ok(page) => page,
+        Err(error) => {
+            log::warn!(
+                "[incidents] team page pending for {}/{}/{team}: {error:#}",
+                incident.org_id,
+                incident.id
+            );
+            None
+        }
+    }
+}
+
+async fn send_reserved(
+    incident: &incident::Model,
+    team: &str,
+    transition: &str,
+) -> anyhow::Result<Option<Response>> {
     let org = &incident.org_id;
     let id = &incident.id;
     let dimensions = serde_json::from_value(incident.group_values.clone()).unwrap_or_default();
     let priority = incident.severity.parse().unwrap_or(AlertPriority::P3);
     let title = incident.title.as_deref().unwrap_or(id);
-    let result = oncall_responses::with_team_page_intent(
+    oncall_responses::with_team_page_intent(
         org,
         id,
         incident.reopen_count,
         transition,
         page_team_for_incident(org, id, team, title, priority, &dimensions),
     )
-    .await;
-    match result {
-        Ok(page) => page,
-        Err(error) => {
-            log::warn!("[incidents] team page pending for {org}/{id}/{team}: {error:#}");
-            None
-        }
-    }
+    .await
 }
 
 #[cfg(test)]
@@ -469,6 +674,87 @@ pub(in crate::alerts::incidents) mod tests {
             return;
         }
         with_oncall_enabled(race_orders()).await;
+    }
+
+    #[tokio::test]
+    async fn system_page_resumes_a_committed_reservation_and_suppresses_a_second_key() {
+        if !initialize_meta_store().await {
+            return;
+        }
+        with_oncall_enabled(async {
+            let fixture = Fixture::new().await;
+            let org = &fixture.org;
+            let id = &fixture.incident;
+            let team = &fixture.first;
+            let key = "workflow-run:0";
+            let caller = PageCaller {
+                actor: "system",
+                may_page: true,
+                reservation_key: Some(key),
+                origin: None,
+            };
+            let (at, intent) = reserve(org, id, team, caller).await.unwrap();
+            assert!(intent.is_some());
+
+            let resumed = page_as_system(org, id, team, key).await.unwrap();
+            assert_eq!(resumed.paged_at, at);
+            assert!(resumed.response_id.is_some());
+            for key in [key, "another-workflow-run:0"] {
+                let replay = page_as_system(org, id, team, key).await.unwrap();
+                assert_eq!(replay.response_id, resumed.response_id);
+            }
+            let claims =
+                incident_events::completed_reopen_effects(org, id, "another-workflow-run:0")
+                    .await
+                    .unwrap();
+            assert!(claims.contains(&ReopenEffect::TeamPage));
+            assert_eq!(
+                oncall_responses::list_for_incident(org, id)
+                    .await
+                    .unwrap()
+                    .len(),
+                1
+            );
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn system_page_stops_if_the_incident_becomes_a_case_after_reservation() {
+        if !initialize_meta_store().await {
+            return;
+        }
+        with_oncall_enabled(async {
+            let fixture = Fixture::new().await;
+            let org = &fixture.org;
+            let id = &fixture.incident;
+            let team = &fixture.first;
+            let caller = PageCaller {
+                actor: "system",
+                may_page: true,
+                reservation_key: Some("workflow-run:0"),
+                origin: None,
+            };
+            let (_, intent) = reserve(org, id, team, caller).await.unwrap();
+            let intent = intent.unwrap();
+            alert_incidents::mark_security_case(org, id).await.unwrap();
+
+            let page = send_reserved(&intent.incident, team, &intent.transition)
+                .await
+                .unwrap();
+            assert!(page.is_none());
+            assert!(matches!(
+                page_as_system(org, id, team, "workflow-run:0").await,
+                Err(DeclareError::Forbidden)
+            ));
+            assert!(
+                oncall_responses::list_for_incident(org, id)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        })
+        .await;
     }
 
     #[tokio::test]

@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::incidents::AnalysisTriggerType;
+use crate::meta::oncall::rca_run::accuracy::RunGrade;
 
 /// Number of stages an analysis run reports progress through.
 pub const RCA_STAGE_COUNT: u8 = 7;
@@ -379,6 +380,8 @@ pub struct RcaRun {
     pub run_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_number: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grade: Option<RunGrade>,
     pub report_format: ReportFormat,
     pub subject_type: RunSubjectType,
     pub subject_id: String,
@@ -500,6 +503,7 @@ impl V1Report {
         RcaRun {
             run_id: self.run_id.clone(),
             run_number: None,
+            grade: None,
             report_format: ReportFormat::V1,
             subject_type: RunSubjectType::Incident,
             subject_id: incident_id.to_string(),
@@ -603,6 +607,10 @@ pub fn user_local_part(email: &str) -> &str {
 /// Whether `topology_context` still holds reports from before analysis runs existed.
 pub fn has_v1_reports(topology: &serde_json::Value) -> bool {
     v1_entries(topology).next().is_some()
+}
+
+pub fn v1_report_count(topology: &serde_json::Value) -> usize {
+    v1_entries(topology).count()
 }
 
 /// Pre-run reports, newest first; `completed_at` is the pre-first-run `AIAnalysisComplete` times.
