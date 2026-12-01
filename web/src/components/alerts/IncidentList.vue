@@ -22,8 +22,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       icon="notifications-active"
       :subtitle="showDayOne || v2 ? undefined : t('alerts.incidents.subtitle')"
       :header-class="showDayOne ? '[&_.app-page-header]:px-4!' : undefined"
+      :tabs-below="hasReviews"
     >
-      <template v-if="showDayOne || canDeclare" #actions>
+      <template v-if="!reviewsActive && (showDayOne || canDeclare)" #actions>
         <IncidentDayOneActions v-if="showDayOne" :key="orgIdForList" :is-admin="isSetupAdmin" />
         <DeclareIncidentAction
           v-if="canDeclare"
@@ -31,10 +32,42 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="incident-list-declare-btn"
         />
       </template>
-      <IncidentDayOne v-if="showDayOne" :key="orgIdForList" :is-admin="isSetupAdmin" />
+      <template v-if="hasReviews" #header-tabs>
+        <OTabs
+          :model-value="reviewsActive ? 'reviews' : 'incidents'"
+          :aria-label="t('alerts.incidents.review.list.tabs')"
+          @update:model-value="selectPageTab"
+        >
+          <OTab
+            id="incident-list-tab"
+            name="incidents"
+            :label="t('alerts.incidents.title')"
+            aria-controls="incident-list-panel"
+          />
+          <OTab
+            id="incident-reviews-tab"
+            name="reviews"
+            :label="t('alerts.incidents.review.list.tab')"
+            aria-controls="incident-reviews-panel"
+            data-test="incident-reviews-tab"
+          />
+        </OTabs>
+      </template>
+      <ReviewsTab v-if="reviewsActive" :key="`reviews-${orgIdForList}`" :org="orgIdForList" />
+      <IncidentDayOne
+        v-else-if="showDayOne"
+        :key="orgIdForList"
+        :is-admin="isSetupAdmin"
+        id="incident-list-panel"
+        :role="hasReviews ? 'tabpanel' : undefined"
+        :aria-labelledby="hasReviews ? 'incident-list-tab' : undefined"
+      />
       <component
         :is="tableComponent"
         v-else
+        id="incident-list-panel"
+        :role="hasReviews ? 'tabpanel' : undefined"
+        :aria-labelledby="hasReviews ? 'incident-list-tab' : undefined"
         v-bind="v2TableProps"
         ref="qTableRef"
         :data="visibleIncidents"
@@ -439,7 +472,11 @@ import { useOrgId } from "@/composables/query/useOrgId";
 import { fullConfigLoad } from "@/composables/useFullConfigLoad";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/vue-query";
 import { watchDebounced } from "@vueuse/core";
-import { incidentListQuery, updateIncidentStatusMutation } from "@/services/incidents.queries";
+import {
+  incidentListQuery,
+  reviewListQuery,
+  updateIncidentStatusMutation,
+} from "@/services/incidents.queries";
 import { incidentRefusalToast, incidentStatusToast } from "@/utils/alerts/ackState";
 import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert";
 import {
@@ -469,6 +506,8 @@ import IncidentDayOneActions from "@/components/incidents/IncidentDayOneActions.
 import { isLiveRca } from "@/utils/incidents/rcaCell";
 import { useListViewState } from "@/composables/useListViewState";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
+import OTab from "@/lib/navigation/Tabs/OTab.vue";
+import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
@@ -537,6 +576,9 @@ const URL_KEYS = [
   "ai_outcome",
 ] as const;
 const IncidentListV2 = defineAsyncComponent(() => import("./incidents/IncidentListV2.vue"));
+const ReviewsTab = defineAsyncComponent(
+  () => import("@/components/incidents/lists/ReviewsTab.vue"),
+);
 
 const DeclareIncidentAction = defineAsyncComponent(
   () => import("@/components/incidents/declare/DeclareIncidentAction.vue"),
@@ -549,6 +591,9 @@ export default defineComponent({
     IncidentDayOne,
     IncidentDayOneActions,
     OPageLayout,
+    OTab,
+    OTabs,
+    ReviewsTab,
     OEmptyState,
     OButton,
     ORefreshButton,
@@ -579,6 +624,19 @@ export default defineComponent({
     const qTableRef: any = ref(null);
     const orgIdForList = useOrgId();
     const v2 = computed(() => store.state.zoConfig?.incidents_v2_enabled === true);
+    const reviewPresence = useQuery(() => ({
+      ...reviewListQuery(orgIdForList.value, { limit: 1 }),
+      enabled: v2.value && !!orgIdForList.value,
+    }));
+    const hasReviews = computed(() => v2.value && !!reviewPresence.data.value?.reviews.length);
+    const reviewsActive = computed(() => hasReviews.value && route.query.incidentTab === "reviews");
+    function selectPageTab(tab: unknown) {
+      if (!hasReviews.value || (tab !== "incidents" && tab !== "reviews")) return;
+      const query = { ...route.query };
+      if (tab === "reviews") query.incidentTab = "reviews";
+      else delete query.incidentTab;
+      void router.push({ query });
+    }
     const tableComponent = computed(() => (v2.value ? IncidentListV2 : OTable));
     const refreshSlot = computed(() => (v2.value ? "toolbar-before-columns" : "toolbar-trailing"));
     const myTeams = useQuery(() => ({
@@ -829,7 +887,7 @@ export default defineComponent({
       const params = listParams.value;
       return {
         ...incidentListQuery(orgIdForList.value, params),
-        enabled: !!orgIdForList.value,
+        enabled: !!orgIdForList.value && !reviewsActive.value,
         // Rows are frozen below, so a deep reactive result would hand out proxies of frozen rows.
         shallow: true,
         placeholderData: (
@@ -1505,7 +1563,11 @@ export default defineComponent({
     });
 
     const refreshIncidents = async () => {
-      if ((await incidentsList.refetch()).isError) return;
+      const [page] = await Promise.all([
+        incidentsList.refetch(),
+        v2.value ? reviewPresence.refetch() : undefined,
+      ]);
+      if (page.isError) return;
       toast({
         variant: "success",
         message: t("toastMessages.alerts.incidentsRefreshed"),
@@ -1517,13 +1579,16 @@ export default defineComponent({
       {
         id: "alertIncidentsRefresh",
         handler: () => {
-          if (!isInputFocused()) refreshIncidents();
+          if (!reviewsActive.value && !isInputFocused()) refreshIncidents();
         },
       },
     ]);
 
     return {
       v2,
+      hasReviews,
+      reviewsActive,
+      selectPageTab,
       tableComponent,
       refreshSlot,
       v2TableProps,

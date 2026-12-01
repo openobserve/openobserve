@@ -15,6 +15,7 @@
 
 import { orgKey } from "@/composables/query/keys";
 import type { IncidentListParams } from "./incidents";
+import type { ReviewListParams } from "@/ts/interfaces/incidentReview";
 
 /**
  * Keys only, dependency-free apart from `orgKey`, so a write in another domain
@@ -28,6 +29,11 @@ export const incidentKeys = {
   list: (org: string, status: string, limit: number, offset: number) =>
     orgKey(org, "incidents", "list", { status, limit, offset }),
   page: (org: string, params: IncidentListParams) => orgKey(org, "incidents", "page", params),
+  review: (org: string, id: string) => orgKey(org, "incidents", "review", id),
+  reviewLists: (org: string) => orgKey(org, "incidents", "reviews"),
+  reviewList: (org: string, params: ReviewListParams) =>
+    orgKey(org, "incidents", "reviews", params),
+  actionItems: (org: string, id: string) => orgKey(org, "incidents", "action-items", id),
   detail: (org: string, id: string) => orgKey(org, "incidents", "detail", id),
   events: (org: string, id: string, incremental = false) =>
     incremental

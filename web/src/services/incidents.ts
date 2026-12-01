@@ -17,6 +17,21 @@ import { isAxiosError } from "axios";
 import http, { attemptTokenRefresh } from "./http";
 import store from "@/stores";
 import analytics from "./product_analytics";
+import type {
+  AcceptActionItem,
+  ActionItem,
+  ApproveReview,
+  CreateActionItem,
+  LinkTracker,
+  PatchActionItem,
+  PutReview,
+  Review,
+  ReviewDelivery,
+  ReviewFormat,
+  ReviewListParams,
+  ReviewPage,
+  ReviewVariant,
+} from "@/ts/interfaces/incidentReview";
 import type { ResolutionCause } from "@/ts/interfaces/oncall";
 import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert";
 import type { TranslateFn } from "@/types/i18n";
@@ -1410,7 +1425,53 @@ export function incidentRequestError(error: unknown) {
 const incidentPath = (org: string, id: string) =>
   `/api/v2/${org}/alerts/incidents/${encodeURIComponent(id)}`;
 
+const reviewPath = (org: string, id: string) => `${incidentPath(org, id)}/review`;
+const actionItemPath = (org: string, id: string) =>
+  `/api/v2/${org}/alerts/incidents/action_items/${encodeURIComponent(id)}`;
+
+const exportReviewUrl = (org: string, id: string, variant: ReviewVariant, format: ReviewFormat) =>
+  `${reviewPath(org, id)}/export?${new URLSearchParams({ variant, format })}`;
+
 const incidents = {
+  getReview: (org: string, id: string, signal?: AbortSignal) =>
+    http().get<Review>(reviewPath(org, id), { signal, skipAccessToast: true }),
+  putReview: (org: string, id: string, body: PutReview) =>
+    http().put<Review>(reviewPath(org, id), body),
+  redraftReview: (org: string, id: string, sections?: string[]) =>
+    http().post<Review>(`${reviewPath(org, id)}/draft`, { sections }),
+  submitReview: (org: string, id: string, recipients: string[]) =>
+    http().post<Review>(`${reviewPath(org, id)}/submit`, { recipients }),
+  approveReview: (org: string, id: string, body: ApproveReview) =>
+    http().post<Review>(`${reviewPath(org, id)}/approve`, body),
+  skipReview: (org: string, id: string, reason: string) =>
+    http().post<Review>(`${reviewPath(org, id)}/skip`, { reason }),
+  retryDelivery: (org: string, id: string, key: string) =>
+    http().post<ReviewDelivery>(
+      `${reviewPath(org, id)}/deliveries/${encodeURIComponent(key)}/retry`,
+    ),
+  exportReviewUrl,
+  exportReview: (org: string, id: string, variant: ReviewVariant, format: ReviewFormat) =>
+    http().get<Blob>(exportReviewUrl(org, id, variant, format), { responseType: "blob" }),
+  listReviews: (org: string, params: ReviewListParams, signal?: AbortSignal) =>
+    http().get<ReviewPage>(`/api/v2/${org}/alerts/incidents/reviews`, {
+      params,
+      signal,
+      skipAccessToast: true,
+    }),
+  listIncidentActionItems: (org: string, id: string, signal?: AbortSignal) =>
+    http().get<ActionItem[]>(`${incidentPath(org, id)}/action_items`, { signal }),
+  createActionItem: (org: string, id: string, body: CreateActionItem) =>
+    http().post<ActionItem>(`${incidentPath(org, id)}/action_items`, body),
+  acceptActionItem: (org: string, itemId: string, body: AcceptActionItem) =>
+    http().post<ActionItem>(`${actionItemPath(org, itemId)}/accept`, body),
+  patchActionItem: (org: string, itemId: string, body: PatchActionItem) =>
+    http().patch<ActionItem>(actionItemPath(org, itemId), body),
+  deleteActionItem: (org: string, itemId: string, expectedUpdatedAt?: number) =>
+    http().delete<{ deleted: boolean }>(actionItemPath(org, itemId), {
+      params: { expected_updated_at: expectedUpdatedAt },
+    }),
+  linkTracker: (org: string, itemId: string, body: LinkTracker) =>
+    http().post<ActionItem>(`${actionItemPath(org, itemId)}/tracker`, body),
   /**
    * List incidents with optional filtering and pagination
    */

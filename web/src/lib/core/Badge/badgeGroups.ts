@@ -438,6 +438,46 @@ export const BADGE_GROUPS = {
     },
   },
 
+  incidentReviewState: {
+    mode: "icon",
+    shape: "rounded",
+    values: {
+      draft: { variant: "default-soft", labelKey: "alerts.incidents.review.state.draft" },
+      inreview: { variant: "blue-soft", labelKey: "alerts.incidents.review.state.in_review" },
+      published: {
+        variant: "success-soft",
+        icon: "check",
+        labelKey: "alerts.incidents.review.state.published",
+      },
+      skipped: { variant: "default-soft", labelKey: "alerts.incidents.review.state.skipped" },
+    },
+  },
+
+  incidentActionItemState: {
+    mode: "icon",
+    shape: "rounded",
+    values: {
+      proposed: {
+        variant: "default-soft",
+        labelKey: "alerts.incidents.review.actions.states.proposed",
+      },
+      open: { variant: "default-soft", labelKey: "alerts.incidents.review.actions.states.open" },
+      inprogress: {
+        variant: "blue-soft",
+        labelKey: "alerts.incidents.review.actions.states.in_progress",
+      },
+      done: {
+        variant: "success-soft",
+        icon: "check",
+        labelKey: "alerts.incidents.review.actions.states.done",
+      },
+      wontdo: {
+        variant: "default-soft",
+        labelKey: "alerts.incidents.review.actions.states.wont_do",
+      },
+    },
+  },
+
   incidentPriority: {
     mode: "plain",
     shape: "rounded",

@@ -18,6 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <OPageLayout bleed data-test="incident-v2-page">
     <template #header>
       <a
+        v-if="!reviewing"
         href="#incident-next-action"
         class="sr-only focus:not-sr-only focus:absolute focus:z-10"
         @click.prevent="nextAction?.focus()"
@@ -28,6 +29,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         ref="pageHeader"
         :incident="incident"
         :view="activeView"
+        :show-review="v2"
+        :review-state="reviewStatus.data.value?.state"
         :phone="phone"
         :ownership-notice="ownershipNotice"
         :offer-take-over="offerTakeOver"
@@ -63,6 +66,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @take-ownership="takeOwnership?.takeOwnership()"
         @respond="respond"
         @investigate="setIncidentView(router, 'investigate')"
+        @review="setIncidentView(router, 'review')"
         @show-all="expandAll"
         @show-findings="showFindings"
         @reset-view="resetView"
@@ -140,12 +144,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div
         class="flex min-h-0 flex-1 flex-col max-md:overflow-y-auto"
         :class="{
-          'overflow-y-auto': phone || !investigateHasRun,
-          'max-incident-wide:pe-73': !!state.ev && !phone && !investigateHasRun,
+          'overflow-y-auto': reviewing || phone || !investigateHasRun,
+          'max-incident-wide:pe-73': !reviewing && !!state.ev && !phone && !investigateHasRun,
         }"
       >
         <IncidentPhoneSummary
-          v-if="phone && incident"
+          v-if="phone && incident && !reviewing"
           :incident="incident"
           :now="now"
           :timezone="timezone"
@@ -222,6 +226,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ t("alerts.incidents.v2.retry") }}
           </OButton>
         </div>
+        <ReviewView
+          v-if="reviewing && incident"
+          :org="org"
+          :incident="incident"
+          :timezone="timezone"
+          :viewer="viewer.id"
+          :admin="admin"
+          :section="state.section"
+          :brief="brief.data.value"
+          :events="events.data.value"
+          :name-of="nameOf"
+        />
         <IncidentInvestigateView
           v-if="investigating && incident"
           :org="org"
@@ -239,7 +255,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @inspect="inspectEvidence"
         />
         <div
-          v-if="!investigateHasRun"
+          v-if="!reviewing && !investigateHasRun"
           id="incident-respond"
           ref="main"
           :role="investigating ? undefined : 'tabpanel'"
@@ -641,7 +657,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
       </div>
       <EvidenceInspector
-        v-if="state.ev && incident"
+        v-if="!reviewing && state.ev && incident"
         :key="JSON.stringify([org, id, inspectorRunId, state.ev])"
         :entry="inspectedEvidence"
         :unverified="inspectedUnverified"
@@ -748,6 +764,7 @@ import {
   incidentEventsQuery,
   incidentQuery,
   incidentRecoveryChecksQuery,
+  incidentReviewQuery,
   updateIncidentMutation,
 } from "@/services/incidents.queries";
 import { responsesForIncidentQuery, responsesProgressQuery } from "@/services/oncall.queries";
@@ -840,8 +857,15 @@ const id = computed(() => String(route.params.id ?? ""));
 const ready = computed(() => Boolean(org.value && id.value));
 const timezone = computed(() => incidentZone(store.state.timezone));
 const state = computed(() => parseIncidentUrl(route.query));
-const activeView = computed(() => (state.value.view === "investigate" ? "investigate" : "respond"));
+const v2 = computed(() => store.state.zoConfig?.incidents_v2_enabled === true);
+const defaultReview = ref(false);
+const activeView = computed(() => {
+  if (state.value.view === "investigate") return "investigate";
+  if (!v2.value || route.query.view === "respond") return "respond";
+  return state.value.view === "review" || defaultReview.value ? "review" : "respond";
+});
 const investigating = computed(() => activeView.value === "investigate");
+const reviewing = computed(() => activeView.value === "review");
 const back = computed(() => incidentListLocation(route.query, org.value));
 const now = useTimestamp({ interval: 1_000 });
 const nextAction = ref<HTMLElement | null>(null);
@@ -853,6 +877,7 @@ const NextActionCard = defineAsyncComponent(() => import("./respond/NextActionCa
 const IncidentInvestigateView = defineAsyncComponent(
   () => import("./investigate/IncidentInvestigateView.vue"),
 );
+const ReviewView = defineAsyncComponent(() => import("./review/ReviewView.vue"));
 const EvidenceInspector = defineAsyncComponent(() => import("./investigate/EvidenceInspector.vue"));
 const RecoveryCard = defineAsyncComponent(() => import("./respond/RecoveryCard.vue"));
 const RecordFixDialog = defineAsyncComponent(() => import("./respond/RecordFixDialog.vue"));
@@ -895,12 +920,50 @@ const incident = computed(() =>
   incidentArchiveError(detail.error.value).status === 404 ? undefined : detail.data.value,
 );
 const archived = computed(() => incident.value?.archived_at !== undefined);
+const reviewStatus = useQuery(() => ({
+  ...incidentReviewQuery(org.value, id.value),
+  enabled: v2.value && ready.value && (incident.value?.phase === "resolved" || reviewing.value),
+}));
+const openReviewByDefault = ref<boolean>();
+watch(
+  incident,
+  (value) => {
+    if (value && openReviewByDefault.value === undefined) {
+      openReviewByDefault.value =
+        value.phase === "resolved" &&
+        !["respond", "investigate", "review"].some((view) => view === route.query.view);
+    }
+  },
+  { immediate: true },
+);
+watch(
+  [openReviewByDefault, reviewStatus.isSuccess],
+  ([eligible, loaded]) => {
+    if (eligible && loaded) {
+      const review = reviewStatus.data.value;
+      defaultReview.value =
+        !!review?.required && (review.state === "draft" || review.state === "in_review");
+      openReviewByDefault.value = false;
+    }
+  },
+  { immediate: true },
+);
+watch(
+  () => route.query.view,
+  () => {
+    if (openReviewByDefault.value === true) openReviewByDefault.value = false;
+  },
+);
 const ownershipPrimary = computed(() =>
   Boolean(!archived.value && incident.value && needsOwnership(incident.value)),
 );
 const showPhoneBar = computed(
   () =>
-    phone.value && ownershipPrimary.value && !incident.value?.assigned_to && !offerTakeOver.value,
+    phone.value &&
+    !reviewing.value &&
+    ownershipPrimary.value &&
+    !incident.value?.assigned_to &&
+    !offerTakeOver.value,
 );
 const recordOwnershipTarget = computed(() => {
   if (!ownershipPrimary.value) return;
@@ -1129,7 +1192,9 @@ const retry = () => {
   if (responses.isError.value) void responses.refetch();
 };
 const respond = () => {
-  if (state.value.view !== "respond") void setIncidentView(router, "respond");
+  if (activeView.value !== "respond" || state.value.view !== "respond") {
+    void setIncidentView(router, "respond");
+  }
 };
 
 const declared = computed(() => events.data.value?.find((event) => event.type === "Declared"));
@@ -1139,6 +1204,7 @@ const isDeclared = computed(
 const { nameOf } = useOrgUserNames(() =>
   Boolean(
     declared.value ||
+    reviewing.value ||
     incident.value?.archived_by ||
     incident.value?.fix_attempt_id ||
     events.data.value?.some((event) => ["FixClaimed", "Archived", "Restored"].includes(event.type)),

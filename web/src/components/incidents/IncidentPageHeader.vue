@@ -354,8 +354,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           aria-controls="incident-investigate"
           class="h-8.5! px-2.5! font-medium! max-[47.5rem]:h-11!"
         />
+        <OTab
+          v-if="showReview"
+          id="incident-review-tab"
+          name="review"
+          aria-controls="incident-review"
+          class="h-8.5! px-2.5! font-medium! max-[47.5rem]:h-11!"
+        >
+          <span class="flex items-center gap-1.5">
+            {{ t("alerts.incidents.review.tab") }}
+            <OTag v-if="reviewState" type="incidentReviewState" :value="reviewState" size="xs" />
+          </span>
+        </OTab>
       </OTabs>
-      <div class="flex min-w-0 items-center gap-1" data-test="incident-findings">
+      <div
+        v-if="view !== 'review'"
+        class="flex min-w-0 items-center gap-1"
+        data-test="incident-findings"
+      >
         <template v-if="pendingCount">
           <span class="text-text-secondary text-xs">{{ findingsText }}</span>
           <OButton variant="link" size="xs" @click="emit('show-findings', $event.detail === 0)">
@@ -432,11 +448,15 @@ import type {
   RespondStatusLine,
 } from "@/utils/incidents/respondRules.types";
 import DuplicateChip from "./header/DuplicateChip.vue";
+import type { IncidentView } from "./incidentPageState";
+import type { ReviewState } from "@/ts/interfaces/incidentReview";
 import { formatIncidentElapsed } from "./useIncidentPoll";
 
 const props = defineProps<{
   incident?: Incident;
-  view?: "respond" | "investigate";
+  view?: IncidentView;
+  showReview?: boolean;
+  reviewState?: ReviewState;
   now: number;
   timezone: string;
   back: RouteLocationRaw;
@@ -470,6 +490,7 @@ const emit = defineEmits<{
   retry: [];
   respond: [];
   investigate: [];
+  review: [];
   "show-all": [];
   "show-findings": [keyboard: boolean];
   "reset-view": [];
@@ -484,6 +505,7 @@ const { t } = useI18nTyped();
 function selectView(view: unknown) {
   if (view === "investigate") emit("investigate");
   if (view === "respond") emit("respond");
+  if (view === "review" && props.showReview) emit("review");
 }
 const tabletWidth = useMediaQuery("(max-width: 68.75rem)");
 const ownerBelow = computed(() => !props.phone && tabletWidth.value);
