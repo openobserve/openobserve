@@ -515,6 +515,15 @@ impl PlanRevision {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovedVia {
+    #[default]
+    Web,
+    SlackIncident,
+    SlackApprovals,
+}
+
 /// The approval and the agent's check of one plan, as the run held them before a replan.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct PlanAttempt {
@@ -524,6 +533,8 @@ pub struct PlanAttempt {
     pub approved_by: Option<String>,
     #[serde(default)]
     pub approved_at_us: Option<i64>,
+    #[serde(default)]
+    pub approved_via: ApprovedVia,
     /// The state the run left, such as `worked`.
     pub state: String,
     #[serde(default)]

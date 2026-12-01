@@ -14,6 +14,9 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #[cfg(feature = "enterprise")]
+use std::collections::BTreeSet;
+
+#[cfg(feature = "enterprise")]
 use config::meta::{alerts::incidents::ActivitySnapshot, autoresolve::RunState};
 use config::meta::{
     alerts::{
@@ -49,18 +52,17 @@ pub(super) async fn send(
     let Some(first) = activities.first() else {
         return Ok(());
     };
-    let ids = if activities
-        .iter()
-        .any(|activity| affects_verdict(&activity.kind))
-    {
+    let ids = if activities.iter().any(affects_verdict_for_activity) {
         autoresolve_runs::verdict_run_ids(db, org, &first.incident_id).await?
     } else {
         Vec::new()
     };
     #[cfg(feature = "enterprise")]
     let seams = Seams::with_db(db);
+    #[cfg(feature = "enterprise")]
+    let mut mirrors = BTreeSet::new();
     for activity in activities {
-        if affects_verdict(&activity.kind) {
+        if affects_verdict_for_activity(activity) {
             for id in &ids {
                 let txn = db.begin().await?;
                 apply(&txn, id, activity).await?;
@@ -74,11 +76,16 @@ pub(super) async fn send(
             {
                 if let Some((run, to)) = stop_run(db, activity).await? {
                     cancel_if_same_turn(db, &run).await?;
-                    if kind == ActivityKind::ReclassifiedCase.as_str() {
-                        chat::redact(&run).await;
-                    } else if let Some(to) = to {
+                    if kind == ActivityKind::Resolved.as_str()
+                        && let Some(to) = to
+                    {
                         after_transition(&run.org, &run.id, to).await;
                     }
+                }
+                if kind == ActivityKind::ReclassifiedCase.as_str() {
+                    redact_case(db, activity).await?;
+                } else if let Some(run_id) = current_run_id(db, activity).await? {
+                    mirrors.insert(run_id);
                 }
             }
             kind if kind == ActivityKind::RecoveryRelapsed.as_str()
@@ -90,11 +97,72 @@ pub(super) async fn send(
                 && activity.detail.as_deref() == Some(activity.incident_id.as_str()) =>
             {
                 cancel_merged_turn(db, activity).await?;
+                if let Some(run_id) = current_run_id(db, activity).await? {
+                    mirrors.insert(run_id);
+                }
             }
             _ => {}
         }
+        #[cfg(feature = "enterprise")]
+        if let Some(run_id) = card_refresh_run(activity) {
+            mirrors.insert(run_id.to_owned());
+        }
+    }
+    #[cfg(feature = "enterprise")]
+    for run_id in mirrors {
+        chat::sync(db, org, &first.incident_id, &run_id).await?;
     }
     Ok(())
+}
+
+#[cfg(feature = "enterprise")]
+async fn redact_case(db: &DatabaseConnection, activity: &Activity) -> anyhow::Result<()> {
+    if !alert_incidents::get_with(db, &activity.org_id, &activity.incident_id)
+        .await?
+        .is_some_and(|row| row.security_case)
+    {
+        return Ok(());
+    }
+    let runs =
+        autoresolve_runs::list_for_incident(db, &activity.org_id, &activity.incident_id).await?;
+    for run in runs {
+        chat::redact(db, &run).await?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "enterprise")]
+async fn current_run_id(
+    db: &DatabaseConnection,
+    activity: &Activity,
+) -> anyhow::Result<Option<String>> {
+    Ok(
+        autoresolve_runs::current_for_incident_with(db, &activity.org_id, &activity.incident_id)
+            .await?
+            .map(|run| run.id),
+    )
+}
+
+#[cfg(feature = "enterprise")]
+fn card_refresh_run(activity: &Activity) -> Option<&str> {
+    let detail = activity.detail.as_deref()?;
+    if ActivityKind::is_autoresolve(&activity.kind) {
+        return Some(detail);
+    }
+    if activity.kind == ActivityKind::RecoveryChanged.as_str() {
+        return detail.strip_prefix(chat::REFRESH_PREFIX);
+    }
+    None
+}
+
+fn affects_verdict_for_activity(activity: &Activity) -> bool {
+    #[cfg(feature = "enterprise")]
+    if activity.kind == ActivityKind::RecoveryChanged.as_str()
+        && card_refresh_run(activity).is_some()
+    {
+        return false;
+    }
+    affects_verdict(&activity.kind)
 }
 
 #[cfg(feature = "enterprise")]

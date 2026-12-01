@@ -25,7 +25,9 @@ use std::{
 };
 
 use axum::http::Method;
-use config::utils::delegation::{RunTurn, SCOPE_AUTORESOLVE, SCOPE_SLACK_ACTION, SCOPE_TEAMS_ACTION};
+use config::utils::delegation::{
+    RunTurn, SCOPE_AUTORESOLVE, SCOPE_SLACK_ACTION, SCOPE_TEAMS_ACTION,
+};
 #[cfg(any(feature = "enterprise", test))]
 use config::{
     meta::{

@@ -17,6 +17,7 @@
 //! state change goes through.
 
 pub mod approve;
+#[cfg(feature = "enterprise")]
 pub(crate) mod chat;
 pub mod consume;
 pub mod corrections;
@@ -418,10 +419,14 @@ pub(crate) async fn transition_with(
     };
     if moved
         && incidents_v2_enabled()
-        && (to == RunState::Proceeding || reason.is_some())
         && let Some(run) = autoresolve_runs::get_with(txn, org, run_id).await?
     {
-        incident_effects_in(txn, &run, to, reason, at).await?;
+        if to == RunState::Proceeding || reason.is_some() {
+            incident_effects_in(txn, &run, to, reason, at).await?;
+        } else {
+            #[cfg(feature = "enterprise")]
+            chat::queue_refresh(txn, &run).await?;
+        }
     }
     Ok(moved)
 }
@@ -438,6 +443,8 @@ pub(crate) async fn after_transition(org: &str, run_id: &str, to: RunState) {
 /// Redraws the run wherever it is shown outside the run page: its Slack card, if it has one.
 pub(crate) async fn notify_run_changed(org: &str, run_id: &str, to: RunState) {
     slack::run_changed(org, run_id, to).await;
+    #[cfg(feature = "enterprise")]
+    chat::nudge_refresh(org, run_id).await;
 }
 
 /// Inserts the run; `None` when its idempotency key started one or its AutoResolve has a live run,

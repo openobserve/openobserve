@@ -451,6 +451,18 @@ pub async fn current_for_incident_with(
         .await?)
 }
 
+pub async fn list_for_incident(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    incident_id: &str,
+) -> Result<Vec<Model>, Error> {
+    Ok(Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::IncidentId.eq(incident_id))
+        .all(conn)
+        .await?)
+}
+
 /// The autoresolve's run that has not ended, one waiting for approval included, if any.
 pub async fn live_for_autoresolve(org: &str, autoresolve_id: &str) -> Result<Option<Model>, Error> {
     live_for_autoresolve_with(get_orm_client_rw().await, org, autoresolve_id).await
@@ -709,14 +721,73 @@ pub async fn set_attempt_in(
 
 /// Records where the run's Slack card is; a second post never replaces the first.
 pub async fn set_slack_ref(org: &str, id: &str, slack_ref: &str) -> Result<bool, Error> {
+    set_slack_ref_with(get_orm_client_rw().await, org, id, slack_ref).await
+}
+
+pub async fn set_slack_ref_with(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    id: &str,
+    slack_ref: &str,
+) -> Result<bool, Error> {
     let res = Entity::update_many()
         .col_expr(Column::SlackRef, Expr::value(slack_ref))
         .filter(Column::Org.eq(org))
         .filter(Column::Id.eq(id))
         .filter(Column::SlackRef.is_null())
-        .exec(get_orm_client_rw().await)
+        .exec(conn)
         .await?;
     Ok(res.rows_affected == 1)
+}
+
+pub async fn set_incident_slack_ref(
+    org: &str,
+    id: &str,
+    slack_ref: &str,
+    revision: i32,
+) -> Result<bool, Error> {
+    set_incident_slack_ref_with(get_orm_client_rw().await, org, id, slack_ref, revision).await
+}
+
+pub async fn set_incident_slack_ref_with(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    id: &str,
+    slack_ref: &str,
+    revision: i32,
+) -> Result<bool, Error> {
+    let result = Entity::update_many()
+        .col_expr(
+            Column::IncidentSlackRef,
+            Expr::value(checked_incident_slack_ref(slack_ref)?),
+        )
+        .filter(Column::Org.eq(org))
+        .filter(Column::Id.eq(id))
+        .filter(Column::Revision.eq(revision))
+        .filter(Column::IncidentSlackRef.is_null())
+        .exec(conn)
+        .await?;
+    Ok(result.rows_affected == 1)
+}
+
+pub async fn update_incident_slack_ref_with(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    id: &str,
+    expected: &str,
+    slack_ref: &str,
+) -> Result<bool, Error> {
+    let result = Entity::update_many()
+        .col_expr(
+            Column::IncidentSlackRef,
+            Expr::value(checked_incident_slack_ref(slack_ref)?),
+        )
+        .filter(Column::Org.eq(org))
+        .filter(Column::Id.eq(id))
+        .filter(Column::IncidentSlackRef.eq(expected))
+        .exec(conn)
+        .await?;
+    Ok(result.rows_affected == 1)
 }
 
 /// Sets or clears `error` only while the run is in one of `states`; no other column moves.
@@ -854,6 +925,15 @@ pub(super) fn unique_violation(e: sea_orm::DbErr) -> Error {
         Some(SqlErr::UniqueConstraintViolation(_)) => Error::DbError(DbError::UniqueViolation),
         _ => e.into(),
     }
+}
+
+fn checked_incident_slack_ref(slack_ref: &str) -> Result<&str, Error> {
+    if slack_ref.len() > 256 {
+        return Err(Error::Message(
+            "Incident Slack reference exceeds 256 bytes".into(),
+        ));
+    }
+    Ok(slack_ref)
 }
 
 async fn lifecycle_execution_end(
@@ -1013,6 +1093,63 @@ mod tests {
             .await
             .unwrap()
         );
+    }
+
+    #[tokio::test]
+    async fn incident_slack_ref_requires_the_current_revision_and_an_empty_slot() {
+        for (backend, db, schema) in backends().await {
+            insert_with(&db, new_run("run")).await.unwrap();
+            assert!(
+                !set_incident_slack_ref_with(&db, "acme", "run", "stale", 0)
+                    .await
+                    .unwrap(),
+                "{backend}"
+            );
+            assert!(
+                !set_incident_slack_ref_with(&db, "other", "run", "outside org", 1)
+                    .await
+                    .unwrap(),
+                "{backend}"
+            );
+            assert!(
+                set_incident_slack_ref_with(&db, "acme", "run", &"x".repeat(257), 1)
+                    .await
+                    .is_err(),
+                "{backend}"
+            );
+            assert!(
+                set_incident_slack_ref_with(&db, "acme", "run", "first", 1)
+                    .await
+                    .unwrap(),
+                "{backend}"
+            );
+            assert!(
+                !set_incident_slack_ref_with(&db, "acme", "run", "second", 1)
+                    .await
+                    .unwrap(),
+                "{backend}"
+            );
+            assert!(
+                !update_incident_slack_ref_with(&db, "acme", "run", "stale", "changed")
+                    .await
+                    .unwrap(),
+                "{backend}"
+            );
+            assert!(
+                update_incident_slack_ref_with(&db, "acme", "run", "first", "edited")
+                    .await
+                    .unwrap(),
+                "{backend}"
+            );
+            let run = get_with(&db, "acme", "run").await.unwrap().unwrap();
+            assert_eq!(
+                run.incident_slack_ref.as_deref(),
+                Some("edited"),
+                "{backend}"
+            );
+            assert!(run.slack_ref.is_none(), "{backend}");
+            drop_schema(schema).await;
+        }
     }
 
     #[tokio::test]
