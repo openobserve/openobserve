@@ -3043,6 +3043,19 @@ async fn process_destination_node(
             return Ok(0);
         }
         Module::Pipeline { endpoint } => {
+            // Headers go out raw here; resolving would skip the use, pin and transport checks.
+            if endpoint.uses_store_refs() {
+                return drain_destination_node_with_error(
+                    &metadata,
+                    &mut channels,
+                    node,
+                    format!(
+                        "secret_error:ref_not_allowed_in_field: destination {} uses store references, which workflows cannot send",
+                        destination.destination_id
+                    ),
+                )
+                .await;
+            }
             if let Err(e) =
                 common::utils::ssrf_guard::SsrfGuard::validate_destination_url_with_config_async(
                     &endpoint.url,
@@ -5449,6 +5462,72 @@ mod tests {
                     messages.is_empty(),
                     "an allowlisted destination must be sent, got {messages:?}"
                 );
+            },
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_a_destination_with_a_store_reference_is_refused_not_sent() {
+        crate::ssrf_test_support::isolated(
+            concat!(
+                module_path!(),
+                "::test_a_destination_with_a_store_reference_is_refused_not_sent"
+            ),
+            &[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("O2_SECRET_STORE_REFS_ENABLED", "true"),
+            ],
+            || async {
+                let base = crate::ssrf_test_support::secret_server().await;
+                let name = "store-ref";
+                common::infra::config::DESTINATIONS.insert(
+                    format!("org-1/{name}"),
+                    config::meta::destinations::Destination {
+                        id: None,
+                        org_id: "org-1".to_string(),
+                        name: name.to_string(),
+                        module: config::meta::destinations::Module::Pipeline {
+                            endpoint: config::meta::destinations::Endpoint {
+                                url: format!("{base}/ok"),
+                                headers: Some(
+                                    [("Authorization".into(), "{{secrets.TOKEN}}".into())].into(),
+                                ),
+                                ..Default::default()
+                            },
+                        },
+                    },
+                );
+                let workflow = destination_workflow(name);
+                let executable = ExecutablePipeline::new_from_workflow(&workflow)
+                    .await
+                    .expect("workflow must build");
+
+                let result = executable
+                    .process_workflow(
+                        "org-1",
+                        vec![json::json!({"severity": "high"})],
+                        None,
+                        WorkflowRunOptions {
+                            suppress_destinations: false,
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .expect("run must complete");
+
+                let messages: Vec<String> = result
+                    .errors
+                    .get("d1")
+                    .map(|e| e.errors.iter().map(|(m, _)| m.clone()).collect())
+                    .unwrap_or_default();
+                assert!(
+                    messages
+                        .iter()
+                        .any(|m| m.starts_with("secret_error:ref_not_allowed_in_field")),
+                    "a store reference must refuse the send, got {messages:?}"
+                );
+                assert!(!result.outputs.contains_key("d1"));
             },
         );
     }

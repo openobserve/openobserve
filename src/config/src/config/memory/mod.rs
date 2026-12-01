@@ -42,11 +42,12 @@ pub enum MemoryConsumer {
     IndexResultCache,
     StreamingAggsCache,
     MemoryQueue,
+    SecretStoreCache,
 }
 
 impl MemoryConsumer {
     /// In declaration order, so `consumer as usize` indexes it.
-    pub const ALL: [MemoryConsumer; 12] = [
+    pub const ALL: [MemoryConsumer; 13] = [
         MemoryConsumer::MemTable,
         MemoryConsumer::DataFusionPool,
         MemoryConsumer::FileMemoryCache,
@@ -59,6 +60,7 @@ impl MemoryConsumer {
         MemoryConsumer::IndexResultCache,
         MemoryConsumer::StreamingAggsCache,
         MemoryConsumer::MemoryQueue,
+        MemoryConsumer::SecretStoreCache,
     ];
 
     pub fn spec(self) -> ConsumerSpec {
@@ -146,6 +148,12 @@ impl MemoryConsumer {
                 ratio_env: "ZO_MEMORY_RATIO_MEMORY_QUEUE",
                 ..spec
             },
+            MemoryConsumer::SecretStoreCache => ConsumerSpec {
+                name: "secret_store_cache",
+                enabled_on: EnabledOn::SecretResolver,
+                ratio_env: "ZO_MEMORY_RATIO_SECRET_STORE_CACHE",
+                ..spec
+            },
         }
     }
 
@@ -198,6 +206,8 @@ pub enum EnabledOn {
     FileMemoryCacheSwitch,
     /// `ZO_QUEUE_STORE=memory`, which only local mode allows.
     MemoryQueueSwitch,
+    /// Alert, pipeline and API paths resolve secrets on every role but a compactor-only node.
+    SecretResolver,
 }
 
 impl EnabledOn {
@@ -213,6 +223,7 @@ impl EnabledOn {
                 switches.file_cache && (roles.querier || roles.scheduler)
             }
             EnabledOn::MemoryQueueSwitch => switches.memory_queue,
+            EnabledOn::SecretResolver => !roles.compactor_only,
         }
     }
 }
@@ -290,7 +301,7 @@ pub struct BudgetInputs {
     pub switches: Switches,
     pub merge_threads: usize,
     pub pool_unbounded: bool,
-    pub settings: [ConsumerSetting; 12],
+    pub settings: [ConsumerSetting; 13],
 }
 
 /// The quota of every consumer on this node, split from one budget by ratio.
@@ -762,14 +773,16 @@ mod tests {
         let budget = 16 * GB as u128 * 80 / 100;
         let share = |ratio: u128, sum: u128| (budget * ratio / sum) as usize;
         let querier = allocate(&inputs("querier", 16 * GB)).unwrap();
-        assert_eq!(quota(&querier, DataFusionPool), share(80, 103));
-        assert_eq!(quota(&querier, LabelCache), share(5, 103));
-        assert_eq!(quota(&querier, BloomFooterCache), share(1, 103));
+        assert_eq!(quota(&querier, DataFusionPool), share(80, 104));
+        assert_eq!(quota(&querier, LabelCache), share(5, 104));
+        assert_eq!(quota(&querier, BloomFooterCache), share(1, 104));
+        assert_eq!(quota(&querier, SecretStoreCache), share(1, 104));
         assert_eq!(quota(&querier, MemTable), 0);
 
         let ingester = allocate(&inputs("ingester", 16 * GB)).unwrap();
-        assert_eq!(quota(&ingester, MemTable), share(80, 130));
-        assert_eq!(quota(&ingester, DataFusionPool), share(50, 130));
+        assert_eq!(quota(&ingester, MemTable), share(80, 131));
+        assert_eq!(quota(&ingester, DataFusionPool), share(50, 131));
+        assert_eq!(quota(&ingester, SecretStoreCache), share(1, 131));
     }
 
     #[test]
@@ -822,15 +835,19 @@ mod tests {
             BloomFooterCache,
             MetricsResultCache,
             StreamingAggsCache,
+            SecretStoreCache,
         ];
         let mut all = vec![MemTable];
         all.extend(&querier);
         let cases: [(&str, Vec<MemoryConsumer>); 8] = [
             ("querier", querier.clone()),
-            ("ingester", vec![MemTable, DataFusionPool]),
+            ("ingester", vec![MemTable, DataFusionPool, SecretStoreCache]),
             ("compactor", vec![DataFusionPool]),
-            ("router", vec![]),
-            ("alertmanager", vec![DataFusionPool, MetricsResultCache]),
+            ("router", vec![SecretStoreCache]),
+            (
+                "alertmanager",
+                vec![DataFusionPool, MetricsResultCache, SecretStoreCache],
+            ),
             ("ingester,querier", all.clone()),
             ("querier,compactor", querier.clone()),
             ("all", all.clone()),
@@ -892,7 +909,7 @@ mod tests {
         assert_eq!((label.ratio, label.source), (17, RatioSource::RatioEnv));
         assert_eq!(
             quota(&set, LabelCache),
-            (set.budget() as u128 * 17 / 115) as usize
+            (set.budget() as u128 * 17 / 116) as usize
         );
 
         let off = allocate(&with(base, LabelCache, "0", 0)).unwrap();
@@ -900,7 +917,7 @@ mod tests {
         assert_eq!(quota(&off, LabelCache), 0);
         assert_eq!(
             quota(&off, DataFusionPool),
-            (off.budget() as u128 * 80 / 98) as usize
+            (off.budget() as u128 * 80 / 99) as usize
         );
     }
 
@@ -944,7 +961,7 @@ mod tests {
         compactor.merge_threads = 4;
         assert!(reasons(&compactor).contains("below the 256.00 MB minimum"));
         assert!(allocate(&inputs("querier", 512 * MB)).is_ok());
-        // an ingester pool is 0.8 x 50 / 130 of memory, so 256 MiB needs about 832 MiB
+        // an ingester pool is 0.8 x 50 / 131 of memory, so 256 MiB needs about 839 MiB
         assert!(reasons(&inputs("ingester", 800 * MB)).contains("minimum"));
         assert!(allocate(&inputs("ingester", 900 * MB)).is_ok());
         let mut unbounded = inputs("ingester", 800 * MB);
@@ -1072,6 +1089,7 @@ mod tests {
             (IndexResultCache, 0, 0, Scope::Process, false, ""),
             (StreamingAggsCache, 0, 0, Scope::Process, false, ""),
             (MemoryQueue, 0, 0, Scope::Process, false, ""),
+            (SecretStoreCache, 0, 0, Scope::Process, false, ""),
         ];
         assert_eq!(cases.len(), MemoryConsumer::ALL.len());
         for ((consumer, on_querier, on_ingester, scope, required, legacy_env), listed) in
