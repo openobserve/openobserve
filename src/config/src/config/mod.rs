@@ -183,7 +183,8 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 175: create ai_memory and ai_memory_revisions.
 // 176: add ai_memory_revisions.flags, why a pending edit needs a closer look.
 // 177: add ai_memory.settings_at/settings_region and ai_memory_tombstones for replication.
-pub const DB_SCHEMA_VERSION: u64 = 177;
+// 178: add llm_annotation_queue_items.source_stream.
+pub const DB_SCHEMA_VERSION: u64 = 178;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
@@ -3037,7 +3038,7 @@ pub struct Limit {
     #[env_config(
         name = "ZO_AI_ACTIONS_RETENTION_DAYS",
         default = 90,
-        help = "How long rows of the assistant's action ledger (Activity) are kept, in days. Their before/after snapshots are always cleared once the 24 h undo window passes. 0 or less keeps every row."
+        help = "How long rows of Autobot's action ledger (Activity) are kept, in days. Their before/after snapshots are always cleared once the 24 h undo window passes. 0 or less keeps every row."
     )]
     pub ai_actions_retention_days: i64,
     #[env_config(name = "ZO_ALERT_SCHEDULE_TIMEOUT", default = 90)] // seconds

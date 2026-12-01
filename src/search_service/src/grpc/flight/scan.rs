@@ -37,8 +37,6 @@ use infra::{
     },
 };
 use itertools::Itertools;
-#[cfg(feature = "enterprise")]
-use o2_enterprise::enterprise::search::sampling::execution::apply_sampling_to_files;
 use rayon::slice::ParallelSliceMut;
 
 use super::{index::IndexPlan, plan::StreamSource, redaction::ScanRedaction};
@@ -295,18 +293,6 @@ pub(super) async fn split_scan_files(
             index_aggregate = prepared.answered;
             scan_stats.idx_took += prepared.took as i64;
         }
-    }
-
-    // Apply sampling if configured (enterprise feature)
-    #[cfg(feature = "enterprise")]
-    if let Some(sampling_config) = &req.search_info.sampling_config {
-        apply_sampling_to_files(
-            &mut scan_files,
-            sampling_config,
-            Some(query.time_range),
-            req.search_info.histogram_interval,
-            trace_id,
-        );
     }
 
     let aggregates = PrecomputedAggregates {
