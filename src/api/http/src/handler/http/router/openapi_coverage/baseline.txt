@@ -66,13 +66,6 @@ oss response GET /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_i
 oss response GET /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/thread
 oss response GET /api/{org_id}/alerts/deduplication/semantic-groups
 oss response POST /api/{org_id}/alerts/deduplication/semantic-groups/preview-diff
-oss route GET /api/{org_id}/cipher_keys
-oss response POST /api/{org_id}/cipher_keys
-oss route POST /api/{org_id}/cipher_keys
-oss route DELETE /api/{org_id}/cipher_keys/{key_name}
-oss route GET /api/{org_id}/cipher_keys/{key_name}
-oss response PUT /api/{org_id}/cipher_keys/{key_name}
-oss route PUT /api/{org_id}/cipher_keys/{key_name}
 oss route GET /api/{org_id}/fleet/audit
 oss route GET /api/{org_id}/fleet/collectors
 oss route DELETE /api/{org_id}/fleet/collectors/{id}

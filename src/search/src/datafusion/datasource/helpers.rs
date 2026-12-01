@@ -36,8 +36,6 @@ use datafusion::{
     scalar::ScalarValue,
 };
 use hashbrown::HashMap;
-#[cfg(feature = "enterprise")]
-use o2_enterprise::enterprise::search::sampling::execution::generate_row_group_row_selection;
 use rayon::prelude::*;
 
 use crate::{
@@ -71,19 +69,6 @@ pub fn generate_access_plan(file: &mut PartitionedFile) {
                     file.extensions.insert(ParquetRowSelection::new(selection));
                 }
             }
-            #[cfg(feature = "enterprise")]
-            FileSelection::RowGroups(row_group_ids) => {
-                if let Some(num_rows) = exact_num_rows(file) {
-                    let selection = generate_row_group_row_selection(
-                        &row_group_ids,
-                        num_rows,
-                        file.path().as_ref(),
-                    );
-                    file.extensions.insert(selection);
-                }
-            }
-            #[cfg(not(feature = "enterprise"))]
-            FileSelection::RowGroups(_) => {}
         },
         FileFormat::Vortex => match selection {
             FileSelection::Rows(row_ids) => {
@@ -98,8 +83,6 @@ pub fn generate_access_plan(file: &mut PartitionedFile) {
                     file.extensions.insert(access_plan);
                 }
             }
-            // Row-group sampling remains Parquet-only.
-            FileSelection::RowGroups(_) => {}
         },
     }
 }
