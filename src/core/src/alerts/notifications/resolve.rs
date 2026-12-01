@@ -416,7 +416,7 @@ fn parse_token(at: &str) -> Option<(&str, usize)> {
 }
 
 /// Whether `input` names a variable of some kind's group, such as `{anomaly_explore_url}`.
-fn uses_kind_variable(input: &str) -> bool {
+pub(crate) fn uses_kind_variable(input: &str) -> bool {
     scan_unmatched(input)
         .iter()
         .any(|name| super::examples::is_kind_variable(name))
@@ -489,7 +489,7 @@ pub(crate) fn empty_variables(input: &str, ctx: &NotificationContext) -> Vec<Str
 }
 
 /// True when `input` names variables and each is blank, so `{check_name} ({check_type})` hides.
-fn every_variable_blank(input: &str, ctx: &NotificationContext) -> bool {
+pub(crate) fn every_variable_blank(input: &str, ctx: &NotificationContext) -> bool {
     let names = scan_unmatched(input);
     !names.is_empty()
         && names
@@ -498,7 +498,7 @@ fn every_variable_blank(input: &str, ctx: &NotificationContext) -> bool {
 }
 
 /// The value a `{name}` token takes for `ctx`, in the substitution engine's tier order.
-fn var_value(name: &str, ctx: &NotificationContext) -> Option<String> {
+pub(crate) fn var_value(name: &str, ctx: &NotificationContext) -> Option<String> {
     if let Some((_, v)) = extra_scalar_vars(ctx).into_iter().find(|(n, _)| *n == name) {
         return Some(v);
     }

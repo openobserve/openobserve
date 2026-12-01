@@ -169,9 +169,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="flex flex-wrap items-center gap-1"
       data-test="template-preview-panel-empty-variables-warning"
     >
-      <OTag
-        variant="warning-soft"
-        class="max-w-full leading-snug! wrap-anywhere whitespace-normal!"
+      <span
+        class="text-text-secondary text-xs wrap-anywhere"
+        role="status"
         data-test="template-preview-panel-empty-variables-chip"
       >
         {{
@@ -185,7 +185,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             emptyVariables.length,
           )
         }}
-      </OTag>
+      </span>
       <OButton
         v-if="emptyVariables.length > EMPTY_VARIABLES_SHOWN"
         variant="ghost-primary"
@@ -238,6 +238,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div
           v-if="previewModel"
           class="rounded-surface bg-surface-panel border-border-default flex flex-col gap-2 border p-3"
+          :style="slackBarStyle"
           data-test="template-preview-panel-visual-card"
         >
           <!-- The card is a NORMALISED shape — the backend returns the same
@@ -473,6 +474,8 @@ interface PreviewResponseData {
   /** Variables the draft uses that render blank in the previewed kind's sample. */
   empty_variables?: string[];
   variable_groups?: VariableGroup[];
+  /** Each variable's value for the previewed kind; absent from an older server. */
+  variable_samples?: Record<string, string>;
 }
 
 const props = withDefaults(
@@ -488,6 +491,8 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: "variable-groups", groups: VariableGroup[]): void;
+  (e: "variable-samples", samples: Record<string, string> | null): void;
+  (e: "kind-change", kind: NotificationKind): void;
 }>();
 
 const { t } = useI18nTyped();
@@ -559,6 +564,7 @@ const kindOptions = computed(() =>
 );
 const previewKind = ref<NotificationKind>(props.initialKind);
 const previewKindNotUsed = computed(() => skippedKinds.value.includes(previewKind.value));
+watch(previewKind, (kind) => emit("kind-change", kind), { immediate: true });
 watch(
   () => props.initialKind,
   (kind) => {
@@ -617,6 +623,12 @@ const forbidden = ref(false);
 const previewModel = computed(() => previewData.value?.preview_model ?? null);
 const unknownVariables = computed(() => previewData.value?.unknown_variables ?? []);
 const emptyVariables = computed(() => previewData.value?.empty_variables ?? []);
+// Only a Slack message carries the severity as a color bar.
+const slackBarStyle = computed(() =>
+  channel.value === "slack" && previewModel.value?.color
+    ? { borderInlineStartWidth: "4px", borderInlineStartColor: previewModel.value.color }
+    : undefined,
+);
 const EMPTY_VARIABLES_SHOWN = 2;
 const showAllEmptyVariables = ref(false);
 const emptyVariablesText = computed(() => {
@@ -710,6 +722,7 @@ const fetchPreview = async () => {
     if (previewData.value.variable_groups) {
       emit("variable-groups", previewData.value.variable_groups);
     }
+    emit("variable-samples", previewData.value.variable_samples ?? null);
   } catch (err: any) {
     if (seq !== requestSeq) return;
     if (err?.response?.status === 403) {

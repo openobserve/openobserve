@@ -174,7 +174,7 @@ describe("TemplatePreviewPanel", () => {
 
     const chip = w.find('[data-test="template-preview-panel-empty-variables-chip"]');
     expect(chip.text()).toBe(
-      "2 variables in this template are empty for Alert: alert_operator, alert_threshold",
+      "2 variables in the title or body are empty for Alert: alert_operator, alert_threshold.",
     );
     expect(w.find('[data-test="template-preview-panel-empty-variables-toggle"]').exists()).toBe(
       false,
@@ -193,13 +193,13 @@ describe("TemplatePreviewPanel", () => {
     const chip = () => w.find('[data-test="template-preview-panel-empty-variables-chip"]');
     const toggle = () => w.find('[data-test="template-preview-panel-empty-variables-toggle"]');
     expect(chip().text()).toBe(
-      "7 variables in this template are empty for Alert: v1, v2 and 5 more",
+      "7 variables in the title or body are empty for Alert: v1, v2 and 5 more.",
     );
     expect(toggle().text()).toBe("Show all");
 
     await toggle().trigger("click");
     expect(chip().text()).toBe(
-      `7 variables in this template are empty for Alert: ${names.join(", ")}`,
+      `7 variables in the title or body are empty for Alert: ${names.join(", ")}.`,
     );
     expect(toggle().text()).toBe("Show less");
   });
@@ -739,7 +739,7 @@ describe("TemplatePreviewPanel", () => {
     await vi.advanceTimersByTimeAsync(300);
     await flushPromises();
     expect(w.find('[data-test="template-preview-panel-empty-variables-chip"]').text()).toBe(
-      "1 variable in this template is empty for Anomaly: alert_threshold",
+      "1 variable in the title or body is empty for Anomaly: alert_threshold.",
     );
   });
 
@@ -862,5 +862,64 @@ describe("TemplatePreviewPanel", () => {
     const error = toastRecords.find((r) => r.variant === "error");
     expect(String(error?.message)).toContain("try again in 41s");
     dismissAll();
+  });
+
+  it("shows the empty-variable note as gray text, not an amber chip", async () => {
+    vi.spyOn(templateService, "preview").mockResolvedValue(
+      makePreviewResponse({ empty_variables: ["check_name"] }) as any,
+    );
+    const w = await mountPanel();
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    const note = w.find('[data-test="template-preview-panel-empty-variables-chip"]');
+    expect(note.classes()).toContain("text-text-secondary");
+    expect(note.findComponent({ name: "OTag" }).exists()).toBe(false);
+  });
+
+  it.each([
+    ["slack", true],
+    ["teams_adaptivecard", false],
+    ["email", false],
+  ])("draws the color bar on the %s card: %s", async (channel, bar) => {
+    vi.spyOn(templateService, "preview").mockResolvedValue(makePreviewResponse() as any);
+    const w = await mountPanel();
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    (w.vm as any).channel = channel;
+    await flushPromises();
+    const style = (
+      w.find('[data-test="template-preview-panel-visual-card"]').element as HTMLElement
+    ).style;
+    const color = (w.vm as any).previewModel.color;
+    expect(color).toBeTruthy();
+    if (bar) {
+      expect(style.borderInlineStartWidth).toBe("4px");
+      expect(style.borderInlineStartColor).not.toBe("");
+    } else {
+      expect(style.borderInlineStartWidth).toBe("");
+    }
+  });
+
+  it("emits the variable samples, or null from an older server, and each Preview as kind", async () => {
+    const preview = vi
+      .spyOn(templateService, "preview")
+      .mockResolvedValue(
+        makePreviewResponse({ variable_samples: { alert_name: "Sample CPU alert" } }) as any,
+      );
+    const w = await mountPanel();
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    expect(w.emitted("variable-samples")?.at(-1)).toEqual([{ alert_name: "Sample CPU alert" }]);
+    expect(w.emitted("kind-change")).toEqual([["alert"]]);
+
+    preview.mockResolvedValue(makePreviewResponse() as any);
+    const kindSelect = w
+      .find('[data-test="template-preview-panel-kind-select"]')
+      .findComponent({ name: "OSelect" });
+    await kindSelect.vm.$emit("update:modelValue", "anomaly");
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    expect(w.emitted("kind-change")?.at(-1)).toEqual(["anomaly"]);
+    expect(w.emitted("variable-samples")?.at(-1)).toEqual([null]);
   });
 });

@@ -1112,7 +1112,7 @@ describe("AddTemplate - limited templates", () => {
   });
 });
 
-describe("AddTemplate - the variable guide Kind, apart from Preview as", () => {
+describe("AddTemplate - variable picker groups and the custom guide", () => {
   const groups = [
     { name: "common", variables: ["alert_name", "status_dot"] },
     { name: "alert", variables: ["alert_level"] },
@@ -1126,7 +1126,11 @@ describe("AddTemplate - the variable guide Kind, apart from Preview as", () => {
     w
       .findAll('[data-test^="add-template-variable-group-"]')
       .map((g: any) => g.attributes("data-test").replace("add-template-variable-group-", ""));
-  const chips = (w: any) => w.findComponent({ name: "ContentTemplateForm" }).props("variables");
+  const form = (w: any) => w.findComponent({ name: "ContentTemplateForm" });
+  const pickerGroups = (w: any) =>
+    form(w)
+      .props("variableGroups")
+      .map((g: any) => g.name);
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1142,40 +1146,20 @@ describe("AddTemplate - the variable guide Kind, apart from Preview as", () => {
     w
       .find('[data-test="add-template-variable-guide-kind-select"]')
       .findComponent({ name: "OSelect" });
-  const allChips = [
-    "alert_name",
-    "status_dot",
-    "alert_level",
-    "anomaly_score",
-    "downtime_window",
-    "downtime_targets",
-  ];
-
-  it("shows every kind in the guide and the chips, and Preview as changes neither", async () => {
+  it("hides the guide in the content editor and gives the picker every kind, whatever Preview as is", async () => {
     const w = await mountComp();
     await panel(w).vm.$emit("variable-groups", groups);
-    (w.vm as any).variableGuideOpen = true;
+    await panel(w).vm.$emit("variable-samples", { alert_name: "Sample CPU alert" });
     await flushPromises();
-    expect(guideSelect(w).props("modelValue")).toBe("all_kinds");
-    expect(shownGroups(w)).toEqual(["common", "alert", "anomaly", "downtime"]);
-    // The chips follow the guide: Common first, then each kind.
-    expect(chips(w)).toEqual(allChips);
+    expect(w.find('[data-test="add-template-variable-guide-collapsible"]').exists()).toBe(false);
+    expect(pickerGroups(w)).toEqual(["common", "alert", "anomaly", "downtime"]);
+    expect(form(w).props("variableSamples")).toEqual({ alert_name: "Sample CPU alert" });
+    expect(form(w).props("previewKind")).toBe("alert");
 
     await kindSelect(w).vm.$emit("update:modelValue", "anomaly");
     await flushPromises();
-    expect(shownGroups(w)).toEqual(["common", "alert", "anomaly", "downtime"]);
-    expect(chips(w)).toEqual(allChips);
-  });
-
-  it("narrows the guide and the chips with the guide Kind in the content editor", async () => {
-    const w = await mountComp();
-    await panel(w).vm.$emit("variable-groups", groups);
-    (w.vm as any).variableGuideOpen = true;
-    await flushPromises();
-    await guideSelect(w).vm.$emit("update:modelValue", "downtime");
-    await flushPromises();
-    expect(shownGroups(w)).toEqual(["common", "downtime"]);
-    expect(chips(w)).toEqual(["alert_name", "status_dot", "downtime_window", "downtime_targets"]);
+    expect(form(w).props("previewKind")).toBe("anomaly");
+    expect(pickerGroups(w)).toEqual(["common", "alert", "anomaly", "downtime"]);
   });
 
   it("a cloned custom template lists every kind's group and its Kind narrows the guide", async () => {
@@ -1234,7 +1218,6 @@ describe("AddTemplate - the variable guide Kind, apart from Preview as", () => {
       },
     });
     await panel(w).vm.$emit("variable-groups", groups);
-    (w.vm as any).variableGuideOpen = true;
     await flushPromises();
     expect(kindSelect(w).props("modelValue")).toBe("alert");
     expect((kindSelect(w).props("options") as any[]).map((o) => o.value)).toEqual([
@@ -1246,15 +1229,12 @@ describe("AddTemplate - the variable guide Kind, apart from Preview as", () => {
       "on_call",
     ]);
     // The stored kinds lead, in fixed order, then the other kinds.
+    expect(pickerGroups(w)).toEqual(["common", "anomaly", "downtime", "alert"]);
+
+    await selectCustomMode(w);
+    (w.vm as any).variableGuideOpen = true;
+    await flushPromises();
     expect(shownGroups(w)).toEqual(["common", "anomaly", "downtime", "alert"]);
-    expect(chips(w)).toEqual([
-      "alert_name",
-      "status_dot",
-      "anomaly_score",
-      "downtime_window",
-      "downtime_targets",
-      "alert_level",
-    ]);
   });
 
   it("lists every kind's group in the custom editor, which has no playground", async () => {
@@ -1299,18 +1279,20 @@ describe("AddTemplate - forms QA (B27, B31)", () => {
     expect(templateService.create).toHaveBeenCalledTimes(1);
   });
 
-  it("B31: drops group.<label> from the chips and keeps the episode_id and rows notes", async () => {
-    // The panel's 300ms debounced mount preview would otherwise overwrite the emitted groups on a slow run.
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  it("B31: the custom guide keeps the episode_id and rows notes", async () => {
+    const templateService = (await import("@/services/alert_templates")).default as any;
+    templateService.preview.mockResolvedValue({
+      data: {
+        variable_groups: [
+          { name: "common", variables: ["alert_name", "group.<label>"] },
+          { name: "alert", variables: ["alert_level"] },
+        ],
+      },
+    });
     const w = await mountComp();
-    await w.findComponent({ name: "TemplatePreviewPanel" }).vm.$emit("variable-groups", [
-      { name: "common", variables: ["alert_name", "group.<label>"] },
-      { name: "alert", variables: ["alert_level"] },
-    ]);
+    await selectCustomMode(w);
     (w.vm as any).variableGuideOpen = true;
     await flushPromises();
-    const chips = w.findComponent({ name: "ContentTemplateForm" }).props("variables");
-    expect(chips).toEqual(["alert_name", "alert_level"]);
     expect(w.find('[data-test="add-template-variable-episode-id"]').exists()).toBe(true);
     expect(w.find('[data-test="add-template-variable-rows"]').exists()).toBe(true);
   });

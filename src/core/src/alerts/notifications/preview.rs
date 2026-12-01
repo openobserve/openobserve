@@ -21,6 +21,8 @@
 //! [`render`] functions Task 9's `send_notification` calls, never a
 //! reimplementation. See `preview_uses_production_renderer` below.
 
+use std::collections::HashMap;
+
 use config::meta::alerts::{
     content_spec::ContentSpec,
     level::AlertLevel,
@@ -34,7 +36,10 @@ use super::{
     context::NotificationContext,
     format::ChannelFormat,
     render::{RenderedMessage, markdown::markdown_to_html, render, severity_color},
-    resolve::{LinkRole, empty_variables, escaped_body_markdown, resolve_content},
+    resolve::{
+        LinkRole, empty_variables, escaped_body_markdown, every_variable_blank, resolve_content,
+        substitute_raw, uses_kind_variable, var_value,
+    },
 };
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -68,6 +73,8 @@ pub struct PreviewResponse {
     pub variables: Vec<String>,
     /// `common` and one group per kind whose producer renders templates in this release.
     pub variable_groups: Vec<super::examples::VariableGroup>,
+    /// The sample value of every variable in `variable_groups` for the previewed kind.
+    pub variable_samples: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -337,14 +344,29 @@ pub fn preview(req: &PreviewRequest) -> Result<PreviewResponse, PreviewError> {
         row_lines: content.row_lines.clone(),
     };
 
+    let variable_groups = super::examples::variable_groups();
     Ok(PreviewResponse {
         payload,
         preview_model,
         unknown_variables: content.unknown_variables,
         empty_variables,
         variables: super::examples::variables_for(req.kind),
-        variable_groups: super::examples::variable_groups(),
+        variable_samples: variable_samples(&variable_groups, &ctx),
+        variable_groups,
     })
+}
+
+/// Each variable's value for `ctx`; `group.<label>` is a pattern, not a variable.
+fn variable_samples(
+    groups: &[super::examples::VariableGroup],
+    ctx: &NotificationContext,
+) -> HashMap<String, String> {
+    groups
+        .iter()
+        .flat_map(|g| &g.variables)
+        .filter(|name| !name.starts_with("group."))
+        .map(|name| (name.clone(), var_value(name, ctx).unwrap_or_default()))
+        .collect()
 }
 
 /// Every authored surface of the draft that the channel renders, checked for blank variables.
@@ -358,10 +380,23 @@ fn draft_empty_variables(
         .get(channel_family)
         .unwrap_or(&spec.title);
     let mut text = vec![title.as_str(), spec.body.as_str()];
+    // The renderer drops a field hidden at this level or whose variables are all blank.
     for f in &spec.fields {
+        if f.show_when.as_ref().is_some_and(|w| !w.matches(ctx.level))
+            || every_variable_blank(&f.value, ctx)
+        {
+            continue;
+        }
         text.extend([f.label.as_str(), f.value.as_str()]);
     }
+    // Same drop rule as `resolve_content` for links.
     for l in &spec.links {
+        let hidden = l.show_when.as_ref().is_some_and(|w| !w.matches(ctx.level));
+        let dropped = substitute_raw(&l.url, ctx).0.trim().is_empty()
+            && (ctx.kind != NotificationKind::Alert || uses_kind_variable(&l.url));
+        if hidden || dropped {
+            continue;
+        }
         text.extend([l.label.as_str(), l.url.as_str()]);
     }
     empty_variables(&text.join("\n"), ctx)
@@ -838,7 +873,8 @@ mod tests {
         let model = |severity: &str| {
             let req = PreviewRequest {
                 definition: super::super::default_template::compiled_default_content(),
-                channel: "slack".into(),
+                // Slack drops the dot for its color bar; email keeps it.
+                channel: "email".into(),
                 severity: Some(severity.into()),
                 sample: None,
                 kind: NotificationKind::Alert,
@@ -964,5 +1000,104 @@ mod tests {
                 "{channel} preview"
             );
         }
+    }
+
+    fn preview_of(spec: ContentSpec, channel: &str, kind: NotificationKind) -> PreviewResponse {
+        preview(&PreviewRequest {
+            definition: spec,
+            channel: channel.into(),
+            severity: Some("critical".into()),
+            sample: None,
+            kind,
+        })
+        .unwrap()
+    }
+
+    const KINDS: [NotificationKind; 6] = [
+        NotificationKind::Alert,
+        NotificationKind::Incident,
+        NotificationKind::Anomaly,
+        NotificationKind::Synthetics,
+        NotificationKind::Downtime,
+        NotificationKind::OnCall,
+    ];
+
+    #[test]
+    fn the_default_previews_without_a_dot_on_slack_and_with_it_on_email() {
+        let default = super::super::default_template::compiled_default_content;
+        let slack = preview_of(default(), "slack", NotificationKind::Alert);
+        assert_eq!(slack.preview_model.title, "Sample CPU alert firing");
+        assert!(!slack.preview_model.color.is_empty());
+        let email = preview_of(default(), "email", NotificationKind::Alert);
+        assert_eq!(email.preview_model.title, "🔴 Sample CPU alert firing");
+    }
+
+    #[test]
+    fn the_default_has_no_empty_variable_for_any_kind() {
+        for kind in KINDS {
+            for channel in ["slack", "email"] {
+                let got = preview_of(
+                    super::super::default_template::compiled_default_content(),
+                    channel,
+                    kind,
+                );
+                assert!(
+                    got.empty_variables.is_empty(),
+                    "{kind:?} {channel}: {got:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_title_variable_of_another_kind_is_empty_only_for_that_kind() {
+        let spec = || ContentSpec {
+            title: "{check_name} failed".into(),
+            body: String::new(),
+            ..Default::default()
+        };
+        assert_eq!(
+            preview_of(spec(), "slack", NotificationKind::Anomaly).empty_variables,
+            vec!["check_name".to_string()]
+        );
+        assert!(
+            preview_of(spec(), "slack", NotificationKind::Synthetics)
+                .empty_variables
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_field_the_renderer_drops_is_not_counted_and_a_shown_field_is() {
+        let field = |label: &str, value: &str| ContentField {
+            label: label.into(),
+            value: value.into(),
+            show_when: None,
+        };
+        let spec = ContentSpec {
+            title: "{alert_name}".into(),
+            body: String::new(),
+            fields: vec![
+                field("Threshold", "{alert_operator} {alert_threshold}"),
+                field("Owner", "{check_name} on {stream_name}"),
+            ],
+            ..Default::default()
+        };
+        let got = preview_of(spec, "slack", NotificationKind::Anomaly);
+        assert_eq!(got.empty_variables, vec!["check_name".to_string()]);
+    }
+
+    #[test]
+    fn the_response_carries_a_sample_for_every_grouped_variable() {
+        let got = preview_of(sample_spec(), "slack", NotificationKind::Anomaly);
+        for group in &got.variable_groups {
+            for name in group.variables.iter().filter(|n| !n.starts_with("group.")) {
+                assert!(got.variable_samples.contains_key(name), "{name}");
+            }
+        }
+        assert!(!got.variable_samples.keys().any(|n| n.starts_with("group.")));
+        assert!(!got.variable_samples["alert_name"].is_empty());
+        assert!(!got.variable_samples["anomaly_headline"].is_empty());
+        assert_eq!(got.variable_samples["check_name"], "");
     }
 }

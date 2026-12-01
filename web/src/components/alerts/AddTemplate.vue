@@ -118,7 +118,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <ContentTemplateForm
                 v-model="contentSpec"
                 :is-seeded="isSeededTemplate"
-                :variables="guideVariables"
+                :variable-groups="pickerGroups"
+                :variable-samples="variableSamples"
+                :preview-kind="previewKind"
                 data-test="add-template-content-form"
               />
             </template>
@@ -258,11 +260,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :initial-kind="initialPreviewKind"
               data-test="add-template-preview-panel"
               @variable-groups="(groups) => (variableGroups = groups)"
+              @variable-samples="(samples) => (variableSamples = samples)"
+              @kind-change="(kind) => (previewKind = kind)"
             />
             <OSeparator class="-ms-2 me-2 mt-2" />
           </template>
 
           <OCollapsible
+            v-if="editorMode === 'custom'"
             :label="t('alert_templates.variable_guide_header')"
             v-model="variableGuideOpen"
             data-test="add-template-variable-guide-collapsible"
@@ -539,21 +544,25 @@ const guideKindOptions = computed(() => [
   ...NOTIFICATION_KINDS.map((kind) => ({ label: t(kindLabelKey(kind)), value: kind })),
 ]);
 // Common first, then the kinds; a limited template's stored kinds lead the kinds.
-const shownVariableGroups = computed(() => {
-  const kinds: string[] =
-    guideKind.value === ALL_KINDS
-      ? [...servedKinds.value, ...NOTIFICATION_KINDS.filter((k) => !servedKinds.value.includes(k))]
-      : [guideKind.value];
-  const group = (name: string) =>
-    variableGroups.value.find((g) => g.name === name && (name === "common" || g.variables.length));
-  return ["common", ...kinds].map(group).filter((g): g is VariableGroup => !!g);
-});
-// The chips follow the guide order; `group.<label>` is a pattern, not a variable.
-const guideVariables = computed(() => [
-  ...new Set(
-    shownVariableGroups.value.flatMap((g) => g.variables).filter((v) => !v.startsWith("group.")),
-  ),
+const groupsFor = (kinds: string[]) =>
+  ["common", ...kinds]
+    .map((name) =>
+      variableGroups.value.find(
+        (g) => g.name === name && (name === "common" || g.variables.length),
+      ),
+    )
+    .filter((g): g is VariableGroup => !!g);
+const allKindsOrdered = computed(() => [
+  ...servedKinds.value,
+  ...NOTIFICATION_KINDS.filter((k) => !servedKinds.value.includes(k)),
 ]);
+const shownVariableGroups = computed(() =>
+  groupsFor(guideKind.value === ALL_KINDS ? allKindsOrdered.value : [guideKind.value]),
+);
+const pickerGroups = computed(() => groupsFor(allKindsOrdered.value));
+// Filled with the preview response; null when the server sends no samples.
+const variableSamples = ref<Record<string, string> | null>(null);
+const previewKind = ref<NotificationKind>("alert");
 const variableGroupLabel = (name: string) =>
   isKind(name) ? t(kindLabelKey(name)) : t("alert_templates.variableGroupCommon");
 

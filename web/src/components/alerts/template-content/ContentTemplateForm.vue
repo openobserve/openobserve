@@ -29,7 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
   <div class="flex flex-col gap-5" data-test="content-template-form-container">
-    <div class="o2-input w-full">
+    <div ref="titleWrapRef" class="o2-input w-full" @input="onTitleInput">
       <OInput
         :model-value="spec.title"
         :label="t('alert_templates.contentTitle')"
@@ -38,6 +38,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @update:model-value="(v) => updateField('title', String(v ?? ''))"
       />
     </div>
+    <OPopover
+      :open="titlePickerOpen"
+      :anchor="titleWrapRef"
+      side="bottom"
+      align="start"
+      content-class="p-2"
+      @update:open="(open) => !open && closeTitlePicker()"
+    >
+      <VariablePicker
+        :groups="pickerGroups"
+        :samples="variableSamples"
+        :kind="previewKind"
+        data-test="content-template-form-title-variable-picker"
+        @insert="insertIntoTitle"
+        @close="closeTitlePicker"
+      />
+    </OPopover>
 
     <div class="flex flex-col gap-2">
       <div class="flex items-center gap-0.5 font-bold" data-test="content-template-form-body-title">
@@ -80,6 +97,32 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
           </div>
         </OPopover>
+        <OPopover
+          :open="bodyPickerOpen"
+          side="bottom"
+          align="end"
+          content-class="p-2"
+          @update:open="(open) => (open ? (bodyPickerOpen = true) : closeBodyPicker())"
+        >
+          <template #trigger>
+            <OButton
+              variant="outline"
+              size="sm-action"
+              icon-left="add"
+              class="ms-auto"
+              data-test="content-template-form-insert-variable-btn"
+              >{{ t("alert_templates.insertVariable") }}</OButton
+            >
+          </template>
+          <VariablePicker
+            :groups="pickerGroups"
+            :samples="variableSamples"
+            :kind="previewKind"
+            data-test="content-template-form-body-variable-picker"
+            @insert="insertFromBodyPicker"
+            @close="closeBodyPicker"
+          />
+        </OPopover>
       </div>
       <!-- `:key` forces a remount on language change — CodeQueryEditor only
            reads `language` at monaco.editor.create() time (see AddTemplate.vue
@@ -90,10 +133,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :key="'markdown'"
         data-test="content-template-form-body-editor"
         editor-id="content-template-body-editor"
-        class="rounded-default border-card-glass-border min-h-77.5 w-full resize-y overflow-auto border"
+        class="rounded-default border-card-glass-border w-full overflow-auto border"
+        :style="{ height: bodyEditorHeight }"
         language="markdown"
         :query="spec.body"
         @update:query="(v: string) => updateField('body', v ?? '')"
+        @focus="registerVariableCompletion"
       />
       <span
         v-if="bodyMarkdownLintHint"
@@ -110,8 +155,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="flex flex-wrap items-center gap-1"
         data-test="content-template-form-variable-chips"
       >
+        <span class="text-text-secondary text-xs">{{ t("alert_templates.commonVariables") }}</span>
         <OButton
-          v-for="variable in visibleVariables"
+          v-for="variable in COMMON_CHIPS"
           :key="variable"
           variant="outline"
           size="chip"
@@ -120,15 +166,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @click="insertVariable(variable)"
           >{{ variableChipLabel(variable) }}</OButton
         >
-        <OButton
-          v-if="hiddenVariableCount > 0"
-          variant="ghost"
-          size="chip"
-          data-test="content-template-form-variable-chips-more-btn"
-          @click="showAllVariables = true"
-          >{{ t("alert_templates.moreVariables", { count: hiddenVariableCount }) }}</OButton
-        >
       </div>
+      <span class="text-text-secondary text-xs" data-test="content-template-form-variable-hint">{{
+        t("alert_templates.variableSearchHint")
+      }}</span>
     </div>
 
     <OCollapsible
@@ -374,7 +415,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
-import { computed, defineAsyncComponent, ref } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref } from "vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
@@ -383,6 +424,9 @@ import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
 import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
 import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import ContentFieldsEditor from "./ContentFieldsEditor.vue";
+import VariablePicker from "./VariablePicker.vue";
+import { COMMON_CHIPS, openBraceBefore, variableCompletions } from "./variableOptions";
+import type { NotificationKind, VariableGroup } from "@/utils/alerts/notificationKinds";
 import {
   hasOptionalContent,
   type ContentField,
@@ -402,8 +446,11 @@ const props = defineProps<{
    * quiet. Existing templates ignore this and open on their real content.
    */
   isSeeded?: boolean;
-  /** The preview's variables for the selected kinds; the alert list is used until they load. */
-  variables?: string[];
+  /** The picker's groups in display order, from the preview response. */
+  variableGroups?: VariableGroup[];
+  /** Each variable's sample for `previewKind`; null hides the sample column. */
+  variableSamples?: Record<string, string> | null;
+  previewKind?: NotificationKind;
 }>();
 
 const emit = defineEmits<{
@@ -643,38 +690,17 @@ const applyToolbarAction = (name: string) => {
   updateField("body", model.getValue());
 };
 
-// Variable chips: insert `{var}` at the current cursor position via Monaco
-// executeEdits (Datadog's insert-at-cursor pattern, not PagerDuty's
-// copy-to-clipboard step). Falls back to appending at the end of the body
-// when the editor isn't mounted, mirroring applyToolbarAction above.
-const ALERT_VARIABLES = [
-  "alert_name",
-  "alert_agg_value",
-  "alert_operator",
-  "alert_threshold",
-  "alert_trigger_time_str",
-  "stream_name",
-  "org_name",
-  "alert_description",
-  "alert_url",
-  "alert_count",
-  "alert_period",
-  "alert_type",
-  "alert_status",
-  "episode_id",
-];
-const allVariables = computed(() => (props.variables?.length ? props.variables : ALERT_VARIABLES));
-const mostUsedVariables = computed(() => allVariables.value.slice(0, 5));
-const showAllVariables = ref(false);
-
-const visibleVariables = computed(() =>
-  showAllVariables.value ? allVariables.value : mostUsedVariables.value,
-);
-const hiddenVariableCount = computed(() =>
-  showAllVariables.value ? 0 : allVariables.value.length - mostUsedVariables.value.length,
-);
-
 const variableChipLabel = (name: string): string => `{${name}}`;
+const pickerGroups = computed(() => props.variableGroups ?? []);
+const variableSamples = computed(() => props.variableSamples ?? null);
+const previewKind = computed<NotificationKind>(() => props.previewKind ?? "alert");
+
+// 4 to 20 lines at Monaco's line height, then the editor scrolls.
+const BODY_LINE_PX = 19;
+const bodyEditorHeight = computed(() => {
+  const lines = Math.min(20, Math.max(4, (spec.value.body ?? "").split("\n").length));
+  return `${lines * BODY_LINE_PX + 6}px`;
+});
 
 // Shared insert-at-cursor primitive behind both the variable chips and the
 // emoji picker — falls back to appending at the end when the editor isn't
@@ -703,6 +729,82 @@ const insertText = (token: string) => {
 };
 
 const insertVariable = (name: string) => insertText(`{${name}}`);
+
+const bodyPickerOpen = ref(false);
+const closeBodyPicker = () => {
+  bodyPickerOpen.value = false;
+  bodyEditorRef.value?.editorObj?.focus();
+};
+const insertFromBodyPicker = (name: string) => {
+  bodyPickerOpen.value = false;
+  insertVariable(name);
+};
+
+// The title opens the picker on a typed `{`; the caret is kept to replace that brace.
+const titleWrapRef = ref<HTMLElement | null>(null);
+const titlePickerOpen = ref(false);
+let titleCaret = 0;
+const titleInput = () => titleWrapRef.value?.querySelector("input") ?? null;
+const onTitleInput = (event: Event) => {
+  if ((event as InputEvent).data !== "{") return;
+  titleCaret = (event.target as HTMLInputElement).selectionStart ?? spec.value.title.length;
+  titlePickerOpen.value = true;
+};
+const focusTitleAt = async (caret: number) => {
+  await nextTick();
+  const input = titleInput();
+  input?.focus();
+  input?.setSelectionRange(caret, caret);
+};
+const closeTitlePicker = () => {
+  if (!titlePickerOpen.value) return;
+  titlePickerOpen.value = false;
+  focusTitleAt(titleCaret);
+};
+const insertIntoTitle = (name: string) => {
+  const title = spec.value.title;
+  const token = `{${name}}`;
+  const start = title[titleCaret - 1] === "{" ? titleCaret - 1 : titleCaret;
+  updateField("title", `${title.slice(0, start)}${token}${title.slice(titleCaret)}`);
+  titlePickerOpen.value = false;
+  focusTitleAt(start + token.length);
+};
+
+// A provider serves every markdown model, so it answers only for this editor's model.
+let completionProvider: { dispose(): void } | null = null;
+let unmounted = false;
+const registerVariableCompletion = async () => {
+  const editorObj = bodyEditorRef.value?.editorObj;
+  if (completionProvider || !editorObj) return;
+  const monaco: any = await import("monaco-editor/esm/vs/editor/editor.api");
+  if (completionProvider || unmounted) return;
+  completionProvider = monaco.languages.registerCompletionItemProvider("markdown", {
+    triggerCharacters: ["{"],
+    provideCompletionItems: (model: any, position: any) => {
+      if (model !== editorObj.getModel()) return { suggestions: [] };
+      const line = model.getLineContent(position.lineNumber);
+      const brace = openBraceBefore(line, position.column);
+      if (!brace) return { suggestions: [] };
+      // An auto-closed `}` after the caret is part of the token the item replaces.
+      const end = line[position.column - 1] === "}" ? position.column + 1 : position.column;
+      return {
+        suggestions: variableCompletions({
+          groups: pickerGroups.value,
+          samples: variableSamples.value,
+          kind: previewKind.value,
+          t,
+          itemKind: monaco.languages.CompletionItemKind.Variable,
+          range: new monaco.Range(position.lineNumber, brace.start, position.lineNumber, end),
+        }),
+      };
+    },
+  });
+};
+onBeforeUnmount(() => {
+  unmounted = true;
+  completionProvider?.dispose();
+  completionProvider = null;
+});
 
 // Curated set (not a full picker — see design discussion) mirroring the
 // status/severity icons alert-notification tools commonly use (Datadog,
