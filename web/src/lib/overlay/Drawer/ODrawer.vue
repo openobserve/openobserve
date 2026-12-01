@@ -235,6 +235,7 @@ const hasHeader = computed(
 const hasFooter = computed(
   () =>
     !!slots.footer ||
+    !!slots["footer-left"] ||
     !!props.primaryButtonLabel ||
     !!props.secondaryButtonLabel ||
     !!props.neutralButtonLabel,
@@ -717,9 +718,13 @@ watch(shown, (open) => {
           ]"
         >
           <!-- ── Built-in footer buttons ──────────────────────────────────────── -->
-          <div v-if="!slots.footer" class="flex items-center justify-between gap-2">
-            <!-- Left: neutral button -->
-            <div>
+          <div
+            v-if="!slots.footer"
+            class="flex items-center justify-between gap-2"
+            :class="{ 'flex-wrap': slots['footer-left'] }"
+          >
+            <div class="min-w-0">
+              <slot name="footer-left" />
               <OButton
                 v-if="neutralButtonLabel"
                 data-test="o-drawer-neutral-btn"
@@ -752,6 +757,7 @@ watch(shown, (open) => {
                 ref="primaryBtnRef"
                 :data-test="primaryButtonDataTest"
                 :variant="primaryButtonVariant"
+                :icon-left="primaryButtonIconLeft"
                 size="sm-action"
                 :type="formId ? 'submit' : 'button'"
                 :form="formId || undefined"

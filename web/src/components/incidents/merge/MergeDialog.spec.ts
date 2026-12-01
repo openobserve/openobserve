@@ -16,10 +16,15 @@
 import { DOMWrapper, mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 import { axiosReply } from "@/test/unit/helpers/mockService";
+import store from "@/test/unit/helpers/store";
 import type { MoveIncident } from "@/utils/incidents/incidentMoves";
 import MergeDialog from "./MergeDialog.vue";
 
-const { post } = vi.hoisted(() => ({ post: vi.fn() }));
+const { post, toast } = vi.hoisted(() => ({ post: vi.fn(), toast: vi.fn() }));
+vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/feedback/Toast/useToast")>()),
+  toast,
+}));
 vi.mock("@/services/http", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/http")>()),
   default: () => ({ post }),
@@ -58,9 +63,12 @@ describe("MergeDialog", () => {
         isAxiosError: true,
         response: { status: 409, data: { teams: ["team-payments", "team-checkout"] } },
       })
-      .mockResolvedValueOnce(axiosReply({ into: target.id, moved_alerts: 3 }));
+      .mockResolvedValueOnce(
+        axiosReply({ into: target.id, moved_alerts: 3, notified_teams: ["team-checkout"] }),
+      );
     const wrapper = mount(MergeDialog, {
       props: { open: true, org: "org", incidents: [source, target] },
+      global: { plugins: [store] },
       attachTo: document.body,
     });
     try {
@@ -80,6 +88,7 @@ describe("MergeDialog", () => {
       expect(primary().text()).toBe("Confirm merge");
       await primary().trigger("click");
       await vi.waitFor(() => expect(wrapper.emitted("merged")).toEqual([["older"]]));
+      expect(toast).toHaveBeenCalledWith({ variant: "info", message: "Notified Checkout SRE" });
       expect(post).toHaveBeenLastCalledWith(
         "/api/v2/org/alerts/incidents/newer/merge",
         { into: "older", confirm_cross_team: true },

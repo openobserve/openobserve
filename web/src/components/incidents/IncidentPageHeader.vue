@@ -129,6 +129,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OTruncatedText v-if="service" class="text-text-body">
             {{ service }}
           </OTruncatedText>
+          <slot name="respond-meta" />
         </div>
       </template>
       <template #actions>
@@ -242,6 +243,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ t("alerts.incidents.v2.updated", { time: updatedClock(updatedAt) }) }}
       </time>
+      <slot name="respond-meta" />
     </div>
 
     <div
@@ -609,7 +611,9 @@ const dataIncomplete = computed(
   () => status.value?.message.key === "alerts.incidents.v2.respond.status.noData",
 );
 const verified = computed(
-  () => status.value?.message.key === "alerts.incidents.v2.respond.status.verified",
+  () =>
+    status.value?.message.key === "alerts.incidents.v2.respond.status.verified" ||
+    status.value?.message.key === "alerts.incidents.v2.respond.status.autoResolveHeld",
 );
 const urgentStatus = computed(() => {
   const notice = status.value;

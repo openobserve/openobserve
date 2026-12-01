@@ -69,9 +69,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
 
       <template #cell-alert_name="{ row }">
-        <span data-test="alert-name-text" class="text-text-body text-xs font-medium">
-          {{ row.alert_name }}
-        </span>
+        <div class="flex flex-wrap items-center gap-1">
+          <span data-test="alert-name-text" class="text-text-body text-xs font-medium">
+            {{ row.alert_name }}
+          </span>
+          <template v-if="showSeverity">
+            <template v-if="row.firing_severities">
+              <OTag
+                v-for="(count, severity) in row.firing_severities"
+                :key="severity"
+                type="incidentPriority"
+                :value="severity"
+                :count="(row.firing_count ?? 0) > 1 ? count : undefined"
+                size="sm"
+              />
+            </template>
+            <OTag
+              v-else-if="row.severity"
+              type="incidentPriority"
+              :value="row.severity"
+              size="sm"
+            />
+          </template>
+        </div>
       </template>
 
       <template #cell-alert_fired_at="{ row }">
@@ -260,7 +280,10 @@ import incidentsService, {
   type IncidentAlert,
 } from "@/services/incidents";
 
-type TriggerRow = IncidentAlert & { firing_count?: number };
+type TriggerRow = IncidentAlert & {
+  firing_count?: number;
+  firing_severities?: Partial<Record<NonNullable<IncidentAlert["severity"]>, number>>;
+};
 
 export default defineComponent({
   name: "IncidentAlertTriggersTable",
@@ -297,6 +320,7 @@ export default defineComponent({
       type: Boolean,
       default: true,
     },
+    showSeverity: Boolean,
     formatTime: {
       type: Function as PropType<(us: number) => string>,
       default: null,
@@ -318,12 +342,20 @@ export default defineComponent({
 
     const rows = computed<TriggerRow[]>(() => {
       if (!props.selection) return props.triggers;
-      const byAlert = new Map<string, IncidentAlert & { firing_count: number }>();
+      const byAlert = new Map<string, TriggerRow>();
       for (const firing of props.triggers) {
         const previous = byAlert.get(firing.alert_id);
         const last =
           previous && previous.alert_fired_at > firing.alert_fired_at ? previous : firing;
-        byAlert.set(firing.alert_id, { ...last, firing_count: (previous?.firing_count ?? 0) + 1 });
+        const firingSeverities = previous?.firing_severities ?? {};
+        if (firing.severity) {
+          firingSeverities[firing.severity] = (firingSeverities[firing.severity] ?? 0) + 1;
+        }
+        byAlert.set(firing.alert_id, {
+          ...last,
+          firing_count: (previous?.firing_count ?? 0) + 1,
+          firing_severities: firingSeverities,
+        });
       }
       return [...byAlert.values()];
     });

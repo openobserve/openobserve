@@ -1841,39 +1841,51 @@ describe("Incidents v2 list", () => {
     expect(list.find('[data-test="incident-list-bulk-bar"]').exists()).toBe(false);
   });
 
-  it("nests a merged source directly under its target when both are on the page", async () => {
+  it.each([
+    { server: "legacy", listMerges: false },
+    { server: "batch", listMerges: true },
+  ])("nests merged sources under their target on a $server server", async ({ listMerges }) => {
     const target = createIncident({ id: "unowned", number: 24 });
     const source = createIncident({ id: "merged", status: "resolved", phase: "merged_away" });
     const unrelated = createIncident({ id: "unrelated" });
-    vi.mocked(incidentsService.listPage).mockResolvedValue(
-      axiosReply({ incidents: [source, unrelated, target], total: 3 }),
-    );
-    vi.mocked(incidentsService.listLinks).mockResolvedValue(
-      axiosReply([
-        {
-          id: "merged-link",
-          org_id: "default",
-          incident_id: source.id,
-          related_incident_id: target.id,
-          kind: "merged_into",
-          score: null,
-          reasons: [],
-          merge_record: {
-            firing_keys: [["alert", source.updated_at]],
-            inserted_rows: [[target.id, "alert", source.updated_at]],
-            fix: "cancelled",
-            at: source.updated_at,
-            actor: "marcus@example.com",
-          },
-          source: "human",
-          state: "confirmed",
-          created_by: "marcus@example.com",
-          created_at: source.updated_at,
-          updated_at: source.updated_at,
-          deleted_at: null,
+    const links = [
+      {
+        id: "merged-link",
+        org_id: "default",
+        incident_id: source.id,
+        related_incident_id: target.id,
+        kind: "merged_into",
+        score: null,
+        reasons: [],
+        merge_record: {
+          firing_keys: [["alert", source.updated_at]],
+          inserted_rows: [[target.id, "alert", source.updated_at]],
+          notified_teams: listMerges ? ["Payments"] : undefined,
+          fix: "cancelled",
+          at: source.updated_at,
+          actor: "marcus@example.com",
         },
-      ]),
+        source: "human",
+        state: "confirmed",
+        created_by: "marcus@example.com",
+        created_at: source.updated_at,
+        updated_at: source.updated_at,
+        deleted_at: null,
+      },
+    ] satisfies Awaited<ReturnType<typeof incidentsService.listLinks>>["data"];
+    vi.mocked(incidentsService.listPage).mockResolvedValue(
+      axiosReply(
+        listMerges
+          ? {
+              incidents: [unrelated, target],
+              total: 2,
+              merge_links: links,
+              merged_sources: [source],
+            }
+          : { incidents: [source, unrelated, target], total: 3 },
+      ),
     );
+    vi.mocked(incidentsService.listLinks).mockResolvedValue(axiosReply(links));
     const list = await mountList("all");
 
     await vi.waitFor(() => {
@@ -1883,6 +1895,12 @@ describe("Incidents v2 list", () => {
       expect(list.get('[data-test="incident-list-merged-child"]').text()).toContain("INC-24");
       expect(list.get('[data-test="incident-list-unmerge"]').text()).toBe("Unmerge");
     });
+    if (listMerges) {
+      expect(list.get('[data-test="incident-list-merged-child"]').text()).toContain(
+        "Notified Payments",
+      );
+      expect(incidentsService.listLinks).not.toHaveBeenCalled();
+    }
   });
 
   describe("archive", () => {

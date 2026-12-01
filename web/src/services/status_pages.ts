@@ -137,8 +137,8 @@ const statusPagesService = {
     http().get<{ pages: StatusPageListItem[] }>(`/api/${orgIdentifier}/status_pages`, options),
 
   get: (orgIdentifier: string, id: string, options?: AxiosRequestConfig) =>
-    http().get<StatusPageListItem & { components: StatusPageComponent[] }>(
-      `/api/${orgIdentifier}/status_pages/${id}`,
+    http().get<StatusPageListItem & { components?: StatusPageComponent[] }>(
+      `/api/${orgIdentifier}/status_pages/${encodeURIComponent(id)}`,
       options,
     ),
 

@@ -5,6 +5,20 @@
     :data-respond-panel="activeCheck ? undefined : 'recovery'"
     class="min-w-0 tabular-nums"
   >
+    <AutoResolveRecovery
+      v-if="!accessDenied && autoresolveFix && !activeCheck"
+      :org="org"
+      :fix="autoresolveFix"
+      :run-id="autoResolveRunId"
+      :approved-by="autoResolveApprover"
+      :applied-at="autoResolveApprovedAt"
+      :timezone="timezone"
+      :verdict="autoresolveVerdict"
+      :agent-verdict="agentVerdict"
+      :events="events"
+      :checks="checks?.checks"
+      :relapsed-at="relapsedAt"
+    />
     <div
       v-if="accessDenied"
       data-test="incident-recovery-state"
@@ -28,12 +42,13 @@
           <span v-if="preview?.state === 'ready'">{{ t("alerts.incidents.recovery.title") }}</span>
         </span>
         <i18n-t
-          v-if="budgetRefused && mergeAvailable"
+          v-if="budgetLabel && mergeAvailable"
           keypath="alerts.incidents.recovery.watchLimitMerge"
           tag="span"
           scope="global"
           data-test="incident-recovery-state"
         >
+          <template #limit>{{ budgetLabel }}</template>
           <template #merge>
             <OButton
               variant="link"
@@ -86,6 +101,20 @@
           size="xs"
         />
       </template>
+      <AutoResolveRecovery
+        v-if="autoresolveFix"
+        :org="org"
+        :fix="autoresolveFix"
+        :run-id="autoResolveRunId"
+        :approved-by="autoResolveApprover"
+        :applied-at="autoResolveApprovedAt"
+        :timezone="timezone"
+        :verdict="autoresolveVerdict"
+        :agent-verdict="agentVerdict"
+        :events="events"
+        :checks="checks?.checks"
+        :relapsed-at="relapsedAt"
+      />
       <div v-if="activeCheck.attempt_id">
         <div class="flex items-start gap-2 text-xs" :class="{ 'flex-col gap-0': phone }">
           <p class="text-text-secondary flex-1 wrap-anywhere">
@@ -217,11 +246,19 @@ import type {
 } from "@/services/incidents";
 import { useI18nTyped } from "@/types/i18n";
 import type { IncidentLive } from "@/utils/incidents/incidentUnfold";
-import { canEditRecoveryCheck, currentRecoveryChecks } from "@/utils/incidents/recordRecovery";
-import { respondTime } from "@/utils/incidents/respondAdapter";
+import {
+  canEditRecoveryCheck,
+  currentRecoveryChecks,
+  readWatchBudget,
+  watchBudgetLabel,
+} from "@/utils/incidents/recordRecovery";
+import { incidentEventIs, respondTime } from "@/utils/incidents/respondAdapter";
 import { isRespondLine, respondMessage } from "@/utils/incidents/respondRules";
 import type { RespondPanelLayout } from "@/utils/incidents/respondRules.types";
 import IncidentRespondPanel from "../IncidentRespondPanel.vue";
+import type { AutoResolveRun } from "@/services/autoresolve";
+import type { IncidentPlatformVerdict } from "@/ts/interfaces/incidentAutoResolve";
+import AutoResolveRecovery from "./AutoResolveRecovery.vue";
 import RespondCardState from "./RespondCardState.vue";
 import {
   latestRecoverySample,
@@ -252,6 +289,11 @@ const props = defineProps<{
   timezone: string;
   now: number;
   relapsedAt?: number;
+  worseAt?: number;
+  autoresolveFix?: IncidentEvent<"FixApplied">;
+  autoresolveRun?: AutoResolveRun;
+  autoresolveVerdict?: IncidentPlatformVerdict | null;
+  nameOf?: (email: string) => string;
   hiddenStream?: string;
   editable?: boolean;
   mergeAvailable?: boolean;
@@ -321,27 +363,77 @@ const liveText = computed(() => {
   }
   return t("alerts.incidents.recovery.alertsRecovered", { quiet: live.quiet, total: live.total });
 });
-const budgetRefused = computed(() => {
+const budgetLabel = computed(() => {
   const { fix_attempt_id: attempt, phase } = props.incident;
-  if (!attempt || (phase !== "open" && phase !== "mitigated")) return false;
-  return props.events?.some(
+  if (!attempt || (phase !== "open" && phase !== "mitigated")) return undefined;
+  const event = props.events?.findLast(
     (event) =>
       event.type === "FixApplied" &&
       event.data?.attempt_id === attempt &&
       event.data.watch_refused === "budget",
   );
+  return event?.data ? watchBudgetLabel(t, readWatchBudget(event.data)) : undefined;
 });
 const footer = computed(() => {
-  if (budgetRefused.value) return t("alerts.incidents.recovery.watchLimit");
+  if (budgetLabel.value)
+    return t("alerts.incidents.recovery.watchLimit", { limit: budgetLabel.value });
   if (props.incident.fix_attempt_id && props.incident.phase !== "resolved") {
     return t("alerts.incidents.recovery.noWatch");
   }
   if (props.incident.phase === "resolved") return t("alerts.incidents.recovery.notVerified");
   return recoveryConditionText(t, props.preview);
 });
+const matchingRun = computed(() => {
+  const provenance = props.autoresolveFix?.data.provenance;
+  return provenance && provenance.run_id === props.autoresolveRun?.id
+    ? props.autoresolveRun
+    : undefined;
+});
+const autoResolveRunId = computed(() => props.autoresolveFix?.data.provenance?.run_id);
+const autoResolveApprover = computed(() => {
+  const fix = props.autoresolveFix;
+  if (!fix) return "";
+  const actor =
+    fix.data.attempt_id === props.incident.fix_attempt_id
+      ? (props.incident.fix_applied_by ?? fix.data.actor)
+      : fix.data.actor;
+  return props.nameOf?.(actor) ?? actor;
+});
+const autoResolveApprovedAt = computed(() => {
+  const fix = props.autoresolveFix;
+  const provenance = fix?.data.provenance;
+  const approval = props.events?.findLast(
+    (event) =>
+      incidentEventIs(event, "AutoResolveApproved") &&
+      event.data.run_id === provenance?.run_id &&
+      event.data.revision === provenance?.revision &&
+      event.data.option_id === provenance?.option_id,
+  );
+  return approval?.timestamp ?? props.incident.fix_applied_at ?? fix?.timestamp ?? 0;
+});
+const agentVerdict = computed(() => {
+  const run = matchingRun.value;
+  const provenance = props.autoresolveFix?.data.provenance;
+  if (!run || !provenance) return;
+  return (
+    run.plan_history?.find(({ revision }) => revision === provenance.revision)?.attempt?.verdict ??
+    (run.revision === provenance.revision ? (run.agent_verdict ?? run.outcome?.verdict) : undefined)
+  );
+});
 const stateLine = computed(() => {
   const check = activeCheck.value;
   if (!check) return footer.value;
+  if (
+    props.autoresolveFix &&
+    props.relapsedAt != null &&
+    check.state === "checking" &&
+    !recoveryHiddenStreams(t, check)
+  ) {
+    return t("alerts.incidents.v2.autoresolve.relapsedChecking", { time: time(props.relapsedAt) });
+  }
+  if (props.worseAt != null && props.relapsedAt == null) {
+    return t("alerts.incidents.v2.autoresolve.worseAt", { time: time(props.worseAt) });
+  }
   return recoveryStateLine(t, check, {
     now: props.now,
     timezone: props.timezone,
@@ -351,7 +443,10 @@ const stateLine = computed(() => {
   });
 });
 const urgent = computed(
-  () => props.relapsedAt !== undefined || typeof props.incident.not_recovering_at === "number",
+  () =>
+    props.relapsedAt !== undefined ||
+    props.worseAt !== undefined ||
+    typeof props.incident.not_recovering_at === "number",
 );
 const warning = computed(() => warningStates.has(state.value ?? ""));
 const watching = computed(() => state.value === "checking" && !urgent.value);

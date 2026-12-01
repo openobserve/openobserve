@@ -140,6 +140,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </ODropdown>
       </div>
     </div>
+    <div
+      v-if="grade"
+      class="text-text-secondary flex flex-wrap items-center gap-1.5 text-xs"
+      data-test="incident-run-grade"
+    >
+      <OTag :variant="gradeTone[grade.grade]" size="sm">
+        {{ t(`alerts.incidents.accuracy.grade.${grade.grade}`) }}
+        <template v-if="grade.score != null"> · {{ n(grade.score) }}</template>
+      </OTag>
+      <span v-if="gradeSource">· {{ gradeSource }}</span>
+      <span>· {{ coverageLabel }}</span>
+    </div>
     <p v-if="securityCase" class="text-text-secondary text-xs" data-test="incident-case-no-history">
       {{ t("alerts.incidents.investigate.noHistory") }}
     </p>
@@ -153,11 +165,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed } from "vue";
 import RcaRunSelector from "@/components/alerts/rca/RcaRunSelector.vue";
+import OTag from "@/lib/core/Badge/OTag.vue";
+import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import OButton from "@/lib/core/Button/OButton.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
 import type { RcaRunItem, RcaSkippedPage } from "@/services/incidents";
+import type { IncidentGrade, RunGrade } from "@/ts/interfaces/incidentFieldsSurface";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import { respondTime } from "@/utils/incidents/respondAdapter";
 import { runLabel, runName, skippedPageLine } from "./investigatePresentation";
@@ -166,6 +181,8 @@ const props = defineProps<{
   runs: RcaRunItem[];
   skippedPages: RcaSkippedPage[];
   selected?: RcaRunItem;
+  grade?: RunGrade;
+  gradeAuthor?: string;
   compareWith?: RcaRunItem;
   timezone: string;
   nameOf: (email: string) => string;
@@ -191,7 +208,30 @@ const emit = defineEmits<{
   resume: [];
   cancel: [];
 }>();
-const { t } = useI18nTyped();
+const { t, n } = useI18nTyped();
+const gradeTone: Record<IncidentGrade, BadgeVariant> = {
+  bullseye: "success-soft",
+  on_target: "primary-soft",
+  miss: "warning-soft",
+  far: "error-soft",
+  excluded: "default-soft",
+  ungraded: "default-soft",
+};
+const gradeSource = computed(() => {
+  if (!props.grade || props.grade.source === "none") return undefined;
+  const source =
+    props.grade.source === "judge"
+      ? t("alerts.incidents.accuracy.judge")
+      : (props.gradeAuthor ?? t("alerts.incidents.accuracy.person"));
+  return t("alerts.incidents.accuracy.gradedBySource", { source });
+});
+const coverageLabel = computed(() => {
+  if (props.grade?.coverage_complete) return t("alerts.incidents.accuracy.runCoverageComplete");
+  const count = props.grade?.blind_spots ?? 0;
+  return count
+    ? t("alerts.incidents.accuracy.runBlindSpots", { count: n(count) }, count)
+    : t("alerts.incidents.accuracy.runCoverageIncomplete");
+});
 
 function loadOlderRuns(event: Event) {
   event.preventDefault();

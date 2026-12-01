@@ -216,6 +216,13 @@ export const linkTrackerMutation = (org: string, id: string) =>
     meta: actionItemWriteMeta(org, id),
   });
 
+export const incidentResolveDraftQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: incidentKeys.resolveDraft(org, id),
+    queryFn: async ({ signal }) => (await incidents.getResolveDraft(org, id, signal)).data,
+    retry: false,
+  });
+
 export const incidentQuery = (org: string, id: string, quiet = false) =>
   queryOptions({
     queryKey: incidentKeys.detail(org, id),
@@ -338,6 +345,30 @@ export const incidentInsightsQuery = (org: string, params: IncidentInsightsParam
   queryOptions({
     queryKey: [...incidentKeys.all(org), "insights", params] as const,
     queryFn: async ({ signal }) => (await incidents.getInsights(org, params, signal)).data,
+    staleTime: LIVE_STALE_TIME,
+    retry: false,
+  });
+
+export const incidentFieldsQuery = (org: string) =>
+  queryOptions({
+    queryKey: incidentKeys.fields(org),
+    queryFn: async ({ signal }) => (await incidents.getFields(org, signal)).data.fields,
+    staleTime: LIVE_STALE_TIME,
+    retry: false,
+  });
+
+export const incidentTypesQuery = (org: string) =>
+  queryOptions({
+    queryKey: incidentKeys.types(org),
+    queryFn: async ({ signal }) => (await incidents.getTypes(org, signal)).data.types,
+    staleTime: LIVE_STALE_TIME,
+    retry: false,
+  });
+
+export const incidentRcaRunQuery = (org: string, id: string, run: string) =>
+  queryOptions({
+    queryKey: incidentKeys.rcaRun(org, id, run),
+    queryFn: async ({ signal }) => (await incidents.getRcaRun(org, id, run, signal)).data,
     staleTime: LIVE_STALE_TIME,
     retry: false,
   });

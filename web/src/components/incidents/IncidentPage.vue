@@ -141,6 +141,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ t("alerts.incidents.archive.restore") }}
           </OButton>
         </template>
+        <template v-if="activeView === 'respond' && incident" #respond-meta>
+          <div
+            class="flex min-w-0 items-center gap-1.5 empty:hidden [&>*]:shrink-0"
+            :class="
+              phone ? 'basis-full flex-wrap' : '-m-1 [scrollbar-width:none] overflow-x-auto p-1'
+            "
+          >
+            <IncidentFieldChips
+              :incident="incident"
+              :brief="brief.data.value"
+              :readonly="archived"
+            />
+            <IncidentChatChip :chat="incident.chat" data-test="incident-chat-channel" />
+            <IncidentStatusPage
+              :key="incident.id"
+              :incident="incident"
+              :affected-services="affectedServices"
+            />
+          </div>
+        </template>
         <template #ownership>
           <Teleport defer :to="'#' + bottomBarId" :disabled="!showPhoneBar">
             <TakeOwnershipButton
@@ -272,6 +292,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :impact-start="impactStart"
           :viewer="viewer.id"
           :name-of="nameOf"
+          :move-team-name="moveTeamName"
           :feedback-key="feedbackKey"
           :merges="incomingMerges"
           :unmerging="unmerge.isPending.value"
@@ -575,7 +596,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @claim="claim"
                   @paged="refreshPageTeam"
                   @inspect-evidence="inspectNextEvidence"
-                />
+                >
+                  <template v-if="showAutoResolveNext && autoResolveRun" #autoresolve>
+                    <AutoResolveNextAction
+                      :key="autoResolveRun.id"
+                      :org="org"
+                      :run="autoResolveRun"
+                      :resolved="incident?.phase === 'resolved'"
+                      :can-replan="canReplanAfterReopen"
+                      :condition="approvalRecoveryCondition"
+                      :relapsed-at="relapsedAt"
+                      :verified-at="verifiedBeforeRelapse"
+                      :worse="worseAt !== undefined"
+                      :timezone="timezone"
+                      :now="now"
+                      :name-of="nameOf"
+                      @changed="refreshRecovery"
+                    />
+                  </template>
+                </NextActionCard>
               </IncidentRespondPanel>
               <p v-if="retractError" role="alert" class="text-badge-error-soft-text text-compact">
                 {{ retractError }}
@@ -594,6 +633,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :preview="effectivePreview"
                 :events="actionEvents"
                 :relapsed-at="relapsedAt"
+                :worse-at="worseAt"
+                :autoresolve-fix="autoResolveFix"
+                :autoresolve-run="autoResolveRun"
+                :autoresolve-verdict="autoResolveVerdict"
+                :name-of="nameOf"
                 :live="liveAlerts"
                 :timezone="timezone"
                 :now="now"
@@ -610,6 +654,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @edit-default="openRecord(true)"
                 @retry="retryRecovery"
                 @changed="refreshRecovery"
+              />
+              <IncidentStakeholderUpdate
+                v-if="incident && brief.data.value?.stakeholder_update && !archived"
+                :key="incident.id"
+                :incident="incident"
               />
             </section>
           </Teleport>
@@ -776,8 +825,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-if="resolveOpen && incident"
       v-model:open="resolveOpen"
       :incident="incident"
+      :field-view="brief.data.value"
       :timezone="timezone"
       :soak-until="soakUntil"
+      :recovery-held="recoveryHeld"
       :now="now * 1_000"
       :summary="currentRcaSummary"
       :phone="phone"
@@ -795,6 +846,7 @@ import {
   useQueryClient,
 } from "@tanstack/vue-query";
 import { computed, defineAsyncComponent, nextTick, ref, shallowRef, useId, watch } from "vue";
+import config from "@/aws-exports";
 import { useRoute, useRouter, type LocationQueryRaw, type RouteLocationRaw } from "vue-router";
 import { useStore } from "vuex";
 import { useOrgId } from "@/composables/query/useOrgId";
@@ -878,12 +930,15 @@ import {
   mitigationOptionKey,
   recoveryStatusState,
   retractEligible,
+  revivalWatchBudget,
+  watchBudgetLabel,
 } from "@/utils/incidents/recordRecovery";
 import { FIRING_CLOCK_MS } from "@/utils/alerts/firingAlerts";
 import { sloDetailRoute } from "@/utils/alerts/sloAlertRouting";
 import { incidentLinkQuery, rcaEvidenceLink } from "@/utils/incidents/rcaEvidenceLinks";
 import {
   eventText,
+  incidentEventIs,
   firstFiring,
   impactSummary,
   respondDuplicates,
@@ -894,6 +949,10 @@ import {
 import { causeState, causeLabel } from "@/utils/incidents/respondCause";
 import IncidentPageHeader from "./IncidentPageHeader.vue";
 import StakeholderUpdateDialog from "./StakeholderUpdateDialog.vue";
+import IncidentChatChip from "./IncidentChatChip.vue";
+import IncidentFieldChips from "./fields/IncidentFieldChips.vue";
+import IncidentStatusPage from "./respond/IncidentStatusPage.vue";
+import IncidentStakeholderUpdate from "./respond/IncidentStakeholderUpdate.vue";
 import DuplicateChip from "./header/DuplicateChip.vue";
 import OwnerBlock from "./header/OwnerBlock.vue";
 import TakeOwnershipButton from "./header/TakeOwnershipButton.vue";
@@ -901,6 +960,9 @@ import IncidentRespondPanel from "./IncidentRespondPanel.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import CauseCard from "./respond/CauseCard.vue";
 import ImpactPanel from "./respond/ImpactPanel.vue";
+import AutoResolveNextAction from "./respond/AutoResolveNextAction.vue";
+import { recoveryConditionText } from "./respond/recoveryState";
+import { recoveryReplan, useIncidentAutoResolve } from "./respond/useIncidentAutoResolve";
 import { useRecordMitigation } from "./respond/useRecordMitigation";
 import RecordRail from "./respond/RecordRail.vue";
 import RespondAiBadge from "./respond/RespondAiBadge.vue";
@@ -1040,6 +1102,27 @@ watch(
     if (openReviewByDefault.value === true) openReviewByDefault.value = false;
   },
 );
+const autoResolveEnabled = computed(
+  () =>
+    ready.value &&
+    !!incident.value &&
+    !incident.value.security_case &&
+    incident.value.phase !== "merged_away" &&
+    !archived.value &&
+    config.isEnterprise === "true" &&
+    store.state.zoConfig?.autoresolve_enabled === true,
+);
+const {
+  run: autoResolveRun,
+  inFlightSteps: autoResolveInFlight,
+  refresh: refreshAutoResolve,
+} = useIncidentAutoResolve(
+  org,
+  id,
+  autoResolveEnabled,
+  computed(() => incident.value?.phase !== "resolved"),
+);
+
 const moveAllowed = computed(() => canMoveIncident(incident.value));
 const moveLinks = useQuery(() => ({
   ...incidentLinksQuery(org.value, id.value),
@@ -1099,15 +1182,16 @@ const moveTeams = useQuery(() => ({
     moveAllowed.value &&
     investigating.value &&
     state.value.tab === "alerts" &&
-    !!incident.value?.owner_team_id &&
+    (!!incident.value?.owner_team_id ||
+      incomingLinks.value.some((link) => link.merge_record?.notified_teams?.length)) &&
     store.state.zoConfig?.oncall_enabled === true,
 }));
 const splitOwner = computed(() =>
-  incident.value?.owner_team_id
-    ? (moveTeams.data.value?.find((team) => team.id === incident.value?.owner_team_id)?.name ??
-      incident.value.owner_team_id)
-    : undefined,
+  incident.value?.owner_team_id ? moveTeamName(incident.value.owner_team_id) : undefined,
 );
+function moveTeamName(id: string) {
+  return moveTeams.data.value?.find((team) => team.id === id)?.name ?? id;
+}
 const unmerge = useMutation(() => unmergeIncidentMutation(org.value));
 const mergeOpen = ref(false);
 const mergeIncidents = ref<MoveIncident[]>([]);
@@ -1427,6 +1511,7 @@ const { nameOf } = useOrgUserNames(() =>
   Boolean(
     declared.value ||
     reviewing.value ||
+    autoResolveRun.value ||
     incident.value?.archived_by ||
     incident.value?.fix_attempt_id ||
     events.data.value?.some((event) => ["FixClaimed", "Archived", "Restored"].includes(event.type)),
@@ -2080,9 +2165,112 @@ const relapsedAt = computed(() => {
   );
   return latest?.type === "RecoveryRelapsed" ? latest.timestamp : undefined;
 });
+const recoveryAttemptId = computed(
+  () =>
+    incident.value?.fix_attempt_id ??
+    (relapsedAt.value !== undefined
+      ? eventText(
+          actionEvents.value.findLast((event) => event.type === "RecoveryRelapsed"),
+          "attempt_id",
+        )
+      : undefined),
+);
+const autoResolveFix = computed(() =>
+  autoResolveEnabled.value && recoveryAttemptId.value
+    ? actionEvents.value.findLast(
+        (event): event is IncidentEvent<"FixApplied"> =>
+          incidentEventIs(event, "FixApplied") &&
+          event.data.attempt_id === recoveryAttemptId.value &&
+          event.data.provenance?.source === "autoresolve",
+      )
+    : undefined,
+);
+const heldEvent = computed(() =>
+  actionEvents.value.findLast(
+    (event) =>
+      incidentEventIs(event, "RecoveryHeld") &&
+      !!recoveryAttemptId.value &&
+      event.data.attempt_id === recoveryAttemptId.value,
+  ),
+);
+const worseAt = computed(() => {
+  const attempt = recoveryAttemptId.value;
+  if (!attempt) return;
+  return actionEvents.value.findLast((event) => {
+    if (!incidentEventIs(event, "RecoveryWorse") || event.data.attempt_id !== attempt) return false;
+    const check = currentChecks.value.find((item) => item.check_id === event.data.check_id);
+    return check?.generation == null || check.generation === event.data.generation;
+  })?.timestamp;
+});
+const heldAt = computed(() => {
+  const held = heldEvent.value;
+  return held &&
+    relapsedAt.value === undefined &&
+    (worseAt.value === undefined || held.timestamp > worseAt.value)
+    ? held.timestamp
+    : undefined;
+});
+const verifiedBeforeRelapse = computed(() => {
+  const relapse = relapsedAt.value;
+  const attempt = recoveryAttemptId.value;
+  if (relapse == null || !attempt) return undefined;
+  return actionEvents.value.findLast(
+    (event) =>
+      event.type === "RecoveryVerified" &&
+      event.data?.attempt_id === attempt &&
+      event.timestamp < relapse,
+  )?.timestamp;
+});
+const autoResolveVerdict = computed(() => {
+  const fix = autoResolveFix.value;
+  if (!fix) return;
+  if (relapsedAt.value != null) return "relapsed";
+  if (worseAt.value != null) return "worse";
+  const verdictEvent = actionEvents.value.findLast(
+    (event): event is IncidentEvent<"AutoResolveVerdict"> =>
+      incidentEventIs(event, "AutoResolveVerdict") && event.data.attempt_id === fix.data.attempt_id,
+  );
+  if (verdictEvent) return verdictEvent.data.verdict;
+  const run = autoResolveRun.value;
+  if (run?.attempt_id === fix.data.attempt_id && run.platform_verdict) return run.platform_verdict;
+  if (heldAt.value != null) return "held";
+  if (fix.data.watch_refused === "no_signal") return "no_signal";
+  if (fix.data.watch_refused) return "unverified";
+  const recoveryState = recoveryStatusState(currentChecks.value);
+  if (recoveryState === "verified") return "verified";
+  return recoveryState === "checking" ? "checking" : undefined;
+});
+const canReplanAfterReopen = computed(() => {
+  const run = autoResolveRun.value;
+  if (
+    !run ||
+    !recordable.value ||
+    !["worked", "no_change", "outcome_unknown", "declined"].includes(run.state)
+  )
+    return false;
+  const lastReopen = actionEvents.value.findLast((event) => event.type === "Reopened");
+  return !!lastReopen && lastReopen.timestamp >= (run.ended_at_us ?? run.created_at_us);
+});
+const showAutoResolveNext = computed(() => {
+  const run = autoResolveRun.value;
+  return (
+    !!run &&
+    (["investigating", "waiting_approval", "proceeding", "checking", "outcome_unknown"].includes(
+      run.state,
+    ) ||
+      canReplanAfterReopen.value ||
+      !!run.error)
+  );
+});
 const recoveryAccessDenied = computed(() => recovery.data.value?.accessDenied === true);
 const currentChecks = computed(() =>
   currentRecoveryChecks(incident.value, recovery.data.value?.checks ?? [], relapsedAt.value),
+);
+const recoveryHeld = computed(
+  () =>
+    relapsedAt.value === undefined &&
+    worseAt.value === undefined &&
+    (heldAt.value !== undefined || recoveryStatusState(currentChecks.value) === "held"),
 );
 const soakUntil = computed(() => {
   const ends = currentChecks.value
@@ -2111,6 +2299,12 @@ const effectivePreview = computed(() => {
     expect_effect_secs: effectOverride.value ?? condition.expect_effect_secs,
   };
 });
+const approvalRecoveryCondition = computed(() =>
+  preview.data.value?.state === "ready" && !preview.isError.value && !recoveryAccessDenied.value
+    ? recoveryConditionText(t, preview.data.value)
+    : undefined,
+);
+
 const alertIds = computed(() => [
   ...new Set((incident.value?.triggers ?? []).map((trigger) => trigger.alert_id)),
 ]);
@@ -2282,9 +2476,11 @@ const target = computed(() => {
   }));
   const appliedEvent = appliedFixEvent.value;
   const kind = eventText(appliedEvent, "kind");
-  const summary = kind
-    ? t(`alerts.incidents.record.kind.${mitigationKind(kind)}`)
-    : eventText(appliedEvent, "summary");
+  const summary =
+    autoResolveFix.value?.data.summary ??
+    (kind
+      ? t(`alerts.incidents.record.kind.${mitigationKind(kind)}`)
+      : eventText(appliedEvent, "summary"));
   const who = detail.fix_applied_by ?? eventText(appliedEvent, "actor");
   const recoveryState = recoveryStatusState(currentChecks.value);
   const deploy = appliedMitigationOption(
@@ -2384,6 +2580,71 @@ const target = computed(() => {
       params: { target: summary, by: nameOf(who) },
       times: { time: detail.fix_applied_at },
     });
+  }
+  const autoFix = autoResolveFix.value;
+  const run = autoResolveRun.value;
+  const next = layoutResult.panels.next;
+  const needsDecision =
+    run?.state === "waiting_approval" ||
+    run?.state === "investigating" ||
+    run?.state === "outcome_unknown" ||
+    canReplanAfterReopen.value;
+  if (needsDecision && !(visitLayout.value ?? layout.value).next && recordable.value) {
+    next.state = "expanded";
+    next.reason = undefined;
+  }
+  if (autoFix && who && detail.fix_applied_at != null) {
+    next.summary = respondMessage("summary.autoResolveApplied", {
+      params: { target: autoFix.data.summary, by: nameOf(who) },
+      times: { time: detail.fix_applied_at },
+    });
+  }
+  if (autoResolveEnabled.value && layoutResult.statusLine?.kind !== "stale") {
+    const replan = recoveryReplan(run);
+    const due = recovery.data.value?.due_at ?? detail.recovery_due_at;
+    if (detail.phase === "resolved" && autoResolveInFlight.value) {
+      layoutResult.statusLine = {
+        kind: "recovery",
+        tone: "warning",
+        message: respondMessage("status.autoResolveInFlight", {
+          plural: autoResolveInFlight.value,
+        }),
+      };
+    } else if (replan && relapsedAt.value != null) {
+      layoutResult.statusLine = {
+        kind: "relapse",
+        tone: "danger",
+        message: respondMessage("status.autoResolveRelapse", { times: { time: relapsedAt.value } }),
+      };
+    } else if (worseAt.value != null && relapsedAt.value == null && recordable.value) {
+      layoutResult.statusLine = {
+        kind: "notRecovering",
+        tone: "danger",
+        message: respondMessage(
+          replan ? "status.autoResolveWorseReplan" : "status.autoResolveWorse",
+        ),
+      };
+    } else if (autoFix && heldAt.value != null && recordable.value) {
+      layoutResult.statusLine = {
+        kind: "recovery",
+        tone: "neutral",
+        message: respondMessage("status.autoResolveHeld", { times: { time: heldAt.value } }),
+      };
+    } else if (
+      autoFix &&
+      autoResolveVerdict.value === "checking" &&
+      due != null &&
+      detail.fix_applied_at != null &&
+      !layoutResult.statusLine
+    ) {
+      layoutResult.statusLine = {
+        kind: "recovery",
+        tone: "neutral",
+        message: respondMessage("status.autoResolveApplied", {
+          times: { applied: detail.fix_applied_at, ran: autoFix.timestamp, due },
+        }),
+      };
+    }
   }
   layoutResult.panels.impact.summary ??= impactSummary(facts?.impact);
   layoutResult.panels.cause.summary ??= causeLabel(
@@ -2762,6 +3023,8 @@ async function applyRecord(result: IncidentRecorded) {
       source_ref: request.source_ref,
       observed_ref: request.observed_ref,
       watch_refused: result.watch_refused,
+      watch_cap: result.watch_cap,
+      watch_limit: result.watch_limit,
     },
   };
   closeRecord();
@@ -2789,7 +3052,10 @@ async function retract() {
     if (id.value === detail.id && org.value === detail.org_id) await refreshRecovery();
   } catch (error) {
     if (id.value !== detail.id || org.value !== detail.org_id) return;
-    retractError.value = incidentRequestError(error) ?? t("alerts.incidents.record.retractFailed");
+    const budget = revivalWatchBudget(error);
+    retractError.value = budget
+      ? t("alerts.incidents.recovery.watchLimit", { limit: watchBudgetLabel(t, budget) })
+      : (incidentRequestError(error) ?? t("alerts.incidents.record.retractFailed"));
     void refreshRecovery();
   } finally {
     retracting.value = false;
@@ -2838,6 +3104,7 @@ async function refreshRecovery() {
     eventsPoll.refresh(),
     recoveryPoll.refresh(),
     briefPoll.refresh(),
+    refreshAutoResolve(),
     queryClient.invalidateQueries({ queryKey: incidentKeys.all(org.value), refetchType: "none" }),
   ]);
   show(["next", "recovery", "rollbackConfirmations", "nextOptions", "retract"]);

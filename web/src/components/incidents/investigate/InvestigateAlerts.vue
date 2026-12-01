@@ -65,6 +65,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <span v-if="link.merge_record?.fix === 'cancelled'" class="text-text-secondary text-xs">
             {{ t("alerts.incidents.list.fixCancelled") }}
           </span>
+          <span
+            v-if="link.merge_record?.notified_teams?.length"
+            class="text-text-secondary text-xs"
+          >
+            {{
+              t("alerts.incidents.moves.notifiedTeams", {
+                teams: teamList.format(link.merge_record.notified_teams.map(teamName)),
+              })
+            }}
+          </span>
           <OButton
             v-if="canUnmergeIncident(source, incident)"
             variant="outline"
@@ -95,6 +105,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :format-time="(us) => respondTime(us, timezone)"
       :table-id="editable ? 'incident-investigate-membership' : 'incident-investigate-alerts'"
       :selection="editable ? selected : undefined"
+      show-severity
       :service-names="serviceNames"
       :grouping-label="groupingLabel"
       :merge-sources="provenance"
@@ -138,6 +149,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
           <p v-if="ownerTeam" class="text-text-secondary text-xs">
             {{ t("alerts.incidents.moves.splitOwner", { team: ownerTeam }) }}
+          </p>
+          <p v-if="splitSeverity" class="text-text-secondary flex items-center gap-2 text-xs">
+            {{ t("alerts.incidents.severity") }}
+            <OTag type="incidentPriority" :value="splitSeverity" />
           </p>
           <p class="text-text-secondary text-xs">
             {{
@@ -208,6 +223,7 @@ const props = defineProps<{
   dark: boolean;
   timezone: string;
   nameOf: (actor: string) => string;
+  teamName?: (id: string) => string;
   merges: readonly { link: IncidentLink; incident?: MoveIncident }[];
   unmerging?: boolean;
   focusMove?: "split" | "unmerge";
@@ -215,7 +231,9 @@ const props = defineProps<{
   splitFrom?: Pick<MoveIncident, "id" | "number">;
 }>();
 const emit = defineEmits<{ unmerge: [source: string]; split: [id: string]; focused: [] }>();
-const { t } = useI18nTyped();
+const { t, locale } = useI18nTyped();
+const teamList = computed(() => new Intl.ListFormat(locale.value));
+const teamName = (id: string) => props.teamName?.(id) ?? id;
 const root = ref<HTMLElement>();
 const selection = ref<string[]>([]);
 const title = ref("");
@@ -227,6 +245,12 @@ const allIds = computed(() => [
   ...new Set(props.incident.triggers.map(({ alert_id }) => alert_id)),
 ]);
 const selected = computed(() => selection.value.filter((id) => allIds.value.includes(id)));
+const splitSeverity = computed(() => {
+  const ids = new Set(selected.value);
+  return props.incident.triggers
+    .flatMap((firing) => (ids.has(firing.alert_id) && firing.severity ? [firing.severity] : []))
+    .sort()[0];
+});
 const canSplit = computed(
   () => editable.value && canSplitAlertSelection(selected.value, allIds.value),
 );

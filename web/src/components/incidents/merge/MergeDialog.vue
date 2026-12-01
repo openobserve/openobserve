@@ -69,12 +69,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             target: teamName(conflict.teams[1]),
           })
         }}
-        <span v-if="conflict.teams[0]" class="mt-1 block">
-          {{ t("alerts.incidents.moves.onCall", { team: teamName(conflict.teams[0]) }) }}
-        </span>
       </p>
       <p v-if="progress" class="text-text-secondary text-xs">
         {{ t("alerts.incidents.moves.mergeProgress", progress) }}
+        <span v-if="notifiedText" class="mt-1 block">{{ notifiedText }}</span>
       </p>
       <p
         v-if="error || candidates.isError.value"
@@ -92,7 +90,9 @@ import { isAxiosError } from "axios";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import { refDebounced } from "@vueuse/core";
 import { computed, onScopeDispose, ref, watch } from "vue";
+import { useStore } from "vuex";
 import OTag from "@/lib/core/Badge/OTag.vue";
+import { toast } from "@/lib/feedback/Toast/useToast";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
@@ -111,7 +111,8 @@ const props = defineProps<{
 }>();
 const open = defineModel<boolean>("open", { default: false });
 const emit = defineEmits<{ merged: [target: string] }>();
-const { t } = useI18nTyped();
+const { t, locale } = useI18nTyped();
+const store = useStore();
 let disposed = false;
 onScopeDispose(() => {
   disposed = true;
@@ -123,6 +124,7 @@ const search = ref("");
 const searchTerm = refDebounced(search, 250);
 const selectedTarget = ref<MoveIncident>();
 const completed = ref<string[]>([]);
+const notifiedTeams = ref<string[]>([]);
 const conflict = ref<{ id: string; teams: [string | null, string | null] }>();
 const error = ref<I18nText>();
 const merge = useMutation(() => mergeIncidentMutation(props.org));
@@ -132,7 +134,9 @@ const candidates = useQuery(() => ({
 }));
 const teams = useQuery(() => ({
   ...oncallTeamsQuery(props.org),
-  enabled: open.value && !!conflict.value?.teams.some(Boolean),
+  enabled:
+    open.value &&
+    (store.state.zoConfig?.oncall_enabled === true || !!conflict.value?.teams.some(Boolean)),
   retry: false,
 }));
 
@@ -145,6 +149,7 @@ watch(
     search.value = "";
     selectedTarget.value = undefined;
     completed.value = [];
+    notifiedTeams.value = [];
     conflict.value = undefined;
     error.value = undefined;
   },
@@ -171,6 +176,13 @@ const sources = computed(() =>
 );
 const blocked = computed(() => !sources.value.every(canMoveIncident));
 const progress = computed(() => completed.value.length);
+const notifiedText = computed(() =>
+  notifiedTeams.value.length
+    ? t("alerts.incidents.moves.notifiedTeams", {
+        teams: new Intl.ListFormat(locale.value).format(notifiedTeams.value.map(teamName)),
+      })
+    : undefined,
+);
 const severity = computed(
   () =>
     [...initial.value, ...(target.value ? [target.value] : [])]
@@ -227,8 +239,15 @@ async function submit() {
     conflict.value = undefined;
     error.value = undefined;
     try {
-      await merge.mutateAsync({ id: source.id, body: { into, confirm_cross_team: confirm } });
+      const response = await merge.mutateAsync({
+        id: source.id,
+        body: { into, confirm_cross_team: confirm },
+      });
+      if (disposed || !open.value || props.org !== org) return;
       completed.value.push(source.id);
+      notifiedTeams.value = [
+        ...new Set([...notifiedTeams.value, ...(response.notified_teams ?? [])]),
+      ];
       analytics.track("incident_merged");
     } catch (failure) {
       const teams = conflictTeams(failure);
@@ -241,6 +260,7 @@ async function submit() {
     }
   }
   if (disposed || !open.value || props.org !== org) return;
+  if (notifiedText.value) toast({ variant: "info", message: notifiedText.value });
   open.value = false;
   emit("merged", into);
 }

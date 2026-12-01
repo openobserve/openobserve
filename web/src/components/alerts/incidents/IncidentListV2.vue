@@ -159,6 +159,48 @@
           </form>
         </OPopover>
         <OSelect
+          v-if="typeOptions.length"
+          class="w-auto! max-w-40"
+          size="xs"
+          multiple
+          clearable
+          :model-value="filters.type"
+          :options="typeOptions"
+          :placeholder="t('alerts.incidents.fields.type')"
+          :aria-label="t('alerts.incidents.fields.type')"
+          data-test="incident-list-type-filter"
+          @update:model-value="setType"
+        />
+        <OPopover v-if="selectFieldFilters.length" align="start">
+          <template #trigger>
+            <OButton
+              variant="outline"
+              size="xs"
+              icon-right="expand-more"
+              data-test="incident-list-field-filters"
+            >
+              {{ t("alerts.incidents.fields.filters") }}
+              <OTag v-if="fieldFilterCount" size="xs" :label="raw(String(fieldFilterCount))" />
+            </OButton>
+          </template>
+          <div
+            class="flex max-h-[min(24rem,60vh)] w-[min(18rem,calc(100vw-2rem))] flex-col gap-2 overflow-y-auto p-3"
+          >
+            <OSelect
+              v-for="field in selectFieldFilters"
+              :key="field.key"
+              multiple
+              clearable
+              :label="field.label"
+              :model-value="fieldFilterValue(field.key)"
+              :options="field.options"
+              :placeholder="t('common.all')"
+              :data-test="`incident-list-field-filter-${field.key}`"
+              @update:model-value="setField(field.key, $event)"
+            />
+          </div>
+        </OPopover>
+        <OSelect
           class="w-auto! max-w-40"
           size="xs"
           multiple
@@ -367,6 +409,9 @@
         </p>
       </div>
     </template>
+    <template #cell-type="{ row }">
+      <OTruncatedText>{{ incidentTypeName(row) }}</OTruncatedText>
+    </template>
     <template #cell-phase="{ row }">
       <IncidentListPhase :incident="row" />
     </template>
@@ -497,7 +542,8 @@
             :aria-label="t('alerts.incidents.resolve.submit')"
             :title="t('alerts.incidents.resolve.submit')"
             data-test="incident-list-row-resolve"
-            @click.stop="emit('resolve', row)"
+            :loading="loadingResolve === row.id"
+            @click.stop="openResolve(row)"
           />
           <OButton
             v-else-if="canArchive && isArchivable(row)"
@@ -551,7 +597,7 @@
           <ODropdownItem
             v-if="row.status !== 'resolved'"
             :disabled="busy || pending"
-            @select="emit('resolve', row)"
+            @select="openResolve(row)"
           >
             {{ t("alerts.incidents.resolve.submit") }}
           </ODropdownItem>
@@ -683,6 +729,15 @@
       />
     </template>
   </OTable>
+  <ResolveDialog
+    v-if="resolveTarget?.org_id === org"
+    open
+    :incident="resolveTarget"
+    :timezone="zone"
+    :now="now * 1_000"
+    :phone="isMobile"
+    @update:open="!$event && (resolveTarget = undefined)"
+  />
   <MergeDialog
     v-if="mergeCandidates.length"
     v-model:open="mergeOpen"
@@ -721,7 +776,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, h, ref, watch } from "vue";
+import { computed, defineAsyncComponent, h, ref, shallowRef, watch } from "vue";
 import { isAxiosError } from "axios";
 import { DateTime } from "luxon";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/vue-query";
@@ -733,6 +788,7 @@ import IncidentListPhase from "./IncidentListPhase.vue";
 import IncidentStormReview from "./IncidentStormReview.vue";
 import MergeDialog from "@/components/incidents/merge/MergeDialog.vue";
 import IncidentMutedTag from "@/components/alerts/downtimes/IncidentMutedTag.vue";
+import useBreakpoint from "@/composables/useBreakpoint";
 import { useArchiveMutation, useIncidentArchive } from "@/composables/useIncidentArchive";
 import { useOrgUserNames } from "@/composables/useOrgUserNames";
 import { fullConfigLoad } from "@/composables/useFullConfigLoad";
@@ -744,7 +800,7 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
-import type { OTableColumnDef, RowRailTone } from "@/lib/core/Table/OTable.types";
+import { COL, type OTableColumnDef, type RowRailTone } from "@/lib/core/Table/OTable.types";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
@@ -767,13 +823,17 @@ import {
   type ArchiveRefusalCode,
   type Incident,
   type IncidentLink,
+  type IncidentWithAlerts,
 } from "@/services/incidents";
 import {
   archiveIncidentMutationOptions,
   bulkArchiveIncidentsMutationOptions,
   incidentArchiveError,
   incidentBriefQuery,
+  incidentFieldsQuery,
   incidentLinksQuery,
+  incidentQuery,
+  incidentTypesQuery,
   unmergeIncidentMutation,
   takeIncidentOwnershipMutation,
   updateIncidentMutation,
@@ -784,6 +844,7 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { incidentRefusalToast } from "@/utils/alerts/ackState";
 import { subtractRelativeTime } from "@/utils/date";
 import { incidentDisplayId } from "@/utils/incidents/incidentNumber";
+import { missingResolveFields } from "@/utils/incidents/incidentCustomFields";
 import {
   canMoveIncident,
   canUnmergeIncident,
@@ -812,9 +873,14 @@ const IncidentAssigneeDialog = defineAsyncComponent(
   () => import("@/components/incidents/header/IncidentAssigneeDialog.vue"),
 );
 const ConfirmDialog = defineAsyncComponent(() => import("@/components/ConfirmDialog.vue"));
+const ResolveDialog = defineAsyncComponent(
+  () => import("@/components/incidents/respond/ResolveDialog.vue"),
+);
 const props = defineProps<{
   org: string;
   data: Incident[];
+  mergeLinks?: IncidentLink[];
+  mergedSources?: Incident[];
   view: IncidentListView;
   filters: ListFacets;
   hasMyTeamView: boolean;
@@ -844,6 +910,7 @@ const emit = defineEmits<{
   reload: [];
 }>();
 const { t, locale } = useI18nTyped();
+const { isMobile } = useBreakpoint();
 const { nameOf, optionOf } = useOrgUserNames();
 const store = useStore();
 const route = useRoute();
@@ -902,6 +969,46 @@ const assigneeValue = computed(() =>
   props.view === "assigned_to_me" ? ["me"] : (props.filters.assignedTo?.split(",") ?? []),
 );
 const aiOutcomeValue = computed(() => props.filters.aiOutcome?.split(","));
+const typeCatalog = useQuery(() => ({
+  ...incidentTypesQuery(props.org),
+  enabled: Boolean(props.org && !props.forbidden),
+}));
+const fieldCatalog = useQuery(() => ({
+  ...incidentFieldsQuery(props.org),
+  enabled: Boolean(props.org && !props.forbidden),
+}));
+const types = computed(() => (typeCatalog.isSuccess.value ? typeCatalog.data.value : undefined));
+const typeOptions = computed<SelectOption[]>(() =>
+  (types.value ?? []).map((type) => ({
+    value: type.is_default ? "default" : type.id,
+    label: type.is_default ? t("alerts.incidents.fields.defaultType") : raw(type.name),
+  })),
+);
+const typeNames = computed(() => new Map(types.value?.map((type) => [type.id, type.name])));
+const selectFieldFilters = computed(() => {
+  const fields = fieldCatalog.isSuccess.value ? (fieldCatalog.data.value ?? []) : [];
+  return fields
+    .filter((field) => field.kind === "single_select" || field.kind === "multi_select")
+    .sort((left, right) => left.position - right.position)
+    .map((field) => ({
+      key: field.key,
+      label: raw(field.label),
+      options: (field.options ?? []).map((option) => ({
+        value: option.id,
+        label: raw(option.label),
+      })),
+    }));
+});
+const fieldFilterCount = computed(() => Object.keys(props.filters.fields ?? {}).length);
+function fieldFilterValue(key: string) {
+  const fields = props.filters.fields;
+  return fields && Object.hasOwn(fields, key) ? fields[key] : undefined;
+}
+function incidentTypeName(row: Incident) {
+  if (row.incident_type_id === null) return t("alerts.incidents.fields.defaultType");
+  if (row.incident_type_id !== undefined) return typeNames.value.get(row.incident_type_id);
+  return undefined;
+}
 const assigneeOptions = computed<SelectOption[]>(() => {
   const people: { email: string }[] = users.data.value ?? [];
   return [
@@ -930,6 +1037,16 @@ function setAssignee(value: SelectModelValue) {
 }
 function setAiOutcome(value: SelectModelValue) {
   setFilters({ aiOutcome: commaFilter(value).join(",") || undefined });
+}
+function setType(value: SelectModelValue) {
+  const selected = commaFilter(value);
+  setFilters({ type: selected.length ? selected : undefined });
+}
+function setField(key: string, value: SelectModelValue) {
+  const selected = commaFilter(value);
+  const fields = { ...props.filters.fields, [key]: selected };
+  if (!selected.length) delete fields[key];
+  setFilters({ fields: Object.keys(fields).length ? fields : undefined });
 }
 const serviceOpen = ref(false);
 const service = ref("");
@@ -1003,28 +1120,35 @@ watch(mergeOpen, (open) => {
   if (!open) mergeCandidates.value = [];
 });
 
-const mergedSources = computed(() =>
+const mergedPageRows = computed(() =>
   props.view === "archived" || props.forbidden
     ? []
     : props.data.filter((row) => row.phase === "merged_away"),
 );
 const sourceLinks = useQueries({
-  queries: () => mergedSources.value.map((row) => incidentLinksQuery(props.org, row.id)),
+  queries: () =>
+    props.mergeLinks === undefined
+      ? mergedPageRows.value.map((row) => incidentLinksQuery(props.org, row.id))
+      : [],
 });
 const mergeForSource = computed(() => {
-  const targets = new Map(
-    props.data.filter((row) => row.phase !== "merged_away").map((row) => [row.id, row]),
-  );
   const merged = new Map<
     string,
     { source: Incident; target: Incident; targetDisplayId: string; link: IncidentLink }
   >();
-  for (const [index, source] of mergedSources.value.entries()) {
-    const link = confirmedMergeLinks(sourceLinks.value[index]?.data).find(
-      (item) => item.incident_id === source.id,
-    );
-    const target = link && targets.get(link.related_incident_id);
-    if (link && target) {
+  if (props.view === "archived" || props.forbidden) return merged;
+
+  const targets = new Map(props.data.map((row) => [row.id, row]));
+  const sources = new Map(
+    [...(props.mergedSources ?? []), ...mergedPageRows.value].map((row) => [row.id, row]),
+  );
+  const links = confirmedMergeLinks(
+    props.mergeLinks ?? sourceLinks.value.flatMap((query) => query.data ?? []),
+  );
+  for (const link of links) {
+    const source = sources.get(link.incident_id);
+    const target = targets.get(link.related_incident_id);
+    if (source && target) {
       merged.set(source.id, { source, target, targetDisplayId: incidentDisplayId(target), link });
     }
   }
@@ -1042,22 +1166,38 @@ const mergedByTarget = computed(() => {
 const selectableRows = computed(() =>
   props.data.filter((row) => !mergeForSource.value.has(row.id)),
 );
-const tableRows = computed(() =>
-  selectableRows.value.flatMap((row) => [row, ...(mergedByTarget.value.get(row.id) ?? [])]),
-);
+const tableRows = computed(() => {
+  const children = mergedByTarget.value;
+  function withMergedSources(row: Incident): Incident[] {
+    return [row, ...(children.get(row.id) ?? []).flatMap(withMergedSources)];
+  }
+  return selectableRows.value.flatMap(withMergedSources);
+});
 
 function mergeSummary(source: string) {
   const merge = mergeForSource.value.get(source);
   if (!merge?.link.merge_record) return undefined;
-  const { at, actor, inserted_rows } = merge.link.merge_record;
-  const summary = t("alerts.incidents.list.mergedIntoAt", {
-    incident: merge.targetDisplayId,
-    time: DateTime.fromMillis(at / 1000, { zone: zone.value }).toFormat("HH:mm"),
-    actor: nameOf(actor),
-  });
-  return inserted_rows.length
-    ? `${summary} · ${t("alerts.incidents.list.movedFirings", { count: inserted_rows.length })}`
-    : summary;
+  const { at, actor, inserted_rows, notified_teams } = merge.link.merge_record;
+  const parts = [
+    t("alerts.incidents.list.mergedIntoAt", {
+      incident: merge.targetDisplayId,
+      time: DateTime.fromMillis(at / 1000, { zone: zone.value }).toFormat("HH:mm"),
+      actor: nameOf(actor),
+    }),
+  ];
+  if (inserted_rows.length) {
+    parts.push(t("alerts.incidents.list.movedFirings", { count: inserted_rows.length }));
+  }
+  if (notified_teams?.length) {
+    parts.push(
+      t("alerts.incidents.moves.notifiedTeams", {
+        teams: new Intl.ListFormat(locale.value).format(
+          notified_teams.map((id) => teamNames.value.get(id) ?? id),
+        ),
+      }),
+    );
+  }
+  return parts.join(" · ");
 }
 
 function mergeUtc(source: string) {
@@ -1098,15 +1238,52 @@ const archivingRow = computed(() =>
 const restoringRow = computed(() =>
   restoreMutation.isPending.value ? restoreMutation.variables.value : undefined,
 );
+const resolveTarget = shallowRef<IncidentWithAlerts>();
+const loadingResolve = ref<string>();
+watch(
+  () => props.org,
+  () => {
+    resolveTarget.value = undefined;
+  },
+);
 const busy = computed(
   () =>
     action.value !== undefined ||
+    loadingResolve.value !== undefined ||
     unmerge.isPending.value ||
     props.statusSaving ||
     archiveMutation.isPending.value ||
     bulkArchive.isPending.value ||
     restoreMutation.isPending.value,
 );
+async function openResolve(row: Incident) {
+  if (busy.value || props.pending) return;
+  if (row.fields === undefined) {
+    emit("resolve", row);
+    return;
+  }
+  const org = props.org;
+  loadingResolve.value = row.id;
+  try {
+    const [fields, types] = await Promise.all([
+      queryClient.ensureQueryData(incidentFieldsQuery(org)),
+      queryClient.ensureQueryData(incidentTypesQuery(org)),
+    ]).catch(() => []);
+    if (props.org !== org) return;
+    if (!fields || !types || !missingResolveFields(fields, types, row).length) {
+      emit("resolve", row);
+      return;
+    }
+    const incident = await queryClient.fetchQuery(incidentQuery(org, row.id, true));
+    if (props.org === org) resolveTarget.value = incident;
+  } catch {
+    if (props.org === org) {
+      toast({ variant: "error", message: t("alerts.incidents.errorLoading") });
+    }
+  } finally {
+    loadingResolve.value = undefined;
+  }
+}
 const refusalMessages = ref(new Map<string, I18nText>());
 const selectedRefusals = computed(() =>
   [...selection.value].flatMap((id) => {
@@ -1231,7 +1408,23 @@ const archivedColumns: OTableColumnDef<Incident>[] = [
   ...normalColumns.slice(1, -1),
   { id: "archived_at", header: t("alerts.incidents.archive.view"), size: 152 },
 ];
-const columns = computed(() => (props.view === "archived" ? archivedColumns : normalColumns));
+const columns = computed(() => {
+  const base = props.view === "archived" ? archivedColumns : normalColumns;
+  if (
+    !types.value ||
+    (props.data.length && !props.data.some((row) => row.incident_type_id !== undefined))
+  ) {
+    return base;
+  }
+  const typeColumn: OTableColumnDef<Incident> = {
+    id: "type",
+    header: t("alerts.incidents.fields.type"),
+    size: COL.type,
+    hideable: true,
+  };
+  const phaseIndex = base.findIndex((column) => column.id === "phase");
+  return [...base.slice(0, phaseIndex), typeColumn, ...base.slice(phaseIndex)];
+});
 const rails: Record<Incident["severity"], RowRailTone> = { P1: "p1", P2: "p2", P3: "p3", P4: "p4" };
 const rowRail = (row: Incident) => rails[row.severity];
 const rowTitle = (row: Incident) => row.title || incidentDisplayId(row);

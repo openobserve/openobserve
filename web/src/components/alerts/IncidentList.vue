@@ -25,9 +25,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :tabs-below="hasPageTabs"
     >
       <template
-        v-if="pageTab === 'action-items' || (pageTab === 'incidents' && (showDayOne || canDeclare))"
+        v-if="
+          pageTab === 'insights' ||
+          pageTab === 'action-items' ||
+          (pageTab === 'incidents' && (showDayOne || canDeclare))
+        "
         #actions
       >
+        <OButton
+          v-if="pageTab === 'insights'"
+          variant="outline"
+          size="sm"
+          icon-left="dashboard"
+          :disabled="openingDashboard"
+          :loading="openingDashboard"
+          data-test="incident-insights-open-dashboard"
+          @click="openDashboard"
+        >
+          {{ t("alerts.incidents.insights.openDashboard") }}
+        </OButton>
         <IncidentDayOneActions
           v-if="pageTab === 'incidents' && showDayOne"
           :key="orgIdForList"
@@ -602,6 +618,7 @@ import {
   type ListFacets,
 } from "@/utils/incidents/listAdapter";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
+import { useOpenIncidentOpsDashboard } from "./incidents/insights/openIncidentOpsDashboard";
 
 /** Re-fetch period while a live RCA run is on the current page. */
 const RCA_LIVE_POLL_MS = 30_000;
@@ -628,7 +645,9 @@ const URL_KEYS = [
   "view",
   "team",
   "ai_outcome",
+  "type",
 ] as const;
+const fieldQueryKey = /^field\.[a-z0-9_]{1,64}$/;
 const IncidentListV2 = defineAsyncComponent(() => import("./incidents/IncidentListV2.vue"));
 const ActionItemsTab = defineAsyncComponent(
   () => import("@/components/incidents/lists/ActionItemsTab.vue"),
@@ -699,6 +718,7 @@ export default defineComponent({
       () => v2.value && !!actionItemPresence.data.value?.items.length,
     );
     const insightsAvailable = useIncidentInsightsAvailability(orgIdForList, v2);
+    const { openingDashboard, openDashboard } = useOpenIncidentOpsDashboard();
     const timezone = computed<string | undefined>(() => store.state.timezone);
     const hasPageTabs = computed(
       () => hasReviews.value || hasActionItems.value || insightsAvailable.value,
@@ -751,10 +771,22 @@ export default defineComponent({
       const value = Number(queryText(key));
       return Number.isFinite(value) && queryText(key) ? value : undefined;
     };
+    const queryValues = (key: string) => {
+      const values = queryText(key)?.split(",").filter(Boolean);
+      return values?.length ? values : undefined;
+    };
+    const queryFields = Object.fromEntries(
+      Object.keys(route.query).flatMap<[string, string[]]>((key) => {
+        const values = fieldQueryKey.test(key) && queryValues(key);
+        return values ? [[key.slice("field.".length), values]] : [];
+      }),
+    );
     const linkedFilters = shallowRef<ListFacets>({
       ownerTeam: v2.value ? queryText("team") : undefined,
       assignedTo: v2.value || queryText("assignee") === "me" ? queryText("assignee") : undefined,
       aiOutcome: v2.value ? queryText("ai_outcome") : undefined,
+      type: queryValues("type"),
+      fields: Object.keys(queryFields).length ? queryFields : undefined,
       service: queryText("service"),
       startTime: queryMicros("from"),
       endTime: queryMicros("to"),
@@ -846,7 +878,12 @@ export default defineComponent({
         severityFilters.value.length > 0 ||
         Object.entries(linkedFilters.value).some(
           ([key, value]) =>
-            value !== undefined && (v2.value || (key !== "ownerTeam" && key !== "aiOutcome")),
+            value !== undefined &&
+            (v2.value ||
+              key === "assignedTo" ||
+              key === "service" ||
+              key === "startTime" ||
+              key === "endTime"),
         ),
     );
     watch([severityFilters, pageSize], () => {
@@ -907,6 +944,8 @@ export default defineComponent({
             assignedTo: linkedFilters.value.assignedTo === "me" ? "me" : undefined,
             ownerTeam: undefined,
             aiOutcome: undefined,
+            type: undefined,
+            fields: undefined,
             sort: sortBy.value ? `${sortBy.value}:${sortOrder.value}` : undefined,
           }),
       severity: severityFilters.value.length ? [...severityFilters.value] : undefined,
@@ -942,8 +981,10 @@ export default defineComponent({
           Object.entries(route.query).filter(
             ([key]) =>
               key !== "status" &&
+              (!v2.value || !fieldQueryKey.test(key)) &&
               (!(URL_KEYS as readonly string[]).includes(key) ||
-                (!v2.value && (key === "view" || key === "team" || key === "ai_outcome"))),
+                (!v2.value &&
+                  (key === "view" || key === "team" || key === "ai_outcome" || key === "type"))),
           ),
         );
         const owned: Record<(typeof URL_KEYS)[number], string | undefined> = {
@@ -960,12 +1001,19 @@ export default defineComponent({
           view: v2.value ? savedView.value : undefined,
           team: v2.value ? linkedFilters.value.ownerTeam : undefined,
           ai_outcome: v2.value ? linkedFilters.value.aiOutcome : undefined,
+          type: params.type?.join(","),
           service: params.service,
           from: params.startTime?.toString(),
           to: params.endTime?.toString(),
         };
         const set = Object.fromEntries(Object.entries(owned).filter(([, value]) => !!value));
-        router.replace({ query: { ...kept, ...set } });
+        const fields = Object.fromEntries(
+          Object.entries(params.fields ?? {}).map(([key, values]) => [
+            `field.${key}`,
+            values.join(","),
+          ]),
+        );
+        router.replace({ query: { ...kept, ...set, ...fields } });
       },
       { immediate: v2.value },
     );
@@ -1463,6 +1511,8 @@ export default defineComponent({
             hasTeams: Boolean(myTeams.data.value?.length),
             severityCounts: listData.value?.counts_by_severity,
             viewCounts: listData.value?.view_counts,
+            mergeLinks: listData.value?.merge_links,
+            mergedSources: listData.value?.merged_sources,
             severityFilters: severityFilters.value,
             filters: linkedFilters.value,
             filtered: Boolean(
@@ -1688,6 +1738,8 @@ export default defineComponent({
       pageTab,
       addActionItemOpen,
       selectPageTab,
+      openingDashboard,
+      openDashboard,
       timezone,
       tableComponent,
       refreshSlot,

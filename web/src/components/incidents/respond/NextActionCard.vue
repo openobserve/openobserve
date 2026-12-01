@@ -1,5 +1,6 @@
 <template>
   <div data-test="incident-next-action" class="text-compact max-h-82.5 overflow-y-auto">
+    <slot name="autoresolve" />
     <RespondCardState
       :loading="loading"
       :error="error"
@@ -7,7 +8,7 @@
       @retry="emit('retry')"
     >
       <p
-        v-if="!hasFact"
+        v-if="!hasFact && !$slots.autoresolve"
         class="text-text-heading font-semibold"
         :class="nextCheck || options.length ? 'mb-2' : ''"
       >
@@ -158,6 +159,20 @@
               </OButton>
               · {{ t("alerts.incidents.v2.respond.timeline.unconfirmed") }}
             </div>
+            <p
+              v-if="row.option.pastFix?.source_ref"
+              class="text-text-secondary text-xs wrap-anywhere"
+            >
+              {{
+                t("alerts.incidents.v2.respond.similar.targetRef", {
+                  ref: row.option.pastFix.source_ref,
+                })
+              }}
+            </p>
+            <pre
+              v-if="row.option.pastFix?.command"
+              class="bg-surface-base border-border-subtle rounded-default border p-2 text-xs wrap-anywhere whitespace-pre-wrap"
+            ><code>{{ row.option.pastFix.command }}</code></pre>
             <template v-if="row.rollback">
               <p class="text-text-secondary text-xs">
                 {{

@@ -64,7 +64,7 @@
               type="datetime-local"
               size="sm"
               class="min-w-0 flex-1 md:max-w-60"
-              @update:model-value="windowInput[part] = String($event)"
+              @update:model-value="updateWindow(part, String($event))"
               @blur="editing = null"
             />
             <OButton
@@ -86,7 +86,13 @@
             </OButton>
           </template>
         </div>
-        <p v-if="duration" class="text-text-secondary text-xs">{{ duration }}</p>
+        <p v-if="duration" class="text-text-secondary text-xs">
+          {{
+            fromRecoveryWindow
+              ? t("alerts.incidents.resolve.recoveryWindow", { duration })
+              : duration
+          }}
+        </p>
       </div>
 
       <div class="flex flex-col gap-1.5">
@@ -105,7 +111,7 @@
             :disabled="saving"
             size="xs"
             class="h-auto! min-h-7 whitespace-normal! max-md:min-h-11"
-            @click="cause = cause === value ? undefined : value"
+            @click="pickCause(value)"
           >
             {{ t(`alerts.incidents.resolve.cause.${value}`) }}
           </OButton>
@@ -119,15 +125,18 @@
             {{ t(`alerts.incidents.resolve.cause.${aiCause}`) }}
           </strong>
           <OButton
-            v-if="aiCause !== 'still_unknown'"
+            v-if="suggestedCause || aiCause !== 'still_unknown'"
             variant="outline"
             size="chip"
             class="max-md:min-h-11"
             :disabled="saving"
-            @click="cause = aiCause"
+            @click="useSuggestedCause"
           >
             {{ t("alerts.incidents.resolve.use") }}
           </OButton>
+          <p v-if="suggestedCause" class="text-text-secondary basis-full text-xs wrap-anywhere">
+            {{ suggestedCause.text }}
+          </p>
         </div>
         <RouterLink v-if="tuneTarget" v-slot="{ href }" :to="tuneTarget" custom>
           <OButton
@@ -151,18 +160,34 @@
         </p>
       </div>
 
-      <OInput
-        :model-value="note"
-        :label="t('alerts.incidents.resolve.note')"
-        :rows="phone ? 3 : 2"
-        :disabled="saving"
-        type="textarea"
-        size="sm"
-        @update:model-value="note = String($event)"
-      />
+      <OForm :id="formId" :form="form" class="flex flex-col gap-4">
+        <div v-if="requiredFields.length" class="grid grid-cols-2 gap-4 max-sm:grid-cols-1">
+          <IncidentFieldInput
+            v-for="field in requiredFields"
+            :key="field.id"
+            :name="`fields.${field.id}`"
+            :field="field"
+            :disabled="saving"
+            required
+          />
+        </div>
+        <OFormTextarea
+          name="note"
+          :label="t('alerts.incidents.resolve.note')"
+          :placeholder="recoveryHeld ? t('alerts.incidents.resolve.heldNote') : undefined"
+          :rows="phone ? 3 : 2"
+          :disabled="saving"
+          data-test="resolve-note"
+          size="sm"
+        />
+      </OForm>
       <p v-if="consequence && !phone" class="text-text-secondary flex items-start gap-2 text-xs">
         <OIcon name="show-chart" size="xs" class="shrink-0" />
         {{ consequence }}
+      </p>
+      <p v-if="resolvesNotice && !phone" class="text-text-secondary flex items-start gap-2 text-xs">
+        <OIcon name="public" size="xs" class="shrink-0" />
+        {{ t("alerts.incidents.resolve.heldStatusPage") }}
       </p>
     </div>
 
@@ -172,6 +197,13 @@
           <OIcon name="show-chart" size="xs" class="text-text-secondary shrink-0" />
           {{ consequence }}
         </p>
+        <p
+          v-if="resolvesNotice && phone"
+          class="text-text-body text-compact flex items-start gap-2"
+        >
+          <OIcon name="public" size="xs" class="text-text-secondary shrink-0" />
+          {{ t("alerts.incidents.resolve.heldStatusPage") }}
+        </p>
         <p v-if="error" class="text-badge-error-soft-text text-compact" role="alert">
           {{ error }}
         </p>
@@ -180,6 +212,7 @@
             size="sm-action"
             variant="outline"
             class="max-md:min-h-11"
+            data-test="resolve-cancel"
             :disabled="saving"
             @click="emit('update:open', false)"
           >
@@ -187,11 +220,13 @@
           </OButton>
           <OButton
             data-test="resolve-submit"
+            :form="formId"
+            type="submit"
             size="sm-action"
             class="max-md:min-h-11"
             :icon-left="phone ? 'task-alt' : undefined"
             :loading="saving"
-            @click="submit"
+            :disabled="loadingFields || loadingDraft"
           >
             {{ t("alerts.incidents.resolve.submit") }}
           </OButton>
@@ -203,15 +238,19 @@
 
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, useId, useTemplateRef, watch } from "vue";
-import { useMutation } from "@tanstack/vue-query";
+import { useMutation, useQuery } from "@tanstack/vue-query";
 import { DateTime } from "luxon";
 import { RouterLink } from "vue-router";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OForm from "@/lib/forms/Form/OForm.vue";
+import { setServerFieldErrors, useOForm } from "@/lib/forms/Form/useOForm";
 import OInput from "@/lib/forms/Input/OInput.vue";
+import OFormTextarea from "@/lib/forms/Input/OFormTextarea.vue";
 import ORadio from "@/lib/forms/Radio/ORadio.vue";
 import ORadioGroup from "@/lib/forms/Radio/ORadioGroup.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
+import { incidentStatusPageQuery } from "@/services/incidentStatusPage.queries";
 import { incidentRequestError } from "@/services/incidents";
 import type {
   CustomerImpact,
@@ -220,12 +259,22 @@ import type {
   ResolutionCause,
   ResolveIncidentUpdate,
 } from "@/services/incidents";
-import { updateIncidentMutation } from "@/services/incidents.queries";
+import {
+  incidentFieldsQuery,
+  incidentResolveDraftQuery,
+  incidentTypesQuery,
+  updateIncidentMutation,
+} from "@/services/incidents.queries";
+import type { IncidentFieldView } from "@/ts/interfaces/incidentFieldsSurface";
 import { RESOLUTION_CAUSES } from "@/ts/interfaces/oncall";
-import { useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped } from "@/types/i18n";
+import { incidentFieldError, missingResolveFields } from "@/utils/incidents/incidentCustomFields";
 import { incidentZoneLabel } from "@/utils/incidents/incidentClock";
 import { unfoldDuration } from "@/utils/incidents/incidentUnfold";
+import IncidentFieldInput from "../fields/IncidentFieldInput.vue";
+import { incidentFieldInputs, type FieldDrafts } from "../fields/IncidentFieldInput.schema";
 import RespondAiBadge from "./RespondAiBadge.vue";
+import { resolveIncidentSchema } from "./ResolveDialog.schema";
 import {
   falseAlarmCause,
   incidentResolutionAlert,
@@ -235,8 +284,10 @@ import {
 const props = defineProps<{
   open: boolean;
   incident: IncidentWithAlerts;
+  fieldView?: IncidentFieldView;
   timezone: string;
   soakUntil?: number;
+  recoveryHeld?: boolean;
   now?: number;
   summary?: RcaRunSummary | null;
   phone?: boolean;
@@ -247,6 +298,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
+const formId = useId();
 const windowId = useId();
 const causeId = useId();
 const impacts: CustomerImpact[] = ["confirmed", "none", "unknown"];
@@ -257,7 +309,8 @@ const inputFormat = "yyyy-MM-dd'T'HH:mm";
 
 const impact = ref<CustomerImpact>("unknown");
 const cause = ref<ResolutionCause>();
-const note = ref("");
+const usedSuggestion = ref(false);
+const fromRecoveryWindow = ref(false);
 const windowInput = reactive({ start: "", end: "" });
 const originalWindow = reactive<{ start?: number; end?: number }>({});
 const editing = ref<WindowPart | null>(null);
@@ -265,9 +318,78 @@ const windowEditor = useTemplateRef<InstanceType<typeof OInput>[]>("windowEditor
 const error = ref("");
 const mutation = useMutation(() => updateIncidentMutation(props.incident.org_id));
 const saving = mutation.isPending;
+const readDraft = computed(() => props.open && props.recoveryHeld === true);
+const draft = useQuery(() => ({
+  ...incidentResolveDraftQuery(props.incident.org_id, props.incident.id),
+  enabled: readDraft.value,
+  refetchOnMount: "always" as const,
+  refetchOnWindowFocus: false,
+}));
+const loadingDraft = computed(() => readDraft.value && draft.isFetching.value);
+const statusPage = useQuery(() => ({
+  ...incidentStatusPageQuery(props.incident.org_id, props.incident.id),
+  enabled: readDraft.value,
+  refetchInterval: false as const,
+}));
+const resolvesNotice = computed(
+  () =>
+    readDraft.value &&
+    statusPage.isSuccess.value &&
+    !statusPage.data.value?.page_removed &&
+    statusPage.data.value?.post?.state === "verifying",
+);
+const currentDraft = computed(() =>
+  readDraft.value && !loadingDraft.value && draft.isSuccess.value ? draft.data.value : undefined,
+);
+const suggestedCause = computed(() => {
+  const suggestion = currentDraft.value?.suggested_cause;
+  return suggestion && RESOLUTION_CAUSES.includes(suggestion.class) ? suggestion : undefined;
+});
+
+const values = computed(() => props.incident.fields ?? props.fieldView?.fields);
+const fieldsEnabled = computed(() => props.open && values.value !== undefined);
+const fieldsQuery = useQuery(() => ({
+  ...incidentFieldsQuery(props.incident.org_id),
+  enabled: fieldsEnabled.value,
+}));
+const typesQuery = useQuery(() => ({
+  ...incidentTypesQuery(props.incident.org_id),
+  enabled: fieldsEnabled.value,
+}));
+const loadingFields = computed(
+  () => fieldsEnabled.value && (fieldsQuery.isPending.value || typesQuery.isPending.value),
+);
+const requiredFields = computed(() => {
+  if (
+    !fieldsEnabled.value ||
+    !fieldsQuery.isSuccess.value ||
+    !typesQuery.isSuccess.value ||
+    !fieldsQuery.data.value ||
+    !typesQuery.data.value
+  )
+    return [];
+  return missingResolveFields(fieldsQuery.data.value, typesQuery.data.value, {
+    incident_type: props.incident.incident_type ?? props.fieldView?.incident_type,
+    incident_type_id: props.incident.incident_type_id,
+    fields: values.value,
+  });
+});
+type ResolveFormValues = { note: string; fields: FieldDrafts };
+const form = useOForm<ResolveFormValues>({
+  schema: resolveIncidentSchema(t, () => requiredFields.value),
+  defaultValues: { note: "", fields: {} },
+  onSubmit: submit,
+});
+const drafts = form.useStore((state) => state.values.fields);
+watch(drafts, () => setServerFieldErrors(form, {}));
 
 const fromMicros = (at: number) => DateTime.fromMillis(at / 1_000, { zone: props.timezone });
 const formatInput = (at?: number) => (at === undefined ? "" : fromMicros(at).toFormat(inputFormat));
+
+function updateWindow(part: WindowPart, value: string) {
+  windowInput[part] = value;
+  fromRecoveryWindow.value = false;
+}
 
 async function editWindow(part: WindowPart) {
   editing.value = part;
@@ -297,12 +419,41 @@ watch(
     windowInput.end = formatInput(originalWindow.end);
     setImpact(incident.customer_impact ?? "unknown");
     cause.value = incident.resolution_cause;
-    note.value = "";
+    usedSuggestion.value = false;
+    fromRecoveryWindow.value = false;
+    form.reset();
     editing.value = null;
     error.value = "";
   },
   { immediate: true },
 );
+
+watch(
+  currentDraft,
+  (value) => {
+    const window = value?.impact_window;
+    if (!window || impact.value === "none" || editing.value) return;
+    if (windowParts.some((part) => windowInput[part] !== formatInput(originalWindow[part]))) return;
+    originalWindow.start = window.start_us;
+    originalWindow.end = window.end_us;
+    windowInput.start = formatInput(window.start_us);
+    windowInput.end = formatInput(window.end_us);
+    fromRecoveryWindow.value = true;
+  },
+  { immediate: true },
+);
+
+watch(suggestedCause, (next, previous) => {
+  if (
+    !usedSuggestion.value ||
+    (next?.run_id === previous?.run_id &&
+      next?.revision === previous?.revision &&
+      next?.class === previous?.class)
+  )
+    return;
+  usedSuggestion.value = false;
+  cause.value = props.incident.resolution_cause;
+});
 
 function timestamp(part: WindowPart): number | undefined {
   const value = windowInput[part];
@@ -339,6 +490,7 @@ const duration = computed(() => {
 });
 
 const aiCause = computed(() => {
+  if (readDraft.value) return suggestedCause.value?.class;
   const summary = props.summary;
   if (summary?.state !== "completed") return undefined;
   const { cause_class, outcome } = summary.card;
@@ -352,6 +504,10 @@ const aiCause = computed(() => {
   return cause_class;
 });
 const aiLabel = computed(() => {
+  if (suggestedCause.value)
+    return t("alerts.incidents.resolve.autoResolveSuggestion", {
+      band: t(`alerts.incidents.rcaRun.band.${suggestedCause.value.band}`),
+    });
   const band = props.summary?.card.band;
   return band
     ? t("alerts.incidents.resolve.aiVerdictBand", {
@@ -360,6 +516,16 @@ const aiLabel = computed(() => {
     : t("alerts.incidents.resolve.aiVerdict");
 });
 
+function pickCause(value: ResolutionCause) {
+  cause.value = cause.value === value ? undefined : value;
+  usedSuggestion.value = false;
+}
+
+function useSuggestedCause() {
+  cause.value = aiCause.value;
+  usedSuggestion.value = !!suggestedCause.value;
+}
+
 const tuneTarget = computed(() => {
   if (impact.value !== "none" || !falseAlarmCause(cause.value)) return undefined;
   return incidentResolutionAlert(props.incident)?.route;
@@ -367,6 +533,7 @@ const tuneTarget = computed(() => {
 const noImpactCount = computed(() => noImpactResolutionCount(props.incident));
 
 const consequence = computed(() => {
+  if (props.recoveryHeld) return t("alerts.incidents.resolve.heldConsequence");
   const end = props.soakUntil;
   const now = props.now ?? Date.now() * 1_000;
   if (end === undefined || end <= now) return "";
@@ -376,8 +543,8 @@ const consequence = computed(() => {
   });
 });
 
-async function submit() {
-  if (saving.value) return;
+async function submit({ note, fields }: ResolveFormValues) {
+  if (saving.value || loadingFields.value || loadingDraft.value) return;
   const id = props.incident.id;
   error.value = "";
   const updates: ResolveIncidentUpdate = {
@@ -385,12 +552,12 @@ async function submit() {
     customer_impact: impact.value,
   };
   if (cause.value) updates.resolution_cause = cause.value;
-  const trimmed = note.value.trim();
+  if (usedSuggestion.value && cause.value === suggestedCause.value?.class)
+    updates.from_suggestion = true;
+  const trimmed = note.trim();
   if (trimmed) updates.resolution_note = trimmed;
-  if (Array.from(trimmed).length > 2_000) {
-    error.value = t("alerts.incidents.resolve.noteTooLong");
-    return;
-  }
+  if (requiredFields.value.length)
+    updates.fields = incidentFieldInputs(requiredFields.value, fields);
   if (impact.value === "none") {
     updates.impact_start_at = null;
     updates.impact_end_at = null;
@@ -415,6 +582,12 @@ async function submit() {
     emit("resolved");
     emit("update:open", false);
   } catch (failure) {
+    const fieldError = incidentFieldError(failure);
+    const field = requiredFields.value.find((item) => item.key === fieldError?.key);
+    if (field && fieldError) {
+      setServerFieldErrors(form, { [`fields.${field.id}`]: raw(fieldError.message) });
+      return;
+    }
     error.value = incidentRequestError(failure) ?? t("alerts.incidents.resolve.failed");
   }
 }

@@ -99,6 +99,31 @@
         </template>
       </div>
 
+      <div v-if="showFields" class="grid grid-cols-2 gap-4 max-sm:grid-cols-1">
+        <OFormSelect
+          name="typeId"
+          :options="typeOptions"
+          :label="t('alerts.incidents.fields.type')"
+          :help-text="t('alerts.incidents.fields.typeHint')"
+          :disabled="writeLocked"
+          data-test="declare-type"
+          size="sm"
+        />
+        <IncidentFieldInput
+          v-for="field in requiredFields"
+          :key="field.id"
+          :name="`fields.${field.id}`"
+          :field="field"
+          :hint="
+            regionPrefill?.id === field.id && fromQuery
+              ? t('alerts.incidents.fields.fromQuery')
+              : undefined
+          "
+          :disabled="writeLocked"
+          required
+        />
+      </div>
+
       <OFormInput
         name="note"
         data-test="declare-note"
@@ -262,9 +287,10 @@ import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
-import { useOForm } from "@/lib/forms/Form/useOForm";
+import { setServerFieldErrors, useOForm } from "@/lib/forms/Form/useOForm";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
+import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import type { DeclareRequest, Incident } from "@/services/incidents";
@@ -272,14 +298,20 @@ import {
   declareIncidentMutation,
   declarePageableTeamsQuery,
   declarePreviewQuery,
+  incidentFieldsQuery,
+  incidentTypesQuery,
 } from "@/services/incidents.queries";
+import type { FieldDef } from "@/ts/interfaces/incidentFieldsSurface";
 import { servicesListQuery } from "@/services/service_streams.queries";
 import { oncallTeamsQuery } from "@/services/oncall.queries";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import type { IncidentCapture } from "@/utils/incidents/declare/capture";
+import { incidentFieldError, requiredIncidentFields } from "@/utils/incidents/incidentCustomFields";
 import { incidentZoneLabel } from "@/utils/incidents/incidentClock";
 import { incidentDisplayId } from "@/utils/incidents/incidentNumber";
 import { getUUID } from "@/utils/uuid";
+import IncidentFieldInput from "../fields/IncidentFieldInput.vue";
+import { incidentFieldInputs, type FieldDrafts } from "../fields/IncidentFieldInput.schema";
 import { declareIncidentSchema } from "./DeclareIncidentDialog.schema";
 import { lastDeclareCandidate } from "./declareActionState";
 import {
@@ -317,14 +349,97 @@ const impactError = ref<I18nText>();
 const errorMessage = ref<I18nText>();
 const retryRequest = shallowRef<DeclareRequest>();
 const serviceEdited = ref(false);
-type DeclareFormValues = { title: string; service: string; note: string };
+type DeclareFormValues = {
+  title: string;
+  service: string;
+  note: string;
+  typeId: string;
+  fields: FieldDrafts;
+};
+const fieldsQuery = useQuery(() => incidentFieldsQuery(props.org));
+const typesQuery = useQuery(() => incidentTypesQuery(props.org));
+const types = computed(() => typesQuery.data.value?.filter((type) => type.archived_at == null));
+const defaultType = computed(() => types.value?.find((type) => type.is_default));
+const showFields = computed(
+  () =>
+    !fieldsQuery.isError.value &&
+    !typesQuery.isError.value &&
+    !!fieldsQuery.data.value &&
+    !!defaultType.value,
+);
 const form = useOForm<DeclareFormValues>({
-  schema: declareIncidentSchema(t),
-  defaultValues: { title: defaultTitle(), service: capture.value?.service ?? "", note: "" },
+  schema: declareIncidentSchema(t, requiredFieldsForType),
+  defaultValues: {
+    title: defaultTitle(),
+    service: capture.value?.service ?? "",
+    note: "",
+    typeId: defaultType.value?.id ?? "",
+    fields: {},
+  },
   onSubmit: submit,
 });
 const service = form.useStore((state) => state.values.service);
 const submitting = form.useStore((state) => state.isSubmitting);
+const selectedTypeId = form.useStore((state) => state.values.typeId);
+const drafts = form.useStore((state) => state.values.fields);
+const typeOptions = computed(
+  () => types.value?.map((type) => ({ value: type.id, label: raw(type.name) })) ?? [],
+);
+function typeForId(id: string) {
+  return types.value?.find((type) => type.id === id) ?? defaultType.value;
+}
+function requiredFieldsForType(id: string): FieldDef[] {
+  return showFields.value
+    ? requiredIncidentFields(fieldsQuery.data.value ?? [], typeForId(id), "declare")
+    : [];
+}
+const requiredFields = computed(() => requiredFieldsForType(selectedTypeId.value));
+const regionPrefill = computed(() => {
+  const region = capture.value?.region;
+  const field = requiredFields.value.find(
+    (field) => field.key === "region" || field.key === "affected_region",
+  );
+  if (!field || !region) return undefined;
+  const option = field.options.find(
+    (item) => !item.archived && (item.id === region || item.label === region),
+  );
+  if (field.kind === "text") return { id: field.id, value: region };
+  if (!option) return undefined;
+  if (field.kind === "single_select") return { id: field.id, value: option.id };
+  if (field.kind === "multi_select") return { id: field.id, value: [option.id] };
+  return undefined;
+});
+const prefilledRegion = shallowRef<NonNullable<typeof regionPrefill.value>>();
+const fromQuery = computed(() => {
+  const prefill = regionPrefill.value;
+  return !!prefill && String(drafts.value[prefill.id]) === String(prefill.value);
+});
+watch(
+  [types, selectedTypeId],
+  () => {
+    if (!types.value?.some((type) => type.id === selectedTypeId.value) && defaultType.value) {
+      form.setFieldValue("typeId", defaultType.value.id);
+    }
+  },
+  { immediate: true },
+);
+watch(
+  regionPrefill,
+  (prefill) => {
+    const previous = prefilledRegion.value;
+    if (previous && drafts.value[previous.id] === previous.value) {
+      form.setFieldValue(`fields.${previous.id}`, null);
+    }
+    if (prefill && drafts.value[prefill.id] == null) {
+      form.setFieldValue(`fields.${prefill.id}`, prefill.value);
+      prefilledRegion.value = prefill;
+    } else {
+      prefilledRegion.value = undefined;
+    }
+  },
+  { immediate: true },
+);
+watch([selectedTypeId, drafts], () => setServerFieldErrors(form, {}));
 const streamForDiscovery = computed(() => {
   const target = capture.value?.source.target;
   return target?.streams.length === 1 && capture.value?.allowServiceDiscovery
@@ -435,6 +550,9 @@ const pagingBlocked = computed(
     !retryRequest.value &&
     (Boolean(previewAccessError.value) ||
       (pages.value && !preview.value) ||
+      (!fieldsQuery.isError.value &&
+        !typesQuery.isError.value &&
+        (fieldsQuery.isPending.value || typesQuery.isPending.value)) ||
       (needsTeam.value && !pageableTeams.value)),
 );
 const teamErrorMessage = computed(() => {
@@ -617,6 +735,11 @@ async function submit(values: DeclareFormValues) {
       return;
     }
     request.impact_start_at ??= impactStart.value;
+    const type = typeForId(values.typeId);
+    if (showFields.value && type) {
+      request.type_id = type.id;
+      request.fields = incidentFieldInputs(requiredFieldsForType(type.id), values.fields);
+    }
   }
   errorMessage.value = undefined;
   const origin = route.path;
@@ -642,6 +765,12 @@ async function submit(values: DeclareFormValues) {
       },
     });
   } catch (error) {
+    const fieldError = incidentFieldError(error);
+    const field = requiredFields.value.find((item) => item.key === fieldError?.key);
+    if (field && fieldError) {
+      setServerFieldErrors(form, { [`fields.${field.id}`]: raw(fieldError.message) });
+      return;
+    }
     if (
       isAxiosError<{ message?: string }>(error) &&
       error.response?.status === 422 &&
