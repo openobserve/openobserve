@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import type { ByState, GpuState } from "@/services/ai_factory";
+import { escapeHtml } from "@/utils/html";
 
 /** The theme colours a chart needs, resolved to literals because ECharts is a canvas. */
 export interface AiFactoryChartTheme {
@@ -45,7 +46,8 @@ export const gridColumns = (count: number): number =>
 
 /**
  * One cell per rack, coloured by its worst state. The datum carries the rack
- * name so a click maps straight back to the entity.
+ * name so a click maps straight back to the entity. `tooltip` gets the rack
+ * name HTML-escaped, because ECharts renders the tooltip as HTML.
  */
 export const rackGridOption = (
   cells: RackCell[],
@@ -60,7 +62,9 @@ export const rackGridOption = (
     tooltip: {
       ...tooltipOf(theme),
       formatter: (params: { data?: { cell?: RackCell } }) =>
-        params.data?.cell ? tooltip(params.data.cell) : "",
+        params.data?.cell
+          ? tooltip({ ...params.data.cell, rack: escapeHtml(params.data.cell.rack) })
+          : "",
     },
     xAxis: { type: "category", show: false, data: Array.from({ length: cols }, (_, i) => i) },
     yAxis: {

@@ -43,6 +43,20 @@ describe("aiFactory charts", () => {
     expect(gridColumns(550)).toBeGreaterThan(30);
   });
 
+  it("escapes the rack name in the HTML tooltip but keeps the raw name for clicks", () => {
+    const rack = '<img src=x onerror="alert(1)">';
+    const option = rackGridOption(
+      [{ rack, state: "fault", gpuCount: 1 }],
+      theme,
+      (cell) => `${cell.rack}<br/>fault`,
+    );
+    const datum = option.series[0].data[0];
+    const html = option.tooltip.formatter({ data: datum });
+    expect(html).toBe("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;<br/>fault");
+    expect(html).not.toContain("<img");
+    expect(datum.name).toBe(rack);
+  });
+
   it("colours each rack cell by its worst state and keeps the rack name for clicks", () => {
     const option = rackGridOption(
       [

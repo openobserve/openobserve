@@ -63,6 +63,7 @@ const definition = () => ({
 
 const Renderer = {
   props: ["dashboardData", "currentTimeObj", "viewOnly", "showTabs"],
+  emits: ["variablesManagerReady"],
   inject: ["selectedTabId"],
   template: "<div>{{ selectedTabId }}</div>",
 };
@@ -128,6 +129,32 @@ describe("AI Factory dashboard page", () => {
     mountPage();
     await flushPromises();
     expect(replaced.calls).toEqual([{ query: { tab: "status_cdu" } }]);
+  });
+
+  it("commits a pick of a global, tab or panel variable so the panels refresh", async () => {
+    state.data = definition();
+    const wrapper = mountPage();
+    await flushPromises();
+    const manager = {
+      variablesData: reactive({
+        global: [{ name: "rack", value: "r01" }],
+        tabs: { racks: [{ name: "leaf", value: "l1" }] },
+        panels: { p1: [{ name: "cdu", value: "c1" }] },
+      }),
+      commitAll: vi.fn(),
+    };
+    wrapper.findComponent(Renderer).vm.$emit("variablesManagerReady", manager);
+    await flushPromises();
+    expect(manager.commitAll).not.toHaveBeenCalled();
+    manager.variablesData.global[0].value = "r02";
+    await flushPromises();
+    expect(manager.commitAll).toHaveBeenCalledTimes(1);
+    manager.variablesData.tabs.racks[0].value = "l2";
+    await flushPromises();
+    expect(manager.commitAll).toHaveBeenCalledTimes(2);
+    manager.variablesData.panels.p1[0].value = "c2";
+    await flushPromises();
+    expect(manager.commitAll).toHaveBeenCalledTimes(3);
   });
 
   it("shows an error notice and no dashboard when the read fails", () => {

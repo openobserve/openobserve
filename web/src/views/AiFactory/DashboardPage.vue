@@ -139,9 +139,11 @@ const onVariablesManagerReady = (manager: VariablesManager) => {
   stopCommitWatch?.();
   stopCommitWatch = watch(
     () =>
-      Object.values(manager.variablesData.tabs).flatMap((variables) =>
-        variables.map((variable) => variable.value),
-      ),
+      [
+        manager.variablesData.global,
+        ...Object.values(manager.variablesData.tabs),
+        ...Object.values(manager.variablesData.panels),
+      ].flatMap((variables) => variables.map((variable) => variable.value)),
     () => manager.commitAll(),
     { deep: true },
   );

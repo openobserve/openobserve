@@ -32,7 +32,7 @@ use infra::table::{
     entity::{alert_incident_alerts, alert_incidents},
 };
 use o2_enterprise::enterprise::ai_factory::{
-    AiFactoryPort, IncidentRef, JobRecord, Row, StreamKind, rollup,
+    AiFactoryPort, IncidentRef, JobRecord, PartialWrite, Row, StreamKind, rollup,
 };
 use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use serde_json::Value;
@@ -48,6 +48,7 @@ const SEARCH_SIZE: i64 = 1_000_000;
 const SEARCH_TIMEOUT_SECS: i64 = 300;
 const INCIDENT_LIMIT: u64 = 500;
 const CHUNK_ATTEMPTS: u32 = 3;
+const CHUNK_BACKOFF_MS: u64 = 500;
 const LABEL_KEYS_RACK: [&str; 2] = ["rack", "rack_location_id"];
 
 /// The enterprise crate's view of this node.
@@ -117,17 +118,24 @@ impl AiFactoryPort for CorePort {
         let token = feature_writer::token(FeatureWriter::AiFactory, org).await?;
         let chunks = chunk(&rows, max_request_bytes());
         let total = chunks.len();
+        let mut accepted = 0;
         for (i, data) in chunks.into_iter().enumerate() {
-            // Only the failed chunk is sent again; the accepted ones must not be appended twice.
+            // Only the failed chunk is sent again; the caller resumes after the `accepted` rows.
             let mut attempt = 1;
             while let Err(e) =
                 feature_writer::write(&GrpcTransport, &token, stream, data.clone()).await
             {
                 if attempt >= CHUNK_ATTEMPTS {
-                    anyhow::bail!("chunk {}/{total} of {stream} for {org}: {e}", i + 1);
+                    return Err(PartialWrite {
+                        accepted,
+                        error: format!("chunk {}/{total} of {stream} for {org}: {e}", i + 1),
+                    }
+                    .into());
                 }
+                tokio::time::sleep(chunk_backoff(attempt)).await;
                 attempt += 1;
             }
+            accepted += rows_in(&data);
         }
         Ok(())
     }
@@ -365,9 +373,30 @@ fn ensure_complete(rows: usize) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn chunk_backoff(attempt: u32) -> std::time::Duration {
+    std::time::Duration::from_millis(CHUNK_BACKOFF_MS << (attempt - 1))
+}
+
+/// The rows in one chunk, a JSON array.
+fn rows_in(chunk: &[u8]) -> usize {
+    serde_json::from_slice::<Vec<serde::de::IgnoredAny>>(chunk).map_or(0, |rows| rows.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chunks_count_their_rows_and_retries_back_off() {
+        let rows: Vec<Value> = (0..50)
+            .map(|i| serde_json::json!({"i": i, "s": "x".repeat(40)}))
+            .collect();
+        let chunks = chunk(&rows, 400);
+        assert!(chunks.len() > 1);
+        assert_eq!(chunks.iter().map(|c| rows_in(c)).sum::<usize>(), rows.len());
+        assert_eq!(chunk_backoff(1).as_millis(), 500);
+        assert_eq!(chunk_backoff(2).as_millis(), 1000);
+    }
 
     #[test]
     fn a_search_that_fills_the_limit_is_an_error() {
