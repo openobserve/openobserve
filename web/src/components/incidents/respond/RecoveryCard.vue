@@ -106,10 +106,14 @@
         <RecoveryChart
           v-if="
             !isRespondLine(panelLayout.state) &&
-            activeCheck.recent_samples?.some(({ value }) => value !== null)
+            (impact?.series?.length ||
+              activeCheck.recent_samples?.some(({ value }) => value !== null))
           "
           :check="activeCheck"
           :events="events ?? []"
+          :fix-at="incident.fix_applied_at"
+          :impact="impact"
+          :impact-start="impactStart"
           :label="chartLabel"
           :timezone="timezone"
           :phone="phone"
@@ -124,7 +128,7 @@
           }}
         </p>
       </div>
-      <p v-else class="text-text-secondary text-xs">
+      <p v-else-if="!activeCheck.denied_streams?.length" class="text-text-secondary text-xs">
         {{
           hiddenStream
             ? t("alerts.incidents.v2.respond.hidden", { stream: hiddenStream })
@@ -184,6 +188,7 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import type {
+  IncidentBrief,
   Incident,
   IncidentDefaultRecoveryCondition,
   IncidentEvent,
@@ -204,7 +209,9 @@ import {
   recoveryConditionText,
   recoveryDirection,
   recoveryDuration,
+  recoveryHiddenStreams,
   recoveryMeasurement,
+  recoverySampleCadence,
   recoveryStateLine,
 } from "./recoveryState";
 
@@ -216,6 +223,8 @@ const props = defineProps<{
   incident: Incident;
   layout: RespondPanelLayout;
   checks?: IncidentRecoveryChecks;
+  impact?: IncidentBrief["impact"];
+  impactStart?: number;
   accessDenied?: boolean;
   preview?: IncidentDefaultRecoveryCondition;
   events?: readonly IncidentEvent[];
@@ -372,7 +381,9 @@ const scopes = computed(() =>
           : t("alerts.incidents.recovery.allSources");
     const reading = latestRecoverySample(check);
     const state = recoveryCheckState(check);
-    let words: string = t(`alerts.incidents.recovery.hiddenState.${state}`);
+    const hidden = recoveryHiddenStreams(t, check);
+    const cadence = recoverySampleCadence(t, check);
+    let words: string = hidden ?? t(`alerts.incidents.recovery.hiddenState.${state}`);
     if (state !== "no_data" && typeof reading?.value === "number") {
       words = recoveryMeasurement(reading.value, check.measure?.unit);
       if (
@@ -385,8 +396,10 @@ const scopes = computed(() =>
           threshold: recoveryMeasurement(check.recover_threshold, check.measure?.unit),
         });
       }
+    } else if (state === "held" && cadence && !hidden) {
+      return { check, name, words: t("alerts.incidents.recovery.heldCadence", { cadence }) };
     }
-    return { check, name, words };
+    return { check, name, words: cadence ? `${words} · ${cadence}` : words };
   }),
 );
 const recoveredScopes = computed(

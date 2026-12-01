@@ -233,6 +233,8 @@ export interface IncidentRecoveryCheck extends IncidentRecoveryCheckPatch {
   baseline?: number | null;
   baseline_volume?: number | null;
   last_value?: number | null;
+  denied_streams?: string[];
+  sample_interval_secs?: number;
   pass_window_secs?: number;
   passes?: number;
   soak_secs?: number;
@@ -285,8 +287,10 @@ export interface IncidentCurrentAttempt {
   applied_by: string | null;
   at: number | null;
   summary: string | null;
+  kind?: string;
   check_at: number | null;
   value?: number;
+  unit?: string;
   value_at?: number;
 }
 
@@ -348,6 +352,7 @@ export interface IncidentContextMetadata {
   title?: string;
   start_at?: number;
   end_at?: number;
+  result_summary?: { rows: number; buckets?: [number, number][]; message?: string };
 }
 
 export interface ContextOrigin {
@@ -428,7 +433,6 @@ export interface IncidentContext extends IncidentContextMetadata {
   note?: string | null;
   target?: RcaEvidenceTarget & { stream_type?: "logs" | "metrics" | "traces"; function?: string };
   origin?: ContextOrigin;
-  result_summary?: { rows: number; buckets?: [number, number][] };
 }
 
 export interface RcaRunFeedback {
@@ -1129,6 +1133,7 @@ export interface IncidentWithAlerts extends Incident {
   /** Each firing correlated into the incident. */
   triggers: IncidentAlert[];
   composite_alerts?: CompositeAlertSummary[];
+  no_impact_resolutions?: { alert_id: string; count: number }[];
 }
 
 export interface ExternalAlertPayload {
@@ -1223,7 +1228,7 @@ export type CustomerImpact = "confirmed" | "none" | "unknown";
 
 export interface ResolveIncidentUpdate {
   status: "resolved";
-  impact_start_at?: number;
+  impact_start_at?: number | null;
   impact_end_at?: number | null;
   resolution_cause?: ResolutionCause;
   resolution_note?: string;

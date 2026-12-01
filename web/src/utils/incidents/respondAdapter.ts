@@ -15,12 +15,8 @@ import type { RespondMessage } from "./respondRules.types";
 
 export const respondWireGaps: {
   pastFixes: readonly string[] | undefined;
-  alertResultRows: number | undefined;
-  alertResultBuckets: [number, number][] | undefined;
 } = {
   pastFixes: undefined,
-  alertResultRows: undefined,
-  alertResultBuckets: undefined,
 };
 
 export interface StartedHereSource {
@@ -114,7 +110,7 @@ export function startedHereSource(
   generatedSql?: string,
 ): StartedHereSource | undefined {
   if (declared) {
-    if (!context) return undefined;
+    if (!context || context.role === "alert") return undefined;
     const kind = respondMessage(`started.kind.${context.kind}`);
     const rows = context.result_summary?.rows;
     return {
@@ -136,6 +132,34 @@ export function startedHereSource(
     };
   }
   const { first, alert } = firstFiring(incident);
+  if (context?.role === "alert") {
+    const target = context.target;
+    const start = context.start_at ?? target?.start_us;
+    const end = context.end_at ?? target?.end_us;
+    const title = context.title ?? first?.alert_name;
+    const rows = context.result_summary?.rows;
+    const source = target?.streams[0] ?? respondMessage(`started.kind.${context.kind}`);
+    const summary =
+      rows === undefined
+        ? source
+        : respondMessage("summary.startedRows", {
+            params: { source, rows: respondMessage("started.rows", { plural: rows }) },
+          });
+    return {
+      kind: "alert",
+      title,
+      detectedAt: onset ?? end,
+      start,
+      end,
+      target: target ? { ...target, start_us: start, end_us: end } : undefined,
+      origin: context.origin,
+      rows,
+      buckets: context.result_summary?.buckets,
+      summary: respondMessage("summary.alertSource", {
+        params: { name: title ?? respondMessage("started.kind.alert"), summary },
+      }),
+    };
+  }
   const name = first?.alert_name ?? alert?.name;
   if (!name) return undefined;
   const condition = alert?.query_condition;
@@ -168,33 +192,17 @@ export function startedHereSource(
       ? condition.promql
       : undefined;
   const metadata = stream ?? respondMessage(`started.kind.${first?.alert_kind ?? "alert"}`);
-  const rows = respondWireGaps.alertResultRows;
   return {
     kind: "alert",
     title: name,
     detectedAt: alert ? (onset ?? end) : undefined,
     start,
     end,
-    rows,
-    buckets: respondWireGaps.alertResultBuckets,
     target:
       sql || promql
         ? { signal, streams: stream ? [stream] : [], start_us: start, end_us: end, sql, promql }
         : undefined,
-    summary: respondMessage("summary.alertSource", {
-      params: {
-        name,
-        summary:
-          rows === undefined
-            ? metadata
-            : respondMessage("summary.startedRows", {
-                params: {
-                  source: metadata,
-                  rows: respondMessage("started.rows", { plural: rows }),
-                },
-              }),
-      },
-    }),
+    summary: respondMessage("summary.alertSource", { params: { name, summary: metadata } }),
   };
 }
 

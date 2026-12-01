@@ -162,7 +162,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <ODropdownItem icon-left="link" @select="copy(windowLocation())">
             {{ t("alerts.incidents.v2.copyLink") }}
           </ODropdownItem>
-          <ODropdownItem v-if="archived" icon-left="share" @select="shareIncident">
+          <ODropdownItem icon-left="share" :disabled="sharing" @select="shareIncident">
             {{ t("alerts.incidents.archive.share") }}
           </ODropdownItem>
           <ODropdownItem v-if="archived" icon-left="download" @select="exportIncident">
@@ -412,8 +412,9 @@ import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import type { Incident } from "@/services/incidents";
+import shortURL from "@/services/short_url";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import { copyToClipboard } from "@/utils/clipboard";
+import { copyPendingText, copyToClipboard } from "@/utils/clipboard";
 import { downloadFile } from "@/utils/dom";
 import { downtimeLink } from "@/utils/downtimes/link";
 import { incidentDisplayId } from "@/utils/incidents/incidentNumber";
@@ -728,6 +729,7 @@ function focusHeading() {
 defineExpose({ focusHeading });
 
 const windowLocation = () => window.location.href;
+const sharing = ref(false);
 function copy(value: string) {
   return copyToClipboard(value, t, {
     successMessage: t("common.copySuccess"),
@@ -736,16 +738,26 @@ function copy(value: string) {
 }
 
 async function shareIncident() {
-  const url = windowLocation();
-  if (navigator.share) {
-    try {
-      await navigator.share({ url });
-      return;
-    } catch (error) {
-      if (error instanceof Error && error.name === "AbortError") return;
+  const incident = props.incident;
+  if (!incident || sharing.value) return;
+  sharing.value = true;
+  const failed = t("alerts.incidents.v2.shareFailed");
+  try {
+    const shortLink = shortURL.create(incident.org_id, windowLocation()).then(({ data }) => {
+      const url: unknown = data?.short_url;
+      if (typeof url !== "string" || !url) throw new Error("Missing short URL");
+      return url;
+    });
+    if (await copyPendingText(shortLink)) {
+      toast({ variant: "success", message: t("alerts.incidents.v2.shareCopied") });
+    } else {
+      toast({ variant: "error", message: failed });
     }
+  } catch {
+    toast({ variant: "error", message: failed });
+  } finally {
+    sharing.value = false;
   }
-  await copy(url);
 }
 
 function exportIncident() {

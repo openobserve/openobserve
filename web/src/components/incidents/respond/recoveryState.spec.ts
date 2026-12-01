@@ -103,6 +103,43 @@ describe("Recovery state line", () => {
       recoveryStateLine(gt, { check_id: "check-1", state: "checking", timestamps }, time),
     ).toBe("Checking");
   });
+
+  it("names the streams required to view a denied check", () => {
+    const denied: IncidentRecoveryCheck = {
+      check_id: "check-1",
+      state: "denied",
+      timestamps,
+      denied_streams: ["logs/orders", "traces/checkout"],
+    };
+    expect(recoveryStateLine(gt, denied, time)).toBe(
+      "Hidden: needs read on stream logs/orders, traces/checkout",
+    );
+  });
+
+  it.each(["checking", "soaking"] as const)("shows the configured %s sample cadence", (state) => {
+    expect(recoveryStateLine(gt, { ...check, state, sample_interval_secs: 30 }, time)).toContain(
+      "checking every 30s",
+    );
+  });
+
+  it("shows the configured held sample cadence", () => {
+    expect(
+      recoveryStateLine(gt, { ...check, state: "held", sample_interval_secs: 120 }, time),
+    ).toBe("Held · watching every 2 min");
+  });
+
+  it("shows both stream access and cadence for a hidden held check", () => {
+    const hidden: IncidentRecoveryCheck = {
+      check_id: "check-1",
+      state: "held",
+      timestamps,
+      denied_streams: ["logs/orders"],
+      sample_interval_secs: 120,
+    };
+    expect(recoveryStateLine(gt, hidden, time)).toBe(
+      "Hidden: needs read on stream logs/orders · watching every 2 min",
+    );
+  });
 });
 
 it.each([

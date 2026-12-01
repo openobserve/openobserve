@@ -1,7 +1,7 @@
 <template>
   <ODialog
     open
-    size="sm"
+    size="md"
     data-test="joiner-confirm-dialog"
     :bottom-sheet="phone"
     :title="t('alerts.incidents.record.joinerTitle', { name })"
@@ -67,8 +67,9 @@ const props = defineProps<{
 const emit = defineEmits<{ cancel: []; supersede: [] }>();
 const { t } = useI18nTyped();
 const verb = computed(() => t(`alerts.incidents.record.verb.${mitigationKind(props.kind)}`));
+const currentKind = computed(() => props.attempt.kind ?? props.currentKind);
 const check = computed(() =>
-  t(`alerts.incidents.record.checkKind.${mitigationKind(props.currentKind)}`),
+  t(`alerts.incidents.record.checkKind.${mitigationKind(currentKind.value)}`),
 );
 const detail = computed(() => {
   const attempt = props.attempt;
@@ -85,7 +86,7 @@ const detail = computed(() => {
           minutes,
         }),
   ];
-  if (!props.currentKind && attempt.summary) parts.push(attempt.summary);
+  if (!currentKind.value && attempt.summary) parts.push(attempt.summary);
   if (attempt.check_at != null) {
     const remaining = Math.max(0, Math.ceil((attempt.check_at / 1_000 - props.now) / 60_000));
     parts.push(
@@ -96,10 +97,14 @@ const detail = computed(() => {
     );
   }
   if (attempt.value != null) {
+    const unit =
+      attempt.unit && attempt.unit !== "%"
+        ? ` ${attempt.unit}`
+        : (attempt.unit ?? props.unit ?? "");
     parts.push(
       t("alerts.incidents.record.joinerValue", {
         value: Number(attempt.value.toFixed(2)),
-        unit: props.unit ?? "",
+        unit,
       }),
     );
   }

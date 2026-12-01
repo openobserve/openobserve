@@ -381,8 +381,7 @@ import {
   activeFixClaims,
   appliedMitigationOption,
   mitigationKind,
-  mitigationOptionKey,
-  observedRolloutKey,
+  legacyObservedRolloutKey,
 } from "@/utils/incidents/recordRecovery";
 import { respondTime } from "@/utils/incidents/respondAdapter";
 import { formatRespondMessage } from "@/utils/incidents/respondRules";
@@ -437,7 +436,7 @@ const displayedOptions = computed(() =>
     if (index === 1 || (props.showAppliedAttempt && option.key === props.applied?.key)) {
       return [];
     }
-    const legacy = option.rollbackTarget && observedRolloutKey(option.rollbackTarget);
+    const legacy = option.rollbackTarget && legacyObservedRolloutKey(option.rollbackTarget);
     const legacyRecordKey =
       legacy && appliedMitigationOption(props.options, legacy) === option ? legacy : undefined;
     return [
@@ -448,12 +447,7 @@ const displayedOptions = computed(() =>
           option.tier !== 5
             ? props.teams?.find((row) => row.service === option.service)
             : undefined,
-        claims: activeFixClaims(
-          props.events ?? [],
-          mitigationOptionKey(option),
-          props.now * 1_000,
-          legacyRecordKey,
-        ),
+        claims: activeFixClaims(props.events ?? [], option, props.now * 1_000, legacyRecordKey),
         rollback: props.rollbacks?.find((item) => item.optionKey === option.key),
         source: optionSource(option),
         citations: props.optionCitations?.[option.key] ?? [],

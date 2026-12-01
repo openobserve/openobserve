@@ -1,6 +1,6 @@
 <template>
-  <div class="mt-1">
-    <p v-if="clipped" class="text-text-secondary text-xs">
+  <div v-if="points.some(([, value]) => value !== null)" class="mt-1">
+    <p v-if="hasClippedPoint" class="text-text-secondary ps-10 text-xs">
       {{ t("alerts.incidents.recovery.offScale") }}
     </p>
     <div
@@ -15,14 +15,14 @@
 </template>
 
 <script setup lang="ts">
+import { niceStep } from "@/utils/slos/chartScale";
 import { computed, defineAsyncComponent, useTemplateRef } from "vue";
 import { useElementSize } from "@vueuse/core";
 import type { EChartsOption } from "echarts";
 import { useTheme, useThemeRevision } from "@/composables/useTheme";
-import type { IncidentEvent, IncidentRecoveryCheck } from "@/services/incidents";
+import type { IncidentBrief, IncidentEvent, IncidentRecoveryCheck } from "@/services/incidents";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import { chartColor, chartGridLine, chartTextColor } from "@/utils/chartTheme";
-import { niceStep } from "@/utils/slos/chartScale";
 import { respondTime } from "@/utils/incidents/respondAdapter";
 import { incidentChartMarkers } from "./incidentChartMarkers";
 import { recoveryMeasurement } from "./recoveryState";
@@ -35,6 +35,9 @@ const ChartRenderer = defineAsyncComponent(
 const props = defineProps<{
   check: IncidentRecoveryCheck;
   events: readonly IncidentEvent[];
+  fixAt?: number;
+  impact?: IncidentBrief["impact"];
+  impactStart?: number;
   label: I18nText;
   timezone: string;
   phone?: boolean;
@@ -47,45 +50,61 @@ const themeRevision = useThemeRevision();
 const chartArea = useTemplateRef("chartArea");
 const { width: chartWidth } = useElementSize(chartArea);
 const chartGrid = { top: 12, left: 42, right: 88, bottom: 22 };
-const trigger = computed(() => props.check.timestamps.trigger_at);
-const points = computed(() =>
-  (props.check.recent_samples ?? []).map(
-    (sample) => [(sample.measured_at ?? sample.ts) / 1_000, sample.value] as const,
+const lookbackUs = 10 * 60 * 1_000_000;
+const record = computed(() =>
+  props.events.find(
+    (event) => event.type === "FixApplied" && event.data?.attempt_id === props.check.attempt_id,
   ),
 );
-const domain = computed(() => {
-  const values = points.value.flatMap(([at, value]) =>
-    at >= trigger.value / 1_000 && value !== null ? [value] : [],
-  );
-  const thresholds = [props.check.recover_threshold ?? 0, props.check.alert_threshold ?? 0];
-  const max = Math.max(0, ...values, ...thresholds);
-  const min = Math.min(0, ...values, ...thresholds);
-  const padded = max + (max - min) / 10;
-  if (props.check.measure?.unit === "%") {
-    const bottom = Math.floor(min / 4) * 4;
-    const top = Math.max(4, Math.ceil(padded / 4) * 4);
-    return { min: bottom, max: top, interval: (top - bottom) / 2 };
-  }
-  const interval = niceStep((padded - min) / 2);
-  return {
-    min: Math.floor(min / interval) * interval,
-    max: Math.max(interval, Math.ceil(padded / interval) * interval),
-    interval,
-  };
-});
-const clipped = computed(() =>
-  points.value.some(([, value]) => value !== null && value > domain.value.max),
+const fixAt = computed(
+  () => record.value?.timestamp ?? props.fixAt ?? props.check.timestamps.trigger_at,
 );
-const markers = computed(() => {
-  const record = props.events.find(
-    (event) => event.type === "FixApplied" && event.data?.attempt_id === props.check.attempt_id,
+const checkPoints = computed(() =>
+  (props.check.recent_samples ?? []).flatMap((sample) => {
+    const at = sample.measured_at ?? sample.ts;
+    return at >= fixAt.value ? [[at / 1_000, sample.value] as const] : [];
+  }),
+);
+const impactPoints = computed(() => {
+  const impact = props.impact;
+  const kind = impact?.source?.kind;
+  if (!kind || kind !== props.check.source) return [];
+  // SLO recovery measures success. Trace recovery counts all spans, while Impact counts requests.
+  if (kind === "slo" || kind === "traces_red") return [];
+  const unit = impact?.unit === "percent" ? "%" : impact?.unit;
+  if (!unit || unit !== props.check.measure?.unit) return [];
+  const end = fixAt.value;
+  const earliest = end - lookbackUs;
+  const start = Math.max(props.impactStart ?? earliest, earliest);
+  return (impact?.series ?? []).flatMap(([at, value]) =>
+    at >= start && at < end ? [[at / 1_000, value] as const] : [],
   );
-  const appliedAt = record?.timestamp ?? trigger.value;
+});
+const points = computed(() => [...impactPoints.value, ...checkPoints.value]);
+const axisMax = computed(() => {
+  const peak = Math.max(
+    0,
+    props.check.alert_threshold ?? 0,
+    ...checkPoints.value.map(([, value]) => value ?? 0),
+  );
+  const padded = peak + peak / 10;
+  if (props.check.measure?.unit === "%") return Math.max(4, Math.ceil(padded / 4) * 4);
+  if (peak <= 0) return 1;
+  const step = niceStep(padded / 2);
+  return Math.max(step, Math.ceil(padded / step) * step);
+});
+const clippedTimes = computed(() => {
+  const max = axisMax.value;
+  return new Set(impactPoints.value.filter(([, value]) => value > max).map(([at]) => at));
+});
+const hasClippedPoint = computed(() => clippedTimes.value.size > 0);
+const markers = computed(() => {
+  const appliedAt = fixAt.value;
   const applied = {
     at: appliedAt / 1_000,
     side: "right" as const,
     label: t(
-      record?.data?.kind === "failover"
+      record.value?.data?.kind === "failover"
         ? "alerts.incidents.recovery.failover"
         : "alerts.incidents.recovery.recorded",
       { time: respondTime(appliedAt, props.timezone) },
@@ -133,10 +152,16 @@ const options = computed<EChartsOption>(() => {
       props.check.timestamps.verified_at != null);
   const seriesColor = neutral ? text : error;
   const baseline = props.check.baseline;
-  const data = points.value.map(([at, value]): [number, number | null] => [
-    at,
-    value === null ? null : Math.min(value, domain.value.max),
-  ]);
+  const singlePoint = points.value.filter(([, value]) => value !== null).length === 1;
+  const data = points.value.map(([at, value]) => {
+    const clipped = clippedTimes.value.has(at);
+    const point: [number, number | null, number | null] = [
+      at,
+      clipped ? axisMax.value : value,
+      value,
+    ];
+    return clipped ? { value: point, symbol: "triangle" } : point;
+  });
   const measure = (value: number) => recoveryMeasurement(value, props.check.measure?.unit);
   const threshold = (value: number, name: string, color: string, yOffset: number) => ({
     yAxis: value,
@@ -151,7 +176,7 @@ const options = computed<EChartsOption>(() => {
   });
   const recover = props.check.recover_threshold;
   const relapse = props.check.alert_threshold;
-  const gap = data.slice(data.findLastIndex(([, value]) => value !== null) + 1);
+  const gap = points.value.slice(points.value.findLastIndex(([, value]) => value !== null) + 1);
   const firstGap = gap[0]?.[0];
   const lastGap = gap.at(-1)?.[0];
   const markArea =
@@ -204,7 +229,9 @@ const options = computed<EChartsOption>(() => {
     },
     yAxis: {
       type: "value",
-      ...domain.value,
+      min: 0,
+      max: axisMax.value,
+      interval: axisMax.value / 2,
       axisLabel: { color: text, formatter: measure },
       splitLine: { lineStyle: { color: chartGridLine() } },
     },
@@ -215,9 +242,12 @@ const options = computed<EChartsOption>(() => {
     series: [
       {
         type: "line",
+        dimensions: ["timestamp", "plotted", "actual"],
+        encode: { x: "timestamp", y: "plotted", tooltip: "actual" },
         data,
         connectNulls: false,
-        showSymbol: data.filter(([, value]) => value !== null).length === 1,
+        showSymbol: singlePoint || hasClippedPoint.value,
+        symbol: singlePoint ? "emptyCircle" : "none",
         lineStyle: { color: seriesColor },
         itemStyle: { color: seriesColor },
         areaStyle: { color: seriesColor, opacity: isDark.value ? 0.16 : 0.08 },

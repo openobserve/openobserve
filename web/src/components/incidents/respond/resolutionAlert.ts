@@ -8,6 +8,15 @@ export function falseAlarmCause(cause?: ResolutionCause) {
   );
 }
 
+export function noImpactResolutionCount(incident: IncidentWithAlerts, alertId?: string) {
+  const ids = new Set(incident.alerts.map(({ id }) => id));
+  return (
+    incident.no_impact_resolutions
+      ?.filter(({ alert_id }) => ids.has(alert_id) && (!alertId || alert_id === alertId))
+      .reduce((total, { count }) => total + count, 0) || undefined
+  );
+}
+
 export function incidentResolutionAlert(incident: IncidentWithAlerts) {
   const ids = new Set(
     incident.triggers
