@@ -1245,4 +1245,47 @@ export class StreamsPage {
         await expect(info).toHaveText(pattern);
     }
 
+    /** Answers the org summary with `totalRecords` events, since stream stats are computed only every 600 s. */
+    async mockOrgSummaryEventCount(totalRecords) {
+        await this.page.route(/\/api\/[^/]+\/summary(\?.*)?$/, async (route) => {
+            if (route.request().method() !== 'GET') return route.continue();
+            const response = await route.fetch();
+            const body = await response.json().catch(() => ({}));
+            await route.fulfill({
+                response,
+                json: { ...body, streams: { ...(body.streams || {}), num_streams: 1, total_records: totalRecords } },
+            });
+        });
+    }
+
+    async mockStreamDocTimes(streamName, docTimeMinUs, docTimeMaxUs) {
+        await this.page.route(new RegExp(`/api/[^/]+/streams/${streamName}/schema(\\?.*)?$`), async (route) => {
+            if (route.request().method() !== 'GET') return route.continue();
+            const response = await route.fetch();
+            const body = await response.json().catch(() => ({}));
+            await route.fulfill({
+                response,
+                json: { ...body, stats: { ...(body.stats || {}), doc_time_min: docTimeMinUs, doc_time_max: docTimeMaxUs } },
+            });
+        });
+    }
+
+    summaryEventsTile() {
+        return this.page.locator('[data-test="log-stream-summary-events"]');
+    }
+
+    async openStreamDetailDrawer(streamName) {
+        const row = this.page.locator('[data-test="log-stream-table"] tbody tr').filter({
+            has: this.page.locator(`[data-test="log-stream-name-cell-${streamName}"]`),
+        });
+        await row.locator('[data-test="log-stream-schema-btn"]').click();
+        await expect(this.page.locator('[data-test="schema-title-text"]')).toHaveText(streamName, { timeout: 15000 });
+    }
+
+    async getStreamDetailTimeRange() {
+        const range = this.page.locator('div:has(> span:text-is("→"))').first();
+        await expect(range).toBeVisible({ timeout: 15000 });
+        return (await range.innerText()).replace(/\s+/g, ' ').trim();
+    }
+
 }

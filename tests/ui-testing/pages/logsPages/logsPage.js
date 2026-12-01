@@ -14699,4 +14699,305 @@ export class LogsPage {
         return seen;
     }
 
+    async openMoreOptionsAndReadDownloadLabel() {
+        await this.clickMoreOptionsButton();
+        const trigger = this.page.locator(this.downloadSubmenuTrigger).first();
+        await trigger.waitFor({ state: 'visible', timeout: 10000 });
+        return (await trigger.innerText()).replace(/\s+/g, ' ').trim();
+    }
+
+    // Call with More options already open.
+    async downloadCurrentPageCsvBytes() {
+        await this.hoverDownloadResults();
+        const [download] = await Promise.all([this.page.waitForEvent('download', { timeout: 30000 }), this.clickDownloadCsv()]);
+        return fs.readFileSync(await download.path());
+    }
+
+    /** Serves the streams list with these data bounds for `stream`, since stream stats lag ingest by ZO_CALCULATE_STATS_INTERVAL. */
+    async routeStreamDocTimeRange(stream, docTimeMinUs, docTimeMaxUs) {
+        await this.page.route(/\/api\/[^/]+\/streams(\?|$)/, async (route) => {
+            if (route.request().method() !== 'GET') return route.continue();
+            const response = await route.fetch();
+            const body = await response.json().catch(() => null);
+            if (!body || !Array.isArray(body.list)) return route.fulfill({ response });
+            for (const entry of body.list) {
+                if (entry.name === stream) entry.stats = { ...(entry.stats || {}), doc_time_min: docTimeMinUs, doc_time_max: docTimeMaxUs };
+            }
+            return route.fulfill({ response, json: body });
+        });
+    }
+
+    /** Overrides fields of the /config response, for UI flags the server reads once at start. */
+    async routeConfigOverrides(overrides) {
+        await this.page.route(/\/api\/[^/]+\/config(\?.*)?$/, async (route) => {
+            if (route.request().method() !== 'GET') return route.continue();
+            const response = await route.fetch();
+            const body = await response.json().catch(() => ({}));
+            await route.fulfill({ response, json: { ...body, ...overrides } });
+        });
+    }
+
+    async clickJumpToLatestData() {
+        const card = this.page.locator('[data-test="logs-no-events-jump-to-data-card"]');
+        await card.waitFor({ state: 'visible', timeout: 30000 });
+        await card.click();
+    }
+
+    logsUrlTimeParams() {
+        const params = new URL(this.page.url()).searchParams;
+        return { period: params.get('period'), from: params.get('from'), to: params.get('to') };
+    }
+
+    async openShortLink(id) {
+        const orgId = getOrgIdentifier() || 'default';
+        await this.page.goto(`${process.env.ZO_BASE_URL}/web/short/${id}?org_identifier=${orgId}`);
+    }
+
+    /** Turns SQL mode on from the utilities menu, as a user does while Drill down is open. */
+    async turnOnSqlModeFromMenu() {
+        await this.page.locator(this.utilitiesMenuButton).click();
+        await this.page.locator('[data-test="logs-search-bar-menu-sql-mode-toggle-btn"]').click();
+        await this.page.keyboard.press('Escape').catch(() => {});
+    }
+
+    drillDownSqlModeMessage() {
+        return this.page.locator('[data-test="logs-drill-down-sql-mode-text"]');
+    }
+
+    drillDownTurnOffSqlModeButton() {
+        return this.drillDownSqlModeMessage().locator('[data-test="o2-empty-state-action-turn-off-sql-mode"]');
+    }
+
+    /** Sets the user's display timezone before the app boots; call before the first navigation. */
+    async setUserTimezoneBeforeLoad(zone) {
+        await this.page.addInitScript((tz) => window.localStorage.setItem('timezone', tz), zone);
+    }
+
+    /** Date-time texts drawn on visible chart canvases; needs TracesRegressionPage.recordCanvasText before navigation. */
+    async chartCanvasDateTimeTexts() {
+        return this.page.evaluate(() =>
+            [...(window.__e2eCanvasText?.entries() ?? [])]
+                .filter(([canvas]) => canvas.isConnected && canvas.getBoundingClientRect().width > 0)
+                .flatMap(([, texts]) => texts.map((t) => String(t.text)))
+                .filter((text) => /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(text)),
+        );
+    }
+
+    // Visualize keeps a hidden second copy of the panel, whose No Data state must not count.
+    async expectShownVisualizeChartRendered(timeout = 45000) {
+        await expect(this.page.locator(this.renderedChartIndicator).first()).toBeVisible({ timeout });
+        await expect(this.page.locator(`${this.noDataMessage}:visible`)).toHaveCount(0, { timeout: 15000 });
+    }
+
+    async selectBuildChartType(chartType) {
+        const option = this.page.locator(`[data-test="logs-build-query-page"] [data-test="selected-chart-${chartType}-item"]`);
+        await option.waitFor({ state: 'visible', timeout: 15000 });
+        await option.click();
+        await expect(option).toHaveAttribute('data-selected', 'true');
+    }
+
+    // Visualize keeps a hidden second copy of the panel editor, so only the shown button counts.
+    visibleAddToDashboardButton() {
+        return this.page.locator('[data-test="panel-editor-add-to-dashboard-btn"]:visible').first();
+    }
+
+    async openSavedViewsMenuFilteredTo(viewName) {
+        await this.clickSavedViewsExpand();
+        await this.clickSavedViewSearchInput();
+        await this.fillSavedViewSearchInput(viewName);
+    }
+
+    savedViewFavoriteButton(viewId) {
+        return this.page.locator(`[data-test="logs-search-bar-menu-saved-views-favorite-${viewId}"]`);
+    }
+
+    async setQueryFunctionAndWaitCommitted(vrl) {
+        await this.toggleVrlEditor();
+        const selector = '[data-test="logs-vrl-function-editor"]';
+        await this.page.locator(selector).first().waitFor({ state: 'visible', timeout: 15000 });
+        await this.page.waitForFunction((sel) => {
+            const host = document.querySelector(sel);
+            return (window.monaco?.editor?.getEditors?.() ?? []).some((e) => host?.contains(e.getDomNode?.()));
+        }, selector, { timeout: 15000 });
+        await this.page.evaluate(({ sel, value }) => {
+            const host = document.querySelector(sel);
+            const ed = (window.monaco?.editor?.getEditors?.() ?? []).find((e) => host?.contains(e.getDomNode?.()));
+            ed.getModel().setValue(value);
+        }, { sel: selector, value: vrl });
+        await this.waitForVrlFunctionCommitted(vrl);
+    }
+
+    async readFunctionErrorPanelText() {
+        const panel = this.page.locator('[data-test="log-search-result-function-error"]').first();
+        await panel.waitFor({ state: 'visible', timeout: 30000 });
+        await panel.locator('[data-test="table-row-expand-menu"]').click();
+        const body = panel.locator('pre');
+        await body.waitFor({ state: 'visible', timeout: 10000 });
+        return await body.innerText();
+    }
+
+    async openCreateAlertFromLogs() {
+        await this.clickMoreOptionsButton();
+        await this.page.locator('[data-test="logs-create-alert-btn"]').first().click();
+        const confirm = this.page.locator('[role="dialog"]:visible [data-test="o-dialog-primary-btn"]').first();
+        if (await confirm.isVisible({ timeout: 3000 }).catch(() => false)) await confirm.click();
+        await this.page.waitForURL(/\/alerts\/add\?.*prefill=logs/, { timeout: 30000 });
+    }
+
+    alertPrefillWarning(key) {
+        return this.page.locator(`[data-test="add-alert-prefill-warning-${key}"]`);
+    }
+
+    /** The rendered value of `key` in the first expanded result row's JSON view, and whether it is drawn as a real null. */
+    async getExpandedRowJsonValue(key) {
+        const entry = this.page.locator(`${this.logsSearchResultLogsTable} [data-test="log-expand-detail-key-${key}"]`).first();
+        await entry.waitFor({ state: 'visible', timeout: 15000 });
+        return await entry.evaluate((el) => {
+            const value = el.querySelector('.log-key')?.nextElementSibling?.nextElementSibling;
+            return { text: (value?.textContent ?? '').replace(/\s+/g, ''), isNull: Boolean(value?.querySelector('.log-null')) };
+        });
+    }
+
+    /** The SVG markup of a field-list row's type icon; equal markup means the same type icon. */
+    async getFieldTypeIconMarkup(field) {
+        const label = this.page.locator(`[data-test="logs-field-list-item-${field}"]`).first();
+        await label.waitFor({ state: 'visible', timeout: 15000 });
+        return await label.locator('svg').first().evaluate((svg) => svg.innerHTML);
+    }
+
+    fieldListGroupHeader(name) {
+        return this.page.locator(`[data-test="o-field-list-group-${name}"]`);
+    }
+
+    /** The open stream picker's listbox, found by role so a missing role fails. */
+    streamPickerListbox() {
+        return this.getStreamPickerPopover().getByRole('listbox');
+    }
+
+    streamPickerOptionByRole(streamName) {
+        return this.streamPickerListbox().getByRole('option', { name: streamName, exact: true });
+    }
+
+    /** Ticks a stream's checkbox cell, which adds it to the selection and keeps the picker open. */
+    async tickStreamPickerOption(streamName) {
+        await this.page
+            .locator(`${this.indexDropDownPopover} [data-test="log-search-index-list-select-stream-option"][data-test-value="${streamName}"] [data-select-checkbox-cell]`)
+            .click();
+    }
+
+    dateTimeGateMessage() {
+        return this.page.locator('[data-test="date-time-gate-message"]');
+    }
+
+    dateTimeStartInputByLabel() {
+        return this.page.getByLabel('Start time', { exact: true });
+    }
+
+    dateTimeEndInputByLabel() {
+        return this.page.getByLabel('End time', { exact: true });
+    }
+
+    /** The picker's Start time input, reached by data-test so the check does not depend on its label. */
+    dateTimeStartInput() {
+        return this.page.locator('[data-test="datetime-start-time"] input').first();
+    }
+
+    async getDateTimeButtonText() {
+        return (await this.page.locator('[data-test="date-time-btn"]').innerText()).replace(/\s+/g, ' ').trim();
+    }
+
+    async openAbsoluteTimePicker() {
+        await this.clickDateTimeButton();
+        await this.clickAbsoluteTimeTab();
+        await this.dateTimeStartInput().waitFor({ state: 'visible', timeout: 10000 });
+    }
+
+    /** Sets the Logs query input (`builder` or `editor`) for the next page load; the choice is remembered per browser. */
+    async setQueryInputModeBeforeLoad(mode) {
+        await this.page.addInitScript((value) => {
+            try {
+                localStorage.setItem('o2.logs.queryInput', value);
+            } catch (_) { /* storage unavailable */ }
+        }, mode);
+    }
+
+    /** Returns a live list of the decoded SQL of every results search from now on; histogram and page-count searches are left out. */
+    trackResultSearchSql() {
+        const seen = [];
+        this.page.on('request', (req) => {
+            const url = req.url();
+            if (req.method() !== 'POST' || !/\/_search(_stream)?\?/.test(url) || url.includes('is_ui_histogram')) return;
+            try {
+                const body = JSON.parse(req.postData() || '{}');
+                const query = body.query && typeof body.query === 'object' ? body.query : body;
+                if (query.size === 0 || typeof query.sql !== 'string') return;
+                const sql = body.encoding === 'base64'
+                    ? Buffer.from(query.sql.replace(/-/g, '+').replace(/_/g, '/').replace(/\./g, '='), 'base64').toString('utf-8')
+                    : query.sql;
+                if (!/histogram\(/i.test(sql)) seen.push(sql);
+            } catch { /* non-JSON body */ }
+        });
+        return seen;
+    }
+
+    /** Full text of the open editor suggest menu, status rows such as the values cap included. */
+    async getSuggestWidgetText() {
+        const widget = this.page.locator(this.suggestWidgetVisible);
+        if (!(await widget.isVisible().catch(() => false))) return '';
+        return (await widget.locator('.monaco-list-row').allInnerTexts()).join('\n');
+    }
+
+    recentSearchesFocusDropdown() {
+        return this.page.locator('[data-test="recent-searches-focus-dropdown"]');
+    }
+
+    async getRecentFocusRowTimes() {
+        const rows = this.recentSearchesFocusDropdown().locator('[data-test^="recent-searches-row-"]');
+        await expect(rows.first()).toBeVisible({ timeout: 15000 });
+        return rows.evaluateAll((els) => els.map((el) => (el.innerText || '').trim().split('\n').pop().trim()));
+    }
+
+    /** Opens a field's values in the sidebar and clicks one; in SQL mode that writes it into the WHERE clause. */
+    async includeSidebarFieldValue(field, value) {
+        const expand = this.page.locator(`[data-test="log-search-expand-${field}-field-btn"]`).first();
+        await expand.scrollIntoViewIfNeeded();
+        await expand.click();
+        const row = this.page.locator(`[data-test="logs-search-subfield-add-${field}-${value}"]`).first();
+        await row.waitFor({ state: 'visible', timeout: 30000 });
+        await row.click();
+    }
+
+    async isRunQueryPending() {
+        return (await this.page.locator(this.runQueryButton).first().getAttribute('data-run-pending')) === 'true';
+    }
+
+    // Monaco bumps the version on every setValue, even an unchanged one, so it shows a write has landed.
+    async getQueryEditorVersionId() {
+        return this.page.evaluate((selector) => {
+            const host = document.querySelector(selector);
+            const ed = (window.monaco?.editor?.getEditors?.() ?? []).find((e) => host?.contains(e.getDomNode?.()));
+            return ed?.getModel()?.getVersionId() ?? -1;
+        }, this.queryEditor);
+    }
+
+    // A reopen can be gone again by the next read, so every appearance is counted as it happens.
+    async startCountingRecentSearchesDropdownShows() {
+        await this.page.evaluate(() => {
+            window.__e2eRecentsShows = 0;
+            let shown = false;
+            const check = () => {
+                const el = document.querySelector('[data-test="recent-searches-focus-dropdown"]');
+                const now = Boolean(el?.checkVisibility?.());
+                if (now && !shown) window.__e2eRecentsShows += 1;
+                shown = now;
+            };
+            check();
+            new MutationObserver(check).observe(document.body, { childList: true, subtree: true, attributes: true });
+        });
+    }
+
+    async recentSearchesDropdownShowCount() {
+        return this.page.evaluate(() => window.__e2eRecentsShows);
+    }
+
 }

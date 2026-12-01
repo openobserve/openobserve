@@ -46,7 +46,9 @@
       "logs-field-value-rendering.spec.js",
       "logs-16987-visualize-sql-clauses.spec.js",
       "logs-16987-search-rerun-after-tab-and-histogram.spec.js",
-      "logs-17219-download-and-field-values.spec.js"
+      "logs-17219-download-and-field-values.spec.js",
+      "logs-17052-filter-bar.spec.js",
+      "logs-17052-display-and-streams.spec.js"
     ],
     "disabled": []
   },
@@ -230,7 +232,8 @@
       "logs-16223-recent-search-new-stream.spec.js",
       "logs-16952-url-nav.spec.js",
       "logs-16987-saved-view-share.spec.js",
-      "logs-16964-page-back-large-rows.spec.js"
+      "logs-16964-page-back-large-rows.spec.js",
+      "logs-17052-views-navigation.spec.js"
     ],
     "disabled": []
   },
