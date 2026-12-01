@@ -10914,7 +10914,7 @@
       "changedAt": "เปลี่ยนแปลง {time}",
       "investigate": "เจาะลึก",
       "investigateName": "เจาะลึก {row}",
-      "investigateFallback": "เครดิตผู้ช่วยถูกใช้หมดแล้ว การเจาะลึกจะเปิด {target}",
+      "investigateFallback": "เครดิต @:{'brand.autobot'} ถูกใช้หมดแล้ว การเจาะลึกจะเปิด {target}",
       "notSent": {
         "runCap": "ไม่ได้ส่ง: มีแชทกำลังทำงาน {n} รายการ",
         "generic": "ไม่ได้ส่ง"
@@ -18703,7 +18703,7 @@
       "pageEmpty": "Page {page} has no results"
     },
     "assistantSet": {
-      "label": "ตั้งค่าโดยผู้ช่วย",
+      "label": "ตั้งค่าโดย @:{'brand.autobot'}",
       "name": "{field} was set by @:{'brand.autobot'}",
       "field": {
         "query": "คิวรี",
@@ -36626,10 +36626,10 @@
         "title": "บทบาทของคุณไม่สามารถใช้ {product} ได้อีกต่อไป ข้อความของคุณยังไม่ได้ถูกส่ง"
       },
       "permission_denied_tool": {
-        "action": "เปิดสิทธิ์ของผู้ช่วย",
-        "actionAdmin": "เปิดสิทธิ์ของผู้ช่วย",
+        "action": "เปิดสิทธิ์ของ @:{'brand.autobot'}",
+        "actionAdmin": "เปิดสิทธิ์ของ @:{'brand.autobot'}",
         "actionMember": "ติดต่อผู้ดูแลระบบ",
-        "body": "นโยบายผู้ช่วยขององค์กรของคุณบล็อกการดำเนินการนี้.",
+        "body": "นโยบาย @:{'brand.autobot'} ขององค์กรของคุณบล็อกการดำเนินการนี้.",
         "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
       },
       "persistence_failed": {
@@ -37153,7 +37153,7 @@
       "revert": "ย้อนกลับ",
       "revertAi": "Revert to the version from @:{'brand.autobot'}",
       "revertMine": "ย้อนกลับไปยังต้นฉบับของฉัน",
-      "revertName": "ย้อนกลับการเปลี่ยนแปลงของผู้ช่วย",
+      "revertName": "ย้อนกลับการเปลี่ยนแปลงของ @:{'brand.autobot'}",
       "short": "AI",
       "shortName": "AI, {label}",
       "written": "เขียนโดย {product}"
@@ -37253,7 +37253,7 @@
         "changeLevel": "เปลี่ยนระดับ",
         "managePaidUsage": "จัดการการใช้งานแบบชำระเงิน",
         "openIamRoles": "เปิดบทบาท IAM",
-        "openSettings": "เปิดการตั้งค่าผู้ช่วย",
+        "openSettings": "เปิดการตั้งค่า @:{'brand.autobot'}",
         "reloadChat": "โหลดแชตใหม่",
         "sendAgain": "ส่งอีกครั้ง",
         "signIn": "ลงชื่อเข้าใช้",
@@ -37692,7 +37692,7 @@
       "refresh": "รีเฟรช",
       "reload": "โหลดใหม่",
       "resetWidth": "รีเซ็ตความกว้าง",
-      "resizeHandle": "ปรับขนาดผู้ช่วย",
+      "resizeHandle": "ปรับขนาด @:{'brand.autobot'}",
       "resizeHandleValue": "{width} rem",
       "sheetExpand": "แสดงเพิ่มเติม",
       "sheetPeek": "แสดงน้อยลง",

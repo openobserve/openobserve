@@ -10916,7 +10916,7 @@
       "changedAt": "Alterado {time}",
       "investigate": "Investigar",
       "investigateName": "Investigar {row}",
-      "investigateFallback": "Os créditos do assistente estão esgotados. Investigar abre {target}",
+      "investigateFallback": "Os créditos do @:{'brand.autobot'} estão esgotados. Investigar abre {target}",
       "notSent": {
         "runCap": "Não enviado: {n} conversas em execução",
         "generic": "Não enviado"
@@ -18705,7 +18705,7 @@
       "pageEmpty": "A página {page} não tem resultados"
     },
     "assistantSet": {
-      "label": "Definido pelo assistente",
+      "label": "Definido pelo @:{'brand.autobot'}",
       "name": "{field} was set by @:{'brand.autobot'}",
       "field": {
         "query": "Consulta",
@@ -36628,10 +36628,10 @@
         "title": "A sua função já não pode utilizar {product}. A sua mensagem não foi enviada."
       },
       "permission_denied_tool": {
-        "action": "Abrir permissões do assistente",
-        "actionAdmin": "Abrir permissões do assistente",
+        "action": "Abrir permissões do @:{'brand.autobot'}",
+        "actionAdmin": "Abrir permissões do @:{'brand.autobot'}",
         "actionMember": "Pedir a um administrador",
-        "body": "A política do assistente da sua organização bloqueia esta ação.",
+        "body": "A política do @:{'brand.autobot'} da sua organização bloqueia esta ação.",
         "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
       },
       "persistence_failed": {
@@ -37155,7 +37155,7 @@
       "revert": "Reverter",
       "revertAi": "Revert to the version from @:{'brand.autobot'}",
       "revertMine": "Reverter para a minha versão original",
-      "revertName": "Reverter a alteração do assistente",
+      "revertName": "Reverter a alteração do @:{'brand.autobot'}",
       "short": "IA",
       "shortName": "IA, {label}",
       "written": "Escrito por {product}"
@@ -37255,7 +37255,7 @@
         "changeLevel": "Alterar nível",
         "managePaidUsage": "Gerir utilização paga",
         "openIamRoles": "Abrir funções IAM",
-        "openSettings": "Abrir definições do assistente",
+        "openSettings": "Abrir definições do @:{'brand.autobot'}",
         "reloadChat": "Recarregar conversa",
         "sendAgain": "Enviar novamente",
         "signIn": "Iniciar sessão",
@@ -37694,7 +37694,7 @@
       "refresh": "Atualizar",
       "reload": "Recarregar",
       "resetWidth": "Repor largura",
-      "resizeHandle": "Redimensionar assistente",
+      "resizeHandle": "Redimensionar @:{'brand.autobot'}",
       "resizeHandleValue": "{width} rem",
       "sheetExpand": "Mostrar mais",
       "sheetPeek": "Mostrar menos",

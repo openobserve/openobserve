@@ -10911,7 +10911,7 @@
       "changedAt": "{time} 變更",
       "investigate": "調查",
       "investigateName": "調查 {row}",
-      "investigateFallback": "助理額度已用完。調查會開啟 {target}",
+      "investigateFallback": "@:{'brand.autobot'} 額度已用完。調查會開啟 {target}",
       "notSent": {
         "runCap": "未送出：{n} 個對話進行中",
         "generic": "未送出"
@@ -18700,7 +18700,7 @@
       "pageEmpty": "第 {page} 頁沒有結果"
     },
     "assistantSet": {
-      "label": "由助理設定",
+      "label": "由 @:{'brand.autobot'} 設定",
       "name": "{field} was set by @:{'brand.autobot'}",
       "field": {
         "query": "查詢",
@@ -36623,10 +36623,10 @@
         "title": "您的角色已無法使用 {product}。您的訊息未送出。"
       },
       "permission_denied_tool": {
-        "action": "開啟助理權限",
-        "actionAdmin": "開啟助理權限",
+        "action": "開啟 @:{'brand.autobot'} 權限",
+        "actionAdmin": "開啟 @:{'brand.autobot'} 權限",
         "actionMember": "詢問管理員",
-        "body": "您組織的助理政策封鎖了此操作。",
+        "body": "您組織的 @:{'brand.autobot'} 政策封鎖了此操作。",
         "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
       },
       "persistence_failed": {
@@ -37150,7 +37150,7 @@
       "revert": "還原",
       "revertAi": "Revert to the version from @:{'brand.autobot'}",
       "revertMine": "還原為我的原始版本",
-      "revertName": "還原助理的變更",
+      "revertName": "還原 @:{'brand.autobot'} 的變更",
       "short": "AI",
       "shortName": "AI，{label}",
       "written": "由 {product} 撰寫"
@@ -37250,7 +37250,7 @@
         "changeLevel": "變更等級",
         "managePaidUsage": "管理付費用量",
         "openIamRoles": "開啟 IAM 角色",
-        "openSettings": "開啟助理設定",
+        "openSettings": "開啟 @:{'brand.autobot'} 設定",
         "reloadChat": "重新載入對話",
         "sendAgain": "再次傳送",
         "signIn": "登入",
@@ -37689,7 +37689,7 @@
       "refresh": "重新整理",
       "reload": "重新載入",
       "resetWidth": "重設寬度",
-      "resizeHandle": "調整助理大小",
+      "resizeHandle": "調整 @:{'brand.autobot'} 大小",
       "resizeHandleValue": "{width} rem",
       "sheetExpand": "顯示更多",
       "sheetPeek": "顯示較少",

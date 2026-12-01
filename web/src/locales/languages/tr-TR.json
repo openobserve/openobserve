@@ -10916,7 +10916,7 @@
       "changedAt": "Değişti: {time}",
       "investigate": "İncele",
       "investigateName": "{row} öğesini incele",
-      "investigateFallback": "Asistan kredileri tükendi. İncele, {target} açar.",
+      "investigateFallback": "@:{'brand.autobot'} kredileri tükendi. İncele, {target} açar.",
       "notSent": {
         "runCap": "Gönderilmedi: {n} sohbet çalışıyor",
         "generic": "Gönderilmedi"
@@ -18705,7 +18705,7 @@
       "pageEmpty": "Sayfa {page} sonuç içermiyor"
     },
     "assistantSet": {
-      "label": "Asistan tarafından ayarlandı",
+      "label": "@:{'brand.autobot'} tarafından ayarlandı",
       "name": "{field} was set by @:{'brand.autobot'}",
       "field": {
         "query": "Sorgu",
@@ -36628,10 +36628,10 @@
         "title": "Rolünüz artık {product} kullanamıyor. Mesajınız gönderilmedi."
       },
       "permission_denied_tool": {
-        "action": "Asistan izinlerini aç",
-        "actionAdmin": "Asistan izinlerini aç",
+        "action": "@:{'brand.autobot'} izinlerini aç",
+        "actionAdmin": "@:{'brand.autobot'} izinlerini aç",
         "actionMember": "Yöneticiye sor",
-        "body": "Kuruluşunuzun asistan ilkesi bunu engelliyor.",
+        "body": "Kuruluşunuzun @:{'brand.autobot'} ilkesi bunu engelliyor.",
         "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
       },
       "persistence_failed": {
@@ -37155,7 +37155,7 @@
       "revert": "Geri al",
       "revertAi": "Revert to the version from @:{'brand.autobot'}",
       "revertMine": "Orijinalime geri dön",
-      "revertName": "Asistanın değişikliğini geri al",
+      "revertName": "@:{'brand.autobot'} değişikliğini geri al",
       "short": "AI",
       "shortName": "AI, {label}",
       "written": "{product} tarafından yazıldı"
@@ -37255,7 +37255,7 @@
         "changeLevel": "Seviyeyi değiştir",
         "managePaidUsage": "Ücretli kullanımı yönet",
         "openIamRoles": "IAM rollerini aç",
-        "openSettings": "Asistan ayarlarını aç",
+        "openSettings": "@:{'brand.autobot'} ayarlarını aç",
         "reloadChat": "Sohbeti yeniden yükle",
         "sendAgain": "Yeniden gönder",
         "signIn": "Oturum aç",
@@ -37694,7 +37694,7 @@
       "refresh": "Yenile",
       "reload": "Yeniden yükle",
       "resetWidth": "Genişliği sıfırla",
-      "resizeHandle": "Asistanı yeniden boyutlandır",
+      "resizeHandle": "@:{'brand.autobot'} panelini yeniden boyutlandır",
       "resizeHandleValue": "{width} rem",
       "sheetExpand": "Daha fazla göster",
       "sheetPeek": "Daha az göster",

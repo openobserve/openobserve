@@ -141,13 +141,7 @@ pub async fn process_search_stream_request(
         ) as usize;
 
         log::info!(
-            "[HTTP2_STREAM trace_id {trace_id}] Pattern extraction config: max_logs={}, sampling_ratio={:?}, min_cluster={}, threshold={}, min_field_len={}",
-            if req.query.sampling_ratio.is_some() {
-                format!("{} (sampling mode)", max_logs)
-            } else {
-                max_logs.to_string()
-            },
-            req.query.sampling_ratio,
+            "[HTTP2_STREAM trace_id {trace_id}] Pattern extraction config: max_logs={max_logs}, min_cluster={}, threshold={}, min_field_len={}",
             o2_config.log_patterns.min_cluster_size,
             o2_config.log_patterns.similarity_threshold,
             o2_config.log_patterns.min_field_length
