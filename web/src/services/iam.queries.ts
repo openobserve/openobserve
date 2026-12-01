@@ -15,7 +15,10 @@
 
 import { mutationOptions, queryOptions } from "@tanstack/vue-query";
 import {
+  getAllRolePermissions,
+  getGroup,
   getGroups,
+  getRoleUsers,
   getRoles,
   getResources,
   createGroup,
@@ -44,6 +47,27 @@ export const rolesQuery = (org: string) =>
   queryOptions({
     queryKey: iamKeys.roles(org),
     queryFn: async () => (await getRoles(org)).data,
+    staleTime: NORMAL_STALE_TIME,
+  });
+
+/** A role's permissions and its directly assigned users, read together. */
+export const roleDetailQuery = (org: string, role: string) =>
+  queryOptions({
+    queryKey: iamKeys.roleDetail(org, role),
+    queryFn: async () => {
+      const [permissions, users] = await Promise.all([
+        getAllRolePermissions({ role_name: role, org_identifier: org }),
+        getRoleUsers(role, org),
+      ]);
+      return { name: role, permissions: permissions.data ?? [], users: users.data ?? [] };
+    },
+    staleTime: NORMAL_STALE_TIME,
+  });
+
+export const groupDetailQuery = (org: string, group: string) =>
+  queryOptions({
+    queryKey: iamKeys.groupDetail(org, group),
+    queryFn: async () => ({ name: group, ...((await getGroup(group, org)).data ?? {}) }),
     staleTime: NORMAL_STALE_TIME,
   });
 

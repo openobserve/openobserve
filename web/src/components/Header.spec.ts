@@ -1009,6 +1009,46 @@ describe("Header Component", () => {
     });
   });
 
+  describe("Terraform export button", () => {
+    const BUTTON = '[data-test="header-terraform-export"]';
+
+    it("opens the export page for the selected org", async () => {
+      const push = vi.fn();
+      const shown = createWrapper({
+        mountType: "mount",
+        globalProvide: {
+          [routerKey as symbol]: { ...mockRouter, push, resolve: () => ({ href: "/" }) },
+        },
+      });
+      await shown.find(BUTTON).trigger("click");
+      expect(push).toHaveBeenCalledWith({
+        name: "terraformExport",
+        query: { org_identifier: "test-org" },
+      });
+      shown.unmount();
+    });
+
+    it("is hidden when the deployment hides Settings", () => {
+      const hidden = createWrapper({
+        mountType: "mount",
+        storeOverrides: { state: { hiddenMenus: new Set(["settings"]) } },
+      });
+      expect(hidden.find(BUTTON).exists()).toBe(false);
+      hidden.unmount();
+    });
+
+    it("is hidden on a focus-mode route", () => {
+      const focus = createWrapper({
+        mountType: "mount",
+        propsOverrides: {
+          router: { ...mockRouter, currentRoute: { value: { meta: { focusMode: true } } } },
+        },
+      });
+      expect(focus.find(BUTTON).exists()).toBe(false);
+      focus.unmount();
+    });
+  });
+
   describe("Linked accounts (AC-1.4 Header part)", () => {
     const menuOpen = {
       ODropdown: { template: '<div><slot name="trigger" /><slot /></div>' },
@@ -1276,6 +1316,7 @@ describe("Header Component", () => {
       const buttons = [
         "menu-link-ai-locked",
         "menu-link-slack-item",
+        "header-terraform-export",
         "menu-link-help-item",
         "header-my-account-profile-icon",
       ];

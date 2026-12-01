@@ -54,7 +54,12 @@ export function quote(value: string): string {
     .replace(/\r/g, "\\r")
     .replace(/\t/g, "\\t")
     .replace(/\$\{/g, () => "$${")
-    .replace(/%\{/g, () => "%%{");
+    .replace(/%\{/g, () => "%%{")
+    // Any other control character would end up raw inside the literal; tab, CR and LF are gone by now.
+    .replace(
+      /[^\u0020-\u007e\u0080-\uffff]/g,
+      (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    );
   return `"${escaped}"`;
 }
 

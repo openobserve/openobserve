@@ -29,6 +29,14 @@ export const dashboardsByFolderQuery = (org: string, folderId: string) =>
     staleTime: NORMAL_STALE_TIME,
   });
 
+/** One dashboard as stored, with its document under `v<version>`. */
+export const dashboardDetailQuery = (org: string, dashboardId: string, folderId: string) =>
+  queryOptions({
+    queryKey: dashboardKeys.detail(org, dashboardId),
+    queryFn: async () => (await dashboards.get_Dashboard(org, dashboardId, folderId)).data,
+    staleTime: NORMAL_STALE_TIME,
+  });
+
 export interface DashboardSearchHit {
   dashboardId: string;
   title: string;

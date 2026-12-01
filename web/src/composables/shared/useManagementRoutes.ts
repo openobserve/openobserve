@@ -153,6 +153,17 @@ const useManagementRoutes = () => {
     },
   });
 
+  // Every edition: each resource type reports on the page itself when the build or role lacks it.
+  routes[0].children.push({
+    path: "terraform_export",
+    name: "terraformExport",
+    component: () => import("@/components/settings/TerraformExport.vue"),
+    meta: { titleKey: "routeTitles.terraformExport" },
+    beforeEnter(to: any, from: any, next: any) {
+      routeGuard(to, from, next);
+    },
+  });
+
   // Always registered so a direct URL hits the locked page; the guard and rail hide it unless Slack is on.
   routes[0].children.push({
     path: "slack",
