@@ -36,7 +36,8 @@ vi.mock("@/services/downtimes", async (importOriginal) => {
   return overlayServiceMock(await importOriginal(), { default: { list: vi.fn() } });
 });
 
-vi.mock("@/utils/date", () => ({
+vi.mock("@/utils/date", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/utils/date")>()),
   formatToReadable: vi.fn((ts: number) => `ts-${ts}`),
   formatDate: vi.fn((ts: number) => `date-${ts}`),
 }));
@@ -63,15 +64,18 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { resetListViewState, useListViewState } from "@/composables/useListViewState";
 import { mount, flushPromises, VueWrapper } from "@vue/test-utils";
 import IncidentList from "./IncidentList.vue";
+import { createMemoryHistory, createRouter } from "vue-router";
 import ODimensionChip from "@/lib/core/Badge/ODimensionChip.vue";
 import incidentsService from "@/services/incidents";
 import downtimesService from "@/services/downtimes";
 import { queryClient } from "@/composables/query/queryClient";
 import { oncallKeys } from "@/services/oncall.querykeys";
-import type { Incident } from "@/services/incidents";
+import type { Incident, IncidentListParams } from "@/services/incidents";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
+import { axiosReply } from "@/test/unit/helpers/mockService";
+import { AxiosError } from "axios";
 import { labelRows } from "@/components/shared/ServiceNameLabel.fixtures";
 
 // ── stubs ─────────────────────────────────────────────────────────────────────
@@ -91,18 +95,24 @@ const OTableStub = {
     <div data-test="incident-list-table">
       <slot name="toolbar" />
       <slot name="toolbar-trailing" />
+      <slot name="subheader" />
       <slot name="empty" />
       <template v-for="row in data" :key="row.id">
         <div :data-test="'row-' + row.id" @click="$emit('row-click', row)">
           <slot name="cell-status" :row="row" />
+          <slot name="cell-select" :row="row" />
+          <slot name="cell-phase" :row="row" />
+          <slot name="cell-owner" :row="row" />
           <slot name="cell-ai_analysis" :row="row" />
           <slot name="cell-severity" :row="row" />
           <slot name="cell-title" :row="row" />
+          <slot name="cell-impact" :row="row" />
           <slot name="cell-dimensions" :row="row" />
           <div data-test="cell-alert_count"><slot name="cell-alert_count" :row="row" /></div>
           <slot name="cell-actions" :row="row" />
         </div>
       </template>
+      <slot name="pagination-bar" />
     </div>
   `,
 };
@@ -138,10 +148,10 @@ const lastParams = () => (incidentsService.listPage as any).mock.calls.at(-1)[1]
 
 // ── mount helper ───────────────────────────────────────────────────────────────
 
-function createWrapper() {
+function createWrapper(listRouter = router) {
   return mount(IncidentList, {
     global: {
-      plugins: [i18n, store, router],
+      plugins: [i18n, store, listRouter],
       stubs: {
         OTable: OTableStub,
         NoData: { template: '<div data-test="no-data-stub" />' },
@@ -1477,5 +1487,289 @@ describe("IncidentList.vue", () => {
         "stream_name=s1",
       );
     });
+  });
+});
+
+describe("Incidents v2 list", () => {
+  const blank = { render: () => null };
+  let flags: typeof store.state.zoConfig;
+  let wrapper: ReturnType<typeof createWrapper> | undefined;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    queryClient.clear();
+    resetListViewState();
+    flags = store.state.zoConfig;
+    store.state.zoConfig = Object.assign(
+      { ...flags },
+      {
+        incidents_v2_enabled: true,
+        oncall_enabled: true,
+      },
+    );
+    queryClient.setQueryData(oncallKeys.teams("default"), []);
+    queryClient.setQueryData(oncallKeys.teamContext("default", [], true), []);
+    vi.mocked(incidentsService.listPage).mockResolvedValue(
+      axiosReply({
+        incidents: [
+          createIncident({ id: "unowned" }),
+          createIncident({ id: "owned", assigned_to: "marcus@example.com" }),
+        ],
+        total: 2,
+        counts_by_severity: { P1: 2, P2: 0, P3: 0, P4: 0 },
+        view_counts: { needs_response: 3, assigned_to_me: 2, my_team: 1, all: 10 },
+      }),
+    );
+  });
+
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = undefined;
+    store.state.zoConfig = flags;
+    queryClient.clear();
+  });
+
+  async function mountList(view?: string, sort?: string, facets?: Record<string, string>) {
+    await import("./incidents/IncidentListV2.vue");
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: "/incidents", name: "incidentList", component: blank },
+        { path: "/incidents/:id", name: "incidentDetail", component: blank },
+      ],
+    });
+    await router.push({ name: "incidentList", query: { view, sort, ...facets } });
+    wrapper = createWrapper(router);
+    const mounted = wrapper;
+    await vi.waitFor(async () => {
+      await flushPromises();
+      expect(mounted.find('[data-test="row-unowned"]').exists()).toBe(true);
+    });
+    return mounted;
+  }
+
+  it.each<[string, Partial<IncidentListParams>]>([
+    ["needs_response", { phase: "open", sort: "needs_response" }],
+    ["assigned_to_me", { phase: "open,mitigated", assignedTo: "me" }],
+    ["my_team", { phase: "open,mitigated", ownerTeam: "mine" }],
+    ["active", { phase: "open,mitigated" }],
+    ["resolved", { phase: "resolved" }],
+    ["all", {}],
+  ])("maps %s to supported list parameters", async (view, expected) => {
+    queryClient.setQueryData(oncallKeys.teamContext("default", [], true), [
+      { team_id: "checkout" },
+    ]);
+    const list = await mountList(view);
+    expect(lastParams()).toMatchObject({ ...expected, limit: 20, viewCounts: true });
+    expect(list.find(`[data-test="incident-list-view-${view}"]`).exists()).toBe(true);
+    expect(lastParams().sort).toBe(expected.sort);
+    expect(lastParams().status).toBeUndefined();
+  });
+
+  it("lets a viewer on several teams select My team", async () => {
+    queryClient.setQueryData(oncallKeys.teamContext("default", [], true), [
+      { team_id: "checkout" },
+      { team_id: "orders" },
+    ]);
+    const list = await mountList();
+    await list.get('[data-test="incident-list-view-my_team"]').trigger("click");
+    await flushPromises();
+    expect(list.find('[data-test="incident-list-team-filter"]').exists()).toBe(true);
+    expect(lastParams().ownerTeam).toBe("mine");
+  });
+
+  it("sends linked team, assignee and AI outcome filters and uses the server counts", async () => {
+    const list = await mountList("all", "updated_at:desc", {
+      team: "checkout,orders",
+      assignee: "me,none,marcus@example.com",
+      ai_outcome: "partly,cannot_tell",
+    });
+
+    expect(lastParams()).toMatchObject({
+      ownerTeam: "checkout,orders",
+      assignedTo: "me,none,marcus@example.com",
+      aiOutcome: "partly,cannot_tell",
+      sort: "updated_at:desc",
+      viewCounts: true,
+    });
+    expect(list.get('[data-test="incident-list-view-needs_response"]').text()).toMatch(
+      /Needs response\s*3/,
+    );
+    expect(list.get('[data-test="incident-list-view-all"]').text()).toMatch(/All\s*10/);
+  });
+
+  it("shows a declared context and impact snapshot source when supplied", async () => {
+    vi.mocked(incidentsService.listPage).mockResolvedValue(
+      axiosReply({
+        incidents: [
+          createIncident({
+            id: "unowned",
+            declared_from: "logs",
+            impact_headline: "11.2% errors",
+            impact_source: "declared",
+          }),
+        ],
+        total: 1,
+      }),
+    );
+    const list = await mountList("all");
+    const row = list.get('[data-test="row-unowned"]');
+    expect(row.text()).toContain("Declared from Logs");
+    expect(row.text()).toContain("from the declared Logs query");
+  });
+
+  it("keeps the first occurrence of an incident when its updated sort key repeats it", async () => {
+    const cursor = serverCursor("updated_at:desc");
+    vi.mocked(incidentsService.listPage).mockImplementation(async (_org, params) =>
+      axiosReply({
+        incidents: params.cursor
+          ? [
+              createIncident({ id: "unowned", title: "Repeated incident" }),
+              createIncident({ id: "second", title: "Next incident" }),
+            ]
+          : [createIncident({ id: "unowned", title: "First incident" })],
+        total: 2,
+        next_cursor: params.cursor ? undefined : cursor,
+      }),
+    );
+    const list = await mountList("all", "updated_at:desc");
+    list.vm.nextPage();
+    await vi.waitFor(() => {
+      expect(list.find('[data-test="row-second"]').exists()).toBe(true);
+    });
+    expect(list.find('[data-test="row-unowned"]').exists()).toBe(false);
+
+    list.vm.previousPage();
+    await vi.waitFor(() => {
+      expect(list.get('[data-test="row-unowned"]').text()).toContain("First incident");
+    });
+  });
+
+  it("shows the result range and only populated severity chips without a team filter", async () => {
+    const list = await mountList("all");
+    expect(list.get('[data-test="incident-list-pager-total"]').text()).toBe("Showing 1 - 2 of 2");
+    expect(list.find('[data-test="incident-list-team-filter"]').exists()).toBe(false);
+    const chips = list.get('[data-test="incident-list-summary"]').findAll("button");
+    expect(chips).toHaveLength(1);
+    expect(chips[0].text()).toMatch(/P1\s*2/);
+  });
+
+  function checkbox(list: ReturnType<typeof createWrapper>, id: string) {
+    return list.get(`[data-test="row-${id}"] [data-test="incident-list-row-select"] button`);
+  }
+
+  function requestError(status: number, data?: object) {
+    return new AxiosError("Request refused", undefined, undefined, undefined, {
+      ...axiosReply(data),
+      status,
+    });
+  }
+
+  it("clears previously loaded v2 rows and selection when a refresh is forbidden", async () => {
+    const list = await mountList();
+    await checkbox(list, "unowned").trigger("click");
+    expect(list.find('[data-test="incident-bulk-ack-btn"]').exists()).toBe(true);
+    vi.mocked(incidentsService.listPage).mockRejectedValueOnce(requestError(403));
+    await list.vm.refreshIncidents();
+    await flushPromises();
+    expect(list.vm.forbidden).toBe(true);
+    expect(list.vm.allIncidents).toHaveLength(0);
+    expect(list.find('[data-test="row-unowned"]').exists()).toBe(false);
+    expect(list.find('[data-test="incident-bulk-ack-btn"]').exists()).toBe(false);
+  });
+
+  it("keeps rejected bulk targets selected and says who can acknowledge them", async () => {
+    const list = await mountList();
+    const actor = String(store.state.userInfo.email);
+    vi.mocked(incidentsService.acknowledge)
+      .mockResolvedValueOnce({
+        ack: { changed: true, acked: actor, assigned_to: actor, acks: [], other_groups_unacked: 0 },
+      })
+      .mockRejectedValueOnce(
+        requestError(403, {
+          code: "ack_refused",
+          on_call: [],
+          can_act: [{ email: "marcus@example.com", name: "Marcus" }],
+        }),
+      );
+    await checkbox(list, "unowned").trigger("click");
+    await checkbox(list, "owned").trigger("click");
+    await list.get('[data-test="incident-bulk-ack-btn"]').trigger("click");
+    await flushPromises();
+    expect(checkbox(list, "unowned").attributes("aria-checked")).toBe("false");
+    expect(checkbox(list, "owned").attributes("aria-checked")).toBe("true");
+    expect(list.get('[data-test="incident-list-bulk-bar"]').text()).toContain("Marcus");
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: "1 acknowledged · you lead 1 · 1 unsuccessful",
+      }),
+    );
+  });
+
+  it("refreshes conflicted rows before retrying with the current lead", async () => {
+    const list = await mountList();
+    vi.mocked(incidentsService.listPage).mockResolvedValue(
+      axiosReply({
+        incidents: [createIncident({ id: "unowned", assigned_to: "nora@example.com" })],
+        total: 1,
+      }),
+    );
+    vi.mocked(incidentsService.acknowledge)
+      .mockRejectedValueOnce(requestError(409))
+      .mockResolvedValueOnce({
+        ack: {
+          changed: true,
+          acked: String(store.state.userInfo.email),
+          assigned_to: "nora@example.com",
+          acks: [],
+          other_groups_unacked: 0,
+        },
+      });
+    await checkbox(list, "unowned").trigger("click");
+    await list.get('[data-test="incident-bulk-ack-btn"]').trigger("click");
+    await flushPromises();
+    expect(checkbox(list, "unowned").attributes("aria-checked")).toBe("true");
+    await list.get('[data-test="incident-bulk-ack-btn"]').trigger("click");
+    await flushPromises();
+    expect(incidentsService.acknowledge).toHaveBeenLastCalledWith("default", "unowned", {
+      assign_self: false,
+      expected_holder: null,
+      expected_lead: "nora@example.com",
+    });
+  });
+
+  it("keeps the legacy sort when disabling v2 on a saved-view link", async () => {
+    const legacy = useListViewState("incidents", { sortBy: "last_alert_at", sortOrder: "desc" });
+    const list = await mountList("assigned_to_me", "started:asc");
+    expect(lastParams().sort).toBe("impact_start_at:asc");
+    expect(legacy.sortBy).toBe("last_alert_at");
+    list.unmount();
+    store.state.zoConfig = Object.assign({ ...flags }, { incidents_v2_enabled: false });
+    const legacyList = await mountList("assigned_to_me", "started:asc");
+    expect(lastParams().sort).toBe("last_alert_at:desc");
+    legacyList.unmount();
+    await mountList("assigned_to_me", "last_alert_at:asc");
+    expect(lastParams().sort).toBe("last_alert_at:asc");
+  });
+
+  it("uses Acknowledge & own only when every selected row has no lead", async () => {
+    const list = await mountList();
+    const select = (id: string) =>
+      list
+        .get(`[data-test="row-${id}"] [data-test="incident-list-row-select"] button`)
+        .trigger("click");
+    const label = () => list.get('[data-test="incident-bulk-ack-btn"]').text();
+    await select("unowned");
+    expect(label()).toBe("Acknowledge & own");
+    await select("owned");
+    expect(label()).toBe("Acknowledge");
+  });
+
+  it("keeps the legacy rows and status toggle when v2 is off", async () => {
+    store.state.zoConfig = Object.assign({ ...flags }, { incidents_v2_enabled: false });
+    const list = await mountList();
+    expect(list.find('[data-test="incident-status-filter-active"]').exists()).toBe(true);
+    expect(list.find('[data-test="incident-status-badge"]').exists()).toBe(true);
+    expect(list.find('[data-test="incident-list-phase"]').exists()).toBe(false);
   });
 });

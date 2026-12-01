@@ -1,66 +1,26 @@
 import { DateTime } from "luxon";
+import type { Router } from "vue-router";
 import type {
   IncidentBrief,
   IncidentContext,
   IncidentEvent,
+  IncidentEventData,
   IncidentWithAlerts,
-  RcaEvidenceTarget,
+  RcaEvidenceEntry,
 } from "@/services/incidents";
 import { runbookOf } from "./incidentAlertPanel";
+import { rcaEvidenceLink } from "./rcaEvidenceLinks";
 import { respondMessage } from "./respondRules";
 import type { RespondMessage } from "./respondRules.types";
 
-interface RespondWireGaps {
-  trafficSeries: [number, number][] | undefined;
-  trafficRatio: number | undefined;
-  failedRequestsPerMinute: number | undefined;
-  failedRequestsTotal: number | undefined;
-  impactUnit: "percent" | undefined;
-  topEdgeErrorShare: number | undefined;
-  topEdgeName: string | undefined;
-  changeCreator: string | undefined;
-  defaultRecoveryCondition: string | undefined;
+export const respondWireGaps: {
   pastFixes: readonly string[] | undefined;
   alertResultRows: number | undefined;
   alertResultBuckets: [number, number][] | undefined;
-  changeEventsSetupRoute: string | undefined;
-  analysisBusyCount: number | undefined;
-  nextCheckText: string | undefined;
-  nextCheckEvidence: RcaEvidenceTarget | undefined;
-  causeCheckedSources: readonly string[] | undefined;
-  causeUnavailableCapabilities: readonly string[] | undefined;
-  causeTheoryChangedAt: number | undefined;
-  causeTheoryPostedAt: number | undefined;
-  nextActionCitations:
-    readonly { optionKey: string; evidence: RcaEvidenceTarget; label: string }[] | undefined;
-  pageQuietedEvents: readonly IncidentEvent[] | undefined;
-  acknowledgementSource: string | undefined;
-}
-
-export const respondWireGaps: RespondWireGaps = {
-  trafficSeries: undefined,
-  trafficRatio: undefined,
-  failedRequestsPerMinute: undefined,
-  failedRequestsTotal: undefined,
-  impactUnit: undefined,
-  topEdgeErrorShare: undefined,
-  topEdgeName: undefined,
-  changeCreator: undefined,
-  defaultRecoveryCondition: undefined,
+} = {
   pastFixes: undefined,
   alertResultRows: undefined,
   alertResultBuckets: undefined,
-  changeEventsSetupRoute: undefined,
-  analysisBusyCount: undefined,
-  nextCheckText: undefined,
-  nextCheckEvidence: undefined,
-  causeCheckedSources: undefined,
-  causeUnavailableCapabilities: undefined,
-  causeTheoryChangedAt: undefined,
-  causeTheoryPostedAt: undefined,
-  nextActionCitations: undefined,
-  pageQuietedEvents: undefined,
-  acknowledgementSource: undefined,
 };
 
 export interface StartedHereSource {
@@ -80,9 +40,46 @@ export function respondTime(at: number, timezone: string, format = "HH:mm") {
   return DateTime.fromMillis(at / 1_000, { zone: timezone }).toFormat(format);
 }
 
+export function respondDuplicates(brief: IncidentBrief | undefined) {
+  return brief?.related_active;
+}
+
 export function eventText(event: IncidentEvent | undefined, field: string) {
   const value = event?.data?.[field];
   return typeof value === "string" ? value : undefined;
+}
+
+export function incidentEventIs<Type extends keyof IncidentEventData>(
+  event: IncidentEvent,
+  type: Type,
+): event is IncidentEvent<Type> {
+  return event.type === type && event.data != null;
+}
+
+export function respondEvidenceHref(
+  router: Router,
+  entry: RcaEvidenceEntry,
+  org: string,
+  incident: string,
+  back?: string,
+) {
+  const ev = String(entry.number);
+  const origin = back ? router.resolve(back) : undefined;
+  const incidentBack = origin
+    ? router.resolve({ path: origin.path, query: { ...origin.query, ev } }).fullPath
+    : undefined;
+  const link = rcaEvidenceLink(entry.link, org, { incident, back: incidentBack });
+  if (!link) return undefined;
+  if (
+    typeof link.route === "object" &&
+    "name" in link.route &&
+    link.route.name &&
+    !router.hasRoute(link.route.name)
+  ) {
+    return undefined;
+  }
+  const destination = router.resolve(link.route);
+  return router.resolve({ path: destination.path, query: { ...destination.query, ev } }).href;
 }
 
 export function firstFiring(incident: IncidentWithAlerts) {
@@ -102,7 +99,11 @@ export function firstFiring(incident: IncidentWithAlerts) {
 export function respondRunbook(incident: IncidentWithAlerts) {
   const href = runbookOf({ alerts: incident.alerts ?? [], triggers: incident.triggers ?? [] });
   const alert = incident.alerts?.find((item) => item.runbook_url?.trim() === href);
-  return href && alert ? { href, alert: alert.name } : undefined;
+  if (!href || !alert) return;
+  const service =
+    incident.topology_context?.nodes.find((node) => node.alert_id === alert.id)?.service_name ??
+    incident.group_values?.service;
+  return { href, alert: alert.name, service };
 }
 
 export function startedHereSource(
@@ -201,19 +202,14 @@ export function impactPercent(value: number) {
   return respondMessage("impact.percent", { params: { value: Number(value.toFixed(2)) } });
 }
 
-export function impactHasPercent(source: NonNullable<IncidentBrief["impact"]>["source"]) {
-  return (
-    source?.kind === "slo" ||
-    source?.kind === "traces_red" ||
-    respondWireGaps.impactUnit === "percent"
-  );
+type Impact = NonNullable<IncidentBrief["impact"]>;
+
+export function impactHasPercent(source: Impact["source"], unit?: Impact["unit"]) {
+  return unit ? unit === "percent" : source?.kind === "slo" || source?.kind === "traces_red";
 }
 
-export function impactMeasurement(
-  value: number,
-  source: NonNullable<IncidentBrief["impact"]>["source"],
-) {
-  return impactHasPercent(source)
+export function impactMeasurement(value: number, source: Impact["source"], unit?: Impact["unit"]) {
+  return impactHasPercent(source, unit)
     ? impactPercent(value)
     : respondMessage("summary.value", {
         params: { value: Number(value.toFixed(2)) },
@@ -228,9 +224,9 @@ export function impactSummary(impact: IncidentBrief["impact"]): RespondMessage |
   return impact.trend && impact.trend !== "steady"
     ? respondMessage("join", {
         params: {
-          first: impactMeasurement(impact.value, impact.source),
+          first: impactMeasurement(impact.value, impact.source, impact.unit),
           second: respondMessage(`impact.trend.${impact.trend}`),
         },
       })
-    : impactMeasurement(impact.value, impact.source);
+    : impactMeasurement(impact.value, impact.source, impact.unit);
 }

@@ -229,7 +229,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             size="sm"
             :loading="updating"
             @click="resolveIncident"
-            ><OIcon name="task-alt" size="sm" />{{ t("alerts.incidents.resolve")
+            ><OIcon name="task-alt" size="sm" />{{ t("alerts.incidents.resolve.submit")
             }}<OTooltip :delay="500" :content="t('alerts.incidents.markAsResolvedTooltip')"
           /></OButton>
           <OButton
@@ -2638,7 +2638,7 @@ export default defineComponent({
       const ok = await confirm({
         title: t("alerts.incidents.resolveConfirmTitle"),
         message: t("alerts.incidents.resolveConfirmMessage"),
-        confirmLabel: t("alerts.incidents.resolve"),
+        confirmLabel: t("alerts.incidents.resolve.submit"),
         cancelLabel: t("common.cancel"),
         persistent: false,
       });

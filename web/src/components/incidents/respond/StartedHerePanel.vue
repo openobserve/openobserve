@@ -14,17 +14,18 @@
       </p>
       <template v-else-if="source">
         <pre
-          v-if="query"
+          v-if="query && !compact"
           class="bg-surface-subtle border-border-subtle rounded-default border p-2 font-mono text-xs wrap-anywhere whitespace-pre-wrap"
           >{{ query }}</pre>
-        <p v-else-if="source.title" class="text-text-secondary text-compact">
+        <p v-else-if="source.title && !compact" class="text-text-secondary text-compact">
           {{ source.title }}
         </p>
         <div
           v-if="!runNow && source.buckets?.length"
           role="img"
           :aria-label="t('alerts.incidents.v2.respond.started.histogram')"
-          class="mt-2 flex h-10 items-end gap-px"
+          class="flex items-end gap-px"
+          :class="compact ? 'h-6' : 'mt-2 h-10'"
         >
           <div
             v-for="[minute, count] in source.buckets"
@@ -85,6 +86,7 @@ import RespondCardState from "./RespondCardState.vue";
 
 const props = defineProps<{
   source?: StartedHereSource;
+  compact?: boolean;
   org: string;
   timezone: string;
   impactStart: number;

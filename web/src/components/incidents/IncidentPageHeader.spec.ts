@@ -18,7 +18,7 @@ import { mount } from "@vue/test-utils";
 import { nextTick } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import type { Incident } from "@/services/incidents";
-import { gt } from "@/types/i18n";
+import { gt, raw } from "@/types/i18n";
 import { copyToClipboard } from "@/utils/clipboard";
 import { evaluate } from "@/utils/incidents/respondRules";
 import type { RespondInput } from "@/utils/incidents/respondRules.types";
@@ -106,6 +106,30 @@ describe("IncidentPageHeader", () => {
     wrapper.unmount();
   });
 
+  it("uses a compact phone title row and reserves space only for visible status", async () => {
+    const wrapper = await mountHeader({ number: 2490 });
+    try {
+      await wrapper.setProps({ phone: true, updatedAt: now, timezone: "Asia/Kolkata" });
+
+      const header = wrapper.get("header");
+      expect(header.classes()).toContain("flex-nowrap");
+      expect(header.get("h1").classes()).toContain("truncate");
+      expect(header.get("h1").text()).toBe("INC-2490");
+      expect(header.find('a[aria-label="Back to incidents"]').exists()).toBe(true);
+      expect(header.find('button[aria-label="More actions"]').exists()).toBe(true);
+
+      const meta = wrapper.get('[data-test="incident-phone-meta"]');
+      const phase = meta.get('[data-test="incident-phase"]');
+      const freshness = meta.get('[data-test="incident-freshness"]');
+      expect(phase.element.parentElement?.textContent).toMatch(/P2\s*Open/);
+      expect(freshness.element.parentElement).toBe(meta.element);
+      expect(freshness.text()).toBe("Updated 03:43 IST");
+      expect(wrapper.find('[data-test="incident-status-line"]').exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it("omits the stored cause line from the header", async () => {
     const causeLine = "Pool exhausted after deploy";
     const wrapper = await mountHeader({ cause_line: causeLine });
@@ -147,6 +171,26 @@ describe("IncidentPageHeader", () => {
       expect(retry.text()).toBe("Retry");
       await retry.trigger("click");
       expect(wrapper.emitted("retry")).toHaveLength(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([
+    [{ relapsedAt: at }, "Relapsed 22:13 · back to Open"],
+    [{ notRecoveringAt: at }, "Not recovering since 22:13"],
+  ] as const)("keeps urgent status visible beside an ownership refusal", async (state, text) => {
+    const wrapper = await mountHeader({ fix_attempt_id: "attempt-1" });
+    try {
+      await wrapper.setProps({
+        ownershipNotice: raw("Who can act: Priya"),
+        respondLayout: respond(state),
+      });
+      const line = wrapper.get('[data-test="incident-status-line"]');
+      const notice = line.get('[data-test="incident-ownership-notice"]');
+      expect(line.text()).toContain(text);
+      expect(notice.text()).toBe("Who can act: Priya");
+      expect(wrapper.get('[aria-live="assertive"]').text()).toBe(text);
     } finally {
       wrapper.unmount();
     }
@@ -211,7 +255,11 @@ describe("IncidentPageHeader", () => {
     try {
       const polite = wrapper.get('[role="status"]');
       const noData = { recovery: "nodata" } as const;
-      await wrapper.setProps({ respondLayout: respond(noData) });
+      await wrapper.setProps({
+        respondLayout: respond(noData),
+        canEditRecovery: true,
+        recoveryRunNowHref: "/logs",
+      });
       expect(polite.text()).toBe("Data incomplete · Run for now · Edit condition");
 
       await wrapper.setProps({ staleAge: "1m", respondLayout: respond(noData, true) });

@@ -219,7 +219,10 @@ function handleClick(e: MouseEvent) {
     </span>
     <template v-else>
       <!-- staleness dot -->
-      <span :class="['size-2 shrink-0 rounded-full transition-colors duration-700', dotColor]">
+      <span
+        v-if="layout === 'split'"
+        :class="['size-2 shrink-0 rounded-full transition-colors duration-700', dotColor]"
+      >
         <OTooltip :content="dotTitle" />
       </span>
       <!-- relative timestamp -->
@@ -236,6 +239,9 @@ function handleClick(e: MouseEvent) {
           <span class="max-md:hidden">{{ clockAge.text }}</span>
           <span class="md:hidden" :data-test="`${dataTest}-age-short`">{{ clockAge.time }}</span>
         </template>
+        <template v-else-if="layout === 'caption'">{{
+          t("refreshButton.updatedAge", { age: ageLabel })
+        }}</template>
         <template v-else>{{ ageLabel }}</template>
       </span>
     </template>

@@ -15,6 +15,7 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { createMemoryHistory, createRouter } from "vue-router";
 
 const { toastMock } = vi.hoisted(() => ({ toastMock: vi.fn() }));
 vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: toastMock }));
@@ -105,9 +106,15 @@ const stubs = {
 };
 
 function mountPanel(props: Record<string, unknown> = {}, extraStubs: Record<string, unknown> = {}) {
+  const history = createMemoryHistory();
+  history.replace("/incidents/inc-1");
+  const router = createRouter({
+    history,
+    routes: [{ path: "/incidents/:id", name: "incidentDetail", component: { render: () => null } }],
+  });
   return mount(IncidentRCAAnalysis, {
     props: { orgId: "default", incidentId: "inc-1", ...streamProps(props), ...props },
-    global: { plugins: [i18n, store], stubs: { ...stubs, ...extraStubs } },
+    global: { plugins: [i18n, store, router], stubs: { ...stubs, ...extraStubs } },
     attachTo: document.body,
   });
 }

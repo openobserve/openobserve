@@ -13,6 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+export const INCIDENT_PHONE_MEDIA = "(max-width: 47.5rem)";
+export const phoneEvidencePanels = ["started", "impact", "changed", "cause"] as const;
+
 const prefix = "o2_incident_layout:";
 const indexKey = "o2_incident_layout_index";
 const limit = 50;

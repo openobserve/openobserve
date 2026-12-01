@@ -59,6 +59,21 @@ export function causeLabel(state: CauseState, band?: RcaBand | null) {
     : respondMessage(`cause.state.${state}`);
 }
 
+export function causeCapabilityKey(capability: string) {
+  switch (capability) {
+    case "service_versions":
+      return "alerts.incidents.v2.respond.cause.capability.serviceVersions";
+    case "service_streams":
+      return "alerts.incidents.v2.respond.cause.capability.serviceStreams";
+    case "incident_events":
+      return "alerts.incidents.v2.respond.cause.capability.incidentEvents";
+    case "service_graph_edge_trend":
+      return "alerts.incidents.v2.respond.cause.capability.serviceGraphEdgeTrend";
+    default:
+      return undefined;
+  }
+}
+
 export function strongestDoubt(
   lead: RcaSummaryHypothesis | undefined,
   evidence: readonly RcaEvidenceEntry[],

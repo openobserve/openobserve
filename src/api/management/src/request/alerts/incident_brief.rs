@@ -153,6 +153,7 @@ struct Traffic {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
 enum ImpactUnit {

@@ -1607,11 +1607,13 @@ pub(crate) mod tests {
                 },
             );
             let schema_key = format!("{org}/logs/{CHANGE_EVENTS_STREAM}");
+            let mut latest = STREAM_SCHEMAS_LATEST.write().await;
             insert_latest(
-                &mut *STREAM_SCHEMAS_LATEST.write().await,
+                &mut latest,
                 schema_key.clone(),
                 SchemaCache::new(Schema::empty()),
             );
+            drop(latest);
             let incident = table::entity::alert_incidents::Model {
                 org_id: org,
                 group_values: json!({"service": "checkout", "env": "prod", "region": "east"}),
@@ -1654,7 +1656,9 @@ pub(crate) mod tests {
                 ));
             })
             .await;
-            remove_latest(&mut *STREAM_SCHEMAS_LATEST.write().await, &schema_key);
+            let mut latest = STREAM_SCHEMAS_LATEST.write().await;
+            remove_latest(&mut latest, &schema_key);
+            drop(latest);
         }
     }
 

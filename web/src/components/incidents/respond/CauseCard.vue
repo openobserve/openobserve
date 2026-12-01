@@ -179,7 +179,7 @@
         </p>
       </template>
       <template v-else-if="state === 'busy'">
-        <p>{{ t("alerts.incidents.v2.respond.cause.busy") }}</p>
+        <p>{{ busyMessage }}</p>
         <OButton
           variant="outline"
           size="xs"
@@ -297,9 +297,14 @@ import incidents, {
   type RcaRunFeedback,
 } from "@/services/incidents";
 import { useI18nTyped } from "@/types/i18n";
-import { rcaBlindSpotRoute, rcaEvidenceLink } from "@/utils/incidents/rcaEvidenceLinks";
-import { eventText, respondTime, respondWireGaps } from "@/utils/incidents/respondAdapter";
+import { rcaBlindSpotRoute } from "@/utils/incidents/rcaEvidenceLinks";
 import {
+  incidentEventIs,
+  respondEvidenceHref,
+  respondTime,
+} from "@/utils/incidents/respondAdapter";
+import {
+  causeCapabilityKey,
   completeRuleOut,
   strongestDoubt,
   type RespondCauseCard,
@@ -385,28 +390,54 @@ const ruleOuts = computed(() =>
 );
 const was = computed(() => props.summary?.card.verdict_so_far?.was);
 const changedAt = computed(() => {
-  const event = [...(props.events ?? [])]
-    .reverse()
-    .find((item) => item.type === "CauseTheoryChanged" && eventText(item, "was") === was.value);
-  return event?.timestamp ?? respondWireGaps.causeTheoryChangedAt;
+  const summary = props.summary;
+  const runId = summary?.run_id ?? props.run?.run_id;
+  const theory = summary?.card.leading?.statement;
+  let latest: number | undefined;
+  for (const event of props.events ?? []) {
+    if (
+      incidentEventIs(event, "CauseTheoryChanged") &&
+      event.data.run_id === runId &&
+      event.data.was === was.value &&
+      (theory === undefined || event.data.theory === theory) &&
+      (latest === undefined || event.timestamp > latest)
+    ) {
+      latest = event.timestamp;
+    }
+  }
+  return latest ?? summary?.card.verdict_so_far?.changed_at_us;
 });
-const coverage = computed(() => {
-  const checked = [...new Set(evidence.value.map((item) => item.target))].map((signal) =>
+const coverage = computed(() => ({
+  checked: [...new Set(evidence.value.map((item) => item.target).filter(Boolean))].map((signal) =>
     t(`alerts.incidents.v2.respond.cause.signal.${signal}`),
+  ),
+  unavailable: [...new Set(props.summary?.unavailable_capabilities ?? [])].map((capability) => {
+    const key = causeCapabilityKey(capability);
+    return key ? t(key) : capability.replaceAll("_", " ");
+  }),
+}));
+const blockReason = computed(() => {
+  const spot = props.summary?.blind_spots.find((item) => item.title.trim() || item.why.trim());
+  return (
+    props.summary?.card.needs ??
+    (spot?.title.trim() || spot?.why.trim()) ??
+    coverage.value.unavailable[0] ??
+    props.run?.summary.detail
   );
-  const blindSpots = (props.summary?.blind_spots ?? [])
-    .map((item) => item.title.trim() || item.why.trim())
-    .filter(Boolean);
-  const unavailable = [...new Set(blindSpots)];
-  if (checked.length || unavailable.length) return { checked, unavailable };
-  return {
-    checked: respondWireGaps.causeCheckedSources ?? [],
-    unavailable: respondWireGaps.causeUnavailableCapabilities ?? [],
-  };
 });
-const blockReason = computed(
-  () => props.summary?.card.needs ?? coverage.value.unavailable[0] ?? props.run?.summary.detail,
-);
+const busyMessage = computed(() => {
+  const limit = props.run?.current_run?.error?.turn_limit;
+  switch (limit?.scope) {
+    case "org":
+      return t("alerts.incidents.v2.respond.cause.busyOrg", limit.active);
+    case "user":
+      return t("alerts.incidents.v2.respond.cause.busyUser", limit.active);
+    case "node":
+      return t("alerts.incidents.v2.respond.cause.busyNode");
+    default:
+      return t("alerts.incidents.v2.respond.cause.busy");
+  }
+});
 const canMarkWrong = computed(() => props.state === "verdict" && props.run?.report_format === "v2");
 const disproveAllowed = computed(() =>
   Boolean(props.canSteer && leadId.value && props.run?.state === "running"),
@@ -442,25 +473,7 @@ const fixRoute = computed(() => {
 });
 
 function inspect(item: RcaEvidenceEntry) {
-  const link = rcaEvidenceLink(item.link, props.org);
-  if (!link) return undefined;
-  const back = props.incidentBack ? router.resolve(props.incidentBack) : undefined;
-  const incidentBack =
-    back &&
-    router.resolve({
-      path: back.path,
-      query: { ...back.query, ev: String(item.number) },
-    }).fullPath;
-  const destination = router.resolve(link.route);
-  return router.resolve({
-    path: destination.path,
-    query: {
-      ...destination.query,
-      incident: props.incident,
-      incident_back: incidentBack,
-      ev: String(item.number),
-    },
-  }).href;
+  return respondEvidenceHref(router, item, props.org, props.incident, props.incidentBack);
 }
 
 async function write(action: (run: string) => Promise<void>) {

@@ -26,6 +26,20 @@
 
 @source "../**/*.{vue,js,ts}";
 
+@custom-variant max-incident-wide {
+  @media (width <= 68.75rem) {
+    @slot;
+  }
+}
+
+@utility grid-cols-incident-respond {
+  grid-template-columns: minmax(0, 1fr) 27.5rem 18.25rem;
+}
+
+@utility grid-cols-incident-respond-medium {
+  grid-template-columns: minmax(0, 1fr) 22.5rem;
+}
+
 /*
  * Light↔dark mode switch — soft curtain sweep (View Transitions API, started
  * by switchThemeMode in utils/theme.ts). The outgoing theme holds fully opaque

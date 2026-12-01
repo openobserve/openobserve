@@ -37,6 +37,7 @@ const FALLBACKS: Record<string, string> = {
   "--color-text-body": "#404040",
   "--color-text-secondary": "#5f5f5f",
   "--color-text-inverse": "#ffffff",
+  "--color-badge-blue-soft-text": "#1d4ed8",
   "--color-border-default": "#d4d4d4",
   "--color-border-strong": "#a3a3a3",
   "--color-border-subtle": "#ededed",

@@ -469,7 +469,7 @@ import {
   type CustomChartContext,
 } from "@/utils/dashboard/convertCustomChartData";
 import type { CustomChartRun } from "@/utils/dashboard/customChartSandbox";
-import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
+import { ANNOTATION_MARK_AREA_Z, SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
 import { getDataValue } from "@/utils/dashboard/aliasUtils";
 import { showsMissingValue } from "@/utils/dashboard/tableConfigUtils";
 import useDashboardPanelData from "@/composables/dashboard/useDashboardPanel";
@@ -751,6 +751,7 @@ export default defineComponent({
       required: false,
       default: false,
     },
+    incidentSelection: Object as PropType<{ start: number; end: number }>,
     showLegendsButton: {
       type: Boolean,
       required: false,
@@ -2519,16 +2520,38 @@ export default defineComponent({
       if (noData.value === "No Data") {
         return { options: { backgroundColor: "transparent" } };
       }
-      if (
-        panelSchema.value.queryType === "promql" ||
-        (panelData.value.chartType !== "geomap" &&
-          panelData.value.chartType !== "table" &&
-          panelData.value.chartType !== "maps" &&
-          loading.value)
-      ) {
-        return withExemplars(panelData.value);
-      }
-      return withExemplars(panelData.value);
+      const value = withExemplars(panelData.value);
+      const selection = props.incidentSelection;
+      const options = value?.options;
+      const xAxis = Array.isArray(options?.xAxis) ? options.xAxis[0] : options?.xAxis;
+      if (!selection || xAxis?.type !== "time" || !Array.isArray(options?.series)) return value;
+
+      return {
+        ...value,
+        options: {
+          ...options,
+          series: [
+            ...options.series,
+            {
+              type: "line",
+              data: [],
+              silent: true,
+              tooltip: { show: false },
+              markArea: {
+                silent: true,
+                z: ANNOTATION_MARK_AREA_Z,
+                animation: false,
+                label: { show: false },
+                itemStyle: {
+                  color: (void isDark.value, chartColor("--color-badge-blue-soft-text")),
+                  opacity: 0.15,
+                },
+                data: [[{ xAxis: selection.start }, { xAxis: selection.end }]],
+              },
+            },
+          ],
+        },
+      };
     });
 
     // when the error changes, emit the error

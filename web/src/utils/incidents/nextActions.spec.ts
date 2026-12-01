@@ -86,7 +86,7 @@ describe("rankNextActions", () => {
       ...scope,
       changes: [rollback],
       runbook,
-      failedRollback: { service: "checkout", ref: "v1" },
+      failedRollbackKey: "deploy:checkout:v1",
     });
     expect(options.map((option) => option.tier)).toEqual([3, 1]);
     expect(options[0].reason?.key).toBe("alerts.incidents.v2.respond.next.reason.runbook");

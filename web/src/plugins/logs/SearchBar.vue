@@ -313,7 +313,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <ODropdown
           class="flex-shrink-0"
           side="bottom"
-          align="start"
+          :align="canDeclare ? 'end' : 'start'"
           :open="utilitiesMenuOpen"
           @update:open="onUtilitiesMenuOpenChange"
         >
@@ -781,7 +781,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                its search state through a pure adapter and CreateAlertAction owns
                the label, confirm dialog, and hand-off. Not enterprise-gated —
                alerts exist in OSS, unlike scheduled search above. -->
-          <ODropdownGroup :label="t('search.menuGroupAlerts')">
+          <ODropdownGroup
+            :label="t(canDeclare ? 'alerts.incidents.declare.menuGroup' : 'search.menuGroupAlerts')"
+          >
             <CreateAlertAction
               variant="menu-item"
               :source="createAlertSource"
@@ -793,13 +795,31 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <!-- Same icon badge every other item in this menu uses, so the
                    label column lines up. -->
               <template #icon-left="{ icon }">
+                <OIcon v-if="canDeclare" :name="icon" size="sm" />
                 <span
+                  v-else
                   class="rounded-default bg-section-header-bg text-text-secondary inline-flex h-7 w-7 shrink-0 items-center justify-center"
                 >
                   <OIcon :name="icon" size="sm" />
                 </span>
               </template>
             </CreateAlertAction>
+            <AddToIncidentAction
+              v-if="canDeclare"
+              source="logs"
+              :build="buildIncidentCapture"
+              :disabled-reason="incidentDisabledReason"
+              anchor-test="logs-search-bar-more-options-btn"
+              data-test="logs-add-to-incident-btn"
+            />
+            <DeclareIncidentAction
+              v-if="canDeclare"
+              source="logs"
+              :build="buildIncidentCapture"
+              :disabled-reason="incidentDisabledReason"
+              anchor-test="logs-search-bar-more-options-btn"
+              data-test="logs-declare-incident-btn"
+            />
           </ODropdownGroup>
 
           <ODropdownSeparator />
@@ -1155,18 +1175,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 data-cy="search-bar-refresh-button"
                 :data-run-pending="showRunQueryPending ? 'true' : undefined"
                 :aria-label="showRunQueryPending ? t('search.runQueryPendingLabel') : undefined"
-                :variant="showRunQueryPending ? 'pending' : 'primary'"
+                :variant="
+                  incidentOverlayOpen ? 'outline' : showRunQueryPending ? 'pending' : 'primary'
+                "
                 :title="t('search.runQuery')"
                 size="sm-toolbar"
                 class="rounded-s-default! relative min-w-[5.875rem] rounded-e-none! [transition:box-shadow_0.3s_ease,opacity_0.2s_ease]"
                 :class="[
-                  showRunQueryPending
+                  incidentOverlayOpen || showRunQueryPending
                     ? ''
                     : [
                         runButtonTone,
                         'hover:shadow-button-primary/70 hover:opacity-90 hover:shadow-md',
                       ],
-                  showRunQueryPending ? 'border-e-button-pending-hover-bg!' : '',
+                  !incidentOverlayOpen && showRunQueryPending
+                    ? 'border-e-button-pending-hover-bg!'
+                    : '',
                 ]"
                 @click="handleRunQueryFn()"
                 :loading="searchObj.loading || searchObj.loadingHistogram"
@@ -1995,6 +2019,11 @@ import { useOForm } from "@/lib/forms/Form/useOForm";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import {
+  incidentOverlayRequest,
+  useIncidentDeclare,
+} from "@/composables/incidents/useIncidentDeclare";
+import type { CaptureInput } from "@/utils/incidents/declare/capture";
 import CreateAlertAction from "@/components/alerts/CreateAlertAction.vue";
 import { buildPrefillFromLogs, logsAlertSnapshot } from "@/utils/alerts/prefill/fromLogs";
 import { usePatternActions } from "@/plugins/logs/patterns/usePatternActions";
@@ -2017,12 +2046,21 @@ const defaultValue: any = () => {
   };
 };
 
+const DeclareIncidentAction = defineAsyncComponent(
+  () => import("@/components/incidents/declare/DeclareIncidentAction.vue"),
+);
+const AddToIncidentAction = defineAsyncComponent(
+  () => import("@/components/incidents/declare/AddToIncidentAction.vue"),
+);
+
 export default defineComponent({
   name: "ComponentSearchSearchBar",
   components: {
     AssistantSpark,
     OPageHeaderStatus,
     CreateAlertAction,
+    DeclareIncidentAction,
+    AddToIncidentAction,
     SqlFilterBuilder,
     OSeparator,
     OSplitter,
@@ -2192,6 +2230,16 @@ export default defineComponent({
   },
   setup(props, { emit }) {
     const router = useRouter();
+    const { canDeclare } = useIncidentDeclare();
+    const incidentOverlayOpen = computed(
+      () => canDeclare.value && (utilitiesMenuOpen.value || !!incidentOverlayRequest.value),
+    );
+    const buildIncidentCapture = (): CaptureInput => [
+      "logs",
+      searchObj.meta.executed,
+      router.currentRoute.value.path,
+      searchObj.data.queryResults?.is_partial ? undefined : searchObj.data.queryResults?.total,
+    ];
     const { t } = useI18nTyped();
     const store = useStore();
     // The patterns API only reads logs streams, so a traces or metrics stream of the same name must not reach it.
@@ -5199,6 +5247,11 @@ export default defineComponent({
       }
       return persistReasonText(isPatternsTab.value ? "patterns" : "logs", "create-alert");
     });
+    const incidentDisabledReason = computed(() =>
+      searchObj.meta.executed?.req
+        ? null
+        : createAlertDisabledReason.value || t("search.queryActions.runFirst"),
+    );
     const createAlertNote = computed(() =>
       createAlertDisabledReason.value
         ? null
@@ -5568,6 +5621,10 @@ export default defineComponent({
       buildAlertPrefill,
       createAlertSource,
       createAlertDisabledReason,
+      canDeclare,
+      incidentOverlayOpen,
+      buildIncidentCapture,
+      incidentDisabledReason,
       createAlertNote,
       searchInspectDialog,
       searchInspectTraceId,

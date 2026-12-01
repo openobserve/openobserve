@@ -194,8 +194,8 @@ fn admin_emails(users: &[infra::table::org_users::OrgUserRecord]) -> Vec<String>
 
 fn email_text(org_id: &str, user_id: &str, message: Option<&str>) -> String {
     let mut text = format!(
-        "{user_id} asked for O2 Assistant access in the {org_id} organization.\n\nGrant it in \
-         IAM (O2 Assistant, Chat) if appropriate."
+        "{user_id} asked for Autobot access in the {org_id} organization.\n\nGrant it in \
+         IAM › Roles › Autobot if appropriate."
     );
     if let Some(message) = message {
         text.push_str(&format!(
@@ -238,7 +238,7 @@ async fn email_admins(org_id: &str, user_id: &str, message: Option<&str>) -> any
     }
     let mut email = Message::builder()
         .from(cfg.smtp.smtp_from_email.parse()?)
-        .subject(format!("O2 Assistant access for {org_id}"));
+        .subject(format!("Autobot access for {org_id}"));
     // Bcc, so admins are not listed to each other through this mail.
     for admin in admins {
         email = email.bcc(admin);

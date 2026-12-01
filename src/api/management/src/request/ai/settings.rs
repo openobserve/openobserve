@@ -38,7 +38,7 @@ use super::{
     error::{self, AiErrorCode, AiErrorEnvelope},
 };
 
-const OFF_FOR_ORG: &str = "O2 Assistant is turned off for this organization";
+const OFF_FOR_ORG: &str = "Autobot is turned off for this organization";
 
 /// The settings as an admin reads them; sharing is the effective value, deployment included.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
@@ -121,7 +121,7 @@ impl Deployment {
     tag = "AI",
     operation_id = "GetAiSettings",
     summary = "The organization's assistant settings",
-    description = "Every org member may read whether the assistant is on (`{enabled}`); org \
+    description = "Every org member may read whether Autobot is on (`{enabled}`); org \
                    admins read every setting. `org_sharing` and `public_sharing` are the \
                    effective values, so a deployment that disables sharing reads `false`. \
                    `enforced` says whether o2-ai enforces the stored tier and data level; \
@@ -160,7 +160,7 @@ pub async fn get_settings(
     operation_id = "UpdateAiSettings",
     summary = "Change the organization's assistant settings",
     description = "Org admins and root only. Fields left out keep their value. With \
-                   `enabled: false` the assistant makes no o2-ai call for the org: every new \
+                   `enabled: false` Autobot makes no o2-ai call for the org: every new \
                    turn and every approval through `/confirm` are refused with 400 \
                    `not_enabled`, and the capability probe reports `gate: \"off_for_org\"`. \
                    Incident analysis does not read this setting. Sharing cannot be turned \
@@ -188,7 +188,7 @@ pub async fn put_settings(
     let user_id = user_email.user_id;
     if !is_settings_admin(&org_id, &user_id).await {
         return error::permission_denied(
-            "Only organization administrators can change the assistant settings",
+            "Only organization administrators can change the Autobot settings",
         );
     }
     if let Err(message) = validate(&update, Deployment::from_config()) {
@@ -284,7 +284,7 @@ fn admission(
             log::error!("[org_id:{org_id}] assistant settings unreadable, turn refused: {e}");
             Err(AiErrorEnvelope::new(
                 AiErrorCode::AuthorizationUnavailable,
-                "The assistant settings could not be read; please retry",
+                "The Autobot settings could not be read; please retry",
             )
             .into_response())
         }

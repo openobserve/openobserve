@@ -25,8 +25,6 @@ use axum::{
     response::Response,
 };
 use common::meta::incidents_v2::incidents_v2_off_response;
-#[cfg(not(feature = "enterprise"))]
-use config::meta::alerts::reviews::ReviewFormat;
 use config::meta::alerts::reviews::{
     ApproveReview, Delivery, DraftReview, PutReview, Review, ReviewExportQuery, ReviewListQuery,
     ReviewPage, ReviewReason, SubmitReview,
@@ -474,12 +472,7 @@ pub async fn export(
 ) -> Response {
     #[cfg(not(feature = "enterprise"))]
     {
-        let _ = (org, incident, user, headers);
-        if matches!(query.format, ReviewFormat::Pdf) {
-            return MetaHttpResponse::service_unavailable(
-                "PDF is unavailable. Use markdown export.",
-            );
-        }
+        let _ = (org, incident, user, headers, query);
         MetaHttpResponse::forbidden("Incident reviews require enterprise features")
     }
     #[cfg(feature = "enterprise")]

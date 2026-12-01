@@ -1428,7 +1428,7 @@ describe("IncidentDetailDrawer.vue", () => {
           {
             status,
             group_values,
-            topology_context: { nodes, edges: [], related_incident_ids: [] },
+            topology_context: { nodes, edges: [] },
           },
           { OPopover: { template: "<div><slot name='trigger' /><slot /></div>" } },
         );
