@@ -210,8 +210,7 @@ async fn pass_in<C: TransactionTrait>(
     deployment: impl FnOnce() -> Deployment,
 ) -> Result<(), SecretErrorCode> {
     let txn = conn.begin().await.map_err(|_| UNAVAILABLE)?;
-    // A pass that waited behind a rotation must read the identity and issuer key after taking the
-    // lock.
+    // A pass that waited behind a rotation must read the identity after taking the lock.
     if txn.get_database_backend() == DatabaseBackend::Postgres {
         secret_backends::Entity::find_by_id(id)
             .filter(secret_backends::Column::OrgId.eq(org))
