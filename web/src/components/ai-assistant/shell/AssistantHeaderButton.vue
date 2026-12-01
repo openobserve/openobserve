@@ -22,133 +22,54 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="assistant-header-skeleton"
   />
   <template v-else-if="view.state !== 'hidden'">
-    <span class="relative inline-flex shrink-0">
-      <OButton
-        ref="button"
-        variant="ghost"
-        size="icon-xs-sq"
-        data-test="menu-link-ai-item"
-        data-entry="ai-entry-header-ask"
-        :data-state="view.state"
-        :aria-label="view.name"
-        :class="[
-          'relative max-md:after:absolute max-md:after:-inset-2 pointer-coarse:after:absolute pointer-coarse:after:-inset-2',
-          view.state === 'open' ? OPEN_CLASS : '',
-        ]"
-        @click="onClick"
-      >
-        <span class="relative inline-flex">
-          <AssistantSpark
-            :size="20"
-            :working="view.state === 'working'"
-            :muted="view.state === 'off'"
-          />
-          <!-- Anchored by its start edge so a needs-you count grows away from the icon, not over it -->
-          <span
-            v-if="view.signal"
-            data-test="assistant-header-status-anchor"
-            class="absolute start-4 -top-1 inline-flex"
-          >
-            <AssistantStatusDot
-              :state="view.signal"
-              :count="view.count"
-              data-test="assistant-header-status-light"
-            />
-          </span>
-          <span
-            v-else-if="view.badge"
-            aria-hidden="true"
-            class="rounded-default bg-surface-base text-text-secondary absolute -end-1.5 -top-1.5 inline-flex size-3.5 items-center justify-center"
-          >
-            <OIcon :name="assistantGlyph[view.badge]" size="xs" />
-          </span>
-        </span>
-        <!-- A visible container already says the state, and the bubble covered its bar; the name keeps it (D1) -->
-        <OTooltip
-          side="bottom"
-          :content="view.tooltip"
-          :shortcut-id="shortcutId"
-          :disabled="anyVisible"
+    <OButton
+      ref="button"
+      variant="ghost"
+      size="icon-xs-sq"
+      data-test="menu-link-ai-item"
+      data-entry="ai-entry-header-ask"
+      :data-state="view.state"
+      :aria-label="view.name"
+      :class="[
+        'relative max-md:after:absolute max-md:after:-inset-2 pointer-coarse:after:absolute pointer-coarse:after:-inset-2',
+        view.state === 'open' ? OPEN_CLASS : '',
+      ]"
+      @click="onClick"
+    >
+      <span class="relative inline-flex">
+        <AssistantSpark
+          :size="20"
+          :working="view.state === 'working'"
+          :muted="view.state === 'off'"
         />
-      </OButton>
-      <!-- Minimised chats hang off the button as a badge with their own menu, so the header keeps its size -->
-      <ODropdown
-        v-if="trayPills.length"
-        v-model:open="trayOpen"
+        <!-- Anchored by its start edge so a needs-you count grows away from the icon, not over it -->
+        <span
+          v-if="view.signal"
+          data-test="assistant-header-status-anchor"
+          class="absolute start-4 -top-1 inline-flex"
+        >
+          <AssistantStatusDot
+            :state="view.signal"
+            :count="view.count"
+            data-test="assistant-header-status-light"
+          />
+        </span>
+        <span
+          v-else-if="view.badge"
+          aria-hidden="true"
+          class="rounded-default bg-surface-base text-text-secondary absolute -end-1.5 -top-1.5 inline-flex size-3.5 items-center justify-center"
+        >
+          <OIcon :name="assistantGlyph[view.badge]" size="xs" />
+        </span>
+      </span>
+      <!-- A visible container already says the state, and the bubble covered its bar; the name keeps it (D1) -->
+      <OTooltip
         side="bottom"
-        align="end"
-        privacy="mask"
-        content-class="w-80 max-w-[calc(100vw-1rem)]"
-      >
-        <template #trigger>
-          <OButton
-            variant="ghost"
-            size="icon-chip"
-            :aria-label="t('assistant.tray.toggle', { count: trayPills.length }, trayPills.length)"
-            aria-haspopup="menu"
-            :class="[
-              'text-assistant-primary-foreground! text-2xs absolute -end-2 -bottom-1.5 h-4! w-auto! min-w-4 rounded-full! px-1! font-semibold tabular-nums shadow-sm pointer-coarse:after:absolute pointer-coarse:after:-inset-2',
-              trayUrgent === 'approval'
-                ? 'bg-assistant-signal-attention! enabled:hover:bg-assistant-signal-attention!'
-                : 'bg-ai-accent! enabled:hover:bg-ai-accent!',
-            ]"
-            :data-signal="trayUrgent ?? undefined"
-            data-test="assistant-header-minimised"
-          >
-            {{ trayPills.length }}
-          </OButton>
-        </template>
-        <div class="flex flex-col px-3 pt-2 pb-1">
-          <OText as="span" variant="meta">{{ t("assistant.tray.label") }}</OText>
-          <span class="sr-only">{{ t("assistant.tray.closeHint") }}</span>
-        </div>
-        <ODropdownItem
-          v-for="item in trayPills"
-          :key="item.sid"
-          :aria-label="trayItemName(item)"
-          :data-signal="item.signal"
-          :data-test="`assistant-header-minimised-${item.sid}`"
-          @select="restoreMinimised(item.sid)"
-          @keydown.delete.prevent="closeMinimised(item.sid)"
-        >
-          <span class="flex min-w-0 flex-1 items-start gap-2">
-            <AssistantStatusDot
-              v-if="TRAY_DOT[item.signal]"
-              :state="TRAY_DOT[item.signal]!"
-              placement="inline"
-              class="mt-1.5 shrink-0"
-            />
-            <AssistantSpark v-else :size="16" class="mt-0.5" />
-            <span class="flex min-w-0 flex-1 flex-col gap-0.5">
-              <OTruncatedText :lines="2" class="text-text-heading text-sm">{{
-                item.title
-              }}</OTruncatedText>
-              <OText v-if="trayTime(item.sid)" as="span" variant="meta">{{
-                trayTime(item.sid)
-              }}</OText>
-            </span>
-            <AssistantIconButton
-              :label="t('assistant.tray.close', { title: raw(item.title) })"
-              :icon="assistantGlyph.close"
-              no-tooltip
-              class="-me-1 shrink-0"
-              :data-test="`assistant-header-minimised-close-${item.sid}`"
-              @pointerdown.stop
-              @pointerup.stop
-              @click.stop="closeMinimised(item.sid)"
-            />
-          </span>
-        </ODropdownItem>
-        <ODropdownSeparator />
-        <ODropdownItem
-          :icon-left="assistantGlyph.assistant"
-          data-test="assistant-header-minimised-open"
-          @select="onClick"
-        >
-          {{ t("assistant.header.tooltip", { product }) }}
-        </ODropdownItem>
-      </ODropdown>
-    </span>
+        :content="view.tooltip"
+        :shortcut-id="shortcutId"
+        :disabled="anyVisible"
+      />
+    </OButton>
     <OPopover
       :open="lockedOpen && mdUp"
       :anchor="lockedOpen && mdUp ? buttonEl() : null"
@@ -248,9 +169,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 import type { AssistantSignal } from "@/components/ai-assistant/common/assistantUi";
 import type { AssistantSession, GateReason } from "@/composables/assistant";
-import type { I18nKey, I18nText } from "@/types/i18n";
-
-import type { ThreadPill } from "./threadsBar";
+import type { I18nText } from "@/types/i18n";
 
 export type HeaderButtonState =
   "loading" | "hidden" | "idle" | "open" | "working" | "needs_you" | "unread" | "locked" | "off";
@@ -282,22 +201,6 @@ function needsYou(session: AssistantSession): boolean {
 function isRunning(session: AssistantSession): boolean {
   return !AT_REST.has(session.turn.state);
 }
-
-const TRAY_DOT: Record<ThreadPill["signal"], AssistantSignal | null> = {
-  running: "working",
-  approval: "attention",
-  failed: "failed",
-  unread: "unread",
-  idle: null,
-};
-
-const TRAY_URGENCY: ThreadPill["signal"][] = ["approval", "running", "failed", "unread"];
-
-const TRAY_STATE_WORD: Partial<Record<ThreadPill["signal"], I18nKey>> = {
-  running: "assistant.history.state.answering",
-  approval: "assistant.history.state.needsYou",
-  failed: "assistant.history.state.failed",
-};
 </script>
 
 <script setup lang="ts">
@@ -335,25 +238,18 @@ import {
 import useBreakpoint from "@/composables/useBreakpoint";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
-import OText from "@/lib/core/Typography/OText.vue";
-import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
-import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
-import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
-import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
 import OSheet from "@/lib/overlay/Sheet/OSheet.vue";
 import type { SheetSnap } from "@/lib/overlay/Sheet/OSheet.types";
 import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { trackAssistant, type AiEventProps } from "@/services/assistantAnalytics";
 import { raw, useI18nTyped } from "@/types/i18n";
-import { formatRelativeCompact } from "@/utils/formatters";
 
 import AssistantStatusRegion from "./AssistantStatusRegion.vue";
-import { minimisedTray, useLockedPanel } from "./shellHelpers";
-import { minimisedPill } from "./threadsBar";
+import { useLockedPanel } from "./shellHelpers";
 
 // Overlays opened from here are teleported to body, so they carry the assistant colour roles with them.
 provideAssistantSurface();
@@ -378,7 +274,6 @@ const dialogGate = ref<GateReason | null>(null);
 const lockedOpen = ref(false);
 const sheetSnap = ref<SheetSnap>("half");
 const toasted = new Set<string>();
-const trayOpen = ref(false);
 
 const org = computed<string>(() => vuex.state.selectedOrganization?.identifier ?? "");
 const visible = computed(() => placement.isVisible.value || !!lockedPanel.value);
@@ -405,14 +300,6 @@ const waitingSids = computed(
 );
 
 const view = computed<HeaderView>(() => gateView() ?? lightView());
-const trayPills = computed(() =>
-  (minimisedTray.value?.order() ?? []).map((sid) =>
-    minimisedPill(sid, store.state.sessions[sid], String(t("assistant.thread.newChatTitle"))),
-  ),
-);
-const trayUrgent = computed(
-  () => TRAY_URGENCY.find((signal) => trayPills.value.some((p) => p.signal === signal)) ?? null,
-);
 const lockedGate = computed<GateReason>(() =>
   capability.gate.value === "off_for_org" ? "off_for_org" : "no_permission",
 );
@@ -423,25 +310,6 @@ function knownTitle(sid: string | null): I18nText | null {
   const session = store.state.sessions[sid];
   if (session) return session.title ?? t("assistant.thread.newChatTitle");
   return history.rows.value.find((row) => row.sid === sid)?.title ?? null;
-}
-
-function trayItemName(item: ThreadPill): I18nText {
-  const word = TRAY_STATE_WORD[item.signal];
-  return raw(word ? `${item.title}, ${String(t(word))}` : item.title);
-}
-
-function trayTime(sid: string): I18nText | null {
-  const at = history.rows.value.find((row) => row.sid === sid)?.updatedAt;
-  return at ? t("assistant.tray.updated", { time: raw(formatRelativeCompact(at)) }) : null;
-}
-
-function restoreMinimised(sid: string): void {
-  minimisedTray.value?.restore(sid);
-}
-
-function closeMinimised(sid: string): void {
-  minimisedTray.value?.close(sid);
-  if (!trayPills.value.length) trayOpen.value = false;
 }
 
 function titleOf(sid: string | null): I18nText {

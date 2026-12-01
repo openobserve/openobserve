@@ -37769,7 +37769,9 @@
       "more": "{count} more",
       "toggle": "{count} minimized chat | {count} minimized chats",
       "updated": "{time} ago",
-      "closeHint": "Press Delete to close a chat"
+      "switchToBubbles": "Switch to bubbles",
+      "switchToEdge": "Switch to edge tab",
+      "bubbleName": "{count} minimized chat. Drag or use arrow keys to move | {count} minimized chats. Drag or use arrow keys to move"
     },
     "window": {
       "dropSidebar": "Pin as sidebar",

@@ -68,16 +68,6 @@ export interface TearOffDrag {
 /** Set by the sidebar host as it tears a chat off; the window born from it takes the gesture over. */
 export const tearOffRequest = /* @__PURE__ */ shallowRef<TearOffDrag | null>(null);
 
-/** The minimised chats the window layer keeps, and its own restore and close for them. */
-export interface MinimisedTray {
-  order: () => string[];
-  restore: (sid: string) => void;
-  close: (sid: string) => void;
-}
-
-/** Registered by the one window layer, so the header button lists and acts on the same chats. */
-export const minimisedTray = /* @__PURE__ */ shallowRef<MinimisedTray | null>(null);
-
 // Sub-pixel rounding leaves a fitting transcript a pixel or two taller than its box.
 const OVERFLOW_TOLERANCE_PX = 2;
 

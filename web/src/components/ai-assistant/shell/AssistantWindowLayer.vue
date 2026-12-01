@@ -44,6 +44,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :chat-open="chatOpen"
       @restore="restore"
     />
+    <AssistantMinimisedEdge
+      v-if="trayPills.length && minimisedStyle === 'edge'"
+      :pills="trayPills"
+      @restore="restore"
+      @close="close"
+      @switch="setMinimisedStyle('bubble')"
+    />
+    <AssistantMinimisedBubble
+      v-else-if="trayPills.length"
+      :pills="trayPills"
+      @restore="restore"
+      @close="close"
+      @switch="setMinimisedStyle('edge')"
+    />
     <div
       v-if="lgUp && dropTarget === 'sidebar'"
       class="border-border-strong text-text-secondary fixed end-[calc(var(--o-tray-end,0)*1rem)] top-[calc(var(--o-drop-top,0)*1rem)] bottom-2 z-5000 flex w-48 items-center justify-center border-2 border-dashed text-sm"
@@ -70,7 +84,7 @@ const MAIN_SELECTOR = "main[data-test='main-content']";
 const UNMOUNTED_GATES: ReadonlySet<string> = new Set(["loading", "not_entitled", "not_configured"]);
 
 // Only the assistant's own surfaces stay out of the focus-not-obscured check.
-const OWN_SURFACES = `${ASSISTANT_SURFACES_SELECTOR}, [data-test='threads-bar']`;
+const OWN_SURFACES = `${ASSISTANT_SURFACES_SELECTOR}, [data-test='threads-bar'], [data-test^='assistant-minimised-']`;
 </script>
 
 <script setup lang="ts">
@@ -97,10 +111,14 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 
+import AssistantMinimisedBubble from "./AssistantMinimisedBubble.vue";
+import AssistantMinimisedEdge from "./AssistantMinimisedEdge.vue";
 import AssistantStatusRegion from "./AssistantStatusRegion.vue";
+import { useMinimisedStyle } from "./minimisedChats";
+import { minimisedPill } from "./threadsBar";
 import ThreadsBar from "./ThreadsBar.vue";
 import AssistantWindow from "./AssistantWindow.vue";
-import { minimisedTray, tearOffRequest, type WindowKeyboardMode } from "./shellHelpers";
+import { tearOffRequest, type WindowKeyboardMode } from "./shellHelpers";
 
 const { t } = useI18nTyped();
 const store = useAssistantStore();
@@ -131,6 +149,12 @@ const trayOrder = computed(() => {
   const onScreen = shell.value.placement.kind === "full" ? shell.value.activeSid : null;
   return shell.value.trayOrder.filter((sid) => sid !== onScreen);
 });
+const trayPills = computed(() =>
+  trayOrder.value.map((sid) =>
+    minimisedPill(sid, store.state.sessions[sid], String(t("assistant.thread.newChatTitle"))),
+  ),
+);
+const { style: minimisedStyle, setStyle: setMinimisedStyle } = useMinimisedStyle();
 const chatOpen = computed(
   () => shell.value.placement.kind !== "hidden" || windowsShown.value.length > 0,
 );
@@ -170,7 +194,7 @@ function titleOf(title: I18nText | null | undefined): ReturnType<typeof raw> {
   return raw(String(title ?? t("assistant.thread.newChatTitle")));
 }
 
-// Focus goes to the previous container's composer, else the page element it came from, else the minimised chats' menu.
+// Focus goes to the previous container's composer, else the page element it came from, else the minimised chats.
 function leaveWindow(minimised: Sid | null = null): void {
   if (store.focusNextContainer()) return;
   if (pageFocus?.isConnected) return pageFocus.focus();
@@ -179,7 +203,7 @@ function leaveWindow(minimised: Sid | null = null): void {
 }
 
 function focusTray(): void {
-  const menu = document.querySelector<HTMLElement>('[data-test="assistant-header-minimised"]');
+  const menu = document.querySelector<HTMLElement>('[data-test="assistant-minimised-focus"]');
   (menu ?? document.querySelector<HTMLElement>(MAIN_SELECTOR))?.focus();
 }
 
@@ -320,7 +344,6 @@ watch(openWindows, (windows) => {
 });
 
 onMounted(() => {
-  minimisedTray.value = { order: () => trayOrder.value, restore, close };
   measure();
   window.addEventListener("resize", measure, { passive: true });
   document.addEventListener("focusin", onFocusIn);
@@ -335,7 +358,6 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  minimisedTray.value = null;
   unregisterRung();
   window.removeEventListener("resize", measure);
   document.removeEventListener("focusin", onFocusIn);
