@@ -506,6 +506,19 @@ describe("useStreamFields Composable", () => {
       });
     });
 
+    it("prefers a default stream with data over the newest stream", () => {
+      const withDefault = [...list, { name: "default", stats: { doc_time_max: 20 } }];
+      expect(pick({ list: withDefault })).toEqual({
+        selected: ["default"],
+        missing: [],
+        source: "default",
+      });
+      expect(pick({ list: withDefault, persisted: ["old"] }).source).toBe("persisted");
+      expect(pick({ list: withDefault, allowLatest: false }).source).toBe("none");
+      const emptyDefault = [...list, { name: "default", stats: { doc_time_max: 0 } }];
+      expect(pick({ list: emptyDefault })).toMatchObject({ selected: ["a_new"], source: "latest" });
+    });
+
     it("never preselects the newest stream when the guard is not active", () => {
       expect(pick({ allowLatest: false })).toMatchObject({ selected: [], source: "none" });
     });

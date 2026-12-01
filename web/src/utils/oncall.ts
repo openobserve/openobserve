@@ -209,6 +209,7 @@ export const CHANNEL_WAKES: Record<Channel, boolean> = {
   sms: true,
   voice: true,
   webhook: false,
+  unknown: false,
 };
 
 export function stateTagVariant(state: ResponseState): BadgeVariant {

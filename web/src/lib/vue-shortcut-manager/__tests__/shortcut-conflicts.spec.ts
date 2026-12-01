@@ -35,6 +35,7 @@ const ALL_ON: ShortcutCapabilities = {
   rbacEnabled: true,
   aiEnabled: true,
   downtimesEnabled: true,
+  cipherKeysEnabled: true,
   assistantCanChat: true,
 };
 

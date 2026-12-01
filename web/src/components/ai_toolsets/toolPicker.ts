@@ -104,6 +104,21 @@ const withName = (list: string[] | null, name: string) =>
     ? [...(list ?? [])]
     : [...(list ?? []), toolKey(name)];
 
+/** Some model APIs refuse a longer tool name, so the agent never offers one. */
+export const MAX_TOOL_NAME = 64;
+
+/** The name the agent gives a toolset's tool: `<toolset>_<tool>`, both sanitized. */
+export const fullToolName = (toolset: string, name: string) =>
+  `${toolKey(toolset)}_${toolKey(name)}`;
+
+/** The agent can never call this tool, so it can't be turned on. */
+export const nameTooLong = (toolset: string, name: string) =>
+  !!toolset && fullToolName(toolset, name).length > MAX_TOOL_NAME;
+
+/** The server's own description tells the model not to call it. */
+export const markedDoNotCall = (tool: DiscoveredTool) =>
+  /\bdo[-_ ]not[-_ ]call\b/i.test(tool.description ?? "");
+
 const keysOf = (tools: DiscoveredTool[]) => [...new Set(tools.map((t) => toolKey(t.name)))];
 
 // All that is allowed but not known to be read-only, so what no list showed stays off read-only turns.
@@ -210,15 +225,19 @@ export function setToolLevel(
   return setToolState(from, tool.name, level === "chat" ? "write" : "allowed", tools);
 }
 
-/** Sets a group's tools; turning tools on skips destructive ones, which each need a confirm. */
+/** Sets a group's tools; turning tools on skips destructive ones (each needs a confirm), ones
+ * marked do-not-call, and ones whose full name under `toolset` is too long to call. */
 export function setGroupLevel(
   lists: ToolLists,
   group: DiscoveredTool[],
   level: ToolLevel,
   tools: DiscoveredTool[],
+  toolset = "",
 ): ToolLists {
+  const skipped = (tool: DiscoveredTool) =>
+    tool.destructive_hint === true || markedDoNotCall(tool) || nameTooLong(toolset, tool.name);
   return group
-    .filter((tool) => level === "off" || tool.destructive_hint !== true)
+    .filter((tool) => level === "off" || !skipped(tool))
     .reduce((acc, tool) => {
       const own = level === "everywhere" && mayWrite(tool) ? "chat" : level;
       return setToolLevel(acc, tool, own, tools);

@@ -849,6 +849,12 @@ class APICleanup {
                 }
             });
 
+            // The by-name endpoint only sees the default folder, so a report moved elsewhere is deleted by id.
+            if (response.status === 404) {
+                const moved = (await this.fetchReports()).find(r => r.name === reportName && r.report_id);
+                if (moved) return await this.deleteReportById(moved.report_id, reportName);
+            }
+
             if (!response.ok) {
                 testLogger.error('Failed to delete report', { reportName, status: response.status });
                 return { code: response.status, message: 'Failed to delete report' };
