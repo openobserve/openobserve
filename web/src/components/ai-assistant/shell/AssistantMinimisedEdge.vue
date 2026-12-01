@@ -24,8 +24,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :data-open="open ? '' : undefined"
       :data-placement="placement"
       :class="[
-        'group/edge pointer-events-none fixed z-5000',
-        bottom ? 'end-24 bottom-0' : 'end-0 bottom-18',
+        'group/edge pointer-events-none fixed z-5000 flex',
+        bottom ? 'end-24 bottom-0 items-end' : 'end-0 bottom-18 justify-end',
       ]"
       data-test="assistant-minimised-edge"
       @focusout="onFocusOut"
