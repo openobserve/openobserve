@@ -10931,7 +10931,7 @@
       "changedAt": "Geändert {time}",
       "investigate": "Untersuchen",
       "investigateName": "{row} untersuchen",
-      "investigateFallback": "Assistenten-Credits sind aufgebraucht. Untersuchen öffnet {target}",
+      "investigateFallback": "@:{'brand.autobot'}-Credits sind aufgebraucht. Untersuchen öffnet {target}",
       "notSent": {
         "runCap": "Nicht gesendet: {n} laufende Chats",
         "generic": "Nicht gesendet"
@@ -11728,7 +11728,24 @@
       "blipsWouldNotAlert": "Würde mit der vorgeschlagenen Haltezeit nicht auslösen",
       "checkInterval": "Prüfintervall",
       "holdNow": "Aktuelle Haltezeit",
-      "holdSuggested": "Vorgeschlagene Haltezeit"
+      "holdSuggested": "Vorgeschlagene Haltezeit",
+      "longEpisodes": "Längere Auslösungen, nicht entfernt",
+      "measuredClears": "Gemessene Beendigungen",
+      "undoneClears": "Innerhalb von zwei Prüfungen rückgängig gemachte Beendigungen",
+      "recoveryHoldNow": "Aktuelle Haltezeit",
+      "recoveryHoldSuggested": "Vorgeschlagene Haltezeit",
+      "firingShare": "Anteil der Zeit im Auslösezustand",
+      "span": "Zeitraum",
+      "firingsInSpan": "Auslösungen im Zeitraum",
+      "episodesInSpan": "Episoden im Zeitraum",
+      "stretchStarted": "Aktuelle Phase begann",
+      "longestEpisode": "Längste Episode",
+      "stillFiring": "Löst noch aus",
+      "lastResponse": "Letzte Reaktion",
+      "orgResponses": "In der Organisation erfasste Reaktionen",
+      "noneRecorded": "Keine erfasst",
+      "atLeastDuration": "Mindestens {duration}",
+      "stillFiringFor": "Ja, seit mindestens {duration}"
     },
     "errorClass": {
       "streamMissing": "Stream nicht gefunden",
@@ -11777,7 +11794,10 @@
       "checkFieldNotFound": "Prüfen Sie die Felder, die die Abfrage verwendet: Auswertungen haben eines als nicht gefunden erfasst.",
       "checkQuerySyntax": "Prüfen Sie die Abfrage des Alarms: Die Suchmaschine hat sie als ungültig abgelehnt. Der Fehler sagt nicht, welcher Teil falsch ist.",
       "reduceQueryTime": "Die Abfrage erreicht immer wieder ihr Zeitlimit. Jede Option macht sie günstiger und kostet etwas Abdeckung:",
-      "reduceQueryMemory": "Der Speicher der Abfrage ist immer wieder erschöpft. Jede Option macht sie günstiger und kostet etwas Abdeckung:"
+      "reduceQueryMemory": "Der Speicher der Abfrage ist immer wieder erschöpft. Jede Option macht sie günstiger und kostet etwas Abdeckung:",
+      "addPendingPeriod": "Legen Sie eine Wartezeit fest, damit die Bedingung so lange gelten muss, bevor der Alarm auslöst.",
+      "addRecoveryHold": "Legen Sie „Weiter auslösen für“ fest, damit eine Beendigung, die die nächste Prüfung rückgängig macht, die Auslösung nicht beendet.",
+      "reviewThreshold": "Prüfen Sie, ob der Schwellenwert noch eine Bedingung markiert, die eine Reaktion erfordert. Diese Karte zeigt nur Belege und schlägt keinen Wert vor."
     },
     "resourceOption": {
       "window": "Kürzeres Abfragefenster",
@@ -11801,7 +11821,12 @@
       "failureMayPredateWindow": "Fehler traten bereits auf, als dieses Zeitfenster begann, daher kann der erste Fehler früher liegen.",
       "editTimingOnly": "Die letzte Bearbeitung wird nur zur zeitlichen Einordnung angezeigt; sie ist keine bestätigte Ursache.",
       "limitMayDiffer": "Diese Auswertungen endeten vor dem Abfragezeitlimit dieses Knotens, daher könnte ein anderes Limit gegolten haben; die Optionen helfen dennoch.",
-      "searchedWindow": "Nur die letzten {window} wurden durchsucht; seltenere passende Zeilen sind nicht ausgeschlossen."
+      "searchedWindow": "Nur die letzten {window} wurden durchsucht; seltenere passende Zeilen sind nicht ausgeschlossen.",
+      "attendedLowerBound": "Einige Reaktionen konnten keiner Alarmgruppe zugeordnet werden, daher ist die Zahl der bearbeiteten Fälle ein Mindestwert.",
+      "onScheduleEstimate": "Längen werden in Prüfungen nach dem gespeicherten Zeitplan des Alarms gezählt; eine verpasste Prüfung ist nicht sichtbar.",
+      "durationUpperBound": "{count} kurze Auslösung wurde durch die Abklingzeit von {cooldown} des Alarms pausiert, daher folgt der vorgeschlagene Wert der Abklingzeit und nicht einer gemessenen Auslösedauer. | {count} kurze Auslösungen wurden durch die Abklingzeit von {cooldown} des Alarms pausiert, daher folgt der vorgeschlagene Wert der Abklingzeit und nicht einer gemessenen Auslösedauer.",
+      "recoveryReportedLater": "Mit der Haltezeit wird jede Wiederherstellung bis zu {hold} später gemeldet.",
+      "firingTimeLowerBound": "Die Auslösezeit addiert die kürzestmögliche Länge jeder Episode, daher ist der Anteil ein Mindestwert."
     },
     "qualityReason": {
       "scanTruncated": "weiter gefasste Suchen liefen in eine Zeitüberschreitung",
@@ -11809,7 +11834,9 @@
       "errorClassesTimedOut": "Fehlertypen wurden nicht rechtzeitig gelesen",
       "errorClassesFailed": "Fehlertypen konnten nicht gelesen werden",
       "evaluationTimesUnread": "Auswertungszeiten wurden nicht gelesen",
-      "scheduleUnreadable": "der Zeitplan des Alarms konnte nicht gelesen werden"
+      "scheduleUnreadable": "der Zeitplan des Alarms konnte nicht gelesen werden",
+      "transitionsTruncated": "nicht jede Zustandsänderung wurde gelesen",
+      "responsesTruncated": "nicht jede Reaktion wurde gelesen"
     },
     "headroom": {
       "title": "Alarmkalibrierung",
@@ -11864,7 +11891,12 @@
       "enrichmentTimeout": "Zeitüberschreitung beim Lesen der Belege",
       "other": "Ein anderer Grund",
       "healthySilence": "Lief sauber und wurde nie ausgelöst; Ruhe ist für sich genommen kein Problem.",
-      "definitionNotChecked": "Definition nicht geprüft"
+      "definitionNotChecked": "Definition nicht geprüft",
+      "insufficientShortEpisodes": "Zu wenige kurze Auslösungen, um eine Wartezeit vorzuschlagen",
+      "insufficientShortClearGaps": "Zu wenige kurze Beendigungen, um eine Haltezeit vorzuschlagen",
+      "candidateNotAboveCurrent": "Der Vorschlag liegt nicht über der aktuellen Einstellung oder entfernt keine Auslösung",
+      "silenceExceedsCap": "Die Abklingzeit pausiert jede Auslösung über die längste vorgeschlagene Wartezeit hinaus, daher zählt keine als kurz",
+      "responseSignalUnusable": "Zu wenige in der Organisation erfasste Reaktionen, um eine fehlende zu erkennen"
     },
     "notChecked": {
       "title": "Definition nicht geprüft",
@@ -11987,7 +12019,14 @@
       "proposedActions": "Vorgeschlagene Aktionen",
       "qualityReasons": "Grund: {reasons} | Gründe: {reasons}",
       "openAlert": "Alarm öffnen",
-      "advice": "Was zu prüfen ist"
+      "advice": "Was zu prüfen ist",
+      "declinedRequired": "{actual} von {required} erforderlichen",
+      "declinedNotRead": "Nicht gelesen; {required} erforderlich",
+      "declinedCandidate": "Vorgeschlagen {candidate}, aktuell {current}",
+      "declinedCap": "Abklingzeit {silence}, Limit {cap}",
+      "declinedHeld": "Der Alarm legt „Weiter auslösen für“ bereits fest",
+      "routineHeading": "Gezählt, nicht aufgelistet",
+      "routineAlerts": "{count} Alarm | {count} Alarme"
     },
     "dashboard": {
       "latestRunAgo": "Letzter Lauf {time}",
@@ -12054,6 +12093,11 @@
       "showingCappedUnread": "{shown} Befunde werden angezeigt: Die Suche endete bei {count} Datensätzen.",
       "countsPending": "Die Zählungen für die Alarme, auf die Sie zugreifen können, sind noch nicht bereit. Aktualisieren Sie in Kürze.",
       "countsPendingBadge": "Ausstehend"
+    },
+    "noisePattern": {
+      "shortBlips": "Kurze Ausschläge",
+      "recoveryHold": "Haltezeit",
+      "sustainedNoResponse": "Dauerhaftes Auslösen, keine Reaktion"
     }
   },
   "alerts": {
@@ -13864,6 +13908,9 @@
       "stripIncomplete": "Der letzte Punkt ist möglicherweise unvollständig",
       "stripIncompleteShort": "möglicherweise unvollständig",
       "stripOpenData": "Daten anzeigen",
+      "stripViewLogs": "Logs anzeigen",
+      "stripViewTraces": "Traces anzeigen",
+      "stripViewMetrics": "Metriken anzeigen",
       "pointAriaLabel": "Anomalie-Messwert",
       "pointRange": "{start} – {end}",
       "pointRangeUtc": "{start} – {end} UTC",
@@ -18673,7 +18720,7 @@
       "pageEmpty": "Seite {page} hat keine Ergebnisse"
     },
     "assistantSet": {
-      "label": "Vom Assistenten festgelegt",
+      "label": "Von @:{'brand.autobot'} festgelegt",
       "name": "{field} was set by @:{'brand.autobot'}",
       "field": {
         "query": "Abfrage",
@@ -18743,7 +18790,7 @@
     "toolsListing": "Tools von {server} werden aufgelistet…",
     "toolsAllOn": "Alle Tools sind aktiviert, da keine Tool-Liste gespeichert ist.",
     "viewAll": "Alle",
-    "viewOn": "An",
+    "viewOn": "Ein",
     "viewOff": "Aus",
     "viewChanges": "Änderungen vornehmen",
     "colTool": "Tool",
@@ -18753,7 +18800,7 @@
     "levelChatHint": "Jeden Aufruf sehen",
     "levelEverywhere": "Überall",
     "levelEverywhereHint": "+ Slack, Vorfälle",
-    "levelEverywhereTip": "Chat, Slack und automatische Vorfallanalyse. Niemand beobachtet jeden Aufruf.",
+    "levelEverywhereTip": "Chat, Slack und automatische Vorfallanalyse. Niemand sieht jeden Aufruf.",
     "savedPatternFixed": "Nichts kennzeichnet dieses Muster außerhalb des Chats als sicher, daher kann es nur im Chat laufen.",
     "everywhereReadsOnly": "Tools, die Änderungen vornehmen, laufen nur im Chat und können daher nicht in Slack oder in der automatischen Vorfallanalyse laufen.",
     "groupReads": "Nachschlage-Tools",
@@ -18762,17 +18809,17 @@
     "groupChangesHelp": "Können im verbundenen Dienst erstellen, bearbeiten oder löschen, daher nur im Chat.",
     "groupSaved": "Gespeicherte Tools",
     "groupSavedHelp": "Der Server war nicht erreichbar, daher sind dies die zuletzt gespeicherten Tools. Schalten Sie eines aus, um es zu stoppen; es bleibt hier, damit Sie es wieder einschalten können.",
-    "groupOnOf": "{on} von {total} an",
+    "groupOnOf": "{on} von {total} ein",
     "setAll": "Alle festlegen",
     "cannotUndo": "Kann nicht rückgängig gemacht werden",
     "destructiveTitle": "\"{tool}\" im Chat erlauben?",
     "destructiveBody": "@:{'brand.autobot'} can call it when you ask in chat. This cannot be undone.",
-    "keepOff": "Ausgeschaltet lassen",
+    "keepOff": "Aus lassen",
     "allowInChat": "Im Chat erlauben",
     "notOnServer": "Nicht auf dem Server",
-    "filterTools": "Nach Name oder Zweck suchen",
-    "noToolsMatch": "Keine passenden Werkzeuge. Suche leeren oder einen anderen Filter auswählen.",
-    "blockedEntry": "Durch einen gespeicherten Eintrag blockiert. Aktivieren Sie ihn, um die Blockierung aufzuheben.",
+    "filterTools": "Nach Name oder Funktion suchen",
+    "noToolsMatch": "Keine Tools gefunden. Löschen Sie die Suche oder wählen Sie einen anderen Filter.",
+    "blockedEntry": "Durch einen gespeicherten Eintrag blockiert. Schalten Sie es ein, um die Blockierung aufzuheben.",
     "blockedByEntry": "Von einem gespeicherten Eintrag in dieser Liste blockiert. Entfernen Sie diesen Eintrag, um dieses Tool zu verwenden.",
     "toolsUnknownError": "der Server hat nicht geantwortet",
     "listAllowed": "erlaubt",
@@ -35782,7 +35829,7 @@
       },
       "done": "Erledigt",
       "empty": "No @:{'brand.autobot'} actions in this period.",
-      "emptyDescription": "Zeitraum erweitern oder Filter löschen, um ältere Aktionen zu sehen.",
+      "emptyDescription": "Erweitern Sie den Zeitraum oder löschen Sie die Filter, um ältere Aktionen zu sehen.",
       "failed": "Fehlgeschlagen: {cause}",
       "failedPlain": "Fehlgeschlagen",
       "loadFailed": "Aktivität konnte nicht geladen werden.",
@@ -36587,10 +36634,10 @@
         "title": "Ihre Rolle kann {product} nicht mehr verwenden. Ihre Nachricht wurde nicht gesendet."
       },
       "permission_denied_tool": {
-        "action": "Assistentenberechtigungen öffnen",
-        "actionAdmin": "Assistentenberechtigungen öffnen",
+        "action": "@:{'brand.autobot'}-Berechtigungen öffnen",
+        "actionAdmin": "@:{'brand.autobot'}-Berechtigungen öffnen",
         "actionMember": "Administrator fragen",
-        "body": "Die Assistenten-Richtlinie Ihrer Organisation blockiert dies.",
+        "body": "Die @:{'brand.autobot'}-Richtlinie Ihrer Organisation blockiert dies.",
         "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
       },
       "persistence_failed": {
@@ -36885,7 +36932,7 @@
         "tool": "Tool oder Vorgang"
       },
       "empty": "Keine gespeicherten Genehmigungen",
-      "emptyDescription": "Werkzeuge, die Sie im Chat mit „Immer für …“ genehmigen, werden hier angezeigt. Bei Löschvorgängen, Abrechnungen, IAM und Aufbewahrung wird immer nachgefragt.",
+      "emptyDescription": "Tools, die Sie im Chat mit \"Immer für …\" genehmigen, erscheinen hier. Löschvorgänge, Abrechnungen, IAM und Aufbewahrung fragen immer nach.",
       "loadFailed": "Dauerhafte Genehmigungen konnten nicht geladen werden.",
       "openChat": "Chat öffnen",
       "revoke": "Widerrufen",
@@ -37114,7 +37161,7 @@
       "revert": "Zurücksetzen",
       "revertAi": "Revert to the version from @:{'brand.autobot'}",
       "revertMine": "Auf mein Original zurücksetzen",
-      "revertName": "Änderung des Assistenten zurücksetzen",
+      "revertName": "Änderung von @:{'brand.autobot'} zurücksetzen",
       "short": "KI",
       "shortName": "KI, {label}",
       "written": "Geschrieben von {product}"
@@ -37214,7 +37261,7 @@
         "changeLevel": "Stufe ändern",
         "managePaidUsage": "Kostenpflichtige Nutzung verwalten",
         "openIamRoles": "IAM-Rollen öffnen",
-        "openSettings": "Assistenten-Einstellungen öffnen",
+        "openSettings": "@:{'brand.autobot'}-Einstellungen öffnen",
         "reloadChat": "Chat neu laden",
         "sendAgain": "Erneut senden",
         "signIn": "Anmelden",
@@ -37384,7 +37431,7 @@
       "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
       "pageTitle": "@:{'brand.autobot'}",
       "railDesc": "Status, Zugriff, Daten, Verlauf, Nutzung, Toolsets, Berechtigungen und Aktivität",
-      "subtitle": "Zugriff, Daten, Werkzeuge und Gedächtnis",
+      "subtitle": "Zugriff, Daten, Tools und Speicher",
       "status": {
         "agentEnabled": "@:{'brand.autobot'} enabled",
         "agentHa": "Hochverfügbarkeit",
@@ -37418,7 +37465,7 @@
         "activity": "Aktivität",
         "data": "Daten",
         "history": "Verlauf",
-        "memory": "KI-Gedächtnis",
+        "memory": "KI-Speicher",
         "permissions": "Berechtigungen",
         "status": "Status",
         "toolsets": "Toolsets",
@@ -37653,7 +37700,7 @@
       "refresh": "Aktualisieren",
       "reload": "Neu laden",
       "resetWidth": "Breite zurücksetzen",
-      "resizeHandle": "Assistentengröße ändern",
+      "resizeHandle": "Größe von @:{'brand.autobot'} ändern",
       "resizeHandleValue": "{width} rem",
       "sheetExpand": "Mehr anzeigen",
       "sheetPeek": "Weniger anzeigen",
@@ -38248,10 +38295,10 @@
     "savedAt": "Gespeichert",
     "orgDescription": "Alle in dieser Organisation teilen diese. Die KI liest sie in jedem Chat.",
     "userDescription": "Nur Sie sehen diese. Die KI liest sie in jedem Chat, den Sie starten.",
-    "noOrgMemory": "Noch kein Organisationsgedächtnis.",
+    "noOrgMemory": "Noch kein Organisationsspeicher.",
     "editInSettings": "In den Einstellungen bearbeiten",
     "userWritesShort": "KI kann bearbeiten",
-    "userWritesHint": "Die KI kann Gelerntes hinzufügen; Sie sehen jede Änderung im Verlauf.",
+    "userWritesHint": "Die KI kann ergänzen, was sie lernt; jede Änderung sehen Sie im Verlauf.",
     "pendingCount": "{count} ausstehend",
     "agentWrites": "KI-Schreibvorgänge",
     "inherit": "Vererben",

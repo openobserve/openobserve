@@ -10931,7 +10931,7 @@
       "changedAt": "Alterado {time}",
       "investigate": "Investigar",
       "investigateName": "Investigar {row}",
-      "investigateFallback": "Os créditos do assistente estão esgotados. Investigar abre {target}",
+      "investigateFallback": "Os créditos do @:{'brand.autobot'} estão esgotados. Investigar abre {target}",
       "notSent": {
         "runCap": "Não enviado: {n} conversas em execução",
         "generic": "Não enviado"
@@ -11728,7 +11728,24 @@
       "blipsWouldNotAlert": "Não disparariam com a espera sugerida",
       "checkInterval": "Intervalo de verificação",
       "holdNow": "Espera atual",
-      "holdSuggested": "Espera sugerida"
+      "holdSuggested": "Espera sugerida",
+      "longEpisodes": "Disparos mais longos, não removidos",
+      "measuredClears": "Recuperações medidas",
+      "undoneClears": "Recuperações revertidas em duas verificações",
+      "recoveryHoldNow": "Espera de recuperação atual",
+      "recoveryHoldSuggested": "Espera de recuperação sugerida",
+      "firingShare": "Proporção de tempo a disparar",
+      "span": "Período",
+      "firingsInSpan": "Disparos no período",
+      "episodesInSpan": "Episódios no período",
+      "stretchStarted": "O período atual começou",
+      "longestEpisode": "Episódio mais longo",
+      "stillFiring": "Ainda a disparar",
+      "lastResponse": "Última resposta",
+      "orgResponses": "Respostas registadas na organização",
+      "noneRecorded": "Nenhuma registada",
+      "atLeastDuration": "Pelo menos {duration}",
+      "stillFiringFor": "Sim, há pelo menos {duration}"
     },
     "errorClass": {
       "streamMissing": "Stream não encontrado",
@@ -11777,7 +11794,10 @@
       "checkFieldNotFound": "Verifique os campos que a consulta utiliza: as avaliações registaram um como não encontrado.",
       "checkQuerySyntax": "Verifique a consulta do alerta: o motor de pesquisa rejeitou-a como inválida. O erro não indica que parte está errada.",
       "reduceQueryTime": "A consulta continua a atingir o limite de tempo. Cada opção torna-a mais leve e reduz a cobertura:",
-      "reduceQueryMemory": "A consulta continua a ficar sem memória. Cada opção torna-a mais leve e reduz a cobertura:"
+      "reduceQueryMemory": "A consulta continua a ficar sem memória. Cada opção torna-a mais leve e reduz a cobertura:",
+      "addPendingPeriod": "Defina um período pendente, para que a condição tenha de se manter esse tempo antes de o alerta disparar.",
+      "addRecoveryHold": "Defina Continuar a disparar durante, para que uma recuperação revertida pela verificação seguinte não termine o disparo.",
+      "reviewThreshold": "Reveja se o limiar ainda assinala uma condição que exige resposta. Este cartão mostra apenas evidências e não sugere nenhum valor."
     },
     "resourceOption": {
       "window": "Janela de consulta mais curta",
@@ -11801,7 +11821,12 @@
       "failureMayPredateWindow": "Já estavam a ocorrer falhas quando esta janela começou, pelo que a primeira falha pode ser anterior.",
       "editTimingOnly": "A edição mais recente é mostrada apenas para efeitos de temporização; não é uma causa confirmada.",
       "limitMayDiffer": "Estas avaliações pararam antes do limite de tempo de consulta deste nó, pelo que pode ter sido aplicado outro limite; as opções continuam a ajudar.",
-      "searchedWindow": "Foi pesquisada apenas a última {window}; não se excluem linhas correspondentes mais raras."
+      "searchedWindow": "Foi pesquisada apenas a última {window}; não se excluem linhas correspondentes mais raras.",
+      "attendedLowerBound": "Algumas respostas não puderam ser associadas a um grupo de alertas, pelo que a contagem de atendidos é um mínimo.",
+      "onScheduleEstimate": "As durações são contadas em verificações na programação guardada do alerta; uma verificação em falta não aparece.",
+      "durationUpperBound": "{count} disparo curto foi pausado pelo arrefecimento de {cooldown} do alerta, pelo que o valor sugerido segue o arrefecimento e não a duração medida de um disparo. | {count} disparos curtos foram pausados pelo arrefecimento de {cooldown} do alerta, pelo que o valor sugerido segue o arrefecimento e não a duração medida de um disparo.",
+      "recoveryReportedLater": "Com a espera, cada recuperação é comunicada até {hold} mais tarde.",
+      "firingTimeLowerBound": "O tempo a disparar soma a duração mínima possível de cada episódio, pelo que a proporção é um mínimo."
     },
     "qualityReason": {
       "scanTruncated": "pesquisas mais amplas excederam o tempo limite",
@@ -11809,7 +11834,9 @@
       "errorClassesTimedOut": "os tipos de erro não foram lidos a tempo",
       "errorClassesFailed": "não foi possível ler os tipos de erro",
       "evaluationTimesUnread": "os tempos de avaliação não foram lidos",
-      "scheduleUnreadable": "não foi possível ler o agendamento do alerta"
+      "scheduleUnreadable": "não foi possível ler o agendamento do alerta",
+      "transitionsTruncated": "nem todas as mudanças de estado foram lidas",
+      "responsesTruncated": "nem todas as respostas foram lidas"
     },
     "headroom": {
       "title": "Calibração de alertas",
@@ -11864,7 +11891,12 @@
       "enrichmentTimeout": "A leitura das evidências excedeu o tempo limite",
       "other": "Outro motivo",
       "healthySilence": "Executou sem erros e nunca disparou; o silêncio não é um problema por si só",
-      "definitionNotChecked": "Definição não verificada"
+      "definitionNotChecked": "Definição não verificada",
+      "insufficientShortEpisodes": "Poucos disparos curtos para sugerir um período pendente",
+      "insufficientShortClearGaps": "Poucas recuperações curtas para sugerir uma espera de recuperação",
+      "candidateNotAboveCurrent": "A sugestão não é superior à definição atual ou não remove nenhum disparo",
+      "silenceExceedsCap": "O arrefecimento pausa todos os disparos além da maior espera sugerida, pelo que nenhum conta como curto",
+      "responseSignalUnusable": "Poucas respostas registadas na organização para detetar uma em falta"
     },
     "notChecked": {
       "title": "Definição não verificada",
@@ -11987,7 +12019,14 @@
       "proposedActions": "Ações propostas",
       "qualityReasons": "Motivo: {reasons} | Motivos: {reasons}",
       "openAlert": "Abrir alerta",
-      "advice": "O que verificar"
+      "advice": "O que verificar",
+      "declinedRequired": "{actual} das {required} necessárias",
+      "declinedNotRead": "Não lido; são necessárias {required}",
+      "declinedCandidate": "Sugerido {candidate}, agora {current}",
+      "declinedCap": "Arrefecimento {silence}, limite {cap}",
+      "declinedHeld": "O alerta já define Continuar a disparar durante",
+      "routineHeading": "Contados, não listados",
+      "routineAlerts": "{count} alerta | {count} alertas"
     },
     "dashboard": {
       "latestRunAgo": "Última execução {time}",
@@ -12054,6 +12093,11 @@
       "showingCappedUnread": "A mostrar {shown} resultados: a pesquisa parou em {count} registos.",
       "countsPending": "As contagens dos alertas a que tem acesso ainda não estão prontas. Atualize em breve.",
       "countsPendingBadge": "Pendente"
+    },
+    "noisePattern": {
+      "shortBlips": "Picos breves",
+      "recoveryHold": "Espera de recuperação",
+      "sustainedNoResponse": "Disparo prolongado, sem resposta"
     }
   },
   "alerts": {
@@ -13864,6 +13908,9 @@
       "stripIncomplete": "O último ponto pode estar incompleto",
       "stripIncompleteShort": "pode estar incompleto",
       "stripOpenData": "Ver dados",
+      "stripViewLogs": "Ver logs",
+      "stripViewTraces": "Ver traces",
+      "stripViewMetrics": "Ver métricas",
       "pointAriaLabel": "Leitura da anomalia",
       "pointRange": "{start} – {end}",
       "pointRangeUtc": "{start} – {end} UTC",
@@ -15698,7 +15745,7 @@
     "systemReadOnlyEdit": "Modelo pré-construído — a edição está desativada. Clone-o para fazer uma cópia modificável.",
     "systemReadOnlyDelete": "Modelo pré-construído — a eliminação está desativada. Clone-o para fazer uma cópia modificável.",
     "prebuiltBadge": "Pré-construído",
-    "prebuiltBadgeHint": "Gerido pelo sistema. Pode editar, mas a eliminação está desativada.",
+    "prebuiltBadgeHint": "Gerido pelo sistema. Não o pode editar nem eliminar. Clone-o para criar uma cópia modificável.",
     "customBadge": "Personalizado",
     "filterAll": "Todos",
     "filterPrebuilt": "Pré-construído",
@@ -18673,7 +18720,7 @@
       "pageEmpty": "A página {page} não tem resultados"
     },
     "assistantSet": {
-      "label": "Definido pelo assistente",
+      "label": "Definido pelo @:{'brand.autobot'}",
       "name": "{field} was set by @:{'brand.autobot'}",
       "field": {
         "query": "Consulta",
@@ -18701,7 +18748,7 @@
     "headerValue": "Valor do cabeçalho",
     "addHeader": "Adicionar cabeçalho",
     "skillContentRequired": "O conteúdo da competência é obrigatório",
-    "skillContentLong": "Esta competência é longa ({chars} caracteres). Todas as mensagens de chat de IA incluem a competência completa, o que torna cada mensagem mais lenta e dispendiosa.",
+    "skillContentLong": "Esta competência é longa ({chars} caracteres). Cada mensagem de chat de IA inclui toda a competência, o que torna cada mensagem mais lenta e dispendiosa.",
     "renameNeededHint": "Outro conjunto de ferramentas tem o mesmo nome depois de normalizado; elimine e recrie um deles",
     "chooseTools": "Escolher ferramentas",
     "reviewPresetUpdate": "Rever atualização da predefinição",
@@ -18753,18 +18800,18 @@
     "levelChatHint": "Ver cada chamada",
     "levelEverywhere": "Em todo o lado",
     "levelEverywhereHint": "+ Slack, incidentes",
-    "levelEverywhereTip": "Chat, Slack e análise automática de incidentes. Ninguém supervisiona cada chamada.",
-    "savedPatternFixed": "Nada marca este padrão como seguro fora do chat, por isso só pode ser executado no chat.",
-    "everywhereReadsOnly": "As ferramentas que fazem alterações só são executadas no chat, por isso não podem ser executadas no Slack nem na análise automática de incidentes.",
+    "levelEverywhereTip": "Chat, Slack e análise automática de incidentes. Ninguém acompanha cada chamada.",
+    "savedPatternFixed": "Nada marca este padrão como seguro fora do chat, pelo que só pode ser executado no chat.",
+    "everywhereReadsOnly": "As ferramentas que fazem alterações só são executadas no chat, pelo que não podem ser executadas no Slack nem na análise automática de incidentes.",
     "groupReads": "Ferramentas de consulta",
     "groupReadsHelp": "Apenas leem dados, nunca os alteram.",
     "groupChanges": "Ferramentas que fazem alterações",
-    "groupChangesHelp": "Podem criar, editar ou eliminar no serviço ligado; por isso, apenas no chat.",
+    "groupChangesHelp": "Podem criar, editar ou eliminar no serviço ligado, pelo que apenas no chat.",
     "groupSaved": "Ferramentas guardadas",
-    "groupSavedHelp": "Não foi possível contactar o servidor, por isso estas são as ferramentas guardadas da última vez. Desative uma para a impedir; permanece aqui para que a possa voltar a ativar.",
+    "groupSavedHelp": "Não foi possível contactar o servidor, pelo que estas são as ferramentas guardadas da última vez. Desative uma para a parar; permanece aqui para a poder voltar a ativar.",
     "groupOnOf": "{on} de {total} ativadas",
     "setAll": "Definir todas",
-    "cannotUndo": "Não é possível anular",
+    "cannotUndo": "Não pode ser anulado",
     "destructiveTitle": "Permitir \"{tool}\" no chat?",
     "destructiveBody": "@:{'brand.autobot'} can call it when you ask in chat. This cannot be undone.",
     "keepOff": "Manter desativada",
@@ -18772,7 +18819,7 @@
     "notOnServer": "Não está no servidor",
     "filterTools": "Pesquisar por nome ou pelo que faz",
     "noToolsMatch": "Nenhuma ferramenta corresponde. Limpe a pesquisa ou escolha outro filtro.",
-    "blockedEntry": "Bloqueado por uma entrada guardada. Ative-a para remover o bloqueio.",
+    "blockedEntry": "Bloqueada por uma entrada guardada. Ative-a para remover o bloqueio.",
     "blockedByEntry": "Bloqueado por uma entrada guardada nesta lista. Remova essa entrada para utilizar esta ferramenta.",
     "toolsUnknownError": "o servidor não respondeu",
     "listAllowed": "permitido",
@@ -18796,7 +18843,7 @@
     "clientSecretRequired": "O segredo de cliente é obrigatório com um ID de cliente",
     "scope": "Âmbito",
     "authorizationWithOauth": "Remova o cabeçalho Authorization; as credenciais de cliente definem-no",
-    "reenterSecretForUrl": "Introduza isto novamente: um URL para onde é enviado foi alterado",
+    "reenterSecretForUrl": "Introduza novamente: o URL para onde é enviado foi alterado.",
     "regionOnly": "Apenas nesta região",
     "regionOnlyHint": "Não copie este conjunto de ferramentas para outras regiões nem traga as alterações delas para aqui",
     "resync": "Ressincronizar definições de IA",
@@ -31192,15 +31239,15 @@
       "intro": "Veja o que eu faço, em cinco etapas.",
       "gotIt": "Percebi",
       "s1Title": "Eu encontro os seus serviços",
-      "s1": "Analiso os dados que já envia e encontro todos os serviços neles. Quando um novo aparece, começo a observá-lo no mesmo dia; não precisa de pedir.",
-      "s2Title": "Monitorizo-os",
-      "s2": "Aprendo como é o normal de cada serviço: os seus erros, lentidão e tráfego para cada hora do dia, com padrões semanais a ficarem mais precisos com o tempo. Até eu saber, uso verificações de segurança básicas.",
-      "s3Title": "Fico quieto a menos que seja real",
-      "s3": "A maioria dos momentos estranhos não são problemas. Aciono a sua equipa quando algo prejudica os clientes, envio uma mensagem que não acorda ninguém para problemas menores e guardo as coisas menores para o resumo de sexta-feira.",
-      "s4Title": "Explico cada acionamento",
-      "s4": "Cada mensagem diz o que avariou, desde quando, e a minha melhor interpretação do porquê, com o grau de certeza que tenho.",
-      "s5Title": "Corrijo o que permitiu",
-      "s5": "Só corrijo coisas que disse que eu posso. Uma correção que funciona rende um pouco de confiança, e uma que não ajuda conta contra mim. Se eu continuar a precisar da mesma correção, isso é um bug que eu reporto à sua equipa, não um hábito que automatizo."
+      "s1": "Analiso os dados que já envia e encontro neles os serviços. Um novo serviço aparece após a minha próxima verificação; não precisa de o adicionar.",
+      "s2Title": "Aprendo o que é normal",
+      "s2": "Aprendo quantos dados cada stream envia normalmente a partir de 14 dias do seu histórico. Até um stream ter esse histórico, indico que ainda estou a aprender e não o avalio.",
+      "s3Title": "Só chamo quando um stream para",
+      "s3": "Quando um stream deixa de enviar dados, abro um incidente e, se as chamadas estiverem ativas, chamo a equipa de piquete responsável pelo serviço. Quedas e subidas acentuadas aparecem como constatações e nunca geram chamadas. As coisas menores esperam pelo resumo diário.",
+      "s4Title": "Digo o que aconteceu",
+      "s4": "Cada incidente indica o que parou e desde quando. Com a análise de IA ativa, inclui também a melhor estimativa da causa.",
+      "s5Title": "É o utilizador que decide o que muda",
+      "s5": "Sugiro alertas para o que nada vigia e correções para alertas que não conseguem disparar. Nada muda até que reveja e aplique, e pode anular o que aplicou."
     },
     "outcome": {
       "active": "A acontecer agora",
@@ -35782,7 +35829,7 @@
       },
       "done": "Concluído",
       "empty": "No @:{'brand.autobot'} actions in this period.",
-      "emptyDescription": "Aumente o intervalo de tempo ou limpe os filtros para ver ações mais antigas.",
+      "emptyDescription": "Alargue o intervalo de tempo ou limpe os filtros para ver ações mais antigas.",
       "failed": "Falhou: {cause}",
       "failedPlain": "Falhou",
       "loadFailed": "Não foi possível carregar a atividade.",
@@ -36587,10 +36634,10 @@
         "title": "A sua função já não pode utilizar {product}. A sua mensagem não foi enviada."
       },
       "permission_denied_tool": {
-        "action": "Abrir permissões do assistente",
-        "actionAdmin": "Abrir permissões do assistente",
+        "action": "Abrir permissões do @:{'brand.autobot'}",
+        "actionAdmin": "Abrir permissões do @:{'brand.autobot'}",
         "actionMember": "Pedir a um administrador",
-        "body": "A política do assistente da sua organização bloqueia esta ação.",
+        "body": "A política do @:{'brand.autobot'} da sua organização bloqueia esta ação.",
         "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
       },
       "persistence_failed": {
@@ -36884,8 +36931,8 @@
         "scope": "Âmbito",
         "tool": "Ferramenta ou operação"
       },
-      "empty": "Nenhuma aprovação guardada",
-      "emptyDescription": "As ferramentas que aprova com \"Sempre para …\" no chat aparecem aqui. Eliminações, faturação, IAM e retenção pedem sempre autorização.",
+      "empty": "Sem aprovações guardadas",
+      "emptyDescription": "As ferramentas que aprovar com \"Sempre para …\" no chat aparecem aqui. Eliminações, faturação, IAM e retenção pedem sempre confirmação.",
       "loadFailed": "Não foi possível carregar as aprovações permanentes.",
       "openChat": "Abrir chat",
       "revoke": "Revogar",
@@ -37114,7 +37161,7 @@
       "revert": "Reverter",
       "revertAi": "Revert to the version from @:{'brand.autobot'}",
       "revertMine": "Reverter para a minha versão original",
-      "revertName": "Reverter a alteração do assistente",
+      "revertName": "Reverter a alteração do @:{'brand.autobot'}",
       "short": "IA",
       "shortName": "IA, {label}",
       "written": "Escrito por {product}"
@@ -37214,7 +37261,7 @@
         "changeLevel": "Alterar nível",
         "managePaidUsage": "Gerir utilização paga",
         "openIamRoles": "Abrir funções IAM",
-        "openSettings": "Abrir definições do assistente",
+        "openSettings": "Abrir definições do @:{'brand.autobot'}",
         "reloadChat": "Recarregar conversa",
         "sendAgain": "Enviar novamente",
         "signIn": "Iniciar sessão",
@@ -37653,7 +37700,7 @@
       "refresh": "Atualizar",
       "reload": "Recarregar",
       "resetWidth": "Repor largura",
-      "resizeHandle": "Redimensionar assistente",
+      "resizeHandle": "Redimensionar @:{'brand.autobot'}",
       "resizeHandleValue": "{width} rem",
       "sheetExpand": "Mostrar mais",
       "sheetPeek": "Mostrar menos",
@@ -38246,12 +38293,12 @@
     "openPage": "Abrir Memória de IA",
     "rev": "Revisão {rev}",
     "savedAt": "Guardado",
-    "orgDescription": "Todos nesta organização partilham estas notas. A IA lê-as em cada chat.",
-    "userDescription": "Só você vê estas notas. A IA lê-as em cada chat que iniciar.",
+    "orgDescription": "Todos nesta organização as partilham. A IA lê-as em cada chat.",
+    "userDescription": "Apenas você as vê. A IA lê-as em cada chat que iniciar.",
     "noOrgMemory": "Ainda não existe memória da organização.",
-    "editInSettings": "Editar nas Definições",
+    "editInSettings": "Editar nas definições",
     "userWritesShort": "A IA pode editar",
-    "userWritesHint": "A IA pode acrescentar o que aprende; vê todas as alterações no histórico.",
+    "userWritesHint": "A IA pode adicionar o que aprende; vê todas as alterações no histórico.",
     "pendingCount": "{count} pendentes",
     "agentWrites": "Escritas da IA",
     "inherit": "Herdar",

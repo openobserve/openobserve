@@ -10456,7 +10456,7 @@
     }
   },
   "panel": {
-    "dragToAxis": "Faire glisser vers un axe",
+    "dragToAxis": "Faites glisser vers un axe",
     "saveAndStay": "Enregistrer et continuer à modifier",
     "addPivotShort": "+P",
     "addBreakdownShort": "+B",
@@ -10931,7 +10931,7 @@
       "changedAt": "Modifié {time}",
       "investigate": "Analyser",
       "investigateName": "Analyser {row}",
-      "investigateFallback": "Les crédits de l'assistant sont épuisés. Analyser ouvre {target}",
+      "investigateFallback": "Les crédits de @:{'brand.autobot'} sont épuisés. Analyser ouvre {target}",
       "notSent": {
         "runCap": "Non envoyé : {n} conversations en cours",
         "generic": "Non envoyé"
@@ -10946,12 +10946,12 @@
       "firingCount": "×{count}",
       "sentence": {
         "service": {
-          "errors": "{service} : erreurs à {value}",
-          "latency": "{service} p99 à {ratio}× sa référence"
+          "errors": "{service} erreurs à {value}",
+          "latency": "{service} p99 {ratio}× sa référence"
         },
         "incident": "{title}",
         "anomaly": "{name} : {count} points anormaux",
-        "alert": "{name} en alerte"
+        "alert": "{name} déclenchée"
       }
     },
     "goTo": {
@@ -11728,7 +11728,24 @@
       "blipsWouldNotAlert": "Ne se déclencheraient pas avec le maintien suggéré",
       "checkInterval": "Intervalle de vérification",
       "holdNow": "Maintien actuel",
-      "holdSuggested": "Maintien suggéré"
+      "holdSuggested": "Maintien suggéré",
+      "longEpisodes": "Déclenchements plus longs, non supprimés",
+      "measuredClears": "Retours à la normale mesurés",
+      "undoneClears": "Retours à la normale annulés en deux vérifications",
+      "recoveryHoldNow": "Maintien de récupération actuel",
+      "recoveryHoldSuggested": "Maintien de récupération suggéré",
+      "firingShare": "Part du temps en déclenchement",
+      "span": "Période",
+      "firingsInSpan": "Déclenchements sur la période",
+      "episodesInSpan": "Épisodes sur la période",
+      "stretchStarted": "La séquence actuelle a commencé",
+      "longestEpisode": "Épisode le plus long",
+      "stillFiring": "Toujours en déclenchement",
+      "lastResponse": "Dernière réponse",
+      "orgResponses": "Réponses enregistrées dans l'organisation",
+      "noneRecorded": "Aucune enregistrée",
+      "atLeastDuration": "Au moins {duration}",
+      "stillFiringFor": "Oui, depuis au moins {duration}"
     },
     "errorClass": {
       "streamMissing": "Flux introuvable",
@@ -11777,7 +11794,10 @@
       "checkFieldNotFound": "Vérifiez les champs utilisés par la requête : les évaluations ont signalé l'un d'eux comme introuvable.",
       "checkQuerySyntax": "Vérifiez la requête de l'alerte : le moteur de recherche l'a rejetée car elle n'est pas valide. L'erreur n'indique pas quelle partie est incorrecte.",
       "reduceQueryTime": "La requête atteint sans cesse sa limite de temps. Chaque option la rend moins coûteuse, au prix d'une couverture moindre :",
-      "reduceQueryMemory": "La requête manque sans cesse de mémoire. Chaque option la rend moins coûteuse, au prix d'une couverture moindre :"
+      "reduceQueryMemory": "La requête manque sans cesse de mémoire. Chaque option la rend moins coûteuse, au prix d'une couverture moindre :",
+      "addPendingPeriod": "Définissez une période d'attente pour que la condition doive persister aussi longtemps avant que l'alerte se déclenche.",
+      "addRecoveryHold": "Définissez Maintenir le déclenchement pendant pour qu'un retour à la normale annulé par la vérification suivante ne mette pas fin au déclenchement.",
+      "reviewThreshold": "Vérifiez si le seuil repère encore une condition qui nécessite une réponse. Cette carte ne montre que des éléments factuels et ne suggère aucune valeur."
     },
     "resourceOption": {
       "window": "Fenêtre de requête plus courte",
@@ -11801,7 +11821,12 @@
       "failureMayPredateWindow": "Des échecs se produisaient déjà au début de cette fenêtre, le premier échec peut donc être antérieur.",
       "editTimingOnly": "La dernière modification est indiquée uniquement pour la chronologie ; ce n'est pas une cause confirmée.",
       "limitMayDiffer": "Ces évaluations se sont arrêtées avant la limite de temps de requête de ce nœud, une autre limite a donc pu s'appliquer ; les options restent utiles.",
-      "searchedWindow": "Recherche limitée à la période {window} ; des lignes correspondantes plus rares ne sont pas exclues."
+      "searchedWindow": "Recherche limitée à la période {window} ; des lignes correspondantes plus rares ne sont pas exclues.",
+      "attendedLowerBound": "Certaines réponses n'ont pas pu être rattachées à un groupe d'alertes ; le nombre de prises en charge est donc un minimum.",
+      "onScheduleEstimate": "Les durées sont comptées en vérifications selon la planification enregistrée de l'alerte ; une vérification manquée n'apparaît pas.",
+      "durationUpperBound": "{count} déclenchement court a été suspendu par le délai de {cooldown} de l'alerte ; la valeur suggérée suit donc ce délai et non la durée mesurée d'un déclenchement. | {count} déclenchements courts ont été suspendus par le délai de {cooldown} de l'alerte ; la valeur suggérée suit donc ce délai et non la durée mesurée d'un déclenchement.",
+      "recoveryReportedLater": "Avec le maintien, chaque retour à la normale est signalé jusqu'à {hold} plus tard.",
+      "firingTimeLowerBound": "Le temps de déclenchement additionne la durée minimale possible de chaque épisode ; la part est donc un minimum."
     },
     "qualityReason": {
       "scanTruncated": "les recherches plus larges ont expiré",
@@ -11809,7 +11834,9 @@
       "errorClassesTimedOut": "les types d'erreur n'ont pas été lus à temps",
       "errorClassesFailed": "les types d'erreur n'ont pas pu être lus",
       "evaluationTimesUnread": "les durées d'évaluation n'ont pas été lues",
-      "scheduleUnreadable": "la planification de l'alerte n'a pas pu être lue"
+      "scheduleUnreadable": "la planification de l'alerte n'a pas pu être lue",
+      "transitionsTruncated": "tous les changements d'état n'ont pas été lus",
+      "responsesTruncated": "toutes les réponses n'ont pas été lues"
     },
     "headroom": {
       "title": "Calibration des alertes",
@@ -11864,7 +11891,12 @@
       "enrichmentTimeout": "La lecture des preuves a expiré",
       "other": "Une autre raison",
       "healthySilence": "S'est exécutée correctement et ne s'est jamais déclenchée ; le silence n'est pas un problème en soi",
-      "definitionNotChecked": "Définition non vérifiée"
+      "definitionNotChecked": "Définition non vérifiée",
+      "insufficientShortEpisodes": "Trop peu de déclenchements courts pour suggérer une période d'attente",
+      "insufficientShortClearGaps": "Trop peu de retours à la normale courts pour suggérer un maintien de récupération",
+      "candidateNotAboveCurrent": "La suggestion n'est pas supérieure au réglage actuel ou ne supprime aucun déclenchement",
+      "silenceExceedsCap": "Le délai suspend chaque déclenchement au-delà de l'attente suggérée la plus longue ; aucun n'est donc considéré comme court",
+      "responseSignalUnusable": "Trop peu de réponses enregistrées dans l'organisation pour détecter une réponse manquante"
     },
     "notChecked": {
       "title": "Définition non vérifiée",
@@ -11987,7 +12019,14 @@
       "proposedActions": "Actions proposées",
       "qualityReasons": "Raison : {reasons} | Raisons : {reasons}",
       "openAlert": "Ouvrir l'alerte",
-      "advice": "Ce qu'il faut vérifier"
+      "advice": "Ce qu'il faut vérifier",
+      "declinedRequired": "{actual} sur {required} nécessaires",
+      "declinedNotRead": "Non lu ; {required} nécessaires",
+      "declinedCandidate": "Suggéré {candidate}, actuellement {current}",
+      "declinedCap": "Délai {silence}, limite {cap}",
+      "declinedHeld": "L'alerte définit déjà Maintenir le déclenchement pendant",
+      "routineHeading": "Comptées, non listées",
+      "routineAlerts": "{count} alerte | {count} alertes"
     },
     "dashboard": {
       "latestRunAgo": "Dernière exécution {time}",
@@ -12054,6 +12093,11 @@
       "showingCappedUnread": "Affichage de {shown} constats : la recherche s'est arrêtée à {count} enregistrements.",
       "countsPending": "Les décomptes des alertes auxquelles vous avez accès ne sont pas encore prêts. Actualisez dans un instant.",
       "countsPendingBadge": "En attente"
+    },
+    "noisePattern": {
+      "shortBlips": "Pics brefs",
+      "recoveryHold": "Maintien de récupération",
+      "sustainedNoResponse": "Déclenchement prolongé, sans réponse"
     }
   },
   "alerts": {
@@ -13864,6 +13908,9 @@
       "stripIncomplete": "Le dernier point peut être incomplet",
       "stripIncompleteShort": "peut être incomplet",
       "stripOpenData": "Voir les données",
+      "stripViewLogs": "Voir les logs",
+      "stripViewTraces": "Voir les traces",
+      "stripViewMetrics": "Voir les métriques",
       "pointAriaLabel": "Valeur de l'anomalie",
       "pointRange": "{start} – {end}",
       "pointRangeUtc": "{start} – {end} UTC",
@@ -14652,7 +14699,7 @@
         "noSyntheticsFolderAccess": "Vous n'avez pas accès aux dossiers de vérifications synthétiques.",
         "tags": "Étiquettes",
         "tagPlaceholder": "clé:valeur",
-        "alertTagsHint": "Chaque étiquette doit être présente sur l'alerte.",
+        "alertTagsHint": "Chaque tag doit être présent sur l'alerte.",
         "tagsHint": "Chaque étiquette doit être présente sur la vérification.",
         "removeBlock": "Retirer ce bloc",
         "specificItems": "Éléments spécifiques",
@@ -17732,7 +17779,7 @@
       "actionUnavailable": "Pas encore disponible en mode SQL",
       "drillDownDisabled": "L'exploration détaillée n'est pas disponible en mode SQL",
       "putConditionInWhere": "En mode SQL, placez la condition dans votre clause WHERE",
-      "oneStatement": "Une seule instruction peut être exécutée. Supprimez le texte après le point-virgule.",
+      "oneStatement": "Une seule instruction peut s'exécuter. Supprimez le texte après le point-virgule.",
       "rowsCount": "{count} ligne | {count} lignes",
       "histogramLossWarning": "Cette forme de requête peut perdre des spans entre les partitions temporelles",
       "openInSpans": "Ouvrir dans la vue Spans",
@@ -18673,7 +18720,7 @@
       "pageEmpty": "La page {page} n'a aucun résultat"
     },
     "assistantSet": {
-      "label": "Défini par l'assistant",
+      "label": "Défini par @:{'brand.autobot'}",
       "name": "{field} was set by @:{'brand.autobot'}",
       "field": {
         "query": "Requête",
@@ -18691,7 +18738,7 @@
     "kind": "Type",
     "kindRequired": "Le type est obligatoire",
     "chooseTypeTitle": "Choisir le type",
-    "selectType": "Type d'ensemble d'outils",
+    "selectType": "Type de jeu d'outils",
     "configureStepTitle": "Configuration",
     "mcpUrl": "URL du point de terminaison",
     "mcpUrlRequired": "L'URL du point de terminaison est requise",
@@ -18701,7 +18748,7 @@
     "headerValue": "Valeur de l'en-tête",
     "addHeader": "Ajouter un en-tête",
     "skillContentRequired": "Le contenu de la compétence est requis",
-    "skillContentLong": "Cette compétence est longue ({chars} caractères). Chaque message de chat IA inclut l'intégralité de la compétence, ce qui rend chaque message plus lent et plus coûteux.",
+    "skillContentLong": "Cette compétence est longue ({chars} caractères). Chaque message du chat IA inclut toute la compétence, ce qui rend chaque message plus lent et plus coûteux.",
     "renameNeededHint": "Un autre ensemble d'outils porte le même nom après normalisation ; supprimez et recréez l'un des deux",
     "chooseTools": "Choisir les outils",
     "reviewPresetUpdate": "Vérifier la mise à jour du préréglage",
@@ -18745,7 +18792,7 @@
     "viewAll": "Tous",
     "viewOn": "Activés",
     "viewOff": "Désactivés",
-    "viewChanges": "Apportent des modifications",
+    "viewChanges": "Effectuer des modifications",
     "colTool": "Outil",
     "levelOff": "Ne pas utiliser",
     "levelOffHint": "Jamais appelé",
@@ -18754,23 +18801,23 @@
     "levelEverywhere": "Partout",
     "levelEverywhereHint": "+ Slack, incidents",
     "levelEverywhereTip": "Chat, Slack et analyse automatique des incidents. Personne ne surveille chaque appel.",
-    "savedPatternFixed": "Rien n'indique que ce motif est sûr en dehors du chat, il ne peut donc s'exécuter que dans le chat.",
-    "everywhereReadsOnly": "Les outils qui modifient les choses s'exécutent uniquement dans le chat ; ils ne peuvent donc pas s'exécuter dans Slack ni dans l'analyse automatique des incidents.",
+    "savedPatternFixed": "Rien ne marque ce motif comme sûr en dehors du chat, il ne peut donc s'exécuter que dans le chat.",
+    "everywhereReadsOnly": "Les outils de modification ne s'exécutent que dans le chat ; ils ne peuvent donc pas s'exécuter dans Slack ni dans l'analyse automatique des incidents.",
     "groupReads": "Outils de consultation",
-    "groupReadsHelp": "Consultent uniquement les données, ne les modifient jamais.",
-    "groupChanges": "Outils qui modifient les choses",
-    "groupChangesHelp": "Peuvent créer, modifier ou supprimer dans le service connecté, donc chat uniquement.",
+    "groupReadsHelp": "Lecture seule des données, sans jamais les modifier.",
+    "groupChanges": "Outils de modification",
+    "groupChangesHelp": "Peuvent créer, modifier ou supprimer dans le service connecté, donc uniquement dans le chat.",
     "groupSaved": "Outils enregistrés",
-    "groupSavedHelp": "Impossible de joindre le serveur ; voici donc les outils enregistrés la dernière fois. Désactivez-en un pour l'arrêter ; il reste ici pour que vous puissiez le réactiver.",
+    "groupSavedHelp": "Impossible de joindre le serveur ; voici les outils enregistrés la dernière fois. Désactivez-en un pour l'arrêter ; il reste ici pour que vous puissiez le réactiver.",
     "groupOnOf": "{on} sur {total} activés",
-    "setAll": "Tout définir",
-    "cannotUndo": "Action irréversible",
+    "setAll": "Tout configurer",
+    "cannotUndo": "Impossible d'annuler",
     "destructiveTitle": "Autoriser « {tool} » dans le chat ?",
     "destructiveBody": "@:{'brand.autobot'} can call it when you ask in chat. This cannot be undone.",
     "keepOff": "Laisser désactivé",
     "allowInChat": "Autoriser dans le chat",
     "notOnServer": "Absent du serveur",
-    "filterTools": "Rechercher par nom ou par fonction",
+    "filterTools": "Rechercher par nom ou par ce qu'il fait",
     "noToolsMatch": "Aucun outil ne correspond. Effacez la recherche ou choisissez un autre filtre.",
     "blockedEntry": "Bloqué par une entrée enregistrée. Activez-le pour supprimer le blocage.",
     "blockedByEntry": "Bloqué par une entrée enregistrée dans cette liste. Supprimez cette entrée pour utiliser cet outil.",
@@ -18796,7 +18843,7 @@
     "clientSecretRequired": "Le secret client est obligatoire avec un ID client",
     "scope": "Portée",
     "authorizationWithOauth": "Supprimez l'en-tête Authorization ; les identifiants client le définissent",
-    "reenterSecretForUrl": "Saisissez-le à nouveau : une URL vers laquelle il est envoyé a changé",
+    "reenterSecretForUrl": "Saisissez-le à nouveau : une URL à laquelle il est envoyé a changé",
     "regionOnly": "Cette région uniquement",
     "regionOnlyHint": "Ne copiez pas cet ensemble d'outils vers d'autres régions et n'y appliquez pas leurs modifications",
     "resync": "Resynchroniser les réglages IA",
@@ -19106,13 +19153,13 @@
     "panelTimeSeriesForWithType": "Séries chronologiques pour {stream} ({type})",
     "logsPanelTitle": "Logs - {stream}",
     "logsPanelDescription": "Logs corrélés pour le service {service}",
-    "noDataInScope": "Aucune donnée dans cette portée",
-    "noDataInScopeReason": "Aucune ligne ne correspond à ces filtres dans cette plage de temps.",
-    "droppedCount": "+{count} ignoré | +{count} ignorés",
+    "noDataInScope": "Aucune donnée dans ce périmètre",
+    "noDataInScopeReason": "Aucune ligne ne correspond à ces filtres dans cette plage horaire.",
+    "droppedCount": "+{count} écarté | +{count} écartés",
     "droppedTitle": "Non utilisés comme filtres",
     "droppedNoRows": "Aucune ligne avec {value}",
     "droppedNoField": "Champ absent de ces flux",
-    "allNoDataTitle": "Aucune métrique n'a de données dans cette portée",
+    "allNoDataTitle": "Aucune métrique ne contient de données dans ce périmètre",
     "allNoDataScope": "{scope}, {window}",
     "allNoDataAction": "Afficher les métriques sans données"
   },
@@ -24543,7 +24590,7 @@
       "fleetOverview": "Pipelines de flotte",
       "securityRecord": "Sécurité — enregistrement ouvert",
       "assistant": "@:{'brand.autobot'}",
-      "assistantComposer": "Composeur {product}",
+      "assistantComposer": "Zone de rédaction {product}",
       "queryEditor": "Éditeur de requêtes"
     },
     "actions": {
@@ -24788,12 +24835,12 @@
     },
     "file": {
       "removeNamed": "Supprimer {name}",
-      "attachPrompt": "Déposez un fichier pour le joindre, ou {browse}",
-      "attachPromptMultiple": "Déposez des fichiers pour les joindre, ou {browse}",
+      "attachPrompt": "Déposez un fichier à joindre, ou {browse}",
+      "attachPromptMultiple": "Déposez des fichiers à joindre, ou {browse}",
       "browseLink": "parcourir",
-      "supports": "Fichier pris en charge {types}",
-      "dropFileToAttach": "Déposez le fichier pour le joindre",
-      "dropFilesToAttach": "Déposez les fichiers pour les joindre",
+      "supports": "Fichiers pris en charge : {types}",
+      "dropFileToAttach": "Déposez le fichier à joindre",
+      "dropFilesToAttach": "Déposez les fichiers à joindre",
       "typeRejected": "Seuls les fichiers {allowed} sont acceptés",
       "sizeRejected": "{size} dépasse la limite de {max}",
       "countRejected": "Seulement {count} fichier à la fois | Seulement {count} fichiers à la fois",
@@ -35782,7 +35829,7 @@
       },
       "done": "Terminé",
       "empty": "No @:{'brand.autobot'} actions in this period.",
-      "emptyDescription": "Élargissez la plage de temps ou effacez les filtres pour voir les actions plus anciennes.",
+      "emptyDescription": "Élargissez la plage temporelle ou effacez les filtres pour voir les actions plus anciennes.",
       "failed": "Échec : {cause}",
       "failedPlain": "Échec",
       "loadFailed": "L'activité n'a pas pu être chargée.",
@@ -36587,10 +36634,10 @@
         "title": "Votre rôle ne peut plus utiliser {product}. Votre message n'a pas été envoyé."
       },
       "permission_denied_tool": {
-        "action": "Ouvrir les autorisations de l'assistant",
-        "actionAdmin": "Ouvrir les autorisations de l'assistant",
+        "action": "Ouvrir les autorisations @:{'brand.autobot'}",
+        "actionAdmin": "Ouvrir les autorisations @:{'brand.autobot'}",
         "actionMember": "Demandez à un administrateur",
-        "body": "La politique de l'assistant de votre organisation le bloque.",
+        "body": "La politique @:{'brand.autobot'} de votre organisation le bloque.",
         "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
       },
       "persistence_failed": {
@@ -36885,7 +36932,7 @@
         "tool": "Outil ou opération"
       },
       "empty": "Aucune approbation enregistrée",
-      "emptyDescription": "Les outils que vous approuvez avec « Toujours pour … » dans le chat apparaissent ici. Les suppressions, la facturation, IAM et la rétention demandent toujours confirmation.",
+      "emptyDescription": "Les outils que vous approuvez avec « Always for … » dans le chat apparaissent ici. Les suppressions, la facturation, IAM et la rétention demandent toujours confirmation.",
       "loadFailed": "Impossible de charger les autorisations permanentes.",
       "openChat": "Ouvrir le chat",
       "revoke": "Révoquer",
@@ -37114,7 +37161,7 @@
       "revert": "Rétablir",
       "revertAi": "Revert to the version from @:{'brand.autobot'}",
       "revertMine": "Rétablir ma version originale",
-      "revertName": "Rétablir la modification de l'assistant",
+      "revertName": "Rétablir la modification de @:{'brand.autobot'}",
       "short": "IA",
       "shortName": "IA, {label}",
       "written": "Rédigé par {product}"
@@ -37214,7 +37261,7 @@
         "changeLevel": "Changer de niveau",
         "managePaidUsage": "Gérer l'usage payant",
         "openIamRoles": "Ouvrir les rôles IAM",
-        "openSettings": "Ouvrir les réglages de l'assistant",
+        "openSettings": "Ouvrir les réglages @:{'brand.autobot'}",
         "reloadChat": "Recharger la conversation",
         "sendAgain": "Renvoyer",
         "signIn": "Se connecter",
@@ -37418,7 +37465,7 @@
         "activity": "Activité",
         "data": "Données",
         "history": "Historique",
-        "memory": "Mémoire IA",
+        "memory": "Mémoire de l'IA",
         "permissions": "Autorisations",
         "status": "Statut",
         "toolsets": "Ensembles d'outils",
@@ -37653,7 +37700,7 @@
       "refresh": "Actualiser",
       "reload": "Recharger",
       "resetWidth": "Réinitialiser la largeur",
-      "resizeHandle": "Redimensionner l'assistant",
+      "resizeHandle": "Redimensionner @:{'brand.autobot'}",
       "resizeHandleValue": "{width} rem",
       "sheetExpand": "Afficher plus",
       "sheetPeek": "Afficher moins",

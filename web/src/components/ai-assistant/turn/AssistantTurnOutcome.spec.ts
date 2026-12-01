@@ -522,7 +522,7 @@ describe("AssistantTurnOutcome", () => {
       [
         "permission_denied_tool",
         "/settings/assistant/permissions?org_identifier=acme",
-        "Open assistant permissions",
+        `Open ${brandLocale.brand.autobot} permissions`,
       ],
     ] as const;
     for (const [code, href, text] of cases) {
