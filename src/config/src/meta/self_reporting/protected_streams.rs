@@ -13,13 +13,14 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Internal streams whose rows only one in-process reader may search.
+//! Read restrictions for internal streams.
 
 use super::ai_chat::AI_CHAT_EVENTS_STREAM;
 use crate::meta::{
-    alerts::alert_calibration::DIGEST_STREAM,
+    alerts::{alert_calibration::DIGEST_STREAM, incidents::INCIDENT_EVENTS_STREAM},
     autoresolve::AUTORESOLVE_RUNS_STREAM,
     sql::{TableReferenceExt, resolve_stream_names_with_type},
+    stream::StreamType,
 };
 
 tokio::task_local! {
@@ -64,6 +65,10 @@ pub fn is_read_protected_stream(stream_name: &str) -> bool {
     ProtectedReader::of(stream_name).is_some()
 }
 
+pub fn is_admin_read_stream(stream_type: StreamType, name: &str) -> bool {
+    stream_type == StreamType::Logs && name == INCIDENT_EVENTS_STREAM
+}
+
 /// The first of `names` that `reader` may not search, with the reader that owns it.
 pub fn refused_stream<'a>(
     names: impl IntoIterator<Item = &'a str>,
@@ -88,6 +93,19 @@ pub fn sql_reads_digest(sql: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_incident_event_logs_require_an_admin() {
+        for stream_type in crate::meta::stream::ALL_STREAM_TYPES {
+            assert_eq!(
+                is_admin_read_stream(stream_type, INCIDENT_EVENTS_STREAM),
+                stream_type == StreamType::Logs
+            );
+        }
+        for name in ["default", DIGEST_STREAM, "_o2_incident_events_archive"] {
+            assert!(!is_admin_read_stream(StreamType::Logs, name));
+        }
+    }
 
     #[test]
     fn each_stream_has_exactly_one_reader() {

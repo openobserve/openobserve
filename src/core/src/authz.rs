@@ -33,11 +33,10 @@ use std::sync::RwLock;
 use axum::response::Response;
 #[cfg(feature = "enterprise")]
 use common::meta::http::HttpResponse as MetaHttpResponse;
-use config::meta::user::UserRole;
 #[cfg(any(feature = "enterprise", test))]
+use config::meta::service_streams::{RelatedStreams, ServiceStreams, StreamInfo};
 use config::meta::{
-    service_streams::{RelatedStreams, ServiceStreams, StreamInfo},
-    stream::StreamType,
+    self_reporting::protected_streams::is_admin_read_stream, stream::StreamType, user::UserRole,
 };
 use datafusion::common::TableReference;
 #[cfg(feature = "enterprise")]
@@ -668,6 +667,9 @@ impl StreamAccessChecker for FakeStreamChecker {
     }
 
     async fn can_read_stream(&self, user_id: &str, stream: &TypedStream) -> bool {
+        if is_admin_read_stream(stream.stream_type, &stream.name) {
+            return false;
+        }
         self.count(user_id, |calls| calls.streams += 1);
         tokio::task::yield_now().await;
         let failed_once = self.user(user_id, |user| {
@@ -985,6 +987,9 @@ impl StreamAccessChecker for OpenFgaStreamChecker {
     async fn can_read_stream(&self, user_id: &str, stream: &TypedStream) -> bool {
         use o2_openfga::meta::mapping::OFGA_MODELS;
 
+        if is_admin_read_stream(stream.stream_type, &stream.name) {
+            return false;
+        }
         // a non-member of the stream's org is denied there, as the search path does
         let Some(user) = crate::users::get_user(Some(&stream.org_id), user_id).await else {
             return false;
@@ -1279,6 +1284,18 @@ impl StreamReadMemo {
         stream_type: StreamType,
         name: &str,
     ) -> StreamReadAnswer {
+        if is_admin_read_stream(stream_type, name) {
+            let cell = shared_cell(&self.streams, (stream_type, name.to_string()));
+            return *cell
+                .get_or_init(|| async {
+                    StreamReadAnswer {
+                        allowed: checker.is_root(user_id).await
+                            || checker.is_root_or_admin(org_id, user_id).await,
+                        ..Default::default()
+                    }
+                })
+                .await;
+        }
         let unrestricted = *self
             .unrestricted
             .get_or_init(|| async {
@@ -1342,6 +1359,9 @@ impl StreamReadMemo {
 
     /// The answer [`Self::read`] already holds for the stream, without sending a call.
     pub(crate) fn held(&self, stream_type: StreamType, name: &str) -> Option<StreamReadAnswer> {
+        if is_admin_read_stream(stream_type, name) {
+            return held_cell(&self.streams, &(stream_type, name.to_string()));
+        }
         if *self.unrestricted.get()? {
             return Some(StreamReadAnswer {
                 allowed: true,
@@ -1405,6 +1425,15 @@ impl StreamReadAnswer {
 #[cfg(any(feature = "enterprise", test))]
 type SharedAnswers<K, V> = std::sync::Mutex<HashMap<K, Arc<tokio::sync::OnceCell<V>>>>;
 
+pub async fn admin_read_refused(
+    org_id: &str,
+    user_id: &str,
+    stream_type: StreamType,
+    name: &str,
+) -> bool {
+    is_admin_read_stream(stream_type, name) && !crate::users::is_org_admin(org_id, user_id).await
+}
+
 /// Checks stream permissions, returning `Some(forbidden response)` when the
 /// user is not permitted and `None` when access is allowed.
 #[cfg(feature = "enterprise")]
@@ -1417,6 +1446,9 @@ pub async fn check_stream_permissions(
 ) -> Option<Response> {
     if is_root_user(user_id) {
         return None;
+    }
+    if admin_read_refused(org_id, user_id, *stream_type, stream_name).await {
+        return Some(MetaHttpResponse::forbidden("Unauthorized Access"));
     }
 
     use o2_openfga::{config::get_config, meta::mapping::OFGA_MODELS};
@@ -1708,7 +1740,7 @@ pub async fn authorize_with(
     user_id: &str,
     sources: &[QuerySource],
 ) -> Result<(), StreamAccessDenied> {
-    if !checker.enforces_rbac().await || checker.is_root(user_id).await {
+    if checker.is_root(user_id).await {
         return Ok(());
     }
     authorize_resolved_for_non_root(checker, user_id, &resolve_query_sources(sources)).await
@@ -1720,7 +1752,7 @@ pub async fn authorize_resolved(
     user_id: &str,
     resolved: &ResolvedSources,
 ) -> Result<(), StreamAccessDenied> {
-    if !checker.enforces_rbac().await || checker.is_root(user_id).await {
+    if checker.is_root(user_id).await {
         return Ok(());
     }
     authorize_resolved_for_non_root(checker, user_id, resolved).await
@@ -2233,7 +2265,7 @@ fn org_wide_shortcut_covers(stream_type: StreamType, name: &str) -> bool {
             | StreamType::Profiles
             | StreamType::Index
             | StreamType::Metadata
-    ) && list::org_wide_grant_covers(name)
+    ) && list::org_wide_grant_covers(stream_type, name)
 }
 
 #[cfg(any(feature = "enterprise", test))]
@@ -2253,6 +2285,22 @@ async fn authorize_resolved_for_non_root(
     resolved: &ResolvedSources,
 ) -> Result<(), StreamAccessDenied> {
     use futures::{StreamExt, stream};
+
+    if !checker.enforces_rbac().await {
+        let mut denials = Vec::new();
+        for stream in &resolved.streams {
+            if is_admin_read_stream(stream.stream_type, &stream.name)
+                && !checker.is_root_or_admin(&stream.org_id, user_id).await
+            {
+                denials.push(Denial::Stream(stream.clone()));
+            }
+        }
+        return if denials.is_empty() {
+            Ok(())
+        } else {
+            Err(StreamAccessDenied { denials })
+        };
+    }
 
     let orgs = source_orgs(resolved);
     // Futures are collected first: a lazy closure stream breaks the callers' Send proof
@@ -2473,6 +2521,8 @@ mod tests {
         collections::HashSet,
         sync::atomic::{AtomicUsize, Ordering},
     };
+
+    use config::meta::alerts::incidents::INCIDENT_EVENTS_STREAM;
 
     use super::{list::MAX_COVERED_ID_LEN, *};
 
@@ -2887,6 +2937,128 @@ mod tests {
                 .await
                 .is_ok()
         );
+    }
+
+    #[tokio::test]
+    async fn admin_read_refusal_requires_root_or_membership_as_admin() {
+        use common::infra::config::{ORG_USERS, USERS};
+        use config::{DEFAULT_ORG, meta::user::DBUser};
+        use infra::table::{org_users::OrgUserRecord, users::UserRecord};
+
+        let org = "incident-events-admin-read";
+        for (email, member_org, role, refused) in [
+            ("events-admin@example.com", org, UserRole::Admin, false),
+            (
+                "events-root@example.com",
+                DEFAULT_ORG,
+                UserRole::Root,
+                false,
+            ),
+            ("events-viewer@example.com", org, UserRole::Viewer, true),
+            ("events-editor@example.com", org, UserRole::Editor, true),
+        ] {
+            let key = format!("{member_org}/{email}");
+            USERS.insert(
+                email.to_string(),
+                UserRecord::from(&DBUser {
+                    email: email.to_string(),
+                    first_name: String::new(),
+                    last_name: String::new(),
+                    password: String::new(),
+                    salt: String::new(),
+                    organizations: Vec::new(),
+                    is_external: false,
+                    password_ext: None,
+                }),
+            );
+            ORG_USERS.insert(
+                key.clone(),
+                OrgUserRecord::new(member_org, email, role, "", None),
+            );
+            let actual =
+                admin_read_refused(org, email, StreamType::Logs, INCIDENT_EVENTS_STREAM).await;
+            ORG_USERS.remove(&key);
+            USERS.remove(email);
+            assert_eq!(actual, refused, "{email}");
+        }
+        assert!(
+            admin_read_refused(
+                org,
+                "events-nonmember@example.com",
+                StreamType::Logs,
+                INCIDENT_EVENTS_STREAM,
+            )
+            .await
+        );
+    }
+
+    #[tokio::test]
+    async fn a_wide_grant_cannot_admit_incident_events() {
+        let checker = FakeStreamChecker::default();
+        let sources = [stream("o1", StreamType::Logs, INCIDENT_EVENTS_STREAM)];
+        checker.grant_admin("o1", "admin");
+        checker.grant_read_every_stream("viewer", "o1");
+        assert!(authorize_with(&checker, "admin", &sources).await.is_ok());
+        let denied = authorize_with(&checker, "viewer", &sources)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            denied.denials,
+            vec![Denial::Stream(TypedStream {
+                org_id: "o1".to_string(),
+                stream_type: StreamType::Logs,
+                name: INCIDENT_EVENTS_STREAM.to_string(),
+            })]
+        );
+    }
+
+    #[tokio::test]
+    async fn incident_events_still_require_admin_when_rbac_is_off() {
+        let checker = FakeChecker {
+            rbac_off: true,
+            ..FakeChecker::default().admin("admin", "o1")
+        };
+        let sources = [stream("o1", StreamType::Logs, INCIDENT_EVENTS_STREAM)];
+        assert!(authorize_with(&checker, "admin", &sources).await.is_ok());
+        assert!(authorize_with(&checker, "viewer", &sources).await.is_err());
+    }
+
+    #[test]
+    fn incident_events_are_excluded_from_the_org_wide_shortcut() {
+        assert!(!org_wide_shortcut_covers(
+            StreamType::Logs,
+            INCIDENT_EVENTS_STREAM,
+        ));
+        assert!(org_wide_shortcut_covers(StreamType::Logs, "app"));
+    }
+
+    #[tokio::test]
+    async fn readable_streams_exclude_incident_events_from_wide_grants() {
+        let checker = FakeStreamChecker::default();
+        checker.grant_read_all("legacy-viewer", "o1", StreamType::Logs);
+        checker.grant_read_all("batch-viewer", "o1", StreamType::Logs);
+        checker.set_list_mode("batch-viewer", list::ListMode::On);
+        checker.set_small_request_objects("batch-viewer", 0);
+
+        let ordinary = HashSet::from([
+            (StreamType::Logs, "app".to_string()),
+            (StreamType::Logs, "system".to_string()),
+        ]);
+        let mut wanted = ordinary.clone();
+        wanted.insert((StreamType::Logs, INCIDENT_EVENTS_STREAM.to_string()));
+        for user in ["legacy-viewer", "batch-viewer"] {
+            let readable = readable_streams(
+                &checker,
+                SITE,
+                user,
+                "o1",
+                wanted.clone(),
+                &list::Scope::every(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(readable.as_ref(), Some(&ordinary), "{user}");
+        }
     }
 
     #[test]

@@ -42,6 +42,8 @@ use hashbrown::HashMap;
 use infra::errors;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
+#[cfg(not(feature = "enterprise"))]
+use openobserve_core::authz::admin_read_refused;
 use search_service::{
     self as SearchService, query_range::get_settings_max_query_range,
     streaming::process_search_stream_request_multi,
@@ -287,7 +289,15 @@ pub async fn search_multi(
             return MetaHttpResponse::bad_request(e);
         }
         // Each query runs inside the loop below, so a later refusal would follow earlier results.
-        if let Some(res) = super::digest_query_refusal(&req.query.sql, stream_type, &trace_id) {
+        if let Some(res) = super::restricted_query_refusal(
+            &req.query.sql,
+            &org_id,
+            user_id,
+            stream_type,
+            &trace_id,
+        )
+        .await
+        {
             return res;
         }
     }
@@ -774,7 +784,9 @@ pub async fn _search_partition_multi(
 
     #[cfg(not(feature = "enterprise"))]
     for sql in &req.sql {
-        if let Some(res) = super::digest_query_refusal(sql, stream_type, &trace_id) {
+        if let Some(res) =
+            super::restricted_query_refusal(sql, &org_id, user_id, stream_type, &trace_id).await
+        {
             return res;
         }
     }
@@ -960,6 +972,10 @@ pub async fn around_multi(
     let mut resolved_streams = Vec::with_capacity(stream_names.len());
     for (stream_name, sql) in stream_names.iter().zip(&around_sqls) {
         let stream_name = super::around::resolve_around_stream(stream_name, Some(sql), &query);
+        #[cfg(not(feature = "enterprise"))]
+        if admin_read_refused(&org_id, &user_email.user_id, stream_type, &stream_name).await {
+            return MetaHttpResponse::forbidden("Unauthorized Access");
+        }
         #[cfg(feature = "enterprise")]
         if let Some(res) = crate::search::utils::check_stream_permissions(
             &stream_name,
@@ -1469,7 +1485,15 @@ pub async fn search_multi_stream(
         }
 
         #[cfg(not(feature = "enterprise"))]
-        if let Some(res) = super::digest_query_refusal(&req.query.sql, stream_type, &trace_id) {
+        if let Some(res) = super::restricted_query_refusal(
+            &req.query.sql,
+            &org_id,
+            &user_id,
+            stream_type,
+            &trace_id,
+        )
+        .await
+        {
             return res;
         }
 

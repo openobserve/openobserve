@@ -432,7 +432,15 @@ pub async fn search_http2_stream(
     let permission_resource_type = stream_resource_type(req.search_type, extract_patterns);
 
     #[cfg(not(feature = "enterprise"))]
-    if let Some(res) = crate::search::digest_query_refusal(&req.query.sql, stream_type, &trace_id) {
+    if let Some(res) = crate::search::restricted_query_refusal(
+        &req.query.sql,
+        &org_id,
+        &user_id,
+        stream_type,
+        &trace_id,
+    )
+    .await
+    {
         return res;
     }
 
@@ -852,7 +860,15 @@ pub async fn values_http2_stream(
     let stream_names = vec![values_req.stream_name.clone()];
 
     // The generated SQL embeds the caller's WHERE, so a subquery can name the digest too.
-    if let Some(res) = crate::search::digest_query_refusal(&req.query.sql, stream_type, &trace_id) {
+    if let Some(res) = crate::search::restricted_query_refusal(
+        &req.query.sql,
+        &org_id,
+        &user_id,
+        stream_type,
+        &trace_id,
+    )
+    .await
+    {
         #[cfg(feature = "enterprise")]
         report_to_audit(
             user_id,
