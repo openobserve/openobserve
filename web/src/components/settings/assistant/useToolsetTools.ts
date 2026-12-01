@@ -25,7 +25,12 @@ import {
 import { authPayload, authReady } from "@/components/ai_toolsets/toolsetAuth";
 import aiToolsetsService from "@/services/ai_toolsets";
 
-import { SECRET_MASK, type SecretRow, type ToolsetFormValues } from "./AssistantToolsetForm.schema";
+import {
+  SECRET_MASK,
+  withExtraParams,
+  type SecretRow,
+  type ToolsetFormValues,
+} from "./AssistantToolsetForm.schema";
 
 type Mcp = ToolsetFormValues["mcp"];
 
@@ -34,17 +39,23 @@ export type DiscoveryStatus = "idle" | "loading" | "ok" | "failed";
 /** A row's value as a discovery sends it: a kept secret goes as the mask, merged by id. */
 const sentValue = (row: SecretRow) => (row.state === "unchanged" ? SECRET_MASK : (row.value ?? ""));
 
-function headerMap(mcp: Mcp): Record<string, string> {
+function rowMap(rows: SecretRow[]): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const row of mcp.headers) {
+  for (const row of rows) {
     const key = row.key.trim();
     if (key) out[key] = sentValue(row);
   }
   return out;
 }
 
+const headerMap = (mcp: Mcp) => rowMap(mcp.headers);
+
 function authOf(mcp: Mcp) {
-  return authPayload({ ...mcp.auth, client_secret: sentValue(mcp.auth.secret) });
+  return authPayload({
+    ...mcp.auth,
+    client_secret: sentValue(mcp.auth.secret),
+    extra: withExtraParams(mcp.auth.extra, rowMap(mcp.auth.params)),
+  });
 }
 
 /** Every row, half-typed ones included, so typing anywhere voids a result in flight. */
@@ -63,7 +74,7 @@ export function readyToDiscover(mcp: Mcp): boolean {
   return (
     !!mcp.url.trim() &&
     authReady({ ...mcp.auth, client_secret: secret }) &&
-    mcp.headers.every((row) => !row.key.trim() === !sentValue(row))
+    [...mcp.headers, ...mcp.auth.params].every((row) => !row.key.trim() === !sentValue(row))
   );
 }
 
