@@ -334,6 +334,7 @@ pub(crate) async fn fail_run_with_error(
     let ended = update_run_owing(org_id, run_id, patch).await?;
     if ended.is_some() {
         count_run_end(org_id, trigger, RunState::Failed, &code);
+        super::incidents::housekeeping::ai_retry::arm_refusal(org_id, run_id, trigger, &code).await;
     }
     Ok(ended)
 }

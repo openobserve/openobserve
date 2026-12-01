@@ -27,6 +27,9 @@ pub use calibration::{LastRun, last_run};
 
 // The main function that creates and runs the scheduler
 pub async fn run() -> Result<(), anyhow::Error> {
+    if let Err(error) = start_incident_housekeeping().await {
+        log::error!("[INCIDENT HOUSEKEEPING] Scheduler startup: {error:#}");
+    }
     worker::Scheduler::new(scheduler_config()).run().await
 }
 
@@ -36,6 +39,16 @@ pub async fn run_region_local() -> Result<(), anyhow::Error> {
         Some(scheduler) => scheduler.run().await,
         None => Ok(()),
     }
+}
+
+async fn start_incident_housekeeping() -> anyhow::Result<()> {
+    if !common::meta::incidents_v2::incidents_v2_enabled() {
+        infra::scheduler::delete_housekeeping_while_disabled().await?;
+        return Ok(());
+    }
+    #[cfg(feature = "enterprise")]
+    super::incidents::housekeeping::seed_existing_orgs().await?;
+    Ok(())
 }
 
 fn scheduler_config() -> worker::SchedulerConfig {

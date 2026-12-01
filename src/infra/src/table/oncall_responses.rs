@@ -36,6 +36,7 @@ use sea_orm::{
 use super::{
     alert_incidents::{ArchivedIncident, CaseFence, get_locked, relapse_repage},
     entity::{oncall_response_events, oncall_responses},
+    incident_events::{self, ReopenEffect},
 };
 use crate::{
     db::{clock_micros, get_orm_client_rw},
@@ -44,6 +45,7 @@ use crate::{
 
 tokio::task_local! {
     static DECLARED_INCIDENT_EPISODE: DeclaredIncidentEpisode;
+    static TEAM_PAGE_INTENT: TeamPageIntent;
     static SCHEDULED_ONCALL_RESPONSE: String;
     static REVIEWED_CAUSE_RECORD: ReviewedCauseRecord;
 }
@@ -84,6 +86,16 @@ pub struct ResponseConflict {
 #[derive(Debug, thiserror::Error)]
 #[error("Incident episode changed before the on-call record opened")]
 pub struct DeclaredIncidentEpisodeChanged;
+
+#[derive(Debug, thiserror::Error)]
+#[error("The incident team page intent was settled")]
+pub struct TeamPageSettled;
+
+struct TeamPageIntent {
+    org: String,
+    incident: String,
+    transition: String,
+}
 
 #[derive(Clone)]
 struct ReviewedCauseRecord {
@@ -430,6 +442,29 @@ pub async fn with_declared_incident_episode<T>(
         .await
 }
 
+pub async fn with_team_page_intent<T>(
+    org: &str,
+    incident_id: &str,
+    reopen_count: i32,
+    transition_id: &str,
+    future: impl Future<Output = T>,
+) -> T {
+    TEAM_PAGE_INTENT
+        .scope(
+            TeamPageIntent {
+                org: org.to_owned(),
+                incident: incident_id.to_owned(),
+                transition: transition_id.to_owned(),
+            },
+            with_declared_incident_episode(org, incident_id, reopen_count, future),
+        )
+        .await
+}
+
+pub fn has_team_page_intent() -> bool {
+    TEAM_PAGE_INTENT.try_with(|_| ()).is_ok()
+}
+
 /// Opens a record for one firing.
 ///
 /// The unique index on `(org_id, subject_type, subject_id)` makes this safe to
@@ -467,7 +502,9 @@ pub async fn open_or_get(
     role: ResponderRole,
     origin_response_id: Option<&str>,
 ) -> Result<(Response, bool), errors::Error> {
-    if let Some(found) = get_by_subject(org_id, subject).await? {
+    if !(has_team_page_intent() && subject.help_page_incident().is_some())
+        && let Some(found) = get_by_subject(org_id, subject).await?
+    {
         return Ok((found, false));
     }
     match open_record(
@@ -482,6 +519,12 @@ pub async fn open_or_get(
     .await
     {
         Ok(result) => Ok(result),
+        Err(Error::OtherError(error))
+            if error.is::<TeamPageSettled>()
+                || (has_team_page_intent() && error.is::<DeclaredIncidentEpisodeChanged>()) =>
+        {
+            Err(Error::OtherError(error))
+        }
         Err(e) => match get_by_subject(org_id, subject).await? {
             Some(found) => Ok((found, false)),
             None => Err(e),
@@ -874,14 +917,15 @@ async fn open_declared_incident(
         matches!(incident.status.as_str(), "open" | "acknowledged")
             && incident.reopen_count == episode.reopen_count
             && incident.merged_into_id.is_none()
+            && incident.archived_at.is_none()
     });
     if !active_episode {
         txn.rollback().await?;
         return Err(Error::OtherError(DeclaredIncidentEpisodeChanged.into()));
     }
-    if let Some(fence) = relapse_repage::current(&episode.org_id)
-        && let Some(incident) = incident.as_ref()
-        && fence.incident_id == incident.id
+    let repage = relapse_repage::current(&episode.org_id)
+        .filter(|fence| fence.incident_id == episode.incident_id);
+    if let (Some(fence), Some(incident)) = (&repage, &incident)
         && !fence.allows(&txn, incident).await?
     {
         txn.rollback().await?;
@@ -896,14 +940,42 @@ async fn open_declared_incident(
         txn.rollback().await?;
         return Err(Error::OtherError(DeclaredIncidentEpisodeChanged.into()));
     }
-    if let Some(team) = team
-        && let Some(existing) =
-            open_incident_team_query(&episode.org_id, &episode.incident_id, team)
-                .one(&txn)
-                .await?
+    if let Some(team) = team {
+        let existing = open_incident_team_query(&episode.org_id, &episode.incident_id, team)
+            .one(&txn)
+            .await?;
+        let transition = TEAM_PAGE_INTENT
+            .try_with(|intent| {
+                (intent.org == episode.org_id && intent.incident == episode.incident_id)
+                    .then(|| intent.transition.clone())
+            })
+            .ok()
+            .flatten();
+        if let Some(transition) = transition
+            && matches!(page, DeclaredPage::Owner)
+            && !may_open_team_page(&txn, &episode, team, &transition, existing.is_some()).await?
+        {
+            txn.commit().await?;
+            return existing
+                .map(|page| (page, false))
+                .ok_or_else(|| Error::OtherError(TeamPageSettled.into()));
+        }
+        if let Some(existing) = existing {
+            if matches!(page, DeclaredPage::Owner)
+                && let Some(fence) = &repage
+            {
+                fence.record_page(&txn, Some(existing.id.clone())).await?;
+            }
+            txn.commit().await?;
+            return Ok((existing, false));
+        }
+    }
+    if matches!(page, DeclaredPage::Owner)
+        && let Some(fence) = &repage
+        && !fence.record_page(&txn, None).await?
     {
-        txn.commit().await?;
-        return Ok((existing, false));
+        txn.rollback().await?;
+        return Err(Error::OtherError(DeclaredIncidentEpisodeChanged.into()));
     }
     if matches!(page, DeclaredPage::Owner) {
         // Resolution must find the owner page even if it wins before paging returns.
@@ -915,6 +987,48 @@ async fn open_declared_incident(
     let inserted = model.insert(&txn).await?;
     txn.commit().await?;
     Ok((inserted, true))
+}
+
+async fn may_open_team_page(
+    txn: &sea_orm::DatabaseTransaction,
+    episode: &DeclaredIncidentEpisode,
+    team: &str,
+    transition: &str,
+    has_open_page: bool,
+) -> Result<bool, errors::Error> {
+    use config::meta::alerts::incidents::IncidentEventType;
+    use oncall_responses::Column as Col;
+
+    let org = &episode.org_id;
+    let id = &episode.incident_id;
+    let events = incident_events::get_with(txn, org, id).await?;
+    let Some(intent) = events
+        .iter()
+        .rev()
+        .take_while(|event| !matches!(event.event_type, IncidentEventType::Reopened { .. }))
+        .find(|event| {
+            matches!(
+                &event.event_type,
+                IncidentEventType::TeamPaged { team_id, transition_id, .. }
+                    if team_id == team && transition_id == transition
+            )
+        })
+    else {
+        return Err(Error::OtherError(DeclaredIncidentEpisodeChanged.into()));
+    };
+    let first =
+        incident_events::claim_reopen_effect_in(txn, org, id, transition, ReopenEffect::TeamPage)
+            .await?;
+    if !first || has_open_page {
+        return Ok(false);
+    }
+    let previously_opened = pages_held_by_incident(org, id)
+        .filter(Col::TeamId.eq(team))
+        .filter(Col::OpenedAt.gte(intent.timestamp))
+        .one(txn)
+        .await?
+        .is_some();
+    Ok(!previously_opened)
 }
 
 async fn has_declared_owner(
@@ -1294,6 +1408,10 @@ pub async fn restart_exhausted(
         let txn = db.begin().await?;
         let restarted = fence.lock_current(&txn).await?
             && restart_exhausted_in(&txn, org_id, seen, now).await?;
+        if restarted && !fence.record_page(&txn, Some(seen.id.clone())).await? {
+            txn.rollback().await?;
+            return Ok(None);
+        }
         txn.commit().await?;
         restarted
     } else {

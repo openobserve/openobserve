@@ -13,14 +13,21 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    str::FromStr,
+};
 
 use arrow_schema::{DataType, Schema};
-use common::meta::incidents_v2::incidents_v2_enabled;
+use common::meta::incidents_v2::{incidents_v2_enabled, recovery_is_unlicensed};
 use config::{
     meta::{
         alerts::{
-            Condition, Operator, QueryType, alert::Alert, incidents::firing_label_may_be_truncated,
+            Condition, Operator, QueryType,
+            alert::Alert,
+            incidents::{
+                AlertKind, IncidentTopology, affected_services, firing_label_may_be_truncated,
+            },
         },
         correlation::FieldAlias,
         histogram_origin::histogram_bucket_offset,
@@ -31,11 +38,25 @@ use config::{
     },
     utils::sql::{quote_identifier, quote_sql_string},
 };
-use infra::table::entity::{
-    alert_incident_alerts::Model as Firing, alert_incidents::Model as IncidentModel,
+use infra::{
+    db::get_orm_client_rw,
+    table::entity::{
+        alert_incident_alerts::Model as Firing, alert_incidents::Model as IncidentModel,
+    },
 };
-use openobserve_core::{
-    alerts::{AlertSeries, alert_counts_rows, alert_series_sql},
+use serde::Deserialize;
+use serde_json::Value;
+use svix_ksuid::Ksuid;
+
+use crate::{
+    alerts::{
+        AlertSeries, alert_counts_rows, alert_series_sql,
+        brief_types::{
+            Availability, EvidenceAgainstImpact, HiddenSection, Impact, ImpactScope, ImpactSource,
+            ImpactUnit, Onset, Traffic, Trend,
+        },
+        what_changed::ChangeScope,
+    },
     traces::{
         red_insights::{self, StreamColumns, StreamRead},
         service_graph::{
@@ -43,12 +64,6 @@ use openobserve_core::{
             v4::history::{EdgeFilter, fetch_downstream_edge_errors},
         },
     },
-};
-use serde_json::Value;
-
-use super::{
-    Availability, EvidenceAgainstImpact, HiddenSection, Impact, ImpactScope, ImpactSource,
-    ImpactUnit, Onset, Traffic, Trend,
 };
 
 const MICROS_PER_SEC: i64 = 1_000_000;
@@ -68,18 +83,18 @@ const ENV_FIELDS: &[&str] = &[
 const REGION_KEYS: &[&str] = &["region"];
 const REGION_FIELDS: &[&str] = &["cloud_region", "region"];
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-utils"))]
 static SEARCH_ROWS: std::sync::LazyLock<
     std::sync::Mutex<std::collections::HashMap<String, SearchFixture>>,
 > = std::sync::LazyLock::new(Default::default);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-utils"))]
 struct SearchFixture {
     rows: Vec<Value>,
     requests: Vec<Request>,
 }
 
-pub(super) struct ImpactPlan {
+pub struct ImpactPlan {
     pub onset: Onset,
     pub readable_streams: Vec<(String, String, String)>,
     pub readable_slos: Vec<String>,
@@ -88,14 +103,14 @@ pub(super) struct ImpactPlan {
     pub incidents_v2: bool,
     pub dependency_filter: Option<EdgeFilter>,
     org: String,
-    principal: String,
+    principal: Option<String>,
     scope: ImpactScope,
     sources: Vec<Candidate>,
     headline: Option<f64>,
 }
 
 impl ImpactPlan {
-    pub(super) async fn read(
+    pub async fn read(
         &self,
         now: i64,
         raw_limit: &BTreeSet<String>,
@@ -103,7 +118,7 @@ impl ImpactPlan {
         let window = ReadingWindow::new(self.onset.at, now);
         let input = ReadInput {
             org: &self.org,
-            principal: &self.principal,
+            principal: self.principal.as_deref(),
             scope: &self.scope,
             window,
             raw_limit,
@@ -154,6 +169,25 @@ impl ImpactPlan {
         }
         impact.scope = self.scope.clone();
         (impact, evidence)
+    }
+
+    pub(super) async fn read_headline(
+        &self,
+        now: i64,
+    ) -> anyhow::Result<Option<(f64, ImpactSource)>> {
+        let Some(primary) = self.sources.first() else {
+            return Ok(None);
+        };
+        anyhow::ensure!(primary.allowed, "Snapshot cannot read its impact source");
+        let input = ReadInput {
+            org: &self.org,
+            principal: None,
+            scope: &self.scope,
+            window: ReadingWindow::new(self.onset.at, now),
+            raw_limit: &BTreeSet::new(),
+        };
+        let reading = primary.signal.read(&input, false).await?;
+        Ok(reading.value.map(|value| (value, primary.signal.label())))
     }
 
     fn traffic_source(&self) -> Option<usize> {
@@ -264,7 +298,7 @@ impl ReadingWindow {
 #[derive(Clone, Copy)]
 struct ReadInput<'a> {
     org: &'a str,
-    principal: &'a str,
+    principal: Option<&'a str>,
     scope: &'a ImpactScope,
     window: ReadingWindow,
     raw_limit: &'a BTreeSet<String>,
@@ -361,16 +395,108 @@ impl SloRollup {
     }
 }
 
-pub(super) async fn plan(
+pub async fn plan(
     row: &IncidentModel,
     alert: Option<Alert>,
     opening: Option<&Firing>,
     scope: ImpactScope,
     principal: &str,
 ) -> anyhow::Result<ImpactPlan> {
+    make_plan(row, alert, opening, scope, Some(principal)).await
+}
+
+pub async fn opening_alert(org: &str, firing: Option<&Firing>) -> anyhow::Result<Option<Alert>> {
+    let Some(local) =
+        firing.filter(|row| AlertKind::from_stored(&row.alert_kind) == AlertKind::Internal)
+    else {
+        return Ok(None);
+    };
+    let id = match Ksuid::from_str(&local.alert_id) {
+        Ok(id) => id,
+        Err(error) => {
+            log::warn!(
+                "[incident brief] invalid opening alert for {}: {error}",
+                local.incident_id
+            );
+            return Ok(None);
+        }
+    };
+    Ok(
+        db::alerts::alert::get_by_id(get_orm_client_rw().await, org, id)
+            .await?
+            .map(|(_, alert)| alert),
+    )
+}
+
+pub fn opening_firing(firings: &[Firing]) -> Option<&Firing> {
+    firings
+        .iter()
+        .min_by_key(|firing| (firing.alert_fired_at, firing.created_at, &firing.alert_id))
+}
+
+pub fn incident_scope(row: &IncidentModel) -> ImpactScope {
+    let topology = row.topology_context.as_ref().and_then(|value| {
+        match IncidentTopology::deserialize(value) {
+            Ok(topology) => Some(topology),
+            Err(error) => {
+                log::warn!("[incident brief] invalid topology for {}: {error}", row.id);
+                None
+            }
+        }
+    });
+    let scope = ChangeScope::from_group_values(&row.group_values);
+    ImpactScope {
+        services: affected_services(&row.group_values, topology.as_ref()),
+        envs: scope.env.into_iter().collect(),
+        regions: scope.region.into_iter().collect(),
+    }
+}
+
+pub fn install_snapshot_gate() {
+    infra::table::incident_events::install_snapshot_gate(|| {
+        incidents_v2_enabled() && !recovery_is_unlicensed()
+    });
+}
+
+pub(super) async fn plan_for_snapshot(row: &IncidentModel) -> anyhow::Result<ImpactPlan> {
+    use infra::table::alert_incidents;
+
+    let firings = alert_incidents::get_incident_alerts_rw(&row.id).await?;
+    let opening = opening_firing(&firings);
+    let alert = opening_alert(&row.org_id, opening).await?;
+    make_plan(row, alert, opening, incident_scope(row), None).await
+}
+
+#[cfg(any(test, feature = "test-utils"))]
+pub fn install_search_rows(org: &str, rows: Vec<Value>) {
+    SEARCH_ROWS.lock().unwrap().insert(
+        org.to_string(),
+        SearchFixture {
+            rows,
+            requests: Vec::new(),
+        },
+    );
+}
+
+#[cfg(any(test, feature = "test-utils"))]
+pub fn search_count(org: &str) -> usize {
+    SEARCH_ROWS
+        .lock()
+        .unwrap()
+        .get(org)
+        .map_or(0, |fixture| fixture.requests.len())
+}
+
+async fn make_plan(
+    row: &IncidentModel,
+    alert: Option<Alert>,
+    opening: Option<&Firing>,
+    scope: ImpactScope,
+    principal: Option<&str>,
+) -> anyhow::Result<ImpactPlan> {
     let incidents_v2 = incidents_v2_enabled();
-    let dependency_filter = match scope.services.first() {
-        Some(client) if incidents_v2 => {
+    let dependency_filter = match (scope.services.first(), principal) {
+        (Some(client), Some(principal)) if incidents_v2 => {
             downstream_edge_filter(&row.org_id, principal, client).await
         }
         _ => None,
@@ -387,7 +513,7 @@ pub(super) async fn plan(
         incidents_v2,
         dependency_filter,
         org: row.org_id.clone(),
-        principal: principal.to_string(),
+        principal: principal.map(str::to_owned),
         scope,
         sources: Vec::new(),
         headline: row
@@ -412,26 +538,6 @@ pub(super) async fn plan(
     plan.readable_streams.sort();
     plan.readable_streams.dedup();
     Ok(plan)
-}
-
-#[cfg(test)]
-pub(super) fn install_search_rows(org: &str, rows: Vec<Value>) {
-    SEARCH_ROWS.lock().unwrap().insert(
-        org.to_string(),
-        SearchFixture {
-            rows,
-            requests: Vec::new(),
-        },
-    );
-}
-
-#[cfg(test)]
-pub(super) fn search_count(org: &str) -> usize {
-    SEARCH_ROWS
-        .lock()
-        .unwrap()
-        .get(org)
-        .map_or(0, |fixture| fixture.requests.len())
 }
 
 fn evaluation_period(alert: Option<&Alert>) -> i64 {
@@ -489,7 +595,7 @@ async fn add_slos(
     }
     candidates.sort_by(|(a, left), (b, right)| (a, &left.id).cmp(&(b, &right.id)));
     for (_, slo) in candidates {
-        if may_read_slo(&plan.principal, &slo).await {
+        if may_read_slo(plan.principal.as_deref(), &slo).await {
             plan.readable_slos.push(slo.id.clone());
             plan.sources.push(Candidate {
                 signal: Signal::Slo(Box::new(slo)),
@@ -520,8 +626,11 @@ fn linked_slo(slo: &Slo, alert: Option<&Alert>, alert_id: Option<&str>) -> bool 
     )
 }
 
-async fn may_read_slo(principal: &str, slo: &Slo) -> bool {
-    openobserve_core::auth::check_permissions(
+async fn may_read_slo(principal: Option<&str>, slo: &Slo) -> bool {
+    let Some(principal) = principal else {
+        return true;
+    };
+    crate::auth::check_permissions(
         &slo.id,
         &slo.org,
         principal,
@@ -600,11 +709,17 @@ async fn add_traces(plan: &mut ImpactPlan, traces: Vec<Signal>) {
 }
 
 async fn authorize_query(plan: &mut ImpactPlan, signal: Signal) -> Candidate {
-    use openobserve_core::authz::{Denial, authorize_query_sources, resolve_query_sources};
+    use crate::authz::{Denial, authorize_query_sources, resolve_query_sources};
 
+    let Some(principal) = plan.principal.as_deref() else {
+        return Candidate {
+            signal,
+            allowed: true,
+        };
+    };
     let query = query_sources(&signal, &plan.org);
     let resolved = resolve_query_sources(&query);
-    let decision = authorize_query_sources(&plan.principal, &query).await;
+    let decision = authorize_query_sources(principal, &query).await;
     let denied = decision
         .err()
         .map(|error| error.denials)
@@ -642,8 +757,8 @@ async fn authorize_query(plan: &mut ImpactPlan, signal: Signal) -> Candidate {
     Candidate { signal, allowed }
 }
 
-fn query_sources(signal: &Signal, org: &str) -> Vec<openobserve_core::authz::QuerySource> {
-    use openobserve_core::authz::QuerySource;
+fn query_sources(signal: &Signal, org: &str) -> Vec<crate::authz::QuerySource> {
+    use crate::authz::QuerySource;
 
     let stream = |stream_type, name: &str| QuerySource::Stream {
         org_id: org.into(),
@@ -723,10 +838,14 @@ async fn read_primary(
     impact.source = Some(signal.label());
     match signal.read(input, include_traffic).await {
         Ok(reading) => {
-            impact.availability = reading.availability();
+            impact.availability = if reading.value.is_none() && headline.is_some() {
+                Availability::Measured
+            } else {
+                reading.availability()
+            };
             impact.baseline = reading.baseline;
             impact.trend = reading.trend;
-            impact.value = headline.or(reading.value);
+            impact.value = reading.value.or(headline);
             impact.series = Some(reading.series);
             impact.traffic = reading.traffic;
         }
@@ -1064,10 +1183,10 @@ fn scope_field<'a>(
 }
 
 async fn slo_series(slo: &Slo, window: ReadingWindow) -> anyhow::Result<SloRollup> {
-    use openobserve_core::slo::{job::trailing_rollup_sql, reconcile};
+    use crate::slo::{job::trailing_rollup_sql, reconcile};
 
     let Some((current, Some(status))) =
-        openobserve_core::slo::service::get_with_status(&slo.org, &slo.id).await?
+        crate::slo::service::get_with_status(&slo.org, &slo.id).await?
     else {
         return Ok(SloRollup::default());
     };
@@ -1146,7 +1265,7 @@ async fn promql_series(input: &ReadInput<'_>, query: &str) -> anyhow::Result<Vec
         &config::ider::generate_trace_id(),
         input.org,
         &request,
-        input.principal,
+        input.principal.unwrap_or_default(),
         QUERY_TIMEOUT_SECS,
         super_cluster,
     )
@@ -1200,7 +1319,7 @@ async fn search_sql(
         use_index: true,
         ..Default::default()
     };
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-utils"))]
     if let Some(fixture) = SEARCH_ROWS.lock().unwrap().get_mut(input.org) {
         fixture.requests.push(request);
         return Ok(fixture.rows.clone());
@@ -1210,7 +1329,7 @@ async fn search_sql(
         &trace_id,
         input.org,
         stream_type,
-        Some(input.principal),
+        input.principal,
         &mut request,
         input.raw_limit,
     )
@@ -1219,7 +1338,7 @@ async fn search_sql(
         &trace_id,
         input.org,
         stream_type,
-        Some(input.principal.to_string()),
+        input.principal.map(str::to_owned),
         &request,
     )
     .await?;
@@ -1471,10 +1590,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_denied_source_only_returns_a_published_headline() {
-        use openobserve_core::authz::fake_checker;
         use serde_json::json;
 
-        crate::request::security::tests::meta_store().await;
+        use crate::authz::fake_checker;
+
+        if !super::super::declare::tests::initialize_meta_store().await {
+            return;
+        }
         fake_checker();
         let org = format!("brief-denied-{}", config::ider::generate());
         let viewer = format!("{org}@brief.example");
@@ -1531,7 +1653,6 @@ mod tests {
         };
         use serde_json::json;
 
-        crate::request::security::tests::meta_store().await;
         let org = format!("brief-group-{}", config::ider::generate());
         let stream = "logs";
         let schema = Schema::new(
@@ -1585,6 +1706,9 @@ mod tests {
     async fn custom_count_scopes_the_opening_group_and_measures_observed_zero() {
         use serde_json::json;
 
+        if !super::super::declare::tests::initialize_meta_store().await {
+            return;
+        }
         let (opening, scope) = scoped_count_alert().await;
         let org = &opening.alert.org_id;
         let onset = 1_800_000_000_000_000;
@@ -1598,7 +1722,7 @@ mod tests {
         );
         let input = ReadInput {
             org,
-            principal: "viewer",
+            principal: Some("viewer"),
             scope: &scope,
             window: ReadingWindow::new(onset, onset + 2 * minute + 10),
             raw_limit: &BTreeSet::new(),
@@ -1621,6 +1745,9 @@ mod tests {
     async fn custom_count_search_ends_at_the_exclusive_histogram_boundary() {
         use config::meta::histogram_origin::DATE_BIN_ORIGIN_SECS;
 
+        if !super::super::declare::tests::initialize_meta_store().await {
+            return;
+        }
         let (opening, scope) = scoped_count_alert().await;
         let org = &opening.alert.org_id;
         install_search_rows(org, Vec::new());
@@ -1631,7 +1758,7 @@ mod tests {
         for now in [histogram_edge, histogram_edge + 9] {
             let input = ReadInput {
                 org,
-                principal: "viewer",
+                principal: Some("viewer"),
                 scope: &scope,
                 window: ReadingWindow::new(onset, now),
                 raw_limit: &BTreeSet::new(),
@@ -1649,13 +1776,16 @@ mod tests {
         use config::meta::alerts::incidents::{firing_labels, firing_labels_json};
         use serde_json::json;
 
+        if !super::super::declare::tests::initialize_meta_store().await {
+            return;
+        }
         let (mut opening, scope) = scoped_count_alert().await;
         let org = &opening.alert.org_id;
         install_search_rows(org, Vec::new());
         let onset = 1_800_000_000_000_000;
         let input = ReadInput {
             org,
-            principal: "viewer",
+            principal: Some("viewer"),
             scope: &scope,
             window: ReadingWindow::new(onset, onset + 120 * MICROS_PER_SEC),
             raw_limit: &BTreeSet::new(),
@@ -1678,10 +1808,13 @@ mod tests {
     async fn traces_red_skips_readable_streams_missing_the_signal_or_incident_scope() {
         use arrow_schema::Field;
         use infra::table::service_streams::{self, ServiceRecord};
-        use openobserve_core::authz::{TypedStream, fake_checker};
         use serde_json::json;
 
-        crate::request::security::tests::meta_store().await;
+        use crate::authz::{TypedStream, fake_checker};
+
+        if !super::super::declare::tests::initialize_meta_store().await {
+            return;
+        }
         let org = format!("brief-red-{}", config::ider::generate());
         let viewer = format!("{org}@brief.example");
         let streams = ["a_obsolete", "b_no_env", "c_no_region", "d_current"];
@@ -1752,7 +1885,9 @@ mod tests {
         use infra::table::slos;
         use svix_ksuid::KsuidLike;
 
-        crate::request::security::tests::meta_store().await;
+        if !super::super::declare::tests::initialize_meta_store().await {
+            return;
+        }
         let org = format!("brief-slo-{}", config::ider::generate());
         let alert_id = svix_ksuid::Ksuid::new(None, None);
         let slo = Slo {

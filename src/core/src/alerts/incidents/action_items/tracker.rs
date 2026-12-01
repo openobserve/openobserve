@@ -327,6 +327,9 @@ async fn resolve_tracker(
     }
     match transport.resolve(&endpoint, work).await {
         Err(Error::Internal(error)) if error.is::<CaseChanged>() => Err(Error::CaseChanged),
+        Err(Error::Internal(error)) if error.is::<super::ArchivedIncident>() => {
+            Err(Error::Archived(super::ArchivedIncident))
+        }
         result => result,
     }
 }
@@ -366,7 +369,7 @@ async fn mark_failed(work: &Work) -> Result<(), Error> {
 async fn lock_tracker_row(txn: &DatabaseTransaction, work: &Model) -> Result<Option<Model>, Error> {
     if alert_incidents::get_locked(txn, &work.org_id, &work.incident_id)
         .await?
-        .is_none()
+        .is_none_or(|incident| incident.archived_at.is_some())
     {
         return Ok(None);
     }

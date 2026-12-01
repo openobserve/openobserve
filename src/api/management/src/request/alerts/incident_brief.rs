@@ -16,8 +16,6 @@
 #[cfg(feature = "enterprise")]
 mod changes;
 #[cfg(feature = "enterprise")]
-mod impact;
-#[cfg(feature = "enterprise")]
 mod read;
 
 use axum::{
@@ -27,13 +25,16 @@ use axum::{
 };
 use config::meta::{
     alerts::{
-        incidents::CorrelationReason,
+        incidents::{CorrelationReason, StakeholderUpdateTiming},
         what_changed::{ChangeCoverage, ChangeRow},
     },
     oncall::ResponseState,
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::{auth::UserEmail, traces::service_graph::v4::history::Dependency};
+use openobserve_core::{
+    alerts::brief_types::{EvidenceAgainstImpact, HiddenSection, Impact, Onset},
+    auth::UserEmail,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -63,12 +64,8 @@ struct Brief {
     grouping: Grouping,
     hidden: Vec<HiddenSection>,
     computed_at: i64,
-}
-
-#[derive(Clone, Copy, Serialize, ToSchema)]
-struct Onset {
-    at: i64,
-    precision_secs: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stakeholder_update: Option<StakeholderUpdateTiming>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -98,97 +95,6 @@ struct Responder {
 struct Grouping {
     reason: CorrelationReason,
     alert_count: i32,
-}
-
-#[derive(PartialEq, Eq, PartialOrd, Ord, Serialize, ToSchema)]
-struct HiddenSection {
-    section: &'static str,
-    stream_type: String,
-    stream: String,
-}
-
-#[derive(Clone, Default, Serialize, ToSchema)]
-struct ImpactScope {
-    services: Vec<String>,
-    envs: Vec<String>,
-    regions: Vec<String>,
-}
-
-#[derive(Clone, Serialize, ToSchema)]
-#[schema(as = IncidentBriefImpact)]
-struct Impact {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    value: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    baseline: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    trend: Option<Trend>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    series: Option<Vec<(i64, f64)>>,
-    source: Option<ImpactSource>,
-    availability: Availability,
-    scope: ImpactScope,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    traffic: Option<Traffic>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    dependency: Option<Dependency>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    unit: Option<ImpactUnit>,
-}
-
-#[derive(Clone, Serialize, ToSchema)]
-struct Traffic {
-    source: ImpactSource,
-    series: Vec<(i64, f64)>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    baseline: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    value: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ratio: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    failed_per_min: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    failed_total: Option<f64>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
-#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
-#[serde(rename_all = "snake_case")]
-enum ImpactUnit {
-    Percent,
-    Count,
-}
-
-#[derive(Clone, Serialize, ToSchema)]
-struct EvidenceAgainstImpact {
-    source: ImpactSource,
-    value: f64,
-    baseline: f64,
-}
-
-#[derive(Clone, Serialize, ToSchema)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ImpactSource {
-    Slo { id: String, name: String },
-    Alert,
-    TracesRed { service: String, stream: String },
-}
-
-#[derive(Clone, Copy, Serialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Availability {
-    Measured,
-    NoData,
-    Error,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Trend {
-    Rising,
-    Steady,
-    Falling,
 }
 
 #[utoipa::path(

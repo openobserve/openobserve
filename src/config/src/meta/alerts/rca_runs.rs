@@ -101,6 +101,7 @@ string_enum! {
         AutoNewIncident => "auto_new_incident",
         AutoNewAlertType => "auto_new_alert_type",
         AutoReopen => "auto_reopen",
+        AutoRetryBusy => "auto_retry_busy",
         Manual => "manual",
         Reanalyze => "reanalyze",
         OncallPage => "oncall_page",
@@ -117,7 +118,7 @@ impl RunTrigger {
     pub fn analysis_trigger_type(&self) -> AnalysisTriggerType {
         match self {
             Self::AutoNewIncident => AnalysisTriggerType::AutomaticNewIncident,
-            Self::AutoNewAlertType | Self::EvidenceSettled => {
+            Self::AutoNewAlertType | Self::EvidenceSettled | Self::AutoRetryBusy => {
                 AnalysisTriggerType::AutomaticReanalysis
             }
             Self::AutoReopen => AnalysisTriggerType::AutomaticReopened,
@@ -125,6 +126,13 @@ impl RunTrigger {
                 AnalysisTriggerType::Manual
             }
         }
+    }
+
+    pub fn is_d15(&self) -> bool {
+        matches!(
+            self,
+            Self::AutoNewIncident | Self::AutoNewAlertType | Self::AutoReopen
+        )
     }
 
     /// Runs a user started; they skip the cooldown and never consult L0.
@@ -157,7 +165,10 @@ impl AutoRunOpts {
     pub fn for_trigger(trigger: RunTrigger) -> Self {
         Self {
             mode: RunMode::Fresh,
-            skip_cooldown: trigger == RunTrigger::AutoNewIncident,
+            skip_cooldown: matches!(
+                trigger,
+                RunTrigger::AutoNewIncident | RunTrigger::AutoRetryBusy
+            ),
             page_key: None,
         }
     }

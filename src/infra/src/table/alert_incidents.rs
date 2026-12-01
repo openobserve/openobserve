@@ -55,9 +55,9 @@ pub use self::{
         resolve_guarded_in,
     },
     ownership::{
-        LeadAck, OwnershipRequest, OwnershipResult, assign_lead, assign_lead_with,
-        clear_ack_lead_in, ensure_lead_for_human, ensure_lead_for_human_with, take_ownership,
-        take_ownership_with,
+        LeadAck, OwnershipRequest, OwnershipResult, assign_lead, assign_lead_for_notify,
+        assign_lead_with, clear_ack_lead_in, ensure_lead_for_human, ensure_lead_for_human_with,
+        take_ownership, take_ownership_with,
     },
     v2_fields::{
         Edited, FieldEdit, edit_fields, edit_fields_in, first_opened_at_with, mark_first_opened,
@@ -570,6 +570,30 @@ impl ImpactSource {
             Self::TracesRed => "traces_red",
         }
     }
+}
+
+pub enum ImpactSnapshot<'a> {
+    Headline(&'a str),
+    Brief(BriefSnapshot<'a>),
+}
+
+impl<'a> From<&'a str> for ImpactSnapshot<'a> {
+    fn from(headline: &'a str) -> Self {
+        Self::Headline(headline)
+    }
+}
+
+impl<'a> From<BriefSnapshot<'a>> for ImpactSnapshot<'a> {
+    fn from(snapshot: BriefSnapshot<'a>) -> Self {
+        Self::Brief(snapshot)
+    }
+}
+
+pub struct BriefSnapshot<'a> {
+    pub headline: Option<&'a str>,
+    pub cause_line: Option<&'a str>,
+    pub expected_seq: i64,
+    pub security_case: bool,
 }
 
 /// Only the keep-closure path filters severity in Rust because it counts accepted rows first.
@@ -2542,13 +2566,21 @@ pub async fn list_view_counts(
     list_view_counts_with(get_orm_client_rw().await, org_id, cases, user, team_ids).await
 }
 
-pub async fn set_impact_snapshot(
+pub async fn set_impact_snapshot<'a>(
     org_id: &str,
     id: &str,
-    headline: &str,
+    headline: impl Into<ImpactSnapshot<'a>>,
     source: ImpactSource,
 ) -> Result<bool, Error> {
-    set_impact_snapshot_with(get_orm_client_rw().await, org_id, id, headline, source).await
+    let db = get_orm_client_rw().await;
+    match headline.into() {
+        ImpactSnapshot::Headline(headline) => {
+            set_impact_snapshot_with(db, org_id, id, headline, source).await
+        }
+        ImpactSnapshot::Brief(snapshot) => {
+            write_brief_snapshot(db, org_id, id, snapshot, source).await
+        }
+    }
 }
 
 /// The org's incidents with an `alert_kind` trigger, newest first, each with its first one.
@@ -4545,6 +4577,40 @@ async fn set_impact_snapshot_with(
         .exec(client)
         .await?;
     Ok(updated.rows_affected == 1)
+}
+
+async fn write_brief_snapshot(
+    db: &impl TransactionTrait,
+    org: &str,
+    id: &str,
+    snapshot: BriefSnapshot<'_>,
+    source: ImpactSource,
+) -> Result<bool, Error> {
+    let txn = db.begin().await?;
+    let Some(row) = get_locked(&txn, org, id).await? else {
+        return Ok(false);
+    };
+    if ArchivedIncident::check(&row).is_err() || row.security_case != snapshot.security_case {
+        return Ok(false);
+    }
+    if !super::incident_events::record_snapshot_in(
+        &txn,
+        org,
+        id,
+        snapshot.expected_seq,
+        crate::db::clock_micros(&txn).await?,
+    )
+    .await?
+    {
+        return Ok(false);
+    }
+    let mut active: alert_incidents::ActiveModel = row.into();
+    active.impact_headline = Set(snapshot.headline.map(str::to_owned));
+    active.impact_source = Set(snapshot.headline.map(|_| source.as_str().to_owned()));
+    active.cause_line = Set(snapshot.cause_line.map(str::to_owned));
+    active.update(&txn).await?;
+    txn.commit().await?;
+    Ok(true)
 }
 
 fn conditional_sum(condition: Condition) -> SimpleExpr {

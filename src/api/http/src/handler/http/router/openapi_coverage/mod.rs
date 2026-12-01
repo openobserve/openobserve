@@ -65,6 +65,22 @@ const EDITION_GATES: &[(&str, &str)] =
 const SUCCESS_CONTRACTS: &[ContractRow] = &[
     (
         "ent",
+        "POST",
+        "/api/v2/{org_id}/alerts/incidents/{incident_id}/status_update/draft",
+        "200",
+        JSON,
+        "object",
+    ),
+    (
+        "ent",
+        "POST",
+        "/api/v2/{org_id}/alerts/incidents/{incident_id}/status_update/send",
+        "200",
+        JSON,
+        "object",
+    ),
+    (
+        "ent",
         "GET",
         "/api/v2/{org_id}/alerts/incidents/{incident_id}/action_items",
         "200",
@@ -589,6 +605,18 @@ const BODYLESS_ROUTES: &[(&str, &str, &str)] = &[
 
 /// Stubs have no success response, so coverage checks the documented failure for each edition.
 const UNAVAILABLE_STUBS: &[(&str, &str, &str, &str)] = &[
+    (
+        "oss",
+        "POST",
+        "/api/v2/{org_id}/alerts/incidents/{incident_id}/status_update/draft",
+        "409",
+    ),
+    (
+        "oss",
+        "POST",
+        "/api/v2/{org_id}/alerts/incidents/{incident_id}/status_update/send",
+        "409",
+    ),
     (
         "oss",
         "GET",
@@ -1923,6 +1951,18 @@ fn published_operations_keep_their_contract() {
         &baseline,
         "fix the operation; baseline.txt only ever shrinks",
     );
+}
+
+#[test]
+fn s38_status_update_operations_are_documented_and_hidden_from_mcp() {
+    let spec = published_spec();
+    let ops = published_ops(&spec);
+    for suffix in ["draft", "send"] {
+        let path =
+            format!("/api/v2/{{org_id}}/alerts/incidents/{{incident_id}}/status_update/{suffix}");
+        let operation = find_op(&ops, "POST", &path).unwrap();
+        assert_eq!(operation["x-o2-mcp"]["enabled"], false);
+    }
 }
 
 #[test]

@@ -39,8 +39,9 @@ use serde_json::{Map, Value};
 use tokio::{sync::Semaphore, time::Instant};
 
 use super::{context, response};
-use crate::alerts::incidents::reviews::{
-    Error, approval_changed, check_size, invalidate_approval, review_from_row,
+use crate::alerts::incidents::{
+    housekeeping::delivery::sqlite_review_turn,
+    reviews::{Error, approval_changed, check_size, invalidate_approval, review_from_row},
 };
 
 const QUERY: &str = "Draft the post-incident review.";
@@ -110,7 +111,7 @@ pub(super) async fn run_draft(org: &str, review_id: &str) -> Result<(), Error> {
         busy_attempt = 1;
         let outcome = attempt(&row).await;
         drop(permit);
-        let Some(delay) = finish_attempt(org, review_id, &token, outcome).await? else {
+        let Some(delay) = finish_attempt(&row, &token, outcome).await? else {
             return Ok(());
         };
         tokio::time::sleep(delay).await;
@@ -262,11 +263,12 @@ async fn authorize_quota(_org: &str) -> Result<(), Failure> {
 }
 
 async fn finish_attempt(
-    org: &str,
-    id: &str,
+    claimed: &Model,
     token: &str,
     outcome: Result<Map<String, Value>, Failure>,
 ) -> Result<Option<Duration>, Error> {
+    let (org, id) = (claimed.org_id.as_str(), claimed.id.as_str());
+    let _sqlite_delivery_turn = sqlite_review_turn(&claimed.incident_id).await;
     let txn = get_orm_client_rw().await.begin().await?;
     let Some(row) = table::get_by_id_locked_in(&txn, org, id).await? else {
         log::info!("[Incident review] Discarded draft for missing review {org}/{id}");

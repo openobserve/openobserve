@@ -25,7 +25,7 @@ use config::{
 };
 use infra::table::{
     alert_incidents::{
-        self,
+        self, ArchivedIncident,
         relapse_repage::{RelapseAcknowledgements, RelapseRepageFence, RepageSkip},
     },
     entity::alert_incidents::Model,
@@ -35,7 +35,7 @@ use infra::table::{
 use o2_enterprise::enterprise::downtimes::{schedule::window_at, scope::target_for};
 use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
 
-use super::{restart_exhausted_ladder, route_new_incident};
+use super::{ClusterIncidentTurns, IncidentTurns, restart_exhausted_ladder, route_new_incident};
 use crate::alerts::{
     ack::{self, Problem},
     downtimes,
@@ -43,6 +43,7 @@ use crate::alerts::{
 
 const ACTOR: &str = "system (relapse)";
 
+#[derive(serde::Deserialize, serde::Serialize)]
 pub(super) struct RelapseRepage {
     pub(super) transition_id: String,
     pub(super) committed_at: i64,
@@ -55,29 +56,91 @@ pub(super) struct RelapseRepage {
 }
 
 impl RelapseRepage {
-    pub(super) async fn run(self, db: &DatabaseConnection, org: &str, incident: &str) {
-        let transition = &self.transition_id;
-        if let Err(error) = self.execute(db, org, incident).await {
-            log::warn!("[INCIDENT RECOVERY] repage {org}/{incident} ({transition}): {error:#}");
-        }
-    }
-
-    async fn execute(
+    pub(super) async fn execute(
         &self,
         db: &DatabaseConnection,
         org: &str,
         incident: &str,
+    ) -> anyhow::Result<RepageOutcome> {
+        let turn = ClusterIncidentTurns.take(org, incident).await?;
+        let result = self.execute_in_turn(db, org, incident).await;
+        turn.end().await;
+        result
+    }
+
+    pub(super) async fn persist(
+        &self,
+        txn: &DatabaseTransaction,
+        org: &str,
+        incident: &str,
     ) -> anyhow::Result<()> {
+        incident_events::record_relapse_repage_in(txn, org, incident, &self.transition_id, self)
+            .await?;
+        Ok(())
+    }
+
+    async fn execute_in_turn(
+        &self,
+        db: &DatabaseConnection,
+        org: &str,
+        incident: &str,
+    ) -> anyhow::Result<RepageOutcome> {
         let fence = self.fence(org, incident);
         let txn = db.begin().await?;
         let action = self.claim(&txn, &fence).await?;
         txn.commit().await?;
-        if let Some(action) = action {
-            let execution_fence = fence.clone();
-            fence
-                .run(action.run(&execution_fence, &self.transition_id))
+        let Some(action) = action else {
+            return Ok(RepageOutcome::Settled);
+        };
+        infra::race_point!("s38.repage_before_action");
+        let key = ReopenEffect::Repage(action.response_id().map(str::to_owned));
+        let result = fence
+            .clone()
+            .run(action.run(&fence, &self.transition_id))
+            .await;
+        match result {
+            Ok(()) => {
+                self.finish(db, org, incident, key).await?;
+                Ok(RepageOutcome::Settled)
+            }
+            Err(error) => {
+                let effects = incident_events::completed_reopen_effects_with(
+                    db,
+                    org,
+                    incident,
+                    &self.transition_id,
+                )
+                .await?;
+                if effects
+                    .iter()
+                    .any(|effect| matches!(effect, ReopenEffect::Repage(_)))
+                {
+                    log::warn!(
+                        "[INCIDENT RECOVERY] repage {org}/{incident} after commit: {error:#}"
+                    );
+                    Ok(RepageOutcome::PossibleDuplicate)
+                } else {
+                    Err(error)
+                }
+            }
+        }
+    }
+
+    async fn finish(
+        &self,
+        db: &DatabaseConnection,
+        org: &str,
+        incident: &str,
+        key: ReopenEffect,
+    ) -> anyhow::Result<()> {
+        let txn = db.begin().await?;
+        if let Some(row) = alert_incidents::get_locked(&txn, org, incident).await?
+            && ArchivedIncident::check(&row).is_ok()
+        {
+            incident_events::claim_reopen_effect_in(&txn, org, incident, &self.transition_id, key)
                 .await?;
         }
+        txn.commit().await?;
         Ok(())
     }
 
@@ -85,6 +148,7 @@ impl RelapseRepage {
         RelapseRepageFence {
             org: org.to_owned(),
             incident_id: incident.to_owned(),
+            transition_id: self.transition_id.clone(),
             committed_at: self.committed_at,
             reopen_count: self.reopen_count,
             check_id: self.check_id.clone(),
@@ -104,6 +168,15 @@ impl RelapseRepage {
         let Some(row) = alert_incidents::get_locked(txn, org, incident).await? else {
             return Ok(None);
         };
+        let effects =
+            incident_events::completed_reopen_effects_with(txn, org, incident, &self.transition_id)
+                .await?;
+        if effects
+            .iter()
+            .any(|effect| matches!(effect, ReopenEffect::Repage(_)))
+        {
+            return Ok(None);
+        }
         if let Err(reason) = fence.check(txn, &row).await {
             return self.skip(org, incident, reason);
         }
@@ -119,14 +192,24 @@ impl RelapseRepage {
         if is_muted(txn, &row, &dimensions, now).await? {
             return Ok(None);
         }
-        let Some(action) = decide(row, priority, dimensions, pages, now) else {
-            return Ok(None);
-        };
-        let key = ReopenEffect::Repage(action.response_id().map(str::to_owned));
-        let won =
-            incident_events::claim_reopen_effect_in(txn, org, incident, &self.transition_id, key)
-                .await?;
-        Ok(won.then_some(action))
+        if let Some(response) = effects.iter().find_map(|effect| match effect {
+            ReopenEffect::RepageUnack(id) => Some(id.clone()),
+            _ => None,
+        }) {
+            return Ok(Some(Action::Unack(response)));
+        }
+        let action = decide(row, priority, dimensions, pages, now);
+        if let Some(Action::Unack(response)) = &action {
+            incident_events::claim_reopen_effect_in(
+                txn,
+                org,
+                incident,
+                &self.transition_id,
+                ReopenEffect::RepageUnack(response.clone()),
+            )
+            .await?;
+        }
+        Ok(action)
     }
 
     fn skip(
@@ -144,6 +227,11 @@ impl RelapseRepage {
         );
         Ok(None)
     }
+}
+
+pub(super) enum RepageOutcome {
+    Settled,
+    PossibleDuplicate,
 }
 
 enum Action {
@@ -294,26 +382,39 @@ fn decide(
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        sync::atomic::{AtomicU32, Ordering},
+        time::Duration,
+    };
+
     use config::meta::{
-        alerts::ack::AlertAck,
+        alerts::{ack::AlertAck, housekeeping::HousekeepingKind},
         downtimes::{
             AlertGroupRef, DowntimeSchedule, DowntimeTarget, IncidentMode, Repeat, TargetFolders,
         },
         folder::{DEFAULT_FOLDER, Folder, FolderType},
         oncall::{Channel, EscalationTarget, LadderStep, MICROS_PER_MINUTE, PriorityRung},
-        triggers::TriggerModule,
+        triggers::{Trigger, TriggerModule},
+        user::{UserRole, UserType},
     };
     use infra::{
         db::get_orm_client_rw,
+        race::Barriers,
         scheduler,
-        table::{folders, incident_recovery_checks, oncall_policies, oncall_teams},
+        table::{
+            folders, incident_recovery_checks, oncall_policies, oncall_teams,
+            org_users::OrgUserRecord, users::UserRecord,
+        },
     };
     use o2_enterprise::enterprise::oncall::with_oncall_enabled;
+    use sea_orm::{ConnectionTrait, DatabaseBackend};
     use serde_json::json;
 
     use super::*;
     use crate::alerts::incidents::{
-        declare::tests::initialize_meta_store, recovery::tests::produce_repage,
+        declare::tests::initialize_meta_store,
+        housekeeping::{notify, recovery_resync, with_enabled},
+        recovery::tests::produce_repage,
     };
 
     struct Incident {
@@ -413,12 +514,204 @@ mod tests {
                 .unwrap();
         }
 
-        async fn execute(&self, db: &DatabaseConnection, effect: &RelapseRepage) {
+        pub(super) async fn execute(&self, db: &DatabaseConnection, effect: &RelapseRepage) {
             effect
                 .execute(db, &self.row.org_id, &self.row.id)
                 .await
                 .unwrap();
         }
+    }
+
+    async fn postgres_ready() -> bool {
+        initialize_meta_store().await
+            && get_orm_client_rw().await.get_database_backend() == DatabaseBackend::Postgres
+    }
+
+    async fn notice_fixture(db: &DatabaseConnection) -> (Incident, RelapseRepage, Trigger) {
+        let incident = Incident::create(db).await;
+        let row = &incident.row;
+        let email = format!("{}@example.com", row.org_id);
+        let now = now_micros();
+        common::infra::config::USERS.insert(
+            email.clone(),
+            UserRecord {
+                email: email.clone(),
+                password: String::new(),
+                salt: String::new(),
+                first_name: String::new(),
+                last_name: String::new(),
+                password_ext: None,
+                user_type: UserType::Internal,
+                is_root: false,
+                created_at: now,
+                updated_at: now,
+                must_reset_password: false,
+                password_reset_reason: None,
+                flagged_at: None,
+                password_updated_at: None,
+            },
+        );
+        common::infra::config::ORG_USERS.insert(
+            format!("{}/{}", row.org_id, email),
+            OrgUserRecord {
+                role: UserRole::Viewer,
+                token: String::new(),
+                rum_token: None,
+                org_id: row.org_id.clone(),
+                email: email.clone(),
+                created_at: now,
+                allow_static_token: false,
+            },
+        );
+        alert_incidents::assign_lead_with(db, &row.org_id, &row.id, Some(&email), "ana")
+            .await
+            .unwrap()
+            .unwrap();
+        let effect = produce_repage(db, row, false).await;
+        let key = HousekeepingKind::Notify(row.id.clone(), effect.transition_id.clone()).key();
+        let trigger = scheduler::get(&row.org_id, TriggerModule::IncidentHousekeeping, &key)
+            .await
+            .unwrap();
+        (incident, effect, trigger)
+    }
+
+    async fn reached(race: &Barriers, point: &'static str) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while race.arrived(point) == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("notice did not reach the barrier");
+    }
+
+    #[tokio::test]
+    async fn s38_notice_survives_repage_crash_before_action() {
+        if !postgres_ready().await {
+            return;
+        }
+        with_oncall_enabled(with_enabled(async {
+            let db = get_orm_client_rw().await;
+            let (incident, effect, mut trigger) = notice_fixture(db).await;
+            let org = &incident.row.org_id;
+            let id = &incident.row.id;
+            let transition = &effect.transition_id;
+            let sends = AtomicU32::new(0);
+            let dispatch = |_| async {
+                sends.fetch_add(1, Ordering::Relaxed);
+                None
+            };
+            let race = Barriers::new();
+            let point = "s38.repage_before_action";
+            race.arm(point, 2);
+            {
+                let first = race.run(notify::run_with_dispatch(
+                    &mut trigger,
+                    id,
+                    transition,
+                    now_micros(),
+                    dispatch,
+                ));
+                tokio::select! {
+                    result = first => panic!("worker exited before the re-page: {result:?}"),
+                    _ = reached(&race, point) => {}
+                }
+            }
+            assert_eq!(sends.load(Ordering::Relaxed), 1);
+            assert!(incident.records().await.is_empty());
+            let sent = incident_events::completed_reopen_effects(org, id, transition)
+                .await
+                .unwrap();
+            assert!(sent.contains(&ReopenEffect::NotifySent));
+            assert!(
+                !sent
+                    .iter()
+                    .any(|effect| matches!(effect, ReopenEffect::Repage(_)))
+            );
+
+            for _ in 0..2 {
+                notify::run_with_dispatch(&mut trigger, id, transition, now_micros(), dispatch)
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(sends.load(Ordering::Relaxed), 1);
+            incident.assert_ladder(1).await;
+        }))
+        .await;
+    }
+
+    #[tokio::test]
+    async fn s38_notice_rechecks_case_after_claim_before_handoff() {
+        if !postgres_ready().await {
+            return;
+        }
+        with_oncall_enabled(with_enabled(async {
+            let db = get_orm_client_rw().await;
+            let (incident, effect, mut trigger) = notice_fixture(db).await;
+            let org = &incident.row.org_id;
+            let id = &incident.row.id;
+            let race = Barriers::new();
+            let point = "s38.notice_before_handoff";
+            race.arm(point, 2);
+            let worker = race.run(notify::run_with_dispatch(
+                &mut trigger,
+                id,
+                &effect.transition_id,
+                now_micros(),
+                |_| async {
+                    panic!("reclassified incident reached personal transport");
+                },
+            ));
+            let reclassify = async {
+                reached(&race, point).await;
+                alert_incidents::mark_security_case(org, id).await.unwrap();
+                race.wait(point).await;
+            };
+            let (result, ()) = tokio::join!(worker, reclassify);
+            result.unwrap();
+            race.assert_all_met();
+            let stored: serde_json::Value = serde_json::from_str(&trigger.data).unwrap();
+            assert_eq!(stored, json!({"state":"skipped", "reason":"security_case"}));
+            assert!(incident.records().await.is_empty());
+        }))
+        .await;
+    }
+
+    #[tokio::test]
+    async fn s38_resync_replays_only_assignments_with_intent() {
+        if !postgres_ready().await {
+            return;
+        }
+        with_enabled(async {
+            let db = get_orm_client_rw().await;
+            let incident = Incident::create(db).await;
+            let org = &incident.row.org_id;
+            let id = &incident.row.id;
+            let old = alert_incidents::assign_lead_with(db, org, id, Some("old"), "ana")
+                .await
+                .unwrap()
+                .unwrap()
+                .event
+                .unwrap();
+            let new = alert_incidents::assign_lead_for_notify(org, id, Some("new"), "ana")
+                .await
+                .unwrap()
+                .unwrap()
+                .event
+                .unwrap();
+            recovery_resync::run(org, now_micros()).await.unwrap();
+            for (event, expected) in [(old, false), (new, true)] {
+                let transition = notify::transition_key(&event).unwrap();
+                let key = HousekeepingKind::Notify(id.clone(), transition).key();
+                assert_eq!(
+                    scheduler::get(org, TriggerModule::IncidentHousekeeping, &key)
+                        .await
+                        .is_ok(),
+                    expected,
+                );
+            }
+        })
+        .await;
     }
 
     #[tokio::test]

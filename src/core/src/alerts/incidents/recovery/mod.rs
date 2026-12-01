@@ -17,7 +17,7 @@ pub mod checks;
 mod sample;
 mod samples;
 mod state;
-mod triggers;
+pub(super) mod triggers;
 
 use common::meta::incidents_v2::{
     RecoverySettings, incidents_v2_enabled, recovery_is_unlicensed, recovery_settings,
@@ -131,10 +131,6 @@ async fn run_tick(
         sample::observe(db, &incident, &check, trigger.next_run_at, settings).await;
     let failed = observation.verdict == Verdict::Error;
     let mut effects = advance_with_status_turn(db, &observation, org, metadata, settings).await?;
-    #[cfg(feature = "enterprise")]
-    if let Some(effect) = effects.repage.take() {
-        effect.run(db, org, &incident.id).await;
-    }
     effects.changed_checks.sort_unstable();
     effects.changed_checks.dedup();
     for id in effects.changed_checks {
@@ -231,6 +227,7 @@ async fn rearm(
 
 fn trigger_kind(incident: &incident::Model, check: &Check) -> Option<TriggerKind> {
     if check.deleted_at.is_some()
+        || incident.archived_at.is_some()
         || incident.security_case
         || incident.merged_into_id.is_some()
         || incident.fix_attempt_id.as_deref() != Some(check.attempt_id.as_str())

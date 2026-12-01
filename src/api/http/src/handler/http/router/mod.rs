@@ -109,6 +109,11 @@ use crate::{
     },
 };
 
+#[cfg(all(test, feature = "enterprise"))]
+tokio::task_local! {
+    static TEST_UNENTITLED_FEATURE: Feature;
+}
+
 /// How long a refused agent waits before reconnecting while fleet management is off.
 #[cfg(feature = "enterprise")]
 const FLEET_RETRY_AFTER_SECS: &str = "60";
@@ -313,12 +318,22 @@ async fn validate_routed_org(parts: &mut Parts) -> Result<(), AuthError> {
 /// 403 naming the required features the license does not entitle.
 #[cfg(feature = "enterprise")]
 fn license_denial(required: &[Feature]) -> Option<Response> {
-    if check_features(required) {
+    let entitled = |features: &[Feature]| {
+        #[cfg(test)]
+        if TEST_UNENTITLED_FEATURE
+            .try_with(|feature| features.contains(feature))
+            .unwrap_or(false)
+        {
+            return false;
+        }
+        check_features(features)
+    };
+    if entitled(required) {
         return None;
     }
     let missing: Vec<&str> = required
         .iter()
-        .filter(|f| !check_features(std::slice::from_ref(f)))
+        .filter(|f| !entitled(std::slice::from_ref(f)))
         .map(|f| (*f).into())
         .collect();
     let err = infra::errors::ErrorCodes::LicenseFeatureNotEntitled(missing.join(", "));
@@ -342,6 +357,16 @@ fn refusal_response(error: AuthError, denial: Option<Response>) -> Response {
         (AuthError::RoleRefused { .. }, Some(denied)) => denied,
         (error, _) => error.into_response(),
     }
+}
+
+fn disabled_status_update(req: &RequestData) -> Option<Response> {
+    if req.method != Method::POST || common::meta::incidents_v2::incidents_v2_enabled() {
+        return None;
+    }
+    let (prefix, action) = req.route.as_deref()?.rsplit_once('/')?;
+    (prefix.ends_with("/v2/{org_id}/alerts/incidents/{incident_id}/status_update")
+        && matches!(action, "draft" | "send"))
+    .then(alerts::incident_status_update::off_response)
 }
 
 /// The route template axum matched, which a caller cannot shape the way it shapes the path.
@@ -390,10 +415,19 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
             {
                 audit_refusal(&parts, user_email, message).await;
             }
+            if matches!(&e, AuthError::RoleRefused { .. })
+                && let Some(disabled) = disabled_status_update(&req_data)
+            {
+                return disabled;
+            }
             let denial = auth_info.feature.and_then(license_denial);
             return maybe_add_mcp_www_authenticate(&uri, refusal_response(e, denial));
         }
     };
+
+    if let Some(disabled) = disabled_status_update(&req_data) {
+        return disabled;
+    }
 
     // Outside oo_validator so the license gate holds with OpenFGA off and on bypass routes.
     if let Some(denied) = auth_info.feature.and_then(license_denial) {
@@ -1891,6 +1925,8 @@ fn service_route_table() -> Router {
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/review/deliveries/{key}/retry", post(alerts::incident_reviews::retry_delivery))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/review/evidence/{item}/redact", post(alerts::incident_reviews::redact))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/review/export", get(alerts::incident_reviews::export))
+        .route("/v2/{org_id}/alerts/incidents/{incident_id}/status_update/draft", post(alerts::incident_status_update::draft))
+        .route("/v2/{org_id}/alerts/incidents/{incident_id}/status_update/send", post(alerts::incident_status_update::send))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/rca", post(alerts::incidents::trigger_incident_rca).delete(alerts::incidents::cancel_incident_rca))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs", get(alerts::incidents::list_incident_rca_runs))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/rca/live_stream", get(alerts::incidents::get_incident_rca_live_stream))

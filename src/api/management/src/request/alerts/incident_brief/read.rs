@@ -15,7 +15,6 @@
 
 use std::{
     collections::{BTreeSet, HashMap, hash_map::Entry},
-    str::FromStr,
     sync::{
         Arc, LazyLock, Mutex,
         atomic::{AtomicI64, Ordering},
@@ -32,11 +31,9 @@ use common::meta::incidents_v2::incidents_v2_enabled;
 use config::{
     meta::{
         alerts::{
-            alert::Alert,
             change_events::CHANGE_EVENTS_STREAM,
             incidents::{
-                AlertKind, CorrelationReason, IncidentEventType, IncidentTopology, LinkKind,
-                LinkState, affected_services,
+                CorrelationReason, IncidentEventType, LinkKind, LinkState, StakeholderUpdateTiming,
             },
             what_changed::WhatChanged,
         },
@@ -48,23 +45,23 @@ use infra::{
     db::get_orm_client_rw,
     idempotency::canonical_sha256,
     table::{
-        alert_incidents,
-        entity::{alert_incident_alerts::Model as Firing, alert_incidents::Model as Incident},
-        incident_events, incident_links, oncall_responses, oncall_teams, rca_fence,
+        alert_incidents, entity::alert_incidents::Model as Incident, incident_events,
+        incident_links, oncall_responses, oncall_teams, rca_fence,
     },
 };
 use openobserve_core::{
-    alerts::what_changed::{ChangeAccess, ChangeScope, ChangeSources, PreparedRead},
+    alerts::{
+        incidents::{
+            brief_impact::{self as impact, ImpactPlan},
+            status_update,
+        },
+        what_changed::{ChangeAccess, ChangeScope, ChangeSources, PreparedRead},
+    },
     traces::service_graph::{api::downstream_edge_filter, v4::history::EdgeFilter},
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
-use svix_ksuid::Ksuid;
 
-use super::{
-    Brief, BriefQuery, Grouping, ImpactScope, Owner, Responder, changes,
-    impact::{self, ImpactPlan},
-};
+use super::{Brief, BriefQuery, Grouping, Owner, Responder, changes};
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
     request::{
@@ -204,22 +201,50 @@ pub(super) async fn brief(
         creators_read: plan.impact.incidents_v2 && changes::may_read_creators(org, viewer).await,
         dependency_filter: plan.impact.dependency_filter.clone(),
     };
+    let opened_at = plan.incident.created_at;
+    let updates_due = plan.incident.status != "resolved" && plan.incident.archived_at.is_none();
     let body = cache_brief(plan, &access, viewer, seq, query)
         .await
         .map_err(MetaHttpResponse::internal_error)?;
     infra::race_point!("incident_brief.before_response");
     let related_active = related_active(org, id, viewer, headers, &access.caller).await?;
     let strip_v2 = !incidents_v2_enabled();
-    let response = brief_response(&body, &related_active, headers, strip_v2)?;
+    let stakeholder_update = if strip_v2 {
+        None
+    } else {
+        Some(read_stakeholder_update(org, id, opened_at, updates_due).await?)
+    };
+    let response = brief_response(
+        &body,
+        &related_active,
+        headers,
+        strip_v2,
+        stakeholder_update,
+    )?;
     let v2 = finish_read(&access, org, id, viewer, headers, response.status()).await?;
     if strip_v2 || v2 {
         return Ok(response);
     }
-    let stripped = brief_response(&body, &related_active, headers, true)?;
+    let stripped = brief_response(&body, &related_active, headers, true, None)?;
     if response.status() == StatusCode::NOT_MODIFIED && stripped.status() == StatusCode::OK {
         finish_read(&access, org, id, viewer, headers, stripped.status()).await?;
     }
     Ok(stripped)
+}
+
+async fn read_stakeholder_update(
+    org: &str,
+    id: &str,
+    opened_at: i64,
+    updates_due: bool,
+) -> Result<StakeholderUpdateTiming, Response> {
+    let mut timing = status_update::timing(get_orm_client_rw().await, org, id, opened_at)
+        .await
+        .map_err(MetaHttpResponse::internal_error)?;
+    if !updates_due {
+        timing.next_due_at = None;
+    }
+    Ok(timing)
 }
 
 async fn finish_read(
@@ -305,17 +330,18 @@ fn brief_response(
     related_active: &[String],
     request: &HeaderMap,
     strip_v2: bool,
+    stakeholder_update: Option<StakeholderUpdateTiming>,
 ) -> Result<Response, Response> {
     let related = json!(related_active);
     let version = if strip_v2 { "-v2-off" } else { "" };
-    // Link changes do not advance the incident event sequence behind the brief cache.
-    let etag = if related_active.is_empty() {
+    // Related links and org interval changes do not advance the incident event sequence.
+    let etag = if related_active.is_empty() && stakeholder_update.is_none() {
         format!("\"{}{version}\"", brief.computed_at)
     } else {
         format!(
             "\"{}{version}-{}\"",
             brief.computed_at,
-            canonical_sha256(&related)
+            canonical_sha256(&json!([related, stakeholder_update]))
         )
     };
     let matched = request
@@ -332,6 +358,9 @@ fn brief_response(
         body["related_active"] = related;
         if strip_v2 {
             strip_v2_fields(&mut body);
+        }
+        if let Some(timing) = stakeholder_update {
+            body["stakeholder_update"] = json!(timing);
         }
         Json(body).into_response()
     };
@@ -370,29 +399,11 @@ async fn prepare(incident: Incident, viewer: &str) -> anyhow::Result<BriefPlan> 
             .await?
             .iter()
             .any(|event| matches!(event.event_type, IncidentEventType::Declared { .. }));
-    let opening = firings
-        .iter()
-        .min_by_key(|firing| (firing.alert_fired_at, firing.created_at, &firing.alert_id));
-    let alert = load_opening_alert(&incident.org_id, opening).await?;
-    let topology = incident.topology_context.as_ref().and_then(|value| {
-        match IncidentTopology::deserialize(value) {
-            Ok(topology) => Some(topology),
-            Err(error) => {
-                log::warn!(
-                    "[incident brief] invalid topology for {}: {error}",
-                    incident.id
-                );
-                None
-            }
-        }
-    });
-    let services = affected_services(&incident.group_values, topology.as_ref());
+    let opening = impact::opening_firing(&firings);
+    let alert = impact::opening_alert(&incident.org_id, opening).await?;
+    let impact_scope = impact::incident_scope(&incident);
+    let services = impact_scope.services.clone();
     let scope = ChangeScope::from_group_values(&incident.group_values);
-    let impact_scope = ImpactScope {
-        services: services.clone(),
-        envs: scope.env.iter().cloned().collect(),
-        regions: scope.region.iter().cloned().collect(),
-    };
     let mut impact = impact::plan(&incident, alert, opening, impact_scope, viewer).await?;
     impact.hidden.sort_unstable();
     impact.hidden.dedup();
@@ -412,29 +423,6 @@ async fn prepare(incident: Incident, viewer: &str) -> anyhow::Result<BriefPlan> 
         services,
         scope,
     })
-}
-
-async fn load_opening_alert(org: &str, firing: Option<&Firing>) -> anyhow::Result<Option<Alert>> {
-    let Some(local) =
-        firing.filter(|row| AlertKind::from_stored(&row.alert_kind) == AlertKind::Internal)
-    else {
-        return Ok(None);
-    };
-    let id = match Ksuid::from_str(&local.alert_id) {
-        Ok(id) => id,
-        Err(error) => {
-            log::warn!(
-                "[incident brief] invalid opening alert for {}: {error}",
-                local.incident_id
-            );
-            return Ok(None);
-        }
-    };
-    Ok(
-        db::alerts::alert::get_by_id(get_orm_client_rw().await, org, id)
-            .await?
-            .map(|(_, alert)| alert),
-    )
 }
 
 fn cache_slot(key: CacheKey) -> CacheSlot {
@@ -625,6 +613,7 @@ async fn compute(
         grouping,
         hidden,
         computed_at,
+        stakeholder_update: None,
     })
 }
 

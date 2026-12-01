@@ -232,7 +232,7 @@ async fn update(msg: Message) -> Result<()> {
                 trigger.module_key
             );
         }
-        TriggerModule::IncidentRecovery => {}
+        TriggerModule::IncidentRecovery | TriggerModule::IncidentHousekeeping => {}
         // Keyed on the response record. Pushing a timer for a record this
         // region has not synced yet would create a job that escalates
         // nothing; the handler drops such a job, but not creating it is
@@ -459,10 +459,11 @@ fn replicated_trigger(msg: &Message) -> Result<Option<Trigger>> {
 }
 
 fn should_replicate(org: &str, module: &TriggerModule, key: &str) -> bool {
-    if *module == TriggerModule::IncidentRecovery {
-        log::debug!(
-            "[SUPER_CLUSTER:sync] Skipping single-region incident recovery trigger {org}/{key}"
-        );
+    if matches!(
+        module,
+        TriggerModule::IncidentRecovery | TriggerModule::IncidentHousekeeping
+    ) {
+        log::debug!("[SUPER_CLUSTER:sync] Skipping single-region {module} trigger {org}/{key}");
         return false;
     }
     true
@@ -507,6 +508,15 @@ mod tests {
     use config::utils::json;
 
     use super::*;
+
+    #[test]
+    fn s38_incident_housekeeping_is_never_replicated() {
+        assert!(!should_replicate(
+            "acme",
+            &TriggerModule::IncidentHousekeeping,
+            "recovery_resync:acme",
+        ));
+    }
 
     #[tokio::test]
     async fn incident_recovery_messages_are_skipped() {

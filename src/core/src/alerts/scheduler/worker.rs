@@ -637,6 +637,7 @@ fn keep_alive_lifetime_secs(
             let timeout = alert_timeout;
             timeout.saturating_mul(3)
         }
+        TriggerModule::IncidentHousekeeping => alert_timeout.max(report_timeout).saturating_mul(3),
         TriggerModule::Report
         | TriggerModule::DerivedStream
         | TriggerModule::QueryRecommendations
@@ -750,12 +751,13 @@ fn resolve_module_configs(
     }
     if incidents_v2::incidents_v2_enabled() {
         configs.push(incident_recovery_module_config(base));
+        configs.push(incident_housekeeping_module_config(base));
     }
     configs
 }
 
 /// Paging timers must avoid alert queues, and the shared lane skips AutoObserve and
-/// IncidentRecovery rows so older schedulers cannot claim them.
+/// the Incidents v2 modules so older schedulers cannot claim them.
 fn always_on_module_configs(
     cfg: &config::Config,
     base: &SchedulerConfig,
@@ -771,6 +773,7 @@ fn always_on_module_configs(
     }
     if incidents_v2::incidents_v2_enabled() {
         lanes.push(incident_recovery_module_config(base));
+        lanes.push(incident_housekeeping_module_config(base));
     }
     lanes
 }
@@ -810,6 +813,15 @@ fn incident_recovery_module_config(base: &SchedulerConfig) -> ModuleSchedulerCon
         module: TriggerModule::IncidentRecovery,
         concurrency: base.alert_schedule_concurrency,
         poll_interval_secs,
+        lease_timeout_secs: None,
+    }
+}
+
+fn incident_housekeeping_module_config(base: &SchedulerConfig) -> ModuleSchedulerConfig {
+    ModuleSchedulerConfig {
+        module: TriggerModule::IncidentHousekeeping,
+        concurrency: base.alert_schedule_concurrency,
+        poll_interval_secs: base.poll_interval_secs,
         lease_timeout_secs: None,
     }
 }
@@ -1117,10 +1129,14 @@ mod tests {
             TriggerModule::OncallSlackSync,
             TriggerModule::AutoObserve,
             TriggerModule::IncidentRecovery,
+            TriggerModule::IncidentHousekeeping,
         ];
         all.retain(|m| *m != TriggerModule::AutoObserve || autoobserve_lane_wanted());
         all.retain(|m| {
-            *m != TriggerModule::IncidentRecovery || incidents_v2::incidents_v2_enabled()
+            !matches!(
+                m,
+                TriggerModule::IncidentRecovery | TriggerModule::IncidentHousekeeping
+            ) || incidents_v2::incidents_v2_enabled()
         });
         assert_eq!(configs.len(), all.len());
         let modules: std::collections::HashSet<_> =
@@ -1443,6 +1459,7 @@ mod tests {
             }
             if incidents_v2::incidents_v2_enabled() {
                 expected.push(TriggerModule::IncidentRecovery);
+                expected.push(TriggerModule::IncidentHousekeeping);
             }
             assert_eq!(
                 modules, expected,

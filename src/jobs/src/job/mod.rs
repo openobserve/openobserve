@@ -501,6 +501,9 @@ pub async fn init() -> Result<(), anyhow::Error> {
 
     let cfg = config::get_config();
 
+    #[cfg(feature = "enterprise")]
+    openobserve_core::alerts::incidents::brief_impact::install_snapshot_gate();
+
     // init root user
     if !db::user::root_user_exists().await {
         if cfg.auth.root_user_email.is_empty()

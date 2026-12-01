@@ -1047,6 +1047,9 @@ pub async fn handle_triggers(
         db::scheduler::TriggerModule::IncidentRecovery => {
             handle_incident_recovery_trigger(&trigger).await
         }
+        db::scheduler::TriggerModule::IncidentHousekeeping => {
+            handle_incident_housekeeping_trigger(&trigger).await
+        }
     }
 }
 
@@ -1121,6 +1124,21 @@ async fn handle_incident_recovery_trigger(trigger: &db::scheduler::Trigger) -> a
         &trigger.module_key,
     )
     .await?;
+    Ok(())
+}
+
+#[cfg(feature = "enterprise")]
+async fn handle_incident_housekeeping_trigger(
+    trigger: &db::scheduler::Trigger,
+) -> anyhow::Result<()> {
+    crate::alerts::incidents::housekeeping::handle(trigger).await
+}
+
+#[cfg(not(feature = "enterprise"))]
+async fn handle_incident_housekeeping_trigger(
+    trigger: &db::scheduler::Trigger,
+) -> anyhow::Result<()> {
+    infra::scheduler::delete(&trigger.org, trigger.module.clone(), &trigger.module_key).await?;
     Ok(())
 }
 

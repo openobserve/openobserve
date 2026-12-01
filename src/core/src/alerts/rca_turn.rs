@@ -284,6 +284,7 @@ fn trigger_label(trigger: RunTrigger) -> &'static str {
         RunTrigger::AutoNewIncident => "new incident",
         RunTrigger::AutoNewAlertType => "new alert type",
         RunTrigger::AutoReopen => "reopen",
+        RunTrigger::AutoRetryBusy => "retry after turn limit",
         RunTrigger::Manual | RunTrigger::Legacy => "manual",
         RunTrigger::Reanalyze => "re-analyze",
         RunTrigger::OncallPage => "on-call page",

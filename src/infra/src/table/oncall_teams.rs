@@ -212,10 +212,17 @@ pub async fn create(
 /// path and audience. Keeping them apart lets the channel be edited without
 /// invalidating the page path's cache.
 pub async fn get_channel(org_id: &str, id: &str) -> Result<Option<Vec<String>>, errors::Error> {
-    let client = get_orm_client_rw().await;
+    Ok(get_channel_with(get_orm_client_rw().await, org_id, id).await?)
+}
+
+pub async fn get_channel_with(
+    conn: &impl ConnectionTrait,
+    org_id: &str,
+    id: &str,
+) -> Result<Option<Vec<String>>, sea_orm::DbErr> {
     Ok(oncall_teams::Entity::find_by_id(id)
         .filter(oncall_teams::Column::OrgId.eq(org_id))
-        .one(client)
+        .one(conn)
         .await?
         .and_then(|m| to_channel(m.channel_destinations)))
 }
