@@ -635,21 +635,18 @@ impl TableBuilder {
         )
         .await?;
 
-        let total_files = files.len();
         let parts = self.split_files(files);
         let mut tables: Vec<Arc<dyn TableProvider>> = Vec::with_capacity(parts.len());
         for part in parts {
-            let part_partitions =
-                part_target_partitions(target_partitions, part.files.len(), total_files);
             log::info!(
-                "[trace_id: {}] scan part format: {:?}, timestamp_filter: {}, files: {}, target_partitions: {part_partitions}",
+                "[trace_id: {}] scan part format: {:?}, timestamp_filter: {}, files: {}",
                 session.id,
                 part.format,
                 part.timestamp_filter.is_some(),
                 part.files.len(),
             );
             let table = self
-                .build_part_table(&session, part, schema.clone(), part_partitions)
+                .build_part_table(&session, part, schema.clone(), target_partitions)
                 .await?;
             tables.push(table);
         }
@@ -820,17 +817,6 @@ async fn get_cpu_and_mem_limit(
     );
 
     Ok((target_partitions, memory_size))
-}
-
-/// Gives a part its share of the scan partitions by file count, at least one.
-fn part_target_partitions(
-    target_partitions: usize,
-    part_files: usize,
-    total_files: usize,
-) -> usize {
-    (target_partitions * part_files)
-        .div_ceil(total_files.max(1))
-        .max(1)
 }
 
 #[cfg(test)]
@@ -1485,16 +1471,6 @@ mod tests {
                 ),
             ]
         );
-    }
-
-    #[test]
-    fn test_part_target_partitions() {
-        assert_eq!(part_target_partitions(16, 100, 100), 16);
-        assert_eq!(part_target_partitions(16, 98, 100), 16);
-        assert_eq!(part_target_partitions(16, 2, 100), 1);
-        assert_eq!(part_target_partitions(16, 50, 100), 8);
-        assert_eq!(part_target_partitions(4, 1, 3), 2);
-        assert_eq!(part_target_partitions(4, 0, 0), 1);
     }
 
     #[tokio::test]
