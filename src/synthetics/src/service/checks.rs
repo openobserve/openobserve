@@ -3361,8 +3361,7 @@ mod tests {
         assert_eq!(row("b", true, &children).3, Some(ReferenceState::Missing));
     }
 
-    // The delete path drains `synthetics_jobs`, and the save path reads the write-only marker
-    // from `kv_store`, so both tables must exist.
+    // The delete path drains `synthetics_jobs`, so it needs that table too.
     async fn db_with_jobs() -> sea_orm::DatabaseConnection {
         use sea_orm::{ConnectionTrait, Schema};
         let db = db_with_synthetics_defaults().await;
@@ -3373,11 +3372,6 @@ mod tests {
                     .create_table_from_entity(infra::table::entity::synthetics_jobs::Entity),
             ),
         )
-        .await
-        .unwrap();
-        db.execute(backend.build(
-            &Schema::new(backend).create_table_from_entity(infra::table::entity::kv_store::Entity),
-        ))
         .await
         .unwrap();
         db
@@ -3531,6 +3525,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_parent_save_racing_a_child_delete_cannot_commit_a_dangling_reference() {
+        // The save reads the write-only marker from `kv_store` through the global connection.
+        infra::db_init().await.unwrap();
+        infra::table::migrate().await.unwrap();
         race_parent_save_against_child_delete("org-t1-save-first", true).await;
         race_parent_save_against_child_delete("org-t1-delete-first", false).await;
     }
