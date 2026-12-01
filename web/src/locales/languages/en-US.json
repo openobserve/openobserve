@@ -37766,12 +37766,8 @@
     "tray": {
       "close": "Close {title}",
       "label": "Minimized chats",
-      "more": "{count} more",
       "toggle": "{count} minimized chat | {count} minimized chats",
-      "updated": "{time} ago",
-      "switchToBubbles": "Switch to bubbles",
-      "switchToEdge": "Switch to edge tab",
-      "bubbleName": "{count} minimized chat. Drag or use arrow keys to move | {count} minimized chats. Drag or use arrow keys to move"
+      "updated": "{time} ago"
     },
     "window": {
       "dropSidebar": "Pin as sidebar",

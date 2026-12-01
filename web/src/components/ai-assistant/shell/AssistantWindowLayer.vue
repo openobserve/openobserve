@@ -45,18 +45,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @restore="restore"
     />
     <AssistantMinimisedEdge
-      v-if="trayPills.length && minimisedStyle === 'edge'"
+      v-if="trayPills.length"
       :pills="trayPills"
       @restore="restore"
       @close="close"
-      @switch="setMinimisedStyle('bubble')"
-    />
-    <AssistantMinimisedBubble
-      v-else-if="trayPills.length"
-      :pills="trayPills"
-      @restore="restore"
-      @close="close"
-      @switch="setMinimisedStyle('edge')"
     />
     <div
       v-if="lgUp && dropTarget === 'sidebar'"
@@ -111,10 +103,8 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 
-import AssistantMinimisedBubble from "./AssistantMinimisedBubble.vue";
 import AssistantMinimisedEdge from "./AssistantMinimisedEdge.vue";
 import AssistantStatusRegion from "./AssistantStatusRegion.vue";
-import { useMinimisedStyle } from "./minimisedChats";
 import { minimisedPill } from "./threadsBar";
 import ThreadsBar from "./ThreadsBar.vue";
 import AssistantWindow from "./AssistantWindow.vue";
@@ -154,7 +144,6 @@ const trayPills = computed(() =>
     minimisedPill(sid, store.state.sessions[sid], String(t("assistant.thread.newChatTitle"))),
   ),
 );
-const { style: minimisedStyle, setStyle: setMinimisedStyle } = useMinimisedStyle();
 const chatOpen = computed(
   () => shell.value.placement.kind !== "hidden" || windowsShown.value.length > 0,
 );
