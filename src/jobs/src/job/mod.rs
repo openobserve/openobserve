@@ -787,10 +787,11 @@ pub async fn init() -> Result<(), anyhow::Error> {
     if get_o2_config().downtimes.enabled {
         tokio::task::spawn(db::downtimes::watch());
     }
-    // Synthetics config caches (checks, locations, probe tokens, agents) live on
-    // every node, so every node must hear invalidations — including routers,
-    // which serve the probe auth path.
-    tokio::task::spawn(infra::coordinator::synthetics::watch());
+    // Every node type except a single-role router, which returned above. One subscription
+    // feeds the synthetics TTL invalidations and the check cache, which loads after it opens.
+    infra::coordinator::synthetics::init()
+        .await
+        .expect("synthetics check cache failed");
     // Every node watches: API nodes serve the screens an admin reloads after editing a rotation.
     #[cfg(feature = "enterprise")]
     if get_o2_config().oncall.enabled {

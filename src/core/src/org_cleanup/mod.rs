@@ -2916,8 +2916,8 @@ mod tests {
             include_str!("../../../infra/src/table/synthetics_agents.rs"),
         ),
         (
-            "infra/src/table/synthetics_checks.rs",
-            include_str!("../../../infra/src/table/synthetics_checks.rs"),
+            "infra/src/table/synthetics_checks/mod.rs",
+            include_str!("../../../infra/src/table/synthetics_checks/mod.rs"),
         ),
         (
             "infra/src/table/synthetics_env_retired.rs",
