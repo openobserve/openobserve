@@ -29079,6 +29079,7 @@
     "channel_sms": "SMS",
     "channel_voice": "Chiamata vocale",
     "channel_webhook": "Chat / webhook",
+    "channel_unknown": "Unknown channel",
     "ownership": "Assegnazione",
     "ownershipHint": "Questo team viene avvisato per qualsiasi cosa corrisponda a questi percorsi di identità. La regola di corrispondenza più specifica ha la precedenza, quindi una regola per namespace prevale su una per cluster.",
     "editOwnershipRule": "Modifica regola",

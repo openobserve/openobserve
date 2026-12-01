@@ -29077,6 +29077,7 @@
     "channel_sms": "SMS",
     "channel_voice": "Voice call",
     "channel_webhook": "Chat / webhook",
+    "channel_unknown": "Unknown channel",
     "ownership": "Ownership",
     "ownershipHint": "This team is paged for anything matching these identity paths. The most specific matching rule wins, so a namespace rule overrides a cluster rule.",
     "editOwnershipRule": "Edit rule",
