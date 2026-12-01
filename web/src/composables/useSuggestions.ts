@@ -222,7 +222,12 @@ const useSqlSuggestions = () => {
       throw noValueLookup();
     }
     const source = rangeSource;
-    const range = readRange(source);
+    const valuesWindow = readRange(source);
+    // The request and its cache key take the bounds only; `capped` just picks the empty-list text.
+    const range = valuesWindow && {
+      startTime: valuesWindow.startTime,
+      endTime: valuesWindow.endTime,
+    };
 
     let stored: string[] = [];
     // Persisted values come from any window, so a caller with its own range does not get them.
@@ -273,7 +278,7 @@ const useSqlSuggestions = () => {
     }
     return {
       values: merged,
-      ...(range?.capped ? { cappedToHours: FIELD_VALUES_MAX_RANGE_HOURS } : {}),
+      ...(valuesWindow?.capped ? { cappedToHours: FIELD_VALUES_MAX_RANGE_HOURS } : {}),
     };
   };
 
