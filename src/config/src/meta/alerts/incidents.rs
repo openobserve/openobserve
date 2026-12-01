@@ -31,7 +31,7 @@ use super::{
     reviews::ReviewState,
 };
 use crate::meta::{
-    autoresolve::{PlatformVerdict, RunState, StepState, TriggerKind},
+    autoresolve::{PlatformVerdict, RunState, StepState, TriggerKind, Verdict},
     oncall::{confidence::SignalClass, response::ResolutionCause},
     stream::StreamType,
     user::{SRE_AGENT_EMAIL_PREFIX, SRE_AGENT_EMAIL_SUFFIX},
@@ -1903,6 +1903,17 @@ impl ActivityKind {
         }
     }
 
+    pub fn is_autoresolve(kind: &str) -> bool {
+        [
+            Self::AutoResolveStarted,
+            Self::AutoResolveApproved,
+            Self::AutoResolveEnded,
+            Self::AutoResolveVerdict,
+        ]
+        .iter()
+        .any(|candidate| candidate.as_str() == kind)
+    }
+
     pub fn of(
         event: &IncidentEventType,
     ) -> Option<(Self, ActorKind, Option<String>, Option<String>)> {
@@ -2149,6 +2160,15 @@ pub struct ActivitySnapshot {
     pub measured_recovery_end_us: Option<i64>,
     pub customer_impact: Option<String>,
     pub cause_class: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autoresolve: Option<AutoResolveActivity>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AutoResolveActivity {
+    pub run_revision: Option<i32>,
+    pub platform_verdict: Option<PlatformVerdict>,
+    pub agent_verdict: Option<Verdict>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

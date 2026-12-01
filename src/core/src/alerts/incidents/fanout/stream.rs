@@ -20,6 +20,7 @@ use config::{
     get_config,
     meta::{
         alerts::incidents::{ActivityKind, ActivitySnapshot, INCIDENT_EVENTS_STREAM},
+        autoresolve::{PlatformVerdict, Verdict},
         oncall::team::Team,
     },
     utils::time::now_micros,
@@ -68,6 +69,10 @@ struct IncidentFields<'a> {
     customer_impact: Option<&'a str>,
     cause_class: Option<&'a str>,
     detail: Option<&'a str>,
+    run_id: Option<&'a str>,
+    run_revision: Option<i32>,
+    platform_verdict: Option<PlatformVerdict>,
+    agent_verdict: Option<Verdict>,
     #[serde(flatten)]
     custom_fields: HashMap<String, &'a str>,
 }
@@ -161,6 +166,8 @@ fn fields<'a>(
         || at.fixed_offset(),
         |team| at.with_timezone(&team.tz()).fixed_offset(),
     );
+    let autoresolve = ActivityKind::is_autoresolve(&activity.kind);
+    let run = snapshot.autoresolve.filter(|_| autoresolve);
     IncidentFields {
         severity: &snapshot.severity,
         phase: &snapshot.phase,
@@ -179,6 +186,10 @@ fn fields<'a>(
         customer_impact: snapshot.customer_impact.as_deref(),
         cause_class: snapshot.cause_class.as_deref(),
         detail: activity.detail.as_deref(),
+        run_id: activity.detail.as_deref().filter(|_| autoresolve),
+        run_revision: run.and_then(|run| run.run_revision),
+        platform_verdict: run.and_then(|run| run.platform_verdict),
+        agent_verdict: run.and_then(|run| run.agent_verdict),
         custom_fields: snapshot
             .fields
             .iter()
@@ -190,6 +201,9 @@ fn fields<'a>(
 
 #[cfg(test)]
 mod tests {
+    use config::meta::alerts::incidents::AutoResolveActivity;
+    use serde_json::json;
+
     use super::*;
 
     const WINDOW: i64 = 5 * 60 * 60 * SECOND_US;
@@ -209,6 +223,7 @@ mod tests {
             measured_recovery_end_us: None,
             customer_impact: Some("confirmed".into()),
             cause_class: None,
+            autoresolve: None,
         }
     }
 
@@ -290,6 +305,75 @@ mod tests {
                 "event": "reclassified_case",
                 "incident_id": "incident-1",
             })
+        );
+    }
+
+    #[test]
+    fn autoresolve_rows_export_only_structured_run_metadata() {
+        let mut raw = serde_json::to_value(snapshot(false)).unwrap();
+        raw["autoresolve"] = json!({
+            "run_revision": 4,
+            "platform_verdict": "not_recovering",
+            "agent_verdict": "worked",
+            "goal": "private goal",
+            "plan": "private plan",
+            "tool": "private tool",
+            "arguments": "private arguments",
+        });
+        let mut snapshot: ActivitySnapshot = serde_json::from_value(raw).unwrap();
+        assert_eq!(
+            snapshot.autoresolve,
+            Some(AutoResolveActivity {
+                run_revision: Some(4),
+                platform_verdict: Some(PlatformVerdict::NotRecovering),
+                agent_verdict: Some(Verdict::Worked),
+            })
+        );
+        let fields = HashSet::new();
+        for kind in [
+            ActivityKind::AutoResolveStarted,
+            ActivityKind::AutoResolveApproved,
+            ActivityKind::AutoResolveEnded,
+            ActivityKind::AutoResolveVerdict,
+        ] {
+            let mut activity = activity(kind, NOW);
+            activity.detail = Some("run-1".into());
+            let row = project(&activity, &snapshot, None, NOW, WINDOW, &fields)
+                .unwrap()
+                .unwrap();
+            assert_eq!(row["run_id"], "run-1");
+            assert_eq!(row["run_revision"], 4);
+            assert_eq!(row["platform_verdict"], "not_recovering");
+            assert_eq!(row["agent_verdict"], "worked");
+            assert!(!row.to_string().contains("private"));
+        }
+
+        let mut row = activity(ActivityKind::RecoveryWorse, NOW);
+        row.detail = Some("run-1".into());
+        let unrelated = project(&row, &snapshot, None, NOW, WINDOW, &fields)
+            .unwrap()
+            .unwrap();
+        for key in [
+            "run_id",
+            "run_revision",
+            "platform_verdict",
+            "agent_verdict",
+        ] {
+            assert_eq!(unrelated.get(key), Some(&Value::Null));
+        }
+        row.kind = ActivityKind::AutoResolveVerdict.as_str().into();
+        snapshot.autoresolve = None;
+        let legacy = project(&row, &snapshot, None, NOW, WINDOW, &fields)
+            .unwrap()
+            .unwrap();
+        assert_eq!(legacy["run_id"], "run-1");
+        assert_eq!(legacy["platform_verdict"], Value::Null);
+
+        snapshot.security_case = true;
+        assert!(
+            project(&row, &snapshot, None, NOW, WINDOW, &fields)
+                .unwrap()
+                .is_none()
         );
     }
 

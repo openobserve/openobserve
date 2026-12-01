@@ -211,7 +211,48 @@ fn decide(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "enterprise")]
+    use config::{
+        ider,
+        meta::{
+            alerts::incidents::{IncidentEvent, IncidentEventType},
+            autoresolve::{RunState, StepResultInput, StepState},
+            status_pages::{CreatePageRequest, Impact},
+        },
+        utils::{delegation::RunTurn, time::now_micros},
+    };
+    #[cfg(feature = "enterprise")]
+    use infra::table::{
+        alert_incidents,
+        autoresolve_runs::{RunPatch, set_state_with},
+        autoresolve_steps,
+        entity::{alert_incidents::Model as Incident, status_page_components},
+        incident_activity, incident_events, status_pages,
+    };
+    #[cfg(feature = "enterprise")]
+    use o2_enterprise::enterprise::common::config::with_incidents_v2;
+    #[cfg(feature = "enterprise")]
+    use sea_orm::{ActiveModelTrait, Set, TransactionTrait};
+    #[cfg(feature = "enterprise")]
+    use serde_json::json;
+
     use super::*;
+    #[cfg(feature = "enterprise")]
+    use crate::{
+        alerts::incidents::{declare::tests::initialize_meta_store, housekeeping::v2_enabled},
+        autoresolve::{
+            record_run_with,
+            test_support::{new_run, new_step},
+            transition_with,
+        },
+    };
+
+    #[cfg(feature = "enterprise")]
+    const APPROVER: &str = "status-ordering-approver@example.test";
+    #[cfg(feature = "enterprise")]
+    const TOOL: &str = "private_restart";
+    #[cfg(feature = "enterprise")]
+    const CONNECTION: &str = "private_connection";
 
     #[test]
     fn checks_must_pass_before_the_notice_resolves() {
@@ -310,5 +351,230 @@ mod tests {
                 None
             );
         }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn autoresolve_fix_notice_follows_a_completed_change_and_uses_public_text() {
+        if !initialize_meta_store().await {
+            return;
+        }
+        core::with_notice_entitlement(with_incidents_v2(true, async {
+            incident_activity::install_gate(v2_enabled);
+            let org = format!("s67_{}", ider::uuid());
+            let incident = alert_incidents::create(
+                &org,
+                "P2",
+                json!({}),
+                "Primary",
+                now_micros(),
+                Some("Checkout outage".into()),
+            )
+            .await
+            .unwrap();
+            alert_incidents::acknowledge_with_lead(&org, &incident.id, APPROVER)
+                .await
+                .unwrap()
+                .unwrap();
+            let notice_id = publish_fixture(&incident).await;
+            let (run_id, step_id) = running_change(&incident).await;
+            let db = get_orm_client_rw().await;
+            let incident_id = &incident.id;
+            let before = incident_activity::after(db, &org, incident_id, 0, 30)
+                .await
+                .unwrap();
+            assert!(
+                before
+                    .iter()
+                    .any(|row| row.kind == ActivityKind::AutoResolveApproved.as_str())
+            );
+            send(&org, &before).await.unwrap();
+            let notice_ids = std::slice::from_ref(&notice_id);
+            assert!(
+                status_pages::list_notice_updates_for(db, notice_ids)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+
+            crate::autoresolve::consume::record_result(
+                &org,
+                &run_id,
+                &step_id,
+                StepResultInput {
+                    ok: true,
+                    unknown: false,
+                    result: None,
+                    error: None,
+                },
+                RunTurn {
+                    rev: Some(1),
+                    tst: None,
+                },
+            )
+            .await
+            .unwrap();
+            let after =
+                incident_activity::after(db, &org, incident_id, before.last().unwrap().n, 30)
+                    .await
+                    .unwrap();
+            assert!(
+                after
+                    .iter()
+                    .any(|row| row.kind == ActivityKind::FixApplied.as_str())
+            );
+            send(&org, &after).await.unwrap();
+            let updates = status_pages::list_notice_updates_for(db, notice_ids)
+                .await
+                .unwrap();
+            let [update] = updates.as_slice() else {
+                panic!("expected one public update, found {updates:?}");
+            };
+            assert_eq!(update.body, "A fix is in place. We are verifying recovery.");
+            for private in ["autoresolve", TOOL, CONNECTION, APPROVER] {
+                assert!(!update.body.to_ascii_lowercase().contains(private));
+            }
+        }))
+        .await;
+    }
+
+    #[cfg(feature = "enterprise")]
+    async fn publish_fixture(incident: &Incident) -> String {
+        let org = &incident.org_id;
+        let page = crate::status_pages::create_page(
+            org,
+            CreatePageRequest {
+                name: "Status".into(),
+                description: None,
+            },
+            APPROVER,
+        )
+        .await
+        .unwrap();
+        let component = ider::generate();
+        status_page_components::ActiveModel {
+            id: Set(component.clone()),
+            org_id: Set(org.clone()),
+            status_page_id: Set(page.id.clone()),
+            name: Set("Checkout".into()),
+            sort_order: Set(0),
+            created_at: Set(incident.created_at),
+            updated_at: Set(incident.created_at),
+            ..Default::default()
+        }
+        .insert(get_orm_client_rw().await)
+        .await
+        .unwrap();
+        core::publish(
+            org,
+            &incident.id,
+            APPROVER,
+            core::PublishRequest {
+                page_id: Some(page.id),
+                component_ids: vec![component],
+                impact: Impact::PartialOutage,
+                title: "Service disruption".into(),
+                body: "Checkout requests are failing.".into(),
+            },
+            StatusPageMode::Ask,
+        )
+        .await
+        .unwrap()
+        .notice
+        .id
+    }
+
+    #[cfg(feature = "enterprise")]
+    async fn running_change(incident: &Incident) -> (String, String) {
+        let db = get_orm_client_rw().await;
+        let org = &incident.org_id;
+        let run_id = ider::uuid();
+        let step_id = ider::uuid();
+        let now = now_micros();
+        let mut new = new_run(&run_id);
+        new.org.clone_from(org);
+        new.incident_id = Some(incident.id.clone());
+        new.connection_ids = json!(["c1"]).to_string();
+        new.connection_names = json!({"c1": CONNECTION}).to_string();
+        new.now_us = now;
+        record_run_with(db, new).await.unwrap().unwrap();
+        let mut step = new_step(&run_id, &step_id, "A", 1, "c1", CONNECTION);
+        step.org.clone_from(org);
+        step.tool = TOOL.into();
+        step.state = StepState::Running;
+        step.created_at_us = now;
+        step.consumed_at_us = Some(now);
+        let plan = json!({
+            "options": [{
+                "title": format!("{TOOL} on {CONNECTION}"), "recommended": true,
+                "changes_production_directly": false, "tradeoffs": "", "reason": "", "steps": []
+            }],
+            "omitted_count": 0
+        });
+        let history = json!([{
+            "revision": 1, "planned_at_us": now, "options": [],
+            "attempt": {
+                "option_id": "A", "state": "proceeding",
+                "incident_binding": {"lifecycle_epoch": incident.lifecycle_epoch, "approved_by": APPROVER}
+            }
+        }]);
+        let txn = db.begin().await.unwrap();
+        assert!(
+            set_state_with(
+                &txn,
+                org,
+                &run_id,
+                &[RunState::Investigating],
+                RunState::WaitingApproval,
+                RunPatch {
+                    updated_at_us: now,
+                    ..Default::default()
+                }
+            )
+            .await
+            .unwrap()
+        );
+        assert!(
+            transition_with(
+                &txn,
+                org,
+                &run_id,
+                &[RunState::WaitingApproval],
+                RunState::Proceeding,
+                RunPatch {
+                    plan: Some(plan.to_string()),
+                    plan_history: Some(history.to_string()),
+                    chosen_option_id: Some(Some("A".into())),
+                    approved_by: Some(Some(APPROVER.into())),
+                    approved_at_us: Some(Some(now)),
+                    updated_at_us: now,
+                    ..Default::default()
+                }
+            )
+            .await
+            .unwrap()
+        );
+        autoresolve_steps::insert_many(&txn, vec![step])
+            .await
+            .unwrap();
+        incident_events::append_in(
+            &txn,
+            org,
+            &incident.id,
+            IncidentEvent {
+                timestamp: now,
+                seq: 0,
+                event_type: IncidentEventType::AutoResolveApplying {
+                    run_id: run_id.clone(),
+                    revision: 1,
+                    step_id: step_id.clone(),
+                    title: format!("{TOOL} on {CONNECTION}"),
+                },
+            },
+        )
+        .await
+        .unwrap();
+        txn.commit().await.unwrap();
+        (run_id, step_id)
     }
 }

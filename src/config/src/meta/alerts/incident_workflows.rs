@@ -15,9 +15,11 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use strum::IntoEnumIterator;
 use utoipa::ToSchema;
 
 use super::incidents::ActivityKind;
+use crate::meta::autoresolve::PlatformVerdict;
 
 pub const MAX_WORKFLOWS: usize = 50;
 pub const MAX_ACTIONS: usize = 5;
@@ -35,9 +37,21 @@ pub enum Trigger {
     RecoveryRelapsed,
     FieldChanged,
     ReviewPublished,
+    #[serde(rename = "autoresolve_verdict")]
+    AutoResolveVerdict,
 }
 
 impl Trigger {
+    pub const ALL: [Self; 7] = [
+        Self::IncidentOpened,
+        Self::SeverityChanged,
+        Self::PhaseChanged,
+        Self::RecoveryRelapsed,
+        Self::FieldChanged,
+        Self::ReviewPublished,
+        Self::AutoResolveVerdict,
+    ];
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::IncidentOpened => "incident_opened",
@@ -46,20 +60,12 @@ impl Trigger {
             Self::RecoveryRelapsed => "recovery_relapsed",
             Self::FieldChanged => "field_changed",
             Self::ReviewPublished => "review_published",
+            Self::AutoResolveVerdict => "autoresolve_verdict",
         }
     }
 
     pub fn for_activity(kind: &str) -> Option<Self> {
-        [
-            Self::IncidentOpened,
-            Self::SeverityChanged,
-            Self::PhaseChanged,
-            Self::RecoveryRelapsed,
-            Self::FieldChanged,
-            Self::ReviewPublished,
-        ]
-        .into_iter()
-        .find(|trigger| {
+        Self::ALL.into_iter().find(|trigger| {
             trigger
                 .activity_kinds()
                 .iter()
@@ -75,6 +81,24 @@ impl Trigger {
             Self::RecoveryRelapsed => &[ActivityKind::RecoveryRelapsed],
             Self::FieldChanged => &[ActivityKind::FieldChanged],
             Self::ReviewPublished => &[ActivityKind::ReviewPublished],
+            Self::AutoResolveVerdict => &[ActivityKind::AutoResolveVerdict],
+        }
+    }
+
+    pub fn schema(self) -> TriggerSchema {
+        let fields = if self == Self::AutoResolveVerdict {
+            vec![TriggerField {
+                key: "verdict",
+                values: PlatformVerdict::iter()
+                    .map(PlatformVerdict::as_str)
+                    .collect(),
+            }]
+        } else {
+            Vec::new()
+        };
+        TriggerSchema {
+            trigger: self,
+            fields,
         }
     }
 }
@@ -85,6 +109,20 @@ impl std::str::FromStr for Trigger {
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         Self::deserialize(serde::de::value::StrDeserializer::new(value))
     }
+}
+
+#[derive(Serialize, ToSchema)]
+#[schema(as = IncidentWorkflowTriggerSchema)]
+pub struct TriggerSchema {
+    pub trigger: Trigger,
+    pub fields: Vec<TriggerField>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[schema(as = IncidentWorkflowTriggerField)]
+pub struct TriggerField {
+    pub key: &'static str,
+    pub values: Vec<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -105,6 +143,7 @@ pub enum Condition {
     Service { values: Vec<String> },
     Field { key: String, values: Vec<String> },
     OpenedBy { values: Vec<OpenedBy> },
+    Verdict { values: Vec<PlatformVerdict> },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -190,6 +229,14 @@ impl WorkflowInput {
             (Trigger::FieldChanged, _) => return Err("Select a trigger field"),
             (_, Some(_)) => return Err("Only field_changed accepts trigger_field_key"),
             _ => {}
+        }
+        if self.trigger != Trigger::AutoResolveVerdict
+            && self
+                .conditions
+                .iter()
+                .any(|condition| matches!(condition, Condition::Verdict { .. }))
+        {
+            return Err("Only autoresolve_verdict accepts a verdict condition");
         }
         for action in &self.actions {
             if let Action::Notify { template, .. } = action {
@@ -321,6 +368,8 @@ fn template(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -342,6 +391,31 @@ mod tests {
             );
         }
         assert!(serde_json::from_value::<Trigger>(serde_json::json!("workflow_ran")).is_err());
+    }
+
+    #[test]
+    fn autoresolve_trigger_schema_uses_the_platform_verdict_values() {
+        let trigger = Trigger::AutoResolveVerdict;
+        let schema = serde_json::to_value(trigger.schema()).unwrap();
+        assert_eq!(schema["trigger"], "autoresolve_verdict");
+        assert_eq!(Trigger::for_activity("autoresolve_verdict"), Some(trigger));
+        assert_eq!(Trigger::for_activity("recovery_worse"), None);
+        assert_eq!(schema["fields"].as_array().unwrap().len(), 1);
+        let field = &schema["fields"][0];
+        assert_eq!(field["key"], "verdict");
+        let [template, ..] = templates();
+        let mut workflow = template.workflow;
+        workflow.trigger = trigger;
+        workflow.conditions = vec![
+            serde_json::from_value(json!({
+                "kind": "verdict",
+                "values": field["values"],
+            }))
+            .unwrap(),
+        ];
+        workflow.validate().unwrap();
+        workflow.trigger = Trigger::IncidentOpened;
+        assert!(workflow.validate().is_err());
     }
 
     #[test]

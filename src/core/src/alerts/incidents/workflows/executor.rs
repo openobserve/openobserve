@@ -18,7 +18,9 @@ use config::{
     meta::alerts::{
         incident_custom_fields::FieldValueInput,
         incident_workflows::{Action, ActionOutcome, ActionState},
-        incidents::{ActivityOrigin, ActivitySnapshot, IncidentEvent, IncidentEventType},
+        incidents::{
+            ActivityKind, ActivityOrigin, ActivitySnapshot, IncidentEvent, IncidentEventType,
+        },
     },
 };
 use infra::{
@@ -68,9 +70,7 @@ impl Execution<'_> {
             Ok(action) => action,
             Err(error) => return self.fail(step, error).await,
         };
-        let org = &self.run.org_id;
-        let id = &self.run.incident_id;
-        let Some(incident) = alert_incidents::get_rw(org, id).await?.filter(writable) else {
+        let Some(incident) = self.writable_incident().await? else {
             return self.record(step, ActionResult::Skipped).await;
         };
         match action {
@@ -89,12 +89,26 @@ impl Execution<'_> {
                 {
                     return Ok(false);
                 }
+                infra::race_point!("incident_workflows.before_external_case_recheck");
+                if ActivityKind::is_autoresolve(&self.activity.kind)
+                    && self.writable_incident().await?.is_none()
+                {
+                    return self.record(step, ActionResult::Skipped).await;
+                }
                 match self.external(step, action).await {
                     Ok(outcome) => self.record(step, outcome.as_result()).await,
                     Err(error) => self.fail(step, error).await,
                 }
             }
         }
+    }
+
+    async fn writable_incident(&self) -> anyhow::Result<Option<Incident>> {
+        Ok(
+            alert_incidents::get_with(self.db, &self.run.org_id, &self.run.incident_id)
+                .await?
+                .filter(writable),
+        )
     }
 
     async fn edit(&self, step: &Step, action: Action) -> anyhow::Result<bool> {
@@ -223,10 +237,7 @@ impl Execution<'_> {
         if !store::begin_notification(self.db, self.run, step, now).await? {
             return Ok(false);
         }
-        if !alert_incidents::get_rw(&self.run.org_id, &self.run.incident_id)
-            .await?
-            .is_some_and(|row| writable(&row))
-        {
+        if self.writable_incident().await?.is_none() {
             return self.record(step, ActionResult::Skipped).await;
         }
         let result = notify::send(&self.run.org_id, &resolved, None, &mut ctx).await;
@@ -459,4 +470,133 @@ async fn outcomes(db: &DatabaseConnection, run: &Run) -> anyhow::Result<Vec<Acti
 
 fn writable(incident: &Incident) -> bool {
     !incident.security_case && incident.archived_at.is_none() && incident.merged_into_id.is_none()
+}
+
+#[cfg(all(test, feature = "enterprise"))]
+mod tests {
+    use config::meta::alerts::incidents::KeyType;
+    use infra::{
+        race::Barriers,
+        table::{
+            entity::{
+                alert_incidents::ActiveModel as IncidentActive,
+                incident_activity::ActiveModel as ActivityActive,
+                incident_workflow_runs::Entity as RunEntity, incident_workflows::Model as Workflow,
+            },
+            incident_workflows,
+        },
+    };
+    use sea_orm::{ActiveModelTrait, ConnectionTrait, DatabaseBackend, Set};
+    use serde_json::json;
+
+    use super::{
+        super::tests::{activity, snapshot},
+        *,
+    };
+    use crate::alerts::incidents::declare::tests::initialize_meta_store;
+
+    const BEFORE_DISPATCH: &str = "incident_workflows.before_external_case_recheck";
+
+    #[tokio::test]
+    async fn skips_a_verdict_workflow_page_when_the_incident_becomes_a_case_before_dispatch() {
+        if !initialize_meta_store().await {
+            return;
+        }
+        let db = get_orm_client_rw().await;
+        if db.get_database_backend() != DatabaseBackend::Postgres {
+            return;
+        }
+        let org = ider::generate();
+        let now = clock_micros(db).await.unwrap();
+        let incident = alert_incidents::create(
+            &org,
+            "P1",
+            json!({}),
+            &KeyType::AlertId.to_string(),
+            now,
+            None,
+        )
+        .await
+        .unwrap();
+        let run = claim_verdict_workflow(db, &incident, now).await;
+
+        let race = Barriers::new();
+        race.arm(BEFORE_DISPATCH, 2);
+        let reclassify = async {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while race.arrived(BEFORE_DISPATCH) == 0 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            alert_incidents::mark_security_case_with(db, &org, &incident.id)
+                .await
+                .unwrap();
+            race.wait(BEFORE_DISPATCH).await;
+        };
+        let (result, ()) = tokio::join!(race.run(run_actions(db, &run)), reclassify);
+        result.unwrap();
+        race.assert_all_met();
+
+        let actions = store::actions(db, &run.id).await.unwrap();
+        assert_eq!(actions.len(), 1);
+        assert!(actions[0].skipped);
+        assert_eq!(actions[0].attempts, 0);
+        let completed = RunEntity::find_by_id(run.id)
+            .one(db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(completed.state, "skipped");
+    }
+
+    async fn claim_verdict_workflow(db: &DatabaseConnection, incident: &Incident, now: i64) -> Run {
+        let activity_id = ider::uuid();
+        let trigger = ActivityKind::AutoResolveVerdict.as_str();
+        let activity = Activity {
+            id: activity_id.clone(),
+            root_id: activity_id,
+            org_id: incident.org_id.clone(),
+            incident_id: incident.id.clone(),
+            kind: trigger.into(),
+            snapshot: serde_json::to_string(&snapshot()).unwrap(),
+            occurred_at: now,
+            created_at: now,
+            ..activity()
+        };
+        let txn = db.begin().await.unwrap();
+        let mut incident_row = IncidentActive::from(incident.clone());
+        incident_row.activity_n = Set(activity.n);
+        incident_row.update(&txn).await.unwrap();
+        ActivityActive::from(activity.clone())
+            .insert(&txn)
+            .await
+            .unwrap();
+        txn.commit().await.unwrap();
+        let workflow = Workflow {
+            id: ider::uuid(),
+            org_id: incident.org_id.clone(),
+            name: "Page on verdict".into(),
+            enabled: true,
+            trigger: trigger.into(),
+            trigger_field_key: None,
+            conditions: "[]".into(),
+            // A missing team would record a failure if the executor reached the page path.
+            actions: json!([{"kind": "page_team", "team_id": "missing-team"}]).to_string(),
+            created_by: "admin".into(),
+            updated_by: "admin".into(),
+            created_at: now,
+            updated_at: now,
+        };
+        let workflow = incident_workflows::create(db, workflow).await.unwrap();
+        let queued = store::insert_run_once(db, &workflow, &activity, now)
+            .await
+            .unwrap()
+            .unwrap();
+        store::claim_run(db, &queued.id, "worker", now)
+            .await
+            .unwrap()
+            .unwrap()
+    }
 }

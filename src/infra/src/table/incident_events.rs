@@ -334,6 +334,7 @@ pub async fn init_with(
             (ActorKind::System, None),
             None,
             occurred_at,
+            None,
         )
         .await?
     } else {
@@ -1284,6 +1285,10 @@ async fn append_unless_in(
         activity = None;
     }
     let at = event.timestamp;
+    let verdict = match &event.event_type {
+        IncidentEventType::AutoResolveVerdict { verdict, .. } => Some(*verdict),
+        _ => None,
+    };
     crate::race_point!("incident_events.before_row_read");
     let row = locked_row(txn, org_id, incident_id).one(txn).await?;
 
@@ -1328,6 +1333,7 @@ async fn append_unless_in(
             (actor_kind, actor_id),
             detail,
             at,
+            verdict,
         )
         .await?
     {
@@ -2201,6 +2207,7 @@ mod tests {
             ddl.create_table_from_entity(entity::alert_incidents::Entity),
             ddl.create_table_from_entity(entity::alert_incident_alerts::Entity),
             ddl.create_table_from_entity(entity::incident_events::Entity),
+            ddl.create_table_from_entity(entity::autoresolve_runs::Entity),
         ] {
             db.execute(backend.build(&statement)).await.unwrap();
         }
@@ -2305,6 +2312,85 @@ mod tests {
                 .await
                 .unwrap()
         );
+        drop_event_schema(Some(schema)).await;
+    }
+
+    #[tokio::test]
+    async fn verdict_activity_keeps_the_event_verdict_and_run_metadata() {
+        use config::meta::{
+            alerts::incidents::{ActivitySnapshot, AutoResolveActivity},
+            autoresolve::{PlatformVerdict, TriggerKind, Verdict},
+        };
+
+        use crate::table::{autoresolve_runs, entity::autoresolve_runs::ActiveModel};
+
+        let Some((schema, db)) = activity_db().await else {
+            return;
+        };
+        let run = autoresolve_runs::insert_with(
+            &db,
+            autoresolve_runs::NewRun {
+                id: "run".into(),
+                org: "demo-org".into(),
+                region: "local".into(),
+                autoresolve_id: None,
+                goal: "private goal".into(),
+                connection_ids: "[]".into(),
+                connection_names: "{}".into(),
+                trigger_kind: TriggerKind::Incident,
+                trigger_context: None,
+                requester: "system".into(),
+                turn_identity: "system".into(),
+                session_id: "session".into(),
+                approval_channel: "web".into(),
+                turn_deadline_us: None,
+                idempotency_key: "run".into(),
+                incident_id: Some("inc".into()),
+                now_us: 1,
+            },
+        )
+        .await
+        .unwrap();
+        let mut run: ActiveModel = run.into();
+        run.revision = Set(4);
+        run.plan = Set(Some("private plan".into()));
+        run.platform_verdict = Set(Some("checking".into()));
+        run.outcome_verdict = Set(Some("worked".into()));
+        let mut run: ActiveModel = run.update(&db).await.unwrap().into();
+
+        let event = IncidentEvent {
+            timestamp: 10,
+            seq: 0,
+            event_type: IncidentEventType::AutoResolveVerdict {
+                run_id: "run".into(),
+                attempt_id: "attempt".into(),
+                verdict: PlatformVerdict::NotRecovering,
+            },
+        };
+        incident_activity::with_enabled(true, append_with(&db, "demo-org", "inc", event))
+            .await
+            .unwrap();
+        run.revision = Set(5);
+        run.outcome_verdict = Set(None);
+        run.update(&db).await.unwrap();
+
+        let rows = incident_activity::after(&db, "demo-org", "inc", 0, 10)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row.kind, "autoresolve_verdict");
+        assert_eq!(row.detail.as_deref(), Some("run"));
+        let snapshot: ActivitySnapshot = serde_json::from_str(&row.snapshot).unwrap();
+        assert_eq!(
+            snapshot.autoresolve,
+            Some(AutoResolveActivity {
+                run_revision: Some(4),
+                platform_verdict: Some(PlatformVerdict::NotRecovering),
+                agent_verdict: Some(Verdict::Worked),
+            })
+        );
+        assert!(!row.snapshot.contains("private"));
         drop_event_schema(Some(schema)).await;
     }
 

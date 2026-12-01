@@ -54,6 +54,11 @@ use sha2::{Digest, Sha256};
 use svix_ksuid::{Ksuid, KsuidLike};
 use utoipa::ToSchema;
 
+#[cfg(all(feature = "enterprise", test))]
+tokio::task_local! {
+    static NOTICE_ENTITLEMENT: ();
+}
+
 #[cfg(feature = "enterprise")]
 const MAX_UPDATE_CHARS: usize = 4000;
 
@@ -619,7 +624,16 @@ pub(super) fn check_incident_scope(security_case: bool) -> Result<(), Error> {
 
 #[cfg(feature = "enterprise")]
 pub(super) fn notice_entitled() -> bool {
+    #[cfg(test)]
+    if NOTICE_ENTITLEMENT.try_with(|_| ()).is_ok() {
+        return true;
+    }
     o2_enterprise::enterprise::license::check_features(&[Feature::Synthetics])
+}
+
+#[cfg(all(feature = "enterprise", test))]
+pub(super) async fn with_notice_entitlement<T>(future: impl std::future::Future<Output = T>) -> T {
+    NOTICE_ENTITLEMENT.scope((), future).await
 }
 
 #[cfg(feature = "enterprise")]

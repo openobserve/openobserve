@@ -21,11 +21,12 @@ use config::{
         alerts::{
             housekeeping::HousekeepingKind,
             incidents::{
-                ActivityKind, ActivityOrigin, ActivitySnapshot, ActorKind, Consumer,
-                affected_services,
+                ActivityKind, ActivityOrigin, ActivitySnapshot, ActorKind, AutoResolveActivity,
+                Consumer, affected_services,
             },
             recovery::transitions::CheckState,
         },
+        autoresolve::{PlatformVerdict, Verdict},
         triggers::{Trigger, TriggerModule},
     },
 };
@@ -141,7 +142,7 @@ pub async fn record_in(
     let Some(row) = lock_incident(txn, org, incident).await? else {
         return Ok(false);
     };
-    record_locked_in(txn, row, kind, actor, detail, occurred_at).await
+    record_locked_in(txn, row, kind, actor, detail, occurred_at, None).await
 }
 
 pub(super) async fn record_resolved_in(
@@ -158,6 +159,7 @@ pub(super) async fn record_resolved_in(
         ActorKind::of_user(actor),
         None,
         at,
+        None,
     )
     .await?;
     Ok(())
@@ -191,6 +193,7 @@ pub(super) async fn record_locked_in(
     (actor_kind, actor_id): (ActorKind, Option<String>),
     detail: Option<String>,
     occurred_at: i64,
+    verdict: Option<PlatformVerdict>,
 ) -> Result<bool, DbErr> {
     use entity::incident_activity::{self, Column};
 
@@ -232,8 +235,14 @@ pub(super) async fn record_locked_in(
         }
         _ => None,
     };
-    let snapshot = serde_json::to_string(&snapshot(txn, &incident, measured_end).await?)
-        .map_err(|error| DbErr::Custom(error.to_string()))?;
+    let mut snapshot = snapshot(txn, &incident, measured_end).await?;
+    if ActivityKind::is_autoresolve(kind.as_str())
+        && let Some(run_id) = &detail
+    {
+        snapshot.autoresolve = Some(autoresolve_snapshot(txn, &org, run_id, verdict).await?);
+    }
+    let snapshot =
+        serde_json::to_string(&snapshot).map_err(|error| DbErr::Custom(error.to_string()))?;
     let now = clock_micros(txn).await?;
     let n = incident.activity_n + 1;
     let mut active: entity::alert_incidents::ActiveModel = incident.into();
@@ -556,6 +565,53 @@ async fn snapshot(
         measured_recovery_end_us: measured_end,
         customer_impact: incident.customer_impact.clone(),
         cause_class: incident.resolution_cause.clone(),
+        autoresolve: None,
+    })
+}
+
+async fn autoresolve_snapshot(
+    txn: &DatabaseTransaction,
+    org: &str,
+    run_id: &str,
+    verdict: Option<PlatformVerdict>,
+) -> Result<AutoResolveActivity, DbErr> {
+    use entity::autoresolve_runs::{Column, Entity};
+
+    let run = Entity::find_by_id(run_id)
+        .filter(Column::Org.eq(org))
+        .select_only()
+        .columns([
+            Column::Revision,
+            Column::PlatformVerdict,
+            Column::OutcomeVerdict,
+        ])
+        .into_tuple::<(i32, Option<String>, Option<String>)>()
+        .one(txn)
+        .await?;
+    let Some((revision, platform, agent)) = run else {
+        return Ok(AutoResolveActivity {
+            run_revision: None,
+            platform_verdict: verdict,
+            agent_verdict: None,
+        });
+    };
+    let platform_verdict = match verdict {
+        Some(verdict) => Some(verdict),
+        None => platform
+            .map(serde_json::Value::String)
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|error| DbErr::Custom(error.to_string()))?,
+    };
+    let agent_verdict = agent
+        .map(serde_json::Value::String)
+        .map(serde_json::from_value::<Verdict>)
+        .transpose()
+        .map_err(|error| DbErr::Custom(error.to_string()))?;
+    Ok(AutoResolveActivity {
+        run_revision: Some(revision),
+        platform_verdict,
+        agent_verdict,
     })
 }
 

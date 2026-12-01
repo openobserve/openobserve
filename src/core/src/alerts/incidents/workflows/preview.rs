@@ -162,7 +162,14 @@ fn evaluate(
 
 #[cfg(test)]
 mod tests {
-    use config::meta::alerts::incident_workflows::templates;
+    use config::meta::{
+        alerts::{
+            incident_workflows::{self, Trigger, templates},
+            incidents::{ActivityKind, AutoResolveActivity},
+        },
+        autoresolve::{PlatformVerdict, Verdict},
+    };
+    use sea_orm::{ActiveModelTrait, ConnectOptions, Database, IntoActiveModel, Schema};
 
     use super::{
         super::tests::{activity, snapshot},
@@ -194,5 +201,96 @@ mod tests {
         snapshot.security_case = true;
         assert!(evaluate(&workflow, &row, &snapshot, &incident, None, false).is_none());
         assert!(evaluate(&workflow, &row, &snapshot, &incident, None, true).is_some());
+    }
+
+    #[tokio::test]
+    async fn verdict_preview_filters_recent_activity_by_the_recorded_platform_verdict() {
+        let mut options = ConnectOptions::new("sqlite::memory:".to_string());
+        options.max_connections(1);
+        let db = Database::connect(options).await.unwrap();
+        let backend = db.get_database_backend();
+        let schema = Schema::new(backend);
+        for table in [
+            schema.create_table_from_entity(incidents::Entity),
+            schema.create_table_from_entity(activity::Entity),
+        ] {
+            db.execute(backend.build(&table)).await.unwrap();
+        }
+        let base = activity();
+        incidents::Model {
+            id: base.incident_id.clone(),
+            org_id: base.org_id.clone(),
+            ..Default::default()
+        }
+        .into_active_model()
+        .insert(&db)
+        .await
+        .unwrap();
+
+        let now = 2 * HISTORY_US;
+        for (n, kind, verdict, at) in [
+            (
+                1,
+                ActivityKind::AutoResolveVerdict,
+                Some(PlatformVerdict::Worse),
+                now - HISTORY_US - 1,
+            ),
+            (
+                2,
+                ActivityKind::AutoResolveVerdict,
+                Some(PlatformVerdict::Worse),
+                now - 3,
+            ),
+            (
+                3,
+                ActivityKind::AutoResolveVerdict,
+                Some(PlatformVerdict::Held),
+                now - 2,
+            ),
+            (4, ActivityKind::AutoResolveVerdict, None, now - 1),
+            (
+                5,
+                ActivityKind::RecoveryWorse,
+                Some(PlatformVerdict::Worse),
+                now,
+            ),
+        ] {
+            let mut snapshot = snapshot();
+            snapshot.autoresolve = verdict.map(|platform_verdict| AutoResolveActivity {
+                run_revision: Some(1),
+                platform_verdict: Some(platform_verdict),
+                agent_verdict: Some(Verdict::Worse),
+            });
+            activity::Model {
+                id: n.to_string(),
+                n,
+                kind: kind.as_str().into(),
+                occurred_at: at,
+                snapshot: serde_json::to_string(&snapshot).unwrap(),
+                ..base.clone()
+            }
+            .into_active_model()
+            .insert(&db)
+            .await
+            .unwrap();
+        }
+
+        let [template, ..] = templates();
+        let workflow = WorkflowInput {
+            trigger: Trigger::AutoResolveVerdict,
+            conditions: vec![incident_workflows::Condition::Verdict {
+                values: vec![PlatformVerdict::Worse],
+            }],
+            ..template.workflow
+        };
+        let rows = history(&db, &base.org_id, &workflow, now, None)
+            .await
+            .unwrap();
+        assert_eq!(rows.iter().map(|row| row.n).collect::<Vec<_>>(), [4, 3, 2]);
+        let matching = evaluate_page(&db, &base.org_id, &workflow, false, &rows)
+            .await
+            .unwrap();
+        assert_eq!(matching.len(), 1);
+        assert_eq!(matching[0].at, now - 3);
     }
 }

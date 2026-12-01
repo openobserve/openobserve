@@ -58,6 +58,10 @@ fn matches(
             Condition::OpenedBy { values } => {
                 opened_by.is_some_and(|source| values.contains(&source))
             }
+            Condition::Verdict { values } => snapshot
+                .autoresolve
+                .and_then(|run| run.platform_verdict)
+                .is_some_and(|verdict| values.contains(&verdict)),
         })
 }
 
@@ -209,6 +213,7 @@ mod tests {
             measured_recovery_end_us: None,
             customer_impact: None,
             cause_class: None,
+            autoresolve: None,
         }
     }
 }

@@ -24,14 +24,18 @@ use axum::{
     http::StatusCode,
     response::Response,
 };
-use config::meta::alerts::incident_workflows::{PreviewResponse, WorkflowInput, WorkflowTemplate};
+use config::meta::alerts::incident_workflows::{
+    PreviewResponse, TriggerSchema, WorkflowInput, WorkflowTemplate,
+};
 #[cfg(feature = "enterprise")]
 use config::{
     ider,
     meta::{
         alerts::{
             incident_custom_fields::{FieldDef, StoredValue},
-            incident_workflows::{Action, Condition, MAX_ACTIONS, MAX_WORKFLOWS, templates},
+            incident_workflows::{
+                Action, Condition, MAX_ACTIONS, MAX_WORKFLOWS, Trigger, templates,
+            },
             notification_kind::NotificationKind,
         },
         oncall::MICROS_PER_DAY,
@@ -100,6 +104,7 @@ pub struct WorkflowList {
     workflows: Vec<Workflow>,
     limits: WorkflowLimits,
     templates: Vec<WorkflowTemplate>,
+    triggers: Vec<TriggerSchema>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -165,7 +170,7 @@ struct RunAction {
     security(("Authorization" = [])),
     params(("org_id" = String, Path)),
     responses(
-        (status = 200, description = "Incident workflows, limits and templates", body = WorkflowList),
+        (status = 200, description = "Incident workflows, limits, templates and trigger schema", body = WorkflowList),
         (status = 403, description = "Organization admin and enterprise license required"),
         (status = 409, description = "Incidents v2 is off"),
     ),
@@ -206,6 +211,7 @@ pub async fn list(
                 actions: MAX_ACTIONS,
             },
             templates: Vec::from(templates()),
+            triggers: Trigger::ALL.into_iter().map(Trigger::schema).collect(),
         }))
     }
 }
@@ -723,8 +729,10 @@ async fn validate_for_save(
                     validate_team(org, id).await?;
                 }
             }
-            Condition::Severity { .. } | Condition::Service { .. } | Condition::OpenedBy { .. } => {
-            }
+            Condition::Severity { .. }
+            | Condition::Service { .. }
+            | Condition::OpenedBy { .. }
+            | Condition::Verdict { .. } => {}
         }
     }
     for action in &workflow.actions {
@@ -857,6 +865,47 @@ mod tests {
                 body::<WorkflowInput>(request).await.unwrap_err().status(),
                 StatusCode::BAD_REQUEST,
                 "{kind}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn autoresolve_verdict_rejects_unknown_values_and_resolve_with_bad_request() {
+        let mut workflow = json!({
+            "name": "test",
+            "enabled": true,
+            "trigger": "autoresolve_verdict",
+            "conditions": [{"kind": "verdict", "values": ["held", "not_recovering"]}],
+            "actions": [{"kind": "create_chat_channel"}]
+        });
+        let request = |workflow: &serde_json::Value| {
+            Request::builder()
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(workflow.to_string()))
+                .unwrap()
+        };
+        let input = body::<WorkflowInput>(request(&workflow)).await.unwrap();
+        assert_eq!(input.trigger, Trigger::AutoResolveVerdict);
+        input.validate().unwrap();
+
+        workflow["conditions"][0]["values"] = json!(["worked"]);
+        assert_eq!(
+            body::<WorkflowInput>(request(&workflow))
+                .await
+                .unwrap_err()
+                .status(),
+            StatusCode::BAD_REQUEST,
+        );
+        workflow["conditions"] = json!([]);
+        workflow["actions"] = json!([{"kind": "resolve"}]);
+        for trigger in Trigger::ALL {
+            workflow["trigger"] = json!(trigger);
+            assert_eq!(
+                body::<WorkflowInput>(request(&workflow))
+                    .await
+                    .unwrap_err()
+                    .status(),
+                StatusCode::BAD_REQUEST,
             );
         }
     }
