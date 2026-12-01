@@ -15,6 +15,7 @@ vi.mock("@/services/http", () => ({
 vi.mock("@/utils/zincutils", () => ({
   generateTraceContext: vi.fn(() => ({
     traceId: "generated-trace-id-abc",
+    spanId: "span-1",
   })),
 }));
 
@@ -249,6 +250,19 @@ describe("streaming_search service", () => {
         "/api/test-org/_search_stream?type=logs&search_type=ui&use_cache=true&trace_id=trace-s-2&clear_cache=true",
         query,
       );
+    });
+
+    it("should send the trace id in a traceparent header, which is where cancel looks it up", async () => {
+      mockHttpInstance.post.mockResolvedValue({ data: {} });
+
+      await stream.search({
+        org_identifier: "test-org",
+        query: {},
+        page_type: "logs",
+        traceId: "trace-s-5",
+      });
+
+      expect(http).toHaveBeenCalledWith({ headers: { traceparent: "00-trace-s-5-span-1-01" } });
     });
 
     it("should generate traceId when not provided", async () => {
