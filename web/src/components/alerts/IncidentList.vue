@@ -22,6 +22,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       icon="notifications-active"
       :subtitle="showDayOne || v2 ? undefined : t('alerts.incidents.subtitle')"
       :header-class="showDayOne ? '[&_.app-page-header]:px-4!' : undefined"
+      :tabs-below="insightsAvailable"
     >
       <template v-if="showDayOne || canDeclare" #actions>
         <IncidentDayOneActions v-if="showDayOne" :key="orgIdForList" :is-admin="isSetupAdmin" />
@@ -31,10 +32,35 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="incident-list-declare-btn"
         />
       </template>
-      <IncidentDayOne v-if="showDayOne" :key="orgIdForList" :is-admin="isSetupAdmin" />
+      <template v-if="insightsAvailable" #header-tabs>
+        <OTabs v-model="activeTab" dense data-test="incident-list-page-tabs">
+          <OTab name="incidents" :label="t('alerts.incidents.title')" />
+          <OTab name="insights" :label="t('alerts.incidents.insights.tab')" />
+        </OTabs>
+      </template>
+      <InsightsTab
+        v-if="insightsAvailable && activeTab === 'insights'"
+        id="tab-panel-insights"
+        role="tabpanel"
+        aria-labelledby="tab-insights"
+        :key="orgIdForList"
+        :org="orgIdForList"
+        :timezone="timezone"
+      />
+      <IncidentDayOne
+        v-else-if="showDayOne"
+        :id="insightsAvailable ? 'tab-panel-incidents' : undefined"
+        :role="insightsAvailable ? 'tabpanel' : undefined"
+        :aria-labelledby="insightsAvailable ? 'tab-incidents' : undefined"
+        :key="orgIdForList"
+        :is-admin="isSetupAdmin"
+      />
       <component
         :is="tableComponent"
         v-else
+        :id="insightsAvailable ? 'tab-panel-incidents' : undefined"
+        :role="insightsAvailable ? 'tabpanel' : undefined"
+        :aria-labelledby="insightsAvailable ? 'tab-incidents' : undefined"
         v-bind="v2TableProps"
         ref="qTableRef"
         :data="visibleIncidents"
@@ -466,6 +492,7 @@ import {
 import IncidentAiAnalysisCell from "@/components/alerts/IncidentAiAnalysisCell.vue";
 import IncidentDayOne from "@/components/incidents/IncidentDayOne.vue";
 import IncidentDayOneActions from "@/components/incidents/IncidentDayOneActions.vue";
+import { useIncidentInsightsAvailability } from "@/components/incidents/lists/incidentInsights";
 import { isLiveRca } from "@/utils/incidents/rcaCell";
 import { useListViewState } from "@/composables/useListViewState";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
@@ -494,6 +521,8 @@ import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
+import OTab from "@/lib/navigation/Tabs/OTab.vue";
+import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { COL } from "@/lib/core/Table/OTable.types";
@@ -537,6 +566,9 @@ const URL_KEYS = [
   "ai_outcome",
 ] as const;
 const IncidentListV2 = defineAsyncComponent(() => import("./incidents/IncidentListV2.vue"));
+const InsightsTab = defineAsyncComponent(
+  () => import("@/components/incidents/lists/InsightsTab.vue"),
+);
 
 const DeclareIncidentAction = defineAsyncComponent(
   () => import("@/components/incidents/declare/DeclareIncidentAction.vue"),
@@ -548,6 +580,7 @@ export default defineComponent({
     IncidentMutedTag,
     IncidentDayOne,
     IncidentDayOneActions,
+    InsightsTab,
     OPageLayout,
     OEmptyState,
     OButton,
@@ -566,6 +599,8 @@ export default defineComponent({
     OToggleGroupItem,
     ODropdown,
     ODropdownItem,
+    OTab,
+    OTabs,
     IncidentAiAnalysisCell,
   },
   setup() {
@@ -576,9 +611,15 @@ export default defineComponent({
     const { canDeclare } = useIncidentDeclare();
     const { confirm } = useConfirmDialog();
 
-    const qTableRef: any = ref(null);
+    const qTableRef = ref<{ refreshGrouping?: () => Promise<unknown> } | null>(null);
     const orgIdForList = useOrgId();
     const v2 = computed(() => store.state.zoConfig?.incidents_v2_enabled === true);
+    const activeTab = ref<string | number>("incidents");
+    const insightsAvailable = useIncidentInsightsAvailability(orgIdForList, v2);
+    watch([orgIdForList, insightsAvailable], ([org, available], [previousOrg]) => {
+      if (org !== previousOrg || !available) activeTab.value = "incidents";
+    });
+    const timezone = computed<string | undefined>(() => store.state.timezone);
     const tableComponent = computed(() => (v2.value ? IncidentListV2 : OTable));
     const refreshSlot = computed(() => (v2.value ? "toolbar-before-columns" : "toolbar-trailing"));
     const myTeams = useQuery(() => ({
@@ -1505,7 +1546,11 @@ export default defineComponent({
     });
 
     const refreshIncidents = async () => {
-      if ((await incidentsList.refetch()).isError) return;
+      const [list] = await Promise.all([
+        incidentsList.refetch(),
+        qTableRef.value?.refreshGrouping?.(),
+      ]);
+      if (list.isError) return;
       toast({
         variant: "success",
         message: t("toastMessages.alerts.incidentsRefreshed"),
@@ -1524,6 +1569,9 @@ export default defineComponent({
 
     return {
       v2,
+      activeTab,
+      insightsAvailable,
+      timezone,
       tableComponent,
       refreshSlot,
       v2TableProps,

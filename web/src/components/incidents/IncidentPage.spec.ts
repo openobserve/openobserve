@@ -47,6 +47,7 @@ vi.mock("@/services/incidents", () => ({
     get: vi.fn(),
     getEvents: vi.fn(),
     getBrief: vi.fn(),
+    listLinks: vi.fn(),
     getRecoveryChecks: vi.fn(),
     getDefaultRecoveryCheck: vi.fn(),
     getContexts: vi.fn(),
@@ -99,6 +100,7 @@ async function mountPage(
     });
   }
   vi.mocked(incidents.getContexts).mockResolvedValue(axiosReply([]));
+  vi.mocked(incidents.listLinks).mockResolvedValue(axiosReply([]));
   vi.mocked(incidents.getRecoveryChecks).mockResolvedValue(
     axiosReply({ checks: [], due_at: null }),
   );
@@ -389,9 +391,9 @@ it("shows the initial Cause verdict and Started here while the pointer is inside
     if (runId === run.run_id) options.onEvent({ event: "summary", data: summary });
     return { ended: true };
   });
+  vi.mocked(incidents.getContexts).mockReturnValueOnce(contexts.promise);
   const { wrapper, dispose } = await mountPage(id);
   try {
-    vi.mocked(incidents.getContexts).mockReturnValue(contexts.promise);
     await vi.advanceTimersByTimeAsync(1);
     wrapper
       .get('[data-test="incident-respond-grid"]')

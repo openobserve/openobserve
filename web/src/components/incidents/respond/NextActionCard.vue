@@ -187,7 +187,7 @@
               </template>
               <p v-if="row.source" class="text-text-secondary text-xs">{{ row.source }}</p>
               <div
-                v-if="row.option.command || row.option.change || row.option.href || recordable"
+                v-if="row.option.command || row.option.change || row.openHref || recordable"
                 class="flex flex-wrap gap-2"
                 :class="{ 'flex-col gap-3': phone }"
               >
@@ -214,11 +214,11 @@
                   }}
                 </OButton>
                 <OButton
-                  v-else-if="row.option.change || row.option.href"
-                  :as="row.option.href ? 'a' : 'button'"
-                  :href="row.option.href"
-                  :target="row.option.href ? '_blank' : undefined"
-                  :rel="row.option.href ? 'noopener noreferrer' : undefined"
+                  v-else-if="row.option.change || row.openHref"
+                  :as="row.openHref ? 'a' : 'button'"
+                  :href="row.openHref"
+                  :target="row.openHref ? '_blank' : undefined"
+                  :rel="row.openHref ? 'noopener noreferrer' : undefined"
                   :variant="
                     row.option.filled && !ownershipPrimary && !taskPressed ? 'primary' : 'outline'
                   "
@@ -228,18 +228,14 @@
                   @click="openOption(row.option)"
                 >
                   {{
-                    t(
-                      row.option.tier === 3
-                        ? "alerts.incidents.v2.respond.next.openRunbook"
-                        : "alerts.incidents.v2.respond.next.openChange",
-                    )
+                    t(openLabel[row.option.tier] ?? "alerts.incidents.v2.respond.next.openChange")
                   }}
                 </OButton>
                 <div
                   v-if="recordable"
                   :class="{
                     'border-border-subtle w-full border-t pt-3':
-                      phone && (row.option.command || row.option.href || row.option.change),
+                      phone && (row.option.command || row.openHref || row.option.change),
                   }"
                 >
                   <OButton
@@ -364,6 +360,7 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref } from "vue";
+import { useRouter } from "vue-router";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -375,7 +372,7 @@ import type {
   IncidentEvent,
   IncidentOwningTeam,
 } from "@/services/incidents";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nKey } from "@/types/i18n";
 import { changeRowKey, changeTitle, type NextActionOption } from "@/utils/incidents/nextActions";
 import {
   activeFixClaims,
@@ -431,9 +428,14 @@ const emit = defineEmits<{
   "inspect-evidence": [runId: string, number: number];
 }>();
 const { t } = useI18nTyped();
+const router = useRouter();
+const openLabel: Partial<Record<NextActionOption["tier"], I18nKey>> = {
+  2: "alerts.incidents.v2.respond.next.openPastIncident",
+  3: "alerts.incidents.v2.respond.next.openRunbook",
+};
 const displayedOptions = computed(() =>
   props.options.flatMap((option, index) => {
-    if (index === 1 || (props.showAppliedAttempt && option.key === props.applied?.key)) {
+    if (props.showAppliedAttempt && (index === 1 || option.key === props.applied?.key)) {
       return [];
     }
     const legacy = option.rollbackTarget && legacyObservedRolloutKey(option.rollbackTarget);
@@ -450,6 +452,13 @@ const displayedOptions = computed(() =>
         claims: activeFixClaims(props.events ?? [], option, props.now * 1_000, legacyRecordKey),
         rollback: props.rollbacks?.find((item) => item.optionKey === option.key),
         source: optionSource(option),
+        openHref: option.pastIncidentId
+          ? router.resolve({
+              name: "incidentDetail",
+              params: { id: option.pastIncidentId },
+              query: { org_identifier: props.org },
+            }).href
+          : option.href,
         citations: props.optionCitations?.[option.key] ?? [],
       },
     ];

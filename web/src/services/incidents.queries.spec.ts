@@ -18,10 +18,14 @@ import { QueryObserver } from "@tanstack/query-core";
 import { queryClient } from "@/composables/query/queryClient";
 import { axiosReply } from "@/test/unit/helpers/mockService";
 import incidents from "./incidents";
-import { incidentBriefQuery, incidentRecoveryChecksQuery } from "./incidents.queries";
+import {
+  incidentBriefQuery,
+  incidentEventsQuery,
+  incidentRecoveryChecksQuery,
+} from "./incidents.queries";
 
 vi.mock("./incidents", () => ({
-  default: { getBrief: vi.fn(), getRecoveryChecks: vi.fn() },
+  default: { getBrief: vi.fn(), getRecoveryChecks: vi.fn(), getEvents: vi.fn() },
 }));
 
 describe("incidentBriefQuery", () => {
@@ -113,6 +117,32 @@ describe("incidentRecoveryChecksQuery", () => {
         undefined,
         expect.objectContaining({ aborted: false }),
       );
+    } finally {
+      observer.destroy();
+    }
+  });
+});
+
+describe("incidentEventsQuery", () => {
+  it("replaces a cached incremental timeline when move history returns a full response", async () => {
+    const getEvents = vi.mocked(incidents.getEvents);
+    const prior = { timestamp: 1, seq: 3, type: "Alert", data: { alert_id: "moved" } };
+    const merged = {
+      timestamp: 2,
+      seq: 4,
+      type: "Merged",
+      data: { source: "from", target: "into", actor: "lead", transition_id: "move" },
+    };
+    getEvents
+      .mockResolvedValueOnce(axiosReply({ events: [prior], seq: 3 }))
+      .mockResolvedValueOnce(axiosReply({ events: [merged], seq: 4, delta: false }))
+      .mockResolvedValueOnce(axiosReply({ events: [merged], seq: 4, delta: false }));
+    const observer = new QueryObserver(queryClient, incidentEventsQuery("org", "from", true));
+    try {
+      expect((await observer.refetch()).data).toEqual([prior]);
+      expect((await observer.refetch()).data).toEqual([merged]);
+      expect((await observer.refetch()).data).toEqual([merged]);
+      expect(getEvents).toHaveBeenLastCalledWith("org", "from", 4, 4, expect.any(AbortSignal));
     } finally {
       observer.destroy();
     }
