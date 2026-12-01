@@ -1,0 +1,477 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import {
+  TOPK_K,
+  binEdgeValue,
+  type DrillDownBinSpec,
+  type DrillDownCandidate,
+  type TogetherPair,
+} from "./drilldownSql";
+import type {
+  DrillDownBin,
+  DrillDownHistogramBucket,
+  DrillDownRow,
+  DrillDownTogether,
+  DrillDownValue,
+} from "./types";
+
+export const NO_VALUE_LABEL = "(no value)";
+/** Synthetic row that ranks log patterns like a field; never pinned or filterable by SQL. */
+export const PATTERNS_FIELD = "__patterns";
+export const MAX_VALUES_PER_ROW = 8;
+const TOGETHER_MIN_LIFT = 0.1;
+const TOGETHER_MAX_PAIRS = 3;
+const TOGETHER_MIN_JOINT_RATIO = 0.8;
+
+export interface TopkEntry {
+  value: string;
+  count: number;
+}
+
+/** One field's aggregates on one side. */
+export interface SideFieldStats {
+  n: number;
+  count: number;
+  coverage: number;
+  topk: TopkEntry[];
+  /** The top-k list hit its limit before any reconciliation, so absent values are unknown. */
+  topkFull?: boolean;
+  median: number | null;
+  p90: number | null;
+  p99: number | null;
+  min: number | null;
+  max: number | null;
+}
+
+export interface SideBatchResult {
+  n: number;
+  stats: Record<string, SideFieldStats>;
+}
+
+export const toNumber = (value: unknown): number | null => {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string" && value.trim() !== "") {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+export const parseTopk = (value: unknown): TopkEntry[] => {
+  let list: unknown = value;
+  if (typeof list === "string") {
+    try {
+      list = JSON.parse(list);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  const out: TopkEntry[] = [];
+  for (const item of list) {
+    if (!isRecord(item)) continue;
+    const count = toNumber(item.count);
+    if (count === null || item.value === null || item.value === undefined) continue;
+    out.push({ value: String(item.value), count });
+  }
+  return out;
+};
+
+/** approx_topk reports NULLs as "", which the "(no value)" bucket already counts. */
+export const reconcileEmptyValue = (topk: TopkEntry[], n: number, count: number): TopkEntry[] => {
+  const missing = n - count;
+  const idx = topk.findIndex((e) => e.value === "");
+  if (missing <= 0 || idx === -1) return topk;
+  const rest = topk[idx].count - missing;
+  const out = topk.slice();
+  if (rest <= Math.max(0, 0.005 * n)) out.splice(idx, 1);
+  else out[idx] = { value: "", count: rest };
+  return out;
+};
+
+export const parseSideBatch = (
+  row: Record<string, unknown> | undefined,
+  fields: DrillDownCandidate[],
+): SideBatchResult => {
+  const src = row ?? {};
+  const n = toNumber(src.n) ?? 0;
+  const stats: Record<string, SideFieldStats> = {};
+  fields.forEach((f, i) => {
+    const count = toNumber(src[`c${i}`]) ?? 0;
+    const topk = f.kind === "categorical" ? parseTopk(src[`t${i}`]) : null;
+    stats[f.name] = {
+      n,
+      count,
+      coverage: n > 0 ? count / n : 0,
+      topk: topk ? reconcileEmptyValue(topk, n, count) : [],
+      topkFull: topk ? topk.length >= TOPK_K : false,
+      median: toNumber(src[`m${i}`]),
+      p90: toNumber(src[`q${i}`]),
+      p99: toNumber(src[`r${i}`]),
+      min: toNumber(src[`lo${i}`]),
+      max: toNumber(src[`hi${i}`]),
+    };
+  });
+  return { n, stats };
+};
+
+interface ShareLookup {
+  count: number | null;
+  share: number | null;
+  below?: number;
+}
+
+const lookupShare = (stats: SideFieldStats, raw: string | null): ShareLookup => {
+  const n = stats.n;
+  if (raw === null) {
+    const count = Math.max(0, n - stats.count);
+    return { count, share: n > 0 ? count / n : 0 };
+  }
+  const hit = stats.topk.find((e) => e.value === raw);
+  if (hit) return { count: hit.count, share: n > 0 ? hit.count / n : 0 };
+  if (!(stats.topkFull ?? stats.topk.length >= TOPK_K)) return { count: 0, share: 0 };
+  const minCount = Math.min(...stats.topk.map((e) => e.count));
+  return { count: null, share: null, below: n > 0 ? minCount / n : 0 };
+};
+
+const relDiff = (x: number | null, y: number | null): number => {
+  if (x === null || y === null) return 0;
+  const denom = Math.abs(x) + Math.abs(y);
+  return denom === 0 ? 0 : Math.abs(x - y) / denom;
+};
+
+const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
+
+const sortKey = (v: DrillDownValue): number =>
+  Math.max(v.selectionShare ?? v.selectionBelow ?? 0, v.baselineShare ?? v.baselineBelow ?? 0);
+
+/** Every value of the union with its shares, unsorted. */
+export const buildValues = (
+  selection: SideFieldStats,
+  baseline: SideFieldStats | null,
+): DrillDownValue[] => {
+  const raws: (string | null)[] = [];
+  const seen = new Set<string>();
+  for (const e of [...selection.topk, ...(baseline?.topk ?? [])]) {
+    if (!seen.has(e.value)) {
+      seen.add(e.value);
+      raws.push(e.value);
+    }
+  }
+  const hasMissing =
+    selection.n - selection.count > 0 || (baseline !== null && baseline.n - baseline.count > 0);
+  if (hasMissing) raws.push(null);
+
+  return raws.map((raw) => {
+    const s = lookupShare(selection, raw);
+    const v: DrillDownValue = {
+      value: raw === null ? NO_VALUE_LABEL : raw,
+      raw,
+      selectionCount: s.count,
+      baselineCount: null,
+      selectionShare: s.share,
+      baselineShare: null,
+    };
+    if (s.below !== undefined) v.selectionBelow = s.below;
+    if (baseline) {
+      const b = lookupShare(baseline, raw);
+      v.baselineCount = b.count;
+      v.baselineShare = b.share;
+      if (b.below !== undefined) v.baselineBelow = b.below;
+    }
+    return v;
+  });
+};
+
+export const categoricalScore = (
+  values: DrillDownValue[],
+  selection: SideFieldStats,
+  baseline: SideFieldStats,
+): number => {
+  let sum = 0;
+  for (const v of values) sum += Math.abs((v.selectionShare ?? 0) - (v.baselineShare ?? 0));
+  return clamp01(Math.max(0.5 * sum, Math.abs(selection.coverage - baseline.coverage)));
+};
+
+export const numericScore = (selection: SideFieldStats, baseline: SideFieldStats): number =>
+  clamp01(
+    Math.max(
+      Math.abs(selection.coverage - baseline.coverage),
+      relDiff(selection.median, baseline.median),
+      relDiff(selection.p90, baseline.p90),
+    ),
+  );
+
+/** Merges a field's two sides; pass baseline null when nothing is compared. */
+export const buildRow = (
+  candidate: DrillDownCandidate,
+  selection: SideFieldStats,
+  baseline: SideFieldStats | null,
+): DrillDownRow => {
+  const row: DrillDownRow = {
+    field: candidate.name,
+    kind: candidate.kind,
+    score: null,
+    selectionCoverage: selection.coverage,
+    baselineCoverage: baseline ? baseline.coverage : null,
+    values: [],
+    bins: [],
+    binsLoading: false,
+    pinned: candidate.pinned,
+  };
+  if (candidate.kind === "numeric") {
+    row.selectionMedian = selection.median;
+    row.baselineMedian = baseline ? baseline.median : null;
+    if (baseline) row.score = numericScore(selection, baseline);
+    return row;
+  }
+  const values = buildValues(selection, baseline);
+  if (baseline) row.score = categoricalScore(values, selection, baseline);
+  row.values = values.sort((a, b) => sortKey(b) - sortKey(a)).slice(0, MAX_VALUES_PER_ROW);
+  return row;
+};
+
+const shownDistinct = (row: DrillDownRow): number =>
+  row.values.filter((v) => v.raw !== null && (v.selectionShare ?? 0) > 0).length;
+
+const browseGroup = (row: DrillDownRow, distinct: Map<string, number> | undefined): number => {
+  if (row.kind === "numeric") return 1;
+  const d = distinct?.get(row.field) ?? shownDistinct(row);
+  return d >= 2 && d < TOPK_K ? 0 : 2;
+};
+
+const hasNoCoverage = (row: DrillDownRow): boolean =>
+  (row.selectionCoverage ?? 0) === 0 && (row.baselineCoverage ?? 0) === 0;
+
+/** `distinct` carries full top-k lengths because rows keep only the leading values. */
+export const rankRows = (
+  rows: DrillDownRow[],
+  pinned: string[],
+  comparing: boolean,
+  distinct?: Map<string, number>,
+): DrillDownRow[] => {
+  const pinOrder = new Map(pinned.map((name, i) => [name, i]));
+  const kept = rows.filter((r) => r.pinned || pinOrder.has(r.field) || !hasNoCoverage(r));
+  const pinnedRows = kept
+    .filter((r) => pinOrder.has(r.field))
+    .sort((a, b) => (pinOrder.get(a.field) ?? 0) - (pinOrder.get(b.field) ?? 0));
+  const rest = kept.filter((r) => !pinOrder.has(r.field));
+  if (comparing) {
+    rest.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || a.field.localeCompare(b.field));
+  } else {
+    rest.sort(
+      (a, b) =>
+        browseGroup(a, distinct) - browseGroup(b, distinct) ||
+        (b.selectionCoverage ?? 0) - (a.selectionCoverage ?? 0) ||
+        a.field.localeCompare(b.field),
+    );
+  }
+  return [...pinnedRows, ...rest];
+};
+
+// Trims float artefacts such as 6.000000000000001 from computed edges.
+const cleanEdge = (v: number): number => Number(v.toPrecision(12));
+
+export const parseBins = (
+  spec: DrillDownBinSpec,
+  selectionRows: Record<string, unknown>[],
+  baselineRows: Record<string, unknown>[],
+  selectionTotal: number,
+  baselineTotal: number,
+  integer = false,
+): DrillDownBin[] => {
+  // An integer v lands in bin i when lo + i*w <= v < lo + (i+1)*w, so ceil keeps ">= from AND < to" exact.
+  const edge = (v: number) => (integer ? Math.ceil(cleanEdge(v)) : cleanEdge(v));
+  const last = spec.count - 1;
+  const width = spec.count > 1 ? (spec.hi - spec.lo) / spec.count : 0;
+  const counts = (rows: Record<string, unknown>[]): number[] => {
+    const out = new Array<number>(spec.count).fill(0);
+    for (const r of rows) {
+      const b = toNumber(r.b);
+      const c = toNumber(r.c);
+      if (b === null || c === null) continue;
+      const idx = Math.min(spec.count - 1, Math.max(0, Math.floor(b)));
+      out[idx] += c;
+    }
+    return out;
+  };
+  const sel = counts(selectionRows);
+  const base = counts(baselineRows);
+  return sel.map((c, i) => {
+    const bin: DrillDownBin = {
+      from: edge(binEdgeValue(spec, spec.lo + i * width)),
+      to: edge(binEdgeValue(spec, i === last ? spec.hi : spec.lo + (i + 1) * width)),
+      selectionShare: selectionTotal > 0 ? c / selectionTotal : 0,
+      baselineShare: baselineTotal > 0 ? base[i] / baselineTotal : 0,
+    };
+    if (i === 0) bin.openStart = true;
+    if (i === last) bin.openEnd = true;
+    return bin;
+  });
+};
+
+export interface TogetherCandidatePair extends TogetherPair {
+  value: string;
+  selectionShare: number;
+}
+
+/** Top distinct-field values that lean into the selection; candidates need a known raw value. */
+export const pickTogetherPairs = (
+  rows: DrillDownRow[],
+  numericTypeOf: (field: string) => boolean,
+): TogetherCandidatePair[] => {
+  const best: { lift: number; pair: TogetherCandidatePair }[] = [];
+  for (const row of rows) {
+    if (row.kind !== "categorical" || row.field === PATTERNS_FIELD) continue;
+    let top: { lift: number; pair: TogetherCandidatePair } | null = null;
+    for (const v of row.values) {
+      if (v.raw === null || v.selectionShare === null) continue;
+      const lift = v.selectionShare - (v.baselineShare ?? v.baselineBelow ?? 0);
+      if (lift < TOGETHER_MIN_LIFT) continue;
+      if (!top || lift > top.lift) {
+        top = {
+          lift,
+          pair: {
+            field: row.field,
+            raw: v.raw,
+            value: v.value,
+            numericType: numericTypeOf(row.field),
+            selectionShare: v.selectionShare,
+          },
+        };
+      }
+    }
+    if (top) best.push(top);
+  }
+  return best
+    .sort((a, b) => b.lift - a.lift)
+    .slice(0, TOGETHER_MAX_PAIRS)
+    .map((b) => b.pair);
+};
+
+export const evaluateTogether = (
+  pairs: TogetherCandidatePair[],
+  selectionJoint: number,
+  selectionTotal: number,
+  baselineJoint: number,
+  baselineTotal: number,
+): DrillDownTogether | null => {
+  if (pairs.length < 2 || selectionTotal <= 0) return null;
+  const selectionShare = selectionJoint / selectionTotal;
+  const minIndividual = Math.min(...pairs.map((p) => p.selectionShare));
+  if (selectionShare < TOGETHER_MIN_JOINT_RATIO * minIndividual) return null;
+  return {
+    pairs: pairs.map((p) => ({ field: p.field, value: p.value, raw: p.raw })),
+    selectionShare,
+    baselineShare: baselineTotal > 0 ? baselineJoint / baselineTotal : 0,
+  };
+};
+
+/** histogram() returns UTC strings without a zone suffix. */
+export const parseHistogramTs = (value: unknown): number | null => {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value !== "string" || value === "") return null;
+  const hasZone = /(Z|[+-]\d{2}:?\d{2})$/i.test(value);
+  const ms = Date.parse(hasZone ? value : `${value}Z`);
+  return Number.isFinite(ms) ? ms * 1000 : null;
+};
+
+export const parseHistogram = (rows: Record<string, unknown>[]): DrillDownHistogramBucket[] => {
+  const out: DrillDownHistogramBucket[] = [];
+  for (const r of rows) {
+    const ts = parseHistogramTs(r.t);
+    const count = toNumber(r.c);
+    if (ts === null || count === null) continue;
+    out.push({ ts, count });
+  }
+  return out.sort((a, b) => a.ts - b.ts);
+};
+
+/** One side's pattern list; shares are of the logs the extractor analyzed. */
+export interface PatternsSide {
+  total: number;
+  patterns: TopkEntry[];
+}
+
+export const parsePatternsResponse = (data: unknown): PatternsSide | null => {
+  if (!isRecord(data) || !Array.isArray(data.patterns)) return null;
+  const stats = isRecord(data.statistics) ? data.statistics : {};
+  const total = toNumber(stats.total_logs_analyzed) ?? 0;
+  const counts = new Map<string, number>();
+  for (const p of data.patterns) {
+    if (!isRecord(p)) continue;
+    const text = [p.template, p.description].find(
+      (t): t is string => typeof t === "string" && t !== "",
+    );
+    const freq = toNumber(p.frequency);
+    if (text === undefined || freq === null) continue;
+    counts.set(text, (counts.get(text) ?? 0) + freq);
+  }
+  if (total <= 0 || counts.size === 0) return null;
+  return { total, patterns: [...counts].map(([value, count]) => ({ value, count })) };
+};
+
+const lookupPatternShare = (side: PatternsSide, template: string): ShareLookup => {
+  const hit = side.patterns.find((e) => e.value === template);
+  if (hit) return { count: hit.count, share: hit.count / side.total };
+  const listed = side.patterns.reduce((sum, e) => sum + e.count, 0);
+  // A list that accounts for every analyzed log proves the template is absent.
+  if (listed >= side.total) return { count: 0, share: 0 };
+  const minCount = Math.min(...side.patterns.map((e) => e.count));
+  return { count: null, share: null, below: minCount / side.total };
+};
+
+export const buildPatternsRow = (
+  selection: PatternsSide,
+  baseline: PatternsSide,
+): DrillDownRow | null => {
+  if (selection.total <= 0 || baseline.total <= 0) return null;
+  const templates = [...new Set([...selection.patterns, ...baseline.patterns].map((e) => e.value))];
+  if (templates.length === 0) return null;
+  const values = templates.map((template) => {
+    const s = lookupPatternShare(selection, template);
+    const b = lookupPatternShare(baseline, template);
+    const v: DrillDownValue = {
+      value: template,
+      raw: template,
+      selectionCount: s.count,
+      baselineCount: b.count,
+      selectionShare: s.share,
+      baselineShare: b.share,
+    };
+    if (s.below !== undefined) v.selectionBelow = s.below;
+    if (b.below !== undefined) v.baselineBelow = b.below;
+    return v;
+  });
+  let sum = 0;
+  for (const v of values) sum += Math.abs((v.selectionShare ?? 0) - (v.baselineShare ?? 0));
+  const coverage = (side: PatternsSide) =>
+    clamp01(side.patterns.reduce((acc, e) => acc + e.count, 0) / side.total);
+  return {
+    field: PATTERNS_FIELD,
+    kind: "categorical",
+    score: clamp01(0.5 * sum),
+    selectionCoverage: coverage(selection),
+    baselineCoverage: coverage(baseline),
+    values: values.sort((a, b) => sortKey(b) - sortKey(a)).slice(0, MAX_VALUES_PER_ROW),
+    bins: [],
+    binsLoading: false,
+    pinned: false,
+  };
+};

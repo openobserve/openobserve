@@ -47,6 +47,9 @@ export const VIEW_STATE_PARAMS = new Set([
   "build_data",
   "logs_visualize_toggle",
   "drilldown_dims",
+  "drilldown_sel",
+  "drilldown_preset",
+  "drilldown_hbo",
   "cmp_pin",
   ...LINE_LINK_PARAMS,
 ]);

@@ -24,8 +24,19 @@ import {
   type OpenAssistantArgs,
   type OpenAssistantResult,
 } from "@/composables/assistant/pure";
-import type { LogRowInput } from "@/utils/assistant/prompts";
+import type {
+  DrillDownExplainInput,
+  DrillDownFindingInput,
+  LogRowInput,
+} from "@/utils/assistant/prompts";
+import type {
+  DrillDownRange,
+  DrillDownRow,
+  DrillDownSides,
+  DrillDownTogether,
+} from "@/plugins/logs/drilldown/types";
 import { OTableToolbarOwnerKey } from "@/lib/core/Table/OTable.types";
+import { PATTERNS_FIELD } from "@/plugins/logs/drilldown/drilldownScoring";
 
 /** What every Logs door prompt reads from the page; built at click time, never at render. */
 export type LogsDoorBase = Omit<LogRowInput, "row" | "source">;
@@ -182,6 +193,106 @@ export function queryErrorBuild(
       range: page.range,
       timeZone: page.timeZone,
     });
+  };
+}
+
+/** What Drill down emits once scoring completes; the Explain door reads it. */
+export interface DrillDownSummary {
+  sides: DrillDownSides;
+  rows: DrillDownRow[];
+  together: DrillDownTogether | null;
+  /** The "slow" preset's duration field and the p90 it splits on. */
+  slowField?: string | null;
+  slowThreshold?: number | null;
+}
+
+// The prompt names this many fields; more would crowd out the question.
+const DRILLDOWN_FINDINGS = 5;
+
+const shareGap = (s: number | null, b: number | null): number => Math.abs((s ?? 0) - (b ?? 0));
+
+/** A row's most different value (or most common, without a comparison) and each side's share. */
+export function drillDownFinding(row: DrillDownRow, comparing: boolean): DrillDownFindingInput {
+  if (row.kind === "numeric") {
+    return {
+      field: row.field,
+      kind: "numeric",
+      value: null,
+      selectionShare: row.selectionCoverage,
+      baselineShare: row.baselineCoverage,
+      selectionMedian: row.selectionMedian ?? null,
+      baselineMedian: row.baselineMedian ?? null,
+    };
+  }
+  const top = row.values.reduce<DrillDownRow["values"][number] | null>((best, value) => {
+    if (!best) return value;
+    const weight = (v: typeof value) =>
+      comparing ? shareGap(v.selectionShare, v.baselineShare) : (v.selectionShare ?? 0);
+    return weight(value) > weight(best) ? value : best;
+  }, null);
+  return {
+    field: row.field,
+    kind: "categorical",
+    value: top ? top.raw : null,
+    selectionShare: top ? top.selectionShare : null,
+    baselineShare: top ? top.baselineShare : null,
+  };
+}
+
+/** The Drill down Explain prompt input: top rows by score, the together group, the windows in ms. */
+export function drillDownExplainInput(
+  base: LogsDoorBase,
+  summary: DrillDownSummary,
+  range: DrillDownRange,
+  selection: DrillDownRange | null,
+  baseFilter: string,
+): DrillDownExplainInput {
+  const comparing = summary.sides.mode !== "none";
+  const fields = summary.rows.filter((row) => row.field !== PATTERNS_FIELD);
+  const ranked = comparing ? [...fields].sort((a, b) => (b.score ?? 0) - (a.score ?? 0)) : fields;
+  const toMs = (r: DrillDownRange) => ({
+    from: Math.round(r.start / 1000),
+    to: Math.round(r.end / 1000),
+  });
+  return {
+    org: base.org,
+    stream: base.stream,
+    streamType: base.streamType,
+    range: toMs(range),
+    timeZone: base.timeZone,
+    comparison: summary.sides.mode,
+    ...(summary.sides.mode === "slow" &&
+      summary.slowField &&
+      typeof summary.slowThreshold === "number" && {
+        slow: { field: summary.slowField, threshold: summary.slowThreshold },
+      }),
+    ...(summary.sides.mode === "brush" && selection && { selection: toMs(selection) }),
+    query: baseFilter,
+    findings: ranked.slice(0, DRILLDOWN_FINDINGS).map((row) => drillDownFinding(row, comparing)),
+    together: summary.together
+      ? {
+          pairs: summary.together.pairs.map((pair) => ({ field: pair.field, value: pair.raw })),
+          selectionShare: summary.together.selectionShare,
+          baselineShare: summary.together.baselineShare,
+        }
+      : null,
+  };
+}
+
+/** Explain what changed in Drill down: built from the last scoring summary at click time. */
+export function drillDownExplainBuild(
+  base: () => LogsDoorBase,
+  summary: () => DrillDownSummary | null,
+  range: () => DrillDownRange,
+  selection: () => DrillDownRange | null,
+  baseFilter: () => string,
+) {
+  return async (): Promise<Payload> => {
+    const current = summary();
+    if (!current) return { chips: [] };
+    return (await import("@/utils/assistant/prompts")).buildDrillDownExplainPrompt(
+      drillDownExplainInput(base(), current, range(), selection(), baseFilter()),
+    );
   };
 }
 

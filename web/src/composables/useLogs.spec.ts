@@ -28,6 +28,7 @@ import useStreamFields from "../composables/useLogs/useStreamFields";
 import useSearchBar from "../composables/useLogs/useSearchBar";
 import { useSearchStream } from "../composables/useLogs/useSearchStream";
 import { searchState } from "../composables/useLogs/searchState";
+import { useLogsAutoRun } from "@/composables/useLogs/logsAutoRun";
 import useNotifications from "../composables/useNotifications";
 
 import store from "../test/unit/helpers/store";
@@ -450,6 +451,32 @@ describe("Use Logs Composable", () => {
       };
       await restoreUrlQueryParams();
       expect(wrapper.vm.searchObj.meta.drillDownDimensions).toEqual([]);
+    });
+
+    it("restores the Drill down selection, preset and hide-baseline-only, dropping malformed values", async () => {
+      const { restoreUrlQueryParams } = wrapper.vm;
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        drilldown_sel: "1000-2000",
+        drilldown_preset: "slow",
+        drilldown_hbo: "true",
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.meta.drillDownSelection).toEqual({ start: 1000, end: 2000 });
+      expect(wrapper.vm.searchObj.meta.drillDownPreset).toBe("slow");
+      expect(wrapper.vm.searchObj.meta.drillDownHideBaselineOnly).toBe(true);
+
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        drilldown_sel: "2000-1000",
+        drilldown_preset: "bogus",
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.meta.drillDownSelection).toBeNull();
+      expect(wrapper.vm.searchObj.meta.drillDownPreset).toBeNull();
+      expect(wrapper.vm.searchObj.meta.drillDownHideBaselineOnly).toBe(false);
     });
 
     it("restores a Drill down dimension whose name holds a comma", async () => {
@@ -907,6 +934,26 @@ describe("Use Logs Composable", () => {
       expect(global.setInterval).not.toHaveBeenCalled();
 
       expect(toast).not.toHaveBeenCalled();
+    });
+
+    it.each(["logs", "drilldown"])("re-runs the search on each tick in the %s view", (view) => {
+      const tick = vi.spyOn(useLogsAutoRun().engine, "tick").mockReturnValue("scheduled");
+      wrapper.vm.router.currentRoute.value.name = "logs";
+      wrapper.vm.searchObj.meta.refreshInterval = 10;
+      wrapper.vm.searchObj.meta.logsVisualizeToggle = view;
+      wrapper.vm.searchObj.data.stream.selectedStream = ["app_logs"];
+
+      wrapper.vm.refreshData();
+      const onTick = vi.mocked(global.setInterval).mock.calls.at(-1)?.[0] as () => void;
+      onTick();
+
+      expect(tick).toHaveBeenCalledTimes(1);
+      wrapper.vm.searchObj.meta.logsVisualizeToggle = "visualize";
+      onTick();
+      expect(tick).toHaveBeenCalledTimes(1);
+      wrapper.vm.searchObj.meta.logsVisualizeToggle = "logs";
+      wrapper.vm.searchObj.meta.refreshInterval = 0;
+      tick.mockRestore();
     });
   });
 

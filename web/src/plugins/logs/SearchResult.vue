@@ -1958,7 +1958,7 @@ export default defineComponent({
         correlationContext.value = context;
 
         // Calculate time range: ±5 minutes from log timestamp
-        // context.timestamp is in microseconds - pass microseconds directly (like TracesAnalysisDashboard)
+        // context.timestamp is in microseconds - pass microseconds directly
         const timeWindowMicros = 5 * 60 * 1000000; // 5 minutes in microseconds
         const startTimeMicros = context.timestamp - timeWindowMicros;
         let endTimeMicros = context.timestamp + timeWindowMicros;

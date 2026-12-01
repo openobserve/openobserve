@@ -2206,8 +2206,6 @@ export class TracesPage {
     await this.page.locator(`[data-test="traces-comparison-include-${field}-0"]`).click();
   }
 
-  // --- Analysis Dashboard (TracesAnalysisDashboard.vue) ---
-
   // --- Error Only Toggle (SearchResult.vue — error-count badge) ---
 
   /**
@@ -2651,11 +2649,6 @@ export class TracesPage {
     await item.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
     return true;
   }
-
-  // --- Dimension Selector Sidebar (TracesAnalysisDashboard.vue) ---
-
-  // --- Tab Navigation (TracesAnalysisDashboard.vue) ---
-  // Tab labels from i18n: "Rate" (volume), "Latency" (latency), "Errors" (error)
 
   // --- Percentile Refresh (Latency tab only) ---
 

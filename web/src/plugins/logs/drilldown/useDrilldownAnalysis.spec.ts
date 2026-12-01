@@ -1,0 +1,504 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { flushPromises } from "@vue/test-utils";
+
+vi.mock("@/services/search", () => ({ default: { search: vi.fn() } }));
+vi.mock("@/services/patterns", () => ({ default: { extractPatterns: vi.fn() } }));
+
+const mockStore = { state: { zoConfig: { sql_base64_enabled: false } } };
+vi.mock("vuex", () => ({ useStore: () => mockStore }));
+
+import searchService from "@/services/search";
+import patternsService from "@/services/patterns";
+import { clearDrilldownCache, useDrilldownAnalysis } from "./useDrilldownAnalysis";
+import { PATTERNS_FIELD } from "./drilldownScoring";
+import type { DrillDownAnalysisInput } from "./types";
+
+interface SearchArgs {
+  org_identifier: string;
+  page_type: string;
+  signal?: AbortSignal;
+  query: { query: { sql: string; start_time: number; end_time: number; size: number } };
+}
+
+const searchMock = vi.mocked(searchService.search);
+const patternsMock = vi.mocked(patternsService.extractPatterns);
+
+interface PatternsArgs {
+  stream_name: string;
+  signal?: AbortSignal;
+  query: { query: { sql: string; size: number; quick_mode: boolean } };
+}
+
+const input = (patch: Partial<DrillDownAnalysisInput> = {}): DrillDownAnalysisInput => ({
+  org: "org1",
+  streamName: "app",
+  streamType: "logs",
+  range: { start: 1_000, end: 9_000 },
+  baseFilter: "",
+  fields: [
+    { name: "host", type: "Utf8" },
+    { name: "latency", type: "Float64" },
+  ],
+  samples: [],
+  pinned: [],
+  selection: { start: 4_000, end: 5_000 },
+  preset: null,
+  timestampColumn: "_timestamp",
+  ...patch,
+});
+
+const isSelection = (sql: string) => sql.includes('"_timestamp" >= 4000');
+
+const respond = (sql: string): Record<string, unknown>[] => {
+  if (sql.includes("histogram(")) return [{ t: "2026-11-30T10:00:00", c: 5 }];
+  if (sql.includes("AS b,")) return [{ b: 0, c: isSelection(sql) ? 10 : 100 }];
+  if (sql.includes("approx_topk")) {
+    return isSelection(sql)
+      ? [
+          {
+            n: 10,
+            c0: 10,
+            t0: [
+              { value: "a", count: 9 },
+              { value: "b", count: 1 },
+            ],
+            c1: 10,
+            m1: 900,
+            q1: 990,
+            r1: 999,
+            lo1: 5,
+            hi1: 1000,
+          },
+        ]
+      : [
+          {
+            n: 100,
+            c0: 100,
+            t0: [
+              { value: "b", count: 95 },
+              { value: "a", count: 5 },
+            ],
+            c1: 100,
+            m1: 100,
+            q1: 110,
+            r1: 120,
+            lo1: 1,
+            hi1: 200,
+          },
+        ];
+  }
+  return [];
+};
+
+const mockSearch = () =>
+  searchMock.mockImplementation(((args: SearchArgs) =>
+    Promise.resolve({ data: { hits: respond(args.query.query.sql) } })) as never);
+
+const sqls = () => searchMock.mock.calls.map((c) => (c[0] as SearchArgs).query.query.sql);
+
+describe("useDrilldownAnalysis", () => {
+  beforeEach(() => {
+    clearDrilldownCache();
+    searchMock.mockReset();
+    patternsMock.mockReset();
+    patternsMock.mockResolvedValue({ data: { patterns: [] } } as never);
+  });
+
+  it("runs the histogram and per-side scoring and ranks rows", async () => {
+    mockSearch();
+    const { state, run } = useDrilldownAnalysis();
+    run(input());
+    expect(state.value.pendingFields).toBe(2);
+    expect(state.value.histogramLoading).toBe(true);
+    await flushPromises();
+
+    const first = searchMock.mock.calls[0][0] as SearchArgs;
+    expect(first.org_identifier).toBe("org1");
+    expect(first.page_type).toBe("logs");
+    expect(first.signal).toBeInstanceOf(AbortSignal);
+    expect(first.query.query).toMatchObject({ start_time: 1_000, end_time: 9_000, size: -1 });
+
+    expect(state.value.comparing).toBe(true);
+    expect(state.value.histogram).toHaveLength(1);
+    expect(state.value.histogramLoading).toBe(false);
+    expect(state.value.pendingFields).toBe(0);
+    expect(state.value.selectionTotal).toBe(10);
+    expect(state.value.baselineTotal).toBe(100);
+    expect(state.value.rows.map((r) => r.field)).toEqual(["host", "latency"]);
+    expect(state.value.rows[0].score).toBeCloseTo(0.85);
+    expect(state.value.error).toBeNull();
+  });
+
+  it("scores a single side without a comparison", async () => {
+    mockSearch();
+    const { state, run } = useDrilldownAnalysis();
+    run(input({ selection: null }));
+    await flushPromises();
+    expect(state.value.comparing).toBe(false);
+    expect(sqls().filter((s) => s.includes("approx_topk"))).toHaveLength(1);
+    expect(state.value.rows.every((r) => r.score === null)).toBe(true);
+  });
+
+  it("never has more than four requests in flight", async () => {
+    let active = 0;
+    let peak = 0;
+    searchMock.mockImplementation(((args: SearchArgs) => {
+      active++;
+      peak = Math.max(peak, active);
+      return new Promise((resolve) =>
+        setTimeout(() => {
+          active--;
+          resolve({ data: { hits: respond(args.query.query.sql) } });
+        }, 0),
+      );
+    }) as never);
+    const fields = Array.from({ length: 40 }, (_, i) => ({ name: `f${i}`, type: "Utf8" }));
+    const { state, run } = useDrilldownAnalysis();
+    run(input({ fields }));
+    await vi.waitFor(() => expect(state.value.pendingFields).toBe(0));
+    expect(peak).toBeLessThanOrEqual(4);
+    expect(sqls().filter((s) => s.includes("approx_topk"))).toHaveLength(10);
+  });
+
+  it("aborts the previous run and ignores its late responses", async () => {
+    const resolvers: (() => void)[] = [];
+    searchMock.mockImplementation(
+      ((args: SearchArgs) =>
+        new Promise((resolve) => {
+          resolvers.push(() => resolve({ data: { hits: respond(args.query.query.sql) } }));
+        })) as never,
+    );
+    const { state, run } = useDrilldownAnalysis();
+    run(input());
+    const firstSignal = (searchMock.mock.calls[0][0] as SearchArgs).signal;
+    run(input({ selection: null, fields: [{ name: "only", type: "Utf8" }] }));
+    expect(firstSignal?.aborted).toBe(true);
+    resolvers.forEach((r) => r());
+    await flushPromises();
+    await flushPromises();
+    expect(state.value.rows.map((r) => r.field)).not.toContain("host");
+    expect(state.value.comparing).toBe(false);
+  });
+
+  it("captures errors without throwing and keeps partial rows", async () => {
+    searchMock.mockImplementation(((args: SearchArgs) => {
+      if (args.query.query.sql.includes("histogram(")) {
+        return Promise.reject({ response: { data: { message: "boom" } } });
+      }
+      return Promise.resolve({ data: { hits: respond(args.query.query.sql) } });
+    }) as never);
+    const { state, run } = useDrilldownAnalysis();
+    run(input());
+    await flushPromises();
+    expect(state.value.error).toBe("boom");
+    expect(state.value.rows).toHaveLength(2);
+    expect(state.value.histogramLoading).toBe(false);
+  });
+
+  it("cancel stops pending work", () => {
+    searchMock.mockImplementation((() => new Promise(() => undefined)) as never);
+    const { state, run, cancel } = useDrilldownAnalysis();
+    run(input());
+    const signal = (searchMock.mock.calls[0][0] as SearchArgs).signal;
+    cancel();
+    expect(signal?.aborted).toBe(true);
+    expect(state.value.pendingFields).toBe(0);
+    expect(state.value.histogramLoading).toBe(false);
+  });
+
+  it("loads numeric bins once with shared edges", async () => {
+    mockSearch();
+    const { state, run, loadBins } = useDrilldownAnalysis();
+    run(input());
+    await flushPromises();
+    loadBins("latency");
+    loadBins("latency");
+    expect(state.value.rows.find((r) => r.field === "latency")?.binsLoading).toBe(true);
+    await flushPromises();
+    const binSqls = sqls().filter((s) => s.includes("AS b,"));
+    expect(binSqls).toHaveLength(2);
+    const latency = state.value.rows.find((r) => r.field === "latency");
+    expect(latency?.binsLoading).toBe(false);
+    expect(latency?.bins).toHaveLength(24);
+    expect(latency?.bins[0]).toMatchObject({ selectionShare: 1, baselineShare: 1 });
+  });
+
+  it("flags whether the errors preset is available", () => {
+    mockSearch();
+    const { state, run } = useDrilldownAnalysis();
+    run(input({ fields: [{ name: "level", type: "Utf8" }] }));
+    expect(state.value.errorsPresetAvailable).toBe(true);
+    run(input());
+    expect(state.value.errorsPresetAvailable).toBe(false);
+  });
+
+  it("adds log patterns as a ranked row when comparing", async () => {
+    mockSearch();
+    patternsMock.mockImplementation(((args: PatternsArgs) =>
+      Promise.resolve({
+        data: isSelection(args.query.query.sql)
+          ? {
+              patterns: [{ template: "timeout <*>", frequency: 10 }],
+              statistics: { total_logs_analyzed: 10 },
+            }
+          : {
+              patterns: [{ description: "ok <*>", frequency: 100 }],
+              statistics: { total_logs_analyzed: 100 },
+            },
+      })) as never);
+    const { state, run } = useDrilldownAnalysis();
+    run(input());
+    await flushPromises();
+    expect(patternsMock).toHaveBeenCalledTimes(2);
+    const args = patternsMock.mock.calls[0][0] as PatternsArgs;
+    expect(args.stream_name).toBe("app");
+    expect(args.signal).toBeInstanceOf(AbortSignal);
+    expect(args.query.query).toMatchObject({ size: -1, quick_mode: false });
+    expect(args.query.query.sql).toMatch(/^SELECT \* FROM "app" WHERE/);
+    const patterns = state.value.rows.find((r) => r.field === PATTERNS_FIELD);
+    expect(patterns?.score).toBe(1);
+    expect(state.value.rows[0].field).toBe(PATTERNS_FIELD);
+    expect(state.value.error).toBeNull();
+  });
+
+  it("skips patterns silently on failure and without a comparison", async () => {
+    mockSearch();
+    patternsMock.mockRejectedValue({ response: { data: { message: "nope" } } });
+    const { state, run } = useDrilldownAnalysis();
+    run(input());
+    await flushPromises();
+    expect(state.value.rows.some((r) => r.field === PATTERNS_FIELD)).toBe(false);
+    expect(state.value.error).toBeNull();
+    patternsMock.mockClear();
+    run(input({ selection: null }));
+    await flushPromises();
+    expect(patternsMock).not.toHaveBeenCalled();
+  });
+
+  it("loads single-side bins without a comparison", async () => {
+    mockSearch();
+    const { state, run, loadBins } = useDrilldownAnalysis();
+    run(input({ selection: null }));
+    await flushPromises();
+    loadBins("latency");
+    await flushPromises();
+    expect(sqls().filter((s) => s.includes("AS b,"))).toHaveLength(1);
+    const latency = state.value.rows.find((r) => r.field === "latency");
+    expect(latency?.bins[0]).toMatchObject({ selectionShare: 1, baselineShare: 0 });
+  });
+
+  it("reuses a finished analysis for the same input, including loaded bins", async () => {
+    mockSearch();
+    const first = useDrilldownAnalysis();
+    first.run(input());
+    await flushPromises();
+    first.loadBins("latency");
+    await flushPromises();
+    const calls = searchMock.mock.calls.length;
+
+    const second = useDrilldownAnalysis();
+    second.run(input());
+    expect(searchMock.mock.calls.length).toBe(calls);
+    expect(second.state.value.pendingFields).toBe(0);
+    expect(second.state.value.histogram).toEqual(first.state.value.histogram);
+    expect(second.state.value.rows.map((r) => r.field)).toEqual(
+      first.state.value.rows.map((r) => r.field),
+    );
+    expect(second.state.value.rows.find((r) => r.field === "latency")?.bins).toHaveLength(24);
+    second.loadBins("latency");
+    expect(searchMock.mock.calls.length).toBe(calls);
+
+    second.run(input({ range: { start: 1_000, end: 10_000 } }));
+    expect(searchMock.mock.calls.length).toBeGreaterThan(calls);
+  });
+
+  it("does not cache failed or cancelled runs", async () => {
+    searchMock.mockRejectedValue({ response: { data: { message: "boom" } } });
+    const a = useDrilldownAnalysis();
+    a.run(input());
+    await flushPromises();
+    expect(a.state.value.error).toBe("boom");
+
+    mockSearch();
+    const b = useDrilldownAnalysis();
+    b.run(input());
+    expect(b.state.value.pendingFields).toBe(2);
+    b.cancel();
+    await flushPromises();
+
+    const callsBefore = searchMock.mock.calls.length;
+    const c = useDrilldownAnalysis();
+    c.run(input());
+    expect(searchMock.mock.calls.length).toBeGreaterThan(callsBefore);
+  });
+
+  it("slow preset: fetches the p90 first, then compares above it", async () => {
+    searchMock.mockImplementation(((args: SearchArgs) => {
+      const sql = args.query.query.sql;
+      if (sql.includes("AS p FROM")) return Promise.resolve({ data: { hits: [{ p: 120 }] } });
+      return Promise.resolve({ data: { hits: respond(sql) } });
+    }) as never);
+    const { state, run } = useDrilldownAnalysis();
+    run(input({ selection: null, preset: "slow" }));
+    expect(state.value.slowPresetAvailable).toBe(true);
+    expect(state.value.slowPresetField).toBe("latency");
+    expect(state.value.comparing).toBe(true);
+    await flushPromises();
+    expect(state.value.slowThreshold).toBe(120);
+    expect(state.value.sides).toMatchObject({ mode: "slow", selection: '"latency" > 120' });
+    const scoring = sqls().filter((s) => s.includes("approx_topk"));
+    expect(scoring).toHaveLength(2);
+    expect(scoring.some((s) => s.includes('("latency" > 120) IS NOT TRUE'))).toBe(true);
+    expect(state.value.rows.length).toBeGreaterThan(0);
+
+    const calls = searchMock.mock.calls.length;
+    const again = useDrilldownAnalysis();
+    again.run(input({ selection: null, preset: "slow" }));
+    expect(searchMock.mock.calls.length).toBe(calls);
+    expect(again.state.value.slowThreshold).toBe(120);
+    expect(again.state.value.sides.mode).toBe("slow");
+  });
+
+  it("slow preset: a failed threshold stops scoring with an error", async () => {
+    searchMock.mockImplementation(((args: SearchArgs) => {
+      const sql = args.query.query.sql;
+      if (sql.includes("AS p FROM")) return Promise.reject({ message: "p90 failed" });
+      return Promise.resolve({ data: { hits: respond(sql) } });
+    }) as never);
+    const { state, run } = useDrilldownAnalysis();
+    run(input({ selection: null, preset: "slow" }));
+    await flushPromises();
+    expect(state.value.error).toBe("p90 failed");
+    expect(state.value.pendingFields).toBe(0);
+    expect(sqls().some((s) => s.includes("approx_topk"))).toBe(false);
+  });
+
+  it("a new runKey bypasses the cache and runId bumps on every finish", async () => {
+    mockSearch();
+    const a = useDrilldownAnalysis();
+    a.run(input({ runKey: 1 }));
+    await flushPromises();
+    expect(a.state.value.runId).toBe(1);
+    const calls = searchMock.mock.calls.length;
+    a.run(input({ runKey: 1 }));
+    expect(searchMock.mock.calls.length).toBe(calls);
+    expect(a.state.value.runId).toBe(2);
+    a.run(input({ runKey: 2 }));
+    expect(searchMock.mock.calls.length).toBeGreaterThan(calls);
+    await flushPromises();
+    expect(a.state.value.runId).toBe(3);
+  });
+
+  it("reuses patterns on a refresh of the same scope and re-extracts on other changes", async () => {
+    mockSearch();
+    patternsMock.mockImplementation(((args: PatternsArgs) =>
+      Promise.resolve({
+        data: isSelection(args.query.query.sql)
+          ? {
+              patterns: [{ template: "x", frequency: 10 }],
+              statistics: { total_logs_analyzed: 10 },
+            }
+          : {
+              patterns: [{ template: "y", frequency: 10 }],
+              statistics: { total_logs_analyzed: 10 },
+            },
+      })) as never);
+    const { state, run } = useDrilldownAnalysis();
+    run(input({ runKey: 1 }));
+    await flushPromises();
+    expect(patternsMock).toHaveBeenCalledTimes(2);
+    run(input({ runKey: 2, range: { start: 2_000, end: 10_000 } }));
+    await flushPromises();
+    expect(patternsMock).toHaveBeenCalledTimes(2);
+    expect(state.value.rows.some((r) => r.field === PATTERNS_FIELD)).toBe(true);
+    run(input({ runKey: 3, baseFilter: "a = 1" }));
+    await flushPromises();
+    expect(patternsMock).toHaveBeenCalledTimes(4);
+  });
+
+  it("slow preset: an empty p90 flags slowEmpty and skips scoring", async () => {
+    searchMock.mockImplementation(((args: SearchArgs) => {
+      const sql = args.query.query.sql;
+      if (sql.includes("AS p FROM")) return Promise.resolve({ data: { hits: [{ p: null }] } });
+      return Promise.resolve({ data: { hits: respond(sql) } });
+    }) as never);
+    const { state, run } = useDrilldownAnalysis();
+    run(input({ selection: null, preset: "slow" }));
+    await flushPromises();
+    expect(state.value.slowEmpty).toBe(true);
+    expect(state.value.slowThreshold).toBeNull();
+    expect(state.value.pendingFields).toBe(0);
+    expect(state.value.error).toBeNull();
+    expect(sqls().some((s) => s.includes("approx_topk"))).toBe(false);
+    expect(state.value.runId).toBe(1);
+  });
+
+  const threeFields = [
+    { name: "host", type: "Utf8" },
+    { name: "latency", type: "Float64" },
+    { name: "body", type: "Utf8", ftsKey: true },
+  ];
+
+  it("scoreFields appends only unscored fields without reordering or bumping runId", async () => {
+    mockSearch();
+    const { state, run, scoreFields } = useDrilldownAnalysis();
+    run(input({ fields: threeFields }));
+    await flushPromises();
+    const before = state.value.rows.map((r) => r.field);
+    const runId = state.value.runId;
+    const calls = searchMock.mock.calls.length;
+    scoreFields(["host", "body", "body"]);
+    await flushPromises();
+    const added = sqls().slice(calls);
+    expect(added).toHaveLength(2);
+    expect(
+      added.every((s) => s.includes('approx_topk("body", 20) AS t0') && !s.includes('"host"')),
+    ).toBe(true);
+    expect(state.value.rows.map((r) => r.field)).toEqual([...before, "body"]);
+    expect(state.value.runId).toBe(runId);
+
+    const again = useDrilldownAnalysis();
+    again.run(input({ fields: threeFields }));
+    expect(searchMock.mock.calls.length).toBe(calls + 2);
+    expect(again.state.value.rows.some((r) => r.field === "body")).toBe(true);
+  });
+
+  it("scoreFields waits for the main batches", async () => {
+    mockSearch();
+    const { state, run, scoreFields } = useDrilldownAnalysis();
+    run(input({ fields: threeFields }));
+    scoreFields(["body"]);
+    await flushPromises();
+    expect(state.value.rows.map((r) => r.field)).toContain("body");
+    expect(sqls().filter((s) => s.includes('"body"'))).toHaveLength(2);
+  });
+
+  it("a pin change reuses the cached run and scores only the new pin", async () => {
+    mockSearch();
+    const a = useDrilldownAnalysis();
+    a.run(input({ fields: threeFields, runKey: 1 }));
+    await flushPromises();
+    const calls = searchMock.mock.calls.length;
+    a.run(input({ fields: threeFields, runKey: 1, pinned: ["body", "latency"] }));
+    await flushPromises();
+    expect(sqls().slice(calls)).toHaveLength(2);
+    const rows = a.state.value.rows.map((r) => [r.field, r.pinned]);
+    expect(rows[0]).toEqual(["latency", true]);
+    expect(rows[rows.length - 1]).toEqual(["body", true]);
+  });
+});

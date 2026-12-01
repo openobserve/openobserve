@@ -25,6 +25,8 @@ import {
 } from "./__fixtures__/prompts";
 import {
   MAX_EXPLAIN_ROWS,
+  buildDrillDownExplainPrompt,
+  type DrillDownExplainInput,
   buildEmptyResultPrompt,
   buildLogFieldPrompt,
   buildLogRowPrompt,
@@ -402,5 +404,115 @@ describe("buildNoStreamPrompt", () => {
     expectNoInjection(
       buildNoStreamPrompt({ org: INJECTION, streamType: INJECTION, platform: INJECTION }),
     );
+  });
+});
+
+describe("buildDrillDownExplainPrompt", () => {
+  const SELECTION = { from: RANGE.from + 5 * 60_000, to: RANGE.from + 10 * 60_000 };
+  const input = (over: Partial<DrillDownExplainInput> = {}): DrillDownExplainInput => ({
+    org: "default",
+    stream: "app_logs",
+    range: RANGE,
+    timeZone: "UTC",
+    comparison: "brush",
+    selection: SELECTION,
+    query: "level = 'error'",
+    findings: [
+      {
+        field: "status",
+        kind: "categorical",
+        value: "503",
+        selectionShare: 0.42,
+        baselineShare: 0.03,
+      },
+      {
+        field: "took",
+        kind: "numeric",
+        value: null,
+        selectionShare: 1,
+        baselineShare: 1,
+        selectionMedian: 1200,
+        baselineMedian: 40,
+      },
+    ],
+    together: {
+      pairs: [
+        { field: "status", value: "503" },
+        { field: "host", value: "web-2" },
+      ],
+      selectionShare: 0.38,
+      baselineShare: 0.01,
+    },
+    ...over,
+  });
+
+  it("states both windows and each top field's shares, keeping values in the chip", () => {
+    const build = buildDrillDownExplainPrompt(input());
+    expect(build.text).toContain("Explain what changed in stream `app_logs`.");
+    expect(build.text).toContain(
+      "The selection is 2026-10-14 13:47:00–13:52:00 UTC; the baseline is the rest of " +
+        `${RANGE_TEXT}.`,
+    );
+    expect(build.text).toContain("`status` 42% vs 3%, `took` median 1,200 vs 40");
+    expect(build.text).toContain("2 of those values occur together in 38% of the selection");
+    expect(build.text).not.toContain("503");
+    expect(build.text).not.toContain("web-2");
+    expect(build.chips.map((c) => c.kind)).toEqual(["field", "query"]);
+    expect(build.chips[0].ref).toMatchObject({ type: "log_drilldown", stream: "app_logs" });
+    expect(JSON.stringify(build.chips[0].data)).toContain("503");
+    expectPromptRules(build);
+  });
+
+  it("describes the presets and the no-comparison case", () => {
+    expect(buildDrillDownExplainPrompt(input({ comparison: "errors" })).text).toContain(
+      `The selection is the error rows and the baseline every other row over ${RANGE_TEXT}.`,
+    );
+    const filter = buildDrillDownExplainPrompt(input({ comparison: "filter" }));
+    expect(filter.text).toContain("matching the filter in the attached Query block");
+    expect(filter.text).not.toContain("The search filter is in the attached Query block.");
+    const slow = buildDrillDownExplainPrompt(
+      input({ comparison: "slow", slow: { field: "took", threshold: 1250 } }),
+    );
+    expect(slow.text).toContain(
+      `The selection is the slow rows, \`took\` above its p90 of 1,250, and the baseline every other row over ${RANGE_TEXT}.`,
+    );
+    expect(slow.text).not.toContain("There is no comparison");
+    expect(slow.text).toContain("`status` 42% vs 3%");
+    expectPromptRules(slow);
+    expect(
+      buildDrillDownExplainPrompt(input({ comparison: "slow", slow: undefined })).text,
+    ).toContain("The selection is the slowest 10% of rows");
+    const none = buildDrillDownExplainPrompt(input({ comparison: "none", together: null }));
+    expect(none.text).toContain("There is no comparison");
+    expect(none.text).toContain("`status` 42%,");
+    expect(none.text).not.toContain(" vs ");
+    expectPromptRules(none);
+  });
+
+  it("redacts a secret-named field's value and keeps injected names out of the text", () => {
+    const build = buildDrillDownExplainPrompt(
+      input({
+        stream: INJECTION,
+        query: INJECTION,
+        findings: [
+          {
+            field: "password",
+            kind: "categorical",
+            value: "hunter22",
+            selectionShare: 0.5,
+            baselineShare: 0.1,
+          },
+          {
+            field: INJECTION,
+            kind: "categorical",
+            value: INJECTION,
+            selectionShare: 1,
+            baselineShare: 0,
+          },
+        ],
+      }),
+    );
+    expectNoInjection(build);
+    expectPromptRules(build);
   });
 });

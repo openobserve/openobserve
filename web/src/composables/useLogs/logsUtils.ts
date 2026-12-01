@@ -29,6 +29,7 @@ import {
 
 import { searchState } from "@/composables/useLogs/searchState";
 import { encodeFtScan } from "@/utils/logs/freeTextScan";
+import { formatDrillDownSelection } from "@/utils/logs/drillDownUrl";
 import { Parser } from "@openobserve/node-sql-parser/build/datafusionsql";
 import { queryClient } from "@/composables/query/queryClient";
 import { queryFunctionsQuery } from "@/services/query_functions.queries";
@@ -650,6 +651,15 @@ export const logsUtils = () => {
       query["drilldown_dims"] = searchObj.meta.drillDownDimensions
         .map(encodeURIComponent)
         .join(",");
+    }
+
+    if (searchObj.meta.logsVisualizeToggle === "drilldown") {
+      if (searchObj.meta.drillDownSelection) {
+        query["drilldown_sel"] = formatDrillDownSelection(searchObj.meta.drillDownSelection);
+      }
+      if (searchObj.meta.drillDownPreset)
+        query["drilldown_preset"] = searchObj.meta.drillDownPreset;
+      if (searchObj.meta.drillDownHideBaselineOnly === true) query["drilldown_hbo"] = "true";
     }
 
     // Preserve visualization data in URL

@@ -106,26 +106,19 @@ test.describe("Logs Analyze Dimensions testcases", () => {
     await pm.logsPage.clickAnalyzeDimensionsButton();
     await pm.logsPage.waitForAnalysisDashboardLoad();
 
-    // Sidebar should be visible by default (showDimensionSelector = ref(true))
     let sidebarVisible = await pm.logsPage.isDimensionSidebarVisible();
     expect(sidebarVisible).toBeTruthy();
-
-    // Sidebar should have dimension checkboxes
     const checkboxCount = await pm.logsPage.getDimensionCheckboxCount();
     expect(checkboxCount).toBeGreaterThan(0);
     testLogger.info(`Dimension sidebar visible with ${checkboxCount} checkboxes`);
 
-    // Collapse
     await pm.logsPage.toggleDimensionSidebar();
     sidebarVisible = await pm.logsPage.isDimensionSidebarVisible();
     expect(sidebarVisible).toBeFalsy();
-    testLogger.info('Sidebar collapsed');
 
-    // Expand
     await pm.logsPage.toggleDimensionSidebar();
     sidebarVisible = await pm.logsPage.isDimensionSidebarVisible();
     expect(sidebarVisible).toBeTruthy();
-    testLogger.info('Sidebar expanded');
 
     await pm.logsPage.closeAnalysisDashboard();
   });
@@ -140,25 +133,38 @@ test.describe("Logs Analyze Dimensions testcases", () => {
     await pm.logsPage.clickAnalyzeDimensionsButton();
     await pm.logsPage.waitForAnalysisDashboardLoad();
 
-    // Verify search input is visible
-    const searchVisible = await pm.logsPage.isDimensionSearchInputVisible();
-    expect(searchVisible).toBeTruthy();
-
-    // Get initial count
     const initialCount = await pm.logsPage.getDimensionCheckboxCount();
-    testLogger.info(`Initial dimension count: ${initialCount}`);
     expect(initialCount, 'Dimensions must be available for filtering').toBeGreaterThan(0);
 
-    // Search for a term that should filter results
     await pm.logsPage.searchDimension('_timestamp');
+    await expect.poll(() => pm.logsPage.getDimensionCheckboxCount()).toBeLessThanOrEqual(initialCount);
 
-    const filteredCount = await pm.logsPage.getDimensionCheckboxCount();
-    testLogger.info(`Filtered dimension count: ${filteredCount}`);
+    await pm.logsPage.closeAnalysisDashboard();
+  });
 
-    // Filtered count should be less than or equal to initial
-    expect(filteredCount).toBeLessThanOrEqual(initialCount);
+  test("P1: Ticking a dimension pins its card first and rides in the URL", {
+    tag: ['@logsAnalyze', '@logs', '@functional', '@P1', '@all']
+  }, async ({ page }) => {
+    testLogger.info('Testing a Dimensions checkbox pins a field');
 
-    testLogger.info('Dimension search filtering works');
+    await searchAndOpenAnalyzeButton(page);
+
+    await pm.logsPage.clickAnalyzeDimensionsButton();
+    await pm.logsPage.waitForAnalysisDashboardLoad();
+
+    const fields = await pm.logsPage.getDrillDownCardFields();
+    expect(fields.length, 'Drill down must show field cards').toBeGreaterThan(1);
+
+    // The last-ranked card moves to the front once pinned.
+    const field = fields[fields.length - 1];
+    await pm.logsPage.toggleDrillDownPin(field);
+    await expect.poll(() => pm.logsPage.getDrillDownPinnedFields()).toContain(field);
+    await expect.poll(async () => (await pm.logsPage.getDrillDownCardFields())[0]).toBe(field);
+    expect(await pm.logsPage.isDrillDownDimensionChecked(field)).toBeTruthy();
+    expect(new URL(page.url()).searchParams.get('drilldown_dims')).toContain(field);
+
+    await pm.logsPage.toggleDrillDownPin(field);
+    await expect.poll(() => pm.logsPage.getDrillDownPinnedFields()).not.toContain(field);
 
     await pm.logsPage.closeAnalysisDashboard();
   });
@@ -200,7 +206,7 @@ test.describe("Logs Analyze Dimensions testcases", () => {
         .locator('[data-test="logs-drill-down-no-stream-selected-text"]')
         .or(page.locator('[data-test="logs-drill-down-apply-search-text"]')),
     ).toBeVisible({ timeout: 10000 });
-    await expect(page.locator('[data-test="traces-analysis-dashboard-page"]')).not.toBeVisible();
+    await expect(page.locator('[data-test="logs-drilldown"]')).not.toBeVisible();
 
     testLogger.info('Drill down correctly shows no dashboard when no results');
   });

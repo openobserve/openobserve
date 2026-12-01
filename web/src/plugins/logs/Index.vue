@@ -529,7 +529,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 class="text-text-heading ms-3 shrink-0 text-sm font-semibold"
                 data-test="logs-drill-down-stream-row-title"
               >
-                {{ t("volumeInsights.title") }}
+                {{ t("search.drillDown") }}
               </span>
             </div>
             <div class="min-h-0 flex-1">
@@ -595,6 +595,40 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <AiEntryButton v-bind="queryErrorDoor" appearance="chip" />
                 </template>
               </LogsErrorState>
+              <!-- Stays mounted across re-runs (incl. auto-refresh) and re-analyses on each runKey bump. -->
+              <LogsDrillDown
+                v-else-if="drillDownShowsDashboard"
+                :stream-name="drillDownStream"
+                :stream-type="searchObj.data.stream.streamType || 'logs'"
+                :range="drillDownRange"
+                :base-filter="drillDownBaseFilter ?? ''"
+                :fields="drillDownFields"
+                :samples="drillDownStreamSamples"
+                :pinned="searchObj.meta.drillDownDimensions ?? []"
+                :selection="searchObj.meta.drillDownSelection"
+                :preset="searchObj.meta.drillDownPreset"
+                :hide-baseline-only="searchObj.meta.drillDownHideBaselineOnly"
+                :run-key="drillDownRunKey"
+                @update:selection="onDrillDownSelectionChange"
+                @update:preset="onDrillDownPresetChange"
+                @update:pinned="onDrillDownDimensionsChange"
+                @update:hide-baseline-only="onDrillDownHideBaselineOnlyChange"
+                @action="onDrillDownAction"
+                @summary="onDrillDownSummary"
+              >
+                <template #header-start>
+                  <LogsDrillDownStreamSelect
+                    ref="drillDownStreamSelectRef"
+                    class="me-3"
+                    :streams="drillDownPickerStreams"
+                    :model-value="searchObj.data.stream.selectedStream[0] ?? null"
+                    @update:model-value="onDrillDownStreamChange"
+                  />
+                </template>
+                <template #header-end>
+                  <AiEntryButton v-if="drillDownSummary" v-bind="drillDownExplainDoor" />
+                </template>
+              </LogsDrillDown>
               <div v-else-if="searchObj.loading" class="flex h-full items-center justify-center">
                 <OSpinner size="lg" />
               </div>
@@ -610,35 +644,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @search-job="onGuardSearchJob"
                 @select-stream="onSelectStream"
               />
-              <!-- Mounted only once a search settles, so each search rebuilds it from the new results. -->
-              <TracesAnalysisDashboard
-                v-else-if="drillDownShowsDashboard"
-                embedded
-                :streamName="searchObj.data.stream.selectedStream[0]"
-                :streamType="searchObj.data.stream.streamType || 'logs'"
-                :timeRange="drillDownTimeRange"
-                :rateFilter="drillDownRateFilter"
-                :baseFilter="drillDownBaseFilter"
-                :streamFields="
-                  searchObj.data.stream.userDefinedSchema?.length > 0
-                    ? searchObj.data.stream.userDefinedSchema
-                    : searchObj.data.stream.selectedStreamFields
-                "
-                :logSamples="searchObj.data.queryResults.hits"
-                :initialDimensions="searchObj.meta.drillDownDimensions"
-                analysisType="volume"
-                @update:dimensions="onDrillDownDimensionsChange"
-              >
-                <template #header-start>
-                  <LogsDrillDownStreamSelect
-                    ref="drillDownStreamSelectRef"
-                    class="me-3"
-                    :streams="drillDownPickerStreams"
-                    :model-value="searchObj.data.stream.selectedStream[0] ?? null"
-                    @update:model-value="onDrillDownStreamChange"
-                  />
-                </template>
-              </TracesAnalysisDashboard>
               <LogsNoEventsState
                 v-else-if="searchObj.meta.searchApplied == true"
                 data-test="logs-drill-down-no-events-found-text"
@@ -919,11 +924,22 @@ import {
 import { isInputFocused } from "@/utils/keyboardShortcuts";
 import { useAssistantPanelWidth } from "@/composables/assistant/pure";
 import {
+  drillDownExplainBuild,
   emptyResultBuild,
   logsDoorBase,
   noStreamBuild,
   queryErrorBuild,
+  type DrillDownSummary,
 } from "@/plugins/logs/logsDoors";
+import type {
+  DrillDownAction,
+  DrillDownPreset,
+  DrillDownRange,
+  DrillDownSides,
+  DrillDownStreamField,
+} from "@/plugins/logs/drilldown/types";
+import { detectErrorPredicate } from "@/plugins/logs/drilldown/drilldownSql";
+import { selectionOverlaps } from "@/utils/logs/drillDownUrl";
 
 export default defineComponent({
   name: "PageSearch",
@@ -950,9 +966,7 @@ export default defineComponent({
     AiEntryButton: defineAsyncComponent(
       () => import("@/components/ai-assistant/entry/AiEntryButton.vue"),
     ),
-    TracesAnalysisDashboard: defineAsyncComponent(
-      () => import("@/plugins/traces/metrics/TracesAnalysisDashboard.vue"),
-    ),
+    LogsDrillDown: defineAsyncComponent(() => import("@/plugins/logs/drilldown/LogsDrillDown.vue")),
     OSplitter,
     ODrawer,
     OEmptyState,
@@ -1119,6 +1133,7 @@ export default defineComponent({
       buildSearch,
       initializeSearchConnection,
       resolveFilterForStreams,
+      resolveWhereForStream,
     } = useSearchStream(t);
 
     // Initialize patterns composable (completely separate from logs)
@@ -1127,28 +1142,52 @@ export default defineComponent({
     const searchResultRef = ref(null);
     const searchBarRef = ref(null);
 
-    // Uses SearchResult's histogram brush; SearchResult stays mounted (hidden) in Drill down.
-    const drillDownTimeRange = computed(
-      () =>
-        searchResultRef.value?.originalTimeRangeBeforeSelection ||
-        searchResultRef.value?.volumeAnalysisTimeRange || {
-          startTime: searchObj.data.datetime.startTime,
-          endTime: searchObj.data.datetime.endTime,
-        },
+    const currentDrillDownRange = (): DrillDownRange => ({
+      start: Number(searchObj.data.datetime.startTime) || 0,
+      end: Number(searchObj.data.datetime.endTime) || 0,
+    });
+    // The search's own WHERE for the analysed stream (free text rendered, comments stripped); null when it cannot run there.
+    const resolveDrillDownFilter = (raw: string): string | null => {
+      const stream = searchObj.data.stream.selectedStream[0];
+      if (!stream || searchObj.meta.sqlMode) return "";
+      return resolveWhereForStream(String(raw ?? ""), stream);
+    };
+    // Drill down reads the last finished search, not unrun edits to the editor or the picker.
+    const drillDownBaseFilter = ref<string | null>(
+      resolveDrillDownFilter(searchObj.data.editorValue),
     );
-    const drillDownRateFilter = computed(() =>
-      searchResultRef.value?.hasHistogramSelection
-        ? searchResultRef.value.histogramSelectionRange
-        : undefined,
+    const drillDownRange = ref<DrillDownRange>(currentDrillDownRange());
+    // Re-runs clear the hits, so Drill down keeps the last ones to stay mounted while a search runs.
+    const drillDownSamples = ref<Record<string, unknown>[]>(
+      searchObj.data.queryResults?.hits ?? [],
     );
-    // The last run filter: the editor stays editable in Drill down and may hold unrun typing.
-    const drillDownBaseFilter = ref(searchObj.data.editorValue);
+    const drillDownRunKey = ref(0);
+    // Checked against the range a search actually ran over: the picker emits interim ranges while a URL restores.
+    const clearSelectionOutside = (range: DrillDownRange) => {
+      const selection = searchObj.meta.drillDownSelection;
+      if (!selection || !(range.end > range.start) || selectionOverlaps(selection, range)) return;
+      searchObj.meta.drillDownSelection = null;
+      if (searchObj.meta.logsVisualizeToggle === "drilldown") patchUrlViewState();
+    };
     let runningSearchFilter = searchObj.data.editorValue;
     watch(
       () => searchObj.loading,
       (loading) => {
-        if (loading) runningSearchFilter = searchObj.data.editorValue;
-        else drillDownBaseFilter.value = runningSearchFilter;
+        if (loading) {
+          runningSearchFilter = searchObj.data.editorValue;
+          return;
+        }
+        drillDownBaseFilter.value = resolveDrillDownFilter(runningSearchFilter);
+        drillDownRange.value = currentDrillDownRange();
+        drillDownSamples.value = searchObj.data.queryResults?.hits ?? [];
+        clearSelectionOutside(drillDownRange.value);
+        drillDownRunKey.value++;
+      },
+    );
+    watch(
+      () => searchObj.data.stream.selectedStream.join(","),
+      () => {
+        drillDownSamples.value = [];
       },
     );
     const buildQueryPageRef = ref(null);
@@ -2263,21 +2302,54 @@ export default defineComponent({
       ),
     );
 
-    // Mirrors the drill-down template's state chain, so the stream select sits in the dashboard header only while it is mounted.
+    // Mirrors the drill-down template's state chain, so the stream select sits in the Drill down header only while it is mounted.
     const drillDownShowsDashboard = computed(() => {
       const stream = searchObj.data.stream;
       const noStreamsInOrg = !searchObj.loadingStream && noUserStreamsInOrg.value;
-      const noStreamSelected = !noUserStreamsInOrg.value && stream.selectedStream.length == 0;
+      const noStreamSelected = !noUserStreamsInOrg.value && stream.selectedStream.length === 0;
+      const hasRows = searchObj.loading
+        ? drillDownSamples.value.length > 0
+        : searchObj.data.queryResults.hits?.length > 0;
       return (
         !searchObj.meta.sqlMode &&
-        !searchObj.loading &&
+        drillDownBaseFilter.value !== null &&
         !noStreamsInOrg &&
         !noStreamSelected &&
         searchObj.data.filterErrMsg === "" &&
         searchObj.data.errorMsg === "" &&
-        searchObj.data.queryResults.hits?.length > 0
+        hasRows
       );
     });
+
+    // Drill down compares within one stream; with several selected it reads the first, as its stream select shows.
+    const drillDownStream = computed<string>(() => searchObj.data.stream.selectedStream[0] ?? "");
+    const drillDownMultiStream = computed(() => searchObj.data.stream.selectedStream.length > 1);
+
+    // The fields sidebar keeps the schema type as `dataType`; stream schemas use `type`.
+    const withFieldType = (
+      fields: (DrillDownStreamField & { dataType?: string })[],
+    ): DrillDownStreamField[] =>
+      fields.map((field) => ({ ...field, type: field.type || field.dataType || "" }));
+
+    const drillDownFields = computed<DrillDownStreamField[]>(() => {
+      if (drillDownMultiStream.value) {
+        const own = (searchObj.data.streamResults?.list ?? []).find(
+          (stream: { name: string }) => stream.name === drillDownStream.value,
+        )?.schema;
+        if (own?.length > 0) return withFieldType(own);
+      }
+      return withFieldType(
+        searchObj.data.stream.userDefinedSchema?.length > 0
+          ? searchObj.data.stream.userDefinedSchema
+          : searchObj.data.stream.selectedStreamFields,
+      );
+    });
+
+    const drillDownStreamSamples = computed<Record<string, unknown>[]>(() =>
+      drillDownMultiStream.value
+        ? drillDownSamples.value.filter((row) => row._stream_name === drillDownStream.value)
+        : drillDownSamples.value,
+    );
 
     const onDrillDownStreamChange = (stream: string) => {
       searchObj.data.stream.selectedStream = [stream];
@@ -2288,6 +2360,188 @@ export default defineComponent({
     const onDrillDownDimensionsChange = (dimensions: string[]) => {
       searchObj.meta.drillDownDimensions = dimensions;
       patchUrlViewState();
+    };
+
+    const onDrillDownSelectionChange = (selection: DrillDownRange | null) => {
+      searchObj.meta.drillDownSelection = selection;
+      patchUrlViewState();
+    };
+
+    const onDrillDownPresetChange = (preset: DrillDownPreset | null) => {
+      searchObj.meta.drillDownPreset = preset;
+      patchUrlViewState();
+    };
+
+    const onDrillDownHideBaselineOnlyChange = (hide: boolean) => {
+      searchObj.meta.drillDownHideBaselineOnly = hide;
+      patchUrlViewState();
+    };
+
+    const drillDownSummary = ref<DrillDownSummary | null>(null);
+    // Kept apart from the summary so Show logs can still name the compared slice while a re-run scores.
+    const drillDownLastSides = ref<DrillDownSides | null>(null);
+    const onDrillDownSummary = (summary: DrillDownSummary) => {
+      drillDownSummary.value = summary;
+      drillDownLastSides.value = summary.sides;
+    };
+    // Explain must never pair findings with a context they were not scored for.
+    watch(
+      () => [
+        drillDownRunKey.value,
+        searchObj.meta.drillDownSelection,
+        searchObj.meta.drillDownPreset,
+        searchObj.data.stream.selectedStream.join(","),
+      ],
+      () => {
+        drillDownSummary.value = null;
+      },
+    );
+    watch(
+      () => [
+        searchObj.meta.drillDownSelection,
+        searchObj.meta.drillDownPreset,
+        searchObj.data.stream.selectedStream.join(","),
+      ],
+      () => {
+        drillDownLastSides.value = null;
+      },
+    );
+
+    const drillDownExplainDoor = computed(() => ({
+      verb: "explain" as const,
+      entryKind: "object_verb" as const,
+      objectKind: "log_field" as const,
+      appearance: "button" as const,
+      size: "sm" as const,
+      label: t("assistant.entry.explain"),
+      tooltip: t("drillDownPage.explainTooltip"),
+      dataTest: "ai-entry-log-drilldown-explain" as const,
+      build: drillDownExplainBuild(
+        doorBase,
+        () => drillDownSummary.value,
+        () => drillDownRange.value,
+        () => searchObj.meta.drillDownSelection,
+        () => drillDownBaseFilter.value ?? "",
+      ),
+    }));
+
+    const drillDownFilterTerm = (
+      field: string,
+      raw: string | null,
+      action: "include" | "exclude",
+    ) => getFilterExpressionByFieldType(field, raw, action);
+
+    const isIntegerField = (field: string) =>
+      /^u?int/i.test(drillDownFields.value.find((f) => f.name === field)?.type ?? "");
+
+    // Bin edges come from float maths; print them as the user would type them.
+    const drillDownNumber = (field: string, value: number): string =>
+      isIntegerField(field) ? String(Math.round(value)) : String(Number(value.toPrecision(12)));
+
+    const drillDownCompareTerm = (field: string, op: "<" | ">" | ">=", value: number) =>
+      `${searchObj.meta.sqlMode ? quoteSqlIdentifierIfNeeded(field) : field} ${op} ${drillDownNumber(field, value)}`;
+
+    // Preset modes compare a slice of the search, so its logs need that slice's predicate too.
+    const presetSliceTerm = (): string | null => {
+      const preset = searchObj.meta.drillDownPreset;
+      if (searchObj.meta.drillDownSelection || !preset || preset === "filter") return null;
+      const sides = drillDownLastSides.value;
+      if (sides && sides.mode === preset && sides.selection) return sides.selection;
+      if (preset !== "errors") return null;
+      const predicate = detectErrorPredicate(drillDownFields.value);
+      return predicate ? `(${predicate})` : null;
+    };
+
+    // Each term goes through the editor's add-filter watcher, which reads one term per flush.
+    const addDrillDownTerms = async (terms: string[]) => {
+      for (const term of terms) {
+        searchObj.data.stream.addToFilterMode = "append";
+        searchObj.data.stream.addToFilter = term;
+        await nextTick();
+      }
+    };
+
+    const runDrillDownTerms = async (terms: string[]) => {
+      await addDrillDownTerms(terms);
+      autoRun.engine.requestRun("run");
+    };
+
+    const quoteIdentifier = (name: string) => `"${name.replace(/"/g, '""')}"`;
+
+    const drillDownGroupBySql = (field: string): string => {
+      const stream = quoteIdentifier(searchObj.data.stream.selectedStream[0]);
+      const filter = drillDownBaseFilter.value?.trim();
+      const where = filter ? ` WHERE ${filter}` : "";
+      return `SELECT ${quoteIdentifier(field)} AS x_axis_1, count(*) AS y_axis_1 FROM ${stream}${where} GROUP BY x_axis_1 ORDER BY y_axis_1 DESC LIMIT 20`;
+    };
+
+    // The Visualize toggle watcher reads this once to keep the group-by chart a bar chart.
+    let pendingVisualizeChartType: string | null = null;
+
+    // The toggle validates the run query, so the group-by SQL replaces it only once Visualize is on.
+    const groupByInVisualize = (field: string) => {
+      const sql = drillDownGroupBySql(field);
+      pendingVisualizeChartType = "bar";
+      void searchBarRef.value?.onLogsVisualizeToggleUpdate?.("visualize");
+      if (searchObj.meta.logsVisualizeToggle !== "visualize") {
+        pendingVisualizeChartType = null;
+        return;
+      }
+      searchObj.meta.sqlModeManualTrigger = true;
+      searchObj.meta.sqlMode = true;
+      searchObj.data.query = sql;
+      searchObj.data.editorValue = sql;
+      searchBarRef.value?.showRanQuery?.(sql);
+    };
+
+    const showLogsFromDrillDown = async (valueTerms: string[]) => {
+      const slice = presetSliceTerm();
+      const terms = slice ? [slice, ...valueTerms] : valueTerms;
+      await searchBarRef.value?.onLogsVisualizeToggleUpdate?.("logs");
+      const selection = searchObj.meta.drillDownSelection;
+      if (!selection && terms.length === 0) return;
+      await addDrillDownTerms(terms);
+      if (!selection) {
+        autoRun.engine.requestRun("run");
+        return;
+      }
+      onJumpToStreamData(Math.round(selection.start), Math.round(selection.end));
+      // The page range is now the selection, which leaves no baseline to compare against.
+      searchObj.meta.drillDownSelection = null;
+    };
+
+    const onDrillDownAction = (action: DrillDownAction) => {
+      switch (action.type) {
+        case "include":
+        case "exclude":
+          void runDrillDownTerms([drillDownFilterTerm(action.field, action.raw, action.type)]);
+          return;
+        case "includeAll":
+          void runDrillDownTerms(
+            action.pairs.map((pair) => drillDownFilterTerm(pair.field, pair.raw, "include")),
+          );
+          return;
+        case "lessThan":
+          void runDrillDownTerms([drillDownCompareTerm(action.field, "<", action.value)]);
+          return;
+        case "greaterThan":
+          void runDrillDownTerms([drillDownCompareTerm(action.field, ">", action.value)]);
+          return;
+        case "groupBy":
+          groupByInVisualize(action.field);
+          return;
+        case "showLogs":
+          void showLogsFromDrillDown(
+            action.field ? [drillDownFilterTerm(action.field, action.raw ?? null, "include")] : [],
+          );
+          return;
+        case "showLogsRange":
+          void showLogsFromDrillDown([
+            ...(action.openStart ? [] : [drillDownCompareTerm(action.field, ">=", action.from)]),
+            ...(action.openEnd ? [] : [drillDownCompareTerm(action.field, "<", action.to)]),
+          ]);
+          return;
+      }
     };
 
     const onSelectStream = () => {
@@ -2935,6 +3189,12 @@ export default defineComponent({
             // Mark that we've processed the first toggle
             if (isFirstVisualizationToggle.value) {
               isFirstVisualizationToggle.value = false;
+            }
+
+            if (pendingVisualizeChartType) {
+              dashboardPanelData.data.type = pendingVisualizeChartType;
+              shouldAutoSelectChartType = false;
+              pendingVisualizeChartType = null;
             }
 
             // Ensure stream fields are loaded before building the query.
@@ -4481,9 +4741,20 @@ export default defineComponent({
       getQueryData,
       getJobData,
       searchResultRef,
-      drillDownTimeRange,
-      drillDownRateFilter,
       drillDownBaseFilter,
+      drillDownRange,
+      drillDownSamples,
+      drillDownStream,
+      drillDownStreamSamples,
+      drillDownRunKey,
+      drillDownFields,
+      drillDownSummary,
+      drillDownExplainDoor,
+      onDrillDownSelectionChange,
+      onDrillDownPresetChange,
+      onDrillDownHideBaselineOnlyChange,
+      onDrillDownSummary,
+      onDrillDownAction,
       handleActivation,
       runQueryFn,
       firstDataArrival,

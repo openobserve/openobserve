@@ -379,6 +379,32 @@ describe("logsUtils URL registry (4c C7, C7b)", () => {
       expect(utils.generateURLQuery()).not.toHaveProperty("drilldown_dims");
     });
 
+    it("writes the Drill down selection, preset and hide-baseline-only only in Drill down", () => {
+      searchObj.meta.logsVisualizeToggle = "drilldown";
+      searchObj.meta.drillDownSelection = { start: 1000, end: 2000 };
+      searchObj.meta.drillDownPreset = "errors";
+      searchObj.meta.drillDownHideBaselineOnly = true;
+      const query = utils.generateURLQuery();
+      expect(query.drilldown_sel).toBe("1000-2000");
+      expect(query.drilldown_preset).toBe("errors");
+      expect(query.drilldown_hbo).toBe("true");
+      searchObj.meta.drillDownPreset = "slow";
+      expect(utils.generateURLQuery().drilldown_preset).toBe("slow");
+
+      searchObj.meta.drillDownSelection = null;
+      searchObj.meta.drillDownPreset = null;
+      searchObj.meta.drillDownHideBaselineOnly = false;
+      const cleared = utils.generateURLQuery();
+      expect(cleared).not.toHaveProperty("drilldown_sel");
+      expect(cleared).not.toHaveProperty("drilldown_preset");
+      expect(cleared).not.toHaveProperty("drilldown_hbo");
+
+      searchObj.meta.drillDownSelection = { start: 1000, end: 2000 };
+      searchObj.meta.logsVisualizeToggle = "logs";
+      expect(utils.generateURLQuery()).not.toHaveProperty("drilldown_sel");
+      searchObj.meta.drillDownSelection = null;
+    });
+
     it("drops the RCA evidence handoff type so a later reload does not re-run the handoff", async () => {
       route.value = { name: "logs", query: { stream: "app", type: "rca_evidence_query" } };
       await utils.patchUrlViewState();

@@ -85,21 +85,22 @@ vi.mock("@/composables/useLogs/usePatterns", () => ({
   patternsState: { value: { patterns: null, loading: false, error: null, lastQuery: null } },
 }));
 
-vi.mock("@/plugins/traces/metrics/TracesAnalysisDashboard.vue", () => ({
+vi.mock("@/plugins/logs/drilldown/LogsDrillDown.vue", () => ({
   __esModule: true,
   default: {
-    name: "TracesAnalysisDashboard",
+    name: "LogsDrillDown",
     props: {
-      embedded: Boolean,
       streamName: null,
       streamType: null,
-      timeRange: null,
-      rateFilter: null,
+      range: null,
       baseFilter: null,
-      streamFields: null,
-      logSamples: null,
-      analysisType: null,
-      availableAnalysisTypes: null,
+      fields: null,
+      samples: null,
+      pinned: null,
+      selection: null,
+      preset: null,
+      hideBaselineOnly: Boolean,
+      runKey: Number,
     },
     template: '<div data-test="drill-down-dashboard-stub" />',
   },

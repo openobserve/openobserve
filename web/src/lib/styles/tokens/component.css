@@ -553,6 +553,10 @@
   --color-progress-bar-track: var(--color-grey-200);
   --color-progress-bar-label: var(--color-white);
 
+  /* Drill down comparison series: baseline vs the selected rows, shared by chips and charts */
+  --color-drilldown-baseline: var(--color-blue-600);
+  --color-drilldown-selection: var(--color-cyan-500);
+
   /* Timeline (OTimeline, OTimelineItem) */
   --color-timeline-line: var(--color-border-default);
   --color-timeline-dot-primary: var(--color-primary-600);
@@ -2028,6 +2032,10 @@
   --color-progress-bar-neutral: var(--color-progress-bar-neutral);
   --color-progress-bar-track: var(--color-progress-bar-track);
   --color-progress-bar-label: var(--color-progress-bar-label);
+
+  /* Drill down comparison series */
+  --color-drilldown-baseline: var(--color-drilldown-baseline);
+  --color-drilldown-selection: var(--color-drilldown-selection);
 
   /* Timeline (OTimeline, OTimelineItem) */
   --color-timeline-line: var(--color-timeline-line);

@@ -186,6 +186,29 @@ describe("SearchBar — Drill down mode toggle", () => {
     expect(patterns.mock.calls[0][0]).toMatchObject({ reason: "patterns", op: "patterns" });
   });
 
+  it.each([
+    ["logs", "drilldown"],
+    ["drilldown", "logs"],
+  ])("does not re-run the loaded search when switching %s to %s", async (from, to) => {
+    handleRunQuery.mockClear();
+    wrapper = mountSearchBar();
+    const { searchObj } = wrapper.vm;
+    searchObj.meta.logsVisualizeToggle = from;
+    searchObj.data.stream.selectedStream = ["app_logs"];
+    searchObj.data.queryResults = { hits: [{ _timestamp: 1 }] };
+    await flushPromises();
+    const run = vi.spyOn(wrapper.vm.autoRun.engine, "requestRun");
+    const request = vi.spyOn(wrapper.vm.autoRun, "request");
+
+    await wrapper.vm.onLogsVisualizeToggleUpdate(to);
+    await flushPromises();
+
+    expect(searchObj.meta.logsVisualizeToggle).toBe(to);
+    expect(run).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+    expect(handleRunQuery).not.toHaveBeenCalled();
+  });
+
   it("runs the logs search on Run query instead of delegating to the page", async () => {
     wrapper = mountSearchBar();
     wrapper.vm.searchObj.meta.logsVisualizeToggle = "drilldown";

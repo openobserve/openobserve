@@ -227,6 +227,12 @@ export const AI_ENTRY_DOORS: readonly DoorRegistration[] = [
     objectKind: "log_field",
   },
   {
+    dataTest: "ai-entry-log-drilldown-explain",
+    entryKind: "object_verb",
+    entryVerb: "explain",
+    objectKind: "log_field",
+  },
+  {
     dataTest: "ai-entry-log-record-explain",
     entryKind: "object_verb",
     entryVerb: "explain",

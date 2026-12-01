@@ -49,6 +49,7 @@ import type { RunReason } from "@/composables/useLogs/useAutoRun";
 import { resetTransient } from "@/utils/logs/transientSearchKeys";
 import { refreshFreeTextSchemas } from "@/composables/useLogs/freeTextSearch";
 import { decodeFtScan } from "@/utils/logs/freeTextScan";
+import { parseDrillDownPreset, parseDrillDownSelection } from "@/utils/logs/drillDownUrl";
 import { featureState } from "@/utils/featureGate";
 import {
   decodeColumns,
@@ -216,8 +217,10 @@ const useLogs = (t: TranslateFn) => {
     clearInterval(store.state.refreshIntervalID);
     if (!(searchObj.meta.refreshInterval > 0)) return;
     const refreshIntervalID = setInterval(() => {
+      // Drill down is built from the logs search, so its ticks re-run that search too.
       if (
-        searchObj.meta.logsVisualizeToggle === "logs" &&
+        (searchObj.meta.logsVisualizeToggle === "logs" ||
+          searchObj.meta.logsVisualizeToggle === "drilldown") &&
         searchObj.data.stream.selectedStream.length > 0
       ) {
         useLogsAutoRun().engine.tick();
@@ -571,6 +574,9 @@ const useLogs = (t: TranslateFn) => {
             .filter(Boolean)
             .map(safeDecode)
         : null;
+    searchObj.meta.drillDownSelection = parseDrillDownSelection(queryParams.drilldown_sel);
+    searchObj.meta.drillDownPreset = parseDrillDownPreset(queryParams.drilldown_preset);
+    searchObj.meta.drillDownHideBaselineOnly = queryParams.drilldown_hbo === "true";
 
     //here we restore the fn editor state from the url query params
     if (queryParams.fn_editor) {

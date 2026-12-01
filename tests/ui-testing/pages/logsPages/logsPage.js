@@ -416,26 +416,22 @@ export class LogsPage {
         this.correlationLoadingSpinner = '[data-test="logs-correlation-loading-indicator"]';
         this.correlationErrorMessage = '.tw\\:text-red-500';
 
-        // ===== ANALYZE DIMENSIONS SELECTORS (VERIFIED against Vue source) =====
-        // Drill down renders the dashboard embedded; the Search toggle replaces close.
+        // ===== DRILL DOWN SELECTORS (web/src/plugins/logs/drilldown) =====
+        // The Search toggle leaves Drill down; its own Dimensions sidebar pins fields with checkboxes.
         this.logsAnalyzeDimensionsButton = '[data-test="logs-drilldown-toggle"]';
-        this.analysisDashboardCard = '[data-test="traces-analysis-dashboard-page"]';
+        this.analysisDashboardCard = '[data-test="logs-drilldown"]';
         this.analysisDashboardClose = '[data-test="logs-logs-toggle"]';
-        // Dimension sidebar (visible by default in analysis dashboard, not a dialog)
-        this.dimensionSelectorSidebar = '[data-test="dimension-selector-sidebar"]';
-        this.dimensionSelectorCollapseBtn = '[data-test="dimension-selector-collapse-btn"]';
-        this.dimensionSearchInput = '[data-test="dimension-search-input"]';
-        // OInput's inner native <input> field — required for `fill()` (the wrapper div above isn't editable)
-        this.dimensionSearchInputField = '[data-test="dimension-search-input-field"]';
-        // Analysis dashboard states
-        this.analysisDashboardLoading = '[data-test="traces-analysis-dashboard-page"] [data-test="traces-analysis-dashboard-loading-indicator"]';
-        this.analysisDashboardError = '[data-test="traces-analysis-dashboard-page"] [data-test="traces-analysis-dashboard-error"]';
-        // Loading indicator (top-level — appears immediately on click, before drawer's scoped placement)
-        this.analysisDashboardLoadingIndicator = '[data-test="traces-analysis-dashboard-loading-indicator"]';
-        // Dimension checkboxes (any value)
-        this.dimensionCheckboxAny = '[data-test^="dimension-checkbox-"]';
-        // Dashboard chart panel inside the analysis dashboard page (via data-test prefix)
-        this.analysisDashboardChartPanel = '[data-test="traces-analysis-dashboard-page"] [data-test^="dashboard-panel-"]';
+        this.drillDownDimensionCheckbox = (field) => `[data-test="logs-drilldown-dimension-checkbox-${field}"]`;
+        this.drillDownDimensionCheckboxAny = '[data-test^="logs-drilldown-dimension-checkbox-"]';
+        this.drillDownDimensionSearch = '[data-test="logs-drilldown-dimension-search"]';
+        this.drillDownDimensionsCollapse = '[data-test="logs-drilldown-dimensions-collapse"]';
+        this.drillDownStreamRowSelector = '[data-test="logs-drill-down-stream-row"]';
+        this.drillDownStreamSelectTrigger = '[data-test="logs-drilldown-stream-select-trigger"]';
+        this.drillDownCard = '[data-test="logs-drilldown-card"]';
+        this.drillDownCardChart = '[data-test="logs-drilldown-card"] [data-test="logs-drilldown-card-chart"]';
+        this.drillDownLoading = '[data-test="logs-drilldown-card-skeleton"], [data-test="logs-drilldown-strip-skeleton"]';
+        this.drillDownStripPlot = '[data-test="logs-drilldown-strip-plot"]';
+        this.drillDownSelectedChip = '[data-test="logs-drilldown-selected-chip"]';
         // SQL Mode toggle (OSwitch) — sourced from SearchBar.vue
         this.sqlModeToggleBtn = '[data-test="logs-search-bar-sql-mode-toggle-btn"]';
         // Inner <button role="switch"> rendered by OSwitch — carries data-state="checked|unchecked"
@@ -7637,114 +7633,129 @@ export class LogsPage {
     }
 
     /**
-     * Check if Dimension Selector sidebar is visible in Analysis Dashboard
-     * The sidebar is visible by default when the dashboard opens.
+     * Whether the Drill down Dimensions sidebar lists its checkboxes
      * @returns {Promise<boolean>}
      */
     async isDimensionSidebarVisible() {
-        return await this.page.locator(this.dimensionSelectorSidebar).isVisible().catch(() => false);
+        return await this.page.locator(this.drillDownDimensionCheckboxAny).first().isVisible({ timeout: 5000 }).catch(() => false);
     }
 
     /**
-     * Toggle dimension selector sidebar via collapse button
+     * Collapse or expand the Dimensions sidebar
      */
     async toggleDimensionSidebar() {
-        const sidebar = this.page.locator(this.dimensionSelectorSidebar);
-        const sidebarVisible = await sidebar.isVisible().catch(() => false);
-        if (sidebarVisible) {
-            // Sidebar is open — click the collapse btn inside it
-            const btn = this.page.locator(this.dimensionSelectorCollapseBtn);
-            await btn.click();
-            await sidebar.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
-        } else {
-            // Sidebar is collapsed — click the collapsed bar to expand
-            const collapsedBar = this.page.locator('[data-test="dimension-selector-collapsed-bar"]');
-            await collapsedBar.click();
-            await sidebar.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
-        }
-        testLogger.info('Toggled Dimension Selector sidebar');
+        await this.page.locator(this.drillDownDimensionsCollapse).first().click();
+        testLogger.info('Toggled Dimensions sidebar');
     }
 
     /**
-     * Check if dimension search input is visible in sidebar
-     * @returns {Promise<boolean>}
+     * Type into the Dimensions sidebar search
+     * @param {string} text
      */
-    async isDimensionSearchInputVisible() {
-        return await this.page.locator(this.dimensionSearchInput).isVisible({ timeout: 3000 }).catch(() => false);
+    async searchDimension(text) {
+        const root = this.page.locator(this.drillDownDimensionSearch).first();
+        const isInput = await root.evaluate((el) => el.tagName === 'INPUT');
+        const input = isInput ? root : root.locator('input').first();
+        await input.fill(text);
+        testLogger.info(`Searched dimension: ${text}`);
     }
 
     /**
-     * Search for a dimension in the sidebar
-     * @param {string} searchText
-     */
-    async searchDimension(searchText) {
-        // OInput exposes the native <input> at `-field` — required for fill()
-        const inputField = this.page.locator(this.dimensionSearchInputField);
-        await inputField.click();
-        await inputField.fill(searchText);
-        // Wait deterministically for the input to actually carry the value (filter is reactive on input)
-        await expect(inputField).toHaveValue(searchText, { timeout: 5000 });
-        testLogger.info(`Searched dimension: ${searchText}`);
-    }
-
-    /**
-     * Get the count of dimension checkboxes visible in sidebar
+     * Number of dimension checkboxes in the sidebar
      * @returns {Promise<number>}
      */
     async getDimensionCheckboxCount() {
-        return await this.page.locator(this.dimensionCheckboxAny).count();
+        return await this.page.locator(this.drillDownDimensionCheckboxAny).count();
     }
 
     /**
-     * Toggle a specific dimension checkbox by its value
-     * @param {string} dimensionValue
+     * Number of field cards Drill down shows
+     * @returns {Promise<number>}
+     */
+    async getDrillDownCardCount() {
+        return await this.page.locator(this.drillDownCard).count();
+    }
+
+    /**
+     * Field names of the Drill down cards, in ranked order
+     * @returns {Promise<string[]>}
+     */
+    async getDrillDownCardFields() {
+        return await this.page.locator(this.drillDownCard).evaluateAll((els) => els.map((el) => el.getAttribute('data-field')));
+    }
+
+    /**
+     * Field names of the pinned Drill down cards
+     * @returns {Promise<string[]>}
+     */
+    async getDrillDownPinnedFields() {
+        return await this.page
+            .locator(`${this.drillDownCard}:has([data-test="logs-drilldown-card-pinned"])`)
+            .evaluateAll((els) => els.map((el) => el.getAttribute('data-field')));
+    }
+
+    /**
+     * Pin or unpin a field with its Dimensions checkbox
+     * @param {string} field
+     */
+    async toggleDrillDownPin(field) {
+        await this.page.locator(this.drillDownDimensionCheckbox(field)).click();
+        testLogger.info(`Toggled Drill down pin: ${field}`);
+    }
+
+    /**
+     * Whether the field's Dimensions checkbox is ticked
+     * @param {string} field
      * @returns {Promise<boolean>}
      */
-    async toggleDimensionCheckbox(dimensionValue) {
-        const checkbox = this.page.locator(`[data-test="dimension-checkbox-${dimensionValue}"]`);
-        if (await checkbox.isVisible({ timeout: 3000 }).catch(() => false)) {
-            await checkbox.click();
-            await this.page.waitForTimeout(500);
-            testLogger.info(`Toggled dimension checkbox: ${dimensionValue}`);
-            return true;
-        }
-        return false;
+    async isDrillDownDimensionChecked(field) {
+        return await this.page.locator(this.drillDownDimensionCheckbox(field)).evaluate((el) => {
+            const box = el.matches('[role=checkbox]') ? el : el.querySelector('[role=checkbox]');
+            return box?.getAttribute('aria-checked') === 'true' || box?.getAttribute('data-state') === 'checked';
+        });
     }
 
     /**
-     * Check if analysis dashboard has chart panels rendered
+     * Brush a window on the Drill down histogram strip
+     * @param {number} startRatio
+     * @param {number} endRatio
+     */
+    async brushDrillDownStrip(startRatio, endRatio) {
+        const box = await this.page.locator(this.drillDownStripPlot).boundingBox();
+        expect(box, 'Precondition: the Drill down strip is drawn').toBeTruthy();
+        const y = box.y + box.height * 0.5;
+        await this.page.mouse.move(box.x + box.width * startRatio, y);
+        await this.page.mouse.down();
+        await this.page.mouse.move(box.x + box.width * endRatio, y, { steps: 20 });
+        await this.page.mouse.up();
+        await expect(this.page.locator(this.drillDownSelectedChip)).toBeVisible({ timeout: 10000 });
+        testLogger.info(`Brushed Drill down strip ${startRatio}–${endRatio}`);
+    }
+
+    /**
+     * Check if Drill down has field charts rendered
      * @returns {Promise<boolean>}
      */
     async hasAnalysisDashboardCharts() {
-        const chartPanel = this.page.locator(this.analysisDashboardChartPanel);
-        return await chartPanel.first().isVisible({ timeout: 10000 }).catch(() => false);
+        return await this.page.locator(this.drillDownCardChart).first().isVisible({ timeout: 10000 }).catch(() => false);
     }
 
     /**
-     * Check if the analysis dashboard is in loading state
+     * Check if Drill down is still loading (strip or card skeletons)
      * @returns {Promise<boolean>}
      */
     async isAnalysisDashboardLoading() {
-        return await this.page.locator(this.analysisDashboardLoading).isVisible({ timeout: 2000 }).catch(() => false);
+        return await this.page.locator(this.drillDownLoading).first().isVisible({ timeout: 2000 }).catch(() => false);
     }
 
     /**
-     * Wait for Analysis Dashboard to load completely
+     * Wait for Drill down to finish scoring and show its cards
      */
     async waitForAnalysisDashboardLoad() {
-        // Wait for loading spinner to disappear
-        const spinner = this.page.locator(this.analysisDashboardLoadingIndicator);
-        try {
-            if (await spinner.isVisible({ timeout: 1000 })) {
-                await spinner.waitFor({ state: 'hidden', timeout: 30000 });
-            }
-        } catch {
-            // Spinner might not appear or already hidden
-        }
-
-        // Wait for dashboard content
-        await this.page.locator(this.analysisDashboardCard).waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
-        testLogger.info('Analysis Dashboard loaded');
+        await this.page.locator(this.analysisDashboardCard).waitFor({ state: 'visible', timeout: 15000 });
+        await this.page.locator(this.drillDownCard).first().waitFor({ state: 'visible', timeout: 30000 });
+        await expect(this.page.locator(this.drillDownLoading)).toHaveCount(0, { timeout: 60000 });
+        testLogger.info('Drill down loaded');
     }
 
     /**
@@ -7755,16 +7766,6 @@ export class LogsPage {
         return await this.page.locator('[data-test="logs-search-no-events-found-text"]').isVisible({ timeout: 5000 }).catch(() => false);
     }
 
-    /**
-     * Close any open dialog by clicking the close button
-     */
-    async closeDimensionSelectorDialog() {
-        await this.page.locator('[data-test="o-dialog-close-btn"]').click().catch(() =>
-            this.page.locator('body').click({ position: { x: 10, y: 10 } })
-        );
-        await this.page.waitForTimeout(500);
-        testLogger.info('Closed dimension selector dialog');
-    }
 
     /**
      * Wait for search results to load after clicking refresh.
@@ -13694,17 +13695,17 @@ export class LogsPage {
         return () => answered;
     }
 
-    drillDownNoDimensionsState() {
-        return this.page.locator('[data-test="traces-analysis-dashboard-no-dimensions"]');
-    }
-
     drillDownStreamRow() {
-        return this.page.locator('[data-test="logs-drill-down-stream-row"]');
+        return this.page.locator(this.drillDownStreamRowSelector);
     }
 
-    // The Selected chip has no data-test or role; it renders only when a brushed range is compared.
+    drillDownStreamSelect() {
+        return this.page.locator(this.drillDownStreamSelectTrigger);
+    }
+
+    // Renders only while a brushed window is compared.
     drillDownSelectedRangeChip() {
-        return this.page.locator('.time-range-chip.selected-chip');
+        return this.page.locator(this.drillDownSelectedChip);
     }
 
     async expectDateTimeButtonText(text, timeout = 15000) {
