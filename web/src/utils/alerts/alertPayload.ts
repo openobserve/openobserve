@@ -63,6 +63,7 @@ export interface PayloadFormData {
   incident_title_template?: string;
   notify_on_recovery?: boolean;
   recovery_destinations?: string[];
+  warning_destinations?: string[];
   keep_firing_for?: number;
   suppress_repeats?: boolean;
   /** Feature 2: integer storage id 1..5, or null/undefined when unset. */
@@ -194,6 +195,10 @@ export const getAlertPayload = (formData: PayloadFormData, context: PayloadConte
   payload.recovery_destinations = payload.notify_on_recovery
     ? (formData.recovery_destinations ?? [])
     : [];
+  // Realtime alerts have no warning level, so the list could never act.
+  payload.warning_destinations = payload.is_real_time
+    ? []
+    : (formData.warning_destinations ?? []);
 
   // Minutes on the form, seconds on the wire. Forced to 0 for realtime even
   // though the field is unreachable in that template — same belt-and-suspenders

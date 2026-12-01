@@ -910,6 +910,14 @@ export default defineComponent({
         });
       }
 
+      if (Array.isArray(input.warning_destinations)) {
+        input.warning_destinations.forEach((destination: any) => {
+          if (!checkDestinationInList(props.destinations, destination)) {
+            alertErrors.push(t("alerts.import.destinationNotExist", { index, destination }));
+          }
+        });
+      }
+
       // This condition is added to avoid the error when the updated_at is not a number
       if (typeof input.updated_at !== "number") {
         input.updated_at = null;
@@ -955,6 +963,7 @@ export default defineComponent({
       // The server reads null as a wrong type.
       if (input.destinations === null) input.destinations = [];
       if (input.recovery_destinations === null) input.recovery_destinations = [];
+      if (input.warning_destinations === null) input.warning_destinations = [];
       if (Object.prototype.hasOwnProperty.call(input, "id")) delete input.id;
 
       // VERSION DETECTION AND CONVERSION

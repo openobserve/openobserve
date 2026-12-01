@@ -317,6 +317,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @update:workflows="$emit('update:workflows', $event)"
             @refresh="$emit('refresh:destinations')"
           />
+
+          <AlertDestinationsField
+            class="me-2 mb-4!"
+            :destinations="warningDestinations"
+            :workflows="[]"
+            :destination-options="formattedDestinations"
+            :label="t('alerts.alertSettings.warningDestinations')"
+            :tooltip="t('alerts.alertSettings.warningDestinationsTooltip')"
+            :supports-workflows="false"
+            @update:destinations="$emit('update:warningDestinations', $event)"
+            @refresh="$emit('refresh:destinations')"
+          />
         </template>
 
         <!-- Creates Incident toggle — all alert types, enterprise/cloud with Incidents on -->
@@ -552,6 +564,11 @@ export default defineComponent({
       type: Array as PropType<any[]>,
       default: () => [],
     },
+    // Empty = warning-level sends use the firing's destinations.
+    warningDestinations: {
+      type: Array as PropType<any[]>,
+      default: () => [],
+    },
   },
   emits: [
     "update:trigger",
@@ -559,6 +576,7 @@ export default defineComponent({
     "update:isAggregationEnabled",
     "update:destinations",
     "update:recoveryDestinations",
+    "update:warningDestinations",
     "refresh:destinations",
     "update:workflows",
     "update:promqlCondition",
