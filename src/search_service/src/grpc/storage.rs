@@ -63,7 +63,6 @@ pub async fn search(
         org_id,
         stream_type,
         stream_name,
-        use_inverted_index,
         work_group,
         ..
     } = query.as_ref();
@@ -80,8 +79,7 @@ pub async fn search(
     );
 
     let mut idx_took = 0;
-    let search_index = *use_inverted_index && !index_condition.as_ref().unwrap().is_condition_all();
-    if search_index {
+    if index_condition.is_some() {
         // check bloom filter first
         let (bloom_took, ok) = check_bloom_filter(
             query.clone(),
@@ -263,8 +261,7 @@ pub async fn search(
         schema,
         sort_order,
         file_stat_cache,
-        // the filter only corrects rows the index narrowed, so it needs an index search
-        index_condition.filter(|_| search_index),
+        index_condition,
     )
     .await?;
 

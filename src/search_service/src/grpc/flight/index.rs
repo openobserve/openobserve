@@ -65,6 +65,13 @@ impl IndexPlan {
     pub(super) fn scan_mode(&self) -> Option<IndexOptimizeMode> {
         self.mode.clone().filter(|mode| !mode.is_aggregate())
     }
+
+    /// Condition handed to the storage and WAL scans; a query without filters has none.
+    pub(super) fn scan_condition(&self) -> Option<IndexCondition> {
+        self.condition
+            .clone()
+            .filter(|condition| !condition.is_condition_all())
+    }
 }
 
 pub(super) fn apply_index_rules(
@@ -429,6 +436,22 @@ mod tests {
         assert_eq!(index.mode, None);
         assert!(!index.use_inverted_index());
         assert!(plan_text(&plan).contains("service@"));
+    }
+
+    #[tokio::test]
+    async fn test_scan_condition_drops_condition_all() {
+        let (_plan, index) = plan_with_index("SELECT count(*) FROM default", true).await;
+        assert!(
+            index
+                .condition
+                .as_ref()
+                .is_some_and(IndexCondition::is_condition_all)
+        );
+        assert_eq!(index.scan_condition(), None);
+
+        let (_plan, index) =
+            plan_with_index("SELECT * FROM default WHERE service = 'auth'", true).await;
+        assert_eq!(index.scan_condition(), index.condition);
     }
 
     #[test]
