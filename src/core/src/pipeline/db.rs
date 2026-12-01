@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     future::Future,
     sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
@@ -109,7 +109,19 @@ struct RefCache {
 }
 
 impl RefCache {
+    /// Replaces the contents with `refs`; an id dropped here that a writer just added comes back
+    /// through that writer's event, which the watcher applies after the load.
     fn load(&self, refs: Vec<PipelineRef>) {
+        let loaded: HashSet<&str> = refs.iter().map(|pipeline| pipeline.id.as_str()).collect();
+        let stale: Vec<String> = self
+            .org_of
+            .iter()
+            .filter(|owner| !loaded.contains(owner.key().as_str()))
+            .map(|owner| owner.key().clone())
+            .collect();
+        for pipeline_id in stale {
+            self.remove(&pipeline_id);
+        }
         for pipeline in refs {
             self.upsert(pipeline);
         }
@@ -1755,6 +1767,23 @@ mod tests {
         }
         let indexed = orgs.iter().map(|(_, ids)| ids.len()).sum::<usize>();
         assert_eq!(indexed, owners.len(), "{orgs:?} vs {owners:?}");
+    }
+
+    #[test]
+    fn the_load_replaces_entries_written_before_it() {
+        // A super-cluster eval-job consumer can write before the load; the row may be gone since.
+        let cache = cache_of(vec![
+            pipeline_ref("a", "gone", "Gone", true),
+            pipeline_ref("a", "kept", "Old", true),
+        ]);
+        cache.load(vec![
+            pipeline_ref("a", "kept", "New", false),
+            pipeline_ref("b", "new", "New", true),
+        ]);
+        assert_eq!(cache.org_of("gone"), None);
+        assert_eq!(cache.list("a"), [pipeline_ref("a", "kept", "New", false)]);
+        assert_eq!(cache.list("b"), [pipeline_ref("b", "new", "New", true)]);
+        assert_indexes_agree(&cache);
     }
 
     #[test]
