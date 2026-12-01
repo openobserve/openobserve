@@ -648,7 +648,6 @@ mod tests {
             stream_name: "logs".to_string(),
             time_range: (0, 1000),
             work_group: None,
-            use_inverted_index: true,
         });
         let mut files = vec![create_file_key(0, 10), create_file_key(10, 20)];
         let condition = IndexCondition {

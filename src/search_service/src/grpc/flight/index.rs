@@ -17,10 +17,7 @@ use std::sync::Arc;
 
 use ::datafusion::{physical_plan::ExecutionPlan, prelude::SessionContext};
 use arrow_schema::Schema;
-use config::{
-    get_config,
-    meta::{inverted_index::IndexOptimizeMode, stream::StreamType},
-};
+use config::meta::{inverted_index::IndexOptimizeMode, stream::StreamType};
 use datafusion::physical_optimizer::PhysicalOptimizerRule;
 use hashbrown::HashSet;
 use infra::errors::Error;
@@ -42,13 +39,6 @@ pub(super) struct IndexPlan {
 }
 
 impl IndexPlan {
-    pub(super) fn use_inverted_index(&self) -> bool {
-        self.condition.as_ref().is_some_and(|condition| {
-            get_config().search.inverted_index_enabled
-                && (!condition.is_condition_all() || self.mode.is_some())
-        })
-    }
-
     pub(super) fn use_metadata_count(&self) -> bool {
         matches!(self.mode, Some(IndexOptimizeMode::SimpleCount))
             && self
@@ -66,7 +56,8 @@ impl IndexPlan {
         self.mode.clone().filter(|mode| !mode.is_aggregate())
     }
 
-    /// Condition handed to the storage and WAL scans; a query without filters has none.
+    /// Condition handed to the storage and WAL scans; `None` means they skip the index,
+    /// as for a query without filters.
     pub(super) fn scan_condition(&self) -> Option<IndexCondition> {
         self.condition
             .clone()
@@ -360,7 +351,7 @@ mod tests {
                 fts_fields: vec!["message".to_string()],
             })
         );
-        assert!(index.use_inverted_index());
+        assert!(index.scan_condition().is_some());
         assert_eq!(index.mode, None);
         assert!(plan_text(&plan).contains("LIKE %timeout%"));
     }
@@ -428,13 +419,12 @@ mod tests {
     async fn test_apply_index_rules_skips_index_when_disabled() {
         let sql = "SELECT count(*) FROM default WHERE service = 'auth'";
         let (_plan, index) = plan_with_index(sql, true).await;
-        assert!(index.use_inverted_index());
+        assert!(index.scan_condition().is_some());
         assert_eq!(index.mode, Some(IndexOptimizeMode::SimpleCount));
 
         let (plan, index) = plan_with_index(sql, false).await;
         assert_eq!(index.condition, None);
         assert_eq!(index.mode, None);
-        assert!(!index.use_inverted_index());
         assert!(plan_text(&plan).contains("service@"));
     }
 

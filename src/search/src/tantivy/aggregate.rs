@@ -171,7 +171,6 @@ mod tests {
             stream_name: "app_logs".into(),
             time_range: (0, 10_000),
             work_group: None,
-            use_inverted_index: true,
         });
         (query, files)
     }

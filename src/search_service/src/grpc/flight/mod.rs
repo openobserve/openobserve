@@ -66,11 +66,9 @@ pub async fn search(
         stream_name: source.stream.stream_name().to_string(),
         time_range,
         work_group: req.super_cluster_info.work_group.clone(),
-        use_inverted_index: index.use_inverted_index(),
     });
     log::info!(
-        "[trace_id {trace_id}] flight->search: use_inverted_index: {}, index_condition: {:?}, index_optimizer_rule: {:?}",
-        query.use_inverted_index,
+        "[trace_id {trace_id}] flight->search: index_condition: {:?}, index_optimizer_rule: {:?}",
         index.condition,
         index.mode,
     );
