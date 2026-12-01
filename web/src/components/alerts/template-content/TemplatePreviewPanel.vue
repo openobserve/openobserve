@@ -565,12 +565,12 @@ const kindOptions = computed(() =>
 );
 const previewKind = ref<NotificationKind>(props.initialKind);
 const previewKindNotUsed = computed(() => skippedKinds.value.includes(previewKind.value));
-// The last kind's samples would be labelled with the new kind until its preview answers.
+// Samples the parent holds from an earlier kind or mount would be labelled with this kind.
 watch(
   previewKind,
-  (kind, old) => {
+  (kind) => {
     emit("kind-change", kind);
-    if (old) emit("variable-samples", null);
+    emit("variable-samples", null);
   },
   { immediate: true },
 );
