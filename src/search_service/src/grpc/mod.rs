@@ -23,7 +23,7 @@ use infra::errors::Result;
 
 use super::{
     datafusion::{exec::TableBuilder, sort_order::FileSortOrder},
-    index::IndexCondition,
+    index::IndexFilter,
 };
 
 pub mod flight;
@@ -33,8 +33,8 @@ use ::search::types::QueryParams;
 
 pub type SearchTable = Result<(Vec<Arc<dyn TableProvider>>, ScanStats, HashSet<u64>)>;
 
-/// Create the tables over `files`; only the files that reach outside the query
-/// time range get the timestamp filter.
+/// Create the tables over `files`. Files reaching outside the query time range get the
+/// timestamp filter, and the files `index_filter` applies to get the index filter.
 #[allow(clippy::too_many_arguments)]
 pub async fn create_tables_from_files(
     files: Vec<FileKey>,
@@ -43,7 +43,7 @@ pub async fn create_tables_from_files(
     schema_ref: Arc<Schema>,
     sort_order: FileSortOrder,
     file_stat_cache: Option<Arc<FileStatisticsCache>>,
-    index_condition: Option<IndexCondition>,
+    index_filter: Option<IndexFilter>,
 ) -> Result<Vec<Arc<dyn TableProvider>>> {
     let schema_ref = Arc::new(
         schema_ref
@@ -54,7 +54,7 @@ pub async fn create_tables_from_files(
     let mut builder = TableBuilder::new()
         .sort_order(sort_order)
         .file_stat_cache(file_stat_cache)
-        .index_condition(index_condition);
+        .index_filter(index_filter);
     // enrichment tables are joined to the stream as a whole, so they keep every row
     let is_enrich = query
         .stream

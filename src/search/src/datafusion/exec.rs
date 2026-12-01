@@ -63,7 +63,7 @@ use crate::{
         sort_order::FileSortOrder,
         storage::file_statistics_cache,
     },
-    index::IndexCondition,
+    index::IndexFilter,
 };
 
 pub const DATAFUSION_MIN_MEM: usize = 1024 * 1024 * 256; // 256MB
@@ -410,7 +410,7 @@ pub async fn register_metrics_table(
 pub struct TableBuilder {
     sort_order: FileSortOrder,
     file_stat_cache: Option<Arc<FileStatisticsCache>>,
-    index_condition: Option<IndexCondition>,
+    index_filter: Option<IndexFilter>,
     timestamp_filter: Option<(i64, i64)>,
 }
 
@@ -425,7 +425,7 @@ impl TableBuilder {
         Self {
             sort_order: FileSortOrder::None,
             file_stat_cache: None,
-            index_condition: None,
+            index_filter: None,
             timestamp_filter: None,
         }
     }
@@ -442,8 +442,8 @@ impl TableBuilder {
         self
     }
 
-    pub fn index_condition(mut self, index_condition: Option<IndexCondition>) -> Self {
-        self.index_condition = index_condition;
+    pub fn index_filter(mut self, index_filter: Option<IndexFilter>) -> Self {
+        self.index_filter = index_filter;
         self
     }
 
@@ -480,10 +480,11 @@ impl TableBuilder {
         let mut tables: Vec<Arc<dyn TableProvider>> = Vec::with_capacity(parts.len());
         for part in parts {
             log::info!(
-                "[trace_id: {}] scan part format: {:?}, timestamp_filter: {}, files: {}",
+                "[trace_id: {}] scan part format: {:?}, timestamp_filter: {}, index_filter: {}, files: {}",
                 session.id,
                 part.format,
                 part.timestamp_filter.is_some(),
+                part.index_filter,
                 part.files.len(),
             );
             let table = self
@@ -494,8 +495,8 @@ impl TableBuilder {
         Ok(tables)
     }
 
-    /// Groups the files by how they are read: by format, and by whether rows
-    /// outside the time range must be filtered.
+    /// Groups the files by how they are read: by format, by whether rows outside
+    /// the time range must be filtered, and by whether the index filter applies.
     fn split_files(&self, files: Vec<FileKey>) -> Vec<ScanPart> {
         let mut parts: Vec<ScanPart> = Vec::new();
         for file in files {
@@ -506,14 +507,20 @@ impl TableBuilder {
             let timestamp_filter = self
                 .timestamp_filter
                 .filter(|(start, end)| file.meta.min_ts < *start || file.meta.max_ts >= *end);
-            match parts
-                .iter_mut()
-                .find(|p| p.format == format && p.timestamp_filter == timestamp_filter)
-            {
+            let index_filter = self
+                .index_filter
+                .as_ref()
+                .is_some_and(|filter| filter.applies_to(&file.key));
+            match parts.iter_mut().find(|p| {
+                p.format == format
+                    && p.timestamp_filter == timestamp_filter
+                    && p.index_filter == index_filter
+            }) {
                 Some(part) => part.files.push(file),
                 None => parts.push(ScanPart {
                     format,
                     timestamp_filter,
+                    index_filter,
                     files: vec![file],
                 }),
             }
@@ -531,6 +538,7 @@ impl TableBuilder {
         let ScanPart {
             format,
             timestamp_filter,
+            index_filter,
             files,
         } = part;
         let file_format: Arc<dyn DataFusionFileFormat> = match format {
@@ -560,10 +568,14 @@ impl TableBuilder {
         let format = format.extension();
         // file_list keys files by trace id, schema and format, so two parts of one
         // format need different trace ids
-        let trace_id = &match timestamp_filter {
-            Some(_) => format!("{}-ts", session.id),
-            None => session.id.clone(),
-        };
+        let mut trace_id = session.id.clone();
+        if timestamp_filter.is_some() {
+            trace_id.push_str("-ts");
+        }
+        if index_filter {
+            trace_id.push_str("-idx");
+        }
+        let trace_id = &trace_id;
         let prefix = match session.storage_type {
             StorageType::Memory => {
                 file_list::set(trace_id, &schema_key, format, files).await;
@@ -607,11 +619,16 @@ impl TableBuilder {
         };
         config = config.with_schema(schema);
         config = config.with_expr_adapter_factory(Arc::new(DefaultPhysicalExprAdapterFactory {}));
+        let index_condition = self
+            .index_filter
+            .as_ref()
+            .filter(|_| index_filter)
+            .map(|filter| filter.condition().clone());
         let mut table = ListingTableAdapter::try_new(
             config,
             trace_id.clone(),
             self.sort_order,
-            self.index_condition.clone(),
+            index_condition,
             timestamp_filter,
             target_partitions,
         )?;
@@ -626,6 +643,7 @@ impl TableBuilder {
 struct ScanPart {
     format: FileFormat,
     timestamp_filter: Option<(i64, i64)>,
+    index_filter: bool,
     files: Vec<FileKey>,
 }
 
@@ -665,8 +683,10 @@ mod tests {
 
     use arrow_schema::{DataType, Field, Schema};
     use config::get_config;
+    use hashbrown::HashSet;
 
     use super::*;
+    use crate::index::IndexCondition;
 
     fn create_test_schema() -> Arc<Schema> {
         Arc::new(Schema::new(vec![
@@ -837,18 +857,20 @@ mod tests {
         let builder = TableBuilder::new();
         assert_eq!(builder.sort_order, FileSortOrder::None);
         assert!(builder.file_stat_cache.is_none());
-        assert!(builder.index_condition.is_none());
+        assert!(builder.index_filter.is_none());
     }
 
     #[test]
     fn test_table_builder_with_options() {
         let builder = TableBuilder::new()
             .sort_order(FileSortOrder::TimestampDesc)
-            .index_condition(Some(IndexCondition::new(vec!["field1".to_string()])));
+            .index_filter(Some(IndexFilter::all(IndexCondition::new(vec![
+                "field1".to_string(),
+            ]))));
 
         assert_eq!(builder.sort_order, FileSortOrder::TimestampDesc);
         assert_eq!(
-            builder.index_condition.unwrap().fts_fields,
+            builder.index_filter.unwrap().condition().fts_fields,
             vec!["field1".to_string()]
         );
     }
@@ -860,9 +882,9 @@ mod tests {
     }
 
     #[test]
-    fn test_table_builder_index_condition_none() {
-        let builder = TableBuilder::new().index_condition(None);
-        assert!(builder.index_condition.is_none());
+    fn test_table_builder_index_filter_none() {
+        let builder = TableBuilder::new().index_filter(None);
+        assert!(builder.index_filter.is_none());
     }
 
     #[test]
@@ -940,6 +962,65 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_split_files_by_index_filter() {
+        let files = vec![
+            file_in("exact.parquet", 100, 199),
+            file_in("skipped.parquet", 100, 199),
+            file_in("exact.vortex", 100, 199),
+        ];
+        let summary = |builder: TableBuilder| {
+            builder
+                .split_files(files.clone())
+                .iter()
+                .map(|p| {
+                    (
+                        p.format,
+                        p.index_filter,
+                        p.files.iter().map(|f| f.key.clone()).collect::<Vec<_>>(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let keys = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let filter_back: HashSet<String> = ["skipped.parquet".to_string()].into();
+
+        let builder = TableBuilder::new().index_filter(Some(IndexFilter::only(
+            IndexCondition::default(),
+            filter_back,
+        )));
+        assert_eq!(
+            summary(builder),
+            vec![
+                (FileFormat::Parquet, false, keys(&["exact.parquet"])),
+                (FileFormat::Parquet, true, keys(&["skipped.parquet"])),
+                (FileFormat::Vortex, false, keys(&["exact.vortex"])),
+            ]
+        );
+
+        let builder =
+            TableBuilder::new().index_filter(Some(IndexFilter::all(IndexCondition::default())));
+        assert_eq!(
+            summary(builder),
+            vec![
+                (
+                    FileFormat::Parquet,
+                    true,
+                    keys(&["exact.parquet", "skipped.parquet"])
+                ),
+                (FileFormat::Vortex, true, keys(&["exact.vortex"])),
+            ]
+        );
+
+        let builder = TableBuilder::new();
+        assert!(
+            builder
+                .split_files(files.clone())
+                .iter()
+                .all(|p| !p.index_filter)
+        );
+    }
+
     #[tokio::test]
     async fn test_build_registers_each_part_under_its_own_key() -> Result<()> {
         let session = SearchSession {
@@ -953,12 +1034,18 @@ mod tests {
             file_in("a.parquet", 100, 199),
             file_in("b.parquet", 50, 150),
             file_in("c.parquet", 120, 130),
+            file_in("d.parquet", 120, 130),
+            file_in("e.parquet", 50, 130),
         ];
         let tables = TableBuilder::new()
             .timestamp_filter((100, 200))
+            .index_filter(Some(IndexFilter::only(
+                IndexCondition::default(),
+                ["d.parquet", "e.parquet"].map(String::from).into(),
+            )))
             .build(session, files, schema.clone())
             .await?;
-        assert_eq!(tables.len(), 2);
+        assert_eq!(tables.len(), 4);
 
         let schema_key = schema.hash_key();
         let listed = |trace_id: &str| {
@@ -971,6 +1058,8 @@ mod tests {
         };
         assert_eq!(listed("test-build-parts"), 2);
         assert_eq!(listed("test-build-parts-ts"), 1);
+        assert_eq!(listed("test-build-parts-idx"), 1);
+        assert_eq!(listed("test-build-parts-ts-idx"), 1);
         file_list::clear("test-build-parts");
         Ok(())
     }
