@@ -29,13 +29,14 @@ use config::{
         stream::StreamParams,
     },
 };
+use dashmap::DashMap;
 use infra::{
     coordinator::pipelines::PIPELINES_WATCH_PREFIX,
     db::Event,
     pipeline as infra_pipeline,
     pipeline::{self as db_pipeline, PipelineRef, UnreadablePipeline},
 };
-use tokio::sync::{RwLock, mpsc};
+use tokio::sync::mpsc;
 
 use crate::{
     cache::STREAM_EXECUTABLE_PIPELINES,
@@ -51,7 +52,7 @@ static BROKEN_REALTIME_PIPELINES: LazyLock<tokio::sync::RwLock<HashMap<String, B
 static BROKEN_PIPELINE_LAST_LOG: LazyLock<Mutex<HashMap<StreamParams, Instant>>> =
     LazyLock::new(Default::default);
 /// Every pipeline of every kind, so ownership checks and one org's list need no database read.
-static REFS: LazyLock<RwLock<RefCache>> = LazyLock::new(Default::default);
+static PIPELINE_REFS: LazyLock<RefCache> = LazyLock::new(Default::default);
 
 #[derive(Debug, thiserror::Error)]
 pub enum PipelineError {
@@ -100,50 +101,61 @@ struct BrokenPipeline {
 }
 
 /// Pipelines by org, then by id, plus the org of each id: a delete event names only the id.
+/// Writes to one id serialize on its `org_of` entry; `orgs` is only ever locked inside it.
 #[derive(Debug, Default)]
 struct RefCache {
-    orgs: HashMap<String, HashMap<String, CachedRef>>,
-    org_of: HashMap<String, String>,
+    orgs: DashMap<String, HashMap<String, CachedRef>>,
+    org_of: DashMap<String, String>,
 }
 
 impl RefCache {
-    fn new(refs: Vec<PipelineRef>) -> Self {
-        let mut cache = Self::default();
+    fn load(&self, refs: Vec<PipelineRef>) {
         for pipeline in refs {
-            cache.upsert(pipeline);
+            self.upsert(pipeline);
         }
-        cache
     }
 
-    fn upsert(&mut self, pipeline: PipelineRef) {
-        self.remove(&pipeline.id);
-        self.org_of
-            .insert(pipeline.id.clone(), pipeline.org.clone());
-        self.orgs.entry(pipeline.org).or_default().insert(
-            pipeline.id,
+    fn upsert(&self, pipeline: PipelineRef) {
+        let PipelineRef {
+            id,
+            org,
+            name,
+            enabled,
+            kind,
+        } = pipeline;
+        let mut owner = self.org_of.entry(id.clone()).or_insert_with(|| org.clone());
+        if *owner != org {
+            self.drop_from_org(&owner, &id);
+            *owner = org.clone();
+        }
+        self.orgs.entry(org).or_default().insert(
+            id,
             CachedRef {
-                name: pipeline.name,
-                enabled: pipeline.enabled,
-                kind: pipeline.kind,
+                name,
+                enabled,
+                kind,
             },
         );
+        drop(owner);
     }
 
-    /// Drops an org left with no pipelines, so a deleted org holds no memory.
-    fn remove(&mut self, pipeline_id: &str) {
-        let Some(org_id) = self.org_of.remove(pipeline_id) else {
-            return;
-        };
-        if let Some(org) = self.orgs.get_mut(&org_id) {
+    fn remove(&self, pipeline_id: &str) {
+        self.org_of.remove_if(pipeline_id, |_, org_id| {
+            self.drop_from_org(org_id, pipeline_id);
+            true
+        });
+    }
+
+    /// Drops an org left with no pipelines under its shard lock, so no concurrent insert is lost.
+    fn drop_from_org(&self, org_id: &str, pipeline_id: &str) {
+        self.orgs.remove_if_mut(org_id, |_, org| {
             org.remove(pipeline_id);
-            if org.is_empty() {
-                self.orgs.remove(&org_id);
-            }
-        }
+            org.is_empty()
+        });
     }
 
     /// Applies what a put event's read of the primary found.
-    fn apply_put(&mut self, pipeline_id: &str, read: infra::errors::Result<Option<PipelineRef>>) {
+    fn apply_put(&self, pipeline_id: &str, read: infra::errors::Result<Option<PipelineRef>>) {
         match read {
             Ok(Some(pipeline)) => self.upsert(pipeline),
             Ok(None) => self.remove(pipeline_id),
@@ -152,8 +164,8 @@ impl RefCache {
         }
     }
 
-    fn org_of(&self, pipeline_id: &str) -> Option<&str> {
-        self.org_of.get(pipeline_id).map(String::as_str)
+    fn org_of(&self, pipeline_id: &str) -> Option<String> {
+        self.org_of.get(pipeline_id).map(|org_id| org_id.clone())
     }
 
     fn list(&self, org_id: &str) -> Vec<PipelineRef> {
@@ -185,7 +197,7 @@ struct CachedRef {
 pub async fn set(pipeline: &Pipeline) -> Result<(), PipelineError> {
     infra_pipeline::put(pipeline).await?;
     // Before the event: its re-read of the primary must land last, in case a delete raced.
-    REFS.write().await.upsert(PipelineRef::from(pipeline));
+    PIPELINE_REFS.upsert(PipelineRef::from(pipeline));
     update_cache(PipelineTableEvent::Add(pipeline)).await;
 
     Ok(())
@@ -204,7 +216,7 @@ pub async fn update(
     }
 
     infra_pipeline::put(pipeline).await?;
-    REFS.write().await.upsert(PipelineRef::from(pipeline));
+    PIPELINE_REFS.upsert(PipelineRef::from(pipeline));
     update_cache(PipelineTableEvent::Add(pipeline)).await;
 
     Ok(())
@@ -287,8 +299,8 @@ pub async fn get_by_id(pipeline_id: &str) -> Result<Pipeline, PipelineError> {
 /// The org owning a pipeline. A miss asks the primary but never fills the cache, so a stale read
 /// cannot bring back a deleted pipeline.
 pub async fn get_org_by_id(pipeline_id: &str) -> Option<String> {
-    if let Some(org) = REFS.read().await.org_of(pipeline_id) {
-        return Some(org.to_string());
+    if let Some(org) = PIPELINE_REFS.org_of(pipeline_id) {
+        return Some(org);
     }
     match db_pipeline::get_ref_primary(pipeline_id).await {
         Ok(found) => found.map(|pipeline| pipeline.org),
@@ -300,8 +312,8 @@ pub async fn get_org_by_id(pipeline_id: &str) -> Option<String> {
 }
 
 /// One org's pipelines of every kind, enabled or not, in no particular order, from memory.
-pub async fn list_refs_by_org(org_id: &str) -> Vec<PipelineRef> {
-    REFS.read().await.list(org_id)
+pub fn list_refs_by_org(org_id: &str) -> Vec<PipelineRef> {
+    PIPELINE_REFS.list(org_id)
 }
 
 /// Loads every pipeline's [`PipelineRef`], then applies pipeline events on this node.
@@ -313,7 +325,7 @@ pub async fn cache_refs_and_watch() -> Result<(), anyhow::Error> {
         .await?;
     let refs = db_pipeline::list_refs_primary().await?;
     log::info!("[Pipeline] cached {} pipeline refs", refs.len());
-    *REFS.write().await = RefCache::new(refs);
+    PIPELINE_REFS.load(refs);
     tokio::task::spawn(watch(events));
     Ok(())
 }
@@ -385,7 +397,7 @@ pub async fn delete(pipeline_id: &str) -> Result<(), PipelineError> {
     update_cache(PipelineTableEvent::Remove(pipeline_id)).await;
 
     infra_pipeline::delete(pipeline_id).await?;
-    REFS.write().await.remove(pipeline_id);
+    PIPELINE_REFS.remove(pipeline_id);
 
     Ok(())
 }
@@ -699,7 +711,7 @@ async fn apply_event(event: Event) {
     }
     // A put can arrive after the delete that followed it, so the primary decides.
     let read = db_pipeline::get_ref_primary(pipeline_id).await;
-    REFS.write().await.apply_put(pipeline_id, read);
+    PIPELINE_REFS.apply_put(pipeline_id, read);
     if runs_pipelines() {
         cache_executable_pipeline(pipeline_id).await;
     }
@@ -768,7 +780,7 @@ async fn cache_executable_pipeline(pipeline_id: &str) {
 
 /// Drops a deleted pipeline from this node's caches; an id it never cached changes nothing.
 async fn forget_deleted(pipeline_id: &str, executes: bool) {
-    REFS.write().await.remove(pipeline_id);
+    PIPELINE_REFS.remove(pipeline_id);
     if executes {
         uncache_executable_pipeline(pipeline_id).await;
     }
@@ -878,17 +890,13 @@ async fn cached_enrichment_table_readers((table_org, table_name): (&str, &str)) 
             )
         })
         .collect();
-    let candidates: Vec<(String, String, Vec<String>)> = {
-        let refs = REFS.read().await;
-        cached
-            .into_iter()
-            .filter_map(|(id, functions)| {
-                let org = refs.org_of(&id)?;
-                (org == table_org || table_org == DEFAULT_ORG)
-                    .then(|| (id, org.to_string(), functions))
-            })
-            .collect()
-    };
+    let candidates: Vec<(String, String, Vec<String>)> = cached
+        .into_iter()
+        .filter_map(|(id, functions)| {
+            let org = PIPELINE_REFS.org_of(&id)?;
+            (org == table_org || table_org == DEFAULT_ORG).then_some((id, org, functions))
+        })
+        .collect();
     candidates
         .into_iter()
         .filter(|(_, org, functions)| {
@@ -1502,7 +1510,7 @@ mod tests {
             let pipeline = function_pipeline(id, stream, function);
             let exec_pl = compile_realtime_pipeline(&pipeline, stream).await.unwrap();
             upsert_realtime_pipeline_cache(id, stream, exec_pl).await;
-            REFS.write().await.upsert(PipelineRef {
+            PIPELINE_REFS.upsert(PipelineRef {
                 org: org.to_string(),
                 ..PipelineRef::from(&pipeline)
             });
@@ -1528,11 +1536,9 @@ mod tests {
         for name in functions {
             transform::QUERY_FUNCTIONS.remove(&format!("{org}/{name}"));
         }
-        let mut refs = REFS.write().await;
         for id in ids {
-            refs.remove(id);
+            PIPELINE_REFS.remove(id);
         }
-        drop(refs);
         let mut broken = BROKEN_REALTIME_PIPELINES.write().await;
         for id in ids {
             broken.remove(*id);
@@ -1673,6 +1679,12 @@ mod tests {
         }
     }
 
+    fn cache_of(refs: Vec<PipelineRef>) -> RefCache {
+        let cache = RefCache::default();
+        cache.load(refs);
+        cache
+    }
+
     fn sorted(mut refs: Vec<PipelineRef>) -> Vec<PipelineRef> {
         refs.sort_by(|a, b| a.id.cmp(&b.id));
         refs
@@ -1682,7 +1694,7 @@ mod tests {
     fn list_returns_only_the_orgs_pipelines_of_every_kind() {
         let mut evaluation = pipeline_ref("a", "2", "Eval", false);
         evaluation.kind = PipelineKind::Evaluation;
-        let cache = RefCache::new(vec![
+        let cache = cache_of(vec![
             pipeline_ref("a", "1", "One", true),
             evaluation.clone(),
             pipeline_ref("b", "3", "Three", true),
@@ -1691,25 +1703,25 @@ mod tests {
             sorted(cache.list("a")),
             [pipeline_ref("a", "1", "One", true), evaluation]
         );
-        assert_eq!(cache.org_of("3"), Some("b"));
+        assert_eq!(cache.org_of("3").as_deref(), Some("b"));
         assert!(cache.list("missing").is_empty());
         assert_eq!(cache.org_of("missing"), None);
     }
 
     #[test]
     fn upsert_replaces_the_fields_and_moves_a_pipeline_to_its_new_org() {
-        let mut cache = RefCache::new(vec![pipeline_ref("a", "1", "Old", true)]);
+        let cache = cache_of(vec![pipeline_ref("a", "1", "Old", true)]);
         cache.upsert(pipeline_ref("a", "1", "New", false));
         assert_eq!(cache.list("a"), [pipeline_ref("a", "1", "New", false)]);
         cache.upsert(pipeline_ref("b", "1", "Moved", true));
-        assert_eq!(cache.org_of("1"), Some("b"));
+        assert_eq!(cache.org_of("1").as_deref(), Some("b"));
         assert!(!cache.orgs.contains_key("a"));
         assert_eq!(cache.list("b"), [pipeline_ref("b", "1", "Moved", true)]);
     }
 
     #[test]
     fn remove_drops_the_pipeline_and_an_emptied_org() {
-        let mut cache = RefCache::new(vec![
+        let cache = cache_of(vec![
             pipeline_ref("a", "1", "One", true),
             pipeline_ref("b", "2", "Two", true),
         ]);
@@ -1720,9 +1732,66 @@ mod tests {
         assert_eq!(cache.list("b"), [pipeline_ref("b", "2", "Two", true)]);
     }
 
+    /// Every id in `org_of` sits in its org's map and in no other, and no org map is empty.
+    fn assert_indexes_agree(cache: &RefCache) {
+        let orgs: Vec<(String, Vec<String>)> = cache
+            .orgs
+            .iter()
+            .map(|org| (org.key().clone(), org.keys().cloned().collect()))
+            .collect();
+        let owners: Vec<(String, String)> = cache
+            .org_of
+            .iter()
+            .map(|owner| (owner.key().clone(), owner.value().clone()))
+            .collect();
+        for (org_id, ids) in &orgs {
+            assert!(!ids.is_empty(), "org {org_id} kept empty");
+            for id in ids {
+                assert!(
+                    owners.contains(&(id.clone(), org_id.clone())),
+                    "{id} in {org_id}"
+                );
+            }
+        }
+        let indexed = orgs.iter().map(|(_, ids)| ids.len()).sum::<usize>();
+        assert_eq!(indexed, owners.len(), "{orgs:?} vs {owners:?}");
+    }
+
+    #[test]
+    fn concurrent_upserts_moves_and_removes_of_one_pipeline_leave_the_indexes_agreeing() {
+        let cache = RefCache::default();
+        let barrier = std::sync::Barrier::new(4);
+        for _ in 0..500 {
+            std::thread::scope(|scope| {
+                let (cache, barrier) = (&cache, &barrier);
+                scope.spawn(move || {
+                    barrier.wait();
+                    cache.upsert(pipeline_ref("a", "1", "A", true));
+                });
+                scope.spawn(move || {
+                    barrier.wait();
+                    cache.remove("1");
+                });
+                scope.spawn(move || {
+                    barrier.wait();
+                    cache.upsert(pipeline_ref("b", "1", "B", true));
+                });
+                scope.spawn(move || {
+                    barrier.wait();
+                    cache.upsert(pipeline_ref("a", "2", "Other", true));
+                });
+            });
+            assert_indexes_agree(&cache);
+            // Dropping an emptied org "a" must never lose this concurrent insert.
+            assert_eq!(cache.org_of("2").as_deref(), Some("a"));
+            assert!(cache.list("a").iter().any(|p| p.id == "2"));
+            cache.remove("2");
+        }
+    }
+
     #[test]
     fn a_put_event_applies_the_primary_row_its_absence_or_keeps_on_a_failed_read() {
-        let mut cache = RefCache::new(vec![
+        let cache = cache_of(vec![
             pipeline_ref("a", "1", "One", true),
             pipeline_ref("a", "2", "Two", true),
         ]);
@@ -1744,18 +1813,16 @@ mod tests {
 
     #[tokio::test]
     async fn ownership_and_an_orgs_list_are_answered_from_memory() {
-        REFS.write()
-            .await
-            .upsert(pipeline_ref("memory-org", "memory-pl", "M", true));
+        PIPELINE_REFS.upsert(pipeline_ref("memory-org", "memory-pl", "M", true));
         assert_eq!(
             get_org_by_id("memory-pl").await.as_deref(),
             Some("memory-org")
         );
         assert_eq!(
-            list_refs_by_org("memory-org").await,
+            list_refs_by_org("memory-org"),
             [pipeline_ref("memory-org", "memory-pl", "M", true)]
         );
-        REFS.write().await.remove("memory-pl");
+        PIPELINE_REFS.remove("memory-pl");
     }
 
     #[tokio::test]
@@ -1771,11 +1838,8 @@ mod tests {
             .write()
             .await
             .insert(scheduled.id.clone(), scheduled);
-        {
-            let mut refs = REFS.write().await;
-            refs.upsert(pipeline_ref(org, "org_del_rt", "R", true));
-            refs.upsert(pipeline_ref(org, "org_del_kept", "K", true));
-        }
+        PIPELINE_REFS.upsert(pipeline_ref(org, "org_del_rt", "R", true));
+        PIPELINE_REFS.upsert(pipeline_ref(org, "org_del_kept", "K", true));
         let sent = Mutex::new(Vec::new());
         let sent_ref = &sent;
         let broadcast = move |id: String| async move { sent_ref.lock().unwrap().push(id) };
@@ -1787,7 +1851,7 @@ mod tests {
         assert_eq!(*sent.lock().unwrap(), deleted);
         assert_eq!(get_org_by_id("org_del_rt").await, None);
         assert_eq!(
-            list_refs_by_org(org).await,
+            list_refs_by_org(org),
             [pipeline_ref(org, "org_del_kept", "K", true)]
         );
         assert!(get_executable_pipelines(&stream).await.is_empty());
@@ -1797,7 +1861,7 @@ mod tests {
                 .await
                 .contains_key("org_del_sched")
         );
-        REFS.write().await.remove("org_del_kept");
+        PIPELINE_REFS.remove("org_del_kept");
     }
 
     #[tokio::test]
@@ -1808,7 +1872,7 @@ mod tests {
             .write()
             .await
             .insert(pipeline.id.clone(), pipeline);
-        REFS.write().await.upsert(pipeline_ref(
+        PIPELINE_REFS.upsert(pipeline_ref(
             "org_del_router_org",
             "org_del_router",
             "R",
@@ -1817,7 +1881,7 @@ mod tests {
 
         evict_deleted(&["org_del_router".to_string()], false, |_| async {}).await;
 
-        assert!(list_refs_by_org("org_del_router_org").await.is_empty());
+        assert!(list_refs_by_org("org_del_router_org").is_empty());
         assert!(
             SCHEDULED_PIPELINES
                 .write()
