@@ -89,6 +89,7 @@ pub(super) fn apply_index_rules(
     let mut index_rule = IndexRule::new(
         index_fields.clone(),
         settings.fts_fields_indexed_since(time_range.0),
+        settings.fts_fields.clone(),
         index_condition_ref.clone(),
     );
     if settings.fts_index_disabled {
@@ -250,6 +251,7 @@ mod tests {
                     "kubernetes_namespace_name".to_string(),
                     "ziox".to_string(),
                 )],
+                ..Default::default()
             })
         );
         assert!(matches!(
@@ -348,6 +350,7 @@ mod tests {
                     field: "message".to_string(),
                     value: "timeout".to_string(),
                 }],
+                fts_fields: vec!["message".to_string()],
             })
         );
         assert!(index.use_inverted_index());
@@ -407,6 +410,8 @@ mod tests {
             index.condition,
             Some(IndexCondition {
                 conditions: vec![Condition::Equal("service".to_string(), "auth".to_string(),)],
+                // filter back evaluates match_all over every FTS field, even one added late
+                fts_fields: vec!["message".to_string()],
             })
         );
         assert!(plan_text(&plan).contains("LIKE %timeout%"));
@@ -501,7 +506,7 @@ mod tests {
     #[test]
     fn test_use_metadata_count_only_for_unfiltered_simple_count() {
         let condition = |condition: Condition| {
-            let mut index_condition = IndexCondition::new();
+            let mut index_condition = IndexCondition::new(Vec::new());
             index_condition.add_condition(condition);
             Some(index_condition)
         };

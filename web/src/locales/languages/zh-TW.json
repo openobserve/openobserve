@@ -29058,6 +29058,7 @@
     "channel_sms": "簡訊",
     "channel_voice": "語音通話",
     "channel_webhook": "聊天 / webhook",
+    "channel_unknown": "Unknown channel",
     "ownership": "歸屬",
     "ownershipHint": "任何符合這些身分路徑的警示都會呼叫此團隊。最具體的相符規則優先，所以命名空間規則會覆寫叢集規則。",
     "editOwnershipRule": "編輯規則",
