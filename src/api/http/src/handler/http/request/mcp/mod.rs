@@ -1153,6 +1153,7 @@ mod tests {
             security_case: Set(false),
             historical: Set(false),
             reopen_count: Set(0),
+            incident_type_id: Set(None),
             ..Default::default()
         }
         .insert(infra::db::get_orm_client_rw().await)

@@ -100,6 +100,7 @@ pub struct Model {
     pub cause_source: Option<String>,
     #[sea_orm(default_value = 0)]
     pub activity_n: i64,
+    pub incident_type_id: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

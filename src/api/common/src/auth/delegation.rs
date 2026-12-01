@@ -104,11 +104,14 @@ const INCIDENT_ID_LITERALS: &[&str] = &[
     "changes",
     "declare",
     "external-alerts",
+    "fields",
     "insights",
     "page_team",
     "recovery_checks",
     "reviews",
     "stats",
+    "types",
+    "workflows",
 ];
 const INCIDENT_ID: Seg = Id(INCIDENT_ID_LITERALS);
 const GET: &[&str] = &["GET"];
@@ -1446,10 +1449,13 @@ mod tests {
             "changes",
             "declare",
             "external-alerts",
+            "fields",
             "insights",
             "recovery_checks",
             "reviews",
             "stats",
+            "types",
+            "workflows",
         ] {
             for (method, path) in [
                 (Method::GET, format!("v2/acme/alerts/incidents/{literal}")),

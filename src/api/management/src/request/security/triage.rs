@@ -1023,6 +1023,7 @@ mod tests {
             security_case: true,
             historical: false,
             last_detection_at: None,
+            incident_type_id: None,
             ..Default::default()
         }
     }

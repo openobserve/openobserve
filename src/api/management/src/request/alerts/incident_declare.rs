@@ -166,7 +166,7 @@ pub async fn preview(
         (status = 400, description = "Invalid request or Idempotency-Key"),
         (status = 403, description = "Insufficient permissions", body = MetaHttpResponse),
         (status = 409, description = "Incidents v2 is off or attachment limit reached"),
-        (status = 422, description = "No team to page or invalid JSON fields"),
+        (status = 422, description = "A required field is empty, no team to page, or invalid JSON fields", body = super::incidents::RequiredFieldResponse),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "create"})),
@@ -564,6 +564,7 @@ async fn authorize_read(
 fn error_response(error: DeclareError) -> Response {
     match error {
         DeclareError::BadRequest(message) => MetaHttpResponse::bad_request(message),
+        DeclareError::MissingField(field) => super::incidents::required_field_response(&field),
         DeclareError::Forbidden => MetaHttpResponse::forbidden("Unauthorized Access"),
         DeclareError::SourceForbidden(streams) => {
             let noun = if streams.len() == 1 {

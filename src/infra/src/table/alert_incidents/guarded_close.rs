@@ -27,7 +27,7 @@ use crate::{
     errors,
     table::{
         entity::{alert_incident_alerts, alert_incidents, external_alerts},
-        incident_events, incident_recovery_checks,
+        incident_events, incident_field_values, incident_recovery_checks,
     },
 };
 
@@ -177,6 +177,7 @@ pub async fn resolve_guarded_in(
     active.muted_by_downtime_id = Set(None);
     active.resolved_by = Set(Some(SYSTEM_RESOLVER.to_string()));
     let after = active.update(txn).await?;
+    incident_field_values::record_missing_on_close(txn, &after, now).await?;
     Ok(GuardedClose::Closed {
         before: Box::new(before),
         after: Box::new(after),

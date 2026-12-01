@@ -318,6 +318,7 @@ mod m20270106_000001_add_incident_archive;
 mod m20270107_000001_create_incident_action_items;
 mod m20270109_000001_create_incident_activity;
 mod m20270110_000001_add_autoresolve_incident_columns;
+mod m20270113_000001_create_incident_fields_types;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1082,6 +1083,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270107_000001_create_incident_action_items::Migration),
             Box::new(m20270109_000001_create_incident_activity::Migration),
             Box::new(m20270110_000001_add_autoresolve_incident_columns::Migration),
+            Box::new(m20270113_000001_create_incident_fields_types::Migration),
         ]
     }
 }
@@ -1265,6 +1267,7 @@ mod tests {
         (192, "m20270107_000001_create_incident_action_items"),
         (194, "m20270109_000001_create_incident_activity"),
         (195, "m20270110_000001_add_autoresolve_incident_columns"),
+        (198, "m20270113_000001_create_incident_fields_types"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail

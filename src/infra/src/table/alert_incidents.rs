@@ -31,6 +31,7 @@ use std::{
 };
 
 use config::meta::alerts::{
+    incident_custom_fields::FieldValueInput,
     incident_fields::{CustomerImpact, ResolutionDetails},
     incidents::{
         ActivityKind, ActorKind, AlertNoImpactCount, IncidentAlertGroup, IncidentEvent,
@@ -45,7 +46,10 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
     DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
     QueryTrait, RelationTrait, Set, Statement, StreamTrait, TransactionTrait, TryIntoModel,
-    sea_query::{Expr, Func, IntoCondition, JoinType, LockType, Order, Query, SimpleExpr},
+    sea_query::{
+        Alias, BinOper, Expr, Func, IntoCondition, JoinType, LikeExpr, LockType, Order, Query,
+        SimpleExpr,
+    },
 };
 use svix_ksuid::KsuidLike;
 
@@ -73,7 +77,7 @@ pub use self::{
 use super::{
     entity::{
         alert_incident_alerts, alert_incident_numbers, alert_incidents, alert_states, alerts,
-        incident_reviews, oncall_responses, rca_feedback,
+        incident_field_values, incident_reviews, oncall_responses, rca_feedback,
     },
     incident_activity, incident_recovery_checks,
 };
@@ -120,6 +124,12 @@ pub struct AckClaim {
 #[derive(Debug, thiserror::Error)]
 #[error("The requested details were not recorded for this resolution")]
 pub struct ResolutionConflict;
+
+#[derive(Clone, Copy, Default)]
+pub struct ResolutionEdit<'a> {
+    pub details: Option<&'a ResolutionDetails>,
+    pub fields: Option<&'a [FieldValueInput]>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("The incident became a security case; reload it and try again")]
@@ -194,7 +204,7 @@ impl CaseFence {
         Ok(())
     }
 
-    fn check_locked(row: &alert_incidents::Model) -> Result<(), Error> {
+    pub fn check_locked(row: &alert_incidents::Model) -> Result<(), Error> {
         CASE_FENCE
             .try_with(|fence| fence.check_classification(row))
             .unwrap_or(Ok(()))
@@ -618,6 +628,8 @@ pub struct ListPageQuery {
     pub ai_outcomes: Vec<ListAiOutcome>,
     pub assigned_to: Vec<ListAssignee>,
     pub owner_team_ids: Option<Vec<String>>,
+    pub type_ids: Vec<String>,
+    pub field_filters: Vec<ListFieldFilter>,
     /// Inclusive bounds on `first_alert_at`, in microseconds.
     pub start_time: Option<i64>,
     pub end_time: Option<i64>,
@@ -629,6 +641,19 @@ pub struct ListPageQuery {
     /// Rows skipped after the cursor, for API clients that still page by offset.
     pub offset: u64,
     pub limit: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct ListFieldFilter {
+    pub field_id: String,
+    pub values: ListFieldValues,
+}
+
+#[derive(Clone, Debug)]
+pub enum ListFieldValues {
+    Text(Vec<String>),
+    MultiSelect(Vec<String>),
+    Number(Vec<f64>),
 }
 
 /// The fields of a list row that the caller's own filters read.
@@ -923,6 +948,7 @@ fn new_incident(
         suggested_cause: sea_orm::NotSet,
         cause_source: sea_orm::NotSet,
         activity_n: Set(0),
+        incident_type_id: Set(None),
     }
 }
 
@@ -2087,11 +2113,16 @@ pub async fn update_status_by_with(
             .await;
         return Ok(reopened.row);
     }
-    Ok(
-        write_status_with(conn, org_id, id, status, resolved_by, None)
-            .await?
-            .row,
+    Ok(write_status_with(
+        conn,
+        org_id,
+        id,
+        status,
+        resolved_by,
+        ResolutionEdit::default(),
     )
+    .await?
+    .row)
 }
 
 pub async fn update_resolution_with(
@@ -2115,7 +2146,27 @@ pub async fn update_resolution_with_event(
     actor: &str,
     details: &ResolutionDetails,
 ) -> Result<Edited, errors::Error> {
-    write_status_with(conn, org_id, id, "resolved", Some(actor), Some(details)).await
+    resolve_with_edit(
+        conn,
+        org_id,
+        id,
+        actor,
+        ResolutionEdit {
+            details: Some(details),
+            fields: None,
+        },
+    )
+    .await
+}
+
+pub async fn resolve_with_edit(
+    conn: &DatabaseConnection,
+    org_id: &str,
+    id: &str,
+    actor: &str,
+    edit: ResolutionEdit<'_>,
+) -> Result<Edited, errors::Error> {
+    write_status_with(conn, org_id, id, "resolved", Some(actor), edit).await
 }
 
 pub async fn reopen_by(
@@ -4394,6 +4445,8 @@ fn list_columns(
         .column(alert_incidents::Column::ImpactSource)
         .column(alert_incidents::Column::CauseLine)
         .column(alert_incidents::Column::MergedIntoId)
+        .column(alert_incidents::Column::IncidentTypeId)
+        .column(alert_incidents::Column::ActivityN)
         // Not null, so the row cannot decode without it.
         .column(alert_incidents::Column::ReopenCount)
 }
@@ -4661,7 +4714,93 @@ fn list_stored_filters(
             .into_query();
         select = select.filter(Column::Id.in_subquery(matching));
     }
+    apply_custom_field_filters(select, query, org_id)
+}
+
+fn apply_custom_field_filters(
+    mut select: sea_orm::Select<alert_incidents::Entity>,
+    query: &ListPageQuery,
+    org_id: &str,
+) -> sea_orm::Select<alert_incidents::Entity> {
+    if !query.type_ids.is_empty() {
+        let explicit: Vec<_> = query
+            .type_ids
+            .iter()
+            .map(String::as_str)
+            .filter(|id| *id != "default")
+            .collect();
+        let includes_default = query.type_ids.iter().any(|id| id == "default");
+        let column = alert_incidents::Column::IncidentTypeId;
+        select = select.filter(
+            Condition::any()
+                .add_option((!explicit.is_empty()).then(|| column.is_in(explicit)))
+                .add_option(includes_default.then(|| column.is_null())),
+        );
+    }
+    for filter in &query.field_filters {
+        select = select.filter(list_field_matches(org_id, filter));
+    }
     select
+}
+
+fn list_field_matches(org_id: &str, filter: &ListFieldFilter) -> SimpleExpr {
+    use incident_field_values::Column;
+
+    let values = match &filter.values {
+        ListFieldValues::Text(values) => Column::ValueText.is_in(values.iter()).into_condition(),
+        ListFieldValues::Number(values) => Column::ValueNum
+            .is_in(values.iter().copied())
+            .into_condition(),
+        ListFieldValues::MultiSelect(values) => {
+            values.iter().fold(Condition::any(), |any, value| {
+                any.add(list_multi_select_matches(value))
+            })
+        }
+    };
+    let matching = Query::select()
+        .column(Column::IncidentId)
+        .from(incident_field_values::Entity)
+        .and_where(Column::OrgId.eq(org_id))
+        .and_where(Column::FieldId.eq(filter.field_id.as_str()))
+        .and_where(
+            Expr::col((incident_field_values::Entity, Column::IncidentId))
+                .equals((alert_incidents::Entity, alert_incidents::Column::Id)),
+        )
+        .cond_where(values)
+        .to_owned();
+    Expr::exists(matching)
+}
+
+fn list_multi_select_matches(value: &str) -> Condition {
+    let column = Expr::col((
+        incident_field_values::Entity,
+        incident_field_values::Column::ValueText,
+    ));
+    let escaped = value
+        .replace('!', "!!")
+        .replace('%', "!%")
+        .replace('_', "!_");
+    let matching = [
+        format!("{escaped},%"),
+        format!("%,{escaped}"),
+        format!("%,{escaped},%"),
+    ]
+    .into_iter()
+    .fold(
+        Condition::any().add(column.clone().eq(value)),
+        |any, pattern| any.add(column.clone().like(LikeExpr::new(pattern).escape('!'))),
+    );
+    // SQLite LIKE folds ASCII case, but option IDs are case-sensitive.
+    let delimited = Expr::val(",")
+        .binary(BinOper::Custom("||"), column)
+        .binary(BinOper::Custom("||"), ",");
+    let without = Func::cust(Alias::new("replace"))
+        .arg(delimited.clone())
+        .arg(format!(",{value},"))
+        .arg("");
+    Condition::all()
+        .add(matching)
+        .add(Expr::expr(without).ne(delimited))
 }
 
 fn list_ai_outcome_condition(outcomes: &[ListAiOutcome]) -> Condition {
@@ -4972,7 +5111,7 @@ async fn write_status_with(
     id: &str,
     status: &str,
     resolved_by: Option<&str>,
-    resolution: Option<&ResolutionDetails>,
+    edit: ResolutionEdit<'_>,
 ) -> Result<Edited, errors::Error> {
     let txn = conn.begin().await?;
     let incident = get_locked(&txn, org_id, id)
@@ -4986,6 +5125,7 @@ async fn write_status_with(
         ArchivedIncident::check(&incident)?;
     }
 
+    let resolution = edit.details;
     let replaces_review = incident.cause_reviewed_at.is_some()
         && resolution
             .and_then(|details| details.resolution_cause)
@@ -4997,9 +5137,22 @@ async fn write_status_with(
     {
         return Err(Error::OtherError(ResolutionConflict.into()));
     }
+    let now = chrono::Utc::now().timestamp_micros();
+    if let Some(fields) = edit.fields {
+        super::incident_field_values::apply_resolve_fields(
+            &txn,
+            &incident,
+            fields,
+            resolved_by.unwrap_or(SYSTEM_RESOLVER),
+            now,
+        )
+        .await?;
+    }
     // Like `acknowledge()`, an ack only takes an open incident, so a replica cannot undo a resolve.
     if (status == "acknowledged" && incident.status != "open")
-        || (resolution.is_some() && incident.status == "resolved" && !correcting_closed)
+        || ((resolution.is_some() || edit.fields.is_some())
+            && incident.status == "resolved"
+            && !correcting_closed)
     {
         txn.commit().await?;
         return Ok(Edited {
@@ -5007,7 +5160,6 @@ async fn write_status_with(
             event: None,
         });
     }
-    let now = chrono::Utc::now().timestamp_micros();
     let closing = status == "resolved" && !correcting_closed;
     let stopped = if closing {
         resolve_recovery_in(&txn, &incident, now).await?
@@ -6285,6 +6437,84 @@ mod tests {
             assert_eq!(page, every, "the SQL page and the Rust pass disagree");
         }
         (page.rows.iter().map(|r| r.id.clone()).collect(), page)
+    }
+
+    #[tokio::test]
+    async fn custom_field_filters_match_delimited_options_and_typed_numbers() {
+        for db in
+            crate::table::migration::sqlite_and_postgres_for_test("custom_field_filters").await
+        {
+            let backend = db.get_database_backend();
+            for table in [
+                Schema::new(backend).create_table_from_entity(alert_incidents::Entity),
+                Schema::new(backend).create_table_from_entity(incident_field_values::Entity),
+            ] {
+                db.execute(backend.build(&table)).await.unwrap();
+            }
+
+            let mut matched = Vec::new();
+            for (offset, (choices, number, kind, keep)) in [
+                ("A%_!", Some(2.0), None, true),
+                ("A%_!,b", Some(2.0), None, true),
+                ("b,A%_!", Some(2.0), None, true),
+                ("b,A%_!,c", Some(2.0), None, true),
+                ("b,a%_!,c", Some(2.0), None, false),
+                ("b,Axy!,c", Some(2.0), None, false),
+                ("b,xA%_!,c", Some(2.0), None, false),
+                ("b,A%_!x,c", Some(2.0), None, false),
+                ("A%_!", None, None, false),
+                ("A%_!", Some(2.0), Some("other"), false),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let id = listed(&db, "P2", "open", 100 + offset as i64, |row| {
+                    row.incident_type_id = Set(kind.map(str::to_owned));
+                })
+                .await;
+                for (field, text, num) in [
+                    ("choices", Some(choices), None),
+                    ("weight", number.is_none().then_some("2.0"), number),
+                ] {
+                    incident_field_values::ActiveModel {
+                        org_id: Set("acme".into()),
+                        incident_id: Set(id.clone()),
+                        field_id: Set(field.into()),
+                        value_text: Set(text.map(str::to_owned)),
+                        value_num: Set(num),
+                        updated_by: Set("user".into()),
+                        updated_at: Set(100),
+                    }
+                    .insert(&db)
+                    .await
+                    .unwrap();
+                }
+                if keep {
+                    matched.push(id);
+                }
+            }
+            matched.reverse();
+
+            let query = ListPageQuery {
+                type_ids: vec!["default".into()],
+                field_filters: vec![
+                    ListFieldFilter {
+                        field_id: "choices".into(),
+                        values: ListFieldValues::MultiSelect(vec!["A%_!".into()]),
+                    },
+                    ListFieldFilter {
+                        field_id: "weight".into(),
+                        values: ListFieldValues::Number(vec![2.0]),
+                    },
+                ],
+                limit: 20,
+                ..Default::default()
+            };
+            let (rows, page) = page_of(&db, &query, None).await;
+            assert_eq!(rows, matched);
+            assert_eq!(page.total, 4);
+            assert_eq!(page.counts_by_severity, [0, 4, 0, 0]);
+        }
     }
 
     #[tokio::test]

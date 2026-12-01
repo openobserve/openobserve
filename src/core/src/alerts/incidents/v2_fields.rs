@@ -33,6 +33,7 @@ use infra::table::{
     entity::alert_incidents::Model,
 };
 
+pub use super::custom_fields::missing_for_resolve;
 use super::{IncidentSend, model_to_incident};
 
 const ASSIGNEE_CHANGED_EVENT: &str = "assignee_changed";
