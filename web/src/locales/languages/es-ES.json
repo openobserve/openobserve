@@ -29063,6 +29063,7 @@
     "channel_sms": "SMS",
     "channel_voice": "Llamada de voz",
     "channel_webhook": "Chat / webhook",
+    "channel_unknown": "Unknown channel",
     "ownership": "Propiedad",
     "ownershipHint": "Este equipo recibe avisos por cualquier cosa que coincida con estas rutas de identidad. La regla de coincidencia más específica es la que prevalece, así que una regla de namespace tiene prioridad sobre una de clúster.",
     "editOwnershipRule": "Editar regla",

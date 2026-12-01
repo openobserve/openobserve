@@ -358,6 +358,7 @@ const CHANNEL_ICON: Record<Channel, IconName> = {
   sms: "smartphone",
   voice: "call",
   webhook: "webhook",
+  unknown: "help-outline",
 };
 
 /** One alert's pages to the reader, newest first. */

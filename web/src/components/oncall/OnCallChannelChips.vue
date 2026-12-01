@@ -100,6 +100,7 @@ const CHANNEL_ICON: Record<Channel, IconName> = {
   sms: "chat",
   voice: "smartphone",
   webhook: "webhook",
+  unknown: "help-outline",
 };
 
 function channelLabel(channel: Channel): I18nText {

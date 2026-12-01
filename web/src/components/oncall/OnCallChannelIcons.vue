@@ -53,6 +53,7 @@ const CHANNEL_ICON: Record<Channel, IconName> = {
   sms: "chat",
   voice: "smartphone",
   webhook: "webhook",
+  unknown: "help-outline",
 };
 
 const ordered = computed(() => ORDER.filter((channel) => props.channels.includes(channel)));
