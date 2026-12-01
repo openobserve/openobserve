@@ -1143,6 +1143,7 @@ fn record_usage_internal(
         hour: now.hour(),
         event_time_hour: event_time_hour.clone(),
         org_id: org_id.to_string(),
+        org_name: None,
         request_body: serde_json::to_string(&AiUsageRequestBody {
             feature: feature.feature_key(),
             session_id: ctx.session_id.as_deref(),

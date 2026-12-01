@@ -2985,6 +2985,7 @@ mod tests {
     fn usage_row(org: &str, event: UsageEvent, size: f64) -> UsageData {
         UsageData {
             org_id: org.to_string(),
+            org_name: None,
             event,
             size,
             ..UsageData::init_for_reflection()

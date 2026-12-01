@@ -40,6 +40,8 @@ pub(super) async fn ingest_usages(mut curr_usages: Vec<UsageData>) {
         log::info!("[SELF-REPORTING] Returning as no usages reported ");
         return;
     }
+    #[cfg(feature = "enterprise")]
+    let org_names = lookup_org_names(curr_usages.iter().map(|u| u.org_id.as_str())).await;
     let mut groups: HashMap<GroupKey, AggregatedData> = HashMap::new();
     let mut search_events = vec![];
     for usage_data in curr_usages.iter_mut() {
@@ -64,8 +66,15 @@ pub(super) async fn ingest_usages(mut curr_usages: Vec<UsageData>) {
                 )
             };
         }
+        #[cfg(feature = "enterprise")]
+        if let Some(name) = org_names.get(&usage_data.org_id) {
+            usage_data.org_name = Some(name.clone());
+        }
         #[cfg(not(feature = "enterprise"))]
-        usage_data.org_id.clear();
+        {
+            usage_data.org_id.clear();
+            usage_data.org_name = None;
+        }
         if usage_data.event == UsageEvent::Search {
             search_events.push(usage_data.clone());
             continue;
@@ -356,10 +365,12 @@ pub async fn ingest_data_retention_usages(data_retention_usages: Vec<DataRetenti
         return;
     }
 
-    let report_data = data_retention_usages
-        .iter()
-        .map(|usage| json::to_value(usage).unwrap())
-        .collect::<Vec<_>>();
+    let org_names = lookup_org_names(data_retention_usages.iter().map(|u| u.org_id.as_str())).await;
+    let mut report_data = Vec::with_capacity(data_retention_usages.len());
+    for mut usage in data_retention_usages {
+        usage.org_name = org_names.get(&usage.org_id).cloned();
+        report_data.push(json::to_value(usage).unwrap());
+    }
 
     let data_retention_stream =
         StreamParams::new(META_ORG_ID, DATA_RETENTION_USAGE_STREAM, StreamType::Logs);
@@ -439,6 +450,22 @@ fn finish_aggregated(data: AggregatedData) -> UsageData {
     usage_data
 }
 
+/// Orgs whose lookup fails are absent from the map, so their rows carry no `org_name`.
+#[cfg(feature = "enterprise")]
+async fn lookup_org_names(org_ids: impl Iterator<Item = &str>) -> HashMap<String, String> {
+    let unique: hashbrown::HashSet<&str> = org_ids.filter(|id| !id.is_empty()).collect();
+    let mut names = HashMap::with_capacity(unique.len());
+    for org_id in unique {
+        match crate::db::organization::get_org(org_id).await {
+            Ok(org) => {
+                names.insert(org_id.to_string(), org.name);
+            }
+            Err(e) => log::warn!("[SELF-REPORTING] org name lookup failed for {org_id}: {e}"),
+        }
+    }
+    names
+}
+
 #[cfg(test)]
 mod tests {
     use config::meta::{search::SearchEventContext, stream::StreamType};
@@ -504,6 +531,7 @@ mod tests {
             hour: 0,
             event_time_hour: "2022010100".to_string(),
             org_id: org_id.to_string(),
+            org_name: None,
             request_body: "test_request".to_string(),
             size,
             unit: "MB".to_string(),
@@ -910,6 +938,34 @@ mod tests {
         assert_eq!(deserialized.org_id, usage.org_id);
         assert_eq!(deserialized.stream_name, usage.stream_name);
         assert_eq!(deserialized.event, usage.event);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_lookup_org_names_dedups_and_skips_empty_ids() {
+        use crate::common::{infra::config::ORGANIZATIONS, meta::organization::Organization};
+
+        for (id, name) in [("usage_name_org_a", "Org A"), ("usage_name_org_b", "Org B")] {
+            ORGANIZATIONS.write().await.insert(
+                id.to_string(),
+                Organization {
+                    identifier: id.to_string(),
+                    name: name.to_string(),
+                    org_type: "default".to_string(),
+                    service_account: None,
+                },
+            );
+        }
+        let ids = [
+            "usage_name_org_a",
+            "",
+            "usage_name_org_a",
+            "usage_name_org_b",
+        ];
+        let names = lookup_org_names(ids.into_iter()).await;
+        assert_eq!(names.len(), 2);
+        assert_eq!(names["usage_name_org_a"], "Org A");
+        assert_eq!(names["usage_name_org_b"], "Org B");
     }
 
     #[test]
