@@ -399,7 +399,12 @@ async fn plan_with<C: ConnectionTrait>(
     for row in &policies {
         check_pin(snapshot, row)?;
     }
-    let vars = var_bindings(conn, snapshot).await?;
+    let checked: BTreeMap<&str, &str> = policies
+        .iter()
+        .chain(&dependencies)
+        .map(|row| (row.id.as_str(), row.policy_rev.as_str()))
+        .collect();
+    let vars = var_bindings(conn, snapshot, &checked).await?;
     Ok(Plan {
         refs,
         policies: policies.into_iter().cloned().collect(),
@@ -722,6 +727,7 @@ fn check_pin(snapshot: &Snapshot, row: &policy::Model) -> Result<(), SecretError
 async fn var_bindings<C: ConnectionTrait>(
     conn: &C,
     snapshot: &Snapshot,
+    checked: &BTreeMap<&str, &str>,
 ) -> Result<Option<BTreeMap<String, VarBinding>>, SecretErrorCode> {
     if snapshot.consumer_type == ConsumerType::SyntheticsCheck {
         return Ok(None);
@@ -769,7 +775,10 @@ async fn var_bindings<C: ConnectionTrait>(
             .get(row.id.as_str())
             .ok_or(SecretErrorCode::SecretUnbound)?
             .to_string();
-        check_allowlist(conn, snapshot, &row).await?;
+        // Already rechecked as a dependency at this policy_rev in this resolve.
+        if checked.get(row.id.as_str()) != Some(&row.policy_rev.as_str()) {
+            check_allowlist(conn, snapshot, &row).await?;
+        }
         bindings.insert(
             name,
             VarBinding {
