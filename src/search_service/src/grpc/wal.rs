@@ -67,7 +67,6 @@ pub async fn search_parquet(
     search_partition_keys: &[(String, String)],
     sort_order: FileSortOrder,
     index_condition: Option<IndexCondition>,
-    fst_fields: Vec<String>,
     memtable_ids: HashSet<u64>,
 ) -> super::SearchTable {
     let (mut tables, mut scan_stats, ids) = search_parquet_files(
@@ -76,7 +75,6 @@ pub async fn search_parquet(
         search_partition_keys,
         sort_order,
         index_condition.clone(),
-        fst_fields.clone(),
         &memtable_ids,
     )
     .await?;
@@ -89,7 +87,6 @@ pub async fn search_parquet(
         search_partition_keys,
         sort_order,
         index_condition,
-        fst_fields,
         &memtable_ids,
     )
     .await?;
@@ -107,7 +104,6 @@ async fn search_parquet_files(
     search_partition_keys: &[(String, String)],
     sort_order: FileSortOrder,
     index_condition: Option<IndexCondition>,
-    fst_fields: Vec<String>,
     memtable_ids: &HashSet<u64>,
 ) -> super::SearchTable {
     let load_start = std::time::Instant::now();
@@ -245,7 +241,6 @@ async fn search_parquet_files(
         // WAL files are deleted within minutes; caching their stats only churns the global cache.
         None,
         index_condition,
-        fst_fields,
     )
     .await?;
 
@@ -280,7 +275,6 @@ pub async fn search_memtable(
     search_partition_keys: &[(String, String)],
     sort_order: FileSortOrder,
     index_condition: Option<IndexCondition>,
-    fst_fields: Vec<String>,
 ) -> super::SearchTable {
     let load_start = std::time::Instant::now();
     let mut scan_stats = ScanStats::new();
@@ -388,7 +382,6 @@ pub async fn search_memtable(
         batch_groups,
         sort_order,
         index_condition,
-        fst_fields,
         "mem",
     )
     .await?;
@@ -420,7 +413,6 @@ async fn search_pack_segments(
     search_partition_keys: &[(String, String)],
     sort_order: FileSortOrder,
     index_condition: Option<IndexCondition>,
-    fst_fields: Vec<String>,
     memtable_ids: &HashSet<u64>,
 ) -> Result<(Vec<Arc<dyn TableProvider>>, ScanStats), Error> {
     let load_start = std::time::Instant::now();
@@ -470,7 +462,6 @@ async fn search_pack_segments(
         batch_groups,
         sort_order,
         index_condition,
-        fst_fields,
         "pack",
     )
     .await?;
@@ -511,7 +502,6 @@ async fn create_tables_from_batch_groups(
     batch_groups: HashMap<Arc<Schema>, Vec<RecordBatch>>,
     sort_order: FileSortOrder,
     index_condition: Option<IndexCondition>,
-    fst_fields: Vec<String>,
     source: &str,
 ) -> Result<Vec<Arc<dyn TableProvider>>, Error> {
     // construct latest schema map
@@ -600,7 +590,6 @@ async fn create_tables_from_batch_groups(
             diff_fields,
             sort_order,
             index_condition.clone(),
-            fst_fields.clone(),
             query.time_range,
         ) {
             Ok(table) => Arc::new(table),

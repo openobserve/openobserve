@@ -35,13 +35,22 @@ use tantivy::{
 #[derive(Default, Clone, Hash, Eq, PartialEq)]
 pub struct IndexCondition {
     pub conditions: Vec<Condition>,
+    /// The stream's full text search fields, which `match_all` searches when
+    /// DataFusion evaluates the condition.
+    pub fts_fields: Vec<String>,
 }
 
 impl IndexCondition {
     pub fn new() -> Self {
         IndexCondition {
             conditions: Vec::new(),
+            fts_fields: Vec::new(),
         }
+    }
+
+    pub fn with_fts_fields(mut self, fts_fields: Vec<String>) -> Self {
+        self.fts_fields = fts_fields;
+        self
     }
 
     pub fn is_empty(&self) -> bool {
@@ -108,17 +117,17 @@ impl IndexCondition {
     }
 
     // get the fields use for search in datafusion(for add filter back logical)
-    pub fn get_schema_fields(&self, fst_fields: &[String]) -> HashSet<String> {
+    pub fn get_schema_fields(&self) -> HashSet<String> {
         self.conditions
             .iter()
             .fold(HashSet::new(), |mut acc, condition| {
-                acc.extend(condition.get_schema_fields(fst_fields));
+                acc.extend(condition.get_schema_fields(&self.fts_fields));
                 acc
             })
     }
 
-    pub fn get_schema_projection(&self, schema: SchemaRef, fst_fields: &[String]) -> Vec<usize> {
-        let fields = self.get_schema_fields(fst_fields);
+    pub fn get_schema_projection(&self, schema: SchemaRef) -> Vec<usize> {
+        let fields = self.get_schema_fields();
         let mut projection = Vec::with_capacity(fields.len());
         for field in fields.iter() {
             if let Ok(index) = schema.index_of(field) {
@@ -140,14 +149,13 @@ impl IndexCondition {
     pub fn to_physical_expr(
         &self,
         schema: &arrow_schema::Schema,
-        fst_fields: &[String],
     ) -> Result<Arc<dyn PhysicalExpr>, anyhow::Error> {
         Ok(conjunction(
             self.conditions
                 .iter()
                 // the plan's own filter still evaluates a LIKE
                 .filter(|condition| !matches!(condition, Condition::Like { .. }))
-                .map(|condition| condition.to_physical_expr(schema, fst_fields))
+                .map(|condition| condition.to_physical_expr(schema, &self.fts_fields))
                 .collect::<Result<Vec<_>, _>>()?,
         ))
     }
@@ -285,9 +293,12 @@ mod tests {
         };
         let equal = Condition::Equal("service".to_string(), "a".to_string());
         let physical_expr = |conditions: Vec<Condition>| {
-            IndexCondition { conditions }
-                .to_physical_expr(&schema, &[])
-                .unwrap()
+            IndexCondition {
+                conditions,
+                ..Default::default()
+            }
+            .to_physical_expr(&schema)
+            .unwrap()
         };
 
         assert_eq!(

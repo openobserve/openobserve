@@ -152,7 +152,10 @@ pub(super) fn apply_index_rules(
     }
 
     let index = IndexPlan {
-        condition: index_condition_ref.lock().take(),
+        condition: index_condition_ref
+            .lock()
+            .take()
+            .map(|condition| condition.with_fts_fields(settings.fts_fields.clone())),
         mode: index_optimizer_rule_ref.lock().take(),
     };
     Ok((plan, index))
@@ -250,6 +253,7 @@ mod tests {
                     "kubernetes_namespace_name".to_string(),
                     "ziox".to_string(),
                 )],
+                ..Default::default()
             })
         );
         assert!(matches!(
@@ -348,6 +352,7 @@ mod tests {
                     field: "message".to_string(),
                     value: "timeout".to_string(),
                 }],
+                fts_fields: vec!["message".to_string()],
             })
         );
         assert!(index.use_inverted_index());
@@ -407,6 +412,8 @@ mod tests {
             index.condition,
             Some(IndexCondition {
                 conditions: vec![Condition::Equal("service".to_string(), "auth".to_string(),)],
+                // filter back evaluates match_all over every FTS field, even one added late
+                fts_fields: vec!["message".to_string()],
             })
         );
         assert!(plan_text(&plan).contains("LIKE %timeout%"));

@@ -55,7 +55,6 @@ pub async fn search(
     sort_order: FileSortOrder,
     file_stat_cache: Option<Arc<FileStatisticsCache>>,
     mut index_condition: Option<IndexCondition>,
-    mut fst_fields: Vec<String>,
     bloom_indexed_fields: Vec<String>,
     idx_optimize_rule: Option<IndexOptimizeMode>,
 ) -> super::SearchTable {
@@ -148,7 +147,6 @@ pub async fn search(
     // set index_condition to None, means we do not need to add filter back
     if !is_add_filter_back {
         index_condition = None;
-        fst_fields = vec![];
     }
 
     let cfg = get_config();
@@ -271,7 +269,6 @@ pub async fn search(
         sort_order,
         file_stat_cache,
         index_condition,
-        fst_fields,
     )
     .await?;
 

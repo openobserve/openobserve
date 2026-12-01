@@ -380,7 +380,7 @@ impl Condition {
     }
 
     // get the fields use for search in datafusion(for add filter back logical)
-    pub fn get_schema_fields(&self, fst_fields: &[String]) -> HashSet<String> {
+    pub fn get_schema_fields(&self, fts_fields: &[String]) -> HashSet<String> {
         let mut fields = HashSet::new();
         match self {
             Condition::Equal(field, _)
@@ -391,14 +391,14 @@ impl Condition {
                 fields.insert(field.clone());
             }
             Condition::MatchAll(_) | Condition::FuzzyMatchAll(..) => {
-                fields.extend(fst_fields.iter().cloned());
+                fields.extend(fts_fields.iter().cloned());
             }
             Condition::All() => {}
             Condition::Or(items) | Condition::And(items) => {
-                fields.extend(items.iter().flat_map(|c| c.get_schema_fields(fst_fields)));
+                fields.extend(items.iter().flat_map(|c| c.get_schema_fields(fts_fields)));
             }
             Condition::Not(condition) => {
-                fields.extend(condition.get_schema_fields(fst_fields));
+                fields.extend(condition.get_schema_fields(fts_fields));
             }
         }
         fields
@@ -407,7 +407,7 @@ impl Condition {
     pub fn to_physical_expr(
         &self,
         schema: &arrow_schema::Schema,
-        fst_fields: &[String],
+        fts_fields: &[String],
     ) -> Result<Arc<dyn PhysicalExpr>, anyhow::Error> {
         let cfg = get_config();
         match self {
@@ -453,8 +453,8 @@ impl Condition {
                     Arc::new(Literal::new(ScalarValue::Utf8(Some(pattern.clone()))))
                 };
                 let mut expr_list: Vec<Arc<dyn PhysicalExpr>> =
-                    Vec::with_capacity(fst_fields.len());
-                for field in fst_fields.iter() {
+                    Vec::with_capacity(fts_fields.len());
+                for field in fts_fields.iter() {
                     let term = if !cfg.common.utf8_view_enabled
                         && let Some((_idx, schema_field)) = schema.column_with_name(field)
                         && schema_field.data_type() == &DataType::LargeUtf8
@@ -481,8 +481,8 @@ impl Condition {
                 };
                 let distance = Arc::new(Literal::new(ScalarValue::Int64(Some(*distance as i64))));
                 let mut expr_list: Vec<Arc<dyn PhysicalExpr>> =
-                    Vec::with_capacity(fst_fields.len());
-                for field in fst_fields.iter() {
+                    Vec::with_capacity(fts_fields.len());
+                for field in fts_fields.iter() {
                     let term = if !cfg.common.utf8_view_enabled
                         && let Some((_idx, schema_field)) = schema.column_with_name(field)
                         && schema_field.data_type() == &DataType::LargeUtf8
@@ -519,19 +519,19 @@ impl Condition {
             Condition::Or(items) => {
                 let exprs = items
                     .iter()
-                    .map(|c| c.to_physical_expr(schema, fst_fields))
+                    .map(|c| c.to_physical_expr(schema, fts_fields))
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(disjunction(exprs))
             }
             Condition::And(items) => {
                 let exprs = items
                     .iter()
-                    .map(|c| c.to_physical_expr(schema, fst_fields))
+                    .map(|c| c.to_physical_expr(schema, fts_fields))
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(conjunction(exprs))
             }
             Condition::Not(condition) => {
-                let expr = condition.to_physical_expr(schema, fst_fields)?;
+                let expr = condition.to_physical_expr(schema, fts_fields)?;
                 Ok(Arc::new(NotExpr::new(expr)))
             }
         }
@@ -998,6 +998,7 @@ mod tests {
                 condition,
                 Condition::Equal("service".to_string(), "billing".to_string()),
             ],
+            ..Default::default()
         };
         let (_, has_skipped) = index_condition
             .to_tantivy_query("trace", index.schema(), None)

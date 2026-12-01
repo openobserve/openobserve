@@ -121,6 +121,7 @@ impl PhysicalOptimizerRule for IndexRule {
         if self.index_condition.lock().is_none() && rewriter.can_optimize {
             *self.index_condition.lock() = Some(IndexCondition {
                 conditions: vec![Condition::All()],
+                ..Default::default()
             });
         }
 
@@ -822,6 +823,7 @@ mod tests {
                         "name".to_string(),
                         "openobserve".to_string(),
                     )],
+                    ..Default::default()
                 }),
             ),
             (
@@ -832,6 +834,7 @@ mod tests {
                         Condition::Equal("name".to_string(), "openobserve".to_string()),
                         Condition::MatchAll("error".to_string()),
                     ])],
+                    ..Default::default()
                 }),
             ),
             (
@@ -898,6 +901,7 @@ mod tests {
                         "name".to_string(),
                         "openobserve".to_string(),
                     )],
+                    ..Default::default()
                 }),
             ),
             (
@@ -908,6 +912,7 @@ mod tests {
                         Condition::Equal("name".to_string(), "openobserve".to_string()),
                         Condition::MatchAll("error".to_string()),
                     ])],
+                    ..Default::default()
                 }),
             ),
             (
@@ -920,6 +925,7 @@ mod tests {
                 false,
                 Some(IndexCondition {
                     conditions: vec![Condition::MatchAll("response node".to_string())],
+                    ..Default::default()
                 }),
             ),
         ];
@@ -978,6 +984,7 @@ mod tests {
                 true,
                 Some(IndexCondition {
                     conditions: vec![Condition::All()],
+                    ..Default::default()
                 }),
             ),
             // SELECT count(*) with no filter but optimizer disabled
@@ -1005,6 +1012,7 @@ mod tests {
             if index_condition.lock().is_none() && rewriter.can_optimize {
                 *index_condition.lock() = Some(IndexCondition {
                     conditions: vec![Condition::All()],
+                    ..Default::default()
                 });
             }
 
