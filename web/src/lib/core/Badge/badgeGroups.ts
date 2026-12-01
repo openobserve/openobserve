@@ -643,6 +643,47 @@ export const BADGE_GROUPS = {
   },
 
   // AutoResolve run and step states; both groups share the `autoresolve.state` wording.
+  incidentAutoResolveVerdict: {
+    mode: "icon",
+    shape: "rounded",
+    values: {
+      checking: {
+        variant: "blue-soft",
+        icon: "sync",
+        labelKey: "alerts.incidents.v2.autoresolve.verdict.checking",
+      },
+      verified: {
+        variant: "blue-soft",
+        icon: "check",
+        labelKey: "alerts.incidents.v2.autoresolve.verdict.verified",
+      },
+      held: {
+        variant: "success-soft",
+        icon: "check-circle-outline",
+        labelKey: "alerts.incidents.v2.autoresolve.verdict.held",
+      },
+      relapsed: {
+        variant: "warning-soft",
+        icon: "replay",
+        labelKey: "alerts.incidents.v2.autoresolve.verdict.relapsed",
+      },
+      worse: {
+        variant: "error-soft",
+        icon: "warning",
+        labelKey: "alerts.incidents.v2.autoresolve.verdict.worse",
+      },
+      nosignal: {
+        variant: "warning-soft",
+        labelKey: "alerts.incidents.v2.autoresolve.verdict.no_signal",
+      },
+      unverified: {
+        variant: "warning-soft",
+        labelKey: "alerts.incidents.v2.autoresolve.verdict.unverified",
+      },
+    },
+    fallback: { variant: "default-soft" },
+  },
+
   autoresolveRunState: {
     mode: "dot",
     shape: "pill",

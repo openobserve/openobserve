@@ -583,7 +583,9 @@ const dataIncomplete = computed(
   () => status.value?.message.key === "alerts.incidents.v2.respond.status.noData",
 );
 const verified = computed(
-  () => status.value?.message.key === "alerts.incidents.v2.respond.status.verified",
+  () =>
+    status.value?.message.key === "alerts.incidents.v2.respond.status.verified" ||
+    status.value?.message.key === "alerts.incidents.v2.respond.status.autoResolveHeld",
 );
 const urgentStatus = computed(() => {
   const notice = status.value;

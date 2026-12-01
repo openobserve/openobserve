@@ -1,5 +1,6 @@
 <template>
   <div data-test="incident-next-action" class="text-compact max-h-82.5 overflow-y-auto">
+    <slot name="autoresolve" />
     <RespondCardState
       :loading="loading"
       :error="error"
@@ -7,7 +8,7 @@
       @retry="emit('retry')"
     >
       <p
-        v-if="!hasFact"
+        v-if="!hasFact && !$slots.autoresolve"
         class="text-text-heading font-semibold"
         :class="nextCheck || options.length ? 'mb-2' : ''"
       >

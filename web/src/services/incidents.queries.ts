@@ -53,6 +53,13 @@ export const incidentListQuery = (org: string, params: IncidentListParams) =>
     staleTime: LIVE_STALE_TIME,
   });
 
+export const incidentResolveDraftQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: incidentKeys.resolveDraft(org, id),
+    queryFn: async ({ signal }) => (await incidents.getResolveDraft(org, id, signal)).data,
+    retry: false,
+  });
+
 export const incidentQuery = (org: string, id: string, quiet = false) =>
   queryOptions({
     queryKey: incidentKeys.detail(org, id),

@@ -17,6 +17,14 @@ import { isAxiosError } from "axios";
 import http, { attemptTokenRefresh } from "./http";
 import store from "@/stores";
 import analytics from "./product_analytics";
+import type {
+  IncidentAutoResolveEvents,
+  IncidentCauseSource,
+  IncidentFixProvenance,
+  IncidentOmittedSignal,
+  IncidentResolveDraft,
+  RecoveryPromptReason,
+} from "@/ts/interfaces/incidentAutoResolve";
 import type { ResolutionCause } from "@/ts/interfaces/oncall";
 import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert";
 import type {
@@ -75,6 +83,7 @@ export interface Incident extends IncidentFieldView {
   declared_from?: "logs" | "panel" | "traces" | "metrics" | "page";
   impact_source?: "declared" | "slo" | "alert" | "traces_red";
   resolution_cause?: ResolutionCause;
+  cause_source?: IncidentCauseSource | null;
   customer_impact?: CustomerImpact;
   cause_line?: string;
   cause_reviewed_by?: string;
@@ -448,7 +457,7 @@ export interface IncidentRecoveryChecks {
   due_at: number | null;
 }
 
-export interface IncidentEventData {
+export interface IncidentEventData extends IncidentAutoResolveEvents {
   Acknowledged: { source?: "ui" | "api" | "slack" | "oncall" | "incident" };
   Archived: { user_id: string };
   Restored: { user_id: string };
@@ -464,7 +473,22 @@ export interface IncidentEventData {
     source_ref?: string;
     observed_ref?: string;
     watch_refused?: string;
+    provenance?: IncidentFixProvenance;
+    omitted_signals?: IncidentOmittedSignal[];
     actor: string;
+  };
+  RecoveryHeld: {
+    transition_id: string;
+    attempt_id?: string;
+    generation?: number;
+    prompt_reason?: RecoveryPromptReason;
+  };
+  RecoveryRelapsed: {
+    transition_id: string;
+    attempt_id?: string;
+    check_id: string;
+    generation?: number;
+    phase: "soak" | "held_watch" | "after_resolve";
   };
   SplitFrom: {
     from_incident_id: string;
@@ -622,6 +646,7 @@ export type RcaFeedbackRequest =
 export interface IncidentCauseRequest {
   cause_class: ResolutionCause;
   cause_text: string;
+  from_suggestion?: boolean;
 }
 
 export interface RcaRunFeedback {
@@ -1477,6 +1502,7 @@ export interface ResolveIncidentUpdate {
   impact_start_at?: number | null;
   impact_end_at?: number | null;
   resolution_cause?: ResolutionCause;
+  from_suggestion?: boolean;
   resolution_note?: string;
   customer_impact?: CustomerImpact;
 }
@@ -2137,6 +2163,12 @@ const incidents = {
         if (response.data.created) analytics.track("incident_declared");
         return response;
       }),
+
+  getResolveDraft: (org: string, id: string, signal?: AbortSignal) =>
+    http().get<IncidentResolveDraft>(`${incidentPath(org, id)}/resolve_draft`, {
+      skipAccessToast: true,
+      signal,
+    }),
 
   getRecoveryChecks: (org: string, id: string, etag?: string, signal?: AbortSignal) =>
     http().get<IncidentRecoveryChecks>(`${incidentPath(org, id)}/recovery_checks`, {

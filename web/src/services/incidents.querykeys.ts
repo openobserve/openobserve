@@ -36,6 +36,8 @@ export const incidentKeys = {
   brief: (org: string, id: string) => orgKey(org, "incidents", "brief", id),
   links: (org: string, id: string) => orgKey(org, "incidents", "links", id),
   contexts: (org: string, id: string) => orgKey(org, "incidents", "contexts", id),
+  resolveDraft: (org: string, id: string) =>
+    [...incidentKeys.detail(org, id), "resolve-draft"] as const,
   recoveryChecks: (org: string, id: string) => orgKey(org, "incidents", "recovery-checks", id),
   fields: (org: string) => orgKey(org, "incidents", "fields"),
   types: (org: string) => orgKey(org, "incidents", "types"),
