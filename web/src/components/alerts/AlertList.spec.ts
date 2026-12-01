@@ -779,6 +779,37 @@ describe("AlertList - data fetching and columns", () => {
     expect(wrapper.vm.stateFilters).toEqual([]);
   });
 
+  it("filters the list by tag, ANDing multiple selected tags", async () => {
+    const wrapper: any = await mountAlertList();
+    await waitData(wrapper);
+
+    wrapper.vm.filteredResults = [
+      { enabled: true, name: "a", tags: ["prod", "payments"] },
+      { enabled: true, name: "b", tags: ["prod"] },
+      { enabled: true, name: "c", tags: ["payments"] },
+      { enabled: true, name: "d", tags: [] },
+    ];
+    await wrapper.vm.$nextTick();
+
+    // Every tag present in the loaded scope is offered, sorted.
+    expect(wrapper.vm.availableTags).toEqual(["payments", "prod"]);
+
+    // One tag narrows to alerts carrying it.
+    wrapper.vm.tagFilter = ["prod"];
+    await wrapper.vm.$nextTick();
+    expect(wrapper.vm.displayedAlerts.map((r: any) => r.name)).toEqual(["a", "b"]);
+
+    // Two tags AND: only the alert carrying both.
+    wrapper.vm.tagFilter = ["prod", "payments"];
+    await wrapper.vm.$nextTick();
+    expect(wrapper.vm.displayedAlerts.map((r: any) => r.name)).toEqual(["a"]);
+
+    // Clearing restores the full scope.
+    wrapper.vm.tagFilter = [];
+    await wrapper.vm.$nextTick();
+    expect(wrapper.vm.displayedAlerts.length).toBe(4);
+  });
+
   it("dynamicQueryModel binds to filterQuery by default and to searchQuery when across-folders toggled", async () => {
     const wrapper: any = await mountAlertList();
     await waitData(wrapper);
