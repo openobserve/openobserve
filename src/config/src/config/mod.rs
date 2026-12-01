@@ -197,7 +197,8 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 184: create ai_chat_user_versions, the per-user AI chat list version.
 // 185: fold paid_overage_attribution, ai_access_requests and ai_chat_imports into
 //      trial_quota_usage, ai_turn_marks and ai_chat_sessions, and drop them.
-pub const DB_SCHEMA_VERSION: u64 = 185;
+// 186: create ai_factory_jobs.
+pub const DB_SCHEMA_VERSION: u64 = 186;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables

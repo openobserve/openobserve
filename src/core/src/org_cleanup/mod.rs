@@ -1168,6 +1168,7 @@ async fn delete_org_offsets_and_caches(org_id: &str) -> Result<(), anyhow::Error
         format!("/compact/organization/{org_id}/"),
         format!("/service_graph/v4/offsets/{org_id}/"),
         format!("/db_monitoring/offsets/{org_id}/"),
+        format!("/ai_factory/offsets/{org_id}/"),
         format!(
             "{}/{org_id}/",
             crate::db::enrichment_table::ENRICHMENT_TABLE_SIZE_KEY
@@ -1260,6 +1261,9 @@ async fn delete_org_ai_assistant_resources(org_id: &str) -> Result<(), anyhow::E
     infra::table::ai_actions::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_actions: {e}"))?;
+    infra::table::ai_factory_jobs::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_factory_jobs: {e}"))?;
     infra::table::ai_grants::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_grants: {e}"))?;

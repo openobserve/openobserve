@@ -308,6 +308,7 @@ mod m20261227_000001_add_autoresolve_plan_history;
 mod m20261227_000001_status_page_domain_manager;
 mod m20261228_000001_add_autoresolve_run_incident;
 mod m20261229_000001_add_source_stream_to_llm_annotation_queue_items;
+mod m20261229_000001_create_ai_factory_jobs;
 mod m20261230_000001_create_org_secret_store;
 mod m20261230_000002_create_secret_store_jobs;
 mod m20261230_000003_add_secret_store_columns;
@@ -1077,6 +1078,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261230_000009_drop_pre_upgrade_secret_store_kv::Migration),
             Box::new(m20261230_000010_create_ai_chat_user_versions::Migration),
             Box::new(m20261231_000001_fold_ai_assistant_tables::Migration),
+            Box::new(m20261229_000001_create_ai_factory_jobs::Migration),
         ]
     }
 }
@@ -1248,6 +1250,7 @@ mod tests {
         (183, "m20261230_000009_drop_pre_upgrade_secret_store_kv"),
         (184, "m20261230_000010_create_ai_chat_user_versions"),
         (185, "m20261231_000001_fold_ai_assistant_tables"),
+        (186, "m20261229_000001_create_ai_factory_jobs"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail

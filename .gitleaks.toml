@@ -15,7 +15,12 @@ description = "Translation-state content hash that matches generic-api-key"
 condition = "AND"
 regexTarget = "line"
 paths = ['''^scripts/translations/\.translation_state\.json$''']
-regexes = ['''"needsAccess":\s*"480ac91fdb59c436"''']
+regexes = [
+  '''"needsAccess":\s*"480ac91fdb59c436"''',
+  '''"trainingTokens":\s*"05fa018d3b26f4e8"''',
+  '''"credentialPlaceholder":\s*"cd3927180cda59b6"''',
+  '''"accessKey":\s*"8663b0d42ef0c511"''',
+]
 
 [[allowlists]]
 description = "Fixed test UUID in an old chat.rs test that matches generic-api-key"

@@ -70,6 +70,7 @@ pub const COVERAGE: &[Coverage] = &[
         "slack_link_requests",
         "installation-scoped requests expire independently of organizations",
     ),
+    table("ai_factory_jobs", DB),
     table("ai_actions", DB),
     table("ai_chat_feedback", DB),
     table("ai_approvals", DB),
@@ -306,6 +307,7 @@ pub const COVERAGE: &[Coverage] = &[
     covered(Kind::KvPrefix, "/compact/downsampling/{org}/", DB),
     covered(Kind::KvPrefix, "/compact/files/{org}/", DB),
     covered(Kind::KvPrefix, "/compact/organization/{org}/", DB),
+    covered(Kind::KvPrefix, "/ai_factory/offsets/{org}/", DB),
     covered(Kind::KvPrefix, "/db_monitoring/offsets/{org}/", DB),
     covered(
         Kind::KvPrefix,

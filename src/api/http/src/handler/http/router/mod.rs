@@ -48,11 +48,11 @@ use openobserve_api_management::request::profiling;
 #[cfg(any(feature = "enterprise", test))]
 use openobserve_api_management::request::{OutboundAudit, url_origin_or_redacted};
 use openobserve_api_management::request::{
-    alerts, announcements, authz, dashboards, db_monitoring, downtimes, folders, gen_ai_health,
-    ingest_rejections, kv, metrics_usage, model_pricing, organization, public_dashboards,
-    query_history, resources, rum_analytics, sample_data, secrets, security, service_accounts,
-    service_identity, service_streams, service_versions, short_url, slack, slos, sourcemaps,
-    starter_packs, status, status_pages, stream, synthetics, users,
+    ai_factory, alerts, announcements, authz, dashboards, db_monitoring, downtimes, folders,
+    gen_ai_health, ingest_rejections, kv, metrics_usage, model_pricing, organization,
+    public_dashboards, query_history, resources, rum_analytics, sample_data, secrets, security,
+    service_accounts, service_identity, service_streams, service_versions, short_url, slack, slos,
+    sourcemaps, starter_packs, status, status_pages, stream, synthetics, users,
 };
 #[cfg(feature = "cloud")]
 use openobserve_api_management::request::{cloud, organization::billing_group};
@@ -1780,16 +1780,23 @@ fn secrets_stream_suffix_routes() -> Router {
     with_secrets_stream_aliases(router, &SECRETS_STREAM_SUFFIXES)
 }
 
-#[rustfmt::skip]
-fn service_route_table() -> Router {
-    // Downtimes, Slack, search and service streams live in their own tables to keep this function under the line limit.
+/// The first route tables of `service_route_table`, in the order it mounted them.
+fn leading_route_tables() -> Router {
     let mut router = Router::new()
         .merge(downtime_routes())
         .merge(slack_routes())
         .merge(search_routes())
         .merge(secrets_stream_suffix_routes());
     router = public_dashboard_admin_routes(router);
+    router
+}
+
+#[rustfmt::skip]
+fn service_route_table() -> Router {
+    // Feature tables live in their own functions to keep this function under the line limit.
+    let mut router = Router::new().merge(leading_route_tables());
     router = router.merge(service_streams_routes());
+    router = router.merge(ai_factory_settings_routes());
     // Full UI configuration — authenticated counterpart of the unauthenticated
     // `/config` bootstrap in config_routes()
     router = router.route("/{org_id}/config", get(status::zo_config));
@@ -3062,6 +3069,17 @@ fn service_streams_routes() -> Router {
         .route("/{org_id}/service_streams/_reset", delete(service_streams::reset_services))
 }
 
+/// The AI Factory settings document and dashboard definitions; both builds mount them so OSS answers 403, not 404.
+#[rustfmt::skip]
+fn ai_factory_settings_routes() -> Router {
+    Router::new()
+        .route(
+            "/{org_id}/ai_factory/settings",
+            get(ai_factory::settings::get_ai_factory_settings).put(ai_factory::settings::put_ai_factory_settings),
+        )
+        .route("/{org_id}/ai_factory/dashboards/{name}", get(ai_factory::dashboards::get_ai_factory_dashboard))
+}
+
 /// Routes that read customer data through search; the licence gate answers 429 while search is blocked.
 #[rustfmt::skip]
 fn search_routes() -> Router {
@@ -3112,6 +3130,17 @@ fn search_routes_with(llm_eval: bool) -> Router {
             get(db_monitoring::handler::get_dbm_instance_metrics),
         )
         .route("/{org_id}/db_monitoring/badges", get(db_monitoring::handler::get_dbm_badges))
+        .route("/{org_id}/ai_factory/overview", get(ai_factory::handler::get_overview))
+        .route("/{org_id}/ai_factory/attribution", get(ai_factory::handler::get_attribution))
+        .route("/{org_id}/ai_factory/racks", get(ai_factory::handler::get_racks))
+        .route("/{org_id}/ai_factory/racks/{rack}", get(ai_factory::handler::get_rack))
+        .route("/{org_id}/ai_factory/hosts/{hostname}", get(ai_factory::handler::get_host))
+        .route("/{org_id}/ai_factory/gpus/{uuid}", get(ai_factory::handler::get_gpu))
+        .route("/{org_id}/ai_factory/workloads", get(ai_factory::handler::get_workloads))
+        .route("/{org_id}/ai_factory/workloads/{workload_id}", get(ai_factory::handler::get_workload))
+        .route("/{org_id}/ai_factory/tenants", get(ai_factory::handler::get_tenants))
+        .route("/{org_id}/ai_factory/tenants/{tenant_id}", get(ai_factory::handler::get_tenant))
+        .route("/{org_id}/ai_factory/incidents/{incident_id}/impact", get(ai_factory::handler::get_incident_impact))
         .route("/{org_id}/service_versions/compare", post(service_versions::compare));
     #[cfg(feature = "enterprise")]
     let router = {
@@ -4330,6 +4359,67 @@ mod tests {
                 .body(body)
                 .unwrap();
             let response = service_streams_routes().oneshot(req).await.unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{what}");
+        }
+    }
+
+    #[cfg(not(feature = "enterprise"))]
+    #[tokio::test]
+    async fn ai_factory_routes_answer_403_not_404_in_the_oss_build() {
+        let reads = Router::new()
+            .route(
+                "/{org_id}/ai_factory/overview",
+                get(ai_factory::handler::get_overview),
+            )
+            .route(
+                "/{org_id}/ai_factory/racks/{rack}",
+                get(ai_factory::handler::get_rack),
+            )
+            .route(
+                "/{org_id}/ai_factory/incidents/{incident_id}/impact",
+                get(ai_factory::handler::get_incident_impact),
+            );
+        for (app, method, uri) in [
+            (
+                reads.clone(),
+                Method::GET,
+                "/default/ai_factory/overview?start=1&end=2",
+            ),
+            (
+                reads.clone(),
+                Method::GET,
+                "/default/ai_factory/racks/r1?start=1&end=2",
+            ),
+            (
+                reads,
+                Method::GET,
+                "/default/ai_factory/incidents/i1/impact",
+            ),
+            (
+                ai_factory_settings_routes(),
+                Method::GET,
+                "/default/ai_factory/settings",
+            ),
+            (
+                ai_factory_settings_routes(),
+                Method::PUT,
+                "/default/ai_factory/settings",
+            ),
+            (
+                ai_factory_settings_routes(),
+                Method::GET,
+                "/default/ai_factory/dashboards/facility",
+            ),
+        ] {
+            let what = format!("{method} {uri}");
+            let req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("user_id", "root@example.com")
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap();
+            let response = app.oneshot(req).await.unwrap();
             assert_eq!(response.status(), StatusCode::FORBIDDEN, "{what}");
         }
     }

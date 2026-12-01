@@ -22,7 +22,7 @@ use super::*;
 
 /// Every route `search_routes_with` registers, as (method, template, handler).
 #[rustfmt::skip]
-const GATED: [(&str, &str, &str); 50] = [
+const GATED: [(&str, &str, &str); 61] = [
     ("POST", "/{org_id}/_search_multi", "search::multi_streams::search_multi"),
     ("POST", "/{org_id}/_search_multi_stream", "search::multi_streams::search_multi_stream"),
     ("POST", "/{org_id}/_search_partition_multi", "search::multi_streams::_search_partition_multi"),
@@ -50,6 +50,17 @@ const GATED: [(&str, &str, &str); 50] = [
     ("GET", "/{org_id}/db_monitoring/instances", "db_monitoring::handler::get_dbm_instances"),
     ("GET", "/{org_id}/db_monitoring/instance_metrics", "db_monitoring::handler::get_dbm_instance_metrics"),
     ("GET", "/{org_id}/db_monitoring/badges", "db_monitoring::handler::get_dbm_badges"),
+    ("GET", "/{org_id}/ai_factory/overview", "ai_factory::handler::get_overview"),
+    ("GET", "/{org_id}/ai_factory/attribution", "ai_factory::handler::get_attribution"),
+    ("GET", "/{org_id}/ai_factory/racks", "ai_factory::handler::get_racks"),
+    ("GET", "/{org_id}/ai_factory/racks/{rack}", "ai_factory::handler::get_rack"),
+    ("GET", "/{org_id}/ai_factory/hosts/{hostname}", "ai_factory::handler::get_host"),
+    ("GET", "/{org_id}/ai_factory/gpus/{uuid}", "ai_factory::handler::get_gpu"),
+    ("GET", "/{org_id}/ai_factory/workloads", "ai_factory::handler::get_workloads"),
+    ("GET", "/{org_id}/ai_factory/workloads/{workload_id}", "ai_factory::handler::get_workload"),
+    ("GET", "/{org_id}/ai_factory/tenants", "ai_factory::handler::get_tenants"),
+    ("GET", "/{org_id}/ai_factory/tenants/{tenant_id}", "ai_factory::handler::get_tenant"),
+    ("GET", "/{org_id}/ai_factory/incidents/{incident_id}/impact", "ai_factory::handler::get_incident_impact"),
     ("POST", "/{org_id}/service_versions/compare", "service_versions::compare"),
     ("POST", "/{org_id}/anomaly_detection/{config_id}/train", "anomaly_detection::train_model"),
     ("POST", "/{org_id}/anomaly_detection/{config_id}/detect", "anomaly_detection::detect_anomalies"),
@@ -76,9 +87,10 @@ const GATED: [(&str, &str, &str); 50] = [
 ];
 
 /// Modules whose every registered handler reads data through search.
-const FULLY_GATED_MODULES: [&str; 5] = [
+const FULLY_GATED_MODULES: [&str; 6] = [
     "search::multi_streams::",
     "db_monitoring::handler::",
+    "ai_factory::handler::",
     "patterns::",
     "discovery::",
     "traces::details::",
@@ -278,7 +290,7 @@ const SEARCH_IMPORT: &str = r"\buse [^;]*\b(?:search|search_service|SearchServic
 
 /// Every production fn that calls a search entry point, as (file, fn), and how it is licence-gated.
 #[rustfmt::skip]
-const SEARCH_CALLERS: [(&str, &str, Caller); 83] = [
+const SEARCH_CALLERS: [(&str, &str, Caller); 84] = [
     ("api/management/src/request/alert_calibration/digests.rs", "search_at", Caller::Operational),
     ("api/management/src/request/alerts/history.rs", "get_alert_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
     ("api/management/src/request/alerts/history.rs", "get_all_anomaly_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
@@ -323,6 +335,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 83] = [
     ("api/search/src/traces/time_index/mod.rs", "search_index_window", Caller::InHandler),
     ("api/search/src/traces/user.rs", "get_latest_users", Caller::InHandler),
     ("core/src/ai_chat.rs", "search_rows", Caller::Operational),
+    ("core/src/ai_factory/mod.rs", "sql", Caller::Routed("ai_factory::handler::")),
     ("core/src/alerts/alert_calibration/mod.rs", "search", Caller::Background("calibration runs")),
     ("core/src/alerts/auto_investigate_decisions.rs", "query", Caller::Exempt("the org's own auto-investigate decision log from the meta org; its route stays open")),
     ("core/src/alerts/mod.rs", "evaluate_scheduled", Caller::Background("alert evaluation")),
