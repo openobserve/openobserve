@@ -179,14 +179,53 @@ pub async fn cancel_in(
     attempt: &str,
     now: i64,
 ) -> Result<(), DbErr> {
+    cancel_checks(row, attempt, now).exec(txn).await?;
+    Ok(())
+}
+
+pub(super) async fn cancel_merge_in(
+    txn: &DatabaseTransaction,
+    row: &alert_incidents::Model,
+    attempt: &str,
+    now: i64,
+) -> Result<(), DbErr> {
+    let cancelled = cancel_checks(row, attempt, now)
+        .filter(Column::State.is_in([LIVE[0], LIVE[1], CheckState::Held.as_str()]))
+        .exec_with_returning(txn)
+        .await?;
+    for check in cancelled {
+        for key in [format!("{}{HELD_TRIGGER_SUFFIX}", check.id), check.id] {
+            crate::scheduler::delete_with(
+                txn,
+                &Trigger {
+                    org: row.org_id.clone(),
+                    module: TriggerModule::IncidentRecovery,
+                    module_key: key,
+                    ..Default::default()
+                },
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) async fn move_merge_in(
+    txn: &DatabaseTransaction,
+    row: &alert_incidents::Model,
+    target: &str,
+    attempt: &str,
+    now: i64,
+) -> Result<(), DbErr> {
     Entity::update_many()
-        .col_expr(Column::State, Expr::value(CheckState::Cancelled.as_str()))
+        .col_expr(Column::IncidentId, Expr::value(target))
         .col_expr(Column::Generation, Expr::col(Column::Generation).add(1))
         .col_expr(Column::UpdatedAt, Expr::value(now))
         .filter(Column::OrgId.eq(&row.org_id))
         .filter(Column::IncidentId.eq(&row.id))
         .filter(Column::AttemptId.eq(attempt))
         .filter(Column::DeletedAt.is_null())
+        .filter(Column::State.is_in([LIVE[0], LIVE[1], CheckState::Held.as_str()]))
         .exec(txn)
         .await?;
     Ok(())
@@ -269,6 +308,21 @@ pub async fn delete_by_org(conn: &impl ConnectionTrait, org: &str) -> Result<(),
         .exec(conn)
         .await?;
     Ok(())
+}
+
+fn cancel_checks(
+    row: &alert_incidents::Model,
+    attempt: &str,
+    now: i64,
+) -> sea_orm::UpdateMany<Entity> {
+    Entity::update_many()
+        .col_expr(Column::State, Expr::value(CheckState::Cancelled.as_str()))
+        .col_expr(Column::Generation, Expr::col(Column::Generation).add(1))
+        .col_expr(Column::UpdatedAt, Expr::value(now))
+        .filter(Column::OrgId.eq(&row.org_id))
+        .filter(Column::IncidentId.eq(&row.id))
+        .filter(Column::AttemptId.eq(attempt))
+        .filter(Column::DeletedAt.is_null())
 }
 
 fn for_incident(org: &str, incident: &str) -> Select<Entity> {

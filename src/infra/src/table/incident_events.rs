@@ -206,6 +206,22 @@ pub async fn get_rw(org_id: &str, incident_id: &str) -> Result<Vec<IncidentEvent
     get_with(get_orm_client_rw().await, org_id, incident_id).await
 }
 
+pub(super) fn visible_events(
+    org: &str,
+    incident: &str,
+    raw: &serde_json::Value,
+) -> Vec<IncidentEvent> {
+    let mut events = decode_events(org, incident, raw);
+    events.retain(|event| match &event.event_type {
+        IncidentEventType::Unknown(raw) => !matches!(
+            raw["type"].as_str(),
+            Some("DeclareEffects" | CAUSE_NOTICE_DESTINATIONS | REOPEN_EFFECT_COMPLETED)
+        ),
+        _ => true,
+    });
+    events
+}
+
 /// [get] on a given connection, such as a transaction holding the incident row.
 pub async fn get_with<C: ConnectionTrait>(
     db: &C,
@@ -896,18 +912,6 @@ fn reopen_effect(event: &IncidentEvent, transition_id: &str) -> Option<ReopenEff
         return serde_json::from_value(raw["data"]["effect"].clone()).ok();
     }
     None
-}
-
-fn visible_events(org: &str, incident: &str, raw: &serde_json::Value) -> Vec<IncidentEvent> {
-    let mut events = decode_events(org, incident, raw);
-    events.retain(|event| match &event.event_type {
-        IncidentEventType::Unknown(raw) => !matches!(
-            raw["type"].as_str(),
-            Some("DeclareEffects" | CAUSE_NOTICE_DESTINATIONS | REOPEN_EFFECT_COMPLETED)
-        ),
-        _ => true,
-    });
-    events
 }
 
 fn event_row(org_id: &str, incident_id: &str) -> Select<incident_events::Entity> {

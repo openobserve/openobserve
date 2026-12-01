@@ -2550,6 +2550,15 @@ pub async fn cancel_rca_run(
     incident_id: &str,
     user_id: &str,
 ) -> anyhow::Result<Option<String>> {
+    cancel_rca_run_in_episode(org_id, incident_id, user_id, None).await
+}
+
+pub(super) async fn cancel_rca_run_in_episode(
+    org_id: &str,
+    incident_id: &str,
+    user_id: &str,
+    episode: Option<infra::table::alert_incidents::Episode>,
+) -> anyhow::Result<Option<String>> {
     // The primary: a cancel right after a start must see that run.
     let Some(incident) = infra::table::alert_incidents::get_rw(org_id, incident_id).await? else {
         return Ok(None);
@@ -2560,7 +2569,7 @@ pub async fn cancel_rca_run(
     let Some(run) = runs_table::get_rw(org_id, &run_id).await? else {
         return Ok(None);
     };
-    cancel_loaded_run(org_id, incident_id, user_id, run, stop_turn).await
+    cancel_loaded_run(org_id, incident_id, user_id, run, episode, stop_turn).await
 }
 
 pub async fn cancel_expected_rca_run(
@@ -2589,6 +2598,7 @@ async fn cancel_loaded_run<S>(
     incident_id: &str,
     user_id: &str,
     run: RunRow,
+    episode: Option<infra::table::alert_incidents::Episode>,
     stop: S,
 ) -> anyhow::Result<Option<String>>
 where
@@ -2598,6 +2608,7 @@ where
         return Ok(None);
     }
     let cancel = RunUpdate {
+        episode,
         queue_cause_theory_repair: incidents_v2_enabled(),
         ..RunUpdate::cancelled(user_id, now_micros())
     };
@@ -4089,9 +4100,10 @@ mod tests {
         let work = tokio::spawn(std::future::pending::<()>());
         let abort = work.abort_handle();
         assert_eq!(
-            cancel_loaded_run(&org, &inc, "responder", seen, async |_, _| abort.abort())
-                .await
-                .unwrap(),
+            cancel_loaded_run(&org, &inc, "responder", seen, None, async |_, _| abort
+                .abort())
+            .await
+            .unwrap(),
             Some(run_id.clone()),
         );
         assert!(work.await.unwrap_err().is_cancelled());

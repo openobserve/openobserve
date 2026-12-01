@@ -17,6 +17,7 @@
 pub enum HousekeepingKind {
     Similarity,
     FingerprintBackfill,
+    Notify,
 }
 
 impl HousekeepingKind {
@@ -28,6 +29,7 @@ impl HousekeepingKind {
         let kind = match kind {
             "similarity" => Self::Similarity,
             "fingerprint_backfill" => Self::FingerprintBackfill,
+            "notify" => Self::Notify,
             _ => return None,
         };
         Some((kind, args))
@@ -37,6 +39,7 @@ impl HousekeepingKind {
         match self {
             Self::Similarity => format!("similarity:{args}"),
             Self::FingerprintBackfill => format!("fingerprint_backfill:{args}"),
+            Self::Notify => format!("notify:{args}"),
         }
     }
 }

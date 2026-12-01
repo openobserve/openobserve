@@ -3627,6 +3627,7 @@ async fn project_timeline_events(
 ) -> Result<bool, Response> {
     use config::meta::alerts::incidents::IncidentEventType;
 
+    let has_move_history = project_move_events(org_id, incident_id, viewer, events).await?;
     let is_revision = |event: &config::meta::alerts::incidents::IncidentEvent| {
         matches!(
             event.event_type,
@@ -3635,7 +3636,7 @@ async fn project_timeline_events(
             if raw["type"] == "CauseTheoryChanged")
     };
     if !events.iter().any(is_revision) {
-        return Ok(seq_complete(events));
+        return Ok(!has_move_history && seq_complete(events));
     }
     events.retain(|event| {
         !is_revision(event)
@@ -3671,6 +3672,62 @@ async fn can_read_rca_history(
     let caller = rca_scope::rca_caller(org_id, user_id, headers).await;
     rca_scope::may_read_run_history(org_id, &caller, incident_id).await
         && rca_scope::record_history_response(org_id, &caller, true).await
+}
+
+#[cfg(feature = "enterprise")]
+async fn project_move_events(
+    org: &str,
+    incident: &str,
+    viewer: &str,
+    events: &mut Vec<config::meta::alerts::incidents::IncidentEvent>,
+) -> Result<bool, Response> {
+    let mut ids: Vec<_> = events
+        .iter()
+        .flat_map(move_event_endpoints)
+        .flatten()
+        .collect();
+    if ids.is_empty() {
+        return Ok(false);
+    }
+    ids.push(incident);
+    ids.sort_unstable();
+    ids.dedup();
+    let readable = super::incident_links::recheck_link_endpoints(org, viewer, &ids).await?;
+    if !readable.contains(incident) {
+        return Err(MetaHttpResponse::forbidden(security::case_refusal("GET")));
+    }
+    events.retain(|event| {
+        move_event_endpoints(event)
+            .into_iter()
+            .flatten()
+            .all(|id| readable.contains(id))
+    });
+    // Case visibility can change without an event sequence increment.
+    Ok(true)
+}
+
+#[cfg(feature = "enterprise")]
+fn move_event_endpoints(
+    event: &config::meta::alerts::incidents::IncidentEvent,
+) -> [Option<&str>; 2] {
+    use config::meta::alerts::incidents::IncidentEventType;
+
+    match &event.event_type {
+        IncidentEventType::Merged { source, target, .. }
+        | IncidentEventType::Unmerged { source, target, .. } => [Some(source), Some(target)],
+        IncidentEventType::SplitFrom {
+            from_incident_id, ..
+        } => [Some(from_incident_id), None],
+        IncidentEventType::Unknown(raw) => match raw["type"].as_str() {
+            Some("Merged" | "Unmerged") => [
+                raw["data"]["source"].as_str(),
+                raw["data"]["target"].as_str(),
+            ],
+            Some("SplitFrom") => [raw["data"]["from_incident_id"].as_str(), None],
+            _ => [None, None],
+        },
+        _ => [None, None],
+    }
 }
 
 #[cfg(feature = "enterprise")]

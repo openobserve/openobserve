@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#[cfg(feature = "enterprise")]
+mod notify;
 mod similarity;
 
 use common::meta::incidents_v2::incidents_v2_enabled;
@@ -39,5 +41,9 @@ pub(crate) async fn handle(trigger: &Trigger) -> anyhow::Result<()> {
     match kind {
         HousekeepingKind::Similarity => similarity::handle_similarity(trigger, args).await,
         HousekeepingKind::FingerprintBackfill => similarity::handle_backfill(trigger, args).await,
+        #[cfg(feature = "enterprise")]
+        HousekeepingKind::Notify => notify::handle(trigger, args).await,
+        #[cfg(not(feature = "enterprise"))]
+        HousekeepingKind::Notify => unreachable!("Incidents v2 requires enterprise"),
     }
 }

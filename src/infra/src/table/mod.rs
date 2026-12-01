@@ -71,6 +71,7 @@ pub mod incident_action_items;
 pub mod incident_contexts;
 pub mod incident_declare_keys;
 pub mod incident_events;
+pub mod incident_insights;
 pub mod incident_integrations;
 pub mod incident_links;
 pub mod incident_membership;
