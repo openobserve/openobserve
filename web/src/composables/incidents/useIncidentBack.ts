@@ -34,7 +34,7 @@ function windowFromQuery(query: LocationQuery, divisor: number): IncidentWindow 
   return validWindow(window) ? window : undefined;
 }
 
-export function useIncidentBack(page: "logs" | "traces" | "dashboard") {
+export function useIncidentBack(page?: "logs" | "traces" | "dashboard") {
   const route = useRoute();
   const { enabled, org } = useIncidentDeclare();
   const id = computed(() => {
@@ -63,13 +63,15 @@ export function useIncidentBack(page: "logs" | "traces" | "dashboard") {
   watch(
     [org, id, () => route.query.incident_back],
     () => {
-      originalFromUrl.value = windowFromQuery(route.query, page === "dashboard" ? 1000 : 1);
+      originalFromUrl.value = page
+        ? windowFromQuery(route.query, page === "dashboard" ? 1000 : 1)
+        : undefined;
     },
     { immediate: true },
   );
   const contexts = useQuery(() => ({
     ...incidentContextsQuery(org.value, id.value, true),
-    enabled: !!incident.value && !originalFromUrl.value,
+    enabled: !!page && !!incident.value && !originalFromUrl.value,
     retry: false,
   }));
   const original = computed(() => {
@@ -82,7 +84,7 @@ export function useIncidentBack(page: "logs" | "traces" | "dashboard") {
   const back = computed(() => incidentBackPath(id.value, org.value, route.query.incident_back));
 
   function selectWindow(value: unknown): IncidentWindow | undefined {
-    if (!incident.value) return;
+    if (!page || !incident.value) return;
     if (value === "original") return original.value;
     if (value === "now") {
       const impactStart = incident.value.impact_start_at ?? incident.value.first_alert_at;

@@ -13,6 +13,7 @@
     <OTag type="incidentPhase" :value="phase" :label="t(`alerts.incidents.v2.phase.${phase}`)" />
     <div class="ms-auto flex flex-wrap items-center gap-2">
       <OToggleGroup
+        v-if="page"
         :model-value="mode"
         mobile-dropdown
         :aria-label="t('alerts.incidents.declare.queryWindowLabel')"
@@ -54,7 +55,7 @@ import { incidentDisplayId } from "@/utils/incidents/incidentNumber";
 import { incidentPhase } from "@/utils/incidents/incidentPhase";
 import type { IncidentWindow } from "@/utils/incidents/incidentWindow";
 
-const props = defineProps<{ page: "logs" | "traces" | "dashboard" }>();
+const props = defineProps<{ page?: "logs" | "traces" | "dashboard" }>();
 const emit = defineEmits<{ "change-window": [window: IncidentWindow] }>();
 const { t } = useI18nTyped();
 const router = useRouter();

@@ -145,7 +145,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           variant="ghost"
           size="icon-sm"
           icon-left="visibility"
-          :title="t('alerts.incidents.viewPayload')"
+          :title="t('alerts.incidents.investigate.payload.view')"
+          :aria-label="t('alerts.incidents.investigate.payload.view')"
           @click.stop="openPayload(row)"
         />
       </template>
@@ -155,7 +156,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="trigger-payload-dialog"
       v-model:open="payloadDialogOpen"
       size="md"
-      :title="t('alerts.incidents.rawPayloadTitle')"
+      :title="t('alerts.incidents.investigate.payload.title')"
       :primary-button-label="t('common.close')"
       @click:primary="payloadDialogOpen = false"
     >
@@ -172,10 +173,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
           <span v-if="payloadData.source_url" class="ms-3">{{ payloadData.source_url }}</span>
         </div>
-        <pre
-          data-test="trigger-payload-json"
-          class="bg-surface-secondary rounded-surface max-h-[60vh] overflow-auto p-3 text-xs"
-          >{{ formattedPayload }}</pre>
+        <IncidentPayloadViewer
+          data-test="incident-payload-viewer"
+          :value="payloadData.last_payload"
+        />
       </template>
     </ODialog>
   </div>
@@ -183,6 +184,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script lang="ts">
 import {
+  defineAsyncComponent,
   defineComponent,
   PropType,
   computed,
@@ -192,6 +194,7 @@ import {
   watch,
   ref,
 } from "vue";
+import { isAxiosError } from "axios";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import OTag from "@/lib/core/Badge/OTag.vue";
@@ -229,6 +232,7 @@ interface IncidentAlert {
 export default defineComponent({
   name: "IncidentAlertTriggersTable",
   components: {
+    IncidentPayloadViewer: defineAsyncComponent(() => import("./IncidentPayloadViewer.vue")),
     OTag,
     OTooltip,
     OTable,
@@ -447,17 +451,10 @@ export default defineComponent({
     const payloadLoading = ref(false);
     const payloadError = ref("");
     const payloadData = ref<ExternalAlertPayload | null>(null);
-
-    const formattedPayload = computed(() => {
-      if (!payloadData.value) return "";
-      try {
-        return JSON.stringify(payloadData.value.last_payload, null, 2);
-      } catch {
-        return String(payloadData.value.last_payload);
-      }
-    });
+    let payloadRequest = 0;
 
     const openPayload = async (row: IncidentAlert) => {
+      const request = ++payloadRequest;
       payloadDialogOpen.value = true;
       payloadLoading.value = true;
       payloadError.value = "";
@@ -465,11 +462,16 @@ export default defineComponent({
       try {
         const orgId = store.state.selectedOrganization.identifier;
         const response = await incidentsService.getExternalAlertPayload(orgId, row.alert_id);
-        payloadData.value = response.data;
-      } catch (err: any) {
-        payloadError.value = err?.response?.data?.message || t("alerts.incidents.rawPayloadError");
+        if (request === payloadRequest) payloadData.value = response.data;
+      } catch (error) {
+        if (request !== payloadRequest) return;
+        const message = isAxiosError<{ message?: unknown }>(error)
+          ? error.response?.data?.message
+          : undefined;
+        payloadError.value =
+          typeof message === "string" && message ? message : t("alerts.incidents.rawPayloadError");
       } finally {
-        payloadLoading.value = false;
+        if (request === payloadRequest) payloadLoading.value = false;
       }
     };
 
@@ -491,7 +493,6 @@ export default defineComponent({
       payloadLoading,
       payloadError,
       payloadData,
-      formattedPayload,
       openPayload,
     };
   },

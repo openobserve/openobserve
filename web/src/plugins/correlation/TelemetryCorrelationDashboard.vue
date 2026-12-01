@@ -1128,6 +1128,7 @@ import OTabPanel from "@/lib/navigation/Tabs/OTabPanel.vue";
 import { ref, computed, watch, defineAsyncComponent, provide, nextTick, onUnmounted } from "vue";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
+import { incidentLinkQuery, type IncidentLinkContext } from "@/utils/incidents/rcaEvidenceLinks";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import { useI18nTyped, raw, type I18nText } from "@/types/i18n";
 import useNotifications from "@/composables/useNotifications";
@@ -1249,6 +1250,7 @@ export interface TelemetryCorrelationDashboardProps {
   logsPanelWidth?: number; // Override default panel width (grid units) for logs panel
   logsPanelHeight?: number; // Override default panel height (grid units) for logs panel
   shortcutsActive?: boolean;
+  incidentContext?: IncidentLinkContext;
 }
 
 const props = withDefaults(defineProps<TelemetryCorrelationDashboardProps>(), {
@@ -3216,6 +3218,7 @@ const openTraceInNewWindow = (
   const logStream = sortedLogStreams.value[0]?.stream_name;
 
   const queryParams: any = {
+    ...incidentLinkQuery(props.incidentContext),
     stream: traceStream,
     trace_id: targetTraceId,
     from: traceObj?.trace_start_time
@@ -3264,6 +3267,7 @@ const openTracesPage = () => {
   const route = router.resolve({
     name: "traces",
     query: {
+      ...incidentLinkQuery(props.incidentContext),
       stream: traceStream,
       from: props.timeRange.startTime,
       to: props.timeRange.endTime,

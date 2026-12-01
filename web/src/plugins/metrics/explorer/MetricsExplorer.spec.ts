@@ -138,7 +138,7 @@ const storeState = vi.hoisted(() => ({
 }));
 vi.mock("vuex", async (importOriginal) => ({
   ...(await importOriginal<any>()),
-  useStore: () => ({ state: storeState }),
+  useStore: () => ({ state: storeState, commit: vi.fn() }),
 }));
 // Controllable route/router so the URL-state tests can seed `route.query` before
 // mount (hydration) and inspect `router.replace` (sync). `name` must be "metrics"
@@ -2221,6 +2221,31 @@ describe("MetricsExplorer wiring", () => {
         "metrics_explorer_view_applied",
         expect.any(Object),
       );
+    });
+
+    it("shows the incident return strip and keeps its URL when applying or clearing a view", async () => {
+      const incidentContext = {
+        incident: "incident-id",
+        incident_back: "/incidents/incident-id?view=investigate&ev=2",
+      };
+      routerState.query = incidentContext;
+      const wrapper = mountExplorer({
+        IncidentContextStrip: { template: '<div data-test="incident-context-strip" />' },
+      });
+      await flushPromises();
+      expect(wrapper.find('[data-test="incident-context-strip"]').exists()).toBe(true);
+
+      wrapper.findComponent(VIEWS).vm.$emit("apply", { prefix: "node" });
+      expect(routerState.push).toHaveBeenLastCalledWith({
+        name: "metrics",
+        query: { org_identifier: "org1", prefix: "node", ...incidentContext },
+      });
+      wrapper.findComponent(VIEWS).vm.$emit("clear");
+      expect(routerState.push).toHaveBeenLastCalledWith({
+        name: "metrics",
+        query: { org_identifier: "org1", ...incidentContext },
+      });
+      wrapper.unmount();
     });
 
     it("clearing a view lands on the default grid: no search, facets, labels, sort or period, but auto-refresh kept", async () => {

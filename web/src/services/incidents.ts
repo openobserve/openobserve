@@ -67,6 +67,8 @@ export interface Incident {
   resolution_cause?: ResolutionCause;
   customer_impact?: CustomerImpact;
   cause_line?: string;
+  cause_reviewed_by?: string;
+  cause_reviewed_at?: number;
   security_case?: boolean;
   alert_count: number;
   title?: string;
@@ -427,9 +429,33 @@ export interface IncidentContext extends IncidentContextMetadata {
   result_summary?: { rows: number; buckets?: [number, number][] };
 }
 
+export type RcaRunVerdict = "correct" | "partly" | "wrong" | "cannot_tell";
+export type RcaHypothesisVerdict = "accept" | "reject";
+export type RcaEvidenceVerdict = "relevant" | "irrelevant" | "wrong_data";
+
+export type RcaFeedbackRequest =
+  | {
+      target_kind: "run";
+      target_id: "";
+      verdict: RcaRunVerdict;
+      cause_class?: ResolutionCause;
+      actual_cause?: string;
+      note?: string;
+    }
+  | { target_kind: "hypothesis"; target_id: string; verdict: RcaHypothesisVerdict }
+  | { target_kind: "evidence"; target_id: string; verdict: RcaEvidenceVerdict };
+
+export interface IncidentCauseRequest {
+  cause_class: ResolutionCause;
+  cause_text: string;
+}
+
 export interface RcaRunFeedback {
   target_kind: string;
+  target_id?: string;
   verdict: string;
+  cause_class?: ResolutionCause | null;
+  note?: string | null;
   actual_cause?: string | null;
   author_email: string;
   updated_at: number;
@@ -517,6 +543,7 @@ export interface RcaSummary {
 
 export interface RcaRunItem {
   run_id: string;
+  run_number?: number;
   subject_type: RcaRunSubjectType;
   trigger: RcaTrigger;
   mode: RcaRunMode;
@@ -585,6 +612,7 @@ export interface RcaRun {
 
 /** `rca_runs.context_used`: the leads the run started with, not evidence. */
 export interface RcaContextUsed {
+  history_reads_allowed?: boolean;
   past_causes?: { id: string; summary: string }[];
   skills?: string[];
   toolsets?: string[];
@@ -922,6 +950,8 @@ export interface RcaSummaryHypothesis {
   /** Microseconds since epoch; the agent's claim. */
   onset_us?: number;
   history: RcaSummaryStatusChange[];
+  prediction?: string;
+  refutation?: string;
   checks?: RcaDisproofCheck[];
 }
 
@@ -945,12 +975,21 @@ export interface RcaEvidenceTarget {
   end_us?: number;
 }
 
+export interface RcaClaimScope {
+  service?: string;
+  stream?: string;
+  region?: string;
+  start_us: number;
+  end_us: number;
+}
+
 export interface RcaCitation {
   hypothesis_id: string;
   evidence_id: string;
   polarity: RcaPolarity;
   strength: RcaStrength;
   observation: string;
+  claim_scope?: RcaClaimScope;
 }
 
 export interface RcaEvidenceEntry {
@@ -971,6 +1010,7 @@ export interface RcaEvidenceEntry {
     page_offset?: number;
     requested_window?: { start_us?: number; end_us?: number };
     effective_window?: { start: number; end: number };
+    observed_from_us?: number;
   };
   citations: RcaCitation[];
 }
@@ -1040,9 +1080,19 @@ export class RcaLiveStreamRefused extends Error {
   }
 }
 
+export interface RcaSkippedPage {
+  at_us: number;
+  reason: "in_flight" | "cooling_down";
+  covering_run_id: string;
+  covering_run_number?: number;
+  retry_after_us?: number;
+  cooldown_us?: number;
+}
+
 export interface ListRcaRunsResponse {
   runs: RcaRunItem[];
   has_more: boolean;
+  skipped_pages?: RcaSkippedPage[];
 }
 
 /** POST …/rca: 202 `{message, run_id}`. */
@@ -1484,19 +1534,41 @@ const incidents = {
     org_identifier: string,
     incident_id: string,
     params: { limit?: number; before?: string } = {},
+    signal?: AbortSignal,
   ) => {
     return http().get<ListRcaRunsResponse>(
       `/api/v2/${org_identifier}/alerts/incidents/${incident_id}/rca/runs`,
-      { params },
+      signal ? { params, signal, skipAccessToast: true } : { params },
     );
   },
 
   /** Get one RCA run of an incident, including its report. */
-  getRcaRun: (org_identifier: string, incident_id: string, run_id: string) => {
+  getRcaRun: (
+    org_identifier: string,
+    incident_id: string,
+    run_id: string,
+    signal?: AbortSignal,
+  ) => {
     return http().get<RcaRun>(
-      `/api/v2/${org_identifier}/alerts/incidents/${incident_id}/rca/runs/${run_id}`,
+      `${incidentPath(org_identifier, incident_id)}/rca/runs/${encodeURIComponent(run_id)}`,
+      ...(signal ? [{ signal, skipAccessToast: true }] : []),
     );
   },
+
+  getRcaRunSummary: (org: string, id: string, run: string, signal?: AbortSignal) =>
+    http().get<RcaRunSummary>(
+      `${incidentPath(org, id)}/rca/runs/${encodeURIComponent(run)}/summary`,
+      {
+        signal,
+        skipAccessToast: true,
+      },
+    ),
+
+  getRcaRunThread: (org: string, id: string, run: string, signal?: AbortSignal) =>
+    http().get<RcaThread>(`${incidentPath(org, id)}/rca/runs/${encodeURIComponent(run)}/thread`, {
+      signal,
+      skipAccessToast: true,
+    }),
 
   /** Stream the incident's analysis into `onEvent`; rejects with RcaLiveStreamRefused if refused. */
   openRcaLiveStream: async (
@@ -1752,6 +1824,18 @@ const incidents = {
   getRunFeedback: (org: string, id: string, run: string, signal?: AbortSignal) =>
     http().get<RcaRunFeedback[]>(`/api/v2/${org}/alerts/incidents/${id}/rca/runs/${run}/feedback`, {
       signal,
+    }),
+
+  postRunFeedback: (org: string, id: string, run: string, body: RcaFeedbackRequest) =>
+    http().post<RcaRunFeedback[]>(
+      `/api/v2/${org}/alerts/incidents/${id}/rca/runs/${run}/feedback`,
+      body,
+      { skipAccessToast: true },
+    ),
+
+  confirmCause: (org: string, id: string, body: IncidentCauseRequest) =>
+    http().post<Incident>(`/api/v2/${org}/alerts/incidents/${id}/cause/confirm`, body, {
+      skipAccessToast: true,
     }),
 
   markRunWrong: (org: string, id: string, run: string, cause?: string) =>

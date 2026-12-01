@@ -360,7 +360,7 @@ describe("IncidentAlertTriggersTable", () => {
     });
   });
 
-  describe("view raw payload", () => {
+  describe("view alert payload", () => {
     it("shows the payload button only for external-kind triggers", () => {
       wrapper = mountComp({
         triggers: [
@@ -371,15 +371,16 @@ describe("IncidentAlertTriggersTable", () => {
       expect(wrapper.findAll('[data-test="trigger-view-payload-btn"]').length).toBe(1);
     });
 
-    it("fetches and displays the raw payload when clicked", async () => {
-      (incidentsService.getExternalAlertPayload as any).mockResolvedValue({
+    it("expands nested objects and arrays and keeps raw JSON behind Show raw", async () => {
+      const payload = { status: "firing", alerts: [{ labels: { service: "checkout" } }] };
+      vi.mocked(incidentsService.getExternalAlertPayload, { partial: true }).mockResolvedValue({
         data: {
           id: "ext-1",
-          detected_source: "grafana",
-          source_url: "https://grafana.example.com/alert/1",
+          detected_source: "webhook",
+          source_url: "https://example.com/alert/1",
           first_seen_at: 1,
           last_seen_at: 2,
-          last_payload: { alertname: "HighCPU", status: "firing" },
+          last_payload: payload,
         },
       });
       wrapper = mountComp({
@@ -387,15 +388,35 @@ describe("IncidentAlertTriggersTable", () => {
       });
       await wrapper.find('[data-test="trigger-view-payload-btn"]').trigger("click");
       await flushPromises();
+      await vi.dynamicImportSettled();
+      await nextTick();
 
       expect(incidentsService.getExternalAlertPayload).toHaveBeenCalledWith("myorg", "ext-1");
-      const json = wrapper.find('[data-test="trigger-payload-json"]');
-      expect(json.text()).toContain("HighCPU");
-      expect(json.text()).toContain("firing");
+      const viewer = wrapper.get('[data-test="incident-payload-viewer"]');
+      expect(viewer.get('[data-payload-key="status"] code').text()).toBe('"firing"');
+      expect(viewer.text()).not.toContain("checkout");
+      expect(wrapper.find('[data-test="trigger-payload-json"]').exists()).toBe(false);
+
+      const alerts = viewer.get('[data-payload-key="alerts"]');
+      await alerts.get("button").trigger("click");
+      const first = alerts.get('[data-payload-key="0"]');
+      await first.get("button").trigger("click");
+      await first.get('[data-payload-key="labels"] button').trigger("click");
+      expect(first.get('[data-payload-key="service"] code').text()).toBe('"checkout"');
+
+      await alerts.get("button").trigger("click");
+      expect(alerts.get("button").attributes("aria-expanded")).toBe("false");
+
+      const showRaw = viewer.get('[data-test="incident-payload-show-raw"] button');
+      expect(showRaw.text()).toBe("Show raw");
+      await showRaw.trigger("click");
+      expect(wrapper.get('[data-test="trigger-payload-json"]').text()).toBe(
+        JSON.stringify(payload, null, 2),
+      );
     });
 
     it("shows an error message when the payload fetch fails", async () => {
-      (incidentsService.getExternalAlertPayload as any).mockRejectedValue(new Error("boom"));
+      vi.mocked(incidentsService.getExternalAlertPayload).mockRejectedValue(new Error("boom"));
       wrapper = mountComp({
         triggers: [makeAlert({ alert_id: "ext-1", alert_kind: "external" })],
       });

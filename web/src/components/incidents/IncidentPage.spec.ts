@@ -21,11 +21,17 @@ import { createStore } from "vuex";
 import { RESPOND_IDLE_MS } from "@/composables/incidents/useDeferredLayout";
 import incidents, {
   type ChangeRow,
+  type IncidentContext,
   type IncidentRecoveryCheck,
   type IncidentWithAlerts,
 } from "@/services/incidents";
 import { INCIDENT_EVENTS_POLL_MS } from "@/services/incidents.queries";
-import { rcaEvidenceEntry, rcaRunSummary, rcaSummary } from "@/test/unit/fixtures/rcaThread";
+import {
+  rcaEvidenceEntry,
+  rcaRunSummary,
+  rcaSummary,
+  rcaThread,
+} from "@/test/unit/fixtures/rcaThread";
 import { axiosReply } from "@/test/unit/helpers/mockService";
 import IncidentPage from "./IncidentPage.vue";
 import IncidentPageHeader from "./IncidentPageHeader.vue";
@@ -41,8 +47,11 @@ vi.mock("@/services/incidents", () => ({
     getRecoveryChecks: vi.fn(),
     getDefaultRecoveryCheck: vi.fn(),
     getContexts: vi.fn(),
+    getContext: vi.fn(),
     getRunFeedback: vi.fn(),
-    openRcaLiveStream: vi.fn(),
+    getRcaRunSummary: vi.fn(),
+    getRcaRunThread: vi.fn(),
+    openRcaLiveStream: vi.fn().mockResolvedValue({ ended: true }),
     recordMitigation: vi.fn(),
   },
 }));
@@ -66,13 +75,18 @@ const incident: IncidentWithAlerts = {
 };
 
 async function mountPage(id: string, width?: number, sloRoute = false) {
+  const matchMedia = window.matchMedia;
   if (width !== undefined) {
-    vi.stubGlobal("matchMedia", (query: string) => ({
+    window.matchMedia = (query) => ({
       matches: query === INCIDENT_PHONE_MEDIA && width <= 760,
       media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
-    }));
+      dispatchEvent: vi.fn(),
+    });
   }
   vi.mocked(incidents.getContexts).mockResolvedValue(axiosReply([]));
   vi.mocked(incidents.getRecoveryChecks).mockResolvedValue(
@@ -126,7 +140,7 @@ async function mountPage(id: string, width?: number, sloRoute = false) {
       saveIncidentLayout(key, {});
       hidden.mockRestore();
       vi.useRealTimers();
-      if (width !== undefined) vi.unstubAllGlobals();
+      if (width !== undefined) window.matchMedia = matchMedia;
     },
   };
 }
@@ -173,6 +187,53 @@ it("shows acknowledgment sources and theory revisions in Record", async () => {
     );
   } finally {
     dispose();
+  }
+});
+
+it("shows the initial Cause verdict and Started here while the pointer is inside Respond", async () => {
+  const id = "initial-respond-evidence";
+  const at = started * 1_000;
+  const detail = Promise.withResolvers<Awaited<ReturnType<typeof incidents.get>>>();
+  const contexts = Promise.withResolvers<Awaited<ReturnType<typeof incidents.getContexts>>>();
+  const source: IncidentContext = {
+    id: "declared-logs",
+    kind: "logs",
+    role: "declared",
+    title: "Checkout error logs",
+  };
+  const run = rcaSummary({ state: "completed", outcome: "root_cause_identified" });
+  const summary = rcaRunSummary();
+  vi.mocked(incidents.get).mockReturnValue(detail.promise);
+  vi.mocked(incidents.getEvents).mockResolvedValue(axiosReply({ seq: 0, events: [] }));
+  vi.mocked(incidents.getBrief).mockResolvedValue(axiosReply({ computed_at: at }));
+  vi.mocked(incidents.getContext).mockResolvedValue(axiosReply(source));
+  vi.mocked(incidents.getRunFeedback).mockResolvedValue(axiosReply([]));
+  vi.mocked(incidents.openRcaLiveStream).mockImplementation(async (_org, _id, runId, options) => {
+    if (runId === run.run_id) options.onEvent({ event: "summary", data: summary });
+    return { ended: true };
+  });
+  const { wrapper, dispose } = await mountPage(id);
+  try {
+    vi.mocked(incidents.getContexts).mockReturnValue(contexts.promise);
+    await vi.advanceTimersByTimeAsync(1);
+    wrapper
+      .get('[data-test="incident-respond-grid"]')
+      .element.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
+
+    detail.resolve(axiosReply({ ...incident, id, declared_from: "logs", rca: run }));
+    await vi.advanceTimersByTimeAsync(1);
+    contexts.resolve(axiosReply([source]));
+    await vi.advanceTimersByTimeAsync(1);
+
+    const cause = wrapper.get('[data-test="incident-cause-card"]');
+    expect(cause.attributes("data-state")).toBe("verdict");
+    expect(cause.text()).toContain(summary.card.headline);
+    expect(cause.text()).toContain("See reasoning");
+    expect(wrapper.get('[data-test="incident-started-here"]').text()).toContain(source.title);
+    expect(wrapper.getComponent(IncidentPageHeader).props("pendingCount")).toBe(0);
+  } finally {
+    dispose();
+    vi.mocked(incidents.openRcaLiveStream).mockResolvedValue({ ended: true });
   }
 });
 
@@ -699,7 +760,7 @@ it("submits a long observed rollout with the scoped option's hash", async () => 
 
 it("keeps a deferred option's evidence scoped to its run and refreshes creator attribution", async () => {
   await import("./respond/NextActionCard.vue");
-  await import("@/components/alerts/rca/RcaEvidenceCard.vue");
+  await import("./investigate/EvidenceInspector.vue");
   const id = "deferred-citations";
   const change: ChangeRow = {
     at_us: checkAt - 60_000_000,
@@ -734,39 +795,43 @@ it("keeps a deferred option's evidence scoped to its run and refreshes creator a
     )
     .mockResolvedValue(axiosReply({ computed_at: checkAt + 1, changes: [change] }));
   vi.mocked(incidents.getRunFeedback).mockResolvedValue(axiosReply([]));
+  const summaryOf = (run: string) => {
+    const number = run === "first" ? 1 : 2;
+    return rcaRunSummary({
+      run_id: run,
+      card: {
+        outcome: "root_cause_identified",
+        proposed_actions: [
+          {
+            title: "Roll back orders to v1",
+            kind: "rollback",
+            detail: "",
+            evidence: [number],
+          },
+        ],
+      },
+      evidence: [
+        rcaEvidenceEntry({
+          number,
+          kind: "change",
+          target: "change",
+          link: { signal: "change", streams: [] },
+          result_summary: `Deployment evidence from ${run}`,
+          citations: [],
+        }),
+      ],
+      hypotheses: [],
+    });
+  };
+  vi.mocked(incidents.getRcaRunSummary).mockImplementation(async (_org, _incident, run) =>
+    axiosReply(summaryOf(run)),
+  );
+  vi.mocked(incidents.getRcaRunThread).mockImplementation(async (_org, _incident, run) =>
+    axiosReply(rcaThread({ run_id: run, active: false, steps: [] })),
+  );
   vi.mocked(incidents.openRcaLiveStream).mockImplementation(
     async (_org, _incident, run, options) => {
-      if (run) {
-        const number = run === "first" ? 1 : 2;
-        options.onEvent({
-          event: "summary",
-          data: rcaRunSummary({
-            run_id: run,
-            card: {
-              outcome: "root_cause_identified",
-              proposed_actions: [
-                {
-                  title: "Roll back orders to v1",
-                  kind: "rollback",
-                  detail: "",
-                  evidence: [number],
-                },
-              ],
-            },
-            evidence: [
-              rcaEvidenceEntry({
-                number,
-                kind: "change",
-                target: "change",
-                link: { signal: "change", streams: [] },
-                result_summary: `Deployment evidence from ${run}`,
-                citations: [],
-              }),
-            ],
-            hypotheses: [],
-          }),
-        });
-      }
+      if (run) options.onEvent({ event: "summary", data: summaryOf(run) });
       return { ended: true };
     },
   );
@@ -779,11 +844,11 @@ it("keeps a deferred option's evidence scoped to its run and refreshes creator a
     const page = wrapper.get('[data-test="incident-respond-grid"]');
     page.element.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
     expect(option().text()).toContain("creator@example.com");
-    await option().get('button[aria-label="Open evidence 1"]').trigger("click");
+    await option().get('[aria-label="Open evidence 1"]').trigger("click");
     await flushPromises();
-    expect(document.querySelector('[data-test="rca-evidence-card"]')?.textContent).toContain(
-      "Deployment evidence from first",
-    );
+    const inspected = () =>
+      document.querySelector('[data-test="incident-inspector-captured"]')?.textContent;
+    expect(inspected()).toContain("Deployment evidence from first");
 
     runId = "second";
     await vi.advanceTimersByTimeAsync(BRIEF_POLL_MS + 1);
@@ -799,7 +864,13 @@ it("keeps a deferred option's evidence scoped to its run and refreshes creator a
     expect(option().find('[aria-label^="Open evidence"]').exists()).toBe(false);
     expect(option().text()).toContain("Deploys");
     expect(option().text()).not.toContain("creator@example.com");
-    expect(document.querySelector('[data-test="rca-evidence-card"]')).toBeNull();
+    expect(incidents.getRcaRunThread).toHaveBeenCalledWith(
+      "test-org",
+      id,
+      "first",
+      expect.anything(),
+    );
+    expect(inspected()).toContain("Deployment evidence from first");
   } finally {
     dispose();
   }

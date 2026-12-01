@@ -347,6 +347,7 @@ import {
 } from "@/composables/useMetricSubjectButtons";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useStore } from "vuex";
+import { incidentLinkQuery } from "@/utils/incidents/rcaEvidenceLinks";
 import { useTraceNavigate } from "@/plugins/traces/composables/useTraceNavigation";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OPagination from "@/lib/navigation/Pagination/OPagination.vue";
@@ -1288,6 +1289,7 @@ const handleViewTrace = (log: any) => {
   const query: any = {
     name: "traceDetails",
     query: {
+      ...incidentLinkQuery(props.incidentContext),
       stream: searchObj.meta.selectedTraceStream,
       from,
       to,

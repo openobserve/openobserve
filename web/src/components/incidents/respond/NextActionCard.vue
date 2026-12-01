@@ -32,7 +32,7 @@
             size="icon-xs-sq"
             class="font-mono"
             :aria-label="t('alerts.incidents.rcaSummary.openEvidence', { number: item.number })"
-            @click="!item.href && emit('inspect-evidence', item.runId, item.number)"
+            @click.prevent="emit('inspect-evidence', item.runId, item.number)"
           >
             {{ item.number }}
           </OButton>
@@ -152,7 +152,7 @@
                 size="icon-xs-sq"
                 class="font-mono"
                 :aria-label="t('alerts.incidents.rcaSummary.openEvidence', { number: item.number })"
-                @click="!item.href && emit('inspect-evidence', item.runId, item.number)"
+                @click.prevent="emit('inspect-evidence', item.runId, item.number)"
               >
                 {{ item.number }}
               </OButton>

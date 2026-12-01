@@ -125,6 +125,7 @@ export function rcaEvidenceLink(
           org_identifier: org,
           query: b64EncodeUnicode(link.promql) ?? "",
           query_type: "promql",
+          ...incidentQuery,
           ...(ranged
             ? {
                 from: String(Math.floor((link.start_us as number) / 1000)),
