@@ -92,6 +92,12 @@ pub struct ClaimScope {
     pub stream: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient_text",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub env: Option<String>,
     pub start_us: i64,
     pub end_us: i64,
 }
@@ -146,6 +152,20 @@ pub struct EvidenceItem {
     pub first_cited_seq: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claim_scope: Option<ClaimScope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explained_by: Option<String>,
+}
+
+impl EvidenceItem {
+    pub(super) fn strip_gaps_b5_metadata(&mut self) {
+        if let Some(scope) = &mut self.claim_scope {
+            scope.env = None;
+        }
+        self.title = None;
+        self.explained_by = None;
+    }
 }
 
 /// One entry of a hypothesis' status history.
@@ -373,6 +393,10 @@ struct EvidenceInput {
     observation: String,
     #[serde(default, deserialize_with = "lenient_scope")]
     claim_scope: Option<ClaimScope>,
+    #[serde(default, deserialize_with = "lenient_text")]
+    title: Option<String>,
+    #[serde(default, deserialize_with = "lenient_text")]
+    explained_by: Option<String>,
 }
 
 impl EvidenceInput {
@@ -451,6 +475,7 @@ struct Builder {
     invalid_hypothesis_calls: u32,
     invalid_blind_spot_calls: u32,
     saw_hypothesis_call: bool,
+    evidence_metadata: bool,
 }
 
 impl Builder {
@@ -507,27 +532,7 @@ impl Builder {
             .evidence
             .into_iter()
             .take(MAX_EVIDENCE_ITEMS)
-            .map(|e| {
-                let query = cut_bytes(e.query, MAX_QUERY_BYTES, F_QUERY, &mut cuts);
-                let observation =
-                    cut_chars(e.observation, MAX_TEXT_CHARS, F_OBSERVATION, &mut cuts);
-                // The first definition of an id with this tool and cited call sets its observation.
-                let cited = CitedItem::of(&e.id, &e.tool, e.call_ref.as_deref(), &query);
-                let (first_cited_seq, observation) = self.cite(cited, call.seq, observation);
-                EvidenceItem {
-                    first_cited_seq,
-                    id: e.id,
-                    tool: e.tool,
-                    call_ref: e.call_ref,
-                    query,
-                    polarity: e.polarity,
-                    strength: e.strength,
-                    observation,
-                    claim_scope: e.claim_scope.filter(|_| {
-                        matches!(e.polarity, Polarity::RulesOut | Polarity::Contradicts)
-                    }),
-                }
-            })
+            .map(|e| self.evidence_item(e, call.seq, &mut cuts))
             .collect();
         let statement = cut_chars(input.statement, MAX_TEXT_CHARS, F_STATEMENT, &mut cuts);
         let prediction = input
@@ -585,6 +590,49 @@ impl Builder {
         true
     }
 
+    fn evidence_item(&mut self, input: EvidenceInput, seq: i64, cuts: &mut Cuts) -> EvidenceItem {
+        let query = cut_bytes(input.query, MAX_QUERY_BYTES, F_QUERY, cuts);
+        let observation = if self.evidence_metadata {
+            input.observation.trim().to_owned()
+        } else {
+            input.observation
+        };
+        let observation = cut_chars(observation, MAX_TEXT_CHARS, F_OBSERVATION, cuts);
+        // The first definition of an id with this tool and cited call sets its observation.
+        let cited = CitedItem::of(&input.id, &input.tool, input.call_ref.as_deref(), &query);
+        let (first_cited_seq, observation) = self.cite(cited, seq, observation);
+        let mut claim_scope = input
+            .claim_scope
+            .filter(|_| matches!(input.polarity, Polarity::RulesOut | Polarity::Contradicts));
+        if let Some(scope) = &mut claim_scope {
+            scope.env = scope
+                .env
+                .take()
+                .filter(|_| self.evidence_metadata)
+                .map(|env| cut_chars(env, MAX_TEXT_CHARS, F_OBSERVATION, cuts));
+        }
+        EvidenceItem {
+            first_cited_seq,
+            id: input.id,
+            tool: input.tool,
+            call_ref: input.call_ref,
+            query,
+            polarity: input.polarity,
+            strength: input.strength,
+            observation,
+            claim_scope,
+            title: input
+                .title
+                .filter(|_| self.evidence_metadata)
+                .map(|title| cut_chars(title, MAX_TITLE_CHARS, F_TITLE, cuts)),
+            explained_by: input.explained_by.filter(|id| {
+                self.evidence_metadata
+                    && input.polarity == Polarity::Contradicts
+                    && numbered_id(id, 'e', 999)
+            }),
+        }
+    }
+
     fn apply_blind_spot(&mut self, call: &LedgerCall) {
         let Some(input) = parse_blind_spot(&call.input) else {
             self.invalid_blind_spot_calls += 1;
@@ -631,7 +679,18 @@ pub fn build_ledger(
     calls: &[LedgerCall],
     ended_at_us: Option<i64>,
 ) -> (Option<EvidenceLedger>, Vec<BlindSpot>, LedgerCounts) {
-    let mut b = Builder::default();
+    build_ledger_with_evidence_metadata(calls, ended_at_us, false)
+}
+
+pub(super) fn build_ledger_with_evidence_metadata(
+    calls: &[LedgerCall],
+    ended_at_us: Option<i64>,
+    evidence_metadata: bool,
+) -> (Option<EvidenceLedger>, Vec<BlindSpot>, LedgerCounts) {
+    let mut b = Builder {
+        evidence_metadata,
+        ..Default::default()
+    };
     for call in calls {
         b.apply(call);
     }

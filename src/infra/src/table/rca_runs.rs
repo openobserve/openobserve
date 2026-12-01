@@ -35,10 +35,11 @@ use sea_orm::{
 use svix_ksuid::KsuidLike;
 
 use super::{
-    alert_incidents::CaseFilter,
+    alert_incidents::{CaseFence, CaseFilter},
     entity::{alert_incident_alerts, alert_incidents, kv_store as repair_rows, rca_runs},
     incident_events, kv_store,
     rca_delivery_obligations::{self, Obligation, ObligationKind, Recipient},
+    rca_fence,
     rca_skipped_pages::{self, NewSkippedPage},
     rca_steering,
 };
@@ -46,7 +47,10 @@ pub use super::{
     entity::rca_runs::Model,
     rca_fence::{RECLASSIFIED_ERROR_CODE, RECLASSIFIED_ERROR_REASON},
 };
-use crate::db::{get_orm_client_ro, get_orm_client_rw};
+use crate::{
+    db::{get_orm_client_ro, get_orm_client_rw},
+    errors::Error,
+};
 
 /// `error.code` of a run that stopped writing.
 pub const STALE_ERROR_CODE: &str = "stale";
@@ -181,10 +185,34 @@ pub struct RunUpdate {
     pub episode: Option<crate::table::alert_incidents::Episode>,
 }
 
+impl RunUpdate {
+    pub fn cancelled(user_id: &str, now_us: i64) -> Self {
+        Self {
+            state: Some(RunState::Cancelled),
+            cancelled_by: Some(user_id.to_owned()),
+            event: Some(IncidentEvent::ai_analysis_cancelled(Some(
+                user_id.to_owned(),
+            ))),
+            summary: Some(RunSummaryPatch {
+                detail: Some(None),
+                deadline_at: Some(None),
+                ..Default::default()
+            }),
+            now_us,
+            ..Default::default()
+        }
+    }
+}
+
 pub struct RunApplied {
     pub obligations: Vec<Obligation>,
     pub event: Option<IncidentEvent>,
     pub fenced: bool,
+}
+
+pub struct CancelledRun {
+    pub run: Model,
+    pub obligations: Vec<Obligation>,
 }
 
 /// Changes to the incident's `rca_summary`.
@@ -976,61 +1004,13 @@ fn add_steered_by(summary: &mut RunSummaryFields, user: &str) {
     summary.steered_by.truncate(STEERED_BY_MAX);
 }
 
-pub async fn update_run(org_id: &str, run_id: &str, upd: RunUpdate) -> Result<bool, DbErr> {
-    update_run_with(get_orm_client_rw().await, org_id, run_id, upd).await
-}
-
-/// [`update_run`] returning `None` on a lost guard, else the obligations a terminal write settled.
-pub async fn update_run_owing(
+async fn apply_run_update(
+    txn: &DatabaseTransaction,
     org_id: &str,
     run_id: &str,
     upd: RunUpdate,
-) -> Result<Option<Vec<Obligation>>, DbErr> {
-    update_run_owing_with(get_orm_client_rw().await, org_id, run_id, upd).await
-}
-
-/// Lock incident before run; recheck state guards inside the transaction.
-pub async fn update_run_with<C: TransactionTrait>(
-    db: &C,
-    org_id: &str,
-    run_id: &str,
-    upd: RunUpdate,
-) -> Result<bool, DbErr> {
-    Ok(update_run_owing_with(db, org_id, run_id, upd)
-        .await?
-        .is_some())
-}
-
-/// [`update_run_with`]; the owed set is read in the ending transaction, so no later read decides
-/// it.
-pub async fn update_run_owing_with<C: TransactionTrait>(
-    db: &C,
-    org_id: &str,
-    run_id: &str,
-    upd: RunUpdate,
-) -> Result<Option<Vec<Obligation>>, DbErr> {
-    Ok(update_run_applied_with(db, org_id, run_id, upd)
-        .await?
-        .map(|applied| applied.obligations))
-}
-
-pub async fn update_run_applied_with<C: TransactionTrait>(
-    db: &C,
-    org_id: &str,
-    run_id: &str,
-    upd: RunUpdate,
+    held: &rca_fence::LockedRun,
 ) -> Result<Option<RunApplied>, DbErr> {
-    if upd.final_stats_only {
-        return Ok(final_stats_with(db, org_id, run_id, &upd)
-            .await?
-            .then(|| RunApplied {
-                obligations: Vec::new(),
-                event: None,
-                fenced: false,
-            }));
-    }
-    crate::race_point!("rca_fence.before_begin");
-    let txn = db.begin().await?;
     let now = upd.now_us;
     let from: Vec<_> = allowed_from(upd.state)
         .iter()
@@ -1039,15 +1019,10 @@ pub async fn update_run_applied_with<C: TransactionTrait>(
         .collect();
     let allowed = |state: &str| RunState::from_str(state).is_ok_and(|s| from.contains(&s));
 
-    let Some(held) = super::rca_fence::lock_run(&txn, org_id, run_id).await? else {
-        txn.rollback().await?;
-        return Ok(None);
-    };
     if !allowed(&held.run.state) {
-        txn.rollback().await?;
         return Ok(None);
     }
-    let (upd, fenced) = super::rca_fence::apply(&held, upd);
+    let (upd, fenced) = rca_fence::apply(held, upd);
     let incident = if held.run.subject_type == RunSubjectType::Incident.as_str() {
         let Some(stored) = held.incident.as_ref().filter(|incident| {
             incident.rca_run_id.as_deref() == Some(run_id)
@@ -1055,7 +1030,6 @@ pub async fn update_run_applied_with<C: TransactionTrait>(
                     episode.status == incident.status && episode.resolved_at == incident.resolved_at
                 })
         }) else {
-            txn.rollback().await?;
             return Ok(None);
         };
         // PostgreSQL pads the `char(27)` id; the run's own copy matches the bound filter.
@@ -1158,8 +1132,7 @@ pub async fn update_run_applied_with<C: TransactionTrait>(
             .col_expr(rca_runs::Column::DeadlineClosedAt, Expr::value(closed_at))
             .filter(rca_runs::Column::DeadlineClosedAt.is_null());
     }
-    if update.exec(&txn).await?.rows_affected == 0 {
-        txn.rollback().await?;
+    if update.exec(txn).await?.rows_affected == 0 {
         return Ok(None);
     }
 
@@ -1192,13 +1165,12 @@ pub async fn update_run_applied_with<C: TransactionTrait>(
                 Expr::value(confidence.clone()),
             );
         }
-        if write.exec(&txn).await?.rows_affected == 0 {
-            txn.rollback().await?;
+        if write.exec(txn).await?.rows_affected == 0 {
             return Ok(None);
         }
 
         if let Some(event) = upd.event {
-            incident_events::append_in(&txn, org_id, &incident_id, event.clone()).await?;
+            incident_events::append_in(txn, org_id, &incident_id, event.clone()).await?;
             stored_event = Some(event);
         }
     }
@@ -1210,23 +1182,139 @@ pub async fn update_run_applied_with<C: TransactionTrait>(
             && held.run.session_id.is_some()
             && held.run.incident_id.is_some()
         {
-            queue_cause_theory_repair_in(&txn, org_id, run_id).await?;
+            queue_cause_theory_repair_in(txn, org_id, run_id).await?;
         }
         let kind = if state == RunState::Completed {
             ObligationKind::Verdict
         } else {
             ObligationKind::NoVerdict
         };
-        if rca_delivery_obligations::settle_in(&txn, org_id, run_id, kind, now).await? > 0 {
-            owed = rca_delivery_obligations::for_run_in(&txn, org_id, run_id).await?;
+        if rca_delivery_obligations::settle_in(txn, org_id, run_id, kind, now).await? > 0 {
+            owed = rca_delivery_obligations::for_run_in(txn, org_id, run_id).await?;
         }
     }
 
-    txn.commit().await?;
     Ok(Some(RunApplied {
         obligations: owed,
         event: stored_event,
         fenced,
+    }))
+}
+
+pub async fn update_run(org_id: &str, run_id: &str, upd: RunUpdate) -> Result<bool, DbErr> {
+    update_run_with(get_orm_client_rw().await, org_id, run_id, upd).await
+}
+
+/// [`update_run`] returning `None` on a lost guard, else the obligations a terminal write settled.
+pub async fn update_run_owing(
+    org_id: &str,
+    run_id: &str,
+    upd: RunUpdate,
+) -> Result<Option<Vec<Obligation>>, DbErr> {
+    update_run_owing_with(get_orm_client_rw().await, org_id, run_id, upd).await
+}
+
+/// Lock incident before run; recheck state guards inside the transaction.
+pub async fn update_run_with<C: TransactionTrait>(
+    db: &C,
+    org_id: &str,
+    run_id: &str,
+    upd: RunUpdate,
+) -> Result<bool, DbErr> {
+    Ok(update_run_owing_with(db, org_id, run_id, upd)
+        .await?
+        .is_some())
+}
+
+/// [`update_run_with`]; the owed set is read in the ending transaction, so no later read decides
+/// it.
+pub async fn update_run_owing_with<C: TransactionTrait>(
+    db: &C,
+    org_id: &str,
+    run_id: &str,
+    upd: RunUpdate,
+) -> Result<Option<Vec<Obligation>>, DbErr> {
+    Ok(update_run_applied_with(db, org_id, run_id, upd)
+        .await?
+        .map(|applied| applied.obligations))
+}
+
+pub async fn update_run_applied_with<C: TransactionTrait>(
+    db: &C,
+    org_id: &str,
+    run_id: &str,
+    upd: RunUpdate,
+) -> Result<Option<RunApplied>, DbErr> {
+    if upd.final_stats_only {
+        return Ok(final_stats_with(db, org_id, run_id, &upd)
+            .await?
+            .then(|| RunApplied {
+                obligations: Vec::new(),
+                event: None,
+                fenced: false,
+            }));
+    }
+    crate::race_point!("rca_fence.before_begin");
+    let txn = db.begin().await?;
+    let Some(held) = rca_fence::lock_run(&txn, org_id, run_id).await? else {
+        txn.rollback().await?;
+        return Ok(None);
+    };
+    let applied = apply_run_update(&txn, org_id, run_id, upd, &held).await?;
+    if applied.is_some() {
+        txn.commit().await?;
+    } else {
+        txn.rollback().await?;
+    }
+    Ok(applied)
+}
+
+pub async fn cancel_expected_run(
+    org_id: &str,
+    incident_id: &str,
+    run_id: &str,
+    user_id: &str,
+    case_fence: CaseFence,
+) -> Result<Option<CancelledRun>, Error> {
+    let db = get_orm_client_rw().await;
+    let seen = get_with(db, org_id, run_id).await?;
+    let txn = db.begin().await?;
+    let Some(incident) = rca_fence::lock_incident(&txn, org_id, Some(incident_id)).await? else {
+        return Ok(None);
+    };
+    case_fence.check_classification(&incident)?;
+    let belongs = |run: &Model| {
+        run.incident_id.as_deref() == Some(incident_id)
+            && run.subject_id == incident_id
+            && run.subject_type == RunSubjectType::Incident.as_str()
+    };
+    if !seen.as_ref().is_some_and(belongs) {
+        return Ok(None);
+    }
+    let Some(run) = rca_fence::lock_run_row(&txn, org_id, run_id)
+        .await?
+        .filter(belongs)
+    else {
+        return Ok(None);
+    };
+    let held = rca_fence::LockedRun {
+        run,
+        incident: Some(incident),
+    };
+    let upd = RunUpdate {
+        queue_cause_theory_repair: true,
+        input_deadline_at: Some(None),
+        pending_question_id: Some(None),
+        ..RunUpdate::cancelled(user_id, config::utils::time::now_micros())
+    };
+    let Some(applied) = apply_run_update(&txn, org_id, run_id, upd, &held).await? else {
+        txn.rollback().await?;
+        return Ok(None);
+    };
+    txn.commit().await?;
+    Ok(Some(CancelledRun {
+        run: held.run,
+        obligations: applied.obligations,
     }))
 }
 
@@ -1921,6 +2009,7 @@ pub fn to_run(mut m: Model) -> RcaRun {
         error,
         stats,
         run_id: m.run_id,
+        run_number: None,
         subject_id: m.subject_id,
         incident_id: m.incident_id,
         started_by: m.started_by,
@@ -1968,8 +2057,12 @@ pub fn to_item(m: &Model) -> RcaRunItem {
         cancelled_by: m.cancelled_by.clone(),
         error_reason: error_of(m).map(|e| e.reason),
         has_record: m.result.is_some(),
-        run_number: m.run_number.and_then(|n| u32::try_from(n).ok()),
+        run_number: run_number(m),
     }
+}
+
+pub fn run_number(run: &Model) -> Option<u32> {
+    run.run_number.and_then(|number| u32::try_from(number).ok())
 }
 
 pub fn summary_from_incident(

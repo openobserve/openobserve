@@ -323,8 +323,8 @@ pub async fn skip(
     security(("Authorization" = [])),
     params(("org_id" = String, Path), ("incident_id" = String, Path)),
     responses(
-        (status = 403, description = "Caller cannot access the incident review"),
-        (status = 409, description = "Review conflict or Incidents v2 is off"),
+        (status = 403, description = "Caller cannot access the incident review", body = MetaHttpResponse),
+        (status = 409, description = "Conflict resolution is unavailable or Incidents v2 is off", body = MetaHttpResponse),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),

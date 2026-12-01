@@ -34,7 +34,9 @@ use infra::table::{
 use serde_json::{Map, Value, json};
 
 use super::evidence;
-use crate::alerts::incidents::{declare, reviews::review_from_row};
+use crate::alerts::incidents::{
+    action_items::review_projection, declare, reviews::review_from_row,
+};
 
 const MAX_CONTEXT_BYTES: usize = 256 * 1024;
 
@@ -45,10 +47,12 @@ pub(super) async fn build(
 ) -> anyhow::Result<Value> {
     let org = &row.org_id;
     let incident_id = &row.incident_id;
-    let (inputs, events, declared) = tokio::join!(
+    let conn = infra::db::get_orm_client_rw().await;
+    let (inputs, events, declared, actions) = tokio::join!(
         evidence::read_for_draft(org, incident_id),
         incident_events::get_rw(org, incident_id),
         declare::declared_rca_context(org, incident_id, row.draft_requested_by.as_deref()),
+        review_projection(conn, org, incident_id),
     );
     let (incident, records) = inputs?;
     let events = events?;
@@ -68,6 +72,16 @@ pub(super) async fn build(
     } = analysis::project(&records, level, &redacted);
     let (timeline, fix, timeline_actors) = timeline::project(&incident, events);
     actors.extend(timeline_actors);
+    let (items, action_items_omitted) = actions?;
+    let mut action_items = Vec::with_capacity(items.len());
+    for item in items {
+        actors.extend(item.owner);
+        let mut action = json!({"title": item.title, "state": item.state});
+        if let Some(due_at) = item.due_at {
+            action["due_at"] = json!(due_at);
+        }
+        action_items.push(action);
+    }
     let mut context = json!({
         "review_draft_version": 1,
         "policy": {"data_sharing_level": level.as_str()},
@@ -79,7 +93,8 @@ pub(super) async fn build(
         "timeline": timeline,
         "evidence": evidence,
         "hypotheses": hypotheses,
-        "action_items": [],
+        "action_items": action_items,
+        "action_items_omitted": action_items_omitted,
         "existing": existing(&review, requested),
     });
     if let Some(mut declared) = declared {
@@ -221,6 +236,18 @@ fn fit(context: &mut Value) -> anyhow::Result<()> {
             bytes -= size(&dropped)? + 1;
         }
     }
+    while bytes > MAX_CONTEXT_BYTES {
+        if context["action_items"]
+            .as_array_mut()
+            .and_then(Vec::pop)
+            .is_none()
+        {
+            break;
+        }
+        let omitted = context["action_items_omitted"].as_u64().unwrap_or_default() + 1;
+        context["action_items_omitted"] = json!(omitted);
+        bytes = size(context)?;
+    }
     anyhow::ensure!(
         bytes <= MAX_CONTEXT_BYTES,
         "Incident review context exceeds 256 KiB"
@@ -291,5 +318,16 @@ mod tests {
         assert_eq!(context["timeline"], json!([{"at": 1}, {"at": 3}]));
         assert_eq!(context["evidence"], json!([]));
         assert_eq!(context["hypotheses"][0]["evidence_ids"], json!([]));
+    }
+
+    #[test]
+    fn s37_context_counts_action_items_omitted_to_fit_byte_limit() {
+        let mut context = json!({
+            "action_items": [{"title": "First"}, {"title": "x".repeat(MAX_CONTEXT_BYTES)}],
+            "action_items_omitted": 9,
+        });
+        fit(&mut context).unwrap();
+        assert_eq!(context["action_items"], json!([{"title": "First"}]));
+        assert_eq!(context["action_items_omitted"], 10);
     }
 }

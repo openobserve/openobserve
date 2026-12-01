@@ -27,6 +27,9 @@ vi.mock("@/services/incidents", async (importOriginal) => {
       acknowledge: vi.fn(),
       unacknowledge: vi.fn(),
       triggerRca: vi.fn(),
+      archiveIncident: vi.fn(),
+      restoreIncident: vi.fn(),
+      bulkArchiveIncidents: vi.fn(),
     },
   });
 });
@@ -61,15 +64,19 @@ vi.mock("@/composables/useConfirmDialog", () => ({
 }));
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { MutationObserver } from "@tanstack/vue-query";
 import { resetListViewState, useListViewState } from "@/composables/useListViewState";
+import { fullConfigLoad } from "@/composables/useFullConfigLoad";
 import { mount, flushPromises, VueWrapper } from "@vue/test-utils";
 import IncidentList from "./IncidentList.vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import ODimensionChip from "@/lib/core/Badge/ODimensionChip.vue";
 import incidentsService from "@/services/incidents";
+import { bulkArchiveIncidentsMutationOptions } from "@/services/incidents.queries";
 import downtimesService from "@/services/downtimes";
 import { queryClient } from "@/composables/query/queryClient";
 import { oncallKeys } from "@/services/oncall.querykeys";
+import { userKeys } from "@/services/users.querykeys";
 import type { Incident, IncidentListParams } from "@/services/incidents";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
@@ -100,7 +107,7 @@ const OTableStub = {
       <template v-for="row in data" :key="row.id">
         <div :data-test="'row-' + row.id" @click="$emit('row-click', row)">
           <slot name="cell-status" :row="row" />
-          <slot name="cell-select" :row="row" />
+          <slot v-if="columns.some((column) => column.id === 'select')" name="cell-select" :row="row" />
           <slot name="cell-phase" :row="row" />
           <slot name="cell-owner" :row="row" />
           <slot name="cell-ai_analysis" :row="row" />
@@ -110,6 +117,8 @@ const OTableStub = {
           <slot name="cell-dimensions" :row="row" />
           <div data-test="cell-alert_count"><slot name="cell-alert_count" :row="row" /></div>
           <slot name="cell-actions" :row="row" />
+          <slot v-if="columns.some((column) => column.id === 'updated_at')" name="cell-updated_at" :row="row" />
+          <slot v-if="columns.some((column) => column.id === 'archived_at')" name="cell-archived_at" :row="row" />
         </div>
       </template>
       <slot name="pagination-bar" />
@@ -148,7 +157,7 @@ const lastParams = () => (incidentsService.listPage as any).mock.calls.at(-1)[1]
 
 // ── mount helper ───────────────────────────────────────────────────────────────
 
-function createWrapper(listRouter = router) {
+function createWrapper(listRouter = router, exposeArchiveControls = false) {
   return mount(IncidentList, {
     global: {
       plugins: [i18n, store, listRouter],
@@ -169,6 +178,27 @@ function createWrapper(listRouter = router) {
             '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
         },
         OTooltip: { template: '<span data-test="o-tooltip"><slot name="content" /></span>' },
+        ...(exposeArchiveControls
+          ? {
+              ODropdown: { template: "<div><slot name='trigger' /><slot /></div>" },
+              ODropdownItem: {
+                template: "<button type='button' @click.stop=\"$emit('select')\"><slot /></button>",
+                emits: ["select"],
+              },
+              ODialog: {
+                props: ["open", "title", "primaryButtonLabel", "secondaryButtonLabel"],
+                emits: ["click:primary", "click:secondary"],
+                template: `
+                  <section v-if="open">
+                    <h2>{{ title }}</h2>
+                    <slot />
+                    <button type="button" @click="$emit('click:secondary')">{{ secondaryButtonLabel }}</button>
+                    <button type="button" @click="$emit('click:primary')">{{ primaryButtonLabel }}</button>
+                  </section>
+                `,
+              },
+            }
+          : {}),
       },
     },
   });
@@ -1493,6 +1523,9 @@ describe("IncidentList.vue", () => {
 describe("Incidents v2 list", () => {
   const blank = { render: () => null };
   let flags: typeof store.state.zoConfig;
+  let fullConfigOrg: string;
+  let userInfo: typeof store.state.userInfo;
+  let role: string;
   let wrapper: ReturnType<typeof createWrapper> | undefined;
 
   beforeEach(() => {
@@ -1500,6 +1533,9 @@ describe("Incidents v2 list", () => {
     queryClient.clear();
     resetListViewState();
     flags = store.state.zoConfig;
+    fullConfigOrg = fullConfigLoad.loadedOrg;
+    userInfo = store.state.userInfo;
+    role = store.state.currentuser.role;
     store.state.zoConfig = Object.assign(
       { ...flags },
       {
@@ -1526,10 +1562,18 @@ describe("Incidents v2 list", () => {
     wrapper?.unmount();
     wrapper = undefined;
     store.state.zoConfig = flags;
+    fullConfigLoad.loadedOrg = fullConfigOrg;
+    store.state.userInfo = userInfo;
+    store.state.currentuser.role = role;
     queryClient.clear();
   });
 
-  async function mountList(view?: string, sort?: string, facets?: Record<string, string>) {
+  async function mountList(
+    view?: string,
+    sort?: string,
+    facets?: Record<string, string>,
+    exposeArchiveControls = false,
+  ) {
     await import("./incidents/IncidentListV2.vue");
     const router = createRouter({
       history: createMemoryHistory(),
@@ -1539,7 +1583,7 @@ describe("Incidents v2 list", () => {
       ],
     });
     await router.push({ name: "incidentList", query: { view, sort, ...facets } });
-    wrapper = createWrapper(router);
+    wrapper = createWrapper(router, exposeArchiveControls);
     const mounted = wrapper;
     await vi.waitFor(async () => {
       await flushPromises();
@@ -1564,6 +1608,7 @@ describe("Incidents v2 list", () => {
     expect(list.find(`[data-test="incident-list-view-${view}"]`).exists()).toBe(true);
     expect(lastParams().sort).toBe(expected.sort);
     expect(lastParams().status).toBeUndefined();
+    expect(lastParams()).not.toHaveProperty("archived");
   });
 
   it("lets a viewer on several teams select My team", async () => {
@@ -1664,6 +1709,349 @@ describe("Incidents v2 list", () => {
       status,
     });
   }
+
+  describe("archive", () => {
+    const open = createIncident({ id: "unowned", number: 24, title: "Open incident" });
+    const resolved = createIncident({
+      id: "resolved",
+      number: 25,
+      status: "resolved",
+      title: "Resolved incident",
+    });
+    const merged = createIncident({
+      id: "merged",
+      status: "resolved",
+      phase: "merged_away",
+    });
+    const archived = {
+      ...resolved,
+      id: "unowned",
+      archived_at: resolved.updated_at,
+      archived_by: "sam@example.com",
+    };
+    const find = (list: ReturnType<typeof createWrapper>, name: string) =>
+      list.find(`[data-test="${name}"]`);
+
+    function reply(rows: Incident[], count = 1) {
+      return axiosReply({
+        incidents: rows,
+        total: rows.length,
+        view_counts: { needs_response: 1, assigned_to_me: 0, my_team: 0, all: 2, archived: count },
+      });
+    }
+
+    function setAdmin(loadedOrg: string) {
+      fullConfigLoad.loadedOrg = loadedOrg;
+      store.state.zoConfig = Object.assign({ ...store.state.zoConfig }, { is_org_admin: true });
+    }
+
+    async function confirmArchive(list: ReturnType<typeof createWrapper>) {
+      await vi.waitFor(() => expect(find(list, "incident-archive-confirm").exists()).toBe(true));
+      const dialog = list.get('[data-test="incident-archive-confirm"]');
+      const archiveButton = dialog.findAll("button").find((item) => item.text() === "Archive");
+      if (!archiveButton) throw new Error("Archive confirm button is missing");
+      await archiveButton.trigger("click");
+    }
+
+    it.each([
+      ["org admin", "default", "", true],
+      ["admin of another org", "other", "", false],
+      ["root", "", "root", true],
+      ["editor", "", "editor", false],
+    ] as const)("shows Archive only on resolved rows for %s", async (_, org, role, allowed) => {
+      if (org) setAdmin(org);
+      store.state.currentuser.role = role;
+      vi.mocked(incidentsService.listPage).mockResolvedValue(reply([open, resolved, merged]));
+      const list = await mountList("all", undefined, undefined, true);
+      const openRow = list.get('[data-test="row-unowned"]');
+      const resolvedRow = list.get('[data-test="row-resolved"]');
+      expect(openRow.find('[data-test="incident-list-row-resolve"]').exists()).toBe(true);
+      expect(openRow.find('[data-test="incident-list-row-archive"]').exists()).toBe(false);
+      expect(resolvedRow.find('[data-test="incident-list-row-archive"]').exists()).toBe(allowed);
+      expect(resolvedRow.find('[data-test="incident-list-row-archive-menu"]').exists()).toBe(
+        allowed,
+      );
+      const mergedRow = list.get('[data-test="row-merged"]');
+      expect(mergedRow.find('[data-test="incident-list-row-archive"]').exists()).toBe(false);
+      expect(mergedRow.find('[data-test="incident-list-row-archive-menu"]').exists()).toBe(false);
+    });
+
+    it("confirms a row archive and offers Undo", async () => {
+      setAdmin("default");
+      let rows = [open, resolved];
+      vi.mocked(incidentsService.listPage).mockImplementation(async () => reply(rows));
+      vi.mocked(incidentsService.archiveIncident).mockImplementation(async () => {
+        rows = [open];
+        return axiosReply({ ...resolved, archived_at: resolved.updated_at });
+      });
+      vi.mocked(incidentsService.restoreIncident).mockImplementation(async () => {
+        rows = [open, resolved];
+        return axiosReply(resolved);
+      });
+      const list = await mountList("all", undefined, undefined, true);
+      await find(list, "incident-list-row-archive-menu").trigger("click");
+      await vi.waitFor(() =>
+        expect(find(list, "incident-archive-confirm").text()).toContain("Archive INC-25?"),
+      );
+      const dialog = list.get('[data-test="incident-archive-confirm"]');
+      expect(dialog.findAll("li").map((line) => line.text())).toEqual([
+        "It leaves the incident views and counts.",
+        "Links, reviews and history still open it.",
+        "Restore brings it back to Resolved.",
+      ]);
+      expect(incidentsService.archiveIncident).not.toHaveBeenCalled();
+      await confirmArchive(list);
+      await vi.waitFor(() => {
+        expect(incidentsService.archiveIncident).toHaveBeenCalledWith("default", "resolved");
+        expect(find(list, "row-resolved").exists()).toBe(false);
+        expect(toast).toHaveBeenCalledWith(
+          expect.objectContaining({
+            variant: "success",
+            message: "INC-25 archived",
+            action: expect.objectContaining({ label: "Undo" }),
+          }),
+        );
+      });
+      const undo = vi.mocked(toast).mock.lastCall?.[0].action;
+      undo?.handler();
+      await vi.waitFor(() => {
+        expect(incidentsService.restoreIncident).toHaveBeenCalledWith("default", "resolved");
+        expect(find(list, "row-resolved").exists()).toBe(true);
+      });
+    });
+
+    it("counts resolved rows, pluralizes skipped rows and sends only resolved IDs", async () => {
+      setAdmin("default");
+      const otherOpen = { ...open, id: "other-open" };
+      const otherResolved = { ...resolved, id: "other-resolved" };
+      vi.mocked(incidentsService.listPage).mockResolvedValue(
+        reply([open, otherOpen, resolved, otherResolved, merged]),
+      );
+      vi.mocked(incidentsService.bulkArchiveIncidents).mockResolvedValue(
+        axiosReply({
+          results: [resolved, otherResolved].map(({ id }) => ({ id, status: "archived" })),
+        }),
+      );
+      const list = await mountList("all", undefined, undefined, true);
+      await checkbox(list, open.id).trigger("click");
+      expect(find(list, "incident-list-bulk-archive").exists()).toBe(false);
+      await checkbox(list, resolved.id).trigger("click");
+      expect(find(list, "incident-list-bulk-archive").text()).toBe("Archive (1)");
+      expect(find(list, "incident-list-bulk-skip").text()).toBe("1 not resolved is skipped");
+      await checkbox(list, otherOpen.id).trigger("click");
+      await checkbox(list, otherResolved.id).trigger("click");
+      expect(find(list, "incident-list-bulk-archive").text()).toBe("Archive (2)");
+      expect(find(list, "incident-list-bulk-skip").text()).toBe("2 not resolved are skipped");
+      await checkbox(list, merged.id).trigger("click");
+      expect(find(list, "incident-list-bulk-archive").text()).toBe("Archive (2)");
+      expect(find(list, "incident-list-bulk-skip").text()).toBe("3 not resolved are skipped");
+      expect(find(list, "incident-bulk-ack-btn").attributes("disabled")).toBeDefined();
+      await find(list, "incident-list-bulk-archive").trigger("click");
+      await vi.waitFor(() =>
+        expect(find(list, "incident-archive-confirm").text()).toContain("Archive 2 incidents?"),
+      );
+      expect(find(list, "incident-archive-confirm").text()).toContain("3 not resolved are skipped");
+      await confirmArchive(list);
+      await vi.waitFor(() =>
+        expect(incidentsService.bulkArchiveIncidents).toHaveBeenCalledExactlyOnceWith("default", [
+          resolved.id,
+          otherResolved.id,
+        ]),
+      );
+    });
+
+    it("merges results from requests of at most 100 IDs in request order", async () => {
+      const ids = Array.from({ length: 103 }, (_, index) => `incident-${index}`);
+      const request = vi.mocked(incidentsService.bulkArchiveIncidents);
+      request.mockImplementation(async (_org, chunk) =>
+        axiosReply({
+          results: chunk.map((id) => ({ id, status: "archived" })),
+        }),
+      );
+      const mutation = new MutationObserver(
+        queryClient,
+        bulkArchiveIncidentsMutationOptions("default"),
+      );
+      const { results } = await mutation.mutate({ ids, skipped: 0 });
+      expect(request.mock.calls).toEqual([
+        ["default", ids.slice(0, 100)],
+        ["default", ids.slice(100)],
+      ]);
+      expect(results.map(({ id }) => id)).toEqual(ids);
+    });
+
+    it("labels each refused row, keeps failures selected and links to Archived", async () => {
+      setAdmin("default");
+      const reasons = {
+        not_resolved: "not resolved",
+        already_archived: "already archived",
+        not_found: "not found",
+        forbidden: "no permission",
+        error: "failed, try again",
+      } as const;
+      const failures = Object.entries(reasons).map(([code, reason], index) => ({
+        code,
+        reason,
+        row: { ...resolved, id: code, number: 26 + index, title: `Incident ${26 + index}` },
+      }));
+      const visibleRefusals = [
+        open,
+        ...failures
+          .filter(({ code }) => code !== "already_archived" && code !== "not_found")
+          .map(({ row, code }) =>
+            code === "not_resolved"
+              ? createIncident({ ...row, status: "open", phase: "open" })
+              : row,
+          ),
+      ];
+      const initialRows = [open, resolved, ...failures.map(({ row }) => row)];
+      let rows = initialRows;
+      vi.mocked(incidentsService.listPage).mockImplementation(async () => reply(rows));
+      vi.mocked(incidentsService.bulkArchiveIncidents).mockImplementation(async () => {
+        rows = visibleRefusals;
+        return axiosReply({
+          results: [
+            { id: resolved.id, status: "archived" },
+            ...failures.map(({ code, row }) => ({ id: row.id, status: "error", code })),
+          ],
+        });
+      });
+      const list = await mountList("all", undefined, undefined, true);
+      for (const row of initialRows) {
+        await checkbox(list, row.id).trigger("click");
+      }
+      await find(list, "incident-list-bulk-archive").trigger("click");
+      await confirmArchive(list);
+      await vi.waitFor(() => {
+        expect(list.find('[data-test="row-resolved"]').exists()).toBe(false);
+        expect(find(list, "incident-list-bulk-bar").get('[role="status"]').text()).toContain(
+          "INC-24 Open incident: not resolved",
+        );
+      });
+      const bulkBar = find(list, "incident-list-bulk-bar");
+      expect(bulkBar.text()).toContain("6 incidents selected");
+      const notices = bulkBar.get('[role="status"]').findAll("li");
+      expect(notices.map((line) => line.text()).sort()).toEqual(
+        [
+          "INC-24 Open incident: not resolved",
+          ...failures.map(({ row, reason }) => `INC-${row.number} ${row.title}: ${reason}`),
+        ].sort(),
+      );
+      expect(find(list, "row-already_archived").exists()).toBe(false);
+      expect(find(list, "row-not_found").exists()).toBe(false);
+      for (const row of visibleRefusals) {
+        expect(checkbox(list, row.id).attributes("aria-checked")).toBe("true");
+      }
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: "1 archived · 6 skipped",
+          action: expect.objectContaining({ label: "View archived" }),
+        }),
+      );
+      vi.mocked(toast).mock.lastCall?.[0].action?.handler();
+      await vi.waitFor(() =>
+        expect(incidentsService.listPage).toHaveBeenCalledWith(
+          "default",
+          expect.objectContaining({ archived: "only" }),
+        ),
+      );
+    });
+
+    it("opens the linked Archived view and restores a row without selecting it", async () => {
+      setAdmin("default");
+      queryClient.setQueryData(userKeys.users("default"), [
+        { email: archived.archived_by, first_name: "Sam", last_name: "Patel" },
+      ]);
+      let rows = [archived];
+      vi.mocked(incidentsService.listPage).mockImplementation(async (_org, params) =>
+        axiosReply({
+          ...reply(rows).data,
+          counts_by_severity:
+            params.archived === "only"
+              ? { P1: rows.length, P2: 0, P3: 0, P4: 0 }
+              : { P1: 0, P2: 0, P3: 0, P4: 5 },
+        }),
+      );
+      vi.mocked(incidentsService.restoreIncident).mockImplementation(async () => {
+        rows = [];
+        return axiosReply({ ...resolved, id: archived.id });
+      });
+      const list = await mountList("archived", undefined, { team: "checkout" }, true);
+      expect(incidentsService.listPage).toHaveBeenCalledWith(
+        "default",
+        expect.objectContaining({ archived: "only", ownerTeam: "checkout" }),
+      );
+      expect(find(list, "incident-list-view-archived").text()).toBe("Archived");
+      const severityChips = find(list, "incident-list-summary").findAll("button");
+      expect(severityChips).toHaveLength(1);
+      expect(severityChips[0].text()).toMatch(/P1\s*1/);
+      expect(find(list, "incident-list-row-select").exists()).toBe(false);
+      const columns: Array<{ id: string; sortable?: boolean }> = list
+        .getComponent({ name: "OTable" })
+        .props("columns");
+      expect(columns.map(({ id }) => id)).not.toContain("select");
+      expect(columns.map(({ id }) => id)).not.toContain("updated_at");
+      expect(columns.find(({ id }) => id === "archived_at")?.sortable).not.toBe(true);
+      expect(find(list, "incident-list-archived-at").text()).toContain("Sam Patel");
+      expect(find(list, "incident-list-row-restore").exists()).toBe(true);
+      expect(find(list, "incident-list-row-restore-menu").exists()).toBe(true);
+      expect(find(list, "incident-list-row-assign").exists()).toBe(false);
+      await find(list, "incident-list-row-restore").trigger("click");
+      expect(find(list, "incident-archive-confirm").exists()).toBe(false);
+      await vi.waitFor(() => {
+        expect(incidentsService.restoreIncident).toHaveBeenCalledWith("default", archived.id);
+        expect(find(list, "row-unowned").exists()).toBe(false);
+        expect(toast).toHaveBeenCalledWith(
+          expect.objectContaining({
+            message: "INC-25 restored",
+            action: expect.objectContaining({ label: "Open" }),
+          }),
+        );
+      });
+    });
+
+    it("hides archive and restore actions for the session only in the org that returned 403", async () => {
+      setAdmin("default");
+      store.state.userInfo = { ...store.state.userInfo, email: "denied-archive@example.com" };
+      vi.mocked(incidentsService.listPage).mockResolvedValue(reply([open, resolved]));
+      vi.mocked(incidentsService.archiveIncident).mockRejectedValue(requestError(403));
+      const list = await mountList("all", undefined, undefined, true);
+      await checkbox(list, resolved.id).trigger("click");
+      await find(list, "incident-list-row-archive").trigger("click");
+      await confirmArchive(list);
+      await vi.waitFor(() => {
+        expect(find(list, "incident-list-row-archive").exists()).toBe(false);
+        expect(find(list, "incident-list-row-archive-menu").exists()).toBe(false);
+        expect(find(list, "incident-list-bulk-archive").exists()).toBe(false);
+        expect(toast).toHaveBeenCalledWith(
+          expect.objectContaining({
+            variant: "error",
+            message: "You don't have permission to archive incidents",
+          }),
+        );
+      });
+      list.unmount();
+      vi.mocked(incidentsService.listPage).mockResolvedValue(reply([archived]));
+      const archivedList = await mountList("archived", undefined, undefined, true);
+      expect(find(archivedList, "incident-list-row-restore").exists()).toBe(false);
+      expect(find(archivedList, "incident-list-row-restore-menu").exists()).toBe(false);
+      const selectedOrg = store.state.selectedOrganization;
+      try {
+        setAdmin("another-org");
+        store.state.selectedOrganization = { ...selectedOrg, identifier: "another-org" };
+        await vi.waitFor(() => {
+          expect(incidentsService.listPage).toHaveBeenCalledWith(
+            "another-org",
+            expect.objectContaining({ archived: "only" }),
+          );
+          expect(find(archivedList, "incident-list-row-restore").exists()).toBe(true);
+          expect(find(archivedList, "incident-list-row-restore-menu").exists()).toBe(true);
+        });
+      } finally {
+        store.state.selectedOrganization = selectedOrg;
+      }
+    });
+  });
 
   it("clears previously loaded v2 rows and selection when a refresh is forbidden", async () => {
     const list = await mountList();
@@ -1771,5 +2159,7 @@ describe("Incidents v2 list", () => {
     expect(list.find('[data-test="incident-status-filter-active"]').exists()).toBe(true);
     expect(list.find('[data-test="incident-status-badge"]').exists()).toBe(true);
     expect(list.find('[data-test="incident-list-phase"]').exists()).toBe(false);
+    expect(list.find('[data-test="incident-list-view-archived"]').exists()).toBe(false);
+    expect(lastParams()).not.toHaveProperty("archived");
   });
 });

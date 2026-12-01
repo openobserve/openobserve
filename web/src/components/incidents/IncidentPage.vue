@@ -45,6 +45,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :declared-at="declared?.timestamp"
         :declared-by="declaredBy"
         :declared-source="declaredSource"
+        :archived-by-name="archivedByName"
         :saving="update.isPending.value"
         :can-resolve="canResolve"
         :can-reopen="canReopen"
@@ -103,11 +104,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             {{ t("alerts.incidents.resolve.reopen") }}
           </OButton>
+          <OButton
+            v-else-if="primaryAction === 'restore'"
+            data-test="incident-restore-btn"
+            variant="outline"
+            size="sm"
+            icon-left="unarchive-outline"
+            :loading="restoreMutation.isPending.value"
+            @click="restore"
+          >
+            {{ t("alerts.incidents.archive.restore") }}
+          </OButton>
         </template>
         <template #ownership>
           <Teleport defer :to="'#' + bottomBarId" :disabled="!showPhoneBar">
             <TakeOwnershipButton
-              v-if="incident"
+              v-if="incident && !archived"
               ref="takeOwnership"
               :incident="incident"
               :viewer="viewer.id"
@@ -148,6 +160,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
           <template v-if="primaryAction" #primary>
             <OButton
+              v-if="primaryAction === 'restore'"
+              data-test="incident-restore-btn"
+              variant="outline"
+              size="sm"
+              icon-left="unarchive-outline"
+              :loading="restoreMutation.isPending.value"
+              class="min-h-11 w-full"
+              @click="restore"
+            >
+              {{ t("alerts.incidents.archive.restore") }}
+            </OButton>
+            <OButton
+              v-else
               :data-test="primaryAction === 'resolve' ? 'incident-resolve-btn' : undefined"
               :variant="
                 primaryAction === 'resolve'
@@ -570,6 +595,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :events="events.data.value"
                   :escalations="escalations.data.value"
                   :opened-at="openedAt"
+                  :started-at="incident?.created_at"
+                  :name-of="nameOf"
                   :run="rca.summary.value"
                   :run-summary="currentRcaSummary"
                   :filter="timelineFilter ?? applied.timelineFilter"
@@ -684,6 +711,7 @@ import { useRoute, useRouter, type LocationQueryRaw, type RouteLocationRaw } fro
 import { useStore } from "vuex";
 import { useOrgId } from "@/composables/query/useOrgId";
 import { fullConfigLoad } from "@/composables/useFullConfigLoad";
+import { useIncidentArchive } from "@/composables/useIncidentArchive";
 import { useIncidentRca } from "@/composables/useIncidentRca";
 import { useOrgUserNames } from "@/composables/useOrgUserNames";
 import { useMediaQuery, useTimestamp } from "@vueuse/core";
@@ -711,6 +739,7 @@ import {
   incidentDefaultRecoveryQuery,
   incidentOwningTeamsQuery,
   INCIDENT_EVENTS_POLL_MS,
+  incidentArchiveError,
   incidentEventsQuery,
   incidentQuery,
   incidentRecoveryChecksQuery,
@@ -719,6 +748,7 @@ import {
 import { responsesForIncidentQuery, responsesProgressQuery } from "@/services/oncall.queries";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import { needsOwnership } from "@/utils/incidents/incidentOwnership";
+import { incidentDisplayId } from "@/utils/incidents/incidentNumber";
 import { incidentLiveSummary, incidentZone, liveRowsOf } from "@/utils/incidents/incidentUnfold";
 import {
   evaluate,
@@ -802,6 +832,7 @@ const router = useRouter();
 const store = useStore();
 const queryClient = useQueryClient();
 const org = useOrgId();
+const { canArchive, restoreMutation, restoreIncident } = useIncidentArchive(org);
 const id = computed(() => String(route.params.id ?? ""));
 const ready = computed(() => Boolean(org.value && id.value));
 const timezone = computed(() => incidentZone(store.state.timezone));
@@ -857,8 +888,13 @@ const detail = useQuery(() => ({
   ...incidentQuery(org.value, id.value),
   enabled: ready.value,
 }));
-const incident = detail.data;
-const ownershipPrimary = computed(() => Boolean(incident.value && needsOwnership(incident.value)));
+const incident = computed(() =>
+  incidentArchiveError(detail.error.value).status === 404 ? undefined : detail.data.value,
+);
+const archived = computed(() => incident.value?.archived_at !== undefined);
+const ownershipPrimary = computed(() =>
+  Boolean(!archived.value && incident.value && needsOwnership(incident.value)),
+);
 const showPhoneBar = computed(
   () =>
     phone.value && ownershipPrimary.value && !incident.value?.assigned_to && !offerTakeOver.value,
@@ -1094,10 +1130,15 @@ const isDeclared = computed(
 const { nameOf } = useOrgUserNames(() =>
   Boolean(
     declared.value ||
+    incident.value?.archived_by ||
     incident.value?.fix_attempt_id ||
-    events.data.value?.some((event) => event.type === "FixClaimed"),
+    events.data.value?.some((event) => ["FixClaimed", "Archived", "Restored"].includes(event.type)),
   ),
 );
+const archivedByName = computed(() => {
+  const actor = incident.value?.archived_by;
+  return actor ? nameOf(actor) : undefined;
+});
 const contexts = useQuery(() => ({
   ...incidentContextsQuery(org.value, id.value),
   enabled: ready.value && Boolean(state.value.context || isDeclared.value),
@@ -1587,7 +1628,7 @@ const recordable = computed(
     incident.value?.security_case !== true &&
     (incident.value?.phase === "open" || incident.value?.phase === "mitigated"),
 );
-const canReopen = computed(() => incident.value?.phase === "resolved");
+const canReopen = computed(() => incident.value?.phase === "resolved" && !archived.value);
 const canResolve = computed(() => recordable.value);
 const resolveOpen = ref(false);
 const watchOverride = shallowRef<IncidentRecordRequest["watch"]>();
@@ -1783,6 +1824,7 @@ const owningTeams = useQuery(() => ({
 const primaryAction = computed(() => {
   const detail = incident.value;
   if (!detail || ownershipPrimary.value) return;
+  if (archived.value) return canArchive.value ? "restore" : undefined;
   if (canReopen.value) return "reopen";
   if (
     canResolve.value &&
@@ -2337,6 +2379,12 @@ function refreshPageTeam() {
   void eventsPoll.refresh();
   void briefPoll.refresh();
   void owningTeams.refetch();
+}
+
+function restore() {
+  const value = incident.value;
+  if (!value || !archived.value || !canArchive.value || restoreMutation.isPending.value) return;
+  void restoreIncident(value.id, incidentDisplayId(value));
 }
 
 async function reopen() {

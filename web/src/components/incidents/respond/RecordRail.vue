@@ -35,7 +35,7 @@
               :title="respondTime(row.timestamp, 'UTC', 'yyyy-MM-dd HH:mm ZZZZ')"
               class="text-text-secondary tabular-nums"
             >
-              {{ respondTime(row.timestamp, timezone) }}
+              {{ timelineTime(row.timestamp) }}
             </time>
             <span
               aria-hidden="true"
@@ -110,6 +110,8 @@ const props = defineProps<{
   events?: readonly IncidentEvent[];
   escalations?: readonly EscalationProgressEntry[];
   openedAt: number;
+  startedAt?: number;
+  nameOf: (email: string) => string;
   run?: RcaSummary | null;
   runSummary?: RcaRunSummary | null;
   filter: TimelineFilter;
@@ -122,6 +124,18 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ retry: []; posted: [] }>();
 const { t } = useI18nTyped();
+const startDay = computed(() =>
+  props.startedAt === undefined
+    ? undefined
+    : respondTime(props.startedAt, props.timezone, "yyyy-MM-dd"),
+);
+
+function timelineTime(timestamp: number) {
+  const otherDay =
+    startDay.value !== undefined &&
+    respondTime(timestamp, props.timezone, "yyyy-MM-dd") !== startDay.value;
+  return respondTime(timestamp, props.timezone, otherDay ? "d LLL" : "HH:mm");
+}
 
 const dots = {
   human: "bg-text-secondary",
@@ -155,13 +169,20 @@ const eventLabels = {
 } as const;
 
 function description(event: IncidentEvent) {
+  const unknownActor = t("alerts.incidents.v2.respond.timeline.unknownActor");
+  const userId = eventText(event, "user_id");
   const actor =
-    eventText(event, "user_id") ??
-    eventText(event, "actor") ??
-    eventText(event, "declared_by") ??
-    t("alerts.incidents.v2.respond.timeline.unknownActor");
+    userId ?? eventText(event, "actor") ?? eventText(event, "declared_by") ?? unknownActor;
   const data = event.data;
   switch (event.type) {
+    case "Archived":
+    case "Restored":
+      return t(
+        event.type === "Archived"
+          ? "alerts.incidents.archive.timelineArchived"
+          : "alerts.incidents.archive.timelineRestored",
+        { name: userId ? props.nameOf(userId) : unknownActor },
+      );
     case "Comment":
       return t("alerts.incidents.v2.respond.timeline.comment", {
         actor,

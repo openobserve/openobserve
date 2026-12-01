@@ -41,8 +41,8 @@ use config::{
             confidence::GradeTrust,
             rca_run::{
                 EndedBy, LedgerCall, LedgerTool, RcaRunRecord, RcaSubmit, RunEndInput,
-                RunEndResult, leading_history_with_calls, protocol_stage, record_run_end,
-                record_run_end_with, stage_index,
+                RunEndResult, leading_history_with_calls, protocol_stage,
+                record_run_end_with_evidence_metadata, stage_index,
             },
         },
     },
@@ -58,7 +58,9 @@ use config::{
 };
 use futures::StreamExt;
 use infra::table::{
-    ai_chat_sessions, ai_chat_turns, incident_events,
+    ai_chat_sessions, ai_chat_turns,
+    alert_incidents::CaseFence,
+    incident_events,
     rca_delivery_obligations::Obligation,
     rca_runs::{self as runs_table, Model as RunRow, RunSummaryPatch, RunUpdate},
 };
@@ -107,8 +109,8 @@ use crate::ai_chat::{
     fork,
     projection::Folded,
     rca_ledger::{
-        RunTranscript, TranscriptQuestion, decode_run_with, is_completed_hypothesis,
-        run_tool_classes,
+        RunTranscript, TranscriptQuestion, decode_run_for_org, decode_run_with,
+        is_completed_hypothesis, run_tool_classes,
     },
     rca_thread::{SUBMIT_REPORT, ThreadPart, ThreadStats, ToolPart, project_rca_thread},
     read_committed_events, read_committed_prefix,
@@ -860,7 +862,7 @@ async fn finalize(
         reusable_steps: events.as_deref().and_then(fork::reusable_steps),
         transcript: events
             .as_deref()
-            .map(|events| decode_run_with(events, &classes)),
+            .map(|events| decode_run_for_org(events, &classes, &org_id)),
         turn_error: turns
             .iter()
             .rev()
@@ -1333,7 +1335,7 @@ impl RunEnd {
         let authors = self.steer_authors().await;
         let submit = &self.prepare_submit(submit);
         let trust = run_grade_trust(&self.run, &self.org_id);
-        let mut end = record_run_end_with(
+        let mut end = record_run_end_with_evidence_metadata(
             &RunEndInput {
                 submit: Some(submit),
                 calls: &transcript.calls,
@@ -1345,6 +1347,7 @@ impl RunEnd {
                 ended_at_us: now_micros(),
             },
             &trust,
+            incidents_v2_enabled(),
         );
         if ended_by == EndedBy::AnswerDeadline {
             end.record.answer_deadline_need = transcript
@@ -1409,16 +1412,20 @@ impl RunEnd {
         let empty = RunTranscript::default();
         let transcript = self.transcript.as_ref().unwrap_or(&empty);
         let authors = self.steer_authors().await;
-        let mut end = record_run_end(&RunEndInput {
-            submit: None,
-            calls: &transcript.calls,
-            tool_log: &transcript.tool_log,
-            stages_run: &transcript.stages_run,
-            ended_by: EndedBy::AnswerDeadline,
-            completed: true,
-            steer_authors: &authors,
-            ended_at_us: now_micros(),
-        });
+        let mut end = record_run_end_with_evidence_metadata(
+            &RunEndInput {
+                submit: None,
+                calls: &transcript.calls,
+                tool_log: &transcript.tool_log,
+                stages_run: &transcript.stages_run,
+                ended_by: EndedBy::AnswerDeadline,
+                completed: true,
+                steer_authors: &authors,
+                ended_at_us: now_micros(),
+            },
+            &GradeTrust::default(),
+            incidents_v2_enabled(),
+        );
         end.record.answer_deadline_need = transcript
             .questions
             .last()
@@ -1813,7 +1820,11 @@ pub(crate) fn observe_first_hypothesis(
 /// The transcript of a run ended outside its turn, or None when the session cannot be read.
 pub(crate) async fn read_transcript(org_id: &str, run: &RunRow) -> Option<RunTranscript> {
     match read_session(org_id, run.session_id.as_deref()).await {
-        Ok((events, _)) => Some(decode_run_with(&events, &run_tool_classes(run).await)),
+        Ok((events, _)) => Some(decode_run_for_org(
+            &events,
+            &run_tool_classes(run).await,
+            org_id,
+        )),
         Err(e) => {
             log::warn!(
                 "[RCA_TURN] cannot read the transcript of run {}: {e:#}",
@@ -1864,16 +1875,20 @@ fn partial_end(
     transcript: &RunTranscript,
     steer_authors: &BTreeMap<String, String>,
 ) -> RunEndResult {
-    record_run_end(&RunEndInput {
-        submit: None,
-        calls: &transcript.calls,
-        tool_log: &transcript.tool_log,
-        stages_run: &transcript.stages_run,
-        ended_by: EndedBy::Agent,
-        completed: false,
-        steer_authors,
-        ended_at_us: now_micros(),
-    })
+    record_run_end_with_evidence_metadata(
+        &RunEndInput {
+            submit: None,
+            calls: &transcript.calls,
+            tool_log: &transcript.tool_log,
+            stages_run: &transcript.stages_run,
+            ended_by: EndedBy::Agent,
+            completed: false,
+            steer_authors,
+            ended_at_us: now_micros(),
+        },
+        &GradeTrust::default(),
+        incidents_v2_enabled(),
+    )
 }
 
 fn deadline_report(question: Option<&TranscriptQuestion>, record: &RcaRunRecord) -> String {
@@ -1912,7 +1927,8 @@ fn deadline_report(question: Option<&TranscriptQuestion>, record: &RcaRunRecord)
 
 /// `rca_runs.result`; `None` (logged) when the record does not serialize.
 fn record_json(run_id: &str, record: &mut RcaRunRecord) -> Option<Value> {
-    if !common::meta::incidents_v2::incidents_v2_enabled() {
+    if !incidents_v2_enabled() {
+        record.strip_gaps_b5_metadata();
         for entry in &mut record.leading_history {
             entry.since_us = None;
         }
@@ -2534,6 +2550,27 @@ pub async fn cancel_rca_run(
     cancel_loaded_run(org_id, incident_id, user_id, run, stop_turn).await
 }
 
+pub async fn cancel_expected_rca_run(
+    org_id: &str,
+    incident_id: &str,
+    run_id: &str,
+    user_id: &str,
+    case_fence: CaseFence,
+) -> anyhow::Result<Option<String>> {
+    if !incidents_v2_enabled() {
+        return Ok(None);
+    }
+    infra::race_point!("rca_cancel.before_run_lookup");
+    let Some(cancelled) =
+        runs_table::cancel_expected_run(org_id, incident_id, run_id, user_id, case_fence).await?
+    else {
+        return Ok(None);
+    };
+    finish_cancellation(org_id, &cancelled.run, stop_turn).await;
+    apply_obligations(org_id, run_id, &cancelled.obligations).await;
+    Ok(Some(cancelled.run.run_id))
+}
+
 async fn cancel_loaded_run<S>(
     org_id: &str,
     incident_id: &str,
@@ -2544,30 +2581,28 @@ async fn cancel_loaded_run<S>(
 where
     S: AsyncFn(&str, &str),
 {
-    let run_id = run.run_id.clone();
-    let item = runs_table::to_item(&run);
-    if !item.state.is_live() {
+    if !runs_table::to_item(&run).state.is_live() {
         return Ok(None);
     }
-
     let cancel = RunUpdate {
-        state: Some(RunState::Cancelled),
         queue_cause_theory_repair: incidents_v2_enabled(),
-        cancelled_by: Some(user_id.to_string()),
-        event: Some(IncidentEvent::ai_analysis_cancelled(Some(
-            user_id.to_string(),
-        ))),
-        // A paused run's need and answer deadline no longer apply.
-        summary: Some(RunSummaryPatch {
-            detail: Some(None),
-            deadline_at: Some(None),
-            ..Default::default()
-        }),
-        ..Default::default()
+        ..RunUpdate::cancelled(user_id, now_micros())
     };
-    if !rca_runs::update_run(org_id, &run_id, cancel).await? {
+    if !rca_runs::update_run(org_id, &run.run_id, cancel).await? {
         return Ok(None);
     }
+    finish_cancellation(org_id, &run, stop).await;
+    // No verdict is coming, so nothing may go on holding a page for one.
+    rca_service::skip_analysis_for_incident(org_id, incident_id).await;
+    Ok(Some(run.run_id))
+}
+
+async fn finish_cancellation<S>(org_id: &str, run: &RunRow, stop: S)
+where
+    S: AsyncFn(&str, &str),
+{
+    let run_id = &run.run_id;
+    let item = runs_table::to_item(run);
     count_run_end(org_id, item.trigger, RunState::Cancelled, "");
     let progress = runs_table::decode::<RunStats>(run.stats.as_deref()).map(|stats| ThreadStats {
         steps: stats.steps.unwrap_or(0),
@@ -2582,26 +2617,26 @@ where
         None,
     );
 
-    // An answer may have resumed the session since the pre-read.
+    // An answer can resume work in the same session while the cancel is waiting.
     if let Some(session_id) = run.session_id.as_deref() {
         stop(org_id, session_id).await;
     }
     // What the transcript shows read stays read; every other row is not read.
-    let transcript = read_transcript(org_id, &run).await;
+    let transcript = read_transcript(org_id, run).await;
     if incidents_v2_enabled()
         && let Some(transcript) = transcript.as_ref()
-        && let Err(error) = repair_loaded_cause_changes(&run, transcript).await
+        && let Err(error) = repair_loaded_cause_changes(run, transcript).await
     {
         log::warn!(
             "[RCA_TURN] cannot repair cause theory changes for cancelled run {run_id}: {error}"
         );
     }
     observe_first_hypothesis(org_id, run.started_at, transcript.as_ref());
-    reconcile_steering(org_id, &run, transcript.as_ref(), Some(RunState::Cancelled)).await;
-    // No verdict is coming, so nothing may go on holding a page for one.
-    rca_service::skip_analysis_for_incident(org_id, incident_id).await;
-    log::info!("[RCA_TURN] cancelled run {run_id} of incident {incident_id}");
-    Ok(Some(run_id))
+    reconcile_steering(org_id, run, transcript.as_ref(), Some(RunState::Cancelled)).await;
+    log::info!(
+        "[RCA_TURN] cancelled run {run_id} of incident {}",
+        run.subject_id
+    );
 }
 
 pub async fn turn_run_of(run: &RunRow) -> anyhow::Result<RcaTurnRun> {
@@ -2853,7 +2888,11 @@ async fn end_at_deadline(org_id: &str, run_id: &str) -> bool {
     let ending = RunEnd {
         org_id: org_id.to_string(),
         thread: Some(project_rca_thread(&events, &turns, false, false).stats),
-        transcript: Some(decode_run_with(&events, &run_tool_classes(&run).await)),
+        transcript: Some(decode_run_for_org(
+            &events,
+            &run_tool_classes(&run).await,
+            org_id,
+        )),
         reusable_steps: fork::reusable_steps(&events),
         turn_error: None,
         turn_message: None,
@@ -3073,7 +3112,7 @@ fn lost_turn_result(
 
 #[cfg(test)]
 mod tests {
-    use config::meta::oncall::AnalysisStatus;
+    use config::meta::oncall::{AnalysisStatus, rca_run::record_run_end};
     use infra::table::entity::ai_chat_turns as turn_rows;
     use parking_lot::Mutex;
     use sea_orm::{ActiveModelTrait, EntityTrait};

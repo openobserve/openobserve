@@ -272,9 +272,9 @@ pub(crate) async fn update_run_owing(
     run_id: &str,
     patch: RunUpdate,
 ) -> anyhow::Result<Option<Vec<Obligation>>> {
-    let incident_id = if patch.event.is_some() {
+    let run = if patch.event.is_some() {
         match runs_table::get_rw(org_id, run_id).await? {
-            Some(run) => incident_subject(&runs_table::to_item(&run).subject_type, &run.subject_id),
+            Some(run) => Some(run),
             None => {
                 log::info!("[RCA_RUNS] run {run_id} not updated: it no longer exists");
                 return Ok(None);
@@ -283,7 +283,7 @@ pub(crate) async fn update_run_owing(
     } else {
         None
     };
-    write_run(org_id, run_id, patch, incident_id.as_deref()).await
+    write_run(org_id, run_id, patch, run.as_ref()).await
 }
 
 /// End as failed with one failure event; count only a winning write.
@@ -521,8 +521,11 @@ async fn write_run(
     org_id: &str,
     run_id: &str,
     mut patch: RunUpdate,
-    incident_id: Option<&str>,
+    run: Option<&infra::table::entity::rca_runs::Model>,
 ) -> anyhow::Result<Option<Vec<Obligation>>> {
+    let incident_id = run
+        .filter(|run| run.subject_type == RunSubjectType::Incident.as_str())
+        .map(|run| run.subject_id.as_str());
     // No internal host, path or agent URL reaches a reader.
     if let Some(details) = patch.error.as_mut().and_then(|e| e.details.as_mut()) {
         *details = redact_details(details);
@@ -543,6 +546,7 @@ async fn write_run(
         *details = redact_details(details);
     }
     patch.now_us = now_micros();
+    let completes = patch.state == Some(RunState::Completed) && !patch.final_stats_only;
     let Some(applied) = runs_table::update_run_applied_with(
         infra::db::get_orm_client_rw().await,
         org_id,
@@ -554,6 +558,13 @@ async fn write_run(
         log::info!("[RCA_RUNS] run {run_id} not updated: its state no longer allows this write");
         return Ok(None);
     };
+    if completes
+        && !applied.fenced
+        && run.is_some_and(|run| run.incident_id.is_some())
+        && let Err(error) = super::incidents::action_items::propose_run(org_id, run_id).await
+    {
+        log::error!("[RCA_RUNS] could not propose action items for {org_id}/{run_id}: {error}");
+    }
     if let (Some(incident_id), Some(event)) = (incident_id, applied.event)
         && !matches!(
             event.event_type,

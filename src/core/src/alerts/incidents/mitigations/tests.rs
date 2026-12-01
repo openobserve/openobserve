@@ -1200,3 +1200,200 @@ fn gaps_b4_rollback_key_parses_canonical_forms_only() {
         assert!(RollbackKey::parse(key).is_none(), "{key}");
     }
 }
+
+#[cfg(feature = "enterprise")]
+async fn record_pre_fix_fixture(
+    db: &DatabaseConnection,
+    prior: &incident::Model,
+    capture: Option<Value>,
+) -> Recorded {
+    use config::meta::stream::StreamType;
+
+    use crate::authz::QuerySource;
+
+    record_with(
+        db,
+        prior,
+        "ana",
+        request(None, None),
+        async |row| {
+            let sources = [QuerySource::Stream {
+                org_id: row.org_id.clone(),
+                stream_type: StreamType::Logs,
+                name: "pre_fix_private".to_owned(),
+            }];
+            let mut measure = json!({
+                "kind": "ratio", "cv": 1, "unit": "%", "reducer": "sum",
+                "numerator": "good", "denominator": "total", "volume_probe": "total",
+                "slo_generation": 1,
+            });
+            if let Some(capture) = capture {
+                measure["pre_fix_samples"] = capture;
+            }
+            let prepared = Check {
+                source: "slo".into(),
+                source_ref: Some(config::ider::generate()),
+                comparator: "lt".into(),
+                alert_threshold: 95.0,
+                recover_threshold: 99.0,
+                target: json!({"sources": sources}).to_string(),
+                measure: measure.to_string(),
+                ..check(row)
+            };
+            let inputs = watch_inputs(db, row, None).await?;
+            Ok(PreparedWatch::Checks(vec![prepared], inputs))
+        },
+        50,
+    )
+    .await
+    .unwrap()
+}
+
+#[cfg(feature = "enterprise")]
+#[tokio::test]
+async fn gaps_b5_recovery_pre_fix_samples() {
+    use config::meta::stream::StreamType;
+    use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+    use crate::{
+        alerts::incidents::recovery::checks::list_with,
+        authz::{TypedStream, fake_checker},
+    };
+
+    for db in backends("gaps_b5_pre_fix_samples").await {
+        let backend = db.get_database_backend();
+        let schema = Schema::new(backend);
+        db.execute(
+            backend.build(&schema.create_table_from_entity(infra::table::entity::slos::Entity)),
+        )
+        .await
+        .unwrap();
+
+        with_incidents_v2(true, async {
+            let org = config::ider::generate();
+            let missing = new_incident(&db, &org).await;
+            let mut onset: incident::ActiveModel = missing.into();
+            onset.impact_start_at = Set(Some(now_micros() - 12 * MINUTE));
+            let missing = onset.update(&db).await.unwrap();
+            let empty = record_pre_fix_fixture(&db, &missing, None).await;
+            let check = checks::get(&db, &org, &empty.check_ids[0])
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(check.state, "checking");
+            assert!(signals::pre_fix::stored_samples(&check).is_none());
+            assert_eq!(check.recent_samples, "[]");
+
+            let row = new_incident(&db, &org).await;
+            let mut onset: incident::ActiveModel = row.into();
+            onset.impact_start_at = Set(Some(now_micros() - 12 * MINUTE));
+            let row = onset.update(&db).await.unwrap();
+            let time = row.impact_start_at.unwrap();
+            let expected = json!([
+                {"ts": time + 5 * MINUTE, "value": 0.0},
+                {"ts": time + 6 * MINUTE, "value": null}
+            ]);
+            let samples = json!([
+                {"ts": time + MINUTE, "value": 100.0},
+                expected[0].clone(),
+                expected[1].clone(),
+                {"ts": time + 30 * MINUTE, "value": 100.0}
+            ]);
+            let recorded = record_pre_fix_fixture(&db, &row, Some(samples)).await;
+            let check = checks::get(&db, &org, &recorded.check_ids[0])
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(check.last_value, None);
+            assert_eq!(check.recent_samples, "[]");
+            let edited: Value =
+                serde_json::from_str(&signals::revise_measure(&check, None, Some(98.0)).unwrap())
+                    .unwrap();
+            assert_eq!(edited["pre_fix_samples"], expected);
+            let mut mutable: infra::table::entity::incident_recovery_checks::ActiveModel =
+                check.into();
+            mutable.state_reason = Set(Some(
+                "creator lost read access to stream pre_fix_private".into(),
+            ));
+            mutable.update(&db).await.unwrap();
+            let mut archive: incident::ActiveModel = row.clone().into();
+            archive.archived_at = Set(Some(now_micros()));
+            archive.security_case = Set(true);
+            archive.update(&db).await.unwrap();
+
+            let viewer = config::ider::generate();
+            let stream = TypedStream {
+                org_id: org.clone(),
+                stream_type: StreamType::Logs,
+                name: "pre_fix_private".into(),
+            };
+            let checker = fake_checker();
+            checker.grant_read(&viewer, &stream);
+            let read = list_with(&db, &org, &row.id, &viewer).await.unwrap();
+            let tag = read.etag.clone();
+            let visible = serde_json::to_value(read.into_body().unwrap()).unwrap();
+            let shown = &visible["checks"][0];
+            assert_eq!(shown["pre_fix_samples"], expected);
+            assert!(shown["measure"].get("pre_fix_samples").is_none());
+            checker.revoke_read(&viewer, &stream);
+            let read = list_with(&db, &org, &row.id, &viewer).await.unwrap();
+            assert!(!read.matches_etag([tag.as_str()]));
+            let hidden = serde_json::to_value(read.into_body().unwrap()).unwrap();
+            assert!(hidden["checks"][0].get("pre_fix_samples").is_none());
+            assert!(hidden["checks"][0].get("denied_streams").is_none());
+            assert!(hidden["checks"][0]["state_reason"].is_null());
+            assert!(!hidden.to_string().contains("pre_fix_private"));
+        })
+        .await;
+    }
+}
+
+#[cfg(feature = "enterprise")]
+#[tokio::test]
+async fn gaps_b5_recovery_pre_fix_v2_off() {
+    use config::meta::stream::StreamType;
+    use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+    use crate::{
+        alerts::incidents::recovery::checks::list_with,
+        authz::{TypedStream, fake_checker},
+    };
+
+    for db in backends("gaps_b5_pre_fix_off").await {
+        with_incidents_v2(false, async {
+            let org = config::ider::generate();
+            let row = new_incident(&db, &org).await;
+            let recorded = record_pre_fix_fixture(&db, &row, None).await;
+            let check = checks::get(&db, &org, &recorded.check_ids[0])
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(signals::pre_fix::stored_samples(&check).is_none());
+            let mut saved: Value = serde_json::from_str(&check.measure).unwrap();
+            saved["pre_fix_samples"] = json!([{"ts": row.first_alert_at, "value": 80.0}]);
+            let mut mutable: infra::table::entity::incident_recovery_checks::ActiveModel =
+                check.into();
+            mutable.measure = Set(saved.to_string());
+            mutable.update(&db).await.unwrap();
+            let viewer = config::ider::generate();
+            fake_checker().grant_read(
+                &viewer,
+                &TypedStream {
+                    org_id: org.clone(),
+                    stream_type: StreamType::Logs,
+                    name: "pre_fix_private".into(),
+                },
+            );
+            let read = list_with(&db, &org, &row.id, &viewer).await.unwrap();
+            let body = serde_json::to_value(read.into_body().unwrap()).unwrap();
+            assert!(body["checks"][0].get("pre_fix_samples").is_none());
+            assert!(
+                body["checks"][0]["measure"]
+                    .get("pre_fix_samples")
+                    .is_none()
+            );
+            assert!(body["checks"][0].get("sample_interval_secs").is_none());
+        })
+        .await;
+    }
+}

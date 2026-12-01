@@ -54,7 +54,17 @@ pub async fn export(
     if query.variant == ReviewVariant::Engineering {
         filter_review_for_viewer(org, principal, &mut review).await;
     }
-    let (body, draft) = projection(review);
+    let (mut body, draft) = projection(review);
+    if draft {
+        let (items, omitted) = super::super::action_items::review_projection(
+            infra::db::get_orm_client_rw().await,
+            org,
+            incident,
+        )
+        .await?;
+        body.action_items = items;
+        body.action_items_omitted = omitted;
+    }
     let markdown = render_markdown(&body, draft, query.variant);
     let (bytes, content_type, extension) = match query.format {
         ReviewFormat::Md => (markdown.into_bytes(), "text/markdown; charset=utf-8", "md"),
@@ -95,6 +105,7 @@ fn projection(review: Review) -> (PublishedBody, bool) {
             timeline: review.timeline,
             cause,
             action_items: Vec::new(),
+            action_items_omitted: 0,
             evidence_snapshot: review.evidence_snapshot.unwrap_or_default(),
         },
         true,
@@ -133,7 +144,7 @@ fn render_markdown(body: &PublishedBody, draft: bool, variant: ReviewVariant) ->
             if let Some(statement) = &body.customer_statement {
                 write_section(&mut output, "Customer statement", statement);
             }
-            write_action_items(&mut output, &body.action_items);
+            write_action_items(&mut output, &body.action_items, body.action_items_omitted);
             remove_evidence_terms(&mut output, &body.evidence_snapshot);
         }
         ReviewVariant::Engineering => {
@@ -155,7 +166,7 @@ fn render_markdown(body: &PublishedBody, draft: bool, variant: ReviewVariant) ->
                 );
             }
             write_engineering(&mut output, body);
-            write_action_items(&mut output, &body.action_items);
+            write_action_items(&mut output, &body.action_items, body.action_items_omitted);
         }
     }
     output
@@ -243,8 +254,8 @@ fn write_timeline(output: &mut String, timeline: &[ReviewTimelineEntry]) {
     output.push('\n');
 }
 
-fn write_action_items(output: &mut String, items: &[PublishedActionItem]) {
-    if items.is_empty() {
+fn write_action_items(output: &mut String, items: &[PublishedActionItem], omitted: usize) {
+    if items.is_empty() && omitted == 0 {
         return;
     }
     output.push_str("## Action items\n\n");
@@ -257,6 +268,9 @@ fn write_action_items(output: &mut String, items: &[PublishedActionItem]) {
             let _ = write!(output, " · Due {}", utc_time(due));
         }
         output.push('\n');
+    }
+    if omitted > 0 {
+        let _ = writeln!(output, "\nAdditional action items omitted: {omitted}");
     }
     output.push('\n');
 }
@@ -401,6 +415,7 @@ mod tests {
                 trust: CauseTrust::Unconfirmed,
             },
             action_items: Vec::new(),
+            action_items_omitted: 0,
             evidence_snapshot: vec![EvidenceItem {
                 id: "E1".into(),
                 query: Some("SELECT * FROM restricted_stream".into()),

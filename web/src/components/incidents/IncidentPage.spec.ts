@@ -15,9 +15,10 @@
 
 import { flushPromises, mount } from "@vue/test-utils";
 import { nextTick } from "vue";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { createStore } from "vuex";
+import { fullConfigLoad } from "@/composables/useFullConfigLoad";
 import { RESPOND_IDLE_MS } from "@/composables/incidents/useDeferredLayout";
 import incidents, {
   type ChangeRow,
@@ -53,6 +54,7 @@ vi.mock("@/services/incidents", () => ({
     getRcaRunThread: vi.fn(),
     openRcaLiveStream: vi.fn().mockResolvedValue({ ended: true }),
     recordMitigation: vi.fn(),
+    restoreIncident: vi.fn(),
   },
 }));
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
@@ -74,7 +76,7 @@ const incident: IncidentWithAlerts = {
   triggers: [],
 };
 
-async function mountPage(id: string, width?: number, sloRoute = false) {
+async function mountPage(id: string, width?: number, sloRoute = false, archiveAdmin?: boolean) {
   const matchMedia = window.matchMedia;
   if (width !== undefined) {
     window.matchMedia = (query) => ({
@@ -111,10 +113,15 @@ async function mountPage(id: string, width?: number, sloRoute = false) {
     ],
   });
   await router.push(`/incidents/${id}`);
+  const loadedOrg = fullConfigLoad.loadedOrg;
+  if (archiveAdmin !== undefined) fullConfigLoad.loadedOrg = "test-org";
   const store = createStore({
     state: {
       selectedOrganization: { identifier: "test-org" },
-      zoConfig: {},
+      zoConfig:
+        archiveAdmin === undefined
+          ? {}
+          : { incidents_v2_enabled: true, is_org_admin: archiveAdmin },
       timezone: "UTC",
     },
   });
@@ -129,7 +136,16 @@ async function mountPage(id: string, width?: number, sloRoute = false) {
       plugins: [router, store],
       stubs: {
         OPageLayout: { template: "<div><slot name='header' /><slot /></div>" },
-        IncidentPageHeader: width === undefined,
+        IncidentPageHeader: width === undefined && archiveAdmin === undefined,
+        ...(archiveAdmin !== undefined
+          ? {
+              ODropdown: {
+                template:
+                  "<div data-test='archive-test-menu'><slot name='trigger' /><slot /></div>",
+              },
+              ODropdownItem: { template: "<button type='button'><slot /></button>" },
+            }
+          : {}),
       },
     },
   });
@@ -137,6 +153,7 @@ async function mountPage(id: string, width?: number, sloRoute = false) {
     wrapper,
     dispose() {
       wrapper.unmount();
+      fullConfigLoad.loadedOrg = loadedOrg;
       saveIncidentLayout(key, {});
       hidden.mockRestore();
       vi.useRealTimers();
@@ -144,6 +161,121 @@ async function mountPage(id: string, width?: number, sloRoute = false) {
     },
   };
 }
+
+const archiveDay = started * 1_000;
+const archivedIncident: IncidentWithAlerts = {
+  ...incident,
+  id: "archived-page",
+  number: 2490,
+  title: "Payment retries",
+  status: "resolved",
+  phase: "resolved",
+  created_at: archiveDay - 86_400_000_000,
+  archived_at: archiveDay,
+  archived_by: "Sam Patel",
+};
+
+it("shows Restore in place of Reopen and returns to Resolved after restoring", async () => {
+  const restored = { ...archivedIncident, archived_at: undefined, archived_by: undefined };
+  vi.mocked(incidents.get).mockResolvedValue(axiosReply(archivedIncident));
+  vi.mocked(incidents.getBrief).mockResolvedValue(axiosReply({ computed_at: archiveDay }));
+  vi.mocked(incidents.getEvents).mockResolvedValue(axiosReply({ seq: 0, events: [] }));
+  vi.mocked(incidents.restoreIncident).mockResolvedValue(axiosReply(restored));
+  const { wrapper, dispose } = await mountPage(archivedIncident.id, undefined, false, true);
+  try {
+    await vi.advanceTimersByTimeAsync(1);
+    const header = wrapper.getComponent(IncidentPageHeader);
+    const archived = header.get('[data-test="incident-archived-status"]');
+    expect(archived.text()).toContain("Archived");
+    expect(archived.text()).toContain("by Sam Patel");
+    const menu = header
+      .findAll('[data-test="archive-test-menu"]')
+      .find((item) => item.find('[aria-label="More actions"]').exists());
+    for (const action of ["Copy link", "Share", "Export", "Copy ID"]) {
+      expect(menu?.text()).toContain(action);
+    }
+    expect(menu?.text()).not.toMatch(/Reopen|Merge|Unmerge|Split/);
+    expect(header.findAll("button").some((button) => button.text() === "Reopen")).toBe(false);
+    const button = header.get('[data-test="incident-restore-btn"]');
+    expect(button.text()).toBe("Restore");
+    await button.trigger("click");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(incidents.restoreIncident).toHaveBeenCalledWith("test-org", archivedIncident.id);
+    expect(header.find('[data-test="incident-archived-status"]').exists()).toBe(false);
+    expect(header.find('[data-test="incident-restore-btn"]').exists()).toBe(false);
+    expect(header.findAll("button").some((entry) => entry.text() === "Reopen")).toBe(true);
+    expect(header.get('[data-test="incident-phase"]').text()).toBe("Resolved");
+  } finally {
+    dispose();
+  }
+});
+
+it.each([
+  ["phone admin", 390, true],
+  ["phone responder", 390, false],
+  ["desktop responder", undefined, false],
+] as const)("shows the archived layout for a %s", async (_, width, admin) => {
+  const originalResizeObserver = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  onTestFinished(() => {
+    globalThis.ResizeObserver = originalResizeObserver;
+  });
+  if (width !== undefined) await import("./header/IncidentPhoneSummary.vue");
+  vi.mocked(incidents.get).mockResolvedValue(axiosReply(archivedIncident));
+  vi.mocked(incidents.getBrief).mockResolvedValue(axiosReply({ computed_at: archiveDay }));
+  vi.mocked(incidents.getEvents).mockResolvedValue(axiosReply({ seq: 0, events: [] }));
+  const { wrapper, dispose } = await mountPage(archivedIncident.id, width, false, admin);
+  try {
+    await vi.advanceTimersByTimeAsync(1);
+    await flushPromises();
+    if (width !== undefined) {
+      expect(wrapper.find('[data-test="incident-phone-summary"]').exists()).toBe(true);
+    }
+    const header = wrapper.getComponent(IncidentPageHeader);
+    expect(header.find('[data-test="incident-archived-status"]').exists()).toBe(true);
+    expect(header.find('[data-test="incident-restore-btn"]').exists()).toBe(false);
+    const restore = wrapper.find('[data-test="incident-restore-btn"]');
+    expect(restore.exists()).toBe(admin);
+    if (admin) expect(restore.classes()).toContain("w-full");
+    expect(wrapper.findAll("button").some((button) => button.text() === "Reopen")).toBe(false);
+  } finally {
+    dispose();
+  }
+});
+
+it("renders Archived and Restored as dated human events in Record", async () => {
+  const at = archiveDay - 1_000_000;
+  vi.mocked(incidents.get).mockResolvedValue(axiosReply(archivedIncident));
+  vi.mocked(incidents.getBrief).mockResolvedValue(axiosReply({ computed_at: archiveDay }));
+  vi.mocked(incidents.getEvents).mockResolvedValue(
+    axiosReply({
+      seq: 2,
+      events: [
+        { type: "Archived", timestamp: at, data: { user_id: "Sam Patel" } },
+        { type: "Restored", timestamp: archiveDay, data: { user_id: "Priya Shah" } },
+      ],
+    }),
+  );
+  const { wrapper, dispose } = await mountPage(archivedIncident.id);
+  try {
+    await vi.advanceTimersByTimeAsync(1);
+    const rows = wrapper.get('[data-test="incident-record-rail"]').findAll("li");
+    expect(rows.map((row) => row.get("span:last-child").text())).toEqual([
+      "Sam Patel archived the incident",
+      "Priya Shah restored the incident",
+    ]);
+    for (const row of rows) {
+      expect(row.get("time").text()).toContain("14 Nov");
+      expect(row.get('span[aria-hidden="true"]').classes()).toContain("bg-text-secondary");
+    }
+  } finally {
+    dispose();
+  }
+});
 
 it("shows acknowledgment sources and theory revisions in Record", async () => {
   const at = started * 1_000;

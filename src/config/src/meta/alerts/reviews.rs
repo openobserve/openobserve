@@ -195,6 +195,8 @@ pub struct PublishedBody {
     pub timeline: Vec<ReviewTimelineEntry>,
     pub cause: PublishedCause,
     pub action_items: Vec<PublishedActionItem>,
+    #[serde(default)]
+    pub action_items_omitted: usize,
     pub evidence_snapshot: Vec<EvidenceItem>,
 }
 

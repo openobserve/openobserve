@@ -167,6 +167,9 @@ async fn ensure_draft_in(
 ) -> Result<Model, Error> {
     let org = &incident.org_id;
     let id = &incident.id;
+    super::action_items::propose_detect_in(txn, incident)
+        .await
+        .map_err(anyhow::Error::from)?;
     if let Some(row) = incident_reviews::get_locked_in(txn, org, id).await? {
         return Ok(row);
     }

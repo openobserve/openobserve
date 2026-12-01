@@ -503,6 +503,7 @@ import {
   isV2ListSort,
   listNewRows,
   listStartedSort,
+  listUpdatedSort,
   listViewParams,
   type IncidentListView,
   type ListFacets,
@@ -817,21 +818,34 @@ export default defineComponent({
       { immediate: v2.value },
     );
     function selectView(view: IncidentListView) {
+      if (view === "archived" && sortBy.value === listUpdatedSort) sortBy.value = "";
       savedView.value = view;
     }
 
     // Set from `liveRowOnPage` below; the query getter reads it, so a change
     // re-applies the options and TanStack restarts or stops its interval timer.
     const pollLiveRows = ref(false);
-    const incidentsList = useQuery(() =>
-      Object.assign(incidentListQuery(orgIdForList.value, listParams.value), {
+    const incidentsList = useQuery(() => {
+      const params = listParams.value;
+      return {
+        ...incidentListQuery(orgIdForList.value, params),
         enabled: !!orgIdForList.value,
         // Rows are frozen below, so a deep reactive result would hand out proxies of frozen rows.
         shallow: true,
-        placeholderData: keepPreviousData,
+        placeholderData: (
+          data: ListIncidentsResponse | undefined,
+          query: { queryKey: readonly unknown[] } | undefined,
+        ) => {
+          const previousParams = query?.queryKey.at(-1);
+          const wasArchived =
+            typeof previousParams === "object" &&
+            previousParams !== null &&
+            "archived" in previousParams;
+          return params.archived || wasArchived ? undefined : keepPreviousData(data);
+        },
         refetchInterval: pollLiveRows.value ? RCA_LIVE_POLL_MS : (false as const),
-      }),
-    );
+      };
+    });
 
     // `isPending` is the cold read only; `keepPreviousData` keeps the last page on screen while the next one loads.
     const loading = incidentsList.isPending;
@@ -843,7 +857,7 @@ export default defineComponent({
     // A 403 lands in the query's error rather than a loader's catch, so derive the no-access state from it.
     const forbidden = computed(() => {
       const e: any = incidentsList.error.value;
-      return forbiddenState(e) || e?.status === 403;
+      return forbiddenState(e) || (e?.response?.status ?? e?.status) === 403;
     });
     // A 400 under a cursor is a position the server no longer accepts, so start over.
     watch(incidentsList.error, (e: any) => {
@@ -858,6 +872,7 @@ export default defineComponent({
         incidentsList.isSuccess.value &&
         !incidentsList.isPlaceholderData.value &&
         listData.value?.total === 0 &&
+        !listData.value?.view_counts?.archived &&
         !listParams.value.q &&
         !listParams.value.severity &&
         !listParams.value.cursor &&
@@ -983,7 +998,13 @@ export default defineComponent({
       },
     ];
 
-    const visibleIncidents = computed(() => (v2Forbidden.value ? [] : allIncidents.value));
+    const visibleIncidents = computed(() => {
+      if (v2Forbidden.value || (v2.value && loading.value)) return [];
+      if (!v2.value) return allIncidents.value;
+      return allIncidents.value.filter(
+        (row) => (row.archived_at !== undefined) === (savedView.value === "archived"),
+      );
+    });
     const pagerLabel = computed(() => {
       const data = listData.value;
       const count = allIncidents.value.length;
@@ -1297,7 +1318,8 @@ export default defineComponent({
               severityFilters.value.length ||
               Object.values(linkedFilters.value).some((value) => value !== undefined),
             ),
-            pending: incidentsList.isPlaceholderData.value,
+            pending: incidentsList.isPlaceholderData.value || loading.value,
+            statusSaving: statusWrite.isPending.value,
             error: incidentsList.isError.value && !forbidden.value,
             timezone: store.state.timezone,
             now: now.value,

@@ -65,6 +65,62 @@ const EDITION_GATES: &[(&str, &str)] =
 const SUCCESS_CONTRACTS: &[ContractRow] = &[
     (
         "ent",
+        "GET",
+        "/api/v2/{org_id}/alerts/incidents/{incident_id}/action_items",
+        "200",
+        JSON,
+        "array",
+    ),
+    (
+        "ent",
+        "POST",
+        "/api/v2/{org_id}/alerts/incidents/{incident_id}/action_items",
+        "200",
+        JSON,
+        "object",
+    ),
+    (
+        "ent",
+        "POST",
+        "/api/v2/{org_id}/alerts/incidents/action_items/{aid}/accept",
+        "200",
+        JSON,
+        "object",
+    ),
+    (
+        "ent",
+        "PATCH",
+        "/api/v2/{org_id}/alerts/incidents/action_items/{aid}",
+        "200",
+        JSON,
+        "object",
+    ),
+    (
+        "ent",
+        "DELETE",
+        "/api/v2/{org_id}/alerts/incidents/action_items/{aid}",
+        "200",
+        JSON,
+        "object",
+    ),
+    (
+        "ent",
+        "POST",
+        "/api/v2/{org_id}/alerts/incidents/action_items/{aid}/tracker",
+        "200",
+        JSON,
+        "object",
+    ),
+    (
+        "ent",
+        "GET",
+        "/api/v2/{org_id}/alerts/incidents/action_items",
+        "200",
+        JSON,
+        "object",
+    ),
+    (
+        "ent",
         "POST",
         "/api/v2/{org_id}/alerts/incidents/archive",
         "200",
@@ -482,6 +538,11 @@ const QUERY_PARAMS: &[(&str, &str, &str, &str, bool)] = &[
 const BODYLESS_ROUTES: &[(&str, &str, &str)] = &[
     (
         "all",
+        "DELETE",
+        "/api/v2/{org_id}/alerts/incidents/action_items/{aid}",
+    ),
+    (
+        "all",
         "POST",
         "/api/v2/{org_id}/alerts/incidents/{incident_id}/archive",
     ),
@@ -526,8 +587,50 @@ const BODYLESS_ROUTES: &[(&str, &str, &str)] = &[
     ("all", "DELETE", "/api/{org_id}/synthetics/locations/{id}"),
 ];
 
-/// Edition-specific stubs document the failure they always return.
+/// Stubs have no success response, so coverage checks the documented failure for each edition.
 const UNAVAILABLE_STUBS: &[(&str, &str, &str, &str)] = &[
+    (
+        "oss",
+        "GET",
+        "/api/v2/{org_id}/alerts/incidents/{incident_id}/action_items",
+        "409",
+    ),
+    (
+        "oss",
+        "POST",
+        "/api/v2/{org_id}/alerts/incidents/{incident_id}/action_items",
+        "409",
+    ),
+    (
+        "oss",
+        "POST",
+        "/api/v2/{org_id}/alerts/incidents/action_items/{aid}/accept",
+        "409",
+    ),
+    (
+        "oss",
+        "PATCH",
+        "/api/v2/{org_id}/alerts/incidents/action_items/{aid}",
+        "409",
+    ),
+    (
+        "oss",
+        "DELETE",
+        "/api/v2/{org_id}/alerts/incidents/action_items/{aid}",
+        "409",
+    ),
+    (
+        "oss",
+        "POST",
+        "/api/v2/{org_id}/alerts/incidents/action_items/{aid}/tracker",
+        "409",
+    ),
+    (
+        "oss",
+        "GET",
+        "/api/v2/{org_id}/alerts/incidents/action_items",
+        "409",
+    ),
     ("noncloud", "GET", "/api/invites", "403"),
     ("noncloud", "DELETE", "/api/invites/{token}", "403"),
     ("oss", "POST", "/api/{org_id}/settings/logo", "403"),
@@ -1820,6 +1923,47 @@ fn published_operations_keep_their_contract() {
         &baseline,
         "fix the operation; baseline.txt only ever shrinks",
     );
+}
+
+#[test]
+fn s37_action_item_operations_are_documented_and_hidden_from_mcp() {
+    let spec = published_spec();
+    let ops = published_ops(&spec);
+    let root = "/api/v2/{org_id}/alerts/incidents";
+    for (method, suffix) in [
+        ("GET", "/{incident_id}/action_items"),
+        ("POST", "/{incident_id}/action_items"),
+        ("GET", "/action_items"),
+        ("POST", "/action_items/{aid}/accept"),
+        ("PATCH", "/action_items/{aid}"),
+        ("DELETE", "/action_items/{aid}"),
+        ("POST", "/action_items/{aid}/tracker"),
+    ] {
+        let path = format!("{root}{suffix}");
+        let op = find_op(&ops, method, &path)
+            .unwrap_or_else(|| panic!("{method} {path} is not documented"));
+        assert_eq!(op["x-o2-mcp"]["enabled"], false, "{method} {path}");
+    }
+
+    let list_path = format!("{root}/action_items");
+    let list = find_op(&ops, "GET", &list_path).unwrap();
+    let params = list["parameters"].as_array().unwrap();
+    for name in [
+        "state",
+        "owner_team",
+        "owner",
+        "kind",
+        "overdue",
+        "cursor",
+        "limit",
+    ] {
+        assert!(
+            params
+                .iter()
+                .any(|p| p["in"] == "query" && p["name"] == name),
+            "{name}"
+        );
+    }
 }
 
 #[test]

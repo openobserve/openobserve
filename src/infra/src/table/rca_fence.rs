@@ -159,30 +159,46 @@ pub(crate) async fn lock_run(
     else {
         return Ok(None);
     };
-    crate::race_point!("rca_fence.before_incident_lock");
-    let incident = match seen.incident_id.as_deref() {
-        Some(id) => {
-            locked(
-                txn,
-                alert_incidents::Entity::find_by_id(id)
-                    .filter(alert_incidents::Column::OrgId.eq(org_id)),
-            )
-            .one(txn)
-            .await?
-        }
-        None => None,
+    let incident = lock_incident(txn, org_id, seen.incident_id.as_deref()).await?;
+    let Some(run) = lock_run_row(txn, org_id, run_id).await? else {
+        return Ok(None);
     };
-    let Some(run) = locked(
+    Ok(Some(LockedRun { run, incident }))
+}
+
+pub(crate) async fn lock_incident(
+    txn: &DatabaseTransaction,
+    org_id: &str,
+    incident_id: Option<&str>,
+) -> Result<Option<alert_incidents::Model>, DbErr> {
+    crate::race_point!("rca_fence.before_incident_lock");
+    let Some(incident_id) = incident_id else {
+        return Ok(None);
+    };
+    locked(
+        txn,
+        alert_incidents::Entity::find_by_id(incident_id)
+            .filter(alert_incidents::Column::OrgId.eq(org_id)),
+    )
+    .one(txn)
+    .await
+}
+
+pub(crate) async fn lock_run_row(
+    txn: &DatabaseTransaction,
+    org_id: &str,
+    run_id: &str,
+) -> Result<Option<rca_runs::Model>, DbErr> {
+    let run = locked(
         txn,
         rca_runs::Entity::find_by_id(run_id).filter(rca_runs::Column::OrgId.eq(org_id)),
     )
     .one(txn)
-    .await?
-    else {
-        return Ok(None);
-    };
-    crate::race_point!("rca_fence.after_run_lock");
-    Ok(Some(LockedRun { run, incident }))
+    .await?;
+    if run.is_some() {
+        crate::race_point!("rca_fence.after_run_lock");
+    }
+    Ok(run)
 }
 
 pub(crate) fn apply(held: &LockedRun, mut upd: RunUpdate) -> (RunUpdate, bool) {

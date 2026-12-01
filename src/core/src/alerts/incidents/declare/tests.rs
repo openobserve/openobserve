@@ -323,6 +323,22 @@ impl Fixture {
     }
 }
 
+pub(in crate::alerts::incidents) async fn declare_with_context_for_test() -> (String, String, i64) {
+    let fixture = Fixture::new();
+    fixture.grant_read();
+    fixture
+        .runtime
+        .clock
+        .store(fixture.window_start + 5 * MINUTE_US, Ordering::Relaxed);
+    let declared = fixture
+        .declare("s37-detect", fixture.request(Subject::Source))
+        .await
+        .unwrap();
+    assert!(declared.created);
+    assert!(declared.context_id.is_some());
+    (fixture.org, declared.incident_id, fixture.window_start)
+}
+
 pub(in crate::alerts::incidents) async fn initialize_meta_store() -> bool {
     static READY: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
     if std::env::var("ZO_META_STORE").is_err() {

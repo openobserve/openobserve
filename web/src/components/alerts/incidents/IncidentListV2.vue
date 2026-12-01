@@ -4,9 +4,12 @@
     :data="data"
     :forbidden="forbidden"
     :columns="columns"
+    :loading-reset-key="view === 'archived' ? 'archived' : 'incidents'"
+    :skeleton-on-refetch="view === 'archived'"
+    :row-class="rowSelectionClass"
     :row-rail-tone="rowRail"
     :scroll-label="t('alerts.incidents.title')"
-    :error="error ? t('alerts.incidents.errorLoading') : undefined"
+    :error="error ? loadError : undefined"
     dense
     horizontal-scroll
     wrap
@@ -29,8 +32,15 @@
           <template v-if="value === 'assigned_to_me'" #icon-left>
             <OIcon name="person" size="xs" />
           </template>
-          {{ t(`alerts.incidents.list.views.${value}`) }}
-          <span v-if="viewCounts?.[value] !== undefined" class="tabular-nums">
+          {{
+            value === "archived"
+              ? t("alerts.incidents.archive.view")
+              : t(`alerts.incidents.list.views.${value}`)
+          }}
+          <span
+            v-if="value !== 'archived' && viewCounts?.[value] !== undefined"
+            class="tabular-nums"
+          >
             {{ viewCounts?.[value]?.toLocaleString() }}
           </span>
         </OToggleGroupItem>
@@ -197,12 +207,12 @@
         />
       </div>
       <div
-        v-if="selectedRows.length"
+        v-if="view !== 'archived' && selectedTotal"
         class="border-border-subtle flex flex-wrap items-center gap-2 border-t px-3 py-2"
         data-test="incident-list-bulk-bar"
       >
         <span class="text-text-secondary text-xs">
-          {{ t("alerts.incidents.list.selected", selectedRows.length) }}
+          {{ t("alerts.incidents.list.selected", selectedTotal) }}
         </span>
         <OButton
           variant="outline"
@@ -210,6 +220,7 @@
           :loading="action === 'ack'"
           :disabled="
             busy ||
+            !selectedRows.length ||
             selectedRows.some((row) => row.status === 'resolved' || row.phase === 'merged_away')
           "
           data-test="incident-bulk-ack-btn"
@@ -233,13 +244,33 @@
         >
           {{ t("alerts.incidents.owner.assign") }}
         </OButton>
+        <OButton
+          v-if="canArchive && selectedResolved.length"
+          variant="outline"
+          size="sm"
+          icon-left="archive-outline"
+          :loading="bulkArchive.isPending.value"
+          :disabled="busy || pending"
+          data-test="incident-list-bulk-archive"
+          @click="promptArchive({ source: 'bulk', rows: selectedRows })"
+        >
+          {{ t("alerts.incidents.archive.bulkAction", { count: selectedResolved.length }) }}
+        </OButton>
+        <span
+          v-if="canArchive && selectedResolved.length && selectedSkipped"
+          class="text-text-secondary inline-flex items-center gap-1 text-xs"
+          data-test="incident-list-bulk-skip"
+        >
+          <OIcon name="info-outline" size="xs" />
+          {{ t("alerts.incidents.archive.skip", selectedSkipped) }}
+        </span>
         <ul
           v-if="selectedRefusals.length"
           class="text-badge-error-soft-text w-full text-xs"
           role="status"
         >
           <li v-for="refusal in selectedRefusals" :key="refusal.id">
-            {{ t("alerts.incidents.list.ackRowRefused", refusal) }}
+            {{ refusal.message }}
           </li>
         </ul>
       </div>
@@ -402,9 +433,26 @@
             data-test="incident-list-row-resolve"
             @click.stop="emit('resolve', row)"
           />
+          <OButton
+            v-else-if="canArchive && isArchivable(row)"
+            variant="ghost"
+            size="icon-xs-sq"
+            icon-left="archive-outline"
+            :disabled="busy || pending"
+            :loading="archivingRow === row.id"
+            :aria-label="t('alerts.incidents.archive.action')"
+            :title="t('alerts.incidents.archive.action')"
+            data-test="incident-list-row-archive"
+            @click.stop="promptArchive({ source: 'row', row })"
+          />
         </div>
         <ODropdown
-          v-if="needsOwnership(row) || canAssign(row) || row.status !== 'resolved'"
+          v-if="
+            needsOwnership(row) ||
+            canAssign(row) ||
+            row.status !== 'resolved' ||
+            (canArchive && isArchivable(row))
+          "
           align="end"
         >
           <template #trigger>
@@ -413,6 +461,8 @@
               variant="outline"
               size="icon-xs-sq"
               icon-left="more-horiz"
+              :disabled="busy || pending"
+              :loading="archivingRow === row.id"
               :aria-label="t('alerts.incidents.v2.more')"
               data-test="incident-list-row-actions"
               @click.stop
@@ -439,21 +489,118 @@
           >
             {{ t("alerts.incidents.resolve.submit") }}
           </ODropdownItem>
+          <ODropdownItem
+            v-else-if="canArchive && isArchivable(row)"
+            icon-left="archive-outline"
+            :disabled="busy || pending"
+            data-test="incident-list-row-archive-menu"
+            @select="promptArchive({ source: 'row', row })"
+          >
+            {{ t("alerts.incidents.archive.action") }}
+          </ODropdownItem>
+        </ODropdown>
+      </div>
+    </template>
+    <template #cell-archived_at="{ row }">
+      <div class="flex items-center justify-between gap-1">
+        <div class="grid min-w-0 gap-1" data-test="incident-list-archived-at">
+          <OTimeCell
+            :value="row.archived_at"
+            :timezone="zone"
+            unit="us"
+            mode="absolute"
+            format="d MMM HH:mm"
+          />
+          <OTruncatedText v-if="row.archived_by" class="text-text-secondary text-xs">
+            {{ nameOf(row.archived_by) }}
+          </OTruncatedText>
+        </div>
+        <OButton
+          v-if="canArchive"
+          class="pointer-events-none hidden shrink-0 opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100 md:inline-flex md:group-hover/row:pointer-events-auto md:group-hover/row:opacity-100"
+          variant="ghost"
+          size="icon-xs-sq"
+          icon-left="unarchive-outline"
+          :disabled="busy || pending"
+          :loading="restoringRow === row.id"
+          :aria-label="t('alerts.incidents.archive.restore')"
+          :title="t('alerts.incidents.archive.restore')"
+          data-test="incident-list-row-restore"
+          @click.stop="restoreRow(row)"
+        />
+        <ODropdown v-if="canArchive" align="end">
+          <template #trigger>
+            <OButton
+              class="shrink-0 md:hidden"
+              variant="outline"
+              size="icon-xs-sq"
+              icon-left="more-horiz"
+              :disabled="busy || pending"
+              :loading="restoringRow === row.id"
+              :aria-label="t('alerts.incidents.v2.more')"
+              data-test="incident-list-row-actions"
+              @click.stop
+            />
+          </template>
+          <ODropdownItem
+            icon-left="unarchive-outline"
+            :disabled="busy || pending"
+            data-test="incident-list-row-restore-menu"
+            @select="restoreRow(row)"
+          >
+            {{ t("alerts.incidents.archive.restore") }}
+          </ODropdownItem>
         </ODropdown>
       </div>
     </template>
     <template #pagination-bar><slot name="pagination-bar" /></template>
     <template #error>
       <OEmptyState
-        size="hero"
-        :title="t('alerts.incidents.errorLoading')"
-        :action-label="t('alerts.incidents.v2.retry')"
+        :size="view === 'archived' ? 'block' : 'hero'"
+        :title="loadError"
+        :variant="view === 'archived' ? 'error' : undefined"
+        :backdrop="view === 'archived' ? false : undefined"
+        :action-label="
+          t(view === 'archived' ? 'alerts.incidents.archive.retry' : 'alerts.incidents.v2.retry')
+        "
         @action="emit('reload')"
-      />
+      >
+        <template v-if="view === 'archived'" #illustration>
+          <span
+            class="bg-surface-subtle text-text-secondary rounded-surface grid size-11 place-items-center"
+          >
+            <OIcon name="error-outline" size="lg" />
+          </span>
+        </template>
+      </OEmptyState>
     </template>
     <template #empty>
       <OEmptyState
-        v-if="view === 'needs_response' && !filtered"
+        v-if="view === 'archived'"
+        size="compact"
+        :title="
+          t(filtered ? 'alerts.incidents.archive.filteredEmpty' : 'alerts.incidents.archive.empty')
+        "
+        :description="raw('')"
+        :filtered="filtered"
+        :hide-action="!filtered"
+        :backdrop="false"
+      >
+        <template #illustration>
+          <span
+            class="bg-surface-subtle text-text-secondary rounded-surface grid size-11 place-items-center"
+          >
+            <OIcon :name="filtered ? 'search' : 'archive-outline'" size="lg" />
+          </span>
+        </template>
+        <template v-if="filtered" #actions>
+          <OButton variant="outline" size="sm" @click="emit('clear')">
+            {{ t("alerts.incidents.archive.clearFilters") }}
+          </OButton>
+        </template>
+      </OEmptyState>
+      <OEmptyState
+        v-else-if="view === 'needs_response' && !filtered"
         size="hero"
         :title="t('alerts.incidents.v2.noResponseNeeded')"
         :action-label="t('common.all')"
@@ -479,6 +626,25 @@
     @save="assign"
     @close="assigning = []"
   />
+  <ConfirmDialog
+    v-if="archiveConfirmation && canArchive"
+    v-model="archiveConfirmOpen"
+    :title="archiveConfirmTitle"
+    :ok-label="t('alerts.incidents.archive.action')"
+    data-test="incident-archive-confirm"
+    @update:ok="confirmArchive"
+  >
+    <ul class="text-text-body flex list-disc flex-col gap-1.5 ps-5">
+      <li v-for="line in archiveConfirmLines" :key="line">{{ line }}</li>
+    </ul>
+    <p
+      v-if="archiveConfirmSkipped"
+      class="text-text-secondary mt-3 inline-flex items-center gap-1 text-xs"
+    >
+      <OIcon name="info-outline" size="xs" />
+      {{ t("alerts.incidents.archive.confirmSkip", archiveConfirmSkipped) }}
+    </p>
+  </ConfirmDialog>
 </template>
 
 <script setup lang="ts">
@@ -492,6 +658,7 @@ import AssistantSpark from "@/components/ai-assistant/common/AssistantSpark.vue"
 import IncidentAiAnalysisCell from "@/components/alerts/IncidentAiAnalysisCell.vue";
 import IncidentListPhase from "./IncidentListPhase.vue";
 import IncidentMutedTag from "@/components/alerts/downtimes/IncidentMutedTag.vue";
+import { useArchiveMutation, useIncidentArchive } from "@/composables/useIncidentArchive";
 import { useOrgUserNames } from "@/composables/useOrgUserNames";
 import { fullConfigLoad } from "@/composables/useFullConfigLoad";
 import OAvatar from "@/lib/core/Avatar/OAvatar.vue";
@@ -503,6 +670,7 @@ import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import type { OTableColumnDef, RowRailTone } from "@/lib/core/Table/OTable.types";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -519,13 +687,15 @@ import type { SelectModelValue, SelectOption } from "@/lib/forms/Select/OSelect.
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import OPopover from "@/lib/overlay/Popover/OPopover.vue";
-import type { Incident } from "@/services/incidents";
+import type { ArchiveRefusalCode, Incident } from "@/services/incidents";
 import {
+  archiveIncidentMutationOptions,
+  bulkArchiveIncidentsMutationOptions,
+  incidentArchiveError,
   incidentBriefQuery,
   takeIncidentOwnershipMutation,
   updateIncidentMutation,
 } from "@/services/incidents.queries";
-import { incidentKeys } from "@/services/incidents.querykeys";
 import { oncallTeamsQuery } from "@/services/oncall.queries";
 import { orgUsersQuery } from "@/services/users.queries";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
@@ -553,6 +723,7 @@ defineOptions({ inheritAttrs: false });
 const IncidentAssigneeDialog = defineAsyncComponent(
   () => import("@/components/incidents/header/IncidentAssigneeDialog.vue"),
 );
+const ConfirmDialog = defineAsyncComponent(() => import("@/components/ConfirmDialog.vue"));
 const props = defineProps<{
   org: string;
   data: Incident[];
@@ -565,6 +736,7 @@ const props = defineProps<{
   severityFilters: Incident["severity"][];
   filtered: boolean;
   pending: boolean;
+  statusSaving: boolean;
   forbidden?: ForbiddenState;
   error?: boolean;
   timezone?: string;
@@ -583,7 +755,7 @@ const emit = defineEmits<{
   resolve: [incident: Incident];
   reload: [];
 }>();
-const { t } = useI18nTyped();
+const { t, locale } = useI18nTyped();
 const { nameOf, optionOf } = useOrgUserNames();
 const store = useStore();
 const route = useRoute();
@@ -600,6 +772,13 @@ const countedSeverities = computed(() =>
 );
 const emptyTitle = computed(() =>
   props.filtered ? undefined : t(`alerts.incidents.list.empty.${props.view}`),
+);
+const loadError = computed(() =>
+  t(
+    props.view === "archived"
+      ? "alerts.incidents.archive.loadFailed"
+      : "alerts.incidents.errorLoading",
+  ),
 );
 
 function selectView(value: unknown) {
@@ -709,22 +888,78 @@ function setRange(value: DateTimeRangeValue) {
 
 const selection = ref(new Set<string>());
 const selectedRows = computed(() => props.data.filter((row) => selection.value.has(row.id)));
+const selectedResolved = computed(() => selectedRows.value.filter(isArchivable));
+const selectedSkipped = computed(() => selectedRows.value.length - selectedResolved.value.length);
 const assigning = ref<Incident[]>([]);
 const action = ref<"ack" | "assign">();
-const busy = computed(() => action.value !== undefined);
-const ackRefusals = ref(new Map<string, I18nText>());
+const { canArchive, restoreMutation, restoreIncident, archiveRequest, reportArchiveError } =
+  useIncidentArchive(() => props.org);
+const archiveMutation = useArchiveMutation(() => archiveIncidentMutationOptions(props.org));
+const bulkArchive = useArchiveMutation(() => bulkArchiveIncidentsMutationOptions(props.org));
+const archivingRow = computed(() =>
+  archiveMutation.isPending.value ? archiveMutation.variables.value : undefined,
+);
+const restoringRow = computed(() =>
+  restoreMutation.isPending.value ? restoreMutation.variables.value : undefined,
+);
+const busy = computed(
+  () =>
+    action.value !== undefined ||
+    props.statusSaving ||
+    archiveMutation.isPending.value ||
+    bulkArchive.isPending.value ||
+    restoreMutation.isPending.value,
+);
+const refusalMessages = ref(new Map<string, I18nText>());
 const selectedRefusals = computed(() =>
-  selectedRows.value.flatMap((row) => {
-    const reason = ackRefusals.value.get(row.id);
-    return reason ? [{ id: row.id, incident: rowTitle(row), reason }] : [];
+  [...selection.value].flatMap((id) => {
+    const message = refusalMessages.value.get(id);
+    return message ? [{ id, message }] : [];
   }),
 );
+const selectedTotal = computed(
+  () => new Set([...selectedRows.value, ...selectedRefusals.value].map(({ id }) => id)).size,
+);
+const rowSelectionClass = (row: Incident) =>
+  props.view !== "archived" && selection.value.has(row.id)
+    ? "bg-table-row-selected-bg hover:bg-table-row-selected-bg"
+    : "";
+
+type ArchiveConfirmation = { source: "row"; row: Incident } | { source: "bulk"; rows: Incident[] };
+const archiveConfirmation = ref<ArchiveConfirmation>();
+const archiveConfirmOpen = ref(false);
+const archiveConfirmCount = computed(() => {
+  const request = archiveConfirmation.value;
+  return request?.source === "bulk" ? request.rows.filter(isArchivable).length : 1;
+});
+const archiveConfirmSkipped = computed(() => {
+  const request = archiveConfirmation.value;
+  return request?.source === "bulk" ? request.rows.length - archiveConfirmCount.value : 0;
+});
+const archiveConfirmTitle = computed(() => {
+  const request = archiveConfirmation.value;
+  return request?.source === "row"
+    ? t("alerts.incidents.archive.confirmRow", { id: incidentDisplayId(request.row) })
+    : t("alerts.incidents.archive.confirmBulk", archiveConfirmCount.value);
+});
+const archiveConfirmLines = computed(() =>
+  (["confirmViews", "confirmLinks", "confirmRestore"] as const).map((key) =>
+    t(`alerts.incidents.archive.${key}`, archiveConfirmCount.value),
+  ),
+);
+watch(archiveConfirmOpen, (open) => {
+  if (!open) archiveConfirmation.value = undefined;
+});
+watch(canArchive, (allowed) => {
+  if (!allowed) archiveConfirmOpen.value = false;
+});
 let selectionVersion = 0;
 watch([() => props.org, () => props.view, () => props.pending, () => props.forbidden], () => {
   selectionVersion++;
   selection.value.clear();
-  ackRefusals.value.clear();
+  refusalMessages.value.clear();
   assigning.value = [];
+  archiveConfirmOpen.value = false;
 });
 function toggleRow(id: string, checked: boolean) {
   if (checked) selection.value.add(id);
@@ -747,7 +982,7 @@ const selectionHeader = () =>
   });
 const startedSlot = `cell-${listStartedSort}` as const;
 const updatedSlot = `cell-${listUpdatedSort}` as const;
-const columns: OTableColumnDef<Incident>[] = [
+const normalColumns: OTableColumnDef<Incident>[] = [
   { id: "select", header: selectionHeader, size: 36, hideable: false },
   {
     id: "severity",
@@ -790,6 +1025,11 @@ const columns: OTableColumnDef<Incident>[] = [
     size: 100,
   },
 ];
+const archivedColumns: OTableColumnDef<Incident>[] = [
+  ...normalColumns.slice(1, -1),
+  { id: "archived_at", header: t("alerts.incidents.archive.view"), size: 152 },
+];
+const columns = computed(() => (props.view === "archived" ? archivedColumns : normalColumns));
 const rails: Record<Incident["severity"], RowRailTone> = { P1: "p1", P2: "p2", P3: "p3", P4: "p4" };
 const rowRail = (row: Incident) => rails[row.severity];
 const rowTitle = (row: Incident) => row.title || incidentDisplayId(row);
@@ -881,18 +1121,13 @@ function rejectedWith(result: PromiseSettledResult<unknown>, status: number) {
 
 async function acknowledgeRows(rows: Incident[]) {
   if (!rows.length || busy.value || props.forbidden || props.pending) return;
-  const org = props.org;
   action.value = "ack";
   try {
-    const results = await Promise.allSettled(
+    return await Promise.allSettled(
       rows.map((row) =>
         acknowledge.mutateAsync({ id: row.id, body: ownershipBody(ownershipSnapshot(row)) }),
       ),
     );
-    if (results.some((result) => rejectedWith(result, 409))) {
-      await queryClient.invalidateQueries({ queryKey: incidentKeys.all(org) });
-    }
-    return results;
   } finally {
     action.value = undefined;
   }
@@ -940,8 +1175,12 @@ async function ackSelected() {
     if (result.status === "rejected" && rejectedWith(result, 403)) {
       refusals.set(
         id,
-        incidentRefusalToast(result.reason, "acknowledged", t)?.message ??
-          t("alerts.incidents.owner.refused"),
+        t("alerts.incidents.list.ackRowRefused", {
+          incident: rowTitle(rows[index]),
+          reason:
+            incidentRefusalToast(result.reason, "acknowledged", t)?.message ??
+            t("alerts.incidents.owner.refused"),
+        }),
       );
     }
   }
@@ -956,7 +1195,7 @@ async function ackSelected() {
   });
   if (version === selectionVersion && !props.forbidden) {
     selection.value = failedIds;
-    ackRefusals.value = refusals;
+    refusalMessages.value = refusals;
   }
 }
 
@@ -992,10 +1231,163 @@ async function assign(email: string) {
     if (version === selectionVersion) {
       assigning.value = [];
       selection.value.clear();
-      ackRefusals.value.clear();
+      refusalMessages.value.clear();
     }
   } finally {
     action.value = undefined;
   }
+}
+
+function isArchivable(row: Incident) {
+  return row.phase === "resolved" && row.archived_at === undefined;
+}
+
+function canWriteArchive() {
+  return canArchive.value && !busy.value && !props.pending && !props.forbidden;
+}
+
+function promptArchive(request: ArchiveConfirmation) {
+  if (!canWriteArchive()) return;
+  archiveConfirmation.value = request;
+  archiveConfirmOpen.value = true;
+}
+
+function confirmArchive() {
+  const request = archiveConfirmation.value;
+  archiveConfirmOpen.value = false;
+  if (!request) return;
+  if (request.source === "row") void archiveRow(request.row);
+  else void archiveSelected(request.rows);
+}
+
+async function archiveRow(row: Incident) {
+  if (!canWriteArchive() || !isArchivable(row)) return;
+  const org = props.org;
+  const id = incidentDisplayId(row);
+  const request = archiveRequest("archive", [row.id], id);
+  try {
+    await archiveMutation.mutateAsync(row.id);
+  } catch (error) {
+    reportArchiveError(error, request, () => void archiveRow(row));
+    return;
+  }
+  if (props.org !== org) return;
+  selection.value.delete(row.id);
+  refusalMessages.value.delete(row.id);
+  toast({
+    variant: "success",
+    message: t("alerts.incidents.archive.archived", { id }),
+    action: {
+      label: t("alerts.incidents.archive.undo"),
+      handler: () => {
+        if (props.org === org) void restoreIncident(row.id, id);
+      },
+    },
+  });
+}
+
+function restoreRow(row: Incident) {
+  if (!canWriteArchive() || row.archived_at === undefined) return;
+  const link = incidentLink(row);
+  void restoreIncident(row.id, incidentDisplayId(row), {
+    label: t("alerts.incidents.archive.open"),
+    handler: () => void router.push(link),
+  });
+}
+
+async function archiveSelected(rows: Incident[]) {
+  if (!canWriteArchive()) return;
+  const eligible = rows.filter(isArchivable);
+  if (!eligible.length) return;
+  const skipped = rows.filter((row) => !isArchivable(row));
+  const org = props.org;
+  const version = selectionVersion;
+  const ids = eligible.map((row) => row.id);
+  const request = archiveRequest("bulk", ids);
+  const { results, failure, retryIds } = await bulkArchive.mutateAsync({
+    ids,
+    skipped: skipped.length,
+  });
+  const denied = failure && incidentArchiveError(failure.error).status === 403;
+  if (failure && denied) reportArchiveError(failure.error, request);
+  if (props.org !== org) return;
+
+  const selected = new Map(rows.map((row) => [row.id, row]));
+  const refusals = new Map<string, ArchiveRefusalCode>(
+    skipped.map((row) => [row.id, "not_resolved"]),
+  );
+  const archived: string[] = [];
+  for (const result of results) {
+    if (result.status === "archived") archived.push(result.id);
+    else refusals.set(result.id, result.code ?? "error");
+  }
+  if (version === selectionVersion) {
+    for (const id of archived) {
+      selection.value.delete(id);
+      refusalMessages.value.delete(id);
+    }
+    for (const [id, code] of refusals) {
+      const row = selected.get(id);
+      if (!row) continue;
+      const displayId = incidentDisplayId(row);
+      refusalMessages.value.set(
+        id,
+        t("alerts.incidents.archive.refusal", {
+          id: displayId,
+          title: row.title ?? "",
+          reason: t(`alerts.incidents.archive.reasons.${code}`),
+        }),
+      );
+    }
+  }
+  showArchiveResult(archived.length, refusals, org);
+  if (failure && !denied) {
+    const retryRows = eligible.filter((row) => retryIds.includes(row.id));
+    reportArchiveError(
+      failure.error,
+      { ...request, ids: retryIds },
+      retryRows.length ? () => void archiveSelected(retryRows) : undefined,
+    );
+  }
+}
+
+function showArchiveResult(
+  count: number,
+  refusals: ReadonlyMap<string, ArchiveRefusalCode>,
+  org: string,
+) {
+  const skipped = refusals.size;
+  const reasons = [...new Set(refusals.values())];
+  const summary =
+    count === 0
+      ? t("alerts.incidents.archive.none")
+      : skipped
+        ? t("alerts.incidents.archive.partial", { count, skipped })
+        : t("alerts.incidents.archive.all", count);
+  const detail =
+    reasons.length === 1 || count === 0
+      ? t("alerts.incidents.archive.skippedReason", {
+          reason: new Intl.ListFormat(locale.value).format(
+            reasons.map((code) => t(`alerts.incidents.archive.reasons.${code}`)),
+          ),
+        })
+      : undefined;
+  toast({
+    variant: count ? "success" : "error",
+    title: detail ? summary : undefined,
+    message: detail ?? summary,
+    action: {
+      label: t("alerts.incidents.archive.viewArchived"),
+      handler: () => {
+        if (props.org !== org) return;
+        if (route.name === "incidentList") emit("selectView", "archived");
+        else
+          void router.push({
+            name: "incidentList",
+            query: { org_identifier: org, view: "archived" },
+          });
+      },
+    },
+  });
 }
 </script>

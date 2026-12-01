@@ -1303,6 +1303,25 @@ mod tests {
     }
 
     #[test]
+    fn s37_action_items_are_outside_delegated_scope() {
+        let root = "v2/acme/alerts/incidents";
+        for (method, suffix) in [
+            (Method::GET, "/inc-1/action_items"),
+            (Method::POST, "/inc-1/action_items"),
+            (Method::GET, "/action_items"),
+            (Method::POST, "/action_items/item-1/accept"),
+            (Method::PATCH, "/action_items/item-1"),
+            (Method::DELETE, "/action_items/item-1"),
+            (Method::POST, "/action_items/item-1/tracker"),
+        ] {
+            let path = format!("{root}{suffix}");
+            assert!(!in_assistant_scope(&method, &path), "{method} {path}");
+            assert!(!in_slack_action_scope(&method, &path), "{method} {path}");
+            assert!(!in_autoresolve_scope(&method, &path), "{method} {path}");
+        }
+    }
+
+    #[test]
     fn page_team_is_outside_delegated_scope() {
         assert!(!in_assistant_scope(
             &Method::POST,
