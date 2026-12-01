@@ -53,10 +53,14 @@ const points = computed(() =>
     (sample) => [(sample.measured_at ?? sample.ts) / 1_000, sample.value] as const,
   ),
 );
+const preFix = computed(() =>
+  (props.check.pre_fix_samples ?? []).map(({ ts, value }) => [ts / 1_000, value] as const),
+);
 const domain = computed(() => {
-  const values = points.value.flatMap(([at, value]) =>
-    at >= trigger.value / 1_000 && value !== null ? [value] : [],
-  );
+  const values = [
+    ...points.value.filter(([at]) => at >= trigger.value / 1_000),
+    ...preFix.value,
+  ].flatMap(([, value]) => (value !== null ? [value] : []));
   const thresholds = [props.check.recover_threshold ?? 0, props.check.alert_threshold ?? 0];
   const max = Math.max(0, ...values, ...thresholds);
   const min = Math.min(0, ...values, ...thresholds);
@@ -74,7 +78,9 @@ const domain = computed(() => {
   };
 });
 const clipped = computed(() =>
-  points.value.some(([, value]) => value !== null && value > domain.value.max),
+  [...points.value, ...preFix.value].some(
+    ([, value]) => value !== null && value > domain.value.max,
+  ),
 );
 const markers = computed(() => {
   const record = props.events.find(
@@ -107,7 +113,11 @@ const markers = computed(() => {
   ];
 });
 const chartTime = computed(() => {
-  const times = [...markers.value.map(({ at }) => at), ...points.value.map(([at]) => at)];
+  const times = [
+    ...markers.value.map(({ at }) => at),
+    ...points.value.map(([at]) => at),
+    ...preFix.value.map(([at]) => at),
+  ];
   const start = Math.min(...times);
   return { start, end: Math.max(start + 120_000, ...times) };
 });
@@ -133,10 +143,12 @@ const options = computed<EChartsOption>(() => {
       props.check.timestamps.verified_at != null);
   const seriesColor = neutral ? text : error;
   const baseline = props.check.baseline;
-  const data = points.value.map(([at, value]): [number, number | null] => [
+  const clamp = ([at, value]: readonly [number, number | null]): [number, number | null] => [
     at,
     value === null ? null : Math.min(value, domain.value.max),
-  ]);
+  ];
+  const data = points.value.map(clamp);
+  const before = preFix.value.map(clamp);
   const measure = (value: number) => recoveryMeasurement(value, props.check.measure?.unit);
   const threshold = (value: number, name: string, color: string, yOffset: number) => ({
     yAxis: value,
@@ -239,6 +251,19 @@ const options = computed<EChartsOption>(() => {
           ],
         },
       },
+      ...(before.length
+        ? [
+            {
+              type: "line" as const,
+              name: t("alerts.incidents.recovery.beforeFix"),
+              data: before,
+              connectNulls: false,
+              showSymbol: before.filter(([, value]) => value !== null).length === 1,
+              lineStyle: { color: error, type: "dashed" as const },
+              itemStyle: { color: error },
+            },
+          ]
+        : []),
     ],
   };
 });

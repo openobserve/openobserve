@@ -326,6 +326,7 @@ const ruleOuts = computed(() => {
             scope.service,
             scope.stream,
             scope.region,
+            scope.env,
             t("alerts.incidents.v2.respond.timeRange", {
               from: clock(scope.start_us),
               to: clock(scope.end_us),

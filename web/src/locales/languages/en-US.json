@@ -12799,6 +12799,7 @@
           "ambiguous": "The run could not verify the cited query.",
           "window": "Incident window: {time}"
         },
+        "explainedBy": "Explained by {id}",
         "evidenceGrade": {
           "relevant": "Relevant",
           "irrelevant": "Irrelevant",
@@ -12858,6 +12859,8 @@
         "failed": "Could not re-run this query",
         "denied": "You cannot read stream {stream}",
         "deniedUnknown": "You cannot read the streams for this query",
+        "deniedSlots": "You cannot read stream {slots} of this query | You cannot read streams {slots} of this query",
+        "replayUnavailable": "This evidence cannot be re-run",
         "missingField": "Field not present in stream",
         "onset": "Errors began {time}",
         "noEvidence": "Evidence is unavailable for this run"
@@ -12965,6 +12968,7 @@
         "failover": "failover {time}",
         "recover": "recover {value}",
         "relapse": "relapse {value}",
+        "beforeFix": "Before fix",
         "offScale": "off scale ↑",
         "chartLabel": "{signal}. {condition}. {value}.",
         "watching": "Watching since {time}",

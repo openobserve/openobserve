@@ -77,10 +77,18 @@ const serverMessage = (error: unknown): string | null => {
     : null;
 };
 
+/** The machine-readable `code` of a rejected request, if it sent one. */
+const serverCode = (error: unknown): string | null => {
+  const body: unknown = isAxiosError(error) ? error.response?.data : null;
+  return body && typeof body === "object" && "code" in body && typeof body.code === "string"
+    ? body.code
+    : null;
+};
+
 function toRunItem(run: RcaRun, runNumber?: number): RcaRunItem {
   return {
     ...run,
-    run_number: runNumber,
+    run_number: run.run_number ?? runNumber,
     error_reason: run.error?.reason ?? null,
     has_record: run.result != null,
   };
@@ -621,27 +629,21 @@ export function useIncidentRca(
     const org = orgRef.value;
     const incidentId = incident.id;
 
+    const runId = expectedRun ?? summary.value?.run_id ?? incident.rca?.run_id;
+    if (!runId) return;
+
     cancelling.value = true;
     try {
-      if (expectedRun) {
-        const { data } = await incidentsService.get(org, incidentId);
-        if (!isCurrentIncident(org, incidentId)) return;
-        if (
-          data.rca?.run_id !== expectedRun ||
-          !isLiveRca(data.rca) ||
-          summary.value?.run_id !== expectedRun ||
-          !live.value
-        ) {
-          toast({ variant: "info", message: t("alerts.incidents.investigate.cancelRunChanged") });
-          return;
-        }
-      }
-      await incidentsService.cancelRca(org, incidentId);
+      await incidentsService.cancelRca(org, incidentId, runId);
       invalidateList(org);
       if (isCurrentIncident(org, incidentId)) {
         toast({ variant: "info", message: t("alerts.incidents.rcaCancelled") });
       }
     } catch (error) {
+      if (isCurrentIncident(org, incidentId) && serverCode(error) === "rca_run_changed") {
+        toast({ variant: "info", message: t("alerts.incidents.investigate.cancelRunChanged") });
+        return;
+      }
       console.error("Failed to cancel RCA:", error);
       if (isCurrentIncident(org, incidentId)) {
         const message = serverMessage(error);

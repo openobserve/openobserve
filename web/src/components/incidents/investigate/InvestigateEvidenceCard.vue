@@ -52,6 +52,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <p v-if="description" class="text-text-body text-compact wrap-anywhere">
       {{ description }}
     </p>
+    <p
+      v-if="citation?.explained_by"
+      class="text-text-secondary text-xs"
+      data-test="incident-evidence-explained-by"
+    >
+      {{
+        t("alerts.incidents.investigate.explainedBy", {
+          id: `e${citation.explained_by.evidence_number}`,
+        })
+      }}
+    </p>
+    <p v-if="replayNotice" class="text-text-secondary text-xs" role="status">
+      {{ replayNotice }}
+    </p>
     <pre
       v-if="query"
       class="rounded-default border-border-default bg-surface-subtle text-text-body overflow-x-auto border p-2.5 font-mono text-xs wrap-anywhere whitespace-pre-wrap"
@@ -60,7 +74,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <span v-if="metadata" class="text-text-secondary text-xs wrap-anywhere">{{ metadata }}</span>
       <div class="ms-auto flex flex-wrap items-center gap-2">
         <OButton
-          v-if="range && runnableEvidence(target)"
+          v-if="range && replayAllowed && runnableEvidence(target)"
           variant="outline"
           size="xs"
           icon-left="refresh"
@@ -185,15 +199,31 @@ const evidenceId = computed(
 );
 const title = computed(
   () =>
+    props.citation?.title ||
     props.citation?.observation ||
-    (props.entry ? rcaEvidenceTitle(props.entry) : props.inferred?.tool),
+    (props.entry ? rcaEvidenceTitle(props.entry) : props.inferred?.title || props.inferred?.tool),
 );
 const captured = computed(() => parseCapturedEvidenceSummary(props.entry?.result_summary ?? ""));
-const description = computed(() =>
-  props.inferred
-    ? t(`alerts.incidents.investigate.inferredEvidence.${props.inferred.reason}`)
-    : captured.value.description,
+const description = computed(() => {
+  if (props.inferred) {
+    return (
+      props.inferred.description ||
+      t(`alerts.incidents.investigate.inferredEvidence.${props.inferred.reason}`)
+    );
+  }
+  return (props.citation?.title && props.citation.observation) || captured.value.description;
+});
+const replayAllowed = computed(
+  () => (props.entry?.replay_access?.status ?? "allowed") === "allowed",
 );
+const replayNotice = computed(() => {
+  const access = props.entry?.replay_access;
+  if (access?.status !== "denied") return "";
+  const slots = access.denied_streams?.map(({ slot }) => `#${slot}`) ?? [];
+  return slots.length
+    ? t("alerts.incidents.inspector.deniedSlots", { slots: slots.join(", ") }, slots.length)
+    : t("alerts.incidents.inspector.deniedUnknown");
+});
 const target = computed<RcaEvidenceTarget | undefined>(() => {
   if (props.entry) return props.entry.link;
   const query = props.inferred?.query;
@@ -238,7 +268,11 @@ const metadata = computed(() => {
         ? start
         : t("alerts.incidents.v2.respond.timeRange", { from: start, to: end });
   }
-  const count = captured.value.count;
+  const matchCount = props.entry?.capture?.match_count;
+  const count =
+    matchCount === undefined
+      ? captured.value.count
+      : { value: matchCount, unit: "matches" as const };
   const countLabel = count?.unit === "matches" ? "matchCount" : count?.unit;
   const rowCount =
     count &&

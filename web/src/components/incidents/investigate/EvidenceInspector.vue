@@ -37,8 +37,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <h2 class="text-text-heading text-base font-semibold wrap-anywhere">{{ title }}</h2>
         <p v-if="entry" class="text-text-secondary mt-1 text-xs">
           {{
-            capturedAt !== undefined
-              ? t("alerts.incidents.inspector.citedAt", { time: clock(capturedAt) })
+            captureTime !== undefined
+              ? t("alerts.incidents.inspector.citedAt", { time: clock(captureTime) })
               : t("alerts.incidents.inspector.cited")
           }}
         </p>
@@ -52,6 +52,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{ t("alerts.incidents.inspector.noEvidence") }}
         </p>
         <template v-else>
+          <p
+            v-if="unverified?.description"
+            class="text-text-body text-xs wrap-anywhere"
+            data-test="incident-inspector-inferred-description"
+          >
+            {{ unverified.description }}
+          </p>
           <div v-if="query" class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
             <span class="me-auto font-medium">{{ t("alerts.incidents.inspector.query") }}</span>
             <OBadge
@@ -90,6 +97,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ target.streams.join(", ") }}
           </p>
 
+          <p
+            v-if="replayNotice"
+            class="text-text-secondary text-xs"
+            role="status"
+            data-test="incident-inspector-replay-access"
+          >
+            {{ replayNotice }}
+          </p>
           <div
             v-if="runnable"
             class="rounded-default border-border-subtle bg-surface-subtle flex flex-wrap gap-0.5 border p-0.5"
@@ -168,19 +183,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </OBadge>
               </div>
               <span
-                v-if="capturedSummary.count"
+                v-if="capturedCount"
                 class="tabular-nums"
                 data-test="incident-inspector-captured-count"
               >
-                {{ n(capturedSummary.count.value) }}
+                {{ n(capturedCount.value) }}
               </span>
             </div>
             <p class="text-text-secondary tabular-nums">
               {{
-                capturedAt === undefined
+                captureTime === undefined
                   ? t("alerts.incidents.inspector.duration", { duration: entry.duration_ms })
                   : t("alerts.incidents.inspector.capturedDuration", {
-                      time: clock(capturedAt),
+                      time: clock(captureTime),
                       duration: entry.duration_ms,
                     })
               }}
@@ -284,7 +299,11 @@ import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import RespondAiBadge from "@/components/incidents/respond/RespondAiBadge.vue";
 import { rcaSeriesName } from "@/components/ai-assistant/rca/useRcaEvidenceResult";
 import { useThemeRevision } from "@/composables/useTheme";
-import type { RcaEvidenceEntry, RcaUnverifiedCitation } from "@/services/incidents";
+import type {
+  RcaEvidenceCapture,
+  RcaEvidenceEntry,
+  RcaUnverifiedCitation,
+} from "@/services/incidents";
 import { useI18nTyped } from "@/types/i18n";
 import { chartColor, chartGridLine, chartTextColor } from "@/utils/chartTheme";
 import { copyToClipboard } from "@/utils/clipboard";
@@ -343,15 +362,32 @@ const range = ref<EvidenceWindow>();
 const isVerified = computed(() => props.verified ?? Boolean(props.entry?.citations.length));
 const title = computed(
   () =>
+    props.entry?.citations.find((citation) => citation.title)?.title ??
     props.entry?.citations.find((citation) => citation.observation)?.observation ??
-    (props.entry ? rcaEvidenceTitle(props.entry) : t("alerts.incidents.inspector.title")),
+    (props.entry ? rcaEvidenceTitle(props.entry) : undefined) ??
+    props.unverified?.title ??
+    t("alerts.incidents.inspector.title"),
 );
+const captureTime = computed(() => props.entry?.capture?.captured_at_us ?? props.capturedAt);
+const replayNotice = computed(() => {
+  const access = props.entry?.replay_access;
+  if (access?.status === "unavailable") return t("alerts.incidents.inspector.replayUnavailable");
+  if (access?.status !== "denied") return "";
+  const slots = access.denied_streams?.map(({ slot }) => `#${slot}`) ?? [];
+  return slots.length
+    ? t("alerts.incidents.inspector.deniedSlots", { slots: slots.join(", ") }, slots.length)
+    : t("alerts.incidents.inspector.deniedUnknown");
+});
 const target = computed(() => props.entry?.link);
 const query = computed(() =>
   target.value ? rcaEvidenceQuery(target.value) : props.unverified?.query,
 );
 const originalWindow = computed(() => originalEvidenceWindow(target.value));
-const runnable = computed(() => runnableEvidence(target.value));
+const runnable = computed(
+  () =>
+    (props.entry?.replay_access?.status ?? "allowed") === "allowed" &&
+    runnableEvidence(target.value),
+);
 const outboundLabel = {
   logs: "openInLogs",
   metrics: "openInMetrics",
@@ -470,6 +506,12 @@ const errorText = computed(() => {
 const capturedSummary = computed(() =>
   parseCapturedEvidenceSummary(props.entry?.result_summary ?? ""),
 );
+const capturedCount = computed(() => {
+  const count = props.entry?.capture?.match_count;
+  return count === undefined
+    ? capturedSummary.value.count
+    : { value: count, unit: "matches" as const };
+});
 const countUnit = { sql: "rows", traces: "traces", promql: "samples" } as const;
 
 function sqlMatchCount(sql: string, rows: Record<string, unknown>[]) {
@@ -494,7 +536,7 @@ function sqlMatchCount(sql: string, rows: Record<string, unknown>[]) {
 const comparableResultCount = computed(() => {
   if (read.value.state !== "ready") return undefined;
   const { result } = read.value;
-  const captured = capturedSummary.value.count;
+  const captured = capturedCount.value;
   if (!captured) return undefined;
   if (captured.unit === countUnit[result.kind]) return result.count;
   if (
@@ -515,7 +557,7 @@ const resultCount = computed(() => {
   return t(`alerts.incidents.inspector.${countUnit[kind]}`, { count: n(count) }, count);
 });
 const countComparison = computed(() => {
-  const captured = capturedSummary.value.count;
+  const captured = capturedCount.value;
   const count = comparableResultCount.value;
   const coverage = props.entry?.coverage;
   const actual = coverage?.effective_window;
@@ -621,6 +663,18 @@ function capturedSeries(output: string, window: EvidenceWindow): PlotLine[] {
   return [];
 }
 
+function storedSeries(
+  series: NonNullable<RcaEvidenceCapture["series"]>,
+  window: EvidenceWindow,
+): PlotLine[] {
+  return series.flatMap((line, index) => {
+    const points = line.points.flatMap<[number, number]>(({ ts, value }) =>
+      ts >= window.start_us && ts <= window.end_us && Number.isFinite(value) ? [[ts, value]] : [],
+    );
+    return points.length ? [{ name: line.label ?? String(index + 1), points }] : [];
+  });
+}
+
 function valueAxis(lines: PlotLine[]) {
   let min = 0;
   let max = 0;
@@ -708,12 +762,18 @@ const rerunOptions = computed(() => {
   );
 });
 const capturedOptions = computed(() => {
-  if (!originalWindow.value || props.capturedAt === undefined || !props.capturedOutput) return;
+  const at = captureTime.value;
+  const stored = props.entry?.capture?.series;
+  if (!originalWindow.value || at === undefined || (!stored?.length && !props.capturedOutput))
+    return;
   const window = {
     ...originalWindow.value,
-    end_us: Math.min(originalWindow.value.end_us, props.capturedAt),
+    end_us: Math.min(originalWindow.value.end_us, at),
   };
   if (window.end_us <= window.start_us) return;
-  return chartOptions(capturedSeries(props.capturedOutput, window), window);
+  const lines = stored?.length
+    ? storedSeries(stored, window)
+    : capturedSeries(props.capturedOutput ?? "", window);
+  return chartOptions(lines, window);
 });
 </script>
