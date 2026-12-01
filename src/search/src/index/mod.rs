@@ -41,16 +41,11 @@ pub struct IndexCondition {
 }
 
 impl IndexCondition {
-    pub fn new() -> Self {
+    pub fn new(fts_fields: Vec<String>) -> Self {
         IndexCondition {
             conditions: Vec::new(),
-            fts_fields: Vec::new(),
+            fts_fields,
         }
-    }
-
-    pub fn with_fts_fields(mut self, fts_fields: Vec<String>) -> Self {
-        self.fts_fields = fts_fields;
-        self
     }
 
     pub fn is_empty(&self) -> bool {
@@ -203,13 +198,13 @@ mod tests {
 
     #[test]
     fn test_index_condition_new() {
-        let condition = IndexCondition::new();
+        let condition = IndexCondition::new(Vec::new());
         assert!(condition.conditions.is_empty());
     }
 
     #[test]
     fn test_index_condition_add_condition() {
-        let mut index_condition = IndexCondition::new();
+        let mut index_condition = IndexCondition::new(Vec::new());
         let condition = Condition::Equal("field1".to_string(), "value1".to_string());
 
         index_condition.add_condition(condition.clone());
@@ -223,7 +218,7 @@ mod tests {
 
     #[test]
     fn test_index_condition_to_query() {
-        let mut index_condition = IndexCondition::new();
+        let mut index_condition = IndexCondition::new(Vec::new());
         index_condition.add_condition(Condition::Equal("field1".to_string(), "value1".to_string()));
         index_condition.add_condition(Condition::Equal("field2".to_string(), "value2".to_string()));
 
@@ -233,14 +228,14 @@ mod tests {
 
     #[test]
     fn test_index_condition_to_query_empty() {
-        let index_condition = IndexCondition::new();
+        let index_condition = IndexCondition::new(Vec::new());
         let query_string = index_condition.to_query();
         assert_eq!(query_string, "");
     }
 
     #[test]
     fn test_index_condition_is_empty() {
-        let mut index_condition = IndexCondition::new();
+        let mut index_condition = IndexCondition::new(Vec::new());
         assert!(index_condition.is_empty());
 
         index_condition.add_condition(Condition::Equal("field1".to_string(), "value1".to_string()));
@@ -249,7 +244,7 @@ mod tests {
 
     #[test]
     fn test_index_condition_get_str_match_condition() {
-        let mut index_condition = IndexCondition::new();
+        let mut index_condition = IndexCondition::new(Vec::new());
         index_condition.add_condition(Condition::StrMatch(
             "field1".to_string(),
             "value1".to_string(),
@@ -262,7 +257,7 @@ mod tests {
 
     #[test]
     fn test_index_condition_get_str_match_condition_all() {
-        let mut index_condition = IndexCondition::new();
+        let mut index_condition = IndexCondition::new(Vec::new());
         index_condition.add_condition(Condition::All());
 
         let result = index_condition.get_str_match_condition();
@@ -271,7 +266,7 @@ mod tests {
 
     #[test]
     fn test_index_condition_is_condition_all() {
-        let mut index_condition = IndexCondition::new();
+        let mut index_condition = IndexCondition::new(Vec::new());
         index_condition.add_condition(Condition::All());
 
         assert!(index_condition.is_condition_all());

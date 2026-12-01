@@ -775,7 +775,7 @@ mod tests {
         let field_a = schema.get_field("A").unwrap();
         let field_b = schema.get_field("B").unwrap();
 
-        let mut cond = IndexCondition::new();
+        let mut cond = IndexCondition::new(Vec::new());
         cond.add_condition(Condition::Equal("A".into(), "a".into()));
         cond.add_condition(Condition::Equal("B".into(), "b".into()));
 
@@ -796,7 +796,7 @@ mod tests {
         let schema = build_tantivy_schema(&["A"]);
         let field_a = schema.get_field("A").unwrap();
 
-        let mut cond = IndexCondition::new();
+        let mut cond = IndexCondition::new(Vec::new());
         cond.add_condition(Condition::Equal("A".into(), "a".into()));
         cond.add_condition(Condition::Equal("B".into(), "b".into()));
 
@@ -816,7 +816,7 @@ mod tests {
         // Schema has no matching fields for any condition.
         // Should return an error so the caller falls back to parquet scan.
         let schema = build_tantivy_schema(&["other_field"]);
-        let mut cond = IndexCondition::new();
+        let mut cond = IndexCondition::new(Vec::new());
         cond.add_condition(Condition::Equal("A".into(), "a".into()));
         cond.add_condition(Condition::Equal("B".into(), "b".into()));
 
@@ -831,7 +831,7 @@ mod tests {
     fn test_to_tantivy_query_single_condition_missing_field() {
         // Single condition whose field is missing — should return an error.
         let schema = build_tantivy_schema(&["A"]);
-        let mut cond = IndexCondition::new();
+        let mut cond = IndexCondition::new(Vec::new());
         cond.add_condition(Condition::Equal("B".into(), "b".into()));
 
         let result = cond.to_tantivy_query("test", schema, None);

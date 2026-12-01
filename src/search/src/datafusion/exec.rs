@@ -844,9 +844,7 @@ mod tests {
     fn test_table_builder_with_options() {
         let builder = TableBuilder::new()
             .sort_order(FileSortOrder::TimestampDesc)
-            .index_condition(Some(
-                IndexCondition::default().with_fts_fields(vec!["field1".to_string()]),
-            ));
+            .index_condition(Some(IndexCondition::new(vec!["field1".to_string()])));
 
         assert_eq!(builder.sort_order, FileSortOrder::TimestampDesc);
         assert_eq!(

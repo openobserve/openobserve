@@ -213,8 +213,7 @@ impl TreeNodeRewriter for IndexOptimizer {
     fn f_up(&mut self, node: Self::Node) -> Result<Transformed<Self::Node>> {
         if let Some(filter) = node.downcast_ref::<FilterExec>() {
             self.has_filter = true;
-            let mut index_conditions =
-                IndexCondition::new().with_fts_fields(self.fts_fields.clone());
+            let mut index_conditions = IndexCondition::new(self.fts_fields.clone());
             let mut other_conditions = Vec::new();
             for expr in split_conjunction(filter.predicate()) {
                 if is_expr_valid_for_index(expr, &self.index_fields, self.match_all) {

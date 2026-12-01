@@ -506,7 +506,7 @@ mod tests {
     #[test]
     fn test_use_metadata_count_only_for_unfiltered_simple_count() {
         let condition = |condition: Condition| {
-            let mut index_condition = IndexCondition::new();
+            let mut index_condition = IndexCondition::new(Vec::new());
             index_condition.add_condition(condition);
             Some(index_condition)
         };
