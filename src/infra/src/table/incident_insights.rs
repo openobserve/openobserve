@@ -61,9 +61,16 @@ pub struct IncidentRow {
 pub struct RelatedRows {
     pub events: HashMap<String, Vec<IncidentEvent>>,
     pub action_items: HashMap<String, Vec<ActionRow>>,
-    pub reviews_overdue: HashMap<String, usize>,
+    pub reviews: HashMap<String, ReviewCounts>,
     pub alerts: HashMap<String, IncidentAlertCounts>,
     pub results: HashMap<String, Vec<String>>,
+}
+
+#[derive(Default)]
+pub struct ReviewCounts {
+    pub overdue: usize,
+    pub required: usize,
+    pub on_time: usize,
 }
 
 #[derive(FromQueryResult)]
@@ -138,17 +145,17 @@ pub async fn related(
     ids: &[String],
     now: i64,
 ) -> Result<RelatedRows, DbErr> {
-    let (events, action_items, reviews_overdue, alerts, results) = tokio::try_join!(
+    let (events, action_items, reviews, alerts, results) = tokio::try_join!(
         events(db, org, ids),
         action_items(db, org, ids),
-        reviews_overdue(db, org, ids, now),
+        review_counts(db, org, ids, now),
         alert_counts(db, ids),
         results(db, org, ids),
     )?;
     Ok(RelatedRows {
         events,
         action_items,
-        reviews_overdue,
+        reviews,
         alerts,
         results,
     })
@@ -234,30 +241,45 @@ async fn action_items(
     Ok(by_incident)
 }
 
-async fn reviews_overdue(
+async fn review_counts(
     db: &impl ConnectionTrait,
     org: &str,
     ids: &[String],
     now: i64,
-) -> Result<HashMap<String, usize>, DbErr> {
+) -> Result<HashMap<String, ReviewCounts>, DbErr> {
     let rows = reviews::Entity::find()
         .select_only()
-        .column(reviews::Column::IncidentId)
+        .columns([
+            reviews::Column::IncidentId,
+            reviews::Column::State,
+            reviews::Column::DueAt,
+            reviews::Column::PublishedAt,
+        ])
         .filter(reviews::Column::OrgId.eq(org))
         .filter(reviews::Column::IncidentId.is_in(ids.iter().map(String::as_str)))
         .filter(reviews::Column::Required.eq(true))
         .filter(reviews::Column::DeletedAt.is_null())
-        .filter(reviews::Column::DueAt.lt(now))
         .filter(
-            reviews::Column::State
-                .is_in([ReviewState::Draft.as_str(), ReviewState::InReview.as_str()]),
+            reviews::Column::DueAt
+                .lt(now)
+                .or(reviews::Column::PublishedAt.is_not_null()),
         )
-        .into_tuple::<String>()
+        .into_tuple::<(String, String, Option<i64>, Option<i64>)>()
         .all(db)
         .await?;
-    let mut by_incident = HashMap::new();
-    for id in rows {
-        *by_incident.entry(id).or_default() += 1;
+    let mut by_incident = HashMap::<_, ReviewCounts>::new();
+    for (id, state, due_at, published_at) in rows {
+        let counts = by_incident.entry(id).or_default();
+        counts.required += 1;
+        if published_at.is_some_and(|published| due_at.is_none_or(|due| published <= due)) {
+            counts.on_time += 1;
+        }
+        if due_at.is_some_and(|due| due < now)
+            && [ReviewState::Draft.as_str(), ReviewState::InReview.as_str()]
+                .contains(&state.as_str())
+        {
+            counts.overdue += 1;
+        }
     }
     Ok(by_incident)
 }

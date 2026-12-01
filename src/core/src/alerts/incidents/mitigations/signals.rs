@@ -451,8 +451,9 @@ where
             return default_recovery_details(signal, effect, &rows, inputs.regions.len());
         }
         Ok(PreparedWatch::None) => DefaultRecoveryState::NoSignal,
-        Ok(PreparedWatch::CannotMeasure | PreparedWatch::Budget)
-        | Err(MitigationError::BadRequest(_)) => DefaultRecoveryState::CannotMeasure,
+        Ok(PreparedWatch::CannotMeasure) | Err(MitigationError::BadRequest(_)) => {
+            DefaultRecoveryState::CannotMeasure
+        }
         Err(MitigationError::Forbidden) => DefaultRecoveryState::NotReadable,
         Err(error) => return Err(error),
     };

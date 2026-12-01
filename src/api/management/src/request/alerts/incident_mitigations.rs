@@ -23,6 +23,7 @@ use common::meta::incidents_v2::incidents_v2_off_response;
 #[cfg(feature = "enterprise")]
 use config::meta::alerts::{
     ack::{AckSource, ProblemAckRequest},
+    incidents::WatchLimit,
     recovery::transitions::RecoveryEvent,
     what_changed::ChangeRow,
 };
@@ -68,6 +69,27 @@ enum RecordMitigationConflicts {
 
 #[cfg(feature = "enterprise")]
 config::any_of_schema!(RecordMitigationConflict, RecordMitigationConflicts);
+
+#[cfg(feature = "enterprise")]
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct RevivalBudgetConflict {
+    code: u16,
+    message: String,
+    watch_cap: usize,
+    watch_limit: WatchLimit,
+}
+
+#[cfg(feature = "enterprise")]
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(untagged)]
+#[allow(dead_code)]
+enum RetractMitigationConflicts {
+    Budget(RevivalBudgetConflict),
+    Error(MetaHttpResponse),
+}
+
+#[cfg(feature = "enterprise")]
+config::any_of_schema!(RetractMitigationConflict, RetractMitigationConflicts);
 
 #[cfg_attr(feature = "enterprise", utoipa::path(
     post,
@@ -138,7 +160,7 @@ pub async fn record(
         (status = 200, description = "Fix retracted", body = Retracted),
         (status = 403, description = "Caller cannot retract the fix"),
         (status = 404, description = "Incident not found"),
-        (status = 409, description = "Attempt cannot be retracted or Incidents v2 is off", body = MetaHttpResponse),
+        (status = 409, description = "Attempt cannot be retracted or Incidents v2 is off", body = RetractMitigationConflict),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
@@ -280,9 +302,22 @@ pub(super) fn error_response(error: MitigationError) -> Response {
         MitigationError::Forbidden | MitigationError::SecurityCase => {
             MetaHttpResponse::forbidden(error)
         }
-        MitigationError::AcknowledgementRequired
-        | MitigationError::MeasurementChanged
-        | MitigationError::RevivalBudget => MetaHttpResponse::conflict(error),
+        MitigationError::AcknowledgementRequired | MitigationError::MeasurementChanged => {
+            MetaHttpResponse::conflict(error)
+        }
+        MitigationError::RevivalBudget {
+            watch_cap,
+            watch_limit,
+        } => (
+            StatusCode::CONFLICT,
+            Json(RevivalBudgetConflict {
+                code: StatusCode::CONFLICT.as_u16(),
+                message: error.to_string(),
+                watch_cap,
+                watch_limit,
+            }),
+        )
+            .into_response(),
         MitigationError::ObservedChange(current) => (
             StatusCode::CONFLICT,
             Json(serde_json::json!({"current_change": *current})),

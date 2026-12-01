@@ -247,6 +247,7 @@ async fn project(visible: VisibleLink<'_>) -> Result<SimilarIncident, Response> 
     Ok(SimilarIncident {
         title: row.title.unwrap_or_else(|| row.id.clone()),
         incident_id: row.id,
+        number: row.number,
         kind,
         score,
         reasons: link.reasons.clone(),
@@ -315,6 +316,8 @@ fn past_fix(events: &[IncidentEvent]) -> Option<PastFix> {
         summary,
         kind,
         option_key,
+        command,
+        source_ref,
         ..
     } = &event.event_type
     else {
@@ -324,6 +327,8 @@ fn past_fix(events: &[IncidentEvent]) -> Option<PastFix> {
         summary: summary.clone(),
         kind: kind.clone(),
         option_key: option_key.clone(),
+        command: command.clone(),
+        source_ref: source_ref.clone(),
         verified: last_verified.is_some(),
         at: event.timestamp,
     })

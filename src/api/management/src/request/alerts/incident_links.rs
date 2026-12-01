@@ -341,6 +341,15 @@ async fn list_request(
     visible.retain(|link| rechecked.contains(link.other_incident(incident)));
     if !incidents_v2_enabled() {
         visible.retain(|link| !is_similarity_link(link));
+        for link in &mut visible {
+            if let Some(record) = link
+                .merge_record
+                .as_mut()
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                record.remove("notified_teams");
+            }
+        }
     }
     Ok(MetaHttpResponse::json(visible))
 }

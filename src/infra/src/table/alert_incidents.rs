@@ -2758,6 +2758,28 @@ pub async fn list_page_with<C: ConnectionTrait + StreamTrait>(
     list_page_excluding(client, org_id, query, keep, &[]).await
 }
 
+pub async fn list_merged_sources<C: ConnectionTrait>(
+    client: &C,
+    org: &str,
+    page_ids: &[&str],
+    cases: CaseFilter,
+    limit: u64,
+) -> Result<Vec<alert_incidents::Model>, sea_orm::DbErr> {
+    let mut query = list_columns(alert_incidents::Entity::find())
+        .filter(alert_incidents::Column::OrgId.eq(org))
+        .filter(alert_incidents::Column::MergedIntoId.is_in(page_ids.iter().copied()))
+        .filter(alert_incidents::Column::Id.is_not_in(page_ids.iter().copied()));
+    if let Some(condition) = case_condition(cases) {
+        query = query.filter(condition);
+    }
+    query
+        .order_by_desc(alert_incidents::Column::LastAlertAt)
+        .order_by_asc(alert_incidents::Column::Id)
+        .limit(limit)
+        .all(client)
+        .await
+}
+
 pub async fn list_view_counts(
     org_id: &str,
     cases: CaseFilter,
