@@ -41,11 +41,22 @@
       </p>
       <p v-if="incident.past_fix" class="text-text-body wrap-anywhere">
         {{ t("alerts.incidents.v2.respond.similar.fixedBy", { fix: incident.past_fix.summary }) }}
+        <template v-if="incident.past_fix.source_ref">
+          ·
+          {{
+            t("alerts.incidents.v2.respond.similar.targetRef", {
+              ref: incident.past_fix.source_ref,
+            })
+          }}
+        </template>
+        <template v-if="incident.past_fix.command">
+          · <code class="font-mono whitespace-pre-wrap">{{ incident.past_fix.command }}</code>
+        </template>
       </p>
       <p v-if="incident.past_fix" class="text-text-secondary wrap-anywhere">
         {{
           t("alerts.incidents.v2.respond.similar.usedOn", {
-            id: incidentDisplayId({ id: incident.incident_id }),
+            id: incidentDisplayId({ id: incident.incident_id, number: incident.number }),
           })
         }}
         <template v-if="!incident.past_fix.verified">

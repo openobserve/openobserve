@@ -1352,6 +1352,8 @@ export default defineComponent({
             hasTeams: Boolean(myTeams.data.value?.length),
             severityCounts: listData.value?.counts_by_severity,
             viewCounts: listData.value?.view_counts,
+            mergeLinks: listData.value?.merge_links,
+            mergedSources: listData.value?.merged_sources,
             severityFilters: severityFilters.value,
             filters: linkedFilters.value,
             filtered: Boolean(

@@ -26,6 +26,7 @@ export interface NextActionOption {
   service?: string;
   mitigationKind?: string;
   pastIncidentId?: string;
+  pastFix?: Pick<NonNullable<SimilarIncident["past_fix"]>, "command" | "source_ref">;
   citations?: { runId: string; numbers: readonly number[] };
 }
 
@@ -177,9 +178,10 @@ export function rankNextActions(input: NextActionInput): NextActionOption[] {
       },
       source: {
         key: "alerts.incidents.v2.respond.similar.usedOn",
-        params: { id: incidentDisplayId({ id: incident.incident_id }) },
+        params: { id: incidentDisplayId({ id: incident.incident_id, number: incident.number }) },
       },
       pastIncidentId: incident.incident_id,
+      pastFix: { command: fix.command, source_ref: fix.source_ref },
       mitigationKind: fix.kind,
     });
   }

@@ -62,7 +62,7 @@
       @action="insights.refetch()"
     />
     <OEmptyState
-      v-else-if="!data?.by_severity_week.length"
+      v-else-if="!data || (!data.by_severity_week.length && !data.totals?.incidents)"
       size="inline"
       :title="t('alerts.incidents.insights.empty')"
     />
@@ -415,10 +415,13 @@ function teamName(id: string | null) {
 const totals = computed(() => {
   const weeks = data.value?.by_severity_week ?? [];
   return {
-    incidents: weeks.reduce(
-      (total, week) => total + insightSeverities.reduce((sum, severity) => sum + week[severity], 0),
-      0,
-    ),
+    incidents:
+      data.value?.totals?.incidents ??
+      weeks.reduce(
+        (total, week) =>
+          total + insightSeverities.reduce((sum, severity) => sum + week[severity], 0),
+        0,
+      ),
     impacting: weeks.reduce((total, week) => total + week.impacting, 0),
     noImpact: weeks.reduce((total, week) => total + week.no_impact, 0),
     bySeverity: new Map(
@@ -434,6 +437,7 @@ const summary = computed<{ label: I18nText; value: string; sub?: I18nText; tone?
     const { incidents, impacting, noImpact } = totals.value;
     const overdue = data.value?.action_items.reduce((total, row) => total + row.overdue, 0) ?? 0;
     const reviews = data.value?.reviews_overdue ?? 0;
+    const reviewTotals = data.value?.totals;
     const unknownImpact = incidents - impacting - noImpact;
     return [
       {
@@ -460,11 +464,22 @@ const summary = computed<{ label: I18nText; value: string; sub?: I18nText; tone?
         value: count(overdue),
         tone: overdue ? "error" : undefined,
       },
-      {
-        label: t("alerts.incidents.insights.reviewsOverdue"),
-        value: count(reviews),
-        tone: reviews ? "error" : undefined,
-      },
+      reviewTotals
+        ? {
+            label: t("alerts.incidents.insights.reviewsOnTime"),
+            value: t("alerts.incidents.insights.reviewsOnTimeCount", {
+              count: count(reviewTotals.reviews_on_time),
+              total: count(reviewTotals.reviews_required),
+            }),
+            sub: reviews
+              ? t("alerts.incidents.insights.overdue", { count: count(reviews) }, reviews)
+              : undefined,
+          }
+        : {
+            label: t("alerts.incidents.insights.reviewsOverdue"),
+            value: count(reviews),
+            tone: reviews ? "error" : undefined,
+          },
     ];
   },
 );
@@ -485,12 +500,18 @@ function p2SummaryCell(metric: "detect" | "mitigate", label: I18nText) {
 
 const metrics = ["detect", "ack", "mitigate", "resolve"] as const;
 type Metric = (typeof metrics)[number];
-type ResponseRow = { severity: IncidentInsightTime["severity"]; incidents: number } & Partial<
-  Record<Metric, IncidentInsightTime>
->;
+type ResponseRow = {
+  severity: IncidentInsightTime["severity"];
+  incidents: number;
+  reopened?: number;
+} & Partial<Record<Metric, IncidentInsightTime>>;
 const responseRows = computed<ResponseRow[]>(() =>
   insightSeverities.map((severity) => {
-    const row: ResponseRow = { severity, incidents: totals.value.bySeverity.get(severity) ?? 0 };
+    const row: ResponseRow = {
+      severity,
+      incidents: totals.value.bySeverity.get(severity) ?? 0,
+      reopened: data.value?.totals?.reopened[severity],
+    };
     for (const cell of data.value?.times ?? []) {
       if (cell.severity === severity) row[cell.metric] = cell;
     }
@@ -506,6 +527,17 @@ const responseColumns = computed<OTableColumnDef<ResponseRow>[]>(() => [
     accessorFn: (row: ResponseRow) => formatInsightTime(row[id], listFormatter.value) ?? noValue,
     size: 178,
   })),
+  ...(data.value?.totals
+    ? [
+        {
+          id: "reopened",
+          header: t("alerts.incidents.insights.reopened"),
+          accessorFn: (row: ResponseRow) =>
+            row.reopened === undefined ? noValue : count(row.reopened),
+          size: 100,
+        },
+      ]
+    : []),
 ]);
 
 type RecurrenceRow = { title: string; incidents: number };

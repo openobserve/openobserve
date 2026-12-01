@@ -28,12 +28,13 @@
           <span v-if="preview?.state === 'ready'">{{ t("alerts.incidents.recovery.title") }}</span>
         </span>
         <i18n-t
-          v-if="budgetRefused && mergeAvailable"
+          v-if="budgetLabel && mergeAvailable"
           keypath="alerts.incidents.recovery.watchLimitMerge"
           tag="span"
           scope="global"
           data-test="incident-recovery-state"
         >
+          <template #limit>{{ budgetLabel }}</template>
           <template #merge>
             <OButton
               variant="link"
@@ -217,7 +218,12 @@ import type {
 } from "@/services/incidents";
 import { useI18nTyped } from "@/types/i18n";
 import type { IncidentLive } from "@/utils/incidents/incidentUnfold";
-import { canEditRecoveryCheck, currentRecoveryChecks } from "@/utils/incidents/recordRecovery";
+import {
+  canEditRecoveryCheck,
+  currentRecoveryChecks,
+  readWatchBudget,
+  watchBudgetLabel,
+} from "@/utils/incidents/recordRecovery";
 import { respondTime } from "@/utils/incidents/respondAdapter";
 import { isRespondLine, respondMessage } from "@/utils/incidents/respondRules";
 import type { RespondPanelLayout } from "@/utils/incidents/respondRules.types";
@@ -321,18 +327,20 @@ const liveText = computed(() => {
   }
   return t("alerts.incidents.recovery.alertsRecovered", { quiet: live.quiet, total: live.total });
 });
-const budgetRefused = computed(() => {
+const budgetLabel = computed(() => {
   const { fix_attempt_id: attempt, phase } = props.incident;
-  if (!attempt || (phase !== "open" && phase !== "mitigated")) return false;
-  return props.events?.some(
+  if (!attempt || (phase !== "open" && phase !== "mitigated")) return undefined;
+  const event = props.events?.findLast(
     (event) =>
       event.type === "FixApplied" &&
       event.data?.attempt_id === attempt &&
       event.data.watch_refused === "budget",
   );
+  return event?.data ? watchBudgetLabel(t, readWatchBudget(event.data)) : undefined;
 });
 const footer = computed(() => {
-  if (budgetRefused.value) return t("alerts.incidents.recovery.watchLimit");
+  if (budgetLabel.value)
+    return t("alerts.incidents.recovery.watchLimit", { limit: budgetLabel.value });
   if (props.incident.fix_attempt_id && props.incident.phase !== "resolved") {
     return t("alerts.incidents.recovery.noWatch");
   }

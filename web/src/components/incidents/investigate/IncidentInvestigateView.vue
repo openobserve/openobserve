@@ -422,6 +422,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :timezone="timezone"
           :name-of="nameOf"
           :merges="merges ?? []"
+          :team-name="moveTeamName"
           :unmerging="unmerging"
           :focus-move="focusMove"
           :owner-team="splitOwner"
@@ -605,6 +606,7 @@ const props = defineProps<{
   nameOf: (email: string) => string;
   feedbackKey: (run?: string) => unknown[];
   merges?: readonly { link: IncidentLink; incident?: MoveIncident }[];
+  moveTeamName?: (id: string) => string;
   unmerging?: boolean;
   focusMove?: "split" | "unmerge";
   splitOwner?: string;

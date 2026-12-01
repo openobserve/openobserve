@@ -147,6 +147,7 @@ export interface IncidentBrief {
 
 export interface SimilarIncident {
   incident_id: string;
+  number?: number;
   title: string;
   kind: "similar" | "recurrence";
   score: number;
@@ -156,13 +157,17 @@ export interface SimilarIncident {
   resolved_at?: number;
   cause_class?: ResolutionCause;
   cause_text?: string;
-  past_fix?: {
-    summary: string;
-    kind: string;
-    option_key?: string;
-    verified: boolean;
-    at: number;
-  };
+  past_fix?: PastFix;
+}
+
+export interface PastFix {
+  summary: string;
+  kind: string;
+  option_key?: string;
+  command?: string;
+  source_ref?: string;
+  verified: boolean;
+  at: number;
 }
 
 export interface IncidentMergeRecord {
@@ -171,6 +176,7 @@ export interface IncidentMergeRecord {
   source_owner_team_id?: string | null;
   source_severity?: Incident["severity"] | null;
   source_oncall_response_ids?: string[];
+  notified_teams?: string[];
   fix: "moved" | "cancelled" | "none";
   at: number;
   actor: string;
@@ -201,6 +207,7 @@ export interface MergeIncidentRequest {
 export interface MergeIncidentResponse {
   into: string;
   moved_alerts: number;
+  notified_teams?: string[];
 }
 
 export interface UnmergeIncidentResponse {
@@ -256,6 +263,12 @@ export interface IncidentInsightsResponse {
   top_blind_spots: { axis: RcaBlindSpotAxis; fix: RcaBlindSpotFix; incidents: number }[];
   noisiest_alerts: { alert_id: string; name: string; incidents: number }[];
   computed_at: number;
+  totals?: {
+    incidents: number;
+    reopened: Record<Incident["severity"], number>;
+    reviews_required: number;
+    reviews_on_time: number;
+  };
 }
 
 export type IncidentImpactSource =
@@ -376,7 +389,12 @@ export interface IncidentRecordRequest {
   };
 }
 
-export interface IncidentRecorded {
+export interface IncidentWatchBudget {
+  watch_cap?: number;
+  watch_limit?: "org" | "attempt";
+}
+
+export interface IncidentRecorded extends IncidentWatchBudget {
   attempt_id: string;
   fix_applied_at: number;
   check_ids: string[];
@@ -419,6 +437,18 @@ export interface IncidentEventData {
   Restored: { user_id: string };
   Merged: IncidentMoveEvent;
   Unmerged: IncidentMoveEvent;
+  FixApplied: IncidentWatchBudget & {
+    transition_id?: string;
+    attempt_id: string;
+    summary: string;
+    kind: string;
+    option_key?: string;
+    command?: string;
+    source_ref?: string;
+    observed_ref?: string;
+    watch_refused?: string;
+    actor: string;
+  };
   SplitFrom: {
     from_incident_id: string;
     from_title?: string;
@@ -1291,6 +1321,7 @@ export interface IncidentAlert {
   alert_name: string;
   alert_kind?: "internal" | "external" | "autoobserve";
   alert_fired_at: number;
+  severity?: Incident["severity"];
   correlation_reason:
     "service_discovery" | "primary_match" | "secondary_match" | "alert_id" | "entity";
   created_at: number;
@@ -1360,6 +1391,8 @@ export interface BulkArchiveResult {
 export interface ListIncidentsResponse {
   view_counts?: IncidentListViewCounts;
   incidents: Incident[];
+  merge_links?: IncidentLink[];
+  merged_sources?: Incident[];
   total: number;
   /** Counted over every filter except `severity`. */
   counts_by_severity?: Record<"P1" | "P2" | "P3" | "P4", number>;

@@ -17,10 +17,18 @@ const incident: Incident = {
   alert_count: 1,
   rca: null,
 };
-const budgetRefusal: IncidentEvent = {
+const budgetRefusal: IncidentEvent<"FixApplied"> = {
   type: "FixApplied",
   timestamp: 3,
-  data: { attempt_id: "attempt-1", watch_refused: "budget" },
+  data: {
+    attempt_id: "attempt-1",
+    summary: "Roll back the deployment",
+    kind: "rollback",
+    actor: "responder",
+    watch_refused: "budget",
+    watch_cap: 5,
+    watch_limit: "attempt",
+  },
 };
 
 describe("Recovery watch budget", () => {
@@ -37,13 +45,32 @@ describe("Recovery watch budget", () => {
       },
     });
     const state = () => wrapper.get('[data-test="incident-recovery-state"]').text();
-    expect(state()).toMatch(/Recovery watch limit reached \(50\) · cancel one or\s+merge/);
+    expect(state()).toMatch(
+      /Recovery watch limit for this fix reached \(5\) · cancel one or\s+merge/,
+    );
     await wrapper.get('[data-test="incident-recovery-merge"]').trigger("click");
     expect(wrapper.emitted("merge")).toHaveLength(1);
 
     await wrapper.setProps({ mergeAvailable: false });
-    expect(state()).toBe("Recovery watch limit reached (50) · cancel one");
+    expect(state()).toBe("Recovery watch limit for this fix reached (5) · cancel one");
     expect(wrapper.find('[data-test="incident-recovery-merge"]').exists()).toBe(false);
+
+    await wrapper.setProps({
+      events: [
+        { ...budgetRefusal, data: { ...budgetRefusal.data, watch_cap: 24, watch_limit: "org" } },
+      ],
+    });
+    expect(state()).toBe("Recovery watch limit reached (24) · cancel one");
+
+    await wrapper.setProps({
+      events: [
+        {
+          ...budgetRefusal,
+          data: { ...budgetRefusal.data, watch_cap: undefined, watch_limit: undefined },
+        },
+      ],
+    });
+    expect(state()).toBe("Recovery watch limit reached · cancel one");
 
     await wrapper.setProps({ incident: { ...incident, fix_attempt_id: "attempt-2" } });
     expect(state()).toContain("No recovery signal");

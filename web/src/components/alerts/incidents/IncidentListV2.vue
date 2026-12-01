@@ -815,6 +815,8 @@ const ConfirmDialog = defineAsyncComponent(() => import("@/components/ConfirmDia
 const props = defineProps<{
   org: string;
   data: Incident[];
+  mergeLinks?: IncidentLink[];
+  mergedSources?: Incident[];
   view: IncidentListView;
   filters: ListFacets;
   hasMyTeamView: boolean;
@@ -1003,28 +1005,35 @@ watch(mergeOpen, (open) => {
   if (!open) mergeCandidates.value = [];
 });
 
-const mergedSources = computed(() =>
+const mergedPageRows = computed(() =>
   props.view === "archived" || props.forbidden
     ? []
     : props.data.filter((row) => row.phase === "merged_away"),
 );
 const sourceLinks = useQueries({
-  queries: () => mergedSources.value.map((row) => incidentLinksQuery(props.org, row.id)),
+  queries: () =>
+    props.mergeLinks === undefined
+      ? mergedPageRows.value.map((row) => incidentLinksQuery(props.org, row.id))
+      : [],
 });
 const mergeForSource = computed(() => {
-  const targets = new Map(
-    props.data.filter((row) => row.phase !== "merged_away").map((row) => [row.id, row]),
-  );
   const merged = new Map<
     string,
     { source: Incident; target: Incident; targetDisplayId: string; link: IncidentLink }
   >();
-  for (const [index, source] of mergedSources.value.entries()) {
-    const link = confirmedMergeLinks(sourceLinks.value[index]?.data).find(
-      (item) => item.incident_id === source.id,
-    );
-    const target = link && targets.get(link.related_incident_id);
-    if (link && target) {
+  if (props.view === "archived" || props.forbidden) return merged;
+
+  const targets = new Map(props.data.map((row) => [row.id, row]));
+  const sources = new Map(
+    [...(props.mergedSources ?? []), ...mergedPageRows.value].map((row) => [row.id, row]),
+  );
+  const links = confirmedMergeLinks(
+    props.mergeLinks ?? sourceLinks.value.flatMap((query) => query.data ?? []),
+  );
+  for (const link of links) {
+    const source = sources.get(link.incident_id);
+    const target = targets.get(link.related_incident_id);
+    if (source && target) {
       merged.set(source.id, { source, target, targetDisplayId: incidentDisplayId(target), link });
     }
   }
@@ -1042,22 +1051,38 @@ const mergedByTarget = computed(() => {
 const selectableRows = computed(() =>
   props.data.filter((row) => !mergeForSource.value.has(row.id)),
 );
-const tableRows = computed(() =>
-  selectableRows.value.flatMap((row) => [row, ...(mergedByTarget.value.get(row.id) ?? [])]),
-);
+const tableRows = computed(() => {
+  const children = mergedByTarget.value;
+  function withMergedSources(row: Incident): Incident[] {
+    return [row, ...(children.get(row.id) ?? []).flatMap(withMergedSources)];
+  }
+  return selectableRows.value.flatMap(withMergedSources);
+});
 
 function mergeSummary(source: string) {
   const merge = mergeForSource.value.get(source);
   if (!merge?.link.merge_record) return undefined;
-  const { at, actor, inserted_rows } = merge.link.merge_record;
-  const summary = t("alerts.incidents.list.mergedIntoAt", {
-    incident: merge.targetDisplayId,
-    time: DateTime.fromMillis(at / 1000, { zone: zone.value }).toFormat("HH:mm"),
-    actor: nameOf(actor),
-  });
-  return inserted_rows.length
-    ? `${summary} · ${t("alerts.incidents.list.movedFirings", { count: inserted_rows.length })}`
-    : summary;
+  const { at, actor, inserted_rows, notified_teams } = merge.link.merge_record;
+  const parts = [
+    t("alerts.incidents.list.mergedIntoAt", {
+      incident: merge.targetDisplayId,
+      time: DateTime.fromMillis(at / 1000, { zone: zone.value }).toFormat("HH:mm"),
+      actor: nameOf(actor),
+    }),
+  ];
+  if (inserted_rows.length) {
+    parts.push(t("alerts.incidents.list.movedFirings", { count: inserted_rows.length }));
+  }
+  if (notified_teams?.length) {
+    parts.push(
+      t("alerts.incidents.moves.notifiedTeams", {
+        teams: new Intl.ListFormat(locale.value).format(
+          notified_teams.map((id) => teamNames.value.get(id) ?? id),
+        ),
+      }),
+    );
+  }
+  return parts.join(" · ");
 }
 
 function mergeUtc(source: string) {

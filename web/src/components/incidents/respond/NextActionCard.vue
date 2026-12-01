@@ -158,6 +158,20 @@
               </OButton>
               · {{ t("alerts.incidents.v2.respond.timeline.unconfirmed") }}
             </div>
+            <p
+              v-if="row.option.pastFix?.source_ref"
+              class="text-text-secondary text-xs wrap-anywhere"
+            >
+              {{
+                t("alerts.incidents.v2.respond.similar.targetRef", {
+                  ref: row.option.pastFix.source_ref,
+                })
+              }}
+            </p>
+            <pre
+              v-if="row.option.pastFix?.command"
+              class="bg-surface-base border-border-subtle rounded-default border p-2 text-xs wrap-anywhere whitespace-pre-wrap"
+            ><code>{{ row.option.pastFix.command }}</code></pre>
             <template v-if="row.rollback">
               <p class="text-text-secondary text-xs">
                 {{

@@ -243,6 +243,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :impact-start="impactStart"
           :viewer="viewer.id"
           :name-of="nameOf"
+          :move-team-name="moveTeamName"
           :feedback-key="feedbackKey"
           :merges="incomingMerges"
           :unmerging="unmerge.isPending.value"
@@ -838,6 +839,8 @@ import {
   mitigationOptionKey,
   recoveryStatusState,
   retractEligible,
+  revivalWatchBudget,
+  watchBudgetLabel,
 } from "@/utils/incidents/recordRecovery";
 import { FIRING_CLOCK_MS } from "@/utils/alerts/firingAlerts";
 import { sloDetailRoute } from "@/utils/alerts/sloAlertRouting";
@@ -1016,15 +1019,16 @@ const moveTeams = useQuery(() => ({
     moveAllowed.value &&
     investigating.value &&
     state.value.tab === "alerts" &&
-    !!incident.value?.owner_team_id &&
+    (!!incident.value?.owner_team_id ||
+      incomingLinks.value.some((link) => link.merge_record?.notified_teams?.length)) &&
     store.state.zoConfig?.oncall_enabled === true,
 }));
 const splitOwner = computed(() =>
-  incident.value?.owner_team_id
-    ? (moveTeams.data.value?.find((team) => team.id === incident.value?.owner_team_id)?.name ??
-      incident.value.owner_team_id)
-    : undefined,
+  incident.value?.owner_team_id ? moveTeamName(incident.value.owner_team_id) : undefined,
 );
+function moveTeamName(id: string) {
+  return moveTeams.data.value?.find((team) => team.id === id)?.name ?? id;
+}
 const unmerge = useMutation(() => unmergeIncidentMutation(org.value));
 const mergeOpen = ref(false);
 const mergeIncidents = ref<MoveIncident[]>([]);
@@ -2591,6 +2595,8 @@ async function applyRecord(result: IncidentRecorded) {
       source_ref: request.source_ref,
       observed_ref: request.observed_ref,
       watch_refused: result.watch_refused,
+      watch_cap: result.watch_cap,
+      watch_limit: result.watch_limit,
     },
   };
   closeRecord();
@@ -2618,7 +2624,10 @@ async function retract() {
     if (id.value === detail.id && org.value === detail.org_id) await refreshRecovery();
   } catch (error) {
     if (id.value !== detail.id || org.value !== detail.org_id) return;
-    retractError.value = incidentRequestError(error) ?? t("alerts.incidents.record.retractFailed");
+    const budget = revivalWatchBudget(error);
+    retractError.value = budget
+      ? t("alerts.incidents.recovery.watchLimit", { limit: watchBudgetLabel(t, budget) })
+      : (incidentRequestError(error) ?? t("alerts.incidents.record.retractFailed"));
     void refreshRecovery();
   } finally {
     retracting.value = false;
