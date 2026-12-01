@@ -481,11 +481,9 @@ impl TableBuilder {
         let mut tables: Vec<Arc<dyn TableProvider>> = Vec::with_capacity(parts.len());
         for part in parts {
             log::info!(
-                "[trace_id: {}] scan part format: {:?}, timestamp_filter: {}, index_filter: {}, files: {}",
+                "[trace_id: {}] scan part {}, files: {}",
                 session.id,
-                part.key.format,
-                part.key.timestamp_filter.is_some(),
-                part.key.index_filter,
+                part.key,
                 part.files.len(),
             );
             let table = self
@@ -536,12 +534,7 @@ impl TableBuilder {
         target_partitions: usize,
     ) -> Result<Arc<dyn TableProvider>> {
         let ScanPart { key, files } = part;
-        let ScanKey {
-            format,
-            timestamp_filter,
-            index_filter,
-        } = key;
-        let file_format: Arc<dyn DataFusionFileFormat> = match format {
+        let file_format: Arc<dyn DataFusionFileFormat> = match key.format {
             FileFormat::Parquet => Arc::new(ParquetFormat::default()),
             FileFormat::Vortex => {
                 let vortex_session = VortexSession::default().with_tokio();
@@ -604,13 +597,13 @@ impl TableBuilder {
         };
         config = config.with_schema(schema);
         config = config.with_expr_adapter_factory(Arc::new(DefaultPhysicalExprAdapterFactory {}));
-        let index_condition = self.index_condition.clone().filter(|_| index_filter);
+        let index_condition = self.index_condition.clone().filter(|_| key.index_filter);
         let mut table = ListingTableAdapter::try_new(
             config,
             session.id.clone(),
             self.sort_order,
             index_condition,
-            timestamp_filter,
+            key.timestamp_filter,
             target_partitions,
         )?;
         if self.file_stat_cache.is_some() {
