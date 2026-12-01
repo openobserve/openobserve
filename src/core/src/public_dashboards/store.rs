@@ -41,7 +41,8 @@ use serde::{Deserialize, Serialize};
 
 const MAGIC: &[u8; 4] = b"O2PD";
 /// 5: headers drop the unread counters; a file of any other version is a miss and is rebuilt.
-pub const FORMAT_VERSION: u16 = 5;
+/// 6: older cached rows can predate the admin-read share check.
+pub const FORMAT_VERSION: u16 = 6;
 /// Magic, version and the header length.
 const PREFIX_LEN: usize = 4 + 2 + 4;
 /// A longer header is a corrupt file, never an allocation of up to 4 GiB.

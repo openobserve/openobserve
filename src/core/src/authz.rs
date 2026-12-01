@@ -138,7 +138,6 @@ impl Visitor for SqlSourceProof<'_> {
 }
 
 /// Every variant carries the org it reads in, which may differ from the request org.
-#[cfg(any(feature = "enterprise", test))]
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum QuerySource {
     Sql {
@@ -171,7 +170,6 @@ pub enum QuerySource {
     },
 }
 
-#[cfg(any(feature = "enterprise", test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypedStream {
     pub org_id: String,
@@ -191,7 +189,6 @@ impl TypedStream {
     }
 }
 
-#[cfg(any(feature = "enterprise", test))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Denial {
     Stream(TypedStream),
@@ -209,13 +206,11 @@ pub enum Denial {
     },
 }
 
-#[cfg(any(feature = "enterprise", test))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct StreamAccessDenied {
     pub denials: Vec<Denial>,
 }
 
-#[cfg(any(feature = "enterprise", test))]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ResolvedSources {
     pub streams: Vec<TypedStream>,
@@ -227,7 +222,6 @@ pub struct ResolvedSources {
     pub resource_texts: Vec<String>,
 }
 
-#[cfg(any(feature = "enterprise", test))]
 impl ResolvedSources {
     fn push_stream(&mut self, stream: TypedStream) {
         if !self.streams.contains(&stream) {
@@ -1640,7 +1634,6 @@ pub async fn rbac_enforced() -> bool {
     o2_openfga::config::get_config().enabled
 }
 
-#[cfg(any(feature = "enterprise", test))]
 pub fn resolve_query_sources(sources: &[QuerySource]) -> ResolvedSources {
     let mut resolved = ResolvedSources::default();
     for source in sources {
@@ -2395,7 +2388,6 @@ async fn authorize_resolved_for_non_root(
     }
 }
 
-#[cfg(any(feature = "enterprise", test))]
 fn resolve_sql(resolved: &mut ResolvedSources, org_id: &str, sql: &str, default_type: StreamType) {
     use config::meta::sql::TableReferenceExt;
 
@@ -2429,7 +2421,6 @@ fn resolve_sql(resolved: &mut ResolvedSources, org_id: &str, sql: &str, default_
     }
 }
 
-#[cfg(any(feature = "enterprise", test))]
 fn resolve_promql(resolved: &mut ResolvedSources, org_id: &str, query: &str) {
     use promql::ast::{name_visitor::MetricNameVisitor, visitor::walk_expr};
 
@@ -2459,7 +2450,6 @@ fn resolve_promql(resolved: &mut ResolvedSources, org_id: &str, query: &str) {
     }
 }
 
-#[cfg(any(feature = "enterprise", test))]
 fn resolve_vrl(resolved: &mut ResolvedSources, org_id: &str, source: &str) {
     match transform::enrichment_tables_read(source, org_id) {
         Ok(tables) => {
@@ -2504,7 +2494,6 @@ fn fake_record(failed: bool) {
 }
 
 /// A denial names the query without echoing a whole program into the response.
-#[cfg(any(feature = "enterprise", test))]
 fn source_label(source: &str) -> String {
     const MAX_CHARS: usize = 120;
     let line = source.split_whitespace().collect::<Vec<_>>().join(" ");

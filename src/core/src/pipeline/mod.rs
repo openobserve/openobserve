@@ -252,7 +252,10 @@ async fn write_trigger(
 }
 
 /// A trigger write can fail after the pipeline write, and a retry of the same body lands here.
-async fn repair_missing_trigger(pipeline: &mut Pipeline) -> Result<(), PipelineError> {
+async fn repair_missing_trigger(
+    pipeline: &mut Pipeline,
+    check: Option<&dyn WriteCheck<Pipeline>>,
+) -> Result<(), PipelineError> {
     let (Some(source), Some(key)) = (
         pipeline.get_derived_stream(),
         pipeline.scheduler_module_key(),
@@ -270,6 +273,7 @@ async fn repair_missing_trigger(pipeline: &mut Pipeline) -> Result<(), PipelineE
     if rows.iter().any(|row| row.module_key.ends_with(&suffix)) {
         return Ok(());
     }
+    run_check(check, pipeline).await?;
     let validated_source = validated_scheduled_source(pipeline).await?;
     write_trigger(None, pipeline, validated_source).await
 }
@@ -314,6 +318,54 @@ fn stream_in_use_by_another(
         }
         PipelineSource::Scheduled(_) => false,
     })
+}
+
+async fn set_pipeline_enabled(
+    mut pipeline: Pipeline,
+    enable: bool,
+    starts_from_now: bool,
+    check: Option<&dyn WriteCheck<Pipeline>>,
+) -> Result<(), PipelineError> {
+    if enable {
+        refuse_cross_org_node(&pipeline)?;
+        #[cfg(not(feature = "enterprise"))]
+        refuse_remote_node(&pipeline)?;
+        run_check(check, &pipeline).await?;
+    }
+
+    let pipeline_id = pipeline.id.as_str();
+    pipeline.enabled = enable;
+    // add or remove trigger if it's a scheduled pipeline
+    if let PipelineSource::Scheduled(derived_stream) = &mut pipeline.source {
+        derived_stream.query_condition.search_event_type = Some(SearchEventType::DerivedStream);
+        if enable {
+            if starts_from_now {
+                super::alerts::derived_streams::delete(derived_stream, &pipeline.name, pipeline_id)
+                    .await
+                    .map_err(|e| PipelineError::DeleteDerivedStream(e.to_string()))?;
+                super::alerts::derived_streams::save(
+                    derived_stream.clone(),
+                    &pipeline.name,
+                    pipeline_id,
+                    false,
+                )
+                .await
+                .map_err(|e| PipelineError::InvalidDerivedStream(e.to_string()))?;
+            } else {
+                super::alerts::derived_streams::save(
+                    derived_stream.clone(),
+                    &pipeline.name,
+                    pipeline_id,
+                    false,
+                )
+                .await
+                .map_err(|e| PipelineError::InvalidDerivedStream(e.to_string()))?;
+            }
+        }
+    }
+
+    pipeline::update(&pipeline, None).await?;
+    Ok(())
 }
 
 #[tracing::instrument(skip(pipeline))]
@@ -427,7 +479,7 @@ pub async fn update_pipeline_checked(
     // A retry after a failed trigger write carries the version from before its first attempt.
     let client_version = std::mem::replace(&mut pipeline.version, existing_pipeline.version);
     if existing_pipeline == pipeline {
-        return repair_missing_trigger(&mut pipeline).await;
+        return repair_missing_trigger(&mut pipeline, check).await;
     }
 
     // check version
@@ -575,58 +627,22 @@ pub async fn enable_pipeline(
     enable: bool,
     starts_from_now: bool,
 ) -> Result<(), PipelineError> {
-    let Ok(mut pipeline) = pipeline::get_by_id(pipeline_id).await else {
+    let Ok(pipeline) = pipeline::get_by_id(pipeline_id).await else {
         return Err(PipelineError::NotFound(pipeline_id.to_string()));
     };
-    if enable {
-        refuse_cross_org_node(&pipeline)?;
-        #[cfg(not(feature = "enterprise"))]
-        refuse_remote_node(&pipeline)?;
-    }
-
-    pipeline.enabled = enable;
-    // add or remove trigger if it's a scheduled pipeline
-    if let PipelineSource::Scheduled(derived_stream) = &mut pipeline.source {
-        derived_stream.query_condition.search_event_type = Some(SearchEventType::DerivedStream);
-        if enable {
-            if starts_from_now {
-                super::alerts::derived_streams::delete(derived_stream, &pipeline.name, pipeline_id)
-                    .await
-                    .map_err(|e| PipelineError::DeleteDerivedStream(e.to_string()))?;
-                super::alerts::derived_streams::save(
-                    derived_stream.clone(),
-                    &pipeline.name,
-                    pipeline_id,
-                    false,
-                )
-                .await
-                .map_err(|e| PipelineError::InvalidDerivedStream(e.to_string()))?;
-            } else {
-                super::alerts::derived_streams::save(
-                    derived_stream.clone(),
-                    &pipeline.name,
-                    pipeline_id,
-                    false,
-                )
-                .await
-                .map_err(|e| PipelineError::InvalidDerivedStream(e.to_string()))?;
-            }
-        }
-    }
-
-    pipeline::update(&pipeline, None).await?;
-    Ok(())
+    set_pipeline_enabled(pipeline, enable, starts_from_now, None).await
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip(check))]
 pub async fn enable_user_pipeline(
     org_id: &str,
     pipeline_id: &str,
     enable: bool,
     starts_from_now: bool,
+    check: &dyn WriteCheck<Pipeline>,
 ) -> Result<(), PipelineError> {
-    get_user_pipeline(org_id, pipeline_id).await?;
-    enable_pipeline(org_id, pipeline_id, enable, starts_from_now).await
+    let pipeline = get_user_pipeline(org_id, pipeline_id).await?;
+    set_pipeline_enabled(pipeline, enable, starts_from_now, Some(check)).await
 }
 
 #[tracing::instrument]
