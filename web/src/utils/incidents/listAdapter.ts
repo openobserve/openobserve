@@ -7,6 +7,7 @@ export const incidentListViews = [
   "active",
   "resolved",
   "all",
+  "archived",
 ] as const;
 
 export type IncidentListView = (typeof incidentListViews)[number];
@@ -16,7 +17,7 @@ export type ListFacets = Pick<
   "assignedTo" | "ownerTeam" | "service" | "startTime" | "endTime" | "aiOutcome"
 >;
 
-type ViewFilters = Pick<IncidentListParams, "phase" | "assignedTo" | "ownerTeam">;
+type ViewFilters = Pick<IncidentListParams, "phase" | "assignedTo" | "ownerTeam" | "archived">;
 
 const activePhase = "open,mitigated";
 const viewFilters: Record<IncidentListView, ViewFilters> = {
@@ -26,6 +27,7 @@ const viewFilters: Record<IncidentListView, ViewFilters> = {
   active: { phase: activePhase },
   resolved: { phase: "resolved" },
   all: {},
+  archived: { archived: "only" },
 };
 
 export const listStartedSort = "impact_start_at";

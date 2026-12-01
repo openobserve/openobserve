@@ -17,7 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <ODialog
     v-model:open="open"
-    data-test="confirm-dialog"
+    :data-test="$attrs['data-test'] ?? 'confirm-dialog'"
     :size="shown.warningMessage?.length ? 'md' : 'sm'"
     :title="shown.title"
     :secondary-button-label="cancelLabelComputed"
@@ -40,7 +40,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           value
         }}</template>
       </i18n-t>
-      <div v-else class="para">{{ shown.message }}</div>
+      <slot v-else>
+        <div class="para">{{ shown.message }}</div>
+      </slot>
       <div v-if="shown.warningMessage && shown.warningMessage.length > 0" class="mt-4 text-left">
         <OBanner variant="warning" icon="warning" :content="shown.warningMessage" />
       </div>

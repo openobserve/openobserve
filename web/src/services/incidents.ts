@@ -53,6 +53,8 @@ export interface Incident {
   first_alert_at: number;
   last_alert_at: number;
   resolved_at?: number;
+  archived_at?: number;
+  archived_by?: string;
   impact_start_at?: number;
   impact_end_at?: number;
   fix_applied_at?: number;
@@ -308,6 +310,8 @@ export interface IncidentRecoveryChecks {
 
 export interface IncidentEventData {
   Acknowledged: { source?: "ui" | "api" | "slack" | "oncall" | "incident" };
+  Archived: { user_id: string };
+  Restored: { user_id: string };
   CauseTheoryChanged: {
     run_id: string;
     was: string;
@@ -1145,6 +1149,17 @@ export interface IncidentListViewCounts {
   assigned_to_me: number;
   my_team: number;
   all: number;
+  archived?: number;
+}
+
+export type ArchiveRefusalCode =
+  "not_found" | "not_resolved" | "already_archived" | "forbidden" | "error";
+
+export interface BulkArchiveResult {
+  id: string;
+  status: "archived" | "error";
+  code?: ArchiveRefusalCode;
+  archived_at?: number;
 }
 
 export interface ListIncidentsResponse {
@@ -1163,6 +1178,7 @@ export interface IncidentListParams {
   status?: string;
   severity?: string[];
   phase?: string;
+  archived?: "only";
   aiOutcome?: string;
   viewCounts?: boolean;
   assignedTo?: string;
@@ -1344,6 +1360,7 @@ const incidents = {
     const optional: [string, string | number | undefined][] = [
       ["status", params.status],
       ["phase", params.phase],
+      ["archived", params.archived],
       ["ai_outcome", params.aiOutcome],
       ["view_counts", params.viewCounts === undefined ? undefined : String(params.viewCounts)],
       ["severity", params.severity?.join(",") || undefined],
@@ -1363,6 +1380,29 @@ const incidents = {
       `/api/v2/${org_identifier}/alerts/incidents?${query.toString()}`,
     );
   },
+
+  archiveIncident: (org: string, id: string) =>
+    http()
+      .post<Incident>(`${incidentPath(org, id)}/archive`, undefined, { skipAccessToast: true })
+      .then((response) => {
+        analytics.track("incident_archived", { count: 1, source: "row" });
+        return response;
+      }),
+
+  restoreIncident: (org: string, id: string) =>
+    http()
+      .post<Incident>(`${incidentPath(org, id)}/restore`, undefined, { skipAccessToast: true })
+      .then((response) => {
+        analytics.track("incident_restored");
+        return response;
+      }),
+
+  bulkArchiveIncidents: (org: string, ids: string[]) =>
+    http().post<{ results: BulkArchiveResult[] }>(
+      `/api/v2/${org}/alerts/incidents/archive`,
+      { ids },
+      { skipAccessToast: true },
+    ),
 
   /**
    * Get incident details with all correlated alerts

@@ -25,6 +25,7 @@ import ArrowDropDown from "~icons/material-symbols/arrow-drop-down";
 import ArrowDropUp from "~icons/material-symbols/arrow-drop-up";
 import ArrowForward from "~icons/material-symbols/arrow-forward";
 import ArrowUpward from "~icons/material-symbols/arrow-upward";
+import ArchiveOutline from "~icons/material-symbols/archive-outline";
 import Article from "~icons/material-symbols/article-outline";
 import Attachment from "~icons/material-symbols/attachment";
 import Stars from "~icons/material-symbols/stars-outline";
@@ -315,6 +316,7 @@ import SyncProblemIcon from "~icons/material-symbols/sync-problem-outline";
 import TableViewIcon from "~icons/material-symbols/table-view-outline";
 import TagIcon from "~icons/material-symbols/tag";
 import TaskAltIcon from "~icons/material-symbols/task-alt";
+import UnarchiveOutline from "~icons/material-symbols/unarchive-outline";
 import TextFieldsIcon from "~icons/material-symbols/text-fields";
 import ThumbDownOffAltIcon from "~icons/material-symbols/thumb-down-outline";
 import ThumbUpOffAltIcon from "~icons/material-symbols/thumb-up-outline";
@@ -413,6 +415,7 @@ export const iconRegistry = {
   "arrow-drop-up": ArrowDropUp,
   "arrow-forward": ArrowForward,
   "arrow-upward": ArrowUpward,
+  "archive-outline": ArchiveOutline,
   article: Article,
   attachment: Attachment,
   stars: Stars,
@@ -725,6 +728,7 @@ export const iconRegistry = {
   "table-view": TableViewIcon,
   tag: TagIcon,
   "task-alt": TaskAltIcon,
+  "unarchive-outline": UnarchiveOutline,
   "text-fields": TextFieldsIcon,
   "thumb-down-off-alt": ThumbDownOffAltIcon,
   "thumb-up-off-alt": ThumbUpOffAltIcon,
