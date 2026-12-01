@@ -685,6 +685,7 @@ pub(crate) async fn validate_jira_destinations(
         .destinations
         .iter()
         .chain(&alert.recovery_destinations)
+        .chain(&alert.warning_destinations)
     {
         if let Ok(destination) = db::alerts::destinations::get(org_id, dest_name).await
             && let Module::Alert {
@@ -1023,6 +1024,9 @@ async fn prepare_alert(
 
     validate_template_and_destinations(org_id, alert.template.as_deref(), &alert.destinations)
         .await?;
+
+    // A warning destination that does not exist would fail every warning send; catch it at save.
+    validate_template_and_destinations(org_id, None, &alert.warning_destinations).await?;
 
     #[cfg(feature = "enterprise")]
     for workflow in alert.workflows.iter() {
@@ -3090,8 +3094,11 @@ impl AlertExt for Alert {
         skip_destinations: &[String],
         episode_id: Option<String>,
     ) -> Result<NotificationOutcome, AlertError> {
+        let active_destinations =
+            level_destinations(level, &self.warning_destinations, &self.destinations);
+
         // A deleted alert-level template must not fail a send that has nothing to dispatch.
-        if self.destinations.is_empty()
+        if active_destinations.is_empty()
             && (!cfg!(feature = "enterprise") || self.workflows.is_empty())
         {
             return Ok(NotificationOutcome::default());
@@ -3150,8 +3157,8 @@ impl AlertExt for Alert {
         //      aborts the remaining destinations — which, once an earlier destination had already
         //      sent, made the resulting all-fail return trigger a retry that re-sent it (§6.1).
         let mut snapshot: Vec<(String, Option<(Destination, Option<Template>)>)> =
-            Vec::with_capacity(self.destinations.len());
-        for dest_name in self.destinations.iter() {
+            Vec::with_capacity(active_destinations.len());
+        for dest_name in active_destinations.iter() {
             // Ledgered destinations already landed on a prior attempt.
             if skip_destinations.contains(dest_name) {
                 no_of_skipped += 1;
@@ -3443,7 +3450,7 @@ impl AlertExt for Alert {
         // workflow branch below, which errors only when the workflows
         // themselves all failed. T11's retry logic keys off this return
         // value, so the change is called out rather than left implicit.
-        let attempted = self.destinations.len() - no_of_skipped;
+        let attempted = active_destinations.len() - no_of_skipped;
         outcome.attempted =
             attempted > 0 || (cfg!(feature = "enterprise") && !self.workflows.is_empty());
         if attempted > 0 && no_of_error == attempted {
@@ -3498,6 +3505,25 @@ fn send_error_message(destination_errors: &str, workflow_errors: &str) -> String
     format!("{destination_errors}{workflow_errors}")
         .trim_start()
         .to_string()
+}
+
+/// WARNING with its own `warning_destinations` routes there; CRITICAL, single-level and every
+/// other level fall back to `destinations`. The level is stable within a level-episode, so the
+/// retry ledger keyed off the returned set stays consistent across attempts.
+fn level_destinations<'a>(
+    level: Option<config::meta::alerts::level::AlertLevel>,
+    warning_destinations: &'a [String],
+    destinations: &'a [String],
+) -> &'a [String] {
+    if matches!(
+        level,
+        Some(config::meta::alerts::level::AlertLevel::Warning)
+    ) && !warning_destinations.is_empty()
+    {
+        warning_destinations
+    } else {
+        destinations
+    }
 }
 
 /// Build the notification context for a send, resolving the row template
@@ -10866,6 +10892,34 @@ mod rule_notification_tests {
                 Some("SELECT * FROM \"default\" WHERE service_name = 'api'"),
             )
             .await,
+        );
+    }
+
+    #[test]
+    fn level_destinations_routes_only_warning_with_its_own_list() {
+        use config::meta::alerts::level::AlertLevel;
+        let warning = vec!["slack".to_string()];
+        let crit = vec!["slack".to_string(), "incidentio".to_string()];
+
+        // Warning with its own list routes there.
+        assert_eq!(
+            super::level_destinations(Some(AlertLevel::Warning), &warning, &crit),
+            warning.as_slice()
+        );
+        // Critical always uses `destinations`.
+        assert_eq!(
+            super::level_destinations(Some(AlertLevel::Critical), &warning, &crit),
+            crit.as_slice()
+        );
+        // Empty warning list falls back to `destinations`, even at warning level.
+        assert_eq!(
+            super::level_destinations(Some(AlertLevel::Warning), &[], &crit),
+            crit.as_slice()
+        );
+        // No level (single-level / alert-level send) uses `destinations`.
+        assert_eq!(
+            super::level_destinations(None, &warning, &crit),
+            crit.as_slice()
         );
     }
 }

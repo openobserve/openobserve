@@ -166,6 +166,12 @@ pub struct Alert {
     #[serde(default)]
     pub recovery_destinations: Vec<String>,
 
+    /// Where WARNING-level notifications go. Empty = every level uses `destinations`, which is
+    /// what a single-level alert and every pre-feature alert do; CRITICAL always uses
+    /// `destinations`.
+    #[serde(default)]
+    pub warning_destinations: Vec<String>,
+
     /// Seconds the condition must stay clear before the episode recovers.
     /// 0 recovers on the first clear evaluation, which is what every alert does
     /// today. Named after Prometheus' `keep_firing_for`, with the same meaning.
@@ -222,6 +228,7 @@ impl MemorySize for Alert {
             + self.query_condition.mem_size()
             + self.trigger_condition.mem_size()
             + self.destinations.mem_size()
+            + self.warning_destinations.mem_size()
             + self.context_attributes.mem_size()
             + self.template.mem_size()
             + self.row_template.mem_size()
@@ -276,6 +283,7 @@ impl Default for Alert {
             pending_period_sec: 0,
             notify_on_recovery: false,
             recovery_destinations: vec![],
+            warning_destinations: vec![],
             keep_firing_for: 0,
             suppress_repeats: false,
         }
