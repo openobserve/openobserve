@@ -126,6 +126,7 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import { anomalyWhereClause, toDetectionFunctionSql } from "@/utils/alerts/anomalySqlBuilder";
 import { invalidateSiemDetections } from "@/composables/security/useSiemDetections";
 import { useOForm } from "@/lib/forms/Form/useOForm";
+import { firstFieldError } from "@/lib/forms/Form/fieldError";
 import { makeAddAlertSchema, defaultAddAlertMeta } from "@/components/alerts/AddAlert.schema";
 import {
   anomalyBandWidthPrefill,
@@ -1621,9 +1622,12 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
   // Scoped to the <form>: toasts are also role="alert" and would otherwise win.
   // Invisible messages are skipped — a v-show'd tab has no offsetParent, and
   // focusing a display:none control does nothing.
-  const focusVisibleError = (form: HTMLElement): boolean => {
+  const focusVisibleError = (form: HTMLElement, text?: string): boolean => {
     const messages = Array.from(form.querySelectorAll<HTMLElement>('[role="alert"]')).filter(
-      (el) => el.offsetParent !== null && el.textContent?.trim(),
+      (el) =>
+        el.offsetParent !== null &&
+        el.textContent?.trim() &&
+        (!text || el.textContent.trim() === text),
     );
 
     for (const message of messages) {
@@ -1646,13 +1650,14 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     return false;
   };
 
-  const focusOnFirstError = () => {
+  // `text` focuses the field showing that exact message (the footer issue list).
+  const focusOnFirstError = (text?: string) => {
     nextTick(async () => {
       const form = document.querySelector("form");
       if (!form) return;
 
       // The offending field is on the tab the user is already looking at.
-      if (focusVisibleError(form)) return;
+      if (focusVisibleError(form, text)) return;
 
       // Nothing VISIBLE is erroring, but the form is still invalid — so the
       // offending field lives on a tab the user isn't looking at. That pane is
@@ -1669,6 +1674,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       const stranded = Array.from(form.querySelectorAll<HTMLElement>('[role="alert"]')).find(
         (el) => {
           if (!el.textContent?.trim()) return false;
+          if (text && el.textContent.trim() !== text) return false;
           const key = el.closest<HTMLElement>("[data-tab-pane]")?.dataset.tabPane;
           return !!key && !!form.querySelector(`[data-test="add-alert-tab-${key}"]`);
         },
@@ -1682,9 +1688,18 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       // Re-scan with the visibility filter intact: now that the pane is shown,
       // its messages have an offsetParent. Anything still hidden (a collapsed
       // section) is correctly skipped rather than focused into the void.
-      focusVisibleError(form);
+      focusVisibleError(form, text);
     });
   };
+
+  // Distinct field messages, only after the first Save attempt (same moment the fields turn red).
+  const saveIssues = form.useStore((s: any): string[] => {
+    if (!s.submissionAttempts) return [];
+    const messages = Object.values(s.fieldMeta ?? {})
+      .map((meta: any) => firstFieldError(meta?.errors))
+      .filter((m): m is string => !!m);
+    return [...new Set(messages)];
+  });
 
   // Focus a topbar select/input by its Vue component ref. A component that
   // exposes its own focus() owns the decision (OInlineEdit has no input in the
@@ -3563,6 +3578,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     saveAnomalyDetection,
     previewAlert,
     focusOnFirstError,
+    saveIssues,
     handleAlertError,
     getParser,
     initializeFormData,

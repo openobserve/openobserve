@@ -577,6 +577,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               {{ viaIncidentLine(t, 1) }}
             </p>
+            <ODropdown v-if="saveIssues.length" side="top" align="end">
+              <template #trigger>
+                <OButton
+                  variant="ghost-destructive"
+                  size="sm"
+                  icon-left="error"
+                  data-test="add-alert-save-issues"
+                  >{{ t("alerts.saveIssues", saveIssues.length) }}</OButton
+                >
+              </template>
+              <ODropdownItem
+                v-for="issue in saveIssues"
+                :key="issue"
+                data-test="add-alert-save-issue"
+                @select="focusOnFirstError(issue)"
+              >
+                {{ issue }}
+              </ODropdownItem>
+            </ODropdown>
             <OButton
               data-test="add-alert-cancel-btn"
               variant="outline"
@@ -804,6 +823,8 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
+import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 
 import JsonEditor from "../common/JsonEditor.vue";
 import QueryConfig from "./steps/QueryConfig.vue";
@@ -882,6 +903,8 @@ export default defineComponent({
   emits: ["update:list", "cancel:hideform", "refresh:destinations", "refresh:templates"],
   components: {
     OIcon,
+    ODropdown,
+    ODropdownItem,
     OPageLayout,
     OBanner,
     JsonEditor,
