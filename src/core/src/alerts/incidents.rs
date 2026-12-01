@@ -26,6 +26,7 @@ pub mod brief_impact;
 #[cfg(feature = "enterprise")]
 pub mod declare;
 mod duplicates;
+pub(crate) mod fanout;
 pub mod feedback;
 mod first_open;
 #[cfg(feature = "enterprise")]
@@ -1354,6 +1355,10 @@ async fn send_incident_severity_notification(org_id: &str, incident_id: &str) {
         &merged_destinations,
     )
     .await;
+}
+
+pub fn install_activity_fanout() {
+    fanout::install();
 }
 
 /// Whether the operator switched incident correlation on and the license grants it.
@@ -7466,8 +7471,8 @@ fn model_to_incident_with_topology(
 }
 
 /// Clears the mute before the events, so a failed append cannot leave it muted.
-async fn record_muted_auto_resolve<C: sea_orm::ConnectionTrait + sea_orm::TransactionTrait>(
-    conn: &C,
+async fn record_muted_auto_resolve(
+    conn: &sea_orm::DatabaseConnection,
     org_id: &str,
     incident_id: &str,
     downtime_id: &str,
@@ -8193,7 +8198,7 @@ pub async fn attach_firings_to_case(
     let key_type = config::meta::alerts::incidents::KeyType::AlertId.to_string();
     let (case, opened_at) = match case_id {
         Some(id) => (
-            infra::table::alert_incidents::prepare_case_attachment(org_id, id).await?,
+            infra::table::alert_incidents::prepare_case_attachment(org_id, id, user_id).await?,
             None,
         ),
         None => {

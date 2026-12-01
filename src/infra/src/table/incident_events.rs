@@ -20,14 +20,17 @@ use std::{
 
 use config::{
     meta::{
-        alerts::incidents::{CaseVerdict, IncidentEvent, IncidentEventType, StakeholderAudience},
+        alerts::incidents::{
+            ActivityKind, ActorKind, CaseVerdict, IncidentEvent, IncidentEventType,
+            StakeholderAudience,
+        },
         triggers::Trigger,
     },
     utils::time::now_micros,
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait,
-    FromQueryResult, JoinType, QueryFilter, QuerySelect, RelationDef, Select, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
+    EntityTrait, FromQueryResult, JoinType, QueryFilter, QuerySelect, RelationDef, Select, Set,
     TransactionTrait,
     sea_query::{Expr, IntoCondition, LockType, Query},
 };
@@ -36,7 +39,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     db::{clock_micros, get_orm_client_ro, get_orm_client_rw},
     scheduler::incident_snapshots,
-    table::entity::incident_events,
+    table::{entity::incident_events, incident_activity},
 };
 
 const CAUSE_NOTICE_DESTINATIONS: &str = "CauseNoticeDestinations";
@@ -60,6 +63,18 @@ pub enum ReopenEffect {
     NotifySent,
     TeamPage,
     AutoRetryBusy,
+}
+
+enum AppendSource {
+    Lifecycle,
+    CopiedHistory,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AppendOutcome {
+    Skipped,
+    Timeline,
+    Activity,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -274,37 +289,59 @@ pub async fn init(org_id: &str, incident_id: &str) -> Result<(), sea_orm::DbErr>
 }
 
 /// [init] on a given connection, in its own transaction.
-pub async fn init_with<C: TransactionTrait>(
-    db: &C,
+pub async fn init_with(
+    db: &DatabaseConnection,
     org_id: &str,
     incident_id: &str,
 ) -> Result<(), sea_orm::DbErr> {
     let txn = db.begin().await?;
     let mut created = IncidentEvent::created();
+    let activity = incident_activity::lock_incident(&txn, org_id, incident_id).await?;
     // A moved alert's incident is visible before its setup, so its SplitFrom may already be there.
-    match locked_row(&txn, org_id, incident_id).one(&txn).await? {
+    let occurred_at = match locked_row(&txn, org_id, incident_id).one(&txn).await? {
         Some(model) => {
             let mut events = decode_events(org_id, incident_id, &model.events);
-            if !events
+            if events
                 .iter()
                 .any(|e| matches!(e.event_type, IncidentEventType::Created))
             {
-                let earliest = events.iter().map(|e| e.timestamp).min();
-                created.timestamp =
-                    earliest.map_or(created.timestamp, |t| t.min(created.timestamp));
-                // Why the incident opened stays its first entry.
-                let at = events
-                    .iter()
-                    .take_while(|e| matches!(e.event_type, IncidentEventType::SplitFrom { .. }))
-                    .count();
-                created.seq = model.seq + 1;
-                events.insert(at, created);
-                rewrite_in(&txn, model, &events).await?;
+                return txn.commit().await;
             }
+            let earliest = events.iter().map(|e| e.timestamp).min();
+            created.timestamp = earliest.map_or(created.timestamp, |t| t.min(created.timestamp));
+            let occurred_at = created.timestamp;
+            // Why the incident opened stays its first entry.
+            let at = events
+                .iter()
+                .take_while(|e| matches!(e.event_type, IncidentEventType::SplitFrom { .. }))
+                .count();
+            created.seq = model.seq + 1;
+            events.insert(at, created);
+            rewrite_in(&txn, model, &events).await?;
+            occurred_at
         }
-        None => insert_in(&txn, org_id, incident_id, vec![created]).await?,
-    }
-    txn.commit().await
+        None => {
+            let occurred_at = created.timestamp;
+            insert_in(&txn, org_id, incident_id, vec![created]).await?;
+            occurred_at
+        }
+    };
+    let recorded = if let Some(incident) = activity {
+        incident_activity::record_locked_in(
+            &txn,
+            incident,
+            ActivityKind::Opened,
+            (ActorKind::System, None),
+            None,
+            occurred_at,
+        )
+        .await?
+    } else {
+        false
+    };
+    txn.commit().await?;
+    incident_activity::nudge_if_recorded(org_id, incident_id, recorded);
+    Ok(())
 }
 
 /// Get all events for an incident
@@ -991,8 +1028,10 @@ pub async fn ensure_resolved(
     let txn = get_orm_client_rw().await.begin().await?;
     let mut event = IncidentEvent::resolved(Some(user_id.to_string()));
     event.timestamp = resolved_at;
-    append_once_in(&txn, org_id, incident_id, event, true).await?;
-    txn.commit().await
+    let outcome = append_once_in(&txn, org_id, incident_id, event, true).await?;
+    txn.commit().await?;
+    incident_activity::nudge_if_recorded(org_id, incident_id, outcome == AppendOutcome::Activity);
+    Ok(())
 }
 
 /// An identical verdict belongs to the same resolution even if its PATCH was retried.
@@ -1032,9 +1071,18 @@ pub async fn append_verdict_once(
                 )
             })
     };
-    let appended = append_unless_in(&txn, org_id, incident_id, event.clone(), duplicate).await?;
+    let outcome = append_unless_in(
+        &txn,
+        org_id,
+        incident_id,
+        event.clone(),
+        AppendSource::Lifecycle,
+        duplicate,
+    )
+    .await?;
     txn.commit().await?;
-    Ok(appended.then_some(event))
+    incident_activity::nudge_if_recorded(org_id, incident_id, outcome == AppendOutcome::Activity);
+    Ok((outcome != AppendOutcome::Skipped).then_some(event))
 }
 
 pub async fn append_cause_theory_changes(
@@ -1056,34 +1104,46 @@ pub async fn append_cause_theory_changes(
     }
 
     open_empty_in(&txn, org_id, &incident.id).await?;
+    let mut recorded = false;
     for event in changes {
         let IncidentEventType::CauseTheoryChanged { part_id, .. } = &event.event_type else {
             return Err(sea_orm::DbErr::Custom(
                 "Expected a cause theory change".into(),
             ));
         };
-        append_unless_in(&txn, org_id, &incident.id, event.clone(), |events| {
-            events.iter().any(|previous| {
-                matches!(&previous.event_type, IncidentEventType::CauseTheoryChanged {
+        let outcome = append_unless_in(
+            &txn,
+            org_id,
+            &incident.id,
+            event.clone(),
+            AppendSource::Lifecycle,
+            |events| {
+                events.iter().any(|previous| {
+                    matches!(&previous.event_type, IncidentEventType::CauseTheoryChanged {
                     run_id: recorded_run, part_id: recorded_part, ..
                 } if recorded_run == run_id && recorded_part == part_id)
-            })
-        })
+                })
+            },
+        )
         .await?;
+        recorded |= outcome == AppendOutcome::Activity;
     }
-    txn.commit().await
+    txn.commit().await?;
+    incident_activity::nudge_if_recorded(org_id, &incident.id, recorded);
+    Ok(())
 }
 
-/// [append] on a given connection, in its own transaction (a savepoint when `db` is one).
-pub async fn append_with<C: TransactionTrait>(
-    db: &C,
+/// A savepoint cannot nudge safely because the outer transaction can still roll back.
+pub async fn append_with(
+    db: &DatabaseConnection,
     org_id: &str,
     incident_id: &str,
     event: IncidentEvent,
 ) -> Result<(), sea_orm::DbErr> {
     let txn = db.begin().await?;
-    append_in(&txn, org_id, incident_id, event).await?;
+    let outcome = append_once_in(&txn, org_id, incident_id, event, false).await?;
     txn.commit().await?;
+    incident_activity::nudge_if_recorded(org_id, incident_id, outcome == AppendOutcome::Activity);
     Ok(())
 }
 
@@ -1094,7 +1154,27 @@ pub async fn append_in(
     incident_id: &str,
     event: IncidentEvent,
 ) -> Result<(), sea_orm::DbErr> {
-    append_once_in(txn, org_id, incident_id, event, false).await
+    append_once_in(txn, org_id, incident_id, event, false).await?;
+    Ok(())
+}
+
+/// An inherited fix keeps its original occurrence, so it cannot emit a new lifecycle activity.
+pub(super) async fn copy_history_in(
+    txn: &DatabaseTransaction,
+    org_id: &str,
+    incident_id: &str,
+    event: IncidentEvent,
+) -> Result<(), sea_orm::DbErr> {
+    append_unless_in(
+        txn,
+        org_id,
+        incident_id,
+        event,
+        AppendSource::CopiedHistory,
+        |_| false,
+    )
+    .await?;
+    Ok(())
 }
 
 /// Drops one alert's firing entries and the wording of its severity raises, in the caller's
@@ -1140,13 +1220,17 @@ async fn append_once_in(
     incident_id: &str,
     event: IncidentEvent,
     resolution: bool,
-) -> Result<(), sea_orm::DbErr> {
+) -> Result<AppendOutcome, sea_orm::DbErr> {
     let at = event.timestamp;
-    append_unless_in(txn, org_id, incident_id, event, |events| {
-        resolution && has_resolution(events, at)
-    })
-    .await?;
-    Ok(())
+    append_unless_in(
+        txn,
+        org_id,
+        incident_id,
+        event,
+        AppendSource::Lifecycle,
+        |events| resolution && has_resolution(events, at),
+    )
+    .await
 }
 
 async fn append_unless_in(
@@ -1154,8 +1238,21 @@ async fn append_unless_in(
     org_id: &str,
     incident_id: &str,
     mut event: IncidentEvent,
+    source: AppendSource,
     skip: impl FnOnce(&[IncidentEvent]) -> bool,
-) -> Result<bool, sea_orm::DbErr> {
+) -> Result<AppendOutcome, sea_orm::DbErr> {
+    let mapped = match source {
+        AppendSource::Lifecycle => ActivityKind::of(&event.event_type),
+        AppendSource::CopiedHistory => None,
+    };
+    // State mutations that append timeline events take the incident lock first.
+    let activity = match mapped {
+        Some(mapped) => incident_activity::lock_incident(txn, org_id, incident_id)
+            .await?
+            .map(|incident| (incident, mapped)),
+        None => None,
+    };
+    let at = event.timestamp;
     crate::race_point!("incident_events.before_row_read");
     let row = locked_row(txn, org_id, incident_id).one(txn).await?;
 
@@ -1163,16 +1260,34 @@ async fn append_unless_in(
         Some(model) => {
             let mut events = decode_events(org_id, incident_id, &model.events);
             if skip(&events) {
-                return Ok(false);
+                return Ok(AppendOutcome::Skipped);
             }
             event.seq = model.seq + 1;
             events.push(event);
-            rewrite_in(txn, model, &events).await
+            rewrite_in(txn, model, &events).await?;
         }
-        // Row doesn't exist yet (incident created before events table)
-        None => insert_in(txn, org_id, incident_id, vec![event]).await,
-    }?;
-    Ok(true)
+        None => {
+            if skip(&[]) {
+                return Ok(AppendOutcome::Skipped);
+            }
+            insert_in(txn, org_id, incident_id, vec![event]).await?;
+        }
+    }
+
+    if let Some((incident, (kind, actor_kind, actor_id, detail))) = activity
+        && incident_activity::record_locked_in(
+            txn,
+            incident,
+            kind,
+            (actor_kind, actor_id),
+            detail,
+            at,
+        )
+        .await?
+    {
+        return Ok(AppendOutcome::Activity);
+    }
+    Ok(AppendOutcome::Timeline)
 }
 
 /// Writes `events` over `model`'s row and raises its `seq` by one; the caller holds the row lock.
@@ -1973,21 +2088,7 @@ mod tests {
                 db.execute(b.build(&stmt)).await.unwrap();
             }
             seed_incident(&db, "inc").await;
-            crate::table::entity::alert_incident_alerts::ActiveModel {
-                incident_id: Set("inc".to_string()),
-                alert_id: Set("a1".to_string()),
-                alert_fired_at: Set(5),
-                alert_name: Set("cpu".to_string()),
-                alert_kind: Set("scheduled".to_string()),
-                correlation_reason: Set(None),
-                created_at: Set(5),
-                resolved_at: Set(None),
-                labels: Set(None),
-                severity: Set(None),
-            }
-            .insert(&db)
-            .await
-            .unwrap();
+            seed_firing(&db).await;
             init_with(&db, "demo-org", "inc").await.unwrap();
             record_alert_with(&db, "demo-org", "inc", "a1", "cpu", 5)
                 .await
@@ -2018,6 +2119,318 @@ mod tests {
             );
             drop_event_schema(schema).await;
         }
+    }
+
+    async fn seed_firing(db: &DatabaseConnection) {
+        crate::table::entity::alert_incident_alerts::ActiveModel {
+            incident_id: Set("inc".to_string()),
+            alert_id: Set("a1".to_string()),
+            alert_fired_at: Set(5),
+            alert_name: Set("cpu".to_string()),
+            alert_kind: Set("scheduled".to_string()),
+            correlation_reason: Set(None),
+            created_at: Set(5),
+            resolved_at: Set(None),
+            labels: Set(None),
+            severity: Set(None),
+        }
+        .insert(db)
+        .await
+        .unwrap();
+    }
+
+    async fn activity_db() -> Option<(String, DatabaseConnection)> {
+        use sea_orm_migration::{MigratorTrait, SchemaManager};
+
+        use crate::{
+            scheduler,
+            table::{entity, migration::Migrator},
+        };
+
+        let schema = event_schema().await?;
+        let db = schema_connection(&schema).await;
+        let backend = db.get_database_backend();
+        let ddl = sea_orm::Schema::new(backend);
+        for statement in [
+            ddl.create_table_from_entity(entity::alert_incidents::Entity),
+            ddl.create_table_from_entity(entity::alert_incident_alerts::Entity),
+            ddl.create_table_from_entity(entity::incident_events::Entity),
+        ] {
+            db.execute(backend.build(&statement)).await.unwrap();
+        }
+        db.execute_unprepared("ALTER TABLE alert_incidents DROP COLUMN activity_n")
+            .await
+            .unwrap();
+        let migration = Migrator::migrations()
+            .into_iter()
+            .find(|migration| migration.name() == "m20270109_000001_create_incident_activity")
+            .unwrap();
+        migration.up(&SchemaManager::new(&db)).await.unwrap();
+        scheduler::create_scheduled_jobs_for_test(&db)
+            .await
+            .unwrap();
+        seed_incident(&db, "inc").await;
+        Some((schema, db))
+    }
+
+    fn test_lease(owner: &str) -> incident_activity::Lease<'_> {
+        use config::meta::alerts::incidents::Consumer;
+
+        incident_activity::Lease {
+            org: "demo-org",
+            incident: "inc",
+            consumer: Consumer::Stream,
+            owner,
+        }
+    }
+
+    #[tokio::test]
+    async fn repeat_alert_firings_do_not_record_activity() {
+        let Some((schema, db)) = activity_db().await else {
+            return;
+        };
+        seed_firing(&db).await;
+        incident_activity::with_enabled(true, async {
+            init_with(&db, "demo-org", "inc").await.unwrap();
+            for at in [5, 9] {
+                record_alert_with(&db, "demo-org", "inc", "a1", "cpu", at)
+                    .await
+                    .unwrap()
+                    .unwrap();
+            }
+        })
+        .await;
+        let rows = incident_activity::after(&db, "demo-org", "inc", 0, 500)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].kind, "opened");
+        assert_eq!(rows[0].n, 1);
+        let events = get_with(&db, "demo-org", "inc").await.unwrap();
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event.event_type, IncidentEventType::Alert { count: 2, .. }))
+        );
+        drop_event_schema(Some(schema)).await;
+    }
+
+    #[tokio::test]
+    async fn legacy_timeline_starts_activity_at_one_without_replay() {
+        let Some((schema, db)) = activity_db().await else {
+            return;
+        };
+        incident_activity::with_enabled(false, init_with(&db, "demo-org", "inc"))
+            .await
+            .unwrap();
+        assert!(row(&db, "inc").await.seq > 0);
+        assert!(
+            incident_activity::after(&db, "demo-org", "inc", 0, 500)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        incident_activity::with_enabled(true, async {
+            let txn = db.begin().await.unwrap();
+            assert_eq!(
+                append_once_in(&txn, "demo-org", "inc", resolution_at(100), true)
+                    .await
+                    .unwrap(),
+                AppendOutcome::Activity
+            );
+            assert_eq!(
+                append_once_in(&txn, "demo-org", "inc", resolution_at(100), true)
+                    .await
+                    .unwrap(),
+                AppendOutcome::Skipped
+            );
+            txn.commit().await.unwrap();
+        })
+        .await;
+        let lease = test_lease("sweep");
+        let n = incident_activity::claim(&db, &lease, clock_micros(&db).await.unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(n, 0);
+        let rows = incident_activity::after(&db, "demo-org", "inc", n, 500)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].n, 1);
+        assert_eq!(rows[0].kind, "resolved");
+        drop_event_schema(Some(schema)).await;
+    }
+
+    #[tokio::test]
+    async fn copying_merged_timeline_history_does_not_record_activity() {
+        let Some((schema, db)) = activity_db().await else {
+            return;
+        };
+        incident_activity::with_enabled(true, async {
+            let txn = db.begin().await.unwrap();
+            copy_history_in(&txn, "demo-org", "inc", resolution_at(100))
+                .await
+                .unwrap();
+            txn.commit().await.unwrap();
+        })
+        .await;
+        assert_eq!(get_with(&db, "demo-org", "inc").await.unwrap().len(), 1);
+        assert!(
+            incident_activity::after(&db, "demo-org", "inc", 0, 500)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        drop_event_schema(Some(schema)).await;
+    }
+
+    #[tokio::test]
+    async fn resolution_activity_captures_the_updated_incident() {
+        use config::meta::{
+            alerts::{
+                incident_fields::{CustomerImpact, ImpactWindow, ResolutionDetails},
+                incidents::ActivitySnapshot,
+            },
+            oncall::response::ResolutionCause,
+        };
+
+        let Some((schema, db)) = activity_db().await else {
+            return;
+        };
+        let details = ResolutionDetails {
+            resolution_cause: Some(ResolutionCause::DependencyFailure),
+            resolution_note: Some("private investigation note".into()),
+            customer_impact: Some(CustomerImpact::Confirmed),
+            impact_window: Some(ImpactWindow {
+                start: 10,
+                end: Some(20),
+            }),
+        };
+        incident_activity::with_enabled(
+            true,
+            crate::table::alert_incidents::update_resolution_with_event(
+                &db, "demo-org", "inc", "user-id", &details,
+            ),
+        )
+        .await
+        .unwrap();
+
+        let rows = incident_activity::after(&db, "demo-org", "inc", 0, 500)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].kind, "resolved");
+        assert_eq!(rows[0].detail, None);
+        let snapshot: ActivitySnapshot = serde_json::from_str(&rows[0].snapshot).unwrap();
+        assert_eq!(snapshot.phase, "resolved");
+        assert_eq!(snapshot.impact_start_us, Some(10));
+        assert_eq!(snapshot.impact_end_us, Some(20));
+        assert_eq!(snapshot.cause_class.as_deref(), Some("dependency_failure"));
+        assert_eq!(snapshot.customer_impact.as_deref(), Some("confirmed"));
+        drop_event_schema(Some(schema)).await;
+    }
+
+    #[tokio::test]
+    async fn nudge_and_sweep_race_one_cursor() {
+        let Some((schema, db)) = activity_db().await else {
+            return;
+        };
+        let other = schema_connection(&schema).await;
+        incident_activity::with_enabled(true, init_with(&db, "demo-org", "inc"))
+            .await
+            .unwrap();
+        let now = clock_micros(&db).await.unwrap();
+        let due = incident_activity::due(&other, "demo-org", now)
+            .await
+            .unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].incident_id, "inc");
+
+        let nudge = test_lease("nudge");
+        let sweep = test_lease("sweep");
+        let (nudged, swept) = tokio::join!(
+            incident_activity::claim(&db, &nudge, now),
+            incident_activity::claim(&other, &sweep, now),
+        );
+        let (winner, loser, n) = match (nudged.unwrap(), swept.unwrap()) {
+            (Some(n), None) => (&nudge, &sweep, n),
+            (None, Some(n)) => (&sweep, &nudge, n),
+            race => panic!("expected one lease holder, got {race:?}"),
+        };
+        let effects = incident_activity::after(&db, "demo-org", "inc", n, 500)
+            .await
+            .unwrap();
+        assert_eq!(effects.len(), 1);
+        assert!(
+            !incident_activity::advance(&db, loser, effects[0].n, now)
+                .await
+                .unwrap()
+        );
+        assert!(
+            incident_activity::advance(&db, winner, effects[0].n, now)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !incident_activity::advance(&db, winner, effects[0].n, now)
+                .await
+                .unwrap()
+        );
+        assert!(
+            incident_activity::due(&db, "demo-org", now)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        drop_event_schema(Some(schema)).await;
+    }
+
+    #[tokio::test]
+    async fn abandoned_lease_repeats_the_same_activity_key() {
+        let Some((schema, db)) = activity_db().await else {
+            return;
+        };
+        incident_activity::with_enabled(true, init_with(&db, "demo-org", "inc"))
+            .await
+            .unwrap();
+        let now = clock_micros(&db).await.unwrap();
+        let first = test_lease("first");
+        let next = test_lease("next");
+        let n = incident_activity::claim(&db, &first, now)
+            .await
+            .unwrap()
+            .unwrap();
+        let sent = incident_activity::after(&db, "demo-org", "inc", n, 500)
+            .await
+            .unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            incident_activity::claim(&db, &next, now).await.unwrap(),
+            None
+        );
+
+        let later = now + 60_000_001;
+        let n = incident_activity::claim(&db, &next, later)
+            .await
+            .unwrap()
+            .unwrap();
+        let replay = incident_activity::after(&db, "demo-org", "inc", n, 500)
+            .await
+            .unwrap();
+        assert_eq!(replay.len(), 1);
+        assert_eq!(sent[0].id, replay[0].id);
+        assert!(
+            !incident_activity::advance(&db, &first, replay[0].n, later)
+                .await
+                .unwrap()
+        );
+        assert!(
+            incident_activity::advance(&db, &next, replay[0].n, later)
+                .await
+                .unwrap()
+        );
+        drop_event_schema(Some(schema)).await;
     }
 
     async fn seed_incident(db: &sea_orm::DatabaseConnection, id: &str) {

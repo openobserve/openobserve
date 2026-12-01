@@ -37,6 +37,7 @@ pub enum SystemJobType {
     ServiceSignals,
     SessionReplay,
     ChangeEvents,
+    IncidentEvents,
 }
 
 impl SystemJobType {
@@ -54,6 +55,7 @@ impl SystemJobType {
             SystemJobType::ServiceSignals => "service_signals",
             SystemJobType::SessionReplay => "session_replay",
             SystemJobType::ChangeEvents => "change_events",
+            SystemJobType::IncidentEvents => "incident_events",
         }
     }
 }
@@ -985,6 +987,10 @@ mod tests {
         assert_eq!(
             SystemJobType::SessionReplay.as_email_local(),
             "session_replay"
+        );
+        assert_eq!(
+            SystemJobType::IncidentEvents.as_email_local(),
+            "incident_events"
         );
     }
 

@@ -14,6 +14,10 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use alert::to_float;
+#[cfg(all(test, not(feature = "enterprise")))]
+#[path = "incidents/fanout.rs"]
+mod fanout;
+
 use arrow_schema::{DataType, Schema};
 use async_trait::async_trait;
 use chrono::{Duration, Utc};
