@@ -3361,7 +3361,8 @@ mod tests {
         assert_eq!(row("b", true, &children).3, Some(ReferenceState::Missing));
     }
 
-    // The delete path drains `synthetics_jobs`, so it needs that table too.
+    // The delete path drains `synthetics_jobs`, and the save path reads the write-only marker
+    // from `kv_store`, so both tables must exist.
     async fn db_with_jobs() -> sea_orm::DatabaseConnection {
         use sea_orm::{ConnectionTrait, Schema};
         let db = db_with_synthetics_defaults().await;
@@ -3372,6 +3373,11 @@ mod tests {
                     .create_table_from_entity(infra::table::entity::synthetics_jobs::Entity),
             ),
         )
+        .await
+        .unwrap();
+        db.execute(backend.build(
+            &Schema::new(backend).create_table_from_entity(infra::table::entity::kv_store::Entity),
+        ))
         .await
         .unwrap();
         db
