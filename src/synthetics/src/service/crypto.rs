@@ -106,33 +106,6 @@ pub async fn encrypt_synthetic_auth(org_id: &str, check: Synthetic) -> anyhow::R
     Ok(check)
 }
 
-pub async fn encrypt_synthetic_auth_write_only(
-    org_id: &str,
-    check: Synthetic,
-    updated_by: &str,
-    now_us: i64,
-) -> anyhow::Result<Synthetic> {
-    let mut check = check;
-    reject_keep(&check)?;
-    validate_slot_identities(&check)?;
-    if save_needs_dek(&check, true) {
-        let dek = synthetics_dek(org_id).await?;
-        let vars = load_origin_vars(org_id, &check, &dek).await?;
-        let origins = check_origins(&check, &vars);
-        encrypt_for_write(
-            &mut check,
-            &dek,
-            updated_by,
-            now_us,
-            &origins,
-            &KeptMetadata::new(),
-        )?;
-    } else {
-        check.config_secrets.clear();
-    }
-    Ok(check)
-}
-
 pub fn find_keep(check: &Synthetic) -> Option<String> {
     match &check.auth {
         Some(SyntheticAuth::Basic { password, .. }) if is_keep_marker(password) => {

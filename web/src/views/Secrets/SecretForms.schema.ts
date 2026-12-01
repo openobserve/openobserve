@@ -101,7 +101,6 @@ export const makePurgeSchema = (t: TranslateFn, name: string) =>
   z.object({
     confirm: z.string().refine((v) => v === name, t("secrets.lifecycle.purgeTypeName")),
   });
-export type PurgeForm = z.infer<ReturnType<typeof makePurgeSchema>>;
 
 export const makeDeleteSchema = (t: TranslateFn, inUse: boolean) =>
   z.object({

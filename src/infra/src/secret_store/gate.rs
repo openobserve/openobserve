@@ -24,7 +24,7 @@ use config::{
     meta::{
         cluster::{Node, NodeStatus},
         secret_store::{
-            GateState, SecretErrorCode, StoreGate, StoreMode,
+            GateState, SecretErrorCode, StoreMode,
             api::{AllowedConsumer, PinMode, PrivateLocations},
             grammar::parse_pins,
         },
@@ -71,18 +71,6 @@ impl GateView {
         } else {
             self.state
         }
-    }
-}
-
-pub struct ClusterGate;
-
-impl StoreGate for ClusterGate {
-    fn state(&self) -> Result<GateState, SecretErrorCode> {
-        Ok(current().effective())
-    }
-
-    fn require(&self, min: GateState) -> Result<(), SecretErrorCode> {
-        require(min)
     }
 }
 
