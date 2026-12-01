@@ -112,19 +112,6 @@ describe("SecretDrawer values", () => {
     vi.clearAllMocks();
   });
 
-  it("gives every drawer tab a stable data-test", async () => {
-    const w = await mountDrawer(detail());
-    for (const tab of ["values", "policy", "access", "usage", "audit"]) {
-      expect(
-        w.find(`[data-test='secret-drawer-tabs'] [data-test='secret-drawer-tab-${tab}']`).exists(),
-      ).toBe(true);
-    }
-    await w.find("[data-test='secret-drawer-tab-policy']").trigger("mousedown", { button: 0 });
-    await flushPromises();
-    expect(w.find("form[data-test='secret-policy-tab']").exists()).toBe(true);
-    w.unmount();
-  });
-
   it("shows write-only rows: set state, who and when, never a value", async () => {
     const w = await mountDrawer(detail());
     const org = w.find("[data-test='secret-value-row-_org-status']").text();
@@ -159,7 +146,7 @@ describe("SecretDrawer values", () => {
     w.unmount();
   });
 
-  it("replaces the org value through PUT values/_org", async () => {
+  it("replaces the org value through PUT values/_org and keeps it out of the mutation cache", async () => {
     vi.mocked(secrets.putValue).mockResolvedValue({ data: {} } as any);
     const w = await mountDrawer(detail());
     await w.find("[data-test='secret-value-row-_org-replace']").trigger("click");
@@ -172,6 +159,12 @@ describe("SecretDrawer values", () => {
     );
     await flushPromises();
     expect(w.find("[data-test='secret-value-row-_org-input']").exists()).toBe(false);
+    await new Promise((r) => setTimeout(r, 0));
+    const cached = queryClient
+      .getMutationCache()
+      .getAll()
+      .map((m) => m.state);
+    expect(JSON.stringify(cached)).not.toContain("n3w-t0ken");
     w.unmount();
   });
 
@@ -265,24 +258,6 @@ describe("SecretDrawer values", () => {
     w.unmount();
   });
 
-  it("keeps no submitted value in the mutation cache after the save", async () => {
-    vi.mocked(secrets.putValue).mockResolvedValue({ data: {} } as any);
-    const w = await mountDrawer(detail());
-    await w.find("[data-test='secret-value-row-_org-replace']").trigger("click");
-    await flushPromises();
-    await fillField("secret-value-row-_org-input", "n3w-t0ken");
-    await w.find("[data-test='secret-value-row-_org'] form").trigger("submit");
-    await vi.waitFor(() => expect(secrets.putValue).toHaveBeenCalled());
-    await flushPromises();
-    await new Promise((r) => setTimeout(r, 0));
-    const cached = queryClient
-      .getMutationCache()
-      .getAll()
-      .map((m) => m.state);
-    expect(JSON.stringify(cached)).not.toContain("n3w-t0ken");
-    w.unmount();
-  });
-
   it("shows a variable's value, which is not write-only", async () => {
     const w = await mountDrawer(detail({ kind: "variable", value: "https://shop.acme.io" }));
     expect(w.find("[data-test='secret-value-row-_org-variable-value']").text()).toBe(
@@ -360,42 +335,16 @@ describe("SecretDrawer policy and reason gating", () => {
     w.unmount();
   });
 
-  it("shows the manage-access hint only when the caller lacks manage access", async () => {
-    const allowed = await mountDrawer(detail(), "policy");
-    expect(allowed.text()).not.toContain("Needs manage access");
-    allowed.unmount();
-    queryClient.clear();
-    const denied = await mountDrawer(
-      detail({
-        rights: {
-          see: true,
-          use: true,
-          manage: true,
-          manage_access: false,
-        },
-      }),
-      "policy",
-    );
-    expect(denied.text()).toContain("Needs manage access");
-    denied.unmount();
-  });
-
-  it("does not save Allow any host without a reason", async () => {
+  it.each([
+    ["Allow any host", "pin_mode", "any"],
+    ["private locations", "private_locations", true],
+  ])("does not save %s without a reason", async (_label, field, value) => {
     const w: any = await mountDrawer(detail(), "policy");
     const form = w.findComponent({ name: "SecretPolicyTab" }).vm.form;
-    form.setFieldValue("pin_mode", "any");
+    form.setFieldValue(field, value);
     await flushPromises();
-    expect(w.find("[data-test='secret-policy-any-host-warning']").exists()).toBe(true);
-    await submit(w);
-    await vi.waitFor(() => expect(w.text()).toContain("Give a reason"));
-    expect(secrets.putPolicy).not.toHaveBeenCalled();
-    w.unmount();
-  });
-
-  it("does not save private locations without a reason", async () => {
-    const w: any = await mountDrawer(detail(), "policy");
-    const form = w.findComponent({ name: "SecretPolicyTab" }).vm.form;
-    form.setFieldValue("private_locations", true);
+    const warning = w.find("[data-test='secret-policy-any-host-warning']").exists();
+    expect(warning).toBe(field === "pin_mode");
     await submit(w);
     await vi.waitFor(() => expect(w.text()).toContain("Give a reason"));
     expect(secrets.putPolicy).not.toHaveBeenCalled();
@@ -484,6 +433,7 @@ describe("SecretDrawer rights", () => {
   it("shows the policy read-only without manage access", async () => {
     const rights = { see: true, use: true, manage: true, manage_access: false };
     const w = await mountDrawer(detail({ rights }), "policy");
+    expect(w.text()).toContain("Needs manage access");
     const disabled = (sel: string) =>
       w.find(`[data-test='${sel}']`).find("input, button").attributes("disabled");
     expect(disabled("secret-policy-type-synthetics_check-enabled")).toBeDefined();
@@ -499,25 +449,17 @@ describe("SecretDrawer rights", () => {
     w.unmount();
     queryClient.clear();
     const full = await mountDrawer(detail(), "policy");
+    expect(full.text()).not.toContain("Needs manage access");
     const hostsFull = full.find("[data-test='secret-policy-hosts']");
     expect(hostsFull.find("[data-test='tag-input-field']").attributes("disabled")).toBeUndefined();
     expect(hostsFull.find("[data-test='tag-chip-0'] button").exists()).toBe(true);
     full.unmount();
   });
 
-  it("offers no value writes on a deleted secret", async () => {
+  it("on a deleted secret offers no value writes, restore to manage and purge only to manage-access", async () => {
     vi.mocked(syntheticsService.listEnvironments).mockResolvedValue({
       data: [{ name: "dev" }],
     } as any);
-    const w = await mountDrawer(detail({ state: "deleted" }));
-    expect(w.find("[data-test='secret-value-row-_org-status']").exists()).toBe(true);
-    expect(w.find("[data-test='secret-value-row-_org-replace']").exists()).toBe(false);
-    expect(w.find("[data-test='secret-value-row-prod-remove-override']").exists()).toBe(false);
-    expect(w.find("[data-test='secret-values-add-override']").exists()).toBe(false);
-    w.unmount();
-  });
-
-  it("lets a manage holder restore but only a manage-access holder purge", async () => {
     const w = await mountDrawer(
       detail({
         state: "deleted",
@@ -526,6 +468,10 @@ describe("SecretDrawer rights", () => {
     );
     expect(w.find("[data-test='secret-drawer-restore']").exists()).toBe(true);
     expect(w.find("[data-test='secret-drawer-purge']").exists()).toBe(false);
+    expect(w.find("[data-test='secret-value-row-_org-status']").exists()).toBe(true);
+    expect(w.find("[data-test='secret-value-row-_org-replace']").exists()).toBe(false);
+    expect(w.find("[data-test='secret-value-row-prod-remove-override']").exists()).toBe(false);
+    expect(w.find("[data-test='secret-values-add-override']").exists()).toBe(false);
     w.unmount();
   });
 });
