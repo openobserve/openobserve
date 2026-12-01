@@ -718,10 +718,10 @@ type BodyFieldsRow = (
 );
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub(super) struct ParsedRoute {
-    pub(super) method: String,
-    pub(super) path: String,
-    pub(super) active: bool,
+struct ParsedRoute {
+    method: String,
+    path: String,
+    active: bool,
 }
 
 struct RouterFn {
@@ -1079,7 +1079,7 @@ fn parse_router(source: &str) -> Vec<ParsedRoute> {
     routes
 }
 
-pub(super) fn parsed_routes() -> Vec<ParsedRoute> {
+fn parsed_routes() -> Vec<ParsedRoute> {
     parse_router(ROUTER_SOURCE)
 }
 
