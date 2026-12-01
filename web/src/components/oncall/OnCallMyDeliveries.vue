@@ -354,6 +354,7 @@ const FIXED_EMPTY = "flex h-104 items-center justify-center";
 
 const CHANNEL_ICON: Record<Channel, IconName> = {
   email: "mail",
+  push: "notifications-active",
   slack: "chat",
   sms: "smartphone",
   voice: "call",
