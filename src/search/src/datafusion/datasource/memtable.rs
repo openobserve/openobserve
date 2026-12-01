@@ -42,7 +42,6 @@ pub struct NewMemTable {
     diff_rules: HashMap<String, DataType>,
     sort_order: FileSortOrder,
     index_condition: Option<IndexCondition>,
-    fst_fields: Vec<String>,
     timestamp_filter: (i64, i64),
 }
 
@@ -54,7 +53,6 @@ impl NewMemTable {
         rules: HashMap<String, DataType>,
         sort_order: FileSortOrder,
         index_condition: Option<IndexCondition>,
-        fst_fields: Vec<String>,
         timestamp_filter: (i64, i64),
     ) -> Result<Self> {
         // this schema is the full schema of the table, from empty_exec.full_schema()
@@ -64,7 +62,6 @@ impl NewMemTable {
             diff_rules: rules,
             sort_order,
             index_condition,
-            fst_fields,
             timestamp_filter,
         })
     }
@@ -97,7 +94,6 @@ mod tests {
             HashMap::new(),
             FileSortOrder::None,
             None,
-            vec![],
             (0, i64::MAX),
         );
         assert!(result.is_ok());
@@ -114,7 +110,6 @@ mod tests {
             rules,
             FileSortOrder::TimestampDesc,
             None,
-            vec!["message".to_string()],
             (0, 1000),
         );
         assert!(result.is_ok());
@@ -147,7 +142,7 @@ impl TableProvider for NewMemTable {
             let mut filter_projection = self
                 .index_condition
                 .as_ref()
-                .map(|ic| ic.get_schema_projection(self.schema(), &self.fst_fields))
+                .map(|ic| ic.get_schema_projection(self.schema()))
                 .unwrap_or_default();
 
             // add _timestamp column if timestamp_filter is present
@@ -204,7 +199,6 @@ impl TableProvider for NewMemTable {
             index_condition,
             Some(self.timestamp_filter),
             &projection_exec.schema(),
-            &self.fst_fields,
             projection_exec,
             filter_projection,
         )?;

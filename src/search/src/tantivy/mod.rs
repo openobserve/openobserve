@@ -694,7 +694,7 @@ mod tests {
 
     #[test]
     fn test_generate_cache_key_none_rule() {
-        let mut index_condition = IndexCondition::new();
+        let mut index_condition = IndexCondition::new(Vec::new());
         index_condition.add_condition(Condition::Equal("field1".to_string(), "value1".to_string()));
         let idx_optimize_rule = None;
         let parquet_file = &create_file_key(1, 10);
@@ -705,7 +705,7 @@ mod tests {
 
     #[test]
     fn test_generate_cache_key_valid() {
-        let mut index_condition = IndexCondition::new();
+        let mut index_condition = IndexCondition::new(Vec::new());
         index_condition.add_condition(Condition::Equal("field1".to_string(), "value1".to_string()));
         let idx_optimize_rule = Some(config::meta::inverted_index::IndexOptimizeMode::SimpleCount);
         let parquet_file = &create_file_key(1, 10);

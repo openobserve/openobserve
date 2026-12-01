@@ -411,7 +411,6 @@ pub struct TableBuilder {
     sort_order: FileSortOrder,
     file_stat_cache: Option<Arc<FileStatisticsCache>>,
     index_condition: Option<IndexCondition>,
-    fst_fields: Vec<String>,
     timestamp_filter: Option<(i64, i64)>,
 }
 
@@ -427,7 +426,6 @@ impl TableBuilder {
             sort_order: FileSortOrder::None,
             file_stat_cache: None,
             index_condition: None,
-            fst_fields: vec![],
             timestamp_filter: None,
         }
     }
@@ -446,11 +444,6 @@ impl TableBuilder {
 
     pub fn index_condition(mut self, index_condition: Option<IndexCondition>) -> Self {
         self.index_condition = index_condition;
-        self
-    }
-
-    pub fn fst_fields(mut self, fst_fields: Vec<String>) -> Self {
-        self.fst_fields = fst_fields;
         self
     }
 
@@ -619,7 +612,6 @@ impl TableBuilder {
             trace_id.clone(),
             self.sort_order,
             self.index_condition.clone(),
-            self.fst_fields.clone(),
             timestamp_filter,
             target_partitions,
         )?;
@@ -846,17 +838,19 @@ mod tests {
         assert_eq!(builder.sort_order, FileSortOrder::None);
         assert!(builder.file_stat_cache.is_none());
         assert!(builder.index_condition.is_none());
-        assert!(builder.fst_fields.is_empty());
     }
 
     #[test]
     fn test_table_builder_with_options() {
         let builder = TableBuilder::new()
             .sort_order(FileSortOrder::TimestampDesc)
-            .fst_fields(vec!["field1".to_string()]);
+            .index_condition(Some(IndexCondition::new(vec!["field1".to_string()])));
 
         assert_eq!(builder.sort_order, FileSortOrder::TimestampDesc);
-        assert_eq!(builder.fst_fields, vec!["field1".to_string()]);
+        assert_eq!(
+            builder.index_condition.unwrap().fts_fields,
+            vec!["field1".to_string()]
+        );
     }
 
     #[test]

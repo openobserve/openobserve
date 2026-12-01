@@ -44,7 +44,6 @@ pub async fn create_tables_from_files(
     sort_order: FileSortOrder,
     file_stat_cache: Option<Arc<FileStatisticsCache>>,
     index_condition: Option<IndexCondition>,
-    fst_fields: Vec<String>,
 ) -> Result<Vec<Arc<dyn TableProvider>>> {
     let schema_ref = Arc::new(
         schema_ref
@@ -55,8 +54,7 @@ pub async fn create_tables_from_files(
     let mut builder = TableBuilder::new()
         .sort_order(sort_order)
         .file_stat_cache(file_stat_cache)
-        .index_condition(index_condition)
-        .fst_fields(fst_fields);
+        .index_condition(index_condition);
     // enrichment tables are joined to the stream as a whole, so they keep every row
     let is_enrich = query
         .stream
