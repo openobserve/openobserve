@@ -36,8 +36,6 @@ export interface SecretBackend {
   /** A readiness row exists at the current revisions; a failed test deletes it. */
   ready: boolean;
   secrets_count: number;
-  ttl_secs: number;
-  stale_max_secs: number;
   backend_rev: string;
   created_by: string;
   created_at: number;

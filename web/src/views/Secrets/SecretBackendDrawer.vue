@@ -366,8 +366,6 @@ const unreadRow = (id: string, kind: BackendKind, value: BackendForm): SecretBac
   cred_set: !!value.credential,
   ready: false,
   secrets_count: 0,
-  ttl_secs: 0,
-  stale_max_secs: 0,
   backend_rev: "",
   created_by: "",
   created_at: 0,

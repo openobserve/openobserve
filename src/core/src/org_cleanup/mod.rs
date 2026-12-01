@@ -5600,8 +5600,6 @@ mod tests {
             auth_mode: Set("mapped".into()),
             state: Set("active".into()),
             backend_rev: Set("b1".into()),
-            ttl_secs: Set(30),
-            stale_max_secs: Set(60),
             created_by: Set("u".into()),
             updated_by: Set("u".into()),
             created_at: Set(1),

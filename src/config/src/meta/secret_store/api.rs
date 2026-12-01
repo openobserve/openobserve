@@ -440,8 +440,6 @@ pub struct BackendItem {
     /// A readiness row exists at the current backend and identity revisions.
     pub ready: bool,
     pub secrets_count: u64,
-    pub ttl_secs: i32,
-    pub stale_max_secs: i32,
     pub backend_rev: String,
     pub created_by: String,
     pub created_at: i64,
@@ -465,8 +463,6 @@ pub struct CreateBackendRequest {
     pub config: BackendConfig,
     pub path_prefixes: Vec<String>,
     pub auth_mode: AuthMode,
-    pub ttl_secs: Option<i32>,
-    pub stale_max_secs: Option<i32>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -483,8 +479,6 @@ pub struct UpdateBackendRequest {
     pub config: Option<BackendConfig>,
     pub path_prefixes: Option<Vec<String>>,
     pub auth_mode: Option<AuthMode>,
-    pub ttl_secs: Option<i32>,
-    pub stale_max_secs: Option<i32>,
     pub expected_backend_rev: String,
 }
 
