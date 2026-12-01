@@ -116,7 +116,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </ul>
       </div>
     </div>
-    <!-- The header Autobot button already shows these chats' working and needs-you light -->
+    <!-- The header AI button already shows these chats' working and needs-you light -->
     <AssistantFloatingLauncher
       ref="launcher"
       :others-count="othersCount"

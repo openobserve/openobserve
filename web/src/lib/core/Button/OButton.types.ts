@@ -34,7 +34,7 @@ export type ButtonVariant =
   | "filter-exclude"
   // AI-themed gradient — purple→pink gradient background, white text (AI send/generate buttons)
   | "ai-gradient"
-  // Soft AI tint, full AI gradient on hover (AI icon buttons: header Autobot, editor AI toggles)
+  // Soft AI tint, full AI gradient on hover (AI icon buttons: header AI button, editor AI toggles)
   | "ai-subtle"
   // Use on dark gradient backgrounds — white background with primary text
   | "on-dark-primary"
