@@ -19,7 +19,9 @@ use axum::{
     http::{StatusCode, header::CONTENT_TYPE},
     response::{IntoResponse, Response},
 };
-use config::meta::autoobserve::is_reserved_kv_key;
+use config::meta::{
+    alerts::similarity::FINGERPRINT_BACKFILL_COMPLETED_KEY, autoobserve::is_reserved_kv_key,
+};
 use hashbrown::HashMap;
 
 use crate::{common::meta::http::HttpResponse as MetaHttpResponse, service::kv};
@@ -226,7 +228,8 @@ fn reserved_key_refused() -> Response {
 }
 
 fn reserved_key(key: &str) -> bool {
-    infra::table::rca_runs::is_cause_theory_repair_key(key)
+    key == FINGERPRINT_BACKFILL_COMPLETED_KEY
+        || infra::table::rca_runs::is_cause_theory_repair_key(key)
         || (cfg!(feature = "enterprise") && is_reserved_kv_key(key))
 }
 
@@ -286,6 +289,19 @@ mod tests {
     #[tokio::test]
     async fn gaps_b3_cause_repair_keys_are_protected() {
         let key = "/rca/cause-repair/run".to_owned();
+        let path = || Path(("org".to_owned(), key.clone()));
+        assert_eq!(get(path()).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            set(path(), Bytes::new()).await.status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(delete(path()).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(listable(vec![key, "ordinary".into()]), ["ordinary"]);
+    }
+
+    #[tokio::test]
+    async fn s41_backfill_completion_key_is_reserved() {
+        let key = FINGERPRINT_BACKFILL_COMPLETED_KEY.to_owned();
         let path = || Path(("org".to_owned(), key.clone()));
         assert_eq!(get(path()).await.status(), StatusCode::FORBIDDEN);
         assert_eq!(

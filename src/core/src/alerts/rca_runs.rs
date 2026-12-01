@@ -560,10 +560,12 @@ async fn write_run(
     };
     if completes
         && !applied.fenced
-        && run.is_some_and(|run| run.incident_id.is_some())
-        && let Err(error) = super::incidents::action_items::propose_run(org_id, run_id).await
+        && let Some(incident_id) = run.and_then(|run| run.incident_id.as_deref())
     {
-        log::error!("[RCA_RUNS] could not propose action items for {org_id}/{run_id}: {error}");
+        if let Err(error) = super::incidents::action_items::propose_run(org_id, run_id).await {
+            log::error!("[RCA_RUNS] could not propose action items for {org_id}/{run_id}: {error}");
+        }
+        super::incidents::housekeeping::enqueue_similarity(org_id, incident_id).await;
     }
     if let (Some(incident_id), Some(event)) = (incident_id, applied.event)
         && !matches!(

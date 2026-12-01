@@ -266,6 +266,12 @@ impl SchedulerJobPuller {
             .unwrap_or_else(|| "all".to_string());
 
         loop {
+            if self.module == Some(TriggerModule::IncidentHousekeeping)
+                && !incidents_v2::incidents_v2_enabled()
+            {
+                interval.tick().await;
+                continue;
+            }
             let cfg = config::get_config();
             // Check how many workers are available
             let trace_id = config::ider::generate_trace_id();
@@ -616,6 +622,42 @@ impl Scheduler {
         log::info!("[SCHEDULER] Shutdown complete");
         Ok(())
     }
+
+    #[cfg(feature = "enterprise")]
+    pub(super) async fn watch_housekeeping(&self) {
+        let mut has_lane = self
+            .lanes
+            .iter()
+            .any(|lane| lane.job_puller.module == Some(TriggerModule::IncidentHousekeeping));
+        let mut seeded = false;
+        let mut interval =
+            time::interval(time::Duration::from_secs(self.config.poll_interval_secs));
+        loop {
+            interval.tick().await;
+            if !incidents_v2::incidents_v2_enabled() {
+                seeded = false;
+                continue;
+            }
+            if !seeded {
+                match crate::alerts::incidents::housekeeping::seed_backfills().await {
+                    Ok(()) => seeded = true,
+                    Err(error) => log::warn!(
+                        "[INCIDENT HOUSEKEEPING] Could not seed fingerprint backfills: {error:#}"
+                    ),
+                }
+            }
+            if !has_lane {
+                let config = self.config.clone();
+                tokio::spawn(async move {
+                    let lane = incident_housekeeping_module_config(&config);
+                    if let Err(error) = Self::new_with_modules(config, vec![lane]).run().await {
+                        log::error!("[INCIDENT HOUSEKEEPING] Scheduler lane failed: {error:#}");
+                    }
+                });
+                has_lane = true;
+            }
+        }
+    }
 }
 
 /// The longest a puller keeps a claim alive; a calibration pass bounds itself and may need longer.
@@ -647,7 +689,8 @@ fn keep_alive_lifetime_secs(
         | TriggerModule::CompositeAlert
         | TriggerModule::OncallEscalation
         | TriggerModule::FleetRollout
-        | TriggerModule::OncallSlackSync => std::cmp::max(alert_timeout, report_timeout) * 3,
+        | TriggerModule::OncallSlackSync
+        | TriggerModule::IncidentHousekeeping => std::cmp::max(alert_timeout, report_timeout) * 3,
     }
 }
 
@@ -750,6 +793,7 @@ fn resolve_module_configs(
     }
     if incidents_v2::incidents_v2_enabled() {
         configs.push(incident_recovery_module_config(base));
+        configs.push(incident_housekeeping_module_config(base));
     }
     configs
 }
@@ -771,6 +815,7 @@ fn always_on_module_configs(
     }
     if incidents_v2::incidents_v2_enabled() {
         lanes.push(incident_recovery_module_config(base));
+        lanes.push(incident_housekeeping_module_config(base));
     }
     lanes
 }
@@ -810,6 +855,15 @@ fn incident_recovery_module_config(base: &SchedulerConfig) -> ModuleSchedulerCon
         module: TriggerModule::IncidentRecovery,
         concurrency: base.alert_schedule_concurrency,
         poll_interval_secs,
+        lease_timeout_secs: None,
+    }
+}
+
+fn incident_housekeeping_module_config(base: &SchedulerConfig) -> ModuleSchedulerConfig {
+    ModuleSchedulerConfig {
+        module: TriggerModule::IncidentHousekeeping,
+        concurrency: base.alert_schedule_concurrency,
+        poll_interval_secs: base.poll_interval_secs,
         lease_timeout_secs: None,
     }
 }
@@ -1117,10 +1171,14 @@ mod tests {
             TriggerModule::OncallSlackSync,
             TriggerModule::AutoObserve,
             TriggerModule::IncidentRecovery,
+            TriggerModule::IncidentHousekeeping,
         ];
         all.retain(|m| *m != TriggerModule::AutoObserve || autoobserve_lane_wanted());
         all.retain(|m| {
-            *m != TriggerModule::IncidentRecovery || incidents_v2::incidents_v2_enabled()
+            !matches!(
+                m,
+                TriggerModule::IncidentRecovery | TriggerModule::IncidentHousekeeping
+            ) || incidents_v2::incidents_v2_enabled()
         });
         assert_eq!(configs.len(), all.len());
         let modules: std::collections::HashSet<_> =
@@ -1443,6 +1501,7 @@ mod tests {
             }
             if incidents_v2::incidents_v2_enabled() {
                 expected.push(TriggerModule::IncidentRecovery);
+                expected.push(TriggerModule::IncidentHousekeeping);
             }
             assert_eq!(
                 modules, expected,
@@ -1521,7 +1580,7 @@ mod tests {
     #[cfg(not(feature = "enterprise"))]
     #[test]
     fn incident_recovery_lane_is_absent_while_v2_is_off() {
-        assert_incident_recovery_lanes(false);
+        assert_incident_lanes(TriggerModule::IncidentRecovery, false);
     }
 
     #[cfg(feature = "enterprise")]
@@ -1529,9 +1588,39 @@ mod tests {
     async fn incident_recovery_lane_follows_v2_switch() {
         use o2_enterprise::enterprise::common::config::{get_config, with_incidents_v2};
 
-        with_incidents_v2(false, async { assert_incident_recovery_lanes(false) }).await;
+        with_incidents_v2(false, async {
+            assert_incident_lanes(TriggerModule::IncidentRecovery, false);
+        })
+        .await;
         with_incidents_v2(true, async {
-            assert_incident_recovery_lanes(!get_config().super_cluster.enabled);
+            assert_incident_lanes(
+                TriggerModule::IncidentRecovery,
+                !get_config().super_cluster.enabled,
+            );
+        })
+        .await;
+    }
+
+    #[cfg(not(feature = "enterprise"))]
+    #[test]
+    fn s41_housekeeping_lane_v2_off() {
+        assert_incident_lanes(TriggerModule::IncidentHousekeeping, false);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn s41_housekeeping_lane_v2_off() {
+        use o2_enterprise::enterprise::common::config::{get_config, with_incidents_v2};
+
+        with_incidents_v2(false, async {
+            assert_incident_lanes(TriggerModule::IncidentHousekeeping, false);
+        })
+        .await;
+        with_incidents_v2(true, async {
+            assert_incident_lanes(
+                TriggerModule::IncidentHousekeeping,
+                !get_config().super_cluster.enabled,
+            );
         })
         .await;
     }
@@ -1549,13 +1638,13 @@ mod tests {
         }
     }
 
-    fn assert_incident_recovery_lanes(enabled: bool) {
+    fn assert_incident_lanes(module: TriggerModule, enabled: bool) {
         let cfg = config::Config::default();
         let base = make_config();
         let count = |lanes: Vec<ModuleSchedulerConfig>| {
             lanes
                 .into_iter()
-                .filter(|lane| lane.module == TriggerModule::IncidentRecovery)
+                .filter(|lane| lane.module == module)
                 .count()
         };
         assert_eq!(

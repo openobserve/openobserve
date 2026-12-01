@@ -16,13 +16,13 @@
 use std::collections::HashSet;
 
 use config::{
-    meta::alerts::incidents::{IncidentLink, LinkState},
+    meta::alerts::incidents::{IncidentLink, LinkKind, LinkState},
     utils::time::now_micros,
 };
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, QueryTrait, Select,
-    sea_query::{Expr, OnConflict},
+    sea_query::{Alias, Expr, OnConflict},
 };
 
 use super::entity::{
@@ -87,6 +87,112 @@ pub async fn list_for<C: ConnectionTrait>(
         .into_iter()
         .map(decode)
         .collect()
+}
+
+pub async fn list_similarity_for<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    incident: &str,
+) -> Result<Vec<IncidentLink>, DbErr> {
+    Entity::find()
+        .filter(Column::OrgId.eq(org))
+        .filter(Column::IncidentId.eq(incident))
+        .filter(Column::Kind.is_in([LinkKind::Similar.as_str(), LinkKind::Recurrence.as_str()]))
+        .filter(Column::State.ne(LinkState::Dismissed.as_str()))
+        .filter(Column::DeletedAt.is_null())
+        .order_by_desc(Column::Score)
+        .order_by_asc(Column::RelatedIncidentId)
+        .all(conn)
+        .await?
+        .into_iter()
+        .map(decode)
+        .collect()
+}
+
+pub async fn similarity_sources_for<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    target: &str,
+) -> Result<Vec<String>, DbErr> {
+    Entity::find()
+        .filter(Column::OrgId.eq(org))
+        .filter(Column::RelatedIncidentId.eq(target))
+        .filter(Column::Kind.is_in([LinkKind::Similar.as_str(), LinkKind::Recurrence.as_str()]))
+        .filter(Column::DeletedAt.is_null())
+        .select_only()
+        .column(Column::IncidentId)
+        .distinct()
+        .order_by_asc(Column::IncidentId)
+        .into_tuple::<String>()
+        .all(conn)
+        .await
+}
+
+pub async fn decided_similarity_for(
+    txn: &DatabaseTransaction,
+    org: &str,
+    incident: &str,
+) -> Result<Vec<Model>, DbErr> {
+    Entity::find()
+        .filter(Column::OrgId.eq(org))
+        .filter(Column::IncidentId.eq(incident))
+        .filter(Column::Kind.is_in([LinkKind::Similar.as_str(), LinkKind::Recurrence.as_str()]))
+        .filter(Column::State.is_in([LinkState::Confirmed.as_str(), LinkState::Dismissed.as_str()]))
+        .filter(Column::DeletedAt.is_null())
+        .all(txn)
+        .await
+}
+
+pub async fn update_similarity_score_in(
+    txn: &DatabaseTransaction,
+    row: Model,
+) -> Result<(), DbErr> {
+    Entity::update_many()
+        .filter(Column::Id.eq(row.id))
+        .filter(Column::DeletedAt.is_null())
+        .col_expr(Column::Score, Expr::value(row.score))
+        .col_expr(Column::Reasons, Expr::value(row.reasons))
+        .col_expr(Column::UpdatedAt, Expr::value(row.updated_at))
+        .exec(txn)
+        .await?;
+    Ok(())
+}
+
+pub async fn refresh_similarity_in(
+    txn: &DatabaseTransaction,
+    org: &str,
+    incident: &str,
+    rows: Vec<Model>,
+    now: i64,
+) -> Result<(), DbErr> {
+    for kind in [LinkKind::Similar, LinkKind::Recurrence] {
+        let keep = rows
+            .iter()
+            .filter(|row| row.kind == kind.as_str())
+            .map(|row| row.related_incident_id.as_str())
+            .collect::<Vec<_>>();
+        let mut stale = Entity::update_many()
+            .filter(Column::OrgId.eq(org))
+            .filter(Column::IncidentId.eq(incident))
+            .filter(Column::Kind.eq(kind.as_str()))
+            .filter(Column::State.eq(LinkState::Suggested.as_str()))
+            .filter(Column::DeletedAt.is_null());
+        if !keep.is_empty() {
+            stale = stale.filter(Column::RelatedIncidentId.is_not_in(keep));
+        }
+        stale
+            .col_expr(Column::DeletedAt, Expr::value(now))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .exec(txn)
+            .await?;
+    }
+    if !rows.is_empty() {
+        Entity::insert_many(rows.into_iter().map(ActiveModel::from))
+            .on_conflict(similarity_conflict())
+            .exec_without_returning(txn)
+            .await?;
+    }
+    Ok(())
 }
 
 pub async fn get_for<C: ConnectionTrait>(
@@ -167,7 +273,7 @@ pub async fn lock_duplicate_incidents(
     // Matching lock order prevents deadlocks with link edits and case reclassification.
     open_ops_incidents(&incident.org_id)
         .filter(Col::Id.eq(&incident.id).or(Col::Id.in_subquery(candidates)))
-        .order_by_asc(Col::Id)
+        .order_by_asc(super::alert_incidents::incident_id_byte_order(txn))
         .lock_shared()
         .all(txn)
         .await
@@ -228,6 +334,26 @@ fn live_links(org: &str, incident: &str) -> Select<Entity> {
 fn pair_conflict() -> OnConflict {
     OnConflict::columns([Column::IncidentId, Column::RelatedIncidentId, Column::Kind])
         .do_nothing()
+        .to_owned()
+}
+
+fn similarity_conflict() -> OnConflict {
+    let stored = |column| Expr::col((Entity, column));
+    let incoming = |column| Expr::col((Alias::new("excluded"), column));
+    OnConflict::columns([Column::IncidentId, Column::RelatedIncidentId, Column::Kind])
+        .update_columns([
+            Column::Score,
+            Column::Reasons,
+            Column::UpdatedAt,
+            Column::DeletedAt,
+        ])
+        .action_and_where(
+            stored(Column::DeletedAt)
+                .is_not_null()
+                .or(stored(Column::Score).is_null())
+                .or(stored(Column::Score).ne(incoming(Column::Score)))
+                .or(stored(Column::Reasons).ne(incoming(Column::Reasons))),
+        )
         .to_owned()
 }
 

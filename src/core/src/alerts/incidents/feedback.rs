@@ -434,7 +434,7 @@ fn feedback_score(run: &Run, request: &FeedbackRequest, actor: &str) -> LlmScore
 }
 
 async fn confirm_in(
-    db: &DatabaseConnection,
+    db: &impl TransactionTrait,
     org: &str,
     incident: &str,
     actor: FeedbackActor<'_>,
@@ -473,6 +473,7 @@ async fn confirm_in(
         },
     )
     .await?;
+    super::housekeeping::enqueue_for_cause_review_in(&txn, &row).await?;
     txn.commit().await?;
     Ok(ConfirmedCause {
         incident: row,

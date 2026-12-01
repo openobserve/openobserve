@@ -27,10 +27,11 @@ use config::{
         alerts::{
             alert::Alert,
             change_events::CHANGE_EVENTS_SOURCE_TYPE,
-            incidents::{IncidentEvent, IncidentEventType},
+            incidents::{IncidentEvent, IncidentEventType, LinkKind, LinkState},
             rca_runs::{RunMode, RunSubjectType, RunTrigger},
         },
         folder::Folder,
+        oncall::ResolutionCause,
         stream::StreamType,
     },
     utils::time::now_micros,
@@ -41,11 +42,11 @@ use infra::{
         alert_incidents,
         entity::{
             alert_incidents::Model as Incident, incident_contexts::Model as Context,
-            service_version_deploys,
+            incident_links::Model as SimilarityLink, service_version_deploys,
         },
         incident_contexts, incident_events,
         incident_integrations::{self, IncidentIntegrationRecord},
-        rca_fence,
+        incident_links, rca_fence,
         rca_runs::{self, NewRun, RunUpdate, StartGuards, StartResult},
     },
 };
@@ -551,8 +552,15 @@ async fn change_before_response(
     request: impl Future<Output = Response>,
     change: impl Future<Output = ()>,
 ) -> Response {
+    change_at("incident_brief.before_response", request, change).await
+}
+
+async fn change_at(
+    point: &'static str,
+    request: impl Future<Output = Response>,
+    change: impl Future<Output = ()>,
+) -> Response {
     let barriers = infra::race::Barriers::new();
-    let point = "incident_brief.before_response";
     barriers.arm(point, 2);
     let change = async {
         tokio::time::timeout(Duration::from_secs(10), async {
@@ -1095,4 +1103,320 @@ async fn gaps_b2_change_creator_is_omitted_with_v2_off() {
     .await;
     let wire = serde_json::to_value(&rows[0]).unwrap();
     assert!(wire.get("integration_created_by").is_none());
+}
+
+async fn similarity_target(anchor: &Incident, kind: LinkKind, state: LinkState) -> Incident {
+    let other = alert_incidents::create(
+        &anchor.org_id,
+        "P2",
+        json!({}),
+        "AlertId",
+        anchor.first_alert_at - 120_000_000,
+        Some("Past checkout errors".into()),
+    )
+    .await
+    .unwrap();
+    incident_links::insert_suggested_in(
+        infra::db::get_orm_client_rw().await,
+        vec![SimilarityLink {
+            id: config::ider::generate(),
+            org_id: anchor.org_id.clone(),
+            incident_id: anchor.id.clone(),
+            related_incident_id: other.id.clone(),
+            kind: kind.as_str().into(),
+            score: Some(0.8),
+            reasons: r#"["same_fingerprint","services:1/1"]"#.into(),
+            merge_record: None,
+            source: "auto".into(),
+            state: state.as_str().into(),
+            created_by: "system".into(),
+            created_at: anchor.first_alert_at,
+            updated_at: anchor.first_alert_at,
+            deleted_at: None,
+        }],
+    )
+    .await
+    .unwrap();
+    other
+}
+
+async fn add_similarity_event(incident: &Incident, timestamp: i64, event_type: IncidentEventType) {
+    incident_events::append(
+        &incident.org_id,
+        &incident.id,
+        IncidentEvent {
+            timestamp,
+            seq: 0,
+            event_type,
+        },
+    )
+    .await
+    .unwrap();
+}
+
+fn fix_event(attempt: &str, summary: &str) -> IncidentEventType {
+    IncidentEventType::FixApplied {
+        transition_id: None,
+        attempt_id: attempt.into(),
+        summary: summary.into(),
+        kind: "rollback".into(),
+        option_key: Some("deploy:restore".into()),
+        command: None,
+        source_ref: None,
+        observed_ref: None,
+        watch_refused: None,
+        actor: "responder@example.test".into(),
+    }
+}
+
+#[tokio::test]
+async fn s41_brief_guard_case_filters_cached_similar() {
+    if config::get_config().common.meta_store != "postgres" {
+        return;
+    }
+    let anchor = incident(json!({})).await;
+    let viewer = format!("s41-reader@{}.example", anchor.org_id);
+    security::tests::grant(&viewer, &[]);
+    let case = similarity_target(&anchor, LinkKind::Similar, LinkState::Suggested).await;
+    let visible = similarity_target(&anchor, LinkKind::Similar, LinkState::Suggested).await;
+    let archived = similarity_target(&anchor, LinkKind::Similar, LinkState::Confirmed).await;
+    let merged = similarity_target(&anchor, LinkKind::Recurrence, LinkState::Suggested).await;
+    similarity_target(&anchor, LinkKind::Similar, LinkState::Dismissed).await;
+    let conn = infra::db::get_orm_client_rw().await;
+    let mut archived = archived.into_active_model();
+    archived.archived_at = Set(Some(now_micros()));
+    archived.update(conn).await.unwrap();
+    let mut merged = merged.into_active_model();
+    merged.merged_into_id = Set(Some(visible.id.clone()));
+    merged.update(conn).await.unwrap();
+
+    with_incidents_v2(true, async {
+        let first = request(&anchor, &viewer, false, HeaderMap::new()).await;
+        let etag = first.headers()[header::ETAG].clone();
+        let first = body(first).await;
+        assert_eq!(first["similar"].as_array().unwrap().len(), 2);
+        alert_incidents::mark_security_case(&anchor.org_id, &case.id)
+            .await
+            .unwrap();
+        assert!(
+            security::guard_case(&anchor.org_id, &viewer, "GET", &case.id)
+                .await
+                .is_err()
+        );
+
+        let mut headers = HeaderMap::new();
+        headers.insert(header::IF_NONE_MATCH, etag);
+        let second = body(request(&anchor, &viewer, false, headers).await).await;
+        assert_eq!(first["computed_at"], second["computed_at"]);
+        assert_eq!(second["similar"].as_array().unwrap().len(), 1);
+        assert_eq!(second["similar"][0]["incident_id"], visible.id);
+
+        security::tests::grant(&viewer, &["GET"]);
+        let privileged = body(request(&anchor, &viewer, false, HeaderMap::new()).await).await;
+        assert_eq!(privileged["similar"].as_array().unwrap().len(), 1);
+        assert_eq!(privileged["similar"][0]["incident_id"], visible.id);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn s41_brief_drops_targets_changed_during_finish_read() {
+    if config::get_config().common.meta_store != "postgres" {
+        return;
+    }
+    let anchor = incident(json!({})).await;
+    let agent = format!("o2-sre-agent.org-{}@openobserve.internal", anchor.org_id);
+    security::tests::grant(&agent, &["GET"]);
+    let (_, mut headers) = bound_run(&anchor, &agent).await;
+    let case = similarity_target(&anchor, LinkKind::Similar, LinkState::Suggested).await;
+    let archived = similarity_target(&anchor, LinkKind::Similar, LinkState::Suggested).await;
+    let merged = similarity_target(&anchor, LinkKind::Similar, LinkState::Suggested).await;
+    let visible = similarity_target(&anchor, LinkKind::Similar, LinkState::Suggested).await;
+    add_similarity_event(
+        &case,
+        now_micros(),
+        fix_event("first", "Restart the worker"),
+    )
+    .await;
+
+    with_incidents_v2(true, async {
+        let first = request(&anchor, &agent, false, headers.clone()).await;
+        let etag = first.headers()[header::ETAG].clone();
+        headers.insert(header::IF_NONE_MATCH, etag.clone());
+        let first = body(first).await;
+        assert_eq!(first["similar"].as_array().unwrap().len(), 4);
+        assert!(first["similar"].as_array().unwrap().iter().any(|row| {
+            row["incident_id"] == case.id && row["past_fix"]["summary"] == "Restart the worker"
+        }));
+
+        let changed = change_at(
+            "incident_brief.before_enrichment_recheck",
+            request(&anchor, &agent, false, headers),
+            async {
+                alert_incidents::mark_security_case(&anchor.org_id, &case.id)
+                    .await
+                    .unwrap();
+                let conn = infra::db::get_orm_client_rw().await;
+                let mut archived = archived.into_active_model();
+                archived.archived_at = Set(Some(now_micros()));
+                archived.update(conn).await.unwrap();
+                let mut merged = merged.into_active_model();
+                merged.merged_into_id = Set(Some(visible.id.clone()));
+                merged.update(conn).await.unwrap();
+            },
+        )
+        .await;
+        assert_ne!(changed.headers()[header::ETAG], etag);
+        let changed = body(changed).await;
+        assert_eq!(changed["computed_at"], first["computed_at"]);
+        assert_eq!(changed["similar"].as_array().unwrap().len(), 1);
+        assert_eq!(changed["similar"][0]["incident_id"], visible.id);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn s41_brief_refuses_source_reclassified_after_access_check() {
+    if config::get_config().common.meta_store != "postgres" {
+        return;
+    }
+    with_incidents_v2(true, async {
+        for has_similar in [true, false] {
+            let anchor = incident(json!({})).await;
+            let viewer = format!("s41-reader@{}.example", anchor.org_id);
+            security::tests::grant(&viewer, &[]);
+            if has_similar {
+                similarity_target(&anchor, LinkKind::Similar, LinkState::Suggested).await;
+            }
+            let mut headers = HeaderMap::new();
+            let cached = request(&anchor, &viewer, false, headers.clone()).await;
+            headers.insert(
+                header::IF_NONE_MATCH,
+                cached.headers()[header::ETAG].clone(),
+            );
+            assert_eq!(
+                body(cached).await["similar"].as_array().unwrap().len(),
+                if has_similar { 1 } else { 0 }
+            );
+            let response = change_at(
+                "incident_brief.before_enrichment_recheck",
+                request(&anchor, &viewer, false, headers),
+                async {
+                    alert_incidents::mark_security_case(&anchor.org_id, &anchor.id)
+                        .await
+                        .unwrap();
+                },
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn s41_brief_includes_reviewed_cause_and_latest_verified_fix() {
+    if config::get_config().common.meta_store != "postgres" {
+        return;
+    }
+    let anchor = incident(json!({})).await;
+    let viewer = format!("s41-reader@{}.example", anchor.org_id);
+    security::tests::grant(&viewer, &[]);
+    let other = similarity_target(&anchor, LinkKind::Recurrence, LinkState::Suggested).await;
+    let unverified = similarity_target(&anchor, LinkKind::Similar, LinkState::Suggested).await;
+    let conn = infra::db::get_orm_client_rw().await;
+    let mut active = other.clone().into_active_model();
+    let reviewed_at = anchor.first_alert_at - 10;
+    active.resolution_cause = Set(Some("config_change_or_deploy".into()));
+    active.resolution_note = Set(Some("Unreviewed note".into()));
+    active.cause_reviewed_at = Set(Some(reviewed_at));
+    active.status = Set("resolved".into());
+    active.resolved_at = Set(Some(reviewed_at));
+    active.update(conn).await.unwrap();
+    for (timestamp, event) in [
+        (reviewed_at - 5, fix_event("first", "Restore the old image")),
+        (
+            reviewed_at - 4,
+            IncidentEventType::RecoveryVerified {
+                transition_id: config::ider::generate(),
+            },
+        ),
+        (reviewed_at - 3, fix_event("second", "Reduce the load")),
+        (
+            reviewed_at,
+            IncidentEventType::CauseReviewed {
+                cause_class: ResolutionCause::ConfigChangeOrDeploy,
+                cause_text: "A deploy changed the connection limit".into(),
+                actor: viewer.clone(),
+                transition_id: config::ider::generate(),
+            },
+        ),
+    ] {
+        add_similarity_event(&other, timestamp, event).await;
+    }
+    add_similarity_event(
+        &unverified,
+        reviewed_at - 1,
+        fix_event("third", "Increase the pool"),
+    )
+    .await;
+
+    let response =
+        with_incidents_v2(true, request(&anchor, &viewer, false, HeaderMap::new())).await;
+    let brief = body(response).await;
+    let similar = brief["similar"].as_array().unwrap();
+    let row = similar
+        .iter()
+        .find(|row| row["incident_id"] == other.id)
+        .unwrap();
+    assert_eq!(
+        *row,
+        json!({
+            "incident_id": other.id,
+            "title": "Past checkout errors",
+            "kind": "recurrence",
+            "score": 0.8,
+            "reasons": ["same_fingerprint", "services:1/1"],
+            "status": "resolved",
+            "first_alert_at": other.first_alert_at,
+            "resolved_at": reviewed_at,
+            "cause_class": "config_change_or_deploy",
+            "cause_text": "A deploy changed the connection limit",
+            "past_fix": {
+                "summary": "Restore the old image",
+                "kind": "rollback",
+                "option_key": "deploy:restore",
+                "verified": true,
+                "at": reviewed_at - 5
+            }
+        })
+    );
+    let row = similar
+        .iter()
+        .find(|row| row["incident_id"] == unverified.id)
+        .unwrap();
+    assert_eq!(row["past_fix"]["summary"], "Increase the pool");
+    assert_eq!(row["past_fix"]["verified"], false);
+    assert!(row.get("cause_class").is_none());
+    assert!(row.get("cause_text").is_none());
+}
+
+#[tokio::test]
+async fn s41_brief_v2_off() {
+    if config::get_config().common.meta_store != "postgres" {
+        return;
+    }
+    let anchor = incident(json!({})).await;
+    let viewer = format!("s41-reader@{}.example", anchor.org_id);
+    security::tests::grant(&viewer, &[]);
+    similarity_target(&anchor, LinkKind::Similar, LinkState::Suggested).await;
+
+    let on = with_incidents_v2(true, request(&anchor, &viewer, false, HeaderMap::new())).await;
+    let etag = on.headers()[header::ETAG].clone();
+    assert_eq!(body(on).await["similar"].as_array().unwrap().len(), 1);
+
+    let mut headers = HeaderMap::new();
+    headers.insert(header::IF_NONE_MATCH, etag);
+    let off = with_incidents_v2(false, request(&anchor, &viewer, false, headers)).await;
+    assert_eq!(body(off).await["similar"], json!([]));
 }

@@ -41,7 +41,7 @@ use config::meta::alerts::{
 };
 use futures::TryStreamExt;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
     DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
     QueryTrait, RelationTrait, Set, Statement, StreamTrait, TransactionTrait, TryIntoModel,
     sea_query::{Expr, Func, IntoCondition, JoinType, LockType, Order, Query, SimpleExpr},
@@ -912,7 +912,8 @@ async fn claim_opening_id(
     if insert_opening(txn, row.clone()).await? {
         return Ok(true);
     }
-    if get_locked(txn, org, id)
+    // The firing lock set already included this ID if it existed.
+    if get_with(txn, org, id)
         .await?
         .is_none_or(|incident| incident.archived_at.is_none())
     {
@@ -938,12 +939,15 @@ async fn insert_opening(
     Ok(inserted != 0)
 }
 
-async fn firing_holder_locked(
+async fn lock_firing_incidents(
     txn: &DatabaseTransaction,
     org_id: &str,
     alert_id: &str,
     fired_at: i64,
-) -> Result<Option<alert_incidents::Model>, errors::Error> {
+    destination: &str,
+) -> Result<Vec<String>, errors::Error> {
+    use alert_incidents::Column as Col;
+
     // An unplaced firing has no row to lock, even when retries choose different incident ids.
     lock_correlation(
         txn,
@@ -955,19 +959,18 @@ async fn firing_holder_locked(
         .from(alert_incident_alerts::Entity)
         .and_where(alert_incident_alerts::Column::AlertId.eq(alert_id))
         .to_owned();
-    // One order for every writer of this alert's firings, so two of them never deadlock.
-    let _: Vec<String> = alert_incidents::Entity::find()
+    // Lock the destination with the holders to avoid reversing the incident lock order.
+    alert_incidents::Entity::find()
         .select_only()
-        .column(alert_incidents::Column::Id)
-        .filter(alert_incidents::Column::OrgId.eq(org_id))
-        .filter(alert_incidents::Column::Id.in_subquery(holding))
-        .order_by_asc(alert_incidents::Column::Id)
+        .column(Col::Id)
+        .filter(Col::OrgId.eq(org_id))
+        .filter(Col::Id.in_subquery(holding).or(Col::Id.eq(destination)))
+        .order_by_asc(incident_id_byte_order(txn))
         .lock(LockType::Update)
         .into_tuple()
         .all(txn)
         .await
-        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
-    find_incident_with_firing_with(txn, org_id, alert_id, fired_at).await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
 
 /// Links a firing into an incident in `txn`; `true` when the alert had no firing there before.
@@ -1078,6 +1081,18 @@ pub async fn get_with<C: ConnectionTrait>(
         .one(client)
         .await
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
+}
+
+pub async fn get_many_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    ids: &[&str],
+) -> Result<Vec<alert_incidents::Model>, sea_orm::DbErr> {
+    alert_incidents::Entity::find()
+        .filter(alert_incidents::Column::OrgId.eq(org))
+        .filter(alert_incidents::Column::Id.is_in(ids.iter().copied()))
+        .all(conn)
+        .await
 }
 
 /// [get] on the primary, for a write that must not act on a lagging replica.
@@ -1195,6 +1210,158 @@ pub async fn get_locked(
         .lock(LockType::Update)
         .one(txn)
         .await
+}
+
+pub fn is_similarity_eligible(incident: &alert_incidents::Model) -> bool {
+    !incident.security_case && incident.merged_into_id.is_none() && incident.archived_at.is_none()
+}
+
+pub(super) fn incident_id_byte_order(conn: &impl ConnectionTrait) -> SimpleExpr {
+    // Rust compares incident IDs bytewise when locking them individually.
+    let sql = match conn.get_database_backend() {
+        DatabaseBackend::Postgres => r#"$1 COLLATE "C""#,
+        _ => "? COLLATE BINARY",
+    };
+    Expr::cust_with_expr(
+        sql,
+        Expr::col((alert_incidents::Entity, alert_incidents::Column::Id)),
+    )
+}
+
+pub async fn lock_similarity_incidents(
+    txn: &DatabaseTransaction,
+    org: &str,
+    ids: &[&str],
+) -> Result<Vec<alert_incidents::Model>, sea_orm::DbErr> {
+    use alert_incidents::Column as Col;
+
+    // Match the lock order of link editors and keep foreign-key checks compatible.
+    alert_incidents::Entity::find()
+        .filter(Col::OrgId.eq(org))
+        .filter(Col::Id.is_in(ids.iter().copied()))
+        .order_by_asc(incident_id_byte_order(txn))
+        .lock(LockType::NoKeyUpdate)
+        .all(txn)
+        .await
+}
+
+pub async fn similarity_candidates<C: ConnectionTrait>(
+    conn: &C,
+    source: &alert_incidents::Model,
+    since_us: i64,
+    limit: u64,
+) -> Result<Vec<alert_incidents::Model>, sea_orm::DbErr> {
+    use alert_incidents::Column as Col;
+
+    let earlier_created = Col::CreatedAt.lt(source.created_at).or(Col::CreatedAt
+        .eq(source.created_at)
+        .and(Expr::expr(incident_id_byte_order(conn)).lt(&source.id)));
+    let older = Col::FirstAlertAt
+        .lt(source.first_alert_at)
+        .or(Col::FirstAlertAt
+            .eq(source.first_alert_at)
+            .and(earlier_created));
+    let recent = ArchiveFilter::Exclude
+        .apply(alert_incidents::Entity::find())
+        .filter(Col::OrgId.eq(&source.org_id))
+        .filter(Col::Id.ne(&source.id))
+        .filter(Col::SecurityCase.eq(false))
+        .filter(Col::MergedIntoId.is_null())
+        .filter(Col::FirstAlertAt.between(since_us, source.first_alert_at))
+        .filter(older)
+        .order_by_desc(Col::FirstAlertAt)
+        .order_by_desc(Col::CreatedAt)
+        .order_by_desc(incident_id_byte_order(conn));
+    let mut candidates = Vec::new();
+    if let Some(fingerprint) = &source.group_fingerprint {
+        candidates = recent
+            .clone()
+            .filter(Col::GroupFingerprint.eq(fingerprint))
+            .limit(limit)
+            .all(conn)
+            .await?;
+    }
+    let remaining = limit - candidates.len() as u64;
+    if let Some(team) = &source.owner_team_id
+        && remaining > 0
+    {
+        let mut team_rows = recent.filter(Col::OwnerTeamId.eq(team));
+        if let Some(fingerprint) = &source.group_fingerprint {
+            team_rows = team_rows.filter(
+                Col::GroupFingerprint
+                    .ne(fingerprint)
+                    .or(Col::GroupFingerprint.is_null()),
+            );
+        }
+        candidates.extend(team_rows.limit(remaining).all(conn).await?);
+    }
+    Ok(candidates)
+}
+
+pub async fn similarity_alert_ids<C: ConnectionTrait>(
+    conn: &C,
+    ids: Vec<&str>,
+) -> Result<HashMap<String, HashSet<String>>, sea_orm::DbErr> {
+    use alert_incident_alerts::Column as Col;
+
+    let mut incident_alerts = HashMap::<_, HashSet<_>>::new();
+    let pairs = alert_incident_alerts::Entity::find()
+        .filter(Col::IncidentId.is_in(ids))
+        .select_only()
+        .columns([Col::IncidentId, Col::AlertId])
+        .distinct()
+        .into_tuple::<(String, String)>()
+        .all(conn)
+        .await?;
+    for (incident, alert) in pairs {
+        incident_alerts.entry(incident).or_default().insert(alert);
+    }
+    Ok(incident_alerts)
+}
+
+pub async fn fingerprint_backfill_page<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    since_us: i64,
+    after: Option<&str>,
+    limit: u64,
+) -> Result<Vec<(String, serde_json::Value)>, sea_orm::DbErr> {
+    use alert_incidents::Column as Col;
+
+    let mut page = alert_incidents::Entity::find()
+        .filter(Col::OrgId.eq(org))
+        .filter(Col::FirstAlertAt.gte(since_us))
+        .filter(Col::SecurityCase.eq(false))
+        .filter(Col::GroupFingerprint.is_null());
+    if let Some(after) = after {
+        page = page.filter(Col::Id.gt(after));
+    }
+    page.select_only()
+        .columns([Col::Id, Col::GroupValues])
+        .order_by_asc(Col::Id)
+        .limit(limit)
+        .into_tuple::<(String, serde_json::Value)>()
+        .all(conn)
+        .await
+}
+
+pub async fn set_missing_fingerprint<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    id: &str,
+    fingerprint: String,
+) -> Result<(), sea_orm::DbErr> {
+    use alert_incidents::Column as Col;
+
+    alert_incidents::Entity::update_many()
+        .filter(Col::OrgId.eq(org))
+        .filter(Col::Id.eq(id))
+        .filter(Col::SecurityCase.eq(false))
+        .filter(Col::GroupFingerprint.is_null())
+        .col_expr(Col::GroupFingerprint, Expr::value(fingerprint))
+        .exec(conn)
+        .await?;
+    Ok(())
 }
 
 pub async fn declare_service_candidates<C: ConnectionTrait>(
@@ -1426,11 +1593,13 @@ pub async fn create_with_first_alert_in(
         None,
     );
     row.alert_count = Set(1);
-    if id.is_some()
-        && let Some(holder) =
-            firing_holder_locked(txn, org_id, alert.alert_id, first_alert_at).await?
-    {
-        return Ok(Opening::Held(holder.id));
+    if let Some(id) = id {
+        lock_firing_incidents(txn, org_id, alert.alert_id, first_alert_at, id).await?;
+        if let Some(holder) =
+            find_incident_with_firing_with(txn, org_id, alert.alert_id, first_alert_at).await?
+        {
+            return Ok(Opening::Held(holder.id));
+        }
     }
     // The id is the claim: of two attempts at one firing, the second inserts nothing.
     if !claim_opening_id(txn, &mut row, id, org_id).await? {
@@ -1687,7 +1856,7 @@ pub async fn attach_case_event(
     Ok(())
 }
 
-/// Joins a finding's firing unless another write placed it first, under [firing_holder_locked].
+/// Joins a finding's firing unless another write placed it first.
 pub async fn add_firing_once(
     org_id: &str,
     incident_id: &str,
@@ -1714,10 +1883,18 @@ pub async fn add_firing_once_with(
 ) -> Result<Joining, errors::Error> {
     let db_err = |e: sea_orm::DbErr| Error::DbError(DbError::SeaORMError(e.to_string()));
     let txn = db.begin().await.map_err(db_err)?;
-    if let Some(holder) = firing_holder_locked(&txn, org_id, alert.alert_id, alert_fired_at).await?
+    let held =
+        lock_firing_incidents(&txn, org_id, alert.alert_id, alert_fired_at, incident_id).await?;
+    if let Some(holder) =
+        find_incident_with_firing_with(&txn, org_id, alert.alert_id, alert_fired_at).await?
     {
         txn.rollback().await.map_err(db_err)?;
         return Ok(Joining::Held(holder.id));
+    }
+    if !held.iter().any(|id| id == incident_id) {
+        return Err(Error::DbError(DbError::SeaORMError(
+            "Incident not found".to_string(),
+        )));
     }
     let new_alert_type = link_firing(&txn, incident_id, alert, alert_fired_at, None).await?;
     txn.commit().await.map_err(db_err)?;
@@ -4071,7 +4248,7 @@ async fn lock_case_endpoints<'a>(
     let rows = alert_incidents::Entity::find()
         .filter(alert_incidents::Column::OrgId.eq(org))
         .filter(alert_incidents::Column::Id.is_in(ids))
-        .order_by_asc(alert_incidents::Column::Id)
+        .order_by_asc(incident_id_byte_order(txn))
         .lock(LockType::Update)
         .all(txn)
         .await?;
@@ -8286,13 +8463,14 @@ mod tests {
                 panic!("{name}: the first open writes the incident");
             };
             let join = db.begin().await.unwrap();
-            let held = firing_holder_locked(&join, "demo-org", FIRST.alert_id, 200)
+            let locked = lock_firing_incidents(&join, "demo-org", FIRST.alert_id, 200, &x.id)
                 .await
                 .unwrap();
-            assert!(
-                held.is_none(),
-                "{name}: the join locked X and found no holder"
-            );
+            assert_eq!(locked, std::slice::from_ref(&x.id));
+            let held = find_incident_with_firing_with(&join, "demo-org", FIRST.alert_id, 200)
+                .await
+                .unwrap();
+            assert!(held.is_none(), "{name}");
             let other = second_connection(&path).await;
             let create =
                 tokio::spawn(async move { open_fixed(&other, "inc-y", &FIRST, 200).await });
@@ -8324,13 +8502,14 @@ mod tests {
                 panic!("{name}: the first open writes the incident");
             };
             let create = db.begin().await.unwrap();
-            let held = firing_holder_locked(&create, "demo-org", FIRST.alert_id, 200)
+            let locked = lock_firing_incidents(&create, "demo-org", FIRST.alert_id, 200, "inc-y")
                 .await
                 .unwrap();
-            assert!(
-                held.is_none(),
-                "{name}: the create locked X and found no holder"
-            );
+            assert_eq!(locked, std::slice::from_ref(&x.id));
+            let held = find_incident_with_firing_with(&create, "demo-org", FIRST.alert_id, 200)
+                .await
+                .unwrap();
+            assert!(held.is_none(), "{name}");
             let mut y = new_incident(
                 "demo-org",
                 "P2",
@@ -8368,6 +8547,39 @@ mod tests {
                 "{name}: X never gets it"
             );
             assert_eq!(onsets_in(&db, "inc-y").await, [200], "{name}");
+            drop_kind_schema(schema).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn s41_firing_and_similarity_lock_existing_destinations_in_byte_order() {
+        for (_, db, schema) in kind_backends().await {
+            if schema.is_none() {
+                continue;
+            }
+            let other = FirstAlert {
+                alert_id: "another-alert",
+                ..FIRST
+            };
+            open_fixed(&db, "a-holder", &FIRST, 100).await.unwrap();
+            open_fixed(&db, "Z-destination", &other, 100).await.unwrap();
+            let txn = db.begin().await.unwrap();
+            let locked =
+                lock_firing_incidents(&txn, "demo-org", FIRST.alert_id, 200, "Z-destination")
+                    .await
+                    .unwrap();
+            assert_eq!(locked, ["Z-destination", "a-holder"]);
+            txn.rollback().await.unwrap();
+
+            let txn = db.begin().await.unwrap();
+            let rows = lock_similarity_incidents(&txn, "demo-org", &["a-holder", "Z-destination"])
+                .await
+                .unwrap();
+            assert_eq!(
+                rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+                locked
+            );
+            txn.rollback().await.unwrap();
             drop_kind_schema(schema).await;
         }
     }

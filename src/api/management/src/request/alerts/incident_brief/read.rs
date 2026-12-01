@@ -35,9 +35,10 @@ use config::{
             alert::Alert,
             change_events::CHANGE_EVENTS_STREAM,
             incidents::{
-                AlertKind, CorrelationReason, IncidentEventType, IncidentTopology, LinkKind,
-                LinkState, affected_services,
+                AlertKind, CorrelationReason, IncidentEventType, IncidentLink, IncidentTopology,
+                LinkKind, LinkState, affected_services,
             },
+            similarity::SimilarIncident,
             what_changed::WhatChanged,
         },
         stream::StreamType,
@@ -64,6 +65,7 @@ use svix_ksuid::Ksuid;
 use super::{
     Brief, BriefQuery, Grouping, ImpactScope, Owner, Responder, changes,
     impact::{self, ImpactPlan},
+    similar,
 };
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
@@ -93,8 +95,13 @@ type CacheSlot = Arc<tokio::sync::Mutex<Option<Arc<CacheEntry>>>>;
 
 struct CacheEntry {
     expires: Instant,
-    body: Arc<Brief>,
+    body: Arc<ComputedBrief>,
     sources: ChangeSources,
+}
+
+struct ComputedBrief {
+    body: Brief,
+    similar_links: Vec<IncidentLink>,
 }
 
 struct BriefPlan {
@@ -204,22 +211,26 @@ pub(super) async fn brief(
         creators_read: plan.impact.incidents_v2 && changes::may_read_creators(org, viewer).await,
         dependency_filter: plan.impact.dependency_filter.clone(),
     };
-    let body = cache_brief(plan, &access, viewer, seq, query)
-        .await
-        .map_err(MetaHttpResponse::internal_error)?;
+    let body = cache_brief(plan, &access, viewer, seq, query).await?;
     infra::race_point!("incident_brief.before_response");
     let related_active = related_active(org, id, viewer, headers, &access.caller).await?;
-    let strip_v2 = !incidents_v2_enabled();
-    let response = brief_response(&body, &related_active, headers, strip_v2)?;
-    let v2 = finish_read(&access, org, id, viewer, headers, response.status()).await?;
-    if strip_v2 || v2 {
+    let mut similar =
+        similar::incidents(org, id, viewer, &access.caller, &body.similar_links).await?;
+    let mut strip_v2 = !incidents_v2_enabled();
+    strip_v2 |= !finish_read(&access, org, id, viewer, headers).await?;
+    similar::retain_eligible(org, id, access.security_case, &mut similar).await?;
+    strip_v2 |= !incidents_v2_enabled();
+    let response = brief_response(&body.body, &related_active, &similar, headers, strip_v2)?;
+    if response.status() != StatusCode::OK || !access.caller.is_rca() {
         return Ok(response);
     }
-    let stripped = brief_response(&body, &related_active, headers, true)?;
-    if response.status() == StatusCode::NOT_MODIFIED && stripped.status() == StatusCode::OK {
-        finish_read(&access, org, id, viewer, headers, stripped.status()).await?;
+    record_source_history(&access.caller, org, id, headers).await?;
+    if !strip_v2 && incidents_v2_enabled() {
+        similar::record_history(org, viewer, &access.caller, headers, &mut similar).await?;
     }
-    Ok(stripped)
+    similar::retain_eligible(org, id, access.security_case, &mut similar).await?;
+    strip_v2 |= !incidents_v2_enabled();
+    brief_response(&body.body, &related_active, &similar, headers, strip_v2)
 }
 
 async fn finish_read(
@@ -228,7 +239,6 @@ async fn finish_read(
     id: &str,
     viewer: &str,
     headers: &HeaderMap,
-    status: StatusCode,
 ) -> Result<bool, Response> {
     let forbidden = || MetaHttpResponse::forbidden("The brief's access changed during the read");
     let caller = rca_scope::rca_caller(org, viewer, headers).await;
@@ -246,11 +256,21 @@ async fn finish_read(
     if incident.security_case != access.security_case || case_read != access.case_read {
         return Err(forbidden());
     }
-    let v2 = access.recheck_enrichments(org, viewer).await?;
-    if let RcaCaller::Bound { run_id, .. } = &caller
+    infra::race_point!("incident_brief.before_enrichment_recheck");
+    access.recheck_enrichments(org, viewer).await
+}
+
+async fn record_source_history(
+    caller: &RcaCaller,
+    org: &str,
+    id: &str,
+    headers: &HeaderMap,
+) -> Result<(), Response> {
+    if let RcaCaller::Bound { run_id, .. } = caller
         && caller.own_incident() != Some(id)
-        && status == StatusCode::OK
     {
+        let forbidden =
+            || MetaHttpResponse::forbidden("The brief's access changed during the read");
         let session = headers
             .get(rca_scope::ASSISTANT_SESSION_HEADER)
             .and_then(|value| value.to_str().ok())
@@ -262,7 +282,7 @@ async fn finish_read(
             return Err(forbidden());
         }
     }
-    Ok(v2 && incidents_v2_enabled())
+    Ok(())
 }
 
 async fn related_active(
@@ -303,13 +323,22 @@ async fn related_active(
 fn brief_response(
     brief: &Brief,
     related_active: &[String],
+    similar: &[SimilarIncident],
     request: &HeaderMap,
     strip_v2: bool,
 ) -> Result<Response, Response> {
     let related = json!(related_active);
     let version = if strip_v2 { "-v2-off" } else { "" };
+    let similar = if strip_v2 { &[][..] } else { similar };
+    let similar_body = json!(similar);
     // Link changes do not advance the incident event sequence behind the brief cache.
-    let etag = if related_active.is_empty() {
+    let etag = if !similar.is_empty() {
+        format!(
+            "\"{}{version}-{}\"",
+            brief.computed_at,
+            canonical_sha256(&json!([related, similar_body]))
+        )
+    } else if related_active.is_empty() {
         format!("\"{}{version}\"", brief.computed_at)
     } else {
         format!(
@@ -330,6 +359,7 @@ fn brief_response(
     } else {
         let mut body = serde_json::to_value(brief).map_err(MetaHttpResponse::internal_error)?;
         body["related_active"] = related;
+        body["similar"] = similar_body;
         if strip_v2 {
             strip_v2_fields(&mut body);
         }
@@ -493,7 +523,7 @@ async fn cached_brief(
     viewer: &str,
     seq: i64,
     impact_raw: &BTreeSet<String>,
-) -> Option<Arc<Brief>> {
+) -> Option<Arc<ComputedBrief>> {
     let candidates = {
         let cache = BRIEF_CACHE
             .lock()
@@ -531,7 +561,7 @@ async fn cache_brief(
     viewer: &str,
     seq: i64,
     query: BriefQuery,
-) -> anyhow::Result<Arc<Brief>> {
+) -> Result<Arc<ComputedBrief>, Response> {
     let impact_raw = resolve_impact_raw(&plan.impact, viewer).await;
     if !query.refresh
         && let Some(cached) = cached_brief(&plan, access, viewer, seq, &impact_raw).await
@@ -567,7 +597,34 @@ async fn cache_brief(
 
     let sources = changes.sources().clone();
     let planned_v2 = plan.impact.incidents_v2;
-    let body = Arc::new(compute(plan, changes, &raw_streams, access.creators_read).await?);
+    let similar_links = if planned_v2
+        && incidents_v2_enabled()
+        && alert_incidents::is_similarity_eligible(&plan.incident)
+    {
+        let links = incident_links::list_similarity_for(
+            get_orm_client_rw().await,
+            &plan.incident.org_id,
+            &plan.incident.id,
+        )
+        .await
+        .map_err(MetaHttpResponse::internal_error)?;
+        similar::select_links(
+            &plan.incident.org_id,
+            &plan.incident.id,
+            viewer,
+            &access.caller,
+            &links,
+        )
+        .await?
+    } else {
+        Vec::new()
+    };
+    let body = Arc::new(ComputedBrief {
+        body: compute(plan, changes, &raw_streams, access.creators_read)
+            .await
+            .map_err(MetaHttpResponse::internal_error)?,
+        similar_links,
+    });
     if planned_v2 == incidents_v2_enabled() {
         *entry = Some(Arc::new(CacheEntry {
             expires: Instant::now() + BRIEF_TTL,

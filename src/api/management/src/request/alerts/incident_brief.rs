@@ -19,6 +19,8 @@ mod changes;
 mod impact;
 #[cfg(feature = "enterprise")]
 mod read;
+#[cfg(feature = "enterprise")]
+mod similar;
 
 use axum::{
     extract::{Path, Query},
@@ -28,6 +30,7 @@ use axum::{
 use config::meta::{
     alerts::{
         incidents::CorrelationReason,
+        similarity::SimilarIncident,
         what_changed::{ChangeCoverage, ChangeRow},
     },
     oncall::ResponseState,
@@ -58,7 +61,7 @@ struct Brief {
     owner: Owner,
     responders: Vec<Responder>,
     declared_no_alert: bool,
-    similar: Vec<String>,
+    similar: Vec<SimilarIncident>,
     related_active: Vec<String>,
     grouping: Grouping,
     hidden: Vec<HiddenSection>,

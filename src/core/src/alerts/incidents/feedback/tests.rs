@@ -450,6 +450,59 @@ async fn feedback_org_cleanup_removes_only_that_org() {
 }
 
 #[tokio::test]
+async fn s41_cause_review_and_refresh_job_commit_or_roll_back_together() {
+    use config::meta::{alerts::housekeeping::HousekeepingKind, triggers::TriggerModule};
+    use infra::scheduler;
+    use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+    use crate::alerts::incidents::declare::tests::initialize_meta_store;
+
+    if std::env::var("ZO_META_STORE").as_deref() != Ok("postgres") || !initialize_meta_store().await
+    {
+        return;
+    }
+    with_incidents_v2(true, async {
+        let db = get_orm_client_rw().await;
+        let fixture = Fixture::new(db).await;
+        let RunKey { org, incident, .. } = fixture.key();
+        let key = HousekeepingKind::Similarity.key(incident);
+        let module = TriggerModule::IncidentHousekeeping;
+        let cause = CauseRequest {
+            cause_class: CapacityOrLoad,
+            cause_text: "Load increased".into(),
+        };
+
+        let txn = db.begin().await.unwrap();
+        confirm_in(&txn, org, incident, writer(ANA), &cause)
+            .await
+            .unwrap();
+        assert!(
+            scheduler::is_pending_with(&txn, org, module.clone(), &key)
+                .await
+                .unwrap()
+        );
+        txn.rollback().await.unwrap();
+        assert!(fixture.events().await.is_empty());
+        assert!(
+            !scheduler::is_pending_with(db, org, module.clone(), &key)
+                .await
+                .unwrap()
+        );
+
+        confirm_in(db, org, incident, writer(ANA), &cause)
+            .await
+            .unwrap();
+        assert_eq!(fixture.events().await.len(), 1);
+        assert!(
+            scheduler::is_pending_with(db, org, module, &key)
+                .await
+                .unwrap()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn cause_confirms_twice_then_resolve_with_a_different_cause() {
     for db in databases("cause_confirm_resolve").await {
         let fixture = Fixture::new(&db).await;
