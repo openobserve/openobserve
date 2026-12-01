@@ -15,14 +15,14 @@
 
 use config::meta::alerts::{
     incident_custom_fields::{FieldValue, FieldValueInput, IncidentTypeSummary, RequiredAt},
-    incidents::Incident,
+    incidents::{ActivityOrigin, Incident},
 };
 use infra::{
     db::{clock_micros, get_orm_client_rw},
     table::{
         alert_incidents::{self, ArchivedIncident, CaseFence},
         entity::alert_incidents::Model,
-        incident_field_values,
+        incident_activity, incident_field_values,
         incident_recovery_checks::ClosedIncident,
         incident_types,
     },
@@ -100,6 +100,42 @@ pub async fn set_values(
     after_edit(row, changed).await
 }
 
+pub(super) async fn set_workflow_type_in(
+    txn: &DatabaseTransaction,
+    row: &Model,
+    type_id: &str,
+    origin: &ActivityOrigin,
+    now: i64,
+) -> anyhow::Result<()> {
+    ensure_editable(row)?;
+    incident_activity::with_origin(
+        &row.org_id,
+        &row.id,
+        origin,
+        incident_types::set_in(txn, row, Some(type_id), &origin.actor_id, now),
+    )
+    .await?;
+    Ok(())
+}
+
+pub(super) async fn set_workflow_field_in(
+    txn: &DatabaseTransaction,
+    row: &Model,
+    field: FieldValueInput,
+    origin: &ActivityOrigin,
+    now: i64,
+) -> anyhow::Result<()> {
+    ensure_editable(row)?;
+    incident_activity::with_origin(
+        &row.org_id,
+        &row.id,
+        origin,
+        incident_field_values::set_in(txn, row, &[field], &origin.actor_id, now),
+    )
+    .await?;
+    Ok(())
+}
+
 async fn read_with(
     conn: &impl sea_orm::ConnectionTrait,
     org_id: &str,
@@ -131,12 +167,17 @@ async fn lock_for_edit(
     let row = alert_incidents::get_locked(txn, org_id, incident_id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("Incident not found"))?;
-    CaseFence::check_locked(&row)?;
-    ArchivedIncident::check(&row)?;
+    ensure_editable(&row)?;
+    Ok(row)
+}
+
+fn ensure_editable(row: &Model) -> anyhow::Result<()> {
+    CaseFence::check_locked(row)?;
+    ArchivedIncident::check(row)?;
     if row.merged_into_id.is_some() {
         return Err(infra::errors::Error::OtherError(ClosedIncident("merged away").into()).into());
     }
-    Ok(row)
+    Ok(())
 }
 
 async fn after_edit(row: Model, changed: bool) -> anyhow::Result<Incident> {

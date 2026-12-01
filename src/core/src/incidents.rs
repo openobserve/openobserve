@@ -596,6 +596,16 @@ async fn get_event_metadata(
             metadata.push(("context_id", context_id.into()));
             metadata.push(("kind", kind.as_str().into()));
         }
+        IncidentEventType::WorkflowRan {
+            workflow_id,
+            name,
+            results,
+        } => {
+            metadata.push(("event_type", "workflow_ran".into()));
+            metadata.push(("workflow_id", workflow_id.into()));
+            metadata.push(("name", name.into()));
+            metadata.push(("results", serde_json::json!(results)));
+        }
         IncidentEventType::ReviewStateChanged {
             review_id,
             from,

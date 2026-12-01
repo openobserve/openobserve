@@ -48,6 +48,7 @@ pub mod status_page;
 #[cfg(feature = "enterprise")]
 pub mod status_update;
 pub mod v2_fields;
+pub mod workflows;
 
 use std::{
     collections::HashMap,

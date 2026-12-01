@@ -20,7 +20,10 @@ use config::{
     meta::{
         alerts::{
             housekeeping::HousekeepingKind,
-            incidents::{ActivityKind, ActivitySnapshot, ActorKind, Consumer, affected_services},
+            incidents::{
+                ActivityKind, ActivityOrigin, ActivitySnapshot, ActorKind, Consumer,
+                affected_services,
+            },
             recovery::transitions::CheckState,
         },
         triggers::{Trigger, TriggerModule},
@@ -35,6 +38,10 @@ use sea_orm::{
 use super::{alert_incidents, entity, incident_field_values, incident_recovery_checks, users};
 use crate::{db::clock_micros, scheduler};
 
+tokio::task_local! {
+    static ORIGIN: ScopedOrigin;
+}
+
 #[cfg(test)]
 tokio::task_local! {
     static ENABLED: bool;
@@ -45,6 +52,12 @@ const LEASE_US: i64 = 60 * SECOND_US;
 const DUE_LIMIT: i64 = 200;
 static GATE: OnceLock<fn() -> bool> = OnceLock::new();
 static NUDGE: OnceLock<fn(&str, &str)> = OnceLock::new();
+
+struct ScopedOrigin {
+    org: String,
+    incident: String,
+    origin: ActivityOrigin,
+}
 
 pub struct Lease<'a> {
     pub org: &'a str,
@@ -73,7 +86,7 @@ pub fn install_nudge(nudge: fn(&str, &str)) {
     NUDGE.get_or_init(|| nudge);
 }
 
-pub(super) fn nudge_if_recorded(org: &str, incident: &str, recorded: bool) {
+pub fn nudge_if_recorded(org: &str, incident: &str, recorded: bool) {
     if recorded && let Some(nudge) = NUDGE.get() {
         nudge(org, incident);
     }
@@ -96,6 +109,24 @@ pub(super) async fn lock_incident(
         return Ok(None);
     }
     alert_incidents::get_locked(txn, org, incident).await
+}
+
+pub async fn with_origin<T>(
+    org: &str,
+    incident: &str,
+    origin: &ActivityOrigin,
+    future: impl std::future::Future<Output = T>,
+) -> T {
+    ORIGIN
+        .scope(
+            ScopedOrigin {
+                org: org.to_owned(),
+                incident: incident.to_owned(),
+                origin: origin.clone(),
+            },
+            future,
+        )
+        .await
 }
 
 pub async fn record_in(
@@ -125,6 +156,12 @@ pub(super) async fn record_locked_in(
 
     let org = incident.org_id.clone();
     let incident_id = incident.id.clone();
+    let origin = ORIGIN
+        .try_with(|scope| {
+            (scope.org == org && scope.incident == incident_id).then(|| scope.origin.clone())
+        })
+        .ok()
+        .flatten();
     if kind == ActivityKind::Opened
         && incident_activity::Entity::find()
             .filter(Column::OrgId.eq(&org))
@@ -141,9 +178,11 @@ pub(super) async fn record_locked_in(
     }
 
     let actor_id = match actor_id {
-        Some(email) if email.contains('@') => users::get_id_by_email_with(txn, &email)
-            .await
-            .map_err(|error| DbErr::Custom(error.to_string()))?,
+        Some(email) if origin.is_none() && email.contains('@') => {
+            users::get_id_by_email_with(txn, &email)
+                .await
+                .map_err(|error| DbErr::Custom(error.to_string()))?
+        }
         id => id,
     };
     // Recovery may change again before fanout consumes the activity.
@@ -162,8 +201,17 @@ pub(super) async fn record_locked_in(
     active.update(txn).await?;
 
     let id = ider::uuid();
+    let (actor_kind, actor_id, root_id, depth) = match origin {
+        Some(origin) => (
+            origin.actor_kind,
+            Some(origin.actor_id),
+            origin.root_id,
+            origin.depth,
+        ),
+        None => (actor_kind, actor_id, id.clone(), 0),
+    };
     incident_activity::ActiveModel {
-        id: Set(id.clone()),
+        id: Set(id),
         org_id: Set(org.clone()),
         incident_id: Set(incident_id.clone()),
         n: Set(n),
@@ -173,8 +221,8 @@ pub(super) async fn record_locked_in(
         actor_id: Set(actor_id),
         snapshot: Set(snapshot),
         detail: Set(detail),
-        root_id: Set(id),
-        depth: Set(0),
+        root_id: Set(root_id),
+        depth: Set(depth),
         created_at: Set(now),
     }
     .insert(txn)

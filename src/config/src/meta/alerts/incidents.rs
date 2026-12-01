@@ -24,9 +24,11 @@ use super::{
     incident_chat::{ChatProvider, ChatRoomView},
     incident_custom_fields::FieldValueInput,
     incident_fields::ResolutionDetails,
+    incident_workflows::ActionOutcome,
     rca_runs::SkipReason,
     rca_steering::SteerKind,
     recovery::{RecoveryCondition, transitions::Phase},
+    reviews::ReviewState,
 };
 use crate::meta::{
     oncall::{confidence::SignalClass, response::ResolutionCause},
@@ -1586,6 +1588,11 @@ pub enum IncidentEventType {
         transition_id: String,
     },
 
+    WorkflowRan {
+        workflow_id: String,
+        name: String,
+        results: Vec<ActionOutcome>,
+    },
     ReviewStateChanged {
         review_id: String,
         from: super::reviews::ReviewState,
@@ -1694,6 +1701,7 @@ impl IncidentEventType {
         "ResolutionRecorded",
         "RecoveryConditionChanged",
         "ReviewStateChanged",
+        "WorkflowRan",
         "ActionItemChanged",
         "FieldChanged",
         "TypeChanged",
@@ -1736,6 +1744,8 @@ pub enum ActivityKind {
     StatusPageResolved,
     FieldChanged,
     TypeChanged,
+    ReviewPublished,
+    WorkflowRan,
 }
 
 impl ActivityKind {
@@ -1762,6 +1772,8 @@ impl ActivityKind {
             Self::StatusPageResolved => "status_page_resolved",
             Self::FieldChanged => "field_changed",
             Self::TypeChanged => "type_changed",
+            Self::ReviewPublished => "review_published",
+            Self::WorkflowRan => "workflow_ran",
         }
     }
 
@@ -1848,6 +1860,14 @@ impl ActivityKind {
                     to.as_deref().unwrap_or("")
                 )),
             ),
+            E::ReviewStateChanged {
+                to: ReviewState::Published,
+                actor,
+                ..
+            } => (Self::ReviewPublished, Some(actor.as_str()), None),
+            E::WorkflowRan { workflow_id, .. } => {
+                (Self::WorkflowRan, None, Some(workflow_id.clone()))
+            }
             E::MissingFields { .. }
             | E::Alert { .. }
             | E::Archived { .. }
@@ -1927,6 +1947,25 @@ impl ActorKind {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ActivityOrigin {
+    pub actor_kind: ActorKind,
+    pub actor_id: String,
+    pub root_id: String,
+    pub depth: i16,
+}
+
+impl ActivityOrigin {
+    pub fn workflow(workflow_id: &str, root_id: &str, trigger_depth: i16) -> Self {
+        Self {
+            actor_kind: ActorKind::Workflow,
+            actor_id: format!("workflow:{workflow_id}"),
+            root_id: root_id.to_owned(),
+            depth: trigger_depth + 1,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ActivitySnapshot {
     pub severity: String,
@@ -1951,14 +1990,16 @@ pub enum Consumer {
     Grading,
     StatusPage,
     ChatSlack,
+    Workflows,
 }
 
 impl Consumer {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Stream,
         Self::Grading,
         Self::StatusPage,
         Self::ChatSlack,
+        Self::Workflows,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -1967,6 +2008,7 @@ impl Consumer {
             Self::Grading => "grading",
             Self::StatusPage => "status_page",
             Self::ChatSlack => "chat_slack",
+            Self::Workflows => "workflows",
         }
     }
 }
@@ -2864,6 +2906,29 @@ mod tests {
         assert!(serde_json::from_value::<DeclareRequest>(request).is_err());
     }
 
+    #[test]
+    fn only_publication_maps_to_review_published_activity() {
+        for to in [
+            ReviewState::Draft,
+            ReviewState::InReview,
+            ReviewState::Published,
+            ReviewState::Skipped,
+        ] {
+            let event = IncidentEventType::ReviewStateChanged {
+                review_id: "review".into(),
+                from: ReviewState::InReview,
+                to,
+                version: 1,
+                actor: "person".into(),
+            };
+            let kind = ActivityKind::of(&event).map(|(kind, ..)| kind);
+            assert_eq!(
+                kind,
+                (to == ReviewState::Published).then_some(ActivityKind::ReviewPublished)
+            );
+        }
+    }
+
     /// `KNOWN_TAGS` must list exactly the tags the enum actually serializes.
     ///
     /// Guards the hand-maintained list: a new variant whose tag is not added here would
@@ -3104,6 +3169,11 @@ mod tests {
                 transition_id: "transition".into(),
                 actor: "actor".into(),
                 details: ResolutionDetails::default(),
+            },
+            IncidentEventType::WorkflowRan {
+                workflow_id: "workflow".into(),
+                name: "Workflow".into(),
+                results: Vec::new(),
             },
             IncidentEventType::ReviewStateChanged {
                 review_id: "review".into(),

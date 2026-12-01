@@ -465,6 +465,10 @@ pub fn has_team_page_intent() -> bool {
     TEAM_PAGE_INTENT.try_with(|_| ()).is_ok()
 }
 
+pub fn is_automated_team_page(actor: &str) -> bool {
+    actor == "system" || actor.starts_with("workflow:")
+}
+
 /// Opens a record for one firing.
 ///
 /// The unique index on `(org_id, subject_type, subject_id)` makes this safe to
@@ -953,7 +957,15 @@ async fn open_declared_incident(
             .flatten();
         if let Some(transition) = transition
             && matches!(page, DeclaredPage::Owner)
-            && !may_open_team_page(&txn, &episode, team, &transition, existing.is_some()).await?
+            && !may_open_team_page(
+                &txn,
+                &episode,
+                team,
+                &transition,
+                existing.is_some(),
+                incident.as_ref().is_some_and(|row| row.security_case),
+            )
+            .await?
         {
             txn.commit().await?;
             return existing
@@ -995,6 +1007,7 @@ async fn may_open_team_page(
     team: &str,
     transition: &str,
     has_open_page: bool,
+    security_case: bool,
 ) -> Result<bool, errors::Error> {
     use config::meta::alerts::incidents::IncidentEventType;
     use oncall_responses::Column as Col;
@@ -1002,20 +1015,24 @@ async fn may_open_team_page(
     let org = &episode.org_id;
     let id = &episode.incident_id;
     let events = incident_events::get_with(txn, org, id).await?;
-    let Some(intent) = events
+    let Some((intent, actor)) = events
         .iter()
         .rev()
         .take_while(|event| !matches!(event.event_type, IncidentEventType::Reopened { .. }))
-        .find(|event| {
-            matches!(
-                &event.event_type,
-                IncidentEventType::TeamPaged { team_id, transition_id, .. }
-                    if team_id == team && transition_id == transition
-            )
+        .find_map(|event| match &event.event_type {
+            IncidentEventType::TeamPaged {
+                team_id,
+                actor,
+                transition_id,
+            } if team_id == team && transition_id == transition => Some((event, actor)),
+            _ => None,
         })
     else {
         return Err(Error::OtherError(DeclaredIncidentEpisodeChanged.into()));
     };
+    if security_case && is_automated_team_page(actor) {
+        return Err(Error::OtherError(TeamPageSettled.into()));
+    }
     let first =
         incident_events::claim_reopen_effect_in(txn, org, id, transition, ReopenEffect::TeamPage)
             .await?;

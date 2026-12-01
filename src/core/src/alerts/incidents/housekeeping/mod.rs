@@ -34,14 +34,16 @@ use config::{
 use infra::{
     db::get_orm_client_rw,
     scheduler,
-    table::{entity::alert_incidents, incident_activity, incident_chat_rooms},
+    table::{
+        entity::alert_incidents, incident_activity, incident_chat_rooms, incident_workflow_runs,
+    },
 };
 use sea_orm::{EntityTrait, QuerySelect};
 
 pub(crate) use self::similarity::{
     enqueue_for_cause_review_in, enqueue_similarity, seed_backfills,
 };
-use super::fanout;
+use super::{fanout, workflows};
 
 #[cfg(test)]
 tokio::task_local! {
@@ -87,6 +89,12 @@ pub(crate) async fn handle(trigger: &Trigger) -> anyhow::Result<()> {
                     )
                     .await
                 }
+                Err(error) => retry(trigger, &error).await,
+            };
+        }
+        HousekeepingKind::WorkflowRuns(org) if *org == trigger.org => {
+            return match workflows::executor::reclaim(org).await {
+                Ok(()) => finish(trigger, Some(now_micros() + FANOUT_INTERVAL_US)).await,
                 Err(error) => retry(trigger, &error).await,
             };
         }
@@ -144,6 +152,7 @@ pub(super) async fn seed_org(org: &str) -> anyhow::Result<()> {
         incident_activity::arm_sweep(db, org, now).await?;
         incident_activity::arm_grading_reconcile(db, org, now).await?;
         incident_chat_rooms::arm_archive(db, org, now).await?;
+        incident_workflow_runs::arm_reclaim(db, org, now).await?;
     }
     arm(org, HousekeepingKind::RecoveryResync(org.to_owned()), now).await?;
     arm(
@@ -220,7 +229,8 @@ async fn dispatch(
         | HousekeepingKind::FingerprintBackfill(_)
         | HousekeepingKind::Fanout(_)
         | HousekeepingKind::GradeReconcile(_)
-        | HousekeepingKind::ChatArchive(_) => Ok(None),
+        | HousekeepingKind::ChatArchive(_)
+        | HousekeepingKind::WorkflowRuns(_) => Ok(None),
     }
 }
 

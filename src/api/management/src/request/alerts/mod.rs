@@ -40,6 +40,7 @@ pub mod incident_reviews;
 pub mod incident_settings;
 pub mod incident_status_page;
 pub mod incident_status_update;
+pub mod incident_workflows;
 pub mod incidents;
 pub mod leases;
 pub mod mute;

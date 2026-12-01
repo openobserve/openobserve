@@ -113,6 +113,9 @@ impl ReviewWrite {
         }
         let review = review_from_row(&row)?;
         self.txn.commit().await?;
+        if self.before.state != row.state && row.state == ReviewState::Published.as_str() {
+            super::super::fanout::nudge(&row.org_id, &row.incident_id);
+        }
         approval_changed(&self.before, &row);
         Ok(review)
     }

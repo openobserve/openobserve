@@ -16,6 +16,7 @@
 #[cfg(feature = "enterprise")]
 use common::meta::incidents_v2::incidents_v2_enabled;
 use config::meta::{
+    alerts::incidents::{ActivityOrigin, ActivitySnapshot},
     status_pages::{Impact, NoticeAdminView, NoticeUpdateRequest},
     system_settings::{StatusPageMode, StatusPageSettings},
 };
@@ -30,13 +31,16 @@ use config::{
     },
     utils::time::now_micros,
 };
-use infra::table::entity::incident_status_posts::Model as Post;
+use infra::table::entity::{
+    incident_activity::Model as Activity, incident_status_posts::Model as Post,
+};
 #[cfg(feature = "enterprise")]
 use infra::{
     db::get_orm_client_rw,
     table::{
         alert_incidents,
         entity::alert_incidents::Model as Incident,
+        incident_activity,
         incident_status_posts::{self, ActivityPosition},
         status_pages as table, system_settings,
     },
@@ -44,6 +48,10 @@ use infra::{
 #[cfg(feature = "enterprise")]
 use o2_enterprise::enterprise::status_pages::notices;
 use serde::{Deserialize, Serialize};
+#[cfg(any(feature = "enterprise", test))]
+use sha2::{Digest, Sha256};
+#[cfg(any(feature = "enterprise", test))]
+use svix_ksuid::{Ksuid, KsuidLike};
 use utoipa::ToSchema;
 
 #[cfg(feature = "enterprise")]
@@ -222,6 +230,16 @@ pub async fn get_state(
     licensed_only().map_err(Error::from)
 }
 
+#[cfg(not(feature = "enterprise"))]
+pub(super) async fn publish_for_workflow(
+    _trigger: &Activity,
+    _snapshot: &ActivitySnapshot,
+    _idempotency_key: &str,
+    _origin: &ActivityOrigin,
+) -> Result<Option<String>, Error> {
+    Ok(None)
+}
+
 #[cfg(feature = "enterprise")]
 pub async fn load_settings(org: &str) -> Result<StatusPageSettings, Error> {
     require_v2()?;
@@ -287,6 +305,65 @@ pub async fn publish(
         post: post_view(post, Some(name)),
         notice,
     })
+}
+
+#[cfg(feature = "enterprise")]
+pub(super) async fn publish_for_workflow(
+    trigger: &Activity,
+    snapshot: &ActivitySnapshot,
+    idempotency_key: &str,
+    origin: &ActivityOrigin,
+) -> Result<Option<String>, Error> {
+    if snapshot.security_case || !notice_entitled() {
+        return Ok(None);
+    }
+    let org = &trigger.org_id;
+    let id = &trigger.incident_id;
+    ensure_writable(&checked_incident(org, id).await?)?;
+    let notice_id = workflow_notice_id(idempotency_key, trigger.occurred_at);
+    let db = get_orm_client_rw().await;
+    if incident_status_posts::get_by_notice(db, org, &notice_id)
+        .await?
+        .is_some()
+    {
+        return Ok(Some(notice_id));
+    }
+    let settings = load_settings(org).await?;
+    let severity: IncidentSeverity = snapshot.severity.parse().map_err(anyhow::Error::msg)?;
+    let Some(page) = settings.page_id.as_deref().filter(|_| {
+        settings.mode == StatusPageMode::Auto && settings.auto_severities.contains(&severity)
+    }) else {
+        return Ok(None);
+    };
+    let preview = preview_for(org, page, &settings, &snapshot.services, severity).await?;
+    if preview.components.is_empty() {
+        return Ok(None);
+    }
+    let mut post = new_post(
+        org,
+        id,
+        page,
+        "system",
+        StatusPageMode::Auto,
+        trigger.occurred_at,
+    );
+    post.notice_id.clone_from(&notice_id);
+    let activity = ActivityPosition {
+        id: &trigger.id,
+        n: trigger.n,
+    };
+    let (_, notice) = incident_activity::with_origin(
+        org,
+        id,
+        origin,
+        create(&post, preview.into_request(), Some(activity), None),
+    )
+    .await?;
+    let published = notice.is_some()
+        || incident_status_posts::get_by_notice(db, org, &notice_id)
+            .await?
+            .is_some();
+    Ok(published.then_some(notice_id))
 }
 
 #[cfg(feature = "enterprise")]
@@ -663,6 +740,12 @@ fn new_post(org: &str, id: &str, page: &str, actor: &str, mode: StatusPageMode, 
     }
 }
 
+#[cfg(any(feature = "enterprise", test))]
+fn workflow_notice_id(key: &str, occurred_at: i64) -> String {
+    let digest = Sha256::digest(key);
+    Ksuid::from_seconds(Some(occurred_at.div_euclid(1_000_000)), Some(&digest[..16])).to_string()
+}
+
 #[cfg(feature = "enterprise")]
 async fn create(
     post: &Post,
@@ -823,6 +906,15 @@ fn seam_error(error: anyhow::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workflow_notice_id_is_stable_and_distinct_per_action() {
+        let at = 1_799_539_200_000_000;
+        let first = workflow_notice_id("run:0", at);
+        assert_eq!(first, workflow_notice_id("run:0", at));
+        assert_ne!(first, workflow_notice_id("run:1", at));
+        assert_eq!(first.len(), 27);
+    }
 
     #[test]
     fn refuses_components_from_another_page_and_security_cases() {

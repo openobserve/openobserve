@@ -48,6 +48,7 @@ use tokio::time::{Instant, MissedTickBehavior, interval_at};
 pub(super) use self::chat::sweep_archive;
 #[cfg(feature = "enterprise")]
 use super::housekeeping::v2_enabled;
+use super::workflows;
 
 const RENEW_AFTER: Duration = Duration::from_secs(30);
 const BATCH_SIZE: u64 = 500;
@@ -180,13 +181,18 @@ async fn drive(org: &str, incident: &str, consumer: Consumer) -> anyhow::Result<
             break;
         };
         let now = clock_micros(db).await?;
-        if let Err(error) = result {
-            incident_activity::fail(db, &lease, now, error.retry_after_us, &error.message).await?;
-            break;
-        }
+        let run_ids = match result {
+            Ok(run_ids) => run_ids,
+            Err(error) => {
+                incident_activity::fail(db, &lease, now, error.retry_after_us, &error.message)
+                    .await?;
+                break;
+            }
+        };
         if !incident_activity::advance(db, &lease, last.n, now).await? {
             break;
         }
+        workflows::executor::nudge(run_ids);
     }
     Ok(())
 }
@@ -225,19 +231,29 @@ async fn deliver(
     db: &DatabaseConnection,
     lease: &Lease<'_>,
     rows: &[Model],
-) -> Result<(), DeliveryError> {
+) -> Result<Vec<String>, DeliveryError> {
     let result = match lease.consumer {
         Consumer::Stream => stream::send(lease.org, rows).await,
         Consumer::Grading => grading::deliver(db, lease.org, lease.incident, rows).await,
         Consumer::StatusPage => status_page::send(lease.org, rows).await,
         Consumer::ChatSlack => {
-            return chat::deliver(db, lease.org, ChatProvider::Slack, rows).await;
+            chat::deliver(db, lease.org, ChatProvider::Slack, rows).await?;
+            return Ok(Vec::new());
+        }
+        Consumer::Workflows => {
+            return workflows::consumer::enqueue(db, lease.org, rows)
+                .await
+                .map_err(delivery_error);
         }
     };
-    result.map_err(|error| DeliveryError {
+    result.map(|()| Vec::new()).map_err(delivery_error)
+}
+
+fn delivery_error(error: anyhow::Error) -> DeliveryError {
+    DeliveryError {
         message: error.to_string(),
         retry_after_us: None,
-    })
+    }
 }
 
 #[cfg(test)]

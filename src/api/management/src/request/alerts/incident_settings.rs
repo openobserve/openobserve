@@ -135,7 +135,7 @@ pub async fn put(
     }
 }
 
-async fn authorize(org: &str, caller: &str) -> Result<(), Response> {
+pub(super) async fn authorize(org: &str, caller: &str) -> Result<(), Response> {
     if !incidents_v2_enabled() {
         return Err(off_response());
     }
