@@ -106,12 +106,16 @@ export class StarterPacksPage {
     return () => { block = false; };
   }
 
-  /** Holds this page's first alert create until release(), so its run stays in progress; `reached` settles once it is held. */
+  /** Holds this page's first alert create until release(), so its run stays in progress; `reached` settles once it is held, or rejects after 60s. */
   async holdFirstAlertCreate() {
     let release;
     let reach;
     const released = new Promise((res) => { release = res; });
-    const reached = new Promise((res) => { reach = res; });
+    const reached = new Promise((res, rej) => {
+      reach = res;
+      setTimeout(() => rej(new Error('No alert create was sent within 60s, so the setup run never reached the held step')), 60_000);
+    });
+    reached.catch(() => {});
     let held = false;
     await this.page.route(ALERT_CREATE_URL, async (route) => {
       if (held || route.request().method() !== 'POST') return route.continue();
@@ -186,6 +190,11 @@ export class StarterPacksPage {
   /** The clickable card only; a pack this user may not set up renders an inert card with the same id. */
   aiPackCard(packId) {
     return this.aiHome.locator(`button[data-test="assistant-home-pack-${packId}"]`);
+  }
+
+  /** Either card for the pack, clickable or inert, for checks that it is not shown at all. */
+  aiPackAny(packId) {
+    return this.aiHome.locator(`[data-test="assistant-home-pack-${packId}"]`);
   }
 
   aiAskAdmin(packId) {
@@ -302,6 +311,11 @@ export class StarterPacksPage {
   /** The drawer status line, from the en-US locale, for a setup this user is running in another tab. */
   busyYouText() {
     return packStrings.busyYou;
+  }
+
+  /** The drawer status line, from the en-US locale, for a setup another user is running now. */
+  busyByText(who) {
+    return packStrings.busyBy.replace('{who}', who);
   }
 
   /** The drawer status line, from the en-US locale, for an unfinished setup another user started. */

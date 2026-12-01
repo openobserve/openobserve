@@ -75,7 +75,10 @@ test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] 
     await expect(packs.viewDashboardOpen).toBeVisible({ timeout: 60_000 });
     await expect(packs.viewGroupAlert).toBeVisible();
     await expect(packs.viewAlertRows.first()).toBeVisible();
-    for (const name of await packs.viewAlertNames()) expect(alertNames, `View Pack row ${name}`).toContain(name);
+    const shownNames = await packs.viewAlertNames();
+    expect(shownNames.length, 'View Pack alert row names').toBeGreaterThan(0);
+    expect(shownNames.length).toBe(await packs.viewAlertRows.count());
+    for (const name of shownNames) expect(alertNames, `View Pack row ${name}`).toContain(name);
     await expect(packs.undoOrRemove).toHaveCount(0);
     await packs.viewDashboardOpen.click();
     await expect(page).toHaveURL(new RegExp(`/dashboards/view\\?.*dashboard=${dash.id}`), { timeout: 30_000 });

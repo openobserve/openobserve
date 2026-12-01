@@ -42,6 +42,6 @@ test.describe('Starter Packs · AI Home', { tag: ['@enterprise', '@starterPacks'
 
     await packs.closePopup();
     await expect(packs.aiHome).toBeVisible();
-    await expect(card).toHaveCount(0, { timeout: 30_000 });
+    await expect(packs.aiPackAny('hosts')).toHaveCount(0, { timeout: 30_000 });
   });
 });

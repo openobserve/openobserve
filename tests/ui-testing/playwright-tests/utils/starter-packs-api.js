@@ -414,10 +414,22 @@ async function trackPackObjects(request, tracker, org) {
 
 const ALERT_LIBRARY = 'https://openobserve-datasources-bucket.s3.amazonaws.com/alerts/';
 
-async function getLibraryJson(request, file) {
-  const r = await request.get(`${ALERT_LIBRARY}${file}`);
-  if (!r.ok()) throw new Error(`alert library ${file}: ${r.status()}`);
-  return r.json();
+// The public bucket drops a connection now and then; a 4xx means the content moved, so only network errors and 5xx retry.
+async function getLibraryJson(request, file, tries = 3) {
+  let last;
+  for (let i = 1; i <= tries; i++) {
+    try {
+      const r = await request.get(`${ALERT_LIBRARY}${file}`);
+      if (r.ok()) return r.json();
+      if (r.status() < 500) throw Object.assign(new Error(`alert library ${file}: ${r.status()}`), { final: true });
+      last = new Error(`alert library ${file}: ${r.status()}`);
+    } catch (e) {
+      if (e.final) throw e;
+      last = e;
+    }
+    if (i < tries) await new Promise((res) => setTimeout(res, 2000 * i));
+  }
+  throw new Error(`alert library ${file} failed ${tries} times, last: ${last.message}`);
 }
 
 /** The library's alert documents for `libIds`, as the pack setup reads them. */

@@ -99,7 +99,7 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
       await admin.packs.submitBtn.click();
       await hold.reached;
       await editor.packs.submitBtn.click();
-      await expect(editor.packs.drawerSummary, 'the editor is told the admin is setting it up').toContainText(users.admin.email, { timeout: 30_000 });
+      await expect(editor.packs.drawerSummary, 'the editor is told the admin is setting it up').toHaveText(editor.packs.busyByText(users.admin.email), { timeout: 30_000 });
       await expect(editor.packs.runningBtn).toHaveCount(0);
       hold.release();
       expect(await admin.packs.waitForOutcome()).toBe('ready');
@@ -244,15 +244,15 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
       await expect(user.packs.homeAskAdminBanner).toBeVisible({ timeout: sp.catalogWait(refused, 90_000) });
       await user.packs.switchToAiTab();
       await expect(user.packs.aiOfferLoading).toHaveCount(0, { timeout: 60_000 });
-      await expect(user.packs.aiPackCard('kubernetes')).toHaveCount(0);
+      await expect(user.packs.aiPackAny('kubernetes')).toHaveCount(0);
       await expect(user.packs.aiReviewCards).toHaveCount(0);
     } finally {
       await user.context.close();
     }
   });
 
-  // o2-enterprise#3645: a Viewer may be offered Set up, but must be refused at once with nothing written.
-  test('On the AI Home tab, a Viewer is either asked to get an admin or refused at once on Set up, and nothing is written', async ({ browser, request }) => {
+  // o2-enterprise#3645: a Viewer is offered Set up, but must be refused at once with nothing written.
+  test('On the AI Home tab, a Viewer is offered Set up, is refused at once, and nothing is written', async ({ browser, request }) => {
     const recordsBefore = (await sp.packRecords(request, org, 'hosts')).length;
     const viewer = await sp.packSession(browser, users.viewer);
     const writes = viewer.packs.recordWrites();
@@ -261,15 +261,13 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
       sp.skipOrFail(test, !(await sp.waitForStreamStats(request, org, 'metrics', ['system_cpu_time'])), sp.NO_STREAM_STATS);
       await viewer.packs.gotoAiHome(org);
       const card = viewer.packs.aiPackCard('hosts');
-      const askAdmin = viewer.packs.aiAskAdmin('hosts');
-      await expect(card.or(askAdmin).first(), 'the Hosts offer is rendered').toBeVisible({ timeout: 60_000 });
-      if (await card.isVisible()) {
-        await card.click();
-        await expect(viewer.packs.submitBtn).toBeEnabled({ timeout: 90_000 });
-        await viewer.packs.submitBtn.click();
-        await expect(viewer.packs.accessNotice).toBeVisible({ timeout: 10_000 });
-        await expect(viewer.packs.runningBtn).toHaveCount(0);
-      }
+      await expect(card, 'the Viewer is offered the Hosts card').toBeVisible({ timeout: 60_000 });
+      await expect(viewer.packs.aiAskAdmin('hosts')).toHaveCount(0);
+      await card.click();
+      await expect(viewer.packs.submitBtn).toBeEnabled({ timeout: 90_000 });
+      await viewer.packs.submitBtn.click();
+      await expect(viewer.packs.accessNotice).toBeVisible({ timeout: 10_000 });
+      await expect(viewer.packs.runningBtn).toHaveCount(0);
       const claims = writes.filter((w) => w.method === 'POST' && /\/kv\/starter_pack\.hosts\./.test(w.url));
       expect(claims.filter((w) => w.status < 400), 'setup claims that succeeded for the Viewer').toEqual([]);
       expect(writes.filter((w) => !/\/kv\//.test(w.url)), 'objects the Viewer tried to create').toEqual([]);
