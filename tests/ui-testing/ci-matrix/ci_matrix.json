@@ -263,6 +263,7 @@
       "visualize.spec.js",
       "visualize-vrl.spec.js",
       "crossLinking.spec.js",
+      "crossLinking-org.spec.js",
       "crossLinkMultiStream.spec.js"
     ],
     "disabled": [],
