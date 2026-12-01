@@ -47,8 +47,11 @@ use crate::{
     errors::{DbError, Error},
     scheduler,
     table::{
-        entity::{alert_pair_verdicts, incident_links::Model as LinkRow},
-        incident_contexts, incident_events,
+        autoresolve_runs::{self, LifecycleStop},
+        entity::{
+            alert_pair_verdicts, autoresolve_runs::Model as Run, incident_links::Model as LinkRow,
+        },
+        incident_activity, incident_contexts, incident_events,
         incident_links::{self, MergeEpisode, MergeMoveState, PersistedMergeRecord},
         incident_membership, oncall_responses as responses,
     },
@@ -388,20 +391,32 @@ async fn merge_with<C: TransactionTrait>(
     mode: MergeMode<'_>,
     actor: &str,
 ) -> Result<Merged, MoveError> {
-    let txn = conn.begin().await?;
-    let merged = match mode {
+    match mode {
         MergeMode::Case { severity } => {
-            merge_cases_in(&txn, org, target, sources, severity, actor).await?
+            let txn = conn.begin().await?;
+            let merged = merge_cases_in(&txn, org, target, sources, severity, actor).await?;
+            txn.commit().await?;
+            Ok(merged)
         }
         MergeMode::Incident { confirm_cross_team } => {
             let [source] = sources else {
                 return Err(MoveError::Invalid("Merge one incident at a time"));
             };
-            merge_incident_in(&txn, org, source, target, confirm_cross_team, actor).await?
+            for _ in 0..2 {
+                let txn = conn.begin().await?;
+                if let Some(merged) =
+                    merge_incident_in(&txn, org, source, target, confirm_cross_team, actor).await?
+                {
+                    txn.commit().await?;
+                    return Ok(merged);
+                }
+                txn.rollback().await?;
+            }
+            Err(MoveError::Conflict(
+                "AutoResolve run changed during the move",
+            ))
         }
-    };
-    txn.commit().await?;
-    Ok(merged)
+    }
 }
 
 async fn merge_cases_in(
@@ -473,9 +488,27 @@ async fn merge_incident_in(
     target_id: &str,
     confirm_cross_team: bool,
     actor: &str,
-) -> Result<Merged, MoveError> {
+) -> Result<Option<Merged>, MoveError> {
     lock_move_transition(txn, org, source_id).await?;
+    let v2 = incident_activity::enabled();
+    // The source run must be locked before either incident to match hand-out and recording.
+    let locked_run = if v2 {
+        lock_merge_run(txn, org, source_id, target_id).await?
+    } else {
+        None
+    };
     let (source, target) = lock_merge_pair(txn, org, source_id, target_id).await?;
+    let live = if v2 {
+        autoresolve_runs::live_for_incident_with(txn, org, source_id).await?
+    } else {
+        None
+    };
+    if live
+        .as_ref()
+        .is_some_and(|live| locked_run.as_ref().is_none_or(|run| run.id != live.id))
+    {
+        return Ok(None);
+    }
     if source.owner_team_id != target.owner_team_id && !confirm_cross_team {
         return Err(MoveError::CrossTeam([
             source.owner_team_id,
@@ -486,6 +519,9 @@ async fn merge_incident_in(
     let mut survivor = merged_survivor(&source, &target, now);
     let transition_id = ider::generate_ulid(now);
     let fix = merge_fix_in(txn, &source, &target, &mut survivor, &transition_id, now).await?;
+    if let Some(run) = live {
+        merge_run_in(txn, &run, &source, &target, &mut survivor, now).await?;
+    }
     let firings = lock_firings(txn, source_id).await?;
     let inserted_rows = copy_firings(txn, target_id, &firings).await?;
     delete_firings(txn, source_id).await?;
@@ -543,10 +579,53 @@ async fn merge_incident_in(
         &transition_id,
     )
     .await?;
-    Ok(Merged {
+    Ok(Some(Merged {
         closed: vec![source_id.to_owned()],
         moved_alerts,
-    })
+    }))
+}
+
+async fn lock_merge_run(
+    txn: &DatabaseTransaction,
+    org: &str,
+    source: &str,
+    target: &str,
+) -> Result<Option<Run>, MoveError> {
+    let mut ids = [source, target];
+    ids.sort_unstable();
+    for id in ids {
+        autoresolve_runs::lock_incident_run_slot(txn, org, id).await?;
+    }
+    let Some(live) = autoresolve_runs::live_for_incident_with(txn, org, source).await? else {
+        return Ok(None);
+    };
+    Ok(autoresolve_runs::locked(txn, org, &live.id).await?)
+}
+
+async fn merge_run_in(
+    txn: &DatabaseTransaction,
+    run: &Run,
+    source: &alert_incidents::Model,
+    target: &alert_incidents::Model,
+    survivor: &mut alert_incidents::ActiveModel,
+    now: i64,
+) -> Result<(), MoveError> {
+    if target.fix_attempt_id.is_none()
+        && autoresolve_runs::live_for_incident_with(txn, &run.org, &target.id)
+            .await?
+            .is_none()
+    {
+        // A source approval must mismatch the target epoch even when both started at zero.
+        survivor.lifecycle_epoch = Set(source.lifecycle_epoch.max(target.lifecycle_epoch) + 1);
+        autoresolve_runs::move_incident_in(txn, run, &target.id, now).await?;
+    } else {
+        let label = target
+            .number
+            .map_or_else(|| target.id.clone(), |number| format!("INC-{number}"));
+        autoresolve_runs::stop_for_lifecycle_in(txn, run, LifecycleStop::Merged(label), now)
+            .await?;
+    }
+    Ok(())
 }
 
 async fn lock_merge_pair(
@@ -1252,10 +1331,17 @@ async fn record_transition(
 
 #[cfg(test)]
 mod tests {
-    use sea_orm::DatabaseConnection;
+    use config::meta::autoresolve::{RunState, TriggerKind};
+    use sea_orm::{DatabaseConnection, Schema};
 
     use super::*;
-    use crate::table::alert_incidents::{new_incident, tests::incidents_db};
+    use crate::table::{
+        alert_incidents::{new_incident, tests::incidents_db},
+        entity::{
+            autoresolve_runs as runs, incident_activity as activity, incident_activity_cursors,
+            incident_field_values, incident_links as links,
+        },
+    };
 
     async fn source(db: &DatabaseConnection) -> alert_incidents::Model {
         let mut source = new_incident(
@@ -1270,6 +1356,160 @@ mod tests {
         );
         source.lifecycle_epoch = Set(7);
         source.insert(db).await.unwrap()
+    }
+
+    async fn merge_db() -> DatabaseConnection {
+        let db = incidents_db().await;
+        let backend = db.get_database_backend();
+        let schema = Schema::new(backend);
+        for stmt in [
+            schema.create_table_from_entity(alert_incident_alerts::Entity),
+            schema.create_table_from_entity(oncall_responses::Entity),
+            schema.create_table_from_entity(links::Entity),
+            schema.create_table_from_entity(activity::Entity),
+            schema.create_table_from_entity(incident_activity_cursors::Entity),
+            schema.create_table_from_entity(incident_field_values::Entity),
+        ] {
+            db.execute(backend.build(&stmt)).await.unwrap();
+        }
+        db.execute_unprepared(
+            "CREATE UNIQUE INDEX merge_pair_kind ON incident_links (incident_id, related_incident_id, kind)",
+        )
+        .await
+        .unwrap();
+        scheduler::create_scheduled_jobs_for_test(&db)
+            .await
+            .unwrap();
+        autoresolve_runs::create_tables_for_tests(&db)
+            .await
+            .unwrap();
+        db
+    }
+
+    async fn run_on(db: &DatabaseConnection, row: &alert_incidents::Model) -> Run {
+        let id = autoresolve_runs::new_run_id();
+        autoresolve_runs::insert_with(
+            db,
+            autoresolve_runs::NewRun {
+                id: id.clone(),
+                org: row.org_id.clone(),
+                region: "default".into(),
+                autoresolve_id: None,
+                goal: "Investigate the incident".into(),
+                connection_ids: "[]".into(),
+                connection_names: "{}".into(),
+                trigger_kind: TriggerKind::Incident,
+                trigger_context: None,
+                requester: "lead".into(),
+                turn_identity: "lead".into(),
+                session_id: id.clone(),
+                approval_channel: "screen".into(),
+                turn_deadline_us: None,
+                idempotency_key: id,
+                incident_id: Some(row.id.clone()),
+                now_us: row.created_at,
+            },
+        )
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn merge_into_an_incident_with_a_live_run_declines_the_source_run() {
+        let db = merge_db().await;
+        let from = source(&db).await;
+        let mut target: alert_incidents::ActiveModel = source(&db).await.into();
+        target.number = Set(Some(42));
+        let target = target.update(&db).await.unwrap();
+        let source_run = run_on(&db, &from).await;
+        let target_run = run_on(&db, &target).await;
+
+        incident_activity::with_enabled(
+            true,
+            merge_with(
+                &db,
+                "acme",
+                &target.id,
+                std::slice::from_ref(&from.id),
+                MergeMode::Incident {
+                    confirm_cross_team: false,
+                },
+                "lead",
+            ),
+        )
+        .await
+        .unwrap();
+
+        let declined = autoresolve_runs::get_with(&db, "acme", &source_run.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(declined.state, RunState::Declined.as_str());
+        assert_eq!(
+            declined.error.as_deref(),
+            Some("Incident merged into INC-42")
+        );
+        assert_eq!(declined.incident_id.as_deref(), Some(from.id.as_str()));
+        assert_eq!(
+            autoresolve_runs::live_for_incident_with(&db, "acme", &target.id)
+                .await
+                .unwrap(),
+            Some(target_run),
+        );
+        let events = incident_events::get_with(&db, "acme", &from.id)
+            .await
+            .unwrap();
+        assert!(events.iter().any(|event| matches!(
+            &event.event_type,
+            IncidentEventType::AutoResolveEnded { run_id, state: RunState::Declined, .. }
+                if run_id == &source_run.id
+        )));
+    }
+
+    #[tokio::test]
+    async fn clean_merge_moves_the_run_and_resets_its_verdict_cursor() {
+        let db = merge_db().await;
+        let from = source(&db).await;
+        let target = source(&db).await;
+        let mut run: runs::ActiveModel = run_on(&db, &from).await.into();
+        run.verdict_incident_id = Set(Some(from.id.clone()));
+        run.platform_verdict_n = Set(9);
+        let before = run.update(&db).await.unwrap();
+
+        incident_activity::with_enabled(
+            true,
+            merge_with(
+                &db,
+                "acme",
+                &target.id,
+                std::slice::from_ref(&from.id),
+                MergeMode::Incident {
+                    confirm_cross_team: false,
+                },
+                "lead",
+            ),
+        )
+        .await
+        .unwrap();
+
+        assert!(
+            autoresolve_runs::live_for_incident_with(&db, "acme", &from.id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let moved = autoresolve_runs::live_for_incident_with(&db, "acme", &target.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(moved.id, before.id);
+        assert_eq!(moved.state, before.state);
+        assert_eq!(moved.incident_id.as_deref(), Some(target.id.as_str()));
+        assert_eq!(
+            moved.verdict_incident_id.as_deref(),
+            Some(target.id.as_str())
+        );
+        assert_eq!(moved.platform_verdict_n, 0);
     }
 
     #[tokio::test]

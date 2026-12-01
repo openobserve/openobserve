@@ -1259,6 +1259,14 @@ async fn append_unless_in(
         }
         None => None,
     };
+    if matches!(event.event_type, IncidentEventType::Resolved { .. })
+        && let Some((row, _)) = &activity
+        && event.timestamp >= row.resolved_at.unwrap_or(i64::MAX)
+        && incident_activity::has_resolved_at(txn, row).await?
+    {
+        // The status writer already published this episode for AutoResolve.
+        activity = None;
+    }
     let at = event.timestamp;
     crate::race_point!("incident_events.before_row_read");
     let row = locked_row(txn, org_id, incident_id).one(txn).await?;
@@ -2343,6 +2351,9 @@ mod tests {
         let Some((schema, db)) = activity_db().await else {
             return;
         };
+        crate::table::autoresolve_runs::create_tables_for_tests(&db)
+            .await
+            .unwrap();
         seed_region_field(&db, "resolve").await;
         incident_activity::with_enabled(true, async {
             let error = alert_incidents::resolve_with_edit(

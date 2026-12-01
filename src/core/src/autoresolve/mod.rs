@@ -17,6 +17,7 @@
 //! state change goes through.
 
 pub mod approve;
+pub(crate) mod chat;
 pub mod consume;
 pub mod corrections;
 pub(crate) mod evidence;
@@ -698,6 +699,9 @@ async fn insert_incident_run_in(
     v2: bool,
 ) -> Result<Option<RunRow>, AutoResolveError> {
     let trigger = new.trigger_kind;
+    if v2 && let Some(id) = &new.incident_id {
+        autoresolve_runs::lock_incident_run_slot(txn, &new.org, id).await?;
+    }
     let Some(run) = insert_run(txn, new).await? else {
         return Ok(None);
     };
@@ -705,8 +709,12 @@ async fn insert_incident_run_in(
         .incident_id
         .as_deref()
         .ok_or(AutoResolveError::IncidentNotFound)?;
-    ensure_non_case_incident(alert_incidents::get_locked(txn, &run.org, incident_id).await?)?;
+    let incident =
+        ensure_non_case_incident(alert_incidents::get_locked(txn, &run.org, incident_id).await?)?;
     if v2 {
+        if approve::incident_moved(&incident) {
+            return Err(AutoResolveError::IncidentNotFound);
+        }
         incident_events::append_in(
             txn,
             &run.org,

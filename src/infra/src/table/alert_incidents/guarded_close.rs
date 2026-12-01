@@ -16,7 +16,10 @@
 //! The one guarded path every automatic close of an incident takes: the row lock, the caller's
 //! guards and the resolve write, in the caller's transaction.
 
-use config::meta::alerts::{incidents::PromptReason, recovery::transitions::CheckState};
+use config::meta::{
+    alerts::{incidents::PromptReason, recovery::transitions::CheckState},
+    autoresolve::RunState,
+};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect, Set,
     TransactionTrait, sea_query::LockType,
@@ -26,8 +29,11 @@ use crate::{
     db::get_orm_client_rw,
     errors,
     table::{
-        entity::{alert_incident_alerts, alert_incidents, external_alerts},
-        incident_events, incident_field_values, incident_recovery_checks,
+        autoresolve_runs,
+        entity::{
+            alert_incident_alerts, alert_incidents, autoresolve_runs::Model as Run, external_alerts,
+        },
+        incident_activity, incident_events, incident_field_values, incident_recovery_checks,
     },
 };
 
@@ -86,6 +92,7 @@ pub enum KeptReason {
     /// Another external source linked into the incident has not cleared.
     ExternalFiring,
     RecoveryInProgress,
+    FixRunning,
     NotAtHeld,
     AutoResolve(PromptReason),
 }
@@ -101,6 +108,7 @@ impl std::fmt::Display for KeptReason {
             Self::Owned => write!(f, "a person owns the close"),
             Self::ExternalFiring => write!(f, "another external source still fires"),
             Self::RecoveryInProgress => write!(f, "incident recovery is still active"),
+            Self::FixRunning => write!(f, "an AutoResolve fix is running"),
             Self::NotAtHeld => write!(f, "the current attempt has not reached held"),
             Self::AutoResolve(reason) => write!(f, "AutoResolve close guard: {reason:?}"),
         }
@@ -155,6 +163,15 @@ pub async fn resolve_guarded_in(
     if let Some(reason) = security_case_guard(&before, caller) {
         return Ok(GuardedClose::Kept(reason));
     }
+    // Hand-out takes the incident lock, so reading the run needs no run lock here.
+    let live = if incident_activity::enabled() {
+        autoresolve_runs::live_for_incident_with(txn, org_id, incident_id).await?
+    } else {
+        None
+    };
+    if fix_running(live.as_ref()) {
+        return Ok(GuardedClose::Kept(KeptReason::FixRunning));
+    }
     if let Some(reason) = check_guard(txn, &before, caller, at_held).await? {
         return Ok(GuardedClose::Kept(reason));
     }
@@ -163,7 +180,7 @@ pub async fn resolve_guarded_in(
             .await?
             .then_some(KeptReason::FiringOpen),
         CloseCaller::StaleSweep { cutoff } | CloseCaller::SecurityCaseSweep { cutoff } => {
-            stale_guard(txn, &before, cutoff).await?
+            stale_guard(txn, &before, cutoff, live.as_ref()).await?
         }
         CloseCaller::AlertRecovery => recovery_guard(txn, &before).await?,
         CloseCaller::ExternalAlert => external_guard(txn, &before).await?,
@@ -190,10 +207,22 @@ pub async fn resolve_guarded_in(
     }
     let after = active.update(txn).await?;
     incident_field_values::record_missing_on_close(txn, &after, now).await?;
+    if live.is_some() {
+        incident_activity::record_resolved_in(txn, &after, None, now).await?;
+    }
     Ok(GuardedClose::Closed {
         before: Box::new(before),
         after: Box::new(after),
         stopped_checks,
+    })
+}
+
+pub fn fix_running(run: Option<&Run>) -> bool {
+    run.is_some_and(|run| {
+        matches!(
+            RunState::parse(&run.state),
+            Some(RunState::Proceeding | RunState::Checking)
+        )
     })
 }
 
@@ -278,12 +307,14 @@ async fn stale_guard(
     txn: &DatabaseTransaction,
     incident: &alert_incidents::Model,
     cutoff: i64,
+    live: Option<&Run>,
 ) -> Result<Option<KeptReason>, errors::Error> {
     let events = incident_events::get_with(txn, &incident.org_id, &incident.id).await?;
     let last_activity = events
         .iter()
         .map(|e| e.timestamp)
         .chain(incident.acknowledged_at)
+        .chain(live.map(|run| run.updated_at_us))
         .fold(incident.last_alert_at, i64::max);
     Ok((last_activity >= cutoff).then_some(KeptReason::Active { last_activity }))
 }
@@ -339,7 +370,7 @@ async fn external_guard(
 
 #[cfg(test)]
 mod tests {
-    use config::meta::alerts::incidents::IncidentEvent;
+    use config::meta::{alerts::incidents::IncidentEvent, autoresolve::TriggerKind};
     use sea_orm::{ConnectionTrait, Database, DatabaseConnection, Schema, sea_query::Expr};
 
     use super::*;
@@ -533,6 +564,124 @@ mod tests {
 
     fn sweep_at(now: i64) -> CloseCaller {
         CloseCaller::StaleSweep { cutoff: now - HOUR }
+    }
+
+    async fn run_on(db: &DatabaseConnection, incident_id: &str, now_us: i64) -> Run {
+        autoresolve_runs::create_tables_for_tests(db).await.unwrap();
+        let id = autoresolve_runs::new_run_id();
+        autoresolve_runs::insert_with(
+            db,
+            autoresolve_runs::NewRun {
+                id: id.clone(),
+                org: "acme".into(),
+                region: "default".into(),
+                autoresolve_id: None,
+                goal: "Investigate the incident".into(),
+                connection_ids: "[]".into(),
+                connection_names: "{}".into(),
+                trigger_kind: TriggerKind::Incident,
+                trigger_context: None,
+                requester: "lead".into(),
+                turn_identity: "lead".into(),
+                session_id: id.clone(),
+                approval_channel: "screen".into(),
+                turn_deadline_us: None,
+                idempotency_key: id,
+                incident_id: Some(incident_id.to_owned()),
+                now_us,
+            },
+        )
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn stale_sweep_counts_activity_from_a_live_run() {
+        for (name, db, schema) in backends().await {
+            let now = chrono::Utc::now().timestamp_micros();
+            let id = incident(&db, now - 2 * HOUR, |_| {}).await;
+            let run = run_on(&db, &id, now - 2 * HOUR).await;
+            let last_activity = now - 5 * MINUTE;
+            assert!(
+                autoresolve_runs::set_state_with(
+                    &db,
+                    "acme",
+                    &run.id,
+                    &[RunState::Investigating],
+                    RunState::WaitingApproval,
+                    autoresolve_runs::RunPatch {
+                        updated_at_us: last_activity,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+            );
+            incident_activity::with_enabled(true, async {
+                assert!(sweep(&db, now - HOUR).await.is_empty(), "{name}");
+                assert_eq!(status(&db, &id).await, "open", "{name}");
+                assert_eq!(
+                    kept(&close(&db, &id, sweep_at(now)).await),
+                    Some(KeptReason::Active { last_activity }),
+                    "{name}",
+                );
+            })
+            .await;
+            drop_schema(schema).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn automatic_closes_keep_an_incident_with_a_running_fix() {
+        for (name, db, schema) in backends().await {
+            let now = chrono::Utc::now().timestamp_micros();
+            let id = incident(&db, now - 2 * HOUR, |_| {}).await;
+            let run = run_on(&db, &id, now).await;
+            let callers = [
+                CloseCaller::AlertRecovery,
+                CloseCaller::AtHeld { autoresolve: true },
+                CloseCaller::ExternalAlert,
+                CloseCaller::OncallClose,
+                sweep_at(now),
+            ];
+            for (from, to) in [
+                (RunState::Investigating, RunState::Proceeding),
+                (RunState::Proceeding, RunState::Checking),
+            ] {
+                assert!(
+                    autoresolve_runs::set_state_with(
+                        &db,
+                        "acme",
+                        &run.id,
+                        &[from],
+                        to,
+                        autoresolve_runs::RunPatch::default(),
+                    )
+                    .await
+                    .unwrap()
+                );
+                incident_activity::with_enabled(true, async {
+                    for caller in callers {
+                        assert_eq!(
+                            kept(&close(&db, &id, caller).await),
+                            Some(KeptReason::FixRunning),
+                            "{name}, {to:?}, {caller:?}",
+                        );
+                    }
+                })
+                .await;
+            }
+            assert_eq!(status(&db, &id).await, "open", "{name}");
+            let closed =
+                incident_activity::with_enabled(false, close(&db, &id, CloseCaller::OncallClose))
+                    .await;
+            assert!(matches!(closed, GuardedClose::Closed { .. }), "{name}");
+            assert_eq!(
+                KeptReason::FixRunning.to_string(),
+                "an AutoResolve fix is running"
+            );
+            drop_schema(schema).await;
+        }
     }
 
     #[tokio::test]

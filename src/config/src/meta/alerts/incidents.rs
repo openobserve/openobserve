@@ -28,7 +28,7 @@ use super::{
     recovery::{RecoveryCondition, transitions::Phase},
 };
 use crate::meta::{
-    autoresolve::{PlatformVerdict, RunState, TriggerKind},
+    autoresolve::{PlatformVerdict, RunState, StepState, TriggerKind},
     oncall::{confidence::SignalClass, response::ResolutionCause},
     stream::StreamType,
     user::{SRE_AGENT_EMAIL_PREFIX, SRE_AGENT_EMAIL_SUFFIX},
@@ -1540,6 +1540,11 @@ pub enum IncidentEventType {
         #[serde(skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    AutoResolveLateResult {
+        run_id: String,
+        step_id: String,
+        outcome: StepState,
+    },
     AutoResolveVerdict {
         run_id: String,
         attempt_id: String,
@@ -1751,6 +1756,7 @@ impl IncidentEventType {
         "AutoResolveApproved",
         "AutoResolveApplying",
         "AutoResolveEnded",
+        "AutoResolveLateResult",
         "AutoResolveVerdict",
         "RecoveryWorse",
         "AutoResolveLaterStepFailed",
@@ -1968,6 +1974,7 @@ impl ActivityKind {
             | E::EventAttached { .. }
             | E::DetectionJoined { .. }
             | E::Comment { .. }
+            | E::AutoResolveLateResult { .. }
             | E::AIAnalysisBegin
             | E::AIAnalysisComplete
             | E::AIAnalysisFailed { .. }
@@ -3145,6 +3152,11 @@ mod tests {
                 run_id: "run".into(),
                 state: RunState::OutcomeUnknown,
                 reason: Some("outcome_unknown".into()),
+            },
+            IncidentEventType::AutoResolveLateResult {
+                run_id: "run".into(),
+                step_id: "step".into(),
+                outcome: StepState::Done,
             },
             IncidentEventType::AutoResolveVerdict {
                 run_id: "run".into(),

@@ -407,6 +407,16 @@ async fn get_event_metadata(
             metadata.push(("event_type", "autoresolve_ended".into()));
             metadata.push(("run_id", run_id.into()));
         }
+        IncidentEventType::AutoResolveLateResult {
+            run_id,
+            step_id,
+            outcome,
+        } => {
+            metadata.push(("event_type", "autoresolve_late_result".into()));
+            metadata.push(("run_id", run_id.into()));
+            metadata.push(("step_id", step_id.into()));
+            metadata.push(("outcome", outcome.as_str().into()));
+        }
         IncidentEventType::AutoResolveVerdict { run_id, .. } => {
             metadata.push(("event_type", "autoresolve_verdict".into()));
             metadata.push(("run_id", run_id.into()));

@@ -32,7 +32,7 @@ use config::{
 };
 use infra::table::{
     alert_incidents,
-    autoresolve_runs::{self, RunPatch},
+    autoresolve_runs::{self, LifecycleStop, RunPatch},
     autoresolve_steps::{self, ConsumePins, NewStep},
     entity::{
         alert_incidents::Model as IncidentRow, autoresolve_runs::Model as RunRow,
@@ -53,6 +53,7 @@ use super::{
     turn::{ensure_run_turn, ensure_turn_incident, unknown_result},
 };
 use crate::alerts::incidents::{
+    housekeeping::queue_transition_in,
     mitigations::{self, MitigationError, Prepared, RecordRequest},
     recovery,
 };
@@ -334,7 +335,15 @@ async fn finish_step_result(
         .await?
         .ok_or(AutoResolveError::StaleTurn)?;
     ensure_run_turn(turn, &run)?;
-    ensure_turn_incident(&txn, &run).await?;
+    let incident = match &run.incident_id {
+        Some(id) => Some(
+            alert_incidents::get_locked(&txn, org, id)
+                .await?
+                .filter(|row| !row.security_case)
+                .ok_or(AutoResolveError::StaleTurn)?,
+        ),
+        None => None,
+    };
     if !is_proceeding(&run) {
         return Err(AutoResolveError::StepNotRunning);
     }
@@ -362,33 +371,84 @@ async fn finish_step_result(
         return Err(AutoResolveError::StepNotRunning);
     }
     let fenced = seams.facts.incident_fence_enabled();
-    let followup = if fenced
-        && step_to == StepState::Done
-        && (pending_attempt(&run, &chosen).is_some()
-            || (run.attempt_id.is_none()
-                && change_handed_out(step)
-                && approval_binding(&run).is_some()))
-    {
-        ResultFollowup::RecordAttempt
-    } else if let Some(to) = run_to {
-        let patch = RunPatch {
-            error: run_error.map(Some),
-            updated_at_us: now,
-            ..Default::default()
+    let followup =
+        if fenced && let Some(row) = incident.as_ref().filter(|row| execution_fenced(&run, row)) {
+            finish_late_result(&txn, &run, row, step, step_to, now).await?
+        } else if fenced
+            && step_to == StepState::Done
+            && (pending_attempt(&run, &chosen).is_some()
+                || (run.attempt_id.is_none()
+                    && change_handed_out(step)
+                    && approval_binding(&run).is_some()))
+        {
+            ResultFollowup::RecordAttempt
+        } else if let Some(to) = run_to {
+            let patch = RunPatch {
+                error: run_error.map(Some),
+                updated_at_us: now,
+                ..Default::default()
+            };
+            if !transition_with(&txn, org, run_id, &[RunState::Proceeding], to, patch).await? {
+                return Err(AutoResolveError::StepNotRunning);
+            }
+            mark_not_run(&txn, org, &chosen).await?;
+            if fenced && step_to == StepState::Failed {
+                append_later_step_failed(&txn, &run, step, now).await?;
+            }
+            ResultFollowup::Transition(to)
+        } else {
+            ResultFollowup::None
         };
-        if !transition_with(&txn, org, run_id, &[RunState::Proceeding], to, patch).await? {
-            return Err(AutoResolveError::StepNotRunning);
-        }
-        mark_not_run(&txn, org, &chosen).await?;
-        if fenced && step_to == StepState::Failed {
-            append_later_step_failed(&txn, &run, step, now).await?;
-        }
-        ResultFollowup::Transition(to)
-    } else {
-        ResultFollowup::None
-    };
     txn.commit().await?;
     Ok((run, followup))
+}
+
+pub(super) fn execution_fenced(run: &RunRow, row: &IncidentRow) -> bool {
+    incident_moved(row)
+        || approval_binding(run)
+            .is_some_and(|binding| binding.lifecycle_epoch != row.lifecycle_epoch)
+}
+
+async fn finish_late_result(
+    txn: &DatabaseTransaction,
+    run: &RunRow,
+    incident: &IncidentRow,
+    step: &StepRow,
+    outcome: StepState,
+    now: i64,
+) -> Result<ResultFollowup, AutoResolveError> {
+    let change_ran = change_handed_out(step);
+    incident_events::append_in(
+        txn,
+        &run.org,
+        &incident.id,
+        IncidentEvent {
+            timestamp: now,
+            seq: 0,
+            event_type: IncidentEventType::AutoResolveLateResult {
+                run_id: run.id.clone(),
+                step_id: step.id.clone(),
+                outcome,
+            },
+        },
+    )
+    .await?;
+    queue_transition_in(
+        txn,
+        &run.org,
+        &incident.id,
+        &format!("late-result-{}", step.id),
+        now,
+    )
+    .await?;
+    let to = autoresolve_runs::stop_for_lifecycle_in(
+        txn,
+        run,
+        LifecycleStop::LateResult { change_ran },
+        now,
+    )
+    .await?;
+    Ok(to.map_or(ResultFollowup::None, ResultFollowup::Transition))
 }
 
 fn approval_binding(run: &RunRow) -> Option<IncidentBinding> {
@@ -613,6 +673,9 @@ async fn decide(
 ) -> Result<Decision, AutoResolveError> {
     let chosen = chosen_steps(run, steps);
     let change_started = chosen.iter().any(|step| change_handed_out(step));
+    if fenced && incident.is_some_and(|row| row.security_case && execution_fenced(run, row)) {
+        return Err(AutoResolveError::StaleTurn);
+    }
     if incident.is_some_and(|row| row.security_case) {
         return if change_started
             || chosen
@@ -640,9 +703,18 @@ async fn decide(
     if fenced && pending_attempt(run, &chosen).is_some() {
         return Ok(answer(STILL_RUNNING));
     }
+    if fenced && change_started && incident.is_some_and(|row| execution_fenced(run, row)) {
+        return Ok(answer(INCIDENT_MOVED));
+    }
     let Some(next) = chosen.iter().find(|s| in_state(s, StepState::Approved)) else {
         return Ok(answer(NOT_PROCEEDING));
     };
+    if fenced
+        && next.kind == StepKind::DryRun.as_str()
+        && incident.is_some_and(|row| execution_fenced(run, row))
+    {
+        return Ok(answer(INCIDENT_MOVED));
+    }
     let first_incident_change = fenced
         && !change_started
         && next.kind == StepKind::Change.as_str()
@@ -1240,12 +1312,28 @@ fn refuse(message: &str) -> ConsumeResponse {
 mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    use config::meta::{
+        alerts::{
+            housekeeping::HousekeepingKind,
+            incidents::{ActivityKind, Consumer, RecoveryRelapsePhase},
+        },
+        autoresolve::{EffectOutcome, replan_effect_key},
+        system_settings::keys::AUTORESOLVE_REPLAN_ON_RELAPSE,
+        triggers::TriggerModule,
+    };
     use infra::{
         race::{Barriers, Order, in_both_orders},
-        table::entity::{
-            alert_incident_alerts as members, alert_incidents as incidents,
-            autoresolve_steps::Entity as Steps, incident_contexts, incident_events as events,
-            incident_recovery_checks as recovery_checks,
+        scheduler,
+        table::{
+            autoresolve_incident_effects as effects,
+            entity::{
+                alert_incident_alerts as members, alert_incidents as incidents,
+                autoresolve_incident_effects, autoresolve_steps::Entity as Steps,
+                incident_activity as activities, incident_activity_cursors as cursors,
+                incident_contexts, incident_events as events,
+                incident_recovery_checks as recovery_checks, system_settings,
+            },
+            incident_activity::{self, Lease},
         },
     };
     use sea_orm::{
@@ -1256,7 +1344,10 @@ mod tests {
     use super::*;
     use crate::autoresolve::{
         ConnectionSource,
-        approve::{ApproveError, ApproveInput, ApproverFacts, Holders, approve_with},
+        approve::{
+            ApproveError, ApproveInput, ApproverFacts, Holders, ReplanInput, approve_with,
+            replan_from_activity, replan_with,
+        },
         test_support::{ORG, RecordingTurns, incident, memory_db, new_run},
     };
 
@@ -1266,6 +1357,8 @@ mod tests {
     const DEF: &str = "d1";
     const INCIDENT: &str = "incident1";
     const APPROVER: &str = "ada@example.com";
+    const ATTEMPT: &str = "attempt";
+    const GENERATION: i64 = 2;
 
     /// The registered connection `github` (id c1) as it is now; `None` once deleted.
     struct FixtureConnection(Option<AutoResolveConnection>);
@@ -1990,6 +2083,520 @@ mod tests {
             .collect();
         assert_eq!(applying.len(), 1);
         assert!(h.incident().await.fix_attempt_id.is_none());
+    }
+
+    #[tokio::test]
+    async fn resolve_preserves_the_in_flight_step_and_records_its_late_result_once() {
+        let h = Harness::build(
+            vec![
+                step("restart", json!({}), vec![]),
+                step("verify", json!({}), vec![]),
+            ],
+            test_connection(FP),
+            true,
+        )
+        .await;
+        scheduler::create_scheduled_jobs_for_test(&h.db)
+            .await
+            .unwrap();
+        h.approve(None, true).await.unwrap();
+        h.consume(call("restart", json!({}))).await;
+        let before = h.resolve().await;
+        let txn = h.db.begin().await.unwrap();
+        let run = autoresolve_runs::locked(&txn, ORG, RUN)
+            .await
+            .unwrap()
+            .unwrap();
+        alert_incidents::get_locked(&txn, ORG, INCIDENT)
+            .await
+            .unwrap()
+            .unwrap();
+        let stopped = autoresolve_runs::stop_for_lifecycle_in(
+            &txn,
+            &run,
+            LifecycleStop::Resolved(before.resolved_at.unwrap()),
+            now_micros(),
+        )
+        .await
+        .unwrap();
+        assert!(stopped.is_none());
+        txn.commit().await.unwrap();
+        assert_eq!(h.run().await.state, "proceeding");
+        assert_eq!(
+            h.states(1).await,
+            [state("running", None), state("not_run", None)]
+        );
+        assert_eq!(
+            autoresolve_steps::count_running_with(&h.db, ORG, RUN)
+                .await
+                .unwrap(),
+            1
+        );
+
+        let old_turn = h.turn().await;
+        h.record_ok("s1", json!({"ok": true})).await;
+        let input = StepResultInput {
+            ok: true,
+            unknown: false,
+            result: None,
+            error: None,
+        };
+        assert!(matches!(
+            finish_step_result(&h.seams(), ORG, RUN, "s1", input, old_turn).await,
+            Err(AutoResolveError::StaleTurn)
+        ));
+        let run = h.run().await;
+        assert_eq!(run.state, "outcome_unknown");
+        assert!(run.attempt_id.is_none());
+        assert!(h.incident().await.fix_attempt_id.is_none());
+        let events = h.incident_events().await;
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(&event.event_type,
+            IncidentEventType::AutoResolveLateResult { run_id, step_id, outcome: StepState::Done }
+                if run_id == RUN && step_id == "s1"))
+                .count(),
+            1
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event.event_type, IncidentEventType::FixApplied { .. }))
+        );
+        assert!(
+            scheduler::is_pending_with(
+                &h.db,
+                ORG,
+                TriggerModule::IncidentHousekeeping,
+                &HousekeepingKind::Notify(INCIDENT.into(), "late-result-s1".into()).key(),
+            )
+            .await
+            .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn case_flip_fences_a_running_steps_result_before_the_consumer() {
+        use infra::table::entity::rca_runs;
+        let h = Harness::linked().await;
+        let backend = h.db.get_database_backend();
+        let schema = Schema::new(backend);
+        h.db.execute(backend.build(&schema.create_table_from_entity(rca_runs::Entity)))
+            .await
+            .unwrap();
+        h.approve(None, true).await.unwrap();
+        assert_eq!(
+            h.consume(call("restart", json!({}))).await,
+            run_with("s1", json!({}))
+        );
+        let turn = h.turn().await;
+        alert_incidents::mark_security_case_with(&h.db, ORG, INCIDENT)
+            .await
+            .unwrap();
+        let input = StepResultInput {
+            ok: true,
+            unknown: false,
+            result: None,
+            error: None,
+        };
+        assert!(matches!(
+            finish_step_result(&h.seams(), ORG, RUN, "s1", input, turn).await,
+            Err(AutoResolveError::StaleTurn)
+        ));
+        assert!(h.incident().await.fix_attempt_id.is_none());
+        assert_eq!(h.states(1).await, [state("running", None)]);
+    }
+
+    #[tokio::test]
+    async fn reopen_starts_no_turn_and_a_person_can_replan_the_declined_run() {
+        let h = Harness::linked().await;
+        let row = h.resolve().await;
+        let txn = h.db.begin().await.unwrap();
+        let run = autoresolve_runs::locked(&txn, ORG, RUN)
+            .await
+            .unwrap()
+            .unwrap();
+        let locked = alert_incidents::get_locked(&txn, ORG, INCIDENT)
+            .await
+            .unwrap()
+            .unwrap();
+        let closed = autoresolve_runs::stop_for_lifecycle_in(
+            &txn,
+            &run,
+            LifecycleStop::Resolved(row.resolved_at.unwrap()),
+            now_micros(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(closed, Some(RunState::Declined));
+        let at = now_micros();
+        let event = IncidentEvent {
+            timestamp: at,
+            seq: 0,
+            event_type: IncidentEventType::Reopened {
+                transition_id: Some("manual-reopen".into()),
+                user_id: APPROVER.into(),
+                reason: config::meta::alerts::incidents::MANUAL_REOPEN_REASON.into(),
+            },
+        };
+        alert_incidents::reopen_in(&txn, locked, Some(event), at)
+            .await
+            .unwrap();
+        txn.commit().await.unwrap();
+        assert_eq!(h.run().await.state, "declined");
+        assert_eq!(*h.turns.planned.lock().unwrap(), 0);
+        replan_with(&h.seams(), ORG, RUN, APPROVER, ReplanInput::default())
+            .await
+            .unwrap();
+        assert_eq!(h.run().await.state, "investigating");
+        assert_eq!(*h.turns.planned.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn relapse_from_two_scheduler_claims_starts_one_replan_after_lease_expiry() {
+        let (h, activity) =
+            recovery_replan_fixture(RunState::Worked, ActivityKind::RecoveryRelapsed).await;
+        cursors::ActiveModel {
+            org_id: Set(ORG.into()),
+            incident_id: Set(INCIDENT.into()),
+            consumer: Set(Consumer::AutoResolve.as_str().into()),
+            n: Set(0),
+            attempts: Set(0),
+            next_at: Set(0),
+            updated_at: Set(0),
+            ..Default::default()
+        }
+        .insert(&h.db)
+        .await
+        .unwrap();
+        let first = Lease {
+            org: ORG,
+            incident: INCIDENT,
+            consumer: Consumer::AutoResolve,
+            owner: "node-a",
+        };
+        let second = Lease {
+            owner: "node-b",
+            ..first
+        };
+        let expiry = 61 * 1_000_000;
+        assert_eq!(
+            incident_activity::claim(&h.db, &first, 1).await.unwrap(),
+            Some(0)
+        );
+        assert_eq!(
+            incident_activity::claim(&h.db, &second, 2).await.unwrap(),
+            None
+        );
+        assert_eq!(
+            incident_activity::claim(&h.db, &second, expiry)
+                .await
+                .unwrap(),
+            Some(0)
+        );
+        let seams = h.seams();
+        let (previous, replay) = tokio::join!(
+            replan_from_activity(&seams, &activity),
+            replan_from_activity(&seams, &activity),
+        );
+        previous.unwrap();
+        replay.unwrap();
+        assert!(
+            !incident_activity::advance(&h.db, &first, activity.n, expiry)
+                .await
+                .unwrap()
+        );
+        assert!(
+            incident_activity::advance(&h.db, &second, activity.n, expiry)
+                .await
+                .unwrap()
+        );
+        assert_eq!(*h.turns.planned.lock().unwrap(), 1);
+        assert_eq!(recovery_effect(&h).await.as_deref(), Some("started"));
+        let run = h.run().await;
+        assert_eq!(run.state, "investigating");
+        let attempt = history_attempt(&run).unwrap();
+        assert_eq!(attempt.replanned_by.as_deref(), Some("system:relapse"));
+        assert_eq!(
+            attempt.replan_note.as_deref(),
+            Some("Errors returned at 14:54 after recovery was verified at 14:24")
+        );
+    }
+
+    #[tokio::test]
+    async fn fourth_replan_in_a_day_is_capped() {
+        let (h, activity) =
+            recovery_replan_fixture(RunState::Worked, ActivityKind::RecoveryRelapsed).await;
+        for id in ["earlier-a", "earlier-b", "earlier-c"] {
+            assert!(
+                effects::claim_in(
+                    &h.db,
+                    ORG,
+                    INCIDENT,
+                    id,
+                    RUN,
+                    EffectOutcome::Started,
+                    now_micros()
+                )
+                .await
+                .unwrap()
+            );
+        }
+        replan_from_activity(&h.seams(), &activity).await.unwrap();
+        assert_eq!(recovery_effect(&h).await.as_deref(), Some("skipped_cap"));
+        assert_eq!(h.run().await.state, "worked");
+        assert_eq!(*h.turns.planned.lock().unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn busy_run_consumes_the_relapse_without_starting_a_plan() {
+        let (h, activity) =
+            recovery_replan_fixture(RunState::Proceeding, ActivityKind::RecoveryRelapsed).await;
+        replan_from_activity(&h.seams(), &activity).await.unwrap();
+        assert_eq!(recovery_effect(&h).await.as_deref(), Some("skipped_busy"));
+        assert_eq!(h.run().await.state, "proceeding");
+        assert_eq!(*h.turns.planned.lock().unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn disabled_setting_and_disabled_v2_start_nothing() {
+        let (mut h, activity) =
+            recovery_replan_fixture(RunState::Worked, ActivityKind::RecoveryRelapsed).await;
+        h.facts.fenced = false;
+        replan_from_activity(&h.seams(), &activity).await.unwrap();
+        assert!(recovery_effect(&h).await.is_none());
+        h.facts.fenced = true;
+        system_settings::ActiveModel {
+            scope: Set("org".into()),
+            org_id: Set(Some(ORG.into())),
+            setting_key: Set(AUTORESOLVE_REPLAN_ON_RELAPSE.into()),
+            setting_value: Set(json!(false)),
+            created_at: Set(1),
+            updated_at: Set(1),
+            ..Default::default()
+        }
+        .insert(&h.db)
+        .await
+        .unwrap();
+        replan_from_activity(&h.seams(), &activity).await.unwrap();
+        assert!(recovery_effect(&h).await.is_none());
+        assert_eq!(h.run().await.state, "worked");
+        assert_eq!(*h.turns.planned.lock().unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn worse_replans_and_queues_the_lead_notice_with_the_claim() {
+        let (h, activity) =
+            recovery_replan_fixture(RunState::Worked, ActivityKind::RecoveryWorse).await;
+        replan_from_activity(&h.seams(), &activity).await.unwrap();
+        replan_from_activity(&h.seams(), &activity).await.unwrap();
+        assert_eq!(recovery_effect(&h).await.as_deref(), Some("started"));
+        assert_eq!(*h.turns.planned.lock().unwrap(), 1);
+        assert_eq!(
+            history_attempt(&h.run().await)
+                .unwrap()
+                .replan_note
+                .as_deref(),
+            Some("Metrics are worse than before the change; propose an undo")
+        );
+        assert!(
+            scheduler::is_pending_with(
+                &h.db,
+                ORG,
+                TriggerModule::IncidentHousekeeping,
+                &HousekeepingKind::Notify(INCIDENT.into(), "recovery-transition".into()).key(),
+            )
+            .await
+            .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn resolve_at_held_ends_automatic_replanning_for_that_watch() {
+        let (h, activity) =
+            recovery_replan_fixture(RunState::Worked, ActivityKind::RecoveryRelapsed).await;
+        let check = incident_recovery_checks::list(&h.db, ORG, INCIDENT)
+            .await
+            .unwrap()
+            .remove(0);
+        let mut check: recovery_checks::ActiveModel = check.into();
+        check.state = Set("held".into());
+        check.update(&h.db).await.unwrap();
+        h.resolve().await;
+        replan_from_activity(&h.seams(), &activity).await.unwrap();
+        assert!(recovery_effect(&h).await.is_none());
+        assert_eq!(*h.turns.planned.lock().unwrap(), 0);
+    }
+
+    async fn recovery_effect(h: &Harness) -> Option<String> {
+        effects::get_by_key(&h.db, ORG, &replan_effect_key(ATTEMPT, GENERATION))
+            .await
+            .unwrap()
+            .map(|effect| effect.outcome)
+    }
+
+    async fn recovery_replan_fixture(
+        state: RunState,
+        kind: ActivityKind,
+    ) -> (Harness, activities::Model) {
+        let h = Harness::linked().await;
+        h.approve(None, true).await.unwrap();
+        let backend = h.db.get_database_backend();
+        let schema = Schema::new(backend);
+        for table in [
+            schema.create_table_from_entity(autoresolve_incident_effects::Entity),
+            schema.create_table_from_entity(system_settings::Entity),
+            schema.create_table_from_entity(cursors::Entity),
+        ] {
+            h.db.execute(backend.build(&table)).await.unwrap();
+        }
+        h.db.execute_unprepared(
+            "CREATE UNIQUE INDEX effects_key ON autoresolve_incident_effects (org, effect_key)",
+        )
+        .await
+        .unwrap();
+        scheduler::create_scheduled_jobs_for_test(&h.db)
+            .await
+            .unwrap();
+        let verified_at = (14 * 60 + 24) * 60 * 1_000_000;
+        let occurred_at = verified_at + 30 * 60 * 1_000_000;
+        let worse = kind == ActivityKind::RecoveryWorse;
+        let mut row: incidents::ActiveModel = h.incident().await.into();
+        row.fix_attempt_id = Set(Some(ATTEMPT.into()));
+        row.update(&h.db).await.unwrap();
+        let run = h.run().await;
+        let txn = h.db.begin().await.unwrap();
+        assert!(
+            autoresolve_runs::set_attempt_in(&txn, &run, ATTEMPT, occurred_at, 0)
+                .await
+                .unwrap()
+        );
+        if state != RunState::Proceeding {
+            assert!(
+                autoresolve_runs::set_state_with(
+                    &txn,
+                    ORG,
+                    RUN,
+                    &[RunState::Proceeding],
+                    state,
+                    RunPatch {
+                        updated_at_us: occurred_at,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+            );
+        }
+        incident_recovery_checks::insert_in(
+            &txn,
+            recovery_checks::Model {
+                id: "check".into(),
+                org_id: ORG.into(),
+                incident_id: INCIDENT.into(),
+                attempt_id: ATTEMPT.into(),
+                generation: GENERATION,
+                state: "checking".into(),
+                verified_at: Some(verified_at),
+                worse_at: worse.then_some(occurred_at),
+                ..Default::default()
+            },
+            occurred_at,
+        )
+        .await
+        .unwrap();
+        append_recovery_fixture_events(&txn, verified_at, occurred_at, worse).await;
+        txn.commit().await.unwrap();
+        (
+            h,
+            activities::Model {
+                id: "activity".into(),
+                org_id: ORG.into(),
+                incident_id: INCIDENT.into(),
+                n: 1,
+                kind: kind.as_str().into(),
+                occurred_at,
+                actor_kind: "system".into(),
+                actor_id: None,
+                snapshot: "{}".into(),
+                detail: Some(if worse { RUN } else { "recovery-transition" }.into()),
+                root_id: "activity".into(),
+                depth: 0,
+                created_at: occurred_at,
+            },
+        )
+    }
+
+    async fn append_recovery_fixture_events(
+        txn: &DatabaseTransaction,
+        verified_at: i64,
+        occurred_at: i64,
+        worse: bool,
+    ) {
+        let event = if worse {
+            IncidentEventType::RecoveryWorse {
+                transition_id: "recovery-transition".into(),
+                check_id: "check".into(),
+                attempt_id: ATTEMPT.into(),
+                generation: GENERATION,
+            }
+        } else {
+            IncidentEventType::RecoveryRelapsed {
+                transition_id: "recovery-transition".into(),
+                check_id: "check".into(),
+                phase: RecoveryRelapsePhase::HeldWatch,
+                attempt_id: Some(ATTEMPT.into()),
+                generation: Some(GENERATION),
+            }
+        };
+        for (timestamp, event_type) in [
+            (
+                verified_at - 1,
+                IncidentEventType::FixApplied {
+                    transition_id: None,
+                    attempt_id: ATTEMPT.into(),
+                    summary: "Fix".into(),
+                    kind: "change".into(),
+                    option_key: Some("A".into()),
+                    command: None,
+                    source_ref: None,
+                    observed_ref: None,
+                    watch_refused: None,
+                    provenance: Some(FixProvenance {
+                        source: "autoresolve".into(),
+                        run_id: RUN.into(),
+                        revision: 1,
+                        option_id: "A".into(),
+                        executor: "system:autoresolve".into(),
+                    }),
+                    omitted_signals: Vec::new(),
+                    actor: APPROVER.into(),
+                },
+            ),
+            (
+                verified_at,
+                IncidentEventType::RecoveryVerified {
+                    transition_id: "verified".into(),
+                    attempt_id: Some(ATTEMPT.into()),
+                    generation: Some(GENERATION - 1),
+                },
+            ),
+            (occurred_at, event),
+        ] {
+            incident_events::append_in(
+                txn,
+                ORG,
+                INCIDENT,
+                IncidentEvent {
+                    timestamp,
+                    seq: 0,
+                    event_type,
+                },
+            )
+            .await
+            .unwrap();
+        }
     }
 
     #[tokio::test]

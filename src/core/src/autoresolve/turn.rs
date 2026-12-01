@@ -57,9 +57,9 @@ use serde_json::{Value, json};
 use tokio::{sync::mpsc, time::Instant};
 
 use super::{
-    AutoResolveError, after_transition, approve, chosen_steps, json_or_text, live::MCP_KIND,
-    mark_not_run, run_connection_ids, token_ttl_secs, transition_with, trigger_label,
-    turn_deadline_us,
+    AutoResolveError, after_transition, approve, chosen_steps, consume::execution_fenced,
+    json_or_text, live::MCP_KIND, mark_not_run, run_connection_ids, token_ttl_secs,
+    transition_with, trigger_label, turn_deadline_us,
 };
 use crate::ai_chat::{
     StreamChatStore,
@@ -954,6 +954,15 @@ async fn settle(
         rows.copied().collect()
     };
     let (running, unrun) = (in_state(StepState::Running), in_state(StepState::Approved));
+    if state == RunState::Proceeding
+        && !running.is_empty()
+        && common::meta::incidents_v2::incidents_v2_enabled()
+        && let Some(id) = &run.incident_id
+        && let Some(row) = alert_incidents::get_locked(&txn, org, id).await?
+        && (row.security_case || execution_fenced(&run, &row))
+    {
+        return Ok(None);
+    }
     let first = |rows: &[&StepRow]| rows.iter().map(|s| s.seq).min();
     let ids: Vec<String> = running.iter().map(|s| s.id.clone()).collect();
     let has_outcome = run.outcome_verdict.is_some();

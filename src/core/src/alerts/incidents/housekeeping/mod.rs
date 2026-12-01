@@ -36,6 +36,8 @@ use infra::{
     scheduler,
     table::{entity::alert_incidents, incident_activity},
 };
+#[cfg(feature = "enterprise")]
+pub(crate) use notify::queue_transition_in;
 use sea_orm::{EntityTrait, QuerySelect};
 
 pub(crate) use self::similarity::{

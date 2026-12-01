@@ -1195,6 +1195,15 @@ async fn close_decision(
     {
         return Ok(CloseDecision::Prompt(Some(reason)));
     }
+    if common::meta::incidents_v2::incidents_v2_enabled()
+        && alert_incidents::fix_running(
+            autoresolve_runs::live_for_incident_with(txn, &row.org_id, &row.id)
+                .await?
+                .as_ref(),
+        )
+    {
+        return Ok(CloseDecision::Prompt(Some(PromptReason::FixRunning)));
+    }
     if row.fix_applied_at.is_some() || alert_incidents::has_open_firing(txn, row).await? {
         return Ok(CloseDecision::Prompt(None));
     }

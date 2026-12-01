@@ -16,12 +16,17 @@
 //! A person's decision on a plan: approve one option, decline it or ask for another plan; and who
 //! may approve changes through a connection: org admins, and IAM roles with Update on its toolset.
 
+mod recovery;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use config::{
-    meta::autoresolve::{
-        CorrectionKind, IncidentBinding, PersonVerdict, PlanAttempt, PlanInput, RunState,
-        StepState, Verdict, capitalized, named_mcp,
+    meta::{
+        alerts::incidents::IncidentEventType,
+        autoresolve::{
+            CorrectionKind, IncidentBinding, PersonVerdict, PlanAttempt, PlanInput, RunState,
+            StepState, Verdict, capitalized, named_mcp,
+        },
     },
     utils::time::now_micros,
 };
@@ -40,6 +45,7 @@ use o2_enterprise::enterprise::ai::toolsets::push::normalize_tool_name;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use tokio::sync::OnceCell;
 
+pub(crate) use self::recovery::replan_from_activity;
 use super::{
     AutoResolveError, ConnectionSource, LiveConnections, LiveTurns, TurnLauncher, after_transition,
     chosen_steps, distinct_ids,
@@ -397,13 +403,28 @@ pub(crate) struct Seams<'a> {
 
 impl Seams<'static> {
     pub(super) async fn live() -> Self {
+        Self::with_db(infra::db::get_orm_client_rw().await)
+    }
+}
+
+impl<'a> Seams<'a> {
+    pub(crate) fn with_db(db: &'a DatabaseConnection) -> Self {
         Self {
-            db: infra::db::get_orm_client_rw().await,
+            db,
             turns: &LiveTurns,
             connections: &LiveConnections,
             facts: &LiveApproverFacts,
         }
     }
+}
+
+enum Replan<'a> {
+    Person {
+        patch: &'a mut RunPatch,
+        note: Option<&'a str>,
+        after_reopen: bool,
+    },
+    Recovery(recovery::ReplanTrigger<'a>),
 }
 
 /// One person's approve permission; whether they are an admin, and their AutoResolve access, are
@@ -765,8 +786,20 @@ pub(crate) async fn replan_with(
         .await?
         .ok_or(ApproveError::NotWaiting)?;
     let now = now_micros();
+    let after_reopen = input.kind.is_none()
+        && seams.facts.incident_fence_enabled()
+        && run.incident_id.is_some()
+        && matches!(
+            RunState::parse(&run.state),
+            Some(
+                RunState::Declined
+                    | RunState::NoChange
+                    | RunState::OutcomeUnknown
+                    | RunState::Worked
+            )
+        );
     let from = RunState::parse(&run.state)
-        .filter(|s| replannable(*s, &run, input.kind, now))
+        .filter(|s| after_reopen || replannable(*s, &run, input.kind, now))
         .ok_or_else(|| match input.kind {
             Some(CorrectionKind::NotFixed) => ApproveError::WrongState(VERDICT_STATE.to_string()),
             _ => ApproveError::NotWaiting,
@@ -803,16 +836,25 @@ pub(crate) async fn replan_with(
         .map(|c| c.note.clone())
         .or_else(|| clean_note(&input.note));
     let txn = seams.db.begin().await?;
-    let current = locked_unchanged(&txn, &run).await?;
+    let current = lock_replan_run(seams, &txn, &run).await?;
     if let Some(correction) = correction {
         autoresolve_corrections::insert_with(&txn, correction).await?;
     }
-    relaunch_planning(seams, txn, &current, from, patch, note.as_deref()).await
+    relaunch_planning_with(
+        seams,
+        txn,
+        &current,
+        from,
+        Replan::Person {
+            patch: &mut patch,
+            note: note.as_deref(),
+            after_reopen,
+        },
+    )
+    .await
 }
 
-/// Moves the locked run back to investigating with `patch`, supersedes its proposed steps,
-/// commits, and starts the planning turn that reads `note`.
-pub(crate) async fn relaunch_planning(
+pub(super) async fn relaunch_planning(
     seams: &Seams<'_>,
     txn: DatabaseTransaction,
     run: &RunRow,
@@ -820,27 +862,35 @@ pub(crate) async fn relaunch_planning(
     mut patch: RunPatch,
     note: Option<&str>,
 ) -> Result<(), ApproveError> {
-    let (org, run_id, to) = (run.org.as_str(), run.id.as_str(), RunState::Investigating);
-    if seams.facts.incident_fence_enabled() && run.attempt_id.is_some() {
-        // Replanning invalidates the terminal run facts used by the held close.
-        lock_approval_incident(&txn, run).await?;
-    }
-    patch.plan_history = history_keeping_attempt(run);
-    patch.turn_started_at_us = Some(Some(next_turn_started_at(run, patch.updated_at_us)));
-    if !transition_with(&txn, org, run_id, &[from], to, patch).await? {
-        return Err(ApproveError::NotWaiting);
-    }
-    move_steps(&txn, run, StepState::Proposed, StepState::Superseded).await?;
-    txn.commit().await?;
-    after_transition(org, run_id, to).await;
+    relaunch_planning_with(
+        seams,
+        txn,
+        run,
+        from,
+        Replan::Person {
+            patch: &mut patch,
+            note,
+            after_reopen: false,
+        },
+    )
+    .await
+}
 
-    let run = autoresolve_runs::get_with(seams.db, org, run_id)
-        .await?
-        .ok_or(ApproveError::NotWaiting)?;
-    if let Err(e) = seams.turns.planning(&run, note).await {
-        return Err(ApproveError::Turn(fail_launch(seams, &run, to, &e).await));
+pub(super) async fn lock_replan_run(
+    seams: &Seams<'_>,
+    txn: &DatabaseTransaction,
+    seen: &RunRow,
+) -> Result<RunRow, ApproveError> {
+    if seams.facts.incident_fence_enabled()
+        && let Some(id) = &seen.incident_id
+    {
+        autoresolve_runs::lock_incident_run_slot(txn, &seen.org, id).await?;
     }
-    Ok(())
+    let run = locked_unchanged(txn, seen).await?;
+    if run.incident_id != seen.incident_id {
+        return Err(ApproveError::IncidentMoved);
+    }
+    Ok(run)
 }
 
 /// The next plan needs its own approval, as after a hold; the agent's verdict goes with it.
@@ -983,6 +1033,86 @@ pub(super) fn option_title(run: &RunRow, option_id: &str) -> Option<String> {
     let plan: PlanInput = serde_json::from_str(run.plan.as_deref()?).ok()?;
     let at = OPTION_IDS.iter().position(|id| *id == option_id)?;
     plan.options.into_iter().nth(at).map(|o| o.title)
+}
+
+async fn relaunch_planning_with(
+    seams: &Seams<'_>,
+    txn: DatabaseTransaction,
+    run: &RunRow,
+    from: RunState,
+    replan: Replan<'_>,
+) -> Result<(), ApproveError> {
+    let (org, run_id, to) = (run.org.as_str(), run.id.as_str(), RunState::Investigating);
+    let (mut patch, note) = match replan {
+        Replan::Person {
+            patch,
+            note,
+            after_reopen,
+        } => {
+            if seams.facts.incident_fence_enabled() {
+                // Replanning invalidates the terminal run facts used by the held close.
+                let row = lock_approval_incident(&txn, run).await?;
+                if after_reopen {
+                    check_reopened_incident(&txn, run, row.as_ref()).await?;
+                }
+            }
+            patch.plan_history = history_keeping_attempt(run);
+            (std::mem::take(patch), note.map(str::to_owned))
+        }
+        Replan::Recovery(trigger) => {
+            let row = match lock_approval_incident(&txn, run).await {
+                Ok(Some(row)) => row,
+                Ok(None) | Err(ApproveError::SecurityCase | ApproveError::IncidentMoved) => {
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            };
+            let Some((patch, note)) =
+                recovery::claim_replan_in(&txn, run, from, &row, trigger).await?
+            else {
+                txn.commit().await?;
+                return Ok(());
+            };
+            (patch, Some(note))
+        }
+    };
+    let claimed_at = next_turn_started_at(run, patch.updated_at_us);
+    patch.turn_started_at_us = Some(Some(claimed_at));
+    if !transition_with(&txn, org, run_id, &[from], to, patch).await? {
+        return Err(ApproveError::NotWaiting);
+    }
+    move_steps(&txn, run, StepState::Proposed, StepState::Superseded).await?;
+    txn.commit().await?;
+
+    let Some(run) = autoresolve_runs::get_with(seams.db, org, run_id)
+        .await?
+        .filter(|run| run.state == to.as_str() && run.turn_started_at_us == Some(claimed_at))
+    else {
+        return Ok(());
+    };
+    if let Err(e) = seams.turns.planning(&run, note.as_deref()).await {
+        return Err(ApproveError::Turn(fail_launch(seams, &run, to, &e).await));
+    }
+    after_transition(org, run_id, to).await;
+    Ok(())
+}
+
+async fn check_reopened_incident(
+    txn: &DatabaseTransaction,
+    run: &RunRow,
+    row: Option<&IncidentRow>,
+) -> Result<(), ApproveError> {
+    let row = row
+        .filter(|row| !incident_moved(row) && row.archived_at.is_none() && row.reopen_count > 0)
+        .ok_or(ApproveError::NotWaiting)?;
+    let started = run.turn_started_at_us.unwrap_or(run.created_at_us);
+    let events = incident_events::get_with(txn, &row.org_id, &row.id).await?;
+    if events.iter().any(|event| {
+        event.timestamp >= started && matches!(event.event_type, IncidentEventType::Reopened { .. })
+    }) {
+        return Ok(());
+    }
+    Err(ApproveError::NotWaiting)
 }
 
 async fn prepare_approval(
@@ -1147,6 +1277,8 @@ async fn bind_approval(
             explanation: None,
             ended_at_us: None,
             incident_binding: Some(binding),
+            replan_note: None,
+            replanned_by: None,
         },
     )?)
 }

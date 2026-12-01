@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#[cfg(feature = "enterprise")]
+use config::meta::{alerts::incidents::ActivitySnapshot, autoresolve::RunState};
 use config::meta::{
     alerts::{
         incidents::{ActivityKind, IncidentEvent, IncidentEventType, RecoveryRelapsePhase},
@@ -20,6 +22,8 @@ use config::meta::{
     },
     autoresolve::PlatformVerdict,
 };
+#[cfg(feature = "enterprise")]
+use infra::table::autoresolve_runs::LifecycleStop;
 use infra::table::{
     alert_incidents, autoresolve_runs,
     entity::{
@@ -30,6 +34,13 @@ use infra::table::{
 };
 use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
 
+#[cfg(feature = "enterprise")]
+use crate::autoresolve::{
+    LiveTurns, TurnLauncher, after_transition,
+    approve::{Seams, replan_from_activity},
+    chat,
+};
+
 pub(super) async fn send(
     db: &DatabaseConnection,
     org: &str,
@@ -38,20 +49,136 @@ pub(super) async fn send(
     let Some(first) = activities.first() else {
         return Ok(());
     };
-    let mut activities = activities
+    let ids = if activities
         .iter()
-        .filter(|activity| affects_verdict(&activity.kind))
-        .peekable();
-    if activities.peek().is_none() {
-        return Ok(());
-    }
-    let ids = autoresolve_runs::verdict_run_ids(db, org, &first.incident_id).await?;
+        .any(|activity| affects_verdict(&activity.kind))
+    {
+        autoresolve_runs::verdict_run_ids(db, org, &first.incident_id).await?
+    } else {
+        Vec::new()
+    };
+    #[cfg(feature = "enterprise")]
+    let seams = Seams::with_db(db);
     for activity in activities {
-        for id in &ids {
-            let txn = db.begin().await?;
-            apply(&txn, id, activity).await?;
-            txn.commit().await?;
+        if affects_verdict(&activity.kind) {
+            for id in &ids {
+                let txn = db.begin().await?;
+                apply(&txn, id, activity).await?;
+                txn.commit().await?;
+            }
         }
+        #[cfg(feature = "enterprise")]
+        match activity.kind.as_str() {
+            kind if kind == ActivityKind::Resolved.as_str()
+                || kind == ActivityKind::ReclassifiedCase.as_str() =>
+            {
+                if let Some((run, to)) = stop_run(db, activity).await? {
+                    cancel_if_same_turn(db, &run).await?;
+                    if kind == ActivityKind::ReclassifiedCase.as_str() {
+                        chat::redact(&run).await;
+                    } else if let Some(to) = to {
+                        after_transition(&run.org, &run.id, to).await;
+                    }
+                }
+            }
+            kind if kind == ActivityKind::RecoveryRelapsed.as_str()
+                || kind == ActivityKind::RecoveryWorse.as_str() =>
+            {
+                replan_from_activity(&seams, activity).await?;
+            }
+            kind if kind == ActivityKind::RecoveryChanged.as_str()
+                && activity.detail.as_deref() == Some(activity.incident_id.as_str()) =>
+            {
+                cancel_merged_turn(db, activity).await?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "enterprise")]
+async fn stop_run(
+    db: &DatabaseConnection,
+    activity: &Activity,
+) -> anyhow::Result<Option<(Run, Option<RunState>)>> {
+    let org = &activity.org_id;
+    let id = &activity.incident_id;
+    let Some(seen) = autoresolve_runs::live_for_incident_with(db, org, id).await? else {
+        return Ok(None);
+    };
+    let txn = db.begin().await?;
+    let Some(run) = autoresolve_runs::locked(&txn, org, &seen.id)
+        .await?
+        .filter(|run| run.incident_id.as_deref() == Some(id.as_str()))
+    else {
+        return Ok(None);
+    };
+    let Some(row) = alert_incidents::get_locked(&txn, org, id).await? else {
+        return Ok(None);
+    };
+    let case = activity.kind == ActivityKind::ReclassifiedCase.as_str();
+    let resolved_at = row
+        .resolved_at
+        .filter(|at| *at <= activity.occurred_at)
+        .unwrap_or(activity.occurred_at);
+    let stop = if case && row.security_case {
+        LifecycleStop::RestrictedCase
+    } else if !case
+        && !row.security_case
+        && row.merged_into_id.is_none()
+        && !serde_json::from_str::<ActivitySnapshot>(&activity.snapshot)
+            .is_ok_and(|snapshot| snapshot.phase != "resolved")
+        && run.created_at_us <= resolved_at
+        && run.turn_started_at_us.is_none_or(|at| at <= resolved_at)
+        && run.approved_at_us.is_none_or(|at| at <= resolved_at)
+    {
+        LifecycleStop::Resolved(resolved_at)
+    } else {
+        return Ok(None);
+    };
+    if RunState::parse(&run.state).is_none_or(|state| state.is_terminal()) {
+        return Ok(None);
+    }
+    let to = autoresolve_runs::stop_for_lifecycle_in(
+        &txn,
+        &run,
+        stop,
+        config::utils::time::now_micros(),
+    )
+    .await?;
+    txn.commit().await?;
+    Ok(Some((run, to)))
+}
+
+#[cfg(feature = "enterprise")]
+async fn cancel_merged_turn(db: &DatabaseConnection, activity: &Activity) -> anyhow::Result<()> {
+    if let Some(run) =
+        autoresolve_runs::current_for_incident_with(db, &activity.org_id, &activity.incident_id)
+            .await?
+        && run.updated_at_us == activity.occurred_at
+        && run
+            .error
+            .as_deref()
+            .is_some_and(|error| error.starts_with("Incident merged into "))
+    {
+        cancel_if_same_turn(db, &run).await?;
+        if let Some(state) = RunState::parse(&run.state).filter(RunState::is_terminal) {
+            after_transition(&run.org, &run.id, state).await;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "enterprise")]
+async fn cancel_if_same_turn(db: &DatabaseConnection, run: &Run) -> anyhow::Result<()> {
+    if autoresolve_runs::get_with(db, &run.org, &run.id)
+        .await?
+        .is_some_and(|current| {
+            current.revision == run.revision && current.turn_started_at_us == run.turn_started_at_us
+        })
+    {
+        LiveTurns.cancel(run).await;
     }
     Ok(())
 }
@@ -390,6 +517,84 @@ mod tests {
                     .unwrap();
                 txn.commit().await.unwrap();
             }
+        }
+
+        #[tokio::test]
+        async fn resolve_declines_planning_and_waiting_runs_once() {
+            for from in [RunState::Investigating, RunState::WaitingApproval] {
+                let fixture = Fixture::new().await;
+                if from == RunState::WaitingApproval {
+                    assert!(
+                        autoresolve_runs::set_state_with(
+                            &fixture.db,
+                            ORG,
+                            "run",
+                            &[RunState::Investigating],
+                            from,
+                            Default::default(),
+                        )
+                        .await
+                        .unwrap()
+                    );
+                }
+                let mut row: incidents::ActiveModel = fixture.incident.clone().into();
+                let mut activity = fixture.activity(1, ActivityKind::Resolved);
+                activity.occurred_at = (14 * 60 + 36) * 60 * 1_000_000;
+                row.status = Set("resolved".into());
+                row.resolved_at = Set(Some(activity.occurred_at));
+                row.lifecycle_epoch = Set(1);
+                row.update(&fixture.db).await.unwrap();
+
+                let (_, state) = stop_run(&fixture.db, &activity).await.unwrap().unwrap();
+                assert_eq!(state, Some(RunState::Declined));
+                assert!(stop_run(&fixture.db, &activity).await.unwrap().is_none());
+                let run = fixture.run().await;
+                assert_eq!(run.state, "declined");
+                assert_eq!(
+                    run.error.as_deref(),
+                    Some("Incident resolved at 14:36; nothing changed")
+                );
+                let events = incident_events::get_with(&fixture.db, ORG, &fixture.incident.id)
+                    .await
+                    .unwrap();
+                assert_eq!(events.iter().filter(|event| matches!(
+                    &event.event_type,
+                    IncidentEventType::AutoResolveEnded { run_id, state: RunState::Declined, .. } if run_id == "run"
+                )).count(), 1);
+            }
+        }
+
+        #[tokio::test]
+        async fn case_reclassification_declines_the_run_without_publishing_its_id() {
+            use infra::table::entity::rca_runs;
+            let fixture = Fixture::new().await;
+            let backend = fixture.db.get_database_backend();
+            let schema = Schema::new(backend);
+            fixture
+                .db
+                .execute(backend.build(&schema.create_table_from_entity(rca_runs::Entity)))
+                .await
+                .unwrap();
+            alert_incidents::mark_security_case_with(&fixture.db, ORG, &fixture.incident.id)
+                .await
+                .unwrap();
+            let activity = fixture.activity(1, ActivityKind::ReclassifiedCase);
+            stop_run(&fixture.db, &activity).await.unwrap().unwrap();
+            let run = fixture.run().await;
+            assert_eq!(run.state, "declined");
+            assert_eq!(run.error.as_deref(), Some("Moved to a restricted case"));
+            let row = alert_incidents::get_with(&fixture.db, ORG, &fixture.incident.id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(row.security_case);
+            assert_eq!(row.lifecycle_epoch, fixture.incident.lifecycle_epoch + 1);
+            assert!(
+                incident_events::get_with(&fixture.db, ORG, &row.id)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
         }
 
         #[tokio::test]

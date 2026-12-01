@@ -241,6 +241,10 @@ pub struct AutoResolvePlanAttempt {
     pub verdict: Option<String>,
     pub explanation: Option<String>,
     pub ended_at_us: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replan_note: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replanned_by: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
@@ -990,6 +994,8 @@ impl Loaded {
                     verdict: a.verdict,
                     explanation: a.explanation,
                     ended_at_us: a.ended_at_us,
+                    replan_note: a.replan_note,
+                    replanned_by: a.replanned_by,
                 });
                 AutoResolvePlanRevision {
                     attempt,

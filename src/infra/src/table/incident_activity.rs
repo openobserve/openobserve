@@ -112,6 +112,46 @@ pub async fn record_in(
     record_locked_in(txn, row, kind, actor, detail, occurred_at).await
 }
 
+pub(super) async fn record_resolved_in(
+    txn: &DatabaseTransaction,
+    row: &entity::alert_incidents::Model,
+    actor: Option<&str>,
+    at: i64,
+) -> Result<(), DbErr> {
+    // Muted and on-call closes can omit the normal timeline event.
+    record_locked_in(
+        txn,
+        row.clone(),
+        ActivityKind::Resolved,
+        ActorKind::of_user(actor),
+        None,
+        at,
+    )
+    .await?;
+    Ok(())
+}
+
+pub(super) async fn has_resolved_at(
+    txn: &DatabaseTransaction,
+    row: &entity::alert_incidents::Model,
+) -> Result<bool, DbErr> {
+    use entity::incident_activity::{Column, Entity};
+    let Some(at) = row.resolved_at else {
+        return Ok(false);
+    };
+    Ok(Entity::find()
+        .filter(Column::OrgId.eq(&row.org_id))
+        .filter(Column::IncidentId.eq(&row.id))
+        .filter(Column::Kind.eq(ActivityKind::Resolved.as_str()))
+        .filter(Column::OccurredAt.eq(at))
+        .select_only()
+        .column(Column::Id)
+        .into_tuple::<String>()
+        .one(txn)
+        .await?
+        .is_some())
+}
+
 pub(super) async fn record_locked_in(
     txn: &DatabaseTransaction,
     incident: entity::alert_incidents::Model,

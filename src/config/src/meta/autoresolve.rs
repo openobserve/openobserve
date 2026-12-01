@@ -161,13 +161,13 @@ impl RunState {
                 Checking | StepFailed | OutcomeUnknown | WaitingApproval | Failed | NoChange
             ),
             Checking => matches!(next, Worked | NoChange | Worse | Failed | OutcomeUnknown),
-            Worse | Worked | OutcomeUnknown | NoChange => next == Investigating,
+            Worse | Worked | OutcomeUnknown | NoChange | Declined => next == Investigating,
             _ => false,
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StepState {
     Proposed,
@@ -524,6 +524,10 @@ pub struct PlanAttempt {
     pub ended_at_us: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub incident_binding: Option<IncidentBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replan_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replanned_by: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -1244,7 +1248,7 @@ mod tests {
             (Checking, OutcomeUnknown, true),
             (Worked, Proceeding, false),
             (Lapsed, Proceeding, false),
-            (Declined, Investigating, false),
+            (Declined, Investigating, true),
         ];
         for (from, to, ok) in cases {
             assert_eq!(from.can_move_to(to), ok, "{from:?} -> {to:?}");
@@ -1252,7 +1256,7 @@ mod tests {
     }
 
     #[test]
-    fn investigating_to_declined_is_the_only_new_move() {
+    fn lifecycle_adds_only_decline_and_replan_moves() {
         use RunState::*;
         let states = [
             Investigating,
@@ -1288,7 +1292,11 @@ mod tests {
                 };
                 assert_eq!(
                     from.can_move_to(to),
-                    previously_allowed || (from, to) == (Investigating, Declined),
+                    previously_allowed
+                        || matches!(
+                            (from, to),
+                            (Investigating, Declined) | (Declined, Investigating)
+                        ),
                     "{from:?} -> {to:?}"
                 );
             }

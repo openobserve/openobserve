@@ -516,6 +516,8 @@ pub(crate) fn history_keeping_attempt(run: &RunRow) -> Option<String> {
         explanation: run.outcome_explanation.clone(),
         ended_at_us: run.ended_at_us,
         incident_binding,
+        replan_note: None,
+        replanned_by: None,
     });
     serde_json::to_string(&revisions).ok()
 }

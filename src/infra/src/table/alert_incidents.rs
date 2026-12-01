@@ -60,8 +60,8 @@ use svix_ksuid::KsuidLike;
 pub use self::{
     archive::{ArchiveError, ArchivedIncident, archive, restore},
     guarded_close::{
-        CloseCaller, GuardedClose, KeptReason, SYSTEM_RESOLVER, has_open_firing, resolve_guarded,
-        resolve_guarded_in,
+        CloseCaller, GuardedClose, KeptReason, SYSTEM_RESOLVER, fix_running, has_open_firing,
+        resolve_guarded, resolve_guarded_in,
     },
     moves::{
         MoveError, lock_move_transition, merge_incidents, record_incident_recovery,
@@ -5284,6 +5284,15 @@ async fn write_status_with(
     let row = active.update(&txn).await?;
     if let Some(event) = resolution_event {
         super::incident_events::append_in(&txn, org_id, id, event).await?;
+    } else if closing
+        && next_epoch.is_some()
+        && !row.security_case
+        && incident_activity::enabled()
+        && super::autoresolve_runs::live_for_incident_with(&txn, org_id, id)
+            .await?
+            .is_some()
+    {
+        incident_activity::record_resolved_in(&txn, &row, resolved_by, now).await?;
     }
     txn.commit().await?;
     incident_recovery_checks::retire_stopped_triggers(conn, org_id, stopped).await;
