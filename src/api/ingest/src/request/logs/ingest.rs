@@ -42,7 +42,7 @@ use crate::{
         http::{CONTENT_TYPE_JSON, CONTENT_TYPE_PROTO, HttpResponse as MetaHttpResponse},
         otlp::{otlp_error_response, otlp_rejection_response},
     },
-    request::logs::otlp_utf8::sanitize_invalid_utf8,
+    request::{failed_write_status, logs::otlp_utf8::sanitize_invalid_utf8},
     service::{
         ingestion::get_thread_id,
         logs::{self, otlp::handle_request},
@@ -102,6 +102,17 @@ fn undelivered_status(resp: &IngestionResponse) -> Option<(StatusCode, String)> 
         StatusCode::BAD_REQUEST,
         format!("stream {}: {reason}", rejected.name),
     ))
+}
+
+/// A failed write still carries `code` 200, so its own status replaces both the reply's and `code`.
+fn ingested_response(mut v: IngestionResponse) -> Response {
+    let status = match failed_write_status(&v) {
+        Some(status) => status,
+        None if v.code == 503 => StatusCode::SERVICE_UNAVAILABLE,
+        None => return MetaHttpResponse::json(v),
+    };
+    v.code = status.as_u16();
+    (status, Json(v)).into_response()
 }
 
 /// A body `code` of 500 or more keeps that status and any other error code is a 400; an error is
@@ -259,10 +270,7 @@ pub async fn multi(
     )
     .await
     {
-        Ok(v) => match v.code {
-            503 => (StatusCode::SERVICE_UNAVAILABLE, Json(v)).into_response(),
-            _ => MetaHttpResponse::json(v),
-        },
+        Ok(v) => ingested_response(v),
         Err(e) => {
             // we do not want to log trial period expired errors
             if !matches!(e, infra::errors::Error::TrialPeriodExpired) {
@@ -343,10 +351,7 @@ pub async fn json(
     )
     .await
     {
-        Ok(v) => match v.code {
-            503 => (StatusCode::SERVICE_UNAVAILABLE, Json(v)).into_response(),
-            _ => MetaHttpResponse::json(v),
-        },
+        Ok(v) => ingested_response(v),
         Err(e) => {
             // we do not want to log trial period expired errors
             if !matches!(e, infra::errors::Error::TrialPeriodExpired) {
@@ -822,6 +827,28 @@ mod tests {
             status(written(0, 0, 0).with_stream_skipped(true)),
             Some(StatusCode::INTERNAL_SERVER_ERROR)
         );
+    }
+
+    #[tokio::test]
+    async fn a_failed_write_answers_its_status_in_the_reply_and_its_body() {
+        let reply = |resp: IngestionResponse| async {
+            let resp = ingested_response(resp);
+            let status = resp.status();
+            let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body: json::Value = json::from_slice(&body).unwrap();
+            (status, body["code"].as_u64())
+        };
+        assert_eq!(reply(written(3, 0, 0)).await, (StatusCode::OK, Some(200)));
+        let overloaded = written(3, 0, 0)
+            .with_write_failed(true)
+            .with_write_status(Some(503));
+        let expected = (StatusCode::SERVICE_UNAVAILABLE, Some(503));
+        assert_eq!(reply(overloaded).await, expected);
+        let faulted = written(3, 0, 0).with_write_failed(true);
+        let expected = (StatusCode::INTERNAL_SERVER_ERROR, Some(500));
+        assert_eq!(reply(faulted).await, expected);
     }
 
     #[test]

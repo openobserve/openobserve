@@ -35,3 +35,36 @@ pub(crate) fn ingestion_not_allowed_response(e: infra::errors::Error) -> axum::r
     )
         .into_response()
 }
+
+/// A logs write that failed after admission still returns `Ok`, so its status is read here:
+/// the write's own status (503 overload, 400 bad batch), else 500.
+pub(crate) fn failed_write_status(
+    resp: &ingestion_common::IngestionResponse,
+) -> Option<axum::http::StatusCode> {
+    use axum::http::StatusCode;
+
+    resp.write_failed.then(|| {
+        resp.write_status
+            .and_then(|status| StatusCode::from_u16(status).ok())
+            .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use ingestion_common::IngestionResponse;
+
+    use super::*;
+
+    #[test]
+    fn a_failed_write_answers_its_own_status_and_a_clean_one_none() {
+        let written = IngestionResponse::new(200, vec![]);
+        assert_eq!(failed_write_status(&written), None);
+        let status =
+            |s| failed_write_status(&written.clone().with_write_failed(true).with_write_status(s));
+        assert_eq!(status(Some(503)), Some(StatusCode::SERVICE_UNAVAILABLE));
+        assert_eq!(status(Some(400)), Some(StatusCode::BAD_REQUEST));
+        assert_eq!(status(None), Some(StatusCode::INTERNAL_SERVER_ERROR));
+    }
+}

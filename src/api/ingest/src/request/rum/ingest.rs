@@ -35,7 +35,7 @@ use config::{
 };
 use flate2::read::ZlibDecoder;
 use infra::errors::Error;
-use ingestion_common::{IngestUser, IngestionRequest};
+use ingestion_common::{IngestUser, IngestionRequest, IngestionResponse};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
     auth::UserEmail,
@@ -50,6 +50,7 @@ use utoipa::ToSchema;
 
 use crate::{
     common::meta::{http::HttpResponse as MetaHttpResponse, middleware_data::RumExtraData},
+    request::failed_write_status,
     service::logs,
 };
 
@@ -195,7 +196,7 @@ pub async fn data(
 ) -> Response {
     let extend_json = &rum_query_data.data;
     let user_email = &user_email.user_id;
-    match logs::ingest::ingest(
+    let result = logs::ingest::ingest(
         0,
         &org_id,
         RUM_DATA_STREAM,
@@ -204,15 +205,8 @@ pub async fn data(
         Some(extend_json),
         false,
     )
-    .await
-    {
-        // 202 Accepted: the RUM SDKs treat any non-202 intake response as an unexpected error
-        // and drop the batch instead of retrying, so the status must be 202. The body is empty:
-        // the SDKs read only the status, and the shared ingestion response would show every
-        // browser the internal stream names and counts.
-        Ok(_) => StatusCode::ACCEPTED.into_response(),
-        Err(e) => ingest_error_response(e),
-    }
+    .await;
+    ingest_response(result)
 }
 
 /// Rum log ingestion API
@@ -259,7 +253,7 @@ pub async fn log(
             return MetaHttpResponse::bad_request(e);
         }
     };
-    match logs::ingest::ingest(
+    let result = logs::ingest::ingest(
         0,
         &org_id,
         RUM_LOG_STREAM,
@@ -268,15 +262,8 @@ pub async fn log(
         Some(extend_json),
         false,
     )
-    .await
-    {
-        // 202 Accepted: the RUM SDKs treat any non-202 intake response as an unexpected error
-        // and drop the batch instead of retrying, so the status must be 202. The body is empty:
-        // the SDKs read only the status, and the shared ingestion response would show every
-        // browser the internal stream names and counts.
-        Ok(_) => StatusCode::ACCEPTED.into_response(),
-        Err(e) => ingest_error_response(e),
-    }
+    .await;
+    ingest_response(result)
 }
 
 /// Parses the `event` part of a session-replay upload.
@@ -513,8 +500,20 @@ fn resource_write_status(result: &Result<(), ResourceWriteError>) -> StatusCode 
     }
 }
 
-/// The browser SDK retries a 5xx but drops a 400, so only an overload refusal answers 503: a
-/// retried redaction refusal can duplicate what a pipeline destination already queued.
+/// The SDKs want 202 with no body, since the shared response names internal streams to every
+/// browser; they retry a 5xx and drop a 4xx.
+fn ingest_response(result: Result<IngestionResponse, Error>) -> Response {
+    match result {
+        Ok(resp) => match failed_write_status(&resp) {
+            Some(status) => status.into_response(),
+            None => StatusCode::ACCEPTED.into_response(),
+        },
+        Err(e) => ingest_error_response(e),
+    }
+}
+
+/// Only an overload refusal answers 503: a retried redaction refusal can duplicate what a
+/// pipeline destination already queued.
 fn ingest_error_response(e: Error) -> Response {
     if matches!(&e, Error::ResourceError(reason) if !is_fail_closed_rejection(reason)) {
         MetaHttpResponse::service_unavailable(e)
@@ -739,7 +738,7 @@ pub async fn sessionreplay(
 
     let extend_json = &rum_query_data.data;
     let user_email = &user_email.user_id;
-    match logs::ingest::ingest(
+    let result = logs::ingest::ingest(
         0,
         &org_id,
         RUM_SESSION_REPLAY_STREAM,
@@ -748,15 +747,8 @@ pub async fn sessionreplay(
         Some(extend_json),
         false,
     )
-    .await
-    {
-        // 202 Accepted: the RUM SDKs treat any non-202 intake response as an unexpected error
-        // and drop the batch instead of retrying, so the status must be 202. The body is empty:
-        // the SDKs read only the status, and the shared ingestion response would show every
-        // browser the internal stream names and counts.
-        Ok(_) => StatusCode::ACCEPTED.into_response(),
-        Err(e) => ingest_error_response(e),
-    }
+    .await;
+    ingest_response(result)
 }
 
 #[cfg(test)]
@@ -1346,6 +1338,16 @@ mod tests {
         let refused = Error::IngestionError("not an ingester".to_string());
         let status = ingest_error_response(refused).status();
         assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn a_failed_write_is_not_acknowledged_and_a_clean_one_is() {
+        let written = IngestionResponse::new(200, vec![]);
+        let status = ingest_response(Ok(written.clone())).status();
+        assert_eq!(status, StatusCode::ACCEPTED);
+        let overloaded = written.with_write_failed(true).with_write_status(Some(503));
+        let status = ingest_response(Ok(overloaded)).status();
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[tokio::test]
