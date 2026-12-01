@@ -1276,6 +1276,49 @@ async fn s41_brief_drops_targets_changed_during_finish_read() {
 }
 
 #[tokio::test]
+async fn s41_live_brief_omits_target_reclassified_after_rca_dispatch() {
+    if config::get_config().common.meta_store != "postgres" {
+        return;
+    }
+    let anchor = incident(json!({})).await;
+    let agent = format!("o2-sre-agent.org-{}@openobserve.internal", anchor.org_id);
+    security::tests::grant(&agent, &["GET"]);
+    let case = similarity_target(&anchor, LinkKind::Similar, LinkState::Suggested).await;
+    let archived = similarity_target(&anchor, LinkKind::Similar, LinkState::Suggested).await;
+    let merged = similarity_target(&anchor, LinkKind::Similar, LinkState::Suggested).await;
+    let visible = similarity_target(&anchor, LinkKind::Similar, LinkState::Suggested).await;
+    let (run_id, headers) = bound_run(&anchor, &agent).await;
+
+    with_incidents_v2(true, async {
+        alert_incidents::mark_security_case(&anchor.org_id, &case.id)
+            .await
+            .unwrap();
+        let conn = infra::db::get_orm_client_rw().await;
+        let mut archived = archived.into_active_model();
+        archived.archived_at = Set(Some(now_micros()));
+        archived.update(conn).await.unwrap();
+        let mut merged = merged.into_active_model();
+        merged.merged_into_id = Set(Some(visible.id.clone()));
+        merged.update(conn).await.unwrap();
+
+        let brief = body(request(&anchor, &agent, false, headers).await).await;
+        let similar: Vec<_> = brief["similar"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["incident_id"].clone())
+            .collect();
+        assert_eq!(similar, [json!(visible.id)]);
+    })
+    .await;
+    let run = rca_runs::get_rw(&anchor.org_id, &run_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(rca_fence::read_history(&run));
+}
+
+#[tokio::test]
 async fn s41_brief_refuses_source_reclassified_after_access_check() {
     if config::get_config().common.meta_store != "postgres" {
         return;

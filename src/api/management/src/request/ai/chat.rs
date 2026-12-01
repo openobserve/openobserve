@@ -5715,7 +5715,6 @@ mod tests {
         full.capabilities =
             Some(openobserve_core::alerts::rca_capabilities::rca_capabilities("org-a"));
         full.recent_changes = Some(Default::default());
-        full.similar_causes = vec!["reviewed cause".into()];
         let json = serde_json::to_value(full).unwrap();
         for key in json.as_object().unwrap().keys() {
             assert!(

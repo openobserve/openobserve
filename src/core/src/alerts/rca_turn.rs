@@ -519,20 +519,6 @@ async fn start_turn(
         })
         .ok();
     let admitted = guard_admitted_run(&run, admitted).await?;
-    if let RunSubject::Incident(incident_id) = &run.subject
-        && run.context.get("similar_causes").is_some()
-    {
-        if let Err(error) = guard_history_fence(&run.org_id, &run.run_id).await {
-            admission::abandon_turn(admitted, ERROR_INTERRUPTED).await;
-            return Err(error);
-        }
-        super::rca_context::retain_dispatch_similar_causes(
-            &run.org_id,
-            incident_id,
-            &mut run.context,
-        )
-        .await;
-    }
     let mut request = rca_request(prompt, &run.context, settings.as_ref());
     request.org_memory = memory.org;
     request.mcps = (!mcps.is_empty()).then_some(mcps);
@@ -640,6 +626,9 @@ fn rca_request(prompt: String, context: &Value, settings: Option<&OrgAiSettings>
     // investigation submits what it found instead of failing `timeout` with no report.
     let mut context = context.clone();
     if let Some(fields) = context.as_object_mut() {
+        // The agent reads similar causes live through the brief; older stored contexts may hold
+        // them.
+        fields.remove("similar_causes");
         fields.insert(
             TURN_SECONDS_FIELD.to_string(),
             serde_json::Value::from(get_o2_config().incidents.rca_timeout_secs),
@@ -710,10 +699,6 @@ fn context_used(
         || context
             .get("previous_analysis")
             .and_then(Value::as_str)
-            .is_some_and(|value| !value.is_empty())
-        || context
-            .get("similar_causes")
-            .and_then(Value::as_array)
             .is_some_and(|value| !value.is_empty());
     json!({
         "past_causes": past_causes,
@@ -3208,6 +3193,14 @@ mod tests {
             unread.context["policy"],
             json!({"data_sharing_level": "schema"})
         );
+    }
+
+    #[test]
+    fn s41_rca_request_drops_dispatched_similar_causes() {
+        let stored = json!({"run_id": "r1", "similar_causes": ["reviewed cause"]});
+        let request = rca_request("p".into(), &stored, None);
+        assert!(request.context.get("similar_causes").is_none());
+        assert_eq!(request.context["run_id"], "r1");
     }
 
     /// F3: a subject the run holds no obligation for still gets the direct delivery.
