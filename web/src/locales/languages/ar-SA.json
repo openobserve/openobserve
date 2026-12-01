@@ -29073,6 +29073,7 @@
     "channel_sms": "SMS",
     "channel_voice": "مكالمة صوتية",
     "channel_webhook": "الدردشة / webhook",
+    "channel_unknown": "Unknown channel",
     "ownership": "الملكية",
     "ownershipHint": "يتم استدعاء هذا الفريق لأي شيء يطابق مسارات الهوية هذه. القاعدة الأكثر تحديدًا المطابقة هي التي تفوز، لذلك قاعدة مساحة الاسم تتجاوز قاعدة العنقود.",
     "editOwnershipRule": "تحرير القاعدة",
