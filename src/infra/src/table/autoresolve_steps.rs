@@ -358,6 +358,32 @@ pub async fn set_many<C: ConnectionTrait>(
     Ok(moved)
 }
 
+pub async fn reset_for_approval<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    ids: &[String],
+) -> Result<(), Error> {
+    for chunk in ids.chunks(ID_CHUNK) {
+        Entity::update_many()
+            .col_expr(Column::State, Expr::value(StepState::Proposed.as_str()))
+            .col_expr(
+                Column::ConnectionFingerprint,
+                Expr::value(Option::<String>::None),
+            )
+            .col_expr(Column::Result, Expr::value(Option::<String>::None))
+            .col_expr(Column::ResultRaw, Expr::value(Option::<String>::None))
+            .col_expr(Column::Error, Expr::value(Option::<String>::None))
+            .col_expr(Column::ConsumedAtUs, Expr::value(Option::<i64>::None))
+            .col_expr(Column::FinishedAtUs, Expr::value(Option::<i64>::None))
+            .filter(Column::Org.eq(org))
+            .filter(Column::Id.is_in(chunk.to_vec()))
+            .filter(Column::State.is_in([StepState::Approved.as_str(), StepState::Done.as_str()]))
+            .exec(conn)
+            .await?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use config::meta::autoresolve::StepState;

@@ -989,6 +989,8 @@ mod tests {
             org: "default".to_string(),
             jti: "j1".to_string(),
             scope: config::utils::delegation::SCOPE_AUTORESOLVE.to_string(),
+            rev: None,
+            tst: None,
         };
         let mut request = ping_request();
         request.method = "tools/call".to_string();

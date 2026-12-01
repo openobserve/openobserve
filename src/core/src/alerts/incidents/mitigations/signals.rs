@@ -78,8 +78,8 @@ use utoipa::ToSchema;
 
 use super::{
     Check, DEFAULT_VOLUME_FLOOR_PCT, MAX_PER_ATTEMPT, MINUTE, MitigationError, PreparedWatch,
-    Signal, SignalKind, Watch, WatchReadSources, ensure_open, ensure_recordable, incident,
-    validate_effect_secs, watch_inputs,
+    Signal, SignalKind, Watch, WatchInputs, WatchReadSources, ensure_open, ensure_recordable,
+    incident, validate_effect_secs, watch_inputs,
 };
 use crate::{
     alerts::{
@@ -95,8 +95,8 @@ use crate::{
         },
     },
     authz::{
-        Denial, QuerySource, StreamAccessDenied, authorize_query_sources, resolve_query_sources,
-        stream_access_message,
+        Denial, QuerySource, StreamAccessDenied, TypedStream, authorize_query_sources,
+        resolve_query_sources, stream_access_message,
     },
     background_access::{alert_sources, slo_sources},
 };
@@ -413,6 +413,21 @@ where
     .await
 }
 
+pub(crate) async fn unreadable_default_source(
+    row: &incident::Model,
+    actor: &str,
+) -> Result<Option<String>, MitigationError> {
+    let inputs = watch_inputs(get_orm_client_rw().await, row, None).await?;
+    let guard_signal = |_| std::future::ready(Ok(()));
+    let Some(signal) = watch_signal(row, None, &inputs, &guard_signal).await? else {
+        return Ok(None);
+    };
+    let Some(plan) = load_plan(row, signal).await? else {
+        return Ok(None);
+    };
+    Ok(missing_watch_source(&row.org_id, actor, &plan.target.sources, &plan.reference).await)
+}
+
 pub async fn default_recovery_condition<F>(
     row: &incident::Model,
     viewer: &str,
@@ -585,14 +600,9 @@ where
     SourcesFuture: Future<Output = Result<(), MitigationError>> + Send,
 {
     let inputs = watch_inputs(get_orm_client_rw().await, row, watch).await?;
-    let signal = match watch.and_then(|w| w.signal.clone()) {
-        Some(signal) => signal,
-        None => match default_signal(row, inputs.opening_alert.as_deref(), &guard_signal).await? {
-            Some(signal) => signal,
-            None => return Ok(PreparedWatch::None),
-        },
+    let Some(signal) = watch_signal(row, watch, &inputs, &guard_signal).await? else {
+        return Ok(PreparedWatch::None);
     };
-    guard_signal(signal.clone()).await?;
     let Some(plan) = load_plan(row, signal).await? else {
         return Ok(PreparedWatch::CannotMeasure);
     };
@@ -616,7 +626,7 @@ where
     let logs = sources
         .streams
         .into_iter()
-        .filter(|s| s.org_id == row.org_id && s.stream_type == StreamType::Logs)
+        .filter(|s| is_watch_log_source(&row.org_id, s))
         .map(|s| s.name)
         .collect();
     guard_sources(WatchReadSources {
@@ -702,6 +712,66 @@ where
     let rows = pack_scopes(rows, plan.eval_period_secs, &settings, defaults)
         .map_err(anyhow::Error::from)?;
     Ok(PreparedWatch::Checks(rows, inputs))
+}
+
+async fn watch_signal<F>(
+    row: &incident::Model,
+    watch: Option<&Watch>,
+    inputs: &WatchInputs,
+    guard_signal: &(impl Fn(Signal) -> F + Sync),
+) -> Result<Option<Signal>, MitigationError>
+where
+    F: Future<Output = Result<(), MitigationError>> + Send,
+{
+    let signal = match watch.and_then(|w| w.signal.clone()) {
+        Some(signal) => Some(signal),
+        None => default_signal(row, inputs.opening_alert.as_deref(), guard_signal).await?,
+    };
+    if let Some(signal) = &signal {
+        guard_signal(signal.clone()).await?;
+    }
+    Ok(signal)
+}
+
+async fn missing_watch_source(
+    org: &str,
+    actor: &str,
+    sources: &[QuerySource],
+    reference: &str,
+) -> Option<String> {
+    let Err(denied) = authorize_query_sources(actor, sources).await else {
+        return None;
+    };
+    let (logs, mut denied): (Vec<_>, Vec<_>) = denied
+        .denials
+        .into_iter()
+        .partition(|d| matches!(d, Denial::Stream(stream) if is_watch_log_source(org, stream)));
+    if let Err(left) =
+        crate::security::admit_security_sources(actor, StreamAccessDenied { denials: logs }).await
+    {
+        denied.extend(left.denials);
+    }
+    if denied.is_empty() {
+        return None;
+    }
+    let missing = denied
+        .into_iter()
+        .filter_map(|d| match d {
+            Denial::Stream(stream) => Some(stream.name),
+            _ => None,
+        })
+        .min();
+    Some(missing.unwrap_or_else(|| {
+        resolve_query_sources(sources)
+            .streams
+            .into_iter()
+            .next()
+            .map_or_else(|| reference.to_owned(), |stream| stream.name)
+    }))
+}
+
+fn is_watch_log_source(org: &str, stream: &TypedStream) -> bool {
+    stream.org_id == org && stream.stream_type == StreamType::Logs
 }
 
 fn default_recovery_details(
@@ -2454,6 +2524,36 @@ fn has_group_part(key: &str, expected: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn approval_names_the_unreadable_recovery_stream() {
+        let checker = crate::authz::fake_checker();
+        let actor = "recovery-approver@example.test";
+        let org = "recovery-source-rights";
+        let streams = ["errors_total", "requests_total"].map(|name| TypedStream {
+            org_id: org.to_owned(),
+            stream_type: StreamType::Metrics,
+            name: name.to_owned(),
+        });
+        let sources = streams.clone().map(|stream| QuerySource::Stream {
+            org_id: stream.org_id,
+            stream_type: stream.stream_type,
+            name: stream.name,
+        });
+        checker.grant_read(actor, &streams[0]);
+        assert_eq!(
+            missing_watch_source(org, actor, &sources, "alert")
+                .await
+                .as_deref(),
+            Some("requests_total")
+        );
+        checker.grant_read(actor, &streams[1]);
+        assert!(
+            missing_watch_source(org, actor, &sources, "alert")
+                .await
+                .is_none()
+        );
+    }
 
     #[test]
     fn recovery_slo_epoch_requires_a_proven_source_revision() {

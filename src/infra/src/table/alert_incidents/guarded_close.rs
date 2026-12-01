@@ -170,6 +170,7 @@ pub async fn resolve_guarded_in(
     let mut active: alert_incidents::ActiveModel = before.clone().into();
     active.recovery_due_at = Set(None);
     active.status = Set("resolved".to_string());
+    active.lifecycle_epoch = Set(before.lifecycle_epoch + 1);
     active.resolved_at = Set(Some(now));
     active.updated_at = Set(now);
     // A resolved incident is muted by nothing, even if recording its events fails later.
@@ -716,7 +717,7 @@ mod tests {
                 row.muted_by_downtime_id = Set(Some("dt-1".to_string()));
             })
             .await;
-            let GuardedClose::Closed { after, .. } =
+            let GuardedClose::Closed { before, after, .. } =
                 close(&db, &open, CloseCaller::OncallClose).await
             else {
                 panic!("{name}: the on-call close resolves an open incident");
@@ -726,6 +727,7 @@ mod tests {
                 ("resolved", Some(500), 500),
                 "{name}"
             );
+            assert_eq!(after.lifecycle_epoch, before.lifecycle_epoch + 1, "{name}");
             assert_eq!(after.muted_by_downtime_id, None, "{name}");
             assert_eq!(
                 after.resolved_by.as_deref(),

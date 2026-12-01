@@ -32,7 +32,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::OnceCell;
 
-use super::{AutoResolveError, autoresolve_on, saved_connections, start_run_for};
+use super::{
+    AutoResolveError, IncidentRow, autoresolve_on, non_case_incident_with, saved_connections,
+    start_run_for,
+};
 
 /// The requester of a run no person started.
 const SYSTEM_REQUESTER: &str = "system";
@@ -155,15 +158,6 @@ pub fn on_alert_fired(alert: &Alert, fired_at_us: i64, into: FiredInto) {
     tokio::spawn(async move { fire(&org, &firing).await });
 }
 
-/// The incident an alert firing's run works on; `None` when the firing starts no run.
-fn run_incident(into: FiredInto) -> Option<Option<String>> {
-    match into {
-        FiredInto::NoIncident => Some(None),
-        FiredInto::Opened(id) => Some(Some(id)),
-        FiredInto::Joined => None,
-    }
-}
-
 /// Proposes, in the background, the AutoResolves a new incident asks for; `alert_id` is the
 /// alert that created it. Nothing runs until a person starts one.
 pub fn on_incident_created(org: &str, incident_id: &str, alert_id: &str) {
@@ -178,9 +172,67 @@ pub fn on_incident_created(org: &str, incident_id: &str, alert_id: &str) {
     tokio::spawn(async move { propose(&org, &incident_id, &alert_id).await });
 }
 
-async fn propose(org: &str, incident_id: &str, alert_id: &str) {
-    let region = crate::downtimes::notify::this_region();
-    let listed = |kind| table::list_triggered(org, &region, kind, alert_id);
+/// Starts a run of each enabled AutoResolve of `region` that waits for this firing, unless one of
+/// its runs has not ended yet.
+pub(crate) async fn fire_with(
+    db: &DatabaseConnection,
+    starter: &dyn RunStarter,
+    org: &str,
+    region: &str,
+    firing: &Firing,
+) {
+    if let Some(id) = &firing.incident_id
+        && trigger_incident(db, org, id).await.is_none()
+    {
+        return;
+    }
+    let flows =
+        match table::list_triggered_with(db, org, region, firing.kind, &firing.alert_id).await {
+            Ok(flows) => flows,
+            Err(e) => {
+                log::warn!("[autoresolve] {org}: could not read the triggered AutoResolves: {e}");
+                return;
+            }
+        };
+    for flow in &flows {
+        start_one(db, starter, org, flow, firing).await;
+    }
+}
+
+/// What the planning turn of a run started on an incident is told about it; the incident must be
+/// the org's.
+pub(crate) async fn incident_context(
+    org: &str,
+    incident_id: &str,
+) -> Result<Value, AutoResolveError> {
+    let db = infra::db::get_orm_client_rw().await;
+    let incident = non_case_incident_with(db, org, incident_id).await?;
+    Ok(json!({
+        "subject_type": "incident",
+        "subject_id": incident_id,
+        "incident_id": incident_id,
+        "title": incident.title,
+        "severity": incident.severity,
+    }))
+}
+
+/// The incident an alert firing's run works on; `None` when the firing starts no run.
+fn run_incident(into: FiredInto) -> Option<Option<String>> {
+    match into {
+        FiredInto::NoIncident => Some(None),
+        FiredInto::Opened(id) => Some(Some(id)),
+        FiredInto::Joined => None,
+    }
+}
+
+async fn proposals_with(
+    db: &DatabaseConnection,
+    org: &str,
+    region: &str,
+    incident_id: &str,
+    alert_id: &str,
+) -> Option<(IncidentRow, Vec<AutoResolveRow>)> {
+    let listed = |kind| table::list_triggered_with(db, org, region, kind, alert_id);
     let (proposed, starts) = match (
         listed(TriggerKind::Incident).await,
         listed(TriggerKind::Alert).await,
@@ -188,7 +240,7 @@ async fn propose(org: &str, incident_id: &str, alert_id: &str) {
         (Ok(p), Ok(s)) => (p, s),
         (Err(e), _) | (_, Err(e)) => {
             log::warn!("[autoresolve] {org}: could not read the triggered AutoResolves: {e}");
-            return;
+            return None;
         }
     };
     if !posts_proposals(&proposed, &starts) {
@@ -197,15 +249,18 @@ async fn propose(org: &str, incident_id: &str, alert_id: &str) {
                 "[autoresolve] {org}: incident {incident_id} gets its run from alert {alert_id}'s own AutoResolve; no proposal posted"
             );
         }
-        return;
+        return None;
     }
-    let incident = match infra::table::alert_incidents::get_rw(org, incident_id).await {
-        Ok(Some(incident)) => incident,
-        Ok(None) => return,
-        Err(e) => {
-            log::warn!("[autoresolve] {org}: could not read incident {incident_id}: {e}");
-            return;
-        }
+    let incident = trigger_incident(db, org, incident_id).await?;
+    Some((incident, proposed))
+}
+
+async fn propose(org: &str, incident_id: &str, alert_id: &str) {
+    let region = crate::downtimes::notify::this_region();
+    let db = infra::db::get_orm_client_rw().await;
+    let Some((incident, proposed)) = proposals_with(db, org, &region, incident_id, alert_id).await
+    else {
+        return;
     };
     let alert_name = match alert_id.parse::<svix_ksuid::Ksuid>() {
         Ok(id) => crate::alerts::alert::get_by_id_db(org, id)
@@ -219,32 +274,25 @@ async fn propose(org: &str, incident_id: &str, alert_id: &str) {
     }
 }
 
+async fn trigger_incident(db: &DatabaseConnection, org: &str, id: &str) -> Option<IncidentRow> {
+    match non_case_incident_with(db, org, id).await {
+        Ok(incident) => Some(incident),
+        Err(AutoResolveError::SecurityCase) => {
+            log::debug!("[autoresolve] {org}: skip security case {id}");
+            None
+        }
+        Err(AutoResolveError::IncidentNotFound) => None,
+        Err(e) => {
+            log::warn!("[autoresolve] {org}: could not read incident {id}: {e}");
+            None
+        }
+    }
+}
+
 /// An enabled alert-triggered AutoResolve on the same alert already starts the incident's run,
 /// so a proposal would only offer a second one that the incident refuses.
 fn posts_proposals<T>(proposed: &[T], starts: &[T]) -> bool {
     !proposed.is_empty() && starts.is_empty()
-}
-
-/// Starts a run of each enabled AutoResolve of `region` that waits for this firing, unless one of
-/// its runs has not ended yet.
-pub(crate) async fn fire_with(
-    db: &DatabaseConnection,
-    starter: &dyn RunStarter,
-    org: &str,
-    region: &str,
-    firing: &Firing,
-) {
-    let flows =
-        match table::list_triggered_with(db, org, region, firing.kind, &firing.alert_id).await {
-            Ok(flows) => flows,
-            Err(e) => {
-                log::warn!("[autoresolve] {org}: could not read the triggered AutoResolves: {e}");
-                return;
-            }
-        };
-    for flow in &flows {
-        start_one(db, starter, org, flow, firing).await;
-    }
 }
 
 async fn fire(org: &str, firing: &Firing) {
@@ -392,26 +440,10 @@ fn push_field(out: &mut Vec<String>, column: &str) {
     }
 }
 
-/// What the planning turn of a run started on an incident is told about it; the incident must be
-/// the org's.
-pub(crate) async fn incident_context(
-    org: &str,
-    incident_id: &str,
-) -> Result<Value, AutoResolveError> {
-    let incident = infra::table::alert_incidents::get_rw(org, incident_id)
-        .await?
-        .ok_or(AutoResolveError::IncidentNotFound)?;
-    Ok(json!({
-        "subject_type": "incident",
-        "subject_id": incident_id,
-        "incident_id": incident_id,
-        "title": incident.title,
-        "severity": incident.severity,
-    }))
-}
-
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use config::meta::autoresolve::RunState;
     use infra::table::{
         autoresolve::NewAutoResolve,
@@ -423,7 +455,7 @@ mod tests {
     use super::*;
     use crate::autoresolve::{
         launch_row, record_run_with,
-        test_support::{ORG, memory_db},
+        test_support::{ORG, incident, memory_db},
     };
 
     const ALERT: &str = "alert-1";
@@ -432,6 +464,16 @@ mod tests {
     /// Records the row `start_run_for` builds in the test database, without a turn.
     struct DbStarter<'a> {
         db: &'a DatabaseConnection,
+        starts: AtomicUsize,
+    }
+
+    impl<'a> DbStarter<'a> {
+        fn new(db: &'a DatabaseConnection) -> Self {
+            Self {
+                db,
+                starts: AtomicUsize::new(0),
+            }
+        }
     }
 
     #[async_trait::async_trait]
@@ -443,6 +485,7 @@ mod tests {
             firing: &Firing,
             key: String,
         ) -> Result<Option<String>, AutoResolveError> {
+            self.starts.fetch_add(1, Ordering::Relaxed);
             let new = launch_row(
                 org,
                 &flow.goal,
@@ -544,7 +587,7 @@ mod tests {
         ];
         for row in rows {
             let db = memory_db().await;
-            let starter = DbStarter { db: &db };
+            let starter = DbStarter::new(&db);
             let (region, kind, enabled) = row.saved;
             let flow = table::insert_with(&db, saved(region, kind, enabled))
                 .await
@@ -604,7 +647,9 @@ mod tests {
     #[tokio::test]
     async fn the_incident_a_firing_opened_gets_one_run() {
         let db = memory_db().await;
-        let starter = DbStarter { db: &db };
+        incident(&db, "inc-1", false).await;
+        incident(&db, "inc-2", false).await;
+        let starter = DbStarter::new(&db);
         let first = table::insert_with(&db, saved("r1", TriggerKind::Alert, true))
             .await
             .unwrap();
@@ -641,6 +686,40 @@ mod tests {
             1,
             "another incident gets its own run from the free flow"
         );
+    }
+
+    #[tokio::test]
+    async fn a_firing_that_opens_a_security_case_starts_no_run() {
+        let db = memory_db().await;
+        let case = incident(&db, "case", true).await;
+        table::insert_with(&db, saved("r1", TriggerKind::Alert, true))
+            .await
+            .unwrap();
+        let mut fired = firing(TriggerKind::Alert, ALERT, FIRST);
+        fired.incident_id = run_incident(FiredInto::Opened(case.id)).unwrap();
+        let starter = DbStarter::new(&db);
+        fire_with(&db, &starter, ORG, "r1", &fired).await;
+        assert_eq!(starter.starts.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn a_security_case_gets_no_proposal() {
+        let db = memory_db().await;
+        let case = incident(&db, "case", true).await;
+        let open = incident(&db, "incident", false).await;
+        let flow = table::insert_with(&db, saved("r1", TriggerKind::Incident, true))
+            .await
+            .unwrap();
+        assert!(
+            proposals_with(&db, ORG, "r1", &case.id, ALERT)
+                .await
+                .is_none()
+        );
+        let (_, flows) = proposals_with(&db, ORG, "r1", &open.id, ALERT)
+            .await
+            .unwrap();
+        assert_eq!(flows.len(), 1);
+        assert_eq!(flows[0].id, flow.id);
     }
 
     #[test]

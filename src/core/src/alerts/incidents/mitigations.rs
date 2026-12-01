@@ -41,6 +41,8 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "enterprise")]
+pub(crate) use signals::unreadable_default_source;
+#[cfg(feature = "enterprise")]
 pub use signals::{DefaultRecoveryCondition, default_recovery_condition, prepare_watch};
 use utoipa::ToSchema;
 
@@ -73,6 +75,16 @@ pub struct RecordRequest {
 
 impl RecordRequest {
     pub fn validate(&self) -> Result<(), MitigationError> {
+        if self
+            .source_ref
+            .as_deref()
+            .and_then(|reference| reference.trim().split_once(':'))
+            .is_some_and(|(prefix, _)| prefix.eq_ignore_ascii_case("autoresolve"))
+        {
+            return Err(MitigationError::BadRequest(
+                "source_ref prefix autoresolve: is reserved",
+            ));
+        }
         if self
             .observed_ref
             .as_ref()
@@ -461,6 +473,44 @@ pub(super) fn keeps_human_impact_end(row: &incident::Model, events: &[IncidentEv
         })
         .flatten();
     human_end.is_some() && human_end == row.impact_end_at
+}
+
+pub(crate) fn applied<'a>(
+    events: &'a [IncidentEvent],
+    mut attempt: &'a str,
+) -> Option<&'a IncidentEvent> {
+    let mut retracted = false;
+    for e in events.iter().rev() {
+        match &e.event_type {
+            IncidentEventType::FixApplied { attempt_id, .. }
+                if attempt_id == attempt && !retracted =>
+            {
+                return Some(e);
+            }
+            IncidentEventType::FixRetracted {
+                attempt_id,
+                revived_attempt_id,
+                ..
+            } if revived_attempt_id.as_deref() == Some(attempt) => {
+                attempt = attempt_id;
+                retracted = true;
+            }
+            IncidentEventType::FixSuperseded {
+                attempt_id,
+                superseded_attempt_id,
+                ..
+            } if retracted && attempt_id == attempt => {
+                attempt = superseded_attempt_id;
+                retracted = false;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn too_long(value: Option<&str>, max: usize) -> bool {
+    value.is_some_and(|value| value.chars().count() > max)
 }
 
 fn validate_effect_secs(effect: Option<i32>) -> Result<(), MitigationError> {
@@ -1086,41 +1136,6 @@ fn superseded<'a>(events: &'a [IncidentEvent], attempt: &str) -> Option<&'a str>
         } if attempt_id == attempt => Some(superseded_attempt_id.as_str()),
         _ => None,
     })
-}
-
-fn applied<'a>(events: &'a [IncidentEvent], mut attempt: &'a str) -> Option<&'a IncidentEvent> {
-    let mut retracted = false;
-    for e in events.iter().rev() {
-        match &e.event_type {
-            IncidentEventType::FixApplied { attempt_id, .. }
-                if attempt_id == attempt && !retracted =>
-            {
-                return Some(e);
-            }
-            IncidentEventType::FixRetracted {
-                attempt_id,
-                revived_attempt_id,
-                ..
-            } if revived_attempt_id.as_deref() == Some(attempt) => {
-                attempt = attempt_id;
-                retracted = true;
-            }
-            IncidentEventType::FixSuperseded {
-                attempt_id,
-                superseded_attempt_id,
-                ..
-            } if retracted && attempt_id == attempt => {
-                attempt = superseded_attempt_id;
-                retracted = false;
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-fn too_long(value: Option<&str>, max: usize) -> bool {
-    value.is_some_and(|value| value.chars().count() > max)
 }
 
 #[cfg(test)]

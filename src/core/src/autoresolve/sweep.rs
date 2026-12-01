@@ -189,7 +189,7 @@ async fn end_run(
     };
     let moved = match ending.to {
         Some(RunState::Checking) => {
-            let patch = turn::check_retry_patch(now_us);
+            let patch = turn::check_retry_patch(&run, now_us);
             let to = RunState::Checking;
             autoresolve_runs::set_state_with(&txn, org, run_id, &[from], to, patch).await?
         }

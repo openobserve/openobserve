@@ -46,11 +46,12 @@ use config::{
 use infra::{
     errors::{DbError, Error as InfraError},
     table::{
+        alert_incidents,
         autoresolve_runs::{self, NewRun, RunPatch},
         autoresolve_steps,
         entity::{
-            autoresolve::Model as AutoResolveRow, autoresolve_runs::Model as RunRow,
-            autoresolve_steps::Model as StepRow,
+            alert_incidents::Model as IncidentRow, autoresolve::Model as AutoResolveRow,
+            autoresolve_runs::Model as RunRow, autoresolve_steps::Model as StepRow,
         },
         org_ai_toolsets,
     },
@@ -59,7 +60,7 @@ use o2_enterprise::enterprise::{
     ai::toolsets::{AutoResolveConnection, ToolsetKind, autoresolve_connection},
     common::config::get_config as get_o2_config,
 };
-use sea_orm::{ConnectionTrait, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use serde_json::Value;
 pub(crate) use turn::{LiveTurns, TurnLauncher, spawn_planning_turn};
 
@@ -96,6 +97,12 @@ pub enum AutoResolveError {
     IncidentHasRun(String),
     #[error("Incident not found.")]
     IncidentNotFound,
+    #[error("The caller may not read this incident")]
+    IncidentReadDenied,
+    #[error("AutoResolve is not available on a security case")]
+    SecurityCase,
+    #[error("turn is stale")]
+    StaleTurn,
     #[error(transparent)]
     Db(#[from] anyhow::Error),
 }
@@ -233,15 +240,15 @@ pub async fn start_person_run(
     connection_ids: &[String],
     incident_id: Option<String>,
 ) -> Result<String, AutoResolveError> {
+    let context = match &incident_id {
+        Some(id) => Some(triggers::incident_context(org, id).await?),
+        None => None,
+    };
     let source = Listable {
         source: &LiveConnections,
         permitted: approve::permitted_connections(org, user_email, "LIST").await?,
     };
     let connections = validate_connections(&source, org, connection_ids, &HashMap::new()).await?;
-    let context = match &incident_id {
-        Some(id) => Some(triggers::incident_context(org, id).await?),
-        None => None,
-    };
     let started = start_run_for(
         org,
         goal,
@@ -278,6 +285,10 @@ pub async fn start_run_for(
     if !autoresolve_on() {
         return Err(AutoResolveError::NotEnabled);
     }
+    if let Some(id) = &incident_id {
+        let db = infra::db::get_orm_client_rw().await;
+        non_case_incident_with(db, org, id).await?;
+    }
     let ids: Vec<String> = connections.iter().map(|c| c.id.clone()).collect();
     match turn::load_tools(org, &ids).await {
         Err(AutoResolveError::NoConnections) if autoresolve_id.is_some() => {
@@ -310,6 +321,14 @@ pub async fn start_run_for(
         return Err(e);
     }
     Ok(Some(run.id))
+}
+
+pub(crate) async fn non_case_incident_with(
+    db: &DatabaseConnection,
+    org: &str,
+    id: &str,
+) -> Result<IncidentRow, AutoResolveError> {
+    ensure_non_case_incident(alert_incidents::get_with(db, org, id).await?)
 }
 
 /// The row [start_run_for] records; the run keeps the connections it launched with.
@@ -348,19 +367,6 @@ pub(crate) fn launch_row(
         incident_id,
         now_us: now,
     })
-}
-
-/// A refused insert of a run on an incident: the incident's live run names the refusal, else
-/// the other unique keys refused it.
-async fn incident_refusal(
-    db: &sea_orm::DatabaseConnection,
-    org: &str,
-    incident_id: &str,
-) -> Result<Option<String>, AutoResolveError> {
-    match autoresolve_runs::live_for_incident_with(db, org, incident_id).await? {
-        Some(live) => Err(AutoResolveError::IncidentHasRun(live.id)),
-        None => Ok(None),
-    }
 }
 
 /// [transition_with] on the global client, then [after_transition] when the run moved.
@@ -423,11 +429,17 @@ pub(crate) async fn record_run_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     new: NewRun,
 ) -> Result<Option<RunRow>, AutoResolveError> {
-    match autoresolve_runs::insert_with(conn, new).await {
-        Ok(run) => Ok(Some(run)),
-        Err(InfraError::DbError(DbError::UniqueViolation)) => Ok(None),
-        Err(e) => Err(e.into()),
-    }
+    let Some(incident_id) = new.incident_id.clone() else {
+        return insert_run(conn, new).await;
+    };
+    let txn = conn.begin().await?;
+    // The insert can wait for an existing run to clear the live-run index.
+    let Some(run) = insert_run(&txn, new).await? else {
+        return Ok(None);
+    };
+    ensure_non_case_incident(alert_incidents::get_locked(&txn, &run.org, &incident_id).await?)?;
+    txn.commit().await?;
+    Ok(Some(run))
 }
 
 /// The connection ids a run may use: those it was started with.
@@ -645,6 +657,40 @@ pub(crate) fn trigger_by(run: &RunRow) -> String {
     }
 }
 
+/// A refused insert of a run on an incident: the incident's live run names the refusal, else
+/// the other unique keys refused it.
+async fn incident_refusal(
+    db: &DatabaseConnection,
+    org: &str,
+    incident_id: &str,
+) -> Result<Option<String>, AutoResolveError> {
+    match autoresolve_runs::live_for_incident_with(db, org, incident_id).await? {
+        Some(live) => Err(AutoResolveError::IncidentHasRun(live.id)),
+        None => Ok(None),
+    }
+}
+
+fn ensure_non_case_incident(
+    incident: Option<IncidentRow>,
+) -> Result<IncidentRow, AutoResolveError> {
+    let incident = incident.ok_or(AutoResolveError::IncidentNotFound)?;
+    if incident.security_case {
+        return Err(AutoResolveError::SecurityCase);
+    }
+    Ok(incident)
+}
+
+async fn insert_run<C: ConnectionTrait + TransactionTrait>(
+    conn: &C,
+    new: NewRun,
+) -> Result<Option<RunRow>, AutoResolveError> {
+    match autoresolve_runs::insert_with(conn, new).await {
+        Ok(run) => Ok(Some(run)),
+        Err(InfraError::DbError(DbError::UniqueViolation)) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
 fn gate_open(flag: bool, licensed: bool, keys_ok: bool, secret_set: bool) -> bool {
     flag && licensed && keys_ok && secret_set
 }
@@ -709,7 +755,38 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::autoresolve::test_support::{ORG, memory_db, new_run};
+    use crate::autoresolve::test_support::{ORG, incident as incident_fixture, memory_db, new_run};
+
+    #[tokio::test]
+    async fn starting_a_run_refuses_a_security_case() {
+        let db = memory_db().await;
+        let case = incident_fixture(&db, "case", true).await;
+        let open = incident_fixture(&db, "incident", false).await;
+        assert!(matches!(
+            non_case_incident_with(&db, ORG, &case.id).await,
+            Err(AutoResolveError::SecurityCase)
+        ));
+        for trigger in [TriggerKind::Person, TriggerKind::Alert] {
+            let mut new = new_run(trigger.as_str());
+            new.trigger_kind = trigger;
+            new.incident_id = Some(case.id.clone());
+            let id = new.id.clone();
+            assert!(matches!(
+                record_run_with(&db, new).await,
+                Err(AutoResolveError::SecurityCase)
+            ));
+            assert!(
+                autoresolve_runs::get_with(&db, ORG, &id)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let mut new = new_run("open");
+        new.incident_id = Some(open.id.clone());
+        let run = record_run_with(&db, new).await.unwrap().unwrap();
+        assert_eq!(run.incident_id.as_deref(), Some(open.id.as_str()));
+    }
 
     #[tokio::test]
     async fn trigger_by_names_what_started_the_run() {

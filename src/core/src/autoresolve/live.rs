@@ -22,6 +22,7 @@ use std::{
 
 use config::{
     meta::{
+        alerts::recovery::transitions::Phase,
         autoresolve::{
             PlanInput, PlanRevision, RunState, StepKind, StepRef, mcp_short_description,
             result_text,
@@ -36,11 +37,11 @@ use config::{
 };
 use infra::table::{
     ai_chat_sessions::{self, Model as SessionRow},
-    ai_chat_turns, autoresolve as flows_table, autoresolve_corrections,
+    ai_chat_turns, alert_incidents, autoresolve as flows_table, autoresolve_corrections,
     autoresolve_runs::{self, RunFilter},
     autoresolve_steps,
     entity::{autoresolve_runs::Model as RunRow, autoresolve_steps::Model as StepRow},
-    org_ai_toolsets,
+    incident_recovery_checks, org_ai_toolsets,
 };
 use o2_enterprise::enterprise::{
     ai::toolsets::push::normalize_tool_name, common::config::get_config as get_o2_config,
@@ -54,6 +55,7 @@ use super::{
     approve::{self, Approver, Seams},
     changed_since, corrections, distinct_ids, evidence,
     grading::{grade_cause, option_band, plan_claim},
+    incident::incident_permission,
     json_or_text,
     plan::{OPTION_IDS, parse_missing_connection},
     trigger_by, trigger_label,
@@ -366,6 +368,8 @@ pub struct AutoResolveRunDetail {
     pub changed_since_plan: Vec<AutoResolveChangedBy>,
     pub approval_deadline_us: Option<i64>,
     pub revision: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
     /// When the current revision's steps were written: the plan's acceptance, or the hold that
     /// rebuilt it (then calls of the approved steps come before it).
     pub planned_at_us: Option<i64>,
@@ -383,6 +387,7 @@ pub struct AutoResolveRunDetail {
     pub outcome: Option<AutoResolveOutcome>,
     pub thread: RcaThread,
     pub autoresolve: Option<AutoResolveRunOf>,
+    pub incident: Option<AutoResolveRunIncident>,
     /// Names of the org's MCP connections the run does not have, one per key, sorted by key.
     pub not_connected: Vec<String>,
     pub corrections_used: Vec<AutoResolveCorrectionUsed>,
@@ -391,6 +396,15 @@ pub struct AutoResolveRunDetail {
     pub person_verdict: Option<AutoResolvePersonVerdict>,
     /// Set only while a turn runs.
     pub turn: Option<AutoResolveTurnStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct AutoResolveRunIncident {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phase: Option<Phase>,
 }
 
 /// What a run's Slack card is drawn from: the row, its plan and, once it ended, its outcome.
@@ -654,11 +668,16 @@ impl Loaded {
             Some(chosen) => self.option_steps(chosen, &names),
             None => Vec::new(),
         };
+        let (incident, trigger) = incident_detail(run, email).await?;
+        let error = run.error.as_ref().filter(|_| {
+            run.state == RunState::WaitingApproval.as_str()
+                && incident.as_ref().is_some_and(|view| view.phase.is_some())
+        });
         Ok(AutoResolveRunDetail {
             id: run.id.clone(),
             goal: run.goal.clone(),
             state: run.state.clone(),
-            trigger: trigger_of(run),
+            trigger,
             requester: run.requester.clone(),
             connections: run_connections(run, &names.current),
             created_at_us: run.created_at_us,
@@ -672,6 +691,7 @@ impl Loaded {
             changed_since_plan: self.changed_by(&names),
             approval_deadline_us: run.approval_deadline_us,
             revision: run.revision,
+            error: error.cloned(),
             planned_at_us: self.planned_at_us(),
             plan_history: self.plan_history(&tool_log, &names),
             plan,
@@ -684,6 +704,7 @@ impl Loaded {
             outcome,
             thread,
             autoresolve: self.autoresolve().await?,
+            incident,
             not_connected: self.not_connected(&names, listable.as_deref()),
             corrections_used: self.corrections_used().await?,
             corrections: self.corrections().await?,
@@ -1389,6 +1410,44 @@ pub(crate) fn trigger_of(run: &RunRow) -> AutoResolveTrigger {
     }
 }
 
+async fn incident_detail(
+    run: &RunRow,
+    viewer: &str,
+) -> Result<(Option<AutoResolveRunIncident>, AutoResolveTrigger), AutoResolveError> {
+    let Some(id) = run.incident_id.as_deref() else {
+        return Ok((None, trigger_of(run)));
+    };
+    let row = alert_incidents::get_rw(&run.org, id).await?;
+    let may_read = match &row {
+        Some(row) if !row.security_case => incident_permission(&run.org, id, viewer, "GET").await,
+        _ => false,
+    };
+    Ok(project_incident(run, row, may_read))
+}
+
+fn project_incident(
+    run: &RunRow,
+    row: Option<infra::table::entity::alert_incidents::Model>,
+    may_read: bool,
+) -> (Option<AutoResolveRunIncident>, AutoResolveTrigger) {
+    let row = row.filter(|row| !row.security_case);
+    let may_read = may_read && row.is_some();
+    let mut trigger = trigger_of(run);
+    if !may_read {
+        trigger.alert_id = None;
+        if trigger.kind == "incident" {
+            trigger.by = "an incident".to_owned();
+            trigger.label = "Started by an incident".to_owned();
+        }
+    }
+    let incident = row.map(|row| AutoResolveRunIncident {
+        phase: may_read.then(|| incident_recovery_checks::phase(&row)),
+        id: row.id,
+        title: row.title.filter(|_| may_read),
+    });
+    (incident, trigger)
+}
+
 /// The trigger context names the alert as its subject, or as the alert behind an incident.
 fn trigger_alert_id(trigger_context: Option<&str>) -> Option<String> {
     let context: Value = serde_json::from_str(trigger_context?).ok()?;
@@ -1409,7 +1468,25 @@ fn end_frame(state: Option<RunState>) -> LiveFrame {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::autoresolve::test_support::{ORG, memory_db, new_run, new_step};
+    use crate::autoresolve::test_support::{ORG, incident, memory_db, new_run, new_step};
+
+    #[tokio::test]
+    async fn run_details_hide_case_incident_metadata() {
+        use config::meta::autoresolve::TriggerKind;
+
+        let db = memory_db().await;
+        let case = incident(&db, "case", true).await;
+        let mut new = new_run("case-run");
+        new.incident_id = Some(case.id.clone());
+        new.trigger_kind = TriggerKind::Incident;
+        new.trigger_context =
+            Some(json!({"title": "Restricted details", "alert_id": "detection"}).to_string());
+        let run = autoresolve_runs::insert_with(&db, new).await.unwrap();
+        let (incident, trigger) = project_incident(&run, Some(case), true);
+        assert!(incident.is_none());
+        assert!(trigger.alert_id.is_none());
+        assert_eq!(trigger.label, "Started by an incident");
+    }
 
     fn names(current: &[(&str, &str)], stored: &[(&str, &str)]) -> ConnectionNames {
         let map = |pairs: &[(&str, &str)]| {

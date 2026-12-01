@@ -439,11 +439,12 @@ async fn merge_cases_in(
         last = last.max(from.last_alert_at);
         historical = historical && from.historical;
         let was_open = from.status != "resolved";
+        let epoch = from.lifecycle_epoch;
         let mut emptied = alert_incidents::ActiveModel::from(from);
         emptied.alert_count = Set(0);
         emptied.updated_at = Set(now);
         if was_open {
-            mark_resolved(&mut emptied, actor, now);
+            mark_resolved(&mut emptied, actor, now, epoch);
             closed.push(source.clone());
         }
         let emptied = emptied.update(txn).await?;
@@ -793,8 +794,9 @@ fn merged_survivor(
     active
 }
 
-fn mark_resolved(active: &mut alert_incidents::ActiveModel, actor: &str, now: i64) {
+fn mark_resolved(active: &mut alert_incidents::ActiveModel, actor: &str, now: i64, epoch: i64) {
     active.status = Set("resolved".to_owned());
+    active.lifecycle_epoch = Set(epoch + 1);
     active.resolved_at = Set(Some(now));
     active.resolved_by = Set(Some(actor.to_owned()));
     active.muted_by_downtime_id = Set(None);
@@ -807,8 +809,9 @@ async fn close_merged_source(
     actor: &str,
     now: i64,
 ) -> Result<(), DbErr> {
+    let epoch = source.lifecycle_epoch;
     let mut emptied = alert_incidents::ActiveModel::from(source);
-    mark_resolved(&mut emptied, actor, now);
+    mark_resolved(&mut emptied, actor, now, epoch);
     emptied.alert_count = Set(0);
     emptied.merged_into_id = Set(Some(target.to_owned()));
     emptied.fix_attempt_id = Set(None);
@@ -1075,8 +1078,10 @@ async fn reopen_source(
     now: i64,
 ) -> Result<(), Error> {
     let reopen_count = source.reopen_count + 1;
+    let epoch = source.lifecycle_epoch + 1;
     let mut active = alert_incidents::ActiveModel::from(source);
     active.status = Set("open".to_owned());
+    active.lifecycle_epoch = Set(epoch);
     active.merged_into_id = Set(None);
     active.resolved_by = Set(None);
     active.resolved_at = Set(None);
@@ -1243,4 +1248,86 @@ async fn record_transition(
     };
     scheduler::push_if_missing_with(txn, &trigger).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use sea_orm::DatabaseConnection;
+
+    use super::*;
+    use crate::table::alert_incidents::{new_incident, tests::incidents_db};
+
+    async fn source(db: &DatabaseConnection) -> alert_incidents::Model {
+        let mut source = new_incident(
+            "acme",
+            "P2",
+            serde_json::json!({}),
+            "AlertId",
+            (100, 100),
+            None,
+            None,
+            None,
+        );
+        source.lifecycle_epoch = Set(7);
+        source.insert(db).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn merge_away_bumps_the_source_epoch() {
+        let db = incidents_db().await;
+        let before = source(&db).await;
+        let target = source(&db).await;
+
+        let txn = db.begin().await.unwrap();
+        let locked = get_locked(&txn, "acme", &before.id).await.unwrap().unwrap();
+        close_merged_source(&txn, locked, &target.id, "lead", 200)
+            .await
+            .unwrap();
+        txn.commit().await.unwrap();
+
+        let after = get_with(&db, "acme", &before.id).await.unwrap().unwrap();
+        assert_eq!(after.status, "resolved");
+        assert_eq!(after.merged_into_id.as_deref(), Some(target.id.as_str()));
+        assert_eq!(after.lifecycle_epoch, before.lifecycle_epoch + 1);
+        assert_eq!(
+            get_with(&db, "acme", &target.id).await.unwrap().unwrap(),
+            target
+        );
+    }
+
+    #[tokio::test]
+    async fn unmerge_bumps_the_reopened_source_epoch() {
+        let db = incidents_db().await;
+        let opened = source(&db).await;
+        let target = source(&db).await;
+        let record = MergeRecord {
+            firing_keys: Vec::new(),
+            inserted_rows: Vec::new(),
+            source_owner_team_id: None,
+            source_severity: opened.severity.clone(),
+            source_oncall_response_ids: Vec::new(),
+            fix: MergeFix::None,
+            at: 200,
+            actor: "lead".to_owned(),
+        };
+
+        let txn = db.begin().await.unwrap();
+        let locked = get_locked(&txn, "acme", &opened.id).await.unwrap().unwrap();
+        close_merged_source(&txn, locked, &target.id, "lead", 200)
+            .await
+            .unwrap();
+        txn.commit().await.unwrap();
+
+        let txn = db.begin().await.unwrap();
+        let before = get_locked(&txn, "acme", &opened.id).await.unwrap().unwrap();
+        reopen_source(&txn, before.clone(), record, 300)
+            .await
+            .unwrap();
+        txn.commit().await.unwrap();
+
+        let after = get_with(&db, "acme", &opened.id).await.unwrap().unwrap();
+        assert_eq!(after.status, "open");
+        assert_eq!(after.merged_into_id, None);
+        assert_eq!(after.lifecycle_epoch, before.lifecycle_epoch + 1);
+    }
 }

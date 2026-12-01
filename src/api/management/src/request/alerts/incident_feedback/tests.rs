@@ -78,6 +78,8 @@ async fn feedback_writes_refuse_off_state_and_ai_principals() {
         org: "acme".into(),
         jti: "token".into(),
         scope: SCOPE_ASSISTANT.into(),
+        rev: None,
+        tst: None,
     };
     let agent = format!("{SRE_AGENT_EMAIL_PREFIX}acme{SRE_AGENT_EMAIL_SUFFIX}");
     for (path, body) in [(FEEDBACK, RCA_BODY), (CONFIRM, CAUSE_BODY)] {

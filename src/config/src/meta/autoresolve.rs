@@ -475,35 +475,6 @@ pub struct PlanRevision {
     pub attempt: Option<PlanAttempt>,
 }
 
-/// The approval and the agent's check of one plan, as the run held them before a replan.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
-pub struct PlanAttempt {
-    #[serde(default)]
-    pub option_id: Option<String>,
-    #[serde(default)]
-    pub approved_by: Option<String>,
-    #[serde(default)]
-    pub approved_at_us: Option<i64>,
-    /// The state the run left, such as `worked`.
-    pub state: String,
-    #[serde(default)]
-    pub verdict: Option<String>,
-    #[serde(default)]
-    pub explanation: Option<String>,
-    #[serde(default)]
-    pub ended_at_us: Option<i64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
-pub struct PlanRevisionOption {
-    pub title: String,
-    pub recommended: bool,
-    #[serde(default)]
-    pub partial_fix: Option<String>,
-    #[serde(default)]
-    pub confidence: Option<Confidence>,
-}
-
 impl PlanRevision {
     pub fn of(plan: &PlanInput, revision: i32, planned_at_us: i64) -> Self {
         Self {
@@ -525,6 +496,45 @@ impl PlanRevision {
             attempt: None,
         }
     }
+}
+
+/// The approval and the agent's check of one plan, as the run held them before a replan.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct PlanAttempt {
+    #[serde(default)]
+    pub option_id: Option<String>,
+    #[serde(default)]
+    pub approved_by: Option<String>,
+    #[serde(default)]
+    pub approved_at_us: Option<i64>,
+    /// The state the run left, such as `worked`.
+    pub state: String,
+    #[serde(default)]
+    pub verdict: Option<String>,
+    #[serde(default)]
+    pub explanation: Option<String>,
+    #[serde(default)]
+    pub ended_at_us: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incident_binding: Option<IncidentBinding>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct IncidentBinding {
+    pub lifecycle_epoch: i64,
+    pub seen_attempt_id: Option<String>,
+    pub confirm_supersede_attempt_id: Option<String>,
+    pub approved_by: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct PlanRevisionOption {
+    pub title: String,
+    pub recommended: bool,
+    #[serde(default)]
+    pub partial_fix: Option<String>,
+    #[serde(default)]
+    pub confidence: Option<Confidence>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]

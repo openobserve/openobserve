@@ -21,9 +21,13 @@ use config::meta::autoresolve::{StepState, TriggerKind};
 use infra::table::{
     autoresolve_runs::{self, NewRun},
     autoresolve_steps::NewStep,
-    entity::{autoresolve_runs::Model as RunRow, autoresolve_steps::Model as StepRow},
+    entity::{
+        alert_incidents, autoresolve_runs::Model as RunRow, autoresolve_steps::Model as StepRow,
+    },
 };
-use sea_orm::{ConnectOptions, Database, DatabaseConnection};
+use sea_orm::{
+    ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, Schema, Set,
+};
 
 use super::{AutoResolveError, TurnLauncher};
 
@@ -71,7 +75,36 @@ pub(crate) async fn memory_db() -> DatabaseConnection {
     autoresolve_runs::create_tables_for_tests(&db)
         .await
         .unwrap();
+    let backend = db.get_database_backend();
+    let incidents = Schema::new(backend).create_table_from_entity(alert_incidents::Entity);
+    db.execute(backend.build(&incidents)).await.unwrap();
     db
+}
+
+pub(crate) async fn incident(
+    db: &DatabaseConnection,
+    id: &str,
+    security_case: bool,
+) -> alert_incidents::Model {
+    alert_incidents::ActiveModel {
+        id: Set(id.into()),
+        org_id: Set(ORG.into()),
+        status: Set("open".into()),
+        severity: Set("P2".into()),
+        group_values: Set(serde_json::json!({})),
+        key_type: Set("service".into()),
+        title: Set(Some("Elevated errors".into())),
+        first_alert_at: Set(1),
+        last_alert_at: Set(1),
+        created_at: Set(1),
+        updated_at: Set(1),
+        alert_count: Set(0),
+        security_case: Set(security_case),
+        ..Default::default()
+    }
+    .insert(db)
+    .await
+    .unwrap()
 }
 
 /// A person-started run in [ORG], region `r1`, investigating at revision 1, over `c1`

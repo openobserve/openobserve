@@ -508,6 +508,8 @@ mod tests {
             org: org.clone(),
             jti: "jti-0001".to_string(),
             scope: SCOPE_ASSISTANT.to_string(),
+            rev: None,
+            tst: None,
         };
         let ai = [
             (root.clone(), Some(assistant), HeaderMap::new()),

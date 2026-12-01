@@ -1263,6 +1263,10 @@ pub async fn get_locked(
         .await
 }
 
+pub fn epoch_bump() -> SimpleExpr {
+    Expr::col(alert_incidents::Column::LifecycleEpoch).add(1)
+}
+
 pub fn is_similarity_eligible(incident: &alert_incidents::Model) -> bool {
     !incident.security_case && incident.merged_into_id.is_none() && incident.archived_at.is_none()
 }
@@ -1501,6 +1505,7 @@ pub async fn prepare_case_attachment(
     let mut case = lock_case_for_attachment(&txn, org_id, id).await?;
     mark_security_case_in(&txn, org_id, id).await?;
     txn.commit().await?;
+    case.lifecycle_epoch += i64::from(!case.security_case);
     case.security_case = true;
     Ok(case)
 }
@@ -2142,6 +2147,9 @@ pub async fn reopen_in(
         .filter(Col::OrgId.eq(org))
         .filter(Col::Id.eq(id))
         .filter(Col::ReopenCount.eq(prior.reopen_count));
+    if prior.status != "open" {
+        update = update.col_expr(Col::LifecycleEpoch, epoch_bump());
+    }
     let stopped_checks = if prior.status == "resolved" {
         let stopped =
             incident_recovery_checks::status_in(txn, &prior, RecoveryEvent::Reopen, now).await?;
@@ -4151,6 +4159,7 @@ async fn move_firings(
             if latest.resolved_at.is_some() {
                 row.status = Set("resolved".to_string());
                 row.resolved_at = Set(firings.iter().filter_map(|l| l.resolved_at).max());
+                row.lifecycle_epoch = Set(1);
             } else {
                 row.muted_by_downtime_id = Set(muted_by.map(str::to_string));
             }
@@ -4234,8 +4243,10 @@ async fn mark_security_case_in(
 ) -> Result<(), sea_orm::DbErr> {
     alert_incidents::Entity::update_many()
         .col_expr(alert_incidents::Column::SecurityCase, Expr::value(true))
+        .col_expr(alert_incidents::Column::LifecycleEpoch, epoch_bump())
         .filter(alert_incidents::Column::OrgId.eq(org_id))
         .filter(alert_incidents::Column::Id.eq(id))
+        .filter(alert_incidents::Column::SecurityCase.eq(false))
         .exec(txn)
         .await?;
     super::entity::rca_runs::Entity::update_many()
@@ -4942,6 +4953,9 @@ async fn write_status_with(
     let incident = get_locked(&txn, org_id, id)
         .await?
         .ok_or_else(|| Error::Message("Incident not found".to_owned()))?;
+    if status == "resolved" {
+        crate::race_point!("alert_incidents.after_resolve_lock");
+    }
     CaseFence::check_locked(&incident)?;
     if matches!(status, "open" | "acknowledged") {
         ArchivedIncident::check(&incident)?;
@@ -4980,6 +4994,8 @@ async fn write_status_with(
     } else {
         now
     };
+    let next_epoch = (incident.status != status && matches!(status, "open" | "resolved"))
+        .then(|| incident.lifecycle_epoch + 1);
     let (mut active, event) = if closing
         && let Some(edit) = resolution.and_then(resolution_window_edit)
         && let Some(actor) = resolved_by
@@ -4994,6 +5010,9 @@ async fn write_status_with(
         (incident.into(), None)
     };
     active.status = Set(status.to_string());
+    if let Some(next_epoch) = next_epoch {
+        active.lifecycle_epoch = Set(next_epoch);
+    }
     active.updated_at = Set(recorded_at);
     if replaces_review {
         active.cause_reviewed_by = Set(None);
@@ -5561,7 +5580,7 @@ mod tests {
         );
     }
 
-    async fn incidents_db() -> DatabaseConnection {
+    pub(super) async fn incidents_db() -> DatabaseConnection {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         let backend = db.get_database_backend();
         for stmt in [
@@ -5934,6 +5953,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(reopened.resolved_by, None);
+        assert_eq!(reopened.lifecycle_epoch, resolved.lifecycle_epoch + 1);
+        let still_open = update_status_with(&db, "acme", &incident.id, "open")
+            .await
+            .unwrap();
+        assert_eq!(still_open.lifecycle_epoch, reopened.lifecycle_epoch);
     }
 
     #[tokio::test]
@@ -5944,11 +5968,17 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ack.muted_by_downtime_id.as_deref(), Some("dt-1"));
+        assert_eq!(ack.lifecycle_epoch, incident.lifecycle_epoch);
         let resolved = update_status_with(&db, "acme", &incident.id, "resolved")
             .await
             .unwrap();
         assert_eq!(resolved.muted_by_downtime_id, None);
         assert!(resolved.resolved_at.is_some());
+        assert_eq!(resolved.lifecycle_epoch, ack.lifecycle_epoch + 1);
+        let still_resolved = update_status_with(&db, "acme", &incident.id, "resolved")
+            .await
+            .unwrap();
+        assert_eq!(still_resolved.lifecycle_epoch, resolved.lifecycle_epoch);
         let reopened = update_status_with(&db, "acme", &incident.id, "open")
             .await
             .unwrap();
@@ -6133,6 +6163,25 @@ mod tests {
         let listed = |id: &str| cases.iter().find(|r| r.id == id).unwrap().historical;
         assert!(listed(&old), "the list carries the historical marker");
         assert!(!listed(&case));
+    }
+
+    #[tokio::test]
+    async fn reclassification_bumps_the_epoch_once() {
+        let db = incidents_db().await;
+        let backend = db.get_database_backend();
+        let table =
+            Schema::new(backend).create_table_from_entity(super::super::entity::rca_runs::Entity);
+        db.execute(backend.build(&table)).await.unwrap();
+        let id = incident_at(&db, "acme", 100).await;
+        let before = get_with(&db, "acme", &id).await.unwrap().unwrap();
+        assert!(!before.security_case);
+
+        for _ in 0..2 {
+            mark_security_case_with(&db, "acme", &id).await.unwrap();
+            let after = get_with(&db, "acme", &id).await.unwrap().unwrap();
+            assert!(after.security_case);
+            assert_eq!(after.lifecycle_epoch, before.lifecycle_epoch + 1);
+        }
     }
 
     /// SQLite, then a Postgres schema of its own when `ZO_META_POSTGRES_DSN` is set.
@@ -8017,9 +8066,10 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(closed, std::slice::from_ref(&source.id), "{backend}");
-            for row in [target, source] {
+            for (row, increment) in [(target, 0), (source, 1)] {
                 let merged = get_with(&db, "acme", &row.id).await.unwrap().unwrap();
                 assert_eq!(merged.number, row.number, "{backend}");
+                assert_eq!(merged.lifecycle_epoch, row.lifecycle_epoch + increment);
             }
             drop_kind_schema(schema).await;
         }
@@ -8086,6 +8136,61 @@ mod tests {
         .insert(db)
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn moving_a_recovered_firing_writes_a_resolved_incident_with_a_new_epoch() {
+        use config::meta::alerts::incidents::{InferredBy, SplitNote};
+
+        let db = incidents_db().await;
+        let backend = db.get_database_backend();
+        let schema = Schema::new(backend);
+        for table in [
+            schema.create_table_from_entity(alert_incident_alerts::Entity),
+            schema.create_table_from_entity(alert_states::Entity),
+        ] {
+            db.execute(backend.build(&table)).await.unwrap();
+        }
+        let source = fired_into(&db, "open", 1).await;
+        let before = get_with(&db, "acme", &source).await.unwrap().unwrap();
+        alert_incident_alerts::Entity::update_many()
+            .col_expr(
+                alert_incident_alerts::Column::ResolvedAt,
+                Expr::value(2_i64),
+            )
+            .filter(alert_incident_alerts::Column::IncidentId.eq(&source))
+            .exec(&db)
+            .await
+            .unwrap();
+        let firings = get_incident_alerts_with(&db, &source).await.unwrap();
+        let split = SplitNote {
+            alert_id: "a1".to_owned(),
+            alert_name: "a1".to_owned(),
+            inferred_by: InferredBy::AlertHistory,
+            reason: "Separate alert history".to_owned(),
+            actor: None,
+        };
+
+        let txn = db.begin().await.unwrap();
+        let moved_to = move_firings(
+            &txn,
+            &before,
+            &firings,
+            FiringMove::Model {
+                id: None,
+                muted_by: None,
+                split: &split,
+            },
+        )
+        .await
+        .unwrap();
+        txn.commit().await.unwrap();
+
+        let moved = get_with(&db, "acme", &moved_to).await.unwrap().unwrap();
+        assert_eq!(moved.status, "resolved");
+        assert_eq!(moved.lifecycle_epoch, 1);
+        let source = get_with(&db, "acme", &source).await.unwrap().unwrap();
+        assert_eq!(source.lifecycle_epoch, before.lifecycle_epoch);
     }
 
     #[tokio::test]

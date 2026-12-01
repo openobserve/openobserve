@@ -869,6 +869,8 @@ mod tests {
             org: "acme".to_string(),
             jti: "jti-0001".to_string(),
             scope: scope.to_string(),
+            rev: None,
+            tst: None,
         }
     }
 

@@ -16,6 +16,8 @@
 //! An incident's AutoResolve: its one run, the saved AutoResolves of its alerts, and the RCA's
 //! probable cause as a goal for a new run.
 
+use std::future::Future;
+
 use config::meta::autoresolve::RunState;
 use infra::table::{alert_incidents, autoresolve as table, autoresolve_runs, rca_runs};
 use serde::Serialize;
@@ -67,10 +69,15 @@ pub struct IncidentRelated {
     pub connections: Vec<AutoResolveConnectionRef>,
 }
 
-pub async fn view(org: &str, incident_id: &str) -> Result<IncidentAutoResolve, AutoResolveError> {
-    alert_incidents::get_rw(org, incident_id)
+pub async fn view(
+    org: &str,
+    incident_id: &str,
+    viewer: &str,
+) -> Result<IncidentAutoResolve, AutoResolveError> {
+    let row = alert_incidents::get_rw(org, incident_id)
         .await?
         .ok_or(AutoResolveError::IncidentNotFound)?;
+    check_view(&row, incident_permission(org, incident_id, viewer, "GET")).await?;
     let run = match autoresolve_runs::current_for_incident(org, incident_id).await? {
         Some(run) => Some(incident_run(org, run).await?),
         None => None,
@@ -104,6 +111,42 @@ pub async fn view(org: &str, incident_id: &str) -> Result<IncidentAutoResolve, A
         related,
         suggested_goal: suggested_goal(org, incident_id).await,
     })
+}
+
+pub(super) async fn incident_permission(org: &str, id: &str, viewer: &str, method: &str) -> bool {
+    #[cfg(feature = "enterprise")]
+    {
+        crate::auth::check_permissions(
+            id,
+            org,
+            viewer,
+            "incidents",
+            method,
+            None,
+            true,
+            false,
+            false,
+        )
+        .await
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (org, id, viewer, method);
+        true
+    }
+}
+
+async fn check_view(
+    row: &infra::table::entity::alert_incidents::Model,
+    may_read: impl Future<Output = bool>,
+) -> Result<(), AutoResolveError> {
+    if row.security_case {
+        return Err(AutoResolveError::SecurityCase);
+    }
+    if !may_read.await {
+        return Err(AutoResolveError::IncidentReadDenied);
+    }
+    Ok(())
 }
 
 /// Incident-triggered AutoResolves were saved for this, so they come first; the sort is stable,
@@ -159,6 +202,23 @@ fn probable_cause(result: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::autoresolve::test_support::{incident, memory_db};
+
+    #[tokio::test]
+    async fn incident_view_refuses_cases_and_viewers_without_incident_read() {
+        let db = memory_db().await;
+        let case = incident(&db, "restricted", true).await;
+        let ops = incident(&db, "ordinary", false).await;
+        assert!(matches!(
+            check_view(&case, std::future::ready(true)).await,
+            Err(AutoResolveError::SecurityCase)
+        ));
+        assert!(matches!(
+            check_view(&ops, std::future::ready(false)).await,
+            Err(AutoResolveError::IncidentReadDenied)
+        ));
+        assert!(check_view(&ops, std::future::ready(true)).await.is_ok());
+    }
 
     #[test]
     fn the_goal_is_the_rca_cause_when_it_found_one() {

@@ -17,10 +17,10 @@
 //! the decisions on its plan.
 
 use axum::{
-    Json,
+    Extension, Json,
     body::{Body, Bytes},
     extract::{Path, Query, rejection::QueryRejection},
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use config::{
@@ -28,12 +28,12 @@ use config::{
     utils::time::now_micros,
 };
 use infra::table::autoresolve_runs::RunFilter;
-use openobserve_api_common::extractors::Headers;
+use openobserve_api_common::{auth::delegation::DelegatedCaller, extractors::Headers};
 use openobserve_core::{
     alerts::rca_live::LIVE_PROBE_INTERVAL,
     autoresolve::{
         AutoResolveError, MAX_GOAL_CHARS,
-        approve::{self, ApproveError, ReplanInput},
+        approve::{self, ApproveError, ApproveInput, ReplanInput},
         corrections,
         live::{self, LiveRun},
         start_person_run,
@@ -101,6 +101,10 @@ pub struct ApproveBody {
     pub option_id: String,
     /// The plan's `fingerprint`; a changed plan is refused.
     pub plan_fingerprint: String,
+    #[serde(default)]
+    pub confirm_supersede_attempt_id: Option<String>,
+    #[serde(default)]
+    pub take_ownership: bool,
 }
 
 #[derive(Debug, Default, Deserialize, ToSchema)]
@@ -188,6 +192,7 @@ pub async fn get_summary(
     ),
     responses(
         (status = 200, description = "The incident's AutoResolve", content_type = "application/json", body = openobserve_core::autoresolve::incident::IncidentAutoResolve),
+        (status = 403, description = "Incident read access is required and security cases are refused", content_type = "application/json", body = Object),
         (status = 404, description = "The incident is not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
     ),
@@ -196,11 +201,15 @@ pub async fn get_summary(
         ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
-pub async fn get_incident(Path((org_id, incident_id)): Path<(String, String)>) -> Response {
+pub async fn get_incident(
+    Path((org_id, incident_id)): Path<(String, String)>,
+    Headers(user): Headers<UserEmail>,
+) -> Response {
     if let Some(off) = disabled() {
         return off;
     }
-    match openobserve_core::autoresolve::incident::view(&org_id, &incident_id).await {
+    match openobserve_core::autoresolve::incident::view(&org_id, &incident_id, &user.user_id).await
+    {
         Ok(view) => MetaHttpResponse::json(view),
         Err(e) => autoresolve_error("incident", e),
     }
@@ -447,10 +456,18 @@ pub async fn get_run_live_stream(
 pub async fn approve_run(
     Path((org_id, run_id)): Path<(String, String)>,
     Headers(user): Headers<UserEmail>,
+    delegated: Option<Extension<DelegatedCaller>>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
     if let Some(off) = disabled() {
         return off;
+    }
+    let delegated = delegated.as_deref();
+    if delegated.is_some_and(|caller| !caller.is_slack_action())
+        || crate::request::alerts::ack::is_ai_principal(&org_id, &user.user_id, delegated, &headers)
+    {
+        return refusal(StatusCode::FORBIDDEN, "Only a person can approve a plan");
     }
     let body: ApproveBody = match parse_body(&body) {
         Ok(body) => body,
@@ -461,8 +478,12 @@ pub async fn approve_run(
             &org_id,
             &run_id,
             &user.user_id,
-            &body.option_id,
-            &body.plan_fingerprint,
+            ApproveInput {
+                option_id: &body.option_id,
+                fingerprint: &body.plan_fingerprint,
+                confirm_supersede_attempt_id: body.confirm_supersede_attempt_id.as_deref(),
+                take_ownership: body.take_ownership,
+            },
         )
         .await,
     )
@@ -717,6 +738,21 @@ pub(super) fn approve_error(e: ApproveError) -> Response {
     let message = e.to_string();
     match e {
         ApproveError::Db(e) => failed("decision", e),
+        ApproveError::MissingRight { right, approvers } => {
+            let body = json!({
+                "code": 403, "message": message, "missing": right, "approvers": approvers,
+            });
+            (StatusCode::FORBIDDEN, Json(body)).into_response()
+        }
+        ApproveError::NeedsOwnership => (
+            StatusCode::CONFLICT,
+            Json(json!({"reason": "needs_ownership"})),
+        )
+            .into_response(),
+        ApproveError::Supersede { current_attempt } => {
+            let body = json!({"reason": "supersede", "current_attempt": current_attempt});
+            (StatusCode::CONFLICT, Json(body)).into_response()
+        }
         ApproveError::NoPermission { approvers } | ApproveError::CannotChange { approvers, .. } => {
             let body = json!({ "code": 403, "message": message, "approvers": approvers });
             (StatusCode::FORBIDDEN, Json(body)).into_response()
@@ -737,12 +773,64 @@ pub(super) fn approve_error(e: ApproveError) -> Response {
 #[cfg(test)]
 mod tests {
     use openobserve_core::autoresolve::{
-        approve::{Approver, ApproverKind},
+        approve::{Approver, ApproverKind, AttemptSummary},
         live::AutoResolveConnectionRef,
     };
     use serde_json::Value;
 
     use super::*;
+
+    #[tokio::test]
+    async fn incident_approval_refusals_report_the_required_action() {
+        let cases = [
+            (
+                ApproveError::NeedsOwnership,
+                StatusCode::CONFLICT,
+                json!({"reason": "needs_ownership"}),
+            ),
+            (
+                ApproveError::Supersede {
+                    current_attempt: Some(AttemptSummary {
+                        attempt_id: "attempt1".into(),
+                        kind: Some("failover".into()),
+                        summary: Some("Moved traffic".into()),
+                        recorded_by: Some("priya@example.com".into()),
+                        recorded_at_us: Some(1),
+                        check_state: Some("checking".into()),
+                    }),
+                },
+                StatusCode::CONFLICT,
+                json!({
+                    "reason": "supersede",
+                    "current_attempt": {
+                        "attempt_id": "attempt1", "kind": "failover", "summary": "Moved traffic",
+                        "recorded_by": "priya@example.com", "recorded_at_us": 1, "check_state": "checking",
+                    },
+                }),
+            ),
+            (
+                ApproveError::MissingRight {
+                    right: "source:recovery".into(),
+                    approvers: vec![],
+                },
+                StatusCode::FORBIDDEN,
+                json!({
+                    "code": 403,
+                    "message": "Approval requires source:recovery.",
+                    "missing": "source:recovery",
+                    "approvers": [],
+                }),
+            ),
+        ];
+        for (error, status, expected) in cases {
+            let response = approve_error(error);
+            assert_eq!(response.status(), status);
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), expected);
+        }
+    }
 
     #[tokio::test]
     async fn approve_error_maps_to_status_and_message() {

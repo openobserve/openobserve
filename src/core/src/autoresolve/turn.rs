@@ -24,10 +24,10 @@ use std::{
 
 use config::{
     meta::autoresolve::{RunState, StepState, TriggerKind, redact_secrets, result_text},
-    utils::redact::redact_internal_details,
+    utils::{delegation::RunTurn, redact::redact_internal_details},
 };
 use infra::table::{
-    autoresolve_corrections,
+    alert_incidents, autoresolve_corrections,
     autoresolve_runs::{self as runs_table, RunPatch},
     autoresolve_steps,
     entity::{
@@ -48,11 +48,11 @@ use o2_enterprise::enterprise::{
             push::{autoresolve_entries, normalize_tool_name},
         },
     },
-    autoresolve::token::mint,
+    autoresolve::token::{RunToken, mint},
     common::config::get_config as get_o2_config,
 };
 use regex::Regex;
-use sea_orm::{DatabaseConnection, TransactionTrait};
+use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::{sync::mpsc, time::Instant};
 
@@ -125,6 +125,7 @@ struct TurnClaim {
     revision: i32,
     plan_fingerprint: Option<String>,
     turn_deadline_us: Option<i64>,
+    turn_started_at_us: Option<i64>,
 }
 
 impl TurnClaim {
@@ -133,6 +134,7 @@ impl TurnClaim {
             revision: run.revision,
             plan_fingerprint: run.plan_fingerprint.clone(),
             turn_deadline_us: run.turn_deadline_us,
+            turn_started_at_us: run.turn_started_at_us,
         }
     }
 
@@ -245,7 +247,7 @@ pub(super) fn not_connected<'a>(
 
 /// Asks the AI service to stop the run's turn; a failure leaves the turn to its deadline.
 pub(crate) async fn cancel_turn(run: &RunRow) {
-    let auth = match mint(&run.turn_identity, &run.org, &run.id, CANCEL_TOKEN_TTL_SECS) {
+    let auth = match mint_turn_token(run, CANCEL_TOKEN_TTL_SECS) {
         Ok(token) => token.authorization(),
         Err(e) => {
             // o2-ai still accepts the internal secret the client attaches.
@@ -265,6 +267,35 @@ pub(crate) async fn cancel_turn(run: &RunRow) {
             run.id
         ),
     }
+}
+
+pub(super) fn ensure_run_turn(turn: RunTurn, run: &RunRow) -> Result<(), AutoResolveError> {
+    if !turn.matches(run.revision, run.turn_started_at_us)
+        || !RunState::parse(&run.state).is_some_and(|state| state.is_live())
+    {
+        return Err(AutoResolveError::StaleTurn);
+    }
+    Ok(())
+}
+
+// A replacement must invalidate its predecessor even if their clocks return the same time.
+pub(super) fn next_turn_started_at(run: &RunRow, now_us: i64) -> i64 {
+    run.turn_started_at_us
+        .map_or(now_us, |previous| now_us.max(previous.saturating_add(1)))
+}
+
+pub(super) async fn ensure_turn_incident(
+    txn: &DatabaseTransaction,
+    run: &RunRow,
+) -> Result<(), AutoResolveError> {
+    if let Some(id) = &run.incident_id
+        && alert_incidents::get_locked(txn, &run.org, id)
+            .await?
+            .is_none_or(|incident| incident.security_case)
+    {
+        return Err(AutoResolveError::StaleTurn);
+    }
+    Ok(())
 }
 
 /// The failure text a person reads: a refusal the AI service could not relay wins over the
@@ -339,10 +370,10 @@ pub(super) fn settle_on_end(
 }
 
 /// The check retry's write: a fresh deadline, so the earlier turn's claim and its late end lapse.
-pub(super) fn check_retry_patch(now_us: i64) -> RunPatch {
+pub(super) fn check_retry_patch(run: &RunRow, now_us: i64) -> RunPatch {
     RunPatch {
         turn_deadline_us: Some(Some(turn_deadline_us(now_us))),
-        turn_started_at_us: Some(Some(now_us)),
+        turn_started_at_us: Some(Some(next_turn_started_at(run, now_us))),
         check_retried_at_us: Some(Some(now_us)),
         error: Some(None),
         updated_at_us: now_us,
@@ -518,7 +549,7 @@ async fn spawn_turn(
     }
     let context = turn_context(run, phase, note, &mcps, steps, &extras);
     let (failure, retry) = start_failure(first_start);
-    let token = mint(&run.turn_identity, &run.org, &run.id, token_ttl_secs()).map_err(|e| {
+    let token = mint_turn_token(run, token_ttl_secs()).map_err(|e| {
         log::error!("[autoresolve] no run token for run {}: {e:#}", run.id);
         AutoResolveError::Turn(failure.to_string())
     })?;
@@ -578,6 +609,20 @@ async fn spawn_turn(
     // No reader; the turn forwards no frames and goes on to its end.
     spawn_headless_turn(spec, settings);
     Ok(())
+}
+
+fn mint_turn_token(run: &RunRow, ttl_secs: i64) -> anyhow::Result<RunToken> {
+    let started_at = run
+        .turn_started_at_us
+        .ok_or_else(|| anyhow::anyhow!("missing turn start for run {}", run.id))?;
+    mint(
+        &run.turn_identity,
+        &run.org,
+        &run.id,
+        run.revision,
+        started_at,
+        ttl_secs,
+    )
 }
 
 async fn admit(run: &RunRow, phase: Phase, trace_id: &str) -> Result<AdmittedTurn, AdmitError> {
@@ -918,7 +963,7 @@ async fn settle(
         return Ok(None);
     };
     if to == RunState::Checking {
-        let patch = check_retry_patch(config::utils::time::now_micros());
+        let patch = check_retry_patch(&run, config::utils::time::now_micros());
         let moved = runs_table::set_state_with(&txn, org, run_id, &[state], to, patch).await?;
         txn.commit().await?;
         return Ok(moved.then_some(to));

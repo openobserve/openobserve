@@ -1141,6 +1141,25 @@ async fn confirm_for_test(
 }
 
 #[test]
+fn only_the_server_can_record_an_autoresolve_source_ref() {
+    for reference in ["autoresolve:run", " AUTOResolve:run ", "\tautoresolve:\n"] {
+        let mut input = request(None, None);
+        input.source_ref = Some(reference.into());
+        assert!(matches!(
+            input.validate(),
+            Err(MitigationError::BadRequest(
+                "source_ref prefix autoresolve: is reserved"
+            ))
+        ));
+    }
+    for reference in ["run:autoresolve:1", "autoresolve", "autoresolve :run"] {
+        let mut input = request(None, None);
+        input.source_ref = Some(reference.into());
+        assert!(input.validate().is_ok(), "{reference}");
+    }
+}
+
+#[test]
 fn mitigation_text_past_its_cap_is_refused() {
     assert!(request(None, None).validate().is_ok());
     let long = |n: usize| "x".repeat(n);

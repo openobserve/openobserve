@@ -733,6 +733,8 @@ mod tests {
             org: "acme".into(),
             jti: "token".into(),
             scope: SCOPE_ASSISTANT.into(),
+            rev: None,
+            tst: None,
         };
         let agent = format!("{SRE_AGENT_EMAIL_PREFIX}acme{SRE_AGENT_EMAIL_SUFFIX}");
         for path in [DECLARE, PREVIEW, CONTEXTS] {

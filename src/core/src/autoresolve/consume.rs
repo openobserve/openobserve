@@ -24,21 +24,28 @@ use config::{
         RunState, StepInput, StepKind, StepRef, StepResultInput, StepState, args_hash, capitalized,
         named_mcp, plan_fingerprint, redacted_text, resolve_refs, shown_result,
     },
-    utils::time::now_micros,
+    utils::{delegation::RunTurn, time::now_micros},
 };
 use infra::table::{
+    alert_incidents,
     autoresolve_runs::{self, RunPatch},
     autoresolve_steps::{self, ConsumePins, NewStep},
-    entity::{autoresolve_runs::Model as RunRow, autoresolve_steps::Model as StepRow},
+    entity::{
+        alert_incidents::Model as IncidentRow, autoresolve_runs::Model as RunRow,
+        autoresolve_steps::Model as StepRow,
+    },
 };
 use o2_enterprise::enterprise::ai::toolsets::{AutoResolveConnection, push::normalize_tool_name};
 use sea_orm::{DatabaseTransaction, TransactionTrait};
 use serde_json::Value;
 
 use super::{
-    AutoResolveError, after_transition, approval_deadline_us, approve::Seams, chosen_steps,
-    evidence, mark_not_run, plan::OPTION_IDS, run_connection_ids, transition_with,
-    turn::unknown_result,
+    AutoResolveError, after_transition, approval_deadline_us,
+    approve::{INCIDENT_MOVED, Seams, current_attempt, incident_moved},
+    chosen_steps, evidence, mark_not_run,
+    plan::{OPTION_IDS, history_attempt, history_keeping_attempt},
+    run_connection_ids, transition_with,
+    turn::{ensure_run_turn, ensure_turn_incident, unknown_result},
 };
 
 /// `result_raw` only fills later steps' references; a larger result is not kept for them.
@@ -52,12 +59,22 @@ const ALREADY_RAN: &str = "This step already ran.";
 const PIN_MOVED: &str = "The MCP or tool changed since approval.";
 const NOT_AVAILABLE: &str = "That MCP is not available to this run.";
 const HELD: &str = "Not run: this call was not approved. The run is waiting for a new approval.";
+const LOST_WRITE: &str = "The approver no longer has incident write access; approve again";
+const APPROVAL_REQUIRED: &str =
+    "This change needs approval for the current incident; approve again";
 
 /// What a consume decided under the run's lock; its side effects follow the commit.
 enum Decision {
     Answer(ConsumeResponse),
     Failed { step_id: String, message: String },
     Held { step_id: String },
+    IncidentRefusal { state: RunState, message: String },
+}
+
+struct ApprovalWrite {
+    incident_id: String,
+    approver: String,
+    allowed: bool,
 }
 
 /// The connections a consume may need, read before the run is locked because the live source
@@ -66,6 +83,7 @@ struct Lookups {
     caller: Option<AutoResolveConnection>,
     caller_allowed: bool,
     by_id: HashMap<String, Option<AutoResolveConnection>>,
+    incident_write: Option<ApprovalWrite>,
 }
 
 impl Lookups {
@@ -102,10 +120,12 @@ impl Lookups {
             Some(c) => run_connection_ids(run)?.contains(&c.id),
             None => false,
         };
+        let incident_write = approval_write(seams, run, steps).await;
         Ok(Self {
             caller,
             caller_allowed,
             by_id,
+            incident_write,
         })
     }
 
@@ -120,8 +140,9 @@ pub async fn consume(
     org: &str,
     run_id: &str,
     req: ConsumeRequest,
+    turn: RunTurn,
 ) -> Result<ConsumeResponse, AutoResolveError> {
-    consume_with(&Seams::live().await, org, run_id, req).await
+    consume_with(&Seams::live().await, org, run_id, req, turn).await
 }
 
 /// Ends a consumed step with what its call returned, and moves the run on.
@@ -130,8 +151,9 @@ pub async fn record_result(
     run_id: &str,
     step_id: &str,
     input: StepResultInput,
+    turn: RunTurn,
 ) -> Result<(), AutoResolveError> {
-    record_result_with(&Seams::live().await, org, run_id, step_id, input).await
+    record_result_with(&Seams::live().await, org, run_id, step_id, input, turn).await
 }
 
 pub(crate) async fn consume_with(
@@ -139,30 +161,49 @@ pub(crate) async fn consume_with(
     org: &str,
     run_id: &str,
     req: ConsumeRequest,
+    turn: RunTurn,
 ) -> Result<ConsumeResponse, AutoResolveError> {
-    let Some(seen) = autoresolve_runs::get_with(seams.db, org, run_id)
+    let seen = autoresolve_runs::get_with(seams.db, org, run_id)
         .await?
-        .filter(is_proceeding)
-    else {
-        return Ok(refuse(NOT_PROCEEDING));
+        .ok_or(AutoResolveError::StaleTurn)?;
+    ensure_run_turn(turn, &seen)?;
+    let lookups = if is_proceeding(&seen) {
+        let steps = autoresolve_steps::list_for_run_with(seams.db, org, run_id).await?;
+        Some(Lookups::fetch(seams, &seen, &steps, &req.connection).await?)
+    } else {
+        None
     };
-    let steps = autoresolve_steps::list_for_run_with(seams.db, org, run_id).await?;
-    let lookups = Lookups::fetch(seams, &seen, &steps, &req.connection).await?;
 
     let txn = seams.db.begin().await?;
-    // A hold or a sweep between the reads above and the lock would leave `lookups` stale.
-    let Some(run) = autoresolve_runs::locked(&txn, org, run_id)
+    let run = autoresolve_runs::locked(&txn, org, run_id)
         .await?
-        .filter(|r| {
-            is_proceeding(r)
-                && r.revision == seen.revision
-                && r.chosen_option_id == seen.chosen_option_id
-        })
-    else {
+        .ok_or(AutoResolveError::StaleTurn)?;
+    infra::race_point!("handout.after_run_lock");
+    ensure_run_turn(turn, &run)?;
+    let Some(lookups) = lookups.filter(|_| {
+        is_proceeding(&run)
+            && run.revision == seen.revision
+            && run.chosen_option_id == seen.chosen_option_id
+    }) else {
+        ensure_turn_incident(&txn, &run).await?;
         return Ok(refuse(NOT_PROCEEDING));
     };
     let steps = autoresolve_steps::list_for_run_with(&txn, org, run_id).await?;
-    let decision = decide(&txn, &run, &steps, &lookups, &req).await?;
+    let incident = match &run.incident_id {
+        Some(id) => alert_incidents::get_locked(&txn, org, id).await?,
+        None => None,
+    };
+    let fenced = seams.facts.incident_fence_enabled();
+    let decision = decide(
+        &txn,
+        &run,
+        &steps,
+        &lookups,
+        &req,
+        incident.as_ref(),
+        fenced,
+    )
+    .await?;
     txn.commit().await?;
 
     match decision {
@@ -181,6 +222,13 @@ pub(crate) async fn consume_with(
                 message: HELD.to_string(),
             })
         }
+        Decision::IncidentRefusal { state, message } => {
+            after_transition(org, run_id, state).await;
+            if state == RunState::WaitingApproval {
+                return Ok(ConsumeResponse::Hold { message });
+            }
+            Ok(refuse(&message))
+        }
     }
 }
 
@@ -190,13 +238,18 @@ pub(crate) async fn record_result_with(
     run_id: &str,
     step_id: &str,
     input: StepResultInput,
+    turn: RunTurn,
 ) -> Result<(), AutoResolveError> {
     let now = now_micros();
     let txn = seams.db.begin().await?;
     let run = autoresolve_runs::locked(&txn, org, run_id)
         .await?
-        .filter(is_proceeding)
-        .ok_or(AutoResolveError::StepNotRunning)?;
+        .ok_or(AutoResolveError::StaleTurn)?;
+    ensure_run_turn(turn, &run)?;
+    ensure_turn_incident(&txn, &run).await?;
+    if !is_proceeding(&run) {
+        return Err(AutoResolveError::StepNotRunning);
+    }
     let steps = autoresolve_steps::list_for_run_with(&txn, org, run_id).await?;
     let chosen = chosen_steps(&run, &steps);
     let Some(step) = chosen
@@ -251,8 +304,29 @@ async fn decide(
     steps: &[StepRow],
     lookups: &Lookups,
     req: &ConsumeRequest,
+    incident: Option<&IncidentRow>,
+    fenced: bool,
 ) -> Result<Decision, AutoResolveError> {
     let chosen = chosen_steps(run, steps);
+    let change_started = chosen.iter().any(|step| change_handed_out(step));
+    if incident.is_some_and(|row| row.security_case) {
+        return if change_started
+            || chosen
+                .iter()
+                .any(|s| s.state == StepState::Running.as_str())
+        {
+            Err(AutoResolveError::StaleTurn)
+        } else {
+            stop_handout(
+                txn,
+                run,
+                &chosen,
+                RunState::NoChange,
+                INCIDENT_MOVED.to_owned(),
+            )
+            .await
+        };
+    }
     let caller_id = lookups.caller_id();
     let in_state = |s: &StepRow, state: StepState| s.state == state.as_str();
     if let Some(running) = chosen.iter().find(|s| in_state(s, StepState::Running)) {
@@ -262,6 +336,14 @@ async fn decide(
     let Some(next) = chosen.iter().find(|s| in_state(s, StepState::Approved)) else {
         return Ok(answer(NOT_PROCEEDING));
     };
+    if fenced
+        && !change_started
+        && next.kind == StepKind::Change.as_str()
+        && run.incident_id.is_some()
+        && let Some(refusal) = fence_handout(txn, run, &chosen, incident, lookups).await?
+    {
+        return Ok(refusal);
+    }
     let Some(conn) = lookups.by_id.get(&next.connection_id).cloned().flatten() else {
         let removed = format!(
             "{} was removed after approval.",
@@ -295,6 +377,145 @@ async fn decide(
         Some(caller) => hold(txn, run, &chosen, caller, req).await,
         None => Ok(answer(NOT_AVAILABLE)),
     }
+}
+
+async fn approval_write(
+    seams: &Seams<'_>,
+    run: &RunRow,
+    steps: &[StepRow],
+) -> Option<ApprovalWrite> {
+    if !seams.facts.incident_fence_enabled() {
+        return None;
+    }
+    let incident_id = run.incident_id.as_ref()?;
+    let chosen = chosen_steps(run, steps);
+    if !chosen
+        .iter()
+        .any(|s| s.kind == StepKind::Change.as_str() && s.state == StepState::Approved.as_str())
+        || chosen.iter().any(|step| change_handed_out(step))
+    {
+        return None;
+    }
+    let approver = history_attempt(run)?.incident_binding?.approved_by;
+    let allowed = seams
+        .facts
+        .incident_write(&run.org, incident_id, &approver)
+        .await;
+    Some(ApprovalWrite {
+        incident_id: incident_id.clone(),
+        approver,
+        allowed,
+    })
+}
+
+fn change_handed_out(step: &StepRow) -> bool {
+    // A completed step copied from an earlier revision keeps its original consumption time.
+    step.kind == StepKind::Change.as_str()
+        && step
+            .consumed_at_us
+            .is_some_and(|at| at >= step.created_at_us)
+}
+
+async fn fence_handout(
+    txn: &DatabaseTransaction,
+    run: &RunRow,
+    chosen: &[&StepRow],
+    incident: Option<&IncidentRow>,
+    lookups: &Lookups,
+) -> Result<Option<Decision>, AutoResolveError> {
+    let binding = history_attempt(run).and_then(|attempt| attempt.incident_binding);
+    let refusal = match incident {
+        None => (RunState::NoChange, INCIDENT_MOVED.to_owned()),
+        Some(row)
+            if incident_moved(row)
+                || binding
+                    .as_ref()
+                    .is_some_and(|b| b.lifecycle_epoch != row.lifecycle_epoch) =>
+        {
+            (RunState::NoChange, INCIDENT_MOVED.to_owned())
+        }
+        Some(row) => {
+            let message = match binding {
+                None => APPROVAL_REQUIRED.to_owned(),
+                Some(binding)
+                    if !lookups.incident_write.as_ref().is_some_and(|write| {
+                        write.allowed
+                            && write.incident_id == row.id
+                            && write.approver == binding.approved_by
+                    }) =>
+                {
+                    LOST_WRITE.to_owned()
+                }
+                Some(binding) if binding.seen_attempt_id != row.fix_attempt_id => {
+                    supersede_message(txn, row).await?
+                }
+                Some(_) => return Ok(None),
+            };
+            (RunState::WaitingApproval, message)
+        }
+    };
+    stop_handout(txn, run, chosen, refusal.0, refusal.1)
+        .await
+        .map(Some)
+}
+
+async fn supersede_message(
+    txn: &DatabaseTransaction,
+    row: &IncidentRow,
+) -> Result<String, AutoResolveError> {
+    let Some(attempt) = current_attempt(txn, row).await? else {
+        return Ok("The current attempt changed after you approved; approve again".to_owned());
+    };
+    let who = attempt.recorded_by.as_deref().unwrap_or("Someone");
+    let kind = attempt.kind.as_deref().unwrap_or("mitigation");
+    let time = attempt
+        .recorded_at_us
+        .and_then(chrono::DateTime::from_timestamp_micros)
+        .map(|time| format!(" at {}", time.format("%H:%M")))
+        .unwrap_or_default();
+    Ok(format!(
+        "{who} recorded a {kind}{time} after you approved; approve again"
+    ))
+}
+
+async fn stop_handout(
+    txn: &DatabaseTransaction,
+    run: &RunRow,
+    chosen: &[&StepRow],
+    to: RunState,
+    message: String,
+) -> Result<Decision, AutoResolveError> {
+    let now = now_micros();
+    let mut patch = RunPatch {
+        error: Some(Some(message.clone())),
+        turn_deadline_us: Some(None),
+        updated_at_us: now,
+        ..Default::default()
+    };
+    if to == RunState::WaitingApproval {
+        patch.chosen_option_id = Some(None);
+        patch.approved_by = Some(None);
+        patch.approved_at_us = Some(None);
+        patch.approval_deadline_us = Some(Some(approval_deadline_us(now)));
+    }
+    if !transition_with(txn, &run.org, &run.id, &[RunState::Proceeding], to, patch).await? {
+        return Ok(answer(NOT_PROCEEDING));
+    }
+    if to == RunState::WaitingApproval {
+        let ids = chosen
+            .iter()
+            .filter(|step| {
+                step.state == StepState::Approved.as_str()
+                    || (step.state == StepState::Done.as_str()
+                        && step.kind != StepKind::Change.as_str())
+            })
+            .map(|step| step.id.clone())
+            .collect::<Vec<_>>();
+        autoresolve_steps::reset_for_approval(txn, &run.org, &ids).await?;
+    } else {
+        mark_not_run(txn, &run.org, chosen).await?;
+    }
+    Ok(Decision::IncidentRefusal { state: to, message })
 }
 
 /// Consumes `next` when the call still goes to the connection and tool definition it was
@@ -338,7 +559,8 @@ async fn run_next(
         tool_def_hash: next.tool_def_hash.clone(),
         connection_fingerprint: conn.fingerprint.clone(),
     };
-    if !autoresolve_steps::consume_with(txn, &run.org, &next.id, &pins, now_micros()).await? {
+    let consumed_at = now_micros().max(next.created_at_us);
+    if !autoresolve_steps::consume_with(txn, &run.org, &next.id, &pins, consumed_at).await? {
         return Ok(answer(ALREADY_RAN));
     }
     Ok(Decision::Answer(ConsumeResponse::Run {
@@ -410,6 +632,9 @@ async fn hold(
         approved_by: Some(None),
         approved_at_us: Some(None),
         approval_deadline_us: Some(Some(approval_deadline_us(now))),
+        plan_history: history_attempt(run)
+            .and_then(|attempt| attempt.incident_binding)
+            .and_then(|_| history_keeping_attempt(run)),
         updated_at_us: now,
         ..Default::default()
     };
@@ -503,7 +728,7 @@ fn copy_step(step: &StepRow, revision: i32, now: i64) -> NewStep {
         result_raw: kept(&step.result_raw),
         consumed_at_us: step.consumed_at_us.filter(|_| done),
         finished_at_us: step.finished_at_us.filter(|_| done),
-        created_at_us: now,
+        created_at_us: now.max(step.consumed_at_us.map_or(now, |at| at.saturating_add(1))),
     }
 }
 
@@ -666,27 +891,39 @@ fn refuse(message: &str) -> ConsumeResponse {
 
 #[cfg(test)]
 mod tests {
-    use infra::table::entity::autoresolve_steps::Entity as Steps;
-    use sea_orm::{DatabaseConnection, EntityTrait};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use infra::{
+        race::{Barriers, Order, in_both_orders},
+        table::entity::{
+            alert_incidents as incidents, autoresolve_steps::Entity as Steps,
+            incident_events as events, incident_recovery_checks as recovery_checks,
+        },
+    };
+    use sea_orm::{
+        ActiveModelTrait, ConnectionTrait, DatabaseConnection, EntityTrait, Schema, Set,
+    };
     use serde_json::json;
 
     use super::*;
     use crate::autoresolve::{
         ConnectionSource,
-        approve::{ApproverFacts, Holders, approve_with},
-        test_support::{ORG, RecordingTurns, memory_db, new_run},
+        approve::{ApproveError, ApproveInput, ApproverFacts, Holders, approve_with},
+        test_support::{ORG, RecordingTurns, incident, memory_db, new_run},
     };
 
     const RUN: &str = "run1";
     const URL: &str = "https://github.example/mcp";
     const FP: &str = "conn-fp-c1";
     const DEF: &str = "d1";
+    const INCIDENT: &str = "incident1";
+    const APPROVER: &str = "ada@example.com";
 
     /// The registered connection `github` (id c1) as it is now; `None` once deleted.
-    struct Github(Option<AutoResolveConnection>);
+    struct FixtureConnection(Option<AutoResolveConnection>);
 
     #[async_trait::async_trait]
-    impl ConnectionSource for Github {
+    impl ConnectionSource for FixtureConnection {
         async fn get(
             &self,
             _org: &str,
@@ -697,7 +934,13 @@ mod tests {
     }
 
     /// Everyone is an org admin.
-    struct Admins;
+    struct Admins {
+        fenced: bool,
+        is_admin: bool,
+        can_write: AtomicBool,
+        unreadable: Option<&'static str>,
+        db: DatabaseConnection,
+    }
 
     #[async_trait::async_trait]
     impl ApproverFacts for Admins {
@@ -706,7 +949,7 @@ mod tests {
         }
 
         async fn is_org_admin(&self, _org: &str, _email: &str) -> bool {
-            true
+            self.is_admin
         }
 
         fn openfga_on(&self) -> bool {
@@ -732,22 +975,91 @@ mod tests {
         async fn holders(&self, _org: &str, _ids: &[String]) -> anyhow::Result<Holders> {
             Ok(Holders::default())
         }
+
+        fn incident_fence_enabled(&self) -> bool {
+            self.fenced
+        }
+
+        async fn incident_write(&self, _org: &str, _id: &str, _email: &str) -> bool {
+            self.can_write.load(Ordering::Relaxed)
+        }
+
+        async fn unreadable_recovery_source(
+            &self,
+            _row: &IncidentRow,
+            _email: &str,
+        ) -> Result<Option<String>, crate::alerts::incidents::mitigations::MitigationError>
+        {
+            Ok(self.unreadable.map(str::to_owned))
+        }
+
+        async fn acknowledge(&self, row: &IncidentRow, email: &str) -> Result<(), ApproveError> {
+            let request = alert_incidents::OwnershipRequest {
+                caller: email,
+                take_over_of: None,
+                assign_self: true,
+                ops_only: true,
+                expected_holder: row.acknowledged_by.as_deref(),
+                expected_lead: None,
+            };
+            alert_incidents::take_ownership_with(&self.db, &row.org_id, &row.id, &request).await?;
+            Ok(())
+        }
     }
 
     struct Harness {
         db: DatabaseConnection,
         turns: RecordingTurns,
-        connections: Github,
+        connections: FixtureConnection,
+        facts: Admins,
     }
 
     impl Harness {
         /// A run proceeding on revision 1, option A, every step approved on `github`.
-        async fn new(steps: Vec<StepInput>, connections: Github) -> Self {
+        async fn new(steps: Vec<StepInput>, connections: FixtureConnection) -> Self {
+            Self::build(steps, connections, false).await
+        }
+
+        async fn linked() -> Self {
+            Self::build(
+                vec![step("restart", json!({}), vec![])],
+                test_connection(FP),
+                true,
+            )
+            .await
+        }
+
+        async fn build(
+            steps: Vec<StepInput>,
+            connections: FixtureConnection,
+            linked: bool,
+        ) -> Self {
             let db = memory_db().await;
-            autoresolve_runs::insert_with(&db, new_run(RUN))
-                .await
-                .unwrap();
-            let rows: Vec<NewStep> = (1..).zip(&steps).map(|(seq, s)| row(seq, s)).collect();
+            let mut new = new_run(RUN);
+            if linked {
+                incident(&db, INCIDENT, false).await;
+                new.incident_id = Some(INCIDENT.into());
+                let backend = db.get_database_backend();
+                let schema = Schema::new(backend);
+                for table in [
+                    schema.create_table_from_entity(events::Entity),
+                    schema.create_table_from_entity(recovery_checks::Entity),
+                ] {
+                    db.execute(backend.build(&table)).await.unwrap();
+                }
+            }
+            autoresolve_runs::insert_with(&db, new).await.unwrap();
+            let rows: Vec<NewStep> = (1..)
+                .zip(&steps)
+                .map(|(seq, s)| {
+                    let mut step = row(seq, s);
+                    if linked {
+                        step.state = StepState::Proposed;
+                        step.connection_fingerprint = None;
+                    }
+                    step
+                })
+                .collect();
             let plan = PlanInput {
                 options: vec![OptionInput {
                     title: "Tag the fix".into(),
@@ -768,13 +1080,18 @@ mod tests {
             let patch = RunPatch {
                 plan: Some(serde_json::to_string(&plan).unwrap()),
                 plan_fingerprint: Some(plan_fingerprint(&plan, 1)),
-                chosen_option_id: Some(Some("A".into())),
-                approved_by: Some(Some("ada@example.com".into())),
-                approved_at_us: Some(Some(2)),
+                chosen_option_id: (!linked).then(|| Some("A".into())),
+                approved_by: (!linked).then(|| Some(APPROVER.into())),
+                approved_at_us: (!linked).then_some(Some(2)),
                 updated_at_us: 2,
                 ..Default::default()
             };
-            let (from, to) = ([RunState::Investigating], RunState::Proceeding);
+            let from = [RunState::Investigating];
+            let to = if linked {
+                RunState::WaitingApproval
+            } else {
+                RunState::Proceeding
+            };
             assert!(
                 autoresolve_runs::set_state_with(&db, ORG, RUN, &from, to, patch)
                     .await
@@ -782,6 +1099,13 @@ mod tests {
             );
             autoresolve_steps::insert_many(&db, rows).await.unwrap();
             Self {
+                facts: Admins {
+                    fenced: linked,
+                    is_admin: true,
+                    can_write: AtomicBool::new(true),
+                    unreadable: None,
+                    db: db.clone(),
+                },
                 db,
                 turns: RecordingTurns::default(),
                 connections,
@@ -793,12 +1117,14 @@ mod tests {
                 db: &self.db,
                 turns: &self.turns,
                 connections: &self.connections,
-                facts: &Admins,
+                facts: &self.facts,
             }
         }
 
         async fn consume(&self, req: ConsumeRequest) -> ConsumeResponse {
-            consume_with(&self.seams(), ORG, RUN, req).await.unwrap()
+            consume_with(&self.seams(), ORG, RUN, req, self.turn().await)
+                .await
+                .unwrap()
         }
 
         async fn record_ok(&self, step_id: &str, result: Value) {
@@ -808,7 +1134,7 @@ mod tests {
                 result: Some(result),
                 error: None,
             };
-            record_result_with(&self.seams(), ORG, RUN, step_id, input)
+            record_result_with(&self.seams(), ORG, RUN, step_id, input, self.turn().await)
                 .await
                 .unwrap();
         }
@@ -818,6 +1144,94 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap()
+        }
+
+        async fn turn(&self) -> RunTurn {
+            let run = self.run().await;
+            RunTurn {
+                rev: Some(run.revision),
+                tst: run.turn_started_at_us,
+            }
+        }
+
+        async fn approve(
+            &self,
+            confirm: Option<&str>,
+            take_ownership: bool,
+        ) -> Result<(), ApproveError> {
+            let run = self.run().await;
+            approve_with(
+                &self.seams(),
+                ORG,
+                RUN,
+                APPROVER,
+                ApproveInput {
+                    option_id: "A",
+                    fingerprint: run.plan_fingerprint.as_deref().unwrap(),
+                    confirm_supersede_attempt_id: confirm,
+                    take_ownership,
+                },
+            )
+            .await
+        }
+
+        async fn incident(&self) -> IncidentRow {
+            alert_incidents::get_with(&self.db, ORG, INCIDENT)
+                .await
+                .unwrap()
+                .unwrap()
+        }
+
+        async fn resolve(&self) -> IncidentRow {
+            alert_incidents::update_status_by_with(
+                &self.db,
+                ORG,
+                INCIDENT,
+                "resolved",
+                Some(APPROVER),
+            )
+            .await
+            .unwrap()
+        }
+
+        async fn record_failover(&self) {
+            use config::meta::alerts::incidents::{IncidentEvent, IncidentEventType};
+
+            let txn = self.db.begin().await.unwrap();
+            let row = alert_incidents::get_locked(&txn, ORG, INCIDENT)
+                .await
+                .unwrap()
+                .unwrap();
+            let at = (14 * 60 + 21) * 60 * 1_000_000i64;
+            let mut active: incidents::ActiveModel = row.into();
+            active.fix_attempt_id = Set(Some("failover".into()));
+            active.fix_applied_by = Set(Some("Priya".into()));
+            active.fix_applied_at = Set(Some(at));
+            active.update(&txn).await.unwrap();
+            infra::table::incident_events::append_in(
+                &txn,
+                ORG,
+                INCIDENT,
+                IncidentEvent {
+                    timestamp: at,
+                    seq: 0,
+                    event_type: IncidentEventType::FixApplied {
+                        transition_id: None,
+                        attempt_id: "failover".into(),
+                        summary: "Traffic moved to the standby".into(),
+                        kind: "failover".into(),
+                        option_key: None,
+                        command: None,
+                        source_ref: None,
+                        observed_ref: None,
+                        watch_refused: None,
+                        actor: "Priya".into(),
+                    },
+                },
+            )
+            .await
+            .unwrap();
+            txn.commit().await.unwrap();
         }
 
         async fn steps(&self) -> Vec<StepRow> {
@@ -841,8 +1255,8 @@ mod tests {
         }
     }
 
-    fn github(fingerprint: &str) -> Github {
-        Github(Some(AutoResolveConnection {
+    fn test_connection(fingerprint: &str) -> FixtureConnection {
+        FixtureConnection(Some(AutoResolveConnection {
             id: "c1".into(),
             name: "github".into(),
             url: URL.into(),
@@ -926,6 +1340,308 @@ mod tests {
 
     fn state(name: &str, error: Option<&str>) -> (String, Option<String>) {
         (name.to_string(), error.map(str::to_string))
+    }
+
+    #[tokio::test]
+    async fn repeated_approval_takes_ownership_and_launches_once() {
+        let h = Harness::linked().await;
+        assert!(matches!(
+            h.approve(None, false).await,
+            Err(ApproveError::NeedsOwnership)
+        ));
+        let (first, second) = tokio::join!(h.approve(None, true), h.approve(None, true));
+        assert!(first.is_ok() && second.is_ok(), "{first:?}, {second:?}");
+        let row = h.incident().await;
+        assert_eq!(row.assigned_to.as_deref(), Some(APPROVER));
+        let attempt = history_attempt(&h.run().await).unwrap();
+        assert_eq!(attempt.option_id.as_deref(), Some("A"));
+        let binding = attempt.incident_binding.unwrap();
+        assert_eq!(binding.lifecycle_epoch, row.lifecycle_epoch);
+        assert_eq!(binding.seen_attempt_id, None);
+        assert_eq!(binding.approved_by, APPROVER);
+        assert_eq!(h.turns.executed.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn incident_approval_reports_missing_rights() {
+        let mut h = Harness::linked().await;
+        h.facts.is_admin = false;
+        assert!(matches!(
+            h.approve(None, true).await,
+            Err(ApproveError::MissingRight { right, .. }) if right == "connection:c1"
+        ));
+        h.facts.is_admin = true;
+        h.facts.can_write.store(false, Ordering::Relaxed);
+        assert!(matches!(
+            h.approve(None, true).await,
+            Err(ApproveError::MissingRight { right, .. }) if right == "incident_write"
+        ));
+        h.facts.can_write.store(true, Ordering::Relaxed);
+        h.facts.unreadable = Some("recovery");
+        assert!(matches!(
+            h.approve(None, true).await,
+            Err(ApproveError::MissingRight { right, .. }) if right == "source:recovery"
+        ));
+        assert!(h.incident().await.assigned_to.is_none());
+        assert_eq!(h.run().await.state, "waiting_approval");
+    }
+
+    #[tokio::test]
+    async fn lifecycle_changes_refuse_the_first_change() {
+        for action in ["resolve", "reopen", "merge", "case"] {
+            let h = Harness::linked().await;
+            h.approve(None, true).await.unwrap();
+            if matches!(action, "resolve" | "reopen") {
+                h.resolve().await;
+            }
+            if action == "reopen" {
+                alert_incidents::update_status_by_with(&h.db, ORG, INCIDENT, "open", None)
+                    .await
+                    .unwrap();
+            }
+            if matches!(action, "merge" | "case") {
+                let row = h.incident().await;
+                let mut active: incidents::ActiveModel = row.into();
+                if action == "merge" {
+                    active.merged_into_id = Set(Some("survivor".into()));
+                } else {
+                    active.security_case = Set(true);
+                }
+                active.update(&h.db).await.unwrap();
+            }
+            assert_eq!(
+                h.consume(call("restart", json!({}))).await,
+                refuse(INCIDENT_MOVED),
+                "{action}"
+            );
+            let run = h.run().await;
+            assert_eq!(run.state, "no_change", "{action}");
+            assert_eq!(run.error.as_deref(), Some(INCIDENT_MOVED), "{action}");
+            assert_eq!(h.states(1).await, [state("not_run", None)], "{action}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_case_cannot_be_approved() {
+        let h = Harness::linked().await;
+        let mut active: incidents::ActiveModel = h.incident().await.into();
+        active.security_case = Set(true);
+        active.update(&h.db).await.unwrap();
+        assert!(matches!(
+            h.approve(None, true).await,
+            Err(ApproveError::SecurityCase)
+        ));
+        assert!(h.incident().await.assigned_to.is_none());
+        assert_eq!(h.states(1).await, [state("proposed", None)]);
+    }
+
+    #[tokio::test]
+    async fn a_failover_after_approval_needs_a_new_confirmation() {
+        let h = Harness::linked().await;
+        h.approve(None, true).await.unwrap();
+        let fingerprint = h.run().await.plan_fingerprint;
+        h.record_failover().await;
+        let message = "Priya recorded a failover at 14:21 after you approved; approve again";
+        assert_eq!(
+            h.consume(call("restart", json!({}))).await,
+            ConsumeResponse::Hold {
+                message: message.into(),
+            }
+        );
+        let run = h.run().await;
+        assert_eq!(run.state, "waiting_approval");
+        assert_eq!(run.error.as_deref(), Some(message));
+        assert_eq!(run.plan_fingerprint, fingerprint);
+        assert_eq!(h.states(1).await, [state("proposed", None)]);
+        let Err(ApproveError::Supersede {
+            current_attempt: Some(attempt),
+        }) = h.approve(None, false).await
+        else {
+            panic!("confirmation must name the current attempt");
+        };
+        assert_eq!(attempt.attempt_id, "failover");
+        assert_eq!(attempt.kind.as_deref(), Some("failover"));
+        assert_eq!(
+            attempt.summary.as_deref(),
+            Some("Traffic moved to the standby")
+        );
+        h.approve(Some("failover"), false).await.unwrap();
+        let binding = history_attempt(&h.run().await)
+            .unwrap()
+            .incident_binding
+            .unwrap();
+        assert_eq!(binding.seen_attempt_id.as_deref(), Some("failover"));
+        assert_eq!(
+            binding.confirm_supersede_attempt_id,
+            binding.seen_attempt_id
+        );
+        assert_eq!(
+            h.consume(call("restart", json!({}))).await,
+            run_with("s1", json!({}))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_revoked_incident_write_grant_reopens_approval() {
+        let mut dry_run = step("preview_restart", json!({}), vec![]);
+        dry_run.kind = StepKind::DryRun;
+        let h = Harness::build(
+            vec![dry_run, step("restart", json!({}), vec![])],
+            test_connection(FP),
+            true,
+        )
+        .await;
+        h.approve(None, true).await.unwrap();
+        h.consume(call("preview_restart", json!({}))).await;
+        h.record_ok("s1", json!({"ok": true})).await;
+        let fingerprint = h.run().await.plan_fingerprint;
+        h.facts.can_write.store(false, Ordering::Relaxed);
+        assert_eq!(
+            h.consume(call("restart", json!({}))).await,
+            ConsumeResponse::Hold {
+                message: LOST_WRITE.into(),
+            }
+        );
+        let run = h.run().await;
+        assert_eq!(run.state, "waiting_approval");
+        assert_eq!(run.plan_fingerprint, fingerprint);
+        assert_eq!(
+            h.states(1).await,
+            [state("proposed", None), state("proposed", None)]
+        );
+        assert!(
+            h.steps()
+                .await
+                .iter()
+                .all(|step| step.consumed_at_us.is_none()
+                    && step.result.is_none()
+                    && step.result_raw.is_none())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_carried_change_does_not_bypass_a_later_approval_fence() {
+        let h = Harness::build(
+            vec![
+                step("restart", json!({}), vec![]),
+                step("verify", json!({}), vec![]),
+            ],
+            test_connection(FP),
+            true,
+        )
+        .await;
+        h.approve(None, true).await.unwrap();
+        h.consume(call("restart", json!({}))).await;
+        h.record_ok("s1", json!({"ok": true})).await;
+        assert!(matches!(
+            h.consume(call("refresh", json!({}))).await,
+            ConsumeResponse::Hold { .. }
+        ));
+        h.approve(None, false).await.unwrap();
+        h.resolve().await;
+        assert_eq!(
+            h.consume(call("verify", json!({}))).await,
+            refuse(INCIDENT_MOVED)
+        );
+        assert_eq!(
+            h.states(2).await,
+            [
+                state("done", None),
+                state("not_run", None),
+                state("not_run", None)
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_replaced_turn_cannot_consume_or_report_a_step() {
+        let h = Harness::linked().await;
+        h.approve(None, true).await.unwrap();
+        let current = h.turn().await;
+        let stale = RunTurn {
+            tst: current.tst.map(|time| time - 1),
+            ..current
+        };
+        assert!(matches!(
+            consume_with(&h.seams(), ORG, RUN, call("restart", json!({})), stale).await,
+            Err(AutoResolveError::StaleTurn)
+        ));
+        h.consume(call("restart", json!({}))).await;
+        let input = StepResultInput {
+            ok: true,
+            unknown: false,
+            result: None,
+            error: None,
+        };
+        assert!(matches!(
+            record_result_with(&h.seams(), ORG, RUN, "s1", input, stale).await,
+            Err(AutoResolveError::StaleTurn)
+        ));
+        assert_eq!(h.states(1).await, [state("running", None)]);
+    }
+
+    #[tokio::test]
+    async fn handout_uses_the_live_path_with_incidents_v2_off() {
+        let mut h = Harness::linked().await;
+        h.facts.fenced = false;
+        h.facts.can_write.store(false, Ordering::Relaxed);
+        h.approve(None, false).await.unwrap();
+        assert!(history_attempt(&h.run().await).is_none());
+        h.resolve().await;
+        assert_eq!(
+            h.consume(call("restart", json!({}))).await,
+            run_with("s1", json!({}))
+        );
+    }
+
+    #[tokio::test]
+    async fn approve_vs_resolve() {
+        let orders = in_both_orders(|_| async {
+            let h = std::sync::Arc::new(Harness::linked().await);
+            h.approve(None, true).await.unwrap();
+            let resolve = h.clone();
+            let handout_barrier = Barriers::new();
+            let resolve_barrier = Barriers::new();
+            let handout_point = "handout.after_run_lock";
+            let resolve_point = "alert_incidents.after_resolve_lock";
+            handout_barrier.arm(handout_point, 2);
+            resolve_barrier.arm(resolve_point, 2);
+            (
+                async move {
+                    let (response, ()) = tokio::join!(
+                        handout_barrier.run(h.consume(call("restart", json!({})))),
+                        handout_barrier.wait(handout_point),
+                    );
+                    handout_barrier.assert_all_met();
+                    (response, h.states(1).await, h.run().await.state)
+                },
+                async move {
+                    let (row, ()) = tokio::join!(
+                        resolve_barrier.run(resolve.resolve()),
+                        resolve_barrier.wait(resolve_point),
+                    );
+                    resolve_barrier.assert_all_met();
+                    row.status
+                },
+            )
+        })
+        .await;
+        for result in orders {
+            let (response, states, run_state) = result.a;
+            assert_eq!(result.b, "resolved");
+            match result.order {
+                Order::AThenB => {
+                    assert!(matches!(response, ConsumeResponse::Run { .. }));
+                    assert_eq!(states, [state("running", None)]);
+                    assert_eq!(run_state, "proceeding");
+                }
+                Order::BThenA => {
+                    assert_eq!(response, refuse(INCIDENT_MOVED));
+                    assert_eq!(states, [state("not_run", None)]);
+                    assert_eq!(run_state, "no_change");
+                }
+            }
+        }
     }
 
     #[tokio::test]
@@ -1027,12 +1743,12 @@ mod tests {
             ),
         ];
         for (case, steps, acts, states, run_state, cancels, run_error) in cases {
-            let h = Harness::new(steps, github(FP)).await;
+            let h = Harness::new(steps, test_connection(FP)).await;
             for (i, act) in acts.into_iter().enumerate() {
                 match act {
                     Call(req, expected) => assert_eq!(h.consume(req).await, expected, "{case} {i}"),
                     Record(step_id, input) => {
-                        record_result_with(&h.seams(), ORG, RUN, step_id, input)
+                        record_result_with(&h.seams(), ORG, RUN, step_id, input, h.turn().await)
                             .await
                             .unwrap()
                     }
@@ -1053,22 +1769,27 @@ mod tests {
         let removed = "The github MCP was removed after approval.";
         let unreachable = "The github MCP could not be reached.";
         let get_head = || call("get_head", json!({"repo": "x"}));
-        let renamed = Github(github(FP).0.map(|c| AutoResolveConnection {
+        let renamed = FixtureConnection(test_connection(FP).0.map(|c| AutoResolveConnection {
             name: "github-prod".into(),
             ..c
         }));
         let cases = [
             (
                 "connection_edited",
-                github("conn-fp-c1-edited"),
+                test_connection("conn-fp-c1-edited"),
                 get_head(),
                 moved,
             ),
-            ("connection_deleted", Github(None), get_head(), removed),
+            (
+                "connection_deleted",
+                FixtureConnection(None),
+                get_head(),
+                removed,
+            ),
             ("connection_renamed", renamed, get_head(), moved),
             (
                 "url_differs",
-                github(FP),
+                test_connection(FP),
                 ConsumeRequest {
                     upstream_url: "https://elsewhere.example/mcp".into(),
                     ..get_head()
@@ -1077,7 +1798,7 @@ mod tests {
             ),
             (
                 "tool_def_hash_differs",
-                github(FP),
+                test_connection(FP),
                 ConsumeRequest {
                     tool_def_hash: "d2".into(),
                     ..get_head()
@@ -1086,7 +1807,7 @@ mod tests {
             ),
             (
                 "mcp_unreachable",
-                github(FP),
+                test_connection(FP),
                 ConsumeRequest {
                     tool_def_hash: String::new(),
                     ..get_head()
@@ -1130,7 +1851,7 @@ mod tests {
             ("unregistered_connection", elsewhere, Some(not_available)),
         ];
         for (case, req, refused) in cases {
-            let h = Harness::new(head_then_tag(), github(FP)).await;
+            let h = Harness::new(head_then_tag(), test_connection(FP)).await;
             let answer = h.consume(req).await;
             if let Some(refused) = refused {
                 assert_eq!(answer, refused, "{case}");
@@ -1268,7 +1989,7 @@ mod tests {
             ),
         ];
         for (case, head, text, starts, expected, step_two, run_state) in cases {
-            let h = Harness::new(head_then_tag(), github(FP)).await;
+            let h = Harness::new(head_then_tag(), test_connection(FP)).await;
             h.consume(call("get_head", json!({"repo": "x"}))).await;
             let result = json!({
                 "content": [{"type": "text", "text": text}],
@@ -1297,7 +2018,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_hold_keeps_references_to_finished_steps() {
-        let h = Harness::new(head_then_tag(), github(FP)).await;
+        let h = Harness::new(head_then_tag(), test_connection(FP)).await;
         h.consume(call("get_head", json!({"repo": "x"}))).await;
         h.record_ok("s1", json!({"structuredContent": {"head": {"sha": "abc"}}}))
             .await;
@@ -1307,9 +2028,20 @@ mod tests {
         let done: Vec<(String, Option<String>)> = h.states(2).await;
         assert_eq!(done[0], state("done", None));
         let fingerprint = h.run().await.plan_fingerprint.unwrap();
-        approve_with(&h.seams(), ORG, RUN, "ada@example.com", "A", &fingerprint)
-            .await
-            .unwrap();
+        approve_with(
+            &h.seams(),
+            ORG,
+            RUN,
+            APPROVER,
+            ApproveInput {
+                option_id: "A",
+                fingerprint: &fingerprint,
+                confirm_supersede_attempt_id: None,
+                take_ownership: false,
+            },
+        )
+        .await
+        .unwrap();
         let steps = h.steps().await;
         let id_of = |seq: i32| {
             let s = steps
