@@ -68,7 +68,8 @@ pub async fn search(
         work_group: req.super_cluster_info.work_group.clone(),
     });
     log::info!(
-        "[trace_id {trace_id}] flight->search: index_condition: {:?}, index_optimizer_rule: {:?}",
+        "[trace_id {trace_id}] flight->search: use_inverted_index: {}, index_condition: {:?}, index_optimizer_rule: {:?}",
+        index.condition.is_some(),
         index.condition,
         index.mode,
     );
