@@ -273,10 +273,10 @@ describe("markdown.ts strict profile", () => {
       "Deep",
     ]);
     expect(wrapper.get("h2").classes()).toEqual(
-      expect.arrayContaining(["text-lg", "font-semibold"]),
+      expect.arrayContaining(["text-base", "font-semibold"]),
     );
     expect(wrapper.get("h3").classes()).toEqual(
-      expect.arrayContaining(["text-base", "font-semibold", "text-text-heading"]),
+      expect.arrayContaining(["text-sm", "font-semibold", "text-text-heading"]),
     );
   });
 
@@ -2069,7 +2069,7 @@ describe("assistant answer styling (K1, K2)", () => {
       htmlOf(render("### What changed\n\nUse **inventory** and `retry`.").parts),
     );
     expect(wrapper.get("h3").classes()).toEqual(
-      expect.arrayContaining(["text-base", "font-semibold", "text-text-heading"]),
+      expect.arrayContaining(["text-sm", "font-semibold", "text-text-heading"]),
     );
     expect(wrapper.get("strong").classes()).toEqual(["font-semibold", "text-text-heading"]);
     expect(wrapper.get("code").classes()).toEqual(expect.arrayContaining(["bg-code-bg"]));

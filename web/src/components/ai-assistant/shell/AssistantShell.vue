@@ -33,6 +33,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <div
       v-if="!bare || (showTitle && state !== 'loading')"
+      ref="chrome"
       :class="chromeClasses"
       data-assistant-chrome
       :data-test="placement === 'window' ? 'assistant-window-titlebar' : 'assistant-shell-chrome'"
@@ -49,16 +50,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :toolbar="bare"
       >
         <template #container-actions="{ narrow: tight }">
-          <AiMemoryPanel
-            v-if="memoryShown && !(placement === 'window' && tight)"
-            trigger-size="icon-xs-sq"
-          />
           <AssistantModeButtons
             v-if="!sheet && !(placement === 'window' && tight)"
             :placement="placement"
             :sheet="sheet"
             :sid="activeSid"
             :dock-host="host?.id"
+          />
+          <AssistantIconButton
+            v-if="fullMinimisable"
+            :label="t('assistant.window.minimise')"
+            :icon="assistantGlyph.minimise"
+            data-test="assistant-shell-minimise"
+            @click="minimiseFull"
           />
           <slot name="container-actions" />
           <AssistantIconButton
@@ -86,6 +90,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :sid="activeSid"
             :dock-host="host?.id"
           />
+        </template>
+        <template v-if="memoryShown" #menu-extra="{ afterClose }">
+          <ODropdownItem
+            icon-left="psychology"
+            data-test="assistant-shell-memory"
+            @select="afterClose(() => (memoryOpen = true))"
+          >
+            {{ t("aiMemory.header") }}
+          </ODropdownItem>
         </template>
         <template v-if="activeSid && state === 'conversation'" #menu-share>
           <AssistantShareControl
@@ -133,6 +146,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
         </div>
       </template>
+      <AiMemoryPanel
+        v-if="memoryShown && showTitle && state !== 'loading'"
+        v-model:open="memoryOpen"
+        :anchor="chrome"
+      />
     </div>
 
     <div
@@ -260,14 +278,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
     </AssistantHistoryList>
     <div v-show="!chatsOpen" class="relative flex min-h-0 flex-1" data-test="assistant-shell-main">
-      <div ref="paneCovers" class="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div ref="paneCovers" class="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <div
           v-show="!chatsOpen"
           :class="[
             'min-h-0 max-md:min-h-20',
             centered ? 'flex-1 md:mt-auto md:flex-initial' : 'flex-1',
-            readingWidth,
-            state === 'conversation' ? 'flex flex-col overflow-hidden' : 'overflow-y-auto',
+            state === 'conversation'
+              ? 'flex flex-col overflow-hidden'
+              : ['overflow-y-auto', readingWidth],
           ]"
           data-test="assistant-shell-body"
           :data-centered="centered ? '' : undefined"
@@ -276,6 +295,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="activeSid && (state === 'empty' || state === 'conversation')"
             :key="activeSid"
             :sid="activeSid"
+            :class="state === 'conversation' ? readingWidth : undefined"
           />
           <AssistantGateState
             v-if="state === 'gate'"
@@ -286,20 +306,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :focus-on-mount="openedByUser"
             @action="onGateAction"
           />
-          <div
+          <AssistantTranscriptSkeleton
             v-else-if="state === 'loading'"
-            class="flex flex-col gap-3 p-4"
+            :density="density"
             data-test="assistant-shell-loading"
-          >
-            <span class="sr-only">{{ t("assistant.shell.loadingChat") }}</span>
-            <OSkeleton
-              v-for="width in LOADING_BARS"
-              :key="width"
-              type="text"
-              :class="['h-3', width]"
-              data-test="assistant-shell-loading-bar"
-            />
-          </div>
+          />
           <OEmptyState
             v-else-if="state === 'not_found' || state === 'deleted_elsewhere'"
             size="block"
@@ -370,9 +381,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               <template #cards>
                 <slot name="cards">
+                  <!-- Empty, it would still take a flex gap and push the follow-ups down -->
                   <div
                     v-if="decisions"
-                    class="flex min-w-0 flex-col gap-2"
+                    class="flex min-w-0 flex-col gap-2 empty:hidden"
                     data-test="assistant-decisions"
                   >
                     <AssistantActionTimeline
@@ -417,8 +429,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :class="[
             'flex shrink-0 flex-col max-md:min-h-0 max-md:shrink max-md:overflow-y-auto',
             centered && 'md:mb-auto md:pb-[8vh]',
-            readingWidth,
+            composerOverlay
+              ? 'bg-surface-base md:absolute md:start-0 md:end-[var(--o-scrollbar-w,0rem)] md:bottom-0 md:z-10 md:mx-auto md:max-w-188 md:px-1'
+              : readingWidth,
           ]"
+          :data-overlay="composerOverlay ? '' : undefined"
           data-test="assistant-shell-lower"
         >
           <div
@@ -559,7 +574,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="px-3 pt-5"
             @ask="onAskStarter"
             @open-chat="(sid) => onOpenChat({ sid })"
-            @view-all="viewAllOpen = true"
           />
         </div>
       </div>
@@ -579,7 +593,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @manage="shareManagerOpen = true"
     />
     <AssistantShareManager v-model:open="shareManagerOpen" initial-scope="mine" />
-    <AssistantChatSearch v-if="belowShown" v-model:open="viewAllOpen" mode="rail" />
 
     <ODialog
       :open="learnOpen"
@@ -644,8 +657,6 @@ export const STEP_ANNOUNCE_MS = 3_000;
 // Longer than the menu's exit animation, so a menu that never hands focus back still opens the share popover.
 const MENU_FOCUS_RETURN_MS = 400;
 
-const LOADING_BARS = ["w-[70%]", "w-[95%]", "w-[88%]", "w-[40%]"] as const;
-
 // Every mounted shell sees one history outcome; only the first visible one speaks it.
 const historySpoken = new WeakMap<object, number>();
 
@@ -704,13 +715,13 @@ import AssistantThreadHeader, {
   assistantThreadHostKey,
 } from "@/components/ai-assistant/thread/AssistantThreadHeader.vue";
 import AssistantShareControl from "@/components/ai-assistant/share/AssistantShareControl.vue";
-import AssistantChatSearch from "@/components/ai-assistant/history/AssistantChatSearch.vue";
 import AssistantHistoryList from "@/components/ai-assistant/history/AssistantHistoryList.vue";
 import AssistantShareManager from "@/components/ai-assistant/share/AssistantShareManager.vue";
 import { chatStatusWord } from "@/components/ai-assistant/history/chatStatus";
 import AiMemoryPanel from "@/components/ai_memory/AiMemoryPanel.vue";
 import AssistantForkSource from "@/components/ai-assistant/thread/AssistantForkSource.vue";
 import AssistantTranscript from "@/components/ai-assistant/transcript/AssistantTranscript.vue";
+import AssistantTranscriptSkeleton from "@/components/ai-assistant/transcript/AssistantTranscriptSkeleton.vue";
 import AssistantWalkthroughPane from "@/components/ai-assistant/evidence/AssistantWalkthroughPane.vue";
 import AssistantTurnOutcome, {
   outcomeActionLabel,
@@ -797,6 +808,7 @@ import { copyToClipboard } from "@/utils/clipboard";
 import { formatCount, formatOrgIsoDay, formatOrgTime } from "@/utils/formatters";
 
 import AssistantModeButtons from "./AssistantModeButtons.vue";
+import { flyIntoTab } from "./minimiseMotion";
 import AssistantStatusRegion from "./AssistantStatusRegion.vue";
 import { closeLockedPanel, useLockedPanel, useOpeningMotion } from "./shellHelpers";
 import { leaveFullThreadRoute } from "./useAssistantPlaces";
@@ -841,6 +853,8 @@ const root = ref<HTMLElement | null>(null);
 const lower = ref<HTMLElement | null>(null);
 const region = ref<InstanceType<typeof AssistantStatusRegion> | null>(null);
 const threadHeader = ref<InstanceType<typeof AssistantThreadHeader> | null>(null);
+const chrome = ref<HTMLElement | null>(null);
+const memoryOpen = ref(false);
 const composer = ref<InstanceType<typeof AssistantComposer> | null>(null);
 const transcript = ref<InstanceType<typeof AssistantTranscript> | null>(null);
 const online = ref(typeof navigator === "undefined" || navigator.onLine !== false);
@@ -934,7 +948,7 @@ const chromeClasses = computed(() => {
       base,
       "h-10 cursor-grab",
       props.focused
-        ? "bg-surface-base [&_[data-test=assistant-thread-title]]:text-text-heading"
+        ? "bg-surface-tint-accent [&_[data-test=assistant-thread-title]]:text-text-heading"
         : "bg-surface-panel [&_[data-test=assistant-thread-title]]:text-text-secondary",
     ];
   return [base, props.sheet ? "h-11" : "h-10 max-md:h-11"];
@@ -945,11 +959,22 @@ const readingWidth = computed(() =>
 // A new full-page chat holds its greeting and composer mid-page; the first message docks the composer.
 // A phone keeps it at the bottom, in thumb reach.
 const centered = computed(() => props.placement === "full" && state.value === "empty");
+// The full page's log scrolls under its composer, so one scrollbar runs the pane's whole height.
+// A full-page chat minimises into the same rail as a window, once it has something to keep.
+const fullMinimisable = computed(
+  () =>
+    props.placement === "full" &&
+    lgUp.value &&
+    state.value === "conversation" &&
+    store.state.shell.windows.length < MAX_FLOATING_CHATS,
+);
+const composerOverlay = computed(
+  () => props.placement === "full" && state.value === "conversation" && !chatsOpen.value,
+);
 // Recent chats sit under the composer at every width, in the same order as Home.
 const belowShown = computed(() => centered.value && !!welcome.value);
 // The Chats view hides the chat instead of unmounting it, so its draft, scroll and stream carry on.
 const chatsOpen = ref(false);
-const viewAllOpen = ref(false);
 // The phone sheet's only move is to the full page, so its menus show that move directly.
 const onlyFullPage = computed(() => props.sheet && props.placement === "sidebar");
 provide(assistantThreadHostKey, {
@@ -1189,7 +1214,6 @@ const transcriptHost: AssistantTranscriptHost = {
   online: () => online.value,
   canRetry: (sid) => store.canRetry(sid),
   focusComposer: focusAfterAction,
-  stageFollowUp: (sid, text) => store.stage(sid, { text, mode: "replace" }),
 };
 provide(assistantTranscriptHostKey, transcriptHost);
 
@@ -1874,6 +1898,20 @@ function newChat(): void {
   trackAssistant("ai_composer_cleared", { reason: "new_chat", undone: false });
 }
 
+// The chat flies into the tab, then the page starts over and the chat it left becomes a minimised window.
+let minimisingFull = false;
+async function minimiseFull(): Promise<void> {
+  const sid = activeSid.value;
+  if (!sid || minimisingFull) return;
+  minimisingFull = true;
+  const flight = paneCovers.value ? await flyIntoTab(paneCovers.value) : null;
+  newChat();
+  if (store.floatChat(sid, { focus: "none" }).ok) store.minimiseWindow(sid, "button");
+  await nextTick();
+  flight?.release();
+  minimisingFull = false;
+}
+
 // A window's New opens its own window and minimises this one; the primary container's goes through the store's active chat.
 function freshChat(previous: Sid | null): Sid {
   const own = scopedSid.value;
@@ -2113,13 +2151,34 @@ watch(lower, (el, _was, onCleanup) => {
   });
 });
 
+// Memory opens from a menu item, so its popover has no trigger to hand focus back to.
+watch(memoryOpen, (open) => {
+  if (open) return;
+  setTimeout(() => {
+    const at = document.activeElement;
+    if (!at || at === document.body) threadHeader.value?.focusChats();
+  });
+});
+
 // The full page's composer runs to the bottom edge, so the minimised chips sit above it instead of on its controls.
 watch(
-  () => (props.placement === "full" ? lower.value : null),
-  (el, _was, onCleanup) => {
+  // The overlay flag is a source too: turning it on can leave the composer's size unchanged, so no resize fires.
+  () => [props.placement === "full" ? lower.value : null, composerOverlay.value] as const,
+  ([el], _was, onCleanup) => {
     if (!el || typeof ResizeObserver === "undefined") return;
     const style = document.documentElement.style;
     const lift = (): void => {
+      // The log pads its end by the composer it scrolls under, and the composer stops short of its scrollbar.
+      const overlaid = getComputedStyle(el).position === "absolute" && el.clientHeight > 0;
+      const log = root.value?.querySelector<HTMLElement>("[data-transcript-scroll]");
+      const bar = log ? log.offsetWidth - log.clientWidth : 0;
+      if (overlaid) {
+        root.value?.style.setProperty("--o-composer-h", `${el.clientHeight / 16}rem`);
+        root.value?.style.setProperty("--o-scrollbar-w", `${bar / 16}rem`);
+      } else {
+        root.value?.style.removeProperty("--o-composer-h");
+        root.value?.style.removeProperty("--o-scrollbar-w");
+      }
       if (!el.clientHeight) {
         style.removeProperty("--o-tray-lift");
         return;
@@ -2135,6 +2194,8 @@ watch(
       sizes.disconnect();
       window.removeEventListener("resize", lift);
       style.removeProperty("--o-tray-lift");
+      root.value?.style.removeProperty("--o-composer-h");
+      root.value?.style.removeProperty("--o-scrollbar-w");
     });
   },
   { flush: "post" },

@@ -37,14 +37,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @update:model-value="(value) => pick(value === 'full' ? 'full' : 'summary')"
       >
         <ORadio
-          value="summary"
-          :label="t('assistant.codingAgent.summary')"
-          data-test="assistant-handoff-mode-summary"
-        />
-        <ORadio
           value="full"
           :label="t('assistant.codingAgent.full')"
           data-test="assistant-handoff-mode-full"
+        />
+        <ORadio
+          value="summary"
+          :label="t('assistant.codingAgent.summary')"
+          data-test="assistant-handoff-mode-summary"
         />
       </ORadioGroup>
       <div
@@ -67,10 +67,38 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           t("common.retry")
         }}</OButton>
       </div>
-      <div v-else ref="previewEl" class="flex flex-col gap-1">
-        <OText v-if="partial" as="p" variant="meta" data-test="assistant-handoff-partial">{{
-          partial
+      <div
+        v-else-if="state === 'idle'"
+        class="border-border-default rounded-default flex h-90 flex-col items-start gap-3 border p-3"
+        data-test="assistant-handoff-idle"
+      >
+        <OText as="p" class="text-text-secondary text-sm">{{
+          t("assistant.codingAgent.summaryIdle")
         }}</OText>
+        <OButton
+          variant="outline"
+          size="sm"
+          data-test="assistant-handoff-generate"
+          @click="retry"
+          >{{ t("assistant.codingAgent.generate") }}</OButton
+        >
+      </div>
+      <div v-else ref="previewEl" class="flex flex-col gap-1">
+        <div
+          v-if="mode === 'summary'"
+          class="flex min-h-7 items-center justify-between gap-2"
+          data-test="assistant-handoff-summary-bar"
+        >
+          <OText as="p" variant="meta" data-test="assistant-handoff-partial">{{ partial }}</OText>
+          <OButton
+            variant="ghost"
+            size="xs"
+            icon-left="refresh"
+            data-test="assistant-handoff-regenerate"
+            @click="retry"
+            >{{ t("assistant.codingAgent.regenerate") }}</OButton
+          >
+        </div>
         <OCodeBlock
           :code="text"
           lang="markdown"
@@ -89,7 +117,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import type { Sid } from "@/composables/assistant";
+import type { HandoffSummary, Sid } from "@/composables/assistant";
 
 export interface AssistantHandoffDialogProps {
   open: boolean;
@@ -102,17 +130,15 @@ export interface AssistantHandoffDialogProps {
 export type HandoffMode = "summary" | "full";
 
 const COPIED_MS = 2000;
+
+// Summaries outlive the dialog, so reopening or switching modes never asks the model again.
+const summaries = new Map<string, HandoffSummary>();
 </script>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 
-import {
-  handoffSummary,
-  toAssistantError,
-  useChatExport,
-  type HandoffSummary,
-} from "@/composables/assistant";
+import { handoffSummary, toAssistantError, useChatExport } from "@/composables/assistant";
 import { errorTitle } from "@/composables/assistant/pure";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
@@ -131,7 +157,7 @@ const emit = defineEmits<{ "update:open": [open: boolean] }>();
 const { t } = useI18nTyped();
 const exporter = useChatExport();
 
-const mode = ref<HandoffMode>("summary");
+const mode = ref<HandoffMode>("full");
 const summary = ref<HandoffSummary | null>(null);
 const full = ref<string | null>(null);
 const loading = ref(false);
@@ -146,8 +172,10 @@ let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 const text = computed(() => (mode.value === "summary" ? summary.value?.text : full.value) ?? "");
 const state = computed(() => {
   if (loading.value) return "loading";
-  return error.value ? "error" : "ready";
+  if (error.value) return "error";
+  return mode.value === "summary" && !summary.value ? "idle" : "ready";
 });
+const cacheKey = computed(() => `${props.org}:${props.sid}:${props.turnId}`);
 const errorText = computed(() => error.value ?? "");
 const partial = computed<I18nText | null>(() => {
   const s = summary.value;
@@ -189,7 +217,9 @@ async function loadSummary(ask: number): Promise<void> {
     error.value = t("assistant.codingAgent.unsaved");
     return;
   }
+  const key = cacheKey.value;
   const result = await handoffSummary(props.org, props.sid, props.turnId);
+  summaries.set(key, result);
   if (ask === request) summary.value = result;
 }
 
@@ -204,14 +234,10 @@ function pick(next: HandoffMode): void {
   if (mode.value === next) return;
   mode.value = next;
   copied.value = false;
-  const ready = next === "summary" ? summary.value : full.value;
-  if (ready) {
-    request += 1;
-    loading.value = false;
-    error.value = null;
-    return;
-  }
-  void load();
+  request += 1;
+  loading.value = false;
+  error.value = null;
+  if (next === "full" && !full.value) void load();
 }
 
 function retry(): void {
@@ -244,21 +270,20 @@ function selectPreview(): void {
   selection.addRange(range);
 }
 
+// Opening shows the full conversation, built locally; the summary waits for Generate.
 watch(
   () => [props.open, props.sid, props.turnId] as const,
   ([open], before) => {
     if (!open) return;
     const reopened = !before?.[0];
-    if (before && (before[1] !== props.sid || before[2] !== props.turnId)) {
-      summary.value = null;
-      full.value = null;
-    }
+    if (before && (before[1] !== props.sid || before[2] !== props.turnId)) full.value = null;
+    summary.value = summaries.get(cacheKey.value) ?? null;
     if (reopened) {
-      mode.value = "summary";
+      mode.value = "full";
       copied.value = false;
       full.value = null;
     }
-    if (!summary.value || mode.value === "full") void load();
+    if (mode.value === "full" && !full.value) void load();
   },
   { immediate: true },
 );

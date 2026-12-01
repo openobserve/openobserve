@@ -57,9 +57,6 @@ vi.mock("./AgentHomeGreeting.vue", () => ({
 vi.mock("@/components/ai-assistant/welcome/AssistantNewChatBelow.vue", () => ({
   default: { name: "AssistantNewChatBelow", template: '<div data-test="new-chat-below-stub" />' },
 }));
-vi.mock("@/components/ai-assistant/history/AssistantChatSearch.vue", () => ({
-  default: { name: "AssistantChatSearch", props: ["open", "mode"], template: "<div />" },
-}));
 vi.mock("@/components/ai-assistant/welcome/AssistantLauncher.vue", () => ({
   default: {
     name: "AssistantLauncher",

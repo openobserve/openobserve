@@ -86,6 +86,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :highlighted-html="highlighted"
       :copyable="false"
       :toolbar="false"
+      padded
       :max-lines="cap"
       :wrap="wrap"
       contrast="aa"

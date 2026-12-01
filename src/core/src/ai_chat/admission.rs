@@ -168,14 +168,19 @@ pub fn normalize_uuid(value: &str) -> Option<String> {
     is_uuid(value).then(|| value.to_ascii_lowercase())
 }
 
-/// A new chat's provisional title: the first line of its first prompt, bounded.
+/// A new chat's provisional title: the first line of its first prompt, bounded at a word break.
+/// No ellipsis is stored; the UI truncates only what does not fit.
 pub fn prompt_title(prompt: &str) -> Option<String> {
     let line = prompt.lines().map(str::trim).find(|l| !l.is_empty())?;
-    let mut title: String = line.chars().take(PROMPT_TITLE_CHARS).collect();
-    if line.chars().count() > PROMPT_TITLE_CHARS {
-        title.push('…');
+    if line.chars().count() <= PROMPT_TITLE_CHARS {
+        return Some(line.to_string());
     }
-    Some(title)
+    let cut: String = line.chars().take(PROMPT_TITLE_CHARS).collect();
+    let title = match cut.rfind(char::is_whitespace) {
+        Some(at) if at > 0 => cut[..at].trim_end(),
+        _ => cut.as_str(),
+    };
+    Some(title.to_string())
 }
 
 /// A new session's first title: an RCA run's whole rendered prompt or an AutoResolve run's whole
@@ -631,8 +636,12 @@ mod tests {
         assert_eq!(prompt_title("   \n"), None);
         let long = "x".repeat(200);
         let title = prompt_title(&long).unwrap();
-        assert_eq!(title.chars().count(), PROMPT_TITLE_CHARS + 1);
-        assert!(title.ends_with('…'));
+        assert_eq!(title.chars().count(), PROMPT_TITLE_CHARS);
+        assert!(!title.ends_with('…'));
+        let words = "word ".repeat(40);
+        let title = prompt_title(&words).unwrap();
+        assert!(title.chars().count() <= PROMPT_TITLE_CHARS);
+        assert!(title.ends_with("word"));
     }
 
     /// A turn id is a hyphenated UUID in either case; anything else is refused.

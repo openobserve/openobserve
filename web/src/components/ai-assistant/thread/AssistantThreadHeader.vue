@@ -64,6 +64,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :readonly="!chatActions"
           :pending="renamePending"
           :maxlength="MAX_TITLE"
+          size="md"
           @commit="saveTitle"
         />
       </div>
@@ -80,7 +81,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <slot name="container-actions" :narrow="narrow" />
       </div>
       <div
-        v-if="!toolbar || chatActions"
+        v-if="!toolbar || chatActions || hasExtra"
         :class="['relative flex items-center gap-1', toolbar ? 'shrink-0' : 'min-w-0 flex-1']"
       >
         <div
@@ -117,6 +118,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :align="toolbar ? 'end' : 'start'"
             privacy="mask"
             :content-class="menuWidth"
+            @close-auto-focus="runAfterClose"
           >
             <template #trigger>
               <AssistantIconButton
@@ -167,12 +169,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <AssistantTitleMenu
               :sid="sid"
               :new-chat="newInMenu && !readonly && !windowsFull"
-              :actions-only="(placement === 'full' || toolbar) && chatActions"
+              :actions-only="toolbar || (placement === 'full' && chatActions)"
               @new="askNew"
               @open="openChat"
               @all="openChats"
             >
-              <template v-if="chatActions || foldedLayout" #default>
+              <template v-if="chatActions || foldedLayout || hasExtra" #default>
                 <template v-if="chatActions">
                   <div
                     class="flex min-w-0 flex-col gap-1 px-3 py-1.5"
@@ -189,7 +191,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   </div>
                   <slot name="menu-share" />
                   <ODropdownItem
-                    :icon-left="assistantGlyph.pin"
+                    :icon-left="pinned ? assistantGlyph.unpin : assistantGlyph.pin"
                     data-test="assistant-thread-menu-pin"
                     @select="togglePin"
                   >
@@ -235,6 +237,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   </template>
                   <slot name="menu-layout" />
                 </ODropdownSub>
+                <ODropdownSeparator v-if="hasExtra && (chatActions || foldedLayout)" />
+                <slot name="menu-extra" :after-close="afterMenuClose" />
                 <template v-if="chatActions">
                   <ODropdownSeparator />
                   <ODropdownItem
@@ -397,6 +401,8 @@ defineSlots<{
   "container-actions"?: (props: { narrow: boolean }) => unknown;
   "menu-layout"?: () => unknown;
   "menu-share"?: () => unknown;
+  /** Container items after the chat's own; `afterClose` runs once the menu has closed and let go of focus. */
+  "menu-extra"?: (props: { afterClose: (run: () => void) => void }) => unknown;
   "title-anchor"?: () => unknown;
 }>();
 
@@ -498,6 +504,7 @@ const foldedLayout = computed(
     (props.placement === "sheet" || (props.placement === "window" && narrow.value)) &&
     !!slots["menu-layout"],
 );
+const hasExtra = computed(() => !!slots["menu-extra"]);
 const menuWidth = computed(() => {
   if (narrow.value) return "w-70 max-w-[calc(100vw-1rem)]";
   return props.placement === "window" ? "w-75" : "w-80";
@@ -556,6 +563,21 @@ const lastTurnId = computed(() => {
 
 function startRename(): void {
   if (chatActions.value && !renamePending.value) void titleEdit.value?.focus();
+}
+
+let pendingAfterClose: (() => void) | null = null;
+
+function afterMenuClose(run: () => void): void {
+  pendingAfterClose = run;
+}
+
+// An item that opens another surface keeps focus off the trigger, so the surface it opens can take it.
+function runAfterClose(event: Event): void {
+  const run = pendingAfterClose;
+  pendingAfterClose = null;
+  if (!run) return;
+  event.preventDefault();
+  run();
 }
 
 function focusTitle(): void {

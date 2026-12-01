@@ -288,8 +288,6 @@ export interface AssistantTranscriptHost {
   canRetry(sid: Sid): boolean;
   /** After a turn action whose control unmounts (`95` §3, HT-04 AC 10). */
   focusComposer(): void;
-  /** Puts a suggested follow-up in the composer for the reader to edit before Send (A28). */
-  stageFollowUp(sid: Sid, text: string): void;
 }
 
 /** What evidence blocks ask of the live store; every action still goes through `dispatch`. */

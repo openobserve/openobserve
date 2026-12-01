@@ -7716,6 +7716,23 @@
       "body": "b3a62533c186205d",
       "title": "8dda06d0034a00cd"
     },
+    "codingAgent": {
+      "copied": "8d525e5f158b9afe",
+      "copy": "b749e205302cc219",
+      "copyManually": "b5174da4a79df7dc",
+      "disclaimer": "c9e6209c2d7bc9f3",
+      "full": "435961f064fbc076",
+      "generate": "ab35d87baddf51da",
+      "generating": "c6061c038083eb26",
+      "mode": "96696ebb5f8db57f",
+      "partial": "13b9a6fa1c69a9cb",
+      "partialCut": "d27989c2f4d923c7",
+      "regenerate": "1651031bf58d8eea",
+      "summary": "f2fc539527547c20",
+      "summaryIdle": "a5c377c3c5d334ac",
+      "title": "d015b92c39b44e1e",
+      "unsaved": "cbdf5585b3fc5baa"
+    },
     "composer": {
       "askAgent": "ef7265874414dc8d",
       "attachImage": "d84eebada93efee1",
@@ -7774,6 +7791,16 @@
       "placeholder": "e8b62a4031868c56",
       "placeholderAt": "52bbba9c29c1868e",
       "plus": "a51ec5e25959ad81",
+      "queue": {
+        "editItem": "c233b4a38b503bdb",
+        "full": "bb0035d4fdfcb27e",
+        "held": "a6a7aa964a80d74b",
+        "removeItem": "e16f4b1b6e979eb0",
+        "removed": "74e598ee1f6e2c09",
+        "send": "ec52c6c615e3afbc",
+        "tooLong": "8de040b259b6b89e",
+        "waiting": "b813f0285ee81959"
+      },
       "queued": "a1602ae91079640e",
       "queuedAlreadySentence": "3c4ec434945d4a0e",
       "queuedEdit": "464c4ffd019e1e96",
@@ -7790,13 +7817,18 @@
       "sendEmpty": "7ebfeeb2c3d54e42",
       "sendReply": "625aafc3a9bd3c32",
       "sendTo": "34cedeb036fd35c8",
+      "steer": {
+        "limit": "efca9a89d498ef6d",
+        "queuedInstead": "ad9b71451de26618"
+      },
       "steerPlaceholder": "6703585901083aed",
       "strip": {
         "attachAsFile": "254fba7c1ece2dd9",
         "busyFor": "46b15b0b12410e9e",
         "creditsOut": "b331a169c8b50bfa",
         "decideAbove": "3c482ca676d25d45",
-        "enterQueues": "7b1e80d7baa8eaf0",
+        "enterQueues": "8c47fda5d5edc5aa",
+        "enterQueuesAttached": "67fce0006526bb3c",
         "howToAllow": "d99b451283a8f8b8",
         "managePaid": "59b4407027c70a3a",
         "micBlocked": "6aa404ff021e22bd",
@@ -7808,7 +7840,8 @@
         "replaceDraft": "60c54aee213d5fbe",
         "retry": "942087cc2d41e013",
         "runLimit": "41e1b3777156539e",
-        "showRunning": "3df5868a179fd53c"
+        "showRunning": "3df5868a179fd53c",
+        "steerOff": "d3323358d203d93c"
       },
       "undo": "a8283ade31856f71"
     },
@@ -8031,7 +8064,6 @@
       "addedAnnounce": "e63e0e108011cbd2",
       "addedBehindCard": "5843df4512716427",
       "addedToDraft": "74ba7699b0cf401a",
-      "addedToast": "789eb73dbd98373e",
       "ask": "eaa24d67abe7f8dc",
       "assistant": "8d57429f7fa07c50",
       "buildFailed": "aaf9ebee0fc1de53",
@@ -8269,7 +8301,8 @@
       },
       "run_limit_member": {
         "action": "3df5868a179fd53c",
-        "title": "dd6cbe6194809ff5"
+        "title": "dd6cbe6194809ff5",
+        "titleWaiting": "08444974e9158949"
       },
       "run_limit_org": {
         "action": "942087cc2d41e013",
@@ -8774,7 +8807,6 @@
       "cantOpen": "f714d2ae765aefd4",
       "fromAnswer": "9e8ee1fc106a7d9b",
       "groupName": "4741cbcc2f0d072f",
-      "id": "ac76cc7fdc0bd8ae",
       "more": "3dcd8761c200d365",
       "newTab": "e0af5c0bc2457475",
       "open": {
@@ -8791,12 +8823,17 @@
         "pipeline": "471aa9b43a5c74a7",
         "pipelines": "cca6dc5b275c896d",
         "service": "02dba786675abab9",
-        "services": "e8691200e8834b25",
-        "trace": "33575dc3a60168f7"
+        "services": "e8691200e8834b25"
       },
       "openAction": "ed077f3d8125d60d",
       "openIn": "cc4486877b96d0f2",
-      "opened": "1bfa53e5e1f55739",
+      "openUnnamed": {
+        "alert": "5fd56f8cb8c56fc0",
+        "dashboard": "803f2313cdf44275",
+        "incident": "1fc6226b6383f5ea",
+        "service": "40f3c53f26e85116",
+        "trace": "c331a5916f7f017b"
+      },
       "redacted": "447dbafe7036a550",
       "unsupported": "586d5f5ad163cd35"
     },
@@ -9361,6 +9398,12 @@
     "signout": {
       "deleteLocal": "d90b1a95c5749334"
     },
+    "steer": {
+      "pending": "a6393624781933da",
+      "read": "8afbb6e65dc8c4f0",
+      "sent": "12ff3fa53d6c133a",
+      "unread": "0f27cb991becd44f"
+    },
     "step": {
       "GetAlert": "4f24f57cc3ab8311",
       "GetAlertHistory": "3ab6f975cad3fc10",
@@ -9438,6 +9481,8 @@
       "allChats": "53dbee7aa310a880",
       "alreadyNew": "84655de2c6350673",
       "autoresolveRun": "04972de08af29238",
+      "copyForAgent": "d015b92c39b44e1e",
+      "copyForAgentBusy": "81b8429322dc06ad",
       "delete": "93291d9c41dd9a5c",
       "download": "d6eafe8235910042",
       "downloadJson": "db1a21a0bc2ef8fb",
@@ -9570,13 +9615,17 @@
     "transcript": {
       "answerName": "3a5668a59422ddb2",
       "earlierCount": "9623221bd2427160",
-      "followUps": "d09baf6b57739ea1",
+      "followUps": "266f6915bcfdae10",
       "name": "5e0c6bb567c4c1b2",
       "showEarlier": "b6badd189e288969",
       "turnLabel": "5fecb6c9fcd87318"
     },
     "tray": {
-      "close": "6301612e18a5625c"
+      "close": "6301612e18a5625c",
+      "heading": "1e7c438c2ab9911a",
+      "label": "1a29ce1a0167d855",
+      "toggle": "6ae95204e81d5200",
+      "updated": "6401900b6f334416"
     },
     "turn": {
       "ageDays": "3f2e9c59984c0b94",
@@ -9673,11 +9722,32 @@
       "waitingPermission": "7874bbd325c9dbfe",
       "waitingShort": "6e293a8c009e0011"
     },
+    "walkthrough": {
+      "alert": "44a57b22e03d9a66",
+      "close": "2ab18314e27fc7b2",
+      "dashboard": "67b696468610b879",
+      "details": "45989de49fb7f66d",
+      "hide": "8cadd41b1af503c9",
+      "incident": "36a606d4886552e8",
+      "items": "736ad44ae2e3ff21",
+      "openAlert": "5fd56f8cb8c56fc0",
+      "openDashboard": "803f2313cdf44275",
+      "openIncident": "1fc6226b6383f5ea",
+      "openStreams": "6434fb576614fb14",
+      "repeated": "816c0b505ef0ed3a",
+      "repeatedName": "6633611d41d39192",
+      "results": "219c4a6c86a716e9",
+      "show": "e5db3e8b49a48b6f",
+      "showAll": "a6c3860c56d7523f",
+      "title": "8e1ea8f85f75fde8"
+    },
     "welcome": {
+      "capabilities": "88a923229b7459a9",
       "lastRange": "4109069ce12f5321",
       "launcher": {
         "ask": "b8c209cdead61a09",
         "askEmpty": "04581ce50b3a5aa6",
+        "askInWindow": "0f5b4fa762cea481",
         "inputName": "eaa24d67abe7f8dc",
         "recentThreads": "2ccfecbca1011bad"
       },
@@ -9759,6 +9829,7 @@
           "1Generic": "8b4aef4087c9dda5"
         }
       },
+      "tagline": "178899631bb9a2c5",
       "viewAll": "30a64216eaeac5d3",
       "whatCanYouDo": "2e5519b5b4943706"
     },
@@ -32473,6 +32544,7 @@
       "assistantComposerNewline": "587826d08303b813",
       "assistantComposerRecall": "c85993d28ecd0c2c",
       "assistantComposerSend": "93a26b1eaff99b3a",
+      "assistantComposerSendWindow": "826bc0dfa2ccc061",
       "assistantGoToAnswer": "10f7950da5cf1d11",
       "assistantHistory": "1f329d1b3c5c0ad1",
       "assistantOpen": "5a6dfb75ba971ba4",

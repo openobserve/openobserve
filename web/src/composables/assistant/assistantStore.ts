@@ -541,9 +541,8 @@ export function sessionView(session: AssistantSession, shell: ShellState): Sessi
   };
 }
 
-/** The windows on screen: the full view hides them all, and the tray is not visible. */
+/** The windows on screen, over the full view too (its own chat never keeps a window); the tray is not visible. */
 export function openWindowsOf(shell: ShellState): FloatingWindow[] {
-  if (shell.placement.kind === "full") return [];
   return shell.windows.filter((w) => w.state === "open");
 }
 

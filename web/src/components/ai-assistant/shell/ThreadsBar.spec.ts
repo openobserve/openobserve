@@ -136,7 +136,6 @@ describe("ThreadsBar", () => {
     });
     await flushPromises();
     expect(wrapper.find('[data-test="assistant-launcher-toggle"]').exists()).toBe(true);
-    expect(wrapper.get('[data-test="assistant-tray-chip"]').attributes("data-sid")).toBe("s1");
     setLauncherDismissed("u1:o1", false);
   });
 
@@ -285,27 +284,6 @@ describe("ThreadsBar", () => {
         name: "home",
         query: { tab: "ai", thread: "s1" },
       });
-    } finally {
-      stopListening();
-      mocks.route.name = "logs";
-    }
-  });
-
-  it("restores a minimised window from its chip even on Home, leaving the other chips", async () => {
-    mocks.route.name = "home";
-    const stopListening = onOverviewFocusRequest(() => undefined);
-    try {
-      const wrapper = mount(ThreadsBar, {
-        props: { order: ["s1", "s2"] },
-        global: { plugins: [i18n, store] },
-        attachTo: document.body,
-      });
-      await flushPromises();
-      mocks.open.mockClear();
-      await wrapper.get('[data-test="assistant-tray-chip-restore"]').trigger("click");
-      expect(wrapper.emitted("restore")?.[0]).toEqual(["s1"]);
-      expect(mocks.open).not.toHaveBeenCalled();
-      expect(mocks.push).not.toHaveBeenCalled();
     } finally {
       stopListening();
       mocks.route.name = "logs";

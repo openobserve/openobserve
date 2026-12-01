@@ -19,7 +19,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     size="chip"
     :aria-expanded="open ? 'true' : 'false'"
     :aria-label="
-      live ? undefined : open ? t('assistant.walkthrough.hide') : t('assistant.walkthrough.show')
+      live || label
+        ? undefined
+        : open
+          ? t('assistant.walkthrough.hide')
+          : t('assistant.walkthrough.show')
     "
     :aria-controls="WALKTHROUGH_PANE_ID"
     :class="[
@@ -44,7 +48,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :answer="live.answer"
     />
     <span v-else class="truncate">{{
-      open ? t("assistant.walkthrough.hide") : t("assistant.walkthrough.show")
+      label ?? (open ? t("assistant.walkthrough.hide") : t("assistant.walkthrough.show"))
     }}</span>
     <OIcon :name="assistantGlyph.next" size="xs" class="shrink-0" aria-hidden="true" />
   </OButton>
@@ -71,15 +75,17 @@ import { TOUCH_TARGET_CLASS } from "@/components/ai-assistant/common/assistantUi
 import AssistantTurnStatus from "@/components/ai-assistant/turn/AssistantTurnStatus.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
-import { useI18nTyped } from "@/types/i18n";
+import { useI18nTyped, type I18nText } from "@/types/i18n";
 
 withDefaults(
   defineProps<{
     open: boolean;
     /** A running turn's status replaces the label, so the answer has one status line (D4). */
     live?: WalkthroughLiveStatus | null;
+    /** The answer's step count, the same words the inline steps toggle shows in a narrower view. */
+    label?: I18nText | null;
   }>(),
-  { live: null },
+  { live: null, label: null },
 );
 
 const emit = defineEmits<{ (e: "toggle"): void }>();

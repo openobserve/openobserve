@@ -15,7 +15,9 @@
 
 import { describe, expect, it } from "vitest";
 
-import { splitFollowUps } from "./followUpsText";
+import type { ChatMessage } from "@/ts/interfaces/chat";
+
+import { latestFollowUps, splitFollowUps } from "./followUpsText";
 
 const BODY = "Upstream B causes the spikes.";
 
@@ -54,5 +56,45 @@ describe("splitFollowUps", () => {
       `${BODY} we saw follow_ups ["a"]`,
     ])
       expect(splitFollowUps(text)).toEqual({ text, items: [] });
+  });
+});
+
+describe("latestFollowUps", () => {
+  const ask = (turnId: string): ChatMessage => ({ role: "user", content: "q", turnId }) as never;
+  const answer = (blocks: unknown[], versions?: ChatMessage[]): ChatMessage =>
+    ({ role: "assistant", content: "a", contentBlocks: blocks, versions }) as never;
+  const typed = (...items: string[]) => ({ type: "follow_ups", followUps: items });
+
+  it("reads the latest answer's typed list, else the one trailing its text, three at most", () => {
+    expect(latestFollowUps([ask("t1"), answer([typed("a", "b", "c", "d")])], {})).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
+    const text = {
+      type: "text",
+      text: `Done.
+
+follow_ups ["x"]`,
+    };
+    expect(latestFollowUps([ask("t1"), answer([text])], {})).toEqual(["x"]);
+  });
+
+  it("offers two under findings and none after a failed answer or before one", () => {
+    const findings = { type: "findings", findings: {} };
+    expect(latestFollowUps([ask("t1"), answer([findings, typed("a", "b", "c")])], {})).toEqual([
+      "a",
+      "b",
+    ]);
+    const failed = { type: "error", errorType: "server_error" };
+    expect(latestFollowUps([ask("t1"), answer([typed("a"), failed])], {})).toEqual([]);
+    expect(latestFollowUps([ask("t1")], {})).toEqual([]);
+  });
+
+  it("follows the version the reader picked", () => {
+    const old = answer([typed("old")]);
+    const messages = [ask("t1"), answer([typed("new")], [old])];
+    expect(latestFollowUps(messages, {})).toEqual(["new"]);
+    expect(latestFollowUps(messages, { t1: 1 })).toEqual(["old"]);
   });
 });

@@ -230,6 +230,15 @@ const variantClasses: Record<NonNullable<ButtonProps["variant"]>, string> = {
     "focus-visible:ring-3 focus-visible:ring-ai-accent",
     "disabled:opacity-40",
   ].join(" "),
+  // The v1.2 AI icon button: a soft AI tint at rest, the full AI gradient with a white spark on hover.
+  "ai-subtle": [
+    "group bg-gradient-ai-subtle text-ai-accent border-0",
+    "transition-[background,box-shadow,color] duration-300 ease-in-out",
+    "enabled:hover:bg-gradient-ai enabled:hover:text-white enabled:hover:shadow-md enabled:hover:shadow-ai-accent/35",
+    "dark:text-white dark:shadow-md dark:shadow-ai-accent/20 dark:enabled:hover:shadow-ai-accent/35",
+    "focus-visible:ring-3 focus-visible:ring-ai-accent",
+    "[&_[data-test=assistant-spark]]:transition-[filter] enabled:hover:[&_[data-test=assistant-spark]]:brightness-0 enabled:hover:[&_[data-test=assistant-spark]]:invert",
+  ].join(" "),
   // On-dark primary — white background with primary color text, for use on dark gradient panels
   "on-dark-primary": [
     "bg-white text-button-on-dark-primary-text font-bold border-0 shadow-md",
@@ -424,6 +433,7 @@ const disabledVariantClasses: Record<NonNullable<ButtonProps["variant"]>, string
   "sidebar-button": "bg-button-primary-disabled text-button-primary-foreground",
   "sidebar-toggle": "opacity-50",
   "ai-gradient": "opacity-40",
+  "ai-subtle": "opacity-50",
   "on-dark-primary": "opacity-50",
   "on-dark-ghost": "opacity-50",
   "preview-slack": "opacity-60",

@@ -73,6 +73,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <OText
       v-if="userMeta"
       variant="meta"
+      wrap
       as="p"
       class="max-w-full min-w-0 text-end break-words"
       data-test="assistant-message-meta"
@@ -82,6 +83,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <OText
       v-if="sentChips.length"
       variant="meta"
+      wrap
       as="p"
       class="flex max-w-full min-w-0 items-center justify-end gap-1 break-words"
       data-test="assistant-message-chips"
@@ -130,6 +132,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <slot name="versions" />
     </div>
     <slot name="status" />
+    <!-- The steps ran before the answer was written, so they open above it in every view -->
+    <AssistantQueriesGroup
+      v-if="!live && !inPane"
+      section="trail"
+      :message="message"
+      :readonly="readonly"
+      :turn="turn"
+    />
     <template v-for="item in rendered" :key="item.key">
       <!-- Inline-size containment keeps a 20k-character line from setting the transcript's width; layout and paint containment keep a filling part's repaint inside its block (Q1) -->
       <div
@@ -265,6 +275,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <slot name="after" />
     <AssistantQueriesGroup
       v-if="!live"
+      section="line"
       :message="message"
       :readonly="readonly"
       :turn="turn"
@@ -275,13 +286,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div
           :class="[
             'flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 empty:hidden',
-            !steps.length &&
-              $slots.actions &&
-              'md:pointer-fine:[&>[data-test=assistant-msg-actions]]:-ms-1.5',
+            $slots.actions &&
+              'md:pointer-fine:[&>[data-test=assistant-msg-actions]:first-child]:-ms-1.5',
           ]"
           data-test="assistant-answer-line"
         >
-          <slot name="actions" />
+          <!-- The facts lead and the hover actions follow, so revealing them never moves the facts -->
           <AssistantAnswerMeta
             v-if="!hasFindings"
             :message="message"
@@ -298,10 +308,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :density="density"
             :turn="turn"
           />
+          <slot name="actions" />
         </div>
       </template>
     </AssistantQueriesGroup>
-    <slot name="follow-ups" />
   </div>
 </template>
 
@@ -480,6 +490,8 @@ type Rendered =
       redacted?: boolean;
     }
   | { kind: "registered"; key: string; component: Component; block: ContentBlock };
+type LinkItem = Extract<Rendered, { kind: "link" }>;
+type LinkSeen = Map<string, LinkItem>;
 
 const props = withDefaults(defineProps<AssistantMessageProps>(), {
   live: false,
@@ -617,7 +629,7 @@ const permissions = computed(() => {
 // Blocks in reducer order, each keyed by its id so a completed one is never re-parsed (EB-01 AC 4).
 const rendered = computed<Rendered[]>(() => {
   const out: Rendered[] = [];
-  const links = new Set<string>();
+  const links: LinkSeen = new Map();
   // The conclusion leads the answer wherever its frame landed among the text.
   const shown = shownBlocks.value;
   // Keys follow each block's reducer position, so a moved record keeps its node and no text is parsed again.
@@ -699,7 +711,7 @@ function queryKey(text: string): string {
     .join("");
 }
 
-function renderBlock(block: ContentBlock, index: number, links: Set<string>): Rendered[] {
+function renderBlock(block: ContentBlock, index: number, links: LinkSeen): Rendered[] {
   const key = `${props.turnId}:${index}`;
   if (block.type === "follow_ups") return [];
   if (block.type === "footer" || block.type === "tool_call") {
@@ -775,18 +787,19 @@ function withoutFindingsLabel(text: string): string {
   return before === "" || before.endsWith("\n") ? before : text;
 }
 
-// One card per destination, whatever proposed it.
-function pushLink(
-  out: Rendered[],
-  seen: Set<string>,
-  item: Extract<Rendered, { kind: "link" }>,
-): void {
+// One card per destination, whatever proposed it; a later proposal that knows the name lends it.
+function pushLink(out: Rendered[], seen: LinkSeen, item: LinkItem): void {
   const route = item.link?.route;
   const id = route
     ? `${item.link?.kind}:${route.name}:${JSON.stringify(route.params ?? {})}:${JSON.stringify({ ...route.query, t: undefined, org_identifier: undefined })}`
     : `unsupported:${item.key}`;
-  if (seen.has(id)) return;
-  seen.add(id);
+  const first = seen.get(id);
+  if (first) {
+    if (first.link && !first.link.name && item.link?.name)
+      first.link = { ...first.link, name: item.link.name };
+    return;
+  }
+  seen.set(id, item);
   out.push(item);
 }
 

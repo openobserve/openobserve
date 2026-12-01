@@ -122,7 +122,6 @@ function mountLive(
     persistence: () => true,
     online: () => true,
     focusComposer: vi.fn(),
-    stageFollowUp: vi.fn(),
     canRetry: () => true,
     ...over,
   };
@@ -884,7 +883,7 @@ describe("AssistantTranscript: agents (MULTI-AGENT-03, 04, 05)", () => {
     expect(readonly.find('[data-test="assistant-handoff-suggestion"]').exists()).toBe(false);
   });
 
-  it("puts the last answer's follow-ups below a pending approval card, and back in the answer once decided", async () => {
+  it("puts the last answer's follow-ups after the answer and any pending card, outside the answer", async () => {
     const answer = reply("Here is the plan.", [
       { type: "follow_ups", followUps: ["Show db errors"] } as never,
     ]);
@@ -900,7 +899,6 @@ describe("AssistantTranscript: agents (MULTI-AGENT-03, 04, 05)", () => {
       persistence: () => true,
       online: () => true,
       focusComposer: vi.fn(),
-      stageFollowUp: vi.fn(),
       canRetry: () => true,
     } as AssistantTranscriptHost;
     const wrapper = mount(AssistantTranscript, {
@@ -919,7 +917,6 @@ describe("AssistantTranscript: agents (MULTI-AGENT-03, 04, 05)", () => {
     const logEl = log(wrapper).element;
     const card = logEl.querySelector('[data-test="card-stub"]');
     const followUps = logEl.querySelector('[data-test="assistant-follow-ups"]');
-    expect(card).not.toBeNull();
     expect(followUps).not.toBeNull();
     expect(
       card!.compareDocumentPosition(followUps!) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -927,12 +924,9 @@ describe("AssistantTranscript: agents (MULTI-AGENT-03, 04, 05)", () => {
     expect(
       wrapper.find('[data-test="assistant-answer-t1"] [data-test="assistant-follow-ups"]').exists(),
     ).toBe(false);
-    Object.assign(session, { pendingApproval: null });
-    await flushPromises();
-    expect(
-      wrapper.find('[data-test="assistant-answer-t1"] [data-test="assistant-follow-ups"]').exists(),
-    ).toBe(true);
-    expect(wrapper.findAll('[data-test="assistant-follow-ups"]')).toHaveLength(1);
+    expect(wrapper.findAll('[data-test="assistant-follow-up"]').map((b) => b.text())).toEqual([
+      "Show db errors",
+    ]);
   });
 });
 

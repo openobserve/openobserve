@@ -46,28 +46,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OText>
       <template v-else>
         <OText v-if="evaluated" variant="meta" as="p" class="ps-7">{{ evaluated }}</OText>
-        <ol class="flex min-w-0 flex-col gap-2.5">
+        <ol class="flex min-w-0 flex-col gap-0.5">
           <li
-            v-for="step in steps"
-            :key="step.callId"
+            v-for="row in rows"
+            :key="row.step.callId"
             class="grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)] gap-x-1.5"
-            :data-test="`assistant-walkthrough-step-${step.callId}`"
-            :data-state="step.state"
+            :data-test="`assistant-walkthrough-step-${row.step.callId}`"
+            :data-state="row.step.state"
           >
-            <span class="text-text-secondary pe-0.5 pt-1.5 text-end text-xs tabular-nums">
-              {{ step.n }}
+            <span class="text-text-secondary pt-2 text-end text-xs leading-5 tabular-nums">
+              {{ row.step.n }}
             </span>
             <OCollapsible
-              v-if="expandable(step)"
-              :model-value="expanded.includes(step.callId)"
-              :trigger-class="PILL_CLASS"
-              class="flex min-w-0 flex-col gap-1"
-              @update:model-value="(value: boolean) => toggle(step.callId, value)"
+              v-if="expandable(row.step)"
+              :model-value="expanded.includes(row.step.callId)"
+              :trigger-class="ROW_CLASS"
+              class="flex min-w-0 flex-col"
+              @update:model-value="(value: boolean) => toggle(row.step.callId, value)"
             >
               <template #trigger="{ open: rowOpen }">
-                <span hidden :data-step-header="step.callId" />
-                <AssistantWalkthroughGlyph :state="step.state" />
-                <OTruncatedText class="min-w-0">{{ titleOf(step) }}</OTruncatedText>
+                <AssistantWalkthroughRowHead :row="row" />
                 <OIcon
                   :name="rowOpen ? assistantGlyph.expand : assistantGlyph.next"
                   size="xs"
@@ -76,89 +74,111 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 />
               </template>
               <div
-                class="border-border-subtle bg-surface-panel rounded-default mt-1 flex min-w-0 flex-col overflow-hidden border"
-                :data-test="`assistant-walkthrough-card-${step.callId}`"
+                class="border-border-subtle bg-surface-panel rounded-default ms-7.5 mt-1 mb-2 flex min-w-0 flex-col overflow-hidden border"
+                :data-test="`assistant-walkthrough-card-${row.step.callId}`"
               >
-                <div
-                  class="text-text-heading flex min-w-0 items-center gap-2 px-2.5 py-1.5 text-xs"
-                >
-                  <span class="min-w-0 flex-1 truncate">{{ headOf(step) }}</span>
+                <div class="flex min-w-0 items-center gap-2 px-2.5 py-1.5">
+                  <OText variant="meta" as="span" class="min-w-0 flex-1 truncate">
+                    {{ headOf(row.step) }}
+                  </OText>
                   <OButton
-                    v-if="linkOf(step)"
+                    v-if="linkOf(row.step)"
                     variant="ghost-primary"
                     size="chip"
                     as="a"
-                    :href="linkOf(step)!.href"
+                    :href="linkOf(row.step)!.href"
                     :target="opensInNewTab ? '_blank' : undefined"
                     :rel="opensInNewTab ? 'noopener noreferrer' : undefined"
-                    :aria-label="newTabLabel(linkOf(step)!)"
+                    :aria-label="newTabLabel(linkOf(row.step)!)"
                     :icon-right="assistantGlyph.newTab"
                     :class="['shrink-0', TOUCH_TARGET_CLASS]"
-                    :data-test="`assistant-walkthrough-open-${step.callId}`"
-                    @click="onOpen($event, step, linkOf(step)!)"
+                    :data-test="`assistant-walkthrough-open-${row.step.callId}`"
+                    @click="onOpen($event, row.step, linkOf(row.step)!)"
                   >
-                    {{ linkOf(step)!.label }}
+                    {{ linkOf(row.step)!.label }}
                   </OButton>
                 </div>
-                <div class="flex min-w-0 flex-col gap-2 px-2.5 pb-2.5">
-                  <OText v-if="step.error" variant="meta" as="p" class="break-words">
-                    {{ raw(redactText(step.error)) }}
+                <div class="flex min-w-0 flex-col gap-2.5 px-2.5 pb-2.5">
+                  <OText v-if="row.step.error" variant="meta" wrap as="p" class="break-words">
+                    {{ raw(redactText(row.step.error)) }}
                   </OText>
-                  <OText v-if="step.suggestion" variant="meta" as="p" class="break-words">
-                    {{ raw(redactText(step.suggestion)) }}
+                  <OText v-if="row.step.suggestion" variant="meta" wrap as="p" class="break-words">
+                    {{ raw(redactText(row.step.suggestion)) }}
                   </OText>
                   <AssistantQueryText
-                    v-if="step.query"
-                    :text="step.query.text"
-                    :language="step.query.language"
-                    :label="titleOf(step)"
+                    v-if="row.step.query"
+                    :text="row.step.query.text"
+                    :language="row.step.query.language"
+                    :label="titleOf(row.step)"
                     wrap
-                    :data-test="`assistant-walkthrough-query-${step.callId}`"
+                    :data-test="`assistant-walkthrough-query-${row.step.callId}`"
                   />
-                  <AssistantResultTable
-                    v-if="rowsOf(step).length"
-                    :rows="rowsOf(step)"
-                    :columns="step.result?.columns"
-                    count-first
-                    :headers="
-                      step.result?.items?.length ? columnLabels(rowsOf(step), step) : undefined
-                    "
-                    :label="t('assistant.evidence.resultsOf', { name: titleOf(step) })"
-                    :data-test="`assistant-walkthrough-rows-${step.callId}`"
-                  />
+                  <template v-if="rowsOf(row.step).length">
+                    <!-- One or two records read better as label and value than as a table cut by the pane's width -->
+                    <div
+                      v-if="rowsOf(row.step).length <= STACKED_ROWS"
+                      class="flex min-w-0 flex-col gap-2"
+                      :data-test="`assistant-walkthrough-rows-${row.step.callId}`"
+                    >
+                      <dl
+                        v-for="(record, index) in rowsOf(row.step)"
+                        :key="index"
+                        :class="FIELDS_CLASS"
+                      >
+                        <template v-for="key in columnsOf(row.step)" :key="key">
+                          <dt class="text-text-secondary truncate">{{ fieldLabel(key) }}</dt>
+                          <dd class="text-text-heading break-words">
+                            {{ cellText(key, record[key]) }}
+                          </dd>
+                        </template>
+                      </dl>
+                    </div>
+                    <AssistantResultTable
+                      v-else
+                      fit
+                      :rows="rowsOf(row.step)"
+                      :columns="columnsOf(row.step)"
+                      :format="cellText"
+                      :headers="
+                        row.step.result?.items?.length
+                          ? columnLabels(columnsOf(row.step))
+                          : undefined
+                      "
+                      :label="t('assistant.evidence.resultsOf', { name: titleOf(row.step) })"
+                      :data-test="`assistant-walkthrough-rows-${row.step.callId}`"
+                    />
+                  </template>
                   <dl
-                    v-if="step.result?.fields?.length"
-                    class="grid min-w-0 grid-cols-[7rem_minmax(0,1fr)] gap-x-2.5 gap-y-1 text-xs"
-                    :data-test="`assistant-walkthrough-fields-${step.callId}`"
+                    v-if="row.step.result?.fields?.length"
+                    :class="FIELDS_CLASS"
+                    :data-test="`assistant-walkthrough-fields-${row.step.callId}`"
                   >
-                    <template v-for="[name, value] in step.result.fields" :key="name">
+                    <template v-for="[name, value] in row.step.result.fields" :key="name">
                       <dt class="text-text-secondary truncate">{{ fieldLabel(name) }}</dt>
-                      <dd class="text-text-heading break-words">{{ value }}</dd>
+                      <dd class="text-text-heading break-words">{{ cellText(name, value) }}</dd>
                     </template>
                   </dl>
                   <OButton
-                    v-if="showAllOf(step)"
+                    v-if="showAllOf(row.step)"
                     variant="outline"
                     size="chip"
                     as="a"
-                    :href="showAllOf(step)!.href"
+                    :href="showAllOf(row.step)!.href"
                     :target="opensInNewTab ? '_blank' : undefined"
                     :rel="opensInNewTab ? 'noopener noreferrer' : undefined"
-                    :aria-label="newTabLabel(showAllOf(step)!)"
+                    :aria-label="newTabLabel(showAllOf(row.step)!)"
                     :icon-right="assistantGlyph.newTab"
                     :class="['self-start', TOUCH_TARGET_CLASS]"
-                    :data-test="`assistant-walkthrough-show-all-${step.callId}`"
-                    @click="onOpen($event, step, showAllOf(step)!)"
+                    :data-test="`assistant-walkthrough-show-all-${row.step.callId}`"
+                    @click="onOpen($event, row.step, showAllOf(row.step)!)"
                   >
-                    {{ showAllOf(step)!.label }}
+                    {{ showAllOf(row.step)!.label }}
                   </OButton>
                 </div>
               </div>
             </OCollapsible>
-            <span v-else tabindex="-1" data-step-row :class="['self-start', PILL_CLASS]">
-              <span hidden :data-step-header="step.callId" />
-              <AssistantWalkthroughGlyph :state="step.state" />
-              <OTruncatedText class="min-w-0">{{ titleOf(step) }}</OTruncatedText>
+            <span v-else tabindex="-1" data-step-row :class="ROW_CLASS">
+              <AssistantWalkthroughRowHead :row="row" />
             </span>
           </li>
         </ol>
@@ -187,19 +207,27 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OText from "@/lib/core/Typography/OText.vue";
-import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { explorerOf, explorerTarget } from "@/utils/assistant/explorerRoutes";
 import { redactText } from "@/utils/assistant/prompts/redact";
 import { listPageOf } from "@/utils/assistant/walkthroughRoutes";
-import { formatCount, formatElapsed } from "@/utils/formatters";
+import { formatCount, formatElapsed, formatSizeFromMB } from "@/utils/formatters";
 
 import AssistantQueryText from "./AssistantQueryText.vue";
 import AssistantResultTable from "./AssistantResultTable.vue";
 import { WALKTHROUGH_PANE_ID } from "./AssistantWalkthroughChip.vue";
-import AssistantWalkthroughGlyph from "./AssistantWalkthroughGlyph.vue";
-import { clockRangeText, explorerLabel, revealStep, stepLine, stepVerb } from "./evidenceText";
+import AssistantWalkthroughRowHead, {
+  type WalkthroughRow,
+} from "./AssistantWalkthroughRowHead.vue";
+import {
+  clockRangeText,
+  explorerLabel,
+  revealStep,
+  stepDetail,
+  stepLine,
+  stepVerb,
+} from "./evidenceText";
 
 interface PaneLink {
   label: I18nText;
@@ -208,8 +236,24 @@ interface PaneLink {
   explorer: boolean;
 }
 
-const PILL_CLASS =
-  "bg-surface-subtle text-text-heading hover:bg-surface-subtle-hover! inline-flex h-7 w-fit! max-w-full min-w-0 items-center gap-1.5 rounded-default px-2.5! py-0! text-sm";
+const ROW_CLASS =
+  "flex w-full min-w-0 items-center gap-2 rounded-default min-h-9 px-2! py-1.5! text-start";
+
+const FIELDS_CLASS = "grid min-w-0 grid-cols-[7rem_minmax(0,1fr)] gap-x-2.5 gap-y-1 text-xs";
+
+// Up to this many records show as label and value; more become a table.
+const STACKED_ROWS = 2;
+
+// Stream stats arrive in megabytes; counts are whole numbers.
+const SIZE_MB_KEYS: ReadonlySet<string> = new Set([
+  "stats.storage_size",
+  "stats.compressed_size",
+  "storage_size",
+  "compressed_size",
+]);
+const COUNT_KEYS: ReadonlySet<string> = new Set(["stats.doc_num", "doc_num"]);
+const NAME_KEYS = ["name", "title", "stream_name"];
+const LONG_DECIMAL = /^-?\d+\.\d{3,}$/;
 
 const OBJECT_KINDS = ["alert", "dashboard", "incident"] as const;
 
@@ -261,6 +305,18 @@ const turn = computed(() => props.entry.turn);
 const org = computed(() => turn.value?.org ?? "");
 const hidden = computed(() => turn.value?.hiddenByOwner === true);
 const steps = computed(() => stepsOf(props.entry.message, org.value));
+
+// A run of identical finished steps reads as one row, so the steps that differ stand out.
+const rows = computed<WalkthroughRow[]>(() => {
+  const out: WalkthroughRow[] = [];
+  for (const step of steps.value) {
+    const row: WalkthroughRow = { step, folded: [], title: titleOf(step), detail: detailOf(step) };
+    const last = out.at(-1);
+    if (last && sameStep(last, row)) last.folded.push(step.callId);
+    else out.push(row);
+  }
+  return out;
+});
 
 const evaluated = computed<I18nText | null>(() => {
   const windows = windowsOf(steps.value);
@@ -357,9 +413,40 @@ function fieldLabel(key: string): I18nText {
   return label ? t(label) : raw(key);
 }
 
-function columnLabels(rows: Record<string, string>[], step: StepFacts): Record<string, I18nText> {
-  const keys = step.result?.columns?.length ? step.result.columns : Object.keys(rows[0] ?? {});
+function columnLabels(keys: string[]): Record<string, I18nText> {
   return Object.fromEntries(keys.map((key) => [key, fieldLabel(key)]));
+}
+
+// The name says which record a row is, so it leads.
+function columnsOf(step: StepFacts): string[] {
+  const keys = step.result?.columns?.length
+    ? step.result.columns
+    : Array.from(new Set(rowsOf(step).flatMap((row) => Object.keys(row))));
+  const name = NAME_KEYS.find((key) => keys.includes(key));
+  return name ? [name, ...keys.filter((key) => key !== name)] : keys;
+}
+
+function cellText(key: string, value: string | undefined): string {
+  if (value === undefined || value === "") return "";
+  const n = Number(value);
+  if (!Number.isFinite(n)) return value;
+  if (SIZE_MB_KEYS.has(key)) return formatSizeFromMB(n);
+  if (COUNT_KEYS.has(key)) return formatCount(n);
+  return LONG_DECIMAL.test(value) ? String(Number(n.toFixed(2))) : value;
+}
+
+function detailOf(step: StepFacts): I18nText | null {
+  return step.state === "done" ? stepDetail(step, t) : null;
+}
+
+function sameStep(a: WalkthroughRow, b: WalkthroughRow): boolean {
+  return (
+    a.step.state === "done" &&
+    b.step.state === "done" &&
+    a.step.tool === b.step.tool &&
+    a.title === b.title &&
+    a.detail === b.detail
+  );
 }
 
 function newTabLabel(link: PaneLink): I18nText | undefined {

@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
   <section
-    v-if="steps.length || $slots['line-end']"
+    v-if="section === 'trail' ? trailShown : steps.length || $slots['line-end']"
     ref="root"
     :role="trailShown ? 'group' : undefined"
     :aria-label="trailShown ? lineText : undefined"
@@ -28,14 +28,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OText v-if="hidden && trailShown" variant="meta" as="p" data-test="assistant-trail-hidden">
         {{ lineText }}
       </OText>
-      <!-- The doubled selector outranks OButton's own important offset, so the ring hugs the chip -->
+      <!-- The same chip the full page's walkthrough toggle uses, so every view opens the steps one way -->
       <OButton
         v-else-if="trailShown"
-        variant="ghost"
+        variant="ghost-primary"
         size="chip"
         :aria-expanded="open ? 'true' : 'false'"
         :class="[
-          'text-text-secondary -ms-2 [&&:focus-visible]:outline-offset-0!',
+          'max-w-full px-2.5! font-medium',
+          open ? 'bg-surface-accent-active! text-text-heading!' : 'bg-surface-accent-hover!',
           TOUCH_TARGET_CLASS,
         ]"
         data-test="assistant-queries-line"
@@ -45,11 +46,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OIcon
           :name="open ? assistantGlyph.collapse : assistantGlyph.expand"
           size="xs"
-          class="text-text-secondary"
+          class="shrink-0"
           aria-hidden="true"
         />
       </OButton>
-      <template v-if="widerOffer">
+      <template v-if="widerOffer && section !== 'trail'">
         <OButton
           variant="ghost-primary"
           size="chip"
@@ -63,10 +64,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <template v-if="blocked" #unavailable-reason>{{ blocked }}</template>
         </OButton>
       </template>
-      <slot name="line-end" />
+      <slot v-if="section !== 'trail'" name="line-end" />
     </div>
     <div
-      v-if="unavailable > 0"
+      v-if="unavailable > 0 && section !== 'trail'"
       class="text-text-secondary flex min-w-0 flex-wrap items-center gap-x-1 text-xs leading-5"
       data-test="assistant-queries-no-access"
     >
@@ -118,10 +119,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               class="flex min-w-0 flex-col gap-1 ps-5 pt-1 pb-2"
               :data-test="`assistant-queries-body-${row.step.callId}`"
             >
-              <OText v-if="row.step.error" variant="meta" as="p" class="break-words">
+              <OText v-if="row.step.error" variant="meta" wrap as="p" class="break-words">
                 {{ raw(row.step.error) }}
               </OText>
-              <OText v-if="row.step.suggestion" variant="meta" as="p" class="break-words">
+              <OText v-if="row.step.suggestion" variant="meta" wrap as="p" class="break-words">
                 {{ raw(row.step.suggestion) }}
               </OText>
               <AssistantQueryText
@@ -246,8 +247,10 @@ const props = withDefaults(
     unavailable?: number;
     /** The full page shows the steps in the walkthrough pane, so only the line's actions stay here. */
     inPane?: boolean;
+    /** The steps open above the answer and its actions sit below it, so a message mounts each half. */
+    section?: "both" | "trail" | "line";
   }>(),
-  { readonly: false, turn: null, unavailable: 0, inPane: false },
+  { readonly: false, turn: null, unavailable: 0, inPane: false, section: "both" },
 );
 
 const { t } = useI18nTyped();
@@ -265,7 +268,9 @@ const memoryPage = computed(() => {
   return router.resolve({ name: "aiMemory", query: { org_identifier: org } });
 });
 const hidden = computed(() => props.turn?.hiddenByOwner === true);
-const trailShown = computed(() => steps.value.length > 0 && !props.inPane);
+const trailShown = computed(
+  () => steps.value.length > 0 && !props.inPane && props.section !== "line",
+);
 const steps = computed(() => stepsOf(props.message, props.turn?.org ?? ""));
 const queries = computed(() => queryCount(steps.value));
 

@@ -24854,6 +24854,7 @@
       "assistantComposerNewline": "New line",
       "assistantComposerRecall": "Recall previous prompt",
       "assistantComposerSend": "Send message",
+      "assistantComposerSendWindow": "Send in a floating window",
       "assistantGoToAnswer": "Go to the latest answer",
       "assistantHistory": "Open chats",
       "assistantOpen": "Open {product}",
@@ -36597,7 +36598,6 @@
       "addedAnnounce": "Added to chat, {count} item | Added to chat, {count} items",
       "addedBehindCard": "Added to chat. Answer the pending question to send.",
       "addedToDraft": "Added to your message. Press Send when ready.",
-      "addedToast": "Added to chat",
       "ask": "Ask {product}",
       "assistant": "@:{'brand.askAutobot'}",
       "buildFailed": "Couldn't prepare this request",
@@ -37313,7 +37313,6 @@
       "cantOpen": "Can't open this here",
       "fromAnswer": "Link in the answer",
       "groupName": "{title}, {details}",
-      "id": "ID {id}",
       "more": "More link actions",
       "newTab": "Open in new tab",
       "open": {
@@ -37327,15 +37326,20 @@
         "incidents": "Open incidents",
         "pipeline": "Open pipeline “{name}”",
         "pipelines": "Open pipelines",
-        "trace": "Open trace {id}",
         "services": "Open services",
         "service": "Open service “{name}”",
         "ingestion": "Open data sources",
         "home": "Back to Home"
       },
       "openAction": "Open",
-      "opened": "Opened · {time}",
       "openIn": "Open in {explorer}",
+      "openUnnamed": {
+        "alert": "Open alert",
+        "dashboard": "Open dashboard",
+        "incident": "Open incident",
+        "service": "Open service",
+        "trace": "Open trace"
+      },
       "redacted": "A linked view (details hidden)",
       "unsupported": "This destination isn't supported in this version"
     },
@@ -37876,7 +37880,11 @@
       "popOut": "Floating window"
     },
     "tray": {
-      "close": "Close {title}"
+      "close": "Close {title}",
+      "label": "Minimized chats",
+      "toggle": "{count} minimized chat | {count} minimized chats",
+      "updated": "{time} ago",
+      "heading": "Minimized chats ({count})"
     },
     "window": {
       "dropSidebar": "Pin as sidebar",
@@ -38102,7 +38110,7 @@
     "transcript": {
       "answerName": "{agent}, answer to {prompt}",
       "earlierCount": "{count} earlier message | {count} earlier messages",
-      "followUps": "Follow-ups",
+      "followUps": "Suggested follow-ups",
       "name": "Conversation with {product}",
       "showEarlier": "Show earlier messages",
       "turnLabel": "Turn {n}: {prompt}"
@@ -38208,7 +38216,8 @@
         "ask": "Ask",
         "inputName": "Ask {product}",
         "recentThreads": "Recent chats",
-        "askEmpty": "Type a question or attach an image to ask"
+        "askEmpty": "Type a question or attach an image to ask",
+        "askInWindow": "Ask in a floating window"
       },
       "prefill": {
         "append": "Append",
@@ -38289,7 +38298,9 @@
         }
       },
       "viewAll": "View all",
-      "whatCanYouDo": "What can you do?"
+      "whatCanYouDo": "What can you do?",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "I'm {product}. I can write your {sql}, {vrl} and {promql}, and walk you through your logs, traces, metrics and incidents."
     },
     "rca": {
       "tag": "Incident analysis",
@@ -38415,7 +38426,10 @@
       "copy": "Copy to clipboard",
       "copied": "Copied",
       "copyManually": "Couldn't copy. Select the text and press {keys}.",
-      "unsaved": "Only saved chats can be summarised. Pick Full conversation instead."
+      "unsaved": "Only saved chats can be summarised. Pick Full conversation instead.",
+      "summaryIdle": "The AI writes a short prompt from this chat. It runs only when you ask.",
+      "generate": "Generate summary",
+      "regenerate": "Regenerate"
     },
     "walkthrough": {
       "show": "Show agent walkthrough",
@@ -38432,7 +38446,9 @@
       "alert": "Alert",
       "dashboard": "Dashboard",
       "incident": "Incident",
-      "details": "Details"
+      "details": "Details",
+      "repeated": "×{count}",
+      "repeatedName": "{count} times in a row"
     }
   },
   "llmObservability": {

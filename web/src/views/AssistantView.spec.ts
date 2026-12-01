@@ -521,12 +521,10 @@ describe("AssistantView", () => {
       .findAll("button")
       .map((button) => button.attributes("data-test"))
       .filter(Boolean);
-    // Every header carries New, Memory and the moves; what it sees opens from the composer.
+    // Memory lives in More, and the mode already shown has no move button.
     expect(ids).toEqual([
       "assistant-thread-heading-edit-trigger",
       "assistant-thread-new",
-      "ai-memory-panel-btn",
-      "assistant-shell-place-full",
       "assistant-shell-place-sidebar",
       "assistant-thread-more",
     ]);

@@ -17,11 +17,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <OPopover
     v-if="available"
+    v-model:open="open"
+    :anchor="anchor ?? undefined"
     side="bottom"
     align="end"
-    content-class="w-[min(26rem,calc(100vw-1.5rem))] max-h-[70vh] overflow-x-hidden overflow-y-auto p-3"
+    :aria-label="t('aiMemory.header')"
+    content-class="w-[min(26rem,calc(100vw-1.5rem))] max-h-[70vh] overflow-x-hidden overflow-y-auto p-4"
   >
-    <template #trigger>
+    <template v-if="anchor === undefined" #trigger>
       <OButton
         :variant="triggerVariant"
         :size="triggerSize"
@@ -39,12 +42,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <AiMemoryEditor :target="{ scope: 'org' }" :title="t('aiMemory.orgMemory')" readonly compact>
         <template #actions>
           <OButton
-            @click="openPage"
             variant="ghost"
-            size="icon-xs"
+            size="icon-xs-sq"
             icon-left="open-in-new"
             :aria-label="t('aiMemory.editInSettings')"
             data-test="ai-memory-panel-link"
+            @click="openPage"
           >
             <OTooltip :content="t('aiMemory.editInSettings')" />
           </OButton>
@@ -71,9 +74,13 @@ withDefaults(
   defineProps<{
     triggerVariant?: "ghost" | "ghost-muted";
     triggerSize?: "icon" | "icon-sm" | "icon-xs-sq";
+    /** Opens against this element instead of drawing its own trigger; null while it mounts. */
+    anchor?: Element | null;
   }>(),
-  { triggerVariant: "ghost", triggerSize: "icon-sm" },
+  { triggerVariant: "ghost", triggerSize: "icon-sm", anchor: undefined },
 );
+
+const open = defineModel<boolean>("open", { default: false });
 
 const { t } = useI18nTyped();
 const store = useStore();
@@ -87,6 +94,7 @@ const available = computed(
 const router = getCurrentInstance()?.proxy?.$router;
 
 function openPage() {
+  open.value = false;
   void router?.push({ name: "aiMemory", query: { org_identifier: org.value } });
 }
 </script>
