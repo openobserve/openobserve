@@ -1323,6 +1323,7 @@
     "loadingFields": "正在載入欄位…",
     "noFields": "沒有符合的欄位",
     "noValues": "沒有建議。輸入值並按 Enter",
+    "noCappedValues": "所選範圍最近 {hours} 小時內無值。請輸入值並按 Enter",
     "noOperators": "沒有符合的條件",
     "removeFilter": "移除篩選條件",
     "clearAll": "清除所有篩選條件",

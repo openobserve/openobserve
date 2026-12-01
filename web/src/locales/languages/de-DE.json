@@ -1323,6 +1323,7 @@
     "loadingFields": "Felder werden geladen…",
     "noFields": "Keine passenden Felder",
     "noValues": "Keine Vorschläge. Geben Sie einen Wert ein und drücken Sie die Eingabetaste",
+    "noCappedValues": "Keine Werte in den letzten {hours} h des ausgewählten Bereichs. Geben Sie einen Wert ein und drücken Sie die Eingabetaste",
     "noOperators": "Keine passenden Bedingungen",
     "removeFilter": "Filter entfernen",
     "clearAll": "Alle Filter zurücksetzen",

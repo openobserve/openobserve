@@ -1323,6 +1323,7 @@
     "loadingFields": "正在加载字段…",
     "noFields": "没有匹配的字段",
     "noValues": "无建议。输入值后按 Enter",
+    "noCappedValues": "所选范围内最近 {hours} 小时内没有值。请输入值并按回车键",
     "noOperators": "没有匹配的条件",
     "removeFilter": "移除过滤器",
     "clearAll": "清除所有过滤器",

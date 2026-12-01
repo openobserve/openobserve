@@ -1323,6 +1323,7 @@
     "loadingFields": "Chargement des champs…",
     "noFields": "Aucun champ correspondant",
     "noValues": "Aucune suggestion. Saisissez une valeur et appuyez sur Entrée",
+    "noCappedValues": "Aucune valeur dans les {hours} dernières heures de la plage sélectionnée. Saisissez une valeur et appuyez sur Entrée",
     "noOperators": "Aucune condition correspondante",
     "removeFilter": "Supprimer le filtre",
     "clearAll": "Effacer tous les filtres",

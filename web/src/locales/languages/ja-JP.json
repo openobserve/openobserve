@@ -1323,6 +1323,7 @@
     "loadingFields": "フィールドを読み込み中…",
     "noFields": "一致するフィールドがありません",
     "noValues": "候補がありません。値を入力して Enter キーを押してください",
+    "noCappedValues": "選択範囲の直近 {hours} 時間に値がありません。値を入力して Enter キーを押してください",
     "noOperators": "一致する条件がありません",
     "removeFilter": "フィルターを削除",
     "clearAll": "すべてのフィルターをクリア",

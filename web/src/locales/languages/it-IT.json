@@ -1323,6 +1323,7 @@
     "loadingFields": "Caricamento campi…",
     "noFields": "Nessun campo corrispondente",
     "noValues": "Nessun suggerimento. Digita un valore e premi Invio",
+    "noCappedValues": "Nessun valore nelle ultime {hours} h dell'intervallo selezionato. Digita un valore e premi Invio",
     "noOperators": "Nessuna condizione corrispondente",
     "removeFilter": "Rimuovi filtro",
     "clearAll": "Cancella tutti i filtri",
