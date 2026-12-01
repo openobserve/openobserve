@@ -29063,6 +29063,7 @@
     "channel_sms": "SMS",
     "channel_voice": "音声通話",
     "channel_webhook": "チャット / ウェブフック",
+    "channel_unknown": "Unknown channel",
     "ownership": "担当",
     "ownershipHint": "このチームは、これらの ID パスに一致するものについて呼び出されます。最も具体的なルールが優先されるため、名前空間ルールはクラスタールールより優先されます。",
     "editOwnershipRule": "ルールを編集",

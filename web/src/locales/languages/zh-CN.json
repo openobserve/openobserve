@@ -29063,6 +29063,7 @@
     "channel_sms": "短信",
     "channel_voice": "语音通话",
     "channel_webhook": "聊天 / Webhook",
+    "channel_unknown": "Unknown channel",
     "ownership": "归属",
     "ownershipHint": "匹配这些身份路径的任何内容都会呼叫此团队。最具体的匹配规则生效，因此命名空间规则会覆盖集群规则。",
     "editOwnershipRule": "编辑规则",

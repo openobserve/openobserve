@@ -29063,6 +29063,7 @@
     "channel_sms": "SMS",
     "channel_voice": "Cuộc gọi thoại",
     "channel_webhook": "Chat / webhook",
+    "channel_unknown": "Unknown channel",
     "ownership": "Quyền sở hữu",
     "ownershipHint": "Nhóm này được gọi khi có bất kỳ thứ gì khớp với các đường dẫn định danh này. Quy tắc khớp cụ thể nhất sẽ thắng, nên quy tắc namespace ghi đè quy tắc cluster.",
     "editOwnershipRule": "Chỉnh sửa quy tắc",
