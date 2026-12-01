@@ -32,7 +32,7 @@ use infra::table::{
     entity::{alert_incident_alerts, alert_incidents},
 };
 use o2_enterprise::enterprise::ai_factory::{
-    AiFactoryPort, IncidentRef, JobRecord, PartialWrite, Row, StreamKind, rollup,
+    AiFactoryPort, IncidentRef, JobRecord, Row, StreamKind, rollup,
 };
 use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use serde_json::Value;
@@ -118,24 +118,18 @@ impl AiFactoryPort for CorePort {
         let token = feature_writer::token(FeatureWriter::AiFactory, org).await?;
         let chunks = chunk(&rows, max_request_bytes());
         let total = chunks.len();
-        let mut accepted = 0;
         for (i, data) in chunks.into_iter().enumerate() {
-            // Only the failed chunk is sent again; the caller resumes after the `accepted` rows.
+            // Only the failed chunk is sent again; the rollup's retry skips rows that landed.
             let mut attempt = 1;
             while let Err(e) =
                 feature_writer::write(&GrpcTransport, &token, stream, data.clone()).await
             {
                 if attempt >= CHUNK_ATTEMPTS {
-                    return Err(PartialWrite {
-                        accepted,
-                        error: format!("chunk {}/{total} of {stream} for {org}: {e}", i + 1),
-                    }
-                    .into());
+                    anyhow::bail!("chunk {}/{total} of {stream} for {org}: {e}", i + 1);
                 }
                 tokio::time::sleep(chunk_backoff(attempt)).await;
                 attempt += 1;
             }
-            accepted += rows_in(&data);
         }
         Ok(())
     }
@@ -377,23 +371,12 @@ fn chunk_backoff(attempt: u32) -> std::time::Duration {
     std::time::Duration::from_millis(CHUNK_BACKOFF_MS << (attempt - 1))
 }
 
-/// The rows in one chunk, a JSON array.
-fn rows_in(chunk: &[u8]) -> usize {
-    serde_json::from_slice::<Vec<serde::de::IgnoredAny>>(chunk).map_or(0, |rows| rows.len())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn chunks_count_their_rows_and_retries_back_off() {
-        let rows: Vec<Value> = (0..50)
-            .map(|i| serde_json::json!({"i": i, "s": "x".repeat(40)}))
-            .collect();
-        let chunks = chunk(&rows, 400);
-        assert!(chunks.len() > 1);
-        assert_eq!(chunks.iter().map(|c| rows_in(c)).sum::<usize>(), rows.len());
+    fn chunk_retries_back_off() {
         assert_eq!(chunk_backoff(1).as_millis(), 500);
         assert_eq!(chunk_backoff(2).as_millis(), 1000);
     }

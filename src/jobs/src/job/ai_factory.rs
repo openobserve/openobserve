@@ -19,9 +19,8 @@ use config::{cluster::LOCAL_NODE, spawn_pausable_job};
 
 const ROLLUP_INTERVAL_SECS: u64 = 300;
 
-// A per-org dist_lock serialises each org's rollup within a region, but that lock is regional, so
-// in a super cluster only the elected job cluster rolls; the offset compare-and-set guards the
-// rest.
+// The per-org dist_lock is regional, so in a super cluster only the claimant of the scheduler
+// election rolls; within the region the lock serialises each org's rollup.
 pub async fn run() -> Result<(), anyhow::Error> {
     if !LOCAL_NODE.is_scheduler() {
         log::info!(
@@ -42,38 +41,59 @@ pub async fn run() -> Result<(), anyhow::Error> {
     Ok(())
 }
 
-/// Whether this cluster may roll up: super cluster off, or it holds the scheduler claim, or the
-/// claim is empty or held by a departed cluster. A failed KV read skips the pass.
+/// Rollups append, so in a super cluster only the cluster holding the scheduler claim rolls; an
+/// empty or stale claim skips the pass until the election runs again. A failed KV read skips it
+/// too.
 #[cfg(feature = "enterprise")]
 async fn is_job_cluster() -> bool {
     use o2_enterprise::enterprise::{
         common::config::get_config as get_o2_config, super_cluster::kv,
     };
 
-    if !get_o2_config().super_cluster.enabled {
-        return true;
-    }
-    let job_cluster = match kv::scheduler::get_job_cluster().await {
-        Ok(name) => name,
-        Err(e) => {
-            log::error!("[AI_FACTORY::JOB] could not read the job cluster, skipping pass: {e}");
-            return false;
+    let enabled = get_o2_config().super_cluster.enabled;
+    let job_cluster = if enabled {
+        match kv::scheduler::get_job_cluster().await {
+            Ok(name) => name,
+            Err(e) => {
+                log::error!("[AI_FACTORY::JOB] could not read the job cluster, skipping pass: {e}");
+                return false;
+            }
         }
+    } else {
+        String::new()
     };
-    let local = config::get_cluster_name();
-    if job_cluster.is_empty() || job_cluster == local {
-        return true;
-    }
-    let live = match kv::cluster::list_by_role_group(None).await {
-        Ok(clusters) => clusters.into_iter().map(|c| c.name).collect::<Vec<_>>(),
-        Err(e) => {
-            log::error!("[AI_FACTORY::JOB] could not list clusters, skipping pass: {e}");
-            return false;
-        }
-    };
-    let run = !kv::scheduler::claim_is_held_elsewhere(&job_cluster, &local, &live);
+    let run = may_roll(enabled, &job_cluster, &config::get_cluster_name());
     if !run {
-        log::debug!("[AI_FACTORY::JOB] job cluster is {job_cluster}, skipping this pass");
+        log::debug!("[AI_FACTORY::JOB] job cluster is {job_cluster:?}, skipping this pass");
     }
     run
+}
+
+#[cfg(feature = "enterprise")]
+fn may_roll(super_cluster: bool, job_cluster: &str, local_cluster: &str) -> bool {
+    !super_cluster || job_cluster == local_cluster
+}
+
+#[cfg(all(test, feature = "enterprise"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_single_cluster_always_rolls() {
+        assert!(may_roll(false, "", "c1"));
+        assert!(may_roll(false, "other", "c1"));
+    }
+
+    #[test]
+    fn a_super_cluster_rolls_only_in_the_claimant() {
+        assert!(may_roll(true, "c1", "c1"));
+        assert!(
+            !may_roll(true, "", "c1"),
+            "an empty claim lets every region roll"
+        );
+        assert!(
+            !may_roll(true, "gone", "c1"),
+            "a stale claim lets every region roll"
+        );
+    }
 }
