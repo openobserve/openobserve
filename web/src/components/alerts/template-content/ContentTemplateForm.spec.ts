@@ -454,22 +454,26 @@ describe("ContentTemplateForm", () => {
       });
       const headline = suggestions.find((s: any) => s.filterText === "{anomaly_headline");
       expect(headline.label.description).toBe("Error spike");
-      // An auto-closed brace after the caret stays, so the item adds none.
-      expect(headline.insertText).toBe("{anomaly_headline");
-      expect(headline.range).toEqual({ args: [1, 5, 1, 10] });
+      // An auto-closed brace is replaced too, so the caret lands after the token.
+      expect(headline.insertText).toBe("{anomaly_headline}");
+      expect(headline.range).toEqual({ args: [1, 5, 1, 11] });
+      // Monaco puts the caret after the inserted text, so the next typed text follows the token.
+      const [, start, , end] = headline.range.args;
+      const applied = lineText.slice(0, start - 1) + headline.insertText;
+      expect(`${applied} failed${lineText.slice(end - 1)}`).toBe("See {anomaly_headline} failed");
 
       const at = (text: string) => {
         lineText = text;
         return provider.provideCompletionItems(model, { lineNumber: 1, column: 10 }).suggestions[0];
       };
-      // The rest of the name under the caret is replaced; its `}` or `:N}` stays.
+      // The whole token under the caret is replaced, and its `:N}` is written back.
       expect(at("See {anomaly_score} now")).toMatchObject({
-        insertText: "{alert_name",
-        range: { args: [1, 5, 1, 19] },
+        insertText: "{alert_name}",
+        range: { args: [1, 5, 1, 20] },
       });
-      expect(at("See {anomaly_headline:30}")).toMatchObject({
-        insertText: "{alert_name",
-        range: { args: [1, 5, 1, 22] },
+      expect(at("See {anomaly_headline:30} now")).toMatchObject({
+        insertText: "{alert_name:30}",
+        range: { args: [1, 5, 1, 26] },
       });
       expect(at("See {anom")).toMatchObject({
         insertText: "{alert_name}",
