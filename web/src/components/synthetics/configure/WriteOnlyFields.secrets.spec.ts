@@ -97,22 +97,15 @@ describe("check editor write-only rows", () => {
     expect(off.find("[data-test='synthetics-check-capture-off-note']").exists()).toBe(false);
   });
 
-  it("explains a private-location refusal by name", () => {
-    const w = mount(SecretSaveRefusal, {
-      props: { refusal: { code: "secret_private_location_refused", secret: "DEPLOY_TOKEN" } },
-      global: { plugins: [i18n] },
-    });
-    expect(w.text()).toContain("Not saved: DEPLOY_TOKEN. It can't go to private locations");
-    expect(w.find("[data-test='secret-save-refusal-code']").text()).toBe(
-      "secret_private_location_refused",
-    );
-  });
-
-  it("asks for typed values again when the receiver changed", () => {
-    const w = mount(SecretSaveRefusal, {
-      props: { refusal: { code: "slot_value_required_on_host_change" } },
-      global: { plugins: [i18n] },
-    });
-    expect(w.text()).toContain("Type them again");
+  it.each([
+    [
+      { code: "secret_private_location_refused", secret: "DEPLOY_TOKEN" },
+      "Not saved: DEPLOY_TOKEN. It can't go to private locations",
+    ],
+    [{ code: "slot_value_required_on_host_change" }, "Type them again"],
+  ])("explains the %j refusal", (refusal, text) => {
+    const w = mount(SecretSaveRefusal, { props: { refusal }, global: { plugins: [i18n] } });
+    expect(w.text()).toContain(text);
+    expect(w.find("[data-test='secret-save-refusal-code']").text()).toBe(refusal.code);
   });
 });

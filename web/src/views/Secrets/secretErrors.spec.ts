@@ -37,35 +37,29 @@ describe("secret errors", () => {
     expect(parseSecretError("http_4xx")).toBeNull();
   });
 
-  it("has copy for a live-secret purge and a variable that feeds consumers", () => {
-    const err = (code: string) => ({ response: { data: { code, message: code } } });
-    expect(secretErrorText(t, err("secret_not_deleted"), "fb" as any)).not.toBe(
-      "secret_not_deleted",
-    );
-    expect(secretErrorText(t, err("variable_feeds_secret_consumer"), "fb" as any)).not.toBe(
-      "variable_feeds_secret_consumer",
-    );
-  });
-
-  it("has copy for an oversized value and a field that expands too far", () => {
-    const err = (code: string) => ({ response: { data: { code, message: code } } });
-    expect(secretErrorText(t, err("secret_value_too_large"), "fb" as any)).toBe(
-      "The value is too large. The limit is 64 KiB.",
-    );
-    expect(secretErrorText(t, err("refs_too_large"), "fb" as any)).not.toBe("refs_too_large");
-  });
-
-  it("has copy for kind mismatch, unbound refs, unusable values and refused fields", () => {
-    const err = (code: string) => ({ response: { data: { code, message: code } } });
-    const text = (code: string) => secretErrorText(t, err(code), raw("fb"));
-    expect(text("secret_kind_mismatch")).toBe(
+  it.each([
+    ["secret_not_deleted", null],
+    ["variable_feeds_secret_consumer", null],
+    ["refs_too_large", null],
+    ["secret_value_too_large", "The value is too large. The limit is 64 KiB."],
+    [
+      "secret_kind_mismatch",
       "A variable reference names a secret. Reference it as a secret instead.",
-    );
-    expect(text("secret_unbound")).toContain("save it again");
-    expect(text("delivery_stale")).toContain("line break");
-    expect(text("ref_not_allowed_in_field")).toBe(
-      "Secret and variable references can't be used in this field.",
-    );
+    ],
+    ["secret_unbound", /save it again/],
+    ["delivery_stale", /line break/],
+    ["ref_not_allowed_in_field", "Secret and variable references can't be used in this field."],
+    [
+      "store_disabled",
+      "The secret store is not available on this cluster. Ask an org admin for help.",
+    ],
+    ["allowed_consumers_empty", "Choose at least one consumer type that may use this secret."],
+    ["pin_override_reason_required", "Allowing any host needs a reason."],
+  ])("has our own copy for %s", (code, expected) => {
+    const text = secretErrorText(t, { response: { data: { code, message: code } } }, raw("fb"));
+    if (expected === null) expect(text).not.toBe(code);
+    else if (expected instanceof RegExp) expect(text).toMatch(expected);
+    else expect(text).toBe(expected);
   });
 
   it("names the secret a vars reference points at and the reference to write", () => {
@@ -75,25 +69,6 @@ describe("secret errors", () => {
     });
     expect(w.text()).toContain(
       "Not saved: TOKEN is a secret, not a variable. Write {{secrets.TOKEN}} instead.",
-    );
-  });
-
-  it("explains store_disabled without exposing the raw error code", () => {
-    const error = { response: { data: { code: "store_disabled", message: "store_disabled" } } };
-    expect(secretErrorText(t, error, raw("Could not save"))).toBe(
-      "The secret store is not available on this cluster. Ask an org admin for help.",
-    );
-  });
-
-  it("explains allowed_consumers_empty with a consumer selection action", () => {
-    const error = {
-      response: {
-        status: 400,
-        data: { code: "allowed_consumers_empty", message: "allowed_consumers_empty" },
-      },
-    };
-    expect(secretErrorText(t, error, raw("Could not save"))).toBe(
-      "Choose at least one consumer type that may use this secret.",
     );
   });
 
@@ -119,9 +94,7 @@ describe("secret errors", () => {
     expect(secretErrorUsage({ response: { data: { code: "x" } } })).toEqual([]);
   });
 
-  it("prefers our copy for a known code, then the server message", () => {
-    const known = { response: { data: { code: "pin_override_reason_required", message: "x" } } };
-    expect(secretErrorText(t, known, "fb" as any)).toBe("Allowing any host needs a reason.");
+  it("falls back to the server message, then the caller's text, for an unknown code", () => {
     const unknown = { response: { data: { code: "brand_new", message: "server says" } } };
     expect(secretErrorText(t, unknown, "fb" as any)).toBe("server says");
     expect(secretErrorText(t, {}, "fb" as any)).toBe("fb");

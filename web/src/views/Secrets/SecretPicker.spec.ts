@@ -37,13 +37,17 @@ const item = (over: Partial<SecretPickerItem>): SecretPickerItem => ({
   ...over,
 });
 
-const mountOpen = async (items: SecretPickerItem[], fga: "on" | "off" = "on") => {
+const mountOpen = async (
+  items: SecretPickerItem[],
+  fga: "on" | "off" = "on",
+  props: Record<string, unknown> = { consumerType: "alert_destination", consumerId: "pd-checkout" },
+) => {
   vi.mocked(secrets.picker).mockResolvedValue({ data: { items } } as any);
   vi.mocked(secrets.status).mockResolvedValue({
     data: { mode: "single_cluster", region: "", store_ready: true, fga },
   } as any);
   const w: any = mount(SecretPicker, {
-    props: { consumerType: "alert_destination", consumerId: "pd-checkout" },
+    props,
     global: {
       plugins: [i18n, store, router],
       provide: { store },
@@ -75,21 +79,10 @@ describe("SecretPicker", () => {
   });
 
   it("sends an unsaved check's locations so the server judges them, not the saved ones", async () => {
-    vi.mocked(secrets.picker).mockResolvedValue({ data: { items: [] } } as any);
-    vi.mocked(secrets.status).mockResolvedValue({ data: { fga: "on" } } as any);
-    const w: any = mount(SecretPicker, {
-      props: { consumerType: "synthetics_check", locations: ["us-east-1", "loc_private"] },
-      global: {
-        plugins: [i18n, store, router],
-        provide: { store },
-        stubs: {
-          OPopover: { template: "<div><slot name='trigger' /><slot /></div>" },
-          RouterLink: { template: "<a><slot /></a>" },
-        },
-      },
+    await mountOpen([], "on", {
+      consumerType: "synthetics_check",
+      locations: ["us-east-1", "loc_private"],
     });
-    w.vm.$.setupState.open = true;
-    await flushPromises();
     expect(secrets.picker).toHaveBeenCalledWith("default", "synthetics_check", undefined, {
       locations: "us-east-1,loc_private",
     });
@@ -111,27 +104,18 @@ describe("SecretPicker", () => {
     expect(w.text()).toContain("Variables");
   });
 
-  it("disables an any-host secret for a caller without manage access", async () => {
-    const w = await mountOpen([
-      item({ name: "SERVICENOW_BASIC", pin_mode: "any", rights: { manage: true } }),
-    ]);
+  it.each([
+    [{ manage: true }, false],
+    [{ manage_access: true }, true],
+  ])("enables an any-host secret only for a manage-access holder (%j)", async (rights, enabled) => {
+    const w = await mountOpen([item({ name: "SERVICENOW_BASIC", pin_mode: "any", rights })]);
     const btn = w.find("[data-test='secret-picker-item-SERVICENOW_BASIC']");
-    expect(btn.attributes("disabled")).toBeDefined();
+    expect(btn.attributes("disabled") === undefined).toBe(enabled);
     expect(w.find("[data-test='secret-picker-item-SERVICENOW_BASIC-badge']").text()).toBe(
       "Any host",
     );
     await btn.trigger("click");
-    expect(w.emitted("pick")).toBeUndefined();
-  });
-
-  it("enables an any-host secret for a manage-access holder", async () => {
-    const w = await mountOpen([
-      item({ name: "SERVICENOW_BASIC", pin_mode: "any", rights: { manage_access: true } }),
-    ]);
-    const btn = w.find("[data-test='secret-picker-item-SERVICENOW_BASIC']");
-    expect(btn.attributes("disabled")).toBeUndefined();
-    await btn.trigger("click");
-    expect(w.emitted("pick")?.[0]?.[0]).toMatchObject({ name: "SERVICENOW_BASIC" });
+    expect(!!w.emitted("pick")).toBe(enabled);
   });
 
   it("with requireManage, disables a secret the caller can't manage", async () => {
@@ -148,12 +132,21 @@ describe("SecretPicker", () => {
     ).toBeUndefined();
   });
 
-  it("disables a secret not allowed for this consumer", async () => {
-    const w = await mountOpen([item({ name: "SLACK_WEBHOOK_PATH", allowed_here: false })]);
-    expect(
-      w.find("[data-test='secret-picker-item-SLACK_WEBHOOK_PATH']").attributes("disabled"),
-    ).toBeDefined();
-  });
+  it.each([
+    [undefined, false],
+    [{ manage_access: true }, true],
+  ])(
+    "enables a secret not allowed here only for a manage-access holder (%j)",
+    async (rights, enabled) => {
+      const w = await mountOpen([
+        item({ name: "SLACK_WEBHOOK_PATH", allowed_here: false, ...(rights ? { rights } : {}) }),
+      ]);
+      expect(
+        w.find("[data-test='secret-picker-item-SLACK_WEBHOOK_PATH']").attributes("disabled") ===
+          undefined,
+      ).toBe(enabled);
+    },
+  );
 
   it("is empty with the FGA-off copy when nothing is usable", async () => {
     const w = await mountOpen([], "off");
@@ -162,49 +155,22 @@ describe("SecretPicker", () => {
     );
   });
 
-  it("enables a not-allowed secret for a manage-access holder, who can allow this destination", async () => {
-    const w = await mountOpen([
-      item({ name: "SLACK_WEBHOOK_PATH", allowed_here: false, rights: { manage_access: true } }),
-    ]);
-    expect(
-      w.find("[data-test='secret-picker-item-SLACK_WEBHOOK_PATH']").attributes("disabled"),
-    ).toBeUndefined();
-  });
-
-  it("marks a secret allowed on private locations in a check's picker", async () => {
-    vi.mocked(secrets.picker).mockResolvedValue({
-      data: {
-        items: [
-          item({ name: "API_TOKEN", private_locations: "on" }),
-          item({ name: "DEPLOY_TOKEN" }),
-        ],
-      },
-    } as any);
-    vi.mocked(secrets.status).mockResolvedValue({ data: { fga: "on" } } as any);
-    const w: any = mount(SecretPicker, {
-      props: { consumerType: "synthetics_check" },
-      global: {
-        plugins: [i18n, store, router],
-        provide: { store },
-        stubs: {
-          OPopover: { template: "<div><slot name='trigger' /><slot /></div>" },
-          RouterLink: { template: "<a><slot /></a>" },
-        },
-      },
-    });
-    w.vm.$.setupState.open = true;
-    await flushPromises();
+  it("marks a secret allowed on private locations in a check's picker, not a destination's", async () => {
+    const items = [
+      item({ name: "API_TOKEN", private_locations: "on" }),
+      item({ name: "DEPLOY_TOKEN" }),
+    ];
+    const w = await mountOpen(items, "on", { consumerType: "synthetics_check" });
     expect(w.find("[data-test='secret-picker-item-API_TOKEN-private-locations']").text()).toBe(
       "Private locations",
     );
     expect(w.find("[data-test='secret-picker-item-DEPLOY_TOKEN-private-locations']").exists()).toBe(
       false,
     );
-  });
-
-  it("keeps the private-locations badge out of a destination's picker", async () => {
-    const w = await mountOpen([item({ name: "API_TOKEN", private_locations: "on" })]);
-    expect(w.find("[data-test='secret-picker-item-API_TOKEN-private-locations']").exists()).toBe(
+    w.unmount();
+    queryClient.clear();
+    const dest = await mountOpen(items);
+    expect(dest.find("[data-test='secret-picker-item-API_TOKEN-private-locations']").exists()).toBe(
       false,
     );
   });
