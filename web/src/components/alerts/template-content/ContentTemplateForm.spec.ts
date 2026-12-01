@@ -452,7 +452,13 @@ describe("ContentTemplateForm", () => {
         lineNumber: 1,
         column: 10,
       });
-      const headline = suggestions.find((s: any) => s.filterText === "{anomaly_headline");
+      // Filtered here by the typed name, with one filterText, so Monaco keeps the group order.
+      expect(suggestions.map((s: any) => s.insertText)).toEqual(["{anomaly_headline}"]);
+      expect(suggestions[0].filterText).toBe("{anom");
+      expect(provider.provideCompletionItems(model, { lineNumber: 1, column: 10 }).incomplete).toBe(
+        true,
+      );
+      const headline = suggestions.find((s: any) => s.insertText === "{anomaly_headline}");
       expect(headline.label.description).toBe("Error spike");
       // An auto-closed brace is replaced too, so the caret lands after the token.
       expect(headline.insertText).toBe("{anomaly_headline}");
@@ -468,15 +474,15 @@ describe("ContentTemplateForm", () => {
       };
       // The whole token under the caret is replaced, and its `:N}` is written back.
       expect(at("See {anomaly_score} now")).toMatchObject({
-        insertText: "{alert_name}",
+        insertText: "{anomaly_headline}",
         range: { args: [1, 5, 1, 20] },
       });
       expect(at("See {anomaly_headline:30} now")).toMatchObject({
-        insertText: "{alert_name:30}",
+        insertText: "{anomaly_headline:30}",
         range: { args: [1, 5, 1, 26] },
       });
       expect(at("See {anom")).toMatchObject({
-        insertText: "{alert_name}",
+        insertText: "{anomaly_headline}",
         range: { args: [1, 5, 1, 10] },
       });
 

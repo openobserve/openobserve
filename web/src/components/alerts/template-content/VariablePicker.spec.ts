@@ -106,7 +106,7 @@ describe("variableOptions", () => {
       detail: " Anomaly",
       description: "empty for Anomaly",
     });
-    expect(headline).toMatchObject({ kind: 4, range: "R", filterText: "{anomaly_headline" });
+    expect(headline).toMatchObject({ kind: 4, range: "R", filterText: "{" });
     expect(items[0].label.description).toBe("error rate");
     expect(items.map((i) => i.sortText)).toEqual(["0000", "0001", "0002", "0003", "0004"]);
     const noSamples = variableCompletions({
@@ -118,6 +118,24 @@ describe("variableOptions", () => {
       range: "R",
     });
     expect(noSamples[0].label.description).toBeUndefined();
+
+    // A typed name filters in group order, and every item shares the typed filterText.
+    const urlGroups = [
+      { name: "common", variables: ["alert_url"] },
+      { name: "anomaly", variables: ["anomaly_url"] },
+      { name: "synthetics", variables: ["check_url"] },
+    ];
+    const byUrl = variableCompletions({
+      groups: urlGroups,
+      samples: null,
+      kind: "anomaly",
+      t: i18n.global.t as any,
+      itemKind: 4,
+      range: "R",
+      query: "url",
+    });
+    expect(byUrl.map((i) => i.insertText)).toEqual(["{alert_url}", "{anomaly_url}", "{check_url}"]);
+    expect(new Set(byUrl.map((i) => i.filterText))).toEqual(new Set(["{url"]));
   });
 });
 

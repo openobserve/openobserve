@@ -74,9 +74,11 @@ export function variableCompletions(input: {
   range: unknown;
   /** The end the token keeps, `}` or `:N}`; the caret lands after it. */
   suffix?: string;
+  /** The name typed after `{`; the list is filtered here so Monaco keeps the group order. */
+  query?: string;
 }) {
-  const { groups, samples, kind, t, itemKind, range, suffix = "}" } = input;
-  return variableOptions(groups).map((option, index) => {
+  const { groups, samples, kind, t, itemKind, range, suffix = "}", query = "" } = input;
+  return variableOptions(groups, query).map((option, index) => {
     const sample = samples?.[option.name]?.trim() ?? "";
     const description = !samples
       ? undefined
@@ -89,7 +91,8 @@ export function variableCompletions(input: {
       },
       kind: itemKind,
       insertText: `{${option.name}${suffix}`,
-      filterText: `{${option.name}`,
+      // Every item matches the typed text equally, so `sortText` alone orders the list.
+      filterText: `{${query}`,
       sortText: String(index).padStart(4, "0"),
       range,
     };

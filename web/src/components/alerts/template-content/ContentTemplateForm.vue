@@ -794,7 +794,9 @@ const attachBodyEditor = async () => {
           itemKind: monaco.languages.CompletionItemKind.Variable,
           range: new monaco.Range(position.lineNumber, brace.start, position.lineNumber, end),
           suffix,
+          query: brace.word,
         }),
+        incomplete: true,
       };
     },
   });
