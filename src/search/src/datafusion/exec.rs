@@ -646,7 +646,7 @@ impl TableBuilder {
                 part.files.len(),
             );
             let table = self
-                .build_part_table(&session, part, schema.clone(), target_partitions)
+                .build_table(&session, part, schema.clone(), target_partitions)
                 .await?;
             tables.push(table);
         }
@@ -680,7 +680,7 @@ impl TableBuilder {
         parts
     }
 
-    async fn build_part_table(
+    async fn build_table(
         &self,
         session: &SearchSession,
         part: ScanPart,
