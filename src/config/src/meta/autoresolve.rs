@@ -674,6 +674,16 @@ pub fn mcp_count(count: usize) -> String {
     format!("{count} {}", mcp_noun(count))
 }
 
+/// o2-ai's `missing_capability` for a run whose plans OpenObserve refused until it gave up
+/// (o2-ai `autoresolve_plan._given_up_plan`).
+const PLANS_REFUSED_MARK: &str = "did not pass OpenObserve's checks";
+
+/// Whether a no-option plan's `missing_capability` says its plans were refused, not that no MCP
+/// of the run can make the fix.
+pub fn plans_refused_text(missing: &str) -> bool {
+    missing.contains(PLANS_REFUSED_MARK)
+}
+
 pub fn named_mcp(name: &str) -> String {
     named_mcps(&[name.to_string()])
 }

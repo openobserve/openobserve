@@ -46,12 +46,14 @@ use o2_enterprise::enterprise::{
             batcher::DurableEvent,
             registry::{self, CancelReason, FeedItem, FeedRecv, TurnFeed, TurnRefusal},
         },
-        client::{GENERATE_QUERY_AGENT_TYPE, get_agent_client},
+        client::{AUTORESOLVE_AGENT_TYPE, GENERATE_QUERY_AGENT_TYPE, get_agent_client},
     },
     common::config::get_config as get_o2_config,
 };
 use openobserve_core::ai_chat::{
-    admission::{AdmitError, TURN_LIMIT, is_uuid, normalize_uuid, prompt_title, resolve_owner},
+    admission::{
+        AdmitError, RUN_SESSION, TURN_LIMIT, is_uuid, normalize_uuid, prompt_title, resolve_owner,
+    },
     projection::{DeleteRequest, delete_confirmation_requests},
 };
 use serde::{Deserialize, Serialize};
@@ -175,6 +177,9 @@ pub struct ChatSummary {
     /// When it was pinned (micros); absent while unpinned.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pinned_at: Option<i64>,
+    /// An AutoResolve run's session, read-only as a chat: the run it belongs to. Only on a read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autoresolve_run_id: Option<String>,
 }
 
 impl ChatSummary {
@@ -195,6 +200,11 @@ impl ChatSummary {
         self.last_turn_status = Some(turn_status(last, running_since).to_string());
         self.last_turn_ended_at = last.ended_at;
         self.seen = Some(seen);
+        self
+    }
+
+    fn with_run(mut self, run_id: Option<String>) -> Self {
+        self.autoresolve_run_id = run_id;
         self
     }
 
@@ -228,6 +238,7 @@ impl From<Model> for ChatSummary {
             seen: None,
             pinned: row.pinned,
             pinned_at: row.pinned_at,
+            autoresolve_run_id: None,
         }
     }
 }
@@ -811,6 +822,7 @@ pub(super) fn admit_error_response(error: AdmitError) -> Response {
         AdmitError::TurnLimit(refusal) => turn_limit_response(refusal),
         AdmitError::AlreadySubmitted => already_submitted().into_response(),
         AdmitError::Unavailable(message) => error::history_unavailable(message),
+        AdmitError::RunSession => error::permission_denied(RUN_SESSION),
     }
 }
 
@@ -826,6 +838,23 @@ pub(super) async fn turn_admit_error_response(
         }
         (error, _) => admit_error_response(error),
     }
+}
+
+/// The AutoResolve run an AutoResolve session belongs to; `None` for any other chat.
+async fn autoresolve_run_of(row: &Model) -> Option<String> {
+    if row.agent_type != AUTORESOLVE_AGENT_TYPE {
+        return None;
+    }
+    infra::table::autoresolve_runs::id_for_session(&row.org_id, &row.session_id)
+        .await
+        .unwrap_or_else(|e| {
+            log::warn!(
+                "[AI-CHAT] cannot read the run of {}/{}: {e}",
+                row.org_id,
+                row.session_id
+            );
+            None
+        })
 }
 
 /// The caller's own active chat, or a 404 that does not reveal whether it exists for another.
@@ -1204,6 +1233,7 @@ pub async fn get(
         Ok(row) => row,
         Err(resp) => return resp,
     };
+    let run_id = autoresolve_run_of(&row).await;
     let now = config::utils::time::now_micros();
     let records = turn_records(&row).await;
     let active = records
@@ -1232,7 +1262,9 @@ pub async fn get(
         version.pending = still_pending(known.pending, records.last(), now);
         let pending = version.pending.then(String::new);
         return Json(ChatDetailResponse {
-            chat: ChatSummary::from(row).with_markers(active.as_ref(), pending.as_ref()),
+            chat: ChatSummary::from(row)
+                .with_markers(active.as_ref(), pending.as_ref())
+                .with_run(run_id),
             state_version: version.to_string(),
             not_modified: true,
             partial_from_seq: None,
@@ -1294,7 +1326,9 @@ pub async fn get(
         .then(|| chat_origin(&turns))
         .flatten();
     Json(ChatDetailResponse {
-        chat: ChatSummary::from(row).with_markers(active.as_ref(), pending.as_ref()),
+        chat: ChatSummary::from(row)
+            .with_markers(active.as_ref(), pending.as_ref())
+            .with_run(run_id),
         state_version: version.to_string(),
         not_modified: false,
         partial_from_seq: history.partial_from_seq,
@@ -1709,6 +1743,13 @@ fn list_filter(params: &ListParams, raw_query: Option<&str>) -> Result<ListFilte
         return Err(error::invalid_request(format!(
             "At most {MAX_AGENT_TYPE_FILTERS} agent_type filters"
         )));
+    }
+    // AutoResolve runs are their own kind of session: listed only when asked for by name.
+    let named = |types: &[String]| types.iter().any(|t| t == AUTORESOLVE_AGENT_TYPE);
+    if !named(&filter.agent_types) && !named(&filter.exclude_agent_types) {
+        filter
+            .exclude_agent_types
+            .push(AUTORESOLVE_AGENT_TYPE.to_string());
     }
     Ok(filter)
 }
@@ -4794,7 +4835,14 @@ mod tests {
         assert_eq!(filter.q.as_deref(), Some("p99 latency"));
         assert!(filter.pinned_only);
         assert_eq!(filter.agent_types, vec!["o2-ai".to_string()]);
-        assert_eq!(filter.exclude_agent_types, vec!["sre-rca".to_string()]);
+        assert_eq!(
+            filter.exclude_agent_types,
+            vec!["sre-rca".to_string(), AUTORESOLVE_AGENT_TYPE.to_string()]
+        );
+        // Runs are listed only when asked for by name.
+        let runs = list_filter(&list_params(None, None), Some("agent_type=autoresolve")).unwrap();
+        assert_eq!(runs.agent_types, vec![AUTORESOLVE_AGENT_TYPE.to_string()]);
+        assert!(runs.exclude_agent_types.is_empty());
         let none = list_filter(&list_params(Some("   "), Some(false)), None).unwrap();
         assert!(none.q.is_none() && !none.pinned_only && none.agent_types.is_empty());
         let long = "x".repeat(MAX_QUERY_CHARS + 1);

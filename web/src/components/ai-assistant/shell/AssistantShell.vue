@@ -442,6 +442,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ t("assistant.shell.refresh") }}
           </OButton>
           <OButton
+            v-if="!session?.record.autoresolve"
             variant="outline"
             size="sm"
             :icon-left="assistantGlyph.stop"
@@ -496,6 +497,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :is-admin="capability.isAdmin"
         :context="{ org }"
       />
+      <!-- An AutoResolve run's chat refuses a person's turn, so the run page replaces the composer -->
+      <div v-else-if="session?.record.autoresolve" class="shrink-0 px-3 pb-3">
+        <OBanner
+          variant="info"
+          dense
+          :content="t('assistant.thread.autoresolveRun')"
+          data-test="assistant-shell-autoresolve"
+        >
+          <template #actions>
+            <OButton
+              variant="outline"
+              size="sm"
+              class="max-md:min-h-11"
+              data-test="assistant-shell-autoresolve-open"
+              @click="openAutoresolveRun(session.record.autoresolve.runId)"
+            >
+              {{ t("assistant.thread.openAutoresolveRun") }}
+            </OButton>
+          </template>
+        </OBanner>
+      </div>
       <slot v-else name="composer">
         <AssistantComposer
           ref="composer"
@@ -1737,6 +1759,15 @@ function onStarter(starter: Starter): void {
   const draft = store.state.sessions[sid]?.composer.text.trim() ?? "";
   store.stage(sid, { ...payload, mode: draft ? "append" : "replace" });
   focusEntry();
+}
+
+function openAutoresolveRun(runId: string | null): void {
+  const query = { org_identifier: session.value?.org ?? org.value };
+  void router.push(
+    runId
+      ? { name: "autoresolveRun", params: { id: runId }, query }
+      : { name: "autoresolve", query: { ...query, tab: "runs" } },
+  );
 }
 
 function onAskStarter(prompt: string): void {

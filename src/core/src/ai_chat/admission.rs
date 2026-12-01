@@ -59,6 +59,30 @@ pub enum AdmitError {
     AlreadySubmitted,
     /// The session index or the lease backend failed.
     Unavailable(&'static str),
+    /// A person's turn on an AutoResolve run's session, which only the run itself continues.
+    RunSession,
+}
+
+/// What a person is told when they try to continue an AutoResolve run's session as a chat.
+pub const RUN_SESSION: &str = "This conversation is an AutoResolve run. Open the run in \
+                               Reliability > AutoResolve to follow it or answer it.";
+
+/// The registry key a turn's active-turn budget counts under: AutoResolve turns have their own,
+/// so runs never take a person's chat slots.
+fn turn_budget_key(owner: &str, agent_type: &str) -> String {
+    if agent_type == AUTORESOLVE_AGENT_TYPE {
+        format!("{owner}#{AUTORESOLVE_AGENT_TYPE}")
+    } else {
+        owner.to_string()
+    }
+}
+
+/// A person's turn (any other agent) on an AutoResolve run's session is refused.
+fn check_run_session(stored_agent_type: &str, agent_type: &str) -> Result<(), AdmitError> {
+    if stored_agent_type == AUTORESOLVE_AGENT_TYPE && agent_type != AUTORESOLVE_AGENT_TYPE {
+        return Err(AdmitError::RunSession);
+    }
+    Ok(())
 }
 
 /// Where a turn came from, past its user; the default is a turn with no browser behind it.
@@ -247,6 +271,7 @@ pub async fn admit_signed_in_turn(
         })?;
     if let Some(row) = existing {
         check_turn_owner(&row, &owner, user_email, trace_id)?;
+        check_run_session(&row.agent_type, agent_type)?;
     }
     let lease = acquire_lease(org_id, session_id, trace_id).await?;
     let turn_owner = TurnOwner {
@@ -258,7 +283,8 @@ pub async fn admit_signed_in_turn(
         session_id,
         turn_id: &turn_id,
     };
-    let registration = match register_turn(turn, user_email, &owner, turn_owner, caps).await {
+    let budget = turn_budget_key(&owner, agent_type);
+    let registration = match register_turn(turn, user_email, &budget, turn_owner, caps).await {
         Ok(registration) => registration,
         Err(refusal) => {
             lease.release().await;
@@ -517,6 +543,20 @@ async fn acquire_lease(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_run_itself_continues_an_autoresolve_session_on_its_own_budget() {
+        let run = AUTORESOLVE_AGENT_TYPE;
+        assert_eq!(check_run_session(run, "o2-ai"), Err(AdmitError::RunSession));
+        assert_eq!(
+            check_run_session(run, RCA_AGENT_TYPE),
+            Err(AdmitError::RunSession)
+        );
+        assert_eq!(check_run_session(run, run), Ok(()));
+        assert_eq!(check_run_session("o2-ai", "o2-ai"), Ok(()));
+        assert_eq!(turn_budget_key("u1", "o2-ai"), "u1");
+        assert_ne!(turn_budget_key("u1", run), "u1");
+    }
 
     #[test]
     fn prompt_titles_take_the_first_line_and_are_bounded() {

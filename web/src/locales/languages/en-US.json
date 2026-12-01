@@ -35314,6 +35314,7 @@
       "worked": "Worked",
       "noChange": "No change",
       "cantFix": "Can't fix with these MCPs",
+      "plansRefused": "Plans failed OpenObserve's checks",
       "notNeeded": "No longer needed",
       "worse": "Worse",
       "declined": "Declined",
@@ -35448,11 +35449,14 @@
       "outcome": {
         "checkedAt": "Checked at {time}",
         "endedAt": "Ended at {time}",
-        "error": "The run reported an error: {reason}"
+        "error": "The run reported an error: {reason}",
+        "refusedReason": "Why the last plan was refused: {reason}",
+        "causeFound": "Cause the agent found: {cause}"
       },
       "timeline": {
         "title": "Timeline",
         "planned": "Agent proposed a plan",
+        "plannedNoOption": "Agent proposed no change",
         "optionBand": "{title} ({band})",
         "correctionOn": "Correction sent by {name} on {option}: {kind}",
         "notFixedOn": "{option} didn't fix it: {note}",
@@ -37822,6 +37826,8 @@
       "historyUnavailable": "History unavailable",
       "keepsAnswering": "“{title}” keeps answering",
       "loadToContinue": "Load the chat to continue it",
+      "autoresolveRun": "This chat is an AutoResolve run. Follow it or answer it on the run page.",
+      "openAutoresolveRun": "Open run",
       "newAnnounce": "New chat",
       "newChat": "New chat",
       "alreadyNew": "This chat is already new",

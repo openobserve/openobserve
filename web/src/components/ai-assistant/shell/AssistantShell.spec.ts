@@ -1838,6 +1838,34 @@ describe("AssistantShell history states", () => {
     expect(wrapper.find('[data-test="assistant-transcript"]').exists()).toBe(true);
   });
 
+  it("shows an AutoResolve run's chat read-only: no composer or Stop, a link to the run instead", async () => {
+    const { wrapper, store, router } = setup();
+    const sid = open(store);
+    const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+    store.state.sessions[sid].record.autoresolve = { runId: "run-1" };
+    store.state.sessions[sid].turn = { state: "responding.writing" } as never;
+    store.state.sessions[sid].turnMeta.ownedByThisTab = false;
+    await flushPromises();
+    expect(wrapper.find('[data-test="assistant-composer"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="assistant-shell-elsewhere-stop"]').exists()).toBe(false);
+    expect(wrapper.get('[data-test="assistant-shell-autoresolve"]').text()).toContain(
+      "AutoResolve run",
+    );
+    await wrapper.get('[data-test="assistant-shell-autoresolve-open"]').trigger("click");
+    expect(push).toHaveBeenCalledWith({
+      name: "autoresolveRun",
+      params: { id: "run-1" },
+      query: { org_identifier: store.state.sessions[sid].org },
+    });
+    store.state.sessions[sid].record.autoresolve = { runId: null };
+    await flushPromises();
+    await wrapper.get('[data-test="assistant-shell-autoresolve-open"]').trigger("click");
+    expect(push).toHaveBeenLastCalledWith({
+      name: "autoresolve",
+      query: { org_identifier: store.state.sessions[sid].org, tab: "runs" },
+    });
+  });
+
   it("shows no credit notice or meter, whatever the usage, once history is back (no credits-used numbers)", async () => {
     creditUsage.current = { mode: "free", credits_used: 90, credits_limit: 100 };
     const { wrapper, store } = setup({}, "available", { edition: "cloud" });
