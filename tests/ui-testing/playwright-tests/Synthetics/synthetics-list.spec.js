@@ -303,7 +303,7 @@ test.describe('Synthetics list', { tag: ['@synthetics', '@all'] }, () => {
     await pm.syntheticsListPage.expectRowCount(2);
   });
 
-  test('status cards above the list filter it to their status', { tag: ['@P1'] }, async ({ page }, testInfo) => {
+  test('status cards above the list filter it to the statuses picked', { tag: ['@P1'] }, async ({ page }, testInfo) => {
     const stem = uniqueName('cards', testInfo);
     const failing = await createCheck(page, 'http', testInfo, { name: `${stem}_failing` });
     const passing = await createCheck(page, 'http', testInfo, { name: `${stem}_passing` });
@@ -322,9 +322,16 @@ test.describe('Synthetics list', { tag: ['@synthetics', '@all'] }, () => {
     await list.expectRowVisible(failing.id);
     await list.expectRowAbsent(passing.id);
 
-    testLogger.info('Filtering to passing checks');
+    testLogger.info('Adding passing checks to the filter');
+    // The cards are a multi-select: a second card widens the filter instead of replacing it.
     await list.selectStatusCard('passed');
-    await list.expectStatusCardPressed('failed', false);
+    await list.expectStatusCardPressed('failed', true);
+    await list.expectRowVisible(passing.id);
+    await list.expectRowVisible(failing.id);
+
+    testLogger.info('Dropping failing checks from the filter');
+    await list.deselectStatusCard('failed');
+    await list.expectStatusCardPressed('passed', true);
     await list.expectRowVisible(passing.id);
     await list.expectRowAbsent(failing.id);
 

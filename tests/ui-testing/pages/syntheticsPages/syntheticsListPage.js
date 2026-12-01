@@ -178,6 +178,12 @@ export class SyntheticsListPage {
     await expect(card).toHaveAttribute('aria-pressed', 'true', { timeout: 15000 });
   }
 
+  async deselectStatusCard(status) {
+    const card = this.page.locator(this.statusCard(status));
+    await card.click();
+    await expect(card).toHaveAttribute('aria-pressed', 'false', { timeout: 15000 });
+  }
+
   async expectStatusCardPressed(status, pressed) {
     await expect(this.page.locator(this.statusCard(status))).toHaveAttribute('aria-pressed', String(pressed), { timeout: 15000 });
   }
