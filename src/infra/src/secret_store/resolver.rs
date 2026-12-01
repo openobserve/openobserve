@@ -33,7 +33,7 @@ use tokio::sync::Mutex as AsyncMutex;
 use zeroize::Zeroizing;
 
 use super::{
-    external::{self, cache::ValueKey, readiness},
+    external::{self, fetch::FetchTarget, readiness},
     mode,
     redact::Redactor,
 };
@@ -937,14 +937,6 @@ async fn decrypt<C: ConnectionTrait>(
 ) -> Result<Arc<SecretValue>, SecretErrorCode> {
     let unavailable = SecretErrorCode::SecretUnavailable;
     let value_ref = value.value_ref.as_deref().ok_or(unavailable)?;
-    let key = ValueKey {
-        org_id: policy.org_id.clone(),
-        secret_id: policy.id.clone(),
-        effective_env_id: value.env_id.clone(),
-        env_incarnation: value.env_incarnation.clone(),
-        value_rev: value.value_rev.clone(),
-        policy_rev: policy.policy_rev.clone(),
-    };
     let kind = policy.kind.parse().map_err(|_| unavailable)?;
     let class = if value.backend_id.is_some() {
         if kind != SecretKind::Secret {
@@ -973,7 +965,12 @@ async fn decrypt<C: ConnectionTrait>(
         }
         let ready = readiness::ready_in(conn, &policy.org_id, backend_id).await?;
         external::check_locator(&ready.backend, ready.kind, &pointer).map_err(|_| unavailable)?;
-        external::cache::fetch_in(conn, key, &ready, &pointer).await?
+        let target = FetchTarget {
+            org_id: &policy.org_id,
+            secret_id: &policy.id,
+            value_rev: &value.value_rev,
+        };
+        external::fetch::fetch_in(conn, target, &ready, &pointer).await?
     } else {
         let (_, value) = secrets::resolve_value_in(
             conn,
@@ -2123,7 +2120,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d229_pointer_authentication_precedes_even_a_warm_cache() {
+    async fn d229_pointer_authentication_precedes_every_provider_fetch() {
         let Some(f) = Fixture::new(ConsumerType::AlertDestination).await else {
             return;
         };
@@ -2134,7 +2131,7 @@ mod tests {
         });
         super::external::register_backend(BackendKind::AzureKv, fake.clone());
         let head = f.ready_pointer().await;
-        // The first fetch rotates the backend before its result can be installed.
+        // The first fetch rotates the backend before its result is returned.
         f.expect_error(Code::SecretUnavailable).await;
         let backend = super::readiness::test_target_in(
             f.conn,
@@ -2156,7 +2153,13 @@ mod tests {
         for result in [first, second] {
             assert!(result.unwrap().value(FIELD, "X").unwrap().as_str() == "fake backend value");
         }
-        assert_eq!(fake.fetches.load(Ordering::Relaxed), 2);
+        assert_eq!(fake.fetches.load(Ordering::Relaxed), 3);
+        f.authorize().await.unwrap();
+        assert_eq!(
+            fake.fetches.load(Ordering::Relaxed),
+            4,
+            "a repeat resolve was served without the provider"
+        );
 
         assert!(
             organizations::set_status_if_in(f.conn, &f.row.org_id, "active", "pending_deletion")
@@ -2212,7 +2215,7 @@ mod tests {
         ));
         credential.update(f.conn).await.unwrap();
         f.expect_error(Code::SecretUnavailable).await;
-        assert_eq!(fake.fetches.load(Ordering::Relaxed), 2);
+        assert_eq!(fake.fetches.load(Ordering::Relaxed), 4);
     }
 
     #[tokio::test]

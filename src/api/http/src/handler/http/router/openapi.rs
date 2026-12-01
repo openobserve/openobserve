@@ -377,7 +377,6 @@ const MCP_OPT_OUT_CATEGORIES: [&str; 2] = ["authorization", "users"];
         secrets::usage,
         secrets::restore,
         secrets::purge,
-        secrets::refresh,
         secrets::rename,
         service_identity::envs,
         service_identity::unresolved,

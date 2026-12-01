@@ -426,8 +426,8 @@ pub(crate) fn secret_error(endpoint: &Endpoint, code: SecretErrorCode) -> anyhow
     SendError::Blocked(message).into()
 }
 
-/// After a 401/403, evicts this node's provider values for the destination's bound secrets, each
-/// at most once per cooldown; `true` when any was evicted, so a fresh resolve may differ.
+/// After a 401/403, `true` when any bound secret is allowed a refetch (once per cooldown each),
+/// so a fresh resolve may pick up a rotated value.
 pub(crate) async fn refetch_after_auth_failure(destination: &Destination) -> bool {
     let Some(id) = destination.id else {
         return false;
@@ -447,14 +447,14 @@ pub(crate) async fn refetch_after_auth_failure(destination: &Destination) -> boo
         return false;
     };
     let ids: BTreeSet<String> = refs.into_iter().map(|r| r.secret_id).collect();
-    let mut evicted = false;
+    let mut allowed = false;
     for secret_id in &ids {
-        evicted |= infra::secret_store::external::cache::refetch_on_auth_failure(
+        allowed |= infra::secret_store::external::fetch::allow_auth_refetch(
             &destination.org_id,
             secret_id,
         );
     }
-    evicted
+    allowed
 }
 
 pub(crate) fn refuse_endpoint_refs(endpoint: &Endpoint) -> anyhow::Result<()> {
@@ -1600,7 +1600,7 @@ server.serve_forever()
                 });
                 assert_eq!(outcome.unwrap(), "sent status: 200 OK");
 
-                // Inside the cooldown nothing is evicted, so a second 401 is not resent.
+                // Inside the cooldown no refetch is allowed, so a second 401 is not resent.
                 let (outcome, ()) = tokio::join!(send(), async {
                     receiver.request().await;
                     fixture.rotate("again").await;

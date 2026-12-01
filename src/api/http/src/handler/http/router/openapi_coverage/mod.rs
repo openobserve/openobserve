@@ -515,7 +515,6 @@ const ALWAYS_FORBIDDEN: &[(&str, &str, &str)] = &[
     ("oss", "POST", "/api/{org_id}/secrets/{secret_id}/restore"),
     ("oss", "POST", "/api/{org_id}/secrets/{secret_id}/purge"),
     ("oss", "PUT", "/api/{org_id}/secrets/{secret_id}/rename"),
-    ("oss", "POST", "/api/{org_id}/secrets/{secret_id}/refresh"),
     ("oss", "GET", "/api/{org_id}/secrets/backends"),
     ("oss", "POST", "/api/{org_id}/secrets/backends"),
     ("oss", "PUT", "/api/{org_id}/secrets/backends/{backend_id}"),

@@ -42,7 +42,6 @@ pub struct Memory {
     pub index: IndexCache,
     pub metrics: MetricsCache,
     pub queue: MemoryQueue,
-    pub secret_store: SecretStoreCache,
     pub allocation: Allocation,
 }
 
@@ -201,16 +200,6 @@ pub struct MemoryQueue {
     pub ratio: u32,
 }
 
-#[derive(Serialize, EnvConfig, Default)]
-pub struct SecretStoreCache {
-    #[env_config(
-        name = "ZO_MEMORY_RATIO_SECRET_STORE_CACHE",
-        default = 1,
-        help = "Share of the memory budget for provider secret values cached between sends, on every node but a compactor-only one: an integer 0-100; 0 fetches from the provider on every send."
-    )]
-    pub ratio: u32,
-}
-
 #[expect(
     clippy::disallowed_methods,
     reason = "the budget is where node memory is split"
@@ -294,7 +283,6 @@ fn consumer_setting(
         MemoryConsumer::IndexResultCache => memory.index.result_cache_ratio,
         MemoryConsumer::StreamingAggsCache => memory.datafusion.streaming_aggs_ratio,
         MemoryConsumer::MemoryQueue => memory.queue.ratio,
-        MemoryConsumer::SecretStoreCache => memory.secret_store.ratio,
     };
     let ratio = ratio.to_string();
     ConsumerSetting {
@@ -475,10 +463,10 @@ mod tests {
 
     #[test]
     fn test_mem_table_sizes_derive_from_the_memtable_quota() {
-        // 2 GB keeps the file size under its 512 MB cap: 1.6 GB x 80 / 131 / 4 = 250 MB
+        // 2 GB keeps the file size under its 512 MB cap: 1.6 GB x 80 / 130 / 4 = 252 MB
         let ingester = resolved_at("ingester", 2 * GB, |_| {});
-        assert_eq!(ingester.limit.max_file_size_in_memory, 250 * MB);
-        assert_eq!(ingester.limit.max_file_size_on_disk, 250 * MB);
+        assert_eq!(ingester.limit.max_file_size_in_memory, 252 * MB);
+        assert_eq!(ingester.limit.max_file_size_on_disk, 252 * MB);
         assert_eq!(ingester.memory.memtable.bucket_num, 1);
 
         for edit in [
@@ -487,7 +475,7 @@ mod tests {
         ] {
             let compactor = resolved_at("compactor", 2 * GB, edit);
             assert_eq!(quota(&compactor, MemoryConsumer::MemTable), 0);
-            assert_eq!(compactor.limit.max_file_size_in_memory, 250 * MB);
+            assert_eq!(compactor.limit.max_file_size_in_memory, 252 * MB);
             assert_eq!(compactor.memory.memtable.bucket_num, 1);
         }
 
@@ -537,7 +525,6 @@ mod tests {
             (IndexResultCache, "0"),
             (StreamingAggsCache, "1"),
             (MemoryQueue, "1"),
-            (SecretStoreCache, "1"),
         ];
         assert_eq!(cases.len(), MemoryConsumer::ALL.len());
         for (consumer, default) in cases {

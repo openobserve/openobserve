@@ -2453,7 +2453,6 @@ fn service_route_table() -> Router {
         .route("/{org_id}/secrets/{secret_id}/usage", get(secrets::usage))
         .route("/{org_id}/secrets/{secret_id}/restore", post(secrets::restore))
         .route("/{org_id}/secrets/{secret_id}/purge", post(secrets::purge))
-        .route("/{org_id}/secrets/{secret_id}/refresh", post(secrets::refresh))
         .route("/{org_id}/secrets/{secret_id}/rename", put(secrets::rename));
 
     #[cfg(feature = "enterprise")]

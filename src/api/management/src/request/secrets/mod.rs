@@ -42,7 +42,7 @@ use o2_enterprise::enterprise::{
     secret_store::{
         authz::FgaSecretStoreAuthz,
         grants::{self, FgaGrantStore},
-        lifecycle, policy, prescan, refresh,
+        lifecycle, policy, prescan,
         service::{self, Caller, Done, StoreError},
         status, values,
     },
@@ -150,11 +150,6 @@ pub const SECRET_ROUTE_GATES: &[(&str, &str, Option<GateState>)] = &[
     (
         "POST",
         "/{org_id}/secrets/{secret_id}/purge",
-        Some(Writable),
-    ),
-    (
-        "POST",
-        "/{org_id}/secrets/{secret_id}/refresh",
         Some(Writable),
     ),
     (
@@ -1306,72 +1301,6 @@ pub async fn restore(
         match caller(&org_id, &user_email.user_id).await {
             Ok(caller) => empty_reply(
                 lifecycle::restore(&FgaSecretStoreAuthz, &caller, &org_id, &secret_id).await,
-            ),
-            Err(refused) => refused,
-        }
-    }
-    #[cfg(not(feature = "enterprise"))]
-    {
-        drop(path);
-        store_unavailable()
-    }
-}
-
-#[cfg_attr(feature = "enterprise", utoipa::path(
-    post,
-    path = "/{org_id}/secrets/{secret_id}/refresh",
-    context_path = "/api",
-    operation_id = "RefreshSecret",
-    tag = "Secrets",
-    summary = "Refresh a secret's cached external value (secret values are write-only and never returned)",
-    description = "Evicts the cached values of the selected secret on every node, at most once per 30 seconds. Secret values are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("secret_id" = String, Path, description = "Secret ID"),
-    ),
-    responses(
-        (status = 200, description = "Success; refreshed is false while the cooldown runs", body = refresh::RefreshResponse, content_type = "application/json"),
-        (status = 403, description = "Forbidden", body = SecretErrorBody, content_type = "application/json"),
-        (status = 404, description = "Resource not found", body = SecretErrorBody, content_type = "application/json"),
-        (status = 409, description = "Conflict", body = SecretErrorBody, content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
-    )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    post,
-    path = "/{org_id}/secrets/{secret_id}/refresh",
-    context_path = "/api",
-    operation_id = "RefreshSecret",
-    tag = "Secrets",
-    summary = "Refresh a secret's cached external value (secret values are write-only and never returned)",
-    description = "Evicts the cached values of the selected secret on every node, at most once per 30 seconds. Secret values are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("secret_id" = String, Path, description = "Secret ID"),
-    ),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
-    )
-))]
-pub async fn refresh(
-    Path(path): Path<(String, String)>,
-    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
-) -> Response {
-    #[cfg(feature = "enterprise")]
-    {
-        let (org_id, secret_id) = path;
-        match caller(&org_id, &user_email.user_id).await {
-            Ok(caller) => json_reply(
-                refresh::refresh(&FgaSecretStoreAuthz, &caller, &org_id, &secret_id).await,
             ),
             Err(refused) => refused,
         }
