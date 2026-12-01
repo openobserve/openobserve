@@ -864,7 +864,8 @@ pub async fn init() -> Result<(), anyhow::Error> {
         tokio::task::spawn(openobserve_core::pipeline::db::watch_id_to_org());
     }
 
-    // Every node type: HTTP handlers check dashboard ownership against it.
+    // Every node but a single-role router, which returned above: it proxies API calls and
+    // runs no handler that checks dashboard ownership.
     db::dashboards::cache()
         .await
         .expect("dashboards cache failed");
