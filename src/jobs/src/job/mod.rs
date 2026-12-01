@@ -892,7 +892,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
         .await
         .expect("dashboards cache failed");
 
-    // Every node type: an org's composites list from memory.
+    // Every node type but a single-role router, which returned above: composites list from memory.
     infra::table::alert_composites::cache::init()
         .await
         .expect("composite alerts cache failed");

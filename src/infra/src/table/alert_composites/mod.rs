@@ -377,14 +377,14 @@ async fn children_for<C: ConnectionTrait>(
 /// Cached first: the event's re-read of the primary must land last, in case a delete raced.
 async fn publish_put(definition: &alert_composites::Model) {
     let (org, id) = (&definition.org, &definition.id);
-    cache::upsert(CompositeSummary::from(definition)).await;
+    cache::upsert(CompositeSummary::from(definition));
     if let Err(e) = crate::coordinator::alert_composites::emit_put_event(org, id).await {
         log::error!("[COMPOSITE_ALERT] put event failed for {org}/{id}: {e}");
     }
 }
 
 async fn publish_delete(org: &str, id: &str) {
-    cache::remove(org, id).await;
+    cache::remove(org, id);
     if let Err(e) = crate::coordinator::alert_composites::emit_delete_event(org, id).await {
         log::error!("[COMPOSITE_ALERT] delete event failed for {org}/{id}: {e}");
     }
@@ -907,7 +907,7 @@ mod tests {
         let created = create_with_children(&db, definition(&org, "c1", None), vec![])
             .await
             .unwrap();
-        assert_eq!(cache::list(&org).await, [summary(&org, "c1", false)]);
+        assert_eq!(cache::list(&org), [summary(&org, "c1", false)]);
 
         let mut renamed = definition(&org, "c1", Some(serde_json::json!({"siem": "true"})));
         renamed.name = Set("Renamed".to_string());
@@ -922,7 +922,7 @@ mod tests {
             enabled: false,
             ..summary(&org, "c1", true)
         };
-        assert_eq!(cache::list(&org).await, [expected]);
+        assert_eq!(cache::list(&org), [expected]);
 
         let mut replica = created;
         replica.definition.updated_at = Some(9);
@@ -930,10 +930,10 @@ mod tests {
         apply_replicated(&db, ReplicatedKind::Update, replica)
             .await
             .unwrap();
-        assert_eq!(cache::list(&org).await[0].name, "Replicated");
+        assert_eq!(cache::list(&org)[0].name, "Replicated");
 
         delete_by_id(&db, &org, "c1").await.unwrap();
-        assert!(cache::list(&org).await.is_empty());
+        assert!(cache::list(&org).is_empty());
     }
 
     #[tokio::test]
@@ -956,7 +956,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(write, ReplicaWrite::Skip);
-        assert!(cache::list(&org).await.is_empty());
+        assert!(cache::list(&org).is_empty());
     }
 
     #[tokio::test]
@@ -968,11 +968,11 @@ mod tests {
                 .await
                 .unwrap();
         }
-        assert_eq!(cache::list(&org).await.len(), 2);
+        assert_eq!(cache::list(&org).len(), 2);
         // Its events go out before the delete; without a coordinator it stops before deleting.
         let committed = delete_by_org(&db, &org).await.is_ok();
         let left = list_by_org(&db, &org).await.unwrap().len();
         assert_eq!(left, if committed { 0 } else { 2 });
-        assert_eq!(cache::list(&org).await.len(), left);
+        assert_eq!(cache::list(&org).len(), left);
     }
 }

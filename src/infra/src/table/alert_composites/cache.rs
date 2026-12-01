@@ -13,12 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, LazyLock},
-};
+use std::sync::{Arc, LazyLock};
 
-use tokio::sync::{RwLock, mpsc};
+use dashmap::DashMap;
+use hashbrown::HashMap;
+use tokio::sync::mpsc;
 
 use super::CompositeSummary;
 use crate::{
@@ -28,24 +27,22 @@ use crate::{
 };
 
 /// Every composite of every org, so an org's composites list without a database read.
-static CACHE: LazyLock<RwLock<CompositeCache>> = LazyLock::new(Default::default);
+static ALERT_COMPOSITES: LazyLock<CompositeCache> = LazyLock::new(Default::default);
 
-/// Composites by org, then by id.
+/// Composites by org, then by id. Sharded by org, so orgs do not share one lock.
 #[derive(Debug, Default)]
 struct CompositeCache {
-    orgs: HashMap<String, HashMap<String, CompositeSummary>>,
+    orgs: DashMap<String, HashMap<String, CompositeSummary>>,
 }
 
 impl CompositeCache {
-    fn new(composites: Vec<CompositeSummary>) -> Self {
-        let mut cache = Self::default();
+    fn load(&self, composites: Vec<CompositeSummary>) {
         for composite in composites {
-            cache.upsert(composite);
+            self.upsert(composite);
         }
-        cache
     }
 
-    fn upsert(&mut self, composite: CompositeSummary) {
+    fn upsert(&self, composite: CompositeSummary) {
         self.orgs
             .entry(composite.org.clone())
             .or_default()
@@ -53,19 +50,16 @@ impl CompositeCache {
     }
 
     /// Drops an org left with no composites, so a deleted org holds no memory.
-    fn remove(&mut self, org: &str, id: &str) {
-        let Some(composites) = self.orgs.get_mut(org) else {
-            return;
-        };
-        composites.remove(id);
-        if composites.is_empty() {
-            self.orgs.remove(org);
-        }
+    fn remove(&self, org: &str, id: &str) {
+        self.orgs.remove_if_mut(org, |_, composites| {
+            composites.remove(id);
+            composites.is_empty()
+        });
     }
 
     /// Applies what a put event's read of the primary found.
     fn apply_put(
-        &mut self,
+        &self,
         org: &str,
         id: &str,
         read: Result<Option<CompositeSummary>, errors::Error>,
@@ -95,24 +89,25 @@ pub async fn init() -> Result<(), anyhow::Error> {
         .await?;
     let composites = super::list_summaries_primary().await?;
     log::info!("[COMPOSITE_ALERT] cached {} composites", composites.len());
-    *CACHE.write().await = CompositeCache::new(composites);
+    // In place: a write after the subscription has its event in `events`, applied after this.
+    ALERT_COMPOSITES.load(composites);
     tokio::task::spawn(watch(events));
     Ok(())
 }
 
 /// Every composite of `org`, in no particular order, from memory.
-pub async fn list(org: &str) -> Vec<CompositeSummary> {
-    CACHE.read().await.list(org)
+pub fn list(org: &str) -> Vec<CompositeSummary> {
+    ALERT_COMPOSITES.list(org)
 }
 
 /// Records a composite this node just committed, before its own event comes back.
-pub(super) async fn upsert(composite: CompositeSummary) {
-    CACHE.write().await.upsert(composite);
+pub(super) fn upsert(composite: CompositeSummary) {
+    ALERT_COMPOSITES.upsert(composite);
 }
 
 /// Forgets a composite this node just deleted, before its own event comes back.
-pub(super) async fn remove(org: &str, id: &str) {
-    CACHE.write().await.remove(org, id);
+pub(super) fn remove(org: &str, id: &str) {
+    ALERT_COMPOSITES.remove(org, id);
 }
 
 async fn watch(mut events: Arc<mpsc::Receiver<Event>>) {
@@ -136,12 +131,12 @@ async fn apply_event(event: Event) {
         return;
     };
     if matches!(event, Event::Delete(_)) {
-        CACHE.write().await.remove(org, id);
+        ALERT_COMPOSITES.remove(org, id);
         return;
     }
     // A put can arrive after the delete that followed it, so the primary decides.
     let read = super::get_summary_primary(org, id).await;
-    CACHE.write().await.apply_put(org, id, read);
+    ALERT_COMPOSITES.apply_put(org, id, read);
 }
 
 #[cfg(test)]
@@ -159,6 +154,12 @@ mod tests {
         }
     }
 
+    fn cache_of(composites: Vec<CompositeSummary>) -> CompositeCache {
+        let cache = CompositeCache::default();
+        cache.load(composites);
+        cache
+    }
+
     fn sorted(mut composites: Vec<CompositeSummary>) -> Vec<CompositeSummary> {
         composites.sort_by(|a, b| a.id.cmp(&b.id));
         composites
@@ -166,7 +167,7 @@ mod tests {
 
     #[test]
     fn list_answers_one_org_only() {
-        let cache = CompositeCache::new(vec![
+        let cache = cache_of(vec![
             composite("a", "c1"),
             composite("a", "c2"),
             composite("b", "c3"),
@@ -181,7 +182,7 @@ mod tests {
 
     #[test]
     fn upsert_replaces_the_cached_fields() {
-        let mut cache = CompositeCache::new(vec![composite("a", "c1")]);
+        let cache = cache_of(vec![composite("a", "c1")]);
         let changed = CompositeSummary {
             folder_id: "moved".to_string(),
             name: "Renamed".to_string(),
@@ -195,7 +196,7 @@ mod tests {
 
     #[test]
     fn remove_drops_the_composite_and_an_emptied_org() {
-        let mut cache = CompositeCache::new(vec![
+        let cache = cache_of(vec![
             composite("a", "c1"),
             composite("b", "c2"),
             composite("b", "c3"),
@@ -210,7 +211,7 @@ mod tests {
 
     #[test]
     fn a_put_event_applies_the_primary_row_its_absence_or_keeps_on_a_failed_read() {
-        let mut cache = CompositeCache::new(vec![composite("a", "c1"), composite("a", "c2")]);
+        let cache = cache_of(vec![composite("a", "c1"), composite("a", "c2")]);
         let disabled = CompositeSummary {
             enabled: false,
             ..composite("a", "c1")
