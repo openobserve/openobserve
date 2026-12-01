@@ -465,7 +465,7 @@ async fn s41_cause_review_and_refresh_job_commit_or_roll_back_together() {
         let db = get_orm_client_rw().await;
         let fixture = Fixture::new(db).await;
         let RunKey { org, incident, .. } = fixture.key();
-        let key = HousekeepingKind::Similarity.key(incident);
+        let key = HousekeepingKind::Similarity(incident.to_owned()).key();
         let module = TriggerModule::IncidentHousekeeping;
         let cause = CauseRequest {
             cause_class: CapacityOrLoad,

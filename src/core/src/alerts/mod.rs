@@ -49,6 +49,7 @@ pub mod alert;
 pub mod alert_calibration;
 pub mod auto_investigate_decisions;
 pub mod backfill;
+pub mod brief_types;
 pub mod change_events;
 pub mod composite;
 pub mod composite_graph_lock;

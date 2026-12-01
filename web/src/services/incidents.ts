@@ -161,6 +161,7 @@ export interface IncidentBrief {
   };
   declared_no_alert?: boolean;
   related_active?: string[];
+  similar?: SimilarIncident[];
   owner?: { lead?: string; comms?: string };
   responders?: {
     responder?: string;
@@ -171,6 +172,37 @@ export interface IncidentBrief {
   }[];
 }
 
+export interface SimilarIncident {
+  incident_id: string;
+  title: string;
+  kind: "similar" | "recurrence";
+  score: number;
+  reasons: string[];
+  status: Incident["status"];
+  first_alert_at: number;
+  resolved_at?: number;
+  cause_class?: ResolutionCause;
+  cause_text?: string;
+  past_fix?: {
+    summary: string;
+    kind: string;
+    option_key?: string;
+    verified: boolean;
+    at: number;
+  };
+}
+
+export interface IncidentMergeRecord {
+  firing_keys: [alertId: string, firedAt: number][];
+  inserted_rows: [incidentId: string, alertId: string, firedAt: number][];
+  source_owner_team_id?: string | null;
+  source_severity?: Incident["severity"] | null;
+  source_oncall_response_ids?: string[];
+  fix: "moved" | "cancelled" | "none";
+  at: number;
+  actor: string;
+}
+
 export interface IncidentLink {
   id: string;
   org_id: string;
@@ -179,13 +211,78 @@ export interface IncidentLink {
   kind: "similar" | "recurrence" | "duplicate" | "merged_into" | "split_from" | "related";
   score: number | null;
   reasons: string[];
-  merge_record: Record<string, unknown> | null;
+  merge_record: IncidentMergeRecord | null;
   source: "auto" | "human";
   state: "suggested" | "confirmed" | "dismissed" | "undone";
   created_by: string;
   created_at: number;
   updated_at: number;
   deleted_at: number | null;
+}
+
+export interface MergeIncidentRequest {
+  into: string;
+  confirm_cross_team: boolean;
+}
+
+export interface MergeIncidentResponse {
+  into: string;
+  moved_alerts: number;
+}
+
+export interface UnmergeIncidentResponse {
+  restored_id: string;
+}
+
+export interface SplitIncidentRequest {
+  alert_ids: string[];
+  title?: string;
+}
+
+export interface SplitIncidentResponse {
+  new_incident_id: string;
+}
+
+export interface IncidentInsightsParams {
+  start_time: number;
+  end_time: number;
+  team?: string;
+  service?: string;
+}
+
+export interface IncidentInsightTime {
+  severity: Incident["severity"];
+  metric: "detect" | "ack" | "mitigate" | "resolve";
+  n: number;
+  raw?: number[];
+  median?: number;
+  p90?: number;
+  not_verified: number;
+}
+
+interface RecurrenceCounts {
+  days_30: number;
+  days_90: number;
+  days_365: number;
+}
+
+export interface IncidentInsightsResponse {
+  by_severity_week: (Record<Incident["severity"], number> & {
+    week: number;
+    impacting: number;
+    no_impact: number;
+  })[];
+  times: IncidentInsightTime[];
+  recurrence: {
+    top_fingerprints: (RecurrenceCounts & { fingerprint: string })[];
+    top_reviewed_causes: (RecurrenceCounts & { cause_class: ResolutionCause })[];
+    after_completion: { item_id: string; title: string; before: number; after: number }[];
+  };
+  action_items: { team_id: string | null; open: number; overdue: number; done: number }[];
+  reviews_overdue: number;
+  top_blind_spots: { axis: RcaBlindSpotAxis; fix: RcaBlindSpotFix; incidents: number }[];
+  noisiest_alerts: { alert_id: string; name: string; incidents: number }[];
+  computed_at: number;
 }
 
 export type IncidentImpactSource =
@@ -353,6 +450,17 @@ export interface IncidentEventData {
   Acknowledged: { source?: "ui" | "api" | "slack" | "oncall" | "incident" };
   Archived: { user_id: string };
   Restored: { user_id: string };
+  Merged: IncidentMoveEvent;
+  Unmerged: IncidentMoveEvent;
+  SplitFrom: {
+    from_incident_id: string;
+    from_title?: string;
+    alert_id: string;
+    alert_name: string;
+    inferred_by: "person" | "ai" | "alert_history";
+    reason: string;
+    actor?: string;
+  };
   CauseTheoryChanged: {
     run_id: string;
     was: string;
@@ -360,6 +468,13 @@ export interface IncidentEventData {
     part_id: string;
     unconfirmed: boolean;
   };
+}
+
+interface IncidentMoveEvent {
+  source: string;
+  target: string;
+  actor: string;
+  transition_id: string;
 }
 
 export type IncidentEvent<Type extends string = string> = {
@@ -1946,6 +2061,29 @@ const incidents = {
 
   listLinks: (org: string, id: string, signal?: AbortSignal) =>
     http().get<IncidentLink[]>(`/api/v2/${org}/alerts/incidents/${id}/links`, {
+      signal,
+      skipAccessToast: true,
+    }),
+
+  mergeIncident: (org: string, id: string, body: MergeIncidentRequest) =>
+    http().post<MergeIncidentResponse>(`${incidentPath(org, id)}/merge`, body, {
+      skipAccessToast: true,
+    }),
+
+  unmergeIncident: (org: string, id: string, source?: string) =>
+    http().post<UnmergeIncidentResponse>(`${incidentPath(org, id)}/unmerge`, undefined, {
+      params: { source },
+      skipAccessToast: true,
+    }),
+
+  splitIncident: (org: string, id: string, body: SplitIncidentRequest) =>
+    http().post<SplitIncidentResponse>(`${incidentPath(org, id)}/split`, body, {
+      skipAccessToast: true,
+    }),
+
+  getInsights: (org: string, params: IncidentInsightsParams, signal?: AbortSignal) =>
+    http().get<IncidentInsightsResponse>(`/api/v2/${org}/alerts/incidents/insights`, {
+      params,
       signal,
       skipAccessToast: true,
     }),

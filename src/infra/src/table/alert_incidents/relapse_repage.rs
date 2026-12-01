@@ -20,10 +20,12 @@ use sea_orm::{
     ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
     sea_query::{LockType, Query},
 };
+use serde::{Deserialize, Serialize};
 
 use super::{get_locked, incident_recovery_checks};
 use crate::table::{
     entity::{alert_acks, alert_incident_alerts, alert_incidents::Model, oncall_responses::Column},
+    incident_events::{self, ReopenEffect},
     oncall_responses,
 };
 
@@ -35,6 +37,7 @@ tokio::task_local! {
 pub struct RelapseRepageFence {
     pub org: String,
     pub incident_id: String,
+    pub transition_id: String,
     pub committed_at: i64,
     pub reopen_count: i32,
     pub check_id: String,
@@ -56,6 +59,7 @@ impl RelapseRepageFence {
             || !matches!(row.status.as_str(), "open" | "acknowledged")
             || row.merged_into_id.is_some()
             || row.security_case
+            || row.archived_at.is_some()
         {
             return Err(RepageSkip::OldEpisode);
         }
@@ -94,6 +98,21 @@ impl RelapseRepageFence {
             return Err(RepageSkip::NewerAck);
         }
         Ok(pages)
+    }
+
+    pub(crate) async fn record_page(
+        &self,
+        txn: &DatabaseTransaction,
+        response_id: Option<String>,
+    ) -> Result<bool, DbErr> {
+        incident_events::claim_reopen_effect_in(
+            txn,
+            &self.org,
+            &self.incident_id,
+            &self.transition_id,
+            ReopenEffect::Repage(response_id),
+        )
+        .await
     }
 
     pub(crate) async fn lock_current(&self, txn: &DatabaseTransaction) -> Result<bool, DbErr> {
@@ -150,10 +169,10 @@ impl RelapseRepageFence {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct RelapseAcknowledgements {
     pages: HashMap<String, PageAcknowledgement>,
-    firings: HashMap<(String, String), FiringAcknowledgement>,
+    firings: HashMap<String, HashMap<String, FiringAcknowledgement>>,
 }
 
 impl RelapseAcknowledgements {
@@ -163,9 +182,7 @@ impl RelapseAcknowledgements {
         group_key: &str,
         firing_started_at: i64,
     ) -> Option<i64> {
-        let ack = self
-            .firings
-            .get(&(alert_id.to_owned(), group_key.to_owned()))?;
+        let ack = self.firings.get(alert_id)?.get(group_key)?;
         (ack.firing_started_at == firing_started_at).then_some(ack.revision)
     }
 
@@ -176,14 +193,14 @@ impl RelapseAcknowledgements {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize, Serialize)]
 struct PageAcknowledgement {
     holder: Option<String>,
     at: Option<i64>,
     run: i32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize, Serialize)]
 struct FiringAcknowledgement {
     firing_started_at: i64,
     revision: i64,
@@ -218,17 +235,16 @@ pub async fn capture_acks(
             (page.id, ack)
         })
         .collect();
-    let firings = lock_firing_acks(txn, org, incident_id)
-        .await?
-        .into_iter()
-        .map(|row| {
-            let ack = FiringAcknowledgement {
+    let mut firings = HashMap::<String, HashMap<String, FiringAcknowledgement>>::new();
+    for row in lock_firing_acks(txn, org, incident_id).await? {
+        firings.entry(row.alert_id).or_default().insert(
+            row.group_key,
+            FiringAcknowledgement {
                 firing_started_at: row.firing_started_at,
                 revision: row.updated_at,
-            };
-            ((row.alert_id, row.group_key), ack)
-        })
-        .collect();
+            },
+        );
+    }
     Ok(RelapseAcknowledgements { pages, firings })
 }
 

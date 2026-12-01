@@ -18,7 +18,7 @@ use config::{get_config, meta::stream::StreamType};
 use o2_ratelimit::dataresource::default_rules::OpenapiInfo;
 use openobserve_api_ingest::request::{clusters, logs, metrics, rum};
 use openobserve_api_management::request::{
-    gen_ai, keys, kv, rum_analytics, service_accounts, service_identity, service_streams,
+    gen_ai, kv, rum_analytics, service_accounts, service_identity, service_streams,
     service_versions, short_url, status, stream, synthetics,
 };
 use openobserve_api_pipelines::request::{enrichment_table, functions, pipeline, pipelines};
@@ -228,6 +228,10 @@ const MCP_OPT_OUT_CATEGORIES: [&str; 2] = ["authorization", "users"];
         openobserve_api_management::request::alerts::incident_archive::archive,
         openobserve_api_management::request::alerts::incident_archive::restore,
         openobserve_api_management::request::alerts::incident_archive::bulk_archive,
+        openobserve_api_management::request::alerts::incident_insights::get,
+        openobserve_api_management::request::alerts::incident_moves::merge,
+        openobserve_api_management::request::alerts::incident_moves::unmerge,
+        openobserve_api_management::request::alerts::incident_moves::split,
         openobserve_api_management::request::alerts::incident_declare::preview,
         openobserve_api_management::request::alerts::incident_declare::declare,
         openobserve_api_management::request::alerts::incident_declare::pageable_teams,
@@ -257,6 +261,8 @@ const MCP_OPT_OUT_CATEGORIES: [&str; 2] = ["authorization", "users"];
         openobserve_api_management::request::alerts::incident_reviews::redact,
         openobserve_api_management::request::alerts::incident_reviews::export,
         openobserve_api_management::request::alerts::incident_reviews::list,
+        openobserve_api_management::request::alerts::incident_status_update::draft,
+        openobserve_api_management::request::alerts::incident_status_update::send,
         openobserve_api_management::request::alerts::incidents::get_incident,
         openobserve_api_management::request::alerts::incident_brief::get,
         openobserve_api_management::request::alerts::incidents::update_incident,
@@ -353,11 +359,6 @@ const MCP_OPT_OUT_CATEGORIES: [&str; 2] = ["authorization", "users"];
         openobserve_api_management::request::authz::fga::get_group_details,
         openobserve_api_management::request::authz::fga::delete_group,
         openobserve_api_management::request::authz::fga::delete_group_bulk,
-        keys::save,
-        keys::get,
-        keys::list,
-        keys::delete,
-        keys::update,
         openobserve_api_search::search::search_job::submit_job,
         openobserve_api_search::search::search_job::list_status,
         openobserve_api_search::search::search_job::get_status,
@@ -1215,7 +1216,6 @@ const MCP_OPT_OUT_CATEGORIES: [&str; 2] = ["authorization", "users"];
         (name = "Experiments", description = "LLM evaluation experiments (enterprise)"),
         (name = "GenAI Settings", description = "GenAI agent mapping, the agent list and AI data health"),
         (name = "Groups", description = "User group management"),
-        (name = "Keys", description = "Cipher key management (enterprise)"),
         (name = "LLM", description = "LLM model pricing definitions"),
         (name = "License", description = "License management (enterprise)"),
         (name = "MCP", description = "Model Context Protocol server"),
@@ -1507,7 +1507,6 @@ pub struct ApiDoc;
     openobserve_api_management::request::experiments::finalize_experiment,
     openobserve_api_management::request::experiments::list_experiment_slots,
     openobserve_api_management::request::experiments::submit_experiment_records,
-    openobserve_api_management::request::keys::delete_bulk,
     openobserve_api_management::request::license::get_license_info,
     openobserve_api_management::request::license::refresh_license_limits,
     openobserve_api_management::request::license::rotate_license_key,

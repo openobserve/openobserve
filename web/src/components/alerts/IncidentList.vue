@@ -51,6 +51,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OTabs
           :model-value="pageTab"
           :aria-label="t('alerts.incidents.review.list.tabs')"
+          dense
+          data-test="incident-list-page-tabs"
           @update:model-value="selectPageTab"
         >
           <OTab
@@ -75,6 +77,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             aria-controls="incident-action-items-panel"
             data-test="incident-action-items-tab"
           />
+          <OTab
+            v-if="insightsAvailable"
+            id="incident-insights-tab"
+            name="insights"
+            :label="t('alerts.incidents.insights.tab')"
+            aria-controls="incident-insights-panel"
+          />
         </OTabs>
       </template>
       <ReviewsTab
@@ -87,6 +96,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :key="`action-items-${orgIdForList}`"
         v-model:add-open="addActionItemOpen"
         :org="orgIdForList"
+      />
+      <InsightsTab
+        v-else-if="pageTab === 'insights'"
+        id="incident-insights-panel"
+        :key="`insights-${orgIdForList}`"
+        role="tabpanel"
+        aria-labelledby="incident-insights-tab"
+        :org="orgIdForList"
+        :timezone="timezone"
       />
       <IncidentDayOne
         v-else-if="showDayOne"
@@ -538,6 +556,7 @@ import {
 import IncidentAiAnalysisCell from "@/components/alerts/IncidentAiAnalysisCell.vue";
 import IncidentDayOne from "@/components/incidents/IncidentDayOne.vue";
 import IncidentDayOneActions from "@/components/incidents/IncidentDayOneActions.vue";
+import { useIncidentInsightsAvailability } from "@/components/incidents/lists/incidentInsights";
 import { isLiveRca } from "@/utils/incidents/rcaCell";
 import { useListViewState } from "@/composables/useListViewState";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
@@ -617,6 +636,9 @@ const ActionItemsTab = defineAsyncComponent(
 const ReviewsTab = defineAsyncComponent(
   () => import("@/components/incidents/lists/ReviewsTab.vue"),
 );
+const InsightsTab = defineAsyncComponent(
+  () => import("@/components/incidents/lists/InsightsTab.vue"),
+);
 
 const DeclareIncidentAction = defineAsyncComponent(
   () => import("@/components/incidents/declare/DeclareIncidentAction.vue"),
@@ -628,6 +650,7 @@ export default defineComponent({
     IncidentMutedTag,
     IncidentDayOne,
     IncidentDayOneActions,
+    InsightsTab,
     OPageLayout,
     OTab,
     OTabs,
@@ -660,7 +683,7 @@ export default defineComponent({
     const { canDeclare } = useIncidentDeclare();
     const { confirm } = useConfirmDialog();
 
-    const qTableRef: any = ref(null);
+    const qTableRef = ref<{ refreshGrouping?: () => Promise<unknown> } | null>(null);
     const orgIdForList = useOrgId();
     const v2 = computed(() => store.state.zoConfig?.incidents_v2_enabled === true);
     const reviewPresence = useQuery(() => ({
@@ -675,10 +698,15 @@ export default defineComponent({
     const hasActionItems = computed(
       () => v2.value && !!actionItemPresence.data.value?.items.length,
     );
-    const hasPageTabs = computed(() => hasReviews.value || hasActionItems.value);
+    const insightsAvailable = useIncidentInsightsAvailability(orgIdForList, v2);
+    const timezone = computed<string | undefined>(() => store.state.timezone);
+    const hasPageTabs = computed(
+      () => hasReviews.value || hasActionItems.value || insightsAvailable.value,
+    );
     const pageTab = computed(() => {
       if (route.query.incidentTab === "reviews" && hasReviews.value) return "reviews";
       if (route.query.incidentTab === "action-items" && hasActionItems.value) return "action-items";
+      if (route.query.incidentTab === "insights" && insightsAvailable.value) return "insights";
       return "incidents";
     });
     const addActionItemOpen = ref(false);
@@ -686,12 +714,23 @@ export default defineComponent({
       addActionItemOpen.value = false;
     });
     function selectPageTab(tab: unknown) {
-      if (tab !== "incidents" && tab !== "reviews" && tab !== "action-items") return;
+      if (tab !== "incidents" && tab !== "reviews" && tab !== "action-items" && tab !== "insights")
+        return;
       const query = { ...route.query };
       if (tab === "incidents") delete query.incidentTab;
       else query.incidentTab = tab;
       void router.push({ query });
     }
+    watch(
+      [orgIdForList, insightsAvailable],
+      ([org, available], [previousOrg, previouslyAvailable]) => {
+        if (org !== previousOrg || available || !previouslyAvailable) return;
+        if (route.name !== "incidentList" || route.query.incidentTab !== "insights") return;
+        const query = { ...route.query };
+        delete query.incidentTab;
+        void router.replace({ query });
+      },
+    );
     const tableComponent = computed(() => (v2.value ? IncidentListV2 : OTable));
     const refreshSlot = computed(() => (v2.value ? "toolbar-before-columns" : "toolbar-trailing"));
     const myTeams = useQuery(() => ({
@@ -1621,6 +1660,7 @@ export default defineComponent({
       const [page] = await Promise.all([
         incidentsList.refetch(),
         v2.value ? reviewPresence.refetch() : undefined,
+        qTableRef.value?.refreshGrouping?.(),
       ]);
       if (page.isError) return;
       toast({
@@ -1643,10 +1683,12 @@ export default defineComponent({
       v2,
       hasReviews,
       hasActionItems,
+      insightsAvailable,
       hasPageTabs,
       pageTab,
       addActionItemOpen,
       selectPageTab,
+      timezone,
       tableComponent,
       refreshSlot,
       v2TableProps,

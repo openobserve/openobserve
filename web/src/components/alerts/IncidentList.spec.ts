@@ -25,6 +25,8 @@ vi.mock("@/services/incidents", async (importOriginal) => {
       listPage: vi.fn(),
       listReviews: vi.fn(),
       listActionItems: vi.fn(),
+      listLinks: vi.fn(),
+      getInsights: vi.fn(),
       updateStatus: vi.fn(),
       acknowledge: vi.fn(),
       unacknowledge: vi.fn(),
@@ -166,6 +168,10 @@ function createWrapper(listRouter = router, exposeArchiveControls = false) {
       plugins: [i18n, store, listRouter],
       stubs: {
         OTable: OTableStub,
+        IncidentStormReview: {
+          template: "<div />",
+          methods: { refresh: () => Promise.resolve([]) },
+        },
         NoData: { template: '<div data-test="no-data-stub" />' },
         OEmptyState: { template: '<div data-test="no-data-stub" />' },
         OButton: {
@@ -1554,6 +1560,19 @@ describe("Incidents v2 list", () => {
     vi.mocked(incidentsService.listActionItems).mockResolvedValue(
       axiosReply({ items: [], next_cursor: null }),
     );
+    vi.mocked(incidentsService.listLinks).mockResolvedValue(axiosReply([]));
+    vi.mocked(incidentsService.getInsights).mockResolvedValue(
+      axiosReply({
+        by_severity_week: [],
+        times: [],
+        recurrence: { top_fingerprints: [], top_reviewed_causes: [], after_completion: [] },
+        action_items: [],
+        reviews_overdue: 0,
+        top_blind_spots: [],
+        noisiest_alerts: [],
+        computed_at: 0,
+      }),
+    );
     vi.mocked(incidentsService.listPage).mockResolvedValue(
       axiosReply({
         incidents: [
@@ -1808,6 +1827,63 @@ describe("Incidents v2 list", () => {
       status,
     });
   }
+
+  it("opens bulk Merge for active incidents and clears their selection after success", async () => {
+    const list = await mountList("all");
+    await checkbox(list, "unowned").trigger("click");
+    expect(list.find('[data-test="incident-list-bulk-merge"]').exists()).toBe(false);
+    await checkbox(list, "owned").trigger("click");
+    await list.get('[data-test="incident-list-bulk-merge"]').trigger("click");
+    const dialog = list.getComponent({ name: "MergeDialog" });
+    expect(dialog.props("incidents").map(({ id }: Incident) => id)).toEqual(["unowned", "owned"]);
+    dialog.vm.$emit("merged", "unowned");
+    await flushPromises();
+    expect(list.find('[data-test="incident-list-bulk-bar"]').exists()).toBe(false);
+  });
+
+  it("nests a merged source directly under its target when both are on the page", async () => {
+    const target = createIncident({ id: "unowned", number: 24 });
+    const source = createIncident({ id: "merged", status: "resolved", phase: "merged_away" });
+    const unrelated = createIncident({ id: "unrelated" });
+    vi.mocked(incidentsService.listPage).mockResolvedValue(
+      axiosReply({ incidents: [source, unrelated, target], total: 3 }),
+    );
+    vi.mocked(incidentsService.listLinks).mockResolvedValue(
+      axiosReply([
+        {
+          id: "merged-link",
+          org_id: "default",
+          incident_id: source.id,
+          related_incident_id: target.id,
+          kind: "merged_into",
+          score: null,
+          reasons: [],
+          merge_record: {
+            firing_keys: [["alert", source.updated_at]],
+            inserted_rows: [[target.id, "alert", source.updated_at]],
+            fix: "cancelled",
+            at: source.updated_at,
+            actor: "marcus@example.com",
+          },
+          source: "human",
+          state: "confirmed",
+          created_by: "marcus@example.com",
+          created_at: source.updated_at,
+          updated_at: source.updated_at,
+          deleted_at: null,
+        },
+      ]),
+    );
+    const list = await mountList("all");
+
+    await vi.waitFor(() => {
+      expect(list.findAll('[data-test^="row-"]').map((row) => row.attributes("data-test"))).toEqual(
+        ["row-unrelated", "row-unowned", "row-merged"],
+      );
+      expect(list.get('[data-test="incident-list-merged-child"]').text()).toContain("INC-24");
+      expect(list.get('[data-test="incident-list-unmerge"]').text()).toBe("Unmerge");
+    });
+  });
 
   describe("archive", () => {
     const open = createIncident({ id: "unowned", number: 24, title: "Open incident" });

@@ -285,6 +285,7 @@ mod tests {
             alert_id: "moved".to_string(),
             alert_name: "moved".to_string(),
             inferred_by: InferredBy::Ai,
+            actor: None,
             reason: "Different service.".to_string(),
         };
         let settled = LATER + 1;

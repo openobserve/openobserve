@@ -588,6 +588,7 @@ impl MemberVerdict {
 pub enum InferredBy {
     Ai,
     AlertHistory,
+    Person,
     ServiceGraph,
     Workload,
 }
@@ -597,6 +598,7 @@ impl InferredBy {
         match self {
             Self::Ai => "ai",
             Self::AlertHistory => "alert_history",
+            Self::Person => "person",
             Self::ServiceGraph => "service_graph",
             Self::Workload => "workload",
         }
@@ -606,6 +608,7 @@ impl InferredBy {
         match s {
             "ai" => Some(Self::Ai),
             "alert_history" => Some(Self::AlertHistory),
+            "person" => Some(Self::Person),
             "service_graph" => Some(Self::ServiceGraph),
             "workload" => Some(Self::Workload),
             _ => None,
@@ -620,6 +623,8 @@ pub struct SplitNote {
     pub alert_name: String,
     pub inferred_by: InferredBy,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<String>,
 }
 
 /// A composite alert's light summary, for the incident's live-definition list.
@@ -1111,6 +1116,55 @@ impl RecoveryFailureReason {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StakeholderAudience {
+    Team,
+    Leadership,
+}
+
+impl StakeholderAudience {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Team => "team",
+            Self::Leadership => "leadership",
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StakeholderDraftRequest {
+    pub audience: StakeholderAudience,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StakeholderSendRequest {
+    pub audience: StakeholderAudience,
+    #[schema(max_length = 4000)]
+    pub text: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct StakeholderDraft {
+    pub text: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct StakeholderSent {
+    pub sent_at: i64,
+    pub destination_id: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct StakeholderUpdateTiming {
+    pub last_sent_at: Option<i64>,
+    pub last_audience: Option<StakeholderAudience>,
+    pub interval_min: u32,
+    pub next_due_at: Option<i64>,
+}
+
 /// A single event in an incident's lifecycle timeline
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct IncidentEvent {
@@ -1364,6 +1418,22 @@ pub enum IncidentEventType {
         alert_name: String,
         inferred_by: InferredBy,
         reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        actor: Option<String>,
+    },
+
+    Merged {
+        source: String,
+        target: String,
+        actor: String,
+        transition_id: String,
+    },
+
+    Unmerged {
+        source: String,
+        target: String,
+        actor: String,
+        transition_id: String,
     },
 
     Declared {
@@ -1442,6 +1512,12 @@ pub enum IncidentEventType {
     TeamPaged {
         team_id: String,
         actor: String,
+        transition_id: String,
+    },
+    StakeholderUpdateSent {
+        audience: StakeholderAudience,
+        actor: String,
+        destination_id: String,
         transition_id: String,
     },
     CauseReviewed {
@@ -1539,6 +1615,8 @@ impl IncidentEventType {
         "CauseTheoryChanged",
         "AnalysisSkipped",
         "SplitFrom",
+        "Merged",
+        "Unmerged",
         "Declared",
         "ContextAttached",
         "FixApplied",
@@ -1551,6 +1629,7 @@ impl IncidentEventType {
         "RecoveryRelapsed",
         "RecoveryFailed",
         "TeamPaged",
+        "StakeholderUpdateSent",
         "CauseReviewed",
         "FeedbackGiven",
         "ResolutionRecorded",
@@ -1638,6 +1717,7 @@ impl IncidentEvent {
             alert_name: split.alert_name.clone(),
             inferred_by: split.inferred_by,
             reason: split.reason.clone(),
+            actor: split.actor.clone(),
         })
     }
 
@@ -2636,6 +2716,12 @@ mod tests {
                 actor: "actor".into(),
                 transition_id: "transition".into(),
             },
+            IncidentEventType::StakeholderUpdateSent {
+                audience: StakeholderAudience::Team,
+                actor: "actor".into(),
+                destination_id: "destination".into(),
+                transition_id: "transition".into(),
+            },
             IncidentEventType::CauseReviewed {
                 cause_class: ResolutionCause::GenuineDefect,
                 cause_text: "cause".into(),
@@ -2701,6 +2787,19 @@ mod tests {
                 alert_name: "n".into(),
                 inferred_by: InferredBy::Ai,
                 reason: "r".into(),
+                actor: None,
+            },
+            IncidentEventType::Merged {
+                source: "source".into(),
+                target: "target".into(),
+                actor: "actor".into(),
+                transition_id: "transition".into(),
+            },
+            IncidentEventType::Unmerged {
+                source: "source".into(),
+                target: "target".into(),
+                actor: "actor".into(),
+                transition_id: "transition".into(),
             },
         ];
 

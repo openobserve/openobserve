@@ -1138,12 +1138,7 @@ async fn handle_incident_housekeeping_trigger(
 async fn handle_incident_housekeeping_trigger(
     trigger: &db::scheduler::Trigger,
 ) -> anyhow::Result<()> {
-    infra::scheduler::delete(
-        &trigger.org,
-        db::scheduler::TriggerModule::IncidentHousekeeping,
-        &trigger.module_key,
-    )
-    .await?;
+    infra::scheduler::delete(&trigger.org, trigger.module.clone(), &trigger.module_key).await?;
     Ok(())
 }
 

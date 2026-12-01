@@ -22,11 +22,16 @@ pub mod action_items;
 mod archive_tests;
 mod auto_resolve;
 #[cfg(feature = "enterprise")]
+pub mod brief_impact;
+#[cfg(feature = "enterprise")]
 pub mod declare;
 mod duplicates;
 pub mod feedback;
 mod first_open;
+#[cfg(feature = "enterprise")]
 pub(crate) mod housekeeping;
+#[cfg(feature = "enterprise")]
+pub mod insights;
 pub mod mitigations;
 #[cfg(feature = "enterprise")]
 pub mod page_team;
@@ -35,6 +40,8 @@ pub mod recovery;
 #[cfg(feature = "enterprise")]
 mod relapse_repage;
 pub mod reviews;
+#[cfg(feature = "enterprise")]
+pub mod status_update;
 mod v2_fields;
 
 use std::{
@@ -4070,7 +4077,10 @@ async fn recover_alert_firing(
     };
     let (org_id, alert_id, id) = (&event.org_id, &event.alert_id, incident_id);
     let at = event.recovered_at;
-    resolve_firing(org_id, id, alert_id, at, muted, None, turns).await?;
+    if let Some(target) = infra::table::alert_incidents::record_incident_recovery(event).await? {
+        return follow_moved_episode(event, &[], Some(&target), muted, turns).await;
+    }
+    finish_firing_resolution(org_id, id, alert_id, at, muted, None, turns).await?;
     // One primary read gives the named incident's marker: a replica may not hold a new case yet.
     let held = infra::table::alert_incidents::open_incidents_firing(org_id, alert_id, id, at);
     let held = held.await?;
@@ -4080,7 +4090,7 @@ async fn recover_alert_firing(
     // Only a switch between SIEM and ops while firing leaves firings the episode no longer names;
     // an alert that kept its kind keeps its other incidents, and a newer episode stays open.
     if held.iter().all(|(_, held_case)| held_case == case) {
-        return follow_moved_episode(event, &held, muted, turns).await;
+        return follow_moved_episode(event, &held, None, muted, turns).await;
     }
     for (left_id, _) in held.iter().filter(|(held_id, _)| held_id != id) {
         resolve_firing(org_id, left_id, alert_id, at, muted, Some(at), turns).await?;
@@ -4088,25 +4098,26 @@ async fn recover_alert_firing(
     Ok(())
 }
 
-/// A move out takes a firing alert to a new incident; a recovery taken before that names the old
-/// one, and the new one's SplitFrom event, written in the move's transaction, names it back.
+/// A recovery captured before a move still names the incident that lost the firings.
 async fn follow_moved_episode(
     event: &config::meta::alerts::recovery::RecoveryEvent,
     held: &[(String, bool)],
+    merge_target: Option<&str>,
     muted: bool,
     turns: &dyn IncidentTurns,
 ) -> Result<(), anyhow::Error> {
     let Some(named) = event.incident_id.as_deref() else {
         return Ok(());
     };
-    if held.len() < 2 {
-        return Ok(());
-    }
     // The recovery is emitted once and its firings left `named`, so only this retry can finish it.
     let attempts = infra::scheduler::get_scheduler_max_retries().max(1);
     let mut attempt = 1;
     loop {
-        match follow_moved_once(event, named, held, muted, turns).await {
+        let result = match merge_target {
+            Some(target) => finish_moved_recovery(event, target, muted, turns).await,
+            None => follow_moved_once(event, named, held, muted, turns).await,
+        };
+        match result {
             Err(e) if attempt < attempts => {
                 log::warn!(
                     "[incidents] following the moved firings of {}/{} failed, attempt {attempt}/{attempts}: {e:#}",
@@ -4130,10 +4141,15 @@ async fn follow_moved_once(
     turns: &dyn IncidentTurns,
 ) -> Result<(), anyhow::Error> {
     let (org_id, alert_id, at) = (&event.org_id, &event.alert_id, event.recovered_at);
-    if infra::table::alert_incidents::has_member(named, alert_id).await? {
-        return Ok(());
-    }
+    let remains = infra::table::alert_incidents::has_member(named, alert_id).await?;
     for (moved, _) in held.iter().filter(|(id, _)| id != named) {
+        if infra::table::alert_incidents::recover_unmerged_firings(event, moved).await? {
+            finish_moved_recovery(event, moved, muted, turns).await?;
+            continue;
+        }
+        if remains {
+            continue;
+        }
         // The primary: the SplitFrom event commits with the move, which `has_member` read there.
         let events = infra::table::incident_events::get_rw(org_id, moved).await?;
         let split_from_named = events.iter().any(|e| {
@@ -4154,6 +4170,28 @@ async fn follow_moved_once(
     Ok(())
 }
 
+async fn finish_moved_recovery(
+    event: &config::meta::alerts::recovery::RecoveryEvent,
+    incident: &str,
+    muted: bool,
+    turns: &dyn IncidentTurns,
+) -> anyhow::Result<()> {
+    let at = event.recovered_at;
+    let done = finish_firing_resolution(
+        &event.org_id,
+        incident,
+        &event.alert_id,
+        at,
+        muted,
+        Some(at),
+        turns,
+    )
+    .await?;
+    let (_, repairs) = done.outcome();
+    finished(false, repairs.as_ref())?;
+    Ok(())
+}
+
 /// [resolve_alert_firing]'s rules for any firing; a finding's `onset` keeps its later firings open.
 async fn resolve_firing(
     org_id: &str,
@@ -4165,8 +4203,34 @@ async fn resolve_firing(
     turns: &dyn IncidentTurns,
 ) -> Result<FiringResolve, anyhow::Error> {
     // A retried recovery must not close a firing that started after the onset it is about.
-    let (id, at) = (incident_id, recovered_at);
-    infra::table::alert_incidents::resolve_firings_fired_by(id, alert_id, onset, at).await?;
+    infra::table::alert_incidents::resolve_firings_fired_by(
+        incident_id,
+        alert_id,
+        onset,
+        recovered_at,
+    )
+    .await?;
+    finish_firing_resolution(
+        org_id,
+        incident_id,
+        alert_id,
+        recovered_at,
+        muted,
+        onset,
+        turns,
+    )
+    .await
+}
+
+async fn finish_firing_resolution(
+    org_id: &str,
+    incident_id: &str,
+    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))] alert_id: &str,
+    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))] recovered_at: i64,
+    muted: bool,
+    onset: Option<i64>,
+    turns: &dyn IncidentTurns,
+) -> Result<FiringResolve, anyhow::Error> {
     let mut done = FiringResolve::default();
 
     // Published even when no row here changed: the receiver's replica may still be behind.
@@ -7747,7 +7811,8 @@ async fn finish_status_change(
     // A step in flight when the turn's lease is lost still writes only inside this episode.
     let episode = infra::table::alert_incidents::Episode::of(&updated);
     let mut repairs = Repairs::default();
-    if status == "resolved" {
+    // A merged source's page must stay live until the move notice is delivered.
+    if status == "resolved" && updated.merged_into_id.is_none() {
         repairs = resolve_follow_ups(
             org_id,
             incident_id,
@@ -8061,10 +8126,15 @@ pub async fn update_assignee(
     assigned_to: Option<&str>,
     user_id: &str,
 ) -> Result<Incident, anyhow::Error> {
-    let edited =
-        infra::table::alert_incidents::assign_lead(org_id, incident_id, assigned_to, user_id)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("Incident not found"))?;
+    use infra::table::alert_incidents::{assign_lead, assign_lead_for_notify};
+
+    let queue_notice = common::meta::incidents_v2::incidents_v2_enabled();
+    let edited = if queue_notice {
+        assign_lead_for_notify(org_id, incident_id, assigned_to, user_id).await?
+    } else {
+        assign_lead(org_id, incident_id, assigned_to, user_id).await?
+    }
+    .ok_or_else(|| anyhow::anyhow!("Incident not found"))?;
     let Some(event) = edited.event else {
         return model_to_incident(edited.row).await;
     };
@@ -8084,8 +8154,13 @@ pub async fn update_assignee(
             "[Incidents] Failed to dispatch assignment event: org_id: {org_id}, error: {e}"
         );
     }
-    // F10: unconditional, muted the way a severity change is (D48).
-    v2_fields::notify_assignment(before, &edited.row, user_id).await;
+    if queue_notice {
+        if let Some(key) = housekeeping::notify::transition_key(&event) {
+            housekeeping::notify::arm_transitions(org_id, incident_id, &[key]).await;
+        }
+    } else {
+        v2_fields::notify_assignment(before, &edited.row, user_id).await;
+    }
     model_to_incident(edited.row).await
 }
 
@@ -11814,6 +11889,7 @@ mod tests {
             alert_id: "moved".to_string(),
             alert_name: "moved".to_string(),
             inferred_by: InferredBy::Ai,
+            actor: None,
             reason: "Different service.".to_string(),
         };
         // (stored levels, oldest first; recovered before the move; recovered during its setup)

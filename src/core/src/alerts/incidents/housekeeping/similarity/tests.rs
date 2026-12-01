@@ -501,9 +501,13 @@ async fn s41_cause_review_and_correction_rearm_inbound_similarity() {
             (ResolutionCause::DependencyFailure, false),
         ] {
             for id in [&source, &target] {
-                scheduler::delete(&org, MODULE, &HousekeepingKind::Similarity.key(id))
-                    .await
-                    .unwrap();
+                scheduler::delete(
+                    &org,
+                    MODULE,
+                    &HousekeepingKind::Similarity(id.to_owned()).key(),
+                )
+                .await
+                .unwrap();
             }
             confirm(&org, &target, actor, cause(class)).await.unwrap();
             for id in [&source, &target] {
@@ -631,7 +635,7 @@ async fn s41_housekeeping_v2_off() {
         .await
         .unwrap();
         enqueue_similarity(&org, &row.id).await;
-        let key = HousekeepingKind::Similarity.key(&row.id);
+        let key = HousekeepingKind::Similarity(row.id.clone()).key();
         assert!(matches!(
             scheduler::get(&org, MODULE, &key).await,
             Err(Error::DbError(DbError::KeyNotExists(_)))
@@ -639,7 +643,7 @@ async fn s41_housekeeping_v2_off() {
         let mut job = claimed_job(&org, key).await;
         job.module_key = "not-a-housekeeping-key".to_owned();
         handle(&job).await.unwrap();
-        let key = HousekeepingKind::Similarity.key(&row.id);
+        let key = HousekeepingKind::Similarity(row.id.clone()).key();
         assert!(matches!(
             scheduler::get(&org, MODULE, &key).await,
             Err(Error::DbError(DbError::KeyNotExists(_)))
@@ -654,7 +658,7 @@ async fn s41_similarity_debounce_keeps_new_work_when_old_claim_finishes() {
         return;
     }
     let org = config::ider::generate();
-    let key = HousekeepingKind::Similarity.key("incident");
+    let key = HousekeepingKind::Similarity("incident".to_owned()).key();
     let mut claim = claimed_job(&org, key.clone()).await;
     let db = get_orm_client_rw().await;
     let mut job = trigger(&org, key.clone());
@@ -710,7 +714,7 @@ async fn s41_similarity_refresh_waits_for_fingerprint_backfill() {
             .await
             .unwrap();
         enqueue_similarity(&org, &source.id).await;
-        let key = HousekeepingKind::Similarity.key(&source.id);
+        let key = HousekeepingKind::Similarity(source.id.clone()).key();
         handle(&claimed_job(&org, key.clone()).await).await.unwrap();
         assert_eq!(
             scheduler::get(&org, MODULE, &key).await.unwrap().status,
@@ -723,7 +727,7 @@ async fn s41_similarity_refresh_waits_for_fingerprint_backfill() {
                 .is_empty()
         );
 
-        let backfill_key = HousekeepingKind::FingerprintBackfill.key(&org);
+        let backfill_key = HousekeepingKind::FingerprintBackfill(org.clone()).key();
         for status in [TriggerStatus::Waiting, TriggerStatus::Completed] {
             let job = claimed_job(&org, backfill_key.clone()).await;
             handle(&job).await.unwrap();
@@ -756,7 +760,7 @@ async fn s41_fingerprint_backfill_completion_survives_trigger_purge() {
     }
     with_incidents_v2(true, async {
         let (org, source, _) = pair().await;
-        let key = HousekeepingKind::FingerprintBackfill.key(&org);
+        let key = HousekeepingKind::FingerprintBackfill(org.clone()).key();
         let db = get_orm_client_rw().await;
         kv_store::set(&org, FINGERPRINT_BACKFILL_COMPLETED_KEY, b"1")
             .await
@@ -800,7 +804,7 @@ async fn scheduler_trigger(org: &str, id: &str) -> anyhow::Result<config::meta::
     Ok(scheduler::get(
         org,
         TriggerModule::IncidentHousekeeping,
-        &HousekeepingKind::Similarity.key(id),
+        &HousekeepingKind::Similarity(id.to_owned()).key(),
     )
     .await?)
 }

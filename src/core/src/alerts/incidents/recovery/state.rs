@@ -40,7 +40,7 @@ use infra::table::{
 use sea_orm::{ActiveModelTrait, DatabaseConnection, DatabaseTransaction, Set, TransactionTrait};
 
 #[cfg(feature = "enterprise")]
-use super::super::relapse_repage::RelapseRepage;
+use super::super::{housekeeping::notify, relapse_repage::RelapseRepage};
 use super::{ApplyMetadata, Check, micros, next_grid, samples, trigger_kind, watched_interval};
 
 const RELAPSE_DEFERRED: &str = "awaiting a live recovery check slot";
@@ -52,6 +52,7 @@ pub(super) struct Effects {
     pub status: Option<StatusEffect>,
     #[cfg(feature = "enterprise")]
     pub repage: Option<RelapseRepage>,
+    notices: Vec<String>,
     close_at_held: bool,
 }
 
@@ -138,38 +139,34 @@ impl<'a> Attempt<'a> {
         })
     }
 
-    async fn append(&self, at: i64, event_type: IncidentEventType) -> anyhow::Result<()> {
-        incident_events::append_in(
-            self.txn,
-            &self.row.org_id,
-            &self.row.id,
-            IncidentEvent {
-                timestamp: at,
-                seq: 0,
-                event_type,
-            },
-        )
-        .await?;
+    async fn append(&mut self, at: i64, event_type: IncidentEventType) -> anyhow::Result<()> {
+        let event = IncidentEvent {
+            timestamp: at,
+            seq: 0,
+            event_type,
+        };
+        if let Some(transition) = notify::transition_key(&event) {
+            self.effects.notices.push(transition);
+        }
+        incident_events::append_in(self.txn, &self.row.org_id, &self.row.id, event).await?;
         Ok(())
     }
 
     async fn failure(
-        &self,
+        &mut self,
         at: i64,
         index: usize,
         reason: RecoveryFailureReason,
     ) -> anyhow::Result<()> {
-        self.append(
-            at,
-            IncidentEventType::RecoveryFailed {
-                transition_id: generate_ulid(now_micros()),
-                check_id: self.checks[index].check.id.clone(),
-                attempt_id: (reason == RecoveryFailureReason::NotRecovering)
-                    .then(|| self.checks[index].check.attempt_id.clone()),
-                reason,
-            },
-        )
-        .await
+        let check = &self.checks[index].check;
+        let event = IncidentEventType::RecoveryFailed {
+            transition_id: generate_ulid(now_micros()),
+            check_id: check.id.clone(),
+            attempt_id: (reason == RecoveryFailureReason::NotRecovering)
+                .then(|| check.attempt_id.clone()),
+            reason,
+        };
+        self.append(at, event).await
     }
 
     fn move_check(&mut self, index: usize, transition: Transition, reason: Option<String>) {
@@ -246,6 +243,7 @@ pub(super) async fn apply_observation(
         _ => Effects::default(),
     };
     txn.commit().await?;
+    notify::arm_transitions(org, &observation.incident_id, &effects.notices).await;
     Ok(effects)
 }
 
@@ -281,6 +279,7 @@ pub(super) async fn tick_clock(
         Effects::default()
     };
     txn.commit().await?;
+    notify::arm_transitions(org, &snapshot.incident_id, &effects.notices).await;
     Ok(effects)
 }
 
@@ -530,7 +529,7 @@ async fn apply_relapse(
             &attempt.row.id,
         )
         .await?;
-        attempt.effects.repage = Some(RelapseRepage {
+        let effect = RelapseRepage {
             transition_id: transition_id.clone(),
             committed_at: now_micros(),
             reopen_count: attempt.row.reopen_count,
@@ -539,7 +538,11 @@ async fn apply_relapse(
             generation: check.generation,
             after_resolve: false,
             acknowledgements,
-        });
+        };
+        effect
+            .persist(attempt.txn, &attempt.row.org_id, &attempt.row.id)
+            .await?;
+        attempt.effects.repage = Some(effect);
     }
     attempt
         .append(
@@ -554,7 +557,7 @@ async fn apply_relapse(
 }
 
 async fn reopen_after_relapse(
-    attempt: Attempt<'_>,
+    mut attempt: Attempt<'_>,
     index: usize,
     at: i64,
 ) -> anyhow::Result<Effects> {
@@ -571,12 +574,17 @@ async fn reopen_after_relapse(
     );
     let now = now_micros();
     let transition_id = generate_ulid(now);
+    let (check_id, attempt_id, generation) = (
+        entry.check.id.clone(),
+        entry.check.attempt_id.clone(),
+        entry.check.generation + 1,
+    );
     attempt
         .append(
             at,
             IncidentEventType::RecoveryRelapsed {
                 transition_id: transition_id.clone(),
-                check_id: entry.check.id.clone(),
+                check_id: check_id.clone(),
                 phase: RecoveryRelapsePhase::AfterResolve,
             },
         )
@@ -593,12 +601,6 @@ async fn reopen_after_relapse(
         },
     };
     let muted = row.muted_by_downtime_id.is_some();
-    #[cfg(feature = "enterprise")]
-    let (check_id, attempt_id, generation) = (
-        entry.check.id.clone(),
-        entry.check.attempt_id.clone(),
-        entry.check.generation + 1,
-    );
     let mut effects = attempt.save().await?;
     let reopened = alert_incidents::reopen_in(txn, row, Some(event), now).await?;
     #[cfg(feature = "enterprise")]
@@ -609,7 +611,7 @@ async fn reopen_after_relapse(
             &reopened.row.id,
         )
         .await?;
-        effects.repage = Some(RelapseRepage {
+        let effect = RelapseRepage {
             transition_id,
             committed_at: now,
             reopen_count: reopened.row.reopen_count,
@@ -618,7 +620,11 @@ async fn reopen_after_relapse(
             generation,
             after_resolve: true,
             acknowledgements,
-        });
+        };
+        effect
+            .persist(txn, &reopened.row.org_id, &reopened.row.id)
+            .await?;
+        effects.repage = Some(effect);
     }
     effects.changed_checks.extend(reopened.stopped_checks);
     effects.status = Some(StatusEffect {

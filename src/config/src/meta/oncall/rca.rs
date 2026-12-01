@@ -66,12 +66,6 @@ pub struct RcaContext {
     pub capabilities: Option<RcaCapabilities>,
     #[serde(default, skip_serializing_if = "recent_changes_are_empty")]
     pub recent_changes: Option<WhatChanged>,
-    #[serde(
-        default,
-        skip_serializing_if = "texts_are_empty",
-        serialize_with = "serialize_texts"
-    )]
-    pub similar_causes: Vec<String>,
     #[serde(default, skip_serializing_if = "declared_context_is_empty")]
     pub declared_context: Option<DeclaredContext>,
 }
@@ -103,7 +97,6 @@ impl RcaContext {
             history_reads_allowed: None,
             capabilities: None,
             recent_changes: None,
-            similar_causes: Vec::new(),
             declared_context: None,
         }
     }
@@ -243,21 +236,6 @@ fn optional_text_is_empty(text: &Option<String>) -> bool {
     text.as_ref().is_none_or(String::is_empty)
 }
 
-fn texts_are_empty(texts: &[String]) -> bool {
-    texts.iter().all(|text| text.trim().is_empty())
-}
-
-fn serialize_texts<S: serde::Serializer>(
-    texts: &[String],
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    let texts: Vec<_> = texts
-        .iter()
-        .filter(|text| !text.trim().is_empty())
-        .collect();
-    texts.serialize(serializer)
-}
-
 fn serialize_declared_query<S: serde::Serializer>(
     query: &str,
     serializer: S,
@@ -297,7 +275,6 @@ mod tests {
         let mut empty = context;
         empty.recent_changes = Some(WhatChanged::default());
         empty.declared_context = Some(DeclaredContext::default());
-        empty.similar_causes = vec![String::new(), "  ".into()];
         assert_eq!(
             serde_json::to_string(&empty).unwrap(),
             serde_json::to_string(&base(SubjectType::Alert, None)).unwrap()
@@ -312,7 +289,6 @@ mod tests {
             "history_reads_allowed",
             "capabilities",
             "recent_changes",
-            "similar_causes",
             "declared_context",
         ] {
             assert!(json.get(key).is_none(), "{key}: {json}");
@@ -335,7 +311,6 @@ mod tests {
             },
             ..Default::default()
         });
-        context.similar_causes = vec!["reviewed cause".into()];
         context.declared_context = Some(DeclaredContext {
             kind: "logs".into(),
             query: "select * from app".into(),
@@ -356,7 +331,6 @@ mod tests {
             "history_reads_allowed",
             "capabilities",
             "recent_changes",
-            "similar_causes",
             "declared_context",
         ] {
             assert!(!json[key].is_null(), "{key}: {json}");

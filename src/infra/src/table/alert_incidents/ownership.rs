@@ -211,6 +211,15 @@ pub async fn assign_lead(
     assign_lead_with(get_orm_client_rw().await, org_id, id, assignee, actor).await
 }
 
+pub async fn assign_lead_for_notify(
+    org_id: &str,
+    id: &str,
+    assignee: Option<&str>,
+    actor: &str,
+) -> Result<Option<Edited>, errors::Error> {
+    assign_lead_in_store(get_orm_client_rw().await, org_id, id, assignee, actor, true).await
+}
+
 pub async fn assign_lead_with(
     db: &DatabaseConnection,
     org_id: &str,
@@ -218,31 +227,7 @@ pub async fn assign_lead_with(
     assignee: Option<&str>,
     actor: &str,
 ) -> Result<Option<Edited>, errors::Error> {
-    let txn = db.begin().await?;
-    let Some(row) = locked(&txn, org_id, id).await? else {
-        txn.rollback().await?;
-        return Ok(None);
-    };
-    super::CaseFence::check_locked(&row)?;
-    if row.assigned_to.as_deref() == assignee {
-        txn.rollback().await?;
-        return Ok(Some(Edited { row, event: None }));
-    }
-    let event = IncidentEvent::assignment_changed(
-        row.assigned_to.clone(),
-        assignee.map(str::to_string),
-        actor,
-    );
-    let mut active: alert_incidents::ActiveModel = row.into();
-    active.assigned_to = Set(assignee.map(str::to_string));
-    active.updated_at = Set(chrono::Utc::now().timestamp_micros());
-    let row = active.update(&txn).await?;
-    let event = append_assignment_in(&txn, org_id, id, event).await?;
-    txn.commit().await?;
-    Ok(Some(Edited {
-        row,
-        event: Some(event),
-    }))
+    assign_lead_in_store(db, org_id, id, assignee, actor, false).await
 }
 
 pub async fn clear_ack_lead_in(
@@ -331,6 +316,44 @@ pub(super) async fn append_assignment_in(
     incident_events::append_in(txn, org_id, id, event.clone()).await?;
     event.seq = incident_events::seq_with(txn, org_id, id).await?;
     Ok(event)
+}
+
+async fn assign_lead_in_store(
+    db: &DatabaseConnection,
+    org_id: &str,
+    id: &str,
+    assignee: Option<&str>,
+    actor: &str,
+    queue_notice: bool,
+) -> Result<Option<Edited>, errors::Error> {
+    let txn = db.begin().await?;
+    let Some(row) = locked(&txn, org_id, id).await? else {
+        txn.rollback().await?;
+        return Ok(None);
+    };
+    super::CaseFence::check_locked(&row)?;
+    if row.assigned_to.as_deref() == assignee {
+        txn.rollback().await?;
+        return Ok(Some(Edited { row, event: None }));
+    }
+    let event = IncidentEvent::assignment_changed(
+        row.assigned_to.clone(),
+        assignee.map(str::to_string),
+        actor,
+    );
+    let mut active: alert_incidents::ActiveModel = row.into();
+    active.assigned_to = Set(assignee.map(str::to_string));
+    active.updated_at = Set(chrono::Utc::now().timestamp_micros());
+    let row = active.update(&txn).await?;
+    let event = append_assignment_in(&txn, org_id, id, event).await?;
+    if queue_notice && assignee.is_some() {
+        incident_events::record_assignment_notice_in(&txn, org_id, id, event.seq).await?;
+    }
+    txn.commit().await?;
+    Ok(Some(Edited {
+        row,
+        event: Some(event),
+    }))
 }
 
 async fn ack_source_matches(

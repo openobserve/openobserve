@@ -14,7 +14,9 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, vi } from "vitest";
+import type { SimilarIncident } from "@/services/incidents";
 import { gt } from "@/types/i18n";
+import { rankNextActions } from "./nextActions";
 import {
   evaluate,
   formatRespondMessage,
@@ -22,6 +24,7 @@ import {
   RESPOND_AREAS,
   respondArm,
   respondMessage,
+  similarFixesAlreadyListed,
 } from "./respondRules";
 import type {
   RespondChangeRow,
@@ -62,6 +65,55 @@ function rules(fields: Partial<RespondInput> = {}, arm?: "dynamic" | "static") {
 function label(message: RespondMessage | undefined) {
   return message && formatRespondMessage(gt, message, "UTC");
 }
+
+describe("Similar incidents", () => {
+  const first: SimilarIncident = {
+    incident_id: "previous-1",
+    title: "Checkout errors",
+    first_alert_at: AT - 50 * MINUTE,
+    kind: "similar",
+    status: "resolved",
+    score: 0.6,
+    reasons: ["same_fingerprint"],
+    past_fix: { summary: "Fail over checkout", kind: "failover", verified: true, at: AT - MINUTE },
+  };
+  const second: SimilarIncident = {
+    ...first,
+    incident_id: "previous-2",
+    past_fix: { summary: "Scale checkout", kind: "scale", verified: true, at: AT - MINUTE },
+  };
+  const options = rankNextActions({
+    changes: [],
+    affectedServices: [],
+    similar: [first, second],
+  });
+
+  it("shows the line only when each listed incident has a fix in Next action", () => {
+    const incidents = [first, second];
+    const withOptions = (nextOptions: typeof options, similar = incidents) =>
+      rules({
+        brief: {
+          similarCount: similar.length,
+          similarFixesAllListed: similarFixesAlreadyListed(similar, nextOptions),
+        },
+      }).panels.similar;
+
+    const line = withOptions(options);
+    expect(line.state).toBe("line");
+    expect(label(line.summary)).toBe("2 similar · fixes listed above");
+    expect(withOptions(options.slice(0, 1)).state).toBe("expanded");
+    expect(withOptions(options, [first, { ...second, past_fix: undefined }]).state).toBe(
+      "expanded",
+    );
+    expect(similarFixesAlreadyListed(incidents, options, true)).toBe(false);
+    expect(
+      rules({
+        ...withFix,
+        brief: { similarCount: 2, similarFixesAllListed: true },
+      }).panels.similar.state,
+    ).toBe("expanded");
+  });
+});
 
 const ruleCases: [string, () => void][] = [
   [

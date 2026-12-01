@@ -153,7 +153,6 @@ const eventLabels = {
   OwnerTeamChanged: "OwnerTeamChanged",
   TitleChanged: "TitleChanged",
   DimensionsUpgraded: "DimensionsUpgraded",
-  SplitFrom: "SplitFrom",
   EventAttached: "EventAttached",
   DetectionJoined: "DetectionJoined",
   RecoveryHeld: "RecoveryHeld",
@@ -186,6 +185,34 @@ function description(event: IncidentEvent, author?: string) {
           : "alerts.incidents.archive.timelineRestored",
         { name: author ? props.nameOf(author) : unknownActor },
       );
+    case "Merged":
+    case "Unmerged": {
+      if (!incidentEventIs(event, "Merged") && !incidentEventIs(event, "Unmerged")) return;
+      return t(
+        event.type === "Merged"
+          ? "alerts.incidents.moves.mergedEvent"
+          : "alerts.incidents.moves.unmergedEvent",
+        {
+          actor: author ? props.nameOf(author) : unknownActor,
+          source: event.data.source,
+          target: event.data.target,
+        },
+      );
+    }
+    case "SplitFrom": {
+      if (
+        !incidentEventIs(event, "SplitFrom") ||
+        event.data.inferred_by !== "person" ||
+        !event.data.from_incident_id
+      ) {
+        return t("alerts.incidents.v2.respond.timeline.event.SplitFrom");
+      }
+      return t("alerts.incidents.moves.splitEvent", {
+        actor: author ? props.nameOf(author) : unknownActor,
+        alert: event.data.alert_name,
+        source: event.data.from_title || event.data.from_incident_id,
+      });
+    }
     case "Comment":
       return t("alerts.incidents.v2.respond.timeline.comment", {
         actor,

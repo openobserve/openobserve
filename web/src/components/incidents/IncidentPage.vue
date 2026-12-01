@@ -54,6 +54,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :can-draft-update="canDraftUpdate"
         :can-reopen="canReopen"
         :can-edit-recovery="canEditRecovery"
+        :can-merge="moveAllowed"
+        :can-unmerge="canUnmerge"
+        :can-split="moveAllowed && alertIds.length > 1"
+        :unmerging="unmerge.isPending.value"
+        @merge="openMerge()"
+        @merge-duplicate="openMerge"
+        @unmerge="unmergeFromHeader"
+        @split="showAlertsFor('split')"
         :recovery-run-now-href="recoveryRunNowHref"
         @resolve="resolveOpen = true"
         @draft-update="openStakeholderUpdate"
@@ -227,7 +235,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :org="org"
                 :incident-id="id"
                 :ids="duplicateIds"
+                :current="incident"
                 @dismissed="refreshDuplicateChip"
+                @merge="openMerge"
               />
             </span>
           </template>
@@ -263,6 +273,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :viewer="viewer.id"
           :name-of="nameOf"
           :feedback-key="feedbackKey"
+          :merges="incomingMerges"
+          :unmerging="unmerge.isPending.value"
+          :focus-move="focusMove"
+          :split-owner="splitOwner"
+          :split-from="splitFrom"
+          @unmerge="unmergeFromTarget"
+          @split="openSplitIncident"
+          @move-focused="focusMove = undefined"
           @confirmed="detail.refetch()"
           @feedback="saveFeedback"
           @inspect="inspectEvidence"
@@ -586,6 +604,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 "
                 :editable="recordable && !recordOwnershipTarget"
                 :hidden-stream="hiddenRecoveryStream"
+                :merge-available="moveAllowed"
+                @merge="openMerge()"
                 @toggle="togglePanel('recovery')"
                 @edit-default="openRecord(true)"
                 @retry="retryRecovery"
@@ -607,7 +627,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 v-for="panel in recordPanels"
                 :key="panel"
                 :panel="panel"
-                :layout="applied.panels[panel]"
+                :layout="
+                  panel === 'similar'
+                    ? (similarPanel ?? applied.panels[panel])
+                    : applied.panels[panel]
+                "
                 :phone="phone"
                 :timezone="timezone"
                 :class="
@@ -642,6 +666,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :error="events.isError.value"
                   @retry="eventsPoll.refresh()"
                   @posted="eventsPoll.refresh()"
+                />
+                <SimilarIncidents
+                  v-else-if="panel === 'similar'"
+                  :incidents="latestBrief?.similar ?? []"
+                  :org="org"
+                  :timezone="timezone"
                 />
                 <ul
                   v-else-if="panel === 'alerts' && incident?.triggers?.length"
@@ -733,6 +763,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @sent="stakeholderSent"
     />
     <span class="sr-only" role="status">{{ stakeholderNotice }}</span>
+    <MergeDialog
+      v-if="mergeOpen"
+      v-model:open="mergeOpen"
+      :org="org"
+      :incidents="mergeIncidents"
+      :discover="mergeIncidents.length === 1"
+      @merged="openMergedIncident"
+    />
     <ResolveDialog
       v-if="resolveOpen && incident"
       v-model:open="resolveOpen"
@@ -748,7 +786,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { isCancelledError, useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
+import {
+  isCancelledError,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/vue-query";
 import { computed, defineAsyncComponent, nextTick, ref, shallowRef, useId, watch } from "vue";
 import { useRoute, useRouter, type LocationQueryRaw, type RouteLocationRaw } from "vue-router";
 import { useStore } from "vuex";
@@ -784,13 +828,25 @@ import {
   INCIDENT_EVENTS_POLL_MS,
   incidentArchiveError,
   incidentEventsQuery,
+  incidentLinksQuery,
   incidentQuery,
   incidentRecoveryChecksQuery,
   incidentReviewQuery,
   updateIncidentMutation,
+  unmergeIncidentMutation,
 } from "@/services/incidents.queries";
-import { responsesForIncidentQuery, responsesProgressQuery } from "@/services/oncall.queries";
+import {
+  oncallTeamsQuery,
+  responsesForIncidentQuery,
+  responsesProgressQuery,
+} from "@/services/oncall.queries";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
+import {
+  canMoveIncident,
+  canUnmergeIncident,
+  confirmedMergeLinks,
+  type MoveIncident,
+} from "@/utils/incidents/incidentMoves";
 import { needsOwnership } from "@/utils/incidents/incidentOwnership";
 import { incidentDisplayId } from "@/utils/incidents/incidentNumber";
 import { incidentLiveSummary, incidentZone, liveRowsOf } from "@/utils/incidents/incidentUnfold";
@@ -801,6 +857,7 @@ import {
   RESPOND_AREAS,
   respondArm,
   respondMessage,
+  similarFixesAlreadyListed,
 } from "@/utils/incidents/respondRules";
 import type {
   RespondInput,
@@ -847,6 +904,8 @@ import { useRecordMitigation } from "./respond/useRecordMitigation";
 import RecordRail from "./respond/RecordRail.vue";
 import RespondAiBadge from "./respond/RespondAiBadge.vue";
 import RespondSegments from "./respond/RespondSegments.vue";
+import SimilarIncidents from "./respond/SimilarIncidents.vue";
+import analytics from "@/services/product_analytics";
 import StartedHerePanel from "./respond/StartedHerePanel.vue";
 import WhatChangedPanel from "./respond/WhatChangedPanel.vue";
 import {
@@ -902,6 +961,7 @@ const IncidentInvestigateView = defineAsyncComponent(
 );
 const ReviewView = defineAsyncComponent(() => import("./review/ReviewView.vue"));
 const EvidenceInspector = defineAsyncComponent(() => import("./investigate/EvidenceInspector.vue"));
+const MergeDialog = defineAsyncComponent(() => import("./merge/MergeDialog.vue"));
 const RecoveryCard = defineAsyncComponent(() => import("./respond/RecoveryCard.vue"));
 const RecordFixDialog = defineAsyncComponent(() => import("./respond/RecordFixDialog.vue"));
 const JoinerConfirmDialog = defineAsyncComponent(() => import("./respond/JoinerConfirmDialog.vue"));
@@ -933,7 +993,9 @@ function setOwnershipNotice(text: I18nText | undefined, takeOver: boolean) {
 }
 const openedAt = now.value * 1_000;
 const arm = respondArm();
-const recordPanels = RESPOND_AREAS.record.filter((panel) => panel !== "similar");
+const recordPanels = computed(() =>
+  RESPOND_AREAS.record.filter((panel) => panel !== "similar" || latestBrief.value?.similar?.length),
+);
 
 const detail = useQuery(() => ({
   ...incidentQuery(org.value, id.value),
@@ -977,6 +1039,142 @@ watch(
     if (openReviewByDefault.value === true) openReviewByDefault.value = false;
   },
 );
+const moveAllowed = computed(() => canMoveIncident(incident.value));
+const moveLinks = useQuery(() => ({
+  ...incidentLinksQuery(org.value, id.value),
+  enabled: ready.value && (moveAllowed.value || incident.value?.phase === "merged_away"),
+}));
+const linksForMerge = computed(() => confirmedMergeLinks(moveLinks.data.value));
+const incomingLinks = computed(() =>
+  linksForMerge.value.filter((link) => link.related_incident_id === id.value),
+);
+const outgoingLink = computed(() =>
+  linksForMerge.value.find((link) => link.incident_id === id.value),
+);
+const splitLink = computed(() =>
+  moveLinks.data.value?.find(
+    (link) =>
+      link.incident_id === id.value && link.kind === "split_from" && link.state === "confirmed",
+  ),
+);
+const linkedIncidents = useQueries({
+  queries: () => {
+    const linkedIds = incomingLinks.value.map((link) => link.incident_id);
+    if (outgoingLink.value) linkedIds.push(outgoingLink.value.related_incident_id);
+    if (splitLink.value) linkedIds.push(splitLink.value.related_incident_id);
+    return [...new Set(linkedIds)].map((linked) => incidentQuery(org.value, linked, true));
+  },
+});
+const linkedById = computed(
+  () =>
+    new Map(linkedIncidents.value.flatMap(({ data }) => (data ? [[data.id, data] as const] : []))),
+);
+const splitFrom = computed(() => {
+  const source = splitLink.value?.related_incident_id;
+  return source ? (linkedById.value.get(source) ?? { id: source }) : undefined;
+});
+const incomingMerges = computed(() =>
+  incomingLinks.value.map((link) => ({
+    link,
+    incident: linkedById.value.get(link.incident_id),
+  })),
+);
+const unmergeSources = computed(() =>
+  incomingMerges.value.filter(({ incident: source }) => canUnmergeIncident(source, incident.value)),
+);
+const canUnmergeSource = computed(
+  () =>
+    outgoingLink.value &&
+    canUnmergeIncident(
+      incident.value,
+      linkedById.value.get(outgoingLink.value.related_incident_id),
+    ),
+);
+const canUnmerge = computed(() => !!canUnmergeSource.value || unmergeSources.value.length > 0);
+const moveTeams = useQuery(() => ({
+  ...oncallTeamsQuery(org.value),
+  enabled:
+    ready.value &&
+    moveAllowed.value &&
+    investigating.value &&
+    state.value.tab === "alerts" &&
+    !!incident.value?.owner_team_id &&
+    store.state.zoConfig?.oncall_enabled === true,
+}));
+const splitOwner = computed(() =>
+  incident.value?.owner_team_id
+    ? (moveTeams.data.value?.find((team) => team.id === incident.value?.owner_team_id)?.name ??
+      incident.value.owner_team_id)
+    : undefined,
+);
+const unmerge = useMutation(() => unmergeIncidentMutation(org.value));
+const mergeOpen = ref(false);
+const mergeIncidents = ref<MoveIncident[]>([]);
+const focusMove = ref<"split" | "unmerge">();
+
+function openMerge(other?: MoveIncident) {
+  const current = incident.value;
+  if (!current || !canMoveIncident(current) || (other && !canMoveIncident(other))) return;
+  mergeIncidents.value = other ? [current, other] : [current];
+  mergeOpen.value = true;
+}
+
+function showAlertsFor(move: "split" | "unmerge") {
+  focusMove.value = move;
+  void router.push({ query: { ...route.query, view: "investigate", tab: "alerts" } });
+}
+
+function openMergedIncident(target: string) {
+  if (target !== id.value) {
+    void router.push({
+      name: "incidentDetail",
+      params: { id: target },
+      query: { org_identifier: org.value },
+    });
+    return;
+  }
+  refreshDuplicateChip();
+  void eventsPoll.refresh();
+  void recoveryPoll.refresh();
+}
+
+function openSplitIncident(newIncident: string) {
+  void router.push({
+    name: "incidentDetail",
+    params: { id: newIncident },
+    query: { org_identifier: org.value, view: "investigate", tab: "alerts" },
+  });
+}
+
+function unmergeFromHeader() {
+  if (canUnmergeSource.value) void submitUnmerge();
+  else if (unmergeSources.value.length === 1)
+    unmergeFromTarget(unmergeSources.value[0].link.incident_id);
+  else if (unmergeSources.value.length > 1) showAlertsFor("unmerge");
+}
+
+function unmergeFromTarget(source: string) {
+  if (unmergeSources.value.some(({ link }) => link.incident_id === source))
+    void submitUnmerge(source);
+}
+
+async function submitUnmerge(source?: string) {
+  if (unmerge.isPending.value) return;
+  try {
+    await unmerge.mutateAsync({ id: id.value, source });
+    analytics.track("incident_unmerged");
+    refreshDuplicateChip();
+    void eventsPoll.refresh();
+    void recoveryPoll.refresh();
+  } catch (failure) {
+    const message = incidentRequestError(failure);
+    toast({
+      variant: "error",
+      message: message ? raw(message) : t("alerts.incidents.moves.error"),
+    });
+  }
+}
+
 const ownershipPrimary = computed(() =>
   Boolean(!archived.value && incident.value && needsOwnership(incident.value)),
 );
@@ -2001,6 +2199,7 @@ const rankedOptions = computed(() => {
     region: detail.group_values?.region,
     regions: facts.impact?.scope?.regions,
     runbook: respondRunbook(detail),
+    similar: facts.similar,
     proposals: finished ? (proposals ?? rca.reportVerdict.value?.proposedActions) : undefined,
     canFillPrimary: Boolean(
       detail.phase === "open" &&
@@ -2132,6 +2331,14 @@ const target = computed(() => {
         ).length,
         declaredNoAlert: facts?.declared_no_alert,
         possibleDuplicates: respondDuplicates(facts),
+        similarCount: Math.min(facts?.similar?.length ?? 0, 3),
+        similarFixesAllListed: similarFixesAlreadyListed(
+          facts?.similar,
+          rankedOptions.value,
+          Boolean(
+            detail.fix_attempt_id && (detail.not_recovering_at != null || relapsedAt.value != null),
+          ),
+        ),
         trafficRatio: facts?.impact?.traffic?.ratio,
         topEdgeErrorShare: facts?.impact?.dependency?.top_share,
         topEdgeName: facts?.impact?.dependency?.edges[0]?.server,
@@ -2284,6 +2491,35 @@ const appliedOption = computed(() => {
       : t(`alerts.incidents.record.kind.${mitigationKind(eventText(event, "kind"))}`));
   return { key: option?.key, at, summary };
 });
+const similarPanel = computed(() => {
+  const shown = applied.value;
+  const layout = shown?.panels.similar;
+  if (
+    !layout ||
+    (layout.summary?.key !== "alerts.incidents.v2.respond.why.similarFixes" &&
+      layout.reason?.key !== "alerts.incidents.v2.respond.why.similarFixes")
+  )
+    return layout;
+  const next = shown?.panels.next.state;
+  const options = (shown?.nextOptions ?? []).filter(
+    (option, index) =>
+      !showAppliedAttempt.value || (index !== 1 && option.key !== appliedOption.value?.key),
+  );
+  if (
+    next !== "cut" &&
+    next !== "line" &&
+    next !== "footer" &&
+    similarFixesAlreadyListed(latestBrief.value?.similar, options)
+  )
+    return layout;
+  return {
+    ...layout,
+    reason: undefined,
+    summary: respondMessage("similar.count", {
+      plural: Math.min(latestBrief.value?.similar?.length ?? 0, 3),
+    }),
+  };
+});
 watch(
   () => latestBrief.value?.changes,
   (rows, previous) => {
@@ -2297,7 +2533,11 @@ watch(
   },
   { flush: "sync", immediate: true },
 );
-const visiblePanels = [...RESPOND_AREAS.evidence, ...RESPOND_AREAS.action, ...recordPanels];
+const visiblePanels = computed(() => [
+  ...RESPOND_AREAS.evidence,
+  ...RESPOND_AREAS.action,
+  ...recordPanels.value,
+]);
 watch(layoutKey, (key) => {
   visitLayout.value = undefined;
   initialChanges.value = undefined;
@@ -2317,7 +2557,7 @@ watch(layoutKey, (key) => {
   refreshedChange.value = undefined;
   claimError.value = undefined;
   retractError.value = undefined;
-  show(visiblePanels);
+  show(visiblePanels.value);
 });
 
 function showFindings(keyboard: boolean) {
@@ -2346,15 +2586,15 @@ function togglePanel(panel: RespondPanel) {
 }
 
 function expandAll() {
-  visitLayout.value = Object.fromEntries(visiblePanels.map((panel) => [panel, "expanded"]));
-  show(visiblePanels);
+  visitLayout.value = Object.fromEntries(visiblePanels.value.map((panel) => [panel, "expanded"]));
+  show(visiblePanels.value);
 }
 
 function resetView() {
   visitLayout.value = undefined;
   layout.value = {};
   saveIncidentLayout(layoutKey.value, layout.value);
-  show(visiblePanels);
+  show(visiblePanels.value);
 }
 
 const update = useMutation(() => updateIncidentMutation(org.value));

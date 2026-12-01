@@ -47,6 +47,7 @@ use config::{
         search::SearchEventType,
         slo::{SliConfig, Slo, math, window::align_up},
         stream::StreamType,
+        system_settings::{IncidentRecoveryDefaults, SettingScope, keys},
     },
     utils::{
         sql::{quote_identifier, quote_sql_string},
@@ -626,9 +627,15 @@ where
         },
     })
     .await?;
-    let regions = &inputs.regions;
-    let minute = inputs.onset_minute;
     let settings = recovery_settings();
+    let defaults = org_recovery_defaults(&row.org_id, &settings).await;
+    let combined_scope = [None];
+    let regions = if defaults.per_scope {
+        inputs.regions.as_slice()
+    } else {
+        &combined_scope
+    };
+    let minute = inputs.onset_minute;
     let timeout = Duration::from_secs(settings.query_timeout_secs as u64);
     let observed_at = now_micros();
     let mut rows = Vec::with_capacity(regions.len());
@@ -692,7 +699,8 @@ where
         let history = post_onset(history, interval, &check);
         rows.push((check, history));
     }
-    let rows = pack_scopes(rows, plan.eval_period_secs, &settings).map_err(anyhow::Error::from)?;
+    let rows = pack_scopes(rows, plan.eval_period_secs, &settings, defaults)
+        .map_err(anyhow::Error::from)?;
     Ok(PreparedWatch::Checks(rows, inputs))
 }
 
@@ -854,10 +862,43 @@ fn sample_scopes(check: &Check) -> serde_json::Result<Vec<SampleScope>> {
     }])
 }
 
+async fn org_recovery_defaults(org: &str, settings: &RecoverySettings) -> IncidentRecoveryDefaults {
+    let fallback = IncidentRecoveryDefaults {
+        pass_window_multiplier: 2,
+        soak_min_secs: settings.soak_floor_secs,
+        per_scope: true,
+    };
+    let value = match crate::db::system_settings::get(
+        &SettingScope::Org,
+        Some(org),
+        None,
+        keys::RECOVERY_DEFAULTS,
+    )
+    .await
+    {
+        Ok(Some(row)) => row.setting_value,
+        Ok(None) => return fallback,
+        Err(error) => {
+            log::warn!("[incidents] Recovery defaults unavailable for {org}: {error}");
+            return fallback;
+        }
+    };
+    if let Ok(defaults) = serde_json::from_value::<IncidentRecoveryDefaults>(value)
+        && o2_enterprise::enterprise::common::config::get_config()
+            .incidents
+            .accepts_recovery_defaults(defaults.pass_window_multiplier, defaults.soak_min_secs)
+    {
+        return defaults;
+    }
+    log::warn!("[incidents] Recovery defaults exceed deployment bounds for {org}");
+    fallback
+}
+
 fn pack_scopes(
     mut rows: Vec<(Check, PostOnset)>,
     eval_period_secs: i64,
     settings: &RecoverySettings,
+    defaults: IncidentRecoveryDefaults,
 ) -> serde_json::Result<Vec<Check>> {
     if rows.len() > MAX_PER_ATTEMPT {
         rows.sort_by(|(a, _), (b, _)| {
@@ -873,12 +914,12 @@ fn pack_scopes(
         .map(|(mut check, post_onset)| {
             check.flap_period_secs = post_onset.flap_period_secs();
             let flap = i64::from(check.flap_period_secs.unwrap_or(0));
-            check.pass_window_secs = (2 * flap)
-                .max(eval_period_secs.saturating_mul(2))
-                .clamp(90, settings.pass_window_cap_secs)
-                as i32;
+            check.pass_window_secs =
+                flap.max(eval_period_secs)
+                    .saturating_mul(i64::from(defaults.pass_window_multiplier))
+                    .clamp(90, settings.pass_window_cap_secs) as i32;
             check.soak_secs = (3 * flap).clamp(
-                i64::from(settings.soak_floor_secs),
+                i64::from(defaults.soak_min_secs),
                 i64::from(settings.soak_cap_secs),
             ) as i32;
             check

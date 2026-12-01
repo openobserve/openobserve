@@ -1,7 +1,13 @@
 <template>
+  <IncidentStormReview
+    v-if="!forbidden && view !== 'archived'"
+    ref="stormReview"
+    :org="org"
+    :now="now"
+  />
   <OTable
     v-bind="$attrs"
-    :data="data"
+    :data="tableRows"
     :forbidden="forbidden"
     :columns="columns"
     :loading-reset-key="view === 'archived' ? 'archived' : 'incidents'"
@@ -245,6 +251,17 @@
           {{ t("alerts.incidents.owner.assign") }}
         </OButton>
         <OButton
+          v-if="canMergeSelection"
+          variant="outline"
+          size="sm"
+          icon-left="merge"
+          :disabled="busy || pending"
+          data-test="incident-list-bulk-merge"
+          @click="openBulkMerge"
+        >
+          {{ t("alerts.incidents.moves.merge") }}
+        </OButton>
+        <OButton
           v-if="canArchive && selectedResolved.length"
           variant="outline"
           size="sm"
@@ -278,7 +295,7 @@
     <template #cell-select="{ row }">
       <OCheckbox
         :model-value="selection.has(row.id)"
-        :disabled="busy || pending"
+        :disabled="busy || pending || mergeForSource.has(row.id)"
         :aria-label="t('alerts.incidents.list.selectRow', { incident: rowTitle(row) })"
         size="sm"
         data-test="incident-list-row-select"
@@ -290,7 +307,11 @@
       <OTag type="incidentPriority" :value="row.severity" size="sm" />
     </template>
     <template #cell-title="{ row }">
-      <div class="grid min-w-0 gap-1">
+      <div
+        class="grid min-w-0 gap-1"
+        :class="{ 'ps-4': mergeForSource.has(row.id) }"
+        :data-test="mergeForSource.has(row.id) ? 'incident-list-merged-child' : undefined"
+      >
         <RouterLink
           :to="incidentLink(row)"
           class="text-text-heading w-fit max-w-full truncate font-medium hover:underline"
@@ -327,14 +348,37 @@
             :tooltip="mutedTooltip(row.muted_by_downtime_id)"
             :to="mutedRoute(row.muted_by_downtime_id)"
           />
+          <OTag
+            v-if="mergedByTarget.has(row.id)"
+            variant="default-soft"
+            size="sm"
+            icon="merge"
+            :label="
+              t('alerts.incidents.list.mergedCount', { count: mergedByTarget.get(row.id)?.length })
+            "
+          />
         </div>
+        <p
+          v-if="mergeForSource.get(row.id)?.link.merge_record"
+          class="text-text-secondary text-xs"
+          :title="mergeUtc(row.id)"
+        >
+          {{ mergeSummary(row.id) }}
+        </p>
       </div>
     </template>
     <template #cell-phase="{ row }">
       <IncidentListPhase :incident="row" />
     </template>
     <template #cell-impact="{ row }">
-      <div class="grid gap-1">
+      <span v-if="mergeForSource.has(row.id)" class="text-text-secondary text-xs">
+        {{
+          t("alerts.incidents.list.countedIn", {
+            incident: mergeForSource.get(row.id)?.targetDisplayId,
+          })
+        }}
+      </span>
+      <div v-else class="grid gap-1">
         <span :class="row.impact_headline ? 'text-text-body' : 'text-text-muted'">
           {{ row.impact_headline || t("alerts.incidents.list.notMeasured") }}
         </span>
@@ -344,7 +388,10 @@
       </div>
     </template>
     <template #cell-cause="{ row }">
-      <div v-if="row.cause_line" class="flex items-start gap-2">
+      <span v-if="mergeForSource.has(row.id)" class="text-text-secondary text-xs">
+        {{ mergeFixEffect(row.id) }}
+      </span>
+      <div v-else-if="row.cause_line" class="flex items-start gap-2">
         <AssistantSpark :size="16" muted class="mt-0.5 size-3!" />
         <p class="wrap-anywhere">
           <span class="text-text-secondary">{{ causeTrust(row) }}</span
@@ -394,7 +441,26 @@
       </div>
     </template>
     <template #[updatedSlot]="{ row }">
-      <div class="relative py-1">
+      <OButton
+        v-if="canUnmergeIncident(row, mergeForSource.get(row.id)?.target)"
+        variant="outline"
+        size="xs"
+        icon-left="undo"
+        :disabled="busy || pending"
+        :loading="unmerge.isPending.value && unmerge.variables.value?.id === row.id"
+        data-test="incident-list-unmerge"
+        @click.stop="unmerge.mutate({ id: row.id })"
+      >
+        {{ t("alerts.incidents.moves.unmerge") }}
+      </OButton>
+      <OTimeCell
+        v-else-if="row.phase === 'merged_away'"
+        :value="row.updated_at"
+        :now="now"
+        unit="us"
+        class="tabular-nums"
+      />
+      <div v-else class="relative py-1">
         <OTimeCell :value="row.updated_at" :now="now" unit="us" class="tabular-nums" />
         <div
           class="bg-surface-base rounded-default pointer-events-none absolute end-0 top-0 z-10 hidden items-center opacity-0 focus-within:pointer-events-auto focus-within:opacity-100 md:flex md:group-hover/row:pointer-events-auto md:group-hover/row:opacity-100"
@@ -617,6 +683,13 @@
       />
     </template>
   </OTable>
+  <MergeDialog
+    v-if="mergeCandidates.length"
+    v-model:open="mergeOpen"
+    :org="org"
+    :incidents="mergeCandidates"
+    @merged="resetSelection"
+  />
   <IncidentAssigneeDialog
     v-if="assigning.length"
     :org="org"
@@ -651,12 +724,14 @@
 import { computed, defineAsyncComponent, h, ref, watch } from "vue";
 import { isAxiosError } from "axios";
 import { DateTime } from "luxon";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/vue-query";
 import { useRoute, useRouter, type RouteLocationRaw } from "vue-router";
 import { useStore } from "vuex";
 import AssistantSpark from "@/components/ai-assistant/common/AssistantSpark.vue";
 import IncidentAiAnalysisCell from "@/components/alerts/IncidentAiAnalysisCell.vue";
 import IncidentListPhase from "./IncidentListPhase.vue";
+import IncidentStormReview from "./IncidentStormReview.vue";
+import MergeDialog from "@/components/incidents/merge/MergeDialog.vue";
 import IncidentMutedTag from "@/components/alerts/downtimes/IncidentMutedTag.vue";
 import { useArchiveMutation, useIncidentArchive } from "@/composables/useIncidentArchive";
 import { useOrgUserNames } from "@/composables/useOrgUserNames";
@@ -687,12 +762,19 @@ import type { SelectModelValue, SelectOption } from "@/lib/forms/Select/OSelect.
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import OPopover from "@/lib/overlay/Popover/OPopover.vue";
-import type { ArchiveRefusalCode, Incident } from "@/services/incidents";
+import {
+  incidentRequestError,
+  type ArchiveRefusalCode,
+  type Incident,
+  type IncidentLink,
+} from "@/services/incidents";
 import {
   archiveIncidentMutationOptions,
   bulkArchiveIncidentsMutationOptions,
   incidentArchiveError,
   incidentBriefQuery,
+  incidentLinksQuery,
+  unmergeIncidentMutation,
   takeIncidentOwnershipMutation,
   updateIncidentMutation,
 } from "@/services/incidents.queries";
@@ -702,6 +784,12 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { incidentRefusalToast } from "@/utils/alerts/ackState";
 import { subtractRelativeTime } from "@/utils/date";
 import { incidentDisplayId } from "@/utils/incidents/incidentNumber";
+import {
+  canMoveIncident,
+  canUnmergeIncident,
+  confirmedMergeLinks,
+  type MoveIncident,
+} from "@/utils/incidents/incidentMoves";
 import {
   needsOwnership,
   ownershipBody,
@@ -761,6 +849,14 @@ const store = useStore();
 const route = useRoute();
 const router = useRouter();
 const queryClient = useQueryClient();
+const stormReview = ref<InstanceType<typeof IncidentStormReview>>();
+defineExpose({
+  refreshGrouping: () =>
+    Promise.all([
+      stormReview.value?.refresh(),
+      ...sourceLinks.value.map((query) => query.refetch()),
+    ]),
+});
 const viewer = computed<string>(() => store.state.userInfo?.email ?? "");
 const zone = computed(() => incidentZone(props.timezone));
 const views = computed(() =>
@@ -887,7 +983,107 @@ function setRange(value: DateTimeRangeValue) {
 }
 
 const selection = ref(new Set<string>());
-const selectedRows = computed(() => props.data.filter((row) => selection.value.has(row.id)));
+const selectedRows = computed(() =>
+  selectableRows.value.filter((row) => selection.value.has(row.id)),
+);
+const canMergeSelection = computed(
+  () => selectedRows.value.length > 1 && selectedRows.value.every(canMoveIncident),
+);
+const mergeOpen = ref(false);
+const mergeCandidates = ref<MoveIncident[]>([]);
+function openBulkMerge() {
+  mergeCandidates.value = selectedRows.value.map((row) => ({
+    ...row,
+    title: rowTitle(row),
+    owner_team_name: teamNames.value.get(row.owner_team_id ?? ""),
+  }));
+  mergeOpen.value = true;
+}
+watch(mergeOpen, (open) => {
+  if (!open) mergeCandidates.value = [];
+});
+
+const mergedSources = computed(() =>
+  props.view === "archived" || props.forbidden
+    ? []
+    : props.data.filter((row) => row.phase === "merged_away"),
+);
+const sourceLinks = useQueries({
+  queries: () => mergedSources.value.map((row) => incidentLinksQuery(props.org, row.id)),
+});
+const mergeForSource = computed(() => {
+  const targets = new Map(
+    props.data.filter((row) => row.phase !== "merged_away").map((row) => [row.id, row]),
+  );
+  const merged = new Map<
+    string,
+    { source: Incident; target: Incident; targetDisplayId: string; link: IncidentLink }
+  >();
+  for (const [index, source] of mergedSources.value.entries()) {
+    const link = confirmedMergeLinks(sourceLinks.value[index]?.data).find(
+      (item) => item.incident_id === source.id,
+    );
+    const target = link && targets.get(link.related_incident_id);
+    if (link && target) {
+      merged.set(source.id, { source, target, targetDisplayId: incidentDisplayId(target), link });
+    }
+  }
+  return merged;
+});
+const mergedByTarget = computed(() => {
+  const grouped = new Map<string, Incident[]>();
+  for (const { source, target } of mergeForSource.value.values()) {
+    const rows = grouped.get(target.id) ?? [];
+    rows.push(source);
+    grouped.set(target.id, rows);
+  }
+  return grouped;
+});
+const selectableRows = computed(() =>
+  props.data.filter((row) => !mergeForSource.value.has(row.id)),
+);
+const tableRows = computed(() =>
+  selectableRows.value.flatMap((row) => [row, ...(mergedByTarget.value.get(row.id) ?? [])]),
+);
+
+function mergeSummary(source: string) {
+  const merge = mergeForSource.value.get(source);
+  if (!merge?.link.merge_record) return undefined;
+  const { at, actor, inserted_rows } = merge.link.merge_record;
+  const summary = t("alerts.incidents.list.mergedIntoAt", {
+    incident: merge.targetDisplayId,
+    time: DateTime.fromMillis(at / 1000, { zone: zone.value }).toFormat("HH:mm"),
+    actor: nameOf(actor),
+  });
+  return inserted_rows.length
+    ? `${summary} · ${t("alerts.incidents.list.movedFirings", { count: inserted_rows.length })}`
+    : summary;
+}
+
+function mergeUtc(source: string) {
+  const at = mergeForSource.value.get(source)?.link.merge_record?.at;
+  return at == null
+    ? undefined
+    : DateTime.fromMillis(at / 1000, { zone: "UTC" }).toFormat("d LLL yyyy HH:mm ZZZZ");
+}
+
+function mergeFixEffect(source: string) {
+  const fix = mergeForSource.value.get(source)?.link.merge_record?.fix;
+  if (fix === "moved") return t("alerts.incidents.list.fixMoved");
+  if (fix === "cancelled") return t("alerts.incidents.list.fixCancelled");
+  return undefined;
+}
+
+const unmerge = useMutation(() => ({
+  ...unmergeIncidentMutation(props.org),
+  onError: (error) => {
+    const message = incidentRequestError(error);
+    toast({
+      variant: "error",
+      message: message ? raw(message) : t("alerts.incidents.moves.error"),
+    });
+  },
+}));
 const selectedResolved = computed(() => selectedRows.value.filter(isArchivable));
 const selectedSkipped = computed(() => selectedRows.value.length - selectedResolved.value.length);
 const assigning = ref<Incident[]>([]);
@@ -905,6 +1101,7 @@ const restoringRow = computed(() =>
 const busy = computed(
   () =>
     action.value !== undefined ||
+    unmerge.isPending.value ||
     props.statusSaving ||
     archiveMutation.isPending.value ||
     bulkArchive.isPending.value ||
@@ -954,13 +1151,18 @@ watch(canArchive, (allowed) => {
   if (!allowed) archiveConfirmOpen.value = false;
 });
 let selectionVersion = 0;
-watch([() => props.org, () => props.view, () => props.pending, () => props.forbidden], () => {
+function resetSelection() {
   selectionVersion++;
   selection.value.clear();
   refusalMessages.value.clear();
   assigning.value = [];
   archiveConfirmOpen.value = false;
-});
+  mergeOpen.value = false;
+}
+watch(
+  [() => props.org, () => props.view, () => props.pending, () => props.forbidden],
+  resetSelection,
+);
 function toggleRow(id: string, checked: boolean) {
   if (checked) selection.value.add(id);
   else selection.value.delete(id);
@@ -970,14 +1172,14 @@ const selectionHeader = () =>
     modelValue:
       selectedRows.value.length === 0
         ? false
-        : selectedRows.value.length === props.data.length
+        : selectedRows.value.length === selectableRows.value.length
           ? true
           : "indeterminate",
-    disabled: busy.value || props.pending || props.data.length === 0,
+    disabled: busy.value || props.pending || selectableRows.value.length === 0,
     ariaLabel: t("alerts.incidents.list.selectAll"),
     size: "sm",
     "onUpdate:modelValue": (checked: CheckboxModelValue) => {
-      selection.value = new Set(checked === true ? props.data.map((row) => row.id) : []);
+      selection.value = new Set(checked === true ? selectableRows.value.map((row) => row.id) : []);
     },
   });
 const startedSlot = `cell-${listStartedSort}` as const;

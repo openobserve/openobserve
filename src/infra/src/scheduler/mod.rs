@@ -32,6 +32,7 @@ use crate::errors::Result;
 
 #[cfg(test)]
 mod escalation_tests;
+pub(crate) mod incident_snapshots;
 pub mod postgres;
 #[cfg(test)]
 mod slack_sync_tests;
@@ -324,6 +325,11 @@ pub async fn arm_escalation(org: &str, response_id: &str, at: i64, data: &str) -
     CLIENT.arm_escalation(org, response_id, at, data).await
 }
 
+/// Checkpoints a claimed job without changing its lease or retry state.
+pub async fn write_claim_data(current: &Trigger, data: &str) -> Result<bool> {
+    write_escalation_tick_data(current, data, None).await
+}
+
 /// A tick can merge data only over the row version it read.
 pub async fn write_escalation_tick_data(
     current: &Trigger,
@@ -564,6 +570,72 @@ pub async fn delete_with<C: ConnectionTrait>(
         trigger.module_key.clone().into(),
     ];
     claim_statement(conn, sql, values).await?;
+    Ok(())
+}
+
+pub async fn rearm_completed_housekeeping(
+    org: &str,
+    key: &str,
+    at: i64,
+) -> std::result::Result<(), sea_orm::DbErr> {
+    let sql = "UPDATE scheduled_jobs SET status = ?, next_run_at = ?, retries = 0 \
+               WHERE org = ? AND module = ? AND module_key = ? AND status = ?";
+    let values = [
+        (TriggerStatus::Waiting as i32).into(),
+        at.into(),
+        org.into(),
+        (TriggerModule::IncidentHousekeeping as i32).into(),
+        key.into(),
+        (TriggerStatus::Completed as i32).into(),
+    ];
+    claim_statement(crate::db::get_orm_client_rw().await, sql, values).await?;
+    Ok(())
+}
+
+pub async fn rearm_housekeeping_reminder(
+    org: &str,
+    key: &str,
+    at: i64,
+) -> std::result::Result<(), sea_orm::DbErr> {
+    let sql = "UPDATE scheduled_jobs SET status = ?, next_run_at = ?, retries = 0 \
+               WHERE org = ? AND module = ? AND module_key = ? AND status IN (?, ?) \
+               AND (status <> ? OR next_run_at <> ?)";
+    let waiting = TriggerStatus::Waiting as i32;
+    let values = [
+        waiting.into(),
+        at.into(),
+        org.into(),
+        (TriggerModule::IncidentHousekeeping as i32).into(),
+        key.into(),
+        waiting.into(),
+        (TriggerStatus::Completed as i32).into(),
+        waiting.into(),
+        at.into(),
+    ];
+    claim_statement(crate::db::get_orm_client_rw().await, sql, values).await?;
+    Ok(())
+}
+
+pub async fn delete_finished_housekeeping(
+    org: &str,
+    cutoff: i64,
+) -> std::result::Result<(), sea_orm::DbErr> {
+    let sql = "DELETE FROM scheduled_jobs WHERE org = ? AND module = ? AND status = ? \
+               AND end_time <= ?";
+    let values = [
+        org.into(),
+        (TriggerModule::IncidentHousekeeping as i32).into(),
+        (TriggerStatus::Completed as i32).into(),
+        cutoff.into(),
+    ];
+    claim_statement(crate::db::get_orm_client_rw().await, sql, values).await?;
+    Ok(())
+}
+
+pub async fn delete_housekeeping_while_disabled() -> std::result::Result<(), sea_orm::DbErr> {
+    let sql = "DELETE FROM scheduled_jobs WHERE module = ?";
+    let values = [(TriggerModule::IncidentHousekeeping as i32).into()];
+    claim_statement(crate::db::get_orm_client_rw().await, sql, values).await?;
     Ok(())
 }
 

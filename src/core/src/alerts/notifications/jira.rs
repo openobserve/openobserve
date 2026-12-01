@@ -46,7 +46,7 @@ use db::alerts::destinations::DestinationError;
 use infra::{
     db::get_orm_client_rw,
     table::{
-        alert_incidents::{self, CaseChanged},
+        alert_incidents::{self, ArchivedIncident, CaseChanged},
         entity::incident_action_items::Model as ActionItemRow,
         incident_action_items,
     },
@@ -430,8 +430,12 @@ impl TrackerCreateFence<'_> {
         let txn = get_orm_client_rw().await.begin().await?;
         let incident =
             alert_incidents::get_locked(&txn, &claimed.org_id, &claimed.incident_id).await?;
-        if incident.is_none_or(|row| row.security_case != self.security_case) {
+        let incident = incident.ok_or(CaseChanged)?;
+        if incident.security_case != self.security_case {
             return Err(CaseChanged.into());
+        }
+        if incident.archived_at.is_some() {
+            return Err(ArchivedIncident.into());
         }
         let current =
             incident_action_items::get_tracker_locked_in(&txn, &claimed.org_id, &claimed.id)

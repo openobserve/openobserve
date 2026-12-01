@@ -27,7 +27,26 @@
           <OIcon name="stacked-line-chart" size="xs" />
           <span v-if="preview?.state === 'ready'">{{ t("alerts.incidents.recovery.title") }}</span>
         </span>
-        <span data-test="incident-recovery-state">{{ footer }}</span>
+        <i18n-t
+          v-if="budgetRefused && mergeAvailable"
+          keypath="alerts.incidents.recovery.watchLimitMerge"
+          tag="span"
+          scope="global"
+          data-test="incident-recovery-state"
+        >
+          <template #merge>
+            <OButton
+              variant="link"
+              size="xs"
+              :class="{ 'min-h-11': phone }"
+              data-test="incident-recovery-merge"
+              @click="emit('merge')"
+            >
+              {{ t("alerts.incidents.recovery.merge") }}
+            </OButton>
+          </template>
+        </i18n-t>
+        <span v-else data-test="incident-recovery-state">{{ footer }}</span>
         <OButton
           v-if="editable && preview?.state === 'ready' && !incident.fix_attempt_id"
           variant="link"
@@ -235,11 +254,12 @@ const props = defineProps<{
   relapsedAt?: number;
   hiddenStream?: string;
   editable?: boolean;
+  mergeAvailable?: boolean;
   phone?: boolean;
   loading?: boolean;
   error?: boolean;
 }>();
-const emit = defineEmits<{ toggle: []; "edit-default": []; retry: []; changed: [] }>();
+const emit = defineEmits<{ toggle: []; "edit-default": []; retry: []; changed: []; merge: [] }>();
 const { t } = useI18nTyped();
 
 const card = useTemplateRef("card");
@@ -301,7 +321,18 @@ const liveText = computed(() => {
   }
   return t("alerts.incidents.recovery.alertsRecovered", { quiet: live.quiet, total: live.total });
 });
+const budgetRefused = computed(() => {
+  const { fix_attempt_id: attempt, phase } = props.incident;
+  if (!attempt || (phase !== "open" && phase !== "mitigated")) return false;
+  return props.events?.some(
+    (event) =>
+      event.type === "FixApplied" &&
+      event.data?.attempt_id === attempt &&
+      event.data.watch_refused === "budget",
+  );
+});
 const footer = computed(() => {
+  if (budgetRefused.value) return t("alerts.incidents.recovery.watchLimit");
   if (props.incident.fix_attempt_id && props.incident.phase !== "resolved") {
     return t("alerts.incidents.recovery.noWatch");
   }

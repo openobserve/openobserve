@@ -428,6 +428,28 @@ pub fn ensure_open(row: &incident::Model, event: RecoveryEvent) -> Result<(), Mi
     .map_err(MitigationError::Refused)
 }
 
+#[cfg(feature = "enterprise")]
+pub(super) fn current_fix_summary<'a>(
+    row: &'a incident::Model,
+    events: &'a [IncidentEvent],
+) -> Option<&'a str> {
+    let event = match row.fix_attempt_id.as_deref() {
+        Some(attempt) => applied(events, attempt),
+        None => events.iter().rev().find(|event| {
+            matches!(
+                event.event_type,
+                IncidentEventType::FixApplied { .. }
+                    | IncidentEventType::FixRetracted { .. }
+                    | IncidentEventType::Reopened { .. }
+            )
+        }),
+    }?;
+    match &event.event_type {
+        IncidentEventType::FixApplied { summary, .. } => Some(summary),
+        _ => None,
+    }
+}
+
 pub(super) fn keeps_human_impact_end(row: &incident::Model, events: &[IncidentEvent]) -> bool {
     let human_end = events
         .iter()

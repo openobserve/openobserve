@@ -14,7 +14,10 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { DateTime } from "luxon";
+import type { SimilarIncident } from "@/services/incidents";
 import type { TranslateFn } from "@/types/i18n";
+import { similarFixOptionKey, type NextActionOption } from "./nextActions";
+import { appliedMitigationOption } from "./recordRecovery";
 import type {
   RespondArm,
   RespondChangeRow,
@@ -28,6 +31,8 @@ import type {
 const MINUTE_US = 60_000_000;
 const JOINER_AGE = 5 * MINUTE_US;
 const DEFAULT_UPDATE_INTERVAL_MINUTES = 30;
+
+export const SIMILAR_DISPLAY_LIMIT = 3;
 
 export const RESPOND_AREAS = {
   evidence: ["started", "impact", "cause", "changed"],
@@ -89,6 +94,25 @@ export function respondArm(): RespondArm {
 
 export function isRespondLine(state: RespondPanelLayout["state"]): boolean {
   return state === "line" || state === "footer";
+}
+
+export function similarFixesAlreadyListed(
+  incidents: readonly SimilarIncident[] | undefined,
+  options: readonly NextActionOption[],
+  reserveAppliedSlot = false,
+) {
+  const listed = incidents?.slice(0, SIMILAR_DISPLAY_LIMIT) ?? [];
+  const facts = options.filter(
+    (option, index) => option.tier !== 5 && (!reserveAppliedSlot || index !== 1),
+  );
+  return (
+    listed.length > 0 &&
+    listed.every(
+      (incident) =>
+        Boolean(incident.past_fix?.summary.trim()) &&
+        Boolean(appliedMitigationOption(facts, similarFixOptionKey(incident))),
+    )
+  );
 }
 
 type RuleLayout = RespondLayout & { foldReasons: Set<RespondMessage> };
@@ -395,14 +419,20 @@ function r18DeduplicateCauseLead({ brief }: RespondInput, layout: RespondLayout)
   layout.hideCauseLead = brief?.causeLeadsAlreadyShown === true;
 }
 
-function r19SimilarFixes({ brief }: RespondInput, layout: RuleLayout) {
-  if (!brief?.similarFixesAllListed || brief.similarCount === 0) return;
-  const count = brief.similarCount;
+function r19SimilarFixes({ brief, overrides }: RespondInput, layout: RuleLayout) {
+  const count = brief?.similarCount;
+  if (count === 0) return;
+  if (count) layout.panels.similar.summary = respondMessage("similar.count", { plural: count });
+  const nextIsLine = overrides.next
+    ? overrides.next === "line"
+    : isRespondLine(layout.panels.next.state);
+  if (!brief?.similarFixesAllListed || nextIsLine) return;
   const reason =
     count === undefined
       ? respondMessage("why.fixesListed")
       : respondMessage("why.similarFixes", { plural: count });
   foldPanel(layout, "similar", reason);
+  layout.panels.similar.summary = reason;
 }
 
 function r20StakeholderUpdate(input: RespondInput, layout: RespondLayout) {

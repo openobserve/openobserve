@@ -51,7 +51,7 @@ pub(super) async fn load(
     Ok(incident.map(|incident| (incident, check)))
 }
 
-pub(super) async fn reconcile(
+pub(in crate::alerts::incidents) async fn reconcile(
     db: &DatabaseConnection,
     org: &str,
     id: &str,

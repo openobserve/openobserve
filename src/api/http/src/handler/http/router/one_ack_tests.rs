@@ -113,10 +113,10 @@ async fn seed() {
     organizations::add(org(), org(), OrganizationType::Custom)
         .await
         .unwrap();
-    add_user(admin(), UserRole::Admin, "tok-admin").await;
-    add_user(taker(), UserRole::Admin, "tok-taker").await;
-    add_user(member(), UserRole::Viewer, "tok-member").await;
-    add_user(stranger(), UserRole::Viewer, "tok-stranger").await;
+    add_user(org(), admin(), UserRole::Admin, "tok-admin").await;
+    add_user(org(), taker(), UserRole::Admin, "tok-taker").await;
+    add_user(org(), member(), UserRole::Viewer, "tok-member").await;
+    add_user(org(), stranger(), UserRole::Viewer, "tok-stranger").await;
     add_root().await;
     folders::put(
         org(),
@@ -132,7 +132,7 @@ async fn seed() {
     .unwrap();
 }
 
-async fn add_user(email: &str, role: UserRole, token: &str) {
+async fn add_user(org_id: &str, email: &str, role: UserRole, token: &str) {
     users::add(UserRecord {
         email: email.to_string(),
         first_name: "A".to_string(),
@@ -151,7 +151,7 @@ async fn add_user(email: &str, role: UserRole, token: &str) {
     })
     .await
     .unwrap();
-    org_users::add(org(), email, role, token, None)
+    org_users::add(org_id, email, role, token, None)
         .await
         .unwrap();
 }
@@ -403,6 +403,45 @@ async fn token_for(response_id: &str, user: &str, purpose: token::TokenPurpose) 
 
 async fn post(user: &str, uri: &str, body: Value) -> (StatusCode, Value) {
     call_as(user, Method::POST, uri, Some(body)).await
+}
+
+#[tokio::test]
+async fn s38_status_updates_are_disabled_after_authentication() {
+    use config::meta::feature::Feature;
+    use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+    meta_store().await;
+    let org = format!("s38_{}", config::ider::uuid());
+    organizations::add(&org, &org, OrganizationType::Custom)
+        .await
+        .unwrap();
+    let actor = format!("admin@{org}.test").replace('_', "-");
+    add_user(&org, &actor, UserRole::Admin, "s38_status_update_token").await;
+    let check = async {
+        assert!(super::license_denial(&[Feature::Incidents]).is_some());
+        for (action, body) in [
+            ("draft", json!({"audience": "team"})),
+            (
+                "send",
+                json!({"audience": "team", "text": "A status update"}),
+            ),
+        ] {
+            let uri = format!("/api/v2/{org}/alerts/incidents/missing/status_update/{action}");
+            let unauthenticated = Request::builder()
+                .method(Method::POST)
+                .uri(&uri)
+                .body(Body::empty())
+                .unwrap();
+            let response = app().oneshot(unauthenticated).await.unwrap();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{action}");
+            let (status, json) = post(&actor, &uri, body).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{action}: {json}");
+            assert_eq!(json, serde_json::json!({"code": "v2_disabled"}));
+        }
+    };
+    super::TEST_UNENTITLED_FEATURE
+        .scope(Feature::Incidents, with_incidents_v2(false, check))
+        .await;
 }
 
 /// AK-1: an alert alone is its firing; in an incident, and behind an incident page, the incident.
@@ -839,7 +878,7 @@ async fn an_ai_principal_cannot_act_on_a_firing_page() {
     use config::meta::user::{SRE_AGENT_EMAIL_PREFIX, SRE_AGENT_EMAIL_SUFFIX};
 
     let agent = format!("{SRE_AGENT_EMAIL_PREFIX}{}{SRE_AGENT_EMAIL_SUFFIX}", org());
-    add_user(&agent, UserRole::Admin, "tok-agent").await;
+    add_user(org(), &agent, UserRole::Admin, "tok-agent").await;
     let alert_id = firing_alert("f22").await;
     let response = alert_page(
         &alert_id,

@@ -5,7 +5,7 @@
 // the Free Software Foundation, either version 3 of the License, or
 // (at your option) any later version.
 //
-// This program is distributed in the hope that it will be useful,
+// This program is distributed in the hope that it will be useful
 // but WITHOUT ANY WARRANTY; without even the implied warranty of
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 // GNU Affero General Public License for more details.
@@ -13,32 +13,60 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HousekeepingKind {
-    Similarity,
-    FingerprintBackfill,
+    Delivery(String, i32),
+    Notify(String, String),
+    AiRetry(String),
+    BriefSnapshot(String),
+    TombstonePurge(String),
+    RecoveryResync(String),
+    Similarity(String),
+    FingerprintBackfill(String),
 }
 
 impl HousekeepingKind {
-    pub fn parse(key: &str) -> Option<(Self, &str)> {
+    pub fn parse(key: &str) -> Option<Self> {
         let (kind, args) = key.split_once(':')?;
         if args.is_empty() {
             return None;
         }
-        let kind = match kind {
-            "similarity" => Self::Similarity,
-            "fingerprint_backfill" => Self::FingerprintBackfill,
-            _ => return None,
-        };
-        Some((kind, args))
-    }
-
-    pub fn key(self, args: &str) -> String {
-        match self {
-            Self::Similarity => format!("similarity:{args}"),
-            Self::FingerprintBackfill => format!("fingerprint_backfill:{args}"),
+        match kind {
+            "delivery" => {
+                let (id, version) = pair(args)?;
+                Some(Self::Delivery(id.to_owned(), version.parse().ok()?))
+            }
+            "notify" => {
+                let (id, transition) = pair(args)?;
+                Some(Self::Notify(id.to_owned(), transition.to_owned()))
+            }
+            "ai_retry" if !args.contains(':') => Some(Self::AiRetry(args.to_owned())),
+            "brief_snapshot" if !args.contains(':') => Some(Self::BriefSnapshot(args.to_owned())),
+            "tombstone_purge" => Some(Self::TombstonePurge(args.to_owned())),
+            "recovery_resync" => Some(Self::RecoveryResync(args.to_owned())),
+            "similarity" => Some(Self::Similarity(args.to_owned())),
+            "fingerprint_backfill" => Some(Self::FingerprintBackfill(args.to_owned())),
+            _ => None,
         }
     }
+
+    pub fn key(&self) -> String {
+        match self {
+            Self::Delivery(id, version) => format!("delivery:{id}:{version}"),
+            Self::Notify(id, transition) => format!("notify:{id}:{transition}"),
+            Self::AiRetry(id) => format!("ai_retry:{id}"),
+            Self::BriefSnapshot(id) => format!("brief_snapshot:{id}"),
+            Self::TombstonePurge(org) => format!("tombstone_purge:{org}"),
+            Self::RecoveryResync(org) => format!("recovery_resync:{org}"),
+            Self::Similarity(id) => format!("similarity:{id}"),
+            Self::FingerprintBackfill(org) => format!("fingerprint_backfill:{org}"),
+        }
+    }
+}
+
+fn pair(args: &str) -> Option<(&str, &str)> {
+    let (first, second) = args.split_once(':')?;
+    (!first.is_empty() && !second.is_empty() && !second.contains(':')).then_some((first, second))
 }
 
 #[cfg(test)]
@@ -46,24 +74,39 @@ mod tests {
     use super::HousekeepingKind;
 
     #[test]
-    fn s41_housekeeping_keys_round_trip() {
-        for (kind, args, key) in [
+    fn s38_housekeeping_keys_round_trip() {
+        use HousekeepingKind::*;
+
+        for (kind, key) in [
+            (Delivery("review".into(), 3), "delivery:review:3"),
             (
-                HousekeepingKind::Similarity,
-                "incident",
-                "similarity:incident",
+                Notify("incident".into(), "transition".into()),
+                "notify:incident:transition",
             ),
+            (AiRetry("incident".into()), "ai_retry:incident"),
+            (BriefSnapshot("incident".into()), "brief_snapshot:incident"),
+            (TombstonePurge("org".into()), "tombstone_purge:org"),
+            (RecoveryResync("org".into()), "recovery_resync:org"),
+            (Similarity("incident".into()), "similarity:incident"),
             (
-                HousekeepingKind::FingerprintBackfill,
-                "org",
+                FingerprintBackfill("org".into()),
                 "fingerprint_backfill:org",
             ),
         ] {
-            assert_eq!(kind.key(args), key);
-            assert_eq!(HousekeepingKind::parse(key), Some((kind, args)));
+            assert_eq!(kind.key(), key);
+            assert_eq!(HousekeepingKind::parse(key), Some(kind));
         }
-        assert_eq!(HousekeepingKind::parse("similarity"), None);
-        assert_eq!(HousekeepingKind::parse("similarity:"), None);
-        assert_eq!(HousekeepingKind::parse("unknown:org"), None);
+        for key in [
+            "",
+            "unknown:1",
+            "notify::b",
+            "notify:a:b:c",
+            "delivery:a:x",
+            "brief_snapshot:",
+            "similarity",
+            "similarity:",
+        ] {
+            assert_eq!(HousekeepingKind::parse(key), None, "{key}");
+        }
     }
 }

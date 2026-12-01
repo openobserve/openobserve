@@ -86,6 +86,31 @@ pub async fn export(
     })
 }
 
+#[cfg(feature = "enterprise")]
+pub(in crate::alerts::incidents) fn leadership_markdown(body: &PublishedBody) -> String {
+    render_markdown(body, false, ReviewVariant::Leadership)
+}
+
+#[cfg(feature = "enterprise")]
+pub(in crate::alerts::incidents) async fn leadership_attachment(
+    markdown: &str,
+) -> (String, ReviewExport) {
+    let html = render_html(markdown);
+    let attachment = match render_pdf(&html).await {
+        Ok(bytes) => ReviewExport {
+            bytes,
+            content_type: "application/pdf",
+            extension: "pdf",
+        },
+        Err(_) => ReviewExport {
+            bytes: markdown.as_bytes().to_vec(),
+            content_type: "text/markdown",
+            extension: "md",
+        },
+    };
+    (html, attachment)
+}
+
 fn projection(review: Review) -> (PublishedBody, bool) {
     if let Some(body) = review.published_body {
         return (body, false);

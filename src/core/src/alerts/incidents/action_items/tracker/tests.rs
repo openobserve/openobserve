@@ -321,7 +321,36 @@ async fn s37_tracker_reclassified_after_claim_sends_no_issue() {
 }
 
 #[tokio::test]
-async fn s37_tracker_completion_stores_key_after_archive_or_delete() {
+async fn s38_tracker_archive_before_post_prevents_create() {
+    if !postgres().await {
+        return;
+    }
+    with_incidents_v2(true, async {
+        let fixture = Fixture::new().await;
+        let reserved = fixture.reserve().await;
+        let fake = FakeJira::default();
+        let race = Barriers::new();
+        race.arm("s37.tracker_fake_search", 2)
+            .arm("s37.tracker_before_create_fence", 2);
+        let archive = async {
+            race.wait("s37.tracker_fake_search").await;
+            archive_incident(&fixture.org, &reserved.item.incident_id).await;
+            race.wait("s37.tracker_before_create_fence").await;
+        };
+        let (result, ()) = tokio::join!(race.run(fixture.run(&fake, now_micros())), archive);
+        race.assert_all_met();
+        assert!(matches!(result, Err(Error::Archived(_))));
+        assert_eq!(fake.creates.load(Relaxed), 0);
+        assert_eq!(
+            fixture.get().await.tracker_state,
+            Some(TrackerState::Creating)
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn s38_tracker_completion_skips_archive_and_preserves_deleted_receipt() {
     if !postgres().await {
         return;
     }
@@ -353,12 +382,17 @@ async fn s37_tracker_completion_stores_key_after_archive_or_delete() {
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(row.tracker_state.as_deref(), Some("linked"));
-            assert_eq!(row.tracker_key.as_deref(), Some("OPS-1"));
-            assert_eq!(
-                row.tracker_url.as_deref(),
-                Some("https://jira.example.test/browse/OPS-1")
-            );
+            if tombstone {
+                assert_eq!(row.tracker_state.as_deref(), Some("linked"));
+                assert_eq!(row.tracker_key.as_deref(), Some("OPS-1"));
+                assert_eq!(
+                    row.tracker_url.as_deref(),
+                    Some("https://jira.example.test/browse/OPS-1")
+                );
+            } else {
+                assert_eq!(row.tracker_state.as_deref(), Some("creating"));
+                assert!(row.tracker_key.is_none());
+            }
             assert_eq!(row.deleted_at.is_some(), tombstone);
             txn.commit().await.unwrap();
         }

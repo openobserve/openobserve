@@ -1,4 +1,5 @@
-import type { ChangeRow, RcaProposedAction } from "@/services/incidents";
+import type { ChangeRow, RcaProposedAction, SimilarIncident } from "@/services/incidents";
+import { incidentDisplayId } from "./incidentNumber";
 import { appliedMitigationOption } from "./recordRecovery";
 import type { RespondMessage } from "./respondRules.types";
 
@@ -12,7 +13,7 @@ export interface RollbackOptionTarget {
 
 export interface NextActionOption {
   key: string;
-  tier: 1 | 3 | 4 | 5;
+  tier: 1 | 2 | 3 | 4 | 5;
   label: RespondMessage;
   reason?: RespondMessage;
   source?: RespondMessage;
@@ -24,6 +25,7 @@ export interface NextActionOption {
   filled: boolean;
   service?: string;
   mitigationKind?: string;
+  pastIncidentId?: string;
   citations?: { runId: string; numbers: readonly number[] };
 }
 
@@ -35,6 +37,7 @@ interface NextActionInput {
   region?: string;
   regions?: readonly string[];
   runbook?: { href: string; alert: string; service?: string };
+  similar?: readonly SimilarIncident[];
   proposals?: readonly RcaProposedAction[];
   canFillPrimary?: boolean;
   failedRollbackKey?: string;
@@ -60,6 +63,10 @@ export function safeActionHref(value?: string | null) {
   } catch {
     return undefined;
   }
+}
+
+export function similarFixOptionKey(incident: SimilarIncident) {
+  return incident.past_fix?.option_key || `past-fix:${incident.incident_id}`;
 }
 
 function rankChangeRows(
@@ -100,7 +107,8 @@ export function rankNextActions(input: NextActionInput): NextActionOption[] {
   const options: NextActionOption[] = [];
   const seen = new Set<string>();
   const add = (option: Omit<NextActionOption, "filled">, identity = option.key) => {
-    if (options.length >= 3 || seen.has(identity)) return;
+    if (options.length >= 3 || seen.has(identity) || options.some(({ key }) => key === option.key))
+      return;
     seen.add(identity);
     options.push({ ...option, filled: false });
   };
@@ -148,6 +156,33 @@ export function rankNextActions(input: NextActionInput): NextActionOption[] {
       JSON.stringify([row.service, row.env, row.region, ref]),
     );
   }
+  for (const incident of input.similar ?? []) {
+    const fix = incident.past_fix;
+    if (
+      !fix?.summary.trim() ||
+      !incident.reasons.some(
+        (reason) => reason === "same_fingerprint" || /^services:[1-9]\d*\/\d+$/.test(reason),
+      )
+    )
+      continue;
+    const key = similarFixOptionKey(incident);
+    if (appliedMitigationOption(options, key)) continue;
+    add({
+      key,
+      tier: 2,
+      label: { key: "alerts.incidents.v2.respond.summary.value", params: { value: fix.summary } },
+      reason: {
+        key: "alerts.incidents.v2.respond.next.reason.pastFix",
+        params: { incident: incident.title },
+      },
+      source: {
+        key: "alerts.incidents.v2.respond.similar.usedOn",
+        params: { id: incidentDisplayId({ id: incident.incident_id }) },
+      },
+      pastIncidentId: incident.incident_id,
+      mitigationKind: fix.kind,
+    });
+  }
   const runbook = safeActionHref(input.runbook?.href);
   if (runbook && input.runbook) {
     add({
@@ -187,7 +222,7 @@ export function rankNextActions(input: NextActionInput): NextActionOption[] {
     );
   }
   const failed = appliedMitigationOption(
-    options.filter((option) => option.rollbackTarget),
+    options.filter((option) => option.rollbackTarget || option.tier === 2),
     input.failedRollbackKey,
   );
   const failedIndex = failed ? options.indexOf(failed) : -1;

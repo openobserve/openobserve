@@ -679,6 +679,7 @@ fn keep_alive_lifetime_secs(
             let timeout = alert_timeout;
             timeout.saturating_mul(3)
         }
+        TriggerModule::IncidentHousekeeping => alert_timeout.max(report_timeout).saturating_mul(3),
         TriggerModule::Report
         | TriggerModule::DerivedStream
         | TriggerModule::QueryRecommendations
@@ -689,8 +690,7 @@ fn keep_alive_lifetime_secs(
         | TriggerModule::CompositeAlert
         | TriggerModule::OncallEscalation
         | TriggerModule::FleetRollout
-        | TriggerModule::OncallSlackSync
-        | TriggerModule::IncidentHousekeeping => std::cmp::max(alert_timeout, report_timeout) * 3,
+        | TriggerModule::OncallSlackSync => std::cmp::max(alert_timeout, report_timeout) * 3,
     }
 }
 
@@ -799,7 +799,7 @@ fn resolve_module_configs(
 }
 
 /// Paging timers must avoid alert queues, and the shared lane skips AutoObserve and
-/// IncidentRecovery rows so older schedulers cannot claim them.
+/// the Incidents v2 modules so older schedulers cannot claim them.
 fn always_on_module_configs(
     cfg: &config::Config,
     base: &SchedulerConfig,

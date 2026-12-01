@@ -112,7 +112,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </span>
       <slot v-if="line" name="line-action" />
       <span
-        v-if="reason"
+        v-if="reason && (panel !== 'similar' || reason !== summary)"
         tabindex="0"
         :title="t('alerts.incidents.v2.respond.ruleHint')"
         :class="line && layout.deterioration ? 'max-sm:hidden' : ''"

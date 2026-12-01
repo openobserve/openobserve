@@ -13,9 +13,12 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::sync::atomic::{AtomicI64, Ordering};
+
 use config::{
     meta::{
         alerts::{
+            housekeeping::HousekeepingKind,
             incidents::{ContextKind, IncidentEvent, IncidentEventType, IncidentStatus},
             reviews::{
                 ApproveReview, Delivery, DeliveryState, EvidenceItem, EvidenceQueryLanguage,
@@ -27,6 +30,7 @@ use config::{
         destinations::Destination,
         stream::StreamType,
         system_settings::{SettingCategory, SystemSetting, keys},
+        triggers::{Trigger, TriggerModule},
     },
     utils::time::now_micros,
 };
@@ -39,13 +43,18 @@ use infra::{
         entity::{
             alert_incidents::{ActiveModel as IncidentEdit, Model as Incident},
             incident_contexts::Model as ContextRow,
-            incident_reviews::{ActiveModel as ReviewEdit, Model as ReviewRow},
+            incident_reviews::{
+                ActiveModel as ReviewEdit, Entity as ReviewEntity, Model as ReviewRow,
+            },
         },
         incident_contexts, incident_events, incident_reviews, system_settings,
     },
 };
 use o2_enterprise::enterprise::common::config::with_incidents_v2;
-use sea_orm::{ActiveModelTrait, Set, TransactionTrait};
+use sea_orm::{
+    ActiveModelTrait, DbErr, EntityTrait, QuerySelect, RuntimeErr, Set, TransactionTrait,
+    sea_query::{LockBehavior, LockType},
+};
 use serde_json::json;
 
 use super::{
@@ -55,12 +64,14 @@ use super::{
 use crate::alerts::incidents::{
     ClusterIncidentTurns, IncidentTurns,
     auto_resolve::{AutoResolved, auto_resolve_guarded},
+    housekeeping::{self, delivery},
     update_status_as,
 };
 
 const APPROVER: &str = "review-approver@example.com";
 const BEFORE_LOCK: &str = "incident_review_before_lock";
 const TRIGGER: &str = "An invalid configuration reached the rollout.";
+const DELIVERY: &str = "review-delivery";
 
 struct Fixture {
     org: String,
@@ -132,6 +143,292 @@ impl Fixture {
         });
         self.put(&edit).await.unwrap()
     }
+
+    async fn publish_with_delivery(&self) -> Review {
+        self.publish_to(&[DELIVERY]).await
+    }
+
+    async fn publish_to(&self, names: &[&str]) -> Review {
+        for &name in names {
+            destinations::put(Destination {
+                org_id: self.org.clone(),
+                name: name.into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        }
+        set_setting(
+            &self.org,
+            keys::REVIEW_POLICY,
+            json!({
+                "required_severities": ["P1", "P2"],
+                "due_business_days": 5,
+                "customer_statement": false,
+                "leadership_recipients": names
+            }),
+        )
+        .await;
+        self.ready(self.review().await).await;
+        let submitted = submit(
+            &self.org,
+            &self.id,
+            APPROVER,
+            &SubmitReview {
+                recipients: names.iter().map(|name| (*name).to_owned()).collect(),
+            },
+        )
+        .await
+        .unwrap();
+        self.approve(submitted.version, None).await.unwrap()
+    }
+}
+
+#[tokio::test]
+async fn s38_delivery_fenced_completion() {
+    let Some(fixture) = Fixture::draft().await else {
+        return;
+    };
+    housekeeping::with_enabled(async {
+        let review = fixture.publish_with_delivery().await;
+        let trigger = delivery_trigger(&fixture, &review).await;
+        let now = now_micros();
+        let reclaimed_at = now + 5 * 60 * 1_000_000 + 1;
+        let race = Barriers::new();
+        race.arm("s38.delivery_a_dispatched", 2)
+            .arm("s38.delivery_before_completion", 2);
+        let sender_a = delivery::run_with(
+            &trigger,
+            &review.id,
+            review.version,
+            || Some(now),
+            |_| async {
+                infra::race_point!("s38.delivery_a_dispatched");
+                Err(
+                    crate::alerts::notifications::notify::NotifyError::Transport(
+                        "late transport result".into(),
+                    ),
+                )
+            },
+        );
+        let sender_b = async {
+            race.wait("s38.delivery_a_dispatched").await;
+            delivery::run_with(
+                &trigger,
+                &review.id,
+                review.version,
+                || Some(reclaimed_at),
+                |_| async { Ok(()) },
+            )
+            .await
+            .unwrap();
+            race.wait("s38.delivery_before_completion").await;
+        };
+        let (late, ()) = tokio::join!(race.run(sender_a), sender_b);
+        late.unwrap();
+        race.assert_all_met();
+        let saved = fixture.review().await.deliveries.remove(0);
+        assert_eq!(saved.state, DeliveryState::PossibleDuplicate);
+        assert_eq!(saved.attempts, 2);
+        assert_eq!(saved.claimed_at, Some(reclaimed_at));
+        assert_eq!(saved.last_error, None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn s38_delivery_superseded_never_sent() {
+    let Some(fixture) = Fixture::draft().await else {
+        return;
+    };
+    housekeeping::with_enabled(async {
+        let first = fixture.publish_with_delivery().await;
+        let trigger = delivery_trigger(&fixture, &first).await;
+        let race = Barriers::new();
+        race.arm("s38.delivery_claimed", 2)
+            .arm("s38.delivery_before_dispatch", 2);
+        let worker = delivery::run_with(
+            &trigger,
+            &first.id,
+            first.version,
+            || None,
+            |_| async {
+                panic!("a superseded review must not be sent");
+            },
+        );
+        let republish = async {
+            race.wait("s38.delivery_claimed").await;
+            let edited = fixture
+                .put(&title_edit(first.version, "Corrected title"))
+                .await
+                .unwrap();
+            let published = fixture.approve(edited.version, None).await.unwrap();
+            race.wait("s38.delivery_before_dispatch").await;
+            published
+        };
+        let (result, published) = tokio::join!(race.run(worker), republish);
+        assert_eq!(result.unwrap(), None);
+        race.assert_all_met();
+        let saved = fixture.review().await;
+        assert_eq!(saved.deliveries[0].state, DeliveryState::Superseded);
+        assert_eq!(saved.deliveries[1].state, DeliveryState::Pending);
+        assert_eq!(saved.approved_version, Some(published.version));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn s38_delivery_serializes_republish_after_handoff() {
+    let Some(fixture) = Fixture::draft().await else {
+        return;
+    };
+    housekeeping::with_enabled(async {
+        let first = fixture.publish_with_delivery().await;
+        let trigger = delivery_trigger(&fixture, &first).await;
+        let race = Barriers::new();
+        race.arm("s38.delivery_after_handoff_check", 2)
+            .arm(BEFORE_LOCK, 2);
+        let worker = delivery::run_with(
+            &trigger,
+            &first.id,
+            first.version,
+            || None,
+            |_| async {
+                infra::race_point!(BEFORE_LOCK);
+                assert_delivery_review_locked(&first.id).await;
+                Ok(())
+            },
+        );
+        let republish = async {
+            race.wait("s38.delivery_after_handoff_check").await;
+            let edited = fixture
+                .put(&title_edit(first.version, "Corrected during handoff"))
+                .await
+                .unwrap();
+            fixture.approve(edited.version, None).await.unwrap()
+        };
+        let (next, published) = tokio::join!(race.run(worker), race.run(republish));
+        assert_eq!(next.unwrap(), None);
+        race.assert_all_met();
+        let saved = fixture.review().await;
+        assert_eq!(saved.approved_version, Some(published.version));
+        assert_eq!(saved.deliveries[0].state, DeliveryState::Superseded);
+        assert_eq!(saved.deliveries[1].state, DeliveryState::Pending);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn s38_delivery_reads_clock_for_each_claim() {
+    let Some(fixture) = Fixture::draft().await else {
+        return;
+    };
+    housekeeping::with_enabled(async {
+        let review = fixture
+            .publish_to(&[DELIVERY, "second-review-delivery"])
+            .await;
+        let trigger = delivery_trigger(&fixture, &review).await;
+        let now = now_micros();
+        let send_time = 6 * 60 * 1_000_000;
+        let clock = AtomicI64::new(now);
+        let next = delivery::run_with(
+            &trigger,
+            &review.id,
+            review.version,
+            || Some(clock.load(Ordering::Relaxed)),
+            |_| async {
+                clock.fetch_add(send_time, Ordering::Relaxed);
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(next, None);
+        let deliveries = fixture.review().await.deliveries;
+        assert!(
+            deliveries
+                .iter()
+                .all(|entry| entry.state == DeliveryState::Sent)
+        );
+        let claims: Vec<_> = deliveries.iter().map(|entry| entry.claimed_at).collect();
+        assert_eq!(claims, [Some(now), Some(now + send_time)]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn s38_delivery_publish_does_not_arm_with_v2_off() {
+    let Some(fixture) = Fixture::draft().await else {
+        return;
+    };
+    with_incidents_v2(false, async {
+        let review = fixture.publish_with_delivery().await;
+        let key = HousekeepingKind::Delivery(review.id, review.version).key();
+        assert!(matches!(
+            infra::scheduler::get(&fixture.org, TriggerModule::IncidentHousekeeping, &key).await,
+            Err(infra::errors::Error::DbError(
+                infra::errors::DbError::KeyNotExists(_)
+            ))
+        ));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn s38_delivery_skips_archived_incident() {
+    let Some(fixture) = Fixture::draft().await else {
+        return;
+    };
+    housekeeping::with_enabled(async {
+        let review = fixture.publish_with_delivery().await;
+        let trigger = delivery_trigger(&fixture, &review).await;
+        alert_incidents::archive(&fixture.org, &fixture.id, APPROVER)
+            .await
+            .unwrap();
+        let next = delivery::run_with(
+            &trigger,
+            &review.id,
+            review.version,
+            || None,
+            |_| async {
+                panic!("an archived incident's review must not be sent");
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(next, None);
+        let saved = fixture.review().await.deliveries.remove(0);
+        assert_eq!(saved.state, DeliveryState::Pending);
+        assert_eq!(saved.claimed_at, None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn s38_delivery_accepts_only_allowlisted_external_recipients() {
+    let Some(fixture) = Fixture::draft().await else {
+        return;
+    };
+    housekeeping::with_enabled(async {
+        let address = "review-reader@example.test";
+        let request = SubmitReview {
+            recipients: vec![address.into()],
+        };
+        assert!(matches!(
+            submit(&fixture.org, &fixture.id, APPROVER, &request).await,
+            Err(Error::Unprocessable(_))
+        ));
+        set_setting(&fixture.org, keys::RECIPIENTS, json!([address])).await;
+        fixture.ready(fixture.review().await).await;
+        let submitted = submit(&fixture.org, &fixture.id, APPROVER, &request)
+            .await
+            .unwrap();
+        let approved = fixture.approve(submitted.version, None).await.unwrap();
+        assert_eq!(approved.deliveries[0].destination_id, address);
+        assert_eq!(approved.deliveries[0].channel, "email");
+        delivery_trigger(&fixture, &approved).await;
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -248,7 +545,12 @@ async fn republish_supersedes_old_deliveries() {
     set_setting(
         &fixture.org,
         keys::REVIEW_POLICY,
-        json!({"leadership_recipients": names}),
+        json!({
+            "required_severities": ["P1", "P2"],
+            "due_business_days": 5,
+            "customer_statement": true,
+            "leadership_recipients": names,
+        }),
     )
     .await;
     let mut row: ReviewEdit = fixture.row().await.into();
@@ -385,6 +687,7 @@ async fn real_resolves_create_one_review_each_and_preserve_it_on_reopen() {
         json!({
             "required_severities": ["P3"],
             "due_business_days": 3,
+            "customer_statement": true,
         }),
     )
     .await;
@@ -697,6 +1000,26 @@ async fn postgres_org() -> Option<String> {
     crate::alerts::rca_runs::tests::s19_meta()
         .await
         .then(|| format!("review-{}", config::ider::generate().to_lowercase()))
+}
+
+async fn assert_delivery_review_locked(id: &str) {
+    let err = ReviewEntity::find_by_id(id)
+        .lock_with_behavior(LockType::Update, LockBehavior::Nowait)
+        .one(get_orm_client_rw().await)
+        .await
+        .expect_err("the validated review must stay locked until transport returns");
+    assert!(matches!(
+        err,
+        DbErr::Query(RuntimeErr::SqlxError(error))
+            if error.as_database_error().is_some_and(|db| db.code().as_deref() == Some("55P03"))
+    ));
+}
+
+async fn delivery_trigger(fixture: &Fixture, review: &Review) -> Trigger {
+    let key = HousekeepingKind::Delivery(review.id.clone(), review.version).key();
+    infra::scheduler::get(&fixture.org, TriggerModule::IncidentHousekeeping, &key)
+        .await
+        .unwrap()
 }
 
 async fn open_incident(org: &str, severity: &str) -> Incident {
