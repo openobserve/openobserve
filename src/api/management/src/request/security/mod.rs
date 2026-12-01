@@ -877,9 +877,11 @@ pub(crate) mod tests {
                 axum::http::HeaderMap::new(),
                 Json(UpdatePayload::Status {
                     status: IncidentStatus::Resolved,
+                    fields: None,
                     verdict: None,
                     reason: None,
                     resolution_cause: None,
+                    from_suggestion: false,
                     resolution_note: None,
                     customer_impact: None,
                     impact_start_at: None,

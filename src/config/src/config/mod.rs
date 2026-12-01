@@ -196,7 +196,8 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 187: preserve the per-org numbering sequence when legacy incidents are backfilled.
 // 188: add llm_annotation_queue_items.source_stream (178 on main).
 // 189: create incident_reviews.
-pub const DB_SCHEMA_VERSION: u64 = 192;
+// 201: create incident_chat_rooms.
+pub const DB_SCHEMA_VERSION: u64 = 201;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables

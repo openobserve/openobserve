@@ -59,6 +59,9 @@ pub struct Model {
     pub deleted_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub pre_fix_values: Option<String>,
+    pub worse_at: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, EnumIter, DeriveRelation)]

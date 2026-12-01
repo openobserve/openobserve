@@ -25,7 +25,7 @@ use std::{
 };
 
 use axum::http::Method;
-use config::utils::delegation::{SCOPE_AUTORESOLVE, SCOPE_SLACK_ACTION};
+use config::utils::delegation::{RunTurn, SCOPE_AUTORESOLVE, SCOPE_SLACK_ACTION};
 #[cfg(any(feature = "enterprise", test))]
 use config::{
     meta::{
@@ -104,11 +104,14 @@ const INCIDENT_ID_LITERALS: &[&str] = &[
     "changes",
     "declare",
     "external-alerts",
+    "fields",
     "insights",
     "page_team",
     "recovery_checks",
     "reviews",
     "stats",
+    "types",
+    "workflows",
 ];
 const INCIDENT_ID: Seg = Id(INCIDENT_ID_LITERALS);
 const GET: &[&str] = &["GET"];
@@ -259,6 +262,8 @@ pub struct DelegatedCaller {
     pub org: String,
     pub jti: String,
     pub scope: String,
+    pub rev: Option<i32>,
+    pub tst: Option<i64>,
 }
 
 impl DelegatedCaller {
@@ -268,6 +273,13 @@ impl DelegatedCaller {
 
     pub fn is_autoresolve_run(&self) -> bool {
         self.scope == SCOPE_AUTORESOLVE
+    }
+
+    pub fn run_turn(&self) -> RunTurn {
+        RunTurn {
+            rev: self.rev,
+            tst: self.tst,
+        }
     }
 }
 
@@ -362,18 +374,29 @@ struct RunFacts {
     org: String,
     state: String,
     turn_identity: String,
+    revision: i32,
+    turn_started_at_us: Option<i64>,
+    restricted_incident: bool,
 }
 
 #[cfg(any(feature = "enterprise", test))]
 impl RunFacts {
     /// Only mid-turn: a run waiting for approval or ended holds no turn that may call back.
     fn admit(&self, claims: &Claims) -> Result<(), AuthError> {
+        let turn = RunTurn {
+            rev: claims.rev,
+            tst: claims.tst,
+        };
         let reason = if self.org != claims.org {
             "run is in another org"
         } else if !RunState::parse(&self.state).is_some_and(|s| s.is_live()) {
             "run is not mid-turn"
         } else if self.turn_identity != claims.sub {
             "token subject is not the run identity"
+        } else if self.restricted_incident || !turn.matches(self.revision, self.turn_started_at_us)
+        {
+            log::debug!("delegated token refused: turn is stale");
+            return Err(AuthError::Unauthorized("turn is stale".to_string()));
         } else {
             return Ok(());
         };
@@ -428,6 +451,8 @@ pub async fn validate_delegated(
             org: claims.org,
             jti: claims.jti,
             scope: claims.scope,
+            rev: claims.rev,
+            tst: claims.tst,
         }),
     })
 }
@@ -697,11 +722,21 @@ where
 
 #[cfg(feature = "enterprise")]
 async fn autoresolve_run_facts(org: String, run_id: String) -> anyhow::Result<Option<RunFacts>> {
-    let run = infra::table::autoresolve_runs::get(&org, &run_id).await?;
-    Ok(run.map(|r| RunFacts {
-        org: r.org,
-        state: r.state,
-        turn_identity: r.turn_identity,
+    let Some(run) = infra::table::autoresolve_runs::get(&org, &run_id).await? else {
+        return Ok(None);
+    };
+    let restricted_incident = if let Some(id) = &run.incident_id {
+        infra::table::alert_incidents::security_case_of(&org, id).await? != Some(false)
+    } else {
+        false
+    };
+    Ok(Some(RunFacts {
+        org: run.org,
+        state: run.state,
+        turn_identity: run.turn_identity,
+        revision: run.revision,
+        turn_started_at_us: run.turn_started_at_us,
+        restricted_incident,
     }))
 }
 
@@ -788,6 +823,8 @@ mod tests {
             iat: NOW_SECS - 60,
             exp: NOW_SECS + 3540,
             jti: "jti-0001".to_string(),
+            rev: None,
+            tst: None,
         }
     }
 
@@ -1412,10 +1449,13 @@ mod tests {
             "changes",
             "declare",
             "external-alerts",
+            "fields",
             "insights",
             "recovery_checks",
             "reviews",
             "stats",
+            "types",
+            "workflows",
         ] {
             for (method, path) in [
                 (Method::GET, format!("v2/acme/alerts/incidents/{literal}")),
@@ -1449,6 +1489,25 @@ mod tests {
             &Method::GET,
             "v2/acme/alerts/incidents/stats-1"
         ));
+    }
+
+    #[test]
+    fn workflow_routes_are_outside_every_delegated_scope() {
+        for (method, path) in [
+            (Method::GET, "workflows"),
+            (Method::POST, "workflows"),
+            (Method::PUT, "workflows/wf-1"),
+            (Method::DELETE, "workflows/wf-1"),
+            (Method::POST, "workflows/wf-1/enable"),
+            (Method::POST, "workflows/wf-1/disable"),
+            (Method::POST, "workflows/preview"),
+            (Method::GET, "workflows/wf-1/runs"),
+        ] {
+            let path = format!("v2/acme/alerts/incidents/{path}");
+            assert!(!in_assistant_scope(&method, &path), "{method} {path}");
+            assert!(!in_slack_action_scope(&method, &path), "{method} {path}");
+            assert!(!in_autoresolve_scope(&method, &path), "{method} {path}");
+        }
     }
 
     #[test]
@@ -1549,6 +1608,9 @@ mod tests {
                 org: org.to_string(),
                 state: state.to_string(),
                 turn_identity: identity.to_string(),
+                revision: 1,
+                turn_started_at_us: None,
+                restricted_incident: false,
             })
         };
         let autoresolve = Claims {
@@ -1580,6 +1642,85 @@ mod tests {
             Err(anyhow::anyhow!("database is down"))
         });
         assert_eq!(status(failed.await), 503);
+    }
+
+    #[test]
+    fn autoresolve_token_requires_the_current_turn() {
+        let run = RunFacts {
+            org: "acme".into(),
+            state: RunState::Investigating.as_str().into(),
+            turn_identity: "alice@acme.io".into(),
+            revision: 3,
+            turn_started_at_us: Some(NOW),
+            restricted_incident: false,
+        };
+        let current = Claims {
+            scope: SCOPE_AUTORESOLVE.into(),
+            rev: Some(3),
+            tst: Some(NOW),
+            ..claims("acme")
+        };
+        assert_eq!(status(run.admit(&current)), 200);
+        for (rev, tst) in [
+            (Some(2), Some(NOW)),
+            (Some(3), Some(NOW - 1)),
+            (Some(3), None),
+            (None, Some(NOW)),
+            (None, None),
+        ] {
+            let stale = Claims {
+                rev,
+                tst,
+                ..current.clone()
+            };
+            assert!(matches!(
+                run.admit(&stale),
+                Err(AuthError::Unauthorized(message)) if message == "turn is stale"
+            ));
+        }
+        let reclassified = RunFacts {
+            restricted_incident: true,
+            ..run
+        };
+        assert_eq!(status(reclassified.admit(&current)), 401);
+    }
+
+    #[test]
+    fn autoresolve_token_is_forbidden_on_incident_mitigation_and_recovery_routes() {
+        let turn = Claims {
+            scope: SCOPE_AUTORESOLVE.into(),
+            rev: Some(1),
+            tst: Some(NOW),
+            ..claims("acme")
+        };
+        assert_eq!(
+            status(check_route(
+                "/v2/acme/alerts/incidents/i1",
+                "/api/",
+                &Method::GET,
+                &turn
+            )),
+            200
+        );
+        for (method, suffix) in [
+            (Method::POST, "mitigations"),
+            (Method::POST, "mitigations/claims"),
+            (Method::DELETE, "mitigations/attempt"),
+            (Method::GET, "recovery_checks"),
+            (Method::GET, "recovery_checks/default"),
+            (Method::PATCH, "recovery_checks/check"),
+            (Method::DELETE, "recovery_checks/check"),
+            (Method::POST, "resolve"),
+            (Method::PATCH, "update"),
+        ] {
+            let path = format!("v2/acme/alerts/incidents/i1/{suffix}");
+            assert!(!in_autoresolve_scope(&method, &path), "{method} {path}");
+            assert_eq!(
+                status(check_route(&format!("/{path}"), "/api/", &method, &turn)),
+                403,
+                "{method} {path}"
+            );
+        }
     }
 
     #[cfg(not(feature = "enterprise"))]

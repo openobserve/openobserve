@@ -280,6 +280,8 @@ mod tests {
                     transition_id: "relapse".into(),
                     check_id: "check".into(),
                     phase: RecoveryRelapsePhase::Soak,
+                    attempt_id: None,
+                    generation: None,
                 },
             },
             fix_retracted(4, "retracted", Some("revived")),
@@ -304,6 +306,8 @@ mod tests {
                 source_ref: None,
                 observed_ref: None,
                 watch_refused: None,
+                provenance: None,
+                omitted_signals: Vec::new(),
                 actor: "system".into(),
             },
         }

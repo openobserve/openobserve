@@ -415,6 +415,7 @@ async fn reclassification_restricts_feedback_reads_and_writes() {
         let cause = CauseRequest {
             cause_class: CapacityOrLoad,
             cause_text: "Load increased".into(),
+            from_suggestion: false,
         };
         let review = confirm_in(&db, org, incident, actor, &cause).await;
         assert!(matches!(review, Err(FeedbackError::CaseAccessDenied)));
@@ -470,6 +471,7 @@ async fn s41_cause_review_and_refresh_job_commit_or_roll_back_together() {
         let cause = CauseRequest {
             cause_class: CapacityOrLoad,
             cause_text: "Load increased".into(),
+            from_suggestion: false,
         };
 
         let txn = db.begin().await.unwrap();
@@ -515,6 +517,7 @@ async fn cause_confirms_twice_then_resolve_with_a_different_cause() {
             &CauseRequest {
                 cause_class: CapacityOrLoad,
                 cause_text: "Load increased".into(),
+                from_suggestion: false,
             },
         )
         .await
@@ -542,6 +545,7 @@ async fn cause_confirms_twice_then_resolve_with_a_different_cause() {
             &CauseRequest {
                 cause_class: DependencyFailure,
                 cause_text: "Dependency timed out".into(),
+                from_suggestion: false,
             },
         )
         .await
@@ -650,6 +654,7 @@ async fn cause_cascades_to_closed_causeless_pages_only() {
         let cause = CauseRequest {
             cause_class: DependencyFailure,
             cause_text: "Dependency timed out".into(),
+            from_suggestion: false,
         };
         let reviewed = confirm_in(&db, org, &fixture.incident.id, writer(ANA), &cause)
             .await
@@ -741,6 +746,7 @@ async fn cause_cascade_refuses_a_concurrent_responder_edit() {
         let cause = CauseRequest {
             cause_class: DependencyFailure,
             cause_text: "Reviewer's cause".into(),
+            from_suggestion: false,
         };
         let review = confirm_in(&db, org, &fixture.incident.id, writer(ANA), &cause)
             .await
@@ -779,6 +785,7 @@ async fn superseded_cause_stops_cascade_and_notice_and_cannot_write_the_page() {
         let first = CauseRequest {
             cause_class: CapacityOrLoad,
             cause_text: "Load increased".into(),
+            from_suggestion: false,
         };
         let first_review = confirm_in(&db, org, incident, writer(ANA), &first)
             .await
@@ -794,6 +801,7 @@ async fn superseded_cause_stops_cascade_and_notice_and_cannot_write_the_page() {
         let second = CauseRequest {
             cause_class: DependencyFailure,
             cause_text: "Dependency timed out".into(),
+            from_suggestion: false,
         };
         let second_review = confirm_in(&db, org, incident, writer(BEA), &second)
             .await
@@ -848,6 +856,7 @@ async fn correcting_a_reviewed_cause_on_a_closed_incident_preserves_its_close() 
         let cause = CauseRequest {
             cause_class: CapacityOrLoad,
             cause_text: "Load increased".into(),
+            from_suggestion: false,
         };
         confirm_in(&db, org, incident, writer(ANA), &cause)
             .await
@@ -965,6 +974,7 @@ async fn second_confirm_sends_an_update_once_to_each_incident_destination() {
                 CauseRequest {
                     cause_class: CapacityOrLoad,
                     cause_text: "Load increased".into(),
+                    from_suggestion: false,
                 },
             ),
             (
@@ -972,6 +982,7 @@ async fn second_confirm_sends_an_update_once_to_each_incident_destination() {
                 CauseRequest {
                     cause_class: DependencyFailure,
                     cause_text: "Dependency timed out".into(),
+                    from_suggestion: false,
                 },
             ),
         ] {
@@ -1049,6 +1060,7 @@ async fn oversized_cause_text_does_not_change_incident_or_timeline() {
         let cause = CauseRequest {
             cause_class: CapacityOrLoad,
             cause_text: "é".repeat(1001),
+            from_suggestion: false,
         };
         assert!(matches!(
             confirm_in(&db, org, incident, writer(ANA), &cause).await,
@@ -1060,5 +1072,32 @@ async fn oversized_cause_text_does_not_change_incident_or_timeline() {
             .unwrap();
         assert!(row.cause_reviewed_at.is_none() && row.resolution_cause.is_none());
         assert!(fixture.events().await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn legacy_run_feedback_is_scoped_to_the_incident() {
+    for db in databases("legacy_run_feedback").await {
+        for verdict in ["correct", "wrong"] {
+            let fixture = Fixture::new(&db).await;
+            let mut incident: incident::ActiveModel = fixture.incident.into();
+            incident.topology_context = Set(Some(serde_json::json!({
+                "suggested_root_cause": "A legacy report",
+            })));
+            let incident = incident.update(&db).await.unwrap();
+            let key = RunKey {
+                org: &incident.org_id,
+                incident: &incident.id,
+                run: "v1-0",
+            };
+            let rows = post_with(&db, key, writer(ANA), request(verdict), |_| async {
+                Ok(())
+            })
+            .await
+            .unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].verdict, verdict);
+            assert!(rows[0].target_id.is_empty());
+        }
     }
 }

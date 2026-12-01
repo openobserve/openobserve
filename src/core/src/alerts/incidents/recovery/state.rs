@@ -19,7 +19,8 @@ use config::{
     meta::{
         alerts::{
             incidents::{
-                IncidentEvent, IncidentEventType, RecoveryFailureReason, RecoveryRelapsePhase,
+                ActorKind, FixProvenance, IncidentEvent, IncidentEventType, PromptReason,
+                RecoveryFailureReason, RecoveryRelapsePhase,
             },
             recovery::{
                 Observation, Rollback, Verdict,
@@ -28,23 +29,36 @@ use config::{
                 },
             },
         },
-        system_settings::{SettingScope, keys::AUTO_RESOLVE_AT_HELD},
+        autoresolve::{RunState, Verdict as AgentVerdict},
+        system_settings::{
+            SettingScope,
+            keys::{AUTO_RESOLVE_AT_HELD, AUTO_RESOLVE_AUTORESOLVE_FIXES},
+        },
     },
     utils::time::now_micros,
 };
 use infra::table::{
-    alert_incidents,
-    entity::{alert_incidents as incident, incident_recovery_checks as check},
-    incident_events, incident_recovery_checks as checks, system_settings,
+    alert_incidents::{self, CloseCaller, GuardedClose},
+    autoresolve_runs, autoresolve_steps,
+    entity::{
+        alert_incidents as incident, autoresolve_runs::Model as RunRow,
+        incident_recovery_checks as check,
+    },
+    incident_activity, incident_events, incident_recovery_checks as checks, system_settings,
 };
 use sea_orm::{ActiveModelTrait, DatabaseConnection, DatabaseTransaction, Set, TransactionTrait};
 
 #[cfg(feature = "enterprise")]
 use super::super::{housekeeping::notify, relapse_repage::RelapseRepage};
-use super::{ApplyMetadata, Check, micros, next_grid, samples, trigger_kind, watched_interval};
+use super::{
+    super::{custom_fields, mitigations::applied},
+    ApplyMetadata, Check, micros, next_grid, samples, trigger_kind, watched_interval,
+};
+use crate::autoresolve::plan::{HeldCause, prepare_suggested_cause};
 
 const RELAPSE_DEFERRED: &str = "awaiting a live recovery check slot";
 pub(super) const RELAPSE_ACTOR: &str = "system (relapse)";
+const RECENT_PERSON_WINDOW_US: i64 = 15 * 60 * 1_000_000;
 
 #[derive(Default)]
 pub(super) struct Effects {
@@ -53,7 +67,7 @@ pub(super) struct Effects {
     #[cfg(feature = "enterprise")]
     pub repage: Option<RelapseRepage>,
     notices: Vec<String>,
-    close_at_held: bool,
+    close_at_held: Option<CloseCaller>,
 }
 
 pub(super) struct StatusEffect {
@@ -68,6 +82,7 @@ struct Attempt<'a> {
     active: incident::ActiveModel,
     checks: Vec<AttemptCheck>,
     cancelled: Vec<String>,
+    worse_latched: bool,
     effects: Effects,
 }
 
@@ -83,11 +98,13 @@ impl<'a> Attempt<'a> {
             return Ok(None);
         }
         let mut cancelled = Vec::new();
+        let mut worse_latched = false;
         let checks = checks::list(txn, &row.org_id, &row.id)
             .await?
             .into_iter()
             .filter(|check| check.attempt_id == attempt_id)
             .filter_map(|check| {
+                worse_latched |= check.worse_at.is_some();
                 if check.state == CheckState::Cancelled.as_str() {
                     cancelled.push(check.id);
                     None
@@ -111,6 +128,7 @@ impl<'a> Attempt<'a> {
             row,
             checks,
             cancelled,
+            worse_latched,
             effects: Effects::default(),
         }))
     }
@@ -140,6 +158,10 @@ impl<'a> Attempt<'a> {
     }
 
     async fn append(&mut self, at: i64, event_type: IncidentEventType) -> anyhow::Result<()> {
+        // Activity snapshots read the persisted impact window inside this transaction.
+        if self.active.impact_end_at.is_set() {
+            self.save_incident(now_micros()).await?;
+        }
         let event = IncidentEvent {
             timestamp: at,
             seq: 0,
@@ -162,8 +184,8 @@ impl<'a> Attempt<'a> {
         let event = IncidentEventType::RecoveryFailed {
             transition_id: generate_ulid(now_micros()),
             check_id: check.id.clone(),
-            attempt_id: (reason == RecoveryFailureReason::NotRecovering)
-                .then(|| check.attempt_id.clone()),
+            attempt_id: Some(check.attempt_id.clone()),
+            generation: Some(check.generation),
             reason,
         };
         self.append(at, event).await
@@ -178,7 +200,10 @@ impl<'a> Attempt<'a> {
             entry.state = state;
             entry.check.state = state.as_str().to_owned();
         }
-        entry.check.generation += i64::from(transition.bump_generation);
+        if transition.bump_generation {
+            entry.check.generation += 1;
+            entry.check.worse_at = None;
+        }
         if transition.reset_passes {
             entry.check.passes = 0;
             entry.check.pass_started_at = None;
@@ -187,12 +212,17 @@ impl<'a> Attempt<'a> {
         entry.dirty = true;
     }
 
-    async fn save(mut self) -> anyhow::Result<Effects> {
-        let now = now_micros();
+    async fn save_incident(&mut self, now: i64) -> anyhow::Result<()> {
         if self.active.is_changed() {
             self.active.updated_at = Set(now.max(self.row.updated_at.saturating_add(1)));
-            self.active.update(self.txn).await?;
+            self.active = self.active.clone().update(self.txn).await?.into();
         }
+        Ok(())
+    }
+
+    async fn save(mut self) -> anyhow::Result<Effects> {
+        let now = now_micros();
+        self.save_incident(now).await?;
         for entry in self.checks.into_iter().filter(|entry| entry.dirty) {
             let mut row = entry.check;
             row.updated_at = now.max(row.updated_at.saturating_add(1));
@@ -215,6 +245,17 @@ struct AttemptCheck {
 enum RestartBase {
     Edit(i64),
     Relapse(i64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CloseDecision {
+    Close { autoresolve: bool },
+    Prompt(Option<PromptReason>),
+}
+
+struct AutoResolveFix<'a> {
+    provenance: &'a FixProvenance,
+    omitted_signals: bool,
 }
 
 pub(super) async fn apply_observation(
@@ -254,6 +295,13 @@ pub(super) async fn tick_clock(
     now: i64,
     settings: &RecoverySettings,
 ) -> anyhow::Result<Effects> {
+    let cause = if snapshot.state == CheckState::Soaking.as_str()
+        && snapshot.soak_until.is_some_and(|until| now >= until)
+    {
+        prepare_hold_cause(db, org, snapshot).await?
+    } else {
+        None
+    };
     infra::race_point!("recovery_tick_lock");
     let txn = db.begin().await?;
     let budget_locked = matches!(
@@ -270,7 +318,7 @@ pub(super) async fn tick_clock(
         && let Some(mut attempt) = Attempt::load(&txn, row).await?
         && attempt.locate(&snapshot.id, snapshot.generation).is_some()
     {
-        clock_locked(&mut attempt, now, settings, budget_locked).await?;
+        clock_locked(&mut attempt, now, settings, budget_locked, cause).await?;
         let row = attempt.row.clone();
         let mut effects = attempt.save().await?;
         close_at_held(&txn, &row, now, &mut effects).await?;
@@ -348,10 +396,7 @@ async fn apply_locked(
     } else {
         match entry.state {
             CheckState::Checking => {
-                let passing = history
-                    .last()
-                    .is_some_and(|s| s.eligible && s.verdict == Verdict::Pass);
-                apply_checking(&mut attempt, index, at, passing, settings).await?;
+                apply_checking(&mut attempt, index, at, &history, settings).await?;
             }
             CheckState::Soaking | CheckState::Held => {
                 if entry.state == CheckState::Soaking {
@@ -374,10 +419,20 @@ async fn apply_checking(
     attempt: &mut Attempt<'_>,
     index: usize,
     at: i64,
-    passing: bool,
+    history: &[samples::Sample],
     settings: &RecoverySettings,
 ) -> anyhow::Result<()> {
+    if samples::worse_pair(
+        &attempt.checks[index].check,
+        history,
+        micros(settings.grid_secs),
+    ) {
+        latch_worse(attempt, index, at).await?;
+    }
     let check = &mut attempt.checks[index].check;
+    let passing = history
+        .last()
+        .is_some_and(|s| s.eligible && s.verdict == Verdict::Pass);
     let broke_streak = !passing && check.passes > 0;
     if passing {
         check.passes = check.passes.saturating_add(1);
@@ -387,11 +442,40 @@ async fn apply_checking(
         check.pass_started_at = None;
     }
     if all_scopes_passed(attempt, at, micros(settings.grid_secs))? {
-        verify(attempt, at).await?;
+        verify(attempt, index, at).await?;
     } else if attempt.row.not_recovering_at.is_none() {
         update_due(attempt, settings, broke_streak.then_some(at)).await?;
     }
     Ok(())
+}
+
+async fn latch_worse(attempt: &mut Attempt<'_>, index: usize, at: i64) -> anyhow::Result<()> {
+    let check = &attempt.checks[index].check;
+    let events =
+        incident_events::get_with(attempt.txn, &attempt.row.org_id, &attempt.row.id).await?;
+    let Some(IncidentEvent {
+        event_type:
+            IncidentEventType::FixApplied {
+                attempt_id,
+                provenance: Some(provenance),
+                ..
+            },
+        ..
+    }) = applied(&events, &check.attempt_id)
+    else {
+        return Ok(());
+    };
+    if attempt_id != &check.attempt_id || provenance.source != "autoresolve" {
+        return Ok(());
+    }
+    let event = IncidentEventType::RecoveryWorse {
+        transition_id: generate_ulid(now_micros()),
+        check_id: check.id.clone(),
+        attempt_id: check.attempt_id.clone(),
+        generation: check.generation,
+    };
+    attempt.checks[index].check.worse_at = Some(at);
+    attempt.append(at, event).await
 }
 
 fn all_scopes_passed(attempt: &Attempt<'_>, at: i64, interval: i64) -> anyhow::Result<bool> {
@@ -430,7 +514,7 @@ fn all_scopes_passed(attempt: &Attempt<'_>, at: i64, interval: i64) -> anyhow::R
     Ok(true)
 }
 
-async fn verify(attempt: &mut Attempt<'_>, at: i64) -> anyhow::Result<()> {
+async fn verify(attempt: &mut Attempt<'_>, index: usize, at: i64) -> anyhow::Result<()> {
     let phase = attempt.phase();
     let impact_end = attempt
         .checks
@@ -461,6 +545,8 @@ async fn verify(attempt: &mut Attempt<'_>, at: i64) -> anyhow::Result<()> {
             at,
             IncidentEventType::RecoveryVerified {
                 transition_id: generate_ulid(now_micros()),
+                attempt_id: Some(attempt.checks[index].check.attempt_id.clone()),
+                generation: Some(attempt.checks[index].check.generation),
             },
         )
         .await
@@ -499,6 +585,7 @@ async fn apply_relapse(
     if attempt.phase() != Phase::Mitigated || attempt.relapse_deferred() {
         return Ok(());
     }
+    attempt.active.suggested_cause = Set(None);
     let state = attempt.checks[index].state;
     let relapse_phase = if state == CheckState::Held {
         RecoveryRelapsePhase::HeldWatch
@@ -551,6 +638,8 @@ async fn apply_relapse(
                 transition_id,
                 check_id: attempt.checks[index].check.id.clone(),
                 phase: relapse_phase,
+                attempt_id: Some(attempt.checks[index].check.attempt_id.clone()),
+                generation: Some(attempt.checks[index].check.generation),
             },
         )
         .await
@@ -586,6 +675,8 @@ async fn reopen_after_relapse(
                 transition_id: transition_id.clone(),
                 check_id: check_id.clone(),
                 phase: RecoveryRelapsePhase::AfterResolve,
+                attempt_id: Some(attempt_id.clone()),
+                generation: Some(generation),
             },
         )
         .await?;
@@ -731,6 +822,7 @@ async fn clock_locked(
     now: i64,
     settings: &RecoverySettings,
     budget_locked: bool,
+    cause: Option<HeldCause>,
 ) -> anyhow::Result<()> {
     match attempt.phase() {
         Phase::Mitigated if attempt.relapse_deferred() => {
@@ -746,7 +838,7 @@ async fn clock_locked(
         }
         Phase::Open => check_deadline(attempt, now, settings).await,
         Phase::Mitigated | Phase::Resolved => {
-            watch_clock(attempt, now, settings, budget_locked).await
+            watch_clock(attempt, now, settings, budget_locked, cause).await
         }
         Phase::MergedAway => Ok(()),
     }
@@ -836,6 +928,7 @@ async fn watch_clock(
     now: i64,
     settings: &RecoverySettings,
     budget_locked: bool,
+    cause: Option<HeldCause>,
 ) -> anyhow::Result<()> {
     let mut soak_covered = true;
     for entry in &attempt.checks {
@@ -863,7 +956,7 @@ async fn watch_clock(
                 .is_some_and(|sample| sample.eligible && samples::fresh(sample.ts, now, interval));
     }
     if budget_locked && soak_covered && !attempt.checks.is_empty() {
-        complete_soak(attempt, now, settings).await?;
+        complete_soak(attempt, now, settings, cause).await?;
     }
     Ok(())
 }
@@ -948,26 +1041,29 @@ async fn complete_soak(
     attempt: &mut Attempt<'_>,
     now: i64,
     settings: &RecoverySettings,
+    cause: Option<HeldCause>,
 ) -> anyhow::Result<()> {
     let phase = attempt.phase();
     let cap = settings.max_held_watches_per_org;
     let org = &attempt.row.org_id;
-    let auto_resolve = phase != Phase::Resolved
-        && system_settings::get_with(
-            attempt.txn,
-            &SettingScope::Org,
-            Some(org),
-            None,
-            AUTO_RESOLVE_AT_HELD,
-        )
-        .await?
-        .is_some_and(|setting| setting.setting_value.as_bool() == Some(true));
+    let id = &attempt.row.id;
+    let attempt_id = attempt
+        .row
+        .fix_attempt_id
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("Soak completed without a fix attempt"))?;
+    let events = incident_events::get_with(attempt.txn, org, id).await?;
+    let fix = autoresolve_fix(&events, &attempt_id);
+    let run = if fix.is_some() {
+        autoresolve_runs::get_by_attempt_with(attempt.txn, org, &attempt_id).await?
+    } else {
+        None
+    };
+    let decision = close_decision(attempt, fix.as_ref(), run.as_ref(), &events, now).await?;
     let held_budget = phase == Phase::Resolved
         || checks::count_held_watches(attempt.txn, org).await? + attempt.checks.len() as u64
             <= cap as u64;
-    // D6 needs no watch slot because the same transaction ends the watch.
-    let held = held_budget
-        || (auto_resolve && !alert_incidents::has_open_firing(attempt.txn, &attempt.row).await?);
+    let held = held_budget || matches!(decision, CloseDecision::Close { .. });
     for i in 0..attempt.checks.len() {
         let transition = transition(
             phase,
@@ -984,15 +1080,38 @@ async fn complete_soak(
     }
     if held {
         attempt.active.recovered_at = Set(Some(now));
+        if let Some(fix) = fix {
+            let verified_at = attempt.row.mitigated_at.unwrap_or(now);
+            let suggestion = run
+                .as_ref()
+                .filter(|run| same_revision(run, fix.provenance))
+                .and_then(|run| cause?.for_hold(run, &fix.provenance.option_id, now, verified_at));
+            attempt.active.suggested_cause = Set(suggestion
+                .map(|cause| serde_json::to_string(&cause))
+                .transpose()?);
+        }
+        let prompt_reason = match decision {
+            CloseDecision::Close { autoresolve } => {
+                attempt.effects.close_at_held = Some(CloseCaller::AtHeld { autoresolve });
+                None
+            }
+            CloseDecision::Prompt(reason) => reason,
+        };
         attempt
             .append(
                 now,
                 IncidentEventType::RecoveryHeld {
                     transition_id: generate_ulid(now_micros()),
+                    attempt_id: attempt.row.fix_attempt_id.clone(),
+                    generation: attempt
+                        .checks
+                        .iter()
+                        .map(|entry| entry.check.generation)
+                        .max(),
+                    prompt_reason,
                 },
             )
             .await?;
-        attempt.effects.close_at_held = auto_resolve;
     } else {
         for i in 0..attempt.checks.len() {
             attempt
@@ -1003,38 +1122,199 @@ async fn complete_soak(
     Ok(())
 }
 
+async fn prepare_hold_cause(
+    db: &DatabaseConnection,
+    org: &str,
+    snapshot: &Check,
+) -> anyhow::Result<Option<HeldCause>> {
+    let events = incident_events::get_with(db, org, &snapshot.incident_id).await?;
+    let Some(fix) = autoresolve_fix(&events, &snapshot.attempt_id) else {
+        return Ok(None);
+    };
+    let run = autoresolve_runs::get_by_attempt_with(db, org, &snapshot.attempt_id).await?;
+    match run {
+        Some(run) if same_revision(&run, fix.provenance) => Ok(prepare_suggested_cause(&run).await),
+        _ => Ok(None),
+    }
+}
+
+fn autoresolve_fix<'a>(
+    events: &'a [IncidentEvent],
+    attempt_id: &'a str,
+) -> Option<AutoResolveFix<'a>> {
+    match &applied(events, attempt_id)?.event_type {
+        IncidentEventType::FixApplied {
+            provenance: Some(provenance),
+            omitted_signals,
+            ..
+        } if provenance.source == "autoresolve" => Some(AutoResolveFix {
+            provenance,
+            omitted_signals: !omitted_signals.is_empty(),
+        }),
+        _ => None,
+    }
+}
+
+fn same_revision(run: &RunRow, provenance: &FixProvenance) -> bool {
+    run.id == provenance.run_id && run.revision == provenance.revision
+}
+
+fn close_enabled(at_held: bool, autoresolve_fixes: bool, fixed_by_autoresolve: bool) -> bool {
+    at_held || (autoresolve_fixes && fixed_by_autoresolve)
+}
+
+async fn close_decision(
+    attempt: &Attempt<'_>,
+    fix: Option<&AutoResolveFix<'_>>,
+    run: Option<&RunRow>,
+    events: &[IncidentEvent],
+    now: i64,
+) -> anyhow::Result<CloseDecision> {
+    let row = &attempt.row;
+    let txn = attempt.txn;
+    if attempt.phase() == Phase::Resolved {
+        return Ok(CloseDecision::Prompt(None));
+    }
+    let at_held = system_settings::get_with(
+        txn,
+        &SettingScope::Org,
+        Some(&row.org_id),
+        None,
+        AUTO_RESOLVE_AT_HELD,
+    )
+    .await?
+    .is_some_and(|setting| setting.setting_value.as_bool() == Some(true));
+    let autoresolve_fixes =
+        system_settings::org_bool_with(txn, &row.org_id, AUTO_RESOLVE_AUTORESOLVE_FIXES, false)
+            .await?;
+    if !close_enabled(at_held, autoresolve_fixes, fix.is_some()) {
+        return Ok(CloseDecision::Prompt(Some(PromptReason::SettingOff)));
+    }
+    if let Some(fix) = fix
+        && let Some(reason) = autoresolve_prompt(attempt, fix, run, events, now).await?
+    {
+        return Ok(CloseDecision::Prompt(Some(reason)));
+    }
+    if common::meta::incidents_v2::incidents_v2_enabled()
+        && alert_incidents::fix_running(
+            autoresolve_runs::live_for_incident_with(txn, &row.org_id, &row.id)
+                .await?
+                .as_ref(),
+        )
+    {
+        return Ok(CloseDecision::Prompt(Some(PromptReason::FixRunning)));
+    }
+    if row.fix_applied_at.is_some() || alert_incidents::has_open_firing(txn, row).await? {
+        return Ok(CloseDecision::Prompt(None));
+    }
+    Ok(CloseDecision::Close {
+        autoresolve: fix.is_some(),
+    })
+}
+
+async fn autoresolve_prompt(
+    attempt: &Attempt<'_>,
+    fix: &AutoResolveFix<'_>,
+    run: Option<&RunRow>,
+    events: &[IncidentEvent],
+    now: i64,
+) -> anyhow::Result<Option<PromptReason>> {
+    let Some(run) = run else {
+        return Ok(Some(PromptReason::AgentCheckMissing));
+    };
+    if !same_revision(run, fix.provenance) {
+        return Ok(Some(PromptReason::RevisionChanged));
+    }
+    let txn = attempt.txn;
+    let row = &attempt.row;
+    if !RunState::parse(&run.state).is_some_and(|state| state.is_terminal())
+        || autoresolve_steps::count_running_with(txn, &row.org_id, &run.id).await? != 0
+    {
+        return Ok(Some(PromptReason::FixRunning));
+    }
+    match run.outcome_verdict.as_deref() {
+        Some(value) if value == AgentVerdict::Worse.as_str() => {
+            return Ok(Some(PromptReason::AgentCheckWorse));
+        }
+        Some(value)
+            if value == AgentVerdict::Worked.as_str()
+                || value == AgentVerdict::NoChange.as_str() => {}
+        _ => return Ok(Some(PromptReason::AgentCheckMissing)),
+    }
+    if attempt.worse_latched {
+        return Ok(Some(PromptReason::WorseLatched));
+    }
+    if fix.omitted_signals
+        || attempt
+            .checks
+            .iter()
+            .any(|entry| entry.state == CheckState::Unverified)
+    {
+        return Ok(Some(PromptReason::CoverageIncomplete));
+    }
+    match custom_fields::missing_for_resolve_in(txn, row).await {
+        Ok(fields) if fields.is_empty() => {}
+        Ok(_) => return Ok(Some(PromptReason::RequiredFields)),
+        Err(error) => {
+            log::warn!(
+                "AutoResolve required field check failed for {}/{}: {error:#}",
+                row.org_id,
+                row.id
+            );
+            return Ok(Some(PromptReason::RequiredFields));
+        }
+    }
+    let since = now.saturating_sub(RECENT_PERSON_WINDOW_US);
+    let recent_comment = events.iter().any(|event| {
+        event.timestamp >= since
+            && matches!(&event.event_type, IncidentEventType::Comment { user_id, .. }
+                if user_id != "o2-engine" && ActorKind::of_user(Some(user_id)).0 == ActorKind::Person)
+    });
+    if recent_comment
+        || incident_activity::person_acted_since(txn, &row.org_id, &row.id, since).await?
+    {
+        return Ok(Some(PromptReason::RecentPersonAct));
+    }
+    Ok(None)
+}
+
 async fn close_at_held(
     txn: &DatabaseTransaction,
     row: &incident::Model,
     now: i64,
     effects: &mut Effects,
 ) -> anyhow::Result<()> {
-    use alert_incidents::{CloseCaller, GuardedClose};
-
-    if !effects.close_at_held {
+    let Some(caller) = effects.close_at_held else {
         return Ok(());
-    }
+    };
     let closed = alert_incidents::resolve_guarded_in(
         txn,
         &row.org_id,
         &row.id,
-        CloseCaller::AlertRecovery,
+        caller,
         now,
         row.fix_attempt_id.as_deref(),
     )
     .await?;
-    if let GuardedClose::Closed {
-        before,
-        after,
-        stopped_checks,
-    } = closed
-    {
-        effects.changed_checks.extend(stopped_checks);
-        effects.status = Some(StatusEffect {
-            row: after,
-            reopened: None,
-            muted: before.muted_by_downtime_id.is_some(),
-        });
+    match closed {
+        GuardedClose::Closed {
+            before,
+            after,
+            stopped_checks,
+        } => {
+            effects.changed_checks.extend(stopped_checks);
+            effects.status = Some(StatusEffect {
+                row: after,
+                reopened: None,
+                muted: before.muted_by_downtime_id.is_some(),
+            });
+        }
+        GuardedClose::Kept(reason) => log::error!(
+            "Close at held refused after a close decision for {}/{}: {reason}",
+            row.org_id,
+            row.id
+        ),
+        GuardedClose::AlreadyResolved(_) => {}
     }
     Ok(())
 }
@@ -1216,6 +1496,8 @@ mod tests {
                 transition_id: format!("transition-{timestamp}"),
                 check_id: check_id.to_owned(),
                 phase: RecoveryRelapsePhase::HeldWatch,
+                attempt_id: None,
+                generation: None,
             },
         };
         let condition = RecoveryCondition {

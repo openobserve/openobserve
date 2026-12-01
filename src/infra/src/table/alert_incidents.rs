@@ -30,31 +30,40 @@ use std::{
     future::Future,
 };
 
-use config::meta::alerts::{
-    incident_fields::{CustomerImpact, ResolutionDetails},
-    incidents::{
-        AlertNoImpactCount, IncidentAlertGroup, IncidentEvent, IncidentEventType, KeyType,
-        ListViewCounts, MANUAL_REOPEN_REASON,
+use config::meta::{
+    alerts::{
+        incident_custom_fields::FieldValueInput,
+        incident_fields::{CustomerImpact, ResolutionDetails},
+        incidents::{
+            ActivityKind, ActorKind, AlertNoImpactCount, IncidentAlertGroup, IncidentEvent,
+            IncidentEventType, KeyType, ListViewCounts, MANUAL_REOPEN_REASON,
+        },
+        rca_runs::{V1_PREVIOUS_REPORTS_KEY, V1_REPORT_KEY},
+        recovery::transitions::RecoveryEvent,
+        reviews::ReviewState,
     },
-    rca_runs::{V1_PREVIOUS_REPORTS_KEY, V1_REPORT_KEY},
-    recovery::transitions::RecoveryEvent,
-    reviews::ReviewState,
+    autoresolve::{CauseSource, SuggestedCause},
+    oncall::ResolutionCause,
 };
 use futures::TryStreamExt;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
     DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
     QueryTrait, RelationTrait, Set, Statement, StreamTrait, TransactionTrait, TryIntoModel,
-    sea_query::{Expr, Func, IntoCondition, JoinType, LockType, Order, Query, SimpleExpr},
+    sea_query::{
+        Alias, BinOper, Expr, Func, IntoCondition, JoinType, LikeExpr, LockType, Order, Query,
+        SimpleExpr,
+    },
 };
 use svix_ksuid::KsuidLike;
 
 pub use self::{
     archive::{ArchiveError, ArchivedIncident, archive, restore},
     guarded_close::{
-        CloseCaller, GuardedClose, KeptReason, SYSTEM_RESOLVER, has_open_firing, resolve_guarded,
-        resolve_guarded_in,
+        CloseCaller, GuardedClose, KeptReason, SYSTEM_RESOLVER, fix_running, has_open_firing,
+        resolve_guarded, resolve_guarded_in,
     },
+    lock_incidents_in_order as lock_similarity_incidents,
     moves::{
         MoveError, lock_move_transition, merge_incidents, record_incident_recovery,
         recover_unmerged_firings, split_members, unmerge_incident,
@@ -73,9 +82,9 @@ pub use self::{
 use super::{
     entity::{
         alert_incident_alerts, alert_incident_numbers, alert_incidents, alert_states, alerts,
-        incident_reviews, oncall_responses, rca_feedback,
+        incident_field_values, incident_reviews, oncall_responses, rca_feedback,
     },
-    incident_recovery_checks,
+    incident_activity, incident_recovery_checks,
 };
 use crate::{
     db::{get_orm_client_ro, get_orm_client_rw},
@@ -120,6 +129,13 @@ pub struct AckClaim {
 #[derive(Debug, thiserror::Error)]
 #[error("The requested details were not recorded for this resolution")]
 pub struct ResolutionConflict;
+
+#[derive(Clone, Copy, Default)]
+pub struct ResolutionEdit<'a> {
+    pub details: Option<&'a ResolutionDetails>,
+    pub fields: Option<&'a [FieldValueInput]>,
+    pub from_suggestion: bool,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("The incident became a security case; reload it and try again")]
@@ -194,7 +210,7 @@ impl CaseFence {
         Ok(())
     }
 
-    fn check_locked(row: &alert_incidents::Model) -> Result<(), Error> {
+    pub fn check_locked(row: &alert_incidents::Model) -> Result<(), Error> {
         CASE_FENCE
             .try_with(|fence| fence.check_classification(row))
             .unwrap_or(Ok(()))
@@ -618,6 +634,8 @@ pub struct ListPageQuery {
     pub ai_outcomes: Vec<ListAiOutcome>,
     pub assigned_to: Vec<ListAssignee>,
     pub owner_team_ids: Option<Vec<String>>,
+    pub type_ids: Vec<String>,
+    pub field_filters: Vec<ListFieldFilter>,
     /// Inclusive bounds on `first_alert_at`, in microseconds.
     pub start_time: Option<i64>,
     pub end_time: Option<i64>,
@@ -629,6 +647,19 @@ pub struct ListPageQuery {
     /// Rows skipped after the cursor, for API clients that still page by offset.
     pub offset: u64,
     pub limit: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct ListFieldFilter {
+    pub field_id: String,
+    pub values: ListFieldValues,
+}
+
+#[derive(Clone, Debug)]
+pub enum ListFieldValues {
+    Text(Vec<String>),
+    MultiSelect(Vec<String>),
+    Number(Vec<f64>),
 }
 
 /// The fields of a list row that the caller's own filters read.
@@ -919,6 +950,11 @@ fn new_incident(
         cause_line: Set(None),
         merged_into_id: Set(None),
         reopen_count: Set(0),
+        lifecycle_epoch: sea_orm::NotSet,
+        suggested_cause: sea_orm::NotSet,
+        cause_source: sea_orm::NotSet,
+        activity_n: Set(0),
+        incident_type_id: Set(None),
     }
 }
 
@@ -1260,6 +1296,10 @@ pub async fn get_locked(
         .await
 }
 
+pub fn epoch_bump() -> SimpleExpr {
+    Expr::col(alert_incidents::Column::LifecycleEpoch).add(1)
+}
+
 pub fn is_similarity_eligible(incident: &alert_incidents::Model) -> bool {
     !incident.security_case && incident.merged_into_id.is_none() && incident.archived_at.is_none()
 }
@@ -1276,7 +1316,7 @@ pub(super) fn incident_id_byte_order(conn: &impl ConnectionTrait) -> SimpleExpr 
     )
 }
 
-pub async fn lock_similarity_incidents(
+pub async fn lock_incidents_in_order(
     txn: &DatabaseTransaction,
     org: &str,
     ids: &[&str],
@@ -1473,8 +1513,8 @@ pub async fn mark_security_case(org_id: &str, id: &str) -> Result<(), errors::Er
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
 
-pub async fn mark_security_case_with<C: TransactionTrait>(
-    db: &C,
+pub async fn mark_security_case_with(
+    db: &DatabaseConnection,
     org_id: &str,
     id: &str,
 ) -> Result<(), sea_orm::DbErr> {
@@ -1486,18 +1526,23 @@ pub async fn mark_security_case_with<C: TransactionTrait>(
     )
     .one(&txn)
     .await?;
-    mark_security_case_in(&txn, org_id, id).await?;
-    txn.commit().await
+    let recorded = mark_security_case_in(&txn, org_id, id, None).await?;
+    txn.commit().await?;
+    incident_activity::nudge_if_recorded(org_id, id, recorded);
+    Ok(())
 }
 
 pub async fn prepare_case_attachment(
     org_id: &str,
     id: &str,
+    user_id: &str,
 ) -> Result<alert_incidents::Model, Error> {
     let txn = get_orm_client_rw().await.begin().await?;
     let mut case = lock_case_for_attachment(&txn, org_id, id).await?;
-    mark_security_case_in(&txn, org_id, id).await?;
+    let recorded = mark_security_case_in(&txn, org_id, id, Some(user_id)).await?;
     txn.commit().await?;
+    case.lifecycle_epoch += i64::from(!case.security_case);
+    incident_activity::nudge_if_recorded(org_id, id, recorded);
     case.security_case = true;
     Ok(case)
 }
@@ -1898,9 +1943,14 @@ pub async fn attach_case_event(
         active.updated_at = Set(chrono::Utc::now().timestamp_micros());
         active.update(&txn).await?;
     }
-    mark_security_case_in(&txn, org_id, id).await?;
+    let actor = match &event.event_type {
+        IncidentEventType::EventAttached { user_id, .. } => Some(user_id.as_str()),
+        _ => None,
+    };
+    let recorded = mark_security_case_in(&txn, org_id, id, actor).await?;
     super::incident_events::append_in(&txn, org_id, id, event).await?;
     txn.commit().await?;
+    incident_activity::nudge_if_recorded(org_id, id, recorded);
     Ok(())
 }
 
@@ -2069,11 +2119,16 @@ pub async fn update_status_by_with(
             .await;
         return Ok(reopened.row);
     }
-    Ok(
-        write_status_with(conn, org_id, id, status, resolved_by, None)
-            .await?
-            .row,
+    Ok(write_status_with(
+        conn,
+        org_id,
+        id,
+        status,
+        resolved_by,
+        ResolutionEdit::default(),
     )
+    .await?
+    .row)
 }
 
 pub async fn update_resolution_with(
@@ -2097,7 +2152,76 @@ pub async fn update_resolution_with_event(
     actor: &str,
     details: &ResolutionDetails,
 ) -> Result<Edited, errors::Error> {
-    write_status_with(conn, org_id, id, "resolved", Some(actor), Some(details)).await
+    resolve_with_edit(
+        conn,
+        org_id,
+        id,
+        actor,
+        ResolutionEdit {
+            details: Some(details),
+            fields: None,
+            from_suggestion: false,
+        },
+    )
+    .await
+}
+
+pub async fn resolve_with_edit(
+    conn: &DatabaseConnection,
+    org_id: &str,
+    id: &str,
+    actor: &str,
+    edit: ResolutionEdit<'_>,
+) -> Result<Edited, errors::Error> {
+    write_status_with(conn, org_id, id, "resolved", Some(actor), edit).await
+}
+
+pub async fn cause_source_for(
+    txn: &DatabaseTransaction,
+    row: &alert_incidents::Model,
+    cause: ResolutionCause,
+    text: Option<&str>,
+    from_suggestion: bool,
+) -> Result<CauseSource, Error> {
+    if !from_suggestion {
+        if let Some(text) = text.map(str::trim).filter(|text| !text.is_empty())
+            && row.rca_run_id.is_some()
+            && super::rca_runs::matches_cause_verdict_with(txn, &row.org_id, &row.id, cause, text)
+                .await?
+        {
+            return Ok(CauseSource::AiVerdict);
+        }
+        return Ok(CauseSource::Person);
+    }
+    let (Some(raw), Some(attempt)) = (&row.suggested_cause, &row.fix_attempt_id) else {
+        return Ok(CauseSource::Person);
+    };
+    let suggestion = match serde_json::from_str::<SuggestedCause>(raw) {
+        Ok(suggestion) => suggestion,
+        Err(error) => {
+            log::warn!(
+                "Unreadable suggested cause for incident {}/{}: {error}",
+                row.org_id,
+                row.id
+            );
+            return Ok(CauseSource::Person);
+        }
+    };
+    if row.security_case || suggestion.class != cause.as_str() {
+        return Ok(CauseSource::Person);
+    }
+    let run = super::autoresolve_runs::get_with(txn, &row.org_id, &suggestion.run_id).await?;
+    Ok(
+        if run.is_some_and(|run| {
+            run.incident_id.as_deref() == Some(row.id.as_str())
+                && run.attempt_id.as_deref() == Some(attempt.as_str())
+                && run.revision == suggestion.revision
+        }) {
+            CauseSource::AutoresolveConfirmed
+        } else {
+            CauseSource::Person
+        },
+    )
 }
 
 pub async fn reopen_by(
@@ -2139,6 +2263,9 @@ pub async fn reopen_in(
         .filter(Col::OrgId.eq(org))
         .filter(Col::Id.eq(id))
         .filter(Col::ReopenCount.eq(prior.reopen_count));
+    if prior.status != "open" {
+        update = update.col_expr(Col::LifecycleEpoch, epoch_bump());
+    }
     let stopped_checks = if prior.status == "resolved" {
         let stopped =
             incident_recovery_checks::status_in(txn, &prior, RecoveryEvent::Reopen, now).await?;
@@ -2150,6 +2277,7 @@ pub async fn reopen_in(
             .col_expr(Col::NotRecoveringAt, Expr::value(Option::<i64>::None))
             .col_expr(Col::MitigatedAt, Expr::value(Option::<i64>::None))
             .col_expr(Col::RecoveredAt, Expr::value(Option::<i64>::None))
+            .col_expr(Col::SuggestedCause, Expr::value(Option::<String>::None))
             .col_expr(Col::ImpactEndAt, Expr::value(Option::<i64>::None));
         stopped
     } else {
@@ -3982,6 +4110,7 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), errors::Error> {
         .filter(alert_incidents::Column::OrgId.eq(org_id))
         .exec(&txn)
         .await?;
+    super::rca_run_grades::delete_by_org(&txn, org_id).await?;
     alert_incident_numbers::Entity::delete_by_id(org_id)
         .exec(&txn)
         .await?;
@@ -4148,6 +4277,7 @@ async fn move_firings(
             if latest.resolved_at.is_some() {
                 row.status = Set("resolved".to_string());
                 row.resolved_at = Set(firings.iter().filter_map(|l| l.resolved_at).max());
+                row.lifecycle_epoch = Set(1);
             } else {
                 row.muted_by_downtime_id = Set(muted_by.map(str::to_string));
             }
@@ -4228,11 +4358,14 @@ async fn mark_security_case_in(
     txn: &DatabaseTransaction,
     org_id: &str,
     id: &str,
-) -> Result<(), sea_orm::DbErr> {
-    alert_incidents::Entity::update_many()
+    actor: Option<&str>,
+) -> Result<bool, sea_orm::DbErr> {
+    let updated = alert_incidents::Entity::update_many()
         .col_expr(alert_incidents::Column::SecurityCase, Expr::value(true))
+        .col_expr(alert_incidents::Column::LifecycleEpoch, epoch_bump())
         .filter(alert_incidents::Column::OrgId.eq(org_id))
         .filter(alert_incidents::Column::Id.eq(id))
+        .filter(alert_incidents::Column::SecurityCase.eq(false))
         .exec(txn)
         .await?;
     super::entity::rca_runs::Entity::update_many()
@@ -4242,7 +4375,19 @@ async fn mark_security_case_in(
         .filter(super::entity::rca_runs::Column::State.is_in(["running", "waiting_input"]))
         .exec(txn)
         .await?;
-    Ok(())
+    if updated.rows_affected == 0 {
+        return Ok(false);
+    }
+    incident_activity::record_in(
+        txn,
+        org_id,
+        id,
+        ActivityKind::ReclassifiedCase,
+        ActorKind::of_user(actor),
+        None,
+        config::utils::time::now_micros(),
+    )
+    .await
 }
 
 async fn lock_case_endpoints<'a>(
@@ -4357,6 +4502,8 @@ fn list_columns(
         .column(alert_incidents::Column::ImpactSource)
         .column(alert_incidents::Column::CauseLine)
         .column(alert_incidents::Column::MergedIntoId)
+        .column(alert_incidents::Column::IncidentTypeId)
+        .column(alert_incidents::Column::ActivityN)
         // Not null, so the row cannot decode without it.
         .column(alert_incidents::Column::ReopenCount)
 }
@@ -4624,7 +4771,93 @@ fn list_stored_filters(
             .into_query();
         select = select.filter(Column::Id.in_subquery(matching));
     }
+    apply_custom_field_filters(select, query, org_id)
+}
+
+fn apply_custom_field_filters(
+    mut select: sea_orm::Select<alert_incidents::Entity>,
+    query: &ListPageQuery,
+    org_id: &str,
+) -> sea_orm::Select<alert_incidents::Entity> {
+    if !query.type_ids.is_empty() {
+        let explicit: Vec<_> = query
+            .type_ids
+            .iter()
+            .map(String::as_str)
+            .filter(|id| *id != "default")
+            .collect();
+        let includes_default = query.type_ids.iter().any(|id| id == "default");
+        let column = alert_incidents::Column::IncidentTypeId;
+        select = select.filter(
+            Condition::any()
+                .add_option((!explicit.is_empty()).then(|| column.is_in(explicit)))
+                .add_option(includes_default.then(|| column.is_null())),
+        );
+    }
+    for filter in &query.field_filters {
+        select = select.filter(list_field_matches(org_id, filter));
+    }
     select
+}
+
+fn list_field_matches(org_id: &str, filter: &ListFieldFilter) -> SimpleExpr {
+    use incident_field_values::Column;
+
+    let values = match &filter.values {
+        ListFieldValues::Text(values) => Column::ValueText.is_in(values.iter()).into_condition(),
+        ListFieldValues::Number(values) => Column::ValueNum
+            .is_in(values.iter().copied())
+            .into_condition(),
+        ListFieldValues::MultiSelect(values) => {
+            values.iter().fold(Condition::any(), |any, value| {
+                any.add(list_multi_select_matches(value))
+            })
+        }
+    };
+    let matching = Query::select()
+        .column(Column::IncidentId)
+        .from(incident_field_values::Entity)
+        .and_where(Column::OrgId.eq(org_id))
+        .and_where(Column::FieldId.eq(filter.field_id.as_str()))
+        .and_where(
+            Expr::col((incident_field_values::Entity, Column::IncidentId))
+                .equals((alert_incidents::Entity, alert_incidents::Column::Id)),
+        )
+        .cond_where(values)
+        .to_owned();
+    Expr::exists(matching)
+}
+
+fn list_multi_select_matches(value: &str) -> Condition {
+    let column = Expr::col((
+        incident_field_values::Entity,
+        incident_field_values::Column::ValueText,
+    ));
+    let escaped = value
+        .replace('!', "!!")
+        .replace('%', "!%")
+        .replace('_', "!_");
+    let matching = [
+        format!("{escaped},%"),
+        format!("%,{escaped}"),
+        format!("%,{escaped},%"),
+    ]
+    .into_iter()
+    .fold(
+        Condition::any().add(column.clone().eq(value)),
+        |any, pattern| any.add(column.clone().like(LikeExpr::new(pattern).escape('!'))),
+    );
+    // SQLite LIKE folds ASCII case, but option IDs are case-sensitive.
+    let delimited = Expr::val(",")
+        .binary(BinOper::Custom("||"), column)
+        .binary(BinOper::Custom("||"), ",");
+    let without = Func::cust(Alias::new("replace"))
+        .arg(delimited.clone())
+        .arg(format!(",{value},"))
+        .arg("");
+    Condition::all()
+        .add(matching)
+        .add(Expr::expr(without).ne(delimited))
 }
 
 fn list_ai_outcome_condition(outcomes: &[ListAiOutcome]) -> Condition {
@@ -4911,14 +5144,16 @@ async fn acknowledge_in_store(
         active.acknowledged_at = Set(Some(now));
     }
     active.updated_at = Set(now);
-    let event = if let Some(lead) = lead {
+    if let Some(lead) = lead {
         active.assigned_to = Set(Some(lead.to_owned()));
+    }
+    let row = active.update(&txn).await?;
+    let event = if let Some(lead) = lead {
         let event = IncidentEvent::assignment_changed_via_ack(None, Some(lead.to_owned()), lead);
         Some(ownership::append_assignment_in(&txn, org_id, id, event).await?)
     } else {
         None
     };
-    let row = active.update(&txn).await?;
     txn.commit().await?;
     Ok(Some(AckClaim {
         row,
@@ -4933,17 +5168,21 @@ async fn write_status_with(
     id: &str,
     status: &str,
     resolved_by: Option<&str>,
-    resolution: Option<&ResolutionDetails>,
+    edit: ResolutionEdit<'_>,
 ) -> Result<Edited, errors::Error> {
     let txn = conn.begin().await?;
     let incident = get_locked(&txn, org_id, id)
         .await?
         .ok_or_else(|| Error::Message("Incident not found".to_owned()))?;
+    if status == "resolved" {
+        crate::race_point!("alert_incidents.after_resolve_lock");
+    }
     CaseFence::check_locked(&incident)?;
     if matches!(status, "open" | "acknowledged") {
         ArchivedIncident::check(&incident)?;
     }
 
+    let resolution = edit.details;
     let replaces_review = incident.cause_reviewed_at.is_some()
         && resolution
             .and_then(|details| details.resolution_cause)
@@ -4955,9 +5194,22 @@ async fn write_status_with(
     {
         return Err(Error::OtherError(ResolutionConflict.into()));
     }
+    let now = chrono::Utc::now().timestamp_micros();
+    if let Some(fields) = edit.fields {
+        super::incident_field_values::apply_resolve_fields(
+            &txn,
+            &incident,
+            fields,
+            resolved_by.unwrap_or(SYSTEM_RESOLVER),
+            now,
+        )
+        .await?;
+    }
     // Like `acknowledge()`, an ack only takes an open incident, so a replica cannot undo a resolve.
     if (status == "acknowledged" && incident.status != "open")
-        || (resolution.is_some() && incident.status == "resolved" && !correcting_closed)
+        || ((resolution.is_some() || edit.fields.is_some())
+            && incident.status == "resolved"
+            && !correcting_closed)
     {
         txn.commit().await?;
         return Ok(Edited {
@@ -4965,7 +5217,22 @@ async fn write_status_with(
             event: None,
         });
     }
-    let now = chrono::Utc::now().timestamp_micros();
+    let cause_source = if let Some(details) = resolution
+        && let Some(cause) = details.resolution_cause
+    {
+        Some(
+            cause_source_for(
+                &txn,
+                &incident,
+                cause,
+                details.resolution_note.as_deref(),
+                edit.from_suggestion,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
     let closing = status == "resolved" && !correcting_closed;
     let stopped = if closing {
         resolve_recovery_in(&txn, &incident, now).await?
@@ -4977,6 +5244,8 @@ async fn write_status_with(
     } else {
         now
     };
+    let next_epoch = (incident.status != status && matches!(status, "open" | "resolved"))
+        .then(|| incident.lifecycle_epoch + 1);
     let (mut active, event) = if closing
         && let Some(edit) = resolution.and_then(resolution_window_edit)
         && let Some(actor) = resolved_by
@@ -4991,10 +5260,16 @@ async fn write_status_with(
         (incident.into(), None)
     };
     active.status = Set(status.to_string());
+    if let Some(next_epoch) = next_epoch {
+        active.lifecycle_epoch = Set(next_epoch);
+    }
     active.updated_at = Set(recorded_at);
     if replaces_review {
         active.cause_reviewed_by = Set(None);
         active.cause_reviewed_at = Set(None);
+    }
+    if let Some(source) = cause_source {
+        active.cause_source = Set(Some(source.as_str().to_owned()));
     }
     if closing {
         active.resolved_at = Set(Some(now));
@@ -5005,12 +5280,22 @@ async fn write_status_with(
             active.resolved_by = Set(Some(by.to_string()));
         }
     }
-    if let Some(details) = resolution
-        && let Some(actor) = resolved_by
-    {
-        record_resolution_in(&txn, &mut active, details, org_id, id, actor, recorded_at).await?;
-    }
+    let resolution_event = resolution
+        .zip(resolved_by)
+        .map(|(details, actor)| apply_resolution(&mut active, details, actor, recorded_at));
     let row = active.update(&txn).await?;
+    if let Some(event) = resolution_event {
+        super::incident_events::append_in(&txn, org_id, id, event).await?;
+    } else if closing
+        && next_epoch.is_some()
+        && !row.security_case
+        && incident_activity::enabled()
+        && super::autoresolve_runs::live_for_incident_with(&txn, org_id, id)
+            .await?
+            .is_some()
+    {
+        incident_activity::record_resolved_in(&txn, &row, resolved_by, now).await?;
+    }
     txn.commit().await?;
     incident_recovery_checks::retire_stopped_triggers(conn, org_id, stopped).await;
     Ok(Edited { row, event })
@@ -5081,15 +5366,12 @@ async fn has_resolution_details(
     Ok(matches_window && matches_details)
 }
 
-async fn record_resolution_in(
-    txn: &sea_orm::DatabaseTransaction,
+fn apply_resolution(
     active: &mut alert_incidents::ActiveModel,
     details: &ResolutionDetails,
-    org: &str,
-    id: &str,
     actor: &str,
     at: i64,
-) -> Result<(), errors::Error> {
+) -> IncidentEvent {
     if let Some(cause) = details.resolution_cause {
         active.resolution_cause = Set(Some(cause.as_str().to_owned()));
     }
@@ -5099,22 +5381,15 @@ async fn record_resolution_in(
     if let Some(impact) = details.customer_impact {
         active.customer_impact = Set(Some(impact.as_str().to_owned()));
     }
-    super::incident_events::append_in(
-        txn,
-        org,
-        id,
-        IncidentEvent {
-            timestamp: at,
-            seq: 0,
-            event_type: IncidentEventType::ResolutionRecorded {
-                transition_id: config::ider::generate_ulid(at),
-                actor: actor.to_owned(),
-                details: details.clone(),
-            },
+    IncidentEvent {
+        timestamp: at,
+        seq: 0,
+        event_type: IncidentEventType::ResolutionRecorded {
+            transition_id: config::ider::generate_ulid(at),
+            actor: actor.to_owned(),
+            details: details.clone(),
         },
-    )
-    .await?;
-    Ok(())
+    }
 }
 
 async fn resolve_recovery_in(
@@ -5558,7 +5833,7 @@ mod tests {
         );
     }
 
-    async fn incidents_db() -> DatabaseConnection {
+    pub(super) async fn incidents_db() -> DatabaseConnection {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         let backend = db.get_database_backend();
         for stmt in [
@@ -5931,6 +6206,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(reopened.resolved_by, None);
+        assert_eq!(reopened.lifecycle_epoch, resolved.lifecycle_epoch + 1);
+        let still_open = update_status_with(&db, "acme", &incident.id, "open")
+            .await
+            .unwrap();
+        assert_eq!(still_open.lifecycle_epoch, reopened.lifecycle_epoch);
     }
 
     #[tokio::test]
@@ -5941,11 +6221,17 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ack.muted_by_downtime_id.as_deref(), Some("dt-1"));
+        assert_eq!(ack.lifecycle_epoch, incident.lifecycle_epoch);
         let resolved = update_status_with(&db, "acme", &incident.id, "resolved")
             .await
             .unwrap();
         assert_eq!(resolved.muted_by_downtime_id, None);
         assert!(resolved.resolved_at.is_some());
+        assert_eq!(resolved.lifecycle_epoch, ack.lifecycle_epoch + 1);
+        let still_resolved = update_status_with(&db, "acme", &incident.id, "resolved")
+            .await
+            .unwrap();
+        assert_eq!(still_resolved.lifecycle_epoch, resolved.lifecycle_epoch);
         let reopened = update_status_with(&db, "acme", &incident.id, "open")
             .await
             .unwrap();
@@ -6132,6 +6418,25 @@ mod tests {
         assert!(!listed(&case));
     }
 
+    #[tokio::test]
+    async fn reclassification_bumps_the_epoch_once() {
+        let db = incidents_db().await;
+        let backend = db.get_database_backend();
+        let table =
+            Schema::new(backend).create_table_from_entity(super::super::entity::rca_runs::Entity);
+        db.execute(backend.build(&table)).await.unwrap();
+        let id = incident_at(&db, "acme", 100).await;
+        let before = get_with(&db, "acme", &id).await.unwrap().unwrap();
+        assert!(!before.security_case);
+
+        for _ in 0..2 {
+            mark_security_case_with(&db, "acme", &id).await.unwrap();
+            let after = get_with(&db, "acme", &id).await.unwrap().unwrap();
+            assert!(after.security_case);
+            assert_eq!(after.lifecycle_epoch, before.lifecycle_epoch + 1);
+        }
+    }
+
     /// SQLite, then a Postgres schema of its own when `ZO_META_POSTGRES_DSN` is set.
     async fn list_backends() -> Vec<(&'static str, DatabaseConnection, Option<String>)> {
         let mut out = vec![("sqlite", incidents_db().await, None)];
@@ -6217,6 +6522,84 @@ mod tests {
             assert_eq!(page, every, "the SQL page and the Rust pass disagree");
         }
         (page.rows.iter().map(|r| r.id.clone()).collect(), page)
+    }
+
+    #[tokio::test]
+    async fn custom_field_filters_match_delimited_options_and_typed_numbers() {
+        for db in
+            crate::table::migration::sqlite_and_postgres_for_test("custom_field_filters").await
+        {
+            let backend = db.get_database_backend();
+            for table in [
+                Schema::new(backend).create_table_from_entity(alert_incidents::Entity),
+                Schema::new(backend).create_table_from_entity(incident_field_values::Entity),
+            ] {
+                db.execute(backend.build(&table)).await.unwrap();
+            }
+
+            let mut matched = Vec::new();
+            for (offset, (choices, number, kind, keep)) in [
+                ("A%_!", Some(2.0), None, true),
+                ("A%_!,b", Some(2.0), None, true),
+                ("b,A%_!", Some(2.0), None, true),
+                ("b,A%_!,c", Some(2.0), None, true),
+                ("b,a%_!,c", Some(2.0), None, false),
+                ("b,Axy!,c", Some(2.0), None, false),
+                ("b,xA%_!,c", Some(2.0), None, false),
+                ("b,A%_!x,c", Some(2.0), None, false),
+                ("A%_!", None, None, false),
+                ("A%_!", Some(2.0), Some("other"), false),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let id = listed(&db, "P2", "open", 100 + offset as i64, |row| {
+                    row.incident_type_id = Set(kind.map(str::to_owned));
+                })
+                .await;
+                for (field, text, num) in [
+                    ("choices", Some(choices), None),
+                    ("weight", number.is_none().then_some("2.0"), number),
+                ] {
+                    incident_field_values::ActiveModel {
+                        org_id: Set("acme".into()),
+                        incident_id: Set(id.clone()),
+                        field_id: Set(field.into()),
+                        value_text: Set(text.map(str::to_owned)),
+                        value_num: Set(num),
+                        updated_by: Set("user".into()),
+                        updated_at: Set(100),
+                    }
+                    .insert(&db)
+                    .await
+                    .unwrap();
+                }
+                if keep {
+                    matched.push(id);
+                }
+            }
+            matched.reverse();
+
+            let query = ListPageQuery {
+                type_ids: vec!["default".into()],
+                field_filters: vec![
+                    ListFieldFilter {
+                        field_id: "choices".into(),
+                        values: ListFieldValues::MultiSelect(vec!["A%_!".into()]),
+                    },
+                    ListFieldFilter {
+                        field_id: "weight".into(),
+                        values: ListFieldValues::Number(vec![2.0]),
+                    },
+                ],
+                limit: 20,
+                ..Default::default()
+            };
+            let (rows, page) = page_of(&db, &query, None).await;
+            assert_eq!(rows, matched);
+            assert_eq!(page.total, 4);
+            assert_eq!(page.counts_by_severity, [0, 4, 0, 0]);
+        }
     }
 
     #[tokio::test]
@@ -8014,9 +8397,10 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(closed, std::slice::from_ref(&source.id), "{backend}");
-            for row in [target, source] {
+            for (row, increment) in [(target, 0), (source, 1)] {
                 let merged = get_with(&db, "acme", &row.id).await.unwrap().unwrap();
                 assert_eq!(merged.number, row.number, "{backend}");
+                assert_eq!(merged.lifecycle_epoch, row.lifecycle_epoch + increment);
             }
             drop_kind_schema(schema).await;
         }
@@ -8083,6 +8467,61 @@ mod tests {
         .insert(db)
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn moving_a_recovered_firing_writes_a_resolved_incident_with_a_new_epoch() {
+        use config::meta::alerts::incidents::{InferredBy, SplitNote};
+
+        let db = incidents_db().await;
+        let backend = db.get_database_backend();
+        let schema = Schema::new(backend);
+        for table in [
+            schema.create_table_from_entity(alert_incident_alerts::Entity),
+            schema.create_table_from_entity(alert_states::Entity),
+        ] {
+            db.execute(backend.build(&table)).await.unwrap();
+        }
+        let source = fired_into(&db, "open", 1).await;
+        let before = get_with(&db, "acme", &source).await.unwrap().unwrap();
+        alert_incident_alerts::Entity::update_many()
+            .col_expr(
+                alert_incident_alerts::Column::ResolvedAt,
+                Expr::value(2_i64),
+            )
+            .filter(alert_incident_alerts::Column::IncidentId.eq(&source))
+            .exec(&db)
+            .await
+            .unwrap();
+        let firings = get_incident_alerts_with(&db, &source).await.unwrap();
+        let split = SplitNote {
+            alert_id: "a1".to_owned(),
+            alert_name: "a1".to_owned(),
+            inferred_by: InferredBy::AlertHistory,
+            reason: "Separate alert history".to_owned(),
+            actor: None,
+        };
+
+        let txn = db.begin().await.unwrap();
+        let moved_to = move_firings(
+            &txn,
+            &before,
+            &firings,
+            FiringMove::Model {
+                id: None,
+                muted_by: None,
+                split: &split,
+            },
+        )
+        .await
+        .unwrap();
+        txn.commit().await.unwrap();
+
+        let moved = get_with(&db, "acme", &moved_to).await.unwrap().unwrap();
+        assert_eq!(moved.status, "resolved");
+        assert_eq!(moved.lifecycle_epoch, 1);
+        let source = get_with(&db, "acme", &source).await.unwrap().unwrap();
+        assert_eq!(source.lifecycle_epoch, before.lifecycle_epoch);
     }
 
     #[tokio::test]

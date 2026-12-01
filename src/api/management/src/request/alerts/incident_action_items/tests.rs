@@ -303,6 +303,8 @@ mod pg {
             org: "acme".into(),
             jti: "token".into(),
             scope: config::utils::delegation::SCOPE_SLACK_ACTION.into(),
+            rev: None,
+            tst: None,
         });
         with_incidents_v2(true, async {
             for request in [ai, delegated] {

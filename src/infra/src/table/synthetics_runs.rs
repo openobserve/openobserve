@@ -1605,6 +1605,7 @@ mod tests {
             kind: 0,
             impact: 0,
             source: 0,
+            incident_id: None,
             title: String::new(),
             body: String::new(),
             state: 2,

@@ -17,8 +17,12 @@ use std::collections::BTreeSet;
 
 use common::meta::incidents_v2::recovery_settings;
 use config::meta::stream::StreamType;
-use infra::table::alert_incidents::{self, FieldEdit};
+use infra::table::{
+    alert_incidents::{self, FieldEdit},
+    entity::incident_recovery_checks::ActiveModel,
+};
 use o2_enterprise::enterprise::common::config::with_incidents_v2;
+use sea_orm::{ActiveModelTrait, Set};
 use serde_json::{Value, json};
 
 use super::{
@@ -111,6 +115,12 @@ async fn assert_attempt_reset(db: &DatabaseConnection) {
     let actor = actor(&fixture);
     let verified = fixture.verify_scopes().await;
     fixture.finish_soak_scopes(&verified).await;
+    for scope in fixture.rows().await {
+        let mut active = ActiveModel::from(scope);
+        active.pre_fix_values = Set(Some(json!({"": 10.0}).to_string()));
+        active.worse_at = Set(Some(now_micros()));
+        active.update(db).await.unwrap();
+    }
     let before = fixture.rows().await;
     let original = fixture.incident().await;
     assert!(original.mitigated_at.is_some());
@@ -148,6 +158,8 @@ async fn assert_attempt_reset(db: &DatabaseConnection) {
     let base = updated[0].effect_from_at;
     for (scope, prior) in updated.iter().zip(&before) {
         assert_eq!(scope.state, "checking");
+        assert!(scope.pre_fix_values.is_none());
+        assert!(scope.worse_at.is_none());
         assert_eq!(scope.generation, prior.generation + 1);
         assert_eq!(scope.passes, 0);
         assert_eq!(scope.pass_started_at, None);

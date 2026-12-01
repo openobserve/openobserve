@@ -16,12 +16,15 @@
 use std::collections::{HashMap, HashSet};
 
 use config::meta::alerts::{
-    action_items::ActionItemState, incidents::IncidentEvent, reviews::ReviewState,
+    action_items::ActionItemState,
+    incidents::{IncidentEvent, IncidentTopology, affected_services},
+    reviews::ReviewState,
 };
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DbErr, EntityTrait, FromQueryResult, QueryFilter, QueryOrder,
     QuerySelect, Select,
 };
+use serde::Deserialize;
 
 use super::{
     alert_incidents::{IncidentAlertCounts, get_alert_counts_with},
@@ -52,6 +55,9 @@ pub struct IncidentRow {
     pub customer_impact: Option<String>,
     pub group_fingerprint: Option<String>,
     pub cause_reviewed_at: Option<i64>,
+    pub cause_reviewed_by: Option<String>,
+    pub assigned_to: Option<String>,
+    pub security_case: bool,
     pub resolution_cause: Option<String>,
     pub group_values: serde_json::Value,
     pub topology_context: Option<serde_json::Value>,
@@ -107,6 +113,9 @@ pub async fn population(
             incidents::Column::CustomerImpact,
             incidents::Column::GroupFingerprint,
             incidents::Column::CauseReviewedAt,
+            incidents::Column::CauseReviewedBy,
+            incidents::Column::AssignedTo,
+            incidents::Column::SecurityCase,
             incidents::Column::ResolutionCause,
             incidents::Column::GroupValues,
             incidents::Column::TopologyContext,
@@ -152,6 +161,28 @@ pub async fn related(
         alerts,
         results,
     })
+}
+
+pub fn matches_service(row: &IncidentRow, service: Option<&str>) -> bool {
+    let Some(service) = service else {
+        return true;
+    };
+    let topology =
+        row.topology_context
+            .as_ref()
+            .and_then(|raw| match IncidentTopology::deserialize(raw) {
+                Ok(topology) => Some(topology),
+                Err(error) => {
+                    log::warn!(
+                        "[incidents] invalid topology in Insights for {}: {error}",
+                        row.id
+                    );
+                    None
+                }
+            });
+    affected_services(&row.group_values, topology.as_ref())
+        .iter()
+        .any(|name| name == service)
 }
 
 fn using_scope(scope: &Population<'_>) -> Select<incidents::Entity> {

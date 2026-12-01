@@ -39,7 +39,8 @@ use infra::{
 };
 use sea_orm::DatabaseConnection;
 
-pub(super) use self::{samples::last_measurement_at, triggers::sync_best_effort};
+pub(super) use self::samples::last_measurement_at;
+pub(crate) use self::triggers::sync_best_effort;
 use self::{
     state::{Effects, RELAPSE_ACTOR, apply_observation, tick_clock},
     triggers::{load, reconcile, retire_claim},
@@ -77,10 +78,11 @@ impl TriggerKind {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct ApplyMetadata {
     measured_at: Option<i64>,
     verification_blocked: bool,
+    worse_scopes: Vec<String>,
 }
 
 pub async fn handle(trigger: &Trigger) -> anyhow::Result<()> {

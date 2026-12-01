@@ -46,7 +46,7 @@ use super::{
 };
 use crate::alerts::notifications::notify::{self, NotifyError, Resolved};
 
-const DEFAULT_INTERVAL_MIN: u32 = 30;
+pub const DEFAULT_INTERVAL_MIN: u32 = 30;
 const MAX_TEXT_CHARS: usize = 4000;
 const EVENT_NAME: &str = "stakeholder_update_sent";
 
@@ -228,6 +228,13 @@ async fn send_with(
     intent.result.sent_at =
         incident_events::confirm_stakeholder_delivery(org, id, &intent.transition_id).await?;
     after_commit(org, id, &intent).await;
+    if body.also_status_page != Some(false)
+        && !current.security_case
+        && let Err(error) =
+            super::status_page::mirror_stakeholder_update(org, id, actor, &body.text).await
+    {
+        log::warn!("[incidents] Could not mirror stakeholder update for {org}/{id}: {error:#}");
+    }
     Ok(intent.result)
 }
 

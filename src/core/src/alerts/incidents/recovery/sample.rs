@@ -48,14 +48,14 @@ pub(super) async fn observe(
         read,
         tokio::time::timeout(timeout, observed_rollout(incident, check, sample_ts)),
     );
-    let reading = match reading {
+    let (reading, worse_scopes) = match reading {
         Ok(reading) => reading,
         Err(error) => {
             log::warn!(
                 "[INCIDENTS] Recovery measurement failed for {}: {error}",
                 check.id
             );
-            Reading::without_values(Verdict::Error)
+            (Reading::without_values(Verdict::Error), Vec::new())
         }
     };
     let rollback = match rollback {
@@ -95,6 +95,7 @@ pub(super) async fn observe(
     let metadata = ApplyMetadata {
         measured_at,
         verification_blocked: reading.verification_blocked,
+        worse_scopes,
     };
     (observation, metadata)
 }

@@ -70,6 +70,8 @@ async fn s38_status_update_send_refuses_ai_and_delegation() {
         org: "acme".into(),
         jti: "token".into(),
         scope: config::utils::delegation::SCOPE_SLACK_ACTION.into(),
+        rev: None,
+        tst: None,
     });
     with_incidents_v2(true, async {
         for request in [ai, delegated] {

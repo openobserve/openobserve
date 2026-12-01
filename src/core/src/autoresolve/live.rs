@@ -22,9 +22,13 @@ use std::{
 
 use config::{
     meta::{
+        alerts::{
+            incidents::{FixProvenance, IncidentEvent, IncidentEventType, OmittedSignal},
+            recovery::transitions::Phase,
+        },
         autoresolve::{
-            PlanInput, PlanRevision, RunState, StepKind, StepRef, mcp_short_description,
-            result_text,
+            PlanInput, PlanRevision, RunState, StepKind, StepRef, StepState, SuggestedCause,
+            mcp_short_description, result_text,
         },
         oncall::{
             agent::Confidence,
@@ -36,11 +40,11 @@ use config::{
 };
 use infra::table::{
     ai_chat_sessions::{self, Model as SessionRow},
-    ai_chat_turns, autoresolve as flows_table, autoresolve_corrections,
+    ai_chat_turns, alert_incidents, autoresolve as flows_table, autoresolve_corrections,
     autoresolve_runs::{self, RunFilter},
     autoresolve_steps,
     entity::{autoresolve_runs::Model as RunRow, autoresolve_steps::Model as StepRow},
-    org_ai_toolsets,
+    incident_events, incident_recovery_checks, org_ai_toolsets,
 };
 use o2_enterprise::enterprise::{
     ai::toolsets::push::normalize_tool_name, common::config::get_config as get_o2_config,
@@ -53,7 +57,8 @@ use super::{
     AutoResolveError,
     approve::{self, Approver, Seams},
     changed_since, corrections, distinct_ids, evidence,
-    grading::{grade_cause, option_band, plan_claim},
+    grading::{grade_cause, grade_plan, option_band, plan_claim},
+    incident::incident_permission,
     json_or_text,
     plan::{OPTION_IDS, parse_missing_connection},
     trigger_by, trigger_label,
@@ -65,7 +70,10 @@ use crate::{
         rca_thread::{self, RcaThread, Transcript},
         read_committed_prefix,
     },
-    alerts::rca_live::{LIVE_STREAM_MAX, LiveFrame},
+    alerts::{
+        incidents::mitigations::applied,
+        rca_live::{LIVE_STREAM_MAX, LiveFrame},
+    },
 };
 
 pub(super) const MCP_KIND: &str = "mcp";
@@ -233,6 +241,10 @@ pub struct AutoResolvePlanAttempt {
     pub verdict: Option<String>,
     pub explanation: Option<String>,
     pub ended_at_us: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replan_note: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replanned_by: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
@@ -345,6 +357,15 @@ pub struct AutoResolveTurnStatus {
     pub check_retry: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct AutoResolveRecordPrefill {
+    pub summary: String,
+    pub kind: String,
+    pub option_key: String,
+    pub command: String,
+    pub source_ref: Option<String>,
+}
+
 /// `GET …/autoresolve/runs/{run_id}` and each `snapshot` of its live stream.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct AutoResolveRunDetail {
@@ -366,6 +387,8 @@ pub struct AutoResolveRunDetail {
     pub changed_since_plan: Vec<AutoResolveChangedBy>,
     pub approval_deadline_us: Option<i64>,
     pub revision: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
     /// When the current revision's steps were written: the plan's acceptance, or the hold that
     /// rebuilt it (then calls of the approved steps come before it).
     pub planned_at_us: Option<i64>,
@@ -380,9 +403,20 @@ pub struct AutoResolveRunDetail {
     pub can_approve: bool,
     /// The chosen option's steps in the current revision; empty until an option is approved.
     pub steps: Vec<AutoResolveStep>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prefill: Option<AutoResolveRecordPrefill>,
     pub outcome: Option<AutoResolveOutcome>,
     pub thread: RcaThread,
     pub autoresolve: Option<AutoResolveRunOf>,
+    pub incident: Option<AutoResolveRunIncident>,
+    pub platform_verdict: Option<String>,
+    pub platform_verdict_at_us: Option<i64>,
+    pub attempt_id: Option<String>,
+    pub agent_verdict: Option<String>,
+    pub in_flight_steps: u32,
+    pub suggested_cause: Option<SuggestedCause>,
+    pub provenance: Option<FixProvenance>,
+    pub omitted_signals: Vec<OmittedSignal>,
     /// Names of the org's MCP connections the run does not have, one per key, sorted by key.
     pub not_connected: Vec<String>,
     pub corrections_used: Vec<AutoResolveCorrectionUsed>,
@@ -391,6 +425,15 @@ pub struct AutoResolveRunDetail {
     pub person_verdict: Option<AutoResolvePersonVerdict>,
     /// Set only while a turn runs.
     pub turn: Option<AutoResolveTurnStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct AutoResolveRunIncident {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phase: Option<Phase>,
 }
 
 /// What a run's Slack card is drawn from: the row, its plan and, once it ended, its outcome.
@@ -610,7 +653,13 @@ impl Loaded {
     /// Changes whenever the run, a step or the transcript does; a step can move alone.
     fn version(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
-        (self.run.updated_at_us, &self.run.state).hash(&mut hasher);
+        (
+            self.run.updated_at_us,
+            &self.run.state,
+            &self.run.platform_verdict,
+            self.run.platform_verdict_at_us,
+        )
+            .hash(&mut hasher);
         if let Some(session) = &self.session {
             let committed = (session.last_committed_seq, session.last_event_at);
             (committed, session.updated_at).hash(&mut hasher);
@@ -654,11 +703,27 @@ impl Loaded {
             Some(chosen) => self.option_steps(chosen, &names),
             None => Vec::new(),
         };
+        let (incident, trigger) = incident_detail(run, email).await?;
+        let prefill = if common::meta::incidents_v2::incidents_v2_enabled()
+            && incident.as_ref().is_some_and(|view| view.phase.is_some())
+        {
+            record_prefill(run, &steps)
+        } else {
+            None
+        };
+        let fix = match incident.as_ref().filter(|view| view.phase.is_some()) {
+            Some(incident) => run_fix(run, &incident.id).await?,
+            None => (None, Vec::new()),
+        };
+        let error = run.error.as_ref().filter(|_| {
+            run.state == RunState::WaitingApproval.as_str()
+                && incident.as_ref().is_some_and(|view| view.phase.is_some())
+        });
         Ok(AutoResolveRunDetail {
             id: run.id.clone(),
             goal: run.goal.clone(),
             state: run.state.clone(),
-            trigger: trigger_of(run),
+            trigger,
             requester: run.requester.clone(),
             connections: run_connections(run, &names.current),
             created_at_us: run.created_at_us,
@@ -672,6 +737,7 @@ impl Loaded {
             changed_since_plan: self.changed_by(&names),
             approval_deadline_us: run.approval_deadline_us,
             revision: run.revision,
+            error: error.cloned(),
             planned_at_us: self.planned_at_us(),
             plan_history: self.plan_history(&tool_log, &names),
             plan,
@@ -681,9 +747,25 @@ impl Loaded {
             approvers,
             can_approve,
             steps,
+            prefill,
             outcome,
             thread,
             autoresolve: self.autoresolve().await?,
+            incident,
+            platform_verdict: run.platform_verdict.clone(),
+            platform_verdict_at_us: run.platform_verdict_at_us,
+            attempt_id: run.attempt_id.clone(),
+            agent_verdict: run.outcome_verdict.clone(),
+            in_flight_steps: u32::try_from(
+                self.steps
+                    .iter()
+                    .filter(|step| step.state == StepState::Running.as_str())
+                    .count(),
+            )
+            .unwrap_or(u32::MAX),
+            suggested_cause: None,
+            provenance: fix.0,
+            omitted_signals: fix.1,
             not_connected: self.not_connected(&names, listable.as_deref()),
             corrections_used: self.corrections_used().await?,
             corrections: self.corrections().await?,
@@ -814,8 +896,7 @@ impl Loaded {
                 return None;
             }
         };
-        let claim = plan_claim(stored.options.iter().map(|o| (o.recommended, o.confidence)));
-        let graded = grade_cause(stored.cause.as_deref(), &stored.evidence, claim, tool_log);
+        let graded = grade_plan(&stored, tool_log);
         let options = stored
             .options
             .into_iter()
@@ -892,7 +973,13 @@ impl Loaded {
             .into_iter()
             .map(|r| {
                 let claim = plan_claim(r.options.iter().map(|o| (o.recommended, o.confidence)));
-                let graded = grade_cause(r.cause.as_deref(), &r.evidence, claim, tool_log);
+                let graded = grade_cause(
+                    r.cause.as_deref(),
+                    r.cause_class,
+                    &r.evidence,
+                    claim,
+                    tool_log,
+                );
                 let cause_graded = graded.as_ref().map(|g| g.graded);
                 let attempt = r.attempt.map(|a| AutoResolvePlanAttempt {
                     steps: a
@@ -907,6 +994,8 @@ impl Loaded {
                     verdict: a.verdict,
                     explanation: a.explanation,
                     ended_at_us: a.ended_at_us,
+                    replan_note: a.replan_note,
+                    replanned_by: a.replanned_by,
                 });
                 AutoResolvePlanRevision {
                     attempt,
@@ -1361,6 +1450,23 @@ fn step_view(row: &StepRow, names: &ConnectionNames) -> AutoResolveStep {
     }
 }
 
+fn record_prefill(run: &RunRow, steps: &[AutoResolveStep]) -> Option<AutoResolveRecordPrefill> {
+    if run.state != RunState::OutcomeUnknown.as_str() {
+        return None;
+    }
+    let step = steps.iter().find(|step| {
+        step.kind == StepKind::Change.as_str() && step.state == StepState::OutcomeUnknown.as_str()
+    })?;
+    let (option_key, summary) = super::consume::change_option(run)?;
+    Some(AutoResolveRecordPrefill {
+        summary,
+        kind: step.kind.clone(),
+        option_key,
+        command: step.tool.clone(),
+        source_ref: None,
+    })
+}
+
 fn changed_mcps(steps: &[AutoResolveStep], names: &ConnectionNames) -> Vec<AutoResolveChangedMcp> {
     let mut seen = HashSet::new();
     steps
@@ -1389,6 +1495,68 @@ pub(crate) fn trigger_of(run: &RunRow) -> AutoResolveTrigger {
     }
 }
 
+async fn run_fix(
+    run: &RunRow,
+    incident_id: &str,
+) -> Result<(Option<FixProvenance>, Vec<OmittedSignal>), AutoResolveError> {
+    let Some(attempt) = run.attempt_id.as_deref() else {
+        return Ok((None, Vec::new()));
+    };
+    let events = incident_events::get_rw(&run.org, incident_id).await?;
+    match applied(&events, attempt) {
+        Some(IncidentEvent {
+            event_type:
+                IncidentEventType::FixApplied {
+                    provenance: Some(provenance),
+                    omitted_signals,
+                    ..
+                },
+            ..
+        }) if provenance.run_id == run.id => {
+            Ok((Some(provenance.clone()), omitted_signals.clone()))
+        }
+        _ => Ok((None, Vec::new())),
+    }
+}
+
+async fn incident_detail(
+    run: &RunRow,
+    viewer: &str,
+) -> Result<(Option<AutoResolveRunIncident>, AutoResolveTrigger), AutoResolveError> {
+    let Some(id) = run.incident_id.as_deref() else {
+        return Ok((None, trigger_of(run)));
+    };
+    let row = alert_incidents::get_rw(&run.org, id).await?;
+    let may_read = match &row {
+        Some(row) if !row.security_case => incident_permission(&run.org, id, viewer, "GET").await,
+        _ => false,
+    };
+    Ok(project_incident(run, row, may_read))
+}
+
+fn project_incident(
+    run: &RunRow,
+    row: Option<infra::table::entity::alert_incidents::Model>,
+    may_read: bool,
+) -> (Option<AutoResolveRunIncident>, AutoResolveTrigger) {
+    let row = row.filter(|row| !row.security_case);
+    let may_read = may_read && row.is_some();
+    let mut trigger = trigger_of(run);
+    if !may_read {
+        trigger.alert_id = None;
+        if trigger.kind == "incident" {
+            trigger.by = "an incident".to_owned();
+            trigger.label = "Started by an incident".to_owned();
+        }
+    }
+    let incident = row.map(|row| AutoResolveRunIncident {
+        phase: may_read.then(|| incident_recovery_checks::phase(&row)),
+        id: row.id,
+        title: row.title.filter(|_| may_read),
+    });
+    (incident, trigger)
+}
+
 /// The trigger context names the alert as its subject, or as the alert behind an incident.
 fn trigger_alert_id(trigger_context: Option<&str>) -> Option<String> {
     let context: Value = serde_json::from_str(trigger_context?).ok()?;
@@ -1409,7 +1577,74 @@ fn end_frame(state: Option<RunState>) -> LiveFrame {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::autoresolve::test_support::{ORG, memory_db, new_run, new_step};
+    use crate::autoresolve::test_support::{ORG, incident, memory_db, new_run, new_step};
+
+    #[tokio::test]
+    async fn run_details_hide_case_incident_metadata() {
+        use config::meta::autoresolve::TriggerKind;
+
+        let db = memory_db().await;
+        let case = incident(&db, "case", true).await;
+        let mut new = new_run("case-run");
+        new.incident_id = Some(case.id.clone());
+        new.trigger_kind = TriggerKind::Incident;
+        new.trigger_context =
+            Some(json!({"title": "Restricted details", "alert_id": "detection"}).to_string());
+        let run = autoresolve_runs::insert_with(&db, new).await.unwrap();
+        let (incident, trigger) = project_incident(&run, Some(case), true);
+        assert!(incident.is_none());
+        assert!(trigger.alert_id.is_none());
+        assert_eq!(trigger.label, "Started by an incident");
+    }
+
+    #[tokio::test]
+    async fn outcome_unknown_prefills_the_change_for_person_recording() {
+        let db = memory_db().await;
+        let run = autoresolve_runs::insert_with(&db, new_run("run"))
+            .await
+            .unwrap();
+        let mut step = new_step("run", "s1", "A", 1, "c1", "ops");
+        step.state = StepState::OutcomeUnknown;
+        step.tool = "restart".into();
+        autoresolve_steps::insert_many(&db, vec![step])
+            .await
+            .unwrap();
+        let steps = autoresolve_steps::list_for_run_with(&db, ORG, "run")
+            .await
+            .unwrap();
+        let names = names(&[], &[]);
+        let steps: Vec<_> = steps.iter().map(|step| step_view(step, &names)).collect();
+        let run = RunRow {
+            state: RunState::OutcomeUnknown.as_str().into(),
+            chosen_option_id: Some("A".into()),
+            plan: Some(
+                json!({
+                    "omitted_count": 0,
+                    "options": [{
+                        "title": "Restart the worker",
+                        "recommended": true,
+                        "changes_production_directly": true,
+                        "tradeoffs": "",
+                        "reason": "",
+                        "steps": []
+                    }]
+                })
+                .to_string(),
+            ),
+            ..run
+        };
+        let prefill = record_prefill(&run, &steps).unwrap();
+        assert_eq!(
+            serde_json::to_value(prefill).unwrap(),
+            json!({
+                "summary": "Restart the worker",
+                "kind": "change",
+                "option_key": "A",
+                "command": "restart",
+                "source_ref": null
+            })
+        );
+    }
 
     fn names(current: &[(&str, &str)], stored: &[(&str, &str)]) -> ConnectionNames {
         let map = |pairs: &[(&str, &str)]| {

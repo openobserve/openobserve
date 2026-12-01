@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -21,14 +21,20 @@ use utoipa::ToSchema;
 use super::{
     ack::AckSource,
     action_items::ActionItemChange,
+    incident_chat::{ChatProvider, ChatRoomView},
+    incident_custom_fields::FieldValueInput,
     incident_fields::ResolutionDetails,
+    incident_workflows::ActionOutcome,
     rca_runs::SkipReason,
     rca_steering::SteerKind,
     recovery::{RecoveryCondition, transitions::Phase},
+    reviews::ReviewState,
 };
 use crate::meta::{
+    autoresolve::{PlatformVerdict, RunState, StepState, TriggerKind, Verdict},
     oncall::{confidence::SignalClass, response::ResolutionCause},
     stream::StreamType,
+    user::{SRE_AGENT_EMAIL_PREFIX, SRE_AGENT_EMAIL_SUFFIX},
 };
 
 /// The `Reopened` reason of a manual status change; an unacknowledge writes another one.
@@ -38,6 +44,7 @@ pub const MANUAL_REOPEN_REASON: &str = "Manually reopened";
 pub const COMMS_ROLE: &str = "comms";
 pub const FIRING_LABELS_MAX_KEYS: usize = 64;
 pub const FIRING_LABELS_MAX_BYTES: usize = 4096;
+pub const INCIDENT_EVENTS_STREAM: &str = "_o2_incident_events";
 const FIRING_LABEL_VALUE_MAX_BYTES: usize = 256;
 
 /// Incident status lifecycle: Open → Acknowledged → Resolved
@@ -74,7 +81,9 @@ impl std::str::FromStr for IncidentStatus {
 }
 
 /// Incident severity levels (P1 = highest priority)
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize, ToSchema,
+)]
 pub enum IncidentSeverity {
     P1,
     P2,
@@ -416,6 +425,12 @@ pub struct Incident {
     /// Per-org human number, shown as INC-<n>
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number: Option<i64>,
+    #[serde(default)]
+    pub incident_type_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incident_type: Option<super::incident_custom_fields::IncidentTypeSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<Vec<super::incident_custom_fields::FieldValue>>,
 
     pub status: IncidentStatus,
     pub severity: IncidentSeverity,
@@ -653,6 +668,8 @@ pub struct IncidentWithAlerts {
     pub composite_alerts: Vec<CompositeAlertSummary>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub no_impact_resolutions: Vec<AlertNoImpactCount>,
+    #[serde(default)]
+    pub chat: Vec<ChatRoomView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -695,6 +712,9 @@ pub struct DeclareRequest {
     pub page_team_id: Option<String>,
     #[serde(default)]
     pub page_through_downtime: bool,
+    pub type_id: Option<String>,
+    #[serde(default)]
+    pub fields: Vec<FieldValueInput>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -1144,6 +1164,8 @@ pub struct StakeholderSendRequest {
     pub audience: StakeholderAudience,
     #[schema(max_length = 4000)]
     pub text: String,
+    #[serde(default)]
+    pub also_status_page: Option<bool>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -1177,6 +1199,44 @@ pub struct IncidentEvent {
     /// What happened
     #[serde(flatten)]
     pub event_type: IncidentEventType,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FixProvenance {
+    pub source: String,
+    pub run_id: String,
+    pub revision: i32,
+    pub option_id: String,
+    pub executor: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct OmittedSignal {
+    pub alert_id: String,
+    pub name: String,
+    pub reason: OmittedSignalReason,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OmittedSignalReason {
+    NoReadAccess,
+    OverCap,
+    OverBudget,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptReason {
+    AgentCheckMissing,
+    AgentCheckWorse,
+    WorseLatched,
+    CoverageIncomplete,
+    RequiredFields,
+    RecentPersonAct,
+    SettingOff,
+    FixRunning,
+    RevisionChanged,
 }
 
 /// Tagged enum of all possible incident event types
@@ -1461,7 +1521,57 @@ pub enum IncidentEventType {
         observed_ref: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         watch_refused: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provenance: Option<FixProvenance>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        omitted_signals: Vec<OmittedSignal>,
         actor: String,
+    },
+    AutoResolveStarted {
+        run_id: String,
+        trigger: TriggerKind,
+    },
+    AutoResolveApproved {
+        run_id: String,
+        revision: i32,
+        option_id: String,
+        by: String,
+    },
+    AutoResolveApplying {
+        run_id: String,
+        revision: i32,
+        step_id: String,
+        title: String,
+    },
+    AutoResolveEnded {
+        run_id: String,
+        state: RunState,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    AutoResolveLateResult {
+        run_id: String,
+        step_id: String,
+        outcome: StepState,
+    },
+    AutoResolveVerdict {
+        run_id: String,
+        attempt_id: String,
+        verdict: PlatformVerdict,
+    },
+    RecoveryWorse {
+        transition_id: String,
+        check_id: String,
+        attempt_id: String,
+        generation: i64,
+    },
+    AutoResolveLaterStepFailed {
+        #[serde(default)]
+        attempt_id: String,
+        #[serde(default)]
+        step_id: String,
+        #[serde(default)]
+        message: String,
     },
     FixSuperseded {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1493,17 +1603,33 @@ pub enum IncidentEventType {
     },
     RecoveryVerified {
         transition_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generation: Option<i64>,
     },
     RecoveryHeld {
         transition_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generation: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt_reason: Option<PromptReason>,
     },
     RecoveryRelapsed {
         transition_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generation: Option<i64>,
         check_id: String,
         phase: RecoveryRelapsePhase,
     },
     RecoveryFailed {
         transition_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generation: Option<i64>,
         check_id: String,
         reason: RecoveryFailureReason,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1519,6 +1645,26 @@ pub enum IncidentEventType {
         actor: String,
         destination_id: String,
         transition_id: String,
+    },
+    StatusPagePosted {
+        page_id: String,
+        notice_id: String,
+        by: String,
+    },
+    StatusPageUpdated {
+        notice_id: String,
+    },
+    StatusPageResolved {
+        rule: String,
+    },
+    ChatRoomCreated {
+        provider: ChatProvider,
+        channel: String,
+    },
+    ChatRoomArchived {
+        provider: ChatProvider,
+        channel: String,
+        reason: String,
     },
     CauseReviewed {
         cause_class: ResolutionCause,
@@ -1547,6 +1693,11 @@ pub enum IncidentEventType {
         transition_id: String,
     },
 
+    WorkflowRan {
+        workflow_id: String,
+        name: String,
+        results: Vec<ActionOutcome>,
+    },
     ReviewStateChanged {
         review_id: String,
         from: super::reviews::ReviewState,
@@ -1558,6 +1709,21 @@ pub enum IncidentEventType {
         item_id: String,
         change: ActionItemChange,
         actor: String,
+    },
+
+    FieldChanged {
+        field_key: String,
+        from: Option<String>,
+        to: Option<String>,
+        by: String,
+    },
+    TypeChanged {
+        from: Option<String>,
+        to: Option<String>,
+        by: String,
+    },
+    MissingFields {
+        keys: Vec<String>,
     },
 
     /// Forward-compatibility catch-all for event types this binary does not know.
@@ -1620,6 +1786,14 @@ impl IncidentEventType {
         "Declared",
         "ContextAttached",
         "FixApplied",
+        "AutoResolveStarted",
+        "AutoResolveApproved",
+        "AutoResolveApplying",
+        "AutoResolveEnded",
+        "AutoResolveLateResult",
+        "AutoResolveVerdict",
+        "RecoveryWorse",
+        "AutoResolveLaterStepFailed",
         "FixSuperseded",
         "FixRetracted",
         "FixClaimed",
@@ -1630,12 +1804,21 @@ impl IncidentEventType {
         "RecoveryFailed",
         "TeamPaged",
         "StakeholderUpdateSent",
+        "StatusPagePosted",
+        "StatusPageUpdated",
+        "StatusPageResolved",
+        "ChatRoomCreated",
+        "ChatRoomArchived",
         "CauseReviewed",
         "FeedbackGiven",
         "ResolutionRecorded",
         "RecoveryConditionChanged",
         "ReviewStateChanged",
+        "WorkflowRan",
         "ActionItemChanged",
+        "FieldChanged",
+        "TypeChanged",
+        "MissingFields",
     ];
 
     /// True when `raw` carries a `type` tag this binary recognizes.
@@ -1647,6 +1830,377 @@ impl IncidentEventType {
         raw.get("type")
             .and_then(|t| t.as_str())
             .is_some_and(|tag| Self::KNOWN_TAGS.contains(&tag))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivityKind {
+    Opened,
+    Acknowledged,
+    LeadChanged,
+    OwnerTeamChanged,
+    SeverityChanged,
+    FixApplied,
+    RecoveryVerified,
+    RecoveryHeld,
+    RecoveryRelapsed,
+    RecoveryFailed,
+    AutoResolveStarted,
+    AutoResolveApproved,
+    AutoResolveEnded,
+    AutoResolveVerdict,
+    RecoveryWorse,
+    // Some changes to a verdict have no public activity of their own.
+    RecoveryChanged,
+    Resolved,
+    Reopened,
+    TeamPaged,
+    CauseReviewed,
+    FeedbackGiven,
+    ReclassifiedCase,
+    StatusPagePosted,
+    StatusPageUpdated,
+    StatusPageResolved,
+    FieldChanged,
+    TypeChanged,
+    ReviewPublished,
+    WorkflowRan,
+}
+
+impl ActivityKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Opened => "opened",
+            Self::Acknowledged => "acknowledged",
+            Self::LeadChanged => "lead_changed",
+            Self::OwnerTeamChanged => "owner_team_changed",
+            Self::SeverityChanged => "severity_changed",
+            Self::FixApplied => "fix_applied",
+            Self::RecoveryVerified => "recovery_verified",
+            Self::RecoveryHeld => "recovery_held",
+            Self::RecoveryRelapsed => "recovery_relapsed",
+            Self::RecoveryFailed => "recovery_failed",
+            Self::AutoResolveStarted => "autoresolve_started",
+            Self::AutoResolveApproved => "autoresolve_approved",
+            Self::AutoResolveEnded => "autoresolve_ended",
+            Self::AutoResolveVerdict => "autoresolve_verdict",
+            Self::RecoveryWorse => "recovery_worse",
+            Self::RecoveryChanged => "recovery_changed",
+            Self::Resolved => "resolved",
+            Self::Reopened => "reopened",
+            Self::TeamPaged => "team_paged",
+            Self::CauseReviewed => "cause_reviewed",
+            Self::FeedbackGiven => "feedback_given",
+            Self::ReclassifiedCase => "reclassified_case",
+            Self::StatusPagePosted => "status_page_posted",
+            Self::StatusPageUpdated => "status_page_updated",
+            Self::StatusPageResolved => "status_page_resolved",
+            Self::FieldChanged => "field_changed",
+            Self::TypeChanged => "type_changed",
+            Self::ReviewPublished => "review_published",
+            Self::WorkflowRan => "workflow_ran",
+        }
+    }
+
+    pub fn is_autoresolve(kind: &str) -> bool {
+        [
+            Self::AutoResolveStarted,
+            Self::AutoResolveApproved,
+            Self::AutoResolveEnded,
+            Self::AutoResolveVerdict,
+        ]
+        .iter()
+        .any(|candidate| candidate.as_str() == kind)
+    }
+
+    pub fn of(
+        event: &IncidentEventType,
+    ) -> Option<(Self, ActorKind, Option<String>, Option<String>)> {
+        use IncidentEventType as E;
+
+        let (kind, actor, detail) = match event {
+            E::Created => (Self::Opened, None, None),
+            E::Declared { declared_by } => (Self::Opened, Some(declared_by.as_str()), None),
+            E::Acknowledged { user_id, .. } => (Self::Acknowledged, Some(user_id.as_str()), None),
+            E::AssignmentChanged { user_id, role, .. }
+                if role.as_deref().is_none_or(|r| r == "lead") =>
+            {
+                (Self::LeadChanged, user_id.as_deref(), None)
+            }
+            E::OwnerTeamChanged { from, to, user_id } => (
+                Self::OwnerTeamChanged,
+                user_id.as_deref(),
+                Some(format!(
+                    "{}>{}",
+                    from.as_deref().unwrap_or(""),
+                    to.as_deref().unwrap_or("")
+                )),
+            ),
+            E::SeverityUpgrade { from, to, .. } => {
+                (Self::SeverityChanged, None, Some(format!("{from}>{to}")))
+            }
+            E::SeverityOverride { from, to, user_id } => (
+                Self::SeverityChanged,
+                Some(user_id.as_str()),
+                Some(format!("{from}>{to}")),
+            ),
+            E::FixApplied {
+                attempt_id, actor, ..
+            } => (
+                Self::FixApplied,
+                Some(actor.as_str()),
+                Some(attempt_id.clone()),
+            ),
+            E::RecoveryVerified { .. } => (Self::RecoveryVerified, None, None),
+            E::RecoveryHeld { .. } => (Self::RecoveryHeld, None, None),
+            E::RecoveryRelapsed { transition_id, .. } => {
+                (Self::RecoveryRelapsed, None, Some(transition_id.clone()))
+            }
+            E::AutoResolveStarted { run_id, .. } => {
+                (Self::AutoResolveStarted, None, Some(run_id.clone()))
+            }
+            E::AutoResolveApproved { run_id, by, .. } => {
+                return Some((
+                    Self::AutoResolveApproved,
+                    ActorKind::Person,
+                    Some(by.clone()),
+                    Some(run_id.clone()),
+                ));
+            }
+            E::AutoResolveEnded { run_id, .. } => {
+                (Self::AutoResolveEnded, None, Some(run_id.clone()))
+            }
+            E::AutoResolveVerdict { run_id, .. } => {
+                (Self::AutoResolveVerdict, None, Some(run_id.clone()))
+            }
+            E::RecoveryWorse { .. } => (Self::RecoveryWorse, None, None),
+            E::FixSuperseded {
+                superseded_attempt_id,
+                ..
+            } => (
+                Self::RecoveryChanged,
+                None,
+                Some(superseded_attempt_id.clone()),
+            ),
+            E::FixRetracted { attempt_id, .. } => {
+                (Self::RecoveryChanged, None, Some(attempt_id.clone()))
+            }
+            E::RecoveryConditionChanged {
+                check_id, actor, ..
+            } => (
+                Self::RecoveryChanged,
+                Some(actor.as_str()),
+                Some(check_id.clone()),
+            ),
+            E::Merged { source, actor, .. } => (
+                Self::RecoveryChanged,
+                Some(actor.as_str()),
+                Some(source.clone()),
+            ),
+            E::RecoveryFailed { .. } => (Self::RecoveryFailed, None, None),
+            E::Resolved { user_id } => (Self::Resolved, user_id.as_deref(), None),
+            E::ResolutionRecorded { actor, .. } => (Self::Resolved, Some(actor.as_str()), None),
+            E::Reopened { user_id, .. } => (Self::Reopened, Some(user_id.as_str()), None),
+            E::TeamPaged { team_id, actor, .. } => {
+                (Self::TeamPaged, Some(actor.as_str()), Some(team_id.clone()))
+            }
+            E::StatusPagePosted {
+                page_id,
+                notice_id,
+                by,
+            } => (
+                Self::StatusPagePosted,
+                Some(by.as_str()),
+                Some(format!("{page_id}:{notice_id}")),
+            ),
+            E::StatusPageUpdated { notice_id } => {
+                (Self::StatusPageUpdated, None, Some(notice_id.clone()))
+            }
+            E::StatusPageResolved { rule } => (Self::StatusPageResolved, None, Some(rule.clone())),
+            E::CauseReviewed { actor, .. } => (Self::CauseReviewed, Some(actor.as_str()), None),
+            E::FeedbackGiven {
+                actor, target_kind, ..
+            } => (
+                Self::FeedbackGiven,
+                Some(actor.as_str()),
+                (target_kind == "run").then(|| "run".to_owned()),
+            ),
+            E::FieldChanged { field_key, by, .. } => (
+                Self::FieldChanged,
+                Some(by.as_str()),
+                Some(field_key.clone()),
+            ),
+            E::TypeChanged { from, to, by } => (
+                Self::TypeChanged,
+                Some(by.as_str()),
+                Some(format!(
+                    "{}>{}",
+                    from.as_deref().unwrap_or(""),
+                    to.as_deref().unwrap_or("")
+                )),
+            ),
+            E::ReviewStateChanged {
+                to: ReviewState::Published,
+                actor,
+                ..
+            } => (Self::ReviewPublished, Some(actor.as_str()), None),
+            E::WorkflowRan { workflow_id, .. } => {
+                (Self::WorkflowRan, None, Some(workflow_id.clone()))
+            }
+            E::MissingFields { .. }
+            | E::Alert { .. }
+            | E::Archived { .. }
+            | E::Restored { .. }
+            | E::AckEndedByPageResolve { .. }
+            | E::DimensionsUpgraded { .. }
+            | E::TitleChanged { .. }
+            | E::AssignmentChanged { .. }
+            | E::ImpactWindowChanged { .. }
+            | E::Verdict { .. }
+            | E::AlertsAttached { .. }
+            | E::EventAttached { .. }
+            | E::DetectionJoined { .. }
+            | E::Comment { .. }
+            | E::AutoResolveLateResult { .. }
+            | E::AIAnalysisBegin
+            | E::AIAnalysisComplete
+            | E::AIAnalysisFailed { .. }
+            | E::AIAnalysisCancelled { .. }
+            | E::AiAnalysisSteered { .. }
+            | E::AiAnalysisNeedsInput { .. }
+            | E::CauseTheoryChanged { .. }
+            | E::AnalysisSkipped { .. }
+            | E::SplitFrom { .. }
+            | E::Unmerged { .. }
+            | E::ContextAttached { .. }
+            | E::AutoResolveApplying { .. }
+            | E::AutoResolveLaterStepFailed { .. }
+            | E::FixClaimed { .. }
+            | E::RollbackObserved { .. }
+            | E::StakeholderUpdateSent { .. }
+            | E::ChatRoomCreated { .. }
+            | E::ChatRoomArchived { .. }
+            | E::ReviewStateChanged { .. }
+            | E::ActionItemChanged { .. }
+            | E::Unknown(_) => return None,
+        };
+        let (actor_kind, actor_id) = ActorKind::of_user(actor);
+        let detail = detail.map(|value| value.chars().take(1_000).collect());
+        Some((kind, actor_kind, actor_id, detail))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActorKind {
+    Person,
+    System,
+    Ai,
+    Workflow,
+}
+
+impl ActorKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Person => "person",
+            Self::System => "system",
+            Self::Ai => "ai",
+            Self::Workflow => "workflow",
+        }
+    }
+
+    pub fn of_user(actor: Option<&str>) -> (Self, Option<String>) {
+        match actor {
+            None | Some("" | "system" | "system@openobserve.ai" | "system (relapse)") => {
+                (Self::System, None)
+            }
+            Some(id)
+                if id.starts_with(SRE_AGENT_EMAIL_PREFIX)
+                    && id.ends_with(SRE_AGENT_EMAIL_SUFFIX) =>
+            {
+                (Self::Ai, Some(id.to_owned()))
+            }
+            Some(id) => (Self::Person, Some(id.to_owned())),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ActivityOrigin {
+    pub actor_kind: ActorKind,
+    pub actor_id: String,
+    pub root_id: String,
+    pub depth: i16,
+}
+
+impl ActivityOrigin {
+    pub fn workflow(workflow_id: &str, root_id: &str, trigger_depth: i16) -> Self {
+        Self {
+            actor_kind: ActorKind::Workflow,
+            actor_id: format!("workflow:{workflow_id}"),
+            root_id: root_id.to_owned(),
+            depth: trigger_depth + 1,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ActivitySnapshot {
+    pub severity: String,
+    pub phase: String,
+    pub owner_team_id: Option<String>,
+    pub type_id: Option<String>,
+    pub services: Vec<String>,
+    pub fields: BTreeMap<String, String>,
+    pub security_case: bool,
+    pub impact_start_us: Option<i64>,
+    pub impact_end_us: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured_recovery_end_us: Option<i64>,
+    pub customer_impact: Option<String>,
+    pub cause_class: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autoresolve: Option<AutoResolveActivity>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AutoResolveActivity {
+    pub run_revision: Option<i32>,
+    pub platform_verdict: Option<PlatformVerdict>,
+    pub agent_verdict: Option<Verdict>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Consumer {
+    Stream,
+    AutoResolve,
+    Grading,
+    StatusPage,
+    ChatSlack,
+    Workflows,
+}
+
+impl Consumer {
+    pub const ALL: [Self; 6] = [
+        Self::Stream,
+        Self::AutoResolve,
+        Self::Grading,
+        Self::StatusPage,
+        Self::ChatSlack,
+        Self::Workflows,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stream => "stream",
+            Self::AutoResolve => "autoresolve",
+            Self::Grading => "grading",
+            Self::StatusPage => "status_page",
+            Self::ChatSlack => "chat_slack",
+            Self::Workflows => "workflows",
+        }
     }
 }
 
@@ -2148,6 +2702,46 @@ fn truncate_utf8(s: &str, max: usize) -> &str {
 mod tests {
     use super::*;
 
+    #[test]
+    fn recovery_held_prompt_reason_is_backward_compatible() {
+        let legacy = serde_json::json!({
+            "timestamp": 1,
+            "type": "RecoveryHeld",
+            "data": {"transition_id": "transition"}
+        });
+        let event: IncidentEvent = serde_json::from_value(legacy.clone()).unwrap();
+        assert!(matches!(
+            event.event_type,
+            IncidentEventType::RecoveryHeld {
+                prompt_reason: None,
+                ..
+            }
+        ));
+        assert_eq!(serde_json::to_value(event).unwrap(), legacy);
+
+        for (reason, code) in [
+            (PromptReason::AgentCheckMissing, "agent_check_missing"),
+            (PromptReason::AgentCheckWorse, "agent_check_worse"),
+            (PromptReason::WorseLatched, "worse_latched"),
+            (PromptReason::CoverageIncomplete, "coverage_incomplete"),
+            (PromptReason::RequiredFields, "required_fields"),
+            (PromptReason::RecentPersonAct, "recent_person_act"),
+            (PromptReason::SettingOff, "setting_off"),
+            (PromptReason::FixRunning, "fix_running"),
+            (PromptReason::RevisionChanged, "revision_changed"),
+        ] {
+            let mut raw = legacy.clone();
+            raw["data"]["prompt_reason"] = serde_json::json!(code);
+            let event: IncidentEvent = serde_json::from_value(raw.clone()).unwrap();
+            assert!(matches!(
+                event.event_type,
+                IncidentEventType::RecoveryHeld { prompt_reason: Some(actual), .. }
+                if actual == reason
+            ));
+            assert_eq!(serde_json::to_value(event).unwrap(), raw);
+        }
+    }
+
     // Mirrors record_alert: decide on the timeline, then record the firing into it.
     fn fire_repeat(events: &mut Vec<IncidentEvent>, alert_id: &str) -> bool {
         let after_reopen = manual_reopen_awaits_firing(events);
@@ -2185,6 +2779,23 @@ mod tests {
         assert_eq!(services.iter().filter(|s| *s == "checkout").count(), 1);
         assert!(!services.iter().any(|s| s == "unknown" || s.is_empty()));
         assert!(affected_services(&serde_json::json!({"service": "unknown"}), None).is_empty());
+    }
+
+    #[test]
+    fn chat_room_events_are_timeline_only() {
+        for event in [
+            IncidentEventType::ChatRoomCreated {
+                provider: ChatProvider::Slack,
+                channel: "C01".into(),
+            },
+            IncidentEventType::ChatRoomArchived {
+                provider: ChatProvider::Slack,
+                channel: "C01".into(),
+                reason: "resolved".into(),
+            },
+        ] {
+            assert!(ActivityKind::of(&event).is_none());
+        }
     }
 
     #[test]
@@ -2526,6 +3137,29 @@ mod tests {
         assert!(serde_json::from_value::<DeclareRequest>(request).is_err());
     }
 
+    #[test]
+    fn only_publication_maps_to_review_published_activity() {
+        for to in [
+            ReviewState::Draft,
+            ReviewState::InReview,
+            ReviewState::Published,
+            ReviewState::Skipped,
+        ] {
+            let event = IncidentEventType::ReviewStateChanged {
+                review_id: "review".into(),
+                from: ReviewState::InReview,
+                to,
+                version: 1,
+                actor: "person".into(),
+            };
+            let kind = ActivityKind::of(&event).map(|(kind, ..)| kind);
+            assert_eq!(
+                kind,
+                (to == ReviewState::Published).then_some(ActivityKind::ReviewPublished)
+            );
+        }
+    }
+
     /// `KNOWN_TAGS` must list exactly the tags the enum actually serializes.
     ///
     /// Guards the hand-maintained list: a new variant whose tag is not added here would
@@ -2669,7 +3303,51 @@ mod tests {
                 source_ref: None,
                 observed_ref: None,
                 watch_refused: None,
+                provenance: None,
+                omitted_signals: Vec::new(),
                 actor: "actor".to_owned(),
+            },
+            IncidentEventType::AutoResolveStarted {
+                run_id: "run".into(),
+                trigger: TriggerKind::Person,
+            },
+            IncidentEventType::AutoResolveApproved {
+                run_id: "run".into(),
+                revision: 1,
+                option_id: "A".into(),
+                by: "person".into(),
+            },
+            IncidentEventType::AutoResolveApplying {
+                run_id: "run".into(),
+                revision: 1,
+                step_id: "step".into(),
+                title: "Change".into(),
+            },
+            IncidentEventType::AutoResolveEnded {
+                run_id: "run".into(),
+                state: RunState::OutcomeUnknown,
+                reason: Some("outcome_unknown".into()),
+            },
+            IncidentEventType::AutoResolveLateResult {
+                run_id: "run".into(),
+                step_id: "step".into(),
+                outcome: StepState::Done,
+            },
+            IncidentEventType::AutoResolveVerdict {
+                run_id: "run".into(),
+                attempt_id: "attempt".into(),
+                verdict: PlatformVerdict::Checking,
+            },
+            IncidentEventType::RecoveryWorse {
+                transition_id: "transition".into(),
+                check_id: "check".into(),
+                attempt_id: "attempt".into(),
+                generation: 1,
+            },
+            IncidentEventType::AutoResolveLaterStepFailed {
+                attempt_id: "attempt".into(),
+                step_id: "step".into(),
+                message: "a later step failed".into(),
             },
             IncidentEventType::FixSuperseded {
                 transition_id: None,
@@ -2696,17 +3374,25 @@ mod tests {
             },
             IncidentEventType::RecoveryVerified {
                 transition_id: "transition".into(),
+                generation: Some(1),
+                attempt_id: Some("attempt".into()),
             },
             IncidentEventType::RecoveryHeld {
                 transition_id: "transition".into(),
+                generation: Some(1),
+                attempt_id: Some("attempt".into()),
+                prompt_reason: Some(PromptReason::RequiredFields),
             },
             IncidentEventType::RecoveryRelapsed {
                 transition_id: "transition".into(),
+                generation: Some(1),
+                attempt_id: Some("attempt".into()),
                 check_id: "check".into(),
                 phase: RecoveryRelapsePhase::Soak,
             },
             IncidentEventType::RecoveryFailed {
                 transition_id: "transition".into(),
+                generation: Some(1),
                 check_id: "check".into(),
                 reason: RecoveryFailureReason::NotRecovering,
                 attempt_id: Some("attempt".into()),
@@ -2721,6 +3407,26 @@ mod tests {
                 actor: "actor".into(),
                 destination_id: "destination".into(),
                 transition_id: "transition".into(),
+            },
+            IncidentEventType::StatusPagePosted {
+                page_id: "page".into(),
+                notice_id: "notice".into(),
+                by: "system".into(),
+            },
+            IncidentEventType::StatusPageUpdated {
+                notice_id: "notice".into(),
+            },
+            IncidentEventType::StatusPageResolved {
+                rule: "manual".into(),
+            },
+            IncidentEventType::ChatRoomCreated {
+                provider: ChatProvider::Slack,
+                channel: "C01".into(),
+            },
+            IncidentEventType::ChatRoomArchived {
+                provider: ChatProvider::Slack,
+                channel: "C01".into(),
+                reason: "resolved".into(),
             },
             IncidentEventType::CauseReviewed {
                 cause_class: ResolutionCause::GenuineDefect,
@@ -2746,6 +3452,11 @@ mod tests {
                 transition_id: "transition".into(),
                 actor: "actor".into(),
                 details: ResolutionDetails::default(),
+            },
+            IncidentEventType::WorkflowRan {
+                workflow_id: "workflow".into(),
+                name: "Workflow".into(),
+                results: Vec::new(),
             },
             IncidentEventType::ReviewStateChanged {
                 review_id: "review".into(),
@@ -2800,6 +3511,20 @@ mod tests {
                 target: "target".into(),
                 actor: "actor".into(),
                 transition_id: "transition".into(),
+            },
+            IncidentEventType::FieldChanged {
+                field_key: "region".into(),
+                from: None,
+                to: Some("west".into()),
+                by: "actor".into(),
+            },
+            IncidentEventType::TypeChanged {
+                from: None,
+                to: Some("type".into()),
+                by: "actor".into(),
+            },
+            IncidentEventType::MissingFields {
+                keys: vec!["region".into()],
             },
         ];
 
@@ -3526,6 +4251,9 @@ mod tests {
             id: "abc123".to_string(),
             org_id: "org1".to_string(),
             number: None,
+            incident_type_id: None,
+            incident_type: None,
+            fields: None,
             status: IncidentStatus::default(),
             severity: IncidentSeverity::default(),
             first_alert_at: 1000,

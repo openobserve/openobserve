@@ -20,9 +20,9 @@ use std::{collections::HashSet, future::Future};
 use config::{
     ider,
     meta::oncall::{
-        Channel, ResolutionCause, ResponderRole, Response, ResponseEvent, ResponseEventKind,
-        ResponseState, SubjectRef, SubjectType, policy::DELIVERY_CLAIM_EXPIRY_MICROS,
-        response::FIRST_LADDER_RUN,
+        Channel, Required, ResolutionCause, ResponderRole, Response, ResponseEvent,
+        ResponseEventKind, ResponseState, SnoozeGuard, SubjectRef, SubjectType,
+        policy::DELIVERY_CLAIM_EXPIRY_MICROS, response::FIRST_LADDER_RUN,
     },
     utils::time::now_micros,
 };
@@ -463,6 +463,10 @@ pub async fn with_team_page_intent<T>(
 
 pub fn has_team_page_intent() -> bool {
     TEAM_PAGE_INTENT.try_with(|_| ()).is_ok()
+}
+
+pub fn is_automated_team_page(actor: &str) -> bool {
+    actor == "system" || actor.starts_with("workflow:")
 }
 
 /// Opens a record for one firing.
@@ -953,7 +957,15 @@ async fn open_declared_incident(
             .flatten();
         if let Some(transition) = transition
             && matches!(page, DeclaredPage::Owner)
-            && !may_open_team_page(&txn, &episode, team, &transition, existing.is_some()).await?
+            && !may_open_team_page(
+                &txn,
+                &episode,
+                team,
+                &transition,
+                existing.is_some(),
+                incident.as_ref().is_some_and(|row| row.security_case),
+            )
+            .await?
         {
             txn.commit().await?;
             return existing
@@ -995,6 +1007,7 @@ async fn may_open_team_page(
     team: &str,
     transition: &str,
     has_open_page: bool,
+    security_case: bool,
 ) -> Result<bool, errors::Error> {
     use config::meta::alerts::incidents::IncidentEventType;
     use oncall_responses::Column as Col;
@@ -1002,20 +1015,24 @@ async fn may_open_team_page(
     let org = &episode.org_id;
     let id = &episode.incident_id;
     let events = incident_events::get_with(txn, org, id).await?;
-    let Some(intent) = events
+    let Some((intent, actor)) = events
         .iter()
         .rev()
         .take_while(|event| !matches!(event.event_type, IncidentEventType::Reopened { .. }))
-        .find(|event| {
-            matches!(
-                &event.event_type,
-                IncidentEventType::TeamPaged { team_id, transition_id, .. }
-                    if team_id == team && transition_id == transition
-            )
+        .find_map(|event| match &event.event_type {
+            IncidentEventType::TeamPaged {
+                team_id,
+                actor,
+                transition_id,
+            } if team_id == team && transition_id == transition => Some((event, actor)),
+            _ => None,
         })
     else {
         return Err(Error::OtherError(DeclaredIncidentEpisodeChanged.into()));
     };
+    if security_case && is_automated_team_page(actor) {
+        return Err(Error::OtherError(TeamPageSettled.into()));
+    }
     let first =
         incident_events::claim_reopen_effect_in(txn, org, id, transition, ReopenEffect::TeamPage)
             .await?;
@@ -1224,6 +1241,54 @@ pub async fn snooze(
     )
     .await?;
     get(org_id, id).await
+}
+
+pub async fn snooze_guarded_in(
+    org_id: &str,
+    id: &str,
+    now: i64,
+    until: i64,
+    guard: &SnoozeGuard,
+) -> Result<Option<Response>, errors::Error> {
+    use oncall_responses::{Column, Entity};
+
+    let txn = get_orm_client_rw().await.begin().await?;
+    let page = Entity::find_by_id(id).filter(Column::OrgId.eq(org_id));
+    crate::race_point!("snooze.locking_read");
+    let Some(existing) = page.clone().lock(LockType::Update).one(&txn).await? else {
+        txn.rollback().await?;
+        return Ok(None);
+    };
+    let anchor = config::meta::oncall::response::snoozed_ladder_anchor(
+        existing.ladder_anchor,
+        existing.opened_at,
+        existing.snoozed_until,
+        now,
+        until,
+    );
+    let incident = Condition::any().add(Column::IncidentId.is_null());
+    let incident = match &guard.incident {
+        Required::None => incident,
+        Required::NoneOr(id) => incident.add(Column::IncidentId.eq(id)),
+    };
+    let written = Entity::update_many()
+        .col_expr(Column::SnoozedUntil, Expr::value(until))
+        .col_expr(Column::LadderAnchor, Expr::value(anchor))
+        .col_expr(Column::UpdatedAt, next_revision(now))
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Id.eq(id))
+        .filter(Column::SubjectType.eq(guard.subject_type.to_i32()))
+        .filter(Column::SubjectId.eq(&guard.subject_id))
+        .filter(incident)
+        .exec(&txn)
+        .await?;
+    if written.rows_affected == 0 {
+        txn.rollback().await?;
+        return Ok(None);
+    }
+    let updated = page.one(&txn).await?.and_then(to_response);
+    txn.commit().await?;
+    Ok(updated)
 }
 
 /// Ends a snooze at `now`, giving the ladder's clock back the quiet that was not used.

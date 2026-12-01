@@ -95,3 +95,16 @@ pub use target::{EscalationTarget, RotationMode, TargetError};
 pub use team::{
     MemberPlacement, MemberRemoval, Schedule, Team, TeamError, TeamMember, place_member,
 };
+
+#[derive(Debug)]
+pub struct SnoozeGuard {
+    pub subject_type: SubjectType,
+    pub subject_id: String,
+    pub incident: Required,
+}
+
+#[derive(Debug)]
+pub enum Required {
+    None,
+    NoneOr(String),
+}

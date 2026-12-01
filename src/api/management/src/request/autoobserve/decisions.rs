@@ -745,6 +745,8 @@ mod tests {
             org: "demo-org".into(),
             jti: "j1".into(),
             scope: scope.into(),
+            rev: None,
+            tst: None,
         }
     }
 

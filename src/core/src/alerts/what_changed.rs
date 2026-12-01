@@ -1627,6 +1627,7 @@ pub(crate) mod tests {
                 org_id: org,
                 group_values: json!({"service": "checkout", "env": "prod", "region": "east"}),
                 first_alert_at: at - MICROS_PER_SECOND,
+                incident_type_id: None,
                 ..Default::default()
             };
             with_incidents_v2(true, async {

@@ -15,10 +15,12 @@
 
 //! HTTP handlers for alert incident management
 
+use std::collections::BTreeMap;
+
 #[cfg(feature = "enterprise")]
-use axum::{Json, extract::RawQuery, response::IntoResponse};
+use axum::{Json, response::IntoResponse};
 use axum::{
-    extract::{Path, Query},
+    extract::{Path, Query, RawQuery},
     response::Response,
 };
 #[cfg(any(feature = "enterprise", test))]
@@ -26,9 +28,15 @@ use config::meta::alerts::incident_fields::ImpactWindow;
 #[cfg(feature = "enterprise")]
 use config::meta::alerts::incident_fields::ResolutionDetails;
 #[cfg(feature = "enterprise")]
-use config::meta::alerts::incidents::{AlertNoImpactCount, IncidentWithAlerts};
+use config::meta::alerts::{
+    incident_chat::{ChatProvider, ChatRoomView},
+    incidents::{AlertNoImpactCount, IncidentWithAlerts},
+};
 use config::meta::{
-    alerts::{incident_fields::CustomerImpact, incidents::ListViewCounts, reviews::ReviewState},
+    alerts::{
+        incident_custom_fields::FieldValueInput, incident_fields::CustomerImpact,
+        incidents::ListViewCounts, reviews::ReviewState,
+    },
     oncall::response::ResolutionCause,
 };
 #[cfg(feature = "enterprise")]
@@ -73,6 +81,9 @@ pub struct ListIncidentsQuery {
     pub view_counts: bool,
     #[serde(default)]
     pub review_state: Option<ReviewState>,
+    /// Comma-separated type IDs or `default`.
+    #[serde(default, rename = "type")]
+    pub incident_type: Option<String>,
     /// `only` keeps archived incidents and `include` keeps both.
     #[serde(default)]
     pub archived: Option<String>,
@@ -161,18 +172,26 @@ impl IncidentStatus {
 #[serde(untagged, deny_unknown_fields)]
 pub enum UpdatePayload {
     /// Update incident title
-    Title { title: String },
+    Title {
+        title: String,
+    },
     /// Update incident severity
-    Severity { severity: IncidentSeverity },
+    Severity {
+        severity: IncidentSeverity,
+    },
     /// Update incident status; closing a security case also needs a verdict and a reason
     Status {
         status: IncidentStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fields: Option<Vec<FieldValueInput>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         verdict: Option<config::meta::alerts::incidents::CaseVerdict>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resolution_cause: Option<ResolutionCause>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        from_suggestion: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resolution_note: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -192,15 +211,26 @@ pub enum UpdatePayload {
         #[schema(value_type = Option<i64>)]
         impact_end_at: Option<Option<i64>>,
     },
+    IncidentType {
+        #[serde(deserialize_with = "present_or_null")]
+        type_id: Option<String>,
+    },
+    Fields {
+        fields: Vec<FieldValueInput>,
+    },
     /// Assign the incident to an org member's email; an empty string unassigns it
-    Assignee { assigned_to: String },
+    Assignee {
+        assigned_to: String,
+    },
     /// Move the incident to an on-call team of the org; `null` clears it
     OwnerTeam {
         #[serde(deserialize_with = "present_or_null")]
         owner_team_id: Option<String>,
     },
     /// Name the comms owner by an org member's email; an empty string clears it
-    CommsOwner { comms_owner: String },
+    CommsOwner {
+        comms_owner: String,
+    },
     /// Set the impact window in microseconds; the end may be `null` while impact lasts
     ImpactWindow {
         impact_start_at: i64,
@@ -218,12 +248,22 @@ impl UpdatePayload {
     pub fn is_v2_field(&self) -> bool {
         matches!(
             self,
-            Self::OwnerTeam { .. }
+            Self::IncidentType { .. }
+                | Self::Fields { .. }
+                | Self::Status {
+                    fields: Some(_),
+                    ..
+                }
+                | Self::OwnerTeam { .. }
                 | Self::CommsOwner { .. }
                 | Self::ImpactWindow { .. }
                 | Self::CustomerImpact { .. }
                 | Self::Status {
                     resolution_cause: Some(_),
+                    ..
+                }
+                | Self::Status {
+                    from_suggestion: true,
                     ..
                 }
                 | Self::Status {
@@ -248,7 +288,11 @@ impl UpdatePayload {
     pub fn requires_human(&self) -> bool {
         matches!(
             self,
-            Self::Status { .. } | Self::Severity { .. } | Self::Assignee { .. }
+            Self::Status { .. }
+                | Self::Severity { .. }
+                | Self::Assignee { .. }
+                | Self::IncidentType { .. }
+                | Self::Fields { .. }
         )
     }
 
@@ -256,6 +300,13 @@ impl UpdatePayload {
         (!v2_enabled && self.is_v2_field())
             .then(common::meta::incidents_v2::incidents_v2_off_response)
     }
+}
+
+#[cfg(feature = "enterprise")]
+#[derive(Serialize, ToSchema)]
+pub(super) struct RequiredFieldResponse {
+    message: String,
+    field_key: String,
 }
 
 /// Who asks for an owner-block or impact edit, as only this layer can tell.
@@ -379,7 +430,7 @@ pub async fn create_incident(
     tag = "Incidents",
     operation_id = "ListIncidents",
     summary = "List alert incidents",
-    description = "Retrieves a list of correlated alert incidents with optional status filtering and pagination.",
+    description = "Lists incidents. Use field.<key>=v1,v2 to match any listed value for a custom field.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -399,10 +450,12 @@ pub async fn create_incident(
 pub async fn list_incidents(
     Path(org_id): Path<String>,
     Query(query): Query<ListIncidentsQuery>,
+    RawQuery(raw_query): RawQuery,
     Headers(user_email): Headers<UserEmail>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    if list_v2_refused(&query) {
+    let field_queries = parse_field_filter_queries(raw_query.as_deref());
+    if list_v2_refused(&query, !field_queries.is_empty()) {
         return common::meta::incidents_v2::incidents_v2_off_response();
     }
     let rca = security::rca_scope::rca_caller(&org_id, &user_email.user_id, &headers).await;
@@ -453,6 +506,11 @@ pub async fn list_incidents(
             Ok(teams) => teams,
             Err(error) => return MetaHttpResponse::internal_error(error),
         };
+    if let Err(response) =
+        resolve_list_custom_filters(&org_id, &mut page_query, field_queries).await
+    {
+        return response;
+    }
     (page_query.limit, page_query.offset) = bounded_page(page_query.limit, page_query.offset);
     match openobserve_core::alerts::incidents::list_incidents_page(
         &org_id,
@@ -558,6 +616,19 @@ pub async fn get_incident(
             {
                 incident.alerts.retain(|alert| !is_detection(alert));
             }
+            if !incident.incident.security_case {
+                match incident_chat(&org_id, &incident_id).await {
+                    Ok(chat) => incident.chat = chat,
+                    Err(error) => {
+                        log::error!(
+                            "[incidents] Could not load chat rooms for {org_id}/{incident_id}: {error:#}"
+                        );
+                        return MetaHttpResponse::internal_error(
+                            "Could not load incident chat rooms",
+                        );
+                    }
+                }
+            }
             let history_allowed =
                 security::rca_scope::may_read_run_history(&org_id, &rca, &incident_id).await;
             let counts = if history_allowed {
@@ -597,7 +668,7 @@ pub async fn get_incident(
     tag = "Incidents",
     operation_id = "UpdateIncident",
     summary = "Update incident fields",
-    description = "Updates incident title, severity, or status. This endpoint is only available with enterprise features enabled.",
+    description = "Updates an incident, including its type, custom fields or status.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -608,6 +679,7 @@ pub async fn get_incident(
         (status = 200, description = "Success", content_type = "application/json", body = config::meta::alerts::incidents::Incident),
         (status = 403, description = "Enterprise feature", content_type = "application/json", body = ()),
         (status = 409, description = "Incidents v2 is off, the incident became a security case, or the status change conflicts"),
+        (status = 422, description = "A required field is empty", body = RequiredFieldResponse),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
@@ -621,7 +693,8 @@ pub async fn update_incident(
     headers: axum::http::HeaderMap,
     Json(body): Json<UpdatePayload>,
 ) -> Response {
-    if let Some(response) = body.off_response(common::meta::incidents_v2::incidents_v2_enabled()) {
+    let v2_enabled = common::meta::incidents_v2::incidents_v2_enabled();
+    if let Some(response) = body.off_response(v2_enabled) {
         return response;
     }
     let (org_id, incident_id) = path.0;
@@ -629,9 +702,7 @@ pub async fn update_incident(
     let caller =
         crate::request::alerts::ack::caller_of(&org_id, &user_id, delegated.as_deref(), &headers);
     if caller.ai && body.requires_human() {
-        return MetaHttpResponse::forbidden(
-            "Only a person can change an incident's status, severity or assignee",
-        );
+        return MetaHttpResponse::forbidden("Only a person can make this incident edit");
     }
     let is_case = security::incident_touches_siem(&org_id, &incident_id).await;
     if let Err(resp) = security::guard_siem_case(&org_id, &user_id, "PUT", is_case).await {
@@ -731,16 +802,55 @@ pub async fn update_incident(
                 ))
                 .await
         }
+        UpdatePayload::IncidentType { type_id } => {
+            let updated = case_fence
+                .run(
+                    openobserve_core::alerts::incidents::custom_fields::set_type(
+                        &org_id,
+                        &incident_id,
+                        type_id.as_deref(),
+                        &user_id,
+                    ),
+                )
+                .await;
+            match updated {
+                Ok(incident) => MetaHttpResponse::json(incident),
+                Err(error) => incident_update_error(error),
+            }
+        }
+        UpdatePayload::Fields { fields } => {
+            let updated = case_fence
+                .run(
+                    openobserve_core::alerts::incidents::custom_fields::set_values(
+                        &org_id,
+                        &incident_id,
+                        &fields,
+                        &user_id,
+                    ),
+                )
+                .await;
+            match updated {
+                Ok(incident) => MetaHttpResponse::json(incident),
+                Err(error) => incident_update_error(error),
+            }
+        }
         UpdatePayload::Status {
             status,
+            fields,
             verdict,
             reason,
             resolution_cause,
+            from_suggestion,
             resolution_note,
             customer_impact,
             impact_start_at,
             impact_end_at,
         } => {
+            if status != IncidentStatus::Resolved && fields.is_some() {
+                return MetaHttpResponse::bad_request(
+                    "Fields on a status change require resolved status",
+                );
+            }
             let impact_window =
                 match resolution_window(customer_impact, impact_start_at, impact_end_at) {
                     Ok(window) => window,
@@ -781,20 +891,24 @@ pub async fn update_incident(
             }
             let updated = case_fence
                 .run(async {
-                    if details.is_empty() {
+                    if v2_enabled && status == IncidentStatus::Resolved {
+                        openobserve_core::alerts::incidents::resolve_with_edit(
+                            &org_id,
+                            &incident_id,
+                            &user_id,
+                            infra::table::alert_incidents::ResolutionEdit {
+                                details: (!details.is_empty()).then_some(&details),
+                                fields: Some(fields.as_deref().unwrap_or_default()),
+                                from_suggestion,
+                            },
+                        )
+                        .await
+                    } else {
                         openobserve_core::alerts::incidents::update_status(
                             &org_id,
                             &incident_id,
                             status.as_str(),
                             &user_id,
-                        )
-                        .await
-                    } else {
-                        openobserve_core::alerts::incidents::resolve_with_details(
-                            &org_id,
-                            &incident_id,
-                            &user_id,
-                            &details,
                         )
                         .await
                     }
@@ -1440,6 +1554,39 @@ fn expected_cancel_run_id(query: Option<&str>) -> Option<String> {
 }
 
 #[cfg(feature = "enterprise")]
+async fn incident_chat(org: &str, id: &str) -> anyhow::Result<Vec<ChatRoomView>> {
+    let rooms = infra::table::incident_chat_rooms::list_visible_by_incident(
+        infra::db::get_orm_client_rw().await,
+        org,
+        id,
+    )
+    .await?;
+    rooms
+        .into_iter()
+        .map(|room| {
+            let provider = room.provider.parse()?;
+            let url = match provider {
+                ChatProvider::Slack if !room.channel_id.is_empty() => {
+                    let query = url::form_urlencoded::Serializer::new(String::new())
+                        .append_pair("channel", &room.channel_id)
+                        .finish();
+                    Some(format!("https://slack.com/app_redirect?{query}"))
+                }
+                ChatProvider::Slack | ChatProvider::Teams => None,
+            };
+            Ok(ChatRoomView {
+                provider,
+                channel_id: room.channel_id,
+                channel_name: room.channel_name,
+                state: room.state.parse()?,
+                failure: room.failure,
+                url,
+            })
+        })
+        .collect()
+}
+
+#[cfg(feature = "enterprise")]
 async fn no_impact_resolution_counts(
     org_id: &str,
     incident: &IncidentWithAlerts,
@@ -1473,7 +1620,42 @@ async fn no_impact_resolution_counts(
 }
 
 #[cfg(feature = "enterprise")]
+pub(super) fn required_field_response(
+    field: &infra::table::incident_field_values::MissingField,
+) -> Response {
+    (
+        axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+        Json(RequiredFieldResponse {
+            message: field.to_string(),
+            field_key: field.key.clone(),
+        }),
+    )
+        .into_response()
+}
+
+#[cfg(feature = "enterprise")]
 fn incident_update_error(error: anyhow::Error) -> Response {
+    use infra::{
+        errors::Error,
+        table::{
+            incident_field_defs::CatalogError, incident_field_values::MissingField,
+            incident_recovery_checks::ClosedIncident,
+        },
+    };
+
+    let cause = match error.downcast_ref::<Error>() {
+        Some(Error::OtherError(inner)) => inner,
+        _ => &error,
+    };
+    if let Some(field) = cause.downcast_ref::<MissingField>() {
+        return required_field_response(field);
+    }
+    if let Some(CatalogError::Invalid(message)) = cause.downcast_ref::<CatalogError>() {
+        return MetaHttpResponse::bad_request(message);
+    }
+    if let Some(closed) = cause.downcast_ref::<ClosedIncident>() {
+        return MetaHttpResponse::conflict(closed);
+    }
     if let Some(response) = super::incident_archive::archived_cause(&error)
         .map(super::incident_archive::archived_conflict)
         .or_else(|| case_changed_response(&error))
@@ -1959,7 +2141,7 @@ pub async fn get_incident_rca_run(
                 if !security::rca_scope::record_history_response(&org_id, &rca, true).await {
                     return MetaHttpResponse::forbidden("This analysis cannot read past runs");
                 }
-                MetaHttpResponse::json(run)
+                incident_rca_run_response(&org_id, &incident_id, run).await
             }
             Ok(None) => MetaHttpResponse::not_found("Run not found"),
             Err(e) => MetaHttpResponse::internal_error(e),
@@ -2005,7 +2187,7 @@ pub async fn get_incident_rca_run(
             {
                 used.remove("past_causes");
             }
-            MetaHttpResponse::json(run)
+            incident_rca_run_response(&org_id, &incident_id, run).await
         }
         Ok(_) => MetaHttpResponse::not_found("Run not found"),
         Err(e) => MetaHttpResponse::internal_error(e),
@@ -3196,9 +3378,11 @@ pub async fn trigger_incident_rca(_path: Path<(String, String)>) -> Response {
 pub async fn list_incidents(
     _path: Path<String>,
     Query(query): Query<ListIncidentsQuery>,
+    RawQuery(raw_query): RawQuery,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if list_v2_refused(&query) {
+    let field_queries = parse_field_filter_queries(raw_query.as_deref());
+    if list_v2_refused(&query, !field_queries.is_empty()) {
         return common::meta::incidents_v2::incidents_v2_off_response();
     }
     if let Err(message) = list_page_query(&query, &user_email.user_id) {
@@ -3628,6 +3812,35 @@ async fn project_timeline_events(
     use config::meta::alerts::incidents::IncidentEventType;
 
     let has_move_history = project_move_events(org_id, incident_id, viewer, events).await?;
+    let has_run_titles = events.iter().any(|event| {
+        matches!(
+            event.event_type,
+            IncidentEventType::AutoResolveApplying { .. }
+        )
+    });
+    if has_run_titles
+        && !openobserve_core::autoresolve::incident::may_read_runs(org_id, viewer).await
+    {
+        for event in events.iter_mut() {
+            if let IncidentEventType::AutoResolveApplying { title, .. } = &mut event.event_type {
+                "Change".clone_into(title);
+            }
+        }
+    }
+    let before = events.len();
+    if !v2_enabled {
+        events.retain(|event| match &event.event_type {
+            IncidentEventType::FieldChanged { .. }
+            | IncidentEventType::TypeChanged { .. }
+            | IncidentEventType::MissingFields { .. } => false,
+            IncidentEventType::Unknown(raw) => !matches!(
+                raw["type"].as_str(),
+                Some("FieldChanged" | "TypeChanged" | "MissingFields")
+            ),
+            _ => true,
+        });
+    }
+    let hidden_custom_fields = before != events.len();
     let is_revision = |event: &config::meta::alerts::incidents::IncidentEvent| {
         matches!(
             event.event_type,
@@ -3636,7 +3849,10 @@ async fn project_timeline_events(
             if raw["type"] == "CauseTheoryChanged")
     };
     if !events.iter().any(is_revision) {
-        return Ok(!has_move_history && seq_complete(events));
+        return Ok(!has_move_history
+            && !has_run_titles
+            && !hidden_custom_fields
+            && seq_complete(events));
     }
     events.retain(|event| {
         !is_revision(event)
@@ -3731,6 +3947,28 @@ fn move_event_endpoints(
 }
 
 #[cfg(feature = "enterprise")]
+async fn incident_rca_run_response(
+    org: &str,
+    incident: &str,
+    mut run: config::meta::alerts::rca_runs::RcaRun,
+) -> Response {
+    if common::meta::incidents_v2::incidents_v2_enabled() {
+        match infra::table::rca_run_grades::get(
+            infra::db::get_orm_client_rw().await,
+            org,
+            incident,
+            &run.run_id,
+        )
+        .await
+        {
+            Ok(grade) => run.grade = grade,
+            Err(error) => return MetaHttpResponse::internal_error(error),
+        }
+    }
+    MetaHttpResponse::json(run)
+}
+
+#[cfg(feature = "enterprise")]
 fn strip_run_result_citations(result: &mut serde_json::Value) {
     use serde_json::Value;
 
@@ -3750,12 +3988,14 @@ fn strip_run_result_citations(result: &mut serde_json::Value) {
     }
 }
 
-fn list_v2_refused(query: &ListIncidentsQuery) -> bool {
+fn list_v2_refused(query: &ListIncidentsQuery, has_field_filters: bool) -> bool {
     use infra::table::alert_incidents::{ListSort, ListSortColumn};
 
     !common::meta::incidents_v2::incidents_v2_enabled()
         && (query.phase.is_some()
             || query.ai_outcome.is_some()
+            || query.incident_type.is_some()
+            || has_field_filters
             || query.view_counts
             || query
                 .sort
@@ -3769,6 +4009,94 @@ fn list_v2_refused(query: &ListIncidentsQuery) -> bool {
                             | ListSortColumn::NeedsResponse
                     )
                 }))
+}
+
+fn parse_field_filter_queries(raw_query: Option<&str>) -> BTreeMap<String, Vec<String>> {
+    let mut filters = BTreeMap::<String, Vec<String>>::new();
+    for (name, value) in url::form_urlencoded::parse(raw_query.unwrap_or_default().as_bytes()) {
+        if let Some(key) = name.strip_prefix("field.") {
+            filters
+                .entry(key.to_string())
+                .or_default()
+                .extend(value.split(',').map(str::to_owned));
+        }
+    }
+    filters
+}
+
+#[cfg(feature = "enterprise")]
+async fn resolve_list_custom_filters(
+    org_id: &str,
+    query: &mut infra::table::alert_incidents::ListPageQuery,
+    field_queries: BTreeMap<String, Vec<String>>,
+) -> Result<(), Response> {
+    use infra::table::{incident_field_defs, incident_types};
+
+    if query.type_ids.is_empty() && field_queries.is_empty() {
+        return Ok(());
+    }
+    let db = infra::db::get_orm_client_rw().await;
+    if !query.type_ids.is_empty()
+        && let Some(default) = incident_types::get_default(db, org_id)
+            .await
+            .map_err(MetaHttpResponse::internal_error)?
+    {
+        for id in &mut query.type_ids {
+            if *id == default.id {
+                *id = "default".to_string();
+            }
+        }
+    }
+    if field_queries.is_empty() {
+        return Ok(());
+    }
+    let definitions = incident_field_defs::list(db, org_id)
+        .await
+        .map_err(MetaHttpResponse::internal_error)?;
+    query.field_filters = field_queries
+        .into_iter()
+        .map(|(key, values)| list_field_filter(&definitions, &key, values))
+        .collect::<Result<_, _>>()
+        .map_err(MetaHttpResponse::bad_request)?;
+    Ok(())
+}
+
+#[cfg(any(feature = "enterprise", test))]
+fn list_field_filter(
+    definitions: &[config::meta::alerts::incident_custom_fields::FieldDef],
+    key: &str,
+    values: Vec<String>,
+) -> Result<infra::table::alert_incidents::ListFieldFilter, String> {
+    use config::meta::alerts::incident_custom_fields::FieldKind;
+    use infra::table::alert_incidents::{ListFieldFilter, ListFieldValues};
+
+    let definition = definitions
+        .iter()
+        .find(|definition| definition.key == key)
+        .ok_or_else(|| format!("unknown incident field `{key}`"))?;
+    let values = match definition.kind {
+        FieldKind::Number => ListFieldValues::Number(
+            values
+                .iter()
+                .map(|value| {
+                    value
+                        .trim()
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|number| number.is_finite())
+                        .ok_or_else(|| format!("field `{key}` requires a number"))
+                })
+                .collect::<Result<_, _>>()?,
+        ),
+        FieldKind::MultiSelect => ListFieldValues::MultiSelect(values),
+        FieldKind::SingleSelect | FieldKind::Text | FieldKind::Link => {
+            ListFieldValues::Text(values)
+        }
+    };
+    Ok(ListFieldFilter {
+        field_id: definition.id.clone(),
+        values,
+    })
 }
 
 #[cfg(feature = "enterprise")]
@@ -3872,6 +4200,7 @@ fn list_page_query(
         ai_outcomes,
         assigned_to: list_assignees(query.assigned_to.as_deref(), caller)?,
         owner_team_ids: (!teams.is_empty()).then_some(teams),
+        type_ids: comma_list(query.incident_type.as_deref()),
         start_time: query.start_time,
         end_time: query.end_time,
         sort,
@@ -4123,6 +4452,44 @@ mod tests {
 
     fn list_query(params: serde_json::Value) -> ListIncidentsQuery {
         serde_json::from_value(params).unwrap()
+    }
+
+    #[test]
+    fn custom_field_filters_preserve_exact_decoded_values() {
+        let filters = parse_field_filter_queries(Some(
+            "type=default&field.region=a%25,b&field.region=%20c&field.notes=two+words",
+        ));
+        assert_eq!(filters["region"], ["a%", "b", " c"]);
+        assert_eq!(filters["notes"], ["two words"]);
+        assert!(!filters.contains_key("type"));
+        let page = list_page_query(
+            &list_query(serde_json::json!({"type": "default,custom"})),
+            "user",
+        )
+        .unwrap();
+        assert_eq!(page.type_ids, ["default", "custom"]);
+    }
+
+    #[test]
+    fn custom_field_filter_uses_the_definition_kind() {
+        use config::meta::alerts::incident_custom_fields::{FieldDef, FieldKind, RequiredAt};
+        use infra::table::alert_incidents::ListFieldValues;
+
+        let definition = FieldDef {
+            id: "weight-id".into(),
+            key: "weight".into(),
+            label: "Weight".into(),
+            kind: FieldKind::Number,
+            options: vec![],
+            required_at: RequiredAt::Never,
+            export_to_stream: false,
+            position: 0,
+            archived_at: None,
+        };
+        let definitions = [definition];
+        let filter = list_field_filter(&definitions, "weight", vec!["2.0".into()]).unwrap();
+        assert!(matches!(filter.values, ListFieldValues::Number(values) if values == [2.0]));
+        assert!(list_field_filter(&definitions, "weight", vec!["NaN".into()]).is_err());
     }
 
     async fn list_response(org: &str, user: &str, query: &str) -> Response {
@@ -4441,6 +4808,9 @@ mod tests {
             id: "test-id".to_string(),
             org_id: "default".to_string(),
             number: None,
+            incident_type_id: None,
+            incident_type: None,
+            fields: None,
             status: config::meta::alerts::incidents::IncidentStatus::Open,
             severity: config::meta::alerts::incidents::IncidentSeverity::P1,
             topology_context: None,
@@ -4539,9 +4909,11 @@ mod tests {
     fn test_update_payload_status_serialization() {
         let payload = UpdatePayload::Status {
             status: IncidentStatus::Acknowledged,
+            fields: None,
             verdict: None,
             reason: None,
             resolution_cause: None,
+            from_suggestion: false,
             resolution_note: None,
             customer_impact: None,
             impact_start_at: None,
@@ -4550,6 +4922,22 @@ mod tests {
         let json = serde_json::to_string(&payload).unwrap();
         assert!(json.contains("acknowledged"));
         assert!(json.contains("status"));
+    }
+
+    #[test]
+    fn custom_field_patches_require_v2_and_a_person() {
+        for input in [
+            serde_json::json!({"type_id": null}),
+            serde_json::json!({"fields": [{"field_key": "region", "value": "west"}]}),
+            serde_json::json!({"status": "resolved", "fields": []}),
+        ] {
+            let payload: UpdatePayload = serde_json::from_value(input.clone()).unwrap();
+            assert!(payload.is_v2_field());
+            assert!(payload.requires_human());
+            assert_eq!(serde_json::to_value(payload).unwrap(), input);
+        }
+        assert!(payload(serde_json::json!({"fields": [{"field_key": "region"}]})).is_err());
+        assert!(payload(serde_json::json!({"type_id": null, "fields": []})).is_err());
     }
 
     #[test]
@@ -4567,6 +4955,7 @@ mod tests {
             UpdatePayload::Status {
                 status: IncidentStatus::Resolved,
                 resolution_cause: Some(ResolutionCause::DependencyFailure),
+                from_suggestion: false,
                 resolution_note: Some(note),
                 customer_impact: Some(CustomerImpact::Confirmed),
                 ..
@@ -5744,6 +6133,9 @@ mod tests {
             id: "inc".to_string(),
             org_id: "default".to_string(),
             number: None,
+            incident_type_id: None,
+            incident_type: None,
+            fields: None,
             status: config::meta::alerts::incidents::IncidentStatus::Open,
             severity: config::meta::alerts::incidents::IncidentSeverity::P2,
             topology_context: None,
@@ -7542,6 +7934,7 @@ mod tests {
             security_case: false,
             historical: false,
             last_detection_at: None,
+            incident_type_id: None,
             ..Default::default()
         };
         alert_incidents::Entity::insert(alert_incidents::ActiveModel::from(row).reset_all())
@@ -9806,6 +10199,7 @@ mod tests {
             list_incidents(
                 Path(org.clone()),
                 Query(serde_json::from_value(serde_json::json!({})).unwrap()),
+                RawQuery(None),
                 user(),
                 s19_headers(&org),
             )
@@ -9818,6 +10212,7 @@ mod tests {
             list_incidents(
                 Path(org.clone()),
                 Query(serde_json::from_value(serde_json::json!({"siem": true})).unwrap()),
+                RawQuery(None),
                 user(),
                 s19_headers(&org),
             )
@@ -9869,6 +10264,7 @@ mod tests {
                 list_incidents(
                     Path(org.clone()),
                     Query(serde_json::from_value(serde_json::json!({})).unwrap()),
+                    RawQuery(None),
                     user(),
                     headers,
                 )

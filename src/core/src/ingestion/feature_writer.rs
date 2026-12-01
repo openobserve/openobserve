@@ -20,7 +20,10 @@ use common::infra::config::ORG_INGESTION_TOKENS;
 use config::{
     META_ORG_ID, get_config,
     meta::{
-        alerts::{alert_calibration::DIGEST_STREAM, change_events::CHANGE_EVENTS_STREAM},
+        alerts::{
+            alert_calibration::DIGEST_STREAM, change_events::CHANGE_EVENTS_STREAM,
+            incidents::INCIDENT_EVENTS_STREAM,
+        },
         autoobserve::AUTOOBSERVE_STREAM_PREFIX,
         autoresolve::AUTORESOLVE_RUNS_STREAM,
         service_identity::SERVICE_SIGNALS_STREAM_PREFIX,
@@ -70,16 +73,18 @@ pub enum FeatureWriter {
     ServiceSignals,
     SessionReplay,
     ChangeEvents,
+    IncidentEvents,
 }
 
 impl FeatureWriter {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::AlertCalibration,
         Self::AutoResolve,
         Self::AutoObserve,
         Self::ServiceSignals,
         Self::SessionReplay,
         Self::ChangeEvents,
+        Self::IncidentEvents,
     ];
 
     pub fn from_token_name(name: &str) -> Option<Self> {
@@ -94,6 +99,7 @@ impl FeatureWriter {
             Self::ServiceSignals => "_o2_service_signals",
             Self::SessionReplay => "_o2_sessionreplay_resources",
             Self::ChangeEvents => "_o2_change_events",
+            Self::IncidentEvents => INCIDENT_EVENTS_STREAM,
         }
     }
 
@@ -104,7 +110,8 @@ impl FeatureWriter {
             | Self::AutoResolve
             | Self::ServiceSignals
             | Self::SessionReplay
-            | Self::ChangeEvents => org,
+            | Self::ChangeEvents
+            | Self::IncidentEvents => org,
             Self::AutoObserve => META_ORG_ID,
         }
     }
@@ -117,6 +124,7 @@ impl FeatureWriter {
             Self::ServiceSignals => stream.starts_with(SERVICE_SIGNALS_STREAM_PREFIX),
             Self::SessionReplay => stream == SESSION_REPLAY_RESOURCES_STREAM,
             Self::ChangeEvents => stream == CHANGE_EVENTS_STREAM,
+            Self::IncidentEvents => stream == INCIDENT_EVENTS_STREAM,
         }
     }
 
@@ -127,7 +135,8 @@ impl FeatureWriter {
             | Self::AutoResolve
             | Self::AutoObserve
             | Self::SessionReplay
-            | Self::ChangeEvents => &[StreamType::Logs],
+            | Self::ChangeEvents
+            | Self::IncidentEvents => &[StreamType::Logs],
             Self::ServiceSignals => &[StreamType::Logs, StreamType::Metrics],
         }
     }
@@ -136,9 +145,10 @@ impl FeatureWriter {
     /// unbilled.
     pub fn ingestion_type(self) -> cluster_rpc::IngestionType {
         match self {
-            Self::AlertCalibration | Self::ServiceSignals | Self::ChangeEvents => {
-                cluster_rpc::IngestionType::Json
-            }
+            Self::AlertCalibration
+            | Self::ServiceSignals
+            | Self::ChangeEvents
+            | Self::IncidentEvents => cluster_rpc::IngestionType::Json,
             Self::AutoResolve | Self::AutoObserve | Self::SessionReplay => {
                 cluster_rpc::IngestionType::Usage
             }
@@ -153,6 +163,7 @@ impl FeatureWriter {
             Self::ServiceSignals => SystemJobType::ServiceSignals,
             Self::SessionReplay => SystemJobType::SessionReplay,
             Self::ChangeEvents => SystemJobType::ChangeEvents,
+            Self::IncidentEvents => SystemJobType::IncidentEvents,
         }
     }
 
@@ -182,6 +193,7 @@ impl FeatureWriter {
             Self::ServiceSignals => "Service Versions",
             Self::SessionReplay => "Session Replay",
             Self::ChangeEvents => "Change Events",
+            Self::IncidentEvents => "Incident events",
         }
     }
 
@@ -557,6 +569,15 @@ pub(crate) mod tests {
         assert_eq!(ChangeEvents.stream_types(), &[StreamType::Logs]);
         assert_eq!(
             ChangeEvents.ingestion_type(),
+            cluster_rpc::IngestionType::Json
+        );
+        assert!(IncidentEvents.allows(INCIDENT_EVENTS_STREAM));
+        assert!(!IncidentEvents.allows(CHANGE_EVENTS_STREAM));
+        assert!(!ChangeEvents.allows(INCIDENT_EVENTS_STREAM));
+        assert_eq!(IncidentEvents.token_org("demo-org"), "demo-org");
+        assert_eq!(IncidentEvents.stream_types(), &[StreamType::Logs]);
+        assert_eq!(
+            IncidentEvents.ingestion_type(),
             cluster_rpc::IngestionType::Json
         );
         assert_eq!(SessionReplay.token_org("demo-org"), "demo-org");

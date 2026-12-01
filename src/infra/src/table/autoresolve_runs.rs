@@ -15,26 +15,75 @@
 
 //! `autoresolve_runs`: one row per autoresolve run; state moves are conditional updates.
 
-use config::meta::autoresolve::{RunState, TriggerKind};
+use config::meta::{
+    alerts::incidents::{IncidentEvent, IncidentEventType},
+    autoresolve::{PlatformVerdict, RunState, StepKind, StepState, TriggerKind},
+};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend,
     DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select,
-    Set, SqlErr, TransactionTrait, UpdateMany,
+    Set, SqlErr, Statement, TransactionTrait, UpdateMany,
     sea_query::{Expr, Func, LikeExpr, LockType, Query, SimpleExpr},
 };
 use svix_ksuid::KsuidLike;
 
 use super::{
-    autoresolve_run_connections,
+    autoresolve_run_connections, autoresolve_steps,
     entity::{
-        autoresolve_run_connections as chosen,
+        alert_incidents as incidents, autoresolve_run_connections as chosen,
         autoresolve_runs::{ActiveModel, Column, Entity, Model},
+        autoresolve_steps as steps, incident_activity,
     },
+    incident_events,
 };
 use crate::{
     db::{escape_like_prefix, get_orm_client_ro, get_orm_client_rw},
     errors::{DbError, Error},
 };
+
+// A turn can end between committing a confirmed change and recording its attempt.
+pub const RECORDABLE_STATES: [RunState; 8] = [
+    RunState::Proceeding,
+    RunState::Checking,
+    RunState::Worked,
+    RunState::NoChange,
+    RunState::Worse,
+    RunState::StepFailed,
+    RunState::OutcomeUnknown,
+    RunState::Failed,
+];
+
+pub enum LifecycleStop {
+    Resolved(i64),
+    Merged(String),
+    RestrictedCase,
+    LateResult { change_ran: bool },
+}
+
+impl LifecycleStop {
+    fn error(&self, to: Option<RunState>) -> Option<String> {
+        match self {
+            Self::Resolved(at)
+                if to == Some(RunState::Declined) || to == Some(RunState::NoChange) =>
+            {
+                let time = chrono::DateTime::from_timestamp_micros(*at)
+                    .map_or_else(|| "00:00".into(), |time| time.format("%H:%M").to_string());
+                Some(format!("Incident resolved at {time}; nothing changed"))
+            }
+            Self::Merged(target) => Some(format!("Incident merged into {target}")),
+            Self::RestrictedCase => Some("Moved to a restricted case".into()),
+            Self::Resolved(_) | Self::LateResult { .. } => None,
+        }
+    }
+
+    fn reason(&self) -> &'static str {
+        match self {
+            Self::Resolved(_) | Self::LateResult { .. } => "incident_resolved",
+            Self::Merged(_) => "incident_merged",
+            Self::RestrictedCase => "reclassified_case",
+        }
+    }
+}
 
 /// The row a run starts as: `investigating`, revision 1.
 #[derive(Debug, Clone)]
@@ -86,6 +135,7 @@ pub struct RunPatch {
     pub ended_at_us: Option<Option<i64>>,
     pub person_verdict: Option<Option<String>>,
     pub plan_history: Option<String>,
+    pub attempt_id: Option<Option<String>>,
     pub updated_at_us: i64,
 }
 
@@ -114,6 +164,7 @@ impl RunPatch {
         let update = set(update, Column::Error, self.error);
         let update = set(update, Column::PersonVerdict, self.person_verdict);
         let update = set(update, Column::PlanHistory, self.plan_history);
+        let update = set(update, Column::AttemptId, self.attempt_id);
         set(update, Column::EndedAtUs, self.ended_at_us)
     }
 }
@@ -198,6 +249,12 @@ pub async fn insert_with<C: ConnectionTrait + TransactionTrait>(
         check_retried_at_us: Set(None),
         plan_history: Set(None),
         incident_id: Set(run.incident_id),
+        attempt_id: sea_orm::NotSet,
+        platform_verdict: sea_orm::NotSet,
+        platform_verdict_at_us: sea_orm::NotSet,
+        platform_verdict_n: sea_orm::NotSet,
+        verdict_incident_id: sea_orm::NotSet,
+        incident_slack_ref: sea_orm::NotSet,
     }
     .insert(&txn)
     .await
@@ -218,6 +275,18 @@ pub async fn get_with<C: ConnectionTrait>(
 ) -> Result<Option<Model>, Error> {
     Ok(Entity::find_by_id(id.to_string())
         .filter(Column::Org.eq(org))
+        .one(conn)
+        .await?)
+}
+
+pub async fn get_by_attempt_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    attempt_id: &str,
+) -> Result<Option<Model>, Error> {
+    Ok(Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::AttemptId.eq(attempt_id))
         .one(conn)
         .await?)
 }
@@ -287,6 +356,64 @@ pub async fn list_live_past_turn_deadline_with<C: ConnectionTrait>(
         .await?)
 }
 
+pub async fn recordable_runs(
+    conn: &impl ConnectionTrait,
+    region: &str,
+    after: Option<&str>,
+    limit: u64,
+) -> Result<Vec<Model>, Error> {
+    let done = Query::select()
+        .expr(Expr::val(1))
+        .from(steps::Entity)
+        .and_where(Expr::col((steps::Entity, steps::Column::Org)).equals((Entity, Column::Org)))
+        .and_where(Expr::col((steps::Entity, steps::Column::RunId)).equals((Entity, Column::Id)))
+        .and_where(
+            Expr::col((steps::Entity, steps::Column::Revision)).equals((Entity, Column::Revision)),
+        )
+        .and_where(
+            Expr::col((steps::Entity, steps::Column::OptionId))
+                .equals((Entity, Column::ChosenOptionId)),
+        )
+        .and_where(Expr::col((steps::Entity, steps::Column::Kind)).eq(StepKind::Change.as_str()))
+        .and_where(Expr::col((steps::Entity, steps::Column::State)).eq(StepState::Done.as_str()))
+        .and_where(
+            Expr::col((steps::Entity, steps::Column::ConsumedAtUs))
+                .gte(Expr::col((steps::Entity, steps::Column::CreatedAtUs))),
+        )
+        .to_owned();
+    let incident = Query::select()
+        .expr(Expr::val(1))
+        .from(incidents::Entity)
+        .and_where(
+            Expr::col((incidents::Entity, incidents::Column::OrgId)).equals((Entity, Column::Org)),
+        )
+        .and_where(
+            Expr::col((incidents::Entity, incidents::Column::Id))
+                .equals((Entity, Column::IncidentId)),
+        )
+        .and_where(Expr::col((incidents::Entity, incidents::Column::Status)).ne("resolved"))
+        .and_where(Expr::col((incidents::Entity, incidents::Column::SecurityCase)).eq(false))
+        .and_where(Expr::col((incidents::Entity, incidents::Column::ArchivedAt)).is_null())
+        .and_where(Expr::col((incidents::Entity, incidents::Column::MergedIntoId)).is_null())
+        .to_owned();
+    let mut query = Entity::find()
+        .filter(Column::Region.eq(region))
+        .filter(Column::IncidentId.is_not_null())
+        .filter(Column::PlanHistory.is_not_null())
+        .filter(Column::AttemptId.is_null())
+        .filter(Column::State.is_in(RECORDABLE_STATES.iter().map(RunState::as_str)))
+        .filter(Expr::exists(done))
+        .filter(Expr::exists(incident));
+    if let Some(after) = after {
+        query = query.filter(Column::Id.gt(after));
+    }
+    Ok(query
+        .order_by_asc(Column::Id)
+        .limit(limit)
+        .all(conn)
+        .await?)
+}
+
 /// The incident's run that has not ended, one waiting for approval included, if any.
 pub async fn live_for_incident_with<C: ConnectionTrait>(
     conn: &C,
@@ -305,7 +432,14 @@ pub async fn live_for_incident_with<C: ConnectionTrait>(
 
 /// The incident's live run, else its newest run.
 pub async fn current_for_incident(org: &str, incident_id: &str) -> Result<Option<Model>, Error> {
-    let conn = get_orm_client_rw().await;
+    current_for_incident_with(get_orm_client_rw().await, org, incident_id).await
+}
+
+pub async fn current_for_incident_with(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    incident_id: &str,
+) -> Result<Option<Model>, Error> {
     if let Some(live) = live_for_incident_with(conn, org, incident_id).await? {
         return Ok(Some(live));
     }
@@ -366,6 +500,210 @@ pub async fn set_state_with<C: ConnectionTrait>(
         .exec(conn)
         .await
         .map_err(unique_violation)?;
+    Ok(res.rows_affected == 1)
+}
+
+pub async fn stop_for_lifecycle_in(
+    txn: &DatabaseTransaction,
+    run: &Model,
+    stop: LifecycleStop,
+    now: i64,
+) -> Result<Option<RunState>, Error> {
+    let Some(from) = RunState::parse(&run.state).filter(|state| !state.is_terminal()) else {
+        return Ok(None);
+    };
+    let steps = autoresolve_steps::list_for_run_with(txn, &run.org, &run.id).await?;
+    let unissued: Vec<_> = steps
+        .iter()
+        .filter(|step| step.revision == run.revision)
+        .filter(|step| {
+            matches!(
+                StepState::parse(&step.state),
+                Some(StepState::Approved | StepState::Proposed)
+            )
+        })
+        .map(|step| step.id.clone())
+        .collect();
+    let to = match from {
+        RunState::Investigating | RunState::WaitingApproval => Some(RunState::Declined),
+        RunState::Proceeding | RunState::Checking => {
+            lifecycle_execution_end(txn, run, &steps, &stop).await?
+        }
+        _ => unreachable!(),
+    };
+    autoresolve_steps::set_many(
+        txn,
+        &run.org,
+        &unissued,
+        &[StepState::Approved, StepState::Proposed],
+        StepState::NotRun,
+    )
+    .await?;
+    let patch = RunPatch {
+        error: stop.error(to).map(Some),
+        ended_at_us: to.map(|_| Some(now)),
+        updated_at_us: now,
+        ..Default::default()
+    };
+    if to.is_none()
+        && unissued.is_empty()
+        && patch.error.as_ref().is_none_or(|error| error == &run.error)
+    {
+        return Ok(None);
+    }
+    if !set_state_with(txn, &run.org, &run.id, &[from], to.unwrap_or(from), patch).await? {
+        return Ok(None);
+    }
+    if let (Some(state), Some(incident_id)) = (to, &run.incident_id)
+        && !matches!(stop, LifecycleStop::RestrictedCase)
+    {
+        incident_events::append_in(
+            txn,
+            &run.org,
+            incident_id,
+            IncidentEvent {
+                timestamp: now,
+                seq: 0,
+                event_type: IncidentEventType::AutoResolveEnded {
+                    run_id: run.id.clone(),
+                    state,
+                    reason: Some(stop.reason().to_owned()),
+                },
+            },
+        )
+        .await?;
+    }
+    Ok(to)
+}
+
+pub async fn move_incident_in(
+    txn: &DatabaseTransaction,
+    run: &Model,
+    target: &str,
+    now: i64,
+) -> Result<(), Error> {
+    Entity::update_many()
+        .col_expr(Column::IncidentId, Expr::value(target))
+        .col_expr(Column::VerdictIncidentId, Expr::value(target))
+        .col_expr(Column::PlatformVerdictN, Expr::value(0_i64))
+        .col_expr(Column::UpdatedAtUs, Expr::value(now))
+        .filter(Column::Org.eq(&run.org))
+        .filter(Column::Id.eq(&run.id))
+        .exec(txn)
+        .await
+        .map_err(unique_violation)?;
+    Ok(())
+}
+
+pub async fn lock_incident_run_slot(
+    txn: &DatabaseTransaction,
+    org: &str,
+    incident: &str,
+) -> Result<(), sea_orm::DbErr> {
+    if txn.get_database_backend() == DatabaseBackend::Postgres {
+        // An uncommitted insert could otherwise hold the destination's unique index slot.
+        let key = format!("autoresolve_incident_run|{org}|{incident}");
+        txn.execute(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+            [key.into()],
+        ))
+        .await?;
+    }
+    Ok(())
+}
+
+pub async fn verdict_run_ids(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    incident_id: &str,
+) -> Result<Vec<String>, Error> {
+    Ok(Entity::find()
+        .select_only()
+        .column(Column::Id)
+        .filter(Column::Org.eq(org))
+        .filter(
+            Condition::any()
+                .add(Column::VerdictIncidentId.eq(incident_id))
+                .add(
+                    Condition::all()
+                        .add(Column::IncidentId.eq(incident_id))
+                        .add(Column::AttemptId.is_not_null()),
+                ),
+        )
+        .into_tuple()
+        .all(conn)
+        .await?)
+}
+
+pub async fn set_platform_verdict_in(
+    txn: &DatabaseTransaction,
+    run: &Model,
+    activity: &incident_activity::Model,
+    verdict: PlatformVerdict,
+    sticky_relapse: bool,
+) -> Result<bool, Error> {
+    let mut terminal = vec![
+        PlatformVerdict::Superseded.as_str(),
+        PlatformVerdict::Retracted.as_str(),
+    ];
+    if sticky_relapse {
+        terminal.push(PlatformVerdict::Relapsed.as_str());
+    }
+    let res = Entity::update_many()
+        .col_expr(Column::PlatformVerdict, Expr::value(verdict.as_str()))
+        .col_expr(
+            Column::PlatformVerdictAtUs,
+            Expr::value(activity.occurred_at),
+        )
+        .col_expr(Column::PlatformVerdictN, Expr::value(activity.n))
+        .col_expr(
+            Column::VerdictIncidentId,
+            Expr::value(activity.incident_id.as_str()),
+        )
+        .filter(Column::Org.eq(&activity.org_id))
+        .filter(Column::Id.eq(&run.id))
+        .filter(
+            Condition::any()
+                .add(Column::VerdictIncidentId.is_null())
+                .add(Column::VerdictIncidentId.eq(&activity.incident_id)),
+        )
+        .filter(Column::PlatformVerdictN.lt(activity.n))
+        .filter(
+            Condition::any()
+                .add(Column::PlatformVerdict.is_null())
+                .add(Column::PlatformVerdict.is_not_in(terminal)),
+        )
+        .exec(txn)
+        .await?;
+    Ok(res.rows_affected == 1)
+}
+
+pub async fn set_attempt_in(
+    txn: &DatabaseTransaction,
+    run: &Model,
+    attempt_id: &str,
+    at: i64,
+    activity_floor: i64,
+) -> Result<bool, Error> {
+    let res = Entity::update_many()
+        .col_expr(Column::AttemptId, Expr::value(attempt_id))
+        .col_expr(Column::PlatformVerdict, Expr::value(Option::<String>::None))
+        .col_expr(
+            Column::PlatformVerdictAtUs,
+            Expr::value(Option::<i64>::None),
+        )
+        .col_expr(Column::PlatformVerdictN, Expr::value(activity_floor))
+        .col_expr(
+            Column::VerdictIncidentId,
+            Expr::value(Option::<String>::None),
+        )
+        .col_expr(Column::UpdatedAtUs, Expr::value(at))
+        .filter(Column::Org.eq(&run.org))
+        .filter(Column::Id.eq(&run.id))
+        .filter(Column::AttemptId.is_null())
+        .exec(txn)
+        .await?;
     Ok(res.rows_affected == 1)
 }
 
@@ -480,18 +818,20 @@ pub async fn create_tables_for_tests(
 ) -> Result<(), sea_orm::DbErr> {
     use sea_orm_migration::{MigrationTrait, SchemaManager};
 
+    let manager = SchemaManager::new(db);
     crate::table::migration::autoresolve_migration_for_test()
-        .up(&SchemaManager::new(db))
+        .up(&manager)
         .await?;
     crate::table::migration::autoresolve_corrections_migration_for_test()
-        .up(&SchemaManager::new(db))
+        .up(&manager)
         .await?;
     crate::table::migration::autoresolve_plan_history_migration_for_test()
-        .up(&SchemaManager::new(db))
+        .up(&manager)
         .await?;
     crate::table::migration::autoresolve_run_incident_migration_for_test()
-        .up(&SchemaManager::new(db))
-        .await
+        .up(&manager)
+        .await?;
+    crate::table::migration::add_autoresolve_run_columns_for_test(&manager).await
 }
 
 pub(crate) async fn list_with<C: ConnectionTrait>(
@@ -509,6 +849,51 @@ pub(crate) async fn list_with<C: ConnectionTrait>(
     Ok((paginator.fetch_page(page).await?, total))
 }
 
+pub(super) fn unique_violation(e: sea_orm::DbErr) -> Error {
+    match e.sql_err() {
+        Some(SqlErr::UniqueConstraintViolation(_)) => Error::DbError(DbError::UniqueViolation),
+        _ => e.into(),
+    }
+}
+
+async fn lifecycle_execution_end(
+    txn: &DatabaseTransaction,
+    run: &Model,
+    steps: &[steps::Model],
+    stop: &LifecycleStop,
+) -> Result<Option<RunState>, Error> {
+    let running: Vec<_> = steps
+        .iter()
+        .filter(|step| step.state == StepState::Running.as_str())
+        .map(|step| step.id.clone())
+        .collect();
+    if !running.is_empty() {
+        if !matches!(stop, LifecycleStop::RestrictedCase) {
+            return Ok(None);
+        }
+        autoresolve_steps::set_many(
+            txn,
+            &run.org,
+            &running,
+            &[StepState::Running],
+            StepState::OutcomeUnknown,
+        )
+        .await?;
+    }
+    let changed = matches!(stop, LifecycleStop::LateResult { change_ran: true })
+        || steps.iter().any(|step| {
+            step.revision == run.revision
+                && step.option_id == run.chosen_option_id
+                && step.kind == StepKind::Change.as_str()
+                && (step.state == StepState::Done.as_str() || running.contains(&step.id))
+        });
+    Ok(Some(if changed {
+        RunState::OutcomeUnknown
+    } else {
+        RunState::NoChange
+    }))
+}
+
 fn set<V: Into<SimpleExpr>>(
     update: UpdateMany<Entity>,
     col: Column,
@@ -517,13 +902,6 @@ fn set<V: Into<SimpleExpr>>(
     match value {
         Some(v) => update.col_expr(col, Expr::value(v)),
         None => update,
-    }
-}
-
-fn unique_violation(e: sea_orm::DbErr) -> Error {
-    match e.sql_err() {
-        Some(SqlErr::UniqueConstraintViolation(_)) => Error::DbError(DbError::UniqueViolation),
-        _ => e.into(),
     }
 }
 

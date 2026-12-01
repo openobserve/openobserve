@@ -57,6 +57,10 @@ fn failed(context: &str, e: impl std::fmt::Display) -> Response {
 fn autoresolve_error(context: &str, e: AutoResolveError) -> Response {
     let status = match &e {
         AutoResolveError::NotEnabled | AutoResolveError::IncidentNotFound => StatusCode::NOT_FOUND,
+        AutoResolveError::SecurityCase | AutoResolveError::IncidentReadDenied => {
+            StatusCode::FORBIDDEN
+        }
+        AutoResolveError::StaleTurn => StatusCode::UNAUTHORIZED,
         AutoResolveError::StepNotRunning
         | AutoResolveError::RunInProgress
         | AutoResolveError::IncidentHasRun(_) => StatusCode::CONFLICT,
@@ -107,4 +111,23 @@ fn parse_internal_body<T: DeserializeOwned>(body: &Bytes) -> Result<T, Response>
             format!("The request body is not valid: {e}."),
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::to_bytes;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn starting_on_a_security_case_returns_forbidden() {
+        let response = autoresolve_error("start run", AutoResolveError::SecurityCase);
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let body: MetaHttpResponse = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            body.message,
+            "AutoResolve is not available on a security case"
+        );
+    }
 }

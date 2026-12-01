@@ -545,7 +545,7 @@ async fn apply_engine_actions(
 
     let mut open_by_check = HashMap::new();
     let mut recently_resolved = HashMap::new();
-    for n in &data.notices {
+    for n in data.notices.iter().filter(|notice| notice.source == 0) {
         let Some(check_id) = n.auto_check_id.clone() else {
             continue;
         };
@@ -609,7 +609,7 @@ fn held_checks(data: &TickData) -> HashSet<String> {
 /// the check's stamp.
 fn false_alarm_marks(notices: &[status_page_notices::Model]) -> HashMap<&str, HashSet<i64>> {
     let mut marked: HashMap<&str, HashSet<i64>> = HashMap::new();
-    for n in notices {
+    for n in notices.iter().filter(|notice| notice.source == 0) {
         if let (Some(check_id), Some(at), Some(stamp)) = (
             n.auto_check_id.as_deref(),
             n.false_alarm_at,
@@ -650,8 +650,12 @@ async fn apply_one(
     action: engine::EngineAction,
     now: i64,
 ) -> Result<(), infra::errors::Error> {
-    let by_id: HashMap<&str, &status_page_notices::Model> =
-        data.notices.iter().map(|n| (n.id.as_str(), n)).collect();
+    let by_id: HashMap<&str, &status_page_notices::Model> = data
+        .notices
+        .iter()
+        .filter(|notice| notice.source == 0)
+        .map(|n| (n.id.as_str(), n))
+        .collect();
     match action {
         engine::EngineAction::Open {
             check_id,
@@ -731,6 +735,7 @@ async fn open_notice(
             kind: 0,
             impact: 2,
             source: 0,
+            incident_id: None,
             // Public-safe wording only — never the check name or target.
             title: "Service disruption detected".to_string(),
             body: "Opened automatically after consecutive failed checks.".to_string(),
@@ -1215,6 +1220,7 @@ mod fast_pass_tests {
                 kind: 0,
                 impact: 0,
                 source: 0,
+                incident_id: None,
                 title: String::new(),
                 body: String::new(),
                 state: 2,

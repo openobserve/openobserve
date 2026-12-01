@@ -25,13 +25,11 @@ use config::meta::{
     alerts::{
         action_items::{ActionItemKind, ActionItemState},
         incident_fields::CustomerImpact,
-        incidents::{
-            IncidentEvent, IncidentEventType, IncidentSeverity, IncidentTopology, affected_services,
-        },
+        incidents::{IncidentEvent, IncidentEventType, IncidentSeverity},
         insights::{
             AfterCompletion, AlertAggregate, BlindSpotAggregate, CauseRecurrence,
             FingerprintRecurrence, InsightsQuery, InsightsResponse, Recurrence, SeverityWeek,
-            TeamActionItems, TimeAggregate, TimeMetric,
+            TeamActionItems, TimeAggregate, TimeMetric, utc_monday,
         },
         similarity::{RecurrenceRow, recurrence_counts, reviewed_cause},
     },
@@ -42,7 +40,12 @@ use config::meta::{
 };
 use infra::{
     db::get_orm_client_rw,
-    table::incident_insights::{self, ActionRow, IncidentRow, Population, RelatedRows},
+    table::{
+        incident_insights::{
+            self, ActionRow, IncidentRow, Population, RelatedRows, matches_service,
+        },
+        rca_run_grades,
+    },
 };
 use lru::LruCache;
 use parking_lot::Mutex;
@@ -51,7 +54,6 @@ use serde::Deserialize;
 use super::action_items::recurrences_after;
 
 const DAY_US: i64 = 24 * 60 * 60 * 1_000_000;
-const WEEK_US: i64 = 7 * DAY_US;
 const MAX_RANGE_US: i64 = 365 * DAY_US;
 const CACHE_CAPACITY: NonZeroUsize = NonZeroUsize::new(16).unwrap();
 const CACHE_TTL: Duration = Duration::from_secs(10 * 60);
@@ -255,21 +257,24 @@ pub async fn get(
         .iter()
         .filter(|fact| (query.start_time..=query.end_time).contains(&fact.first_alert_at))
         .collect::<Vec<_>>();
-    if facts.is_empty() {
-        return Ok(aggregate(&[], query.end_time, snapshot.computed_at));
-    }
     // Cached facts may predate a case reclassification or archive on another node.
     let scope = Population {
         start: query.start_time,
         end: query.end_time,
         ..key.scope()
     };
-    let visible = incident_insights::visible_ids(get_orm_client_rw().await, &scope).await?;
+    let db = get_orm_client_rw().await;
+    let (visible, ai_accuracy) = tokio::try_join!(
+        incident_insights::visible_ids(db, &scope),
+        rca_run_grades::aggregate(db, &scope, query.service.as_deref()),
+    )?;
     let facts = facts
         .into_iter()
         .filter(|fact| visible.contains(&fact.id))
         .collect::<Vec<_>>();
-    Ok(aggregate(&facts, query.end_time, snapshot.computed_at))
+    let mut response = aggregate(&facts, query.end_time, snapshot.computed_at);
+    response.ai_accuracy = ai_accuracy;
+    Ok(response)
 }
 
 async fn get_or_load(key: &CacheKey) -> Result<Arc<Snapshot>, InsightsError> {
@@ -318,28 +323,6 @@ async fn load(key: &CacheKey) -> Result<Snapshot, InsightsError> {
         );
     }
     Ok(Snapshot { facts, computed_at })
-}
-
-fn matches_service(row: &IncidentRow, service: Option<&str>) -> bool {
-    let Some(service) = service else {
-        return true;
-    };
-    let topology =
-        row.topology_context
-            .as_ref()
-            .and_then(|raw| match IncidentTopology::deserialize(raw) {
-                Ok(topology) => Some(topology),
-                Err(error) => {
-                    log::warn!(
-                        "[incidents] invalid topology in Insights for {}: {error}",
-                        row.id
-                    );
-                    None
-                }
-            });
-    affected_services(&row.group_values, topology.as_ref())
-        .iter()
-        .any(|name| name == service)
 }
 
 fn elapsed_times(row: &IncidentRow, timeline: &[IncidentEvent]) -> [Option<i64>; METRICS.len()] {
@@ -395,6 +378,7 @@ fn aggregate(facts: &[&Fact], end: i64, computed_at: i64) -> InsightsResponse {
         reviews_overdue: facts.iter().map(|fact| fact.reviews_overdue).sum(),
         top_blind_spots: top_blind_spots(facts),
         noisiest_alerts: noisiest_alerts(facts),
+        ai_accuracy: Default::default(),
         computed_at,
     }
 }
@@ -402,7 +386,7 @@ fn aggregate(facts: &[&Fact], end: i64, computed_at: i64) -> InsightsResponse {
 fn severity_weeks(facts: &[&Fact]) -> Vec<SeverityWeek> {
     let mut weeks = BTreeMap::<i64, SeverityWeek>::new();
     for fact in facts {
-        let week = monday(fact.first_alert_at);
+        let week = utc_monday(fact.first_alert_at);
         let counts = weeks.entry(week).or_insert_with(|| SeverityWeek {
             week,
             ..Default::default()
@@ -421,11 +405,6 @@ fn severity_weeks(facts: &[&Fact]) -> Vec<SeverityWeek> {
         }
     }
     weeks.into_values().collect()
-}
-
-fn monday(at: i64) -> i64 {
-    let days_from_monday = (at.rem_euclid(WEEK_US) + 3 * DAY_US).rem_euclid(WEEK_US);
-    at.saturating_sub(days_from_monday)
 }
 
 fn time_aggregates(facts: &[&Fact]) -> Vec<TimeAggregate> {

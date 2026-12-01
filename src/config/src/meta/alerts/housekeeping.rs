@@ -23,6 +23,10 @@ pub enum HousekeepingKind {
     RecoveryResync(String),
     Similarity(String),
     FingerprintBackfill(String),
+    Fanout(String),
+    GradeReconcile(String),
+    ChatArchive(String),
+    WorkflowRuns(String),
 }
 
 impl HousekeepingKind {
@@ -46,6 +50,10 @@ impl HousekeepingKind {
             "recovery_resync" => Some(Self::RecoveryResync(args.to_owned())),
             "similarity" => Some(Self::Similarity(args.to_owned())),
             "fingerprint_backfill" => Some(Self::FingerprintBackfill(args.to_owned())),
+            "fanout" => Some(Self::Fanout(args.to_owned())),
+            "grade_reconcile" => Some(Self::GradeReconcile(args.to_owned())),
+            "chat_archive" => Some(Self::ChatArchive(args.to_owned())),
+            "workflow_runs" => Some(Self::WorkflowRuns(args.to_owned())),
             _ => None,
         }
     }
@@ -60,6 +68,10 @@ impl HousekeepingKind {
             Self::RecoveryResync(org) => format!("recovery_resync:{org}"),
             Self::Similarity(id) => format!("similarity:{id}"),
             Self::FingerprintBackfill(org) => format!("fingerprint_backfill:{org}"),
+            Self::Fanout(org) => format!("fanout:{org}"),
+            Self::GradeReconcile(org) => format!("grade_reconcile:{org}"),
+            Self::ChatArchive(org) => format!("chat_archive:{org}"),
+            Self::WorkflowRuns(org) => format!("workflow_runs:{org}"),
         }
     }
 }
@@ -88,6 +100,10 @@ mod tests {
             (TombstonePurge("org".into()), "tombstone_purge:org"),
             (RecoveryResync("org".into()), "recovery_resync:org"),
             (Similarity("incident".into()), "similarity:incident"),
+            (Fanout("org".into()), "fanout:org"),
+            (GradeReconcile("org".into()), "grade_reconcile:org"),
+            (ChatArchive("org".into()), "chat_archive:org"),
+            (WorkflowRuns("org".into()), "workflow_runs:org"),
             (
                 FingerprintBackfill("org".into()),
                 "fingerprint_backfill:org",
@@ -105,6 +121,8 @@ mod tests {
             "brief_snapshot:",
             "similarity",
             "similarity:",
+            "fanout:",
+            "grade_reconcile:",
         ] {
             assert_eq!(HousekeepingKind::parse(key), None, "{key}");
         }

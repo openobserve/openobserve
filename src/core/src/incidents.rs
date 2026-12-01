@@ -391,6 +391,51 @@ async fn get_event_metadata(
                 metadata.push(("transition_id", id.into()));
             }
         }
+        IncidentEventType::AutoResolveStarted { run_id, .. } => {
+            metadata.push(("event_type", "autoresolve_started".into()));
+            metadata.push(("run_id", run_id.into()));
+        }
+        IncidentEventType::AutoResolveApproved { run_id, .. } => {
+            metadata.push(("event_type", "autoresolve_approved".into()));
+            metadata.push(("run_id", run_id.into()));
+        }
+        IncidentEventType::AutoResolveApplying { run_id, .. } => {
+            metadata.push(("event_type", "autoresolve_applying".into()));
+            metadata.push(("run_id", run_id.into()));
+        }
+        IncidentEventType::AutoResolveEnded { run_id, .. } => {
+            metadata.push(("event_type", "autoresolve_ended".into()));
+            metadata.push(("run_id", run_id.into()));
+        }
+        IncidentEventType::AutoResolveLateResult {
+            run_id,
+            step_id,
+            outcome,
+        } => {
+            metadata.push(("event_type", "autoresolve_late_result".into()));
+            metadata.push(("run_id", run_id.into()));
+            metadata.push(("step_id", step_id.into()));
+            metadata.push(("outcome", outcome.as_str().into()));
+        }
+        IncidentEventType::AutoResolveVerdict { run_id, .. } => {
+            metadata.push(("event_type", "autoresolve_verdict".into()));
+            metadata.push(("run_id", run_id.into()));
+        }
+        IncidentEventType::RecoveryWorse {
+            transition_id,
+            check_id,
+            attempt_id,
+            generation,
+        } => {
+            metadata.push(("event_type", "recovery_worse".into()));
+            metadata.push(("transition_id", transition_id.into()));
+            metadata.push(("check_id", check_id.into()));
+            metadata.push(("attempt_id", attempt_id.into()));
+            metadata.push(("generation", generation.into()));
+        }
+        IncidentEventType::AutoResolveLaterStepFailed { .. } => {
+            anyhow::bail!("AutoResolve later step failures are timeline events");
+        }
         IncidentEventType::FixSuperseded {
             transition_id,
             attempt_id,
@@ -444,11 +489,11 @@ async fn get_event_metadata(
             metadata.push(("change_ref", change_ref.into()));
             metadata.push(("at", at.into()));
         }
-        IncidentEventType::RecoveryVerified { transition_id } => {
+        IncidentEventType::RecoveryVerified { transition_id, .. } => {
             metadata.push(("event_type", "recovery_verified".into()));
             metadata.push(("transition_id", transition_id.into()));
         }
-        IncidentEventType::RecoveryHeld { transition_id } => {
+        IncidentEventType::RecoveryHeld { transition_id, .. } => {
             metadata.push(("event_type", "recovery_held".into()));
             metadata.push(("transition_id", transition_id.into()));
         }
@@ -456,6 +501,7 @@ async fn get_event_metadata(
             transition_id,
             check_id,
             phase,
+            ..
         } => {
             metadata.push(("event_type", "recovery_relapsed".into()));
             metadata.push(("transition_id", transition_id.into()));
@@ -468,6 +514,7 @@ async fn get_event_metadata(
             check_id,
             reason,
             attempt_id,
+            ..
         } => {
             metadata.push(("event_type", "recovery_failed".into()));
             metadata.push(("transition_id", transition_id.into()));
@@ -498,6 +545,39 @@ async fn get_event_metadata(
             metadata.push(("actor", actor.into()));
             metadata.push(("destination_id", destination_id.into()));
             metadata.push(("transition_id", transition_id.into()));
+        }
+        IncidentEventType::StatusPagePosted {
+            page_id,
+            notice_id,
+            by,
+        } => {
+            metadata.push(("event_type", "status_page_posted".into()));
+            metadata.push(("page_id", page_id.into()));
+            metadata.push(("notice_id", notice_id.into()));
+            metadata.push(("actor", by.into()));
+        }
+        IncidentEventType::StatusPageUpdated { notice_id } => {
+            metadata.push(("event_type", "status_page_updated".into()));
+            metadata.push(("notice_id", notice_id.into()));
+        }
+        IncidentEventType::StatusPageResolved { rule } => {
+            metadata.push(("event_type", "status_page_resolved".into()));
+            metadata.push(("rule", rule.into()));
+        }
+        IncidentEventType::ChatRoomCreated { provider, channel } => {
+            metadata.push(("event_type", "chat_room_created".into()));
+            metadata.push(("provider", provider.as_str().into()));
+            metadata.push(("channel", channel.into()));
+        }
+        IncidentEventType::ChatRoomArchived {
+            provider,
+            channel,
+            reason,
+        } => {
+            metadata.push(("event_type", "chat_room_archived".into()));
+            metadata.push(("provider", provider.as_str().into()));
+            metadata.push(("channel", channel.into()));
+            metadata.push(("reason", reason.into()));
         }
         IncidentEventType::CauseReviewed {
             cause_class,
@@ -563,6 +643,16 @@ async fn get_event_metadata(
             metadata.push(("context_id", context_id.into()));
             metadata.push(("kind", kind.as_str().into()));
         }
+        IncidentEventType::WorkflowRan {
+            workflow_id,
+            name,
+            results,
+        } => {
+            metadata.push(("event_type", "workflow_ran".into()));
+            metadata.push(("workflow_id", workflow_id.into()));
+            metadata.push(("name", name.into()));
+            metadata.push(("results", serde_json::json!(results)));
+        }
         IncidentEventType::ReviewStateChanged {
             review_id,
             from,
@@ -586,6 +676,21 @@ async fn get_event_metadata(
             metadata.push(("item_id", item_id.into()));
             metadata.push(("change", change.as_str().into()));
             metadata.push(("actor", actor.into()));
+        }
+        IncidentEventType::FieldChanged { field_key, by, .. } => {
+            metadata.push(("event_type", "field_changed".into()));
+            metadata.push(("field_key", field_key.into()));
+            metadata.push(("user_id", by.into()));
+        }
+        IncidentEventType::TypeChanged { from, to, by } => {
+            metadata.push(("event_type", "type_changed".into()));
+            metadata.push(("from", serde_json::json!(from)));
+            metadata.push(("to", serde_json::json!(to)));
+            metadata.push(("user_id", by.into()));
+        }
+        IncidentEventType::MissingFields { keys } => {
+            metadata.push(("event_type", "missing_fields".into()));
+            metadata.push(("keys", serde_json::json!(keys)));
         }
         IncidentEventType::Unknown(value) => {
             metadata.push(("event_type", "unknown".into()));

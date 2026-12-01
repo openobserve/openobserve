@@ -316,6 +316,13 @@ mod m20270104_000001_create_incident_reviews;
 mod m20270105_000001_add_incident_list_fields;
 mod m20270106_000001_add_incident_archive;
 mod m20270107_000001_create_incident_action_items;
+mod m20270109_000001_create_incident_activity;
+mod m20270110_000001_add_autoresolve_incident_columns;
+mod m20270112_000001_create_rca_run_grades;
+mod m20270113_000001_create_incident_fields_types;
+mod m20270114_000001_create_incident_status_posts;
+mod m20270115_000001_create_incident_workflows;
+mod m20270116_000001_create_incident_chat_rooms;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -521,14 +528,25 @@ pub(crate) async fn create_alert_calibration_configs_for_test(
 pub async fn create_incident_recovery_checks_for_test(
     db: &sea_orm::DatabaseConnection,
 ) -> Result<(), DbErr> {
+    let manager = SchemaManager::new(db);
     m20261231_000001_create_incident_recovery_checks::Migration
-        .up(&SchemaManager::new(db))
-        .await
+        .up(&manager)
+        .await?;
+    m20270110_000001_add_autoresolve_incident_columns::add_recovery_check_columns(&manager).await
 }
 
 #[cfg(any(test, feature = "test-utils"))]
 pub async fn create_rca_feedback_for_test(db: &sea_orm::DatabaseConnection) -> Result<(), DbErr> {
     m20270101_000001_create_rca_feedback::Migration
+        .up(&SchemaManager::new(db))
+        .await
+}
+
+#[cfg(test)]
+pub(super) async fn create_rca_run_grades_for_test(
+    db: &sea_orm::DatabaseConnection,
+) -> Result<(), DbErr> {
+    m20270112_000001_create_rca_run_grades::Migration
         .up(&SchemaManager::new(db))
         .await
 }
@@ -703,6 +721,21 @@ pub(crate) fn autoresolve_plan_history_migration_for_test()
 pub(crate) fn autoresolve_run_incident_migration_for_test()
 -> m20261228_000001_add_autoresolve_run_incident::Migration {
     m20261228_000001_add_autoresolve_run_incident::Migration
+}
+
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) async fn add_autoresolve_run_columns_for_test(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
+    m20270110_000001_add_autoresolve_incident_columns::add_run_columns(manager).await
+}
+
+#[cfg(test)]
+pub(crate) async fn create_autoresolve_incident_effects_for_test(
+    db: &sea_orm::DatabaseConnection,
+) -> Result<(), DbErr> {
+    m20270110_000001_add_autoresolve_incident_columns::create_effects_table(&SchemaManager::new(db))
+        .await
 }
 
 /// Run the v1 run-pointer backfill over the current rows, for tests in any crate.
@@ -1061,6 +1094,13 @@ impl MigratorTrait for Migrator {
             Box::new(m20270105_000001_add_incident_list_fields::Migration),
             Box::new(m20270106_000001_add_incident_archive::Migration),
             Box::new(m20270107_000001_create_incident_action_items::Migration),
+            Box::new(m20270109_000001_create_incident_activity::Migration),
+            Box::new(m20270110_000001_add_autoresolve_incident_columns::Migration),
+            Box::new(m20270112_000001_create_rca_run_grades::Migration),
+            Box::new(m20270113_000001_create_incident_fields_types::Migration),
+            Box::new(m20270114_000001_create_incident_status_posts::Migration),
+            Box::new(m20270115_000001_create_incident_workflows::Migration),
+            Box::new(m20270116_000001_create_incident_chat_rooms::Migration),
         ]
     }
 }
@@ -1242,6 +1282,13 @@ mod tests {
         (190, "m20270105_000001_add_incident_list_fields"),
         (191, "m20270106_000001_add_incident_archive"),
         (192, "m20270107_000001_create_incident_action_items"),
+        (194, "m20270109_000001_create_incident_activity"),
+        (195, "m20270110_000001_add_autoresolve_incident_columns"),
+        (197, "m20270112_000001_create_rca_run_grades"),
+        (198, "m20270113_000001_create_incident_fields_types"),
+        (199, "m20270114_000001_create_incident_status_posts"),
+        (200, "m20270115_000001_create_incident_workflows"),
+        (201, "m20270116_000001_create_incident_chat_rooms"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail

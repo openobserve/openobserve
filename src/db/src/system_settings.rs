@@ -215,6 +215,12 @@ pub async fn set(setting: &SystemSetting) -> Result<SystemSetting> {
     Ok(result)
 }
 
+pub async fn announce_committed(settings: &[SystemSetting]) {
+    for setting in settings {
+        cache_and_announce(setting).await;
+    }
+}
+
 /// Put a setting into this node's cache without writing it to the database.
 ///
 /// For a setting whose absence has a defined meaning: caching that meaning stops every subsequent

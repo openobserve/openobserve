@@ -881,27 +881,29 @@ pub async fn join_acked_incident(org_id: &str, incident_id: &str, alert_id: &str
     }
 }
 
-/// Snoozes each open page of the alert's problem until `until`, for at most a day.
-/// [weak: each page is snoozed on its own; one that fails, or pages that cannot be read, say why in
-/// `refused`]
+/// Snoozes each open page of the authorized problem for at most a day.
+/// [weak: each page is snoozed on its own, and read or snooze failures are reported in `refused`]
 #[cfg(feature = "enterprise")]
 pub async fn snooze_pages_until(
-    target: &AckTarget,
+    problem: &Problem,
     actor: &str,
     until: i64,
     now: i64,
 ) -> Vec<config::meta::downtimes::MutedPage> {
-    use config::meta::downtimes::MutedPage;
+    use config::meta::{
+        downtimes::MutedPage,
+        oncall::{Required, SnoozeGuard},
+    };
     use o2_enterprise::enterprise::oncall::{escalation, service::OncallError};
 
-    let pages = match problem_of_target(target.clone(), Groups::All).await {
-        Ok(problem) => problem_pages(&problem).await,
-        Err(e) => Err(e),
-    };
-    let pages = match pages {
+    let pages = match problem_pages(problem).await {
         Ok(pages) => pages,
         Err(e) => {
-            log::error!("[ALERT_MUTE] pages of {} not read: {e:?}", target.alert_id);
+            let id = match problem {
+                Problem::Firing { target, .. } => &target.alert_id,
+                Problem::Incident { incident_id, .. } => incident_id,
+            };
+            log::error!("[ALERT_MUTE] pages of {id} not read: {e:?}");
             return vec![MutedPage {
                 refused: Some("the alert's open pages could not be read".to_string()),
                 ..MutedPage::default()
@@ -909,11 +911,22 @@ pub async fn snooze_pages_until(
         }
     };
     let minutes = snooze_minutes(until, now);
+    let guarded = common::meta::incidents_v2::incidents_v2_enabled();
     let mut out = Vec::new();
     for page in pages {
         let team = team_name(&page.org_id, page.team()).await;
+        let guard = guarded.then(|| SnoozeGuard {
+            subject_type: page.subject.subject_type,
+            subject_id: page.subject.subject_id(),
+            incident: match problem {
+                Problem::Firing { .. } => Required::None,
+                Problem::Incident { incident_id, .. } => Required::NoneOr(incident_id.clone()),
+            },
+        });
         let (snoozed_until, refused) =
-            match escalation::snooze(&page.org_id, &page.id, actor, minutes, now).await {
+            match escalation::snooze(&page.org_id, &page.id, actor, minutes, now, guard.as_ref())
+                .await
+            {
                 Ok(Some(r)) => (r.snoozed_until, None),
                 Ok(None) => (None, Some("the page is gone".to_string())),
                 Err(e) if e.downcast_ref::<OncallError>().is_some() => (None, Some(e.to_string())),

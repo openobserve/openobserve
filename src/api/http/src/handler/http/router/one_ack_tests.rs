@@ -1453,6 +1453,10 @@ async fn an_unack_whose_restart_lost_its_trigger_still_reports_it() {
 async fn a_failed_page_read_is_an_error() {
     use sea_orm::ConnectionTrait;
     let alert_id = firing_alert("n5").await;
+    let target = ack::resolve_target(org(), &alert_id).await.unwrap();
+    let problem = ack::problem_of_target(target, ack::Groups::All)
+        .await
+        .unwrap();
     let db = infra::db::get_orm_client_rw().await;
     db.execute_unprepared("ALTER TABLE oncall_responses RENAME TO oncall_responses_gone")
         .await
@@ -1463,9 +1467,8 @@ async fn a_failed_page_read_is_an_error() {
         json!({}),
     )
     .await;
-    let target = ack::resolve_target(org(), &alert_id).await.unwrap();
     let pages =
-        ack::snooze_pages_until(&target, admin(), now_micros() + 60_000_000, now_micros()).await;
+        ack::snooze_pages_until(&problem, admin(), now_micros() + 60_000_000, now_micros()).await;
     db.execute_unprepared("ALTER TABLE oncall_responses_gone RENAME TO oncall_responses")
         .await
         .unwrap();

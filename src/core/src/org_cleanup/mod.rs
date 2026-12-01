@@ -1322,12 +1322,15 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     use infra::table::trial_quota_usage;
     use infra::table::{
         ai_memory, alert_acks, alert_calibration, alert_incidents, alert_leases, anomaly_detection,
-        autoresolve, autoresolve_corrections, autoresolve_run_connections, autoresolve_runs,
-        autoresolve_steps, compactor_manual_jobs, distinct_values, external_alerts, gen_ai_agents,
-        incident_action_items, incident_contexts, incident_declare_keys, incident_events,
-        incident_integrations, incident_links, incident_recovery_checks, llm_eval, llm_prompts,
-        llm_secrets, oncall_teams, online_eval_jobs, org_ai_toolsets, org_telephony, providers,
-        query_history, ratelimit, rca_feedback, rca_runs, rca_steering, re_pattern,
+        autoresolve, autoresolve_corrections, autoresolve_incident_effects,
+        autoresolve_run_connections, autoresolve_runs, autoresolve_steps, compactor_manual_jobs,
+        distinct_values, external_alerts, gen_ai_agents, incident_action_items, incident_activity,
+        incident_chat_rooms, incident_contexts, incident_declare_keys, incident_events,
+        incident_field_defs, incident_field_values, incident_integrations, incident_links,
+        incident_recovery_checks, incident_status_posts, incident_types, incident_workflow_actions,
+        incident_workflow_runs, incident_workflows, llm_eval, llm_prompts, llm_secrets,
+        oncall_teams, online_eval_jobs, org_ai_toolsets, org_telephony, providers, query_history,
+        ratelimit, rca_feedback, rca_run_grades, rca_runs, rca_steering, re_pattern,
         re_pattern_stream_map, rum_pa, score_configs, scorers, search_queue, slack_alert_messages,
         slo, slo_backfill_jobs, slo_budget, slos, status_pages, synthetics_agents,
         synthetics_checks, synthetics_environments, synthetics_locations, synthetics_probe_tokens,
@@ -1340,10 +1343,21 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     let conn = infra::db::get_orm_client_rw().await;
     rca_feedback::delete_by_org(conn, org_id).await?;
     incident_action_items::delete_by_org(conn, org_id).await?;
+    rca_run_grades::delete_by_org(conn, org_id).await?;
+    incident_status_posts::delete_by_org(conn, org_id).await?;
+    incident_chat_rooms::delete_by_org(conn, org_id).await?;
+    incident_workflows::delete_by_org(conn, org_id).await?;
+    incident_workflow_actions::delete_by_org(conn, org_id).await?;
+    incident_workflow_runs::delete_by_org(conn, org_id).await?;
+    incident_activity::delete_by_org(conn, org_id).await?;
+    incident_field_values::delete_by_org(conn, org_id).await?;
+    incident_field_defs::delete_by_org(conn, org_id).await?;
+    incident_types::delete_by_org(conn, org_id).await?;
     incident_recovery_checks::delete_by_org(conn, org_id).await?;
     incident_contexts::delete_by_org(conn, org_id).await?;
     incident_links::delete_by_org(conn, org_id).await?;
     incident_declare_keys::delete_by_org(conn, org_id).await?;
+    autoresolve_incident_effects::delete_by_org(conn, org_id).await?;
     alert_incidents::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/alert_incidents: {e}"))?;
@@ -2514,7 +2528,7 @@ mod tests {
     ];
 
     /// Every infra and db-layer source the org-deletion program touches, by path under `src/`.
-    const TEARDOWN_SOURCES: [(&str, &str); 94] = [
+    const TEARDOWN_SOURCES: [(&str, &str); 99] = [
         (
             "db/src/alerts/alert.rs",
             include_str!("../../../db/src/alerts/alert.rs"),
@@ -2692,6 +2706,10 @@ mod tests {
             include_str!("../../../infra/src/table/anomaly_detection/models.rs"),
         ),
         (
+            "infra/src/table/autoresolve_incident_effects.rs",
+            include_str!("../../../infra/src/table/autoresolve_incident_effects.rs"),
+        ),
+        (
             "infra/src/table/backfill_jobs.rs",
             include_str!("../../../infra/src/table/backfill_jobs.rs"),
         ),
@@ -2740,8 +2758,48 @@ mod tests {
             include_str!("../../../infra/src/table/incident_action_items.rs"),
         ),
         (
+            "infra/src/table/incident_activity.rs",
+            include_str!("../../../infra/src/table/incident_activity.rs"),
+        ),
+        (
+            "infra/src/table/rca_run_grades.rs",
+            include_str!("../../../infra/src/table/rca_run_grades.rs"),
+        ),
+        (
+            "infra/src/table/incident_field_defs.rs",
+            include_str!("../../../infra/src/table/incident_field_defs.rs"),
+        ),
+        (
+            "infra/src/table/incident_field_values.rs",
+            include_str!("../../../infra/src/table/incident_field_values.rs"),
+        ),
+        (
             "infra/src/table/incident_integrations.rs",
             include_str!("../../../infra/src/table/incident_integrations.rs"),
+        ),
+        (
+            "infra/src/table/incident_chat_rooms.rs",
+            include_str!("../../../infra/src/table/incident_chat_rooms.rs"),
+        ),
+        (
+            "infra/src/table/incident_status_posts.rs",
+            include_str!("../../../infra/src/table/incident_status_posts.rs"),
+        ),
+        (
+            "infra/src/table/incident_types.rs",
+            include_str!("../../../infra/src/table/incident_types.rs"),
+        ),
+        (
+            "infra/src/table/incident_workflows.rs",
+            include_str!("../../../infra/src/table/incident_workflows.rs"),
+        ),
+        (
+            "infra/src/table/incident_workflow_runs.rs",
+            include_str!("../../../infra/src/table/incident_workflow_runs.rs"),
+        ),
+        (
+            "infra/src/table/incident_workflow_actions.rs",
+            include_str!("../../../infra/src/table/incident_workflow_actions.rs"),
         ),
         (
             "infra/src/table/kv_store.rs",
@@ -5638,6 +5696,10 @@ mod tests {
             (
                 "status_pages::delete_by_org(org_id)",
                 "folders::delete_by_org(org_id)",
+            ),
+            (
+                "autoresolve_incident_effects::delete_by_org(conn, org_id)",
+                "alert_incidents::delete_by_org(org_id)",
             ),
             (
                 "alert_incidents::delete_by_org(org_id)",

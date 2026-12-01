@@ -51,6 +51,7 @@ use crate::alerts::{
 enum Notice {
     Assignment { from: Option<String>, actor: String },
     Lead(&'static str),
+    AutoResolve(&'static str),
     Reminder,
 }
 
@@ -84,12 +85,15 @@ enum Decision {
 pub(in crate::alerts::incidents) fn transition_key(event: &IncidentEvent) -> Option<String> {
     match &event.event_type {
         IncidentEventType::RecoveryRelapsed { transition_id, .. }
-        | IncidentEventType::RecoveryVerified { transition_id }
+        | IncidentEventType::RecoveryVerified { transition_id, .. }
         | IncidentEventType::RecoveryFailed {
             transition_id,
             reason: RecoveryFailureReason::Unverified,
             ..
         } => Some(transition_id.clone()),
+        IncidentEventType::AutoResolveLateResult { step_id, .. } => {
+            Some(format!("late-result-{step_id}"))
+        }
         IncidentEventType::AssignmentChanged {
             to: Some(_),
             user_id: Some(_),
@@ -99,6 +103,27 @@ pub(in crate::alerts::incidents) fn transition_key(event: &IncidentEvent) -> Opt
         } if via == "assign" && event.seq > 0 => Some(format!("assignment-{}", event.seq)),
         _ => None,
     }
+}
+
+#[cfg(feature = "enterprise")]
+pub(crate) async fn queue_transition_in(
+    txn: &DatabaseTransaction,
+    org: &str,
+    id: &str,
+    transition: &str,
+    now: i64,
+) -> Result<(), sea_orm::DbErr> {
+    infra::scheduler::push_if_missing_with(
+        txn,
+        &Trigger {
+            org: org.to_owned(),
+            module: config::meta::triggers::TriggerModule::IncidentHousekeeping,
+            module_key: HousekeepingKind::Notify(id.to_owned(), transition.to_owned()).key(),
+            next_run_at: now,
+            ..Default::default()
+        },
+    )
+    .await
 }
 
 pub(super) async fn has_transition_intent(
@@ -250,6 +275,9 @@ async fn decide(
     let Some(event) = events
         .iter()
         .find(|event| transition_key(event).as_deref() == Some(transition))
+        .or_else(|| events.iter().find(|event| {
+            matches!(&event.event_type, IncidentEventType::RecoveryWorse { transition_id, .. } if transition_id == transition)
+        }))
     else {
         return Ok(Decision::Skip("missing_transition"));
     };
@@ -310,6 +338,12 @@ fn transition_notice(row: &Model, event: &IncidentEventType) -> Option<Notice> {
     match event {
         IncidentEventType::RecoveryRelapsed { .. } => Some(Notice::Lead("Recovery relapsed")),
         IncidentEventType::RecoveryVerified { .. } => Some(Notice::Lead("Recovery verified")),
+        IncidentEventType::AutoResolveLateResult { .. } => Some(Notice::AutoResolve(
+            "AutoResolve change finished after Resolve",
+        )),
+        IncidentEventType::RecoveryWorse { .. } => Some(Notice::AutoResolve(
+            "Metrics are worse than before the change",
+        )),
         IncidentEventType::RecoveryFailed { .. } => {
             Some(Notice::Lead("Recovery monitoring incomplete"))
         }
@@ -360,7 +394,7 @@ async fn send<F: Future<Output = Option<String>>>(
         return Ok(Outcome::Skipped(reason));
     }
     infra::race_point!("s38.notice_before_handoff");
-    deliver_with_lock(work, dispatch).await
+    deliver(work, dispatch).await
 }
 
 async fn claim_notice(txn: &DatabaseTransaction, work: &Work) -> anyhow::Result<Option<Outcome>> {
@@ -377,7 +411,7 @@ async fn claim_notice(txn: &DatabaseTransaction, work: &Work) -> anyhow::Result<
     Ok((!first).then_some(Outcome::PossibleDuplicate("already_claimed")))
 }
 
-async fn deliver_with_lock<F: Future<Output = Option<String>>>(
+async fn deliver<F: Future<Output = Option<String>>>(
     work: &Work,
     dispatch: impl FnOnce(Dispatch) -> F,
 ) -> anyhow::Result<Outcome> {
@@ -394,6 +428,12 @@ async fn deliver_with_lock<F: Future<Output = Option<String>>>(
     if let Some(reason) = skip_handoff(work, &current) {
         return Ok(Outcome::Skipped(reason));
     }
+    let txn = if matches!(work.notice, Notice::AutoResolve(_)) {
+        txn.commit().await?;
+        None
+    } else {
+        Some(txn)
+    };
     let timeout = Duration::from_secs(config::get_config().limit.alert_notification_timeout);
     let dispatch = dispatch(Dispatch {
         recipient: notice_recipient(&current, &work.notice).map(str::to_owned),
@@ -408,6 +448,15 @@ async fn deliver_with_lock<F: Future<Output = Option<String>>>(
         }
         Err(_) => return Ok(Outcome::PossibleDuplicate("send_timed_out")),
     }
+    let txn = match txn {
+        Some(txn) => txn,
+        None => {
+            let Some((txn, _)) = lock_for_dispatch(work).await? else {
+                return Ok(Outcome::Sent);
+            };
+            txn
+        }
+    };
     incident_events::claim_reopen_effect_in(
         &txn,
         org,
@@ -462,7 +511,7 @@ fn skip_handoff(work: &Work, current: &Model) -> Option<&'static str> {
 fn notice_recipient<'a>(row: &'a Model, notice: &Notice) -> Option<&'a str> {
     match notice {
         Notice::Assignment { .. } => None,
-        Notice::Lead(_) => row.assigned_to.as_deref(),
+        Notice::Lead(_) | Notice::AutoResolve(_) => row.assigned_to.as_deref(),
         Notice::Reminder => row.comms_owner.as_deref().or(row.assigned_to.as_deref()),
     }
 }
@@ -477,7 +526,9 @@ async fn dispatch_notice(dispatch: Dispatch) -> Option<String> {
         Notice::Assignment { from, actor } => {
             v2_fields::notify_assignment(from.as_deref(), &row, &actor).await
         }
-        Notice::Lead(subject) => send_personal(&row, recipient.as_deref()?, subject).await,
+        Notice::Lead(subject) | Notice::AutoResolve(subject) => {
+            send_personal(&row, recipient.as_deref()?, subject).await
+        }
         Notice::Reminder => {
             send_personal(&row, recipient.as_deref()?, "Stakeholder update due").await
         }

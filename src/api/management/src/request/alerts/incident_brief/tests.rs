@@ -1168,6 +1168,8 @@ fn fix_event(attempt: &str, summary: &str) -> IncidentEventType {
         source_ref: None,
         observed_ref: None,
         watch_refused: None,
+        provenance: None,
+        omitted_signals: Vec::new(),
         actor: "responder@example.test".into(),
     }
 }
@@ -1385,6 +1387,8 @@ async fn s41_brief_includes_reviewed_cause_and_latest_verified_fix() {
             reviewed_at - 4,
             IncidentEventType::RecoveryVerified {
                 transition_id: config::ider::generate(),
+                attempt_id: None,
+                generation: None,
             },
         ),
         (reviewed_at - 3, fix_event("second", "Reduce the load")),

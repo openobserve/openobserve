@@ -5962,6 +5962,8 @@ mod tests {
             org: "prod".to_string(),
             jti: "jti-0001".to_string(),
             scope: config::utils::delegation::SCOPE_ASSISTANT.to_string(),
+            rev: None,
+            tst: None,
         }
     }
 
@@ -6133,6 +6135,7 @@ mod tests {
             security_case: false,
             historical: false,
             last_detection_at: None,
+            incident_type_id: None,
             ..Default::default()
         };
         alert_incidents::Entity::insert(alert_incidents::ActiveModel::from(row).reset_all())

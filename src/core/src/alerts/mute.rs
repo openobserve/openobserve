@@ -79,9 +79,8 @@ pub async fn mute(
 ) -> Result<AlertMuteResponse, MuteError> {
     downtimes::ensure_enabled()?;
     let actor = caller.email.as_str();
-    ack::authorize(target, caller, Act::Mute)
-        .await
-        .map_err(MuteError::from)?;
+    let problem = ack::problem_of_target(target.clone(), ack::Groups::All).await?;
+    ack::authorize_problem(&problem, caller, Act::Mute).await?;
     authorize_folder(&target.org_id, actor, req).await?;
     let now = now_micros();
     let ends_at = requested_end(req.until_clear, req.minutes, req.ends_at, now)?;
@@ -106,8 +105,9 @@ pub async fn mute(
     let request = quick_mute_request(target, req, now, ends_at, groups, end_on_clear);
     let row = downtimes::create_for_alert(&target.org_id, caller, request, source).await?;
     lifecycle::on_view_changed(&target.org_id, &target.alert_id, single_group(&row)).await;
+    infra::race_point!("mute.after_authorize");
     // D25: a mute quiets the problem's open pages until it ends, as a Slack mute always did.
-    let pages = ack::snooze_pages_until(target, actor, ends_at, now).await;
+    let pages = ack::snooze_pages_until(&problem, actor, ends_at, now).await;
     Ok(AlertMuteResponse {
         downtime_id: row.id,
         version: row.version,

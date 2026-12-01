@@ -989,6 +989,8 @@ mod tests {
             org: "default".to_string(),
             jti: "j1".to_string(),
             scope: config::utils::delegation::SCOPE_AUTORESOLVE.to_string(),
+            rev: None,
+            tst: None,
         };
         let mut request = ping_request();
         request.method = "tools/call".to_string();
@@ -1151,6 +1153,7 @@ mod tests {
             security_case: Set(false),
             historical: Set(false),
             reopen_count: Set(0),
+            incident_type_id: Set(None),
             ..Default::default()
         }
         .insert(infra::db::get_orm_client_rw().await)

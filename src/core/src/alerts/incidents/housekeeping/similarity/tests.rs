@@ -490,6 +490,7 @@ async fn s41_cause_review_and_correction_rearm_inbound_similarity() {
         let cause = |cause_class| CauseRequest {
             cause_class,
             cause_text: "Reviewed after investigating the incident".to_owned(),
+            from_suggestion: false,
         };
         confirm(&org, &source, actor, cause(ResolutionCause::CapacityOrLoad))
             .await
@@ -591,6 +592,7 @@ async fn s41_cause_corrections_refresh_decided_links_outside_top_five() {
                 CauseRequest {
                     cause_class: ResolutionCause::DependencyFailure,
                     cause_text: "Dependency timed out".to_owned(),
+                    from_suggestion: false,
                 },
             )
             .await
