@@ -6673,7 +6673,6 @@
     }
   },
   "volumeInsights": {
-    "analyzeTooltipTraces": "Analise as dimensões dos traces para padrões de taxa, latência e erros",
     "searchInspectionsLabel": "Inspecione os detalhes da execução do trabalho de pesquisa",
     "inspectBtnLabel": "Inspecionar"
   },
@@ -17685,7 +17684,6 @@
     },
     "sqlMode": {
       "actionUnavailable": "Ainda não está disponível no modo SQL",
-      "drillDownDisabled": "A exploração detalhada não está disponível no modo SQL",
       "putConditionInWhere": "No modo SQL, coloque a condição na cláusula WHERE",
       "oneStatement": "Só pode ser executada uma instrução. Remova o texto a seguir ao ponto e vírgula.",
       "rowsCount": "{count} linha | {count} linhas",
@@ -17816,7 +17814,6 @@
         "clear": "Limpar seleção"
       }
     },
-    "drillDownBackTarget": "resultados",
     "drillDownShowSpans": "Mostrar spans",
     "metrics": {
       "perSecond": {
@@ -18163,7 +18160,6 @@
       }
     },
     "spansTab": "Spans",
-    "drillDown": "Detalhar",
     "backToResults": "Voltar aos resultados",
     "redMetrics": "Métricas RED",
     "tracesTab": "Traces",
@@ -38051,6 +38047,8 @@
     "compareErrorsRuleInfo": "Linhas com erros ({rule}) face a todas as outras linhas",
     "compareFilter": "Filtro vs o resto",
     "compareFilterInfo": "Linhas que correspondem à sua consulta face a todas as outras linhas",
+    "compareNone": "Sem comparação",
+    "compareNoneInfo": "Os valores de cada campo em todas as linhas",
     "compareRecent": "Recente vs anterior",
     "compareRecentInfo": "Segunda metade do intervalo face à primeira metade",
     "compareSlow": "{field} > p90",
@@ -38071,6 +38069,7 @@
     "histogram": "Eventos ao longo do tempo",
     "includeAll": "Incluir todos",
     "lessThan": "< {value}",
+    "loadMore": "Carregar mais",
     "median": "Mediana {value}",
     "noBaselineRows": "Nada a comparar — todas as linhas correspondem à seleção",
     "noErrors": "Sem erros neste intervalo",
@@ -38078,6 +38077,7 @@
     "noSelectionRows": "Sem linhas na seleção",
     "noSlow": "Sem linhas lentas neste intervalo",
     "noValue": "(sem valor)",
+    "otherValues": "Outros valores",
     "pair": "{selection} · {baseline}",
     "patterns": "Padrões de logs",
     "presetErrors": "Erros",
@@ -38099,8 +38099,7 @@
     "showAsValues": "Mostrar como valores",
     "showLogs": "Mostrar logs",
     "showMore": "Mostrar mais",
-    "together": "Vistos juntos",
-    "togetherInfo": "Estes valores aparecem juntos em {selection} das linhas selecionadas e {baseline} das linhas de referência",
+    "togetherTitle": "Em {selection} das linhas selecionadas · {baseline} da referência",
     "under": "<{value}"
   },
   "drillDownPage": {

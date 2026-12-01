@@ -68,6 +68,8 @@ export type DrillDownUnit = DrillDownDurationUnit | "bytes";
 /** One value of a categorical field, as shares of each side's rows (0..1). */
 export interface DrillDownValue {
   value: string;
+  /** Display name for a coded value (e.g. span_kind "2" → "Server"); filters keep `raw`. */
+  label?: string;
   /** Raw value for filters; null for the "(no value)" bucket. */
   raw: string | null;
   selectionCount: number | null;
@@ -85,8 +87,13 @@ export interface DrillDownBin {
   to: number;
   selectionShare: number;
   baselineShare: number;
+  /** Share of the side's rows that have the field (0..1), so a sparse field's shape stays readable. */
+  selectionFieldShare?: number;
+  baselineFieldShare?: number;
   /** Values below `from` belong here too (first bin); filter with `< to` only. */
   openStart?: boolean;
+  /** Whole-number fields: the largest value the bin holds, so it reads "2 – 3" or just "1" when equal to `from`. */
+  last?: number;
   /** Values above `to` were clamped into this bin (last bin); filter with `>= from` only. */
   openEnd?: boolean;
 }
@@ -126,6 +133,8 @@ export interface DrillDownHistogramBucket {
   /** Bucket start, µs. */
   ts: number;
   count: number;
+  /** Counts per breakdown value when the histogram is broken down; keys follow `histogramSeries`. */
+  series?: Record<string, number>;
 }
 
 export interface DrillDownAnalysisInput {
@@ -149,6 +158,8 @@ export interface DrillDownAnalysisInput {
   customSelection?: DrillDownCustomSelection | null;
   /** Applies to brush and custom selections; presets keep their own baseline. */
   baselineMode?: DrillDownBaselineMode;
+  /** Splits the histogram strip by a field, as the Logs Search histogram does. */
+  histogramBreakdown?: { field: string; limit?: number } | null;
   /** Per-field chart choice; fields without one use defaultFieldChartKind. */
   kindOverrides?: Record<string, FieldChartKind>;
 }
@@ -165,6 +176,8 @@ export interface DrillDownAnalysisState {
   sides: DrillDownSides;
   comparing: boolean;
   histogram: DrillDownHistogramBucket[];
+  /** Breakdown values in stack order (bottom first), matching the Logs histogram's colours. */
+  histogramSeries?: string[];
   /** Bucket width the server picked for the range, µs. */
   histogramInterval: number | null;
   histogramLoading: boolean;
@@ -196,6 +209,10 @@ export interface DrillDownAnalysisState {
   /** A compared side holds no rows, so per-side queries for it are skipped. */
   selectionEmpty?: boolean;
   baselineEmpty?: boolean;
+  /** Every candidate in sample-based pre-rank order: the first page, then the loadMore backlog. */
+  preRank?: string[];
+  /** Ranked candidates not scored yet; loadMore scores the next ones. */
+  remainingFields?: number;
   /** Fields scoreFields or rescoreField are querying right now. */
   rescoringFields?: string[];
   /** Bumps each time a run finishes scoring, including cache restores. */
@@ -211,6 +228,10 @@ export interface DrillDownAnalysis {
   loadBins: (field: string) => void;
   /** Score fields not yet in `rows` and append them without reordering the rest. */
   scoreFields?: (fields: string[]) => void;
+  /** Panels on screen; queued bins of other panels are dropped before they are sent. */
+  setVisibleFields?: (fields: string[]) => void;
+  /** Scores the next `count` unscored candidates into the ranked list. */
+  loadMore?: (count?: number) => void;
   /** Scores one field again with its current chart kind, keeping its place. */
   rescoreField?: (field: string) => void;
 }

@@ -6673,7 +6673,6 @@
     }
   },
   "volumeInsights": {
-    "analyzeTooltipTraces": "Анализировать измерения трейсов по интенсивности, задержке и паттернам ошибок",
     "searchInspectionsLabel": "Просмотреть детали выполнения задания поиска",
     "inspectBtnLabel": "Просмотреть"
   },
@@ -17685,7 +17684,6 @@
     },
     "sqlMode": {
       "actionUnavailable": "Пока недоступно в режиме SQL",
-      "drillDownDisabled": "Детализация недоступна в режиме SQL",
       "putConditionInWhere": "В режиме SQL укажите условие в предложении WHERE",
       "oneStatement": "Можно выполнить только один оператор. Удалите текст после точки с запятой.",
       "rowsCount": "{count} строка | {count} строк",
@@ -17816,7 +17814,6 @@
         "clear": "Снять выделение"
       }
     },
-    "drillDownBackTarget": "результаты",
     "drillDownShowSpans": "Показать спаны",
     "metrics": {
       "perSecond": {
@@ -18163,7 +18160,6 @@
       }
     },
     "spansTab": "Спаны",
-    "drillDown": "Детализация",
     "backToResults": "Назад к результатам",
     "redMetrics": "Метрики RED",
     "tracesTab": "Трейсы",
@@ -38051,6 +38047,8 @@
     "compareErrorsRuleInfo": "Строки с ошибками ({rule}) по сравнению со всеми остальными строками",
     "compareFilter": "Фильтр и остальное",
     "compareFilterInfo": "Строки, соответствующие запросу, по сравнению со всеми остальными строками",
+    "compareNone": "Без сравнения",
+    "compareNoneInfo": "Значения каждого поля по всем строкам",
     "compareRecent": "Недавние и ранние",
     "compareRecentInfo": "Вторая половина диапазона по сравнению с первой половиной",
     "compareSlow": "{field} > p90",
@@ -38071,6 +38069,7 @@
     "histogram": "События во времени",
     "includeAll": "Включить все",
     "lessThan": "< {value}",
+    "loadMore": "Загрузить ещё",
     "median": "Медиана {value}",
     "noBaselineRows": "Нечего сравнивать — все строки соответствуют выбору",
     "noErrors": "Нет ошибок в этом диапазоне",
@@ -38078,6 +38077,7 @@
     "noSelectionRows": "В выборке нет строк",
     "noSlow": "Нет медленных строк в этом диапазоне",
     "noValue": "(нет значения)",
+    "otherValues": "Другие значения",
     "pair": "{selection} · {baseline}",
     "patterns": "Шаблоны логов",
     "presetErrors": "Ошибки",
@@ -38099,8 +38099,7 @@
     "showAsValues": "Показать как значения",
     "showLogs": "Показать логи",
     "showMore": "Показать ещё",
-    "together": "Встречаются вместе",
-    "togetherInfo": "Эти значения встречаются вместе в {selection} выбранных строк и {baseline} базовых строк",
+    "togetherTitle": "В {selection} выбранных строк · {baseline} базовых",
     "under": "<{value}"
   },
   "drillDownPage": {

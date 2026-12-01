@@ -153,7 +153,9 @@ describe("candidateKind", () => {
 
 describe("detectErrorRule", () => {
   it("words each kind of error split", () => {
-    expect(detectErrorRule([{ name: "level", type: "Utf8" }])?.text).toBe("level ≥ error");
+    expect(detectErrorRule([{ name: "level", type: "Utf8" }])?.text).toBe(
+      "level in error, err, fatal, critical, crit, alert, emerg, panic",
+    );
     expect(detectErrorRule([{ name: "response_code", type: "Int64" }])).toEqual({
       sql: '"response_code" >= 500',
       text: "response_code ≥ 500",
@@ -700,5 +702,39 @@ describe("fieldUnit", () => {
     expect(fieldUnit("latency_ms", "logs")).toBe("ms");
     expect(fieldUnit("retries", "logs")).toBeNull();
     expect(fieldUnit("lengthy", "logs")).toBeNull();
+  });
+});
+
+describe("integer bin specs", () => {
+  it("uses whole-number edges of equal width for small integer ranges", () => {
+    expect(computeBinSpec([{ min: 0, max: 2, p99: 2 }], true)).toEqual({
+      lo: 0,
+      hi: 3,
+      count: 3,
+      log: false,
+    });
+    expect(computeBinSpec([{ min: 0, max: 60, p99: 60 }], true)).toEqual({
+      lo: 0,
+      hi: 63,
+      count: 21,
+      log: false,
+    });
+  });
+
+  it("falls back to log bins for wide integer ranges", () => {
+    expect(computeBinSpec([{ min: 0, max: 50_000, p99: 50_000 }], true)?.log).toBe(true);
+  });
+});
+
+describe("histogram breakdown", () => {
+  const sides: DrillDownSides = { mode: "none", common: "a = 1", selection: "", baseline: "" };
+
+  it("groups by time and the field only when a breakdown is set", () => {
+    expect(buildHistogramSql("app", "_timestamp", sides)).toBe(
+      'SELECT histogram("_timestamp") AS t, count(*) AS c FROM "app" WHERE (a = 1) GROUP BY t ORDER BY t',
+    );
+    expect(buildHistogramSql("app", "_timestamp", sides, "level")).toBe(
+      'SELECT histogram("_timestamp") AS t, "level" AS k, count(*) AS c FROM "app" WHERE (a = 1) GROUP BY t, k ORDER BY t',
+    );
   });
 });

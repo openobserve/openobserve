@@ -617,9 +617,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :pinned="searchObj.meta.drillDownDimensions ?? []"
                 :selection="searchObj.meta.drillDownSelection"
                 :preset="searchObj.meta.drillDownPreset"
+                :custom-selection="drillDownCustomSelection"
+                :histogram-breakdown="drillDownHistogramBreakdown"
                 :run-key="drillDownRunKey"
                 @update:selection="onDrillDownSelectionChange"
                 @update:preset="onDrillDownPresetChange"
+                @update:custom-selection="onDrillDownCustomSelectionChange"
                 @update:pinned="onDrillDownDimensionsChange"
                 @action="onDrillDownAction"
                 @summary="onDrillDownSummary"
@@ -948,6 +951,7 @@ import {
 } from "@/plugins/logs/logsDoors";
 import type {
   DrillDownAction,
+  DrillDownCustomSelection,
   DrillDownPreset,
   DrillDownRange,
   DrillDownSides,
@@ -1203,6 +1207,13 @@ export default defineComponent({
       () => searchObj.data.stream.selectedStream.join(","),
       () => {
         drillDownSamples.value = [];
+        const custom = searchObj.meta.drillDownCustomSelection;
+        const stream = searchObj.data.stream.selectedStream[0];
+        // An empty pick is a transient while a link restores; a different stream invalidates the predicate.
+        if (custom && stream && custom.stream !== stream) {
+          searchObj.meta.drillDownCustomSelection = null;
+          if (searchObj.meta.logsVisualizeToggle === "drilldown") patchUrlViewState();
+        }
       },
     );
     const buildQueryPageRef = ref(null);
@@ -2387,6 +2398,30 @@ export default defineComponent({
       patchUrlViewState();
     };
 
+    const drillDownCustomSelection = computed<DrillDownCustomSelection | null>(() => {
+      const custom = searchObj.meta.drillDownCustomSelection;
+      return custom && custom.stream === drillDownStream.value
+        ? { sql: custom.sql, label: custom.label }
+        : null;
+    });
+    const onDrillDownCustomSelectionChange = (selection: DrillDownCustomSelection | null) => {
+      searchObj.meta.drillDownCustomSelection = selection
+        ? { ...selection, stream: drillDownStream.value }
+        : null;
+      patchUrlViewState();
+    };
+
+    // A re-run clears the breakdown until its histogram lands, so Drill down keeps the last settled one.
+    const drillDownHistogramBreakdown = ref<{ field: string } | null>(null);
+    watch(
+      () => [searchObj.data.histogram?.breakdownField ?? null, searchObj.loadingHistogram] as const,
+      ([field, loading]) => {
+        if (loading) return;
+        drillDownHistogramBreakdown.value = field ? { field } : null;
+      },
+      { immediate: true },
+    );
+
     const drillDownRef = ref<{ cancel: () => void } | null>(null);
     const drillDownAnalyzing = ref(false);
     // An unmounted Drill down never reports its analysis ending, so the run button would stay on Cancel.
@@ -2411,6 +2446,7 @@ export default defineComponent({
         drillDownRunKey.value,
         searchObj.meta.drillDownSelection,
         searchObj.meta.drillDownPreset,
+        searchObj.meta.drillDownCustomSelection,
         searchObj.data.stream.selectedStream.join(","),
       ],
       () => {
@@ -2421,6 +2457,7 @@ export default defineComponent({
       () => [
         searchObj.meta.drillDownSelection,
         searchObj.meta.drillDownPreset,
+        searchObj.meta.drillDownCustomSelection,
         searchObj.data.stream.selectedStream.join(","),
       ],
       () => {
@@ -2464,6 +2501,7 @@ export default defineComponent({
 
     // Preset modes compare a slice of the search, so its logs need that slice's predicate too.
     const presetSliceTerm = (): string | null => {
+      if (drillDownCustomSelection.value) return `(${drillDownCustomSelection.value.sql})`;
       const preset = searchObj.meta.drillDownPreset;
       if (searchObj.meta.drillDownSelection || !preset || preset === "filter") return null;
       const sides = drillDownLastSides.value;
@@ -4782,6 +4820,9 @@ export default defineComponent({
       drillDownExplainDoor,
       onDrillDownSelectionChange,
       onDrillDownPresetChange,
+      onDrillDownCustomSelectionChange,
+      drillDownCustomSelection,
+      drillDownHistogramBreakdown,
       onDrillDownSummary,
       onDrillDownAction,
       handleActivation,

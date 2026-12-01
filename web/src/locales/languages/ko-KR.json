@@ -6673,7 +6673,6 @@
     }
   },
   "volumeInsights": {
-    "analyzeTooltipTraces": "비율, 지연 시간 및 오류 패턴별로 트레이스 차원을 분석합니다.",
     "searchInspectionsLabel": "검색 작업 실행 세부 정보 검사",
     "inspectBtnLabel": "검사"
   },
@@ -17685,7 +17684,6 @@
     },
     "sqlMode": {
       "actionUnavailable": "아직 SQL 모드에서 사용할 수 없습니다",
-      "drillDownDisabled": "SQL 모드에서는 드릴다운을 사용할 수 없습니다",
       "putConditionInWhere": "SQL 모드에서는 조건을 WHERE 절에 넣으세요",
       "oneStatement": "문 하나만 실행할 수 있습니다. 세미콜론 뒤의 텍스트를 제거하세요.",
       "rowsCount": "{count}개 행 | {count}개 행",
@@ -17816,7 +17814,6 @@
         "clear": "선택 지우기"
       }
     },
-    "drillDownBackTarget": "결과",
     "drillDownShowSpans": "스팬 보기",
     "metrics": {
       "perSecond": {
@@ -18163,7 +18160,6 @@
       }
     },
     "spansTab": "스팬",
-    "drillDown": "드릴다운",
     "backToResults": "결과로 돌아가기",
     "redMetrics": "RED 메트릭",
     "tracesTab": "트레이스",
@@ -38051,6 +38047,8 @@
     "compareErrorsRuleInfo": "오류 행({rule})과 다른 모든 행 비교",
     "compareFilter": "필터 대 나머지",
     "compareFilterInfo": "쿼리와 일치하는 행과 다른 모든 행 비교",
+    "compareNone": "비교 없음",
+    "compareNoneInfo": "모든 행에 걸친 각 필드의 값",
     "compareRecent": "최근 vs 이전",
     "compareRecentInfo": "시간 범위의 후반부와 전반부 비교",
     "compareSlow": "{field} > p90",
@@ -38071,6 +38069,7 @@
     "histogram": "시간별 이벤트",
     "includeAll": "모두 포함",
     "lessThan": "< {value}",
+    "loadMore": "더 불러오기",
     "median": "중앙값 {value}",
     "noBaselineRows": "비교할 항목이 없습니다 — 모든 행이 선택과 일치합니다",
     "noErrors": "이 범위에 오류가 없습니다",
@@ -38078,6 +38077,7 @@
     "noSelectionRows": "선택에 행이 없습니다",
     "noSlow": "이 범위에 느린 행이 없습니다",
     "noValue": "(값 없음)",
+    "otherValues": "기타 값",
     "pair": "{selection} · {baseline}",
     "patterns": "로그 패턴",
     "presetErrors": "오류",
@@ -38099,8 +38099,7 @@
     "showAsValues": "값으로 표시",
     "showLogs": "로그 보기",
     "showMore": "더 보기",
-    "together": "함께 나타남",
-    "togetherInfo": "이 값들은 선택된 행의 {selection}, 기준 행의 {baseline}에서 함께 나타납니다",
+    "togetherTitle": "선택된 행의 {selection} · 기준의 {baseline}",
     "under": "<{value}"
   },
   "drillDownPage": {

@@ -29,6 +29,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :placeholder="t('search.searchField')"
       />
     </div>
+    <!-- Same always-present count + clear row as the Metrics explorer facet rail, so it never shifts the list. -->
+    <div class="px-page-edge flex shrink-0 items-center justify-between gap-2 pb-1.5">
+      <span
+        class="text-text-secondary text-xs tabular-nums"
+        data-test="logs-drilldown-dimensions-count"
+      >
+        {{ t("drillDown.selectedCount", { count: selectedCount }) }}
+      </span>
+      <OButton
+        variant="ghost-primary"
+        size="xs"
+        :disabled="selectedCount === 0"
+        data-test="logs-drilldown-dimensions-clear"
+        @click="emit('clear')"
+      >
+        {{ t("metrics.explorer.facets.clearFilters") }}
+      </OButton>
+    </div>
     <div class="min-h-0 flex-1 overflow-y-auto px-1.5">
       <ul
         v-if="shownItems.length > 0"
@@ -73,12 +91,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="logs-drilldown-dimensions-no-match"
       />
     </div>
-    <div
-      class="border-card-glass-border text-text-secondary shrink-0 border-t px-3 py-2 text-xs"
-      data-test="logs-drilldown-dimensions-count"
-    >
-      {{ t("drillDown.selectedCount", { count: checkedCount }) }}
-    </div>
   </div>
 </template>
 
@@ -87,6 +99,7 @@ import { computed, nextTick, onMounted, onUpdated, ref } from "vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
+import OButton from "@/lib/core/Button/OButton.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 
@@ -100,10 +113,13 @@ export interface DrilldownDimensionItem {
 
 const props = defineProps<{
   items: DrilldownDimensionItem[];
+  /** Checked filters, counted from the page's set so fields outside the list still count. */
+  selectedCount: number;
 }>();
 
 const emit = defineEmits<{
   toggle: [field: string];
+  clear: [];
 }>();
 
 defineSlots<{
@@ -164,6 +180,4 @@ const onListFocus = (event: FocusEvent) => {
     syncTabStops();
   }
 };
-
-const checkedCount = computed(() => props.items.filter((item) => item.checked).length);
 </script>

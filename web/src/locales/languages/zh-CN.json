@@ -6673,7 +6673,6 @@
     }
   },
   "volumeInsights": {
-    "analyzeTooltipTraces": "分析追踪维度，了解速率、延迟和错误模式",
     "searchInspectionsLabel": "检查搜索任务执行详情",
     "inspectBtnLabel": "检查"
   },
@@ -17685,7 +17684,6 @@
     },
     "sqlMode": {
       "actionUnavailable": "SQL 模式下尚不可用",
-      "drillDownDisabled": "SQL 模式下无法下钻",
       "putConditionInWhere": "在 SQL 模式下，请将条件放入 WHERE 子句",
       "oneStatement": "只能运行一条语句。请删除分号后的文本。",
       "rowsCount": "{count} 行 | {count} 行",
@@ -17816,7 +17814,6 @@
         "clear": "清除选择"
       }
     },
-    "drillDownBackTarget": "结果",
     "drillDownShowSpans": "显示 Span",
     "metrics": {
       "perSecond": {
@@ -18163,7 +18160,6 @@
       }
     },
     "spansTab": "Span",
-    "drillDown": "下钻",
     "backToResults": "返回结果",
     "redMetrics": "RED 指标",
     "tracesTab": "追踪",
@@ -38051,6 +38047,8 @@
     "compareErrorsRuleInfo": "错误行（{rule}）与所有其他行对比",
     "compareFilter": "筛选条件与其余",
     "compareFilterInfo": "匹配查询的行与所有其他行对比",
+    "compareNone": "不比较",
+    "compareNoneInfo": "各字段在所有行中的值",
     "compareRecent": "最近 vs 较早",
     "compareRecentInfo": "时间范围后半段与前半段对比",
     "compareSlow": "{field} > p90",
@@ -38071,6 +38069,7 @@
     "histogram": "事件随时间分布",
     "includeAll": "全部包含",
     "lessThan": "< {value}",
+    "loadMore": "加载更多",
     "median": "中位数 {value}",
     "noBaselineRows": "没有可比较的内容 — 所有行都匹配所选内容",
     "noErrors": "此时间范围内没有错误",
@@ -38078,6 +38077,7 @@
     "noSelectionRows": "选区中没有行",
     "noSlow": "此时间范围内没有慢的行",
     "noValue": "(无值)",
+    "otherValues": "其他值",
     "pair": "{selection} · {baseline}",
     "patterns": "日志模式",
     "presetErrors": "错误",
@@ -38099,8 +38099,7 @@
     "showAsValues": "显示为值",
     "showLogs": "显示日志",
     "showMore": "显示更多",
-    "together": "共同出现",
-    "togetherInfo": "这些值同时出现在 {selection} 的所选行和 {baseline} 的基线行中",
+    "togetherTitle": "出现在 {selection} 的所选行 · {baseline} 的基线行",
     "under": "<{value}"
   },
   "drillDownPage": {

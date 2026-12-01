@@ -6673,7 +6673,6 @@
     }
   },
   "volumeInsights": {
-    "analyzeTooltipTraces": "Analiza las dimensiones de las trazas para patrones de tasa, latencia y errores.",
     "searchInspectionsLabel": "Inspeccione los detalles de ejecución del trabajo de búsqueda",
     "inspectBtnLabel": "Inspeccionar"
   },
@@ -17685,7 +17684,6 @@
     },
     "sqlMode": {
       "actionUnavailable": "Aún no está disponible en el modo SQL",
-      "drillDownDisabled": "La exploración detallada no está disponible en el modo SQL",
       "putConditionInWhere": "En el modo SQL, pon la condición en tu cláusula WHERE",
       "oneStatement": "Solo se puede ejecutar una sentencia. Elimina el texto después del punto y coma.",
       "rowsCount": "{count} fila | {count} filas",
@@ -17816,7 +17814,6 @@
         "clear": "Borrar selección"
       }
     },
-    "drillDownBackTarget": "resultados",
     "drillDownShowSpans": "Mostrar spans",
     "metrics": {
       "perSecond": {
@@ -18163,7 +18160,6 @@
       }
     },
     "spansTab": "Spans",
-    "drillDown": "Profundizar",
     "backToResults": "Volver a los resultados",
     "redMetrics": "Métricas RED",
     "tracesTab": "Trazas",
@@ -38051,6 +38047,8 @@
     "compareErrorsRuleInfo": "Filas con errores ({rule}) frente a todas las demás filas",
     "compareFilter": "Filtro frente al resto",
     "compareFilterInfo": "Filas que coinciden con tu consulta frente a todas las demás filas",
+    "compareNone": "Sin comparación",
+    "compareNoneInfo": "Los valores de cada campo en todas las filas",
     "compareRecent": "Reciente frente a anterior",
     "compareRecentInfo": "Segunda mitad del intervalo frente a la primera mitad",
     "compareSlow": "{field} > p90",
@@ -38071,6 +38069,7 @@
     "histogram": "Eventos en el tiempo",
     "includeAll": "Incluir todos",
     "lessThan": "< {value}",
+    "loadMore": "Cargar más",
     "median": "Mediana {value}",
     "noBaselineRows": "Nada que comparar: todas las filas coinciden con la selección",
     "noErrors": "No hay errores en este intervalo",
@@ -38078,6 +38077,7 @@
     "noSelectionRows": "No hay filas en la selección",
     "noSlow": "No hay filas lentas en este intervalo",
     "noValue": "(sin valor)",
+    "otherValues": "Otros valores",
     "pair": "{selection} · {baseline}",
     "patterns": "Patrones de logs",
     "presetErrors": "Errores",
@@ -38099,8 +38099,7 @@
     "showAsValues": "Mostrar como valores",
     "showLogs": "Mostrar logs",
     "showMore": "Mostrar más",
-    "together": "Aparecen juntos",
-    "togetherInfo": "Estos valores aparecen juntos en el {selection} de las filas seleccionadas y el {baseline} de las filas de referencia",
+    "togetherTitle": "En el {selection} de las filas seleccionadas · {baseline} de la referencia",
     "under": "<{value}"
   },
   "drillDownPage": {

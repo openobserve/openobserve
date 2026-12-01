@@ -2719,6 +2719,60 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(openDrillDown).toHaveBeenCalledTimes(1);
     });
 
+    it("opens the Drill down tab over the Spans or Traces search", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "spans";
+      const openDrillDown = vi.fn();
+      wrapper.vm.searchResultRef = { openDrillDown };
+
+      await wrapper.vm.onDrillDownTab();
+
+      expect(openDrillDown).toHaveBeenCalledTimes(1);
+    });
+
+    it("runs the Spans search first when Drill down is picked from Service Graph", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "service-graph";
+      routerReplaceSpy.mockClear();
+
+      await wrapper.vm.onDrillDownTab();
+
+      expect(routerReplaceSpy).toHaveBeenCalledWith({
+        query: expect.objectContaining({ drilldown: "true" }),
+      });
+      expect(mockSearchObj.meta.searchMode).toBe("spans");
+    });
+
+    it("leaves the Drill down tab for the view under it without a new search", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "spans";
+      const closeDrillDown = vi.fn();
+      wrapper.vm.searchResultRef = { closeDrillDown };
+      wrapper.vm.drillDownActive = true;
+      const results = mockSearchObj.data.queryResults;
+
+      wrapper.vm.onSearchModeChange("spans");
+      await flushPromises();
+
+      expect(closeDrillDown).toHaveBeenCalledTimes(1);
+      expect(wrapper.vm.drillDownActive).toBe(false);
+      expect(mockSearchObj.data.queryResults).toBe(results);
+    });
+
+    it("hands SearchBar the Drill down tab state and keeps the results out of reach under it", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      wrapper.vm.drillDownActive = true;
+      await flushPromises();
+
+      expect(
+        wrapper.findComponent('[data-test="logs-search-bar"]').attributes("drill-down-active"),
+      ).toBe("true");
+    });
+
     it("cancels Drill down's analysis when SearchBar asks", async () => {
       wrapper = mountWithSearchBarStub();
       await flushPromises();

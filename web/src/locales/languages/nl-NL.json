@@ -6673,7 +6673,6 @@
     }
   },
   "volumeInsights": {
-    "analyzeTooltipTraces": "Analyseer tracedimensies voor snelheid, latentie en foutpatronen",
     "searchInspectionsLabel": "Bekijk de uitvoeringsdetails van de zoektaak",
     "inspectBtnLabel": "Inspecteer"
   },
@@ -17685,7 +17684,6 @@
     },
     "sqlMode": {
       "actionUnavailable": "Nog niet beschikbaar in SQL-modus",
-      "drillDownDisabled": "Inzoomen is niet beschikbaar in SQL-modus",
       "putConditionInWhere": "Zet de voorwaarde in SQL-modus in je WHERE-clausule",
       "oneStatement": "Er kan slechts één statement worden uitgevoerd. Verwijder de tekst na de puntkomma.",
       "rowsCount": "{count} rij | {count} rijen",
@@ -17816,7 +17814,6 @@
         "clear": "Selectie wissen"
       }
     },
-    "drillDownBackTarget": "resultaten",
     "drillDownShowSpans": "Spans tonen",
     "metrics": {
       "perSecond": {
@@ -18163,7 +18160,6 @@
       }
     },
     "spansTab": "Spans",
-    "drillDown": "Drill-down",
     "backToResults": "Terug naar resultaten",
     "redMetrics": "RED-metrieken",
     "tracesTab": "Traces",
@@ -38051,6 +38047,8 @@
     "compareErrorsRuleInfo": "Rijen met fouten ({rule}) tegenover alle andere rijen",
     "compareFilter": "Filter vs de rest",
     "compareFilterInfo": "Rijen die overeenkomen met je query tegenover alle andere rijen",
+    "compareNone": "Geen vergelijking",
+    "compareNoneInfo": "De waarden van elk veld over alle rijen",
     "compareRecent": "Recent vs eerder",
     "compareRecentInfo": "Tweede helft van het bereik tegenover de eerste helft",
     "compareSlow": "{field} > p90",
@@ -38071,6 +38069,7 @@
     "histogram": "Gebeurtenissen in de tijd",
     "includeAll": "Alles opnemen",
     "lessThan": "< {value}",
+    "loadMore": "Meer laden",
     "median": "Mediaan {value}",
     "noBaselineRows": "Niets om te vergelijken — elke rij past bij de selectie",
     "noErrors": "Geen fouten in dit bereik",
@@ -38078,6 +38077,7 @@
     "noSelectionRows": "Geen rijen in de selectie",
     "noSlow": "Geen trage rijen in dit bereik",
     "noValue": "(geen waarde)",
+    "otherValues": "Andere waarden",
     "pair": "{selection} · {baseline}",
     "patterns": "Logpatronen",
     "presetErrors": "Fouten",
@@ -38099,8 +38099,7 @@
     "showAsValues": "Tonen als waarden",
     "showLogs": "Logs tonen",
     "showMore": "Meer tonen",
-    "together": "Samen gezien",
-    "togetherInfo": "Deze waarden komen samen voor in {selection} van de geselecteerde rijen en {baseline} van de basislijnrijen",
+    "togetherTitle": "In {selection} van de geselecteerde rijen · {baseline} van de basislijn",
     "under": "<{value}"
   },
   "drillDownPage": {

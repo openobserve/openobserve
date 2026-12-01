@@ -279,6 +279,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @editor-filter-run="onMetricsEditorFilterRun"
           @send-to-ai-chat="$emit('send-to-ai-chat', $event)"
           @drill-down-analyzing="$emit('drill-down-analyzing', $event)"
+          @drill-down-active="$emit('drill-down-active', $event)"
           @show-spans="$emit('metrics:show-spans', $event)"
           @group-by="$emit('metrics:group-by', $event)"
           @request:stream-change="$emit('request:stream-change', $event)"
@@ -523,6 +524,7 @@ export default defineComponent({
     "update:scope",
     "update:groupBy",
     "drill-down-analyzing",
+    "drill-down-active",
     "metrics:show-spans",
     "metrics:group-by",
     "request:stream-change",
@@ -990,6 +992,10 @@ export default defineComponent({
       metricsDashboardRef.value?.cancelDrillDown();
     }
 
+    function closeDrillDown() {
+      metricsDashboardRef.value?.closeDrillDown();
+    }
+
     const toggleFieldList = () => {
       searchObj.meta.showFields = !searchObj.meta.showFields;
     };
@@ -1055,6 +1061,7 @@ export default defineComponent({
       totalPages,
       openDrillDown,
       cancelDrillDown,
+      closeDrillDown,
       toggleWrapCells,
       toggleFieldList,
       formatLargeNumber,

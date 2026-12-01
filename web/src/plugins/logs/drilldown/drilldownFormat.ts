@@ -23,8 +23,6 @@ import type {
   DrillDownUnit,
 } from "./types";
 
-const TINY_SHARE = 0.001;
-
 const percentFormats = new Map<number, Intl.NumberFormat>();
 const percentFormat = (digits: number): Intl.NumberFormat => {
   let format = percentFormats.get(digits);
@@ -49,15 +47,30 @@ export const formatNumber = (value: number | null | undefined): string =>
     ? "—"
     : numberFormat.format(value);
 
-/** One side's share as shown beside a bar; unknown shares read as an upper bound. */
+/** Smallest percentage worth printing; anything below reads as "<0.0001%". */
+const SHARE_RESOLUTION = 0.0001;
+
+const shareFormats = {
+  wide: new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }),
+  narrow: new Intl.NumberFormat(undefined, { maximumSignificantDigits: 2 }),
+};
+
+/** One percent format for axes, tooltips, pointers and menus: 97.3%, 0.0091%, 0%. */
+export const formatShare = (percent: number): string => {
+  if (!Number.isFinite(percent) || percent === 0) return "0%";
+  const size = Math.abs(percent);
+  if (size < SHARE_RESOLUTION) return `<${SHARE_RESOLUTION}%`;
+  return `${(size >= 1 ? shareFormats.wide : shareFormats.narrow).format(percent)}%`;
+};
+
+/** One side's share (0..1) as shown beside a bar; unknown shares read as an upper bound. */
 export const shareLabel = (t: TranslateFn, share: number | null, below?: number): I18nText => {
   if (share === null) {
-    return below === undefined ? raw("—") : t("drillDown.atMost", { value: formatPercent(below) });
+    return below === undefined
+      ? raw("—")
+      : t("drillDown.atMost", { value: formatShare(below * 100) });
   }
-  if (share > 0 && share < TINY_SHARE) {
-    return t("drillDown.under", { value: formatPercent(TINY_SHARE) });
-  }
-  return raw(formatPercent(share));
+  return raw(formatShare(share * 100));
 };
 
 /** "18% · 3%": selection first, baseline second. */

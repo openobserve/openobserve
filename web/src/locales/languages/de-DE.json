@@ -6673,7 +6673,6 @@
     }
   },
   "volumeInsights": {
-    "analyzeTooltipTraces": "Analysieren Sie Trace-Dimensionen auf Rate, Latenz und Fehlermuster",
     "searchInspectionsLabel": "Überprüfen Sie die Ausführungsdetails des Suchauftrags",
     "inspectBtnLabel": "Inspizieren"
   },
@@ -17685,7 +17684,6 @@
     },
     "sqlMode": {
       "actionUnavailable": "Im SQL-Modus noch nicht verfügbar",
-      "drillDownDisabled": "Drill-down ist im SQL-Modus nicht verfügbar",
       "putConditionInWhere": "Im SQL-Modus die Bedingung in die WHERE-Klausel setzen",
       "oneStatement": "Es kann nur eine Anweisung ausgeführt werden. Entfernen Sie den Text nach dem Semikolon.",
       "rowsCount": "{count} Zeile | {count} Zeilen",
@@ -17816,7 +17814,6 @@
         "clear": "Auswahl aufheben"
       }
     },
-    "drillDownBackTarget": "Ergebnisse",
     "drillDownShowSpans": "Spans anzeigen",
     "metrics": {
       "perSecond": {
@@ -18163,7 +18160,6 @@
       }
     },
     "spansTab": "Spans",
-    "drillDown": "Drill-down",
     "backToResults": "Zurück zu den Ergebnissen",
     "redMetrics": "RED-Metriken",
     "tracesTab": "Traces",
@@ -38051,6 +38047,8 @@
     "compareErrorsRuleInfo": "Zeilen mit Fehlern ({rule}) gegenüber allen anderen Zeilen",
     "compareFilter": "Filter vs. Rest",
     "compareFilterInfo": "Zeilen, die zu Ihrer Abfrage passen, gegenüber allen anderen Zeilen",
+    "compareNone": "Kein Vergleich",
+    "compareNoneInfo": "Die Werte jedes Felds über alle Zeilen",
     "compareRecent": "Neu gegenüber früher",
     "compareRecentInfo": "Zweite Hälfte des Zeitraums gegenüber der ersten Hälfte",
     "compareSlow": "{field} > p90",
@@ -38071,6 +38069,7 @@
     "histogram": "Ereignisse im Zeitverlauf",
     "includeAll": "Alle einschließen",
     "lessThan": "< {value}",
+    "loadMore": "Mehr laden",
     "median": "Median {value}",
     "noBaselineRows": "Nichts zu vergleichen – jede Zeile passt zur Auswahl",
     "noErrors": "Keine Fehler in diesem Zeitraum",
@@ -38078,6 +38077,7 @@
     "noSelectionRows": "Keine Zeilen in der Auswahl",
     "noSlow": "Keine langsamen Zeilen in diesem Zeitraum",
     "noValue": "(kein Wert)",
+    "otherValues": "Andere Werte",
     "pair": "{selection} · {baseline}",
     "patterns": "Log-Muster",
     "presetErrors": "Fehler",
@@ -38099,8 +38099,7 @@
     "showAsValues": "Als Werte anzeigen",
     "showLogs": "Logs anzeigen",
     "showMore": "Mehr anzeigen",
-    "together": "Gemeinsam auftretend",
-    "togetherInfo": "Diese Werte treten gemeinsam in {selection} der ausgewählten Zeilen und {baseline} der Basislinien-Zeilen auf",
+    "togetherTitle": "In {selection} der ausgewählten Zeilen · {baseline} der Basislinie",
     "under": "<{value}"
   },
   "drillDownPage": {

@@ -155,7 +155,7 @@ export class TracesPage {
     this.serviceGraphRefreshButton = '[data-test="service-graph-refresh-btn"]';
 
     // ===== DRILL DOWN AND RED CHART SELECTORS (VERIFIED against Vue source) =====
-    this.insightsButton = '[data-test="insights-button"]';
+    this.insightsButton = '[data-test="traces-search-mode-drilldown-btn"]';
     // SearchResult.vue: error-count badge doubles as the error-only toggle
     this.errorOnlyToggle = '[data-test="traces-error-count-badge"]';
     this.metricsToggle = '[data-test="traces-search-bar-show-metrics-toggle-btn"]';
@@ -196,8 +196,7 @@ export class TracesPage {
     this.drillDownValueEntry = '[data-test="logs-drilldown-entry"]';
     this.drillDownInclude = '[data-test="logs-drilldown-include"]';
     this.drillDownShowSpans = '[data-test="logs-drilldown-value-show-logs"]';
-    this.drillDownPage = '[data-test="traces-drill-down-page"]';
-    this.drillDownBackButton = '[data-test="traces-drill-down-back-btn"]';
+    this.drillDownPage = '[data-test="traces-drill-down"]';
 
     // Index List / Field List
     this.streamSelect = '[data-test="log-search-index-list-select-stream"]';
@@ -2159,11 +2158,11 @@ export class TracesPage {
   // ===== ANALYZE DIMENSIONS POM METHODS =====
   // Selectors verified against actual Vue source code
 
-  // --- Drill down button (Traces SearchBar.vue) ---
+  // --- Drill down tab (Traces SearchBar.vue view toggle) ---
 
   /**
-   * Check if the Drill down button is visible.
-   * It shows in Spans/Traces mode once a search is applied without error.
+   * Check if the Drill down tab is visible.
+   * It shows whenever the org has a trace stream; it is enabled once a search is applied.
    * @returns {Promise<boolean>}
    */
   async isInsightsButtonVisible() {
@@ -2185,9 +2184,9 @@ export class TracesPage {
     return '';
   }
 
-  /** Leave the Drill down page with its back button and wait for it to close. */
+  /** Leave the Drill down tab for the Spans view and wait for it to hide. */
   async closeComparison() {
-    await this.page.locator(this.drillDownBackButton).click();
+    await this.page.locator(this.spansToggle).click();
     await this.page.locator(this.drillDownPage).waitFor({ state: 'hidden', timeout: 15000 });
   }
 

@@ -6673,7 +6673,6 @@
     }
   },
   "volumeInsights": {
-    "analyzeTooltipTraces": "Oran, gecikme ve hata modelleri için iz boyutlarını analiz edin.",
     "searchInspectionsLabel": "Arama işi yürütme ayrıntılarını inceleyin",
     "inspectBtnLabel": "İnceleyin"
   },
@@ -17685,7 +17684,6 @@
     },
     "sqlMode": {
       "actionUnavailable": "SQL modunda henüz kullanılamıyor",
-      "drillDownDisabled": "SQL modunda ayrıntıya inme kullanılamıyor",
       "putConditionInWhere": "SQL modunda koşulu WHERE cümlenize ekleyin",
       "oneStatement": "Yalnızca bir ifade çalıştırılabilir. Noktalı virgülden sonraki metni kaldırın.",
       "rowsCount": "{count} satır | {count} satır",
@@ -17816,7 +17814,6 @@
         "clear": "Seçimi temizle"
       }
     },
-    "drillDownBackTarget": "sonuçlar",
     "drillDownShowSpans": "Span'leri göster",
     "metrics": {
       "perSecond": {
@@ -18163,7 +18160,6 @@
       }
     },
     "spansTab": "Spanlar",
-    "drillDown": "Ayrıntıya in",
     "backToResults": "Sonuçlara dön",
     "redMetrics": "RED Metrikleri",
     "tracesTab": "İzler",
@@ -38051,6 +38047,8 @@
     "compareErrorsRuleInfo": "Hatalı satırlar ({rule}) ile diğer tüm satırlar",
     "compareFilter": "Filtre ve geri kalanı",
     "compareFilterInfo": "Sorgunuzla eşleşen satırlar ile diğer tüm satırlar",
+    "compareNone": "Karşılaştırma yok",
+    "compareNoneInfo": "Her alanın tüm satırlardaki değerleri",
     "compareRecent": "Son ve önceki",
     "compareRecentInfo": "Zaman aralığının ikinci yarısı ile ilk yarısı",
     "compareSlow": "{field} > p90",
@@ -38071,6 +38069,7 @@
     "histogram": "Zaman içindeki olaylar",
     "includeAll": "Tümünü dahil et",
     "lessThan": "< {value}",
+    "loadMore": "Daha fazla yükle",
     "median": "Medyan {value}",
     "noBaselineRows": "Karşılaştırılacak bir şey yok — tüm satırlar seçimle eşleşiyor",
     "noErrors": "Bu aralıkta hata yok",
@@ -38078,6 +38077,7 @@
     "noSelectionRows": "Seçimde satır yok",
     "noSlow": "Bu aralıkta yavaş satır yok",
     "noValue": "(değer yok)",
+    "otherValues": "Diğer değerler",
     "pair": "{selection} · {baseline}",
     "patterns": "Log kalıpları",
     "presetErrors": "Hatalar",
@@ -38099,8 +38099,7 @@
     "showAsValues": "Değer olarak göster",
     "showLogs": "Logları göster",
     "showMore": "Daha fazla göster",
-    "together": "Birlikte görülenler",
-    "togetherInfo": "Bu değerler seçili satırların {selection} kadarında ve temel satırların {baseline} kadarında birlikte görünür",
+    "togetherTitle": "Seçili satırların {selection} kadarında · temelin {baseline} kadarında",
     "under": "<{value}"
   },
   "drillDownPage": {

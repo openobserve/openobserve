@@ -6673,7 +6673,6 @@
     }
   },
   "volumeInsights": {
-    "analyzeTooltipTraces": "Analizuj wymiary trace pod kątem wskaźnika, latencji i wzorców błędów",
     "searchInspectionsLabel": "Sprawdź szczegóły wykonania zadania wyszukiwania",
     "inspectBtnLabel": "Sprawdź"
   },
@@ -17685,7 +17684,6 @@
     },
     "sqlMode": {
       "actionUnavailable": "Jeszcze niedostępne w trybie SQL",
-      "drillDownDisabled": "Drążenie szczegółów nie jest dostępne w trybie SQL",
       "putConditionInWhere": "W trybie SQL umieść warunek w klauzuli WHERE",
       "oneStatement": "Można uruchomić tylko jedno polecenie. Usuń tekst po średniku.",
       "rowsCount": "{count} wiersz | {count} wierszy",
@@ -17816,7 +17814,6 @@
         "clear": "Wyczyść zaznaczenie"
       }
     },
-    "drillDownBackTarget": "wyniki",
     "drillDownShowSpans": "Pokaż spany",
     "metrics": {
       "perSecond": {
@@ -18163,7 +18160,6 @@
       }
     },
     "spansTab": "Spany",
-    "drillDown": "Przejdź w głąb",
     "backToResults": "Powrót do wyników",
     "redMetrics": "Metryki RED",
     "tracesTab": "Trace",
@@ -38051,6 +38047,8 @@
     "compareErrorsRuleInfo": "Wiersze z błędami ({rule}) w porównaniu ze wszystkimi innymi wierszami",
     "compareFilter": "Filtr vs reszta",
     "compareFilterInfo": "Wiersze pasujące do zapytania w porównaniu ze wszystkimi innymi wierszami",
+    "compareNone": "Bez porównania",
+    "compareNoneInfo": "Wartości każdego pola we wszystkich wierszach",
     "compareRecent": "Ostatnie vs wcześniejsze",
     "compareRecentInfo": "Druga połowa zakresu w porównaniu z pierwszą połową",
     "compareSlow": "{field} > p90",
@@ -38071,6 +38069,7 @@
     "histogram": "Zdarzenia w czasie",
     "includeAll": "Uwzględnij wszystkie",
     "lessThan": "< {value}",
+    "loadMore": "Wczytaj więcej",
     "median": "Mediana {value}",
     "noBaselineRows": "Brak danych do porównania — każdy wiersz pasuje do wyboru",
     "noErrors": "Brak błędów w tym zakresie",
@@ -38078,6 +38077,7 @@
     "noSelectionRows": "Brak wierszy w zaznaczeniu",
     "noSlow": "Brak wolnych wierszy w tym zakresie",
     "noValue": "(brak wartości)",
+    "otherValues": "Inne wartości",
     "pair": "{selection} · {baseline}",
     "patterns": "Wzorce logów",
     "presetErrors": "Błędy",
@@ -38099,8 +38099,7 @@
     "showAsValues": "Pokaż jako wartości",
     "showLogs": "Pokaż logi",
     "showMore": "Pokaż więcej",
-    "together": "Występują razem",
-    "togetherInfo": "Te wartości występują razem w {selection} wybranych wierszy i {baseline} wierszy bazowych",
+    "togetherTitle": "W {selection} wybranych wierszy · {baseline} bazowych",
     "under": "<{value}"
   },
   "drillDownPage": {

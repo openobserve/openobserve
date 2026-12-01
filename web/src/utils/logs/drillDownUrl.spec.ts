@@ -14,7 +14,8 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, it, expect } from "vitest";
-import { parseDrillDownPreset } from "./drillDownUrl";
+import { formatDrillDownCustom, parseDrillDownCustom, parseDrillDownPreset } from "./drillDownUrl";
+import { b64EncodeUnicode } from "@/utils/formatters";
 
 describe("parseDrillDownPreset", () => {
   it.each(["errors", "filter", "recent", "slow"])("accepts %s", (preset) => {
@@ -23,5 +24,28 @@ describe("parseDrillDownPreset", () => {
 
   it.each(["bogus", "", undefined, null, 1, ["recent"]])("rejects %j", (value) => {
     expect(parseDrillDownPreset(value)).toBeNull();
+  });
+});
+
+describe("drilldown_custom", () => {
+  const custom = {
+    sql: '"service" = \'api\' AND "code" >= 500',
+    label: "service: api · é",
+    stream: "app",
+  };
+
+  it("round-trips the predicate, label and stream", () => {
+    expect(parseDrillDownCustom(formatDrillDownCustom(custom))).toEqual(custom);
+  });
+
+  it.each([
+    ["not a string", 1],
+    ["empty", ""],
+    ["not base64 json", "%%%"],
+    ["an array", b64EncodeUnicode("[]")],
+    ["a blank predicate", b64EncodeUnicode(JSON.stringify({ ...custom, sql: " " }))],
+    ["no stream", b64EncodeUnicode(JSON.stringify({ sql: "a = 1", label: "a" }))],
+  ])("rejects %s", (_name, value) => {
+    expect(parseDrillDownCustom(value)).toBeNull();
   });
 });

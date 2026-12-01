@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { defaultFieldChartKind, type FieldChartKind } from "@/utils/fieldChartKind";
+import { SPAN_KIND_MAP } from "@/utils/traces/constants";
 import type {
   DrillDownAnalysisInput,
   DrillDownRange,
@@ -39,6 +40,8 @@ export interface DrillDownCandidate {
   integerType?: boolean;
   pinned: boolean;
   unit?: DrillDownUnit;
+  /** Display names for coded values, keyed by raw value. */
+  valueLabels?: Record<string, string>;
 }
 
 /** Shared bin edges for both sides of a numeric field. */
@@ -164,7 +167,7 @@ export const detectErrorRule = (
       const values = ERROR_LEVEL_VALUES.map(quoteLiteral).join(", ");
       return {
         sql: `lower(CAST(${quoteIdent(f.name)} AS VARCHAR)) IN (${values})`,
-        text: `${f.name} ≥ error`,
+        text: `${f.name} in ${ERROR_LEVEL_VALUES.join(", ")}`,
       };
     }
   }
@@ -395,6 +398,8 @@ export interface CandidateOptions {
   allFieldsName?: string;
   kindOverrides?: Record<string, FieldChartKind>;
   streamType?: string;
+  /** Candidates to return; defaults to MAX_CANDIDATES, Infinity for every field. */
+  limit?: number;
 }
 
 export const selectCandidateFields = (
@@ -443,6 +448,9 @@ export const selectCandidateFields = (
     numericType: isNumericType(byName.get(name)?.type),
     integerType: isIntegerType(byName.get(name)?.type),
     ...unitOf(name),
+    ...(options.streamType === "traces" && name === "span_kind"
+      ? { valueLabels: SPAN_KIND_MAP }
+      : {}),
     pinned: pinnedSet.has(name),
   });
 
@@ -460,7 +468,7 @@ export const selectCandidateFields = (
     .sort((a, b) => a.r - b.r || a.i - b.i)
     .map(({ f }) => toCandidate(f.name));
 
-  const room = Math.max(0, MAX_CANDIDATES - pinnedOut.length);
+  const room = Math.max(0, (options.limit ?? MAX_CANDIDATES) - pinnedOut.length);
   return [...pinnedOut, ...rest.slice(0, room)];
 };
 
@@ -510,7 +518,10 @@ export interface NumericBounds {
 }
 
 /** Shared edges: min of side mins up to max of side p99 (max when p99 is missing). */
-export const computeBinSpec = (sidesBounds: NumericBounds[]): DrillDownBinSpec | null => {
+export const computeBinSpec = (
+  sidesBounds: NumericBounds[],
+  integer = false,
+): DrillDownBinSpec | null => {
   const mins = sidesBounds.map((b) => b.min).filter((v): v is number => v !== null);
   const highs = sidesBounds
     .map((b) => (b.p99 !== null ? b.p99 : b.max))
@@ -520,6 +531,16 @@ export const computeBinSpec = (sidesBounds: NumericBounds[]): DrillDownBinSpec |
   const hi = Math.max(...highs);
   if (!Number.isFinite(lo) || !Number.isFinite(hi)) return null;
   if (hi <= lo) return { lo, hi: lo, count: 1, log: false };
+  if (integer) {
+    // Whole-number bins of equal width, so no two bins share an edge label.
+    const start = Math.floor(lo);
+    const values = Math.ceil(hi) - start + 1;
+    if (values <= BIN_COUNT * 4) {
+      const width = Math.ceil(values / BIN_COUNT);
+      const count = Math.ceil(values / width);
+      return { lo: start, hi: start + count * width, count, log: false };
+    }
+  }
   const log = lo >= 0 && hi / Math.max(lo, 1) > 100;
   if (log) return { lo: Math.log10(lo + 1), hi: Math.log10(hi + 1), count: BIN_COUNT, log };
   return { lo, hi, count: BIN_COUNT, log };
@@ -580,10 +601,15 @@ export const buildHistogramSql = (
   stream: string,
   timestampColumn: string,
   sides: DrillDownSides,
-): string =>
-  `SELECT histogram(${quoteIdent(timestampColumn || "_timestamp")}) AS t, count(*) AS c FROM ${quoteIdent(
-    stream,
-  )}${whereClause(sides.common)} GROUP BY t ORDER BY t`;
+  breakdownField: string | null = null,
+): string => {
+  const ts = `histogram(${quoteIdent(timestampColumn || "_timestamp")}) AS t`;
+  const from = `FROM ${quoteIdent(stream)}${whereClause(sides.common)}`;
+  if (breakdownField === null || breakdownField === "") {
+    return `SELECT ${ts}, count(*) AS c ${from} GROUP BY t ORDER BY t`;
+  }
+  return `SELECT ${ts}, ${quoteIdent(breakdownField)} AS k, count(*) AS c ${from} GROUP BY t, k ORDER BY t`;
+};
 
 export const buildPatternsSql = (
   stream: string,

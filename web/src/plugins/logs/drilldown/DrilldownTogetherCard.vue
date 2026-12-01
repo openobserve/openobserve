@@ -19,28 +19,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="logs-drilldown-together"
     class="border-border-default bg-surface-base rounded-default flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border px-3 py-2"
   >
-    <span class="text-text-heading flex shrink-0 items-center gap-1.5 text-xs font-semibold">
+    <span
+      class="text-text-heading flex shrink-0 items-center gap-1.5 text-xs font-semibold"
+      data-test="logs-drilldown-together-share"
+    >
       <OIcon name="link" size="sm" />
-      {{ t("drillDown.together") }}
-      <span
-        class="text-text-secondary inline-flex shrink-0 cursor-help"
-        tabindex="0"
-        data-test="logs-drilldown-together-share"
-      >
-        <span class="sr-only">{{ shareText }}</span>
-        <!-- OTooltip attaches to its previous sibling, so the icon (not the hidden text) is the hover target. -->
-        <OIcon name="info-outline" size="xs" />
-        <OTooltip :content="shareText" />
-      </span>
+      {{ title }}
     </span>
     <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
       <!-- One colour for every pair: they describe the same selected rows, not distinct dimensions. -->
       <template v-for="(pair, index) in together.pairs" :key="pair.field">
-        <OIcon v-if="index > 0" name="add" size="xs" class="text-text-muted shrink-0" />
+        <span v-if="index > 0" class="text-text-muted text-2xs shrink-0 font-medium">{{
+          raw("AND")
+        }}</span>
         <ODimensionChip
           data-test="logs-drilldown-together-pair"
           :dim-key="pair.field"
-          :value="pair.value"
+          :value="valueLabels?.[pair.field]?.[pair.raw ?? ''] ?? pair.value"
           variant="teal-soft"
           class="max-w-96"
         />
@@ -60,16 +55,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed } from "vue";
-import { useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import ODimensionChip from "@/lib/core/Badge/ODimensionChip.vue";
-import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { DrillDownAction, DrillDownTogether } from "./types";
-import { shareLabel } from "./drilldownFormat";
+import { formatShare } from "./drilldownFormat";
 
 const props = defineProps<{
   together: DrillDownTogether;
+  /** Display names for raw values per field (e.g. span kind numbers); Include all keeps the raw value. */
+  valueLabels?: Record<string, Record<string, string>>;
 }>();
 
 const emit = defineEmits<{
@@ -78,10 +74,11 @@ const emit = defineEmits<{
 
 const { t } = useI18nTyped();
 
-const shareText = computed(() =>
-  t("drillDown.togetherInfo", {
-    selection: shareLabel(t, props.together.selectionShare),
-    baseline: shareLabel(t, props.together.baselineShare),
+// The title states the finding, so it needs no info icon.
+const title = computed(() =>
+  t("drillDown.togetherTitle", {
+    selection: formatShare(props.together.selectionShare * 100),
+    baseline: formatShare(props.together.baselineShare * 100),
   }),
 );
 

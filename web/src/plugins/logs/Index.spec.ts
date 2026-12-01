@@ -304,6 +304,8 @@ vi.mock("@/plugins/logs/drilldown/LogsDrillDown.vue", () => ({
       pinned: null,
       selection: null,
       preset: null,
+      customSelection: null,
+      histogramBreakdown: null,
       runKey: Number,
     },
     emits: [
@@ -313,6 +315,7 @@ vi.mock("@/plugins/logs/drilldown/LogsDrillDown.vue", () => ({
       "action",
       "summary",
       "update:analyzing",
+      "update:customSelection",
     ],
     methods: { cancel: drillDownCancel },
     template:
@@ -1982,6 +1985,55 @@ describe("Logs Index", async () => {
       await enterDrillDown();
 
       expect(wrapper.find("#thirdLevel").attributes("style")).toContain("display: none");
+    });
+
+    it("stores a custom selection for its stream, feeds it back and drops it on a stream change", async () => {
+      await enterDrillDown();
+      const { searchObj } = wrapper.vm;
+
+      dashboard().vm.$emit("update:customSelection", { sql: "a = 1", label: "a" });
+      await flushPromises();
+      expect(searchObj.meta.drillDownCustomSelection).toEqual({
+        sql: "a = 1",
+        label: "a",
+        stream: "app_logs",
+      });
+      expect(dashboard().props("customSelection")).toEqual({ sql: "a = 1", label: "a" });
+
+      searchObj.data.stream.selectedStream = ["audit_logs"];
+      await flushPromises();
+      expect(searchObj.meta.drillDownCustomSelection).toBeNull();
+    });
+
+    it("keeps a restored custom selection while the stream pick is momentarily empty", async () => {
+      await enterDrillDown();
+      const { searchObj } = wrapper.vm;
+      searchObj.meta.drillDownCustomSelection = { sql: "a = 1", label: "a", stream: "app_logs" };
+      searchObj.data.stream.selectedStream = [];
+      await flushPromises();
+      searchObj.data.stream.selectedStream = ["app_logs"];
+      await flushPromises();
+
+      expect(searchObj.meta.drillDownCustomSelection).not.toBeNull();
+      expect(dashboard().props("customSelection")).toEqual({ sql: "a = 1", label: "a" });
+    });
+
+    it("passes the Search histogram breakdown, holding the last settled one through a re-run", async () => {
+      await enterDrillDown();
+      const { searchObj } = wrapper.vm;
+      searchObj.data.histogram.breakdownField = "level";
+      searchObj.loadingHistogram = false;
+      await flushPromises();
+      expect(dashboard().props("histogramBreakdown")).toEqual({ field: "level" });
+
+      searchObj.loadingHistogram = true;
+      searchObj.data.histogram.breakdownField = null;
+      await flushPromises();
+      expect(dashboard().props("histogramBreakdown")).toEqual({ field: "level" });
+
+      searchObj.loadingHistogram = false;
+      await flushPromises();
+      expect(dashboard().props("histogramBreakdown")).toBeNull();
     });
 
     it("stores pins, selection and preset and feeds them back", async () => {

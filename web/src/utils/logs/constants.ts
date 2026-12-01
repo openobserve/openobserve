@@ -19,6 +19,7 @@ import { useLocalWrapContent } from "@/utils/zincutils";
 import { TimePeriodUnit } from "@/ts/interfaces";
 import type { PageLoad, PageRequest, PendingPageSelection } from "@/utils/pageCrossing";
 import type { DrillDownPreset, DrillDownRange } from "@/plugins/logs/drilldown/types";
+import type { StoredDrillDownCustom } from "@/utils/logs/drillDownUrl";
 
 /**
  * Maximum number of search retries before giving up
@@ -113,6 +114,7 @@ export const DEFAULT_LOGS_CONFIG = {
     drillDownDimensions: null as string[] | null,
     drillDownSelection: null as DrillDownRange | null,
     drillDownPreset: null as DrillDownPreset | null,
+    drillDownCustomSelection: null as StoredDrillDownCustom | null,
     buildModeQueryEditorDisabled: false, // true when in build mode and customQuery is false
     // One-shot hand-off of a saved view's builder chart to BuildQueryPage; not persisted.
     savedBuildConfig: null as any,

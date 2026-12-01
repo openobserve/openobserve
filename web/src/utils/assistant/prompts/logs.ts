@@ -482,7 +482,7 @@ export interface DrillDownExplainInput {
   streamType?: string;
   range: PromptRange;
   timeZone: string;
-  comparison: "brush" | "errors" | "filter" | "slow" | "none";
+  comparison: "brush" | "custom" | "errors" | "filter" | "slow" | "recent" | "none";
   /** The brushed window, for "brush". */
   selection?: PromptRange;
   /** The duration field and its p90 threshold, for "slow". */
@@ -514,6 +514,10 @@ function comparisonSentence(input: DrillDownExplainInput): string {
   }
   if (input.comparison === "filter")
     return `The selection is the rows matching the filter in the attached Query block and the baseline every other row over ${range}.`;
+  if (input.comparison === "recent")
+    return `The selection is the second half of ${range} and the baseline the first half.`;
+  if (input.comparison === "custom")
+    return `The selection is the rows inside the chosen band and the baseline every other row over ${range}.`;
   return `There is no comparison; these are the most common values over ${range}.`;
 }
 

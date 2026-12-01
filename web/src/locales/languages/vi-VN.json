@@ -6673,7 +6673,6 @@
     }
   },
   "volumeInsights": {
-    "analyzeTooltipTraces": "Phân tích các thứ nguyên trace để phát hiện các mẫu tốc độ, độ trễ và lỗi.",
     "searchInspectionsLabel": "Xem chi tiết thực thi công việc tìm kiếm",
     "inspectBtnLabel": "Kiểm tra"
   },
@@ -17685,7 +17684,6 @@
     },
     "sqlMode": {
       "actionUnavailable": "Chưa khả dụng trong chế độ SQL",
-      "drillDownDisabled": "Không thể xem chi tiết trong chế độ SQL",
       "putConditionInWhere": "Trong chế độ SQL, hãy đặt điều kiện trong mệnh đề WHERE của bạn",
       "oneStatement": "Chỉ có thể chạy một câu lệnh. Xóa văn bản sau dấu chấm phẩy.",
       "rowsCount": "{count} dòng | {count} dòng",
@@ -17816,7 +17814,6 @@
         "clear": "Xóa vùng chọn"
       }
     },
-    "drillDownBackTarget": "kết quả",
     "drillDownShowSpans": "Hiển thị span",
     "metrics": {
       "perSecond": {
@@ -18163,7 +18160,6 @@
       }
     },
     "spansTab": "Span",
-    "drillDown": "Đi sâu chi tiết",
     "backToResults": "Quay lại kết quả",
     "redMetrics": "Chỉ số RED",
     "tracesTab": "Trace",
@@ -38051,6 +38047,8 @@
     "compareErrorsRuleInfo": "Các hàng có lỗi ({rule}) so với tất cả các hàng khác",
     "compareFilter": "Bộ lọc so với phần còn lại",
     "compareFilterInfo": "Các hàng khớp truy vấn của bạn so với tất cả các hàng khác",
+    "compareNone": "Không so sánh",
+    "compareNoneInfo": "Giá trị của từng trường trên tất cả các hàng",
     "compareRecent": "Gần đây so với trước đó",
     "compareRecentInfo": "Nửa sau của khoảng thời gian so với nửa đầu",
     "compareSlow": "{field} > p90",
@@ -38071,6 +38069,7 @@
     "histogram": "Sự kiện theo thời gian",
     "includeAll": "Bao gồm tất cả",
     "lessThan": "< {value}",
+    "loadMore": "Tải thêm",
     "median": "Trung vị {value}",
     "noBaselineRows": "Không có gì để so sánh — mọi hàng đều khớp với lựa chọn",
     "noErrors": "Không có lỗi trong khoảng này",
@@ -38078,6 +38077,7 @@
     "noSelectionRows": "Không có dòng nào trong vùng chọn",
     "noSlow": "Không có dòng chậm trong khoảng này",
     "noValue": "(không có giá trị)",
+    "otherValues": "Giá trị khác",
     "pair": "{selection} · {baseline}",
     "patterns": "Mẫu log",
     "presetErrors": "Lỗi",
@@ -38099,8 +38099,7 @@
     "showAsValues": "Hiển thị dạng giá trị",
     "showLogs": "Hiển thị log",
     "showMore": "Hiển thị thêm",
-    "together": "Xuất hiện cùng nhau",
-    "togetherInfo": "Các giá trị này xuất hiện cùng nhau trong {selection} hàng đã chọn và {baseline} hàng cơ sở",
+    "togetherTitle": "Trong {selection} hàng đã chọn · {baseline} hàng cơ sở",
     "under": "<{value}"
   },
   "drillDownPage": {

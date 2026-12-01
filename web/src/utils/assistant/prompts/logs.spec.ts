@@ -482,6 +482,12 @@ describe("buildDrillDownExplainPrompt", () => {
     expect(
       buildDrillDownExplainPrompt(input({ comparison: "slow", slow: undefined })).text,
     ).toContain("The selection is the slowest 10% of rows");
+    expect(buildDrillDownExplainPrompt(input({ comparison: "recent" })).text).toContain(
+      "the baseline the first half",
+    );
+    expect(buildDrillDownExplainPrompt(input({ comparison: "custom" })).text).toContain(
+      "The selection is the rows inside the chosen band",
+    );
     const none = buildDrillDownExplainPrompt(input({ comparison: "none", together: null }));
     expect(none.text).toContain("There is no comparison");
     expect(none.text).toContain("`status` 42%,");

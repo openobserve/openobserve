@@ -109,7 +109,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :notice="addToDashboardNotice"
     />
 
-    <Teleport v-if="drillDownContext" defer to="#traces-drill-down-page">
+    <Teleport v-if="drillDownActive && drillDownContext" defer to="#traces-drill-down-page">
       <TracesDrillDown
         ref="drillDownRef"
         :stream-name="chartsStreamName || streamName"
@@ -124,7 +124,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @summary="drillDownSides = $event"
         @action="onDrillDownAction"
         @stream-change="emit('request:stream-change', $event)"
-        @close="closeDrillDown"
       />
     </Teleport>
   </div>
@@ -134,6 +133,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import {
   ref,
   shallowRef,
+  onBeforeUnmount,
   onMounted,
   computed,
   defineAsyncComponent,
@@ -179,6 +179,7 @@ import {
   composeFilter,
   instantToPickerMs,
   isRangeSelectionCurrent,
+  pickerMsToInstant,
   selectionTerm,
   type LatencyHeatmapSelection,
 } from "./latencyHeatmap";
@@ -250,6 +251,7 @@ const emit = defineEmits<{
   (e: "editor-filter-run", text: string): void;
   (e: "send-to-ai-chat", payload: AiChatHandoff): void;
   (e: "drill-down-analyzing", value: boolean): void;
+  (e: "drill-down-active", value: boolean): void;
   (e: "show-spans", text: string): void;
   (e: "group-by", field: string): void;
   (e: "request:stream-change", stream: string): void;
@@ -653,7 +655,19 @@ const onDataZoom = async ({
   const panelTitle = data?.title;
   if (panelTitle !== "Rate" && panelTitle !== "Errors") return;
   // Line charts plot zoned wall-clock times, so a brush value is already what the picker expects.
-  await applySelection(panelTitle, data?.id ?? panelTitle, { start, end }, null, null, null, null);
+  if (searchObj.meta.sqlMode) {
+    emit("time-range-selected", { start, end });
+    return;
+  }
+  // As in Logs, a brush leaves the page range alone and opens Drill down on its window.
+  const tz = store.state.timezone;
+  showDrillDown(drillDownContextFor(null), {
+    selection: {
+      start: pickerMsToInstant(start, tz) * 1000,
+      end: pickerMsToInstant(end, tz) * 1000,
+    },
+    duration: null,
+  });
 };
 
 const { createAlert } = useTracesAlertAction();
@@ -801,7 +815,7 @@ const onHeatmapFilter = async (selection: LatencyHeatmapSelection) => {
   );
 };
 
-// One path for a heatmap box and a Rate or Errors brush; brushes pass null times and take what the picker applied.
+// Applies a heatmap box: the picker zooms to its window and the editor gains its band.
 const applySelection = async (
   panelTitle: "Duration" | "Errors" | "Rate",
   key: string,
@@ -869,7 +883,10 @@ interface DrillDownContext {
   zoomed: boolean;
 }
 
+// Kept while the tab is away, so coming back shows the same analysis without a new run.
 const drillDownContext = shallowRef<DrillDownContext | null>(null);
+const drillDownActive = ref(false);
+watch(drillDownActive, (active) => emit("drill-down-active", active));
 const drillDownState = shallowRef<TracesDrillDownState>(emptyTracesDrillDownState());
 const drillDownRunKey = ref(0);
 const drillDownSides = shallowRef<DrillDownSides | null>(null);
@@ -958,17 +975,28 @@ const showDrillDown = (
   drillDownSides.value = null;
   drillDownSamples.value = spanSamples();
   drillDownContext.value = context;
-  drillDownRunKey.value++;
+  drillDownActive.value = true;
 };
 
+const sameWindow = (a: DrillDownRange | null, b: DrillDownRange | null): boolean =>
+  a?.start === b?.start && a?.end === b?.end;
+
+// Back on the tab, the kept analysis shows as it was unless a newer chart selection replaces it.
 const openDrillDown = () => {
   const entry = currentSelectionEntry();
-  showDrillDown(drillDownContextFor(entry), entry ? entrySelection(entry) : null);
+  const selection = entry ? entrySelection(entry) : null;
+  if (
+    drillDownContext.value &&
+    (!selection || sameWindow(selection.selection, drillDownState.value.selection))
+  ) {
+    drillDownActive.value = true;
+    return;
+  }
+  showDrillDown(drillDownContextFor(entry), selection);
 };
 
 const closeDrillDown = () => {
-  drillDownContext.value = null;
-  drillDownSides.value = null;
+  drillDownActive.value = false;
   emit("drill-down-analyzing", false);
 };
 
@@ -1015,7 +1043,7 @@ const restoreDrillDownFromUrl = () => {
   drillDownState.value = restored;
   drillDownSamples.value = spanSamples();
   drillDownContext.value = drillDownContextFor(currentSelectionEntry());
-  drillDownRunKey.value++;
+  drillDownActive.value = true;
 };
 
 const writeDrillDownUrl = () => {
@@ -1023,14 +1051,16 @@ const writeDrillDownUrl = () => {
   if (route.name !== "traces") return;
   const query: Record<string, unknown> = { ...route.query };
   for (const key of TRACES_DRILLDOWN_URL_KEYS) delete query[key];
-  if (drillDownContext.value) Object.assign(query, encodeTracesDrillDown(drillDownState.value));
+  if (drillDownActive.value && drillDownContext.value) {
+    Object.assign(query, encodeTracesDrillDown(drillDownState.value));
+  }
   const current = route.query as Record<string, unknown>;
   const keys = new Set([...Object.keys(current), ...Object.keys(query)]);
   if ([...keys].every((key) => String(current[key] ?? "") === String(query[key] ?? ""))) return;
   void router.replace({ query: query as LocationQueryRaw });
 };
 
-watch([drillDownContext, drillDownState], writeDrillDownUrl);
+watch([drillDownActive, drillDownContext, drillDownState], writeDrillDownUrl);
 
 // Moves the picker only when given a range, so an unzoomed relative range stays relative.
 const resetChartSelection = async (range: DrillDownRange | null) => {
@@ -1082,6 +1112,11 @@ onMounted(() => {
   restoreDrillDownFromUrl();
 });
 
+// The page's tab bar must not keep showing a Drill down that is gone; the URL keeps it for a remount.
+onBeforeUnmount(() => {
+  if (drillDownActive.value) emit("drill-down-active", false);
+});
+
 defineExpose({
   refresh: refreshDashboard,
   resetZoom: () => {
@@ -1091,6 +1126,7 @@ defineExpose({
   getBaseFilters,
   rangeFiltersVersion,
   openDrillDown,
+  closeDrillDown,
   cancelDrillDown,
   clearOriginalTimeRange,
 });

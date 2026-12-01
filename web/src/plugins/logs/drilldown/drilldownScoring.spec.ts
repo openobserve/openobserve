@@ -33,9 +33,12 @@ import {
   reconcileEmptyValue,
   pickTogetherPairs,
   rankRows,
+  withFieldShares,
+  parseBreakdownHistogram,
+  HISTOGRAM_OTHER_SERIES,
   type SideFieldStats,
 } from "./drilldownScoring";
-import type { DrillDownCandidate } from "./drilldownSql";
+import { computeBinSpec, type DrillDownBinSpec, type DrillDownCandidate } from "./drilldownSql";
 import type { DrillDownRow } from "./types";
 
 const cat = (name: string, pinned = false): DrillDownCandidate => ({
@@ -363,7 +366,7 @@ describe("bins", () => {
       100,
     );
     expect(bins).toEqual([
-      { from: 0, to: 1, selectionShare: 0.5, baselineShare: 0, openStart: true },
+      { from: 0, to: 1, selectionShare: 0.5, baselineShare: 0 },
       { from: 1, to: 2, selectionShare: 0, baselineShare: 0.5 },
       { from: 2, to: 3, selectionShare: 0, baselineShare: 0 },
       { from: 3, to: 4, selectionShare: 0.5, baselineShare: 0.5, openEnd: true },
@@ -720,5 +723,226 @@ describe("describeRules for traces selections", () => {
     expect(formatDuration(2_500_000, "us")).toBe("2.5 s");
     expect(formatDuration(0.5, "ms")).toBe("500 µs");
     expect(formatDuration(120, "ns")).toBe("120 ns");
+  });
+});
+
+describe("integer bins", () => {
+  it("never repeats an edge or starts below the data", () => {
+    const bins = parseBins(
+      { lo: 0, hi: Math.log10(3), count: 4, log: true },
+      [0, 1, 2, 3].map((b) => ({ b, c: 1 })),
+      [],
+      4,
+      0,
+      true,
+    );
+    const edges = bins.map((b) => [b.from, b.to]);
+    expect(new Set(edges.map((e) => e.join("-"))).size).toBe(bins.length);
+    expect(bins.slice(0, -1).every((b) => b.to > b.from)).toBe(true);
+    expect(bins[0].from).toBe(0);
+    expect(bins.reduce((sum, b) => sum + b.selectionShare, 0)).toBeCloseTo(1);
+    expect(bins.some((b) => b.openStart)).toBe(false);
+  });
+
+  it("labels span_kind codes on traces and keeps the raw code for filters", () => {
+    const row = buildRow(
+      {
+        name: "span_kind",
+        kind: "categorical",
+        numericType: false,
+        pinned: false,
+        valueLabels: { "2": "Server", "3": "Client" },
+      },
+      {
+        n: 10,
+        count: 10,
+        coverage: 1,
+        topk: [
+          { value: "3", count: 7 },
+          { value: "2", count: 3 },
+        ],
+        median: null,
+        p90: null,
+        p99: null,
+        min: null,
+        max: null,
+      },
+      null,
+    );
+    expect(row.values.map((v) => [v.raw, v.label])).toEqual([
+      ["3", "Client"],
+      ["2", "Server"],
+    ]);
+  });
+
+  it("keeps a single-valued field's one value at 100% without a comparison", () => {
+    const row = buildRow(
+      { name: "span_status", kind: "categorical", numericType: false, pinned: false },
+      {
+        n: 25394,
+        count: 25394,
+        coverage: 1,
+        topk: [{ value: "ERROR", count: 25394 }],
+        median: null,
+        p90: null,
+        p99: null,
+        min: null,
+        max: null,
+      },
+      null,
+    );
+    expect(row.values).toEqual([
+      {
+        value: "ERROR",
+        raw: "ERROR",
+        selectionCount: 25394,
+        baselineCount: null,
+        selectionShare: 1,
+        baselineShare: null,
+      },
+    ]);
+  });
+});
+
+describe("bin shares add up to coverage", () => {
+  // Mirrors buildBinsSql's bucket expression, so the invariant covers the query and the parser together.
+  const bucketOf = (spec: DrillDownBinSpec, v: number): number => {
+    const x = spec.log ? Math.log10(v + 1) : v;
+    if (spec.count <= 1) return 0;
+    const width = (spec.hi - spec.lo) / spec.count;
+    return Math.min(spec.count - 1, Math.max(0, Math.floor((x - spec.lo) / width)));
+  };
+  const side = (values: (number | null)[], integer: boolean) => {
+    const present = values.filter((v): v is number => v !== null);
+    const sorted = [...present].sort((a, b) => a - b);
+    return {
+      n: values.length,
+      present,
+      bounds: {
+        min: sorted[0] ?? null,
+        max: sorted[sorted.length - 1] ?? null,
+        p99: sorted[Math.floor(0.99 * (sorted.length - 1))] ?? null,
+      },
+      integer,
+    };
+  };
+  const rowsFor = (spec: DrillDownBinSpec, present: number[]) => {
+    const counts = new Map<number, number>();
+    present.forEach((v) => counts.set(bucketOf(spec, v), (counts.get(bucketOf(spec, v)) ?? 0) + 1));
+    return [...counts].map(([b, c]) => ({ b, c }));
+  };
+  const check = (sel: (number | null)[], base: (number | null)[], integer: boolean) => {
+    const s = side(sel, integer);
+    const b = side(base, integer);
+    const spec = computeBinSpec([s.bounds, b.bounds], integer)!;
+    const bins = withFieldShares(
+      parseBins(spec, rowsFor(spec, s.present), rowsFor(spec, b.present), s.n, b.n, integer),
+      s.present.length / s.n,
+      b.present.length / b.n,
+    );
+    const sum = (k: "selectionShare" | "baselineShare") => bins.reduce((t, x) => t + x[k], 0);
+    expect(sum("selectionShare")).toBeCloseTo(s.present.length / s.n, 2);
+    expect(sum("baselineShare")).toBeCloseTo(b.present.length / b.n, 2);
+    expect(bins.reduce((t, x) => t + (x.selectionFieldShare ?? 0), 0)).toBeCloseTo(1, 2);
+    return spec;
+  };
+  // Sparse like took_wait_in_queue: present on ~0.12% of rows, so its bins sum to ~0.12%.
+  const sparse = (n: number, every: number, f: (i: number) => number) =>
+    Array.from({ length: n }, (_, i) => (i % every === 0 ? f(i) : null));
+
+  it("linear floats", () => {
+    const spec = check(
+      Array.from({ length: 500 }, (_, i) => 10 + (i % 7) * 0.5),
+      Array.from({ length: 800 }, (_, i) => 12 + (i % 11) * 0.3),
+      false,
+    );
+    expect(spec.log).toBe(false);
+  });
+
+  it("log-scaled heavy tails", () => {
+    const spec = check(
+      Array.from({ length: 1000 }, (_, i) => (i % 50) ** 3),
+      Array.from({ length: 1000 }, (_, i) => (i % 30) ** 2),
+      false,
+    );
+    expect(spec.log).toBe(true);
+  });
+
+  it("integers, narrow and wide, including a sparse field", () => {
+    check(
+      Array.from({ length: 300 }, (_, i) => i % 3),
+      Array.from({ length: 300 }, (_, i) => i % 5),
+      true,
+    );
+    check(
+      sparse(10_000, 800, (i) => i % 2500),
+      sparse(10_000, 900, (i) => (i * 7) % 3000),
+      true,
+    );
+  });
+
+  it("a single value", () => {
+    const spec = check([5, 5, null, 5], [5, null], true);
+    expect(spec.count).toBe(1);
+  });
+});
+
+describe("parseBreakdownHistogram", () => {
+  const rows = [
+    { t: "1970-01-01T00:00:00", k: "error", c: 2 },
+    { t: "1970-01-01T00:00:00", k: "info", c: 5 },
+    { t: "1970-01-01T00:01:00", k: null, c: 1 },
+    { t: "1970-01-01T00:01:00", k: "debug", c: 3 },
+    { t: "1970-01-01T00:01:00", k: "zeta", c: 1 },
+    { t: "1970-01-01T00:01:00", k: "info", c: 4 },
+  ];
+
+  it("orders series like the Logs histogram and keeps per-bucket counts", () => {
+    const { buckets, series } = parseBreakdownHistogram(rows);
+    expect(series).toEqual(["debug", "info", "error", "", "zeta"]);
+    expect(buckets).toEqual([
+      { ts: 0, count: 7, series: { error: 2, info: 5 } },
+      { ts: 60_000_000, count: 9, series: { "": 1, debug: 3, zeta: 1, info: 4 } },
+    ]);
+  });
+
+  it("folds values past the limit into one other series", () => {
+    const { buckets, series } = parseBreakdownHistogram(rows, 2);
+    expect(series).toEqual(["debug", "info", HISTOGRAM_OTHER_SERIES]);
+    expect(buckets[0].series).toEqual({ info: 5, [HISTOGRAM_OTHER_SERIES]: 2 });
+    expect(buckets[1].count).toBe(9);
+  });
+
+  it("zero-fills missing buckets with empty series", () => {
+    const { buckets } = parseBreakdownHistogram(rows);
+    const filled = fillHistogram(buckets, { start: 0, end: 180_000_000 }, 60_000_000);
+    expect(filled.map((b) => [b.ts, b.count, b.series])).toEqual([
+      [0, 7, { error: 2, info: 5 }],
+      [60_000_000, 9, { "": 1, debug: 3, zeta: 1, info: 4 }],
+      [120_000_000, 0, {}],
+      [180_000_000, 0, {}],
+    ]);
+  });
+});
+
+describe("whole-number log bins", () => {
+  it("keeps every edge whole, never repeats a range and labels by the last value", () => {
+    const spec = computeBinSpec([{ min: 0, max: 10_000, p99: 10_000 }], true)!;
+    expect(spec.log).toBe(true);
+    const rows = Array.from({ length: spec.count }, (_, b) => ({ b, c: 1 }));
+    const bins = parseBins(spec, rows, [], spec.count, 0, true);
+    for (const b of bins) {
+      expect(Number.isInteger(b.from)).toBe(true);
+      expect(Number.isInteger(b.to)).toBe(true);
+    }
+    for (let i = 1; i < bins.length; i++) {
+      expect(bins[i].from).toBe(bins[i - 1].to);
+      expect(bins[i].from).toBeGreaterThan(bins[i - 1].from);
+    }
+    const closed = bins.filter((b) => !b.openEnd);
+    expect(closed.every((b) => b.last === b.to - 1 && b.last >= b.from)).toBe(true);
+    expect(closed[0]).toMatchObject({ from: 0, last: 0 });
+    expect(bins[bins.length - 1].last).toBeUndefined();
+    expect(bins.reduce((t, b) => t + b.selectionShare, 0)).toBeCloseTo(1);
   });
 });

@@ -218,6 +218,13 @@ export function instantToPickerMs(ms: number, timezone: string): number {
     .toMillis();
 }
 
+/** The instant (ms) a picker value shows as wall-clock time in `timezone`; the inverse of instantToPickerMs. */
+export function pickerMsToInstant(ms: number, timezone: string): number {
+  return DateTime.fromMillis(ms, { zone: "system" })
+    .setZone(timezone, { keepLocalTime: true })
+    .toMillis();
+}
+
 export function durationBand(lo: number | null, hi: number | null): string {
   const parts: string[] = [];
   if (lo) parts.push(`duration >= '${formatDurationBound(lo)}'`);

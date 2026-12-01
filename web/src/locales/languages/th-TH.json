@@ -6673,7 +6673,6 @@
     }
   },
   "volumeInsights": {
-    "analyzeTooltipTraces": "Analyze trace dimensions for rate, latency, and error patterns",
     "searchInspectionsLabel": "Inspect search job execution details",
     "inspectBtnLabel": "Inspect"
   },
@@ -17683,7 +17682,6 @@
     },
     "sqlMode": {
       "actionUnavailable": "ยังไม่พร้อมใช้งานในโหมด SQL",
-      "drillDownDisabled": "การเจาะลึกไม่พร้อมใช้งานในโหมด SQL",
       "putConditionInWhere": "ในโหมด SQL ให้ใส่เงื่อนไขใน WHERE clause ของคุณ",
       "oneStatement": "สามารถรันได้เพียงหนึ่งคำสั่งเท่านั้น โปรดลบข้อความหลังอัฒภาค",
       "rowsCount": "{count} แถว | {count} แถว",
@@ -17814,7 +17812,6 @@
         "clear": "ล้างการเลือก"
       }
     },
-    "drillDownBackTarget": "results",
     "drillDownShowSpans": "แสดง span",
     "metrics": {
       "perSecond": {
@@ -18161,7 +18158,6 @@
       }
     },
     "spansTab": "Spans",
-    "drillDown": "Drill down",
     "backToResults": "Back to results",
     "redMetrics": "RED Metrics",
     "tracesTab": "Traces",
@@ -38049,6 +38045,8 @@
     "compareErrorsRuleInfo": "แถวที่มีข้อผิดพลาด ({rule}) เทียบกับแถวอื่นทั้งหมด",
     "compareFilter": "ตัวกรองเทียบส่วนที่เหลือ",
     "compareFilterInfo": "แถวที่ตรงกับคิวรีเทียบกับแถวอื่นทั้งหมด",
+    "compareNone": "ไม่เปรียบเทียบ",
+    "compareNoneInfo": "ค่าของแต่ละฟิลด์ในทุกแถว",
     "compareRecent": "ล่าสุดเทียบกับก่อนหน้า",
     "compareRecentInfo": "ครึ่งหลังของช่วงเวลาเทียบกับครึ่งแรก",
     "compareSlow": "{field} > p90",
@@ -38069,6 +38067,7 @@
     "histogram": "เหตุการณ์ตามเวลา",
     "includeAll": "รวมทั้งหมด",
     "lessThan": "< {value}",
+    "loadMore": "โหลดเพิ่มเติม",
     "median": "ค่ามัธยฐาน {value}",
     "noBaselineRows": "ไม่มีอะไรให้เปรียบเทียบ — ทุกแถวตรงกับส่วนที่เลือก",
     "noErrors": "ไม่มีข้อผิดพลาดในช่วงนี้",
@@ -38076,6 +38075,7 @@
     "noSelectionRows": "ไม่มีแถวในส่วนที่เลือก",
     "noSlow": "ไม่มีแถวที่ช้าในช่วงนี้",
     "noValue": "(ไม่มีค่า)",
+    "otherValues": "ค่าอื่น ๆ",
     "pair": "{selection} · {baseline}",
     "patterns": "รูปแบบล็อก",
     "presetErrors": "ข้อผิดพลาด",
@@ -38097,8 +38097,7 @@
     "showAsValues": "แสดงเป็นค่า",
     "showLogs": "แสดงล็อก",
     "showMore": "แสดงเพิ่มเติม",
-    "together": "พบร่วมกัน",
-    "togetherInfo": "ค่าเหล่านี้ปรากฏร่วมกันใน {selection} ของแถวที่เลือก และ {baseline} ของแถวฐาน",
+    "togetherTitle": "ใน {selection} ของแถวที่เลือก · {baseline} ของฐาน",
     "under": "<{value}"
   },
   "drillDownPage": {

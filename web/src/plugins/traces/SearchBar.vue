@@ -28,10 +28,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="flex min-w-0 flex-initial flex-row items-center gap-2 overflow-hidden max-lg:flex-wrap max-lg:gap-y-1 max-lg:overflow-visible"
         >
           <!-- Unified View Toggle: Service Graph / Traces / Spans -->
-          <OToggleGroup
-            :model-value="searchObj.meta.searchMode"
-            @update:model-value="onSearchModeChange"
-          >
+          <OToggleGroup :model-value="activeView" @update:model-value="onSearchModeChange">
             <OToggleGroupItem
               data-test="traces-search-mode-spans-btn"
               value="spans"
@@ -76,34 +73,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <template #icon-left><OIcon name="menu-book" size="sm" class="shrink-0" /></template>
               <span v-if="!toolbarToggleIconOnly">{{ t("traces.servicesCatalog.tabLabel") }}</span>
             </OToggleGroupItem>
-          </OToggleGroup>
-
-          <span v-if="drillDownSlot" class="inline-flex" data-test="insights-button-wrap">
-            <!-- First child, so the tooltip binds to the wrapper: the disabled button takes no pointer events. -->
-            <OTooltip v-if="drillDownBlockedReason" :content="drillDownBlockedReason" />
-            <OButton
-              data-test="insights-button"
-              variant="outline"
-              size="sm-toolbar"
-              :disabled="
-                !!drillDownBlockedReason ||
-                searchObj.loading ||
-                !(searchObj.data.queryResults?.total || searchObj.data.queryResults?.hits?.length)
+            <OToggleGroupItem
+              v-if="drillDownSlot"
+              data-test="traces-search-mode-drilldown-btn"
+              :aria-label="t('search.drillDown')"
+              value="drilldown"
+              size="sm"
+              focusable-unavailable
+              :disabled="!!drillDownBlockedReason"
+              :tooltip="
+                drillDownBlockedReason ||
+                (toolbarToggleIconOnly ? t('search.drillDown') : undefined)
               "
-              :class="{ 'pointer-events-none': drillDownBlockedReason }"
-              :focusable-unavailable="!drillDownBlockedReason"
-              @click="$emit('drill-down')"
             >
-              <template #icon-left>
-                <OIcon name="timeline" size="sm" class="shrink-0" />
-              </template>
-              <span v-if="!shouldHideToolbarButtonText">{{ t("traces.drillDown") }}</span>
-              <OTooltip
-                v-if="!drillDownBlockedReason"
-                :content="t('volumeInsights.analyzeTooltipTraces')"
-              />
-            </OButton>
-          </span>
+              <template #icon-left
+                ><OIcon name="query-stats" size="sm" class="shrink-0"
+              /></template>
+              <span v-if="!toolbarToggleIconOnly">{{ t("search.drillDown") }}</span>
+            </OToggleGroupItem>
+          </OToggleGroup>
 
           <!-- Show search controls only when not on Service Graph or Services Catalog -->
           <template
@@ -1028,6 +1016,11 @@ export default defineComponent({
     },
     /** Drill down's own queries are in flight, so Run offers Cancel for them. */
     drillDownAnalyzing: {
+      type: Boolean,
+      default: false,
+    },
+    /** The Drill down tab is the active view, over the Spans or Traces search it analyses. */
+    drillDownActive: {
       type: Boolean,
       default: false,
     },
@@ -2033,26 +2026,25 @@ export default defineComponent({
         (savedViewsPinned.value ? TRACES_TOOLBAR_WIDTHS.savedViewsPinned : 0),
     );
 
-    // Only while Index renders SearchResult with its header, since the click is routed to it.
-    const showDrillDown = computed(
+    // From Service Graph or the catalog the page first runs the Spans search the analysis reads.
+    const drillDownReady = computed(
       () =>
-        isSearchMode.value &&
         !searchObj.loadingStream &&
-        searchObj.data.stream.streamLists.length > 0 &&
         !!searchObj.data.stream.selectedStream?.value &&
-        !searchObj.data.errorMsg?.trim()?.length &&
-        !!searchObj.searchApplied,
+        (!isSearchMode.value ||
+          (!searchObj.data.errorMsg?.trim()?.length && !!searchObj.searchApplied)),
     );
     const drillDownSlot = computed(
-      () =>
-        isSearchMode.value &&
-        (searchObj.loadingStream || searchObj.data.stream.streamLists.length > 0),
+      () => searchObj.loadingStream || searchObj.data.stream.streamLists.length > 0,
     );
     const drillDownBlockedReason = computed(() => {
-      if (searchObj.meta.sqlMode) return t("traces.sqlMode.drillDownDisabled");
-      if (!showDrillDown.value) return t("search.drillDownRunTitle");
+      if (searchObj.meta.sqlMode) return t("search.drillDownUnavailableInSqlMode");
+      if (!drillDownReady.value) return t("search.drillDownRunTitle");
       return "";
     });
+    const activeView = computed(() =>
+      props.drillDownActive ? "drilldown" : searchObj.meta.searchMode,
+    );
     const serviceGraphAccess = useLockedAffordance("enterprise");
     const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
 
@@ -2060,6 +2052,10 @@ export default defineComponent({
     const onSearchModeChange = (value: unknown) => {
       if (value === "service-graph" && !serviceGraphAccess.value.allowed) {
         openUpgradeDialog();
+        return;
+      }
+      if (value === "drilldown") {
+        if (!drillDownBlockedReason.value) emit("drill-down");
         return;
       }
       emit("update:searchMode", value);
@@ -2183,9 +2179,9 @@ export default defineComponent({
       shouldHideToolbarButtonText,
       toolbarToggleIconOnly,
       toolbarMoveResetToMenu,
-      showDrillDown,
       drillDownSlot,
       drillDownBlockedReason,
+      activeView,
       isSearchMode,
       isPinned,
       togglePin,

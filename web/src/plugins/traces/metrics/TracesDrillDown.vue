@@ -15,73 +15,68 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <TracesDrillDownPage
-    :open="true"
-    :title="t('traces.drillDown')"
-    @update:open="(open: boolean) => !open && emit('close')"
+  <div
+    class="flex min-h-0 w-full flex-1 flex-col overflow-hidden"
+    data-test="traces-drill-down"
+    @keydown.capture="onKeydown"
   >
-    <div
-      class="flex min-h-0 flex-1 flex-col"
-      data-test="traces-drill-down"
-      @keydown.capture="onKeydown"
+    <QueryErrorState
+      v-if="schemaQuery.isError.value"
+      size="hero"
+      :error-msg="schemaError"
+      data-test="traces-drill-down-schema-error"
     >
-      <QueryErrorState
-        v-if="schemaQuery.isError.value"
-        size="hero"
-        :error-msg="schemaError"
-        data-test="traces-drill-down-schema-error"
-      >
-        <template #actions>
-          <EmptyStateActionCard
-            icon="refresh"
-            :label="t('common.retry')"
-            data-test="traces-drill-down-schema-retry"
-            @click="schemaQuery.refetch()"
-          />
-        </template>
-      </QueryErrorState>
-      <div
-        v-else-if="!fields"
-        class="flex flex-1 items-center justify-center"
-        data-test="traces-drill-down-loading"
-      >
-        <OSpinner size="lg" />
-      </div>
-      <LogsDrillDown
-        v-else
-        ref="drillDownRef"
-        class="min-h-0 flex-1"
-        :stream-name="streamName"
-        stream-type="traces"
-        :range="range"
-        :base-filter="baseFilter"
-        :fields="fields"
-        :samples="samples"
-        :pinned="state.pinned"
-        :selection="engineSelection"
-        :preset="state.preset"
-        :custom-selection="customSelection"
-        :baseline-mode="state.baselineMode"
-        :action-labels="actionLabels"
-        :run-key="runKey"
-        @update:selection="onSelection"
-        @update:preset="onPreset"
-        @update:baseline-mode="patch({ baselineMode: $event })"
-        @update:pinned="patch({ pinned: $event })"
-        @update:analyzing="emit('update:analyzing', $event)"
-        @summary="emit('summary', $event.sides)"
-        @action="emit('action', $event, fields)"
-      >
-        <template #sidebar-top>
-          <LogsDrillDownStreamSelect
-            :streams="streams"
-            :model-value="streamName"
-            @update:model-value="emit('stream-change', $event)"
-          />
-        </template>
-      </LogsDrillDown>
+      <template #actions>
+        <EmptyStateActionCard
+          icon="refresh"
+          :label="t('common.retry')"
+          data-test="traces-drill-down-schema-retry"
+          @click="schemaQuery.refetch()"
+        />
+      </template>
+    </QueryErrorState>
+    <div
+      v-else-if="!fields"
+      class="flex flex-1 items-center justify-center"
+      data-test="traces-drill-down-loading"
+    >
+      <OSpinner size="lg" />
     </div>
-  </TracesDrillDownPage>
+    <LogsDrillDown
+      v-else
+      ref="drillDownRef"
+      class="min-h-0 flex-1"
+      :stream-name="streamName"
+      stream-type="traces"
+      :range="range"
+      :base-filter="baseFilter"
+      :fields="fields"
+      :samples="samples"
+      :pinned="state.pinned"
+      :selection="engineSelection"
+      :preset="state.preset"
+      :custom-selection="customSelection"
+      :baseline-mode="state.baselineMode"
+      :action-labels="actionLabels"
+      :run-key="runKey"
+      @update:selection="onSelection"
+      @update:custom-selection="onCustomSelection"
+      @update:preset="onPreset"
+      @update:baseline-mode="patch({ baselineMode: $event })"
+      @update:pinned="patch({ pinned: $event })"
+      @update:analyzing="emit('update:analyzing', $event)"
+      @summary="emit('summary', $event.sides)"
+      @action="emit('action', $event, fields)"
+    >
+      <template #sidebar-top>
+        <LogsDrillDownStreamSelect
+          :streams="streams"
+          :model-value="streamName"
+          @update:model-value="emit('stream-change', $event)"
+        />
+      </template>
+    </LogsDrillDown>
+  </div>
 </template>
 
 <script lang="ts" setup>
@@ -102,7 +97,6 @@ import type {
   DrillDownSides,
   DrillDownStreamField,
 } from "@/plugins/logs/drilldown/types";
-import TracesDrillDownPage from "./TracesDrillDownPage.vue";
 import {
   customSelectionFor,
   drillDownFields,
@@ -126,7 +120,6 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  close: [];
   "update:state": [value: TracesDrillDownState];
   "update:analyzing": [value: boolean];
   summary: [sides: DrillDownSides];
@@ -177,6 +170,11 @@ const onSelection = (selection: DrillDownRange | null) =>
     duration: null,
   });
 
+// The box is the custom selection; clearing it clears its window too.
+const onCustomSelection = (custom: { sql: string; label: string } | null) => {
+  if (custom === null) patch({ selection: null, duration: null });
+};
+
 // A custom selection wins over a preset, so picking one drops the box.
 const onPreset = (preset: DrillDownPreset | null) =>
   patch({ preset, ...(props.state.duration ? { selection: null, duration: null } : {}) });
@@ -185,7 +183,7 @@ const isEditable = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement &&
   (target.isContentEditable || target.closest("input, textarea, select") !== null);
 
-// Esc first clears a selection; only Esc with nothing selected leaves the page.
+// Esc clears the selection, box band included.
 const onKeydown = (event: KeyboardEvent) => {
   if (event.key !== "Escape" || event.defaultPrevented || isEditable(event.target)) return;
   if (!props.state.selection) return;

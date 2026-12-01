@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { chartTextColor } from "@/utils/chartTheme";
+import { escapeHtml } from "@/utils/html";
 import type { DrillDownRange } from "./types";
 
 /** Aliases the dashboard SQL converter reads off each injected row. */
@@ -68,9 +70,30 @@ interface SchemaOptions {
   valueTicks?: number;
   /** Plot insets in pixels, the unit ECharts takes; a short strip has no legend to reserve room for. */
   grid?: { top?: number; bottom?: number };
+  /** Formats share values (in percent) the same on the value axis, tooltip and pointer label. */
+  formatShare?: (percent: number) => string;
 }
 
 const field = (alias: string, label: string) => ({ label, alias, column: alias, args: [] });
+
+interface TooltipParam {
+  name?: string;
+  seriesName?: string;
+  marker?: string;
+  value?: unknown;
+}
+
+// Category in full (an axis label may be cut), then each side's share.
+const shareTooltip = (params: unknown, fmt: (percent: number) => string): string => {
+  const list = (Array.isArray(params) ? params : [params]) as TooltipParam[];
+  const lines = list
+    .filter((item) => typeof item?.value === "number")
+    .map(
+      (item) =>
+        `${item.marker ?? ""} ${escapeHtml(item.seriesName ?? "")}: <b>${fmt(item.value as number)}</b>`,
+    );
+  return [escapeHtml(list[0]?.name ?? ""), ...lines].join("<br/>");
+};
 
 // The converter merges these over its own options; only the value axis of a vertical chart is a plain object.
 const customChartOptions = (options: SchemaOptions) => {
@@ -78,6 +101,23 @@ const customChartOptions = (options: SchemaOptions) => {
   if (options.hideTooltip) custom.tooltip = { show: false };
   if (options.valueTicks) custom.yAxis = { splitNumber: options.valueTicks, minInterval: 1 };
   if (options.grid) custom.grid = options.grid;
+  const fmt = options.formatShare;
+  if (fmt) {
+    const label = (value: unknown) => (typeof value === "number" ? fmt(value) : String(value));
+    custom.tooltip = {
+      ...custom.tooltip,
+      formatter: (params: unknown) => shareTooltip(params, fmt),
+      axisPointer: {
+        type: "shadow",
+        label: { show: true, formatter: (p: { value?: unknown }) => label(p?.value) },
+      },
+    };
+    // The converter's value axis is a plain object (x after h-bar swaps axes); its label is replaced whole.
+    custom[options.type === "h-bar" ? "xAxis" : "yAxis"] = {
+      ...custom[options.type === "h-bar" ? "xAxis" : "yAxis"],
+      axisLabel: { color: chartTextColor(), fontSize: 12, hideOverlap: true, formatter: label },
+    };
+  }
   return Object.keys(custom).length > 0 ? { custom_chart_options: custom } : {};
 };
 

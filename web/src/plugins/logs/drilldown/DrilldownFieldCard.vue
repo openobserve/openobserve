@@ -135,7 +135,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="logs-drilldown-card-placeholder"
         />
         <OEmptyState
-          v-else-if="row.bins.length === 0"
+          v-else-if="row.bins.length === 0 || binsEmpty"
           size="inline"
           icon="bar-chart"
           :title="t('panel.noData')"
@@ -145,7 +145,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
         <template v-else>
           <div class="min-h-0 flex-1 cursor-pointer" data-test="logs-drilldown-card-plot">
+            <PanelChartPlaceholder v-if="!seen" />
             <PanelSchemaRenderer
+              v-else
               :panel-schema="panelSchema"
               :selected-time-obj="NO_TIME"
               :variables-data="NO_VARIABLES"
@@ -195,7 +197,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="logs-drilldown-card-no-data"
       />
       <div v-else class="min-h-0 flex-1 cursor-pointer" data-test="logs-drilldown-card-plot">
+        <PanelChartPlaceholder v-if="!seen" />
         <PanelSchemaRenderer
+          v-else
           :panel-schema="panelSchema"
           :selected-time-obj="NO_TIME"
           :variables-data="NO_VARIABLES"
@@ -279,7 +283,14 @@ import type {
   DrillDownRow,
   DrillDownValue,
 } from "./types";
-import { errorMessage, formatValue, formatPercent, pairLabel, shareLabel } from "./drilldownFormat";
+import {
+  errorMessage,
+  formatPercent,
+  formatShare,
+  formatValue,
+  pairLabel,
+  shareLabel,
+} from "./drilldownFormat";
 import { PATTERNS_FIELD } from "./drilldownScoring";
 import { sidesInjectedData, sidesPanelSchema, type SideRow } from "./drilldownPanelSchema";
 
@@ -288,6 +299,8 @@ const props = defineProps<{
   comparing: boolean;
   /** Being scored again, e.g. after a chart-kind toggle. */
   rescoring?: boolean;
+  /** Display names for raw values (e.g. OTel span kind numbers); filters keep the raw value. */
+  valueLabels?: Record<string, string>;
   /** Overrides the "Show logs" action label (Traces shows spans). */
   showLogsLabel?: I18nText;
   /** This field's own query failed; other panels are unaffected. */
@@ -300,6 +313,8 @@ const emit = defineEmits<{
   "load-bins": [field: string];
   dismiss: [field: string];
   retry: [field: string];
+  /** The panel entered or left the viewport, so the page can prioritise its queries. */
+  visible: [field: string, visible: boolean];
 }>();
 
 const { t } = useI18nTyped();
@@ -338,6 +353,15 @@ const menuReady = computed(
     !(props.row.kind === "numeric" && props.row.bins.length === 0 && !binsRequested.value),
 );
 
+// Bins that hold no rows on either side draw an empty plot, which reads as broken rather than empty.
+const binsEmpty = computed(() =>
+  props.row.bins.every(
+    (bin) =>
+      (bin.selectionFieldShare ?? bin.selectionShare) === 0 &&
+      (bin.baselineFieldShare ?? bin.baselineShare) === 0,
+  ),
+);
+
 const busy = computed(() => props.row.binsLoading || props.rescoring === true);
 
 const isPatterns = computed(() => props.row.field === PATTERNS_FIELD);
@@ -350,7 +374,8 @@ const visibleValues = computed(() => props.row.values);
 
 const valueText = (value: DrillDownValue): I18nText => {
   if (value.raw === null) return t("drillDown.noValue");
-  return value.raw === "" ? t("drillDown.emptyValue") : raw(value.value);
+  if (value.raw === "") return t("drillDown.emptyValue");
+  return raw(props.valueLabels?.[value.raw] ?? value.value);
 };
 
 const valueShare = (value: DrillDownValue): I18nText => {
@@ -360,24 +385,37 @@ const valueShare = (value: DrillDownValue): I18nText => {
     : selection;
 };
 
-const binText = (bin: DrillDownBin): I18nText => {
-  if (bin.openStart) return t("drillDown.lessThan", { value: formatValue(bin.to, props.row.unit) });
-  if (bin.openEnd) return t("drillDown.atLeast", { value: formatValue(bin.from, props.row.unit) });
-  return t("drillDown.binRange", {
-    from: formatValue(bin.from, props.row.unit),
-    to: formatValue(bin.to, props.row.unit),
-  });
+// A first bin starting at a non-negative minimum is not "below" anything, so it reads as a range too.
+const opensBelow = (bin: DrillDownBin): boolean =>
+  bin.openStart === true && !(Number.isFinite(bin.from) && bin.from >= 0);
+
+// "2 B – 3 B" reads as "2 – 3 B": a unit both ends share is written once.
+const UNIT_SUFFIX = /^(-?[\d.,]+)(\s?)([^\d\s.,-]+)$/;
+
+const rangeText = (from: string, to: string): I18nText => {
+  const a = UNIT_SUFFIX.exec(from);
+  const b = UNIT_SUFFIX.exec(to);
+  if (a && b && a[3] === b[3]) {
+    return t("drillDown.binRange", { from: a[1], to: `${b[1]}${b[2]}${b[3]}` });
+  }
+  return t("drillDown.binRange", { from, to });
 };
 
-// Each bar is labelled by its lower edge, short enough for the axis to show about five ticks.
-const binTick = (bin: DrillDownBin): I18nText =>
-  bin.openStart
-    ? t("drillDown.lessThan", { value: formatValue(bin.to, props.row.unit) })
-    : raw(formatValue(bin.from, props.row.unit));
+// One label for axis, tooltip and menu: a closed bin spans its lowest to largest value held.
+const binText = (bin: DrillDownBin): I18nText => {
+  const from = formatValue(bin.from, props.row.unit);
+  if (opensBelow(bin))
+    return t("drillDown.lessThan", { value: formatValue(bin.to, props.row.unit) });
+  if (bin.openEnd) return t("drillDown.atLeast", { value: from });
+  const top = bin.last ?? bin.to;
+  const to = formatValue(top, props.row.unit);
+  return bin.last === bin.from || from === to ? raw(from) : rangeText(from, to);
+};
 
 const binShare = (bin: DrillDownBin): I18nText => {
-  const selection = shareLabel(t, bin.selectionShare);
-  return props.comparing ? pairLabel(t, selection, shareLabel(t, bin.baselineShare)) : selection;
+  const selection = shareLabel(t, bin.selectionFieldShare ?? bin.selectionShare);
+  const baseline = shareLabel(t, bin.baselineFieldShare ?? bin.baselineShare);
+  return props.comparing ? pairLabel(t, selection, baseline) : selection;
 };
 
 const infoLines = computed<I18nText[]>(() => {
@@ -582,14 +620,19 @@ const NO_VARIABLES = {};
 // Shares only, so no query window applies; the converter still wants one.
 const NO_RANGE = { start: 0, end: 0 };
 
-// The converter keys bars by their label, so a repeated edge label falls back to the full range.
 const numericRows = (bins: DrillDownBin[]): SideRow[] => {
   const seen = new Set<string>();
   return bins.map((bin) => {
-    const tick = binTick(bin);
-    const label = seen.has(tick) ? binText(bin) : tick;
+    const text = binText(bin);
+    // The converter keys bars by their label, so a repeat gets the exact edges.
+    const label = seen.has(text) ? raw(`${bin.from} – ${bin.to}`) : text;
     seen.add(label);
-    return { label, baseline: bin.baselineShare, selection: bin.selectionShare };
+    // Shares of rows that have the field, so a sparse field still draws a readable distribution.
+    return {
+      label,
+      baseline: bin.baselineFieldShare ?? bin.baselineShare,
+      selection: bin.selectionFieldShare ?? bin.selectionShare,
+    };
   });
 };
 
@@ -610,6 +653,7 @@ const panelSchema = computed(() => {
     type: props.row.kind === "numeric" ? "bar" : "h-bar",
     comparing: props.comparing,
     showLegend: props.comparing && props.row.kind !== "numeric",
+    formatShare,
     barWidth: props.row.kind === "numeric" ? undefined : HBAR_WIDTH,
     hideTooltip: pointMenuOpen.value,
     sides: {
@@ -623,8 +667,11 @@ const panelSchema = computed(() => {
 
 const injectedData = computed(() => sidesInjectedData(sideRows.value, NO_RANGE));
 
-let observer: IntersectionObserver | null = null;
 const binsRequested = ref(false);
+/** Has entered the viewport once; the chart mounts then and stays mounted. */
+const seen = ref(false);
+const inView = ref(false);
+let observer: IntersectionObserver | null = null;
 
 const requestBins = () => {
   if (props.row.kind !== "numeric" || props.row.bins.length > 0 || props.row.binsLoading) return;
@@ -632,37 +679,38 @@ const requestBins = () => {
   emit("load-bins", props.row.field);
 };
 
-const stopObserving = () => {
-  observer?.disconnect();
-  observer = null;
+const setInView = (visible: boolean) => {
+  if (visible) seen.value = true;
+  if (visible !== inView.value) emit("visible", props.row.field, visible);
+  inView.value = visible;
+  if (visible) requestBins();
 };
 
-// Bins cost two queries per field, so they load only once the card scrolls into view.
-const observe = () => {
-  stopObserving();
-  if (props.row.kind !== "numeric" || props.row.bins.length > 0) return;
+// Charts and bins cost renders and queries, so a panel draws only once it nears the viewport.
+onMounted(() => {
   if (typeof IntersectionObserver === "undefined" || !rootRef.value) {
-    requestBins();
+    setInView(true);
     return;
   }
-  observer = new IntersectionObserver((items) => {
-    if (items.some((item) => item.isIntersecting)) {
-      stopObserving();
-      requestBins();
-    }
-  });
+  observer = new IntersectionObserver(
+    (items) => setInView(items.some((item) => item.isIntersecting)),
+    // eslint-disable-next-line local/no-hardcoded-px -- IntersectionObserver rootMargin parses px/% only
+    { rootMargin: "200px 0px" },
+  );
   observer.observe(rootRef.value);
-};
+});
 
-onMounted(observe);
-onBeforeUnmount(stopObserving);
+onBeforeUnmount(() => {
+  observer?.disconnect();
+  if (inView.value) emit("visible", props.row.field, false);
+});
 
 // A re-run hands over a fresh row whose bins must load again.
 watch(
   () => props.row,
   () => {
     binsRequested.value = false;
-    observe();
+    if (inView.value) requestBins();
   },
 );
 </script>

@@ -6673,7 +6673,6 @@
     }
   },
   "volumeInsights": {
-    "analyzeTooltipTraces": "Analizza le dimensioni delle tracce per tasso, latenza e pattern di errori.",
     "searchInspectionsLabel": "Ispeziona i dettagli di esecuzione del job di ricerca",
     "inspectBtnLabel": "Ispeziona"
   },
@@ -17685,7 +17684,6 @@
     },
     "sqlMode": {
       "actionUnavailable": "Non ancora disponibile in modalità SQL",
-      "drillDownDisabled": "Il drill down non è disponibile in modalità SQL",
       "putConditionInWhere": "In modalità SQL, inserisci la condizione nella clausola WHERE",
       "oneStatement": "È possibile eseguire una sola istruzione. Rimuovi il testo dopo il punto e virgola.",
       "rowsCount": "{count} riga | {count} righe",
@@ -17816,7 +17814,6 @@
         "clear": "Cancella selezione"
       }
     },
-    "drillDownBackTarget": "risultati",
     "drillDownShowSpans": "Mostra span",
     "metrics": {
       "perSecond": {
@@ -18163,7 +18160,6 @@
       }
     },
     "spansTab": "Span",
-    "drillDown": "Approfondisci",
     "backToResults": "Torna ai risultati",
     "redMetrics": "Metriche RED",
     "tracesTab": "Tracce",
@@ -38051,6 +38047,8 @@
     "compareErrorsRuleInfo": "Righe con errori ({rule}) rispetto a tutte le altre righe",
     "compareFilter": "Filtro vs il resto",
     "compareFilterInfo": "Righe che corrispondono alla query rispetto a tutte le altre righe",
+    "compareNone": "Nessun confronto",
+    "compareNoneInfo": "I valori di ogni campo su tutte le righe",
     "compareRecent": "Recente vs precedente",
     "compareRecentInfo": "Seconda metà dell'intervallo rispetto alla prima metà",
     "compareSlow": "{field} > p90",
@@ -38071,6 +38069,7 @@
     "histogram": "Eventi nel tempo",
     "includeAll": "Includi tutti",
     "lessThan": "< {value}",
+    "loadMore": "Carica altro",
     "median": "Mediana {value}",
     "noBaselineRows": "Niente da confrontare: ogni riga corrisponde alla selezione",
     "noErrors": "Nessun errore in questo intervallo",
@@ -38078,6 +38077,7 @@
     "noSelectionRows": "Nessuna riga nella selezione",
     "noSlow": "Nessuna riga lenta in questo intervallo",
     "noValue": "(nessun valore)",
+    "otherValues": "Altri valori",
     "pair": "{selection} · {baseline}",
     "patterns": "Pattern dei log",
     "presetErrors": "Errori",
@@ -38099,8 +38099,7 @@
     "showAsValues": "Mostra come valori",
     "showLogs": "Mostra log",
     "showMore": "Mostra altro",
-    "together": "Visti insieme",
-    "togetherInfo": "Questi valori compaiono insieme nel {selection} delle righe selezionate e nel {baseline} delle righe di riferimento",
+    "togetherTitle": "Nel {selection} delle righe selezionate · {baseline} del riferimento",
     "under": "<{value}"
   },
   "drillDownPage": {

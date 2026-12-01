@@ -802,6 +802,7 @@ describe("SearchResult", () => {
         "update:scope",
         "update:groupBy",
         "drill-down-analyzing",
+        "drill-down-active",
         "metrics:show-spans",
         "metrics:group-by",
         "request:stream-change",

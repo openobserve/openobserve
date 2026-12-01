@@ -84,8 +84,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @service-graph-refresh="serviceGraphRef?.refresh()"
               @services-catalog-refresh="servicesCatalogRef?.refresh()"
               @filter-builder-growth="filterBuilderGrowth = $event"
-              @drill-down="searchResultRef?.openDrillDown()"
+              @drill-down="onDrillDownTab"
               :drill-down-analyzing="drillDownAnalyzing"
+              :drill-down-active="drillDownActive"
               @cancel-drill-down="searchResultRef?.cancelDrillDown()"
               :assistant-set="assistantSet"
               @assistant-set-cleared="onAssistantSetCleared"
@@ -129,10 +130,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               id="tracesThirdLevel"
               class="traces-search-result-container relative-position relative h-full"
             >
-              <!-- Drill down teleports into this; it covers the results so their scroll and brush state survive. -->
-              <div id="traces-drill-down-page" class="absolute inset-0 z-20 hidden has-[>*]:flex" />
+              <!-- The Drill down tab teleports into this; it covers the results so their scroll and brush state survive. -->
+              <div
+                id="traces-drill-down-page"
+                class="bg-surface-panel absolute inset-0 z-20 hidden flex-col has-[>*]:flex"
+              />
               <!-- Note: Splitter max-height to be dynamically calculated with JS -->
               <OSplitter
+                :inert="drillDownActive || undefined"
                 v-model="searchObj.config.splitterModel"
                 :limits="isMobile ? [0, 0] : searchObj.config.splitterLimit"
                 separatorClass="w-px"
@@ -347,6 +352,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         @update:scope="onScopeChange"
                         @update:groupBy="onGroupByChange"
                         @drill-down-analyzing="drillDownAnalyzing = $event"
+                        @drill-down-active="drillDownActive = $event"
                         @metrics:show-spans="onDrillDownShowSpans"
                         @metrics:group-by="onDrillDownGroupBy"
                         @request:stream-change="onChildStreamChangeRequest"
@@ -648,9 +654,13 @@ correlationFilters.watchQuery();
 const searchResultRef = ref<any>(null);
 // Drill down's own queries are in flight; the run button offers Cancel for them.
 const drillDownAnalyzing = ref(false);
+// The Drill down tab is shown over the Spans or Traces search it analyses.
+const drillDownActive = ref(false);
 // An unmounted Drill down never reports its analysis ending.
 watch(searchResultRef, (instance) => {
-  if (!instance) drillDownAnalyzing.value = false;
+  if (instance) return;
+  drillDownAnalyzing.value = false;
+  drillDownActive.value = false;
 });
 const searchBarRef = ref(null);
 const serviceGraphRef = ref<any>(null);
@@ -2426,6 +2436,12 @@ const onErrorOnlyToggled = (value: boolean) => {
 
 // Handler for Search Mode toggle (Service Graph / Traces / Spans / Services Catalog); `entrySql` is a history entry's own SQL.
 const onSearchModeChange = (mode: TraceSearchMode, entrySql?: string) => {
+  // Leaving the Drill down tab for the view it sits on shows that view as it was, without a new search.
+  if (drillDownActive.value) {
+    searchResultRef.value?.closeDrillDown?.();
+    drillDownActive.value = false;
+    if (mode === searchObj.meta.searchMode) return;
+  }
   statementInTraces.value = false;
   const { view, waitForRun } = normalizeTracesView(mode, { kind: "move", sql: entrySql });
   if (view === "service-graph" || view === "services-catalog") return;
@@ -2491,6 +2507,19 @@ const onScopeChange = (scope: TracesScope) => {
 };
 
 // Like the scope, a new Group by runs at once; None returns to the span list.
+// From Service Graph or the catalog the Spans search runs first; its dashboard reopens Drill down from the URL.
+const onDrillDownTab = async () => {
+  const mode = searchObj.meta.searchMode;
+  if (mode === "spans" || mode === "traces") {
+    searchResultRef.value?.openDrillDown();
+    return;
+  }
+  if (canWriteTracesUrl()) {
+    await router.replace({ query: { ...router.currentRoute.value.query, drilldown: "true" } });
+  }
+  onSearchModeChange("spans");
+};
+
 // Show spans lists the compared slice in the Spans view, so it runs even with auto-run off.
 const onDrillDownShowSpans = (text: string) => {
   searchObj.data.editorValue = text;

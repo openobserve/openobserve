@@ -18,6 +18,11 @@ import { useStore } from "vuex";
 import searchService from "@/services/search";
 import patternsService from "@/services/patterns";
 import { b64EncodeUnicode } from "@/utils/formatters";
+import {
+  PRIORITY,
+  createPreviewQueue,
+  isCancelled,
+} from "@/composables/metrics/useMetricsPreviewQueue";
 import { gt } from "@/types/i18n";
 import { timestampToTimezoneDate } from "@/utils/timezone";
 import { readFieldChartOverrides, type FieldChartKind } from "@/utils/fieldChartKind";
@@ -51,6 +56,7 @@ import {
   evaluateTogether,
   fillHistogram,
   parseBins,
+  parseBreakdownHistogram,
   parseHistogram,
   parseHistogramInterval,
   parsePatternsResponse,
@@ -58,6 +64,7 @@ import {
   pickTogetherPairs,
   rankRows,
   toNumber,
+  withFieldShares,
   type SideFieldStats,
 } from "./drilldownScoring";
 import type {
@@ -73,7 +80,16 @@ import type {
 const MAX_CONCURRENT = 4;
 
 type Hit = Record<string, unknown>;
-type Schedule = <T>(task: () => Promise<T>) => Promise<T>;
+interface ScheduleOptions {
+  priority?: number;
+  /** Stable job key, so queued work for one panel can be found and cancelled. */
+  key?: string;
+}
+
+type Schedule = <T>(task: () => Promise<T>, opts?: ScheduleOptions) => Promise<T>;
+
+/** First page of candidates a run scores; the rest load on demand. */
+export const FIRST_PAGE = 2 * BATCH_SIZE;
 
 interface RunContext {
   gen: number;
@@ -97,6 +113,12 @@ interface RunContext {
   rescore: Set<string>;
   /** The previous run's rows, shown until this run scores them again (refresh of the same scope). */
   stale: Map<string, DrillDownRow>;
+  /** Bins jobs per field, so a panel leaving the viewport drops its queued work. */
+  binsJobs: Map<string, { keys: string[]; started: boolean }>;
+  /** Ranked candidates past the first page, in rank order, for loadMore. */
+  backlog: DrillDownCandidate[];
+  /** How many backlog fields this view has loaded, so a refresh loads as many. */
+  loaded: number;
   /** Fields scored on request (scoreFields), outside the ranked candidates. */
   extras: Set<string>;
   /** Side totals come from this run's first batch, even while stale totals are on screen. */
@@ -113,27 +135,8 @@ class StaleRunError extends Error {}
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const createLimiter = (max: number): Schedule => {
-  let active = 0;
-  const queue: (() => void)[] = [];
-  return <T>(task: () => Promise<T>): Promise<T> =>
-    new Promise<T>((resolve, reject) => {
-      const start = () => {
-        active++;
-        task()
-          .then(resolve, reject)
-          .finally(() => {
-            active--;
-            queue.shift()?.();
-          });
-      };
-      if (active < max) start();
-      else queue.push(start);
-    });
-};
-
 const isAbortError = (err: unknown): boolean => {
-  if (err instanceof StaleRunError) return true;
+  if (err instanceof StaleRunError || isCancelled(err)) return true;
   if (!isRecord(err)) return false;
   return err.name === "CanceledError" || err.name === "AbortError" || err.code === "ERR_CANCELED";
 };
@@ -166,6 +169,7 @@ interface CacheEntry {
   snapshot: Pick<
     DrillDownAnalysisState,
     | "histogram"
+    | "histogramSeries"
     | "histogramInterval"
     | "together"
     | "selectionTotal"
@@ -194,6 +198,8 @@ const viewKey = (c: RunContext): string =>
     c.input.preset,
     c.input.customSelection?.sql ?? null,
     c.input.baselineMode ?? "rest",
+    c.input.histogramBreakdown?.field ?? null,
+    c.input.histogramBreakdown?.limit ?? null,
     c.input.timestampColumn,
   ]);
 
@@ -208,6 +214,8 @@ const scopeKey = (c: RunContext): string =>
     c.input.preset,
     c.input.customSelection?.sql ?? null,
     c.input.baselineMode ?? "rest",
+    c.input.histogramBreakdown?.field ?? null,
+    c.input.histogramBreakdown?.limit ?? null,
     c.input.timestampColumn,
     c.candidateKey,
   ]);
@@ -253,6 +261,11 @@ const emptyState = (): DrillDownAnalysisState => ({
 export function useDrilldownAnalysis(): DrillDownAnalysis {
   const store = useStore<SearchStoreState>();
   const state: Ref<DrillDownAnalysisState> = ref(emptyState());
+  // One capped, priority-ordered queue for every request this view sends.
+  const queue = createPreviewQueue(MAX_CONCURRENT);
+  let jobSeq = 0;
+  // Null until the UI reports which panels are on screen; then bins of off-screen panels wait.
+  let visible: Set<string> | null = null;
   let generation = 0;
   let controller: AbortController | null = null;
   let ctx: RunContext | null = null;
@@ -340,12 +353,25 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
   const query = async (c: RunContext, sql: string): Promise<Hit[]> => hitsOf(await search(c, sql));
 
   // A side known to hold no rows answers itself, so no query is built against nothing.
-  const runSides = (c: RunContext, build: (side: DrillDownSideKey) => string) =>
+  const runSides = (
+    c: RunContext,
+    build: (side: DrillDownSideKey) => string,
+    job: { priority?: number; tag?: string; onStart?: () => void } = {},
+  ) =>
     Promise.all(
       c.sideKeys.map((side) =>
         sideTotal(c, side) === 0
           ? Promise.resolve<Hit[]>([])
-          : c.schedule(() => query(c, build(side))),
+          : c.schedule(
+              () => {
+                job.onStart?.();
+                return query(c, build(side));
+              },
+              {
+                priority: job.priority,
+                key: job.tag === undefined ? undefined : `${c.gen}:${job.tag}:${side}`,
+              },
+            ),
       ),
     );
 
@@ -361,12 +387,32 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
 
   const runHistogram = async (c: RunContext) => {
     try {
+      const breakdown = c.input.histogramBreakdown?.field ? c.input.histogramBreakdown : null;
       const data = await c.schedule(() =>
-        search(c, buildHistogramSql(c.input.streamName, c.input.timestampColumn, c.sides)),
+        search(
+          c,
+          buildHistogramSql(
+            c.input.streamName,
+            c.input.timestampColumn,
+            c.sides,
+            breakdown?.field ?? null,
+          ),
+        ),
       );
       const interval = parseHistogramInterval(data);
       state.value.histogramInterval = interval;
-      state.value.histogram = fillHistogram(parseHistogram(hitsOf(data)), c.input.range, interval);
+      if (breakdown) {
+        const parsed = parseBreakdownHistogram(hitsOf(data), breakdown.limit);
+        state.value.histogramSeries = parsed.series;
+        state.value.histogram = fillHistogram(parsed.buckets, c.input.range, interval);
+      } else {
+        state.value.histogramSeries = undefined;
+        state.value.histogram = fillHistogram(
+          parseHistogram(hitsOf(data)),
+          c.input.range,
+          interval,
+        );
+      }
     } catch (err) {
       fail(c, err);
     } finally {
@@ -374,9 +420,15 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     }
   };
 
-  const scoreInto = async (c: RunContext, batch: DrillDownCandidate[]): Promise<DrillDownRow[]> => {
-    const results = await runSides(c, (side) =>
-      buildBatchSql(c.input.streamName, batch, c.sides, side),
+  const scoreInto = async (
+    c: RunContext,
+    batch: DrillDownCandidate[],
+    priority: number = PRIORITY.VISIBLE,
+  ): Promise<DrillDownRow[]> => {
+    const results = await runSides(
+      c,
+      (side) => buildBatchSql(c.input.streamName, batch, c.sides, side),
+      { priority },
     );
     const sel = parseSideBatch(results[0]?.[0], batch);
     const base = c.comparing ? parseSideBatch(results[1]?.[0], batch) : null;
@@ -407,9 +459,13 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
   };
 
   /** Resolves with the batch's error, if any, so a run can tell when nothing scored. */
-  const scoreBatch = async (c: RunContext, batch: DrillDownCandidate[]): Promise<unknown> => {
+  const scoreBatch = async (
+    c: RunContext,
+    batch: DrillDownCandidate[],
+    priority: number = PRIORITY.VISIBLE,
+  ): Promise<unknown> => {
     try {
-      await scoreInto(c, batch);
+      await scoreInto(c, batch, priority);
       return null;
     } catch (err) {
       failFields(
@@ -433,8 +489,10 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     );
     if (pairs.length < 2 || anySideEmpty(c)) return;
     try {
-      const results = await runSides(c, (side) =>
-        buildTogetherSql(c.input.streamName, pairs, c.sides, side),
+      const results = await runSides(
+        c,
+        (side) => buildTogetherSql(c.input.streamName, pairs, c.sides, side),
+        { priority: PRIORITY.BACKGROUND },
       );
       state.value.together = evaluateTogether(
         pairs,
@@ -468,7 +526,9 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     if (anySideEmpty(c) || c.input.streamType === "traces") return;
     try {
       const [sel, base] = await Promise.all(
-        c.sideKeys.map((side) => c.schedule(() => fetchPatterns(c, side))),
+        c.sideKeys.map((side) =>
+          c.schedule(() => fetchPatterns(c, side), { priority: PRIORITY.BACKGROUND }),
+        ),
       );
       if (isStale(c) || !sel || !base) return;
       const row = buildPatternsRow(sel, base);
@@ -581,7 +641,10 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     const again = [...c.rescore];
     c.rescore.clear();
     const extra = Promise.all([scoreExtra(c, deferred), ...again.map((f) => rescoreNow(c, f))]);
-    if (!c.comparing) return extra;
+    if (!c.comparing) {
+      await extra;
+      return;
+    }
     const prev = lastFinished !== null && lastFinished.scope === scopeKey(c) ? lastFinished : null;
     if (prev?.patterns) {
       c.rows.set(PATTERNS_FIELD, prev.patterns);
@@ -736,29 +799,60 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     void scoreExtra(c, fields);
   };
 
+  const remaining = (c: RunContext) =>
+    c.backlog.filter((f) => !c.rows.has(f.name) && !c.candidates.has(f.name)).length;
+
+  /** Moves the next unscored backlog fields into the candidates and returns them. */
+  const takeBacklog = (c: RunContext, count: number): DrillDownCandidate[] => {
+    const out: DrillDownCandidate[] = [];
+    while (out.length < count && c.backlog.length > 0) {
+      const f = c.backlog.shift();
+      if (!f || c.rows.has(f.name) || c.candidates.has(f.name)) continue;
+      c.candidates.set(f.name, f);
+      out.push(f);
+    }
+    c.loaded += out.length;
+    return out;
+  };
+
   const newContext = (input: DrillDownAnalysisInput, base?: RunContext): RunContext => {
     controller?.abort();
+    // Queued work belongs to the view being left; nothing of it may still be sent.
+    queue.cancelAll();
     controller = new AbortController();
     const sides = base ? base.sides : buildSides(input);
     const comparing = sides.mode !== "none";
     const candidates = base
       ? base.candidates
       : new Map(
-          selectCandidateFields(
-            input.fields,
-            input.samples,
-            input.pinned,
-            candidateOptions(input),
-          ).map((c) => [c.name, c]),
+          selectCandidateFields(input.fields, input.samples, input.pinned, {
+            ...candidateOptions(input),
+            limit: FIRST_PAGE,
+          }).map((c) => [c.name, c]),
         );
+    const backlog = base
+      ? base.backlog
+      : selectCandidateFields(input.fields, input.samples, input.pinned, {
+          ...candidateOptions(input),
+          limit: Infinity,
+        }).filter((f) => !candidates.has(f.name));
     return {
       gen: ++generation,
       input,
       sides,
+      backlog,
+      loaded: base ? base.loaded : 0,
       comparing,
       sideKeys: comparing ? ["selection", "baseline"] : ["selection"],
       signal: controller.signal,
-      schedule: createLimiter(MAX_CONCURRENT),
+      schedule: <T>(task: () => Promise<T>, opts: ScheduleOptions = {}) =>
+        queue.run<T>(
+          opts.key ?? `${generation}:${++jobSeq}`,
+          opts.priority ?? PRIORITY.VISIBLE,
+          () => task(),
+          { owner: "drilldown", cache: false },
+        ),
+      binsJobs: new Map(),
       candidates,
       rows: base ? base.rows : new Map(),
       distinct: base ? base.distinct : new Map(),
@@ -793,6 +887,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
       pendingFields: 0,
     };
     state.value.rule = ruleState(c.input, c.sides, entry.snapshot.slowThreshold).rule;
+    state.value.remainingFields = remaining(c);
     state.value.selectionEmpty = entry.snapshot.selectionTotal === 0;
     state.value.baselineEmpty = entry.snapshot.comparing && entry.snapshot.baselineTotal === 0;
     publishRows(c);
@@ -809,6 +904,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     const key = cacheKey(c);
     // A refresh of the same scope keeps the last answer visible while the new one streams in.
     const refresh = prevCtx !== null && viewKey(prevCtx) === viewKey(c);
+    if (refresh && prevCtx) takeBacklog(c, prevCtx.loaded);
     const slowField = detectSlowField(input.fields);
     const rules = ruleState(input, c.sides, null);
     state.value = {
@@ -816,10 +912,13 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
       // A pending slow threshold still ends in a comparison, so the UI should not flash browse mode.
       comparing: c.comparing || needsSlowThreshold(input),
       histogram: refresh ? prevState.histogram : [],
+      histogramSeries: refresh ? prevState.histogramSeries : undefined,
       histogramInterval: refresh ? prevState.histogramInterval : null,
       histogramLoading: true,
       rows: refresh ? prevState.rows : [],
       pendingFields: c.candidates.size,
+      remainingFields: remaining(c),
+      preRank: [...c.candidates.keys(), ...c.backlog.map((f) => f.name)],
       together: refresh ? prevState.together : null,
       selectionTotal: refresh ? prevState.selectionTotal : null,
       baselineTotal: c.sides.baselineOutOfRange ? 0 : refresh ? prevState.baselineTotal : null,
@@ -855,6 +954,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
         at: Date.now(),
         snapshot: {
           histogram: state.value.histogram,
+          histogramSeries: state.value.histogramSeries,
           histogramInterval: state.value.histogramInterval,
           together: state.value.together,
           selectionTotal: state.value.selectionTotal,
@@ -900,6 +1000,12 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     state.value.rows = state.value.rows.map((r) => (r.field === field ? next : r));
   };
 
+  // Byte counts are whole even when the schema stores them as floats.
+  const wholeValues = (c: RunContext, field: string): boolean => {
+    const cand = c.candidates.get(field);
+    return cand?.integerType === true || cand?.unit === "bytes";
+  };
+
   const loadBins = (field: string) => {
     const c = ctx;
     if (!c) return;
@@ -910,7 +1016,10 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     const sides = stats
       ? [stats.selection, ...(stats.baseline ? [stats.baseline] : [])].filter((s) => s.n > 0)
       : [];
-    const spec = computeBinSpec(sides.map((s) => ({ min: s.min, max: s.max, p99: s.p99 })));
+    const spec = computeBinSpec(
+      sides.map((s) => ({ min: s.min, max: s.max, p99: s.p99 })),
+      wholeValues(c, field),
+    );
     if (!stats || !spec) {
       patchRow(c, field, { bins: [], binsLoading: false });
       return;
@@ -928,13 +1037,25 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
           openEnd: true,
         },
       ];
-      patchRow(c, field, { bins, binsLoading: false });
+      patchRow(c, field, {
+        bins: withFieldShares(bins, stats.selection.coverage, stats.baseline?.coverage ?? 0),
+        binsLoading: false,
+      });
       return;
     }
     clearFieldError(field);
     patchRow(c, field, { binsLoading: row.bins.length === 0 });
-    runSides(c, (side) => buildBinsSql(c.input.streamName, field, spec, c.sides, side))
+    const tag = `bins:${field}`;
+    const job = { keys: c.sideKeys.map((side) => `${c.gen}:${tag}:${side}`), started: false };
+    c.binsJobs.set(field, job);
+    const priority = visible === null || visible.has(field) ? PRIORITY.VISIBLE : PRIORITY.PREFETCH;
+    runSides(c, (side) => buildBinsSql(c.input.streamName, field, spec, c.sides, side), {
+      priority,
+      tag,
+      onStart: () => (job.started = true),
+    })
       .then((results) => {
+        if (c.binsJobs.get(field) === job) c.binsJobs.delete(field);
         if (isStale(c)) return;
         const bins = parseBins(
           spec,
@@ -942,12 +1063,22 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
           results[1] ?? [],
           stats.selection.n,
           stats.baseline?.n ?? 0,
-          c.candidates.get(field)?.integerType ?? false,
+          wholeValues(c, field),
         );
-        patchRow(c, field, { bins, binsLoading: false });
+        patchRow(c, field, {
+          bins: withFieldShares(bins, stats.selection.coverage, stats.baseline?.coverage ?? 0),
+          binsLoading: false,
+        });
       })
       .catch((err: unknown) => {
+        if (c.binsJobs.get(field) === job) c.binsJobs.delete(field);
         if (isStale(c)) return;
+        if (isCancelled(err)) {
+          // Dropped before it was sent; the panel asks again when it scrolls back in.
+          c.binsRequested.delete(field);
+          patchRow(c, field, { binsLoading: false });
+          return;
+        }
         // Stays requested: the panel would otherwise ask again on every render and loop on the error.
         patchRow(c, field, { bins: [], binsLoading: false });
         failFields(c, [field], err);
@@ -957,9 +1088,40 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
   if (getCurrentScope()) {
     onScopeDispose(() => {
       generation++;
+      queue.cancelAll();
       controller?.abort();
     });
   }
 
-  return { state, run, cancel, loadBins, scoreFields, rescoreField };
+  /** Panels on screen: their queued bins go first, queued bins of panels that left are dropped. */
+  const setVisibleFields = (fields: string[]) => {
+    visible = new Set(fields);
+    const c = ctx;
+    if (!c) return;
+    for (const [field, job] of c.binsJobs) {
+      if (visible.has(field)) job.keys.forEach((k) => queue.reprioritize(k, PRIORITY.VISIBLE));
+      else if (!job.started) job.keys.forEach((k) => queue.cancel(k, "drilldown"));
+    }
+  };
+
+  const loadMore = (count = BATCH_SIZE * 2) => {
+    const c = ctx;
+    if (!c) return;
+    const next = takeBacklog(c, count);
+    state.value.remainingFields = remaining(c);
+    if (next.length === 0) return;
+    state.value.pendingFields += next.length;
+    chunk(next, BATCH_SIZE).forEach((batch) => void scoreBatch(c, batch, PRIORITY.PREFETCH));
+  };
+
+  return {
+    state,
+    run,
+    cancel,
+    loadBins,
+    scoreFields,
+    rescoreField,
+    loadMore,
+    setVisibleFields,
+  };
 }

@@ -13,7 +13,17 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import type { DrillDownPreset, DrillDownRange } from "@/plugins/logs/drilldown/types";
+import type {
+  DrillDownCustomSelection,
+  DrillDownPreset,
+  DrillDownRange,
+} from "@/plugins/logs/drilldown/types";
+import { b64DecodeUnicode, b64EncodeUnicode } from "@/utils/formatters";
+
+/** A custom selection belongs to the stream its predicate was built for. */
+export interface StoredDrillDownCustom extends DrillDownCustomSelection {
+  stream: string;
+}
 
 /** `drilldown_sel` as `<startUs>-<endUs>`. */
 export function formatDrillDownSelection(range: DrillDownRange): string {
@@ -38,6 +48,32 @@ const isDrillDownPreset = (value: unknown): value is DrillDownPreset =>
 
 export function parseDrillDownPreset(value: unknown): DrillDownPreset | null {
   return isDrillDownPreset(value) ? value : null;
+}
+
+/** `drilldown_custom` as base64 JSON of the predicate, its label and its stream. */
+export function formatDrillDownCustom(custom: StoredDrillDownCustom): string {
+  return (
+    b64EncodeUnicode(
+      JSON.stringify({ sql: custom.sql, label: custom.label, stream: custom.stream }),
+    ) ?? ""
+  );
+}
+
+/** A `drilldown_custom` value, or null unless it decodes to a non-empty predicate, label and stream. */
+export function parseDrillDownCustom(value: unknown): StoredDrillDownCustom | null {
+  if (typeof value !== "string" || value === "") return null;
+  const json = b64DecodeUnicode(value);
+  if (!json) return null;
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const { sql, label, stream } = parsed as Record<string, unknown>;
+    if (typeof sql !== "string" || !sql.trim()) return null;
+    if (typeof label !== "string" || typeof stream !== "string" || !stream) return null;
+    return { sql, label, stream };
+  } catch {
+    return null;
+  }
 }
 
 /** Whether a brushed window still overlaps the page range. */

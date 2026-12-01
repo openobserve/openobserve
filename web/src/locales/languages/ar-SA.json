@@ -6673,7 +6673,6 @@
     }
   },
   "volumeInsights": {
-    "analyzeTooltipTraces": "تحليل أبعاد التتبع لأنماط المعدل والكمون والخطأ",
     "searchInspectionsLabel": "فحص تفاصيل تنفيذ مهمة البحث",
     "inspectBtnLabel": "افحص"
   },
@@ -17685,7 +17684,6 @@
     },
     "sqlMode": {
       "actionUnavailable": "غير متاح في وضع SQL بعد",
-      "drillDownDisabled": "التعمق غير متاح في وضع SQL",
       "putConditionInWhere": "في وضع SQL، ضع الشرط في جملة WHERE الخاصة بك",
       "oneStatement": "يمكن تشغيل عبارة واحدة فقط. أزل النص الذي يلي الفاصلة المنقوطة.",
       "rowsCount": "{count} صف | {count} صفوف",
@@ -17816,7 +17814,6 @@
         "clear": "مسح التحديد"
       }
     },
-    "drillDownBackTarget": "النتائج",
     "drillDownShowSpans": "عرض الامتدادات",
     "metrics": {
       "perSecond": {
@@ -18163,7 +18160,6 @@
       }
     },
     "spansTab": "الامتدادات",
-    "drillDown": "التعمق",
     "backToResults": "العودة إلى النتائج",
     "redMetrics": "مقاييس RED",
     "tracesTab": "التتبعات",
@@ -38051,6 +38047,8 @@
     "compareErrorsRuleInfo": "الصفوف التي بها أخطاء ({rule}) مقابل جميع الصفوف الأخرى",
     "compareFilter": "المرشح مقابل الباقي",
     "compareFilterInfo": "الصفوف المطابقة لاستعلامك مقابل جميع الصفوف الأخرى",
+    "compareNone": "بدون مقارنة",
+    "compareNoneInfo": "قيم كل حقل عبر جميع الصفوف",
     "compareRecent": "الأحدث مقابل الأقدم",
     "compareRecentInfo": "النصف الثاني من النطاق الزمني مقابل النصف الأول",
     "compareSlow": "{field} > p90",
@@ -38071,6 +38069,7 @@
     "histogram": "الأحداث عبر الوقت",
     "includeAll": "تضمين الكل",
     "lessThan": "< {value}",
+    "loadMore": "تحميل المزيد",
     "median": "الوسيط {value}",
     "noBaselineRows": "لا يوجد ما يُقارن — كل الصفوف تطابق التحديد",
     "noErrors": "لا توجد أخطاء في هذا النطاق",
@@ -38078,6 +38077,7 @@
     "noSelectionRows": "لا توجد صفوف في التحديد",
     "noSlow": "لا توجد صفوف بطيئة في هذا النطاق",
     "noValue": "(بلا قيمة)",
+    "otherValues": "قيم أخرى",
     "pair": "{selection} · {baseline}",
     "patterns": "أنماط السجلات",
     "presetErrors": "الأخطاء",
@@ -38099,8 +38099,7 @@
     "showAsValues": "عرض كقيم",
     "showLogs": "عرض السجلات",
     "showMore": "عرض المزيد",
-    "together": "تظهر معًا",
-    "togetherInfo": "تظهر هذه القيم معًا في {selection} من الصفوف المحددة و{baseline} من صفوف الأساس",
+    "togetherTitle": "في {selection} من الصفوف المحددة · {baseline} من الأساس",
     "under": "<{value}"
   },
   "drillDownPage": {

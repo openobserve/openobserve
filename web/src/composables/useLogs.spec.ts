@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { formatDrillDownCustom } from "@/utils/logs/drillDownUrl";
 import { describe, expect, it, beforeEach, vi, afterEach } from "vitest";
 import { resolveDefaultColumns } from "./useLogs";
 import { flushPromises, mount } from "@vue/test-utils";
@@ -418,7 +419,7 @@ describe("Use Logs Composable", () => {
       expect(wrapper.vm.searchObj.meta.freeTextScan).toEqual({});
     });
 
-    it("restores the picked Drill down dimensions and clears them when the link has none", async () => {
+    it("restores the Drill down filter set from drilldown_dims and clears it when the link has none", async () => {
       const { restoreUrlQueryParams } = wrapper.vm;
       wrapper.vm.router.currentRoute.value.query = {
         stream: "stream1",
@@ -441,7 +442,7 @@ describe("Use Logs Composable", () => {
       expect(wrapper.vm.searchObj.meta.drillDownDimensions).toBeNull();
     });
 
-    it("restores an emptied Drill down pick list as empty, not as the defaults", async () => {
+    it("restores an old link's empty drilldown_dims as no filters", async () => {
       const { restoreUrlQueryParams } = wrapper.vm;
       wrapper.vm.router.currentRoute.value.query = {
         stream: "stream1",
@@ -484,6 +485,26 @@ describe("Use Logs Composable", () => {
       await restoreUrlQueryParams();
       expect(wrapper.vm.searchObj.meta.drillDownSelection).toBeNull();
       expect(wrapper.vm.searchObj.meta.drillDownPreset).toBeNull();
+    });
+
+    it("restores the Drill down custom selection and drops a malformed one", async () => {
+      const { restoreUrlQueryParams } = wrapper.vm;
+      const custom = { sql: "a = 1", label: "a", stream: "stream1" };
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        drilldown_custom: formatDrillDownCustom(custom),
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.meta.drillDownCustomSelection).toEqual(custom);
+
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        drilldown_custom: "%%%",
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.meta.drillDownCustomSelection).toBeNull();
     });
 
     it("restores a Drill down dimension whose name holds a comma", async () => {

@@ -6673,7 +6673,6 @@
     }
   },
   "volumeInsights": {
-    "analyzeTooltipTraces": "レート、レイテンシ、エラーパターンについてトレースディメンションを分析",
     "searchInspectionsLabel": "検索ジョブの実行詳細を検査する",
     "inspectBtnLabel": "検査"
   },
@@ -17685,7 +17684,6 @@
     },
     "sqlMode": {
       "actionUnavailable": "SQL モードではまだ利用できません",
-      "drillDownDisabled": "SQL モードではドリルダウンを利用できません",
       "putConditionInWhere": "SQL モードでは、条件を WHERE 句に記述してください",
       "oneStatement": "実行できるステートメントは 1 つだけです。セミコロンの後のテキストを削除してください。",
       "rowsCount": "{count} 行 | {count} 行",
@@ -17816,7 +17814,6 @@
         "clear": "選択をクリア"
       }
     },
-    "drillDownBackTarget": "結果",
     "drillDownShowSpans": "スパンを表示",
     "metrics": {
       "perSecond": {
@@ -18163,7 +18160,6 @@
       }
     },
     "spansTab": "スパン",
-    "drillDown": "ドリルダウン",
     "backToResults": "結果に戻る",
     "redMetrics": "RED メトリクス",
     "tracesTab": "トレース",
@@ -38051,6 +38047,8 @@
     "compareErrorsRuleInfo": "エラーの行 ({rule}) と他のすべての行を比較",
     "compareFilter": "フィルターとその他",
     "compareFilterInfo": "クエリに一致する行と他のすべての行を比較",
+    "compareNone": "比較なし",
+    "compareNoneInfo": "すべての行における各フィールドの値",
     "compareRecent": "最近 vs 以前",
     "compareRecentInfo": "時間範囲の後半と前半を比較",
     "compareSlow": "{field} > p90",
@@ -38071,6 +38069,7 @@
     "histogram": "時系列のイベント",
     "includeAll": "すべて含める",
     "lessThan": "< {value}",
+    "loadMore": "さらに読み込む",
     "median": "中央値 {value}",
     "noBaselineRows": "比較対象がありません — すべての行が選択に一致します",
     "noErrors": "この期間にエラーはありません",
@@ -38078,6 +38077,7 @@
     "noSelectionRows": "選択に行がありません",
     "noSlow": "この期間に遅い行はありません",
     "noValue": "(値なし)",
+    "otherValues": "その他の値",
     "pair": "{selection} · {baseline}",
     "patterns": "ログパターン",
     "presetErrors": "エラー",
@@ -38099,8 +38099,7 @@
     "showAsValues": "値として表示",
     "showLogs": "ログを表示",
     "showMore": "さらに表示",
-    "together": "同時に出現",
-    "togetherInfo": "これらの値は選択行の {selection}、ベースライン行の {baseline} で同時に出現します",
+    "togetherTitle": "選択行の {selection} · ベースラインの {baseline}",
     "under": "<{value}"
   },
   "drillDownPage": {

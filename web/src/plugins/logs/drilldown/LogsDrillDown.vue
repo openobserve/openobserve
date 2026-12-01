@@ -33,7 +33,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <DrilldownDimensionList
           v-if="sidebarOpen"
           :items="dimensionItems"
+          :selected-count="pinned.length"
           @toggle="onToggleDimension"
+          @clear="clearFilters"
         >
           <template #top><slot name="sidebar-top" /></template>
         </DrilldownDimensionList>
@@ -193,12 +195,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :loading="state.histogramLoading"
               :range="range"
               :selection="selection"
+              :breakdown-field="histogramBreakdown?.field ?? null"
+              :series="state.histogramSeries"
+              :active-series="activeSeries"
               @update:selection="emit('update:selection', $event)"
+              @legend="onLegend"
             />
 
             <DrilldownTogetherCard
-              v-if="!sideEmpty && state.comparing && state.together"
+              v-if="!sideEmpty && state.comparing && state.together && togetherStrong"
               :together="state.together"
+              :value-labels="fieldValueLabels"
               @action="emit('action', $event)"
             />
           </div>
@@ -286,6 +293,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :row="row"
                   :comparing="state.comparing"
                   :show-logs-label="actionLabels?.showLogs"
+                  :value-labels="fieldValueLabels[row.field]"
                   :rescoring="analyzing || (state.rescoringFields?.includes(row.field) ?? false)"
                   :error="state.fieldErrors?.[row.field] ?? null"
                   @action="emit('action', $event)"
@@ -293,6 +301,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @set-kind="onSetKind"
                   @load-bins="analysis.loadBins($event)"
                   @dismiss="onDismiss"
+                  @visible="onPanelVisible"
                 />
                 <div
                   v-for="shell in loadingShells"
@@ -310,16 +319,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </div>
               </div>
 
-              <OButton
-                v-if="defaultCandidates.length > visibleCount"
-                variant="outline"
-                size="sm"
-                class="self-center"
-                data-test="logs-drilldown-show-more"
-                @click="visibleCount += PAGE_SIZE"
-              >
-                {{ t("drillDown.showMore") }}
-              </OButton>
+              <div v-if="hasMore" ref="moreRef" class="flex justify-center">
+                <OButton
+                  variant="outline"
+                  size="sm"
+                  data-test="logs-drilldown-show-more"
+                  @click="loadMore"
+                >
+                  {{ t("drillDown.loadMore") }}
+                </OButton>
+              </div>
             </template>
 
             <OEmptyState
@@ -338,7 +347,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useStore } from "vuex";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -359,7 +368,8 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import DrilldownFieldCard from "./DrilldownFieldCard.vue";
 import DrilldownDimensionList, { type DrilldownDimensionItem } from "./DrilldownDimensionList.vue";
 import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
-import { PATTERNS_FIELD } from "./drilldownScoring";
+import { HISTOGRAM_OTHER_SERIES, PATTERNS_FIELD } from "./drilldownScoring";
+import { BREAKDOWN_EMPTY_LABEL } from "@/utils/logs/constants";
 import { formatPercent } from "./drilldownFormat";
 import { formatEventCount } from "@/utils/formatters";
 import DrilldownHistogramStrip from "./DrilldownHistogramStrip.vue";
@@ -403,6 +413,10 @@ const props = defineProps<{
   /** What a brush or custom selection is compared against. */
   baselineMode?: DrillDownBaselineMode;
   actionLabels?: { showLogs?: I18nText };
+  /** Display names for raw values per field; filters keep the raw value. */
+  valueLabels?: Record<string, Record<string, string>>;
+  /** The page histogram's breakdown; the strip stacks by it and its legend picks the comparison. */
+  histogramBreakdown?: { field: string } | null;
 }>();
 
 const emit = defineEmits<{
@@ -549,24 +563,96 @@ const isIdLike = (row: DrillDownRow): boolean => {
   return top < NEAR_UNIQUE_SHARE;
 };
 
-// Dismissed fields keep their slot, so unchecking one never promotes another field into view.
-const defaultCandidates = computed(() => orderedRows.value.filter((row) => !isIdLike(row)));
+// Checkboxes are filters: none checked shows every scored field by rank (paged), some checked shows exactly those.
+// OTel stores span kind as a number; readers know the names.
+const SPAN_KIND_NAMES: Record<string, string> = {
+  "0": "UNSPECIFIED",
+  "1": "INTERNAL",
+  "2": "SERVER",
+  "3": "CLIENT",
+  "4": "PRODUCER",
+  "5": "CONSUMER",
+};
 
-const autoShown = computed(
-  () => new Set(defaultCandidates.value.slice(0, visibleCount.value).map((row) => row.field)),
+const fieldValueLabels = computed<Record<string, Record<string, string>>>(() => ({
+  ...(props.streamType === "traces" ? { span_kind: SPAN_KIND_NAMES } : {}),
+  ...props.valueLabels,
+}));
+
+const filterSet = computed(() => new Set(props.pinned));
+const filtering = computed(() => filterSet.value.size > 0);
+
+const defaultCandidates = computed(() => filteredRows.value.filter((row) => !isIdLike(row)));
+
+const visibleRows = computed(() =>
+  filtering.value
+    ? orderedRows.value.filter((row) => filterSet.value.has(row.field))
+    : defaultCandidates.value.slice(0, visibleCount.value),
 );
 
-const isShown = (field: string): boolean =>
-  !dismissed.value.has(field) && (props.pinned.includes(field) || autoShown.value.has(field));
+const hasMore = computed(
+  () =>
+    !filtering.value &&
+    (defaultCandidates.value.length > visibleCount.value || (state.value.remainingFields ?? 0) > 0),
+);
 
-const visibleRows = computed(() => filteredRows.value.filter((row) => isShown(row.field)));
+// One page at a time: shows scored fields first, then asks the engine for more once nothing is pending.
+const loadMore = () => {
+  if (defaultCandidates.value.length > visibleCount.value) {
+    visibleCount.value += PAGE_SIZE;
+    return;
+  }
+  if ((state.value.remainingFields ?? 0) > 0 && state.value.pendingFields === 0) {
+    visibleCount.value += PAGE_SIZE;
+    analysis.loadMore?.();
+  }
+};
+
+const visibleFields = new Set<string>();
+
+let visibleTimer: ReturnType<typeof setTimeout> | undefined;
+const VISIBLE_DEBOUNCE_MS = 100;
+
+// Batched so a scroll reports where the user stopped, not every panel it passed.
+const onPanelVisible = (field: string, visible: boolean) => {
+  if (visible) visibleFields.add(field);
+  else visibleFields.delete(field);
+  clearTimeout(visibleTimer);
+  visibleTimer = setTimeout(
+    () => analysis.setVisibleFields?.([...visibleFields]),
+    VISIBLE_DEBOUNCE_MS,
+  );
+};
+
+const moreRef = ref<HTMLElement | null>(null);
+let moreObserver: IntersectionObserver | null = null;
+
+// Scrolling near the end loads the next page; it re-observes after each page so a still-visible end keeps loading.
+const observeMore = () => {
+  moreObserver?.disconnect();
+  moreObserver = null;
+  const el = moreRef.value;
+  if (!el || typeof IntersectionObserver === "undefined") return;
+  moreObserver = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) loadMore();
+    },
+    // eslint-disable-next-line local/no-hardcoded-px -- IntersectionObserver rootMargin parses px/% only
+    { rootMargin: "200px 0px" },
+  );
+  moreObserver.observe(el);
+};
+
+watch([moreRef, visibleCount, () => state.value.pendingFields], () => nextTick(observeMore));
+
+onBeforeUnmount(() => moreObserver?.disconnect());
 
 // Checked fields still being scored show under their own names; otherwise a few untitled shells.
 const loadingShells = computed<{ key: string; title: I18nText }[]>(() => {
   if (state.value.pendingFields <= 0 || (refreshing.value && heldRows.value.length > 0)) return [];
   const scored = new Set(currentRows.value.map((row) => row.field));
   const named = props.pinned
-    .filter((field) => !scored.has(field) && !dismissed.value.has(field))
+    .filter((field) => !scored.has(field))
     .map((field) => ({ key: `pending-${field}`, title: raw(field) }));
   if (named.length > 0) return named;
   return Array.from({ length: SKELETON_CARDS }, (_, n) => ({
@@ -620,33 +706,38 @@ const dimensionItems = computed<DrilldownDimensionItem[]>(() => {
     return {
       field,
       label: field === PATTERNS_FIELD ? t("drillDown.patterns") : raw(field),
-      checked: isShown(field),
+      checked: filterSet.value.has(field),
       metric,
     };
   });
   const unscored = Number.MAX_SAFE_INTEGER;
   const frozen = new Map(sidebarOrder.value.map((field, index) => [field, index]));
+  // Unscored fields follow the engine's pre-rank, after every scored one.
+  const preRank = new Map((state.value.preRank ?? []).map((field, index) => [field, index]));
+  const live = (field: string) =>
+    rankIndex.value.get(field) ??
+    (preRank.has(field) ? rankOrder.value.length + (preRank.get(field) ?? 0) : unscored);
   const position = (field: string) =>
-    frozen.size > 0 ? (frozen.get(field) ?? unscored) : (rankIndex.value.get(field) ?? unscored);
+    frozen.size > 0 ? (frozen.get(field) ?? unscored) : live(field);
   return items.sort(
     (a, b) => position(a.field) - position(b.field) || a.field.localeCompare(b.field),
   );
 });
 
 const onToggleDimension = (field: string) => {
-  if (isShown(field)) {
-    onDismiss(field);
+  if (filterSet.value.has(field)) {
+    emit(
+      "update:pinned",
+      props.pinned.filter((name) => name !== field),
+    );
     return;
   }
-  const next = new Set(dismissed.value);
-  next.delete(field);
-  dismissed.value = next;
-  // Pinning never re-runs the analysis; an unscored field is scored on its own and appended.
+  // Filtering never re-runs the analysis; an unscored field is scored on its own and appended.
   if (!state.value.rows.some((row) => row.field === field)) analysis.scoreFields?.([field]);
-  if (field !== PATTERNS_FIELD && !props.pinned.includes(field)) {
-    emit("update:pinned", [...props.pinned, field]);
-  }
+  emit("update:pinned", [...props.pinned, field]);
 };
+
+const clearFilters = () => emit("update:pinned", []);
 
 // Without a p90 the slow preset cannot split the rows, so the run falls back to no comparison.
 const slowUnavailable = computed(
@@ -676,6 +767,14 @@ const baselineEmpty = computed(
 const sideEmpty = computed(
   () => selectionEmpty.value || state.value.selectionEmpty === true || baselineEmpty.value,
 );
+
+// A combination shown as a finding must clearly favour the selection; weaker ones read as noise.
+const TOGETHER_MIN_LIFT = 0.2;
+
+const togetherStrong = computed(() => {
+  const together = state.value.together;
+  return !!together && together.selectionShare - together.baselineShare >= TOGETHER_MIN_LIFT;
+});
 
 const sideEmptyTitle = computed(() => {
   if (baselineEmpty.value && !selectionEmpty.value) return t("drillDown.noBaselineRows");
@@ -712,8 +811,10 @@ const showEmpty = computed(
 const WINDOW_OPTION = "window";
 
 const CUSTOM_OPTION = "custom";
+const NONE_OPTION = "none";
 
-type CompareValue = DrillDownPreset | typeof WINDOW_OPTION | typeof CUSTOM_OPTION;
+type CompareValue =
+  DrillDownPreset | typeof WINDOW_OPTION | typeof CUSTOM_OPTION | typeof NONE_OPTION;
 
 interface CompareOption {
   value: CompareValue;
@@ -773,12 +874,16 @@ const compareOptions = computed<CompareOption[]>(() => {
     label: t("drillDown.compareRecent"),
     info: t("drillDown.compareRecentInfo"),
   });
-  return options;
+  return [
+    { value: NONE_OPTION, label: t("drillDown.compareNone"), info: t("drillDown.compareNoneInfo") },
+    ...options,
+  ];
 });
 
-const activeCompare = computed<CompareValue | null>(() => {
+const activeCompare = computed<CompareValue>(() => {
   if (props.customSelection) return CUSTOM_OPTION;
-  return props.selection ? WINDOW_OPTION : props.preset;
+  if (props.selection) return WINDOW_OPTION;
+  return props.preset ?? NONE_OPTION;
 });
 
 // The baseline choice only applies to a brush or custom selection; presets keep their own.
@@ -795,15 +900,60 @@ const onBaselineMode = (mode: DrillDownBaselineMode) => {
   if (mode !== baselineModeValue.value) emit("update:baselineMode", mode);
 };
 
+const sqlString = (value: string) => `'${value.replace(/'/g, "''")}'`;
+const sqlField = (field: string) => `"${field.replace(/"/g, '""')}"`;
+
+const legendLabel = (field: string, key: string): string => {
+  if (key === "") return `${field} = ${BREAKDOWN_EMPTY_LABEL}`;
+  if (key === HISTOGRAM_OTHER_SERIES) return `${field} = ${t("drillDown.otherValues")}`;
+  return `${field} = ${key}`;
+};
+
+// A legend value becomes the Selected side; "(empty)" also covers missing values, "Other" every unlisted one.
+const legendSelection = (field: string, key: string): DrillDownCustomSelection => {
+  const column = sqlField(field);
+  let sql = `${column} = ${sqlString(key)}`;
+  if (key === "") sql = `(${column} IS NULL OR ${column} = '')`;
+  if (key === HISTOGRAM_OTHER_SERIES) {
+    const listed = (state.value.histogramSeries ?? []).filter(
+      (value) => value !== HISTOGRAM_OTHER_SERIES && value !== "",
+    );
+    sql = `${column} NOT IN (${listed.map(sqlString).join(", ")})`;
+  }
+  return { sql, label: legendLabel(field, key) };
+};
+
+const activeSeries = computed<string | null>(() => {
+  const field = props.histogramBreakdown?.field;
+  const custom = props.customSelection;
+  if (!field || !custom) return null;
+  return (
+    (state.value.histogramSeries ?? []).find((key) => legendLabel(field, key) === custom.label) ??
+    null
+  );
+});
+
+const onLegend = (key: string) => {
+  const field = props.histogramBreakdown?.field;
+  if (!field) return;
+  if (activeSeries.value === key) {
+    emit("update:customSelection", null);
+    return;
+  }
+  if (props.selection) emit("update:selection", null);
+  emit("update:customSelection", legendSelection(field, key));
+};
+
 const clearManualSelection = () => {
   if (props.customSelection) emit("update:customSelection", null);
   if (props.selection) emit("update:selection", null);
 };
 
-const compareLabel = computed<I18nText>(
-  () =>
-    compareOptions.value.find((option) => option.value === activeCompare.value)?.label ??
-    t("drillDown.compare"),
+const compareLabel = computed<I18nText>(() =>
+  activeCompare.value === NONE_OPTION
+    ? t("drillDown.compare")
+    : (compareOptions.value.find((option) => option.value === activeCompare.value)?.label ??
+      t("drillDown.compare")),
 );
 
 const timezone = computed<string>(() => store.state.timezone || "UTC");
@@ -838,9 +988,14 @@ const selectionCount = computed(() => rowCount(state.value.selectionTotal));
 const baselineCount = computed(() => rowCount(state.value.baselineTotal));
 
 const isPreset = (value: CompareValue): value is DrillDownPreset =>
-  value !== WINDOW_OPTION && value !== CUSTOM_OPTION;
+  value !== WINDOW_OPTION && value !== CUSTOM_OPTION && value !== NONE_OPTION;
 
 const onPresetChange = (value: CompareValue) => {
+  if (value === NONE_OPTION) {
+    clearManualSelection();
+    if (props.preset !== null) emit("update:preset", null);
+    return;
+  }
   if (!isPreset(value)) return;
   // A brush or custom selection wins over a preset, so picking one drops it to let the preset apply.
   clearManualSelection();
@@ -854,14 +1009,16 @@ const onSetKind = (field: string, kind: FieldChartKind) => {
   analysis.rescoreField?.(field);
 };
 
+// With filters × unchecks the field; without, it hides the panel from the ranked list until the next run.
 const onDismiss = (field: string) => {
-  dismissed.value = new Set([...dismissed.value, field]);
-  if (props.pinned.includes(field)) {
+  if (filtering.value) {
     emit(
       "update:pinned",
       props.pinned.filter((name) => name !== field),
     );
+    return;
   }
+  dismissed.value = new Set([...dismissed.value, field]);
 };
 
 watch(
@@ -886,6 +1043,7 @@ const buildInput = (): DrillDownAnalysisInput => ({
   pinned: props.pinned,
   selection: props.selection,
   customSelection: props.customSelection ?? null,
+  histogramBreakdown: props.histogramBreakdown ?? null,
   baselineMode: baselineModeValue.value,
   preset: props.preset,
   timestampColumn: timestampColumn(),
@@ -921,6 +1079,7 @@ const runNow = () => {
   if (!props.streamName) return;
   started.value = true;
   visibleCount.value = PAGE_SIZE;
+  dismissed.value = new Set();
   cancelled.value = false;
   analysis.run(buildInput());
 };
@@ -954,6 +1113,7 @@ watch(
     props.selection?.start,
     props.selection?.end,
     props.customSelection?.sql,
+    props.histogramBreakdown?.field,
     baselineModeValue.value,
     props.preset,
     props.runKey,
@@ -962,6 +1122,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  clearTimeout(visibleTimer);
   clearTimeout(runTimer);
   analysis.cancel();
   if (analyzing.value) emit("update:analyzing", false);
@@ -978,6 +1139,8 @@ watch(
       sides: state.value.sides,
       rows: state.value.rows,
       together: state.value.together,
+      slowField: state.value.slowPresetField ?? null,
+      slowThreshold: state.value.slowThreshold ?? null,
     });
   },
 );

@@ -215,7 +215,7 @@ describe("TracesMetricsDashboard with the real latency heatmap", () => {
     item("drill-down")!.click();
     await settle();
 
-    // TracesDrillDown is stubbed here; it is the root that holds TracesDrillDownPage.
+    // TracesDrillDown is stubbed here; the page target hosts it outside the dashboard.
     const page = document.body.querySelector('[data-test="traces-drill-down-stub"]');
     expect(page).not.toBeNull();
     expect(page!.closest("#traces-drill-down-page")).not.toBeNull();

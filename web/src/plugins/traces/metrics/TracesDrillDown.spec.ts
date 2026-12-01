@@ -205,19 +205,48 @@ describe("TracesDrillDown", () => {
     });
   });
 
-  it("clears the selection on Esc and only closes once nothing is selected", async () => {
-    mountPage({ selection: { start: T, end: T + 40 * S } });
+  it("clears the box, window included, when the shared chip clears the custom selection", async () => {
+    mountPage({ selection: { start: T, end: T + 40 * S }, duration: { lo: 1, hi: 2 } });
+    await flushPromises();
+    await flushPromises();
+
+    drillDown().vm.$emit("update:customSelection", null);
+
+    expect(wrapper!.emitted("update:state")!.at(-1)![0]).toMatchObject({
+      selection: null,
+      duration: null,
+    });
+  });
+
+  it("keeps the checked fields as the filter set, empty meaning all", async () => {
+    mountPage({ pinned: [] });
+    await flushPromises();
+    await flushPromises();
+
+    expect(drillDown().props("pinned")).toEqual([]);
+    drillDown().vm.$emit("update:pinned", ["service_name", "duration"]);
+    expect(wrapper!.emitted("update:state")!.at(-1)![0]).toMatchObject({
+      pinned: ["service_name", "duration"],
+    });
+  });
+
+  it("clears the selection and its box band on Esc, and Esc with nothing selected does nothing", async () => {
+    mountPage({ selection: { start: T, end: T + 40 * S }, duration: { lo: 1, hi: 2 } });
     await flushPromises();
     await flushPromises();
     const root = wrapper!.find('[data-test="traces-drill-down"]');
 
     await root.trigger("keydown", { key: "Escape" });
-    expect(wrapper!.emitted("update:state")!.at(-1)![0]).toMatchObject({ selection: null });
-    expect(wrapper!.emitted("close")).toBeUndefined();
+    expect(wrapper!.emitted("update:state")).toHaveLength(1);
+    expect(wrapper!.emitted("update:state")![0][0]).toMatchObject({
+      selection: null,
+      duration: null,
+    });
 
     await wrapper!.setProps({ state: emptyTracesDrillDownState() });
     await root.trigger("keydown", { key: "Escape" });
-    expect(wrapper!.emitted("close")).toHaveLength(1);
+    expect(wrapper!.emitted("update:state")).toHaveLength(1);
+    expect(Object.keys(wrapper!.emitted())).not.toContain("close");
   });
 
   it("forwards actions with the fields they were scored on, and the analysis state", async () => {

@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { BREAKDOWN_EMPTY_VALUE } from "@/utils/logs/constants";
+import { compareBreakdownCategories } from "@/utils/logs/breakdownOrder";
 import {
   TOPK_K,
   binEdgeValue,
@@ -240,6 +242,7 @@ export const buildRow = (
     pinned: candidate.pinned,
     numericCapable: candidate.numericType,
   };
+  const labels = candidate.valueLabels;
   if (candidate.unit) row.unit = candidate.unit;
   if (candidate.kind === "numeric") {
     row.selectionMedian = selection.median;
@@ -250,6 +253,11 @@ export const buildRow = (
   const values = buildValues(selection, baseline);
   if (baseline) row.score = categoricalScore(values, selection, baseline);
   row.values = values.sort((a, b) => sortKey(b) - sortKey(a)).slice(0, MAX_VALUES_PER_ROW);
+  if (labels) {
+    row.values = row.values.map((v) =>
+      v.raw !== null && labels[v.raw] !== undefined ? { ...v, label: labels[v.raw] } : v,
+    );
+  }
   return row;
 };
 
@@ -319,18 +327,51 @@ export const parseBins = (
   };
   const sel = counts(selectionRows);
   const base = counts(baselineRows);
-  return sel.map((c, i) => {
+  // lo is the exact minimum, so nothing lies below the first bin and it gets a real lower edge.
+  const bins = sel.map((c, i) => {
     const bin: DrillDownBin = {
       from: edge(binEdgeValue(spec, spec.lo + i * width)),
       to: edge(binEdgeValue(spec, i === last ? spec.hi : spec.lo + (i + 1) * width)),
       selectionShare: selectionTotal > 0 ? c / selectionTotal : 0,
       baselineShare: baselineTotal > 0 ? base[i] / baselineTotal : 0,
     };
-    if (i === 0) bin.openStart = true;
     if (i === last) bin.openEnd = true;
     return bin;
   });
+  if (!integer) return bins;
+  // Rounded log edges can collapse a bin to nothing; its rows belong to the next bin.
+  const merged: DrillDownBin[] = [];
+  let carry: DrillDownBin | null = null;
+  for (const bin of bins) {
+    const next: DrillDownBin = carry
+      ? {
+          ...bin,
+          from: carry.from,
+          selectionShare: bin.selectionShare + carry.selectionShare,
+          baselineShare: bin.baselineShare + carry.baselineShare,
+        }
+      : bin;
+    if (next.to <= next.from && next.openEnd !== true) carry = next;
+    else {
+      merged.push(next);
+      carry = null;
+    }
+  }
+  // Whole values make each closed bin a run of integers, so label it by its last one.
+  return merged.map((b) => (b.openEnd === true ? b : { ...b, last: b.to - 1 }));
 };
+
+/** Adds each bin's share of the rows that have the field; shares of all rows sum to coverage. */
+export const withFieldShares = (
+  bins: DrillDownBin[],
+  selectionCoverage: number,
+  baselineCoverage: number,
+): DrillDownBin[] =>
+  bins.map((b) => ({
+    ...b,
+    selectionFieldShare: selectionCoverage > 0 ? b.selectionShare / selectionCoverage : 0,
+    baselineFieldShare: baselineCoverage > 0 ? b.baselineShare / baselineCoverage : 0,
+  }));
 
 export interface TogetherCandidatePair extends TogetherPair {
   value: string;
@@ -398,6 +439,9 @@ export const parseHistogramTs = (value: unknown): number | null => {
   return Number.isFinite(ms) ? ms * 1000 : null;
 };
 
+/** Folded breakdown values past the limit; never a real field value. */
+export const HISTOGRAM_OTHER_SERIES = "\u0000other";
+
 export const parseHistogram = (rows: Record<string, unknown>[]): DrillDownHistogramBucket[] => {
   const out: DrillDownHistogramBucket[] = [];
   for (const r of rows) {
@@ -407,6 +451,46 @@ export const parseHistogram = (rows: Record<string, unknown>[]): DrillDownHistog
     out.push({ ts, count });
   }
   return out.sort((a, b) => a.ts - b.ts);
+};
+
+/** Rows of `t, k, c` into one bucket per time with per-value counts, plus the values in stack order. */
+export const parseBreakdownHistogram = (
+  rows: Record<string, unknown>[],
+  limit?: number,
+): { buckets: DrillDownHistogramBucket[]; series: string[] } => {
+  const byTs = new Map<number, DrillDownHistogramBucket>();
+  const totals = new Map<string, number>();
+  for (const r of rows) {
+    const ts = parseHistogramTs(r.t);
+    const count = toNumber(r.c);
+    if (ts === null || count === null) continue;
+    // Missing, null and "" are one empty group, as in the Logs histogram.
+    const key = r.k === null || r.k === undefined ? BREAKDOWN_EMPTY_VALUE : String(r.k);
+    const bucket = byTs.get(ts) ?? { ts, count: 0, series: {} };
+    bucket.count += count;
+    bucket.series = { ...bucket.series, [key]: (bucket.series?.[key] ?? 0) + count };
+    byTs.set(ts, bucket);
+    totals.set(key, (totals.get(key) ?? 0) + count);
+  }
+  let series = [...totals.keys()].sort(compareBreakdownCategories);
+  if (limit !== undefined && limit > 0 && series.length > limit) {
+    const kept = new Set(
+      [...totals.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, limit)
+        .map(([k]) => k),
+    );
+    for (const bucket of byTs.values()) {
+      const next: Record<string, number> = {};
+      for (const [k, v] of Object.entries(bucket.series ?? {})) {
+        const target = kept.has(k) ? k : HISTOGRAM_OTHER_SERIES;
+        next[target] = (next[target] ?? 0) + v;
+      }
+      bucket.series = next;
+    }
+    series = [...series.filter((k) => kept.has(k)), HISTOGRAM_OTHER_SERIES];
+  }
+  return { buckets: [...byTs.values()].sort((a, b) => a.ts - b.ts), series };
 };
 
 const MAX_FILLED_BUCKETS = 10000;
@@ -427,14 +511,15 @@ export const fillHistogram = (
   if ((range.end - range.start) / step > MAX_FILLED_BUCKETS) return buckets;
   // Server buckets sit on a fixed grid, so any returned bucket anchors it.
   const anchor = buckets.length > 0 ? buckets[0].ts : 0;
-  const counts = new Map(buckets.map((b) => [b.ts, b.count]));
+  const byTs = new Map(buckets.map((b) => [b.ts, b]));
+  const broken = buckets.some((b) => b.series !== undefined);
   const out: DrillDownHistogramBucket[] = [];
   const first = anchor + Math.floor((range.start - anchor) / step) * step;
   for (let ts = first; ts <= range.end; ts += step) {
-    out.push({ ts, count: counts.get(ts) ?? 0 });
-    counts.delete(ts);
+    out.push(byTs.get(ts) ?? (broken ? { ts, count: 0, series: {} } : { ts, count: 0 }));
+    byTs.delete(ts);
   }
-  for (const [ts, count] of counts) out.push({ ts, count });
+  for (const bucket of byTs.values()) out.push(bucket);
   return out.sort((a, b) => a.ts - b.ts);
 };
 
