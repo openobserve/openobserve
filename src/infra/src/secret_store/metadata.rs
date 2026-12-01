@@ -382,7 +382,6 @@ mod tests {
             "org_secrets::insert_in",
             "org_secrets::update_in",
             "org_secret_consumers::add_in",
-            "org_secret_consumers::remove_in",
             "org_secret_consumers::delete_for_secret_in",
             "secret_aliases::insert_in",
             "secret_aliases::delete_name_in",

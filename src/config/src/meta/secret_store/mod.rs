@@ -343,22 +343,6 @@ pub enum Decision {
     Deny,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LeaseIssuer {
-    Dispatcher,
-    Agent,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LeasePrincipal {
-    pub org_id: String,
-    pub job_id: String,
-    pub attempt: i32,
-    pub issuer: LeaseIssuer,
-    pub upload_key_prefix: String,
-}
-
 /// The enterprise build implements this; `Unavailable` maps to `PermissionsUnavailable`.
 #[async_trait]
 pub trait SecretStoreAuthz: Send + Sync {
@@ -379,63 +363,6 @@ pub trait SecretStoreAuthz: Send + Sync {
         object_type: &str,
         verb: &str,
     ) -> Result<Vec<String>, SecretErrorCode>;
-}
-
-pub trait StoreGate: Send + Sync {
-    fn state(&self) -> Result<GateState, SecretErrorCode>;
-
-    fn require(&self, min: GateState) -> Result<(), SecretErrorCode>;
-}
-
-#[async_trait]
-pub trait ProbeLease: Send + Sync {
-    async fn authenticate(&self, token: &str) -> Result<LeasePrincipal, SecretErrorCode>;
-}
-
-/// The OSS build's stand-in for every store trait.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct DisabledStore;
-
-#[async_trait]
-impl SecretStoreAuthz for DisabledStore {
-    async fn check_strict(
-        &self,
-        _org_id: &str,
-        _user_id: &str,
-        _role: &str,
-        _object: &str,
-        _verb: &str,
-    ) -> Result<Decision, SecretErrorCode> {
-        Err(SecretErrorCode::StoreDisabled)
-    }
-
-    async fn list_objects(
-        &self,
-        _org_id: &str,
-        _user_id: &str,
-        _role: &str,
-        _object_type: &str,
-        _verb: &str,
-    ) -> Result<Vec<String>, SecretErrorCode> {
-        Err(SecretErrorCode::StoreDisabled)
-    }
-}
-
-impl StoreGate for DisabledStore {
-    fn state(&self) -> Result<GateState, SecretErrorCode> {
-        Err(SecretErrorCode::StoreDisabled)
-    }
-
-    fn require(&self, _min: GateState) -> Result<(), SecretErrorCode> {
-        Err(SecretErrorCode::StoreDisabled)
-    }
-}
-
-#[async_trait]
-impl ProbeLease for DisabledStore {
-    async fn authenticate(&self, _token: &str) -> Result<LeasePrincipal, SecretErrorCode> {
-        Err(SecretErrorCode::StoreDisabled)
-    }
 }
 
 /// Owner id for kinds whose natural key is not an immutable id of at most 27 characters.
@@ -649,28 +576,6 @@ mod tests {
     fn gate_states_are_ordered() {
         assert!(GateState::Closed < GateState::Writable);
         assert!(GateState::Writable < GateState::Latched);
-    }
-
-    #[tokio::test]
-    async fn disabled_store_refuses_everything() {
-        let s = DisabledStore;
-        assert_eq!(
-            s.check_strict("o", "u", "admin", "secrets:x", "GET").await,
-            Err(SecretErrorCode::StoreDisabled)
-        );
-        assert_eq!(
-            s.list_objects("o", "u", "admin", "secrets", "GET").await,
-            Err(SecretErrorCode::StoreDisabled)
-        );
-        assert_eq!(s.state(), Err(SecretErrorCode::StoreDisabled));
-        assert_eq!(
-            StoreGate::require(&s, GateState::Writable),
-            Err(SecretErrorCode::StoreDisabled)
-        );
-        assert_eq!(
-            s.authenticate("o2lease_j.x").await,
-            Err(SecretErrorCode::StoreDisabled)
-        );
     }
 
     fn value_leaks(source: &str) -> Vec<String> {
