@@ -755,6 +755,10 @@ const schedulePreview = () => {
 
 watch(() => props.spec, schedulePreview, { deep: true, immediate: true });
 watch([channel, severity, previewKind], schedulePreview);
+// A preview still in flight for the last kind must not land its samples on the new one.
+watch(previewKind, () => {
+  requestSeq++;
+});
 
 onBeforeUnmount(() => {
   if (debounceTimer) clearTimeout(debounceTimer);

@@ -917,6 +917,31 @@ describe("TemplatePreviewPanel", () => {
     expect(w.emitted("variable-samples")?.at(-1)).toEqual([null]);
   });
 
+  it("ignores a preview of the last kind that answers after Preview as changed", async () => {
+    let answer: (v: unknown) => void = () => {};
+    const preview = vi
+      .spyOn(templateService, "preview")
+      .mockResolvedValue(makePreviewResponse({ variable_samples: { a: "1" } }) as any);
+    const w = await mountPanel();
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+
+    preview.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)) as any);
+    (w.vm as any).channel = "email";
+    await vi.advanceTimersByTimeAsync(300);
+    const kindSelect = w
+      .find('[data-test="template-preview-panel-kind-select"]')
+      .findComponent({ name: "OSelect" });
+    preview.mockRejectedValue(new Error("boom"));
+    await kindSelect.vm.$emit("update:modelValue", "synthetics");
+    answer(makePreviewResponse({ variable_samples: { a: "stale" } }));
+    await flushPromises();
+    expect(w.emitted("variable-samples")?.at(-1)).toEqual([null]);
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    expect(w.emitted("variable-samples")?.at(-1)).toEqual([null]);
+  });
+
   it("drops the last kind's samples when Preview as changes, also if the new preview fails", async () => {
     const preview = vi
       .spyOn(templateService, "preview")
