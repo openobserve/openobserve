@@ -170,12 +170,6 @@ const GRIP = "[data-test='assistant-window-grip']";
 const CONTROLS = "button, a, input, textarea, select, [role='button'], [role='menuitem']";
 
 const CHROME = "[data-assistant-chrome]";
-
-const TRAY = "[data-test='assistant-minimised-edge']";
-
-const TRAY_TAB = "[data-test='assistant-minimised-focus']";
-
-const TRAY_PARTS = `${TRAY_TAB}, [data-test='assistant-minimised-panel']`;
 </script>
 
 <script setup lang="ts">
@@ -435,21 +429,13 @@ function onGripKey(event: KeyboardEvent): void {
   place(next);
 }
 
-// A window that would open onto another window, or onto the minimised chats' tab and panel, takes the nearest clear spot.
+// A window keeps its own rect unless that lands on another open window; then it takes the nearest clear spot.
 function findRoom(): void {
   const rtl = direction() === -1;
   const others = [...document.querySelectorAll<HTMLElement>("[data-assistant-window]")].filter(
     (el) => el !== root.value && el.dataset.assistantWindow !== props.win.sid,
   );
-  const tray = document.querySelector<HTMLElement>(TRAY);
-  const trayParts = tray
-    ? [
-        ...tray.querySelectorAll<HTMLElement>(
-          tray.hasAttribute("data-open") ? TRAY_PARTS : TRAY_TAB,
-        ),
-      ]
-    : [];
-  const obstacles = [...others, ...trayParts]
+  const obstacles = others
     .map((el) => el.getBoundingClientRect())
     .filter((r) => r.width > 0 && r.height > 0)
     .map((r) => remRect(r, rtl));

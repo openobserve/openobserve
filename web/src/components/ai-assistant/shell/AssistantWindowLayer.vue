@@ -81,6 +81,7 @@ import { useRoute, useRouter } from "vue-router";
 import { fullThreadLocation, isFullThreadRoute } from "@/composables/assistant/pure";
 import {
   coversFully,
+  geometryOf,
   intersects,
   isRunning,
   openWindowsOf,
@@ -100,6 +101,7 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 
 import AssistantMinimisedEdge from "./AssistantMinimisedEdge.vue";
 import { flyIntoTab, noteRestoreOrigin, tabBox } from "./minimiseMotion";
+import { remRect } from "./windowPlacement";
 import AssistantStatusRegion from "./AssistantStatusRegion.vue";
 import { minimisedPill } from "./threadsBar";
 import ThreadsBar from "./ThreadsBar.vue";
@@ -198,6 +200,11 @@ async function minimise(sid: Sid, reason: MinimiseReason): Promise<void> {
   if (minimising.has(sid)) return;
   minimising.add(sid);
   const el = windowEl(sid);
+  // The rect it is minimised from is the one it comes back to, saved before the flight transforms it; a drop keeps its pre-drag rect.
+  if (el && reason !== "drop") {
+    const rtl = getComputedStyle(document.documentElement).direction === "rtl";
+    store.setWindowGeometry(sid, geometryOf(remRect(el.getBoundingClientRect(), rtl), area.value));
+  }
   const flight = el ? await flyIntoTab(el) : null;
   minimising.delete(sid);
   store.minimiseWindow(sid, reason);
