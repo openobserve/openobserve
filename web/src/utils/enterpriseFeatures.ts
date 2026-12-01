@@ -464,3 +464,13 @@ export function withFeatureGate(
     guard(to, from, next);
   };
 }
+
+/** Cipher keys management is opt-in: the edition allows it and `/config` reports `cipher_keys_enabled`. */
+export function cipherKeysEnabled(
+  zoConfig?: { rbac_enabled?: boolean; cipher_keys_enabled?: boolean } | null,
+): boolean {
+  return (
+    checkFeatureAccess("cipherKeys", buildFeatureGateContext(zoConfig)).allowed &&
+    zoConfig?.cipher_keys_enabled === true
+  );
+}
