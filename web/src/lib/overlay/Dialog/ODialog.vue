@@ -303,9 +303,10 @@ function handleOpenAutoFocus(event: Event) {
     const btnEl = btnRef.value?.$el;
     if (btnEl instanceof HTMLElement) {
       btnEl.focus();
-    } else if (props.bottomSheet) {
-      body?.closest<HTMLElement>("[data-o2-dialog]")?.focus();
+      return;
     }
+    // Focus left on the menu item that opened the dialog makes Escape count as that menu's.
+    body?.closest<HTMLElement>("[data-o2-dialog]")?.focus();
   });
 }
 
