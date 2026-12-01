@@ -142,6 +142,10 @@ pub struct ActionItem {
     pub suggested_owner_email: Option<String>,
     pub suggested_due_at: Option<i64>,
     pub overdue: bool,
+    #[serde(default)]
+    pub recurrence_count: Option<u32>,
+    #[serde(default)]
+    pub recurrences_since_done: Option<u32>,
 }
 
 pub fn default_due(priority: IncidentSeverity, now: i64) -> i64 {

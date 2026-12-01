@@ -36,6 +36,8 @@ const DAY_MICROS: i64 = 24 * 60 * 60 * 1_000_000;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct SimilarIncident {
     pub incident_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<i64>,
     pub title: String,
     pub kind: SimilarIncidentKind,
     pub score: f64,
@@ -65,6 +67,10 @@ pub struct PastFix {
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub option_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_ref: Option<String>,
     pub verified: bool,
     pub at: i64,
 }
@@ -428,6 +434,7 @@ mod tests {
     fn s41_similar_incident_wire_uses_snake_case_and_omits_absent_fields() {
         let value = SimilarIncident {
             incident_id: "incident".into(),
+            number: None,
             title: "Checkout error".into(),
             kind: SimilarIncidentKind::Recurrence,
             score: 0.8,
@@ -441,6 +448,8 @@ mod tests {
                 summary: "Reverted deploy".into(),
                 kind: "rollback".into(),
                 option_key: None,
+                command: None,
+                source_ref: None,
                 verified: true,
                 at: 150,
             }),

@@ -304,6 +304,8 @@ mod tests {
                 source_ref: None,
                 observed_ref: None,
                 watch_refused: None,
+                watch_cap: None,
+                watch_limit: None,
                 actor: "system".into(),
             },
         }

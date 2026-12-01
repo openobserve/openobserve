@@ -348,6 +348,8 @@ async fn assert_race(
         let (a, b) = (a.unwrap(), b.unwrap());
         assert_eq!(live, 50);
         assert_eq!(a.check_ids.len() + b.check_ids.len(), 1);
+        assert_eq!(a.watch_cap.or(b.watch_cap), Some(50));
+        assert_eq!(a.watch_limit.or(b.watch_limit), Some(WatchLimit::Org));
         assert_eq!(
             a.watch_refused.or(b.watch_refused).as_deref(),
             Some("budget")
@@ -991,7 +993,13 @@ async fn mitigation_revive_rolls_back_when_capacity_is_full() {
         )
         .await
         .unwrap_err();
-        assert!(matches!(error, MitigationError::RevivalBudget));
+        assert!(matches!(
+            error,
+            MitigationError::RevivalBudget {
+                watch_cap: 1,
+                watch_limit: WatchLimit::Org
+            }
+        ));
         let stored = alert_incidents::get_with(&db, "acme", &row.id)
             .await
             .unwrap()

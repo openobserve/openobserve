@@ -23,6 +23,8 @@ pub struct MergeRecord {
     pub source_owner_team_id: Option<String>,
     pub source_severity: String,
     pub source_oncall_response_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notified_teams: Vec<String>,
     pub fix: MergeFix,
     pub at: i64,
     pub actor: String,

@@ -28,7 +28,11 @@ use config::meta::alerts::incident_fields::ResolutionDetails;
 #[cfg(feature = "enterprise")]
 use config::meta::alerts::incidents::{AlertNoImpactCount, IncidentWithAlerts};
 use config::meta::{
-    alerts::{incident_fields::CustomerImpact, incidents::ListViewCounts, reviews::ReviewState},
+    alerts::{
+        incident_fields::CustomerImpact,
+        incidents::{Incident, IncidentLink, ListViewCounts},
+        reviews::ReviewState,
+    },
     oncall::response::ResolutionCause,
 };
 #[cfg(feature = "enterprise")]
@@ -277,7 +281,7 @@ pub struct OpenedResponse {
 /// Response for list incidents
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ListIncidentsResponse {
-    pub incidents: Vec<config::meta::alerts::incidents::Incident>,
+    pub incidents: Vec<Incident>,
     /// Counted over every filter except `severity`
     pub counts_by_severity: SeverityCounts,
     /// Incidents every filter keeps, on any page
@@ -286,6 +290,10 @@ pub struct ListIncidentsResponse {
     pub next_cursor: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view_counts: Option<ListViewCounts>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merge_links: Vec<IncidentLink>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merged_sources: Vec<Incident>,
 }
 
 /// Incidents per severity
@@ -413,6 +421,8 @@ pub async fn list_incidents(
             total: 0,
             next_cursor: None,
             view_counts: None,
+            merge_links: Vec::new(),
+            merged_sources: Vec::new(),
         })
     };
     if !rca.history_allowed() {
@@ -463,6 +473,11 @@ pub async fn list_incidents(
     .await
     {
         Ok((incidents, page)) => {
+            let (merge_links, merged_sources) =
+                match list_page_merges(&org_id, &incidents, &page_query).await {
+                    Ok(merges) => merges,
+                    Err(error) => return MetaHttpResponse::internal_error(error),
+                };
             let view_counts = if query.view_counts {
                 match infra::table::alert_incidents::list_view_counts(
                     &org_id,
@@ -486,6 +501,7 @@ pub async fn list_incidents(
             let has_history = view_counts.is_some()
                 || incidents
                     .iter()
+                    .chain(&merged_sources)
                     .any(|incident| security::rca_scope::incident_has_history(&rca, incident));
             if !security::rca_scope::record_history_response(&org_id, &rca, has_history).await {
                 return empty_page();
@@ -496,6 +512,8 @@ pub async fn list_incidents(
                 total: page.total,
                 next_cursor: page.next.map(|cursor| cursor.encode()),
                 view_counts,
+                merge_links,
+                merged_sources,
             })
         }
         Err(e) => MetaHttpResponse::internal_error(e),
@@ -3210,6 +3228,8 @@ pub async fn list_incidents(
         total: 0,
         next_cursor: None,
         view_counts: None,
+        merge_links: Vec::new(),
+        merged_sources: Vec::new(),
     })
 }
 
@@ -3628,6 +3648,7 @@ async fn project_timeline_events(
     use config::meta::alerts::incidents::IncidentEventType;
 
     let has_move_history = project_move_events(org_id, incident_id, viewer, events).await?;
+    let has_watch_budget = project_watch_budgets(events, v2_enabled);
     let is_revision = |event: &config::meta::alerts::incidents::IncidentEvent| {
         matches!(
             event.event_type,
@@ -3636,7 +3657,8 @@ async fn project_timeline_events(
             if raw["type"] == "CauseTheoryChanged")
     };
     if !events.iter().any(is_revision) {
-        return Ok(!has_move_history && seq_complete(events));
+        // Toggling v2 changes the budget projection without advancing the sequence.
+        return Ok(!has_move_history && !has_watch_budget && seq_complete(events));
     }
     events.retain(|event| {
         !is_revision(event)
@@ -3658,6 +3680,32 @@ async fn project_timeline_events(
     }
     // A flag or fence can change the projection without a seq increment.
     Ok(false)
+}
+
+#[cfg(feature = "enterprise")]
+fn project_watch_budgets(
+    events: &mut [config::meta::alerts::incidents::IncidentEvent],
+    v2_enabled: bool,
+) -> bool {
+    use config::meta::alerts::incidents::IncidentEventType;
+
+    let mut has_budget = false;
+    for event in events {
+        if let IncidentEventType::FixApplied {
+            watch_cap,
+            watch_limit,
+            ..
+        } = &mut event.event_type
+            && (watch_cap.is_some() || watch_limit.is_some())
+        {
+            has_budget = true;
+            if !v2_enabled {
+                *watch_cap = None;
+                *watch_limit = None;
+            }
+        }
+    }
+    has_budget
 }
 
 #[cfg(feature = "enterprise")]
@@ -3795,6 +3843,38 @@ async fn list_caller_teams(
         teams.extend(caller_teams.iter().cloned());
     }
     Ok(caller_teams)
+}
+
+#[cfg(feature = "enterprise")]
+async fn list_page_merges(
+    org: &str,
+    incidents: &[Incident],
+    page_query: &infra::table::alert_incidents::ListPageQuery,
+) -> Result<(Vec<IncidentLink>, Vec<Incident>), sea_orm::DbErr> {
+    if incidents.is_empty() || !common::meta::incidents_v2::incidents_v2_enabled() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let db = infra::db::get_orm_client_rw().await;
+    let page_ids: Vec<_> = incidents
+        .iter()
+        .map(|incident| incident.id.as_str())
+        .collect();
+    let sources = openobserve_core::alerts::incidents::list_merged_sources(
+        db,
+        org,
+        &page_ids,
+        page_query.cases,
+        page_query.limit,
+    )
+    .await?;
+    let source_ids: Vec<_> = sources
+        .iter()
+        .map(|incident| incident.id.as_str())
+        .collect();
+    let links =
+        infra::table::incident_links::list_confirmed_merges(db, org, &page_ids, &source_ids)
+            .await?;
+    Ok((links, sources))
 }
 
 fn list_page_query(
@@ -4425,6 +4505,8 @@ mod tests {
             total: 0,
             next_cursor: None,
             view_counts: None,
+            merge_links: Vec::new(),
+            merged_sources: Vec::new(),
         };
         let json = serde_json::to_value(&response).unwrap();
         assert_eq!(
@@ -4433,6 +4515,8 @@ mod tests {
         );
         assert_eq!(json["next_cursor"], serde_json::Value::Null);
         assert!(json.get("view_counts").is_none());
+        assert!(json.get("merge_links").is_none());
+        assert!(json.get("merged_sources").is_none());
     }
 
     #[test]
@@ -4493,6 +4577,8 @@ mod tests {
             total: 1,
             next_cursor: None,
             view_counts: None,
+            merge_links: Vec::new(),
+            merged_sources: Vec::new(),
         };
         assert_eq!(response.incidents.len(), 1);
         assert_eq!(response.total, 1);
