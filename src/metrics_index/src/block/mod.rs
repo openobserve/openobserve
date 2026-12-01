@@ -38,7 +38,7 @@ pub use header::Header;
 pub use reader::{BlockDecoder, decode_additional_labels, decode_block, decode_file, decode_index};
 pub use samples::max_block_len;
 use serde::{Deserialize, Serialize};
-pub use writer::{BlockWriter, SeriesIdentityChanged};
+pub use writer::{BlockWriter, SERIES_IDENTITY_CHANGED};
 
 /// Tail bytes a reader fetches first; a header larger than this costs cold reads one more request.
 pub const HEADER_PROBE_BYTES: u64 = 64 * 1024;

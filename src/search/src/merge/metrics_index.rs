@@ -20,7 +20,7 @@ use arrow::array::RecordBatch;
 use arrow_schema::Schema;
 use config::{get_config, meta::stream::FileMeta};
 use datafusion::error::{DataFusionError, Result};
-use metrics_index::block::{BlockWriter, ParentMetadata, SeriesIdentityChanged};
+use metrics_index::block::{BlockWriter, ParentMetadata, SERIES_IDENTITY_CHANGED};
 use parquet::file::metadata::ParquetMetaData;
 use tokio::task::JoinHandle;
 use vortex::{arrow::ArrowSessionExt, file::OpenOptionsSessionExt, session::VortexSession};
@@ -77,8 +77,8 @@ impl Blocks {
         match written {
             Ok(active) => Ok(Self::Active(active)),
             // data written before a series-hash fix can never be indexed; keep it unindexed
-            Err(error) if error.is::<SeriesIdentityChanged>() => {
-                log::warn!("metrics merge output left without an index: {error}");
+            Err(error) if error.to_string() == SERIES_IDENTITY_CHANGED => {
+                log::error!("metrics merge output left without an index: {error}");
                 Ok(Self::SkippedUnsupported)
             }
             Err(error) => Err(DataFusionError::External(error.into())),
