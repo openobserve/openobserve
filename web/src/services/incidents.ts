@@ -53,6 +53,7 @@ import {
   clearAllIdentityConfigCache,
 } from "@/utils/identityConfig";
 import { correlationDisplayProps, type ServiceDisplayFields } from "@/types/serviceRef";
+import { actionItemSearchTerm } from "@/utils/incidents/actionItemSearch";
 
 // Types matching backend API responses
 export interface Incident {
@@ -1591,12 +1592,16 @@ const incidents = {
       signal,
       skipAccessToast: true,
     }),
-  listActionItems: (org: string, params: ActionItemListParams, signal?: AbortSignal) =>
-    http().get<ActionItemPage>(`/api/v2/${org}/alerts/incidents/action_items`, {
-      params,
+  listActionItems: (org: string, params: ActionItemListParams, signal?: AbortSignal) => {
+    const query = { ...params, q: actionItemSearchTerm(params.q) };
+    return http().get<ActionItemPage>(`/api/v2/${org}/alerts/incidents/action_items`, {
+      params: Object.fromEntries(
+        Object.entries(query).filter(([, value]) => value !== undefined && value !== ""),
+      ),
       signal,
       skipAccessToast: true,
-    }),
+    });
+  },
   draftStatusUpdate: (
     org: string,
     id: string,

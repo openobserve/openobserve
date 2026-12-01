@@ -234,7 +234,7 @@
           {{ incidentDisplayId(details.get(row.incident_id) ?? { id: row.incident_id }) }}
         </RouterLink>
       </template>
-      <template #cell-recurrence>{{ blank }}</template>
+      <template #cell-recurrence="{ row }">{{ recurrenceOf(row) }}</template>
 
       <template #empty>
         <OEmptyState :title="t('alerts.incidents.actionList.empty')" size="compact" />
@@ -246,7 +246,10 @@
           <span class="text-text-secondary text-xs" aria-live="polite">
             {{ pageLabel }}
           </span>
-          <span v-if="localFilter && (cursor || nextCursor)" class="text-text-secondary text-xs">
+          <span
+            v-if="view === 'overdue' && (cursor || nextCursor)"
+            class="text-text-secondary text-xs"
+          >
             {{ t("alerts.incidents.actionList.pageFilter") }}
           </span>
           <nav class="ms-auto flex gap-1" :aria-label="t('components.pagination.pagination')">
@@ -395,6 +398,7 @@ import type {
   ActionItemListParams,
 } from "@/ts/interfaces/incidentReview";
 import { raw, useI18nTyped } from "@/types/i18n";
+import { actionItemSearchTerm } from "@/utils/incidents/actionItemSearch";
 import { incidentDisplayId } from "@/utils/incidents/incidentNumber";
 import { incidentZone } from "@/utils/incidents/incidentUnfold";
 import ReviewActionItemForm from "../review/ReviewActionItemForm.vue";
@@ -411,9 +415,19 @@ const { t, locale } = useI18nTyped();
 const store = useStore();
 const timezone = computed(() => incidentZone(store.state.timezone));
 const views = ["open", "overdue", "proposed", "done", "all"] as const;
+const statesByView: Partial<Record<(typeof views)[number], ActionItemListParams["state"]>> = {
+  open: "open,in_progress",
+  proposed: "proposed",
+  done: "done",
+};
 const view = ref<(typeof views)[number]>("all");
 const search = ref("");
+const debouncedSearch = refDebounced(search, 300);
+const searchTerm = computed(() => actionItemSearchTerm(debouncedSearch.value));
 const incidentDays = ref<"14" | "all">("14");
+const incidentFrom = computed(() =>
+  incidentDays.value === "14" ? (Date.now() - 14 * 86_400_000) * 1_000 : undefined,
+);
 const team = ref("");
 const owner = ref<string | number>("");
 const debouncedOwner = refDebounced(owner, 300);
@@ -439,15 +453,17 @@ const kindOptions = actionKinds.map((value) => ({
   value,
   label: t(`alerts.incidents.review.actions.kinds.${value}`),
 }));
-const params = computed<ActionItemListParams>(() => ({
+const filters = computed<ActionItemListParams>(() => ({
   limit: 20,
-  cursor: cursor.value,
   owner_team: team.value || undefined,
   owner: String(debouncedOwner.value).trim() || undefined,
-  kind: kind.value || undefined,
-  state: view.value === "proposed" || view.value === "done" ? view.value : undefined,
+  kind: kind.value,
+  state: statesByView[view.value],
   overdue: view.value === "overdue" ? true : undefined,
+  q: searchTerm.value,
+  incident_from: incidentFrom.value,
 }));
+const params = computed(() => ({ ...filters.value, cursor: cursor.value }));
 const page = useQuery(() => actionItemListQuery(props.org, params.value));
 const summary = useQuery(() => ({
   ...actionItemListQuery(props.org, { limit: 20 }),
@@ -490,16 +506,9 @@ const incidentOptions = computed(() =>
     .map((row) => ({ value: row.id, label: raw(row.title || incidentDisplayId(row)) })),
 );
 const { nameOf } = useOrgUserNames();
-const localFilter = computed(
-  () =>
-    !!search.value.trim() ||
-    incidentDays.value !== "all" ||
-    view.value === "open" ||
-    view.value === "overdue",
-);
 function inIncidentWindow(row: ActionItem) {
-  if (incidentDays.value === "all") return true;
-  const cutoff = (now.value - 14 * 86_400_000) * 1_000;
+  const cutoff = incidentFrom.value;
+  if (cutoff === undefined) return true;
   const created = details.value.get(row.incident_id)?.created_at;
   return created === undefined || created >= cutoff;
 }
@@ -509,13 +518,8 @@ function isOpen(row: ActionItem) {
 }
 
 const rows = computed(() => {
-  const term = search.value.trim().toLocaleLowerCase(locale.value);
-  return (page.data.value?.items ?? []).filter((row) => {
-    if (view.value === "open" && !isOpen(row)) return false;
-    if (view.value === "overdue" && !overdue(row)) return false;
-    const words = `${row.title} ${row.detail ?? ""} ${row.tracker_key ?? ""}`;
-    return inIncidentWindow(row) && (!term || words.toLocaleLowerCase(locale.value).includes(term));
-  });
+  const items = page.data.value?.items ?? [];
+  return view.value === "overdue" ? items.filter(overdue) : items;
 });
 const viewCounts = computed(() => {
   const data = summary.data.value;
@@ -566,11 +570,16 @@ const editMutation = useMutation(() =>
 );
 const createMutation = useMutation(() => createActionItemMutation(props.org, createIncident.value));
 
-watch([view, team, debouncedOwner, kind, search, incidentDays], () => {
-  history.length = 0;
-  cursor.value = undefined;
-});
-watch([params, search, incidentDays], () => {
+// A cursor only applies to the filter set that produced it.
+watch(
+  filters,
+  () => {
+    history.length = 0;
+    cursor.value = undefined;
+  },
+  { flush: "sync" },
+);
+watch(params, () => {
   selectedIds.value = [];
   acceptingId.value = undefined;
 });
@@ -639,6 +648,15 @@ function dueOf(row: ActionItem) {
   if (at == null) return blank;
   const date = formatReviewDate(at, timezone.value, t, "d LLL");
   return overdue(row) ? t("alerts.incidents.review.actions.overdue", { date }) : date;
+}
+
+function recurrenceOf(row: ActionItem) {
+  const total = row.recurrence_count;
+  if (total === null || total === undefined) return blank;
+  const sinceDone = row.recurrences_since_done ?? 0;
+  return row.state === "done" && sinceDone > 0
+    ? t("alerts.incidents.actionList.recurrenceSinceDone", { total, sinceDone })
+    : String(total);
 }
 
 function vague(title: string) {

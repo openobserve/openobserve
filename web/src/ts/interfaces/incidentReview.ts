@@ -177,6 +177,8 @@ export interface ActionItem {
   suggested_owner_email: string | null;
   suggested_due_at: number | null;
   overdue: boolean;
+  recurrence_count?: number | null;
+  recurrences_since_done?: number | null;
 }
 
 export type CreateActionItem = Pick<ActionItem, "title" | "kind" | "priority"> &
@@ -197,11 +199,14 @@ export type PatchActionItem = Partial<
 export type LinkTracker = { destination: string } | { url: string; key: string; kind: string };
 
 export interface ActionItemListParams {
-  state?: ActionItemState;
+  state?: ActionItemState | `${ActionItemState},${string}`;
   owner_team?: string;
   owner?: string;
   kind?: ActionItemKind;
   overdue?: boolean;
+  q?: string;
+  incident_from?: number;
+  incident_to?: number;
   cursor?: string;
   limit: number;
 }

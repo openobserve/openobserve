@@ -12635,6 +12635,7 @@
         "incident": "Incident",
         "openIncident": "Open incident",
         "recurrence": "Recurrence",
+        "recurrenceSinceDone": "{total} · {sinceDone} since done",
         "prefilled": "prefilled",
         "vague": "Too vague: say what to monitor and when it is done",
         "systemProposed": "Proposed by OpenObserve · {detail}",
@@ -12650,7 +12651,7 @@
         "loadError": "Could not load action items",
         "incidentsError": "Could not load incidents",
         "saveError": "Could not save the action item",
-        "pageFilter": "Search, incident dates, Open and Overdue apply to this page.",
+        "pageFilter": "Overdue applies to this page.",
         "pageRange": "Showing 1 - {count} of {count}",
         "pageRows": "Showing {count} action items on this page | Showing {count} action item on this page | Showing {count} action items on this page"
       },
