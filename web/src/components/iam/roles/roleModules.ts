@@ -172,6 +172,7 @@ const GROUP_OF: Record<string, ModuleGroupId> = {
   ai: "ai",
   ai_toolsets: "ai",
   ai_chat_share: "ai",
+  ai_memory: "ai",
   mcp: "ai",
   model_pricing: "ai",
   fleets: "fleet",
@@ -359,12 +360,19 @@ const ICON_OF: Record<string, IconName> = {
   remote_task: "cloud",
 };
 
-const ASSISTANT_KEYS: ReadonlySet<string> = new Set(["ai", "ai_chat_share", "ai_toolsets", "mcp"]);
+const ASSISTANT_KEYS: ReadonlySet<string> = new Set([
+  "ai",
+  "ai_chat_share",
+  "ai_memory",
+  "ai_toolsets",
+  "mcp",
+]);
 
 // The assistant group uses its own glyphs, none shared with LLM observability.
 const ASSISTANT_ICON_OF: Record<string, IconName> = {
   ai: assistantGlyph.assistant,
   ai_chat_share: "share",
+  ai_memory: "lightbulb",
   ai_toolsets: "extension",
   mcp: "link",
 };
