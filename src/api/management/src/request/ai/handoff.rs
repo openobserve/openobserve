@@ -335,6 +335,36 @@ fn turn_busy(running: String) -> Response {
 mod tests {
     use super::*;
 
+    // Byte copy of the fixture o2-enterprise records and o2-ai replays (they pin its sha256);
+    // `_comment` is hashed, so its stale OSS path stays until the fixture is re-recorded.
+    const HANDOFF_FIXTURE: &str = r#"{
+  "_comment": "Recorded by o2-enterprise ai::client::tests::handoff_summary_request_matches_the_o2_ai_fixture (O2_RECORD_AI_FIXTURE=<path> rewrites it); copy byte-identical into o2-ai tests/fixtures/ and openobserve src/api/management/src/request/ai/. The secret is a fixed test value.",
+  "method": "POST",
+  "path": "/o2_agent/handoff-summary/query",
+  "headers": {
+    "accept": "*/*",
+    "authorization": "Basic __BASIC_CRED__",
+    "content-type": "application/json",
+    "traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+    "x-o2-internal-secret": "fixture-internal-secret"
+  },
+  "body": {
+    "query": "OpenObserve org: acme\n<transcript>\n## Turn 1\nUser: Why is checkout returning 502s?\nStep 1 (SearchSQL)\n```sql\nSELECT count(*) FROM \"default\" WHERE http_status = 502\n```\nRan on stream `default`\nAssistant: The 502s come from payments.\n</transcript>\n",
+    "context": {
+      "org_id": "acme"
+    },
+    "ephemeral": true
+  },
+  "reply": {
+    "response": "Problem\n- checkout 502s",
+    "history": [],
+    "compacted": false
+  }
+}
+"#;
+    const HANDOFF_FIXTURE_SHA256: &str =
+        "f32d7394b03199fd04d53b6077b3e50b9f43a277dcd21ffe5b1b8ef329eacdce";
+
     #[test]
     fn a_running_answer_is_a_409_turn_busy() {
         let resp = turn_busy("t1".into());
@@ -360,8 +390,11 @@ mod tests {
         assert_eq!(summary_text(&format!("\n {notice}\n")), None);
     }
 
-    // Recorded by o2-enterprise ai::client handoff_summary_request_matches_the_o2_ai_fixture.
-    const HANDOFF_FIXTURE: &str = include_str!("handoff_summary_request.json");
+    #[test]
+    fn the_fixture_is_byte_identical_to_the_pinned_copy() {
+        let hash = config::meta::secret_store::digest::sha256_hex(HANDOFF_FIXTURE.as_bytes());
+        assert_eq!(hash, HANDOFF_FIXTURE_SHA256);
+    }
 
     #[test]
     fn the_summary_request_is_the_one_o2_ai_replays() {

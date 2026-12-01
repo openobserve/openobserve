@@ -4140,6 +4140,1087 @@ fn py_strip(text: &str) -> &str {
 mod tests {
     use super::*;
 
+    // o2-ai's tool_formatting and the web preview must agree: resultPreviewCases.ts holds a copy,
+    // and rustParity.spec.ts keeps the two in sync.
+    const PREVIEW_CASES: &str = r#"[
+  {
+    "name": "a destination keeps its host but not its webhook path or token",
+    "tool": "GetDestination",
+    "body": {
+      "name": "sre-slack",
+      "type": "http",
+      "url": "https://hooks.slack.com/services/T0AAA/B0BBB/abcdefXYZ123",
+      "method": "post",
+      "skip_tls_verify": false,
+      "headers": {
+        "Authorization": "Bearer abc"
+      },
+      "template": "slack",
+      "api_token": "tok-123",
+      "destination_id": "dst1"
+    },
+    "preview": {
+      "fields": [
+        ["name", "sre-slack"],
+        ["type", "http"],
+        ["url", "https://hooks.slack.com/[redacted]"],
+        ["method", "post"],
+        ["skip_tls_verify", false],
+        ["template", "slack"],
+        ["api_token", "[redacted]"],
+        ["destination_id", "dst1"]
+      ],
+      "name": "sre-slack",
+      "destination_id": "dst1"
+    }
+  },
+  {
+    "name": "a listing masks secret columns and URL credentials",
+    "tool": "ListUsers",
+    "body": {
+      "data": [
+        {
+          "email": "a@x.io",
+          "password": "p1",
+          "role": "admin",
+          "config": {
+            "token": "t",
+            "url": "https://u:pw@db.example.com/x?k=1"
+          }
+        },
+        {
+          "email": "b@x.io",
+          "password": "",
+          "role": "viewer"
+        }
+      ]
+    },
+    "preview": {
+      "columns": ["email", "password", "role", "config.token", "config.url"],
+      "items": [
+        {
+          "email": "a@x.io",
+          "password": "[redacted]",
+          "role": "admin",
+          "config.token": "[redacted]",
+          "config.url": "https://db.example.com/[redacted]"
+        },
+        {
+          "email": "b@x.io",
+          "password": "",
+          "role": "viewer"
+        }
+      ],
+      "total": 2
+    }
+  },
+  {
+    "name": "at most 8 ids are lifted and a secret-named id never is",
+    "tool": "GetThing",
+    "body": {
+      "id": "i0",
+      "secret_id": "s9",
+      "a_id": "1",
+      "b_id": "2",
+      "c_id": "3",
+      "d_id": "4",
+      "e_id": "5",
+      "f_id": "6",
+      "g_id": "7",
+      "h_id": "8",
+      "i_id": "9"
+    },
+    "preview": {
+      "fields": [
+        ["id", "i0"],
+        ["secret_id", "[redacted]"],
+        ["a_id", "1"],
+        ["b_id", "2"],
+        ["c_id", "3"],
+        ["d_id", "4"],
+        ["e_id", "5"],
+        ["f_id", "6"],
+        ["g_id", "7"],
+        ["h_id", "8"],
+        ["i_id", "9"]
+      ],
+      "id": "i0",
+      "a_id": "1",
+      "b_id": "2",
+      "c_id": "3",
+      "d_id": "4",
+      "e_id": "5",
+      "f_id": "6",
+      "g_id": "7"
+    }
+  },
+  {
+    "name": "redaction runs before bounding, and long keys are cut",
+    "tool": "GetReport",
+    "body": {
+      "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx sk-abcdefghijklmnopqrstuvwx",
+      "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk_id": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+      "note": "sent Authorization: Bearer abc.def to the hook"
+    },
+    "preview": {
+      "fields": [
+        [
+          "title",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx [redacted"
+        ],
+        [
+          "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+        ],
+        ["note", "sent Authorization: [redacted] to the hook"]
+      ],
+      "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+    }
+  },
+  {
+    "name": "a bare list of strings is redacted per row",
+    "tool": "listValues",
+    "body": ["a", "Bearer abcdef123456"],
+    "preview": {
+      "columns": ["value"],
+      "items": [
+        {
+          "value": "a"
+        },
+        {
+          "value": "Bearer [redacted]"
+        }
+      ],
+      "total": 2
+    }
+  },
+  {
+    "name": "a joined list of strings under a secret key is masked whole",
+    "tool": "GetServiceAccount",
+    "body": {
+      "name": "ci",
+      "tokens": ["t1", "t2"],
+      "roles": ["admin", "editor"],
+      "user_id": 42,
+      "enabled": true
+    },
+    "preview": {
+      "fields": [
+        ["name", "ci"],
+        ["enabled", true],
+        ["tokens", "[redacted]"],
+        ["roles", "admin, editor"],
+        ["user_id", 42]
+      ],
+      "name": "ci",
+      "user_id": 42
+    }
+  },
+  {
+    "name": "a credential is masked by its key before its value, even a number, a JSON string or a signed URL in prose",
+    "tool": "GetDestination",
+    "body": {
+      "name": "s3-sink",
+      "access_key": "abc123secretvalue",
+      "passcode": 123456,
+      "headers": "{\"Authorization\": \"Bearer abc.def\", \"Cookie\": \"sid=abc123\", \"Accept\": \"*/*\"}",
+      "config": "{\"private_key\": \"MIIabcdef\", \"region\": \"us-east-1\"}",
+      "description": "Upload to https://bucket.example.com/obj?X-Amz-Date=1&sig=zz9secret&X-Amz-Signature=deadbeef now",
+      "retries": 3,
+      "enabled": true
+    },
+    "preview": {
+      "fields": [
+        ["name", "s3-sink"],
+        ["enabled", true],
+        ["access_key", "[redacted]"],
+        ["passcode", "[redacted]"],
+        ["headers", "{\"Authorization\": [redacted], \"Cookie\": [redacted], \"Accept\": \"*/*\"}"],
+        ["config", "{\"private_key\": [redacted], \"region\": \"us-east-1\"}"],
+        [
+          "description",
+          "Upload to https://bucket.example.com/obj?X-Amz-Date=1&sig=[redacted]&X-Amz-Signature=[redacted] now"
+        ],
+        ["retries", 3]
+      ],
+      "name": "s3-sink"
+    }
+  },
+  {
+    "name": "a secret straddling the display cut is still masked whole",
+    "tool": "GetThing",
+    "body": {
+      "note": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+      "long": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+    },
+    "preview": {
+      "fields": [
+        [
+          "note",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx [redacted]"
+        ],
+        [
+          "long",
+          "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+        ]
+      ]
+    }
+  },
+  {
+    "name": "numeric keys order columns the same way in every client",
+    "tool": "ListThings",
+    "body": {
+      "list": [
+        {
+          "k1": "a",
+          "k2": "b",
+          "k3": "c",
+          "17": 1,
+          "9": {
+            "a": 5
+          },
+          "2": 2,
+          "k4": "d"
+        }
+      ]
+    },
+    "preview": {
+      "columns": ["2", "17", "9.a", "k1", "k2", "k3"],
+      "items": [
+        {
+          "2": 2,
+          "17": 1,
+          "9.a": 5,
+          "k1": "a",
+          "k2": "b",
+          "k3": "c"
+        }
+      ],
+      "total": 1
+    }
+  },
+  {
+    "name": "an escaped quote inside a quoted credential does not end it",
+    "tool": "GetThing",
+    "body": {
+      "name": "probe-escaped",
+      "headers": "{\"Cookie\": \"sid=ab\\\"SECRETTAIL1; x=1\", \"Accept\": \"*/*\"}",
+      "config": "{\"password\": \"pa\\\"SECRETTAIL2\", \"region\": \"eu\"}",
+      "wrapped": "{\\\"Cookie\\\": \\\"sid=ab\\\\\\\"SECRETTAIL3\\\"}"
+    },
+    "preview": {
+      "fields": [
+        ["name", "probe-escaped"],
+        ["headers", "{\"Cookie\": [redacted], \"Accept\": \"*/*\"}"],
+        ["config", "{\"password\": [redacted], \"region\": \"eu\"}"],
+        ["wrapped", "{\\\"Cookie\\\": [redacted]}"]
+      ],
+      "name": "probe-escaped"
+    }
+  },
+  {
+    "name": "a Set-Cookie array is masked whole",
+    "tool": "GetThing",
+    "body": {
+      "name": "probe-cookies",
+      "raw": "{\"Set-Cookie\": [\"sid=SECRETA; Path=/\", \"t=SECRET\\\"B]\"], \"Vary\": \"Accept\"}"
+    },
+    "preview": {
+      "fields": [
+        ["name", "probe-cookies"],
+        ["raw", "{\"Set-Cookie\": [redacted], \"Vary\": \"Accept\"}"]
+      ],
+      "name": "probe-cookies"
+    }
+  },
+  {
+    "name": "a signature parameter is masked when its name or its URL is percent-encoded",
+    "tool": "GetThing",
+    "body": {
+      "name": "probe-signed",
+      "note": "Upload to https://b.example.com/o?X%2DAmz%2DSignature=deadbeef1&X-Amz-%53ignature=deadbeef2&next=https%3A%2F%2Fh.example.com%2Fp%3Fsig%3Dzz9secret%26a%3D1 done"
+    },
+    "preview": {
+      "fields": [
+        ["name", "probe-signed"],
+        [
+          "note",
+          "Upload to https://b.example.com/o?X%2DAmz%2DSignature=[redacted]&X-Amz-%53ignature=[redacted]&next=https%3A%2F%2Fh.example.com%2Fp%3Fsig%3D[redacted]%26a%3D1 done"
+        ]
+      ],
+      "name": "probe-signed"
+    }
+  },
+  {
+    "name": "a JWT cut by the scan limit is masked whole",
+    "tool": "GetThing",
+    "body": {
+      "name": "probe-jwt",
+      "note": "trace aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa eyJhbGciOiJIUzI1NiJ9.eyJbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "preview": {
+      "fields": [
+        ["name", "probe-jwt"],
+        [
+          "note",
+          "trace aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa [redacted]"
+        ]
+      ],
+      "name": "probe-jwt"
+    }
+  },
+  {
+    "name": "a whole-number total sent as a float is kept",
+    "tool": "ListThings",
+    "body": { "list": [{ "name": "a" }], "total": 42.0 },
+    "preview": { "columns": ["name"], "items": [{ "name": "a" }], "total": 42 }
+  },
+  {
+    "name": "a listing keeps the time it took",
+    "tool": "GetLatestTraces",
+    "body": { "hits": [{ "trace_id": "t1", "service_name": "api" }], "total": 42, "took": 7 },
+    "preview": {
+      "columns": ["trace_id", "service_name"],
+      "items": [{ "trace_id": "t1", "service_name": "api" }],
+      "total": 42,
+      "took": 7
+    }
+  },
+  {
+    "name": "a webhook inside serialized JSON and every cookie of a plain header are masked",
+    "tool": "GetThing",
+    "body": {
+      "name": "probe-webhook",
+      "raw": "{\"alert\": {\"webhook\": \"https://hooks.example.com/services/SECRETPATH\"}, \"on\": true}",
+      "note": "sent Cookie: sid=AAA1; theme=SECRETB\nnext line"
+    },
+    "preview": {
+      "fields": [
+        ["name", "probe-webhook"],
+        ["raw", "{\"alert\": {\"webhook\": [redacted]}, \"on\": true}"],
+        ["note", "sent Cookie: [redacted]\nnext line"]
+      ],
+      "name": "probe-webhook"
+    }
+  }
+]"#;
+
+    // Goldens as o2-ai projects them; projectionGoldens.ts holds a copy of each `expected` half,
+    // and rustParity.spec.ts keeps them in sync.
+    const CHAT_STEERS_GOLDEN: &str = r#"{
+ "events": [
+  {
+   "id": "evt_0",
+   "aggregateID": "ses_steer",
+   "seq": 0,
+   "type": "session.created.2",
+   "data": {
+    "info": {
+     "id": "ses_steer",
+     "title": "why 502",
+     "time": {
+      "created": 1000
+     }
+    }
+   }
+  },
+  {
+   "id": "evt_1",
+   "aggregateID": "ses_steer",
+   "seq": 1,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_u",
+     "type": "user",
+     "text": "[Context]\norg_id: default\n\nwhy 502?",
+     "metadata": {
+      "o2_user_text": "why 502?"
+     },
+     "time": {
+      "created": 1000
+     }
+    }
+   }
+  },
+  {
+   "id": "evt_2",
+   "aggregateID": "ses_steer",
+   "seq": 2,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_a1",
+     "type": "assistant",
+     "time": {
+      "created": 2000
+     },
+     "content": [
+      {
+       "type": "text",
+       "text": "Looking at checkout."
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "evt_3",
+   "aggregateID": "ses_steer",
+   "seq": 3,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_s1",
+     "type": "user",
+     "text": "[o2-steer id=stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ1 at=2026-11-29T10:00:03Z kind=chat]\nThe user added this while you were working. Use it from your next step.\nalso check the 13:55 deploy",
+     "metadata": {
+      "o2_user_text": "[o2-steer id=stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ1 at=2026-11-29T10:00:03Z kind=chat]\nThe user added this while you were working. Use it from your next step.\nalso check the 13:55 deploy"
+     },
+     "time": {
+      "created": 3000
+     }
+    }
+   }
+  },
+  {
+   "id": "evt_4",
+   "aggregateID": "ses_steer",
+   "seq": 4,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_a2",
+     "type": "assistant",
+     "time": {
+      "created": 4000
+     },
+     "content": [
+      {
+       "type": "text",
+       "text": "The deploy changed timeouts."
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "evt_5",
+   "aggregateID": "ses_steer",
+   "seq": 5,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_s2",
+     "type": "user",
+     "text": "[o2-steer id=stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ2 at=2026-11-29T10:00:05Z kind=chat]\nThe user added this while you were working. Use it from your next step.\nkeep it to 6 h",
+     "metadata": {
+      "o2_user_text": "[o2-steer id=stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ2 at=2026-11-29T10:00:05Z kind=chat]\nThe user added this while you were working. Use it from your next step.\nkeep it to 6 h"
+     },
+     "time": {
+      "created": 5000
+     }
+    }
+   }
+  },
+  {
+   "id": "evt_6",
+   "aggregateID": "ses_steer",
+   "seq": 6,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_i",
+     "type": "idle",
+     "outcome": "interrupted",
+     "time": {
+      "created": 5500
+     }
+    }
+   }
+  },
+  {
+   "id": "evt_7",
+   "aggregateID": "ses_steer",
+   "seq": 7,
+   "type": "o2.steer.unread",
+   "data": {
+    "steers": [
+     {
+      "steer_id": "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ3",
+      "text": "and the 14:00 one"
+     }
+    ]
+   }
+  }
+ ],
+ "expected": {
+  "turns": [
+   {
+    "user_message_id": "msg_u",
+    "created": 1000,
+    "user": {
+     "text": "why 502?",
+     "images": []
+    },
+    "frames": [
+     {
+      "type": "message_delta",
+      "content": "Looking at checkout."
+     },
+     {
+      "type": "steer",
+      "steer_id": "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ1",
+      "text": "also check the 13:55 deploy",
+      "sent_at": 3000000
+     },
+     {
+      "type": "steer_read",
+      "steer_id": "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ1",
+      "read_at": 4000000
+     },
+     {
+      "type": "message_delta",
+      "content": "The "
+     },
+     {
+      "type": "message_delta",
+      "content": "deploy changed timeouts."
+     },
+     {
+      "type": "steer",
+      "steer_id": "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ2",
+      "text": "keep it to 6 h",
+      "sent_at": 5000000
+     },
+     {
+      "type": "steer",
+      "steer_id": "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ3",
+      "text": "and the 14:00 one"
+     },
+     {
+      "type": "steer_unread",
+      "steer_ids": [
+       "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ3"
+      ],
+      "pending_ids": [
+       "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ2"
+      ]
+     },
+     {
+      "type": "cancelled"
+     }
+    ],
+    "error": null,
+    "error_code": null,
+    "first_seq": 1,
+    "last_seq": 7
+   }
+  ],
+  "title": "why 502",
+  "last_seq": 7
+ }
+}"#;
+    const WALKTHROUGH_PREVIEWS_GOLDEN: &str = r#"{
+ "events": [
+  {
+   "id": "evt_0",
+   "aggregateID": "ses_walkthrough",
+   "seq": 0,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_u",
+     "time": {
+      "created": 1794478475088
+     },
+     "type": "user",
+     "text": "Why is checkout returning 502s?",
+     "metadata": {
+      "o2_user_text": "Why is checkout returning 502s?"
+     }
+    }
+   }
+  },
+  {
+   "id": "evt_1",
+   "aggregateID": "ses_walkthrough",
+   "seq": 1,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_a1",
+     "time": {
+      "created": 1794478475099,
+      "completed": 1794478476485
+     },
+     "type": "assistant",
+     "agent": "build",
+     "model": {
+      "id": "m",
+      "providerID": "p",
+      "variant": "none"
+     },
+     "content": [
+      {
+       "type": "tool",
+       "id": "call_streams",
+       "name": "o2_StreamList",
+       "executed": false,
+       "state": {
+        "status": "completed",
+        "input": {
+         "org_id": "default",
+         "type": "logs",
+         "_o2_session": "ses_x"
+        },
+        "content": [
+         {
+          "type": "text",
+          "text": "{\"list\": [{\"name\": \"default\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 18200000, \"storage_size\": 9.5, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}, {\"name\": \"k8s_events\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 2100000, \"storage_size\": 1.2, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}, {\"name\": \"payments_api\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 940000, \"storage_size\": 0.6, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}, {\"name\": \"nginx_ingress\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 611000, \"storage_size\": 0.4, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}, {\"name\": \"app_0\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 1000, \"storage_size\": 0.1, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}, {\"name\": \"app_1\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 999, \"storage_size\": 0.1, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}, {\"name\": \"app_2\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 998, \"storage_size\": 0.1, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}, {\"name\": \"app_3\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 997, \"storage_size\": 0.1, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}, {\"name\": \"app_4\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 996, \"storage_size\": 0.1, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}, {\"name\": \"app_5\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 995, \"storage_size\": 0.1, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}, {\"name\": \"app_6\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 994, \"storage_size\": 0.1, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}, {\"name\": \"app_7\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 993, \"storage_size\": 0.1, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}], \"total\": 42}"
+         }
+        ],
+        "metadata": {
+         "truncated": false
+        }
+       },
+       "time": {
+        "created": 1794478476282,
+        "ran": 1794478476464,
+        "completed": 1794478476470
+       }
+      }
+     ],
+     "finish": "tool-calls"
+    }
+   }
+  },
+  {
+   "id": "evt_2",
+   "aggregateID": "ses_walkthrough",
+   "seq": 2,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_a2",
+     "time": {
+      "created": 1794478475100,
+      "completed": 1794478476486
+     },
+     "type": "assistant",
+     "agent": "build",
+     "model": {
+      "id": "m",
+      "providerID": "p",
+      "variant": "none"
+     },
+     "content": [
+      {
+       "type": "tool",
+       "id": "call_alert",
+       "name": "o2_GetAlert",
+       "executed": false,
+       "state": {
+        "status": "completed",
+        "input": {
+         "org_id": "default",
+         "alert_id": "2qXyz",
+         "_o2_session": "ses_x"
+        },
+        "content": [
+         {
+          "type": "text",
+          "text": "{\"id\": \"2qXyz\", \"name\": \"checkout-5xx\", \"org_id\": \"default\", \"stream_type\": \"logs\", \"stream_name\": \"default\", \"is_real_time\": false, \"query_condition\": {\"type\": \"sql\", \"sql\": \"SELECT count(*) FROM \\\"default\\\" WHERE http_status >= 500\"}, \"trigger_condition\": {\"period\": 5, \"threshold\": 50, \"operator\": \">\"}, \"destinations\": [\"sre-oncall\", \"checkout\"], \"enabled\": true, \"folder_id\": \"default\", \"description\": \"Checkout 5xx above 50 in 5 min\", \"last_triggered_at\": 1794478320000000}"
+         }
+        ],
+        "metadata": {
+         "truncated": false
+        }
+       },
+       "time": {
+        "created": 1794478476282,
+        "ran": 1794478476464,
+        "completed": 1794478476470
+       }
+      }
+     ],
+     "finish": "tool-calls"
+    }
+   }
+  },
+  {
+   "id": "evt_3",
+   "aggregateID": "ses_walkthrough",
+   "seq": 3,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_a2b",
+     "time": {
+      "created": 1794478476487,
+      "completed": 1794478477386
+     },
+     "type": "assistant",
+     "agent": "build",
+     "model": {
+      "id": "m",
+      "providerID": "p",
+      "variant": "none"
+     },
+     "content": [
+      {
+       "type": "tool",
+       "id": "call_destination",
+       "name": "o2_GetDestination",
+       "executed": false,
+       "state": {
+        "status": "completed",
+        "input": {
+         "org_id": "default",
+         "name": "sre-slack",
+         "_o2_session": "ses_x"
+        },
+        "content": [
+         {
+          "type": "text",
+          "text": "{\"name\": \"sre-slack\", \"type\": \"http\", \"url\": \"https://hooks.slack.com/services/T0AAA/B0BBB/abcdefXYZ123\", \"method\": \"post\", \"skip_tls_verify\": false, \"headers\": {\"Authorization\": \"Bearer abc\"}, \"template\": \"slack\", \"api_token\": \"tok-123\"}"
+         }
+        ],
+        "metadata": {
+         "truncated": false
+        }
+       },
+       "time": {
+        "created": 1794478476282,
+        "ran": 1794478476464,
+        "completed": 1794478476470
+       }
+      }
+     ],
+     "finish": "tool-calls"
+    }
+   }
+  },
+  {
+   "id": "evt_4",
+   "aggregateID": "ses_walkthrough",
+   "seq": 4,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_a3",
+     "time": {
+      "created": 1794478475101,
+      "completed": 1794478476487
+     },
+     "type": "assistant",
+     "agent": "build",
+     "model": {
+      "id": "m",
+      "providerID": "p",
+      "variant": "none"
+     },
+     "content": [
+      {
+       "type": "text",
+       "text": "The alert checkout-5xx is firing."
+      }
+     ],
+     "finish": "stop"
+    }
+   }
+  },
+  {
+   "id": "evt_5",
+   "aggregateID": "ses_walkthrough",
+   "seq": 5,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_idle",
+     "time": {
+      "created": 1794478478018
+     },
+     "type": "idle",
+     "outcome": "succeeded"
+    }
+   }
+  }
+ ],
+ "expected": {
+  "turns": [
+   {
+    "user_message_id": "msg_u",
+    "created": 1794478475088,
+    "user": {
+     "text": "Why is checkout returning 502s?",
+     "images": []
+    },
+    "frames": [
+     {
+      "type": "tool_call",
+      "tool": "StreamList",
+      "message": "Listing log streams",
+      "context": {
+       "org_id": "default",
+       "type": "logs"
+      },
+      "call_id": "call_streams"
+     },
+     {
+      "type": "tool_result",
+      "tool": "StreamList",
+      "success": true,
+      "message": "StreamList completed successfully",
+      "response": {
+       "columns": [
+        "name",
+        "stream_type",
+        "stats.doc_num",
+        "storage_type",
+        "stats.storage_size",
+        "stats.doc_time_min"
+       ],
+       "items": [
+        {
+         "name": "default",
+         "stream_type": "logs",
+         "stats.doc_num": 18200000,
+         "storage_type": "disk",
+         "stats.storage_size": 9.5,
+         "stats.doc_time_min": 1794478000000000
+        },
+        {
+         "name": "k8s_events",
+         "stream_type": "logs",
+         "stats.doc_num": 2100000,
+         "storage_type": "disk",
+         "stats.storage_size": 1.2,
+         "stats.doc_time_min": 1794478000000000
+        },
+        {
+         "name": "payments_api",
+         "stream_type": "logs",
+         "stats.doc_num": 940000,
+         "storage_type": "disk",
+         "stats.storage_size": 0.6,
+         "stats.doc_time_min": 1794478000000000
+        },
+        {
+         "name": "nginx_ingress",
+         "stream_type": "logs",
+         "stats.doc_num": 611000,
+         "storage_type": "disk",
+         "stats.storage_size": 0.4,
+         "stats.doc_time_min": 1794478000000000
+        },
+        {
+         "name": "app_0",
+         "stream_type": "logs",
+         "stats.doc_num": 1000,
+         "storage_type": "disk",
+         "stats.storage_size": 0.1,
+         "stats.doc_time_min": 1794478000000000
+        },
+        {
+         "name": "app_1",
+         "stream_type": "logs",
+         "stats.doc_num": 999,
+         "storage_type": "disk",
+         "stats.storage_size": 0.1,
+         "stats.doc_time_min": 1794478000000000
+        },
+        {
+         "name": "app_2",
+         "stream_type": "logs",
+         "stats.doc_num": 998,
+         "storage_type": "disk",
+         "stats.storage_size": 0.1,
+         "stats.doc_time_min": 1794478000000000
+        },
+        {
+         "name": "app_3",
+         "stream_type": "logs",
+         "stats.doc_num": 997,
+         "storage_type": "disk",
+         "stats.storage_size": 0.1,
+         "stats.doc_time_min": 1794478000000000
+        },
+        {
+         "name": "app_4",
+         "stream_type": "logs",
+         "stats.doc_num": 996,
+         "storage_type": "disk",
+         "stats.storage_size": 0.1,
+         "stats.doc_time_min": 1794478000000000
+        },
+        {
+         "name": "app_5",
+         "stream_type": "logs",
+         "stats.doc_num": 995,
+         "storage_type": "disk",
+         "stats.storage_size": 0.1,
+         "stats.doc_time_min": 1794478000000000
+        }
+       ],
+       "total": 42
+      },
+      "call_args": {
+       "org_id": "default",
+       "type": "logs"
+      },
+      "call_id": "call_streams"
+     },
+     {
+      "type": "tool_call",
+      "tool": "GetAlert",
+      "message": "Fetching alert details",
+      "context": {
+       "org_id": "default",
+       "alert_id": "2qXyz"
+      },
+      "call_id": "call_alert"
+     },
+     {
+      "type": "tool_result",
+      "tool": "GetAlert",
+      "success": true,
+      "message": "GetAlert completed successfully",
+      "response": {
+       "fields": [
+        [
+         "name",
+         "checkout-5xx"
+        ],
+        [
+         "stream_type",
+         "logs"
+        ],
+        [
+         "enabled",
+         true
+        ],
+        [
+         "id",
+         "2qXyz"
+        ],
+        [
+         "org_id",
+         "default"
+        ],
+        [
+         "stream_name",
+         "default"
+        ],
+        [
+         "is_real_time",
+         false
+        ],
+        [
+         "destinations",
+         "sre-oncall, checkout"
+        ],
+        [
+         "folder_id",
+         "default"
+        ],
+        [
+         "description",
+         "Checkout 5xx above 50 in 5 min"
+        ],
+        [
+         "last_triggered_at",
+         1794478320000000
+        ]
+       ],
+       "id": "2qXyz",
+       "name": "checkout-5xx",
+       "org_id": "default",
+       "folder_id": "default"
+      },
+      "call_args": {
+       "org_id": "default",
+       "alert_id": "2qXyz"
+      },
+      "call_id": "call_alert"
+     },
+     {
+      "type": "tool_call",
+      "tool": "GetDestination",
+      "message": "Executing GetDestination",
+      "context": {
+       "org_id": "default",
+       "name": "sre-slack"
+      },
+      "call_id": "call_destination"
+     },
+     {
+      "type": "tool_result",
+      "tool": "GetDestination",
+      "success": true,
+      "message": "GetDestination completed successfully",
+      "response": {
+       "fields": [
+        [
+         "name",
+         "sre-slack"
+        ],
+        [
+         "type",
+         "http"
+        ],
+        [
+         "url",
+         "https://hooks.slack.com/[redacted]"
+        ],
+        [
+         "method",
+         "post"
+        ],
+        [
+         "skip_tls_verify",
+         false
+        ],
+        [
+         "template",
+         "slack"
+        ],
+        [
+         "api_token",
+         "[redacted]"
+        ]
+       ],
+       "name": "sre-slack"
+      },
+      "call_args": {
+       "org_id": "default",
+       "name": "sre-slack"
+      },
+      "call_id": "call_destination"
+     },
+     {
+      "type": "message_delta",
+      "content": "The alert "
+     },
+     {
+      "type": "message_delta",
+      "content": "checkout-5xx is firing."
+     },
+     {
+      "type": "complete"
+     }
+    ],
+    "error": null,
+    "error_code": null,
+    "first_seq": 0,
+    "last_seq": 5
+   }
+  ],
+  "title": null,
+  "last_seq": 5
+ }
+}"#;
+
     #[test]
     fn a_stored_turn_keeps_the_window_and_entry_it_was_asked_with() {
         let parts = json!({
@@ -4234,10 +5315,6 @@ mod tests {
         ));
         assert!(!query_ran(&ran(r#"up{job="a  b"}"#), r#"up{job="a b"}"#));
     }
-
-    // o2-ai's tool_formatting and the web client read the same cases.
-    const PREVIEW_CASES: &str =
-        include_str!("../../../../web/src/utils/assistant/__fixtures__/result-preview-cases.json");
 
     #[test]
     fn a_toolset_list_tool_gets_a_list_preview() {
@@ -4358,8 +5435,12 @@ mod tests {
 
     fn load(name: &str) -> (Vec<DurableEvent>, Value) {
         let path = format!("{}/src/ai_chat/testdata/{name}", env!("CARGO_MANIFEST_DIR"));
-        let body: Value = config::utils::json::from_str(&std::fs::read_to_string(&path).unwrap())
-            .unwrap_or_else(|e| panic!("{path}: {e}"));
+        parse_golden(&path, &std::fs::read_to_string(&path).unwrap())
+    }
+
+    fn parse_golden(label: &str, text: &str) -> (Vec<DurableEvent>, Value) {
+        let body: Value =
+            config::utils::json::from_str(text).unwrap_or_else(|e| panic!("{label}: {e}"));
         let events = body["events"]
             .as_array()
             .unwrap()
@@ -4409,8 +5490,20 @@ mod tests {
     fn projection_matches_o2_ai_on_every_golden_file() {
         let names = golden_files();
         assert!(names.len() >= 5, "{names:?}");
-        for name in names {
-            let (events, expected) = load(&name);
+        let inline = [
+            ("chat_steers", CHAT_STEERS_GOLDEN),
+            ("walkthrough_previews", WALKTHROUGH_PREVIEWS_GOLDEN),
+        ];
+        let mut goldens: Vec<_> = names
+            .iter()
+            .map(|name| (name.as_str(), load(name)))
+            .collect();
+        goldens.extend(
+            inline
+                .into_iter()
+                .map(|(name, text)| (name, parse_golden(name, text))),
+        );
+        for (name, (events, expected)) in goldens {
             let actual = project(&events, "", &ToolsetNames::default());
             if let Some(diff) = first_difference("", &actual, &expected) {
                 panic!("{name}: {diff}");

@@ -13,9 +13,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-
 import { describe, expect, it } from "vitest";
 
 import type { ChatMessage, ContentBlock } from "@/ts/interfaces/chat";
@@ -44,6 +41,7 @@ import {
   windowsOf,
 } from "./evidence";
 import type { ContextChip } from "./context/types";
+import { WALKTHROUGH_PREVIEWS_EXPECTED } from "./__fixtures__/projectionGoldens";
 import { projectRecord } from "./record";
 
 const US = 1000;
@@ -616,12 +614,7 @@ describe("boundedChartSeries: non-measure columns", () => {
 
 describe("the walkthrough reads what o2-ai and the server projection send", () => {
   // The golden is o2-ai's projection of these events, and the server's projection must match it.
-  const golden = JSON.parse(
-    readFileSync(
-      resolve(__dirname, "../../../../src/core/src/ai_chat/testdata/walkthrough_previews.json"),
-      "utf8",
-    ),
-  );
+  const golden = { expected: WALKTHROUGH_PREVIEWS_EXPECTED };
   const detail = parseChatDetail({
     session_id: "s1",
     title: "t",

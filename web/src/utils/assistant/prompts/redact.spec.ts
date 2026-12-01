@@ -15,7 +15,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import cases from "./__fixtures__/redact-cases.json";
+import { REDACT_CASES } from "./__fixtures__/redactCases";
 import { inline } from "./format";
 import { REDACTED, isSecretKey, redactSecrets, redactText, withoutSecretKeys } from "./redact";
 
@@ -38,8 +38,8 @@ describe("redactText", () => {
     expect(redactText(input)).toBe(output);
   });
 
-  // The server's port (src/config/src/utils/redact.rs) reads the same cases.
-  it.each(cases as [string, string][])("shared case %s", (input, output) => {
+  // The server's tests run a copy of these cases, so both redactors must agree on them.
+  it.each(REDACT_CASES)("shared case %s", (input, output) => {
     expect(redactText(input)).toBe(output);
   });
 

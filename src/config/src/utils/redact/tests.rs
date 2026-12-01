@@ -1,4 +1,23 @@
-[
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+use super::*;
+
+// The browser must redact like the server: redactCases.ts holds a copy, and rustParity.spec.ts
+// keeps the two in sync.
+const SHARED_CASES: &str = r#"[
   ["Authorization: Bearer abc.def.ghi-123", "Authorization: [redacted]"],
   ["authorization=Basic dXNlcjpwYXNzd29yZA==", "authorization=[redacted]"],
   ["curl -H 'x' Bearer eyJhbGciOiJIUzI1NiJ9xyz", "curl -H 'x' Bearer [redacted]"],
@@ -75,4 +94,42 @@
     "{\"password\": \"ab\\\ncd\", \"user\": \"bob\"}",
     "{\"password\": [redacted], \"user\": \"bob\"}"
   ]
-]
+]"#;
+
+#[test]
+fn secrets_are_redacted_like_the_web_client() {
+    let cases: Vec<(String, String)> = serde_json::from_str(SHARED_CASES).unwrap();
+    assert!(cases.len() >= 10);
+    for (input, output) in cases {
+        assert_eq!(redact_secrets(&input), output, "{input}");
+    }
+}
+
+#[test]
+fn a_basic_word_that_does_not_decode_to_a_credential_stays() {
+    assert_eq!(redact_secrets("basic abcdefgh"), "basic abcdefgh");
+}
+
+#[test]
+fn internal_runtime_paths_and_endpoints_are_scrubbed() {
+    assert_eq!(
+        redact_internal_details("the opencode server at /home/appuser/x"),
+        "the agent runtime at [internal path]"
+    );
+    assert_eq!(
+        redact_internal_details("GET http://127.0.0.1:4096/session failed via nats://nats:4222"),
+        "GET [internal endpoint] failed via [internal endpoint]"
+    );
+    assert_eq!(
+        redact_internal_details("DataFusion error in bwrap: sqlparser::parser::ParserError"),
+        "the query engine error in the sandbox: the query engine"
+    );
+    assert_eq!(
+        redact_internal_details("datafusion::common::DataFusionError: bad plan"),
+        "the query engine: bad plan"
+    );
+    assert_eq!(
+        redact_internal_details("no internal detail here"),
+        "no internal detail here"
+    );
+}
