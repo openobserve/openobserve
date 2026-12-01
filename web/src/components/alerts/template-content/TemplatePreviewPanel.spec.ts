@@ -916,4 +916,24 @@ describe("TemplatePreviewPanel", () => {
     expect(w.emitted("kind-change")?.at(-1)).toEqual(["anomaly"]);
     expect(w.emitted("variable-samples")?.at(-1)).toEqual([null]);
   });
+
+  it("drops the last kind's samples when Preview as changes, also if the new preview fails", async () => {
+    const preview = vi
+      .spyOn(templateService, "preview")
+      .mockResolvedValue(makePreviewResponse({ variable_samples: { a: "1" } }) as any);
+    const w = await mountPanel();
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    expect(w.emitted("variable-samples")?.at(-1)).toEqual([{ a: "1" }]);
+
+    preview.mockRejectedValue(new Error("boom"));
+    const kindSelect = w
+      .find('[data-test="template-preview-panel-kind-select"]')
+      .findComponent({ name: "OSelect" });
+    await kindSelect.vm.$emit("update:modelValue", "synthetics");
+    expect(w.emitted("variable-samples")?.at(-1)).toEqual([null]);
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    expect(w.emitted("variable-samples")?.at(-1)).toEqual([null]);
+  });
 });

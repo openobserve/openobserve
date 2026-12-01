@@ -391,12 +391,13 @@ describe("ContentTemplateForm", () => {
 
   it("grows with the lines Monaco shows, wrapped ones included, up to 20", async () => {
     const w = await mountForm();
+    let lineHeight = 19;
     let contentHeight = 10 * 19 + 6;
     let onSize: () => void = () => {};
     const sizeDispose = vi.fn();
     const editorObj = {
       getModel: () => ({}),
-      getOption: (id: number) => (id === 66 ? 19 : undefined),
+      getOption: (id: number) => (id === 66 ? lineHeight : undefined),
       getContentHeight: () => contentHeight,
       onDidContentSizeChange: (cb: () => void) => {
         onSize = cb;
@@ -414,6 +415,13 @@ describe("ContentTemplateForm", () => {
     onSize();
     await flushPromises();
     expect(height()).toBe("24.125rem");
+
+    // A larger measured line height sizes 20 of its lines, not 20 default ones.
+    lineHeight = 20;
+    contentHeight = 30 * 20 + 6;
+    onSize();
+    await flushPromises();
+    expect(height()).toBe("25.375rem");
     w.unmount();
     expect(sizeDispose).toHaveBeenCalledTimes(1);
   });
@@ -427,7 +435,8 @@ describe("ContentTemplateForm", () => {
         variableSamples: { anomaly_headline: "Error spike" },
         previewKind: "anomaly",
       });
-      const model = { getLineContent: () => "See {anom}" };
+      let lineText = "See {anom}";
+      const model = { getLineContent: () => lineText };
       (w.vm as any).bodyEditorRef = { editorObj: { getModel: () => model } };
       await w.findComponent({ name: "QueryEditor" }).vm.$emit("focus");
       await flushPromises();
@@ -447,6 +456,10 @@ describe("ContentTemplateForm", () => {
       expect(headline.label.description).toBe("Error spike");
       // The auto-closed brace after the caret is replaced too.
       expect(headline.range).toEqual({ args: [1, 5, 1, 11] });
+      // So is the rest of a token the caret sits inside.
+      lineText = "See {anomaly_score} now";
+      const inside = provider.provideCompletionItems(model, { lineNumber: 1, column: 10 });
+      expect(inside.suggestions[0].range).toEqual({ args: [1, 5, 1, 20] });
 
       await w.findComponent({ name: "QueryEditor" }).vm.$emit("focus");
       await flushPromises();

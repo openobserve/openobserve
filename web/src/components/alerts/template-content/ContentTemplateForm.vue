@@ -693,7 +693,8 @@ const variableSamples = computed(() => props.variableSamples ?? null);
 const previewKind = computed<NotificationKind>(() => props.previewKind ?? "alert");
 
 // 4 to 20 lines at Monaco's line height, then the editor scrolls; a computed size has no utility.
-const BODY_LINE_REM = 1.1875;
+// Monaco's default line height until the editor reports its own; 1rem is 16px.
+const bodyLineRem = ref(1.1875);
 const onBodyInput = (value: string) => {
   updateField("body", value ?? "");
   attachBodyEditor();
@@ -703,7 +704,7 @@ const shownBodyLines = ref(0);
 const bodyEditorHeight = computed(() => {
   const breaks = (spec.value.body ?? "").split("\n").length;
   const lines = Math.min(20, Math.max(4, breaks, shownBodyLines.value));
-  return `${lines * BODY_LINE_REM + 0.375}rem`;
+  return `${lines * bodyLineRem.value + 0.375}rem`;
 });
 const titleSuggestions = computed(() =>
   variableOptions(pickerGroups.value).map((option) => {
@@ -766,7 +767,9 @@ const attachBodyEditor = async () => {
   if (completionProvider || unmounted) return;
   const measure = () => {
     const lineHeight = editorObj.getOption?.(monaco.editor.EditorOption.lineHeight);
-    if (lineHeight) shownBodyLines.value = Math.round(editorObj.getContentHeight() / lineHeight);
+    if (!lineHeight) return;
+    bodyLineRem.value = lineHeight / 16;
+    shownBodyLines.value = Math.round(editorObj.getContentHeight() / lineHeight);
   };
   measure();
   contentSizeListener = editorObj.onDidContentSizeChange?.(measure) ?? null;
@@ -777,8 +780,9 @@ const attachBodyEditor = async () => {
       const line = model.getLineContent(position.lineNumber);
       const brace = openBraceBefore(line, position.column);
       if (!brace) return { suggestions: [] };
-      // An auto-closed `}` after the caret is part of the token the item replaces.
-      const end = line[position.column - 1] === "}" ? position.column + 1 : position.column;
+      // The rest of a token under the caret, with its `}`, is part of what the item replaces.
+      const rest = /^[A-Za-z0-9_]*\}?/.exec(line.slice(position.column - 1))?.[0] ?? "";
+      const end = position.column + rest.length;
       return {
         suggestions: variableCompletions({
           groups: pickerGroups.value,
