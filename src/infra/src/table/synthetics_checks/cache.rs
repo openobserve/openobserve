@@ -13,32 +13,34 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{collections::HashMap, sync::LazyLock};
+use std::sync::LazyLock;
 
-use tokio::sync::RwLock;
+use dashmap::DashMap;
+use hashbrown::HashMap;
 
 use super::CheckSummary;
 use crate::errors;
 
 /// Every check of every org, so an org's checks list without a database read.
-static CACHE: LazyLock<RwLock<CheckCache>> = LazyLock::new(Default::default);
+static SYNTHETIC_CHECKS: LazyLock<CheckCache> = LazyLock::new(Default::default);
 
-/// Checks by org, then by check id.
+/// Checks by org, then by check id. Sharded by org, so orgs do not share one lock.
 #[derive(Debug, Default)]
 struct CheckCache {
-    orgs: HashMap<String, HashMap<String, CheckSummary>>,
+    orgs: DashMap<String, HashMap<String, CheckSummary>>,
 }
 
 impl CheckCache {
-    fn new(checks: Vec<CheckSummary>) -> Self {
-        let mut cache = Self::default();
+    /// Replaces what a pre-subscription write left. A write landing after the clear committed
+    /// after the subscription opened, so its own event re-reads or removes the entry.
+    fn load(&self, checks: Vec<CheckSummary>) {
+        self.orgs.clear();
         for check in checks {
-            cache.upsert(check);
+            self.upsert(check);
         }
-        cache
     }
 
-    fn upsert(&mut self, check: CheckSummary) {
+    fn upsert(&self, check: CheckSummary) {
         self.orgs
             .entry(check.org_id.clone())
             .or_default()
@@ -46,19 +48,16 @@ impl CheckCache {
     }
 
     /// Drops an org left with no checks, so a deleted org holds no memory.
-    fn remove(&mut self, org_id: &str, id: &str) {
-        let Some(checks) = self.orgs.get_mut(org_id) else {
-            return;
-        };
-        checks.remove(id);
-        if checks.is_empty() {
-            self.orgs.remove(org_id);
-        }
+    fn remove(&self, org_id: &str, id: &str) {
+        self.orgs.remove_if_mut(org_id, |_, checks| {
+            checks.remove(id);
+            checks.is_empty()
+        });
     }
 
     /// Patches only cached checks: one this node has not seen yet arrives with its own put event.
-    fn set_folder(&mut self, org_id: &str, ids: &[String], folder_id: &str) {
-        let Some(checks) = self.orgs.get_mut(org_id) else {
+    fn set_folder(&self, org_id: &str, ids: &[String], folder_id: &str) {
+        let Some(mut checks) = self.orgs.get_mut(org_id) else {
             return;
         };
         for id in ids {
@@ -68,19 +67,16 @@ impl CheckCache {
         }
     }
 
-    fn set_enabled(&mut self, org_id: &str, id: &str, enabled: bool) {
-        if let Some(check) = self.orgs.get_mut(org_id).and_then(|c| c.get_mut(id)) {
+    fn set_enabled(&self, org_id: &str, id: &str, enabled: bool) {
+        if let Some(mut checks) = self.orgs.get_mut(org_id)
+            && let Some(check) = checks.get_mut(id)
+        {
             check.enabled = enabled;
         }
     }
 
     /// Applies what a put event's read of the primary found.
-    fn apply_put(
-        &mut self,
-        org_id: &str,
-        id: &str,
-        read: Result<Option<CheckSummary>, errors::Error>,
-    ) {
+    fn apply_put(&self, org_id: &str, id: &str, read: Result<Option<CheckSummary>, errors::Error>) {
         match read {
             Ok(Some(check)) => self.upsert(check),
             Ok(None) => self.remove(org_id, id),
@@ -101,44 +97,44 @@ impl CheckCache {
 pub async fn load() -> Result<(), errors::Error> {
     let checks = super::list_summaries_primary().await?;
     log::info!("[SYNTHETICS_CHECK] cached {} checks", checks.len());
-    *CACHE.write().await = CheckCache::new(checks);
+    SYNTHETIC_CHECKS.load(checks);
     Ok(())
 }
 
 /// Every synthetic check of `org_id`, in no particular order, from memory.
-pub async fn list(org_id: &str) -> Vec<CheckSummary> {
-    CACHE.read().await.list(org_id)
+pub fn list(org_id: &str) -> Vec<CheckSummary> {
+    SYNTHETIC_CHECKS.list(org_id)
 }
 
 /// Applies one check event from the coordinator watcher.
 pub async fn apply_event(org_id: &str, id: &str, deleted: bool) {
     if deleted {
-        CACHE.write().await.remove(org_id, id);
+        SYNTHETIC_CHECKS.remove(org_id, id);
         return;
     }
     // A put can arrive after the delete that followed it, so the primary decides.
     let read = super::get_summary_primary(org_id, id).await;
-    CACHE.write().await.apply_put(org_id, id, read);
+    SYNTHETIC_CHECKS.apply_put(org_id, id, read);
 }
 
 /// Records a check this node just committed, before its own event comes back.
-pub(super) async fn upsert(check: CheckSummary) {
-    CACHE.write().await.upsert(check);
+pub(super) fn upsert(check: CheckSummary) {
+    SYNTHETIC_CHECKS.upsert(check);
 }
 
 /// Forgets a check this node just deleted, before its own event comes back.
-pub(super) async fn remove(org_id: &str, id: &str) {
-    CACHE.write().await.remove(org_id, id);
+pub(super) fn remove(org_id: &str, id: &str) {
+    SYNTHETIC_CHECKS.remove(org_id, id);
 }
 
 /// Records a folder move this node just committed.
-pub(super) async fn set_folder(org_id: &str, ids: &[String], folder_id: &str) {
-    CACHE.write().await.set_folder(org_id, ids, folder_id);
+pub(super) fn set_folder(org_id: &str, ids: &[String], folder_id: &str) {
+    SYNTHETIC_CHECKS.set_folder(org_id, ids, folder_id);
 }
 
 /// Records an enable or pause this node just committed.
-pub(super) async fn set_enabled(org_id: &str, id: &str, enabled: bool) {
-    CACHE.write().await.set_enabled(org_id, id, enabled);
+pub(super) fn set_enabled(org_id: &str, id: &str, enabled: bool) {
+    SYNTHETIC_CHECKS.set_enabled(org_id, id, enabled);
 }
 
 #[cfg(test)]
@@ -155,6 +151,12 @@ mod tests {
         }
     }
 
+    fn cache_of(checks: Vec<CheckSummary>) -> CheckCache {
+        let cache = CheckCache::default();
+        cache.load(checks);
+        cache
+    }
+
     fn sorted(mut checks: Vec<CheckSummary>) -> Vec<CheckSummary> {
         checks.sort_by(|a, b| a.id.cmp(&b.id));
         checks
@@ -162,7 +164,7 @@ mod tests {
 
     #[test]
     fn list_answers_one_org_only() {
-        let cache = CheckCache::new(vec![check("a", "c1"), check("a", "c2"), check("b", "c3")]);
+        let cache = cache_of(vec![check("a", "c1"), check("a", "c2"), check("b", "c3")]);
         assert_eq!(
             sorted(cache.list("a")),
             [check("a", "c1"), check("a", "c2")]
@@ -173,7 +175,7 @@ mod tests {
 
     #[test]
     fn upsert_replaces_the_cached_fields() {
-        let mut cache = CheckCache::new(vec![check("a", "c1")]);
+        let cache = cache_of(vec![check("a", "c1")]);
         let changed = CheckSummary {
             name: "Renamed".to_string(),
             folder_id: "moved-pk".to_string(),
@@ -186,7 +188,7 @@ mod tests {
 
     #[test]
     fn remove_drops_the_check_and_an_emptied_org() {
-        let mut cache = CheckCache::new(vec![check("a", "c1"), check("b", "c2"), check("b", "c3")]);
+        let cache = cache_of(vec![check("a", "c1"), check("b", "c2"), check("b", "c3")]);
         cache.remove("a", "c1");
         cache.remove("b", "c2");
         cache.remove("b", "missing");
@@ -197,7 +199,7 @@ mod tests {
 
     #[test]
     fn patches_touch_only_cached_checks_of_the_named_org() {
-        let mut cache = CheckCache::new(vec![check("a", "c1"), check("a", "c2"), check("b", "c1")]);
+        let cache = cache_of(vec![check("a", "c1"), check("a", "c2"), check("b", "c1")]);
         let ids = ["c1".to_string(), "missing".to_string()];
         cache.set_folder("a", &ids, "moved-pk");
         cache.set_enabled("a", "c2", false);
@@ -217,8 +219,16 @@ mod tests {
     }
 
     #[test]
+    fn a_load_replaces_entries_written_before_it() {
+        let cache = cache_of(vec![check("a", "stale"), check("b", "gone")]);
+        cache.load(vec![check("a", "c1")]);
+        assert_eq!(cache.list("a"), [check("a", "c1")]);
+        assert!(!cache.orgs.contains_key("b"));
+    }
+
+    #[test]
     fn a_put_event_applies_the_primary_row_its_absence_or_keeps_on_a_failed_read() {
-        let mut cache = CheckCache::new(vec![check("a", "c1"), check("a", "c2")]);
+        let cache = cache_of(vec![check("a", "c1"), check("a", "c2")]);
         let paused = CheckSummary {
             enabled: false,
             ..check("a", "c1")

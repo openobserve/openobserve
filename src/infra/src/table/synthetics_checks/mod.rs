@@ -106,7 +106,7 @@ pub fn invalidate_all_cache() {
 /// Records a committed check in this node's [`cache`], then announces it like
 /// [`invalidate_and_publish`]. Cached first: the event's re-read of the primary must land last.
 pub async fn publish_saved(check: &Synthetic) {
-    cache::upsert(CheckSummary::from(check)).await;
+    cache::upsert(CheckSummary::from(check));
     invalidate_and_publish(&check.org_id, &check.id).await;
 }
 
@@ -132,7 +132,7 @@ async fn invalidate_and_publish(org_id: &str, id: &str) {
 /// writes a key; only a delete event removes it. Publishing a put on the delete
 /// path would leave one dead key per check ever created, growing without bound.
 async fn invalidate_and_publish_delete(org_id: &str, id: &str) {
-    cache::remove(org_id, id).await;
+    cache::remove(org_id, id);
     invalidate_cache(org_id, id);
     if let Err(e) = crate::coordinator::synthetics::emit_check_delete(org_id, id).await {
         log::error!("[synthetics] emit check delete event failed for {org_id}/{id}: {e}");
@@ -666,7 +666,7 @@ pub async fn move_to_folder<C: ConnectionTrait>(
         .filter(Column::Id.is_in(ids.to_vec()))
         .exec(conn)
         .await?;
-    cache::set_folder(org_id, ids, dst_folder_id).await;
+    cache::set_folder(org_id, ids, dst_folder_id);
     for id in ids {
         invalidate_and_publish(org_id, id).await;
     }
@@ -690,7 +690,7 @@ pub async fn set_enabled<C: ConnectionTrait>(
         .filter(Column::Id.eq(id))
         .exec(conn)
         .await?;
-    cache::set_enabled(org_id, id, enabled).await;
+    cache::set_enabled(org_id, id, enabled);
     invalidate_and_publish(org_id, id).await;
     Ok(res.rows_affected > 0)
 }
@@ -3118,8 +3118,8 @@ pub(crate) mod tests {
         format!("{name}-{}", config::ider::uuid())
     }
 
-    async fn cached(org_id: &str) -> Vec<CheckSummary> {
-        let mut checks = cache::list(org_id).await;
+    fn cached(org_id: &str) -> Vec<CheckSummary> {
+        let mut checks = cache::list(org_id);
         checks.sort_by(|a, b| a.id.cmp(&b.id));
         checks
     }
@@ -3156,10 +3156,7 @@ pub(crate) mod tests {
         create(&db, &org, new_check("c1", "First", "pk-1"), true)
             .await
             .unwrap();
-        assert_eq!(
-            cached(&org).await,
-            [summary(&org, "c1", "First", "pk-1", true)]
-        );
+        assert_eq!(cached(&org), [summary(&org, "c1", "First", "pk-1", true)]);
 
         update(&db, &org, "c1", new_check("c1", "Renamed", "pk-2"))
             .await
@@ -3168,7 +3165,7 @@ pub(crate) mod tests {
             .await
             .unwrap();
         assert_eq!(
-            cached(&org).await,
+            cached(&org),
             [
                 summary(&org, "c1", "Renamed", "pk-2", true),
                 summary(&org, "c2", "Replicated", "pk-1", true),
@@ -3182,7 +3179,7 @@ pub(crate) mod tests {
         let ids = ["c1".to_string(), "c2".to_string()];
         assert_eq!(move_to_folder(&db, &org, &ids, "pk-3").await.unwrap(), 2);
         assert_eq!(
-            cached(&org).await,
+            cached(&org),
             [
                 summary(&org, "c1", "Renamed", "pk-3", false),
                 summary(&org, "c2", "Replicated again", "pk-3", true),
@@ -3198,7 +3195,7 @@ pub(crate) mod tests {
         publish_saved(&promoted).await;
         assert!(delete(&db, &org, "c1").await.unwrap());
         assert_eq!(
-            cached(&org).await,
+            cached(&org),
             [summary(&org, "c2", "Promoted", "pk-3", true)]
         );
     }
@@ -3215,7 +3212,7 @@ pub(crate) mod tests {
                 .await
                 .is_err()
         );
-        assert!(cache::list(&org).await.is_empty());
+        assert!(cache::list(&org).is_empty());
     }
 
     #[tokio::test]
@@ -3229,10 +3226,7 @@ pub(crate) mod tests {
                 .unwrap();
         }
         assert_eq!(delete_by_org_with(&db, &org).await.unwrap(), 2);
-        assert!(cache::list(&org).await.is_empty());
-        assert_eq!(
-            cached(&other).await,
-            [summary(&other, "c3", "c3", "pk-1", true)]
-        );
+        assert!(cache::list(&org).is_empty());
+        assert_eq!(cached(&other), [summary(&other, "c3", "c3", "pk-1", true)]);
     }
 }
