@@ -15,136 +15,130 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <!-- At rest only the sliver's small hit zone takes the pointer, so the page under the closed panel stays usable -->
-  <nav
-    ref="root"
-    :aria-label="t('assistant.tray.label')"
-    :data-open="open ? '' : undefined"
-    :data-placement="placement"
-    :class="[
-      'group/edge pointer-events-none fixed z-5000',
-      bottom ? 'end-24 bottom-0' : 'end-0 bottom-18',
-    ]"
-    data-test="assistant-minimised-edge"
-    @pointerenter="onPointerEnter"
-    @pointerleave="onPointerLeave"
-    @focusin="onFocusIn"
-    @focusout="onFocusOut"
-    @keydown.esc="hide"
-  >
-    <OButton
-      variant="ghost"
-      size="icon-chip"
-      :aria-label="t('assistant.tray.toggle', { count: pills.length }, pills.length)"
-      :aria-expanded="open ? 'true' : 'false'"
+  <!-- On body, so no transformed ancestor can move the edge it is fixed to -->
+  <Teleport to="body">
+    <!-- At rest only the tab takes the pointer, so the page under the closed panel stays usable -->
+    <nav
+      ref="root"
+      :aria-label="t('assistant.tray.label')"
+      :data-open="open ? '' : undefined"
+      :data-placement="placement"
       :class="[
-        'pointer-events-auto rounded-none! bg-transparent! p-0! enabled:hover:bg-transparent!',
-        bottom ? 'h-5! w-16! items-end!' : 'h-16! w-5! justify-end!',
+        'group/edge pointer-events-none fixed z-5000',
+        bottom ? 'end-24 bottom-0' : 'end-0 bottom-18',
       ]"
-      :data-signal="urgent ?? undefined"
-      data-test="assistant-minimised-focus"
-      @pointerdown="(e: PointerEvent) => (pointerType = e.pointerType)"
-      @click="onSliverClick"
+      data-test="assistant-minimised-edge"
+      @focusout="onFocusOut"
+      @keydown.esc="hide"
     >
-      <span
-        aria-hidden="true"
+      <OButton
+        variant="ghost"
+        size="icon-chip"
+        :aria-label="t('assistant.tray.toggle', { count: pills.length }, pills.length)"
+        :aria-expanded="open ? 'true' : 'false'"
         :class="[
-          'shadow-lg transition-[width,height] motion-reduce:transition-none',
+          'bg-surface-panel! text-text-secondary! enabled:hover:bg-surface-subtle! enabled:hover:text-text-heading! pointer-events-auto relative p-0! shadow-md',
           bottom
-            ? 'h-2 w-16 rounded-t-full group-hover/edge:h-3 group-data-[open]/edge:h-3'
-            : 'h-16 w-2 rounded-s-full group-hover/edge:w-3 group-data-[open]/edge:w-3',
-          urgent === 'approval'
-            ? 'bg-assistant-signal-attention shadow-assistant-signal-attention/60'
-            : 'bg-ai-accent bg-gradient-ai shadow-ai-accent/60',
-          urgent === 'running' ? 'motion-safe:animate-pulse' : '',
+            ? 'h-7! w-10! rounded-t-full! rounded-b-none! border border-b-0'
+            : 'h-10! w-7! rounded-s-full! rounded-e-none! border border-e-0',
+          urgent === 'approval' ? 'border-assistant-signal-attention' : 'border-ai-accent/50',
         ]"
-        data-test="assistant-minimised-sliver"
-      />
-    </OButton>
-    <div
-      :class="[
-        'absolute opacity-0 transition group-data-[open]/edge:pointer-events-auto group-data-[open]/edge:translate-0 group-data-[open]/edge:opacity-100 motion-reduce:transition-none',
-        bottom ? 'end-0 bottom-5 translate-y-2' : 'end-5 bottom-0 translate-x-2',
-      ]"
-    >
-      <div
-        class="bg-surface-base border-border-default rounded-surface flex w-76 max-w-[calc(100vw-2rem)] flex-col gap-0.5 overflow-hidden border p-1.5 shadow-md"
-        data-test="assistant-minimised-panel"
+        :data-signal="urgent ?? undefined"
+        data-test="assistant-minimised-focus"
+        @click="open = !open"
       >
-        <span class="text-text-secondary px-2 pt-1 pb-1.5 text-xs">{{
-          t("assistant.tray.heading", { count: pills.length })
-        }}</span>
-        <ul class="flex max-h-[50vh] min-w-0 flex-col gap-0.5 overflow-x-hidden overflow-y-auto">
-          <li
-            v-for="item in pills"
-            :key="item.sid"
-            class="group/row hover:bg-dropdown-item-hover-bg rounded-default relative min-w-0"
-            :data-sid="item.sid"
-            :data-signal="item.signal"
-            data-test="assistant-tray-chip"
-          >
-            <!-- The end padding keeps the close button's slot, so the title never moves under it -->
-            <OButton
-              variant="ghost"
-              size="sm"
-              block
-              :aria-label="minimisedName(item, t)"
-              class="focus-visible:ring-focus-ring-accent h-auto! min-w-0 items-start! justify-start! gap-2 py-1.5! ps-2! pe-9! text-start font-normal whitespace-normal! focus-visible:ring-2 focus-visible:ring-inset enabled:hover:bg-transparent! enabled:active:bg-transparent!"
-              data-test="assistant-tray-chip-restore"
-              @click="restore(item.sid)"
-            >
-              <AssistantStatusDot
-                v-if="MINIMISED_DOT[item.signal]"
-                :state="MINIMISED_DOT[item.signal]!"
-                placement="inline"
-                class="mt-1.5 shrink-0"
-              />
-              <span
-                v-else
-                aria-hidden="true"
-                class="bg-ai-accent/50 mt-1.5 size-2 shrink-0 rounded-full"
-              />
-              <span class="flex min-w-0 flex-1 flex-col gap-0.5">
-                <OTruncatedText
-                  :lines="2"
-                  :tooltip="false"
-                  class="text-text-heading text-sm break-words"
-                  >{{ item.title }}</OTruncatedText
-                >
-                <span v-if="timeOf(item.sid)" class="text-text-secondary text-xs">{{
-                  timeOf(item.sid)
-                }}</span>
-              </span>
-            </OButton>
-            <AssistantIconButton
-              :label="t('assistant.tray.close', { title: raw(item.title) })"
-              :icon="assistantGlyph.close"
-              no-tooltip
-              class="absolute end-1 top-1 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100"
-              data-test="assistant-tray-chip-close"
-              @click="emit('close', item.sid)"
-            />
-          </li>
-        </ul>
-        <!-- Prototype placement switch for comparing the two edges; remove once one is picked -->
-        <OButton
-          variant="ghost-primary"
-          size="chip"
-          class="mx-1 mt-1 self-start"
-          data-test="assistant-minimised-placement"
-          @click="setPlacement(bottom ? 'right' : 'bottom')"
+        <OIcon :name="chevron" size="sm" />
+        <span
+          :class="[
+            'text-assistant-primary-foreground text-2xs absolute -start-1.5 -top-1.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-semibold tabular-nums shadow-sm',
+            urgent === 'approval' ? 'bg-assistant-signal-attention' : 'bg-ai-accent',
+            urgent === 'running' ? 'motion-safe:animate-pulse' : '',
+          ]"
+          aria-hidden="true"
+          data-test="assistant-minimised-count"
+          >{{ pills.length }}</span
         >
-          {{ bottom ? t("assistant.tray.showAtRight") : t("assistant.tray.showAtBottom") }}
-        </OButton>
+      </OButton>
+      <div
+        :class="[
+          'absolute opacity-0 transition group-data-[open]/edge:pointer-events-auto group-data-[open]/edge:translate-0 group-data-[open]/edge:opacity-100 motion-reduce:transition-none',
+          bottom ? 'end-0 bottom-8 translate-y-2' : 'end-8 bottom-0 translate-x-2',
+        ]"
+      >
+        <div
+          class="bg-surface-base border-border-default rounded-surface flex w-76 max-w-[calc(100vw-2rem)] flex-col gap-0.5 overflow-hidden border p-1.5 shadow-md"
+          data-test="assistant-minimised-panel"
+        >
+          <span class="text-text-secondary px-2 pt-1 pb-1.5 text-xs">{{
+            t("assistant.tray.heading", { count: pills.length })
+          }}</span>
+          <ul class="flex max-h-[50vh] min-w-0 flex-col gap-0.5 overflow-x-hidden overflow-y-auto">
+            <li
+              v-for="item in pills"
+              :key="item.sid"
+              class="group/row hover:bg-dropdown-item-hover-bg rounded-default relative min-w-0"
+              :data-sid="item.sid"
+              :data-signal="item.signal"
+              data-test="assistant-tray-chip"
+            >
+              <!-- The end padding keeps the close button's slot, so the title never moves under it -->
+              <OButton
+                variant="ghost"
+                size="sm"
+                block
+                :aria-label="minimisedName(item, t)"
+                class="focus-visible:ring-focus-ring-accent h-auto! min-w-0 items-start! justify-start! gap-2 py-1.5! ps-2! pe-9! text-start font-normal whitespace-normal! focus-visible:ring-2 focus-visible:ring-inset enabled:hover:bg-transparent! enabled:active:bg-transparent!"
+                data-test="assistant-tray-chip-restore"
+                @click="restore(item.sid)"
+              >
+                <AssistantStatusDot
+                  v-if="MINIMISED_DOT[item.signal]"
+                  :state="MINIMISED_DOT[item.signal]!"
+                  placement="inline"
+                  class="mt-1.5 shrink-0"
+                />
+                <span
+                  v-else
+                  aria-hidden="true"
+                  class="bg-ai-accent/50 mt-1.5 size-2 shrink-0 rounded-full"
+                />
+                <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <OTruncatedText
+                    :lines="2"
+                    :tooltip="false"
+                    class="text-text-heading text-sm break-words"
+                    >{{ item.title }}</OTruncatedText
+                  >
+                  <span v-if="timeOf(item.sid)" class="text-text-secondary text-xs">{{
+                    timeOf(item.sid)
+                  }}</span>
+                </span>
+              </OButton>
+              <AssistantIconButton
+                :label="t('assistant.tray.close', { title: raw(item.title) })"
+                :icon="assistantGlyph.close"
+                no-tooltip
+                class="absolute end-1 top-1 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100"
+                data-test="assistant-tray-chip-close"
+                @click="emit('close', item.sid)"
+              />
+            </li>
+          </ul>
+          <!-- Prototype placement switch for comparing the two edges; remove once one is picked -->
+          <OButton
+            variant="ghost-primary"
+            size="chip"
+            class="mx-1 mt-1 self-start"
+            data-test="assistant-minimised-placement"
+            @click="setPlacement(bottom ? 'right' : 'bottom')"
+          >
+            {{ bottom ? t("assistant.tray.showAtRight") : t("assistant.tray.showAtBottom") }}
+          </OButton>
+        </div>
       </div>
-    </div>
-  </nav>
+    </nav>
+  </Teleport>
 </template>
-
-<script lang="ts">
-// The panel waits this long after the pointer leaves, so a slightly wide move does not close it.
-const LEAVE_DELAY_MS = 250;
-</script>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
@@ -154,6 +148,7 @@ import AssistantStatusDot from "@/components/ai-assistant/common/AssistantStatus
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import { useAssistantHistory, type Sid } from "@/composables/assistant";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { formatRelativeCompact } from "@/utils/formatters";
@@ -169,12 +164,20 @@ const { t } = useI18nTyped();
 const history = useAssistantHistory();
 const root = ref<HTMLElement | null>(null);
 const open = ref(false);
-const pointerType = ref("mouse");
-let leaveTimer: ReturnType<typeof setTimeout> | null = null;
 
 const urgent = computed(() => urgentOf(props.pills));
 const { placement, setPlacement } = useMinimisedPlacement();
 const bottom = computed(() => placement.value === "bottom");
+// The chevron points where the panel will go, and flips once it is out.
+const chevron = computed(() => {
+  if (bottom.value) return open.value ? assistantGlyph.expand : assistantGlyph.collapse;
+  return open.value ? assistantGlyph.next : assistantGlyph.previous;
+});
+
+watch(open, (now) => {
+  if (now) document.addEventListener("pointerdown", onOutsidePointer, true);
+  else document.removeEventListener("pointerdown", onOutsidePointer, true);
+});
 
 watch(
   () => props.pills.length,
@@ -183,37 +186,8 @@ watch(
   },
 );
 
-function show(): void {
-  if (leaveTimer) clearTimeout(leaveTimer);
-  leaveTimer = null;
-  open.value = true;
-}
-
 function hide(): void {
-  if (leaveTimer) clearTimeout(leaveTimer);
-  leaveTimer = null;
   open.value = false;
-}
-
-// Focus a minimise hands over after a click must not pop the panel over the page; keyboard focus does.
-function onFocusIn(event: FocusEvent): void {
-  const target = event.target;
-  if (!(target instanceof Element)) return;
-  try {
-    if (target.matches(":focus-visible")) show();
-  } catch {
-    show();
-  }
-}
-
-function onPointerEnter(event: PointerEvent): void {
-  if (event.pointerType === "mouse") show();
-}
-
-function onPointerLeave(event: PointerEvent): void {
-  if (event.pointerType !== "mouse") return;
-  if (leaveTimer) clearTimeout(leaveTimer);
-  leaveTimer = setTimeout(hide, LEAVE_DELAY_MS);
 }
 
 function onFocusOut(event: FocusEvent): void {
@@ -222,10 +196,10 @@ function onFocusOut(event: FocusEvent): void {
   hide();
 }
 
-// Touch has no hover, so a tap toggles the panel; a mouse click only keeps it open.
-function onSliverClick(): void {
-  if (pointerType.value === "mouse") show();
-  else open.value = !open.value;
+// A click anywhere outside closes the panel, the way a menu does.
+function onOutsidePointer(event: PointerEvent): void {
+  if (event.target instanceof Node && root.value?.contains(event.target)) return;
+  hide();
 }
 
 function timeOf(sid: Sid): I18nText | null {
@@ -238,7 +212,5 @@ function restore(sid: Sid): void {
   emit("restore", sid);
 }
 
-onBeforeUnmount(() => {
-  if (leaveTimer) clearTimeout(leaveTimer);
-});
+onBeforeUnmount(() => document.removeEventListener("pointerdown", onOutsidePointer, true));
 </script>
