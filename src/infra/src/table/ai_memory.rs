@@ -1634,6 +1634,9 @@ async fn accept_in(
     revision_id: &str,
     now: i64,
 ) -> Result<Outcome, errors::Error> {
+    if !claim_pending(txn, memory_id, revision_id).await? {
+        return Ok(Outcome::NotFound);
+    }
     let Some(pending) =
         find_revision(txn, memory_id, revision_id, Some(RevisionState::Pending)).await?
     else {
@@ -1749,6 +1752,26 @@ async fn find_row<C: ConnectionTrait>(
     memory_id: &str,
 ) -> Result<Option<ai_memory::Model>, errors::Error> {
     Ok(ai_memory::Entity::find_by_id(memory_id).one(conn).await?)
+}
+
+/// Write-locks a pending revision until commit; a second accept or discard waits, then finds it
+/// no longer pending. `false` means it was not pending.
+async fn claim_pending<C: ConnectionTrait>(
+    conn: &C,
+    memory_id: &str,
+    revision_id: &str,
+) -> Result<bool, errors::Error> {
+    let res = ai_memory_revisions::Entity::update_many()
+        .col_expr(
+            ai_memory_revisions::Column::State,
+            Expr::value(RevisionState::Pending.as_str()),
+        )
+        .filter(ai_memory_revisions::Column::Id.eq(revision_id))
+        .filter(ai_memory_revisions::Column::MemoryId.eq(memory_id))
+        .filter(ai_memory_revisions::Column::State.eq(RevisionState::Pending.as_str()))
+        .exec(conn)
+        .await?;
+    Ok(res.rows_affected == 1)
 }
 
 /// Moves a revision from pending to applied; `false` means it was no longer pending.
@@ -2080,6 +2103,7 @@ pub(crate) async fn add_member_for_test<C: ConnectionTrait>(conn: &C, org: &str,
             created_at: Set(0),
             updated_at: Set(0),
             deleted_at: Set(None),
+            org_incarnation: Set(config::ider::ksuid()),
             #[cfg(feature = "cloud")]
             trial_ends_at: Set(0),
         }
@@ -2543,6 +2567,40 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!((stored.state.as_str(), stored.rev), ("discarded", None));
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_accepts_of_one_edit_leave_the_loser_not_found() {
+        let dek = random_bytes(64);
+        for db in databases("ai_memory_accept_race").await {
+            let key = toolset();
+            apply(&db, &dek, &key, 0, &content("## Quirks\n"), &person(1))
+                .await
+                .unwrap();
+            let memory_id = get_with(&db, &dek, &key).await.unwrap().unwrap().id;
+            for round in 0..8_i64 {
+                let rev = round + 1;
+                let edits = add(&format!("- r{round}"));
+                let id = match hold(&db, &dek, &key, rev, &edits, &agent(10 + round))
+                    .await
+                    .unwrap()
+                {
+                    Outcome::Pending { revision_id } => revision_id,
+                    other => panic!("not held: {other:?}"),
+                };
+                let (a, b) = tokio::join!(
+                    accept_with(&db, &dek, &memory_id, &id, 100 + round),
+                    accept_with(&db, &dek, &memory_id, &id, 100 + round),
+                );
+                let mut outcomes = [a.unwrap(), b.unwrap()];
+                outcomes.sort_by_key(|o| matches!(o, Outcome::NotFound));
+                assert!(
+                    matches!(outcomes[0], Outcome::Applied { rev: r, .. } if r == rev + 1)
+                        && outcomes[1] == Outcome::NotFound,
+                    "{outcomes:?}"
+                );
+            }
         }
     }
 

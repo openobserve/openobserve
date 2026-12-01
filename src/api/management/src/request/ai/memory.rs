@@ -52,6 +52,15 @@ use utoipa::ToSchema;
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
+/// LIST on any of these reads org memory and its history; those GET routes are bypassed so the
+/// handler checks both.
+const ORG_READERS: &[&str] = &["ai", "ai_memory"];
+/// What the toolset memory GET route checks for LIST.
+const TOOLSET_READERS: &[&str] = &["ai_memory"];
+/// PUT on any of these saves org or toolset memory; those PUT routes are bypassed so the handler
+/// checks both. Only `ai_memory` PUT applies the edit; others' edits are held for one.
+const SHARED_WRITERS: &[&str] = &["ai", "ai_memory"];
+
 /// `content` needs `base_rev`; settings never change `rev`.
 #[derive(Debug, Default, Serialize, Deserialize, ToSchema)]
 pub struct MemoryUpdateRequest {
@@ -123,6 +132,10 @@ pub struct MemoryResponse {
     pub pending_count: u64,
     /// Whether the caller's own writes apply without approval.
     pub can_apply: bool,
+    /// Whether the route lets the caller PUT this memory, to apply it or to propose a text.
+    pub can_edit: bool,
+    /// Whether the caller's PUT of the text would wait for a memory admin instead of applying.
+    pub can_propose: bool,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -235,6 +248,49 @@ struct Caller {
     can_save: bool,
 }
 
+/// What the caller's own PUT of a memory would do, as its read body reports it.
+#[derive(Clone, Copy, Debug)]
+struct Access {
+    can_apply: bool,
+    can_edit: bool,
+}
+
+impl Access {
+    fn can_propose(self) -> bool {
+        self.can_edit && !self.can_apply
+    }
+}
+
+/// What the caller holds over one shared memory.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Grants {
+    can_read: bool,
+    can_save: bool,
+    is_memory_admin: bool,
+}
+
+impl Grants {
+    /// `allowed(resource, verb)` checks one org-wide grant.
+    async fn check<F, Fut>(readers: &[&'static str], allowed: F) -> Self
+    where
+        F: Fn(&'static str, &'static str) -> Fut,
+        Fut: std::future::Future<Output = bool>,
+    {
+        Self {
+            can_read: any_allows(readers, |resource| allowed(resource, "LIST")).await,
+            can_save: any_allows(SHARED_WRITERS, |resource| allowed(resource, "PUT")).await,
+            is_memory_admin: allowed("ai_memory", "PUT").await,
+        }
+    }
+
+    fn access(self) -> Access {
+        Access {
+            can_apply: self.is_memory_admin,
+            can_edit: self.can_save,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Decision {
     Accept,
@@ -267,8 +323,11 @@ pub async fn get_org_memory(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    let can_apply = is_memory_admin(&org_id, &user_email.user_id).await;
-    read_memory(&MemoryKey::org(&org_id), can_apply).await
+    let grants = grants(&org_id, &user_email.user_id, ORG_READERS).await;
+    if !grants.can_read {
+        return org_read_refused();
+    }
+    read_memory(&MemoryKey::org(&org_id), grants.access()).await
 }
 
 #[utoipa::path(
@@ -278,14 +337,14 @@ pub async fn get_org_memory(
     tag = "AI",
     operation_id = "UpdateAiOrgMemory",
     summary = "Replace the org's AI memory text or change its settings",
-    description = "Memory admins only. `content` needs the `base_rev` it was edited against. Only available in enterprise deployments.",
+    description = "Needs `ai` or `ai_memory` PUT; a memory admin's edit applies, others' are held for one, and only a memory admin changes settings. `content` needs the `base_rev` it was edited against. Only available in enterprise deployments.",
     params(("org_id" = String, Path, description = "Organization name")),
     request_body(content = inline(MemoryUpdateRequest), content_type = "application/json"),
     security(("Authorization" = [])),
     responses(
         (status = 200, description = "Applied: `{state, rev, op_id}`", content_type = "application/json"),
         (status = 400, description = "Invalid request, or `{code: memory_too_large}`", content_type = "application/json"),
-        (status = 403, description = "Not a memory admin", content_type = "application/json"),
+        (status = 403, description = "No `ai` or `ai_memory` PUT, or settings from someone not a memory admin", content_type = "application/json"),
         (status = 409, description = "`{code: rev_conflict, rev, content}`; `content` only for a caller who may read the memory", content_type = "application/json"),
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
@@ -296,12 +355,11 @@ pub async fn update_org_memory(
     Json(body): Json<MemoryUpdateRequest>,
 ) -> Response {
     let audited = PersonWrite::new(&org_id, &user_email.user_id, "ai/memory/org", &body);
-    let resp = match caller(&org_id, &user_email.user_id, "ai").await {
+    let resp = match caller(&org_id, &user_email.user_id, ORG_READERS).await {
         Ok(caller) => write_memory(&MemoryKey::org(&org_id), None, body, caller).await,
         Err(resp) => resp,
     };
-    audited.record(resp.status()).await;
-    resp
+    audited.record(resp).await
 }
 
 #[utoipa::path(
@@ -317,7 +375,13 @@ pub async fn update_org_memory(
     responses((status = 200, description = "Revisions", content_type = "application/json", body = RevisionListResponse)),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "list"})), ("x-o2-mcp" = json!({"enabled": false})))
 )]
-pub async fn list_org_memory_revisions(Path(org_id): Path<String>) -> Response {
+pub async fn list_org_memory_revisions(
+    Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if !may_read(&org_id, &user_email.user_id, ORG_READERS).await {
+        return org_read_refused();
+    }
     list_revisions(&MemoryKey::org(&org_id)).await
 }
 
@@ -340,7 +404,13 @@ pub async fn list_org_memory_revisions(Path(org_id): Path<String>) -> Response {
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "get"})), ("x-o2-mcp" = json!({"enabled": false})))
 )]
-pub async fn get_org_memory_revision(Path((org_id, id)): Path<(String, String)>) -> Response {
+pub async fn get_org_memory_revision(
+    Path((org_id, id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if !may_read(&org_id, &user_email.user_id, ORG_READERS).await {
+        return org_read_refused();
+    }
     get_revision(&MemoryKey::org(&org_id), &id).await
 }
 
@@ -366,7 +436,7 @@ pub async fn revert_org_memory(
     Headers(user_email): Headers<UserEmail>,
     Json(body): Json<RevertRequest>,
 ) -> Response {
-    match caller(&org_id, &user_email.user_id, "ai").await {
+    match caller(&org_id, &user_email.user_id, ORG_READERS).await {
         Ok(caller) => revert(&MemoryKey::org(&org_id), None, body.rev, caller).await,
         Err(resp) => resp,
     }
@@ -569,8 +639,8 @@ pub async fn get_toolset_memory(
         Ok(key) => key,
         Err(resp) => return resp,
     };
-    let can_apply = is_memory_admin(&org_id, &user_email.user_id).await;
-    read_memory(&key, can_apply).await
+    let access = grants(&org_id, &user_email.user_id, TOOLSET_READERS).await;
+    read_memory(&key, access.access()).await
 }
 
 #[utoipa::path(
@@ -580,7 +650,7 @@ pub async fn get_toolset_memory(
     tag = "AI",
     operation_id = "UpdateAiToolsetMemory",
     summary = "Replace an MCP toolset's AI memory text or change its settings",
-    description = "Memory admins only. `content` needs the `base_rev` it was edited against. Only available in enterprise deployments.",
+    description = "Needs `ai` or `ai_memory` PUT; a memory admin's edit applies, others' are held for one, and only a memory admin changes settings. `content` needs the `base_rev` it was edited against. Only available in enterprise deployments.",
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("id" = String, Path, description = "Toolset id (KSUID)"),
@@ -590,7 +660,7 @@ pub async fn get_toolset_memory(
     responses(
         (status = 200, description = "Applied", content_type = "application/json"),
         (status = 400, description = "Invalid request, or `{code: memory_too_large}`", content_type = "application/json"),
-        (status = 403, description = "Not a memory admin", content_type = "application/json"),
+        (status = 403, description = "No `ai` or `ai_memory` PUT, or settings from someone not a memory admin", content_type = "application/json"),
         (status = 409, description = "`{code: rev_conflict, rev, content}`; `content` only for a caller who may read the memory", content_type = "application/json"),
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
@@ -602,15 +672,16 @@ pub async fn update_toolset_memory(
 ) -> Response {
     let path = format!("ai/toolsets/{id}/memory");
     let audited = PersonWrite::new(&org_id, &user_email.user_id, &path, &body);
-    let resp = match toolset_key(&org_id, &id).await {
-        Ok(key) => match caller(&org_id, &user_email.user_id, "ai_memory").await {
-            Ok(caller) => write_memory(&key, Some(&id), body, caller).await,
+    // The caller's grants come first, so a refused caller can't tell which toolsets exist.
+    let resp = match caller(&org_id, &user_email.user_id, TOOLSET_READERS).await {
+        Ok(caller) if !caller.can_save => save_refused(),
+        Ok(caller) => match toolset_key(&org_id, &id).await {
+            Ok(key) => write_memory(&key, Some(&id), body, caller).await,
             Err(resp) => resp,
         },
         Err(resp) => resp,
     };
-    audited.record(resp.status()).await;
-    resp
+    audited.record(resp).await
 }
 
 #[utoipa::path(
@@ -694,7 +765,7 @@ pub async fn revert_toolset_memory(
         Ok(key) => key,
         Err(resp) => return resp,
     };
-    match caller(&org_id, &user_email.user_id, "ai_memory").await {
+    match caller(&org_id, &user_email.user_id, TOOLSET_READERS).await {
         Ok(caller) => revert(&key, Some(&id), body.rev, caller).await,
         Err(resp) => resp,
     }
@@ -789,10 +860,15 @@ pub async fn get_my_memory(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    match my_key(&org_id, &user_email.user_id).await {
-        Ok(key) => read_memory(&key, true).await,
-        Err(resp) => resp,
-    }
+    let key = match my_key(&org_id, &user_email.user_id).await {
+        Ok(key) => key,
+        Err(resp) => return resp,
+    };
+    let access = Access {
+        can_apply: true,
+        can_edit: holds(&org_id, &user_email.user_id, "ai", "PUT").await,
+    };
+    read_memory(&key, access).await
 }
 
 #[utoipa::path(
@@ -831,8 +907,7 @@ pub async fn update_my_memory(
         }
         Err(resp) => resp,
     };
-    audited.record(resp.status()).await;
-    resp
+    audited.record(resp).await
 }
 
 #[utoipa::path(
@@ -1085,45 +1160,64 @@ fn write_failed() -> (StatusCode, Value) {
 
 /// Holding `ai_memory` PUT is what makes someone a memory admin.
 async fn is_memory_admin(org_id: &str, user_email: &str) -> bool {
+    holds(org_id, user_email, "ai_memory", "PUT").await
+}
+
+async fn holds(org_id: &str, user_email: &str, resource: &str, verb: &str) -> bool {
     check_permissions(
-        org_id,
-        org_id,
-        user_email,
-        "ai_memory",
-        "PUT",
-        None,
-        true,
-        false,
-        false,
+        org_id, org_id, user_email, resource, verb, None, true, false, false,
     )
     .await
 }
 
-/// `read_resource`: what the scope's GET route checks for LIST.
-async fn caller(org_id: &str, user_email: &str, read_resource: &str) -> Result<Caller, Response> {
+async fn grants(org_id: &str, user_email: &str, readers: &[&'static str]) -> Grants {
+    Grants::check(readers, |resource, verb| {
+        holds(org_id, user_email, resource, verb)
+    })
+    .await
+}
+
+async fn may_read(org_id: &str, user_email: &str, readers: &[&str]) -> bool {
+    any_allows(readers, |resource| {
+        holds(org_id, user_email, resource, "LIST")
+    })
+    .await
+}
+
+fn org_read_refused() -> Response {
+    MetaHttpResponse::forbidden("reading org memory needs the ai or ai_memory permission")
+}
+
+fn save_refused() -> Response {
+    MetaHttpResponse::forbidden("editing this memory needs the ai or ai_memory permission")
+}
+
+async fn any_allows<'a, F, Fut>(resources: &[&'a str], allowed: F) -> bool
+where
+    F: Fn(&'a str) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    for resource in resources {
+        if allowed(resource).await {
+            return true;
+        }
+    }
+    false
+}
+
+/// `readers`: the scope's readers, as [`ORG_READERS`] or [`TOOLSET_READERS`].
+async fn caller(
+    org_id: &str,
+    user_email: &str,
+    readers: &[&'static str],
+) -> Result<Caller, Response> {
     let user_id = resolve_owner(user_email).await.map_err(owner_error)?;
-    let can_read = check_permissions(
-        org_id,
-        org_id,
-        user_email,
-        read_resource,
-        "LIST",
-        None,
-        true,
-        false,
-        false,
-    )
-    .await;
-    // Shared memory's PUT routes check `ai` PUT; revert is routed on `ai_memory` PUT alone.
-    let can_save = check_permissions(
-        org_id, org_id, user_email, "ai", "PUT", None, true, false, false,
-    )
-    .await;
+    let grants = grants(org_id, user_email, readers).await;
     Ok(Caller {
         author: Author::User(user_id),
-        is_memory_admin: is_memory_admin(org_id, user_email).await,
-        can_read,
-        can_save,
+        is_memory_admin: grants.is_memory_admin,
+        can_read: grants.can_read,
+        can_save: grants.can_save,
     })
 }
 
@@ -1171,8 +1265,8 @@ fn owner_error(error: AdmitError) -> Response {
     }
 }
 
-async fn read_memory(key: &MemoryKey, can_apply: bool) -> Response {
-    match memory_body(key, can_apply).await {
+async fn read_memory(key: &MemoryKey, access: Access) -> Response {
+    match memory_body(key, access).await {
         Ok(body) => Json(body).into_response(),
         Err(e) => MetaHttpResponse::internal_error(e),
     }
@@ -1181,7 +1275,7 @@ async fn read_memory(key: &MemoryKey, can_apply: bool) -> Response {
 /// A scope with no row reads as empty memory with default settings.
 async fn memory_body(
     key: &MemoryKey,
-    can_apply: bool,
+    access: Access,
 ) -> Result<MemoryResponse, infra::errors::Error> {
     let memory = memory_db::get(key).await?;
     let writes = memory_db::effective_writes(key, memory.as_ref()).await?;
@@ -1217,7 +1311,9 @@ async fn memory_body(
         updated_by: memory.as_ref().map(|m| m.updated_by.clone()),
         updated_at: memory.as_ref().map(|m| m.updated_at),
         pending_count,
-        can_apply,
+        can_apply: access.can_apply,
+        can_edit: access.can_edit,
+        can_propose: access.can_propose(),
     })
 }
 
@@ -1229,6 +1325,9 @@ async fn write_memory(
     body: MemoryUpdateRequest,
     caller: Caller,
 ) -> Response {
+    if !caller.can_save {
+        return save_refused();
+    }
     let settings = body.settings();
     if let Err(resp) = check_write(key.scope, &body, &settings, caller.is_memory_admin) {
         return resp;
@@ -1610,18 +1709,32 @@ impl PersonWrite {
         }
     }
 
-    async fn record(self, status: StatusCode) {
-        use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
-        // As the generic audit: a refused request writes no entry.
-        if get_o2_config().common.audit_enabled && (status.is_success() || status.is_redirection())
+    /// Records a write, and a write refused for its content or a stale `base_rev` with that
+    /// refusal's code; the response passes through unchanged.
+    async fn record(self, resp: Response) -> Response {
+        let status = resp.status();
+        let refused = is_refused_write(status);
+        if !get_o2_config().common.audit_enabled
+            || !(status.is_success() || status.is_redirection() || refused)
         {
-            audit::audit(self.message(status)).await;
+            return resp;
         }
+        if !refused {
+            audit::audit(self.message(status, None)).await;
+            return resp;
+        }
+        let (parts, body) = resp.into_parts();
+        let bytes = axum::body::to_bytes(body, usize::MAX)
+            .await
+            .unwrap_or_default();
+        audit::audit(self.message(status, Some(refusal_code(&bytes)))).await;
+        Response::from_parts(parts, axum::body::Body::from(bytes))
     }
 
     fn message(
         self,
         status: StatusCode,
+        error_msg: Option<String>,
     ) -> o2_enterprise::enterprise::common::auditor::AuditMessage {
         use o2_enterprise::enterprise::common::auditor::{AuditMessage, Protocol, ResponseMeta};
         AuditMessage {
@@ -1637,7 +1750,7 @@ impl PersonWrite {
                 http_query_params: String::new(),
                 http_body: self.body,
                 http_response_code: status.as_u16(),
-                error_msg: None,
+                error_msg,
                 trace_id: None,
             },
             delegated: None,
@@ -1645,6 +1758,20 @@ impl PersonWrite {
             target: None,
         }
     }
+}
+
+/// The guard's 400 and a stale-rev 409; the generic audit skips these routes, so they are kept
+/// here.
+fn is_refused_write(status: StatusCode) -> bool {
+    matches!(status, StatusCode::BAD_REQUEST | StatusCode::CONFLICT)
+}
+
+/// The refusal's `code` only: a 409's body carries the current text, which is never audited.
+fn refusal_code(body: &[u8]) -> String {
+    serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|reply| reply["code"].as_str().map(str::to_string))
+        .unwrap_or_else(|| "refused".to_string())
 }
 
 /// A memory write's body without its notes: each text becomes its size; ids and revs stay.
@@ -1736,6 +1863,15 @@ fn outcome_parts(outcome: Outcome) -> (StatusCode, Value) {
 pub(crate) mod tests {
     use super::*;
 
+    const ADMIN: Access = Access {
+        can_apply: true,
+        can_edit: true,
+    };
+    const PROPOSER: Access = Access {
+        can_apply: false,
+        can_edit: true,
+    };
+
     async fn body_of(resp: Response) -> Value {
         let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await
@@ -1778,7 +1914,7 @@ pub(crate) mod tests {
 
     fn unique_org(label: &str) -> String {
         // Not the time: tests that start in the same microsecond would share an org.
-        format!("{label}_{}", config::ider::uuid())
+        format!("{label}_{}", config::ider::ksuid())
     }
 
     #[tokio::test]
@@ -1803,6 +1939,94 @@ pub(crate) mod tests {
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
         let resp = decide_many("o1", vec!["r1".to_string()], Decision::Discard, false).await;
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
+
+    /// A fake org-wide grant check for a caller holding exactly `held`.
+    fn granted(
+        held: &'static [(&'static str, &'static str)],
+    ) -> impl Fn(&'static str, &'static str) -> std::future::Ready<bool> {
+        move |resource, verb| std::future::ready(held.contains(&(resource, verb)))
+    }
+
+    #[tokio::test]
+    async fn shared_memory_follows_the_permission_matrix() {
+        const NEITHER: &[(&str, &str)] = &[("ai_toolsets", "LIST"), ("ai_toolsets", "PUT")];
+        const AI: &[(&str, &str)] = &[("ai", "LIST"), ("ai", "PUT")];
+        const MEMORY: &[(&str, &str)] = &[("ai_memory", "LIST"), ("ai_memory", "PUT")];
+        const BOTH: &[(&str, &str)] = &[
+            ("ai", "LIST"),
+            ("ai", "PUT"),
+            ("ai_memory", "LIST"),
+            ("ai_memory", "PUT"),
+        ];
+        const MEMORY_LIST: &[(&str, &str)] = &[("ai_memory", "LIST")];
+        // (role, reads org memory and its history, saves org and toolset memory, reads toolset
+        // memory, (can_apply, can_edit, can_propose))
+        let cases = [
+            (
+                "neither",
+                NEITHER,
+                false,
+                false,
+                false,
+                (false, false, false),
+            ),
+            ("ai", AI, true, true, false, (false, true, true)),
+            ("ai_memory", MEMORY, true, true, true, (true, true, false)),
+            ("both", BOTH, true, true, true, (true, true, false)),
+            (
+                "ai_memory LIST",
+                MEMORY_LIST,
+                true,
+                false,
+                true,
+                (false, false, false),
+            ),
+        ];
+        for (role, held, read_org, save, read_toolset, flags) in cases {
+            let org = Grants::check(ORG_READERS, granted(held)).await;
+            let toolset = Grants::check(TOOLSET_READERS, granted(held)).await;
+            let history = any_allows(ORG_READERS, |r| granted(held)(r, "LIST")).await;
+            assert_eq!((org.can_read, history), (read_org, read_org), "{role}");
+            assert_eq!((org.can_save, toolset.can_save), (save, save), "{role}");
+            assert_eq!(toolset.can_read, read_toolset, "{role}");
+            for access in [org.access(), toolset.access()] {
+                let shown = (access.can_apply, access.can_edit, access.can_propose());
+                assert_eq!(shown, flags, "{role}");
+            }
+            let caller = Caller {
+                author: Author::User("u1".to_string()),
+                is_memory_admin: org.is_memory_admin,
+                can_read: org.can_read,
+                can_save: org.can_save,
+            };
+            if !save {
+                let resp = write_memory(&MemoryKey::org("o1"), None, text("x", 0), caller).await;
+                assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{role}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_viewer_reads_memory_it_cannot_edit() {
+        if !meta_store().await {
+            return;
+        }
+        let key = MemoryKey::org(&unique_org("memory_viewer"));
+        let viewer = Access {
+            can_apply: false,
+            can_edit: false,
+        };
+        let body = serde_json::to_value(memory_body(&key, viewer).await.unwrap()).unwrap();
+        assert_eq!(
+            (&body["can_apply"], &body["can_edit"], &body["can_propose"]),
+            (&json!(false), &json!(false), &json!(false))
+        );
+        let body = serde_json::to_value(memory_body(&key, PROPOSER).await.unwrap()).unwrap();
+        assert_eq!(
+            (&body["can_edit"], &body["can_propose"]),
+            (&json!(true), &json!(true))
+        );
     }
 
     #[test]
@@ -1897,6 +2121,8 @@ pub(crate) mod tests {
             updated_at: None,
             pending_count: 0,
             can_apply: false,
+            can_edit: false,
+            can_propose: false,
         };
         let size = serde_json::to_vec(&body).unwrap().len();
         assert!((512 * 1024..MCP_RESULT_LIMIT).contains(&size), "{size}");
@@ -1918,7 +2144,7 @@ pub(crate) mod tests {
         let resp = write_memory(&key, None, settings, person(true)).await;
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(body_of(resp).await["rev"], json!(1));
-        let read = memory_body(&key, true).await.unwrap();
+        let read = memory_body(&key, ADMIN).await.unwrap();
         assert_eq!((read.rev, read.max_bytes), (1, 32 * 1024));
         assert_eq!(read.agent_memory_writes_effective, AgentMemoryWrites::Auto);
     }
@@ -1942,7 +2168,7 @@ pub(crate) mod tests {
                     .to_string(),
             );
         }
-        let read = memory_body(&key, false).await.unwrap();
+        let read = memory_body(&key, PROPOSER).await.unwrap();
         assert_eq!(
             (read.rev, read.content.as_str(), read.pending_count),
             (1, "a\n", 2)
@@ -1956,7 +2182,7 @@ pub(crate) mod tests {
             (&body["code"], &body["rev"]),
             (&json!("rev_conflict"), &json!(2))
         );
-        let read = memory_body(&key, true).await.unwrap();
+        let read = memory_body(&key, ADMIN).await.unwrap();
         assert_eq!((read.rev, read.content.as_str()), (2, "b\n"));
     }
 
@@ -1979,7 +2205,7 @@ pub(crate) mod tests {
         assert_eq!(resp.status(), StatusCode::OK);
         let resp = write_memory(&key, None, inherit, person(true)).await;
         assert_eq!(resp.status(), StatusCode::OK);
-        let read = memory_body(&key, true).await.unwrap();
+        let read = memory_body(&key, ADMIN).await.unwrap();
         assert_eq!(read.agent_memory_writes, None);
     }
 
@@ -2142,10 +2368,10 @@ pub(crate) mod tests {
         };
         let resp = revert(&key, None, 1, memory_only).await;
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
-        assert_eq!(memory_body(&key, true).await.unwrap().rev, 2);
+        assert_eq!(memory_body(&key, ADMIN).await.unwrap().rev, 2);
         let resp = revert(&key, None, 1, person(true)).await;
         assert_eq!(resp.status(), StatusCode::OK);
-        assert_eq!(memory_body(&key, true).await.unwrap().content, "one\n");
+        assert_eq!(memory_body(&key, ADMIN).await.unwrap().content, "one\n");
     }
 
     #[tokio::test]
@@ -2192,7 +2418,7 @@ pub(crate) mod tests {
         };
         let resp = write_memory(&key, None, too_big, person(true)).await;
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-        let read = memory_body(&key, true).await.unwrap();
+        let read = memory_body(&key, ADMIN).await.unwrap();
         assert_eq!((read.rev, read.content.as_str()), (1, "## Notes\n"));
         assert_eq!(read.agent_memory_writes, None);
         assert_eq!(
@@ -2206,7 +2432,7 @@ pub(crate) mod tests {
         };
         let resp = write_memory(&key, None, fits, person(true)).await;
         assert_eq!(resp.status(), StatusCode::OK);
-        let read = memory_body(&key, true).await.unwrap();
+        let read = memory_body(&key, ADMIN).await.unwrap();
         assert_eq!((read.rev, read.max_bytes), (2, 32 * 1024));
     }
 
@@ -2237,8 +2463,8 @@ pub(crate) mod tests {
         use infra::table::{ai_chat_sessions, ai_chat_turns};
         let org = unique_org("memory_agent");
         let user_id = member(&org, "agent-user").await;
-        let session = config::ider::uuid();
-        let turn = config::ider::uuid();
+        let session = config::ider::ksuid();
+        let turn = config::ider::ksuid();
         let now = config::utils::time::now_micros();
         ai_chat_sessions::get_or_create(&org, &session, &user_id, "u@example.com", agent_type, now)
             .await
@@ -2343,7 +2569,7 @@ pub(crate) mod tests {
         let org = unique_org("memory_agent_edits");
         let (owner, owner_email) = member_with_email(&org, "owner").await;
         let (_, other_email) = member_with_email(&org, "other").await;
-        let (session, turn) = (config::ider::uuid(), config::ider::uuid());
+        let (session, turn) = (config::ider::ksuid(), config::ider::ksuid());
         let now = config::utils::time::now_micros();
         ai_chat_sessions::get_or_create(&org, &session, &owner, &owner_email, "o2-ai", now)
             .await
@@ -2372,7 +2598,7 @@ pub(crate) mod tests {
             (status, outcome.unwrap_or_default().to_string())
         };
         let refused = |code: &str| (StatusCode::FORBIDDEN, code.to_string());
-        let other_session = config::ider::uuid();
+        let other_session = config::ider::ksuid();
         #[rustfmt::skip]
         let cases = [
             ("another user", org.as_str(), other_email.as_str(), session.as_str(), turn.as_str(), "not_chat_owner"),
@@ -2543,7 +2769,7 @@ pub(crate) mod tests {
         let (status, reply) = write_for_turn(elsewhere).await;
         forbidden(status, &reply);
 
-        let second = config::ider::uuid();
+        let second = config::ider::ksuid();
         let now = config::utils::time::now_micros();
         ai_chat_turns::admit(&org, &session, &second, 0, now)
             .await
@@ -2572,8 +2798,8 @@ pub(crate) mod tests {
             write_for_turn(agent_write(current, MemoryScope::Org, None, 0, add("- a"))).await;
         forbidden(status, &reply);
 
-        let stale_session = config::ider::uuid();
-        let stale_turn = config::ider::uuid();
+        let stale_session = config::ider::ksuid();
+        let stale_turn = config::ider::ksuid();
         ai_chat_sessions::get_or_create(&org, &stale_session, "u1", "u@example.com", "o2-ai", 1)
             .await
             .unwrap();
@@ -2691,8 +2917,8 @@ pub(crate) mod tests {
             agent_memory_writes: Some(WritesSetting::Review),
             ..Default::default()
         };
-        let message =
-            PersonWrite::new("acme", "u@x.io", "ai/memory/org", &body).message(StatusCode::OK);
+        let message = PersonWrite::new("acme", "u@x.io", "ai/memory/org", &body)
+            .message(StatusCode::OK, None);
         assert_eq!(
             (message.user_email.as_str(), message.org_id.as_str()),
             ("u@x.io", "acme")
@@ -2922,7 +3148,7 @@ pub(crate) mod tests {
         }
         let (org, session, turn, _) = running_turn("o2-ai").await;
         let ids = (org.as_str(), session.as_str(), turn.as_str());
-        let leak = add("- api_key: 0123456789abcdef0123");
+        let leak = add("- api_key: 0123456789abcdef0123"); // gitleaks:allow
         let (_, reply) = write_for_turn(agent_write(ids, MemoryScope::Org, None, 0, leak)).await;
         assert_eq!(reply["code"], "invalid_content", "{reply}");
         let reason = reply["reason"].as_str().unwrap();
@@ -2934,11 +3160,34 @@ pub(crate) mod tests {
         let resp = write_memory(
             &MemoryKey::org(&org),
             None,
-            text("token: AKIAABCDEFGHIJKLMNOP", 0),
+            text("token: AKIAABCDEFGHIJKLMNOP", 0), // gitleaks:allow
             person(true),
         )
         .await;
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
         assert_eq!(body_of(resp).await["code"], "memory_looks_like_secret");
+    }
+
+    #[test]
+    fn a_refused_person_write_is_audited_with_sizes_only() {
+        assert!(is_refused_write(StatusCode::BAD_REQUEST));
+        assert!(is_refused_write(StatusCode::CONFLICT));
+        assert!(!is_refused_write(StatusCode::FORBIDDEN));
+        let (_, conflict) = outcome_parts(Outcome::RevConflict {
+            rev: 3,
+            content: "## Current notes".to_string(),
+        });
+        let code = refusal_code(conflict.to_string().as_bytes());
+        assert_eq!(code, "rev_conflict");
+        assert_eq!(refusal_code(b"not json"), "refused");
+        let write = PersonWrite::new("o1", "u1", "ai/memory/me", &text("## Proposed notes", 2));
+        let message = write.message(StatusCode::BAD_REQUEST, Some(code));
+        let body = message.response_meta.http_body;
+        assert!(!body.contains("notes"), "{body}");
+        assert!(body.contains("[REDACTED: 17 bytes]"), "{body}");
+        assert_eq!(
+            message.response_meta.error_msg.as_deref(),
+            Some("rev_conflict")
+        );
     }
 }

@@ -50,6 +50,17 @@ vi.mock("@/services/assistantAnalytics", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/assistantAnalytics")>()),
   trackAssistant: vi.fn(),
 }));
+// The memory panel ships with toolsets, an enterprise feature.
+vi.mock("@/utils/enterpriseFeatures", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/utils/enterpriseFeatures")>();
+  return {
+    ...actual,
+    checkFeatureAccess: (key: Parameters<typeof actual.checkFeatureAccess>[0], ctx: any) =>
+      key === "aiToolsets"
+        ? { ...actual.checkFeatureAccess(key, ctx), allowed: true }
+        : actual.checkFeatureAccess(key, ctx),
+  };
+});
 vi.mock("@/views/Error404.vue", () => ({
   default: { template: '<div data-test="error-404">not found</div>' },
 }));
