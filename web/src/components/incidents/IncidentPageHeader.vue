@@ -133,7 +133,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <slot v-if="!phone && !ownerBelow" name="owner" />
         <slot name="ownership" />
         <slot name="primary" />
-        <span v-if="phoneAckInMenu" id="incident-phone-take-ownership" class="sr-only">
+        <span v-if="!archived && phoneAckInMenu" id="incident-phone-take-ownership" class="sr-only">
           {{ t("alerts.incidents.record.takeOwnershipInMenu") }}
         </span>
         <ODropdown v-if="incident" align="end">
@@ -146,17 +146,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :icon-left="phone ? 'more-vert' : 'more-horiz'"
             />
           </template>
-          <ODropdownItem v-if="phoneAckInMenu" @select="emit('take-ownership')">
+          <ODropdownItem v-if="!archived && phoneAckInMenu" @select="emit('take-ownership')">
             {{ t("alerts.incidents.owner.takeOwnership") }}
           </ODropdownItem>
-          <ODropdownItem v-if="canResolve" icon-left="task-alt" @select="emit('resolve')">
+          <ODropdownItem
+            v-if="!archived && canResolve"
+            icon-left="task-alt"
+            @select="emit('resolve')"
+          >
             {{ t("alerts.incidents.resolve.submit") }}
           </ODropdownItem>
-          <ODropdownItem v-if="canReopen" icon-left="undo" @select="emit('reopen')">
+          <ODropdownItem v-if="!archived && canReopen" icon-left="undo" @select="emit('reopen')">
             {{ t("alerts.incidents.resolve.reopen") }}
           </ODropdownItem>
           <ODropdownItem icon-left="link" @select="copy(windowLocation())">
             {{ t("alerts.incidents.v2.copyLink") }}
+          </ODropdownItem>
+          <ODropdownItem v-if="archived" icon-left="share" @select="shareIncident">
+            {{ t("alerts.incidents.archive.share") }}
+          </ODropdownItem>
+          <ODropdownItem v-if="archived" icon-left="download" @select="exportIncident">
+            {{ t("alerts.incidents.archive.export") }}
           </ODropdownItem>
           <ODropdownItem icon-left="content-copy" @select="copy(incident.id)">
             {{ t("alerts.incidents.v2.copyId") }}
@@ -216,14 +226,33 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
 
     <div
-      v-if="!phone || statusText || ownershipNotice"
-      class="mx-4 mt-0.5"
-      :class="{ 'min-h-7.5': !phone && !ownerBelow }"
+      v-if="!phone || archived || statusText || ownershipNotice"
+      class="mt-0.5"
+      :class="[phone && archived ? 'mx-3 mb-2' : 'mx-4', { 'min-h-7.5': !phone && !ownerBelow }]"
       data-test="incident-status-line"
       data-respond-status
     >
       <div
-        v-if="statusText"
+        v-if="archivedAt !== undefined"
+        class="text-compact rounded-default bg-surface-subtle text-text-body ring-border-subtle flex items-center gap-2 px-2.5 py-1 ring-1 ring-inset"
+        :class="phone ? 'min-h-11' : 'min-h-7.5'"
+        data-test="incident-archived-status"
+      >
+        <OIcon name="archive-outline" size="sm" class="shrink-0" />
+        <i18n-t keypath="alerts.incidents.archive.status" tag="span">
+          <template #label>
+            <strong>{{ t("alerts.incidents.archive.view") }}</strong>
+          </template>
+          <template #time>
+            <time :datetime="new Date(archivedAt / 1_000).toISOString()" :title="utc(archivedAt)">
+              {{ respondTime(archivedAt, timezone, "d LLL HH:mm") }}
+            </time>
+          </template>
+          <template #name>{{ archivedActor }}</template>
+        </i18n-t>
+      </div>
+      <div
+        v-else-if="statusText"
         class="text-compact rounded-default flex flex-wrap items-center gap-x-2 px-2.5 ring-1 ring-inset"
         :class="[statusClasses, phone ? 'min-h-10' : 'max-incident-wide:min-h-12 min-h-7.5']"
       >
@@ -270,7 +299,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
       </div>
       <div
-        v-if="ownershipNotice"
+        v-if="!archived && ownershipNotice"
         class="bg-badge-warning-soft-bg text-badge-warning-soft-text ring-border-subtle text-compact rounded-default flex flex-wrap items-center gap-x-2 px-2.5 py-1 ring-1 ring-inset"
         :class="[
           phone ? 'min-h-10' : 'max-incident-wide:min-h-12 min-h-7.5',
@@ -293,7 +322,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
     </div>
     <span class="sr-only" role="status" aria-atomic="true">
-      <span v-if="ownershipNotice">{{ ownershipNotice }}</span>
+      <span v-if="!archived && ownershipNotice">{{ ownershipNotice }}</span>
       <span v-else :key="politeAnnouncement.revision">{{ politeAnnouncement.text }}</span>
     </span>
     <span class="sr-only" aria-live="assertive" aria-atomic="true">
@@ -375,6 +404,7 @@ import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import { toast } from "@/lib/feedback/Toast/useToast";
 import OInlineEdit from "@/lib/forms/InlineEdit/OInlineEdit.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
@@ -384,10 +414,12 @@ import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import type { Incident } from "@/services/incidents";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { copyToClipboard } from "@/utils/clipboard";
+import { downloadFile } from "@/utils/dom";
 import { downtimeLink } from "@/utils/downtimes/link";
 import { incidentDisplayId } from "@/utils/incidents/incidentNumber";
 import { incidentZoneLabel } from "@/utils/incidents/incidentClock";
 import { incidentPhase } from "@/utils/incidents/incidentPhase";
+import { respondTime } from "@/utils/incidents/respondAdapter";
 import { formatRespondMessage, respondMessage } from "@/utils/incidents/respondRules";
 import type {
   RespondLayout,
@@ -412,6 +444,7 @@ const props = defineProps<{
   declaredAt?: number;
   declaredBy?: string;
   declaredSource?: string;
+  archivedByName?: string;
   saving?: boolean;
   canReset?: boolean;
   phone?: boolean;
@@ -446,7 +479,17 @@ const ownerBelow = computed(() => !props.phone && tabletWidth.value);
 const header = ref<HTMLElement | null>(null);
 const severities = ["P1", "P2", "P3", "P4"] as const;
 
-const phase = computed(() => incidentPhase(props.incident, props.respondLayout?.statusLine?.kind));
+const archivedAt = computed(() => props.incident?.archived_at);
+const archived = computed(() => archivedAt.value !== undefined);
+const archivedActor = computed(
+  () =>
+    props.archivedByName ??
+    props.incident?.archived_by ??
+    t("alerts.incidents.v2.respond.timeline.unknownActor"),
+);
+const phase = computed(() =>
+  incidentPhase(props.incident, archived.value ? undefined : props.respondLayout?.statusLine?.kind),
+);
 const phaseLabel = computed(() => t(`alerts.incidents.v2.phase.${phase.value}`));
 const clock = (us: number) =>
   DateTime.fromMillis(us / 1_000, { zone: props.timezone }).toFormat("HH:mm");
@@ -479,8 +522,7 @@ const identity = computed(() => {
 });
 const impactEnd = computed(() => {
   const incident = props.incident;
-  if (!incident || incident.phase === "open" || props.respondLayout?.statusLine?.kind === "relapse")
-    return;
+  if (!incident || incident.phase === "open" || status.value?.kind === "relapse") return;
   return incident.impact_end_at ?? incident.mitigated_at ?? incident.resolved_at;
 });
 const impactLabel = computed(() => {
@@ -498,7 +540,7 @@ const impactLabel = computed(() => {
   return t("alerts.incidents.v2.impact", { age });
 });
 const formatMessage = (message: RespondMessage) => formatRespondMessage(t, message, props.timezone);
-const status = computed(() => props.respondLayout?.statusLine);
+const status = computed(() => (archived.value ? undefined : props.respondLayout?.statusLine));
 const dataIncomplete = computed(
   () => status.value?.message.key === "alerts.incidents.v2.respond.status.noData",
 );
@@ -510,7 +552,9 @@ const urgentStatus = computed(() => {
   return notice?.kind === "relapse" || notice?.kind === "notRecovering" ? notice : undefined;
 });
 const staleInStatus = computed(
-  () => status.value?.kind === "stale" || (!props.respondLayout && Boolean(props.staleAge)),
+  () =>
+    !archived.value &&
+    (status.value?.kind === "stale" || (!props.respondLayout && Boolean(props.staleAge))),
 );
 const staleText = computed(() =>
   props.staleAge ? t("alerts.incidents.v2.respond.status.stale", { age: props.staleAge }) : "",
@@ -587,11 +631,13 @@ function announcementIdentity(notice: RespondStatusLine | undefined) {
     : "";
 }
 
-const recoveryStatus = computed(
-  () =>
+const recoveryStatus = computed(() => {
+  if (archived.value) return undefined;
+  return (
     props.respondLayout?.recoveryNotice ??
-    (status.value?.kind === "recovery" ? status.value : undefined),
-);
+    (status.value?.kind === "recovery" ? status.value : undefined)
+  );
+});
 const otherStatus = computed(() => {
   const notice = status.value;
   return notice?.kind === "downtime" || notice?.kind === "analysisOff" ? notice : undefined;
@@ -687,5 +733,29 @@ function copy(value: string) {
     successMessage: t("common.copySuccess"),
     errorMessage: t("alerts.incidents.v2.copyFailed"),
   });
+}
+
+async function shareIncident() {
+  const url = windowLocation();
+  if (navigator.share) {
+    try {
+      await navigator.share({ url });
+      return;
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") return;
+    }
+  }
+  await copy(url);
+}
+
+function exportIncident() {
+  const incident = props.incident;
+  if (!incident) return;
+  const exported = downloadFile(
+    `${incidentDisplayId(incident)}.json`,
+    JSON.stringify(incident, null, 2),
+    "application/json",
+  );
+  if (!exported) toast({ variant: "error", message: t("alerts.incidents.archive.exportFailed") });
 }
 </script>

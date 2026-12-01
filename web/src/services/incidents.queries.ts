@@ -18,11 +18,13 @@ import incidents, {
   type Incident,
   type IncidentBrief,
   type AddContextRequest,
+  type BulkArchiveResult,
   type DeclareRequest,
   type IncidentEvent,
   type IncidentListParams,
   type IncidentRecoveryChecks,
   type IncidentUpdate,
+  type IncidentWithAlerts,
   type ProblemAckRequest,
 } from "./incidents";
 import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert";
@@ -30,6 +32,7 @@ import { incidentKeys } from "./incidents.querykeys";
 import { oneAckScopes } from "./alerts.querykeys";
 import { LIVE_STALE_TIME } from "@/composables/query/cachePolicy";
 import { isAxiosError, type AxiosResponse } from "axios";
+import analytics from "./product_analytics";
 
 export const incidentsQuery = (org: string, status: string, limit: number, offset: number) =>
   queryOptions({
@@ -301,5 +304,94 @@ export const takeIncidentOwnershipMutation = (org: string) =>
   mutationOptions({
     mutationFn: ({ id, body }: { id: string; body: ProblemAckRequest }) =>
       incidents.acknowledge(org, id, body),
+    onError: (error, _vars, _result, { client }) =>
+      isAxiosError(error) && error.response?.status === 409
+        ? client.invalidateQueries({ queryKey: incidentKeys.all(org) })
+        : undefined,
     meta: { invalidates: oneAckScopes(org), silentError: true },
+  });
+
+const archiveChunkSize = 100;
+
+export function incidentArchiveError(error: unknown) {
+  const response = isAxiosError<{ code?: string }>(error) ? error.response : undefined;
+  return { status: response?.status, code: response?.data?.code };
+}
+
+function archiveMutationMeta(org: string) {
+  return { invalidates: [incidentKeys.all(org)], awaitInvalidation: true, silentError: true };
+}
+
+const singleArchiveMutation = (org: string, request: typeof incidents.archiveIncident) =>
+  mutationOptions({
+    mutationFn: async (id: string) => (await request(org, id)).data,
+    onSuccess: async (data, id, _result, { client }) => {
+      // The detail read can lag behind the write, even after awaited invalidation.
+      const queryKey = incidentKeys.detail(org, id);
+      await client.cancelQueries({ queryKey, exact: true });
+      client.setQueryData<IncidentWithAlerts>(
+        queryKey,
+        (cached) =>
+          cached && {
+            ...cached,
+            ...data,
+            archived_at: data.archived_at,
+            archived_by: data.archived_by,
+          },
+      );
+    },
+    onError: (error, _id, _result, { client }) => {
+      const { status } = incidentArchiveError(error);
+      if (status === 404 || status === 409) {
+        return client.invalidateQueries({ queryKey: incidentKeys.all(org) });
+      }
+      return undefined;
+    },
+    meta: archiveMutationMeta(org),
+  });
+
+export const archiveIncidentMutationOptions = (org: string) =>
+  singleArchiveMutation(org, incidents.archiveIncident);
+
+export const restoreIncidentMutationOptions = (org: string) =>
+  singleArchiveMutation(org, incidents.restoreIncident);
+
+export const bulkArchiveIncidentsMutationOptions = (org: string) =>
+  mutationOptions({
+    mutationFn: async ({ ids, skipped }: { ids: string[]; skipped: number }) => {
+      const results: BulkArchiveResult[] = [];
+      const retryIds: string[] = [];
+      let failure: { error: unknown } | undefined;
+      for (let offset = 0; offset < ids.length; offset += archiveChunkSize) {
+        const chunk = ids.slice(offset, offset + archiveChunkSize);
+        try {
+          const { data } = await incidents.bulkArchiveIncidents(org, chunk);
+          results.push(...data.results);
+        } catch (error) {
+          const { status, code } = incidentArchiveError(error);
+          failure ??= { error };
+          if (status === 403 || code === "v2_disabled") {
+            const reason = status === 403 ? "forbidden" : "error";
+            for (const id of ids.slice(offset)) results.push({ id, status: "error", code: reason });
+            failure = { error };
+            break;
+          }
+          if (status === undefined || status >= 500) {
+            retryIds.push(...chunk);
+            failure = { error };
+          }
+          for (const id of chunk) {
+            results.push({ id, status: "error", code: status === 404 ? "not_found" : "error" });
+          }
+        }
+      }
+      const count = results.filter((result) => result.status === "archived").length;
+      analytics.track("incident_archived", {
+        count,
+        skipped: ids.length + skipped - count,
+        source: "bulk",
+      });
+      return { results, failure, retryIds };
+    },
+    meta: archiveMutationMeta(org),
   });

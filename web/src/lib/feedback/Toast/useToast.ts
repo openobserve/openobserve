@@ -14,6 +14,7 @@ interface ToastRecord {
   position: ToastPosition;
   open: boolean; // Reka controls enter/exit animation via this
   action?: ToastOptions["action"];
+  dedupeKey?: string;
   count: number; // number of identical toasts collapsed into this one
   timerKey: number; // increments on each dedup reset; drives progress bar restart
   timer?: ReturnType<typeof setTimeout>; // auto-dismiss handle, reset on dedup
@@ -139,6 +140,7 @@ function toast(options: ToastOptions): DismissFn {
       r.variant === variant &&
       r.message === options.message &&
       r.title === options.title &&
+      r.dedupeKey === options.dedupeKey &&
       r.position === position,
   );
   if (existing) {
@@ -160,6 +162,7 @@ function toast(options: ToastOptions): DismissFn {
     position,
     open: true,
     action: options.action,
+    dedupeKey: options.dedupeKey,
     count: 1,
     timerKey: 0,
     details: options.details,
