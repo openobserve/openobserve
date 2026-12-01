@@ -125,6 +125,7 @@ import Visibility from "~icons/material-symbols/visibility-outline";
 import VisibilityOff from "~icons/material-symbols/visibility-off-outline";
 import Warning from "~icons/material-symbols/warning-outline";
 import WarningFilled from "~icons/material-symbols/warning";
+import Workbench from "~icons/material-symbols/workbench-outline";
 import Workspaces from "~icons/material-symbols/workspaces-outline";
 import WorkspacePremium from "~icons/material-symbols/workspace-premium-outline";
 import UnfoldLess from "~icons/material-symbols/unfold-less";
@@ -517,6 +518,7 @@ export const iconRegistry = {
   "visibility-off": VisibilityOff,
   warning: Warning,
   "warning-filled": WarningFilled,
+  workbench: Workbench,
   workspaces: Workspaces,
   "workspace-premium": WorkspacePremium,
   "unfold-less": UnfoldLess,

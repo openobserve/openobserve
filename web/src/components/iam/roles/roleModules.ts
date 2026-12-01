@@ -333,7 +333,7 @@ const ICON_OF: Record<string, IconName> = {
   annotation_queue: "inbox",
   dataset: "table-chart",
   experiment: "science",
-  playground: "psychology",
+  playground: "workbench",
   pfolder: "folder",
   fleets: "workspaces",
   fleet_configs: "tune",
@@ -372,7 +372,7 @@ const ASSISTANT_KEYS: ReadonlySet<string> = new Set([
 const ASSISTANT_ICON_OF: Record<string, IconName> = {
   ai: assistantGlyph.assistant,
   ai_chat_share: "share",
-  ai_memory: "lightbulb",
+  ai_memory: "psychology",
   ai_toolsets: "extension",
   mcp: "link",
 };
