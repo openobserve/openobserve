@@ -227,9 +227,10 @@ impl<W: Write> BlockWriter<W> {
                 self.current_hash = Some(hash);
             } else {
                 for (index, expected) in self.label_indices.iter().zip(&self.current_labels) {
-                    if label_value(batch.column(*index).as_ref(), row)? != expected.as_deref() {
-                        return Err(SeriesIdentityChanged.into());
-                    }
+                    ensure!(
+                        label_value(batch.column(*index).as_ref(), row)? == expected.as_deref(),
+                        "identity label changes within one series hash"
+                    );
                 }
             }
             self.timestamps.push(timestamp);
@@ -318,18 +319,6 @@ impl<W: Write> BlockWriter<W> {
         Ok(columns)
     }
 }
-
-/// Rows sharing one `__hash__` carry different identity labels, so the source cannot be indexed.
-#[derive(Debug)]
-pub struct SeriesIdentityChanged;
-
-impl std::fmt::Display for SeriesIdentityChanged {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("identity label changes within one series hash")
-    }
-}
-
-impl std::error::Error for SeriesIdentityChanged {}
 
 fn verified_row_group_size(metadata: &ParquetMetaData) -> Result<Option<u32>> {
     let groups = metadata.row_groups();
