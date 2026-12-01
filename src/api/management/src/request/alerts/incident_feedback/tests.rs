@@ -23,15 +23,20 @@ use config::{
     meta::{
         alerts::{
             incidents::IncidentEventType,
-            rca_runs::{RunMode, RunSubjectType, RunTrigger},
+            rca_runs::{RunMode, RunState, RunSubjectType, RunTrigger},
         },
+        autoresolve::{SuggestedCause, TriggerKind},
         oncall::{ResolutionCause, ResponderRole, SubjectRef, SubjectType},
         user::{SRE_AGENT_EMAIL_PREFIX, SRE_AGENT_EMAIL_SUFFIX},
     },
     utils::{delegation::SCOPE_ASSISTANT, time::now_micros},
 };
-use infra::table::{alert_incidents, incident_events, oncall_responses, rca_runs};
+use infra::{
+    db::get_orm_client_rw,
+    table::{alert_incidents, autoresolve_runs, incident_events, oncall_responses, rca_runs},
+};
 use o2_enterprise::enterprise::common::config::with_incidents_v2;
+use sea_orm::{ActiveModelTrait, Set};
 use tower::ServiceExt;
 
 use super::*;
@@ -224,6 +229,7 @@ async fn resolving_after_confirm_returns_200_and_clears_the_review_stamp() {
         .unwrap()
         .unwrap();
     assert_eq!(row.resolution_cause.as_deref(), Some("dependency_failure"));
+    assert_eq!(row.cause_source.as_deref(), Some("person"));
     assert!(row.cause_reviewed_by.is_none());
     assert!(row.cause_reviewed_at.is_none());
     let events = incident_events::get(&org, &incident).await.unwrap();
@@ -237,6 +243,140 @@ async fn resolving_after_confirm_returns_200_and_clears_the_review_stamp() {
             .iter()
             .any(|event| matches!(event.event_type, IncidentEventType::Resolved { .. }))
     );
+}
+
+#[tokio::test]
+async fn resolve_and_review_attribute_a_matching_autoresolve_suggestion() {
+    let org = format!("suggestion-{}", config::ider::uuid());
+    let incident = new_incident(&org).await;
+    let db = get_orm_client_rw().await;
+    let now = now_micros();
+    let run = autoresolve_runs::insert(autoresolve_runs::NewRun {
+        id: autoresolve_runs::new_run_id(),
+        org: org.clone(),
+        region: "local".into(),
+        autoresolve_id: None,
+        goal: "Restore availability".into(),
+        connection_ids: "[]".into(),
+        connection_names: "[]".into(),
+        trigger_kind: TriggerKind::Person,
+        trigger_context: None,
+        requester: AUTHOR.into(),
+        turn_identity: AUTHOR.into(),
+        session_id: "session".into(),
+        approval_channel: "incident".into(),
+        turn_deadline_us: None,
+        idempotency_key: incident.clone(),
+        incident_id: Some(incident.clone()),
+        now_us: now,
+    })
+    .await
+    .unwrap();
+    let attempt = config::ider::generate_ulid(now);
+    let mut active: infra::table::entity::autoresolve_runs::ActiveModel = run.clone().into();
+    active.attempt_id = Set(Some(attempt.clone()));
+    active.update(db).await.unwrap();
+    let row = alert_incidents::get_rw(&org, &incident)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut active: infra::table::entity::alert_incidents::ActiveModel = row.into();
+    active.fix_attempt_id = Set(Some(attempt));
+    active.suggested_cause = Set(Some(
+        serde_json::to_string(&SuggestedCause {
+            class: "capacity_or_load".into(),
+            text: "Load increased".into(),
+            revision: run.revision,
+            run_id: run.id,
+            band: "high".into(),
+        })
+        .unwrap(),
+    ));
+    active.update(db).await.unwrap();
+
+    for (method, suffix, body, expected) in [
+        (
+            Method::PATCH,
+            "update",
+            r#"{"status":"resolved","resolution_cause":"capacity_or_load","from_suggestion":true}"#,
+            "autoresolve_confirmed",
+        ),
+        (
+            Method::POST,
+            "cause/confirm",
+            r#"{"cause_class":"capacity_or_load","cause_text":"Load increased","from_suggestion":true}"#,
+            "autoresolve_confirmed",
+        ),
+        (
+            Method::POST,
+            "cause/confirm",
+            r#"{"cause_class":"dependency_failure","cause_text":"Dependency timed out","from_suggestion":true}"#,
+            "person",
+        ),
+    ] {
+        let path = format!("/{org}/{incident}/{suffix}");
+        let response = with_incidents_v2(true, send(request(method, &path, AUTHOR), body)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let row = alert_incidents::get_rw(&org, &incident)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.cause_source.as_deref(), Some(expected));
+    }
+}
+
+#[tokio::test]
+async fn cause_confirmation_distinguishes_an_rca_verdict_from_a_persons_edit() {
+    let org = format!("verdict-{}", config::ider::uuid());
+    let incident = new_incident(&org).await;
+    let run = start_run(&org, &incident).await;
+    let result = serde_json::json!({
+        "schema_version": 1,
+        "outcome": "root_cause_identified",
+        "claims": {
+            "confidence": "high",
+            "outcome": "root_cause_identified",
+            "cause_class": "capacity_or_load"
+        },
+        "verdict": {
+            "probable_cause": "Load increased",
+            "confidence": "high",
+            "page_recommendation": {"action": "suppress", "reason": "Traffic returned to normal"},
+            "report_ref": "report"
+        }
+    });
+    assert!(
+        rca_runs::update_run(
+            &org,
+            &run,
+            rca_runs::RunUpdate {
+                state: Some(RunState::Completed),
+                result: Some(result),
+                now_us: now_micros(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+    );
+
+    let confirm = format!("/{org}/{incident}/cause/confirm");
+    for (body, expected) in [
+        (CAUSE_BODY, "ai_verdict"),
+        (
+            r#"{"cause_class":"capacity_or_load","cause_text":"Traffic exceeded the reserved capacity"}"#,
+            "person",
+        ),
+    ] {
+        let response =
+            with_incidents_v2(true, send(request(Method::POST, &confirm, AUTHOR), body)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let row = alert_incidents::get_rw(&org, &incident)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.cause_source.as_deref(), Some(expected));
+    }
 }
 
 #[tokio::test]

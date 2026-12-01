@@ -821,6 +821,10 @@ pub(crate) async fn relaunch_planning(
     note: Option<&str>,
 ) -> Result<(), ApproveError> {
     let (org, run_id, to) = (run.org.as_str(), run.id.as_str(), RunState::Investigating);
+    if seams.facts.incident_fence_enabled() && run.attempt_id.is_some() {
+        // Replanning invalidates the terminal run facts used by the held close.
+        lock_approval_incident(&txn, run).await?;
+    }
     patch.plan_history = history_keeping_attempt(run);
     patch.turn_started_at_us = Some(Some(next_turn_started_at(run, patch.updated_at_us)));
     if !transition_with(&txn, org, run_id, &[from], to, patch).await? {

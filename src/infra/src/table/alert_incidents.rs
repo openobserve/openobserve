@@ -30,16 +30,20 @@ use std::{
     future::Future,
 };
 
-use config::meta::alerts::{
-    incident_custom_fields::FieldValueInput,
-    incident_fields::{CustomerImpact, ResolutionDetails},
-    incidents::{
-        ActivityKind, ActorKind, AlertNoImpactCount, IncidentAlertGroup, IncidentEvent,
-        IncidentEventType, KeyType, ListViewCounts, MANUAL_REOPEN_REASON,
+use config::meta::{
+    alerts::{
+        incident_custom_fields::FieldValueInput,
+        incident_fields::{CustomerImpact, ResolutionDetails},
+        incidents::{
+            ActivityKind, ActorKind, AlertNoImpactCount, IncidentAlertGroup, IncidentEvent,
+            IncidentEventType, KeyType, ListViewCounts, MANUAL_REOPEN_REASON,
+        },
+        rca_runs::{V1_PREVIOUS_REPORTS_KEY, V1_REPORT_KEY},
+        recovery::transitions::RecoveryEvent,
+        reviews::ReviewState,
     },
-    rca_runs::{V1_PREVIOUS_REPORTS_KEY, V1_REPORT_KEY},
-    recovery::transitions::RecoveryEvent,
-    reviews::ReviewState,
+    autoresolve::{CauseSource, SuggestedCause},
+    oncall::ResolutionCause,
 };
 use futures::TryStreamExt;
 use sea_orm::{
@@ -129,6 +133,7 @@ pub struct ResolutionConflict;
 pub struct ResolutionEdit<'a> {
     pub details: Option<&'a ResolutionDetails>,
     pub fields: Option<&'a [FieldValueInput]>,
+    pub from_suggestion: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -2154,6 +2159,7 @@ pub async fn update_resolution_with_event(
         ResolutionEdit {
             details: Some(details),
             fields: None,
+            from_suggestion: false,
         },
     )
     .await
@@ -2167,6 +2173,54 @@ pub async fn resolve_with_edit(
     edit: ResolutionEdit<'_>,
 ) -> Result<Edited, errors::Error> {
     write_status_with(conn, org_id, id, "resolved", Some(actor), edit).await
+}
+
+pub async fn cause_source_for(
+    txn: &DatabaseTransaction,
+    row: &alert_incidents::Model,
+    cause: ResolutionCause,
+    text: Option<&str>,
+    from_suggestion: bool,
+) -> Result<CauseSource, Error> {
+    if !from_suggestion {
+        if let Some(text) = text.map(str::trim).filter(|text| !text.is_empty())
+            && row.rca_run_id.is_some()
+            && super::rca_runs::matches_cause_verdict_with(txn, &row.org_id, &row.id, cause, text)
+                .await?
+        {
+            return Ok(CauseSource::AiVerdict);
+        }
+        return Ok(CauseSource::Person);
+    }
+    let (Some(raw), Some(attempt)) = (&row.suggested_cause, &row.fix_attempt_id) else {
+        return Ok(CauseSource::Person);
+    };
+    let suggestion = match serde_json::from_str::<SuggestedCause>(raw) {
+        Ok(suggestion) => suggestion,
+        Err(error) => {
+            log::warn!(
+                "Unreadable suggested cause for incident {}/{}: {error}",
+                row.org_id,
+                row.id
+            );
+            return Ok(CauseSource::Person);
+        }
+    };
+    if row.security_case || suggestion.class != cause.as_str() {
+        return Ok(CauseSource::Person);
+    }
+    let run = super::autoresolve_runs::get_with(txn, &row.org_id, &suggestion.run_id).await?;
+    Ok(
+        if run.is_some_and(|run| {
+            run.incident_id.as_deref() == Some(row.id.as_str())
+                && run.attempt_id.as_deref() == Some(attempt.as_str())
+                && run.revision == suggestion.revision
+        }) {
+            CauseSource::AutoresolveConfirmed
+        } else {
+            CauseSource::Person
+        },
+    )
 }
 
 pub async fn reopen_by(
@@ -2222,6 +2276,7 @@ pub async fn reopen_in(
             .col_expr(Col::NotRecoveringAt, Expr::value(Option::<i64>::None))
             .col_expr(Col::MitigatedAt, Expr::value(Option::<i64>::None))
             .col_expr(Col::RecoveredAt, Expr::value(Option::<i64>::None))
+            .col_expr(Col::SuggestedCause, Expr::value(Option::<String>::None))
             .col_expr(Col::ImpactEndAt, Expr::value(Option::<i64>::None));
         stopped
     } else {
@@ -5160,6 +5215,22 @@ async fn write_status_with(
             event: None,
         });
     }
+    let cause_source = if let Some(details) = resolution
+        && let Some(cause) = details.resolution_cause
+    {
+        Some(
+            cause_source_for(
+                &txn,
+                &incident,
+                cause,
+                details.resolution_note.as_deref(),
+                edit.from_suggestion,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
     let closing = status == "resolved" && !correcting_closed;
     let stopped = if closing {
         resolve_recovery_in(&txn, &incident, now).await?
@@ -5194,6 +5265,9 @@ async fn write_status_with(
     if replaces_review {
         active.cause_reviewed_by = Set(None);
         active.cause_reviewed_at = Set(None);
+    }
+    if let Some(source) = cause_source {
+        active.cause_source = Set(Some(source.as_str().to_owned()));
     }
     if closing {
         active.resolved_at = Set(Some(now));

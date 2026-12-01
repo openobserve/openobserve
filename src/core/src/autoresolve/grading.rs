@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 
 use config::meta::{
-    autoresolve::{AUTORESOLVE_TOOL_PREFIX, PlanEvidence},
+    autoresolve::{AUTORESOLVE_TOOL_PREFIX, PlanEvidence, PlanInput},
     oncall::{
         agent::{Confidence, PageAction, PageRecommendation},
         confidence::{
@@ -30,6 +30,7 @@ use config::meta::{
             EvidenceEntry, EvidenceItem, EvidenceLedger, Hypothesis, HypothesisStatus, Polarity,
             RcaOutcome, SubmittedVerdict, SummaryHypothesis, build_evidence, hypotheses_view,
         },
+        response::ResolutionCause,
     },
 };
 
@@ -42,16 +43,29 @@ pub(crate) struct GradedCause {
     pub band: Confidence,
     /// What the evidence allows; each option's claim is lowered to it.
     pub graded: Confidence,
+    pub class: Option<ResolutionCause>,
     pub breakdown: ConfidenceBreakdown,
     pub evidence: Vec<EvidenceEntry>,
     pub unverified: Vec<UnverifiedCitation>,
     pub hypotheses: Vec<SummaryHypothesis>,
 }
 
+pub(super) fn grade_plan(plan: &PlanInput, tool_log: &[ToolCallRecord]) -> Option<GradedCause> {
+    let claim = plan_claim(plan.options.iter().map(|o| (o.recommended, o.confidence)));
+    grade_cause(
+        plan.cause.as_deref(),
+        plan.cause_class,
+        &plan.evidence,
+        claim,
+        tool_log,
+    )
+}
+
 /// `claim` is the agent's band for its best option. `None` for a plan made before causes were
 /// asked for, and once the transcript is gone, so expired evidence never reads as weak evidence.
 pub(crate) fn grade_cause(
     cause: Option<&str>,
+    class: Option<ResolutionCause>,
     cited: &[PlanEvidence],
     claim: Option<Confidence>,
     tool_log: &[ToolCallRecord],
@@ -63,7 +77,7 @@ pub(crate) fn grade_cause(
     let log = classified(tool_log);
     let ledger = ledger(cause, cited);
     let grade = grade_confidence(
-        &verdict(cause, claim.unwrap_or(Confidence::High)),
+        &verdict(cause, class, claim.unwrap_or(Confidence::High)),
         Some(&ledger),
         &[],
         &log,
@@ -78,6 +92,7 @@ pub(crate) fn grade_cause(
     Some(GradedCause {
         band: grade.band,
         graded: grade.graded,
+        class,
         breakdown,
         evidence,
         unverified,
@@ -178,12 +193,12 @@ fn ledger(cause: &str, cited: &[PlanEvidence]) -> EvidenceLedger {
     }
 }
 
-fn verdict(cause: &str, claimed: Confidence) -> SubmittedVerdict {
+fn verdict(cause: &str, class: Option<ResolutionCause>, claimed: Confidence) -> SubmittedVerdict {
     SubmittedVerdict {
         probable_cause: cause.to_string(),
         claimed_confidence: claimed,
         claimed_outcome: RcaOutcome::RootCauseIdentified,
-        cause_class: None,
+        cause_class: class,
         suspect_change: None,
         impacted_services: Vec::new(),
         impact: None,
@@ -360,7 +375,7 @@ mod tests {
         let cpu = call("c3", "SearchSQL", SignalClass::Metrics);
         let log = vec![logs.clone(), releases.clone(), cpu.clone()];
         let graded = |cited: &[PlanEvidence], claim| {
-            grade_cause(Some(CRASH), cited, claim, &log).map(|g| (g.band, g.graded))
+            grade_cause(Some(CRASH), None, cited, claim, &log).map(|g| (g.band, g.graded))
         };
         let high = Confidence::High;
         // Two decisive classes and a ruled-out alternative: high.
@@ -382,8 +397,8 @@ mod tests {
         let low = Confidence::Low;
         assert_eq!(graded(&[missing], Some(high)), Some((low, low)));
         // No cause, or no transcript: no band at all.
-        assert_eq!(grade_cause(None, &one, Some(high), &log), None);
-        assert_eq!(grade_cause(Some(CRASH), &one, Some(high), &[]), None);
+        assert_eq!(grade_cause(None, None, &one, Some(high), &log), None);
+        assert_eq!(grade_cause(Some(CRASH), None, &one, Some(high), &[]), None);
     }
 
     #[test]
@@ -400,7 +415,9 @@ mod tests {
             cite("e1", &logs, Supports, Decisive),
             cite("e2", &cpu, RulesOut, Supporting),
         ];
-        let graded = grade_cause(Some(CRASH), &cited, None, &[logs, cpu]).unwrap();
+        let class = Some(ResolutionCause::ConfigChangeOrDeploy);
+        let graded = grade_cause(Some(CRASH), class, &cited, None, &[logs, cpu]).unwrap();
+        assert_eq!(graded.class, class);
         assert_eq!(graded.evidence.len(), 2);
         assert_eq!(graded.evidence[0].target, SignalClass::Logs);
         let statements: Vec<(&str, HypothesisStatus)> = graded

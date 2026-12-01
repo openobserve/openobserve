@@ -883,6 +883,7 @@ pub(in crate::alerts::incidents) mod tests {
                     customer_impact: Some(CustomerImpact::Confirmed),
                     ..Default::default()
                 },
+                false,
             )
             .await
             .unwrap();

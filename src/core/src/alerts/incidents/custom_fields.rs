@@ -37,17 +37,35 @@ pub async fn required_missing(
     let row = alert_incidents::get_rw(org_id, incident_id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("Incident not found"))?;
-    Ok(
-        incident_field_values::required_missing(get_orm_client_rw().await, &row, stage)
-            .await?
-            .into_iter()
-            .map(|field| field.key)
-            .collect(),
-    )
+    Ok(required_keys(get_orm_client_rw().await, &row, stage).await?)
 }
 
 pub async fn missing_for_resolve(org_id: &str, incident_id: &str) -> anyhow::Result<Vec<String>> {
     required_missing(org_id, incident_id, RequiredAt::Resolve).await
+}
+
+#[cfg(feature = "enterprise")]
+pub(super) async fn missing_for_resolve_in(
+    txn: &DatabaseTransaction,
+    row: &Model,
+) -> anyhow::Result<Vec<String>> {
+    // A failed catalog read must leave the recovery transaction able to record the prompt.
+    let guard = txn.begin().await?;
+    let missing = async {
+        infra::table::incident_field_defs::lock_catalog(&guard, &row.org_id).await?;
+        required_keys(&guard, row, RequiredAt::Resolve).await
+    }
+    .await;
+    match missing {
+        Ok(keys) => {
+            guard.commit().await?;
+            Ok(keys)
+        }
+        Err(error) => {
+            guard.rollback().await?;
+            Err(error.into())
+        }
+    }
 }
 
 pub async fn read(
@@ -121,6 +139,18 @@ async fn read_with(
         }),
         values,
     ))
+}
+
+async fn required_keys(
+    conn: &impl sea_orm::ConnectionTrait,
+    row: &Model,
+    stage: RequiredAt,
+) -> Result<Vec<String>, DbErr> {
+    Ok(incident_field_values::required_missing(conn, row, stage)
+        .await?
+        .into_iter()
+        .map(|field| field.key)
+        .collect())
 }
 
 async fn lock_for_edit(

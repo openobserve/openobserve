@@ -1937,6 +1937,7 @@ fn service_route_table() -> Router {
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/recovery_checks", get(alerts::incident_recovery_checks::get))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/recovery_checks/default", get(alerts::incident_recovery_checks::get_default))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/recovery_checks/{check_id}", patch(alerts::incident_recovery_checks::patch).delete(alerts::incident_recovery_checks::delete))
+        .route("/v2/{org_id}/alerts/incidents/{incident_id}/resolve_draft", get(alerts::incident_resolve_draft::get))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/review", get(alerts::incident_reviews::get).put(alerts::incident_reviews::put))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/review/draft", post(alerts::incident_reviews::draft))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/review/submit", post(alerts::incident_reviews::submit))

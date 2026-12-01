@@ -1081,6 +1081,7 @@ fn revised_plan(run: &RunRow, rows: &[NewStep]) -> Result<PlanInput, AutoResolve
     let PlanInput {
         options,
         cause,
+        cause_class,
         evidence,
         ..
     } = serde_json::from_str(run.plan.as_deref().unwrap_or_default())
@@ -1108,6 +1109,7 @@ fn revised_plan(run: &RunRow, rows: &[NewStep]) -> Result<PlanInput, AutoResolve
         omitted_reason: None,
         missing_capability: None,
         cause,
+        cause_class,
         evidence,
     })
 }
@@ -1423,6 +1425,7 @@ mod tests {
                 omitted_reason: None,
                 missing_capability: None,
                 cause: None,
+                cause_class: None,
                 evidence: Vec::new(),
             };
             let patch = RunPatch {

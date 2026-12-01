@@ -57,7 +57,7 @@ use super::{
     AutoResolveError,
     approve::{self, Approver, Seams},
     changed_since, corrections, distinct_ids, evidence,
-    grading::{grade_cause, option_band, plan_claim},
+    grading::{grade_cause, grade_plan, option_band, plan_claim},
     incident::incident_permission,
     json_or_text,
     plan::{OPTION_IDS, parse_missing_connection},
@@ -892,8 +892,7 @@ impl Loaded {
                 return None;
             }
         };
-        let claim = plan_claim(stored.options.iter().map(|o| (o.recommended, o.confidence)));
-        let graded = grade_cause(stored.cause.as_deref(), &stored.evidence, claim, tool_log);
+        let graded = grade_plan(&stored, tool_log);
         let options = stored
             .options
             .into_iter()
@@ -970,7 +969,13 @@ impl Loaded {
             .into_iter()
             .map(|r| {
                 let claim = plan_claim(r.options.iter().map(|o| (o.recommended, o.confidence)));
-                let graded = grade_cause(r.cause.as_deref(), &r.evidence, claim, tool_log);
+                let graded = grade_cause(
+                    r.cause.as_deref(),
+                    r.cause_class,
+                    &r.evidence,
+                    claim,
+                    tool_log,
+                );
                 let cause_graded = graded.as_ref().map(|g| g.graded);
                 let attempt = r.attempt.map(|a| AutoResolvePlanAttempt {
                     steps: a

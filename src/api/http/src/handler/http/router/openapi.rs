@@ -258,6 +258,7 @@ const MCP_OPT_OUT_CATEGORIES: [&str; 2] = ["authorization", "users"];
         openobserve_api_management::request::alerts::incident_recovery_checks::get_default,
         openobserve_api_management::request::alerts::incident_recovery_checks::patch,
         openobserve_api_management::request::alerts::incident_recovery_checks::delete,
+        openobserve_api_management::request::alerts::incident_resolve_draft::get,
         openobserve_api_management::request::alerts::incident_reviews::get,
         openobserve_api_management::request::alerts::incident_reviews::put,
         openobserve_api_management::request::alerts::incident_reviews::draft,

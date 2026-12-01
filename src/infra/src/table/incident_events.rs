@@ -1250,6 +1250,13 @@ async fn append_unless_in(
         Some(mapped) => incident_activity::lock_incident(txn, org_id, incident_id)
             .await?
             .map(|incident| (incident, mapped)),
+        None if matches!(&event.event_type, IncidentEventType::Comment { .. })
+            && matches!(source, AppendSource::Lifecycle) =>
+        {
+            // A comment counts as a person act for the close decision under the incident lock.
+            incident_activity::lock_incident(txn, org_id, incident_id).await?;
+            None
+        }
         None => None,
     };
     let at = event.timestamp;
@@ -2340,7 +2347,10 @@ mod tests {
         incident_activity::with_enabled(true, async {
             let error = alert_incidents::resolve_with_edit(
                 &db, "demo-org", "inc", "actor",
-                ResolutionEdit { fields: Some(&[]), details: None },
+                ResolutionEdit {
+                    fields: Some(&[]),
+                    ..Default::default()
+                },
             ).await.unwrap_err();
             assert!(matches!(error, crate::errors::Error::OtherError(inner)
                 if inner.downcast_ref::<MissingField>().is_some_and(|field| field.key == "region")));

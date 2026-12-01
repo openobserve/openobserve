@@ -243,6 +243,18 @@ pub async fn get_with<C: ConnectionTrait>(
         .await?)
 }
 
+pub async fn get_by_attempt_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    attempt_id: &str,
+) -> Result<Option<Model>, Error> {
+    Ok(Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::AttemptId.eq(attempt_id))
+        .one(conn)
+        .await?)
+}
+
 /// Each run's `created_at_us` by id; unknown ids are left out.
 pub async fn created_at_by_ids_with<C: ConnectionTrait>(
     conn: &C,

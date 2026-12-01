@@ -187,6 +187,8 @@ pub enum UpdatePayload {
         reason: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resolution_cause: Option<ResolutionCause>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        from_suggestion: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resolution_note: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -255,6 +257,10 @@ impl UpdatePayload {
                 | Self::CustomerImpact { .. }
                 | Self::Status {
                     resolution_cause: Some(_),
+                    ..
+                }
+                | Self::Status {
+                    from_suggestion: true,
                     ..
                 }
                 | Self::Status {
@@ -818,6 +824,7 @@ pub async fn update_incident(
             verdict,
             reason,
             resolution_cause,
+            from_suggestion,
             resolution_note,
             customer_impact,
             impact_start_at,
@@ -876,6 +883,7 @@ pub async fn update_incident(
                             infra::table::alert_incidents::ResolutionEdit {
                                 details: (!details.is_empty()).then_some(&details),
                                 fields: Some(fields.as_deref().unwrap_or_default()),
+                                from_suggestion,
                             },
                         )
                         .await
@@ -4834,6 +4842,7 @@ mod tests {
             verdict: None,
             reason: None,
             resolution_cause: None,
+            from_suggestion: false,
             resolution_note: None,
             customer_impact: None,
             impact_start_at: None,
@@ -4875,6 +4884,7 @@ mod tests {
             UpdatePayload::Status {
                 status: IncidentStatus::Resolved,
                 resolution_cause: Some(ResolutionCause::DependencyFailure),
+                from_suggestion: false,
                 resolution_note: Some(note),
                 customer_impact: Some(CustomerImpact::Confirmed),
                 ..

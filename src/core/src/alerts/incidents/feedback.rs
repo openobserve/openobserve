@@ -182,6 +182,8 @@ impl FeedbackRequest {
 pub struct CauseRequest {
     pub cause_class: ResolutionCause,
     pub cause_text: String,
+    #[serde(default)]
+    pub from_suggestion: bool,
 }
 
 #[derive(Debug)]
@@ -450,9 +452,19 @@ async fn confirm_in(
     let now = now_micros();
     let transition_id = config::ider::generate_ulid(now);
     let updated = row.cause_reviewed_at.is_some();
+    let source = alert_incidents::cause_source_for(
+        &txn,
+        &row,
+        cause.cause_class,
+        Some(&cause.cause_text),
+        cause.from_suggestion,
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
     let destinations = cause_notice_destinations(&txn, org, incident, now).await?;
     let mut active = infra::table::entity::alert_incidents::ActiveModel::from(row);
     active.resolution_cause = Set(Some(cause.cause_class.as_str().to_owned()));
+    active.cause_source = Set(Some(source.as_str().to_owned()));
     active.cause_reviewed_by = Set(Some(actor.email.to_owned()));
     active.cause_reviewed_at = Set(Some(now));
     active.updated_at = Set(now);

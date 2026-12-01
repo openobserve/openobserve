@@ -24,12 +24,17 @@ use config::{
         alerts::{
             incident_fields::{CustomerImpact, ResolutionDetails},
             incidents::{
-                IncidentEvent, IncidentEventType, RecoveryFailureReason, RecoveryRelapsePhase,
+                FixProvenance, IncidentEvent, IncidentEventType, OmittedSignal,
+                OmittedSignalReason, PromptReason, RecoveryFailureReason, RecoveryRelapsePhase,
             },
             recovery::{Observation, Rollback, Verdict},
         },
+        autoresolve::{RunState, SuggestedCause, TriggerKind},
         oncall::response::ResolutionCause,
-        system_settings::{SettingCategory, SystemSetting, keys::AUTO_RESOLVE_AT_HELD},
+        system_settings::{
+            SettingCategory, SystemSetting,
+            keys::{AUTO_RESOLVE_AT_HELD, AUTO_RESOLVE_AUTORESOLVE_FIXES},
+        },
         triggers::{Trigger, TriggerModule, TriggerStatus},
     },
     utils::time::now_micros,
@@ -42,15 +47,19 @@ use infra::{
         alert_incidents::{
             self, CloseCaller, FieldEdit, FirstAlert, GuardedClose, KeptReason, StaleScope,
         },
+        autoresolve_runs::{self, NewRun},
         entity::{
-            alert_incidents as incident, incident_recovery_checks::Model as Check, rca_runs, slos,
+            alert_incidents as incident, autoresolve_runs as run, autoresolve_steps,
+            incident_activity, incident_field_defs, incident_field_values,
+            incident_recovery_checks::{self as check_table, Model as Check},
+            incident_types, rca_runs, slos,
         },
         incident_events, incident_recovery_checks as checks, system_settings,
     },
 };
 use sea_orm::{
-    ConnectionTrait, DatabaseBackend, DatabaseConnection, Schema, SqlxPostgresConnector,
-    SqlxSqliteConnector, TransactionTrait,
+    ActiveModelTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, Schema, Set,
+    SqlxPostgresConnector, SqlxSqliteConnector, TransactionTrait,
 };
 
 use super::{
@@ -244,6 +253,10 @@ impl Fixture {
     }
 
     async fn finish_soak_scopes(&self, checks: &[Check]) -> i64 {
+        self.finish_soak_with(checks, &SETTINGS).await
+    }
+
+    async fn finish_soak_with(&self, checks: &[Check], settings: &RecoverySettings) -> i64 {
         let check = &checks[0];
         let verified = check.verified_at.unwrap();
         let due = check.soak_until.unwrap();
@@ -252,7 +265,9 @@ impl Fixture {
                 self.sample(scope, at, Verdict::Pass).await;
             }
         }
-        self.tick(check, due).await;
+        tick_clock(&self.db, &self.org, check, due, settings)
+            .await
+            .unwrap();
         due
     }
 
@@ -1483,7 +1498,7 @@ async fn assert_guard_matrix_row(
         let outcome = guarded_close(db, row, caller, None).await;
         assert_eq!(outcome, GuardedClose::Kept(expected), "{state}, {caller:?}");
     }
-    let d6 = guarded_close(db, row, CloseCaller::AlertRecovery, at_held).await;
+    let d6 = guarded_close(db, row, CloseCaller::AtHeld { autoresolve: false }, at_held).await;
     if let Some(reason) = d6_expected {
         assert_eq!(d6, GuardedClose::Kept(reason), "{state}, D6");
     } else {
@@ -1659,6 +1674,317 @@ async fn d6_at_held_closes_once() {
                 1
             );
         }
+    }
+}
+
+async fn create_autoresolve_close_tables(db: &DatabaseConnection) {
+    let backend = db.get_database_backend();
+    let schema = Schema::new(backend);
+    for table in [
+        schema.create_table_from_entity(run::Entity),
+        schema.create_table_from_entity(autoresolve_steps::Entity),
+        schema.create_table_from_entity(incident_activity::Entity),
+        schema.create_table_from_entity(incident_types::Entity),
+        schema.create_table_from_entity(incident_field_defs::Entity),
+        schema.create_table_from_entity(incident_field_values::Entity),
+    ] {
+        db.execute(backend.build(&table)).await.unwrap();
+    }
+}
+
+async fn set_close_setting(fixture: &Fixture, key: &str, value: bool) {
+    system_settings::set_with(
+        &fixture.db,
+        &SystemSetting::new_org(&fixture.org, key, value.into())
+            .with_category(SettingCategory::Incidents),
+    )
+    .await
+    .unwrap();
+}
+
+async fn attach_autoresolve_fix(fixture: &Fixture, check: &Check, refused: Option<PromptReason>) {
+    let run_id = autoresolve_runs::new_run_id();
+    let mut row: run::ActiveModel = autoresolve_runs::insert_with(
+        &fixture.db,
+        NewRun {
+            id: run_id.clone(),
+            org: fixture.org.clone(),
+            region: "local".into(),
+            autoresolve_id: None,
+            goal: "Restore service".into(),
+            connection_ids: "[]".into(),
+            connection_names: "{}".into(),
+            trigger_kind: TriggerKind::Incident,
+            trigger_context: None,
+            requester: "system".into(),
+            turn_identity: "system".into(),
+            session_id: run_id.clone(),
+            approval_channel: "web".into(),
+            turn_deadline_us: None,
+            idempotency_key: run_id.clone(),
+            incident_id: Some(fixture.id.clone()),
+            now_us: check.trigger_at,
+        },
+    )
+    .await
+    .unwrap()
+    .into();
+    row.attempt_id = Set(Some(check.attempt_id.clone()));
+    row.state = Set(if refused == Some(PromptReason::FixRunning) {
+        RunState::Checking
+    } else {
+        RunState::Worked
+    }
+    .as_str()
+    .into());
+    row.outcome_verdict = Set(match refused {
+        Some(PromptReason::AgentCheckMissing) => None,
+        Some(PromptReason::AgentCheckWorse) => Some("worse".into()),
+        _ => Some("worked".into()),
+    });
+    row.revision = Set(if refused == Some(PromptReason::RevisionChanged) {
+        2
+    } else {
+        1
+    });
+    row.update(&fixture.db).await.unwrap();
+
+    let mut event = fixture
+        .events()
+        .await
+        .into_iter()
+        .find(|event| matches!(&event.event_type, IncidentEventType::FixApplied { .. }))
+        .unwrap();
+    let IncidentEventType::FixApplied {
+        provenance,
+        omitted_signals,
+        ..
+    } = &mut event.event_type
+    else {
+        unreachable!()
+    };
+    *provenance = Some(FixProvenance {
+        source: "autoresolve".into(),
+        run_id,
+        revision: 1,
+        option_id: "rollback".into(),
+        executor: "system:autoresolve".into(),
+    });
+    if refused == Some(PromptReason::CoverageIncomplete) {
+        omitted_signals.push(OmittedSignal {
+            alert_id: "unreadable".into(),
+            name: "Error rate".into(),
+            reason: OmittedSignalReason::NoReadAccess,
+        });
+    }
+    incident_events::append_with(&fixture.db, &fixture.org, &fixture.id, event)
+        .await
+        .unwrap();
+}
+
+async fn held_prompt(fixture: &Fixture) -> Option<PromptReason> {
+    fixture
+        .events()
+        .await
+        .into_iter()
+        .find_map(|event| match event.event_type {
+            IncidentEventType::RecoveryHeld { prompt_reason, .. } => Some(prompt_reason),
+            _ => None,
+        })
+        .expect("held event")
+}
+
+#[tokio::test]
+async fn at_held_close_matrix_and_watch_cap() {
+    for db in backends("s65_close_matrix").await {
+        create_autoresolve_close_tables(&db).await;
+        for (at_held, ar_enabled, ar_fix, closes) in [
+            (false, false, false, false),
+            (false, false, true, false),
+            (false, true, false, false),
+            (false, true, true, true),
+            (true, false, false, true),
+            (true, true, false, true),
+            (true, false, true, true),
+            (true, true, true, true),
+        ] {
+            let fixture = Fixture::new(&db).await;
+            set_close_setting(&fixture, AUTO_RESOLVE_AT_HELD, at_held).await;
+            set_close_setting(&fixture, AUTO_RESOLVE_AUTORESOLVE_FIXES, ar_enabled).await;
+            let soaking = fixture.verify().await;
+            if ar_fix {
+                attach_autoresolve_fix(&fixture, &soaking, None).await;
+            }
+            fixture.finish_soak(&soaking).await;
+            let row = fixture.incident().await;
+            assert_eq!(
+                row.status == "resolved",
+                closes,
+                "{at_held}/{ar_enabled}/{ar_fix}"
+            );
+            assert_eq!(
+                held_prompt(&fixture).await,
+                (!closes).then_some(PromptReason::SettingOff)
+            );
+            assert_eq!(row.resolution_cause, None);
+        }
+
+        for (refused, state) in [
+            (None, "held"),
+            (Some(PromptReason::AgentCheckMissing), "unverified"),
+        ] {
+            let existing_watch = Fixture::new(&db).await;
+            let soaking = existing_watch.verify().await;
+            existing_watch.finish_soak(&soaking).await;
+            let fixture = Fixture::record(&db, existing_watch.org, 1, 90, SOAK_SECS).await;
+            set_close_setting(&fixture, AUTO_RESOLVE_AUTORESOLVE_FIXES, true).await;
+            let soaking = fixture.verify().await;
+            attach_autoresolve_fix(&fixture, &soaking, refused).await;
+            if refused.is_none() {
+                let mut row: incident::ActiveModel = fixture.incident().await.into();
+                row.resolution_cause =
+                    Set(Some(ResolutionCause::DependencyFailure.as_str().into()));
+                row.cause_source = Set(Some("person".into()));
+                row.cause_reviewed_by = Set(Some("ana@example.com".into()));
+                row.cause_reviewed_at = Set(Some(soaking.trigger_at - 30 * 60 * SECOND));
+                row.update(&db).await.unwrap();
+            }
+            let full = RecoverySettings {
+                max_held_watches_per_org: 1,
+                ..SETTINGS
+            };
+            fixture.finish_soak_with(&[soaking], &full).await;
+            assert_eq!(fixture.check().await.state, state);
+            let row = fixture.incident().await;
+            assert_eq!(row.status == "resolved", refused.is_none());
+            assert_eq!(row.recovered_at.is_some(), refused.is_none());
+            assert_eq!(row.resolution_cause, None);
+            assert_eq!(row.cause_source, None);
+            assert_eq!(row.cause_reviewed_at, None);
+        }
+    }
+}
+
+#[tokio::test]
+async fn autoresolve_guards_hold_with_the_prompt_code() {
+    use PromptReason::*;
+
+    for db in backends("s65_close_guards").await {
+        create_autoresolve_close_tables(&db).await;
+        for reason in [
+            AgentCheckMissing,
+            AgentCheckWorse,
+            WorseLatched,
+            CoverageIncomplete,
+            RequiredFields,
+            RecentPersonAct,
+            FixRunning,
+            RevisionChanged,
+        ] {
+            let fixture = Fixture::new(&db).await;
+            set_close_setting(&fixture, AUTO_RESOLVE_AT_HELD, true).await;
+            let soaking = fixture.verify().await;
+            attach_autoresolve_fix(&fixture, &soaking, Some(reason)).await;
+            match reason {
+                WorseLatched => {
+                    let mut check: check_table::ActiveModel = soaking.clone().into();
+                    check.worse_at = Set(soaking.verified_at);
+                    check.update(&db).await.unwrap();
+                }
+                RequiredFields => {
+                    incident_field_defs::ActiveModel {
+                        id: Set(config::ider::generate()),
+                        org_id: Set(fixture.org.clone()),
+                        key: Set("ticket".into()),
+                        label: Set("Ticket".into()),
+                        kind: Set("text".into()),
+                        options: Set(None),
+                        required_at: Set("resolve".into()),
+                        export_to_stream: Set(false),
+                        position: Set(0),
+                        archived_at: Set(None),
+                        created_by: Set("ana@example.com".into()),
+                        created_at: Set(soaking.trigger_at),
+                        updated_at: Set(soaking.trigger_at),
+                    }
+                    .insert(&db)
+                    .await
+                    .unwrap();
+                }
+                RecentPersonAct => {
+                    let mut comment =
+                        IncidentEvent::comment("ana@example.com", "Checking recovery");
+                    comment.timestamp = soaking.soak_until.unwrap() - GRID;
+                    incident_events::append_with(&db, &fixture.org, &fixture.id, comment)
+                        .await
+                        .unwrap();
+                }
+                _ => {}
+            }
+            fixture.finish_soak(&soaking).await;
+            assert_ne!(fixture.incident().await.status, "resolved");
+            assert_eq!(fixture.check().await.state, "held");
+            assert_eq!(held_prompt(&fixture).await, Some(reason));
+        }
+
+        let fixture = Fixture::new(&db).await;
+        set_close_setting(&fixture, AUTO_RESOLVE_AUTORESOLVE_FIXES, true).await;
+        let soaking = fixture.verify().await;
+        attach_autoresolve_fix(&fixture, &soaking, None).await;
+        db.execute_unprepared("DROP TABLE incident_field_defs")
+            .await
+            .unwrap();
+        fixture.finish_soak(&soaking).await;
+        assert_ne!(fixture.incident().await.status, "resolved");
+        assert_eq!(held_prompt(&fixture).await, Some(RequiredFields));
+    }
+}
+
+#[tokio::test]
+async fn at_held_autoresolve_refuses_unverified_scope() {
+    for db in backends("s65_unverified_scope").await {
+        let fixture = Fixture::record(&db, config::ider::generate(), 2, 90, SOAK_SECS).await;
+        let soaking = fixture.verify_scopes().await;
+        fixture.finish_soak_scopes(&soaking).await;
+        let row = fixture.incident().await;
+        let mut scope: check_table::ActiveModel = fixture.rows().await.remove(0).into();
+        scope.state = Set("unverified".into());
+        scope.update(&db).await.unwrap();
+        let outcome = guarded_close(
+            &db,
+            &row,
+            CloseCaller::AtHeld { autoresolve: true },
+            row.fix_attempt_id.as_deref(),
+        )
+        .await;
+        assert_eq!(
+            outcome,
+            GuardedClose::Kept(KeptReason::AutoResolve(PromptReason::CoverageIncomplete))
+        );
+    }
+}
+
+#[tokio::test]
+async fn held_relapse_clears_the_suggested_cause() {
+    for db in backends("s65_suggestion_relapse").await {
+        let fixture = Fixture::new(&db).await;
+        let soaking = fixture.verify().await;
+        let at = fixture.finish_soak(&soaking).await;
+        let suggestion = SuggestedCause {
+            class: "bad_deploy".into(),
+            text: "Rolled back".into(),
+            run_id: "run".into(),
+            revision: 1,
+            band: "high".into(),
+        };
+        let mut row: incident::ActiveModel = fixture.incident().await.into();
+        row.suggested_cause = Set(Some(serde_json::to_string(&suggestion).unwrap()));
+        row.update(&db).await.unwrap();
+        let held = fixture.check().await;
+        fixture.sample(&held, at + HELD, Verdict::Breach).await;
+        fixture.sample(&held, at + 2 * HELD, Verdict::Breach).await;
+        assert_eq!(fixture.incident().await.suggested_cause, None);
+        assert_eq!(fixture.relapses().await.len(), 1);
     }
 }
 

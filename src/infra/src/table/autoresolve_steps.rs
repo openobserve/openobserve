@@ -82,11 +82,19 @@ pub async fn list_for_run(org: &str, run_id: &str) -> Result<Vec<Model>, Error> 
 }
 
 pub async fn count_running(org: &str, run_id: &str) -> Result<u32, Error> {
+    count_running_with(get_orm_client_rw().await, org, run_id).await
+}
+
+pub async fn count_running_with(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    run_id: &str,
+) -> Result<u32, Error> {
     let count = Entity::find()
         .filter(Column::Org.eq(org))
         .filter(Column::RunId.eq(run_id))
         .filter(Column::State.eq(StepState::Running.as_str()))
-        .count(get_orm_client_rw().await)
+        .count(conn)
         .await?;
     Ok(u32::try_from(count).unwrap_or(u32::MAX))
 }

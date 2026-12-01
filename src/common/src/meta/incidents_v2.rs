@@ -99,6 +99,42 @@ mod tests {
         assert!(!incidents_v2_enabled());
     }
 
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_incidents_v2_is_off_in_a_super_cluster() {
+        const CHILD: &str = "O2_TEST_INCIDENTS_V2_SUPER_CLUSTER";
+        if std::env::var_os(CHILD).is_some() {
+            assert!(
+                o2_enterprise::enterprise::common::config::get_config()
+                    .super_cluster
+                    .enabled
+            );
+            assert!(!incidents_v2_enabled());
+            return;
+        }
+        let exe = std::env::current_exe().unwrap();
+        let output = std::process::Command::new(exe)
+            .args([
+                "--exact",
+                "meta::incidents_v2::tests::test_incidents_v2_is_off_in_a_super_cluster",
+            ])
+            .current_dir(std::env::temp_dir())
+            .env(CHILD, "1")
+            .env("ZO_LOCAL_MODE", "false")
+            .env("O2_SUPER_CLUSTER_ENABLED", "true")
+            .env("O2_SUPER_CLUSTER_GRPC_TOKEN", "test-token")
+            .env("O2_INCIDENTS_V2_ENABLED", "true")
+            .env_remove("O2_INCIDENTS_DECLARE_HOME")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stdout.contains("running 1 test"),
+            "{stdout}\n{stderr}"
+        );
+    }
+
     #[tokio::test]
     async fn test_incidents_v2_off_response_is_409_with_the_exact_text() {
         let response = incidents_v2_off_response();

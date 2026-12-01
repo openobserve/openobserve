@@ -823,6 +823,12 @@ const UNAVAILABLE_STUBS: &[(&str, &str, &str, &str)] = &[
         "409",
     ),
     (
+        "oss",
+        "GET",
+        "/api/v2/{org_id}/alerts/incidents/{incident_id}/resolve_draft",
+        "403",
+    ),
+    (
         "all",
         "POST",
         "/api/v2/{org_id}/alerts/incidents/{incident_id}/review/resolve_conflict",

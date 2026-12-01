@@ -17,15 +17,22 @@
 
 use std::str::FromStr;
 
-use config::meta::alerts::{
-    incidents::{IncidentEvent, IncidentEventType},
-    rca_runs::{
-        RcaRun, RcaRunItem, RcaSummary, ReportFormat, RunError, RunMode, RunState, RunStats,
-        RunSubjectType, RunSummaryFields, RunTrigger, SkipReason, is_live_blocking, is_stale,
-        is_v1_run_id, next_previous,
+use config::meta::{
+    alerts::{
+        incidents::{IncidentEvent, IncidentEventType},
+        rca_runs::{
+            RcaRun, RcaRunItem, RcaSummary, ReportFormat, RunError, RunMode, RunState, RunStats,
+            RunSubjectType, RunSummaryFields, RunTrigger, SkipReason, is_live_blocking, is_stale,
+            is_v1_run_id, next_previous,
+        },
+        rca_steering::SteerRecord,
     },
-    rca_steering::SteerRecord,
+    oncall::{
+        ResolutionCause,
+        rca_run::{RcaRunRecord, summary_from_record},
+    },
 };
+use futures::TryStreamExt;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbErr,
     EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Select, Set,
@@ -1663,6 +1670,43 @@ pub async fn newest_completed_for_incident_rw(
         Condition::all().add(rca_runs::Column::IncidentId.eq(incident_id)),
     )
     .await
+}
+
+pub(super) async fn matches_cause_verdict_with(
+    txn: &DatabaseTransaction,
+    org_id: &str,
+    incident_id: &str,
+    cause: ResolutionCause,
+    text: &str,
+) -> Result<bool, DbErr> {
+    let mut results = rca_runs::Entity::find()
+        .select_only()
+        .column(rca_runs::Column::RunId)
+        .column(rca_runs::Column::Result)
+        .filter(rca_runs::Column::OrgId.eq(org_id))
+        .filter(rca_runs::Column::IncidentId.eq(incident_id))
+        .filter(rca_runs::Column::State.eq(RunState::Completed.as_str()))
+        .filter(rca_runs::Column::Fenced.eq(false))
+        .filter(rca_runs::Column::Result.is_not_null())
+        .order_by_desc(rca_runs::Column::StartedAt)
+        .into_tuple::<(String, String)>()
+        .stream(txn)
+        .await?;
+    while let Some((run_id, raw)) = results.try_next().await? {
+        let record = match serde_json::from_str::<RcaRunRecord>(&raw) {
+            Ok(record) => record,
+            Err(error) => {
+                log::warn!("Unreadable result for RCA run {run_id}: {error}");
+                continue;
+            }
+        };
+        let card = summary_from_record(&run_id, RunState::Completed, String::new(), &record).card;
+        if card.cause_class == Some(cause) && card.headline.as_deref().map(str::trim) == Some(text)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The newest completed run on the alert itself, whatever started it; read on the primary.

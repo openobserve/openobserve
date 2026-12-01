@@ -1216,6 +1216,20 @@ pub enum OmittedSignalReason {
     OverBudget,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptReason {
+    AgentCheckMissing,
+    AgentCheckWorse,
+    WorseLatched,
+    CoverageIncomplete,
+    RequiredFields,
+    RecentPersonAct,
+    SettingOff,
+    FixRunning,
+    RevisionChanged,
+}
+
 /// Tagged enum of all possible incident event types
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "type", content = "data")]
@@ -1586,6 +1600,8 @@ pub enum IncidentEventType {
         attempt_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         generation: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt_reason: Option<PromptReason>,
     },
     RecoveryRelapsed {
         transition_id: String,
@@ -2544,6 +2560,46 @@ fn truncate_utf8(s: &str, max: usize) -> &str {
 mod tests {
     use super::*;
 
+    #[test]
+    fn recovery_held_prompt_reason_is_backward_compatible() {
+        let legacy = serde_json::json!({
+            "timestamp": 1,
+            "type": "RecoveryHeld",
+            "data": {"transition_id": "transition"}
+        });
+        let event: IncidentEvent = serde_json::from_value(legacy.clone()).unwrap();
+        assert!(matches!(
+            event.event_type,
+            IncidentEventType::RecoveryHeld {
+                prompt_reason: None,
+                ..
+            }
+        ));
+        assert_eq!(serde_json::to_value(event).unwrap(), legacy);
+
+        for (reason, code) in [
+            (PromptReason::AgentCheckMissing, "agent_check_missing"),
+            (PromptReason::AgentCheckWorse, "agent_check_worse"),
+            (PromptReason::WorseLatched, "worse_latched"),
+            (PromptReason::CoverageIncomplete, "coverage_incomplete"),
+            (PromptReason::RequiredFields, "required_fields"),
+            (PromptReason::RecentPersonAct, "recent_person_act"),
+            (PromptReason::SettingOff, "setting_off"),
+            (PromptReason::FixRunning, "fix_running"),
+            (PromptReason::RevisionChanged, "revision_changed"),
+        ] {
+            let mut raw = legacy.clone();
+            raw["data"]["prompt_reason"] = serde_json::json!(code);
+            let event: IncidentEvent = serde_json::from_value(raw.clone()).unwrap();
+            assert!(matches!(
+                event.event_type,
+                IncidentEventType::RecoveryHeld { prompt_reason: Some(actual), .. }
+                if actual == reason
+            ));
+            assert_eq!(serde_json::to_value(event).unwrap(), raw);
+        }
+    }
+
     // Mirrors record_alert: decide on the timeline, then record the firing into it.
     fn fire_repeat(events: &mut Vec<IncidentEvent>, alert_id: &str) -> bool {
         let after_reopen = manual_reopen_awaits_firing(events);
@@ -3138,6 +3194,7 @@ mod tests {
                 transition_id: "transition".into(),
                 generation: Some(1),
                 attempt_id: Some("attempt".into()),
+                prompt_reason: Some(PromptReason::RequiredFields),
             },
             IncidentEventType::RecoveryRelapsed {
                 transition_id: "transition".into(),

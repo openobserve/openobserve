@@ -18,14 +18,18 @@
 use std::collections::HashMap;
 
 use config::{
-    meta::autoresolve::{
-        MAX_OPTIONS, OptionInput, OutcomeInput, PlanAttempt, PlanInput, PlanRevision, RunState,
-        StepKind, StepState, Verdict, args_hash, capitalized, named_mcp, plan_fingerprint,
-        without_call_refs,
+    meta::{
+        autoresolve::{
+            MAX_OPTIONS, OptionInput, OutcomeInput, PlanAttempt, PlanInput, PlanRevision, RunState,
+            StepKind, StepState, SuggestedCause, Verdict, args_hash, capitalized, named_mcp,
+            plan_fingerprint, without_call_refs,
+        },
+        oncall::{agent::Confidence, response::ResolutionCause},
     },
     utils::{delegation::RunTurn, time::now_micros},
 };
 use infra::table::{
+    ai_chat_sessions,
     autoresolve_runs::{self, RunPatch},
     autoresolve_steps::{self, NewStep},
     entity::autoresolve_runs::Model as RunRow,
@@ -35,8 +39,14 @@ use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
 
 use super::{
     AutoResolveError, ConnectionSource, LiveConnections, after_transition, approval_deadline_us,
-    chosen_steps, mark_not_run, run_connection_ids, transition_with,
+    chosen_steps,
+    grading::{GradedCause, grade_plan},
+    mark_not_run, run_connection_ids, transition_with,
     turn::{ensure_run_turn, ensure_turn_incident},
+};
+use crate::ai_chat::{
+    rca_ledger::{decode_run_with, org_tool_classes},
+    read_committed_prefix,
 };
 
 /// The id of the option at each position of a normalised plan; a recommended one is `A`.
@@ -129,6 +139,75 @@ impl From<infra::errors::Error> for PlanError {
 impl From<sea_orm::DbErr> for PlanError {
     fn from(e: sea_orm::DbErr) -> Self {
         Self::Db(e.into())
+    }
+}
+
+pub(crate) struct HeldCause {
+    run_id: String,
+    revision: i32,
+    fingerprint: Option<String>,
+    option_id: String,
+    title: String,
+    approver: String,
+    approver_name: String,
+    approved_at: chrono::DateTime<chrono::Utc>,
+    class: ResolutionCause,
+    cause: String,
+    band: Confidence,
+}
+
+impl HeldCause {
+    fn of(run: &RunRow, plan: PlanInput, graded: Option<GradedCause>) -> Option<Self> {
+        let graded = graded.filter(|g| g.band != Confidence::Low)?;
+        let option_id = run.chosen_option_id.clone()?;
+        let index = OPTION_IDS.iter().position(|id| *id == option_id)?;
+        let approver = run.approved_by.clone()?;
+        Some(Self {
+            run_id: run.id.clone(),
+            revision: run.revision,
+            fingerprint: run.plan_fingerprint.clone(),
+            option_id,
+            title: plan.options.into_iter().nth(index)?.title,
+            approver_name: approver.clone(),
+            approver,
+            approved_at: chrono::DateTime::from_timestamp_micros(run.approved_at_us?)?,
+            class: graded.class?,
+            cause: plan.cause?,
+            band: graded.band,
+        })
+    }
+
+    pub(crate) fn for_hold(
+        self,
+        run: &RunRow,
+        option_id: &str,
+        now: i64,
+        verified_at: i64,
+    ) -> Option<SuggestedCause> {
+        if self.run_id != run.id
+            || self.revision != run.revision
+            || self.fingerprint != run.plan_fingerprint
+            || self.option_id != option_id
+            || run.chosen_option_id.as_deref() != Some(option_id)
+            || run.approved_by.as_deref() != Some(self.approver.as_str())
+            || run.approved_at_us != Some(self.approved_at.timestamp_micros())
+        {
+            return None;
+        }
+        let minutes = now.saturating_sub(verified_at).max(0) / 60_000_000;
+        Some(SuggestedCause {
+            class: self.class.as_str().to_owned(),
+            text: format!(
+                "{} · AutoResolve, approved by {} {} · recovery held {minutes} min · {}",
+                self.title,
+                self.approver_name,
+                self.approved_at.format("%H:%M"),
+                self.cause,
+            ),
+            run_id: self.run_id,
+            revision: self.revision,
+            band: self.band.as_str().to_owned(),
+        })
     }
 }
 
@@ -466,6 +545,48 @@ pub(crate) fn history_with_approval(run: &RunRow, attempt: PlanAttempt) -> anyho
     Ok(serde_json::to_string(&revisions)?)
 }
 
+// Transcript reads run outside the incident transaction, so only a matching revision may use
+// the grade.
+pub(crate) async fn prepare_suggested_cause(run: &RunRow) -> Option<HeldCause> {
+    match read_suggested_cause(run).await {
+        Ok(cause) => cause,
+        Err(error) => {
+            log::warn!(
+                "[autoresolve] grading held cause for run {}: {error}",
+                run.id
+            );
+            None
+        }
+    }
+}
+
+async fn read_suggested_cause(run: &RunRow) -> anyhow::Result<Option<HeldCause>> {
+    let Some(raw) = run.plan.as_deref() else {
+        return Ok(None);
+    };
+    let plan: PlanInput = serde_json::from_str(raw)?;
+    if plan.cause_class.is_none() {
+        return Ok(None);
+    }
+    let Some(session) = ai_chat_sessions::get(&run.org, &run.session_id).await? else {
+        return Ok(None);
+    };
+    let prefix = read_committed_prefix(&session, -1).await?;
+    let classes = org_tool_classes(&run.org).await;
+    let log = decode_run_with(&prefix.events, &classes).tool_log;
+    let grade = grade_plan(&plan, &log);
+    let Some(mut cause) = HeldCause::of(run, plan, grade) else {
+        return Ok(None);
+    };
+    if let Some(user) = crate::users::get_user(Some(&run.org), &cause.approver).await {
+        let name = format!("{} {}", user.first_name.trim(), user.last_name.trim());
+        if !name.trim().is_empty() {
+            cause.approver_name = name.trim().to_owned();
+        }
+    }
+    Ok(Some(cause))
+}
+
 /// What the run becomes: `no_change` with the missing capability as its explanation when the
 /// plan has no option, else `waiting_approval` until the approval deadline. The plan joins the
 /// run's history either way.
@@ -746,8 +867,73 @@ mod tests {
             omitted_reason: None,
             missing_capability: missing.map(String::from),
             cause: None,
+            cause_class: None,
             evidence: Vec::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn held_cause_requires_a_graded_class_and_the_same_approved_option() {
+        use config::meta::oncall::confidence::ConfidenceBreakdown;
+
+        use crate::autoresolve::test_support::{memory_db, new_run};
+
+        let db = memory_db().await;
+        let mut run = autoresolve_runs::insert_with(&db, new_run("r1"))
+            .await
+            .unwrap();
+        run.chosen_option_id = Some("B".into());
+        run.approved_by = Some("dana@example.com".into());
+        run.approved_at_us = Some(2 * 60_000_000);
+        let class = Some(ResolutionCause::CapacityOrLoad);
+        let plan = PlanInput {
+            cause: Some("Search saturated".into()),
+            cause_class: class,
+            ..plan(
+                vec![plain("Other fix", true), plain("Scale search", false)],
+                None,
+            )
+        };
+        let grade = |band, class| GradedCause {
+            band,
+            graded: band,
+            class,
+            breakdown: ConfidenceBreakdown {
+                claimed: band,
+                evidence: band,
+                evidence_reason: String::new(),
+                next_level: None,
+                caps: Vec::new(),
+            },
+            evidence: Vec::new(),
+            unverified: Vec::new(),
+            hypotheses: Vec::new(),
+        };
+        for graded in [
+            None,
+            Some(grade(Confidence::Low, class)),
+            Some(grade(Confidence::Medium, None)),
+        ] {
+            assert!(HeldCause::of(&run, plan.clone(), graded).is_none());
+        }
+        let held =
+            || HeldCause::of(&run, plan.clone(), Some(grade(Confidence::Medium, class))).unwrap();
+        let verified_at = 5 * 60_000_000;
+        let now = 20 * 60_000_000;
+        assert!(held().for_hold(&run, "A", now, verified_at).is_none());
+        let mut replanned = run.clone();
+        replanned.revision += 1;
+        assert!(held().for_hold(&replanned, "B", now, verified_at).is_none());
+        assert_eq!(
+            held().for_hold(&run, "B", now, verified_at).unwrap(),
+            SuggestedCause {
+                class: "capacity_or_load".into(),
+                text: "Scale search · AutoResolve, approved by dana@example.com 00:02 · recovery held 15 min · Search saturated".into(),
+                run_id: "r1".into(),
+                revision: run.revision,
+                band: "medium".into(),
+            }
+        );
     }
 
     #[test]

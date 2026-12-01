@@ -7646,6 +7646,7 @@ pub async fn resolve_with_details(
     incident_id: &str,
     user_id: &str,
     details: &config::meta::alerts::incident_fields::ResolutionDetails,
+    from_suggestion: bool,
 ) -> Result<Incident, anyhow::Error> {
     let fields = common::meta::incidents_v2::incidents_v2_enabled().then_some(&[][..]);
     resolve_with_edit(
@@ -7655,6 +7656,7 @@ pub async fn resolve_with_details(
         infra::table::alert_incidents::ResolutionEdit {
             details: Some(details),
             fields,
+            from_suggestion,
         },
     )
     .await

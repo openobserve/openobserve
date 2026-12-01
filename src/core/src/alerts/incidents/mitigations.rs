@@ -1269,6 +1269,7 @@ async fn write_attempt(
     active.not_recovering_at = Set(None);
     active.mitigated_at = Set(None);
     active.recovered_at = Set(None);
+    active.suggested_cause = Set(None);
     if !keep_end {
         active.impact_end_at = Set(None);
     }

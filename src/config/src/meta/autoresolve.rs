@@ -25,6 +25,7 @@ use crate::meta::oncall::{
     agent::Confidence,
     confidence::is_call_ref,
     rca_run::{Polarity, Strength},
+    response::ResolutionCause,
 };
 
 pub const AUTORESOLVE_RUNS_STREAM: &str = "_o2_autoresolve_runs";
@@ -418,11 +419,12 @@ pub struct PlanInput {
     pub omitted_count: u32,
     pub omitted_reason: Option<String>,
     pub missing_capability: Option<String>,
-    // `cause` and `evidence` are skipped when absent so plans stored before them keep their
-    // fingerprint.
+    // Optional cause fields are skipped so older plans keep their fingerprint.
     /// The cause the agent's reads confirmed; the run page shows it first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cause: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause_class: Option<ResolutionCause>,
     /// The reads that show the cause, each citing a call by its ref.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<PlanEvidence>,
@@ -467,6 +469,8 @@ pub struct PlanRevision {
     pub planned_at_us: i64,
     #[serde(default)]
     pub cause: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause_class: Option<ResolutionCause>,
     #[serde(default)]
     pub evidence: Vec<PlanEvidence>,
     #[serde(default)]
@@ -483,6 +487,7 @@ impl PlanRevision {
             revision,
             planned_at_us,
             cause: plan.cause.clone(),
+            cause_class: plan.cause_class,
             evidence: plan.evidence.clone(),
             missing_capability: plan.missing_capability.clone(),
             options: plan
@@ -1195,6 +1200,32 @@ mod tests {
         let a = args_hash(&json!({"b": 1, "a": {"sha": "x"}}), &refs);
         assert_eq!(a, args_hash(&json!({"a": {"sha": "y"}, "b": 1}), &refs));
         assert_ne!(a, args_hash(&json!({"a": {"sha": "x"}, "b": 2}), &refs));
+    }
+
+    #[test]
+    fn a_plan_without_a_cause_class_keeps_its_fingerprint() {
+        let legacy = json!({
+            "options": [],
+            "omitted_count": 1,
+            "omitted_reason": null,
+            "missing_capability": null,
+            "cause": "service saturated"
+        });
+        let mut plan: PlanInput = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(plan.cause_class, None);
+        assert_eq!(serde_json::to_value(&plan).unwrap(), legacy);
+        let fingerprint = plan_fingerprint(&plan, 2);
+        assert_eq!(
+            fingerprint,
+            "ac3502a89a4434431c5b0c50a22d045d6ae2076652d783989bd8f0ed31c330cf"
+        );
+
+        plan.cause_class = Some(ResolutionCause::CapacityOrLoad);
+        assert_eq!(
+            serde_json::to_value(&plan).unwrap()["cause_class"],
+            "capacity_or_load"
+        );
+        assert_ne!(plan_fingerprint(&plan, 2), fingerprint);
     }
 
     #[test]

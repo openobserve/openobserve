@@ -321,6 +321,27 @@ pub async fn after(
         .await
 }
 
+pub async fn person_acted_since(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    incident: &str,
+    since: i64,
+) -> Result<bool, DbErr> {
+    use entity::incident_activity::{Column, Entity};
+
+    Ok(Entity::find()
+        .select_only()
+        .column(Column::N)
+        .filter(Column::OrgId.eq(org))
+        .filter(Column::IncidentId.eq(incident))
+        .filter(Column::ActorKind.eq(ActorKind::Person.as_str()))
+        .filter(Column::OccurredAt.gte(since))
+        .into_tuple::<i64>()
+        .one(conn)
+        .await?
+        .is_some())
+}
+
 pub async fn delete_by_org(conn: &impl ConnectionTrait, org: &str) -> Result<(), DbErr> {
     use entity::{incident_activity, incident_activity_cursors};
 

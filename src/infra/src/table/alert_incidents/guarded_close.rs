@@ -16,7 +16,7 @@
 //! The one guarded path every automatic close of an incident takes: the row lock, the caller's
 //! guards and the resolve write, in the caller's transaction.
 
-use config::meta::alerts::recovery::transitions::CheckState;
+use config::meta::alerts::{incidents::PromptReason, recovery::transitions::CheckState};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect, Set,
     TransactionTrait, sea_query::LockType,
@@ -38,11 +38,18 @@ pub const SYSTEM_RESOLVER: &str = "system";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloseCaller {
     /// The stale sweep; the incident must have had no activity since `cutoff`.
-    StaleSweep { cutoff: i64 },
+    StaleSweep {
+        cutoff: i64,
+    },
     /// The org's explicit security_cases.auto_close_days policy owns case expiry.
-    SecurityCaseSweep { cutoff: i64 },
+    SecurityCaseSweep {
+        cutoff: i64,
+    },
     /// Every firing recovered.
     AlertRecovery,
+    AtHeld {
+        autoresolve: bool,
+    },
     /// An external source cleared.
     ExternalAlert,
     /// The on-call page the incident was promoted from was closed.
@@ -80,6 +87,7 @@ pub enum KeptReason {
     ExternalFiring,
     RecoveryInProgress,
     NotAtHeld,
+    AutoResolve(PromptReason),
 }
 
 impl std::fmt::Display for KeptReason {
@@ -94,6 +102,7 @@ impl std::fmt::Display for KeptReason {
             Self::ExternalFiring => write!(f, "another external source still fires"),
             Self::RecoveryInProgress => write!(f, "incident recovery is still active"),
             Self::NotAtHeld => write!(f, "the current attempt has not reached held"),
+            Self::AutoResolve(reason) => write!(f, "AutoResolve close guard: {reason:?}"),
         }
     }
 }
@@ -143,25 +152,22 @@ pub async fn resolve_guarded_in(
     if before.status == "resolved" {
         return Ok(GuardedClose::AlreadyResolved(Box::new(before)));
     }
-    if let Some(reason) = security_case_guard(&before, caller, at_held) {
+    if let Some(reason) = security_case_guard(&before, caller) {
         return Ok(GuardedClose::Kept(reason));
     }
-    if let Some(reason) = check_guard(txn, &before, at_held).await? {
+    if let Some(reason) = check_guard(txn, &before, caller, at_held).await? {
         return Ok(GuardedClose::Kept(reason));
     }
-    let kept = if at_held.is_some() {
-        has_open_firing(txn, &before)
+    let kept = match caller {
+        CloseCaller::AtHeld { .. } => has_open_firing(txn, &before)
             .await?
-            .then_some(KeptReason::FiringOpen)
-    } else {
-        match caller {
-            CloseCaller::StaleSweep { cutoff } | CloseCaller::SecurityCaseSweep { cutoff } => {
-                stale_guard(txn, &before, cutoff).await?
-            }
-            CloseCaller::AlertRecovery => recovery_guard(txn, &before).await?,
-            CloseCaller::ExternalAlert => external_guard(txn, &before).await?,
-            CloseCaller::OncallClose => None,
+            .then_some(KeptReason::FiringOpen),
+        CloseCaller::StaleSweep { cutoff } | CloseCaller::SecurityCaseSweep { cutoff } => {
+            stale_guard(txn, &before, cutoff).await?
         }
+        CloseCaller::AlertRecovery => recovery_guard(txn, &before).await?,
+        CloseCaller::ExternalAlert => external_guard(txn, &before).await?,
+        CloseCaller::OncallClose => None,
     };
     if let Some(reason) = kept {
         return Ok(GuardedClose::Kept(reason));
@@ -176,6 +182,12 @@ pub async fn resolve_guarded_in(
     // A resolved incident is muted by nothing, even if recording its events fails later.
     active.muted_by_downtime_id = Set(None);
     active.resolved_by = Set(Some(SYSTEM_RESOLVER.to_string()));
+    if matches!(caller, CloseCaller::AtHeld { autoresolve: true }) {
+        active.resolution_cause = Set(None);
+        active.cause_source = Set(None);
+        active.cause_reviewed_by = Set(None);
+        active.cause_reviewed_at = Set(None);
+    }
     let after = active.update(txn).await?;
     incident_field_values::record_missing_on_close(txn, &after, now).await?;
     Ok(GuardedClose::Closed {
@@ -201,14 +213,8 @@ pub async fn has_open_firing(
     Ok(external_guard(txn, row).await? == Some(KeptReason::ExternalFiring))
 }
 
-fn security_case_guard(
-    row: &alert_incidents::Model,
-    caller: CloseCaller,
-    at_held: Option<&str>,
-) -> Option<KeptReason> {
-    if let CloseCaller::SecurityCaseSweep { cutoff } = caller
-        && at_held.is_none()
-    {
+fn security_case_guard(row: &alert_incidents::Model, caller: CloseCaller) -> Option<KeptReason> {
+    if let CloseCaller::SecurityCaseSweep { cutoff } = caller {
         if !row.security_case {
             return Some(KeptReason::Missing);
         }
@@ -222,9 +228,14 @@ fn security_case_guard(
 async fn check_guard(
     txn: &DatabaseTransaction,
     row: &alert_incidents::Model,
-    at_held: Option<&str>,
+    caller: CloseCaller,
+    attempt_id: Option<&str>,
 ) -> Result<Option<KeptReason>, errors::Error> {
-    if at_held.is_some() && (at_held != row.fix_attempt_id.as_deref() || row.recovered_at.is_none())
+    let at_held = matches!(caller, CloseCaller::AtHeld { .. });
+    if at_held
+        && (attempt_id.is_none()
+            || attempt_id != row.fix_attempt_id.as_deref()
+            || row.recovered_at.is_none())
     {
         return Ok(Some(KeptReason::NotAtHeld));
     }
@@ -235,22 +246,31 @@ async fn check_guard(
         return Ok(None);
     };
     let mut held = false;
+    let autoresolve = matches!(caller, CloseCaller::AtHeld { autoresolve: true });
     for check in incident_recovery_checks::list(txn, &row.org_id, &row.id).await? {
         if check.attempt_id != *attempt {
             continue;
+        }
+        if autoresolve && check.worse_at.is_some() {
+            return Ok(Some(KeptReason::AutoResolve(PromptReason::WorseLatched)));
         }
         match CheckState::parse(&check.state) {
             Some(CheckState::Checking | CheckState::Soaking) => {
                 return Ok(Some(KeptReason::RecoveryInProgress));
             }
-            Some(CheckState::Held) if at_held.is_none() => {
+            Some(CheckState::Held) if !at_held => {
                 return Ok(Some(KeptReason::RecoveryInProgress));
             }
             Some(CheckState::Held) => held = true,
+            Some(CheckState::Unverified) if autoresolve => {
+                return Ok(Some(KeptReason::AutoResolve(
+                    PromptReason::CoverageIncomplete,
+                )));
+            }
             _ => {}
         }
     }
-    Ok((at_held.is_some() && !held).then_some(KeptReason::NotAtHeld))
+    Ok((at_held && !held).then_some(KeptReason::NotAtHeld))
 }
 
 /// Idle means no alert and no event since `cutoff`; a comment or an ack is activity too.
