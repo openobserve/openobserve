@@ -36,8 +36,6 @@ use datafusion::{
     scalar::ScalarValue,
 };
 use hashbrown::HashMap;
-#[cfg(feature = "enterprise")]
-use o2_enterprise::enterprise::search::sampling::execution::generate_row_group_row_selection;
 use rayon::prelude::*;
 
 use crate::{
@@ -71,19 +69,6 @@ pub fn generate_access_plan(file: &mut PartitionedFile) {
                     file.extensions.insert(ParquetRowSelection::new(selection));
                 }
             }
-            #[cfg(feature = "enterprise")]
-            FileSelection::RowGroups(row_group_ids) => {
-                if let Some(num_rows) = exact_num_rows(file) {
-                    let selection = generate_row_group_row_selection(
-                        &row_group_ids,
-                        num_rows,
-                        file.path().as_ref(),
-                    );
-                    file.extensions.insert(selection);
-                }
-            }
-            #[cfg(not(feature = "enterprise"))]
-            FileSelection::RowGroups(_) => {}
         },
         FileFormat::Vortex => match selection {
             FileSelection::Rows(row_ids) => {
@@ -98,8 +83,6 @@ pub fn generate_access_plan(file: &mut PartitionedFile) {
                     file.extensions.insert(access_plan);
                 }
             }
-            // Row-group sampling remains Parquet-only.
-            FileSelection::RowGroups(_) => {}
         },
     }
 }
@@ -139,7 +122,6 @@ pub fn apply_combined_filter(
     index_condition: Option<&IndexCondition>,
     timestamp_filter: Option<(i64, i64)>,
     schema: &arrow_schema::Schema,
-    fst_fields: &[String],
     exec_plan: Arc<dyn ExecutionPlan>,
     filter_projection: Option<&[usize]>,
 ) -> Result<Arc<dyn ExecutionPlan>> {
@@ -152,7 +134,7 @@ pub fn apply_combined_filter(
     // add index condition filter if present
     if let Some(condition) = index_condition {
         let expr = condition
-            .to_physical_expr(schema, fst_fields)
+            .to_physical_expr(schema)
             .map_err(|e| DataFusionError::External(e.into()))?;
         filter_exprs.push(expr);
     }
@@ -370,7 +352,7 @@ mod tests {
         let exec = make_exec();
         let schema = exec.schema();
         let schema_ref: arrow_schema::Schema = schema.as_ref().clone();
-        let result = apply_combined_filter(None, None, &schema_ref, &[], exec.clone(), None);
+        let result = apply_combined_filter(None, None, &schema_ref, exec.clone(), None);
         assert!(result.is_ok());
         // should return the same plan (EmptyExec) since no filters
         let plan = result.unwrap();
@@ -398,7 +380,7 @@ mod tests {
         ]));
         let exec = Arc::new(EmptyExec::new(schema.clone())) as Arc<dyn ExecutionPlan>;
         let schema_ref: arrow_schema::Schema = schema.as_ref().clone();
-        let result = apply_combined_filter(None, Some((1000, 2000)), &schema_ref, &[], exec, None);
+        let result = apply_combined_filter(None, Some((1000, 2000)), &schema_ref, exec, None);
         assert!(result.is_ok());
         assert_eq!(result.unwrap().name(), "FilterExec");
     }

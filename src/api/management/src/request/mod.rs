@@ -28,6 +28,7 @@ pub mod announcements;
 #[cfg(feature = "enterprise")]
 pub mod anomaly_detection;
 pub mod authz;
+mod authz_error_table;
 #[cfg(feature = "enterprise")]
 pub mod autoobserve;
 #[cfg(feature = "enterprise")]
@@ -85,6 +86,7 @@ pub mod sample_data;
 pub mod score_configs;
 #[cfg(feature = "enterprise")]
 pub mod scorers;
+pub mod secrets;
 pub mod security;
 pub mod service_accounts;
 pub mod service_identity;

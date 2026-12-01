@@ -585,6 +585,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               if (!open) showDownloadSubmenu = false;
             }
           "
+          @close-auto-focus="keepFocusInExplainDialog"
         >
           <template #trigger>
             <OButton
@@ -2427,7 +2428,7 @@ export default defineComponent({
       return selected.length > 0 && selected.every((name) => targets[name]?.mode === "fts");
     });
     const loadFilterBuilderValues = (field: string, search: string) =>
-      resolveFieldValues(field, { prefix: search });
+      resolveFieldValuesDetailed(field, { prefix: search });
     const onFilterBuilderQuery = (sql: string) => {
       searchObj.data.query = sql;
       searchObj.data.editorValue = sql;
@@ -2599,6 +2600,7 @@ export default defineComponent({
       updateFunctionKeywords,
       updateStreamKeywords,
       resolveFieldValues,
+      resolveFieldValuesDetailed,
       setValuesTimeRange,
     } = useSqlSuggestions();
 
@@ -5351,6 +5353,10 @@ export default defineComponent({
         showExplainDialog.value = true;
       }
     };
+    // Refocusing the menu trigger opens its tooltip over the dialog, eating the first click.
+    const keepFocusInExplainDialog = (event: Event) => {
+      if (showExplainDialog.value) event.preventDefault();
+    };
     // [END] explain query functionality
 
     // [START] query editor placeholder overlay
@@ -5615,6 +5621,7 @@ export default defineComponent({
       showExplainDialog,
       isExplainQuery,
       openExplainDialog,
+      keepFocusInExplainDialog,
       vrlEditorNlpMode,
       shouldMoveShareToMenu,
       toolbarLeftRef,

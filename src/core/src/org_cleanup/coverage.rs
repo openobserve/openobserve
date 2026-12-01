@@ -118,6 +118,7 @@ pub const COVERAGE: &[Coverage] = &[
     table("billing_group_members", CLOUD),
     table("cipher_keys", DRAIN_FINAL),
     table("compactor_manual_jobs", DB),
+    table("credential_values", DB),
     table("customer_billings", CLOUD),
     table("dashboards", DB),
     table("destinations", DB),
@@ -152,7 +153,6 @@ pub const COVERAGE: &[Coverage] = &[
     table("llm_prompt_webhook_deliveries", DB),
     table("llm_prompts", DB),
     table("llm_remote_tasks", DB),
-    table("llm_secrets", DB),
     table("model_pricing", DB),
     table("oncall_chat_messages", DB),
     table("oncall_delivery_reads", DB),
@@ -174,6 +174,9 @@ pub const COVERAGE: &[Coverage] = &[
     table("ai_toolset_tombstones", DB),
     exempt(Kind::Table, "org_cleanup_tasks", "deleted last by step 900"),
     table("org_ingestion_tokens", DB),
+    table("org_secret_consumers", DB),
+    table("org_secret_values", DB),
+    table("org_secrets", DB),
     table("org_invites", CLOUD),
     table("org_storage_providers", DRAIN_FINAL),
     table("org_telephony", DB),
@@ -204,6 +207,13 @@ pub const COVERAGE: &[Coverage] = &[
     table("search_job_results", DB),
     table("search_jobs", DB),
     table("search_queue", DB),
+    table("secret_aliases", DB),
+    table_late("secret_backend_identities", DB, CLOUD),
+    table("secret_backends", DB),
+    table("secret_consumer_auth", DB),
+    table("secret_dependencies", DB),
+    table("secret_identity_jobs", DB),
+    table("secret_refs", DB),
     table("service_streams", DB),
     table("service_identity_rules", DB),
     table("service_name_aliases", DB),
@@ -229,6 +239,37 @@ pub const COVERAGE: &[Coverage] = &[
     table("status_page_component_checks", DB),
     table("status_page_components", DB),
     table("status_page_custom_domains", DB),
+    table("status_page_domain_certs", DB),
+    exempt(
+        Kind::Table,
+        "status_page_domain_challenges",
+        "expire within minutes and are answered only for a current holder, which org deletion has just released",
+    ),
+    exempt(
+        Kind::Table,
+        "status_page_domain_orders",
+        "kept 30 days for the CA's rate accounting and purged by the domain manager, which has no org to ask",
+    ),
+    exempt(
+        Kind::Table,
+        "status_page_domain_revocations",
+        "hold a certificate waiting for revocation and no org data; the domain manager purges them",
+    ),
+    exempt(
+        Kind::Table,
+        "status_page_domain_acme_accounts",
+        "CA accounts of the installation, keyed by directory, no org data",
+    ),
+    exempt(
+        Kind::Table,
+        "status_page_domain_listeners",
+        "one heartbeat row per node of the installation, no org data",
+    ),
+    exempt(
+        Kind::Table,
+        "status_page_domain_manager",
+        "the installation's single manager row, no org data",
+    ),
     table("status_page_notice_components", DB),
     table("status_page_notice_updates", DB),
     table("status_page_notices", DB),
@@ -237,6 +278,7 @@ pub const COVERAGE: &[Coverage] = &[
     table("stream_stats", "delete_file_list"),
     table("synthetics", DB),
     table("synthetics_agents", DB),
+    table("synthetics_env_retired", DB),
     table("synthetics_environments", DB),
     table("synthetics_jobs", DB),
     table("synthetics_locations", DB),
@@ -496,7 +538,7 @@ mod tests {
     /// Steps the worker runs by name, beyond the fixed steps it enqueues.
     const ITEM_STEPS: [&str; 2] = ["delete_stream", "delete_stream_final"];
     /// Tables that name their org through a parent id or key that no `belongs_to` declares.
-    const PARENT_ID_SCOPED: [&str; 15] = [
+    const PARENT_ID_SCOPED: [&str; 16] = [
         "alert_state_transitions",
         "alert_states",
         "compactor_manual_jobs",
@@ -511,14 +553,19 @@ mod tests {
         "service_version_verdict_metrics",
         "slo_backfill_jobs",
         "slo_status",
+        "status_page_domain_challenges",
         "users",
     ];
     /// Entity tables that hold no org data at all.
-    const GLOBAL_TABLES: [&str; 5] = [
+    const GLOBAL_TABLES: [&str; 9] = [
         "oncall_phone_verifications",
         "sessions",
         "slack_installations",
         "slack_link_requests",
+        "status_page_domain_acme_accounts",
+        "status_page_domain_listeners",
+        "status_page_domain_manager",
+        "status_page_domain_revocations",
         "system_prompts",
     ];
 

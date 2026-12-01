@@ -49,6 +49,9 @@ pub enum Channel {
     Voice,
     /// A DM from the org's Slack app to the person's linked Slack account.
     Slack,
+    /// A channel from a newer release; decoded so the row survives, never delivered.
+    #[serde(other)]
+    Unknown,
 }
 
 impl Channel {
@@ -60,6 +63,8 @@ impl Channel {
             Self::Sms => 3,
             Self::Voice => 4,
             Self::Webhook => 7,
+            // Never returned by `from_i32`, so a stored 0 reads back as no channel.
+            Self::Unknown => 0,
         }
     }
 
@@ -81,6 +86,7 @@ impl Channel {
             Self::Voice => "voice",
             Self::Slack => "slack",
             Self::Webhook => "webhook",
+            Self::Unknown => "unknown",
         }
     }
 
@@ -109,7 +115,7 @@ pub const CHANNEL_ORDER: [Channel; 5] = [
 pub fn is_broadcast(channel: Channel) -> bool {
     match channel {
         Channel::Webhook => true,
-        Channel::Email | Channel::Sms | Channel::Voice | Channel::Slack => false,
+        Channel::Email | Channel::Sms | Channel::Voice | Channel::Slack | Channel::Unknown => false,
     }
 }
 
@@ -156,7 +162,7 @@ pub fn personal_channels(
             Channel::Email => true,
             Channel::Sms | Channel::Voice => pageable && account,
             Channel::Slack => account && slack_linked,
-            Channel::Webhook => false,
+            Channel::Webhook | Channel::Unknown => false,
         })
         .collect()
 }
@@ -861,6 +867,21 @@ mod tests {
         for unused in [0, 5, 6, 8] {
             assert_eq!(Channel::from_i32(unused), None, "{unused} is not a channel");
         }
+    }
+
+    #[test]
+    fn test_a_channel_from_a_newer_release_decodes_as_unknown() {
+        let c: Channel = serde_json::from_str("\"push\"").unwrap();
+        assert_eq!(c, Channel::Unknown);
+        assert_eq!(serde_json::to_string(&c).unwrap(), "\"unknown\"");
+        assert_eq!(c.to_i32(), 0);
+        assert!(!CHANNEL_ORDER.contains(&c));
+        assert!(!Channel::deliverable().contains(&c));
+        assert_eq!(
+            channel_plan(&[Channel::Email, c]),
+            channel_plan(&[Channel::Email])
+        );
+        assert!(personal_channels(&[c], true, true, true).is_empty());
     }
 
     #[test]

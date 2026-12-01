@@ -19,6 +19,7 @@ import SettingsIndex from "./index.vue";
 import type { SectionHubGroup } from "@/components/common/SectionHub.vue";
 import i18n from "@/locales";
 import { createRouter, createWebHistory } from "vue-router";
+import buildFlags from "@/aws-exports";
 
 // Mock external dependencies
 vi.mock("@/aws-exports", () => ({
@@ -229,12 +230,10 @@ describe("SettingsIndex", () => {
     it("should include enterprise items when isEnterprise is true", () => {
       const wrapper = createWrapper();
       const items = getAllItems(wrapper);
-      const cipherItem = items.find((i: any) => i.dataTest === "management-cipher-key-tab");
       const regexItem = items.find((i: any) => i.dataTest === "regex-patterns-tab");
       const pipelineItem = items.find((i: any) => i.dataTest === "pipeline-destinations-tab");
 
       // Always present now — unlocked (not just "visible") when isEnterprise=true.
-      expect(cipherItem?.locked).toBe(false);
       expect(regexItem?.locked).toBe(false);
       expect(pipelineItem?.locked).toBe(false);
     });
@@ -440,15 +439,12 @@ describe("SettingsIndex", () => {
 
       const wrapper = createWrapper();
       const items = getAllItems(wrapper);
-      const cipherItem = items.find((i: any) => i.dataTest === "management-cipher-key-tab");
       const pipelineItem = items.find((i: any) => i.dataTest === "pipeline-destinations-tab");
       const regexItem = items.find((i: any) => i.dataTest === "regex-patterns-tab");
 
       // Present but locked — not hidden — in OSS, so the feature stays discoverable.
-      expect(cipherItem?.visible).not.toBe(false);
       expect(pipelineItem?.visible).not.toBe(false);
       expect(regexItem?.visible).not.toBe(false);
-      expect(cipherItem?.locked).toBe(true);
       expect(pipelineItem?.locked).toBe(true);
       expect(regexItem?.locked).toBe(true);
     });
@@ -656,6 +652,45 @@ describe("SettingsIndex", () => {
           expect.objectContaining({ path: "/settings/general" }),
         );
       });
+    });
+  });
+
+  describe("Cipher Keys entry", () => {
+    const cipherItem = () =>
+      (createWrapper().vm.sectionGroups as any[])
+        .flatMap((g: any) => g.items ?? [])
+        .find((i: any) => i.dataTest === "management-cipher-key-tab");
+
+    const setBuild = (isEnterprise: string, isCloud: string) => {
+      buildFlags.isEnterprise = isEnterprise;
+      buildFlags.isCloud = isCloud;
+    };
+
+    it("shows the tab, unlocked, on enterprise when /config turns cipher keys on", () => {
+      setBuild("true", "false");
+      mockStore.state.zoConfig = { service_streams_enabled: true, cipher_keys_enabled: true };
+      expect(cipherItem()).toMatchObject({ visible: true, group: "Access & Security" });
+      expect(cipherItem().locked).toBeUndefined();
+    });
+
+    it.each([[{ cipher_keys_enabled: false }], [{}]])(
+      "hides the tab, never locks it, on enterprise when /config is %j",
+      (flag) => {
+        setBuild("true", "false");
+        mockStore.state.zoConfig = { service_streams_enabled: true, ...flag } as any;
+        expect(cipherItem().visible).toBe(false);
+        expect(cipherItem().locked).toBeUndefined();
+      },
+    );
+
+    it.each([
+      ["OSS", "false", "false"],
+      ["pure cloud", "false", "true"],
+    ])("hides the tab, never locks it, on %s even when /config says true", (_, e, c) => {
+      setBuild(e, c);
+      mockStore.state.zoConfig = { service_streams_enabled: true, cipher_keys_enabled: true };
+      expect(cipherItem().visible).toBe(false);
+      expect(cipherItem().locked).toBeUndefined();
     });
   });
 });

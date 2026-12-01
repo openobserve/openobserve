@@ -37,8 +37,6 @@ use infra::{
     },
 };
 use itertools::Itertools;
-#[cfg(feature = "enterprise")]
-use o2_enterprise::enterprise::search::sampling::execution::apply_sampling_to_files;
 use rayon::slice::ParallelSliceMut;
 
 use super::{index::IndexPlan, plan::StreamSource, redaction::ScanRedaction};
@@ -297,18 +295,6 @@ pub(super) async fn split_scan_files(
         }
     }
 
-    // Apply sampling if configured (enterprise feature)
-    #[cfg(feature = "enterprise")]
-    if let Some(sampling_config) = &req.search_info.sampling_config {
-        apply_sampling_to_files(
-            &mut scan_files,
-            sampling_config,
-            Some(query.time_range),
-            req.search_info.histogram_interval,
-            trace_id,
-        );
-    }
-
     let aggregates = PrecomputedAggregates {
         metadata_count_files,
         index_aggregate,
@@ -338,7 +324,6 @@ pub(super) async fn collect_table_providers(
             source.sort_order,
             file_stats_cache,
             index.condition.clone(),
-            settings.fts_fields.clone(),
             settings.bloom_fields.clone(),
             index.scan_mode(),
         )
@@ -377,7 +362,6 @@ pub(super) async fn collect_table_providers(
         &settings.search_partition_keys,
         source.sort_order,
         index.condition.clone(),
-        settings.fts_fields.clone(),
     )
     .await
     .inspect_err(|e| {
@@ -393,7 +377,6 @@ pub(super) async fn collect_table_providers(
         &settings.search_partition_keys,
         source.sort_order,
         index.condition.clone(),
-        settings.fts_fields.clone(),
         memtable_ids,
     )
     .await

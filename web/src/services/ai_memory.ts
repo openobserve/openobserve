@@ -34,6 +34,10 @@ export interface Memory {
   pending_count: number;
   /** The caller's own writes apply without approval (a memory admin for shared scopes). */
   can_apply: boolean;
+  /** A PUT from the caller would be accepted; absent from older servers. */
+  can_edit?: boolean;
+  /** The caller's PUT becomes a pending edit for approval; absent from older servers. */
+  can_propose?: boolean;
 }
 
 export type MemoryEdit =
