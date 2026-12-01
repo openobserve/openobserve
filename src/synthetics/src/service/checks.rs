@@ -3533,7 +3533,15 @@ mod tests {
     }
 
     async fn race_parent_save_against_child_delete(org: &str, save_polled_first: bool) {
+        use sea_orm::{ConnectionTrait, Schema};
         let db = db_with_jobs().await;
+        // Another test can latch the shared global DB; the write-only save then reads `db` too.
+        let backend = db.get_database_backend();
+        db.execute(backend.build(
+            &Schema::new(backend).create_table_from_entity(infra::table::entity::kv_store::Entity),
+        ))
+        .await
+        .unwrap();
         let nav = serde_json::json!({ "id": "s0", "action": "navigate", "url": "https://x" });
         synthetics_checks::create(
             &db,
