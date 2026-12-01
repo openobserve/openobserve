@@ -121,8 +121,7 @@ impl<'a> Notice<'a> {
 }
 
 pub(super) fn is_move(data: &str) -> bool {
-    serde_json::from_str::<IncidentEventType>(data)
-        .is_ok_and(|event| Notice::of(&event).is_some())
+    serde_json::from_str::<IncidentEventType>(data).is_ok_and(|event| Notice::of(&event).is_some())
 }
 
 pub(super) async fn handle(claim: &Trigger, key: &str) -> anyhow::Result<()> {
@@ -471,8 +470,10 @@ mod tests {
                 .iter()
                 .find_map(|event| Notice::of(&event.event_type))
                 .unwrap();
-                        let module = TriggerModule::IncidentHousekeeping;
-            let module_key = HousekeepingKind::Notify(notice.target.to_owned(), notice.transition.to_owned()).key();
+            let module = TriggerModule::IncidentHousekeeping;
+            let module_key =
+                HousekeepingKind::Notify(notice.target.to_owned(), notice.transition.to_owned())
+                    .key();
             scheduler::update_status(
                 &self.org,
                 module,
