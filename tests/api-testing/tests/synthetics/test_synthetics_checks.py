@@ -282,4 +282,10 @@ def test_unknown_or_disabled_location_is_refused(
         restored = client.synthetics.update_location(synthetics_location, {"label": "API test location", "enabled": True})
     assert restored.status_code == 200, restored.text
     assert resp.status_code == 400, resp.text
-    assert resp.json()["message"].startswith(f"validation: locations: unknown location '{synthetics_location}'")
+    # With no other enabled location on the deployment, the server reports an empty registry instead.
+    assert resp.json()["message"].startswith(
+        (
+            f"validation: locations: unknown location '{synthetics_location}'",
+            "validation: locations: no locations are registered",
+        )
+    ), resp.text
