@@ -68,6 +68,12 @@ pub struct Team {
     pub updated_at: i64,
 }
 
+impl Team {
+    pub fn tz(&self) -> chrono_tz::Tz {
+        self.timezone.parse().unwrap_or(chrono_tz::UTC)
+    }
+}
+
 /// Membership — a flat list of who is on the team.
 ///
 /// Deliberately carries no level. Which rung somebody covers is a property of

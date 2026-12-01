@@ -92,6 +92,8 @@ pub struct Model {
     pub merged_into_id: Option<String>,
     #[sea_orm(default_value = 0)]
     pub reopen_count: i32,
+    #[sea_orm(default_value = 0)]
+    pub activity_n: i64,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

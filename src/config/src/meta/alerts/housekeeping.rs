@@ -23,6 +23,7 @@ pub enum HousekeepingKind {
     RecoveryResync(String),
     Similarity(String),
     FingerprintBackfill(String),
+    Fanout(String),
 }
 
 impl HousekeepingKind {
@@ -46,6 +47,7 @@ impl HousekeepingKind {
             "recovery_resync" => Some(Self::RecoveryResync(args.to_owned())),
             "similarity" => Some(Self::Similarity(args.to_owned())),
             "fingerprint_backfill" => Some(Self::FingerprintBackfill(args.to_owned())),
+            "fanout" => Some(Self::Fanout(args.to_owned())),
             _ => None,
         }
     }
@@ -60,6 +62,7 @@ impl HousekeepingKind {
             Self::RecoveryResync(org) => format!("recovery_resync:{org}"),
             Self::Similarity(id) => format!("similarity:{id}"),
             Self::FingerprintBackfill(org) => format!("fingerprint_backfill:{org}"),
+            Self::Fanout(org) => format!("fanout:{org}"),
         }
     }
 }
@@ -88,6 +91,7 @@ mod tests {
             (TombstonePurge("org".into()), "tombstone_purge:org"),
             (RecoveryResync("org".into()), "recovery_resync:org"),
             (Similarity("incident".into()), "similarity:incident"),
+            (Fanout("org".into()), "fanout:org"),
             (
                 FingerprintBackfill("org".into()),
                 "fingerprint_backfill:org",
@@ -105,6 +109,7 @@ mod tests {
             "brief_snapshot:",
             "similarity",
             "similarity:",
+            "fanout:",
         ] {
             assert_eq!(HousekeepingKind::parse(key), None, "{key}");
         }
