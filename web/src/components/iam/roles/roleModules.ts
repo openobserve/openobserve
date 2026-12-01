@@ -333,7 +333,7 @@ const ICON_OF: Record<string, IconName> = {
   annotation_queue: "inbox",
   dataset: "table-chart",
   experiment: "science",
-  playground: "workbench",
+  playground: "precision-manufacturing",
   pfolder: "folder",
   fleets: "workspaces",
   fleet_configs: "tune",
