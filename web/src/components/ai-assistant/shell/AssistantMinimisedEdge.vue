@@ -17,141 +17,140 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <!-- On body, so no transformed ancestor can move the edge it is fixed to -->
   <Teleport to="body">
-    <!-- At rest only the tab takes the pointer, so the page under the closed panel stays usable -->
-    <nav
-      ref="root"
-      :aria-label="t('assistant.tray.label')"
-      :data-open="open ? '' : undefined"
-      :data-placement="placement"
-      :class="[
-        'group/edge pointer-events-none fixed z-5000 flex',
-        bottom ? 'end-24 bottom-0 items-end' : 'end-0 bottom-18 justify-end',
-      ]"
-      data-test="assistant-minimised-edge"
-      @focusout="onFocusOut"
-      @keydown.esc="hide"
+    <Transition
+      enter-from-class="translate-y-full opacity-0"
+      leave-to-class="translate-y-full opacity-0"
+      enter-active-class="transition duration-300 ease-out motion-reduce:transition-opacity"
+      leave-active-class="transition duration-200 ease-in motion-reduce:transition-opacity"
     >
-      <!-- Sized to the frame's gutter outside the page card, so at rest it never covers page content -->
-      <OButton
-        variant="ghost"
-        size="icon-chip"
-        :aria-label="t('assistant.tray.toggle', { count: pills.length }, pills.length)"
-        :aria-expanded="open ? 'true' : 'false'"
-        :class="[
-          'text-assistant-primary-foreground! enabled:hover:text-assistant-primary-foreground! pointer-events-auto relative flex-col gap-0.5 p-0! shadow-md transition-[filter] enabled:hover:brightness-110',
-          bottom
-            ? 'h-[calc(var(--o-gutter-bottom,0.5)*1rem)]! w-12! flex-row! rounded-t-full! rounded-b-none!'
-            : 'h-12! w-[calc(var(--o-gutter-end,0.5)*1rem)]! rounded-s-full! rounded-e-none!',
-          urgent === 'approval'
-            ? 'bg-assistant-signal-attention! enabled:hover:bg-assistant-signal-attention! shadow-assistant-signal-attention/50'
-            : 'bg-ai-accent! bg-gradient-ai enabled:hover:bg-ai-accent! shadow-ai-accent/50',
-          urgent === 'running' ? 'motion-safe:animate-pulse' : '',
-        ]"
-        :data-signal="urgent ?? undefined"
-        data-test="assistant-minimised-focus"
-        @click="open = !open"
+      <!-- At rest only the tab takes the pointer, so the page under the closed panel stays usable -->
+      <nav
+        v-if="pills.length"
+        ref="root"
+        :aria-label="t('assistant.tray.label')"
+        :data-open="open ? '' : undefined"
+        class="group/edge pointer-events-none fixed end-24 bottom-0 z-6000 flex items-end"
+        data-test="assistant-minimised-edge"
+        @focusout="onFocusOut"
+        @keydown.esc="hide"
+        @pointerover="onHoverIn"
+        @pointerout="onHoverOut"
       >
-        <OIcon v-if="roomy" :name="chevron" size="xs" />
-        <span
-          v-if="roomy"
-          aria-hidden="true"
-          class="text-2xs leading-none font-semibold tabular-nums"
-          data-test="assistant-minimised-count"
-          >{{ pills.length }}</span
+        <OButton
+          ref="tab"
+          variant="ghost"
+          size="icon-chip"
+          :aria-label="t('assistant.tray.toggle', { count: pills.length }, pills.length)"
+          :aria-expanded="open ? 'true' : 'false'"
+          :class="[
+            'text-assistant-primary-foreground! enabled:hover:text-assistant-primary-foreground! pointer-events-auto relative flex-col gap-0.5 p-0! shadow-md transition-[filter,height,width] duration-150 enabled:hover:brightness-110 motion-reduce:transition-none',
+            'h-4! w-14! flex-row! rounded-t-full! rounded-b-none! group-hover/edge:h-6! group-hover/edge:w-20! group-data-[open]/edge:h-6! group-data-[open]/edge:w-20!',
+            urgent === 'approval'
+              ? 'bg-assistant-signal-attention! enabled:hover:bg-assistant-signal-attention! shadow-assistant-signal-attention/50'
+              : 'bg-ai-accent! bg-gradient-ai enabled:hover:bg-ai-accent! shadow-ai-accent/50',
+            urgent === 'running' ? 'motion-safe:animate-pulse' : '',
+          ]"
+          :data-signal="urgent ?? undefined"
+          data-test="assistant-minimised-focus"
+          @click="onTabClick"
         >
-      </OButton>
-      <div
-        :class="[
-          'absolute opacity-0 transition group-data-[open]/edge:pointer-events-auto group-data-[open]/edge:translate-0 group-data-[open]/edge:opacity-100 motion-reduce:transition-none',
-          bottom
-            ? 'end-0 bottom-[calc(var(--o-gutter-bottom,0.5)*1rem+0.5rem)] translate-y-2'
-            : 'end-[calc(var(--o-gutter-end,0.5)*1rem+0.5rem)] bottom-0 translate-x-2',
-        ]"
-      >
-        <div
-          class="bg-surface-base border-border-default rounded-surface flex w-76 max-w-[calc(100vw-2rem)] flex-col overflow-hidden border p-1.5 shadow-md"
-          data-test="assistant-minimised-panel"
-        >
-          <span class="text-text-secondary px-2 pt-1 pb-1 text-xs">{{
-            t("assistant.tray.heading", { count: pills.length })
-          }}</span>
-          <ul class="flex max-h-80 min-w-0 flex-col gap-0.5 overflow-x-hidden overflow-y-auto">
-            <li
-              v-for="item in pills"
-              :key="item.sid"
-              class="group/row hover:bg-dropdown-item-hover-bg rounded-default relative flex min-w-0 items-start gap-2 py-1.5 ps-2 pe-1"
-              :data-sid="item.sid"
-              :data-signal="item.signal"
-              data-test="assistant-tray-chip"
-            >
-              <!-- The restore button spans the row under its text, so the whole row restores except the × -->
-              <OButton
-                variant="ghost"
-                size="sm"
-                :aria-label="minimisedName(item, t)"
-                class="focus-visible:ring-focus-ring-accent rounded-default! absolute! inset-0 h-auto! w-auto! bg-transparent! p-0! focus-visible:ring-2 focus-visible:ring-inset enabled:hover:bg-transparent! enabled:active:bg-transparent!"
-                data-test="assistant-tray-chip-restore"
-                @click="restore(item.sid)"
-              />
-              <AssistantStatusDot
-                v-if="MINIMISED_DOT[item.signal]"
-                :state="MINIMISED_DOT[item.signal]!"
-                placement="inline"
-                class="pointer-events-none mt-1.5 shrink-0"
-              />
-              <span
-                v-else
-                aria-hidden="true"
-                class="bg-ai-accent/50 pointer-events-none mt-1.5 size-2 shrink-0 rounded-full"
-              />
-              <span class="pointer-events-none flex min-w-0 flex-1 flex-col gap-0.5">
-                <OTruncatedText
-                  :lines="2"
-                  :tooltip="false"
-                  class="text-text-heading text-sm break-words"
-                  >{{ item.title }}</OTruncatedText
-                >
-                <span v-if="timeOf(item.sid)" class="text-text-secondary text-xs">{{
-                  timeOf(item.sid)
-                }}</span>
-              </span>
-              <AssistantIconButton
-                :label="t('assistant.tray.close', { title: raw(item.title) })"
-                :icon="assistantGlyph.close"
-                no-tooltip
-                class="z-1 -my-1 shrink-0 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100"
-                data-test="assistant-tray-chip-close"
-                @click="emit('close', item.sid)"
-              />
-            </li>
-          </ul>
-          <!-- Prototype placement switch for comparing the two edges; remove once one is picked -->
-          <OButton
-            variant="ghost-primary"
-            size="chip"
-            class="ms-4 mt-1 self-start"
-            data-test="assistant-minimised-placement"
-            @click="setPlacement(bottom ? 'right' : 'bottom')"
+          <OIcon :name="assistantGlyph.assistant" size="xs" />
+          <span
+            ref="count"
+            aria-hidden="true"
+            class="text-2xs leading-none font-semibold tabular-nums"
+            data-test="assistant-minimised-count"
+            >{{ pills.length }}</span
           >
-            {{ bottom ? t("assistant.tray.showAtRight") : t("assistant.tray.showAtBottom") }}
-          </OButton>
+          <OIcon
+            :name="chevron"
+            size="xs"
+            class="hidden! group-hover/edge:inline-flex! group-data-[open]/edge:inline-flex!"
+          />
+        </OButton>
+        <div
+          :class="[
+            'absolute opacity-0 transition group-data-[open]/edge:pointer-events-auto group-data-[open]/edge:translate-0 group-data-[open]/edge:opacity-100 motion-reduce:transition-none',
+            'end-0 bottom-8 translate-y-2',
+          ]"
+        >
+          <div
+            class="bg-surface-base border-border-default rounded-surface flex w-76 max-w-[calc(100vw-2rem)] flex-col overflow-hidden border p-1.5 shadow-md"
+            data-test="assistant-minimised-panel"
+          >
+            <span class="text-text-secondary px-2 pt-1 pb-1 text-xs">{{
+              t("assistant.tray.heading", { count: pills.length })
+            }}</span>
+            <TransitionGroup
+              tag="ul"
+              :css="false"
+              class="flex max-h-80 min-w-0 flex-col gap-0.5 overflow-x-hidden overflow-y-auto"
+              @leave="collapseRow"
+            >
+              <li
+                v-for="item in pills"
+                :key="item.sid"
+                class="group/row hover:bg-dropdown-item-hover-bg rounded-default relative flex min-w-0 items-start gap-2 py-1.5 ps-2 pe-1"
+                :data-sid="item.sid"
+                :data-signal="item.signal"
+                data-test="assistant-tray-chip"
+              >
+                <!-- The restore button spans the row under its text, so the whole row restores except the × -->
+                <OButton
+                  variant="ghost"
+                  size="sm"
+                  :aria-label="minimisedName(item, t)"
+                  class="focus-visible:ring-focus-ring-accent rounded-default! absolute! inset-0 h-auto! w-auto! bg-transparent! p-0! focus-visible:ring-2 focus-visible:ring-inset enabled:hover:bg-transparent! enabled:active:bg-transparent!"
+                  data-test="assistant-tray-chip-restore"
+                  @click="(e: MouseEvent) => restore(item.sid, e)"
+                />
+                <AssistantStatusDot
+                  v-if="MINIMISED_DOT[item.signal]"
+                  :state="MINIMISED_DOT[item.signal]!"
+                  placement="inline"
+                  class="pointer-events-none mt-1.5 shrink-0"
+                />
+                <span
+                  v-else
+                  aria-hidden="true"
+                  class="bg-ai-accent/50 pointer-events-none mt-1.5 size-2 shrink-0 rounded-full"
+                />
+                <span class="pointer-events-none flex min-w-0 flex-1 flex-col gap-0.5">
+                  <OTruncatedText
+                    :lines="2"
+                    :tooltip="false"
+                    class="text-text-heading text-sm break-words"
+                    >{{ item.title }}</OTruncatedText
+                  >
+                  <span v-if="timeOf(item.sid)" class="text-text-secondary text-xs">{{
+                    timeOf(item.sid)
+                  }}</span>
+                </span>
+                <AssistantIconButton
+                  :label="t('assistant.tray.close', { title: raw(item.title) })"
+                  :icon="assistantGlyph.close"
+                  no-tooltip
+                  class="z-1 -my-1 shrink-0 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100"
+                  data-test="assistant-tray-chip-close"
+                  @click="emit('close', item.sid)"
+                />
+              </li>
+            </TransitionGroup>
+          </div>
         </div>
-      </div>
-    </nav>
+      </nav>
+    </Transition>
   </Teleport>
 </template>
 
 <script lang="ts">
-const CARD_SELECTOR = "main[data-test='main-content'] > div";
-
-// A phone's frame has no side gutter, so the tab keeps a sliver this wide rather than vanishing.
-const MIN_GUTTER_REM = 0.375;
-
-const ROOMY_REM = 1;
+const HOVER_OPEN_MS = 180;
+const HOVER_CLOSE_MS = 300;
+const HOVER_CLICK_GRACE_MS = 800;
 </script>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
 import AssistantIconButton from "@/components/ai-assistant/common/AssistantIconButton.vue";
 import AssistantStatusDot from "@/components/ai-assistant/common/AssistantStatusDot.vue";
@@ -163,7 +162,8 @@ import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { formatRelativeCompact } from "@/utils/formatters";
 
-import { MINIMISED_DOT, minimisedName, urgentOf, useMinimisedPlacement } from "./minimisedChats";
+import { MINIMISED_DOT, minimisedName, urgentOf } from "./minimisedChats";
+import { catchBounce, collapseRow, noteRestoreOrigin, tickCount } from "./minimiseMotion";
 import type { ThreadPill } from "./threadsBar";
 
 const props = defineProps<{ pills: ThreadPill[] }>();
@@ -173,46 +173,62 @@ const emit = defineEmits<{ restore: [sid: Sid]; close: [sid: Sid] }>();
 const { t } = useI18nTyped();
 const history = useAssistantHistory();
 const root = ref<HTMLElement | null>(null);
+const tab = ref<{ $el?: Element } | null>(null);
+const count = ref<HTMLElement | null>(null);
 const open = ref(false);
 
 const urgent = computed(() => urgentOf(props.pills));
-const { placement, setPlacement } = useMinimisedPlacement();
-const bottom = computed(() => placement.value === "bottom");
-const gutter = ref({ end: 0.5, bottom: 0.5 });
-// The chevron and count only show where the gutter leaves them room; the panel heading carries the count anyway.
-const roomy = computed(() => (bottom.value ? gutter.value.bottom : gutter.value.end) >= ROOMY_REM);
 // The chevron points where the panel will go, and flips once it is out.
-const chevron = computed(() => {
-  if (bottom.value) return open.value ? assistantGlyph.expand : assistantGlyph.collapse;
-  return open.value ? assistantGlyph.next : assistantGlyph.previous;
-});
+const chevron = computed(() => (open.value ? assistantGlyph.expand : assistantGlyph.collapse));
 
 watch(open, (now) => {
   if (now) document.addEventListener("pointerdown", onOutsidePointer, true);
   else document.removeEventListener("pointerdown", onOutsidePointer, true);
 });
 
+// A chat landing in the tab makes it catch; the count rolls the way it moved.
 watch(
   () => props.pills.length,
-  (count) => {
-    if (!count) hide();
+  async (now, before) => {
+    if (!now) return hide();
+    await nextTick();
+    const tabEl = tab.value?.$el as Element | undefined;
+    if (now > before) catchBounce(tabEl ?? null);
+    if (now !== before) tickCount(count.value, now > before);
   },
 );
 
-// The tab lives in the frame's gutter, so it reads the card's edge instead of a fixed size.
-function measureGutter(): void {
-  const card = document.querySelector(CARD_SELECTOR)?.getBoundingClientRect();
-  if (!card) return;
-  const rtl = getComputedStyle(document.documentElement).direction === "rtl";
-  const end = Math.max((rtl ? card.left : window.innerWidth - card.right) / 16, MIN_GUTTER_REM);
-  const below = Math.max((window.innerHeight - card.bottom) / 16, MIN_GUTTER_REM);
-  gutter.value = { end, bottom: below };
-  root.value?.style.setProperty("--o-gutter-end", String(end));
-  root.value?.style.setProperty("--o-gutter-bottom", String(below));
+function hide(): void {
+  clearTimeout(hoverTimer);
+  open.value = false;
 }
 
-function hide(): void {
-  open.value = false;
+// A pointer has to rest on the tab before it opens, so a cursor passing over it does nothing.
+let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+function onHoverIn(event: PointerEvent): void {
+  if (event.pointerType !== "mouse") return;
+  clearTimeout(hoverTimer);
+  if (!open.value)
+    hoverTimer = setTimeout(() => {
+      open.value = true;
+      hoverOpenedAt = Date.now();
+    }, HOVER_OPEN_MS);
+}
+
+// A click right after the hover opened the panel is the same intent, so it must not close it again.
+let hoverOpenedAt = 0;
+function onTabClick(): void {
+  clearTimeout(hoverTimer);
+  if (open.value && Date.now() - hoverOpenedAt < HOVER_CLICK_GRACE_MS) return;
+  open.value = !open.value;
+}
+
+function onHoverOut(event: PointerEvent): void {
+  if (event.pointerType !== "mouse") return;
+  const next = event.relatedTarget;
+  if (next instanceof Node && root.value?.contains(next)) return;
+  clearTimeout(hoverTimer);
+  if (open.value) hoverTimer = setTimeout(hide, HOVER_CLOSE_MS);
 }
 
 function onFocusOut(event: FocusEvent): void {
@@ -232,25 +248,16 @@ function timeOf(sid: Sid): I18nText | null {
   return at ? t("assistant.tray.updated", { time: raw(formatRelativeCompact(at)) }) : null;
 }
 
-function restore(sid: Sid): void {
+// The window grows back out of the row it was picked from.
+function restore(sid: Sid, event?: MouseEvent): void {
+  const row = (event?.currentTarget as HTMLElement | null)?.closest("li");
+  if (row) noteRestoreOrigin(sid, row.getBoundingClientRect());
   hide();
   emit("restore", sid);
 }
 
-let cardSizes: ResizeObserver | null = null;
-
-onMounted(() => {
-  measureGutter();
-  window.addEventListener("resize", measureGutter, { passive: true });
-  const card = document.querySelector(CARD_SELECTOR);
-  if (!card || typeof ResizeObserver === "undefined") return;
-  cardSizes = new ResizeObserver(measureGutter);
-  cardSizes.observe(card);
-});
-
 onBeforeUnmount(() => {
+  clearTimeout(hoverTimer);
   document.removeEventListener("pointerdown", onOutsidePointer, true);
-  window.removeEventListener("resize", measureGutter);
-  cardSizes?.disconnect();
 });
 </script>

@@ -24742,6 +24742,7 @@
       "assistantComposerNewline": "New line",
       "assistantComposerRecall": "Recall previous prompt",
       "assistantComposerSend": "Send message",
+      "assistantComposerSendWindow": "Send in a floating window",
       "assistantGoToAnswer": "Go to the latest answer",
       "assistantHistory": "Open chats",
       "assistantOpen": "Open {product}",
@@ -37768,9 +37769,7 @@
       "label": "Minimized chats",
       "toggle": "{count} minimized chat | {count} minimized chats",
       "updated": "{time} ago",
-      "heading": "Minimized chats ({count})",
-      "showAtBottom": "Show at bottom edge",
-      "showAtRight": "Show at right edge"
+      "heading": "Minimized chats ({count})"
     },
     "window": {
       "dropSidebar": "Pin as sidebar",
@@ -38100,7 +38099,8 @@
         "ask": "Ask",
         "inputName": "Ask {product}",
         "recentThreads": "Recent chats",
-        "askEmpty": "Type a question or attach an image to ask"
+        "askEmpty": "Type a question or attach an image to ask",
+        "askInWindow": "Ask in a floating window"
       },
       "prefill": {
         "append": "Append",

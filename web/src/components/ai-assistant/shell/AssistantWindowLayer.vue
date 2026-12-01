@@ -44,12 +44,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :chat-open="chatOpen"
       @restore="restore"
     />
-    <AssistantMinimisedEdge
-      v-if="trayPills.length"
-      :pills="trayPills"
-      @restore="restore"
-      @close="close"
-    />
+    <AssistantMinimisedEdge :pills="trayPills" @restore="restore" @close="close" />
     <div
       v-if="lgUp && dropTarget === 'sidebar'"
       class="border-border-strong text-text-secondary fixed end-[calc(var(--o-tray-end,0)*1rem)] top-[calc(var(--o-drop-top,0)*1rem)] bottom-2 z-5000 flex w-48 items-center justify-center border-2 border-dashed text-sm"
@@ -104,6 +99,7 @@ import { trackAssistant } from "@/services/assistantAnalytics";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 
 import AssistantMinimisedEdge from "./AssistantMinimisedEdge.vue";
+import { flyIntoTab, noteRestoreOrigin, tabBox } from "./minimiseMotion";
 import AssistantStatusRegion from "./AssistantStatusRegion.vue";
 import { minimisedPill } from "./threadsBar";
 import ThreadsBar from "./ThreadsBar.vue";
@@ -196,10 +192,19 @@ function focusTray(): void {
   (menu ?? document.querySelector<HTMLElement>(MAIN_SELECTOR))?.focus();
 }
 
-function minimise(sid: Sid, reason: MinimiseReason): void {
+// A window flies into the tab first; the store minimises it once the flight lands.
+const minimising = new Set<Sid>();
+async function minimise(sid: Sid, reason: MinimiseReason): Promise<void> {
+  if (minimising.has(sid)) return;
+  minimising.add(sid);
+  const el = windowEl(sid);
+  const flight = el ? await flyIntoTab(el) : null;
+  minimising.delete(sid);
   store.minimiseWindow(sid, reason);
   trackAssistant("ai_window_minimised", { reason });
   leaveWindow(sid);
+  await nextTick();
+  flight?.release();
 }
 
 function close(sid: Sid): void {
@@ -242,6 +247,7 @@ function restore(sid: Sid): void {
     void router.push(fullThreadLocation(sid, route.query)).catch(() => undefined);
     return;
   }
+  if (store.windowOf(sid)?.state === "minimised") noteRestoreOrigin(sid, tabBox(), { keep: true });
   store.restoreWindow(sid);
   trackAssistant("ai_window_restored", {});
 }
@@ -314,7 +320,7 @@ const unregisterRung = registerEscapeRung("g", (event) => {
   const root = from?.closest<HTMLElement>("[data-assistant-window]");
   const sid = root?.dataset.assistantWindow;
   if (!sid) return false;
-  minimise(sid, "escape");
+  void minimise(sid, "escape");
   return true;
 });
 

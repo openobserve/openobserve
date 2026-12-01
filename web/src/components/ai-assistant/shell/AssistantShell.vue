@@ -785,6 +785,7 @@ import { copyToClipboard } from "@/utils/clipboard";
 import { formatCount, formatOrgIsoDay, formatOrgTime } from "@/utils/formatters";
 
 import AssistantModeButtons from "./AssistantModeButtons.vue";
+import { flyIntoTab } from "./minimiseMotion";
 import AssistantStatusRegion from "./AssistantStatusRegion.vue";
 import { closeLockedPanel, useLockedPanel, useOpeningMotion } from "./shellHelpers";
 import { leaveFullThreadRoute } from "./useAssistantPlaces";
@@ -1861,12 +1862,18 @@ function newChat(): void {
   trackAssistant("ai_composer_cleared", { reason: "new_chat", undone: false });
 }
 
-// The page starts over first; the chat it leaves goes to the rail as a minimised window.
-function minimiseFull(): void {
+// The chat flies into the tab, then the page starts over and the chat it left becomes a minimised window.
+let minimisingFull = false;
+async function minimiseFull(): Promise<void> {
   const sid = activeSid.value;
-  if (!sid) return;
+  if (!sid || minimisingFull) return;
+  minimisingFull = true;
+  const flight = paneCovers.value ? await flyIntoTab(paneCovers.value) : null;
   newChat();
   if (store.floatChat(sid, { focus: "none" }).ok) store.minimiseWindow(sid, "button");
+  await nextTick();
+  flight?.release();
+  minimisingFull = false;
 }
 
 // A window's New opens its own window and minimises this one; the primary container's goes through the store's active chat.

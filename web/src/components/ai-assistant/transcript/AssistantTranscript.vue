@@ -39,6 +39,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @keydown="scroll.onKeydown"
       @focus="tabbedIn = lastKeyWasTab"
       @blur="tabbedIn = false"
+      @focusin="markKeyedAnswer"
+      @focusout="unmarkAnswer"
     >
       <!-- The log scrolls at the pane's edge while its turns keep the reading column -->
       <div
@@ -133,7 +135,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             tabindex="-1"
             data-answer
             :data-test="`assistant-answer-${turn.turnId}`"
-            class="rounded-surface focus-visible:ring-border-strong -m-2 flex min-w-0 flex-col gap-2 p-2 outline-none focus-visible:ring-2"
+            class="rounded-surface data-[keyed]:focus-visible:ring-border-strong -m-2 flex min-w-0 flex-col gap-2 p-2 outline-none data-[keyed]:focus-visible:ring-2"
           >
             <AssistantMessage
               :message="turn.answer ?? pendingAnswer"
@@ -323,9 +325,35 @@ const TURN_LABEL_CHARS = 60;
 
 // Browsers mark a scripted focus focus-visible after any key, so the log rings only when Tab reached it.
 let lastKeyWasTab = false;
+// An answer rings only when a key moved focus there (Go to answer); a click or a restore that lands focus on it does not.
+let lastInputWasKey = false;
 if (typeof document !== "undefined") {
-  document.addEventListener("keydown", (e) => (lastKeyWasTab = e.key === "Tab"), true);
-  document.addEventListener("pointerdown", () => (lastKeyWasTab = false), true);
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      lastKeyWasTab = e.key === "Tab";
+      lastInputWasKey = true;
+    },
+    true,
+  );
+  document.addEventListener(
+    "pointerdown",
+    () => {
+      lastKeyWasTab = false;
+      lastInputWasKey = false;
+    },
+    true,
+  );
+}
+
+function markKeyedAnswer(event: FocusEvent): void {
+  const el = event.target;
+  if (el instanceof HTMLElement && el.hasAttribute("data-answer") && lastInputWasKey)
+    el.setAttribute("data-keyed", "");
+}
+
+function unmarkAnswer(event: FocusEvent): void {
+  if (event.target instanceof HTMLElement) event.target.removeAttribute("data-keyed");
 }
 
 export function isRunningTurn(session: AssistantSession | null): boolean {
