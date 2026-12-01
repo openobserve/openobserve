@@ -346,6 +346,7 @@ mod tests {
             consumed_at_us: None,
             finished_at_us: None,
             created_at_us: 0,
+            sent_values: None,
         }
     }
 

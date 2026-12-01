@@ -76,6 +76,9 @@ pub async fn save(
     if req.name.contains(":") {
         return MetaHttpResponse::bad_request("Key name cannot have ':' in it");
     }
+    if is_reserved_key_name(&req.name) {
+        return reserved_key_name_response();
+    }
 
     let cd: CipherData = match req.key.try_into() {
         Ok(v) => v,
@@ -593,10 +596,35 @@ fn disabled() -> Option<Response> {
     (!enabled).then(|| MetaHttpResponse::forbidden("Cipher keys are not enabled"))
 }
 
-#[cfg(all(test, feature = "enterprise"))]
-mod tests {
-    use axum::{extract::Path, http::StatusCode};
+// Names starting with `__` belong to system rows such as the org DEK; updates still accept them.
+#[cfg(any(feature = "enterprise", test))]
+fn is_reserved_key_name(name: &str) -> bool {
+    name.starts_with("__")
+}
 
+#[cfg(feature = "enterprise")]
+fn reserved_key_name_response() -> Response {
+    use config::meta::secret_store::{SecretErrorCode, api::SecretErrorBody};
+    let body = SecretErrorBody {
+        code: SecretErrorCode::ReservedKeyName,
+        message: "Key names starting with '__' are reserved".to_string(),
+    };
+    (StatusCode::BAD_REQUEST, Json(body)).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_double_underscore_names_are_reserved() {
+        assert!(is_reserved_key_name("__default__"));
+        assert!(is_reserved_key_name("__payments"));
+        assert!(!is_reserved_key_name("_single"));
+        assert!(!is_reserved_key_name("payments__"));
+    }
+
+    #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn management_is_forbidden_while_cipher_keys_are_off() {
         // CI workflows that run the cipher suites pin the flag on.
@@ -606,7 +634,7 @@ mod tests {
         {
             return;
         }
-        let resp = super::list(Path("default".to_string())).await;
-        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        let resp = list(axum::extract::Path("default".to_string())).await;
+        assert_eq!(resp.status(), axum::http::StatusCode::FORBIDDEN);
     }
 }

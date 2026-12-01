@@ -516,8 +516,15 @@ const selectedValues = computed<SelectPrimitiveValue[]>(() => {
 
 const hasSelection = computed(() => selectedValues.value.some((v) => v !== undefined));
 
+const orderedSelectedValues = computed(() => {
+  if (!props.multiple || !props.chipsInOptionOrder) return selectedValues.value;
+  const rank = new Map(normalizedOptions.value.map((opt, index) => [opt.value, index]));
+  const last = normalizedOptions.value.length;
+  return [...selectedValues.value].sort((a, b) => (rank.get(a) ?? last) - (rank.get(b) ?? last));
+});
+
 const selectedLabels = computed(() => {
-  return selectedValues.value
+  return orderedSelectedValues.value
     .map((selectedValue) => {
       const option = normalizedOptions.value.find(
         (opt) => !opt.expandable && opt.value === selectedValue,
