@@ -1696,18 +1696,19 @@ fn secrets_stream_suffix_routes() -> Router {
 
 /// The first route tables of `service_route_table`, in the order it mounted them.
 fn leading_route_tables() -> Router {
-    let router = Router::new()
+    let mut router = Router::new()
         .merge(downtime_routes())
         .merge(slack_routes())
         .merge(search_routes())
         .merge(secrets_stream_suffix_routes());
-    public_dashboard_admin_routes(router)
+    router = public_dashboard_admin_routes(router);
+    router
 }
 
 #[rustfmt::skip]
 fn service_route_table() -> Router {
     // Feature tables live in their own functions to keep this function under the line limit.
-    let mut router = leading_route_tables();
+    let mut router = Router::new().merge(leading_route_tables());
     router = router.merge(service_streams_routes());
     router = router.merge(ai_factory_settings_routes());
     // Full UI configuration — authenticated counterpart of the unauthenticated
