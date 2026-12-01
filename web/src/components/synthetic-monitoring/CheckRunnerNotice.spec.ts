@@ -45,7 +45,7 @@ const agent = (name: string, version: string, runner_contract: number) => ({
   runner_contract,
 });
 
-describe("runs page old-runner banner (U6)", () => {
+describe("runs page old-runner banner", () => {
   beforeEach(() => {
     queryClient.clear();
     vi.clearAllMocks();

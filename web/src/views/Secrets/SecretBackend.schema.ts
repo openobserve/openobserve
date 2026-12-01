@@ -28,7 +28,7 @@ export const BACKEND_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,127}$/;
 const AWS_REGION = /^[a-z]{2}(-gov|-iso[a-z]*)?-[a-z]+-\d+$/;
 const AWS_ACCOUNT = /^\d{12}$/;
 const AWS_ACCESS_KEY_ID = /^[A-Za-z0-9]+$/;
-// Azure tenant: a GUID or a domain name (design §6 P1-E static credential).
+// Azure tenant: a GUID or a domain name.
 const AZURE_TENANT =
   /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|([a-z0-9-]+\.)+[a-z]{2,})$/i;
 const VAULT_HOST: Record<AzureCloud, string> = {
@@ -60,7 +60,7 @@ export const makeBackendSchema = (t: TranslateFn, kind: BackendKind, credentialS
       const need = (path: keyof typeof v, ok: boolean, key: Parameters<TranslateFn>[0]) => {
         if (!ok) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message: t(key) });
       };
-      // A new backend needs its credential; a saved one keeps it until replaced (V37).
+      // A new backend needs its credential; a saved one keeps it until replaced.
       need(
         "credential",
         credentialSet || !!v.credential,
@@ -138,7 +138,7 @@ const backendConfig = (kind: BackendKind, v: BackendForm): Record<string, string
 
 const prefixes = (v: BackendForm) => v.path_prefixes.map((p) => p.trim()).filter(Boolean);
 
-/** Static only until cloud identity (V15) is live; the credential goes in its own PUT. */
+/** Static only until cloud identity is live; the credential goes in its own PUT. */
 export const buildBackendRequest = (kind: BackendKind, v: BackendForm): CreateBackendRequest => ({
   name: v.name.trim(),
   kind,
@@ -167,5 +167,5 @@ export const buildBackendCredential = (kind: BackendKind, v: BackendForm): strin
 
 export type BackendStatus = "ready" | "pending";
 
-/** A failed test deletes the readiness row, so a row is either Ready or Pending test (X5). */
+/** A failed test deletes the readiness row, so a row is either Ready or Pending test. */
 export const backendStatus = (b: SecretBackend): BackendStatus => (b.ready ? "ready" : "pending");

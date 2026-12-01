@@ -321,7 +321,7 @@ pub enum GateState {
     Latched,
 }
 
-/// Value-free by construction: a save returns it and nothing in P1 publishes it.
+/// Value-free by construction: a save returns it and nothing publishes it yet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BindRequest {

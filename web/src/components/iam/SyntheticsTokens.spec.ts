@@ -42,7 +42,7 @@ const token = (name: string, pre_cutover: boolean) => ({
   pre_cutover,
 });
 
-describe("SyntheticsTokens pre-cutover tokens (S4)", () => {
+describe("SyntheticsTokens pre-cutover tokens", () => {
   beforeEach(() => {
     queryClient.clear();
     vi.clearAllMocks();

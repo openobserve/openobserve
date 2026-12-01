@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- A write-only credential (V39): shows who set it and when, never the value; Replace types a new one. -->
+<!-- A write-only credential: shows who set it and when, never the value; Replace types a new one. -->
 <template>
   <div
     v-if="kept"

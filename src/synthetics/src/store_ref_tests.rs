@@ -34,7 +34,7 @@ use infra::{
     db::{get_orm_client_rw, sqlite::SqliteDb},
     secret_store::{
         bind::{BindPin, SecretBindOption},
-        capability::{FgaMode, LEVEL_P1_11, STORE_FLOOR_VERSION, own_record, write_record_in},
+        capability::{FgaMode, LEVEL_REFS, STORE_FLOOR_VERSION, own_record, write_record_in},
         gate,
         lease_notice::runner_lease_notice,
         reauthorize, respell,
@@ -410,12 +410,12 @@ impl Store {
     }
 }
 
-/// Two live nodes at the P1-11 level latch the gate the way the evaluator does in production.
+/// Two live nodes at `LEVEL_REFS` latch the gate the way the evaluator does in production.
 async fn latch_gate() {
     let coordinator = SqliteDb::new();
     let now = config::utils::time::now_micros();
     let mut record = own_record(FgaMode::On, now);
-    record.level = LEVEL_P1_11;
+    record.level = LEVEL_REFS;
     let mut nodes = Vec::new();
     for uuid in ["local", "peer"] {
         write_record_in(&coordinator, uuid, &record).await.unwrap();
@@ -1972,7 +1972,7 @@ async fn secret_now(store: &Store, secret: &org_secrets::Model) -> org_secrets::
         .unwrap()
 }
 
-/// T01 (R2-02): a probe on an unrotated token gets no write-only value of a rotated agent's job.
+/// A probe on an unrotated token gets no write-only value of a rotated agent's job.
 #[tokio::test]
 async fn an_old_token_cannot_resolve_a_rotated_agents_job() {
     in_child(
@@ -2038,7 +2038,7 @@ async fn an_inline_value_gets_allowed_hosts_for_https_and_http() {
     .await;
 }
 
-/// T08: a shared `kind=secret` variable gets the lease, rotation, capture-off, audit and
+/// A shared `kind=secret` variable gets the lease, rotation, capture-off, audit and
 /// ack-redaction rules of an inline write-only value.
 #[tokio::test]
 async fn a_shared_secret_variable_is_delivered_under_the_write_only_rules() {
@@ -2131,7 +2131,7 @@ async fn a_shared_secret_variable_is_delivered_under_the_write_only_rules() {
     .await;
 }
 
-/// T02: a value changed after delivery cannot be matched in the ack, so the whole error goes.
+/// A value changed after delivery cannot be matched in the ack, so the whole error goes.
 #[tokio::test]
 async fn an_ack_after_a_mid_run_change_withholds_the_whole_error() {
     in_child(
@@ -2178,7 +2178,7 @@ async fn an_ack_after_a_mid_run_change_withholds_the_whole_error() {
     .await;
 }
 
-/// T03: an embedded child's value typed for one host never travels a parent journey to another.
+/// An embedded child's value typed for one host never travels a parent journey to another.
 #[tokio::test]
 async fn an_embedded_childs_value_follows_the_parents_hosts() {
     in_child(
@@ -2529,7 +2529,7 @@ async fn a_shared_secret_allows_http_and_a_changed_value_withholds_the_ack() {
     .await;
 }
 
-/// N04: a lease that expires while the resolve works releases no value.
+/// A lease that expires while the resolve works releases no value.
 #[tokio::test]
 async fn a_lease_that_expires_during_resolve_releases_nothing() {
     in_child(
@@ -2564,7 +2564,7 @@ async fn a_lease_that_expires_during_resolve_releases_nothing() {
     .await;
 }
 
-/// T02: a value sent that the check on record no longer holds leaves the marker unverifiable.
+/// A value sent that the check on record no longer holds leaves the marker unverifiable.
 #[tokio::test]
 async fn a_check_edited_during_resolve_stamps_an_unverifiable_marker() {
     in_child(

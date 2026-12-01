@@ -1154,7 +1154,7 @@ fn agent_context(
     context
 }
 
-/// A delegated session never gets an export capability, even when its human holds manage (D41).
+/// A delegated session never gets an export capability, even when its human holds manage.
 #[cfg(feature = "enterprise")]
 async fn toolset_principal(
     org_id: &str,

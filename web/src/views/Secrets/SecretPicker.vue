@@ -130,7 +130,7 @@ const props = withDefaults(
     consumerType: ConsumerType;
     consumerId?: string;
     dataTest?: string;
-    /** Toolsets hand the value to an agent in clear, so a pick needs manage (V37). */
+    /** Toolsets hand the value to an agent in clear, so a pick needs manage. */
     requireManage?: boolean;
     /** A synthetics check's current locations; a private one changes what is allowed here. */
     locations?: string[];
@@ -202,7 +202,7 @@ const badge = (item: SecretPickerItem): { label: I18nText; variant: BadgeVariant
   }
 };
 
-// Only a check can run on a customer-run private location (V41).
+// Only a check can run on a customer-run private location.
 const privateLocationsHere = (item: SecretPickerItem) =>
   props.consumerType === "synthetics_check" &&
   item.kind === "secret" &&

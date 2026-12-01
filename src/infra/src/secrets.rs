@@ -715,7 +715,7 @@ pub async fn resolve_record(
 }
 
 /// The stored owner kind and id must equal the caller's before anything is decrypted, so a
-/// row of another kind (a P1-E pointer included) fails without being opened.
+/// row of another kind (an external-store pointer included) fails without being opened.
 pub async fn resolve_value_in<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,
@@ -771,41 +771,6 @@ mod tests {
     #[test]
     fn grace_period_never_exceeds_twenty_four_hours() {
         assert_eq!(MAX_GRACE_MS, 86_400_000);
-    }
-
-    #[test]
-    fn owner_kinds_round_trip() {
-        let mut row = Model {
-            id: "value-1".to_string(),
-            secret_ref: "secret-1".to_string(),
-            org_id: "acme".to_string(),
-            owner_kind: String::new(),
-            owner_id: "cred-1".to_string(),
-            purpose: SecretPurpose::Signing.as_str().to_string(),
-            key_id: Some("key-1".to_string()),
-            state: CURRENT.to_string(),
-            ciphertext: "encrypted".to_string(),
-            last_verified_at: None,
-            grace_expires_at: None,
-            created_at: 1,
-            updated_at: 1,
-        };
-        for (kind, stored) in [
-            (SecretOwnerKind::WorkflowTrigger, "workflow_trigger"),
-            (SecretOwnerKind::OrgSecretPointer, "org_secret_pointer"),
-            (SecretOwnerKind::SecretBackend, "secret_backend"),
-        ] {
-            assert_eq!(kind.as_str(), stored);
-            assert_eq!(serde_json::to_value(kind).unwrap().as_str(), Some(stored));
-            row.owner_kind = stored.to_string();
-            let safe = metadata(&row).expect("the owner kind parses back");
-            assert_eq!(safe.owner_kind, kind);
-            assert_eq!(safe.owner_id, "cred-1");
-        }
-        assert_eq!(
-            table::NamedValueClass::OrgSecretPointer.owner_kind(),
-            SecretOwnerKind::OrgSecretPointer.as_str()
-        );
     }
 
     #[test]

@@ -683,7 +683,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::{
         db::sqlite::SqliteDb,
-        secret_store::capability::{LEVEL_P1_11, NODE_LEVEL, write_record_in},
+        secret_store::capability::{LEVEL_REFS, NODE_LEVEL, write_record_in},
         table::testing::{capture_error_logs, logged_errors_containing},
     };
 
@@ -818,8 +818,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn d01_an_old_member_keeps_the_gate_writable() {
-        isolated_gate_test("d01_an_old_member_keeps_the_gate_writable", async {
+    fn an_old_member_keeps_the_gate_writable() {
+        isolated_gate_test("an_old_member_keeps_the_gate_writable", async {
             let now = now_micros();
             let mut inputs = gate_inputs(&["a", "b", "old"], false, now);
             inputs
@@ -874,7 +874,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn d205_all_live_members_must_be_ready_to_latch() {
+    fn all_live_members_must_be_ready_to_latch() {
         let mut offline = member("offline");
         offline.status = NodeStatus::Offline;
         let now = 0;
@@ -901,9 +901,9 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn d54_d147_d180_zombies_suspend_until_two_heartbeat_ttls_after_last_seen() {
+    fn zombies_suspend_until_two_heartbeat_ttls_after_last_seen() {
         isolated_gate_test(
-            "d54_d147_d180_zombies_suspend_until_two_heartbeat_ttls_after_last_seen",
+            "zombies_suspend_until_two_heartbeat_ttls_after_last_seen",
             async {
                 for old_version in [true, false] {
                     let now = now_micros();
@@ -952,7 +952,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn d162_disabling_refs_suspends_without_alerting() {
+    fn disabling_refs_suspends_without_alerting() {
         let mut inputs = gate_inputs(&["a", "b"], false, 0);
         inputs.records.get_mut("uuid-b").unwrap().refs_enabled = false;
         let memory = Memory::default();
@@ -1031,49 +1031,46 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn d297_a_lapsed_record_stays_latched_for_five_minutes() {
-        isolated_gate_test(
-            "d297_a_lapsed_record_stays_latched_for_five_minutes",
-            async {
-                let renewed = now_micros() - 301 * SECOND;
-                let inputs = gate_inputs(&["a"], true, renewed);
-                let mut memory = Memory::default();
-                memory.observe(&inputs, renewed);
-                let stale = evaluate(&inputs, &memory, renewed + 90 * SECOND);
-                assert_decision(
-                    &stale,
-                    GateState::Latched,
-                    Some("capability_stale:a"),
-                    false,
-                );
-                assert!(!stale.nodes[0].fresh);
+    fn a_lapsed_record_stays_latched_for_five_minutes() {
+        isolated_gate_test("a_lapsed_record_stays_latched_for_five_minutes", async {
+            let renewed = now_micros() - 301 * SECOND;
+            let inputs = gate_inputs(&["a"], true, renewed);
+            let mut memory = Memory::default();
+            memory.observe(&inputs, renewed);
+            let stale = evaluate(&inputs, &memory, renewed + 90 * SECOND);
+            assert_decision(
+                &stale,
+                GateState::Latched,
+                Some("capability_stale:a"),
+                false,
+            );
+            assert!(!stale.nodes[0].fresh);
 
-                let missing = evaluate(&inputs, &memory, renewed + 301 * SECOND);
-                assert_decision(
-                    &missing,
-                    GateState::Writable,
-                    Some("capability_missing:a"),
-                    true,
-                );
-                install_snapshot(inputs, memory);
-                assert_eq!(
-                    require(GateState::Latched),
-                    Err(SecretErrorCode::StoreGateClosed)
-                );
-                assert_eq!(status().reason.as_deref(), Some("capability_missing:a"));
-                let now = now_micros();
-                {
-                    let mut stored = SNAPSHOT.write();
-                    let snapshot = stored.as_mut().unwrap();
-                    snapshot.inputs.records.insert("uuid-a".into(), record(now));
-                    snapshot.memory.observe(&snapshot.inputs, now);
-                    // Production only replaces the snapshot, which drops its cached view.
-                    snapshot.view = Mutex::default();
-                }
-                assert_eq!(require(GateState::Latched), Ok(()));
-                assert_eq!(status().reason, None);
-            },
-        );
+            let missing = evaluate(&inputs, &memory, renewed + 301 * SECOND);
+            assert_decision(
+                &missing,
+                GateState::Writable,
+                Some("capability_missing:a"),
+                true,
+            );
+            install_snapshot(inputs, memory);
+            assert_eq!(
+                require(GateState::Latched),
+                Err(SecretErrorCode::StoreGateClosed)
+            );
+            assert_eq!(status().reason.as_deref(), Some("capability_missing:a"));
+            let now = now_micros();
+            {
+                let mut stored = SNAPSHOT.write();
+                let snapshot = stored.as_mut().unwrap();
+                snapshot.inputs.records.insert("uuid-a".into(), record(now));
+                snapshot.memory.observe(&snapshot.inputs, now);
+                // Production only replaces the snapshot, which drops its cached view.
+                snapshot.view = Mutex::default();
+            }
+            assert_eq!(require(GateState::Latched), Ok(()));
+            assert_eq!(status().reason, None);
+        });
     }
 
     #[test]
@@ -1101,13 +1098,13 @@ pub(crate) mod tests {
     #[test]
     fn all_live_nodes_must_claim_the_requested_level() {
         isolated_gate_test("all_live_nodes_must_claim_the_requested_level", async {
-            assert!(!all_live_nodes_at_level(LEVEL_P1_11));
+            assert!(!all_live_nodes_at_level(LEVEL_REFS));
             let now = now_micros();
-            for (level, expected) in [(LEVEL_STORE, false), (LEVEL_P1_11, true)] {
+            for (level, expected) in [(LEVEL_STORE, false), (LEVEL_REFS, true)] {
                 let mut inputs = gate_inputs(&["a", "b"], true, now);
                 inputs.records.get_mut("uuid-b").unwrap().level = level;
                 install_snapshot(inputs, Memory::default());
-                assert_eq!(all_live_nodes_at_level(LEVEL_P1_11), expected);
+                assert_eq!(all_live_nodes_at_level(LEVEL_REFS), expected);
             }
         });
     }
@@ -1136,7 +1133,7 @@ pub(crate) mod tests {
                     false,
                 );
                 assert_eq!(blocked.nodes[0].level, 0);
-                assert!(!all_live_nodes_at_level(LEVEL_P1_11));
+                assert!(!all_live_nodes_at_level(LEVEL_REFS));
                 assert!(!durably_latched_in(&db).await.unwrap());
 
                 let mut cfg = config::config::init();
@@ -1145,7 +1142,7 @@ pub(crate) mod tests {
                 let allowed = evaluate_once_in(&db, vec![node], now + 1).await.unwrap();
                 assert_decision(&allowed, GateState::Latched, None, false);
                 assert_eq!(allowed.nodes[0].level, NODE_LEVEL);
-                assert!(all_live_nodes_at_level(LEVEL_P1_11));
+                assert!(all_live_nodes_at_level(LEVEL_REFS));
                 assert!(durably_latched_in(&db).await.unwrap());
             },
         );

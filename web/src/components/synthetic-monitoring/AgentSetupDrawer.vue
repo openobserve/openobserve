@@ -295,7 +295,7 @@ const emit = defineEmits<{ (e: "update:open", open: boolean): void }>();
 const { t } = useI18nTyped();
 const orgId = useOrgId();
 
-// Agent tokens are org-admin only since P1-7 (V31); the server refuses everyone else.
+// Agent tokens are org-admin only; the server refuses everyone else.
 const { isAdmin } = useOrgRole();
 const tokensQuery = useQuery(() =>
   Object.assign(agentTokensQuery(orgId.value), {

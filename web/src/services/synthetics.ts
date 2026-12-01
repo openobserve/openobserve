@@ -228,7 +228,7 @@ const syntheticsService = {
   rotateAgentToken: (orgIdentifier: string, name?: string) =>
     http().post(`/api/${orgIdentifier}/synthetics/agent-tokens/rotate`, name ? { name } : {}),
 
-  /** The only route that returns an existing agent token: org admin, audited (§6 S04). */
+  /** The only route that returns an existing agent token: org admin, audited. */
   viewAgentToken: (orgIdentifier: string, name: string) =>
     http().post<{ token: string }>(
       `/api/${orgIdentifier}/synthetics/agent-tokens/${encodeURIComponent(name)}/view`,

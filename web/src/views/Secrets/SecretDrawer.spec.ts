@@ -106,7 +106,7 @@ const mountDrawer = async (d: SecretDetail, initialTab?: "values" | "policy") =>
   return w;
 };
 
-describe("SecretDrawer values (V37, V39)", () => {
+describe("SecretDrawer values", () => {
   beforeEach(() => {
     queryClient.clear();
     vi.clearAllMocks();
@@ -215,7 +215,7 @@ describe("SecretDrawer values (V37, V39)", () => {
     w.unmount();
   });
 
-  it("adds an override for an environment that has no value yet (T39)", async () => {
+  it("adds an override for an environment that has no value yet", async () => {
     vi.mocked(syntheticsService.listEnvironments).mockResolvedValue({
       data: [
         { id: "g", name: "global", is_global: true },
@@ -238,7 +238,7 @@ describe("SecretDrawer values (V37, V39)", () => {
     w.unmount();
   });
 
-  it("points a value at an external backend instead of typing it (T39)", async () => {
+  it("points a value at an external backend instead of typing it", async () => {
     vi.mocked(secretBackends.list).mockResolvedValue({
       data: { items: [{ id: "b1", name: "aws-prod", kind: "aws_sm", ready: true }] },
     } as any);
@@ -292,7 +292,7 @@ describe("SecretDrawer values (V37, V39)", () => {
   });
 });
 
-describe("SecretDrawer policy (V38, R17 reason gating)", () => {
+describe("SecretDrawer policy and reason gating", () => {
   beforeEach(() => {
     queryClient.clear();
     vi.clearAllMocks();
@@ -442,7 +442,7 @@ describe("SecretDrawer policy (V38, R17 reason gating)", () => {
   });
 });
 
-describe("SecretDrawer lifecycle (L8)", () => {
+describe("SecretDrawer lifecycle", () => {
   beforeEach(() => {
     queryClient.clear();
     vi.clearAllMocks();
