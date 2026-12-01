@@ -15,41 +15,46 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div data-test="logs-drilldown-strip" class="h-25 shrink-0 pt-1">
-    <OSkeleton
-      v-if="loading && buckets.length === 0"
-      type="rect"
-      class="h-full w-full"
-      data-test="logs-drilldown-strip-skeleton"
+  <!-- No buckets after a cancel or an empty range: the panel's stock "No Data" would read as a result. -->
+  <div
+    v-if="loading || buckets.length > 0"
+    data-test="logs-drilldown-strip"
+    class="relative h-20 shrink-0"
+  >
+    <LoadingProgress :loading="loading" :loading-progress-percentage="0" />
+    <PanelChartPlaceholder
+      v-if="buckets.length === 0"
+      data-test="logs-drilldown-strip-placeholder"
     />
-    <div v-else class="h-24 w-full cursor-crosshair" data-test="logs-drilldown-strip-plot">
-      <!-- ChartRenderer escape hatch: the zoom brush is snapped to whole buckets and emitted as a selection, never as a page time range -->
-      <ChartRenderer
-        :data="chartData"
-        :label="t('drillDown.histogram')"
+    <div v-else class="h-full w-full cursor-crosshair" data-test="logs-drilldown-strip-plot">
+      <PanelSchemaRenderer
+        :panel-schema="panelSchema"
+        :selected-time-obj="selectedTimeObj"
+        :variables-data="VARIABLES"
+        :injected-promql-data="injectedData"
+        :allow-drilldown="false"
+        :allow-point-explore="false"
+        :allow-annotations-add="false"
+        :allow-annotations-a-p-i="false"
         @updated:data-zoom="onZoom"
-        @click="onBarClick"
+        @chart-click="onBarClick"
       />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent } from "vue";
+import { computed } from "vue";
 import { useStore } from "vuex";
-import { fromZonedTime, toZonedTime } from "date-fns-tz";
+import { fromZonedTime } from "date-fns-tz";
 import { useI18nTyped } from "@/types/i18n";
 import useTheme from "@/composables/useTheme";
-import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
-import { chartAxisLine, chartColor, chartTextColor, dataZoomBrushStyle } from "@/utils/chartTheme";
-import { formatCountAxisLabel } from "@/utils/logs/convertLogData";
-import { escapeHtml } from "@/utils/html";
+import LoadingProgress from "@/components/common/LoadingProgress.vue";
+import PanelChartPlaceholder from "@/components/dashboards/PanelChartPlaceholder.vue";
+import PanelSchemaRenderer from "@/components/dashboards/PanelSchemaRenderer.vue";
+import { chartColor } from "@/utils/chartTheme";
 import type { DrillDownHistogramBucket, DrillDownRange } from "./types";
-import { formatNumber, formatTime, spansDays } from "./drilldownFormat";
-
-const ChartRenderer = defineAsyncComponent(
-  () => import("@/components/dashboards/panels/ChartRenderer.vue"),
-);
+import { sideCountInjectedData, sidesPanelSchema } from "./drilldownPanelSchema";
 
 const props = defineProps<{
   buckets: DrillDownHistogramBucket[];
@@ -68,6 +73,10 @@ const { t } = useI18nTyped();
 const store = useStore();
 const { isDark } = useTheme();
 
+const VARIABLES = {};
+// Ends right under the time labels; the strip has no legend or zoom bar to leave room for.
+const STRIP_GRID = { top: 6, bottom: 20 };
+
 const span = computed(() => Math.max(1, props.range.end - props.range.start));
 const timezone = computed<string>(() => store.state.timezone || "UTC");
 
@@ -82,96 +91,63 @@ const interval = computed(() => {
   return Number.isFinite(step) ? step : span.value;
 });
 
-const withDate = computed(() => spansDays(props.range, timezone.value));
-
-// Same wall-clock shift as the Search histogram, so ECharts' default time labels read in the user's zone.
-const toChart = (us: number): number => toZonedTime(us / 1000, timezone.value).getTime();
+// The converter draws time in the app zone by shifting wall-clock values, so the brush reports shifted ms.
 const fromChart = (ms: number): number => fromZonedTime(ms, timezone.value).getTime() * 1000;
 
-// Mirrors the Search histogram (utils/logs/convertLogData.ts) so both views read the same.
-const options = computed(() => {
-  void isDark.value; // The resolved token values are cached, so a theme flip must re-read them.
-  const standard = chartColor("--color-theme-accent");
-  const selected = chartColor("--color-drilldown-selection");
-  const sel = props.selection;
-  // Overlap, not containment, since the window is clamped to the range inside the edge buckets.
-  const inside = (ts: number) =>
-    sel !== null && ts <= sel.end && ts + interval.value - 1 >= sel.start;
-  return {
-    animation: false,
-    backgroundColor: "transparent",
-    // ECharts canvas sizes are pixel numbers with no CSS cascade, and no chart size tokens exist.
-    grid: { containLabel: true, left: 20, right: 20, top: 8, bottom: 5 },
-    tooltip: {
-      show: true,
-      trigger: "axis",
-      appendToBody: true,
-      confine: false,
-      className: "o2-echarts-tooltip",
-      backgroundColor: chartColor("--color-tooltip-bg"),
-      borderColor: chartColor("--color-tooltip-border"),
-      textStyle: { color: chartColor("--color-tooltip-text"), fontSize: 12 },
-      axisPointer: { type: "shadow" },
-      formatter: (params: { value?: [number, number] }[]) => {
-        const value = params?.[0]?.value;
-        if (!value) return "";
-        return [
-          escapeHtml(formatTime(fromChart(value[0]), timezone.value, withDate.value)),
-          escapeHtml(formatNumber(value[1])),
-        ].join("<br/>");
-      },
+// Mirrors the Logs search histogram (convertLogData): the applied theme writes its accent on <body> in dark mode.
+const themeAccent = (dark: boolean): string => {
+  const target = dark ? document.body : document.documentElement;
+  return (
+    getComputedStyle(target).getPropertyValue("--color-theme-accent").trim() ||
+    chartColor("--color-theme-accent")
+  );
+};
+
+const panelSchema = computed(() => {
+  return sidesPanelSchema({
+    id: "logs-drilldown-histogram",
+    type: "stacked",
+    comparing: true,
+    timeAxis: true,
+    stackBySide: true,
+    timestampColumn: store.state.zoConfig?.timestamp_column || "_timestamp",
+    // Counts in the Logs histogram's unit, whole numbers, few ticks for a short strip.
+    unit: "numbers",
+    decimals: 0,
+    valueTicks: 2,
+    grid: STRIP_GRID,
+    showLegend: false,
+    sides: {
+      baseline: t("drillDown.events"),
+      selection: t("drillDown.selection"),
+      baselineColor: themeAccent(isDark.value),
+      selectionColor: chartColor("--color-drilldown-selection"),
     },
-    xAxis: {
-      type: "time",
-      // Zero-filled buckets already span the range; pinning the axis would clip the edge bars.
-      ...(props.interval === null
-        ? { min: toChart(props.range.start), max: toChart(props.range.end) }
-        : {}),
-      axisLine: { lineStyle: { color: chartAxisLine() } },
-      axisLabel: { color: chartTextColor() },
-    },
-    yAxis: {
-      type: "value",
-      axisLine: { show: true, lineStyle: { color: chartAxisLine() } },
-      splitNumber: 3,
-      minInterval: 1,
-      splitLine: { lineStyle: { color: chartColor("--color-border-subtle") } },
-      axisLabel: { color: chartTextColor(), formatter: formatCountAxisLabel },
-    },
-    toolbox: {
-      orient: "vertical",
-      show: true,
-      showTitle: false,
-      tooltip: { show: false },
-      itemSize: 0,
-      itemGap: 0,
-      // Hides the toolbox buttons while keeping the drag-to-select cursor.
-      bottom: "100%",
-      feature: {
-        dataZoom: { show: true, yAxisIndex: "none", brushStyle: dataZoomBrushStyle() },
-      },
-    },
-    series: [
-      {
-        type: "bar",
-        data: props.buckets.map((bucket) => ({
-          value: [toChart(bucket.ts), bucket.count],
-          itemStyle: { color: inside(bucket.ts) ? selected : standard },
-        })),
-        markArea: sel
-          ? {
-              silent: true,
-              itemStyle: { color: selected, opacity: 0.12 },
-              data: [[{ xAxis: toChart(sel.start) }, { xAxis: toChart(sel.end) }]],
-            }
-          : undefined,
-      },
-    ],
-  };
+  });
 });
 
-// One object per option set, so ChartRenderer's first-frame check is not reset by an unrelated re-render.
-const chartData = computed(() => ({ options: options.value }));
+// Overlap, not containment, since the window is clamped to the range inside the edge buckets.
+const inside = (ts: number): boolean => {
+  const sel = props.selection;
+  return sel !== null && ts <= sel.end && ts + interval.value - 1 >= sel.start;
+};
+
+// Selected buckets carry the selection side, so they stack in teal on the same bar slot.
+const injectedData = computed(() =>
+  sideCountInjectedData(
+    props.buckets.map((bucket) => ({
+      label: new Date(bucket.ts / 1000).toISOString().slice(0, 19),
+      side: inside(bucket.ts) ? t("drillDown.selection") : t("drillDown.events"),
+      count: bucket.count,
+    })),
+    props.range,
+  ),
+);
+
+const selectedTimeObj = computed(() => ({
+  start_time: new Date(props.range.start / 1000),
+  end_time: new Date(props.range.end / 1000),
+}));
 
 // Snaps to whole buckets so the window always covers at least one.
 const snap = (a: number, b: number): DrillDownRange => {
@@ -195,10 +171,13 @@ const onZoom = (zoom: { start?: unknown; end?: unknown }) => {
   emit("update:selection", snap(fromChart(start), fromChart(end)));
 };
 
-const onBarClick = (params: { value?: unknown }) => {
-  const value = params?.value;
-  if (!Array.isArray(value)) return;
-  const ms = Number(value[0]);
+const pointTime = (value: unknown): number => {
+  const first = Array.isArray(value) ? value[0] : value;
+  return first instanceof Date ? first.getTime() : Number(first);
+};
+
+const onBarClick = (params: { value?: unknown } | undefined) => {
+  const ms = pointTime(params?.value);
   if (Number.isFinite(ms)) emit("update:selection", snap(fromChart(ms), fromChart(ms)));
 };
 </script>

@@ -22,6 +22,7 @@ import {
   describeRules,
   evaluateTogether,
   formatCompact,
+  formatDuration,
   parseBins,
   fillHistogram,
   parseHistogram,
@@ -598,6 +599,8 @@ describe("describeRules", () => {
       notMatching: "not matching",
       faster90: "faster 90%",
       restOfRange: "rest of the range",
+      beforeSelection: (span: string) => `before selection: ${span}`,
+      beforeRange: "before the range",
     },
   };
 
@@ -656,5 +659,66 @@ describe("describeRules", () => {
     expect(formatCompact(1.2345)).toBe("1.23");
     expect(formatCompact(742.6)).toBe("743");
     expect(formatCompact(1_500_000)).toBe("1.5M");
+  });
+});
+
+describe("describeRules for traces selections", () => {
+  const MIN = 60_000_000;
+  const T0 = Date.UTC(2026, 10, 30, 11, 0) * 1000;
+  const base = {
+    range: { start: T0, end: T0 + 60 * MIN },
+    selection: { start: T0 + 12 * MIN, end: T0 + 22 * MIN },
+    recentMid: T0 + 30 * MIN,
+    baseFilter: "",
+    errorText: null,
+    slowField: null,
+    slowThreshold: null,
+    time: (us: number) => new Date(us / 1000).toISOString().slice(11, 16),
+    words: {
+      everythingElse: "everything else",
+      notMatching: "not matching",
+      faster90: "faster 90%",
+      restOfRange: "rest of the range",
+      beforeSelection: (span: string) => `before selection: ${span}`,
+      beforeRange: "before the range",
+    },
+  };
+
+  it("words a box selection and its before window", () => {
+    expect(
+      describeRules({
+        ...base,
+        mode: "custom",
+        customLabel: "duration 1 ms – 5 ms",
+        baselineMode: "before",
+        before: { start: T0 + 2 * MIN, end: T0 + 12 * MIN },
+      }).rule,
+    ).toEqual({
+      selection: "duration 1 ms – 5 ms · 11:12 → 11:22",
+      baseline: "before selection: 11:02 → 11:12",
+    });
+    expect(
+      describeRules({ ...base, mode: "custom", selection: null, customLabel: "box" }).rule,
+    ).toEqual({ selection: "box", baseline: "everything else" });
+    expect(
+      describeRules({ ...base, mode: "brush", baselineMode: "before", before: null }).rule
+        ?.baseline,
+    ).toBe("before the range");
+  });
+
+  it("shows a µs threshold in a readable unit", () => {
+    expect(
+      describeRules({
+        ...base,
+        selection: null,
+        mode: "slow",
+        slowField: "duration",
+        slowThreshold: 742_300,
+        slowUnit: "us",
+      }).rule?.selection,
+    ).toBe("duration > 742 ms (p90)");
+    expect(formatDuration(2_500_000, "us")).toBe("2.5 s");
+    expect(formatDuration(0.5, "ms")).toBe("500 µs");
+    expect(formatDuration(120, "ns")).toBe("120 ns");
   });
 });

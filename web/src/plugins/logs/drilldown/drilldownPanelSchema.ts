@@ -1,0 +1,198 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import type { DrillDownRange } from "./types";
+
+/** Aliases the dashboard SQL converter reads off each injected row. */
+export const X_ALIAS = "x_axis_1";
+export const BASELINE_ALIAS = "y_axis_1";
+export const SELECTION_ALIAS = "y_axis_2";
+export const SIDE_ALIAS = "breakdown_1";
+
+export type DrilldownPanelType = "h-bar" | "bar" | "stacked";
+
+/** Results handed to PanelSchemaRenderer in the shape its SQL loader keeps, so the panel fires no query. */
+export interface DrilldownInjectedData {
+  data: Record<string, string | number>[][];
+  metadata: {
+    queries: {
+      query: string;
+      startTime: number;
+      endTime: number;
+      timeRangeGap: { seconds: number; periodAsStr: string };
+      panelQueryIndex: number;
+    }[];
+  };
+  resultMetaData: Record<string, number>[][];
+}
+
+export interface SideSeries {
+  /** Legend and tooltip name of each side. */
+  baseline: string;
+  selection: string;
+  baselineColor: string;
+  selectionColor: string;
+}
+
+interface SchemaOptions {
+  id: string;
+  type: DrilldownPanelType;
+  sides: SideSeries;
+  /** Without a comparison only the selection series is drawn, in the baseline colour. */
+  comparing: boolean;
+  /** Category axis is time, so the converter builds a time axis and the drag-to-select brush. */
+  timeAxis?: boolean;
+  /** One count per row split by a side column, which "stacked" needs to stack rather than pair bars. */
+  stackBySide?: boolean;
+  timestampColumn?: string;
+  unit?: string;
+  decimals?: number;
+  showLegend?: boolean;
+  /** Fixed bar thickness in pixels, the unit ECharts takes. */
+  barWidth?: number;
+  /** Off while a menu opened from a bar is showing, so the hover tooltip cannot cover it. */
+  hideTooltip?: boolean;
+  /** Value-axis tick count, for a chart too short for the default five. */
+  valueTicks?: number;
+  /** Plot insets in pixels, the unit ECharts takes; a short strip has no legend to reserve room for. */
+  grid?: { top?: number; bottom?: number };
+}
+
+const field = (alias: string, label: string) => ({ label, alias, column: alias, args: [] });
+
+// The converter merges these over its own options; only the value axis of a vertical chart is a plain object.
+const customChartOptions = (options: SchemaOptions) => {
+  const custom: Record<string, Record<string, unknown>> = {};
+  if (options.hideTooltip) custom.tooltip = { show: false };
+  if (options.valueTicks) custom.yAxis = { splitNumber: options.valueTicks, minInterval: 1 };
+  if (options.grid) custom.grid = options.grid;
+  return Object.keys(custom).length > 0 ? { custom_chart_options: custom } : {};
+};
+
+export const sidesPanelSchema = (options: SchemaOptions) => {
+  const { sides, comparing } = options;
+  const y = options.stackBySide
+    ? [field(BASELINE_ALIAS, "")]
+    : comparing
+      ? [field(BASELINE_ALIAS, sides.baseline), field(SELECTION_ALIAS, sides.selection)]
+      : [field(SELECTION_ALIAS, sides.selection)];
+  const x = options.timeAxis
+    ? {
+        ...field(X_ALIAS, ""),
+        aggregationFunction: "histogram",
+        column: options.timestampColumn ?? "_timestamp",
+        args: [{ type: "field", value: { field: options.timestampColumn ?? "_timestamp" } }],
+      }
+    : field(X_ALIAS, "");
+  return {
+    id: options.id,
+    title: "",
+    type: options.type,
+    queryType: "sql",
+    queries: [
+      {
+        query: "",
+        customQuery: true,
+        fields: {
+          stream: "",
+          stream_type: "logs",
+          x: [x],
+          y,
+          z: [],
+          breakdown: options.stackBySide ? [field(SIDE_ALIAS, "")] : [],
+          filter: { conditions: [] },
+        },
+        config: {},
+      },
+    ],
+    config: {
+      unit: options.unit ?? "percent",
+      decimals: options.decimals ?? 1,
+      show_legends: options.showLegend ?? comparing,
+      legends_position: "bottom",
+      show_gridlines: true,
+      axis_label_mode: "hide",
+      ...(options.barWidth ? { bar_width: options.barWidth } : {}),
+      ...customChartOptions(options),
+      color: {
+        mode: "palette-classic-by-series",
+        colorBySeries: comparing
+          ? [
+              { value: sides.baseline, color: sides.baselineColor },
+              { value: sides.selection, color: sides.selectionColor },
+            ]
+          : [{ value: sides.selection, color: sides.baselineColor }],
+      },
+    },
+  };
+};
+
+export interface SideRow {
+  label: string;
+  /** Shares of each side's rows, 0..1. */
+  baseline: number;
+  selection: number;
+}
+
+export interface SideCountRow {
+  label: string;
+  side: string;
+  count: number;
+}
+
+/** One row per bucket for a side-stacked chart; the side names the series. */
+export const sideCountInjectedData = (
+  rows: SideCountRow[],
+  range: DrillDownRange,
+): DrilldownInjectedData => ({
+  ...sidesInjectedData([], range),
+  data: [
+    rows.map((row) => ({
+      [X_ALIAS]: row.label,
+      [SIDE_ALIAS]: row.side,
+      [BASELINE_ALIAS]: row.count,
+    })),
+  ],
+});
+
+// Keeps float noise (0.03 * 100) out of tooltips and labels.
+const round = (value: number): number => Math.round(value * 1e4) / 1e4;
+
+/** One row per category, in the order the panel draws them; shares become percentages. */
+export const sidesInjectedData = (
+  rows: SideRow[],
+  range: DrillDownRange,
+  scale = 100,
+): DrilldownInjectedData => ({
+  data: [
+    rows.map((row) => ({
+      [X_ALIAS]: row.label,
+      [BASELINE_ALIAS]: round(row.baseline * scale),
+      [SELECTION_ALIAS]: round(row.selection * scale),
+    })),
+  ],
+  metadata: {
+    queries: [
+      {
+        query: "",
+        startTime: range.start,
+        endTime: range.end,
+        timeRangeGap: { seconds: 0, periodAsStr: "" },
+        panelQueryIndex: 0,
+      },
+    ],
+  },
+  resultMetaData: [[]],
+});

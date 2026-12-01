@@ -27,18 +27,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         tabindex="0"
         data-test="logs-drilldown-together-share"
       >
-        <OIcon name="info-outline" size="xs" />
         <span class="sr-only">{{ shareText }}</span>
+        <!-- OTooltip attaches to its previous sibling, so the icon (not the hidden text) is the hover target. -->
+        <OIcon name="info-outline" size="xs" />
         <OTooltip :content="shareText" />
       </span>
     </span>
     <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+      <!-- One colour for every pair: they describe the same selected rows, not distinct dimensions. -->
       <template v-for="(pair, index) in together.pairs" :key="pair.field">
         <OIcon v-if="index > 0" name="add" size="xs" class="text-text-muted shrink-0" />
         <ODimensionChip
           data-test="logs-drilldown-together-pair"
           :dim-key="pair.field"
           :value="pair.value"
+          variant="teal-soft"
           class="max-w-96"
         />
       </template>

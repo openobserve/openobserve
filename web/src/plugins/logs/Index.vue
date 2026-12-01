@@ -62,6 +62,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @onChangeTimezone="refreshTimezone"
               @handleQuickModeChange="handleQuickModeChange"
               :buildRunBlocked="buildRunBlocked"
+              :drill-down-analyzing="drillDownAnalyzing"
+              @cancel-drill-down="cancelDrillDownAnalysis"
               @handleRunQueryFn="handleRunQueryFn"
               @on-auto-interval-trigger="onAutoIntervalTrigger"
               @showSearchHistory="showSearchHistoryfn"
@@ -526,12 +528,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :model-value="searchObj.data.stream.selectedStream[0] ?? null"
                 @update:model-value="onDrillDownStreamChange"
               />
-              <span
-                class="text-text-heading shrink-0 pt-1.5 text-sm font-semibold"
-                data-test="logs-drill-down-stream-row-title"
+              <!-- Holds the compare button's place while Drill down is not mounted, so the row does not jump. -->
+              <OButton
+                variant="outline"
+                size="xs"
+                class="mt-1.5 shrink-0"
+                icon-left="tune"
+                icon-right="expand-more"
+                disabled
+                data-test="logs-drill-down-stream-row-compare"
               >
-                {{ t("search.drillDown") }}
-              </span>
+                {{ t("drillDown.compare") }}
+              </OButton>
             </div>
             <div class="min-h-0 flex-1">
               <!-- Same no-stream / error / no-events states as the results pane. -->
@@ -599,6 +607,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <!-- Stays mounted across re-runs (incl. auto-refresh) and re-analyses on each runKey bump. -->
               <LogsDrillDown
                 v-else-if="drillDownShowsDashboard"
+                ref="drillDownRef"
                 :stream-name="drillDownStream"
                 :stream-type="searchObj.data.stream.streamType || 'logs'"
                 :range="drillDownRange"
@@ -608,14 +617,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :pinned="searchObj.meta.drillDownDimensions ?? []"
                 :selection="searchObj.meta.drillDownSelection"
                 :preset="searchObj.meta.drillDownPreset"
-                :hide-baseline-only="searchObj.meta.drillDownHideBaselineOnly"
                 :run-key="drillDownRunKey"
                 @update:selection="onDrillDownSelectionChange"
                 @update:preset="onDrillDownPresetChange"
                 @update:pinned="onDrillDownDimensionsChange"
-                @update:hide-baseline-only="onDrillDownHideBaselineOnlyChange"
                 @action="onDrillDownAction"
                 @summary="onDrillDownSummary"
+                @update:analyzing="drillDownAnalyzing = $event"
               >
                 <template #sidebar-top>
                   <LogsDrillDownStreamSelect
@@ -643,6 +651,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @narrow="onGuardNarrow"
                 @search-job="onGuardSearchJob"
                 @select-stream="onSelectStream"
+              />
+              <OEmptyState
+                v-else-if="drillDownRunCancelled"
+                preset="search-cancelled"
+                size="hero"
+                data-test="logs-drill-down-search-cancelled"
+                @action="() => searchBarRef?.handleRunQueryFn?.()"
               />
               <LogsNoEventsState
                 v-else-if="searchObj.meta.searchApplied == true"
@@ -2372,9 +2387,15 @@ export default defineComponent({
       patchUrlViewState();
     };
 
-    const onDrillDownHideBaselineOnlyChange = (hide: boolean) => {
-      searchObj.meta.drillDownHideBaselineOnly = hide;
-      patchUrlViewState();
+    const drillDownRef = ref<{ cancel: () => void } | null>(null);
+    const drillDownAnalyzing = ref(false);
+    // An unmounted Drill down never reports its analysis ending, so the run button would stay on Cancel.
+    watch(drillDownRef, (instance) => {
+      if (!instance) drillDownAnalyzing.value = false;
+    });
+    const cancelDrillDownAnalysis = () => {
+      drillDownRef.value?.cancel();
+      drillDownAnalyzing.value = false;
     };
 
     const drillDownSummary = ref<DrillDownSummary | null>(null);
@@ -4465,6 +4486,14 @@ export default defineComponent({
         searchObj.meta.runCancelled?.logs === true &&
         !searchObj.loading,
     );
+    // A cancelled run clears the hits, which would otherwise read as an empty window.
+    const drillDownRunCancelled = computed(
+      () =>
+        searchObj.meta.logsVisualizeToggle === "drilldown" &&
+        searchObj.meta.runCancelled?.logs === true &&
+        !searchObj.loading &&
+        !searchObj.data.queryResults?.hits?.length,
+    );
     const showSearchCancelledState = computed(
       () => gridRunCancelled.value && !searchObj.data.queryResults?.hits?.length,
     );
@@ -4708,6 +4737,7 @@ export default defineComponent({
       isAutoRunOn,
       isResultsStale,
       showSearchCancelledState,
+      drillDownRunCancelled,
       showSearchCancelledNotice,
       showGuardEmptyState,
       streamSwitchPending,
@@ -4752,7 +4782,6 @@ export default defineComponent({
       drillDownExplainDoor,
       onDrillDownSelectionChange,
       onDrillDownPresetChange,
-      onDrillDownHideBaselineOnlyChange,
       onDrillDownSummary,
       onDrillDownAction,
       handleActivation,
@@ -4790,6 +4819,9 @@ export default defineComponent({
       onSelectStream,
       onPickStream,
       drillDownStreamSelectRef,
+      drillDownRef,
+      drillDownAnalyzing,
+      cancelDrillDownAnalysis,
       drillDownPickerStreams,
       drillDownShowsDashboard,
       onDrillDownStreamChange,

@@ -2710,13 +2710,68 @@ describe("Index.vue (Main Traces Page)", () => {
     it("should open the analysis dashboard on SearchResult when SearchBar emits drill-down", async () => {
       wrapper = mountWithSearchBarStub();
       await flushPromises();
-      const openComparison = vi.fn();
-      wrapper.vm.searchResultRef = { openComparison };
+      const openDrillDown = vi.fn();
+      wrapper.vm.searchResultRef = { openDrillDown };
 
       wrapper.findComponent('[data-test="logs-search-bar"]').vm.$emit("drill-down");
       await flushPromises();
 
-      expect(openComparison).toHaveBeenCalledTimes(1);
+      expect(openDrillDown).toHaveBeenCalledTimes(1);
+    });
+
+    it("cancels Drill down's analysis when SearchBar asks", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      const cancelDrillDown = vi.fn();
+      wrapper.vm.searchResultRef = { cancelDrillDown };
+
+      wrapper.findComponent('[data-test="logs-search-bar"]').vm.$emit("cancel-drill-down");
+      await flushPromises();
+
+      expect(cancelDrillDown).toHaveBeenCalledTimes(1);
+    });
+
+    it("writes Show spans' filter into the editor and moves to the Spans view", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "traces";
+
+      wrapper.vm.onDrillDownShowSpans("a = '1'");
+      await flushPromises();
+
+      expect(mockSearchObj.data.editorValue).toBe("a = '1'");
+      expect(mockSetEditorValue).toHaveBeenCalledWith("a = '1'");
+      expect(mockSearchObj.meta.searchMode).toBe("spans");
+    });
+
+    it("opens Group by in the Spans view", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "traces";
+
+      wrapper.vm.onDrillDownGroupBy("service_name");
+      await flushPromises();
+
+      expect(mockSearchObj.meta.groupBy).toBe("service_name");
+      expect(mockSearchObj.meta.searchMode).toBe("spans");
+    });
+
+    it("carries an open Drill down's URL keys through a search's URL rewrite", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      routerCurrentRouteSpy.mockReturnValue({
+        value: {
+          query: { drilldown: "true", drilldown_preset: "slow", from: "1" },
+          name: "traces",
+          path: "/traces",
+        },
+      } as any);
+      const carried = wrapper.vm.carriedQuery();
+      routerCurrentRouteSpy.mockReturnValue({
+        value: { query: {}, name: "traces", path: "/traces" },
+      } as any);
+
+      expect(carried).toEqual({ drilldown: "true", drilldown_preset: "slow" });
     });
 
     it("has no filters-updated handler: brushes write the editor through editor-filter-set", async () => {

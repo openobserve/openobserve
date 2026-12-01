@@ -25,6 +25,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :limits="sidebarOpen ? SPLITTER_LIMITS : [0, 0]"
       :disable="!sidebarOpen"
       class="h-full min-w-0 flex-1"
+      separator-class="field-list-separator"
+      :separator-style="SEPARATOR_STYLE"
       @update:model-value="splitterModel = $event"
     >
       <template #before>
@@ -36,20 +38,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <template #top><slot name="sidebar-top" /></template>
         </DrilldownDimensionList>
       </template>
-      <template #separator>
-        <div
-          v-if="sidebarOpen"
-          class="hover:bg-splitter-hover h-full w-1 bg-transparent transition-colors"
-        />
-      </template>
       <template #after>
         <div class="flex h-full min-h-0 min-w-0 flex-col">
           <div
-            class="border-card-glass-border flex min-h-10 shrink-0 flex-wrap items-center gap-2 border-b px-1.5 py-1.5"
+            class="border-card-glass-border flex min-h-10 shrink-0 items-center gap-2 border-b px-1.5 py-1.5 max-lg:flex-wrap"
           >
             <OButton
               variant="outline"
-              size="icon-chip"
+              size="icon-xs-sq"
               class="shrink-0"
               data-test="logs-drilldown-dimensions-toggle"
               :aria-label="
@@ -109,11 +105,32 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   </span>
                 </template>
               </ODropdownItem>
+              <template v-if="hasManualSelection">
+                <ODropdownSeparator />
+                <ODropdownGroup :label="t('drillDown.baseline')">
+                  <ODropdownItem
+                    v-for="mode in BASELINE_MODES"
+                    :key="mode"
+                    :data-test="`logs-drilldown-baseline-mode-${mode}`"
+                    @select="onBaselineMode(mode)"
+                  >
+                    <template #icon-left>
+                      <OIcon
+                        name="check"
+                        size="sm"
+                        class="text-accent shrink-0"
+                        :class="{ invisible: mode !== baselineModeValue }"
+                      />
+                    </template>
+                    {{ baselineModeLabel(mode) }}
+                  </ODropdownItem>
+                </ODropdownGroup>
+              </template>
             </ODropdown>
             <span
               v-if="selectedRule"
               data-test="logs-drilldown-selected-chip"
-              class="border-drilldown-selection/50 bg-drilldown-selection/15 text-text-heading rounded-default flex h-7 min-w-0 items-center gap-1.5 border px-2 text-xs font-medium whitespace-nowrap"
+              class="border-drilldown-selection/50 bg-drilldown-selection/15 text-text-heading rounded-default flex h-7 min-w-0 items-center gap-1.5 overflow-hidden border px-2 text-xs font-medium whitespace-nowrap"
             >
               <span class="bg-drilldown-selection size-2 shrink-0 rounded-full" />
               <span class="shrink-0">{{ t("drillDown.selection") }}</span>
@@ -122,68 +139,56 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 role="button"
                 tabindex="0"
                 data-test="logs-drilldown-selected-rule"
-                class="min-w-0 cursor-pointer font-mono hover:underline"
+                class="min-w-12 cursor-pointer font-mono hover:underline"
                 @click="compareOpen = true"
                 @keydown.enter.prevent="compareOpen = true"
               >
-                <OTruncatedText class="max-w-56">{{ selectedRule }}</OTruncatedText>
+                <OTruncatedText as="div">{{ selectedRule }}</OTruncatedText>
               </span>
               <template v-if="selectionCount">
-                <span class="text-text-secondary shrink-0">{{ raw("·") }}</span>
-                <span class="shrink-0 tabular-nums">{{ selectionCount }}</span>
+                <!-- Below xl both chips and the rule do not fit with the count; the rule matters more. -->
+                <span class="text-text-secondary shrink-0 max-xl:hidden">{{ raw("·") }}</span>
+                <span class="shrink-0 tabular-nums max-xl:hidden">{{ selectionCount }}</span>
               </template>
               <OButton
-                v-if="selection"
+                v-if="hasManualSelection"
                 variant="ghost"
                 size="icon-chip"
                 class="-me-1 size-4!"
                 data-test="logs-drilldown-strip-clear"
                 :aria-label="t('drillDown.clearSelection')"
-                @click="emit('update:selection', null)"
+                @click="clearManualSelection"
               >
                 <OIcon name="close" size="xs" />
+                <OTooltip :content="t('drillDown.clearSelection')" side="bottom" />
               </OButton>
             </span>
             <span
               v-if="baselineRule"
               data-test="logs-drilldown-baseline-chip"
-              class="border-drilldown-baseline/50 bg-drilldown-baseline/15 text-text-heading rounded-default flex h-7 min-w-0 items-center gap-1.5 border px-2 text-xs font-medium whitespace-nowrap"
+              class="border-drilldown-baseline/50 bg-drilldown-baseline/15 text-text-heading rounded-default flex h-7 max-w-96 min-w-0 items-center gap-1.5 overflow-hidden border px-2 text-xs font-medium whitespace-nowrap"
             >
               <span class="bg-drilldown-baseline size-2 shrink-0 rounded-full" />
               <span class="shrink-0">{{ t("drillDown.baseline") }}</span>
               <span class="text-text-secondary shrink-0">{{ raw("·") }}</span>
-              <OTruncatedText class="max-w-56 min-w-0">{{ baselineRule }}</OTruncatedText>
+              <OTruncatedText as="div" class="max-w-80 min-w-12">{{ baselineRule }}</OTruncatedText>
               <template v-if="baselineCount">
-                <span class="text-text-secondary shrink-0">{{ raw("·") }}</span>
-                <span class="shrink-0 tabular-nums">{{ baselineCount }}</span>
+                <!-- Below xl both chips and the rule do not fit with the count; the rule matters more. -->
+                <span class="text-text-secondary shrink-0 max-xl:hidden">{{ raw("·") }}</span>
+                <span class="shrink-0 tabular-nums max-xl:hidden">{{ baselineCount }}</span>
               </template>
             </span>
             <span class="flex-1" />
-            <span v-if="state.pendingFields > 0" class="flex items-center gap-1.5">
-              <OSpinner size="xs" />
-              <OButton
-                variant="outline"
-                size="chip"
-                data-test="logs-drilldown-cancel"
-                @click="analysis.cancel()"
-              >
-                {{ t("common.cancel") }}
-              </OButton>
-            </span>
-            <OSwitch
-              v-if="state.comparing"
-              data-test="logs-drilldown-hide-baseline-only"
-              size="sm"
-              :model-value="hideBaselineOnly"
-              :label="t('drillDown.hideBaselineOnly')"
-              @update:model-value="emit('update:hideBaselineOnly', $event === true)"
-            />
             <slot name="header-end" />
           </div>
 
-          <div class="px-page-edge flex shrink-0 flex-col gap-2 pt-1">
+          <div
+            class="px-page-edge border-card-glass-border flex shrink-0 flex-col gap-3 border-b py-3"
+          >
+            <!-- Keyed by the window so a brush or a clear redraws the chart without a stale band or tooltip. -->
             <DrilldownHistogramStrip
-              :buckets="state.histogram"
+              :key="selection ? `${selection.start}-${selection.end}` : 'none'"
+              :buckets="currentBuckets"
               :interval="state.histogramInterval"
               :loading="state.histogramLoading"
               :range="range"
@@ -191,15 +196,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @update:selection="emit('update:selection', $event)"
             />
 
-            <OInlineNotice
-              v-if="state.error"
-              variant="error"
-              data-test="logs-drilldown-error"
-              :text="raw(state.error)"
-            />
-
             <DrilldownTogetherCard
-              v-if="!selectionEmpty && state.comparing && state.together"
+              v-if="!sideEmpty && state.comparing && state.together"
               :together="state.together"
               @action="emit('action', $event)"
             />
@@ -207,14 +205,73 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
           <OContent class="@container flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto py-3">
             <OEmptyState
-              v-if="selectionEmpty"
+              v-if="cancelled && visibleRows.length === 0"
+              preset="search-cancelled"
+              size="block"
+              data-test="logs-drilldown-cancelled-state"
+              @action="runNow"
+            />
+
+            <QueryErrorState
+              v-else-if="analysisError && visibleRows.length === 0"
+              size="hero"
+              :error-code="state.errorDetail?.code ?? 0"
+              :error-msg="analysisError"
+              :error-detail="state.errorDetail?.detail"
+              data-test="logs-drilldown-error"
+            >
+              <template #actions>
+                <EmptyStateActionCard
+                  icon="refresh"
+                  :label="t('common.retry')"
+                  :sublabel="t('drillDown.retryAnalysis')"
+                  data-test="logs-drilldown-retry"
+                  @click="retryRun"
+                />
+              </template>
+            </QueryErrorState>
+
+            <OEmptyState
+              v-else-if="sideEmpty"
               data-test="logs-drilldown-selection-empty"
               size="inline"
-              :title="selectionEmptyTitle"
+              icon="bar-chart"
+              :title="sideEmptyTitle"
               hide-action
             />
 
             <template v-else>
+              <QueryErrorState
+                v-if="analysisError"
+                size="block"
+                class="border-border-default rounded-default border"
+                :error-code="state.errorDetail?.code ?? 0"
+                :error-msg="analysisError"
+                :error-detail="state.errorDetail?.detail"
+                data-test="logs-drilldown-error"
+              >
+                <template #actions>
+                  <OButton
+                    variant="outline"
+                    size="sm"
+                    icon-left="refresh"
+                    data-test="logs-drilldown-retry"
+                    @click="retryRun"
+                  >
+                    {{ t("common.retry") }}
+                  </OButton>
+                </template>
+              </QueryErrorState>
+              <div v-if="cancelled" class="flex items-center">
+                <OBadge
+                  variant="default-soft"
+                  size="sm"
+                  icon="cancel"
+                  data-test="logs-drilldown-cancelled-notice"
+                >
+                  {{ t("search.searchCancelledNotice") }}
+                </OBadge>
+              </div>
               <div
                 ref="rowsRef"
                 role="list"
@@ -228,23 +285,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   role="listitem"
                   :row="row"
                   :comparing="state.comparing"
-                  :hide-baseline-only="hideBaselineOnly"
+                  :show-logs-label="actionLabels?.showLogs"
+                  :rescoring="analyzing || (state.rescoringFields?.includes(row.field) ?? false)"
+                  :error="state.fieldErrors?.[row.field] ?? null"
                   @action="emit('action', $event)"
+                  @retry="analysis.rescoreField?.($event)"
                   @set-kind="onSetKind"
                   @load-bins="analysis.loadBins($event)"
                   @dismiss="onDismiss"
                 />
-                <template v-if="state.pendingFields > 0">
-                  <div
-                    v-for="n in SKELETON_CARDS"
-                    :key="`skeleton-${n}`"
-                    data-test="logs-drilldown-card-skeleton"
-                    class="border-border-default rounded-default flex flex-col overflow-hidden border"
-                  >
-                    <PanelBar class="w-full"><OSkeleton type="text" class="h-3 w-1/3" /></PanelBar>
-                    <div class="h-55 p-2"><OSkeleton type="rect" class="h-full w-full" /></div>
+                <div
+                  v-for="shell in loadingShells"
+                  :key="shell.key"
+                  data-test="logs-drilldown-card-skeleton"
+                  class="border-border-default bg-surface-base rounded-default flex h-90 flex-col overflow-hidden border"
+                >
+                  <PanelBar class="w-full min-w-0">
+                    <OTruncatedText class="min-w-0">{{ shell.title }}</OTruncatedText>
+                  </PanelBar>
+                  <div class="relative min-h-0 flex-1">
+                    <LoadingProgress :loading="true" :loading-progress-percentage="0" />
+                    <PanelChartPlaceholder />
                   </div>
-                </template>
+                </div>
               </div>
 
               <OButton
@@ -263,6 +326,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               v-if="showEmpty"
               data-test="logs-drilldown-empty"
               size="inline"
+              icon="bar-chart"
               :title="t('drillDown.noFields')"
               hide-action
             />
@@ -280,14 +344,18 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OContent from "@/lib/core/Content/OContent.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
-import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
-import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
-import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
+import OBadge from "@/lib/core/Badge/OBadge.vue";
+import LoadingProgress from "@/components/common/LoadingProgress.vue";
+import PanelChartPlaceholder from "@/components/dashboards/PanelChartPlaceholder.vue";
+import QueryErrorState from "@/components/common/QueryErrorState.vue";
+import EmptyStateActionCard from "@/lib/core/EmptyState/EmptyStateActionCard.vue";
+import { errorMessage } from "./drilldownFormat";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
+import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
+import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
 import DrilldownFieldCard from "./DrilldownFieldCard.vue";
 import DrilldownDimensionList, { type DrilldownDimensionItem } from "./DrilldownDimensionList.vue";
 import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
@@ -308,6 +376,9 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import type {
   DrillDownAction,
   DrillDownAnalysisInput,
+  DrillDownBaselineMode,
+  DrillDownCustomSelection,
+  DrillDownHistogramBucket,
   DrillDownPreset,
   DrillDownRange,
   DrillDownRow,
@@ -326,15 +397,22 @@ const props = defineProps<{
   pinned: string[];
   selection: DrillDownRange | null;
   preset: DrillDownPreset | null;
-  hideBaselineOnly: boolean;
   runKey: number;
+  /** A selection beyond time (e.g. a Traces heatmap box); it replaces a brush and wins over presets. */
+  customSelection?: DrillDownCustomSelection | null;
+  /** What a brush or custom selection is compared against. */
+  baselineMode?: DrillDownBaselineMode;
+  actionLabels?: { showLogs?: I18nText };
 }>();
 
 const emit = defineEmits<{
   "update:selection": [value: DrillDownRange | null];
+  "update:customSelection": [value: DrillDownCustomSelection | null];
+  "update:baselineMode": [value: DrillDownBaselineMode];
   "update:preset": [value: DrillDownPreset | null];
   "update:pinned": [value: string[]];
-  "update:hideBaselineOnly": [value: boolean];
+  /** True while any query of the analysis is in flight, so the page's run button can offer Cancel. */
+  "update:analyzing": [value: boolean];
   action: [action: DrillDownAction];
   summary: [
     summary: {
@@ -360,6 +438,7 @@ const state = analysis.state;
 
 const PAGE_SIZE = 12;
 const SKELETON_CARDS = 3;
+const RETRY_KEY_STEP = 1_000_000;
 const RUN_DEBOUNCE_MS = 150;
 
 // Fields the user closed; they stay hidden until the stream changes.
@@ -389,6 +468,36 @@ const naturalOrder = (rows: DrillDownRow[], comparing: boolean): string[] =>
     .sort((a, b) => b.key - a.key || a.index - b.index)
     .map((item) => item.field);
 
+// A new run clears the rows and buckets; the last ones stay drawn (under the loader line) until new data lands.
+const heldRows = ref<DrillDownRow[]>([]);
+const heldBuckets = ref<DrillDownHistogramBucket[]>([]);
+
+const refreshing = computed(() => state.value.rows.length === 0 && state.value.pendingFields > 0);
+
+const currentRows = computed(() => (refreshing.value ? heldRows.value : state.value.rows));
+
+const currentBuckets = computed(() =>
+  state.value.histogram.length === 0 && state.value.histogramLoading
+    ? heldBuckets.value
+    : state.value.histogram,
+);
+
+watch(
+  () => [state.value.rows, state.value.pendingFields] as const,
+  ([rows, pending]) => {
+    if (rows.length > 0 || pending === 0) heldRows.value = rows;
+  },
+  { immediate: true },
+);
+
+watch(
+  () => [state.value.histogram, state.value.histogramLoading] as const,
+  ([buckets, loading]) => {
+    if (buckets.length > 0 || !loading) heldBuckets.value = buckets;
+  },
+  { immediate: true },
+);
+
 // Frozen between completed runs so streaming batches only append, never reshuffle.
 const rankOrder = ref<string[]>([]);
 
@@ -408,7 +517,7 @@ watch(
 const rankIndex = computed(() => new Map(rankOrder.value.map((field, index) => [field, index])));
 
 const orderedRows = computed(() =>
-  [...state.value.rows].sort(
+  [...currentRows.value].sort(
     (a, b) =>
       (rankIndex.value.get(a.field) ?? Number.MAX_SAFE_INTEGER) -
       (rankIndex.value.get(b.field) ?? Number.MAX_SAFE_INTEGER),
@@ -440,7 +549,8 @@ const isIdLike = (row: DrillDownRow): boolean => {
   return top < NEAR_UNIQUE_SHARE;
 };
 
-const defaultCandidates = computed(() => filteredRows.value.filter((row) => !isIdLike(row)));
+// Dismissed fields keep their slot, so unchecking one never promotes another field into view.
+const defaultCandidates = computed(() => orderedRows.value.filter((row) => !isIdLike(row)));
 
 const autoShown = computed(
   () => new Set(defaultCandidates.value.slice(0, visibleCount.value).map((row) => row.field)),
@@ -451,9 +561,48 @@ const isShown = (field: string): boolean =>
 
 const visibleRows = computed(() => filteredRows.value.filter((row) => isShown(row.field)));
 
+// Checked fields still being scored show under their own names; otherwise a few untitled shells.
+const loadingShells = computed<{ key: string; title: I18nText }[]>(() => {
+  if (state.value.pendingFields <= 0 || (refreshing.value && heldRows.value.length > 0)) return [];
+  const scored = new Set(currentRows.value.map((row) => row.field));
+  const named = props.pinned
+    .filter((field) => !scored.has(field) && !dismissed.value.has(field))
+    .map((field) => ({ key: `pending-${field}`, title: raw(field) }));
+  if (named.length > 0) return named;
+  return Array.from({ length: SKELETON_CARDS }, (_, n) => ({
+    key: `skeleton-${n}`,
+    title: raw(""),
+  }));
+});
+
 const SPLITTER_LIMITS: [number, number] = [15, 40];
+// Same wide, centred grab area as the Logs page field list splitter.
+const SEPARATOR_STYLE = {
+  width: "0.625rem",
+  marginLeft: "-0.3125rem",
+  marginRight: "-0.3125rem",
+  zIndex: "10",
+};
 const sidebarOpen = ref(true);
 const splitterModel = ref(22);
+
+// Fixed once a run finishes, so checking a field (which scores it on its own) never moves its row.
+const sidebarOrder = ref<string[]>([]);
+
+// An empty run would freeze an alphabetical list, so the order is only taken once rows exist.
+const freezeSidebar = () => {
+  sidebarOrder.value = [];
+  if (state.value.rows.length > 0) {
+    sidebarOrder.value = dimensionItems.value.map((item) => item.field);
+  }
+};
+
+watch(
+  () => state.value.pendingFields,
+  (pending) => {
+    if (pending === 0 && sidebarOrder.value.length === 0) freezeSidebar();
+  },
+);
 
 const dimensionItems = computed<DrilldownDimensionItem[]>(() => {
   const ts = timestampColumn();
@@ -476,10 +625,11 @@ const dimensionItems = computed<DrilldownDimensionItem[]>(() => {
     };
   });
   const unscored = Number.MAX_SAFE_INTEGER;
+  const frozen = new Map(sidebarOrder.value.map((field, index) => [field, index]));
+  const position = (field: string) =>
+    frozen.size > 0 ? (frozen.get(field) ?? unscored) : (rankIndex.value.get(field) ?? unscored);
   return items.sort(
-    (a, b) =>
-      (rankIndex.value.get(a.field) ?? unscored) - (rankIndex.value.get(b.field) ?? unscored) ||
-      a.field.localeCompare(b.field),
+    (a, b) => position(a.field) - position(b.field) || a.field.localeCompare(b.field),
   );
 });
 
@@ -514,16 +664,45 @@ const selectionEmpty = computed(
     ((state.value.comparing && state.value.selectionTotal === 0) || slowUnavailable.value),
 );
 
-const selectionEmptyTitle = computed(() => {
+const baselineEmpty = computed(
+  () =>
+    started.value &&
+    state.value.pendingFields === 0 &&
+    state.value.comparing &&
+    (state.value.baselineEmpty ?? state.value.baselineTotal === 0),
+);
+
+// With one side empty there is nothing to compare, so one notice replaces the panels.
+const sideEmpty = computed(
+  () => selectionEmpty.value || state.value.selectionEmpty === true || baselineEmpty.value,
+);
+
+const sideEmptyTitle = computed(() => {
+  if (baselineEmpty.value && !selectionEmpty.value) return t("drillDown.noBaselineRows");
   if (state.value.sides.mode === "errors") return t("drillDown.noErrors");
   if (state.value.sides.mode === "slow" || slowUnavailable.value) return t("drillDown.noSlow");
   return t("drillDown.noSelectionRows");
 });
 
+// Field failures stay in their panels (state.fieldErrors); this is the analysis as a whole failing.
+const analysisError = computed(() =>
+  state.value.error && !cancelled.value
+    ? errorMessage(state.value.errorDetail, state.value.error)
+    : "",
+);
+
+const retries = ref(0);
+
+const retryRun = () => {
+  retries.value += 1;
+  runNow();
+};
+
 const showEmpty = computed(
   () =>
     started.value &&
-    !selectionEmpty.value &&
+    !cancelled.value &&
+    !sideEmpty.value &&
     state.value.pendingFields === 0 &&
     !state.value.error &&
     filteredRows.value.length === 0,
@@ -532,7 +711,9 @@ const showEmpty = computed(
 // Offered only while a brush exists; picking a preset drops the brush.
 const WINDOW_OPTION = "window";
 
-type CompareValue = DrillDownPreset | typeof WINDOW_OPTION;
+const CUSTOM_OPTION = "custom";
+
+type CompareValue = DrillDownPreset | typeof WINDOW_OPTION | typeof CUSTOM_OPTION;
 
 interface CompareOption {
   value: CompareValue;
@@ -544,15 +725,23 @@ const compareOpen = ref(false);
 
 const compareOptions = computed<CompareOption[]>(() => {
   const rules = state.value.presetRules ?? {};
-  const options: CompareOption[] = props.selection
+  const options: CompareOption[] = props.customSelection
     ? [
         {
-          value: WINDOW_OPTION,
-          label: t("drillDown.compareWindow"),
-          info: t("drillDown.compareWindowInfo"),
+          value: CUSTOM_OPTION,
+          label: t("drillDown.compareCustom"),
+          info: t("drillDown.compareCustomInfo"),
         },
       ]
-    : [];
+    : props.selection
+      ? [
+          {
+            value: WINDOW_OPTION,
+            label: t("drillDown.compareWindow"),
+            info: t("drillDown.compareWindowInfo"),
+          },
+        ]
+      : [];
   if (state.value.errorsPresetAvailable || props.preset === "errors") {
     options.push({
       value: "errors",
@@ -587,9 +776,29 @@ const compareOptions = computed<CompareOption[]>(() => {
   return options;
 });
 
-const activeCompare = computed<CompareValue | null>(() =>
-  props.selection ? WINDOW_OPTION : props.preset,
-);
+const activeCompare = computed<CompareValue | null>(() => {
+  if (props.customSelection) return CUSTOM_OPTION;
+  return props.selection ? WINDOW_OPTION : props.preset;
+});
+
+// The baseline choice only applies to a brush or custom selection; presets keep their own.
+const hasManualSelection = computed(() => !!props.selection || !!props.customSelection);
+
+const baselineModeValue = computed<DrillDownBaselineMode>(() => props.baselineMode ?? "rest");
+
+const BASELINE_MODES: DrillDownBaselineMode[] = ["rest", "before"];
+
+const baselineModeLabel = (mode: DrillDownBaselineMode): I18nText =>
+  mode === "rest" ? t("drillDown.baselineRest") : t("drillDown.baselineBefore");
+
+const onBaselineMode = (mode: DrillDownBaselineMode) => {
+  if (mode !== baselineModeValue.value) emit("update:baselineMode", mode);
+};
+
+const clearManualSelection = () => {
+  if (props.customSelection) emit("update:customSelection", null);
+  if (props.selection) emit("update:selection", null);
+};
 
 const compareLabel = computed<I18nText>(
   () =>
@@ -600,6 +809,7 @@ const compareLabel = computed<I18nText>(
 const timezone = computed<string>(() => store.state.timezone || "UTC");
 
 const fallbackSelectionRule = (): string => {
+  if (props.customSelection) return props.customSelection.label;
   if (props.selection) return formatChipWindow(props.selection, timezone.value);
   const mode = state.value.sides.mode;
   if (mode === "errors") return t("drillDown.presetErrors");
@@ -612,7 +822,7 @@ const fallbackSelectionRule = (): string => {
 };
 
 const selectedRule = computed<string>(() => {
-  if (!state.value.comparing && !props.selection) return "";
+  if (!state.value.comparing && !hasManualSelection.value) return "";
   return state.value.rule?.selection || fallbackSelectionRule();
 });
 
@@ -627,12 +837,13 @@ const rowCount = (total: number | null): string =>
 const selectionCount = computed(() => rowCount(state.value.selectionTotal));
 const baselineCount = computed(() => rowCount(state.value.baselineTotal));
 
-const isPreset = (value: CompareValue): value is DrillDownPreset => value !== WINDOW_OPTION;
+const isPreset = (value: CompareValue): value is DrillDownPreset =>
+  value !== WINDOW_OPTION && value !== CUSTOM_OPTION;
 
 const onPresetChange = (value: CompareValue) => {
   if (!isPreset(value)) return;
-  // A brush wins over a preset, so picking one drops the brush to let it apply.
-  if (props.selection) emit("update:selection", null);
+  // A brush or custom selection wins over a preset, so picking one drops it to let the preset apply.
+  clearManualSelection();
   if (value !== props.preset) emit("update:preset", value);
 };
 
@@ -657,6 +868,9 @@ watch(
   () => props.streamName,
   () => {
     rankOrder.value = [];
+    sidebarOrder.value = [];
+    heldRows.value = [];
+    heldBuckets.value = [];
     dismissed.value = new Set();
   },
 );
@@ -671,13 +885,35 @@ const buildInput = (): DrillDownAnalysisInput => ({
   samples: props.samples,
   pinned: props.pinned,
   selection: props.selection,
+  customSelection: props.customSelection ?? null,
+  baselineMode: baselineModeValue.value,
   preset: props.preset,
   timestampColumn: timestampColumn(),
-  runKey: props.runKey,
+  // A retry must skip the analysis cache; the page only bumps its counter by one per run.
+  runKey: props.runKey + retries.value * RETRY_KEY_STEP,
   kindOverrides: { ...chartKinds.overrides.value },
 });
 
 let runTimer: ReturnType<typeof setTimeout> | undefined;
+
+const analyzing = computed(
+  () =>
+    state.value.pendingFields > 0 ||
+    state.value.histogramLoading ||
+    (state.value.rescoringFields?.length ?? 0) > 0,
+);
+
+watch(analyzing, (value) => emit("update:analyzing", value), { immediate: true });
+
+// Set by the page's Cancel query, so a stopped run reads as cancelled rather than empty.
+const cancelled = ref(false);
+
+const cancel = () => {
+  cancelled.value = true;
+  analysis.cancel();
+};
+
+defineExpose({ cancel });
 
 const runNow = () => {
   clearTimeout(runTimer);
@@ -685,6 +921,7 @@ const runNow = () => {
   if (!props.streamName) return;
   started.value = true;
   visibleCount.value = PAGE_SIZE;
+  cancelled.value = false;
   analysis.run(buildInput());
 };
 
@@ -716,6 +953,8 @@ watch(
     samplesSignature.value,
     props.selection?.start,
     props.selection?.end,
+    props.customSelection?.sql,
+    baselineModeValue.value,
     props.preset,
     props.runKey,
   ],
@@ -725,6 +964,7 @@ watch(
 onBeforeUnmount(() => {
   clearTimeout(runTimer);
   analysis.cancel();
+  if (analyzing.value) emit("update:analyzing", false);
 });
 
 // The composable bumps runId when a run completes, cache restores included.
@@ -733,6 +973,7 @@ watch(
   (runId) => {
     if (runId === undefined || !started.value) return;
     rankOrder.value = naturalOrder(state.value.rows, state.value.comparing);
+    freezeSidebar();
     emit("summary", {
       sides: state.value.sides,
       rows: state.value.rows,
@@ -747,8 +988,8 @@ const isEditable = (target: EventTarget | null): boolean =>
 
 // Esc inside the header's stream picker belongs to the picker, not to the selection.
 const onEscape = (event: KeyboardEvent) => {
-  if (event.defaultPrevented || !props.selection || isEditable(event.target)) return;
-  emit("update:selection", null);
+  if (event.defaultPrevented || !hasManualSelection.value || isEditable(event.target)) return;
+  clearManualSelection();
 };
 
 const ARROW_STEPS: Record<string, "row" | -1 | 1> = {

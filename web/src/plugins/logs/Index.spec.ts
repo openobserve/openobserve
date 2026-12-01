@@ -287,6 +287,8 @@ vi.mock("@/composables/useLogs/usePatterns", () => ({
   patternsState: { value: { patterns: null, loading: false, error: null, lastQuery: null } },
 }));
 
+const drillDownCancel = vi.hoisted(() => vi.fn());
+
 // Drill down page content — stubbed so the tests assert what Index passes it.
 vi.mock("@/plugins/logs/drilldown/LogsDrillDown.vue", () => ({
   __esModule: true,
@@ -302,17 +304,17 @@ vi.mock("@/plugins/logs/drilldown/LogsDrillDown.vue", () => ({
       pinned: null,
       selection: null,
       preset: null,
-      hideBaselineOnly: Boolean,
       runKey: Number,
     },
     emits: [
       "update:selection",
       "update:preset",
       "update:pinned",
-      "update:hideBaselineOnly",
       "action",
       "summary",
+      "update:analyzing",
     ],
+    methods: { cancel: drillDownCancel },
     template:
       '<div data-test="drill-down-dashboard-stub"><slot name="sidebar-top" /><slot name="header-end" /></div>',
   },
@@ -1817,7 +1819,6 @@ describe("Logs Index", async () => {
       searchObj.meta.logsVisualizeToggle = "drilldown";
       searchObj.meta.drillDownSelection = null;
       searchObj.meta.drillDownPreset = null;
-      searchObj.meta.drillDownHideBaselineOnly = false;
       searchObj.data.streamResults = { list: [] };
       searchObj.loading = true;
       await flushPromises();
@@ -1830,6 +1831,35 @@ describe("Logs Index", async () => {
     };
 
     const dashboard = () => wrapper.findComponent({ name: "LogsDrillDown" });
+
+    it("turns the top run button into Cancel query while Drill down analyses, and cancels it", async () => {
+      await enterDrillDown();
+      drillDownCancel.mockClear();
+      const bar = wrapper.findComponent({ name: "ComponentSearchSearchBar" });
+      const runButton = () => wrapper.find('[data-test="logs-search-bar-refresh-btn"]');
+
+      dashboard().vm.$emit("update:analyzing", true);
+      await flushPromises();
+      expect(bar.props("drillDownAnalyzing")).toBe(true);
+      expect(runButton().text()).toBe("Cancel query");
+
+      await runButton().trigger("click");
+      await flushPromises();
+      expect(drillDownCancel).toHaveBeenCalledTimes(1);
+      expect(bar.props("drillDownAnalyzing")).toBe(false);
+      expect(runButton().text()).toContain("Run query");
+    });
+
+    it("drops the analysing flag when Drill down unmounts", async () => {
+      await enterDrillDown();
+      dashboard().vm.$emit("update:analyzing", true);
+      await flushPromises();
+
+      wrapper.vm.searchObj.meta.sqlMode = true;
+      await flushPromises();
+
+      expect(wrapper.vm.drillDownAnalyzing).toBe(false);
+    });
 
     it("renders Drill down fed by the current search", async () => {
       await enterDrillDown();
@@ -1844,7 +1874,6 @@ describe("Logs Index", async () => {
         pinned: [],
         selection: null,
         preset: null,
-        hideBaselineOnly: false,
       });
     });
 
@@ -1955,25 +1984,22 @@ describe("Logs Index", async () => {
       expect(wrapper.find("#thirdLevel").attributes("style")).toContain("display: none");
     });
 
-    it("stores pins, selection, preset and hide-baseline-only and feeds them back", async () => {
+    it("stores pins, selection and preset and feeds them back", async () => {
       await enterDrillDown();
       const { searchObj } = wrapper.vm;
 
       dashboard().vm.$emit("update:pinned", ["service_name", "level"]);
       dashboard().vm.$emit("update:selection", { start: 1000, end: 2000 });
       dashboard().vm.$emit("update:preset", "errors");
-      dashboard().vm.$emit("update:hideBaselineOnly", true);
       await flushPromises();
 
       expect(searchObj.meta.drillDownDimensions).toEqual(["service_name", "level"]);
       expect(searchObj.meta.drillDownSelection).toEqual({ start: 1000, end: 2000 });
       expect(searchObj.meta.drillDownPreset).toBe("errors");
-      expect(searchObj.meta.drillDownHideBaselineOnly).toBe(true);
       expect(dashboard().props()).toMatchObject({
         pinned: ["service_name", "level"],
         selection: { start: 1000, end: 2000 },
         preset: "errors",
-        hideBaselineOnly: true,
       });
     });
 
@@ -2076,6 +2102,27 @@ describe("Logs Index", async () => {
       expect(wrapper.find('[data-test="logs-drill-down-apply-search-text"]').exists()).toBe(false);
     });
 
+    it("shows Search cancelled, not no-events, when the run was cancelled before any rows", async () => {
+      await enterDrillDown({ withHits: false, searchApplied: true });
+      wrapper.vm.searchObj.meta.runCancelled = { logs: true };
+      await flushPromises();
+
+      expect(dashboard().exists()).toBe(false);
+      expect(wrapper.find('[data-test="logs-drill-down-search-cancelled"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="logs-drill-down-no-events-found-text"]').exists()).toBe(
+        false,
+      );
+    });
+
+    it("keeps the dashboard when a cancelled run already returned rows", async () => {
+      await enterDrillDown();
+      wrapper.vm.searchObj.meta.runCancelled = { logs: true };
+      await flushPromises();
+
+      expect(dashboard().exists()).toBe(true);
+      expect(wrapper.find('[data-test="logs-drill-down-search-cancelled"]').exists()).toBe(false);
+    });
+
     it("shows the search error instead of the dashboard when the search failed", async () => {
       await enterDrillDown({ withHits: false, errorMsg: "Search failed" });
 
@@ -2143,12 +2190,14 @@ describe("Logs Index", async () => {
       expect(streamSelect().attributes("data-test-selected-value")).toBe("");
     });
 
-    it("shows the Drill down title beside the stream select when Drill down is not mounted", async () => {
+    it("holds a disabled Compare button beside the stream select when Drill down is not mounted", async () => {
       await enterDrillDown({ withHits: false, searchApplied: true });
 
       const row = wrapper.find('[data-test="logs-drill-down-stream-row"]');
       expect(row.find('[data-test="logs-drilldown-stream-select-trigger"]').exists()).toBe(true);
-      expect(row.find('[data-test="logs-drill-down-stream-row-title"]').text()).toBe("Drill down");
+      const compare = row.find('[data-test="logs-drill-down-stream-row-compare"]');
+      expect(compare.text()).toBe("Compare");
+      expect(compare.attributes("disabled")).toBeDefined();
     });
 
     it("says what Drill down needs when no query has run yet", async () => {

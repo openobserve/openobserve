@@ -149,7 +149,7 @@ const FALLBACKS: Record<string, string> = {
   "--color-latency-p95": "#0a4ce8",
   "--color-progress-bar-default": "#3f7994",
   "--color-drilldown-baseline": "#2563eb",
-  "--color-drilldown-selection": "#06b6d4",
+  "--color-drilldown-selection": "#14b8a6",
   "--color-theme-accent": "#3f7994",
   "--color-progress-bar-neutral": "#a3a3a3",
   "--color-progress-bar-track": "#e5e5e5",

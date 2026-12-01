@@ -19,7 +19,9 @@ import type {
   DrillDownRange,
   DrillDownFieldKind,
   DrillDownSides,
+  DrillDownDurationUnit,
   DrillDownStreamField,
+  DrillDownUnit,
 } from "./types";
 
 export const TOPK_K = 20;
@@ -36,6 +38,7 @@ export interface DrillDownCandidate {
   /** Schema type is an integer, so bin edges round to whole numbers. */
   integerType?: boolean;
   pinned: boolean;
+  unit?: DrillDownUnit;
 }
 
 /** Shared bin edges for both sides of a numeric field. */
@@ -62,9 +65,15 @@ const ERROR_CODE_FIELDS = [
   "response_code",
   "status_code",
   "http_status_code",
+  "http_response_status_code",
   "http_status",
   "statuscode",
 ];
+// Traces copy the span status (0..2) into status_code, so only HTTP-named codes mean HTTP there.
+const TRACE_HTTP_CODE_FIELDS = ["http_status_code", "http_response_status_code", "http_status"];
+const SPAN_STATUS_FIELD = "span_status";
+// Columns the traces schema carries for every span that say nothing about a population.
+const TRACE_EXCLUDED_FIELDS = ["start_time", "end_time", "events", "links"];
 const SLOW_FIELDS = [
   "duration",
   "duration_ms",
@@ -122,12 +131,32 @@ export interface ErrorRule {
   text: string;
 }
 
-export const detectErrorRule = (fields: DrillDownStreamField[]): ErrorRule | null => {
+export const detectErrorRule = (
+  fields: DrillDownStreamField[],
+  streamType = "logs",
+): ErrorRule | null => {
   const byLowerName = new Map<string, DrillDownStreamField>();
   for (const f of fields) {
     if (f.label === true || typeof f.name !== "string") continue;
     const key = f.name.toLowerCase();
     if (!byLowerName.has(key)) byLowerName.set(key, f);
+  }
+  const traces = streamType === "traces";
+  const spanStatus = byLowerName.get(SPAN_STATUS_FIELD);
+  if (spanStatus && isStringType(spanStatus.type)) {
+    return {
+      sql: `${quoteIdent(spanStatus.name)} = 'ERROR'`,
+      text: `${spanStatus.name} = ERROR`,
+    };
+  }
+  if (traces) {
+    for (const name of TRACE_HTTP_CODE_FIELDS) {
+      const f = byLowerName.get(name);
+      if (f && isNumericType(f.type)) {
+        return { sql: `${quoteIdent(f.name)} >= 500`, text: `${f.name} ≥ 500` };
+      }
+    }
+    return null;
   }
   for (const name of ERROR_LEVEL_FIELDS) {
     const f = byLowerName.get(name);
@@ -157,8 +186,38 @@ export const detectErrorRule = (fields: DrillDownStreamField[]): ErrorRule | nul
   return null;
 };
 
-export const detectErrorPredicate = (fields: DrillDownStreamField[]): string | null =>
-  detectErrorRule(fields)?.sql ?? null;
+export const detectErrorPredicate = (
+  fields: DrillDownStreamField[],
+  streamType = "logs",
+): string | null => detectErrorRule(fields, streamType)?.sql ?? null;
+
+/** Unit a duration-like field is stored in, from the stream type and the field's name. */
+export const durationUnit = (field: string, streamType: string): DurationUnit | null => {
+  const name = field.toLowerCase();
+  if (streamType === "traces" && name === "duration") return "us";
+  if (/(_|^)(ms|millis|milliseconds)$/.test(name)) return "ms";
+  if (/(_|^)(us|micros|microseconds)$/.test(name)) return "us";
+  if (/(_|^)(ns|nanos|nanoseconds)$/.test(name)) return "ns";
+  if (/(_|^)(s|sec|secs|seconds)$/.test(name)) return "s";
+  return null;
+};
+
+export type DurationUnit = DrillDownDurationUnit;
+
+const BYTES_NAME = [/^bytes/i, /_bytes$/i, /bytes_/i, /size/i, /^content_length$/i, /_length$/i];
+
+/** Unit of a numeric field for display: its duration unit, else bytes for size-like names. */
+export const fieldUnit = (field: string, streamType: string): DrillDownUnit | null =>
+  durationUnit(field, streamType) ?? (BYTES_NAME.some((re) => re.test(field)) ? "bytes" : null);
+
+/** Window just before the selection, as long as it, clipped to the page range. */
+export const beforeWindow = (
+  selection: DrillDownRange,
+  range: DrillDownRange,
+): DrillDownRange | null => {
+  const start = Math.max(range.start, selection.start - (selection.end - selection.start));
+  return start < selection.start ? { start, end: selection.start } : null;
+};
 
 /** Second half of the range is the selection, the first half its baseline. */
 export const recentSplit = (range: DrillDownRange): DrillDownRange & { mid: number } => ({
@@ -183,7 +242,37 @@ export const detectSlowField = (fields: DrillDownStreamField[]): string | null =
 
 /** The "slow" preset needs its p90 before the sides exist. */
 export const needsSlowThreshold = (input: DrillDownAnalysisInput): boolean =>
-  !input.selection && input.preset === "slow" && detectSlowField(input.fields) !== null;
+  !input.selection &&
+  !input.customSelection?.sql.trim() &&
+  input.preset === "slow" &&
+  detectSlowField(input.fields) !== null;
+
+/** Brush and heatmap-box selections, with their rest-of-range or before-window baseline. */
+const windowSides = (input: DrillDownAnalysisInput, baseFilter: string): DrillDownSides | null => {
+  const custom = input.customSelection?.sql.trim() ?? "";
+  const brush = input.selection;
+  if (custom === "" && !brush) return null;
+  const ts = quoteIdent(input.timestampColumn || "_timestamp");
+  const span = (w: DrillDownRange) =>
+    `${ts} >= ${sqlNumber(w.start)} AND ${ts} <= ${sqlNumber(w.end)}`;
+  const window = brush ? span(brush) : "";
+  const selection = custom !== "" && window !== "" ? andAll(custom, window) : custom || window;
+  const mode = custom === "" ? "brush" : "custom";
+  if (input.baselineMode === "before") {
+    const prior = beforeWindow(brush ?? input.range, input.range);
+    if (prior === null) {
+      return { mode, common: baseFilter, selection, baseline: "false", baselineOutOfRange: true };
+    }
+    const before = `${ts} >= ${sqlNumber(prior.start)} AND ${ts} < ${sqlNumber(prior.end)}`;
+    return { mode, common: baseFilter, selection, baseline: andAll(custom, before) };
+  }
+  if (custom === "" && brush) {
+    const a = sqlNumber(brush.start);
+    const b = sqlNumber(brush.end);
+    return { mode, common: baseFilter, selection, baseline: `${ts} < ${a} OR ${ts} > ${b}` };
+  }
+  return { mode, common: baseFilter, selection, baseline: `(${selection}) IS NOT TRUE` };
+};
 
 export const buildSlowThresholdSql = (stream: string, field: string, baseFilter: string): string =>
   `SELECT approx_percentile_cont(${quoteIdent(field)}, 0.9) AS p FROM ${quoteIdent(
@@ -195,19 +284,10 @@ export const buildSides = (
   slowThreshold: number | null = null,
 ): DrillDownSides => {
   const baseFilter = input.baseFilter.trim();
-  if (input.selection) {
-    const ts = quoteIdent(input.timestampColumn || "_timestamp");
-    const a = sqlNumber(input.selection.start);
-    const b = sqlNumber(input.selection.end);
-    return {
-      mode: "brush",
-      common: baseFilter,
-      selection: `${ts} >= ${a} AND ${ts} <= ${b}`,
-      baseline: `${ts} < ${a} OR ${ts} > ${b}`,
-    };
-  }
+  const windowed = windowSides(input, baseFilter);
+  if (windowed !== null) return windowed;
   if (input.preset === "errors") {
-    const pred = detectErrorPredicate(input.fields);
+    const pred = detectErrorPredicate(input.fields, input.streamType);
     if (pred !== null) {
       return {
         mode: "errors",
@@ -314,6 +394,7 @@ export interface CandidateOptions {
   timestampColumn: string;
   allFieldsName?: string;
   kindOverrides?: Record<string, FieldChartKind>;
+  streamType?: string;
 }
 
 export const selectCandidateFields = (
@@ -337,14 +418,23 @@ export const selectCandidateFields = (
     if (options.allFieldsName && name === options.allFieldsName) return true;
     if (name.startsWith("_")) return true;
     if (f.ftsKey === true) return true;
+    if (options.streamType === "traces" && TRACE_EXCLUDED_FIELDS.includes(name)) return true;
     if (filterBySamples) {
       const p = profiles.get(name);
       if (p && p.nonNull > 0) {
         if (p.avgLength > 100) return true;
-        if (p.distinct > 50 && p.distinct / p.nonNull > 0.9) return true;
+        // A histogram summarises any number of distinct values, so only values charts drop IDs.
+        const numeric = candidateKind(name, f.type, options.kindOverrides) === "numeric";
+        if (!numeric && p.distinct > 50 && p.distinct / p.nonNull > 0.9) return true;
       }
     }
     return false;
+  };
+
+  const unitOf = (name: string): { unit?: DrillDownUnit } => {
+    if (!isNumericType(byName.get(name)?.type)) return {};
+    const unit = fieldUnit(name, options.streamType ?? "logs");
+    return unit === null ? {} : { unit };
   };
 
   const toCandidate = (name: string): DrillDownCandidate => ({
@@ -352,6 +442,7 @@ export const selectCandidateFields = (
     kind: candidateKind(name, byName.get(name)?.type, options.kindOverrides),
     numericType: isNumericType(byName.get(name)?.type),
     integerType: isIntegerType(byName.get(name)?.type),
+    ...unitOf(name),
     pinned: pinnedSet.has(name),
   });
 
@@ -455,11 +546,10 @@ export const buildBinsSql = (
           width,
         )}) AS BIGINT), 0), ${last})`
       : "0";
-  return `SELECT ${bucket} AS b, count(*) AS c FROM ${quoteIdent(stream)}${whereClause(
-    sides.common,
-    sidePredicate(sides, side),
-    `${q} IS NOT NULL`,
-  )} GROUP BY b ORDER BY b`;
+  const where = whereClause(sides.common, sidePredicate(sides, side), `${q} IS NOT NULL`);
+  // A constant bucket under GROUP BY reads as a column position, which the planner rejects.
+  if (spec.count <= 1) return `SELECT 0 AS b, count(*) AS c FROM ${quoteIdent(stream)}${where}`;
+  return `SELECT ${bucket} AS b, count(*) AS c FROM ${quoteIdent(stream)}${where} GROUP BY b ORDER BY b`;
 };
 
 export interface TogetherPair {

@@ -113,7 +113,6 @@ export const DEFAULT_LOGS_CONFIG = {
     drillDownDimensions: null as string[] | null,
     drillDownSelection: null as DrillDownRange | null,
     drillDownPreset: null as DrillDownPreset | null,
-    drillDownHideBaselineOnly: false,
     buildModeQueryEditorDisabled: false, // true when in build mode and customQuery is false
     // One-shot hand-off of a saved view's builder chart to BuildQueryPage; not persisted.
     savedBuildConfig: null as any,

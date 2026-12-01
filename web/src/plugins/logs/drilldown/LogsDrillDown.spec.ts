@@ -13,13 +13,12 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { ref, type Ref } from "vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import { dropdownStubs } from "@/test/unit/helpers/dropdownStubs";
-import OProgressBar from "@/lib/data/ProgressBar/OProgressBar.vue";
 import { fieldChartStorageKey, resetFieldChartOverrides } from "@/utils/fieldChartKind";
 import LogsDrillDown from "./LogsDrillDown.vue";
 import type { DrillDownAnalysisState, DrillDownRange, DrillDownRow } from "./types";
@@ -33,16 +32,39 @@ const mocks = vi.hoisted(() => ({
   rescoreField: vi.fn(),
 }));
 
-// `__esModule` is load-bearing: the components reach this through defineAsyncComponent.
-vi.mock("@/components/dashboards/panels/ChartRenderer.vue", () => ({
-  __esModule: true,
+vi.mock("@/components/dashboards/PanelSchemaRenderer.vue", () => ({
   default: {
-    name: "ChartRenderer",
-    props: ["data", "label"],
-    emits: ["updated:dataZoom", "click"],
-    template: '<div class="chart-renderer-stub" />',
+    name: "PanelSchemaRenderer",
+    props: ["panelSchema", "injectedPromqlData", "selectedTimeObj", "variablesData"],
+    emits: ["chart-click", "updated:data-zoom"],
+    template: '<div class="panel-schema-renderer-stub" />',
   },
 }));
+
+interface PanelStub {
+  props: (key: string) => unknown;
+  vm: { $emit: (event: string, payload: unknown) => void };
+}
+
+type InjectedRows = { data: Record<string, unknown>[][] };
+
+const panels = (): PanelStub[] =>
+  wrapper!.findAllComponents({ name: "PanelSchemaRenderer" }) as unknown as PanelStub[];
+
+const panelById = (id: string): PanelStub | undefined =>
+  panels().find((panel) => (panel.props("panelSchema") as { id: string }).id === id);
+
+// The ⋮ menu's entry actions open once the menu reports it has closed.
+const openFirstEntry = async () => {
+  await wrapper!.findAll('[data-test="logs-drilldown-entry"]')[0].trigger("click");
+  wrapper!
+    .findAllComponents({ name: "ODropdown" })
+    .forEach((menu) => menu.vm.$emit("close-auto-focus", new Event("focus")));
+  await flushPromises();
+};
+
+const injectedRows = (panel: PanelStub | undefined) =>
+  (panel!.props("injectedPromqlData") as InjectedRows).data[0];
 
 vi.mock("./useDrilldownAnalysis", () => ({
   useDrilldownAnalysis: () => ({
@@ -123,7 +145,6 @@ const mountDrillDown = (
       pinned: [],
       selection,
       preset: null,
-      hideBaselineOnly: false,
       runKey: 0,
       ...extra,
     },
@@ -143,10 +164,6 @@ const mountDrillDown = (
 };
 
 describe("LogsDrillDown", () => {
-  beforeAll(async () => {
-    await import("@/components/dashboards/panels/ChartRenderer.vue");
-  });
-
   beforeEach(() => {
     mocks.state = ref(makeState());
     mocks.run.mockClear();
@@ -175,30 +192,58 @@ describe("LogsDrillDown", () => {
     });
   });
 
-  it("renders ranked cards whose value rows pair a baseline bar above a selection bar", async () => {
+  it("hands each card its value shares as an h-bar panel with baseline and selection series", async () => {
     mountDrillDown();
     await flushPromises();
 
     const cards = wrapper!.findAll('[data-test="logs-drilldown-card"]');
     expect(cards.map((card) => card.attributes("data-field"))).toEqual(["status", "service"]);
-    const firstValue = cards[0].findAll('[data-test="logs-drilldown-value"]')[0];
-    const bars = firstValue.findAllComponents(OProgressBar);
-    expect(bars.map((bar) => bar.attributes("data-test"))).toEqual([
-      "logs-drilldown-value-baseline",
-      "logs-drilldown-value-selection",
+    const panel = panelById("logs-drilldown-status");
+    const schema = panel!.props("panelSchema") as {
+      type: string;
+      queryType: string;
+      queries: { fields: { x: { alias: string }[]; y: { alias: string; label: string }[] } }[];
+      config: {
+        unit: string;
+        show_gridlines: boolean;
+        color: { colorBySeries: { value: string }[] };
+      };
+    };
+    expect(schema.type).toBe("h-bar");
+    expect(schema.queryType).toBe("sql");
+    expect(schema.config.unit).toBe("percent");
+    expect(schema.config.show_gridlines).toBe(true);
+    expect(schema.queries[0].fields.x.map((field) => field.alias)).toEqual(["x_axis_1"]);
+    expect(schema.queries[0].fields.y.map((field) => [field.alias, field.label])).toEqual([
+      ["y_axis_1", "Baseline"],
+      ["y_axis_2", "Selected"],
     ]);
-    expect(bars.map((bar) => bar.props("value"))).toEqual([0.03, 0.18]);
-    expect(firstValue.text()).toContain("18% · 3%");
+    expect(schema.config.color.colorBySeries.map((entry) => entry.value)).toEqual([
+      "Baseline",
+      "Selected",
+    ]);
+    expect(injectedRows(panel)).toEqual([
+      { x_axis_1: "500", y_axis_1: 3, y_axis_2: 18 },
+      { x_axis_1: "(no value)", y_axis_1: 0, y_axis_2: 2 },
+    ]);
   });
 
   it("opens a value's actions from a click on its row", async () => {
     mountDrillDown();
     await flushPromises();
 
-    await wrapper!
-      .find('[data-field="status"] [data-test="logs-drilldown-value"]')
-      .trigger("click", { clientX: 20, clientY: 30 });
+    panelById("logs-drilldown-status")!.vm.$emit("chart-click", {
+      dataIndex: 0,
+      event: { offsetX: 20, offsetY: 30 },
+    });
     await flushPromises();
+    const config = (
+      panelById("logs-drilldown-status")!.props("panelSchema") as {
+        config: { bar_width?: number; custom_chart_options?: { tooltip: { show: boolean } } };
+      }
+    ).config;
+    expect(config.bar_width).toBe(10);
+    expect(config.custom_chart_options?.tooltip.show).toBe(false);
     await wrapper!.find('[data-test="logs-drilldown-point-exclude"]').trigger("click");
 
     expect(wrapper!.emitted("action")?.[0]).toEqual([
@@ -206,34 +251,46 @@ describe("LogsDrillDown", () => {
     ]);
   });
 
-  it("emits an include action from a value menu", async () => {
+  it("opens a value's actions from the ⋮ menu and emits include", async () => {
     mountDrillDown();
+    await flushPromises();
 
-    await wrapper!.findAll('[data-test="logs-drilldown-include"]')[0].trigger("click");
+    await openFirstEntry();
+    await wrapper!.findAll('[data-test="logs-drilldown-point-include"]')[0].trigger("click");
 
     expect(wrapper!.emitted("action")?.[0]).toEqual([
       { type: "include", field: "status", raw: "500" },
     ]);
   });
 
-  it("draws every bucket in the user's zone without pinning the axis once the interval is known", async () => {
+  it("draws buckets in UTC rows, paints the brushed ones as the selection and reads the brush in the user's zone", async () => {
     mocks.state!.value.histogramInterval = STEP;
     store.state.timezone = "Asia/Kolkata";
-    mountDrillDown();
+    mountDrillDown({ start: RANGE_START + 2 * STEP, end: RANGE_START + 3 * STEP - 1 });
     await flushPromises();
-    const strip = wrapper!
-      .findAllComponents({ name: "ChartRenderer" })
-      .find((chart) => chart.props("label") === "Events over time");
-    const options = strip!.props("data").options as {
-      xAxis: Record<string, unknown>;
-      series: { data: { value: [number, number] }[] }[];
-    };
+    const strip = panelById("logs-drilldown-histogram");
+    const rows = injectedRows(strip);
     const shift = 5.5 * 3600 * 1000;
 
-    expect(options.xAxis.min).toBeUndefined();
-    expect(options.series[0].data[0].value).toEqual([RANGE_START / 1000 + shift, 1]);
+    const stripSchema = strip!.props("panelSchema") as {
+      type: string;
+      config: { unit: string; decimals: number };
+    };
+    expect(stripSchema.type).toBe("stacked");
+    expect(stripSchema.config).toMatchObject({
+      unit: "numbers",
+      decimals: 0,
+      show_gridlines: true,
+      custom_chart_options: { yAxis: { splitNumber: 2 } },
+    });
+    expect(rows[0]).toEqual({
+      x_axis_1: new Date(RANGE_START / 1000).toISOString().slice(0, 19),
+      breakdown_1: "Events",
+      y_axis_1: 1,
+    });
+    expect(rows[2]).toMatchObject({ breakdown_1: "Selected", y_axis_1: 3 });
 
-    strip!.vm.$emit("updated:dataZoom", {
+    strip!.vm.$emit("updated:data-zoom", {
       start: (RANGE_START + 2.2 * STEP) / 1000 + shift,
       end: (RANGE_START + 4.5 * STEP) / 1000 + shift,
     });
@@ -246,11 +303,8 @@ describe("LogsDrillDown", () => {
   it("emits the brushed window snapped to whole buckets", async () => {
     mountDrillDown();
     await flushPromises();
-    const strip = wrapper!
-      .findAllComponents({ name: "ChartRenderer" })
-      .find((chart) => chart.props("label") === "Events over time");
 
-    strip!.vm.$emit("updated:dataZoom", {
+    panelById("logs-drilldown-histogram")!.vm.$emit("updated:data-zoom", {
       start: (RANGE_START + 2.2 * STEP) / 1000,
       end: (RANGE_START + 4.5 * STEP) / 1000,
     });
@@ -281,25 +335,14 @@ describe("LogsDrillDown", () => {
     ];
     mountDrillDown();
     await flushPromises();
-    const bins = wrapper!
-      .findAllComponents({ name: "ChartRenderer" })
-      .find((chart) => chart.props("label") === "latency");
-    const series = bins!.props("data").options.series as Record<string, unknown>[];
-    expect(series.map((entry) => entry.barGap ?? entry.stack ?? null)).toEqual(
-      series.map(() => null),
-    );
-    expect(
-      series.map((entry) => (entry.data as { value: number }[]).map((point) => point.value)),
-    ).toEqual(
-      series.length === 2
-        ? [
-            [0.6, 0.4],
-            [0.2, 0.8],
-          ]
-        : [[0.2, 0.8]],
-    );
+    const bins = panelById("logs-drilldown-latency");
+    expect((bins!.props("panelSchema") as { type: string }).type).toBe("bar");
+    expect(injectedRows(bins)).toEqual([
+      { x_axis_1: "0", y_axis_1: 60, y_axis_2: 20 },
+      { x_axis_1: "10", y_axis_1: 40, y_axis_2: 80 },
+    ]);
 
-    bins!.vm.$emit("click", { dataIndex: 1 });
+    bins!.vm.$emit("chart-click", { dataIndex: 1 });
     await flushPromises();
     await wrapper!.find('[data-test="logs-drilldown-point-bin-show-logs"]').trigger("click");
 
@@ -422,6 +465,307 @@ describe("LogsDrillDown", () => {
     await flushPromises();
 
     expect(wrapper!.find('[data-test="logs-drilldown-card-chart-kind"]').exists()).toBe(false);
+  });
+
+  it("leaves cancelling to the page: no inline cancel, an analyzing flag and an exposed cancel", async () => {
+    mocks.state!.value.pendingFields = 3;
+    mountDrillDown();
+    await flushPromises();
+
+    expect(wrapper!.find('[data-test="logs-drilldown-cancel"]').exists()).toBe(false);
+    expect(wrapper!.emitted("update:analyzing")?.at(-1)).toEqual([true]);
+
+    (wrapper!.vm as unknown as { cancel: () => void }).cancel();
+    expect(mocks.cancel).toHaveBeenCalledTimes(1);
+
+    mocks.state!.value.pendingFields = 0;
+    await flushPromises();
+    expect(wrapper!.emitted("update:analyzing")?.at(-1)).toEqual([false]);
+  });
+
+  it("stays analyzing while the analysis reports fields being rescored", async () => {
+    mountDrillDown();
+    await flushPromises();
+    expect(wrapper!.emitted("update:analyzing")?.at(-1)).toEqual([false]);
+
+    mocks.state!.value.rescoringFields = ["status"];
+    await flushPromises();
+    expect(wrapper!.emitted("update:analyzing")?.at(-1)).toEqual([true]);
+
+    mocks.state!.value.rescoringFields = [];
+    await flushPromises();
+    expect(wrapper!.emitted("update:analyzing")?.at(-1)).toEqual([false]);
+  });
+
+  it("shows the cancelled state instead of an empty result after a cancel, and resumes on run", async () => {
+    mocks.state!.value.rows = [];
+    mocks.state!.value.histogram = [];
+    mocks.state!.value.pendingFields = 4;
+    mountDrillDown();
+    await flushPromises();
+
+    (wrapper!.vm as unknown as { cancel: () => void }).cancel();
+    mocks.state!.value.pendingFields = 0;
+    await flushPromises();
+
+    expect(wrapper!.find('[data-test="logs-drilldown-cancelled-state"]').exists()).toBe(true);
+    expect(wrapper!.find('[data-test="logs-drilldown-empty"]').exists()).toBe(false);
+    expect(wrapper!.find('[data-test="logs-drilldown-strip"]').exists()).toBe(false);
+
+    await wrapper!.find('[data-test="logs-drilldown-cancelled-state"] button').trigger("click");
+    await flushPromises();
+    expect(mocks.run).toHaveBeenCalledTimes(2);
+    expect(wrapper!.find('[data-test="logs-drilldown-cancelled-state"]').exists()).toBe(false);
+  });
+
+  it("keeps partial panels after a cancel under a cancelled notice", async () => {
+    mountDrillDown();
+    await flushPromises();
+
+    (wrapper!.vm as unknown as { cancel: () => void }).cancel();
+    await flushPromises();
+
+    expect(wrapper!.find('[data-test="logs-drilldown-cancelled-notice"]').exists()).toBe(true);
+    expect(wrapper!.findAll('[data-test="logs-drilldown-card"]')).toHaveLength(2);
+  });
+
+  it("shows a failing field's error in its own panel and retries only that field", async () => {
+    Object.assign(mocks.state!.value, {
+      fieldErrors: { status: { message: "Search SQL execute error" } },
+    });
+    mountDrillDown();
+    await flushPromises();
+
+    expect(wrapper!.find('[data-test="logs-drilldown-error"]').exists()).toBe(false);
+    const panel = wrapper!.find('[data-field="status"]');
+    expect(panel.find('[data-test="logs-drilldown-card-error"]').exists()).toBe(true);
+    expect(
+      wrapper!.find('[data-field="service"] [data-test="logs-drilldown-card-error"]').exists(),
+    ).toBe(false);
+    await panel.find('[data-test="logs-drilldown-card-retry"]').trigger("click");
+    expect(mocks.rescoreField).toHaveBeenCalledWith("status");
+  });
+
+  it("shows the query error state with a retry that skips the cache when the analysis fails", async () => {
+    mocks.state!.value.rows = [];
+    mocks.state!.value.error = "Search SQL execute error";
+    mountDrillDown();
+    await flushPromises();
+
+    const error = wrapper!.find('[data-test="logs-drilldown-error"]');
+    expect(error.exists()).toBe(true);
+    expect(wrapper!.find('[data-test="logs-drilldown-empty"]').exists()).toBe(false);
+    await error.find('[data-test="logs-drilldown-retry"]').trigger("click");
+    expect(mocks.run).toHaveBeenCalledTimes(2);
+    expect(mocks.run.mock.calls[1][0].runKey).not.toBe(mocks.run.mock.calls[0][0].runKey);
+  });
+
+  it("replaces the panels and Seen together with one notice when the baseline is empty", async () => {
+    mocks.state!.value.baselineTotal = 0;
+    mocks.state!.value.together = {
+      pairs: [{ field: "status", value: "500", raw: "500" }],
+      selectionShare: 1,
+      baselineShare: 0,
+    };
+    mountDrillDown();
+    await flushPromises();
+
+    expect(wrapper!.find('[data-test="logs-drilldown-selection-empty"]').text()).toContain(
+      "every row matches the selection",
+    );
+    expect(wrapper!.find('[data-test="logs-drilldown-card"]').exists()).toBe(false);
+    expect(wrapper!.find('[data-test="logs-drilldown-together"]').exists()).toBe(false);
+    expect(wrapper!.find('[data-test="logs-drilldown-strip"]').exists()).toBe(true);
+  });
+
+  it("shows no data instead of a loader when a numeric field's bins come back empty", async () => {
+    // Without an observer the card asks for bins at once, as it does once scrolled into view.
+    vi.stubGlobal("IntersectionObserver", undefined);
+    mocks.state!.value.rows = [
+      { ...categoricalRow("latency", 0.4), kind: "numeric", values: [], bins: [] },
+    ];
+    mountDrillDown();
+    await flushPromises();
+    vi.unstubAllGlobals();
+
+    expect(mocks.loadBins).toHaveBeenCalledWith("latency");
+    expect(wrapper!.find('[data-test="logs-drilldown-card-no-data"]').exists()).toBe(true);
+    expect(wrapper!.find('[data-test="logs-drilldown-card-placeholder"]').exists()).toBe(false);
+  });
+
+  it("names the loading panels of checked fields that are still being scored", async () => {
+    mocks.state!.value.pendingFields = 2;
+    mountDrillDown(null, { pinned: ["zone"] });
+    await flushPromises();
+
+    const shells = wrapper!.findAll('[data-test="logs-drilldown-card-skeleton"]');
+    expect(shells.map((shell) => shell.text())).toEqual(["zone"]);
+  });
+
+  it("keeps a checked field's row and the list scroll in place while it is scored", async () => {
+    mountDrillDown();
+    await flushPromises();
+    await wrapper!.setProps({
+      fields: [{ name: "status" }, { name: "service" }, { name: "alpha" }, { name: "zone" }],
+    });
+    mocks.state!.value.runId = 1;
+    await flushPromises();
+    const order = () =>
+      wrapper!
+        .findAll('[data-test^="logs-drilldown-dimension-checkbox-"]')
+        .map((item) =>
+          item.attributes("data-test")!.replace("logs-drilldown-dimension-checkbox-", ""),
+        );
+    const scroller = wrapper!.find('[data-test="logs-drilldown-dimensions-list"]').element
+      .parentElement as HTMLElement;
+    scroller.scrollTop = 120;
+    const before = order();
+
+    await wrapper!.find('[data-test="logs-drilldown-dimension-checkbox-zone"]').trigger("click");
+    mocks.state!.value.rows = [...mocks.state!.value.rows, categoricalRow("zone", 0.9)];
+    await flushPromises();
+
+    expect(mocks.scoreFields).toHaveBeenCalledWith(["zone"]);
+    expect(order()).toEqual(before);
+    expect(order().indexOf("zone")).toBe(before.indexOf("zone"));
+    expect(scroller.scrollTop).toBe(120);
+  });
+
+  it("makes the field list one tab stop and moves through it with the arrow keys", async () => {
+    mountDrillDown();
+    await flushPromises();
+    const boxes = () =>
+      wrapper!.findAll('[data-test="logs-drilldown-dimensions-list"] [role="checkbox"]');
+
+    expect(boxes().map((box) => (box.element as HTMLElement).tabIndex)).toEqual([0, -1]);
+    await wrapper!.find('[data-test="logs-drilldown-dimensions-list"]').trigger("keydown", {
+      key: "ArrowDown",
+    });
+    await flushPromises();
+
+    expect(boxes().map((box) => (box.element as HTMLElement).tabIndex)).toEqual([-1, 0]);
+    expect(document.activeElement).toBe(boxes()[1].element);
+  });
+
+  it("keeps the previous panels and histogram drawn while a new run starts", async () => {
+    mountDrillDown();
+    await flushPromises();
+
+    mocks.state!.value.rows = [];
+    mocks.state!.value.histogram = [];
+    mocks.state!.value.histogramLoading = true;
+    mocks.state!.value.pendingFields = 5;
+    await flushPromises();
+
+    expect(
+      wrapper!
+        .findAll('[data-test="logs-drilldown-card"]')
+        .map((card) => card.attributes("data-field")),
+    ).toEqual(["status", "service"]);
+    expect(wrapper!.find('[data-test="logs-drilldown-card-skeleton"]').exists()).toBe(false);
+    expect(injectedRows(panelById("logs-drilldown-histogram"))).toHaveLength(10);
+  });
+
+  it("labels a custom selection, offers the baseline choice and clears it with ×", async () => {
+    const customSelection = { sql: "duration > 1000", label: "Heatmap box" };
+    mountDrillDown(null, { customSelection, baselineMode: "rest" });
+    await flushPromises();
+
+    expect(mocks.run.mock.calls[0][0]).toMatchObject({ customSelection, baselineMode: "rest" });
+    expect(wrapper!.find('[data-test="logs-drilldown-selected-chip"]').text()).toContain(
+      "Heatmap box",
+    );
+    expect(wrapper!.find('[data-test="logs-drilldown-preset-custom"]').exists()).toBe(true);
+
+    await wrapper!.find('[data-test="logs-drilldown-baseline-mode-before"]').trigger("click");
+    expect(wrapper!.emitted("update:baselineMode")?.[0]).toEqual(["before"]);
+
+    await wrapper!.find('[data-test="logs-drilldown-strip-clear"]').trigger("click");
+    expect(wrapper!.emitted("update:customSelection")?.[0]).toEqual([null]);
+  });
+
+  it("hides the baseline choice without a brush or custom selection", async () => {
+    mountDrillDown();
+    await flushPromises();
+
+    expect(wrapper!.find('[data-test="logs-drilldown-baseline-mode-rest"]').exists()).toBe(false);
+  });
+
+  it("uses the page's label for the show-logs action", async () => {
+    mountDrillDown(null, { actionLabels: { showLogs: "Show spans" } });
+    await flushPromises();
+    await openFirstEntry();
+
+    expect(wrapper!.findAll('[data-test="logs-drilldown-point-value-show-logs"]')[0].text()).toBe(
+      "Show spans",
+    );
+  });
+
+  it("reads bin edges and medians of a duration field in time units", async () => {
+    mocks.state!.value.rows = [
+      {
+        ...categoricalRow("duration", 0.4),
+        kind: "numeric",
+        unit: "us",
+        values: [],
+        bins: [
+          { from: 0, to: 1500, selectionShare: 0.2, baselineShare: 0.6 },
+          { from: 1500, to: 3000, selectionShare: 0.8, baselineShare: 0.4 },
+        ],
+        selectionMedian: 12_000,
+        baselineMedian: 900,
+      },
+    ];
+    mountDrillDown();
+    await flushPromises();
+
+    expect(injectedRows(panelById("logs-drilldown-duration")).map((row) => row.x_axis_1)).toEqual([
+      "0us",
+      "1.50ms",
+    ]);
+    const median = wrapper!.find('[data-test="logs-drilldown-card-median"]').text();
+    expect(median).toContain("12.00ms");
+    expect(median).toContain("900.00us");
+  });
+
+  it("never promotes another field into view when one is unchecked", async () => {
+    mocks.state!.value.rows = Array.from({ length: 14 }, (_, i) =>
+      categoricalRow(`field_${i}`, 0.9 - i * 0.01),
+    );
+    mountDrillDown();
+    await flushPromises();
+    const shown = () => wrapper!.findAll('[data-test="logs-drilldown-card"]').length;
+    const count = () => wrapper!.find('[data-test="logs-drilldown-dimensions-count"]').text();
+    expect(shown()).toBe(12);
+
+    await wrapper!.find('[data-test="logs-drilldown-dimension-checkbox-field_0"]').trigger("click");
+    await flushPromises();
+
+    expect(shown()).toBe(11);
+    expect(count()).toContain("11 selected");
+  });
+
+  it("formats a bytes field as sizes", async () => {
+    mocks.state!.value.rows = [
+      {
+        ...categoricalRow("bytes_sent", 0.4),
+        kind: "numeric",
+        unit: "bytes",
+        values: [],
+        bins: [{ from: 2048, to: 4096, selectionShare: 1, baselineShare: 1 }],
+        selectionMedian: 3 * 1024 * 1024,
+        baselineMedian: 512,
+      },
+    ];
+    mountDrillDown();
+    await flushPromises();
+
+    expect(injectedRows(panelById("logs-drilldown-bytes_sent")).map((row) => row.x_axis_1)).toEqual(
+      ["2 KB"],
+    );
+    const median = wrapper!.find('[data-test="logs-drilldown-card-median"]').text();
+    expect(median).toContain("3 MB");
+    expect(median).toContain("512 B");
   });
 
   it("shows no pin controls and puts the sidebar-top slot above the field search", async () => {

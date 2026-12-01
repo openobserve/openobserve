@@ -453,7 +453,7 @@ describe("Use Logs Composable", () => {
       expect(wrapper.vm.searchObj.meta.drillDownDimensions).toEqual([]);
     });
 
-    it("restores the Drill down selection, preset and hide-baseline-only, dropping malformed values", async () => {
+    it("restores the Drill down selection and preset, dropping malformed values and the retired drilldown_hbo", async () => {
       const { restoreUrlQueryParams } = wrapper.vm;
       wrapper.vm.router.currentRoute.value.query = {
         stream: "stream1",
@@ -465,7 +465,7 @@ describe("Use Logs Composable", () => {
       await restoreUrlQueryParams();
       expect(wrapper.vm.searchObj.meta.drillDownSelection).toEqual({ start: 1000, end: 2000 });
       expect(wrapper.vm.searchObj.meta.drillDownPreset).toBe("slow");
-      expect(wrapper.vm.searchObj.meta.drillDownHideBaselineOnly).toBe(true);
+      expect(wrapper.vm.searchObj.meta).not.toHaveProperty("drillDownHideBaselineOnly");
 
       wrapper.vm.router.currentRoute.value.query = {
         stream: "stream1",
@@ -484,7 +484,6 @@ describe("Use Logs Composable", () => {
       await restoreUrlQueryParams();
       expect(wrapper.vm.searchObj.meta.drillDownSelection).toBeNull();
       expect(wrapper.vm.searchObj.meta.drillDownPreset).toBeNull();
-      expect(wrapper.vm.searchObj.meta.drillDownHideBaselineOnly).toBe(false);
     });
 
     it("restores a Drill down dimension whose name holds a comma", async () => {

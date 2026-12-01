@@ -659,7 +659,6 @@ export const logsUtils = () => {
       }
       if (searchObj.meta.drillDownPreset)
         query["drilldown_preset"] = searchObj.meta.drillDownPreset;
-      if (searchObj.meta.drillDownHideBaselineOnly === true) query["drilldown_hbo"] = "true";
     }
 
     // Preserve visualization data in URL

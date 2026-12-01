@@ -590,7 +590,7 @@
 
   /* Drill down comparison series — one step lighter to hold contrast on dark surfaces */
   --color-drilldown-baseline: var(--color-blue-500);
-  --color-drilldown-selection: var(--color-cyan-400);
+  --color-drilldown-selection: var(--color-teal-300);
 
   /* Banner (OBanner) */
   --color-banner-default-bg: var(--color-grey-800);

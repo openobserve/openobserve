@@ -90,7 +90,7 @@ test.describe("Drill down kept fields and empty states (#16952)", () => {
   );
 
   test(
-    "Drill down with no results keeps the stream picker in its titled header row",
+    "Drill down with no results keeps the stream picker and a disabled Compare in its header row",
     {
       tag: ["@bug-16952", "@P2", "@regression", "@logsRegression"],
     },
@@ -110,9 +110,9 @@ test.describe("Drill down kept fields and empty states (#16952)", () => {
         "the row holds the stream picker",
       ).toBeVisible();
       await expect(
-        row,
-        "the stream picker sits in a titled Drill down header, not alone in its own bar",
-      ).toContainText("Drill down");
+        row.locator('[data-test="logs-drill-down-stream-row-compare"]'),
+        "Compare holds its place, disabled, so the row does not jump",
+      ).toBeDisabled();
     },
   );
 

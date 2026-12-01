@@ -407,7 +407,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <div>
             <div ref="runControlRef" class="flex items-center">
               <OButton
-                v-if="config.isEnterprise == 'true' && isLoading"
+                v-if="(config.isEnterprise == 'true' && isLoading) || drillDownAnalyzing"
                 variant="ghost"
                 aria-busy="true"
                 data-test="traces-search-bar-cancel-btn"
@@ -1012,6 +1012,7 @@ export default defineComponent({
     "assistant-set-cleared",
     "sql-stream-change",
     "open-spans-sql",
+    "cancel-drill-down",
   ],
   props: {
     fieldValues: {
@@ -1022,6 +1023,11 @@ export default defineComponent({
     // so have added as prop
     // Run query btn was not getting disabled while loading
     isLoading: {
+      type: Boolean,
+      default: false,
+    },
+    /** Drill down's own queries are in flight, so Run offers Cancel for them. */
+    drillDownAnalyzing: {
       type: Boolean,
       default: false,
     },
@@ -1048,7 +1054,9 @@ export default defineComponent({
       }
     },
     cancelQueryData() {
-      this.$emit("cancel-query");
+      // Drill down's queries run outside the page search, so the page cancels them.
+      if (this.drillDownAnalyzing) this.$emit("cancel-drill-down");
+      if (this.isLoading) this.$emit("cancel-query");
     },
   },
   setup(props, { emit }) {
@@ -1997,7 +2005,7 @@ export default defineComponent({
     // Run and Cancel swap elements, so focus follows the swap instead of dropping to the page.
     const runControlRef = ref<HTMLElement | null>(null);
     watch(
-      () => props.isLoading,
+      () => props.isLoading || props.drillDownAnalyzing,
       async () => {
         const control = runControlRef.value;
         if (!control || !control.contains(document.activeElement)) return;

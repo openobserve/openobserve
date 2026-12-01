@@ -174,8 +174,8 @@ test.describe("Traces Charts testcases", () => {
     await searchAndShowCharts();
 
     expect(await pm.tracesPage.isInsightsButtonVisible(), 'Insights button must be visible').toBeTruthy();
-    // Without a box or brush there is nothing to compare, so the page asks for a selection.
-    expect(await pm.tracesPage.openComparison()).toBe(pm.tracesPage.comparisonNoSelection);
+    // Without a box or brush the page shows the spans' fields with nothing compared yet.
+    expect(await pm.tracesPage.openComparison()).toBe(pm.tracesPage.comparisonPage);
 
     await pm.tracesPage.closeComparison();
   });

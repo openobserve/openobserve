@@ -21,7 +21,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :data-field="row.field"
     :data-kind="row.kind"
     tabindex="-1"
-    class="border-border-default bg-surface-base rounded-default flex h-64 min-w-0 flex-col overflow-hidden border outline-none"
+    class="border-border-default bg-surface-base rounded-default flex h-90 min-w-0 flex-col overflow-hidden border outline-none"
   >
     <PanelBar class="w-full min-w-0 gap-1">
       <OTruncatedText class="min-w-0">{{ title }}</OTruncatedText>
@@ -30,8 +30,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         tabindex="0"
         data-test="logs-drilldown-card-info"
       >
-        <OIcon name="info-outline" size="xs" />
         <span class="sr-only">{{ infoLines.join(". ") }}</span>
+        <!-- OTooltip attaches to its previous sibling, so the icon (not the hidden text) is the hover target. -->
+        <OIcon name="info-outline" size="xs" />
         <OTooltip>
           <template #content>
             <div v-for="line in infoLines" :key="line">{{ line }}</div>
@@ -44,50 +45,37 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         side="bottom"
         align="end"
         content-class="max-h-80 overflow-y-auto"
+        @close-auto-focus="onMenuClosed"
       >
         <template #trigger>
           <OButton
+            ref="menuTriggerRef"
             variant="ghost"
             size="icon"
             class="shrink-0"
             data-test="logs-drilldown-card-menu"
             data-drilldown-focus
+            :disabled="!menuReady"
             :aria-label="t('drillDown.fieldActions', { field: title })"
           >
             <OIcon name="more-vert" size="sm" />
+            <OTooltip :content="t('drillDown.fieldActions', { field: title })" side="bottom" />
           </OButton>
         </template>
-        <ODropdownSub
-          v-for="entry in menuEntries"
+        <!-- Flat entries: each opens the same compact action menu a bar click opens, anchored under ⋮. -->
+        <ODropdownItem
+          v-for="(entry, index) in menuEntries"
           :key="entry.key"
           data-test="logs-drilldown-entry"
           :text-value="entry.label"
+          @select="openFromMenu(entry.key, index)"
         >
-          <template #trigger>
-            <span class="flex w-full min-w-0 items-center gap-3 text-xs">
-              <OTruncatedText class="max-w-56 min-w-0">{{ entry.label }}</OTruncatedText>
-              <span class="text-text-secondary ms-auto shrink-0 tabular-nums">{{
-                entry.share
-              }}</span>
-            </span>
-          </template>
+          <span class="flex w-full min-w-0 items-center gap-3 text-xs">
+            <OTruncatedText class="max-w-56 min-w-0">{{ entry.label }}</OTruncatedText>
+            <span class="text-text-secondary ms-auto shrink-0 tabular-nums">{{ entry.share }}</span>
+          </span>
           <template #icon-right><OIcon size="xs" name="chevron-right" /></template>
-          <ODropdownItem
-            v-for="action in entry.actions"
-            :key="action.id"
-            :data-test="`logs-drilldown-${action.id}`"
-            :icon-left="action.icon"
-            @select="action.run()"
-          >
-            <template v-if="action.id === 'include'" #icon-left
-              ><EqualIcon class="size-2.5"
-            /></template>
-            <template v-else-if="action.id === 'exclude'" #icon-left
-              ><NotEqualIcon class="size-2.5"
-            /></template>
-            {{ action.label }}
-          </ODropdownItem>
-        </ODropdownSub>
+        </ODropdownItem>
         <template v-if="canToggleKind">
           <ODropdownSeparator v-if="menuEntries.length > 0" />
           <ODropdownItem
@@ -110,6 +98,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @click="emit('dismiss', row.field)"
       >
         <OIcon name="close" size="sm" />
+        <OTooltip :content="t('common.remove')" side="bottom" />
       </OButton>
     </PanelBar>
 
@@ -118,30 +107,55 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="relative flex min-h-0 min-w-0 flex-1 flex-col p-3"
       data-test="logs-drilldown-card-chart"
     >
-      <template v-if="row.kind === 'numeric'">
-        <OSkeleton
-          v-if="row.bins.length === 0 && (row.binsLoading || !binsRequested)"
-          type="rect"
-          class="h-full w-full"
-          data-test="logs-drilldown-card-bins-skeleton"
-        />
-        <div
-          v-else-if="row.bins.length === 0"
-          class="text-text-muted flex h-full items-center justify-center text-xs"
-        >
-          {{ raw("—") }}
-        </div>
-        <template v-else>
-          <!-- ChartRenderer escape hatch: a bar click opens that bin's actions at the pointer, a click PanelSchemaRenderer does not forward -->
-          <div class="min-h-0 flex-1 cursor-pointer">
-            <ChartRenderer :data="chartData" :label="title" @click="onChartClick" />
-          </div>
-          <div
-            class="text-text-muted text-2xs flex justify-between tabular-nums"
-            data-test="logs-drilldown-card-range"
+      <LoadingProgress :loading="busy" :loading-progress-percentage="0" />
+      <QueryErrorState
+        v-if="error"
+        size="block"
+        class="min-h-0 overflow-y-auto"
+        :error-code="error.code ?? 0"
+        :error-msg="errorMessage(error)"
+        :error-detail="error.detail"
+        data-test="logs-drilldown-card-error"
+      >
+        <template #actions>
+          <OButton
+            variant="outline"
+            size="sm"
+            icon-left="refresh"
+            data-test="logs-drilldown-card-retry"
+            @click="emit('retry', row.field)"
           >
-            <span>{{ rangeLabels.min }}</span>
-            <span>{{ rangeLabels.max }}</span>
+            {{ t("common.retry") }}
+          </OButton>
+        </template>
+      </QueryErrorState>
+      <template v-else-if="row.kind === 'numeric'">
+        <PanelChartPlaceholder
+          v-if="row.bins.length === 0 && (row.binsLoading || !binsRequested)"
+          data-test="logs-drilldown-card-placeholder"
+        />
+        <OEmptyState
+          v-else-if="row.bins.length === 0"
+          size="inline"
+          icon="bar-chart"
+          :title="t('panel.noData')"
+          :backdrop="false"
+          class="h-full"
+          data-test="logs-drilldown-card-no-data"
+        />
+        <template v-else>
+          <div class="min-h-0 flex-1 cursor-pointer" data-test="logs-drilldown-card-plot">
+            <PanelSchemaRenderer
+              :panel-schema="panelSchema"
+              :selected-time-obj="NO_TIME"
+              :variables-data="NO_VARIABLES"
+              :injected-promql-data="injectedData"
+              :allow-drilldown="false"
+              :allow-point-explore="false"
+              :allow-annotations-add="false"
+              :allow-annotations-a-p-i="false"
+              @chart-click="onChartClick"
+            />
           </div>
           <div
             data-test="logs-drilldown-card-median"
@@ -150,62 +164,48 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <template v-if="comparing">
               <span class="flex items-center gap-1">
                 <span class="bg-drilldown-selection size-2 shrink-0 rounded-full" />
-                {{ t("drillDown.selectedMedian", { value: formatNumber(row.selectionMedian) }) }}
+                {{
+                  t("drillDown.selectedMedian", {
+                    value: formatValue(row.selectionMedian, row.unit),
+                  })
+                }}
               </span>
               <span class="flex items-center gap-1">
                 <span class="bg-drilldown-baseline size-2 shrink-0 rounded-full" />
-                {{ t("drillDown.baselineMedian", { value: formatNumber(row.baselineMedian) }) }}
+                {{
+                  t("drillDown.baselineMedian", {
+                    value: formatValue(row.baselineMedian, row.unit),
+                  })
+                }}
               </span>
             </template>
             <span v-else>{{
-              t("drillDown.median", { value: formatNumber(row.selectionMedian) })
+              t("drillDown.median", { value: formatValue(row.selectionMedian, row.unit) })
             }}</span>
           </div>
         </template>
       </template>
-      <div
+      <OEmptyState
         v-else-if="visibleValues.length === 0"
-        class="text-text-muted flex h-full items-center justify-center text-xs"
-      >
-        {{ raw("—") }}
-      </div>
-      <div v-else class="-mx-1 flex min-h-0 flex-1 flex-col overflow-y-auto" role="list">
-        <div
-          v-for="(bar, index) in valueBars"
-          :key="bar.key"
-          role="listitem"
-          tabindex="0"
-          data-test="logs-drilldown-value"
-          class="hover:bg-interactive-hover-bg rounded-default focus-visible:ring-focus-ring-accent flex cursor-pointer items-center gap-2 px-1 py-0.5 outline-none focus-visible:ring-2"
-          :class="{ 'bg-interactive-hover-bg': index === selectedIndex }"
-          @click="onValueClick(index, $event)"
-          @keydown.enter.prevent="onValueClick(index, $event)"
-          @keydown.space.prevent="onValueClick(index, $event)"
-        >
-          <OTruncatedText class="text-text-body w-2/5 min-w-0 shrink-0 text-xs">{{
-            bar.label
-          }}</OTruncatedText>
-          <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-            <OProgressBar
-              size="xs"
-              :value="bar.baseline"
-              :color="barColors.baseline"
-              :class="{ 'opacity-40': bar.baselineBound }"
-              data-test="logs-drilldown-value-baseline"
-            />
-            <OProgressBar
-              v-if="comparing"
-              size="xs"
-              :value="bar.selection"
-              :color="barColors.selection"
-              :class="{ 'opacity-40': bar.selectionBound }"
-              data-test="logs-drilldown-value-selection"
-            />
-          </div>
-          <span class="text-text-secondary text-2xs w-22 shrink-0 text-end tabular-nums">{{
-            bar.share
-          }}</span>
-        </div>
+        size="inline"
+        icon="bar-chart"
+        :title="t('panel.noData')"
+        :backdrop="false"
+        class="h-full"
+        data-test="logs-drilldown-card-no-data"
+      />
+      <div v-else class="min-h-0 flex-1 cursor-pointer" data-test="logs-drilldown-card-plot">
+        <PanelSchemaRenderer
+          :panel-schema="panelSchema"
+          :selected-time-obj="NO_TIME"
+          :variables-data="NO_VARIABLES"
+          :injected-promql-data="injectedData"
+          :allow-drilldown="false"
+          :allow-point-explore="false"
+          :allow-annotations-add="false"
+          :allow-annotations-a-p-i="false"
+          @chart-click="onChartClick"
+        />
       </div>
 
       <!-- The point position is a runtime value, so it reaches the anchor as custom properties. -->
@@ -250,47 +250,48 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import {
-  computed,
-  defineAsyncComponent,
-  nextTick,
-  onBeforeUnmount,
-  onMounted,
-  ref,
-  watch,
-} from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
-import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
-import OProgressBar from "@/lib/data/ProgressBar/OProgressBar.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import LoadingProgress from "@/components/common/LoadingProgress.vue";
+import PanelChartPlaceholder from "@/components/dashboards/PanelChartPlaceholder.vue";
+import QueryErrorState from "@/components/common/QueryErrorState.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
-import ODropdownSub from "@/lib/overlay/Dropdown/ODropdownSub.vue";
 import PanelBar from "@/components/common/PanelBar.vue";
+import PanelSchemaRenderer from "@/components/dashboards/PanelSchemaRenderer.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import EqualIcon from "@/components/icons/EqualIcon.vue";
 import NotEqualIcon from "@/components/icons/NotEqualIcon.vue";
 import useTheme from "@/composables/useTheme";
-import { chartAxisLine, chartColor } from "@/utils/chartTheme";
+import { chartColor } from "@/utils/chartTheme";
 import { copyToClipboard } from "@/utils/clipboard";
-import { escapeHtml } from "@/utils/html";
 import type { FieldChartKind } from "@/utils/fieldChartKind";
-import type { DrillDownAction, DrillDownBin, DrillDownRow, DrillDownValue } from "./types";
-import { formatNumber, formatPercent, pairLabel, shareLabel } from "./drilldownFormat";
+import type {
+  DrillDownAction,
+  DrillDownBin,
+  DrillDownErrorInfo,
+  DrillDownRow,
+  DrillDownValue,
+} from "./types";
+import { errorMessage, formatValue, formatPercent, pairLabel, shareLabel } from "./drilldownFormat";
 import { PATTERNS_FIELD } from "./drilldownScoring";
-
-const ChartRenderer = defineAsyncComponent(
-  () => import("@/components/dashboards/panels/ChartRenderer.vue"),
-);
+import { sidesInjectedData, sidesPanelSchema, type SideRow } from "./drilldownPanelSchema";
 
 const props = defineProps<{
   row: DrillDownRow;
   comparing: boolean;
-  hideBaselineOnly: boolean;
+  /** Being scored again, e.g. after a chart-kind toggle. */
+  rescoring?: boolean;
+  /** Overrides the "Show logs" action label (Traces shows spans). */
+  showLogsLabel?: I18nText;
+  /** This field's own query failed; other panels are unaffected. */
+  error?: DrillDownErrorInfo | null;
 }>();
 
 const emit = defineEmits<{
@@ -298,6 +299,7 @@ const emit = defineEmits<{
   "set-kind": [field: string, kind: FieldChartKind];
   "load-bins": [field: string];
   dismiss: [field: string];
+  retry: [field: string];
 }>();
 
 const { t } = useI18nTyped();
@@ -326,7 +328,17 @@ const pointMenuOpen = ref(false);
 const pointIndex = ref<number | null>(null);
 const pointX = ref(0);
 const pointY = ref(0);
-const selectedIndex = ref<number | null>(null);
+
+const menuTriggerRef = ref<{ $el?: HTMLElement } | null>(null);
+
+// Until a numeric field's bins land the menu would hold only the chart toggle, so it waits.
+const menuReady = computed(
+  () =>
+    !busy.value &&
+    !(props.row.kind === "numeric" && props.row.bins.length === 0 && !binsRequested.value),
+);
+
+const busy = computed(() => props.row.binsLoading || props.rescoring === true);
 
 const isPatterns = computed(() => props.row.field === PATTERNS_FIELD);
 
@@ -334,15 +346,7 @@ const title = computed<I18nText>(() =>
   isPatterns.value ? t("drillDown.patterns") : raw(props.row.field),
 );
 
-const visibleValues = computed(() =>
-  props.comparing && props.hideBaselineOnly
-    ? props.row.values.filter((value) =>
-        value.selectionShare === null
-          ? value.selectionBelow !== undefined
-          : value.selectionShare > 0,
-      )
-    : props.row.values,
-);
+const visibleValues = computed(() => props.row.values);
 
 const valueText = (value: DrillDownValue): I18nText => {
   if (value.raw === null) return t("drillDown.noValue");
@@ -357,10 +361,19 @@ const valueShare = (value: DrillDownValue): I18nText => {
 };
 
 const binText = (bin: DrillDownBin): I18nText => {
-  if (bin.openStart) return t("drillDown.lessThan", { value: formatNumber(bin.to) });
-  if (bin.openEnd) return t("drillDown.atLeast", { value: formatNumber(bin.from) });
-  return t("drillDown.binRange", { from: formatNumber(bin.from), to: formatNumber(bin.to) });
+  if (bin.openStart) return t("drillDown.lessThan", { value: formatValue(bin.to, props.row.unit) });
+  if (bin.openEnd) return t("drillDown.atLeast", { value: formatValue(bin.from, props.row.unit) });
+  return t("drillDown.binRange", {
+    from: formatValue(bin.from, props.row.unit),
+    to: formatValue(bin.to, props.row.unit),
+  });
 };
+
+// Each bar is labelled by its lower edge, short enough for the axis to show about five ticks.
+const binTick = (bin: DrillDownBin): I18nText =>
+  bin.openStart
+    ? t("drillDown.lessThan", { value: formatValue(bin.to, props.row.unit) })
+    : raw(formatValue(bin.from, props.row.unit));
 
 const binShare = (bin: DrillDownBin): I18nText => {
   const selection = shareLabel(t, bin.selectionShare);
@@ -418,7 +431,7 @@ const valueActions = (value: DrillDownValue): EntryAction[] => {
     },
     {
       id: "value-show-logs",
-      label: t("drillDown.showLogs"),
+      label: props.showLogsLabel ?? t("drillDown.showLogs"),
       icon: "list",
       run: () => act({ type: "showLogs", field, raw: value.raw }),
     },
@@ -434,7 +447,7 @@ const binActions = (bin: DrillDownBin): EntryAction[] => {
     : [
         {
           id: "bin-less-than",
-          label: t("drillDown.lessThan", { value: formatNumber(bin.to) }),
+          label: t("drillDown.lessThan", { value: formatValue(bin.to, props.row.unit) }),
           run: () => act({ type: "lessThan", field, value: bin.to }),
         },
       ];
@@ -443,7 +456,7 @@ const binActions = (bin: DrillDownBin): EntryAction[] => {
     : [
         {
           id: "bin-greater-than",
-          label: t("drillDown.greaterThan", { value: formatNumber(bin.from) }),
+          label: t("drillDown.greaterThan", { value: formatValue(bin.from, props.row.unit) }),
           run: () => act({ type: "greaterThan", field, value: bin.from }),
         },
       ];
@@ -452,7 +465,7 @@ const binActions = (bin: DrillDownBin): EntryAction[] => {
     ...greaterThan,
     {
       id: "bin-show-logs",
-      label: t("drillDown.showLogs"),
+      label: props.showLogsLabel ?? t("drillDown.showLogs"),
       icon: "list",
       run: () =>
         act({
@@ -503,13 +516,7 @@ const pointStyle = computed(() => ({
   "--point-y": `${pointY.value / 16}rem`,
 }));
 
-interface ChartClickParams {
-  dataIndex?: number;
-  event?: { offsetX?: number; offsetY?: number };
-}
-
 const openPoint = async (index: number, x: number, y: number) => {
-  selectedIndex.value = index;
   pointIndex.value = index;
   pointX.value = x;
   pointY.value = y;
@@ -518,31 +525,44 @@ const openPoint = async (index: number, x: number, y: number) => {
   pointMenuOpen.value = true;
 };
 
-// The chart sits inside the body's padding, so its offsets are shifted by that inset.
-const BODY_INSET = 12;
+interface ChartClickParams {
+  dataIndex?: number;
+  event?: { offsetX?: number; offsetY?: number; event?: { clientX?: number; clientY?: number } };
+}
 
-const onChartClick = (params: ChartClickParams) => {
-  if (typeof params?.dataIndex !== "number" || !entries.value[params.dataIndex]) return;
-  void openPoint(
-    params.dataIndex,
-    (params.event?.offsetX ?? 0) + BODY_INSET,
-    (params.event?.offsetY ?? 0) + BODY_INSET,
-  );
+// getBoundingClientRect reports pixels; the action menu is min-w-48.
+const MENU_WIDTH = 192;
+
+// The ⋮ menu closes on select; its entry's actions open once it has gone, or its focus return would close them.
+const pendingEntry = ref<number | null>(null);
+
+const openFromMenu = (key: string, menuIndex: number) => {
+  const index = entries.value.findIndex((entry) => entry.key === key);
+  pendingEntry.value = index >= 0 ? index : menuIndex;
 };
 
-// A keyboard press has no pointer, so the menu opens under the row instead.
-const onValueClick = (index: number, event: MouseEvent | KeyboardEvent) => {
-  const body = bodyRef.value;
-  const target = event.currentTarget;
-  if (!body || !(target instanceof HTMLElement)) return;
-  const box = body.getBoundingClientRect();
-  const row = target.getBoundingClientRect();
-  const pointer = event instanceof MouseEvent && event.detail > 0;
-  void openPoint(
-    index,
-    pointer ? event.clientX - box.left : row.left - box.left,
-    pointer ? event.clientY - box.top : row.bottom - box.top,
-  );
+const onMenuClosed = (event: Event) => {
+  const index = pendingEntry.value;
+  if (index === null) return;
+  event.preventDefault();
+  pendingEntry.value = null;
+  const body = bodyRef.value?.getBoundingClientRect();
+  const trigger = menuTriggerRef.value?.$el?.getBoundingClientRect();
+  const x = body && trigger ? trigger.right - body.left - MENU_WIDTH : 0;
+  void openPoint(index, Math.max(0, x), 0);
+};
+
+// Anchors the menu at the pointer, measured against the card body that holds the anchor.
+const onChartClick = (params: ChartClickParams | undefined) => {
+  const index = params?.dataIndex;
+  if (typeof index !== "number" || !entries.value[index]) return;
+  const box = bodyRef.value?.getBoundingClientRect();
+  const native = params?.event?.event;
+  if (box && typeof native?.clientX === "number" && typeof native.clientY === "number") {
+    void openPoint(index, native.clientX - box.left, native.clientY - box.top);
+    return;
+  }
+  void openPoint(index, params?.event?.offsetX ?? 0, params?.event?.offsetY ?? 0);
 };
 
 // A text field has no numbers to bin, so it only ever shows values.
@@ -553,109 +573,55 @@ const canToggleKind = computed(
 const toggleKind = () =>
   emit("set-kind", props.row.field, props.row.kind === "numeric" ? "categorical" : "numeric");
 
-interface ValueBar {
-  key: string;
-  label: I18nText;
-  share: I18nText;
-  baseline: number;
-  selection: number;
-  /** The share is only an upper bound, so the bar reads fainter. */
-  baselineBound: boolean;
-  selectionBound: boolean;
-}
+// Thick enough to click; the card is tall enough that eight value pairs (MAX_VALUES_PER_ROW) still leave a gap.
+const HBAR_WIDTH = 10;
 
-// Without a comparison the one bar shows the selection share in the baseline colour.
-const valueBars = computed<ValueBar[]>(() =>
-  visibleValues.value.map((value) => {
-    const selection = value.selectionShare ?? value.selectionBelow ?? 0;
-    const selectionBound = value.selectionShare === null;
-    return {
-      key: value.raw ?? "\u0000null",
-      label: valueText(value),
-      share: valueShare(value),
-      baseline: props.comparing ? (value.baselineShare ?? value.baselineBelow ?? 0) : selection,
-      selection,
-      baselineBound: props.comparing ? value.baselineShare === null : selectionBound,
-      selectionBound,
-    };
-  }),
+const NO_TIME = { start_time: null, end_time: null };
+const NO_VARIABLES = {};
+
+// Shares only, so no query window applies; the converter still wants one.
+const NO_RANGE = { start: 0, end: 0 };
+
+// The converter keys bars by their label, so a repeated edge label falls back to the full range.
+const numericRows = (bins: DrillDownBin[]): SideRow[] => {
+  const seen = new Set<string>();
+  return bins.map((bin) => {
+    const tick = binTick(bin);
+    const label = seen.has(tick) ? binText(bin) : tick;
+    seen.add(label);
+    return { label, baseline: bin.baselineShare, selection: bin.selectionShare };
+  });
+};
+
+const sideRows = computed<SideRow[]>(() =>
+  props.row.kind === "numeric"
+    ? numericRows(props.row.bins)
+    : visibleValues.value.map((value) => ({
+        label: valueText(value),
+        baseline: value.baselineShare ?? value.baselineBelow ?? 0,
+        selection: value.selectionShare ?? value.selectionBelow ?? 0,
+      })),
 );
 
-const barColors = computed(() => {
+const panelSchema = computed(() => {
   void isDark.value; // The resolved token values are cached, so a theme flip must re-read them.
-  return {
-    baseline: chartColor("--color-drilldown-baseline"),
-    selection: chartColor("--color-drilldown-selection"),
-  };
-});
-
-const rangeLabels = computed(() => {
-  const bins = props.row.bins;
-  return {
-    min: formatNumber(bins[0]?.from),
-    max: formatNumber(bins[bins.length - 1]?.to),
-  };
-});
-
-const tooltipBase = () => ({
-  // The hover tooltip would sit on top of the open point menu.
-  show: !pointMenuOpen.value,
-  trigger: "axis",
-  // An overflow-hidden card ancestor clips a tooltip rendered inside the chart.
-  appendToBody: true,
-  className: "o2-echarts-tooltip",
-  axisPointer: { type: "shadow" },
-  backgroundColor: chartColor("--color-tooltip-bg"),
-  borderWidth: 0,
-  textStyle: { color: chartColor("--color-tooltip-text"), fontSize: 12 },
-});
-
-const shareMax = (bins: DrillDownBin[]): number =>
-  Math.max(0, ...bins.map((bin) => Math.max(bin.selectionShare, bin.baselineShare)));
-
-const chartData = computed(() => {
-  void isDark.value; // The resolved token values are cached, so a theme flip must re-read them.
-  const baselineColor = chartColor("--color-drilldown-baseline");
-  const selectedColor = chartColor("--color-drilldown-selection");
-  const marked = { borderColor: chartColor("--color-border-strong"), borderWidth: 1.5 };
-  const bins = props.row.bins;
-  const series = (key: "baselineShare" | "selectionShare", color: string) => ({
-    type: "bar",
-    name: key === "baselineShare" ? t("drillDown.baseline") : t("drillDown.selection"),
-    itemStyle: { color },
-    data: bins.map((bin, index) => ({
-      value: bin[key],
-      ...(index === selectedIndex.value ? { itemStyle: marked } : {}),
-    })),
-  });
-  return {
-    options: {
-      animation: false,
-      backgroundColor: "transparent",
-      // ECharts canvas sizes are pixel numbers with no CSS cascade, and no chart size tokens exist.
-      grid: { left: 0, right: 0, top: 4, bottom: 0, containLabel: false },
-      legend: { show: false },
-      tooltip: {
-        ...tooltipBase(),
-        formatter: (params: { dataIndex?: number }[]) => {
-          const bin = bins[params?.[0]?.dataIndex ?? -1];
-          return bin ? [escapeHtml(binText(bin)), escapeHtml(binShare(bin))].join("<br/>") : "";
-        },
-      },
-      xAxis: {
-        type: "category",
-        data: bins.map((bin) => formatNumber(bin.from)),
-        axisTick: { show: false },
-        axisLine: { lineStyle: { color: chartAxisLine() } },
-        axisLabel: { show: false },
-      },
-      yAxis: { type: "value", show: false, max: shareMax(bins) },
-      series: props.comparing
-        ? [series("baselineShare", baselineColor), series("selectionShare", selectedColor)]
-        : [series("selectionShare", baselineColor)],
+  return sidesPanelSchema({
+    id: `logs-drilldown-${props.row.field}`,
+    type: props.row.kind === "numeric" ? "bar" : "h-bar",
+    comparing: props.comparing,
+    showLegend: props.comparing && props.row.kind !== "numeric",
+    barWidth: props.row.kind === "numeric" ? undefined : HBAR_WIDTH,
+    hideTooltip: pointMenuOpen.value,
+    sides: {
+      baseline: t("drillDown.baseline"),
+      selection: t("drillDown.selection"),
+      baselineColor: chartColor("--color-drilldown-baseline"),
+      selectionColor: chartColor("--color-drilldown-selection"),
     },
-  };
+  });
 });
+
+const injectedData = computed(() => sidesInjectedData(sideRows.value, NO_RANGE));
 
 let observer: IntersectionObserver | null = null;
 const binsRequested = ref(false);
@@ -694,8 +660,7 @@ onBeforeUnmount(stopObserving);
 // A re-run hands over a fresh row whose bins must load again.
 watch(
   () => props.row,
-  (next, prev) => {
-    if (next.bins !== prev.bins || next.values !== prev.values) selectedIndex.value = null;
+  () => {
     binsRequested.value = false;
     observe();
   },

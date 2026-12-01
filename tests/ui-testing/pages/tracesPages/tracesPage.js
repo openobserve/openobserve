@@ -30,9 +30,6 @@ export function decodedSqlOf(request) {
   };
 }
 
-// The comparison sends its own counts and LIMIT 4000 samples; nothing else does.
-export const isComparison = (q) => /^SELECT count\(\*\) AS n\b/.test(q.sql) || /LIMIT 4000$/.test(q.sql);
-export const isCount = (q) => /^SELECT count\(\*\) AS n\b/.test(q.sql);
 // The table search: spans mode posts a base64 `SELECT *` SQL.
 export const isTableSearch = (q) => /^SELECT \* FROM/.test(q.sql);
 
@@ -179,17 +176,26 @@ export class TracesPage {
     // Auto Run (live mode) toggle in the Run Query dropdown — source: web/src/plugins/traces/SearchBar.vue
     this.liveModeToggleItem = '[data-test="traces-search-bar-live-mode-toggle-btn"]';
 
-    // ===== DRILL DOWN COMPARISON (web/src/plugins/traces/metrics/TracesComparison.vue) =====
-    this.comparisonPage = '[data-test="traces-comparison"]';
-    this.comparisonNoSelection = '[data-test="traces-comparison-no-selection"]';
-    this.comparisonError = '[data-test="traces-comparison-error"]';
-    this.comparisonEmptySelection = '[data-test="traces-comparison-empty-selection"]';
-    this.comparisonEmptyBaseline = '[data-test="traces-comparison-empty-baseline"]';
-    this.comparisonSummary = '[data-test="traces-comparison-summary"]';
-    this.comparisonSampleNote = '[data-test="traces-comparison-sample-note"]';
-    this.comparisonBaselineBefore = '[data-test="traces-comparison-baseline-toggle-before"]';
-    this.comparisonBaselineOutside = '[data-test="traces-comparison-baseline-toggle-outside"]';
-    this.comparisonFieldCards = '[data-test^="traces-comparison-field-"]';
+    // ===== DRILL DOWN (web/src/plugins/traces/metrics/TracesDrillDown.vue wraps the shared LogsDrillDown) =====
+    this.drillDownRoot = '[data-test="traces-drill-down"]';
+    this.comparisonPage = '[data-test="traces-drill-down"] [data-test="logs-drilldown-rows"]';
+    this.comparisonError =
+      '[data-test="traces-drill-down"] [data-test="logs-drilldown-error"], [data-test="traces-drill-down-schema-error"]';
+    // One notice covers both an empty selection and an empty baseline.
+    this.comparisonSideEmpty = '[data-test="traces-drill-down"] [data-test="logs-drilldown-selection-empty"]';
+    this.comparisonNoFields = '[data-test="traces-drill-down"] [data-test="logs-drilldown-empty"]';
+    this.drillDownSelectedChip = '[data-test="traces-drill-down"] [data-test="logs-drilldown-selected-chip"]';
+    this.drillDownBaselineChip = '[data-test="traces-drill-down"] [data-test="logs-drilldown-baseline-chip"]';
+    this.drillDownPresetButton = '[data-test="traces-drill-down"] [data-test="logs-drilldown-preset"]';
+    this.drillDownPresetOption = (preset) => `[data-test="logs-drilldown-preset-${preset}"]`;
+    this.drillDownBaselineOption = (mode) => `[data-test="logs-drilldown-baseline-mode-${mode}"]`;
+    this.drillDownStreamSelectTrigger = '[data-test="traces-drill-down"] [data-test="logs-drilldown-stream-select-trigger"]';
+    this.comparisonFieldCards = '[data-test="traces-drill-down"] [data-test="logs-drilldown-card"]';
+    this.drillDownCardFor = (field) => `[data-test="traces-drill-down"] [data-test="logs-drilldown-card"][data-field="${field}"]`;
+    this.drillDownCardMenu = '[data-test="logs-drilldown-card-menu"]';
+    this.drillDownValueEntry = '[data-test="logs-drilldown-entry"]';
+    this.drillDownInclude = '[data-test="logs-drilldown-include"]';
+    this.drillDownShowSpans = '[data-test="logs-drilldown-value-show-logs"]';
     this.drillDownPage = '[data-test="traces-drill-down-page"]';
     this.drillDownBackButton = '[data-test="traces-drill-down-back-btn"]';
 
@@ -2169,18 +2175,12 @@ export class TracesPage {
     return await this.waitForComparisonState();
   }
 
-  // Returns the data-test of the terminal state reached, loaded or empty, so callers branch instead of timing out.
+  // Returns the selector of the terminal state reached, loaded or empty, so callers branch instead of timing out.
   async waitForComparisonState() {
-    const states = [
-      this.comparisonPage,
-      this.comparisonNoSelection,
-      this.comparisonError,
-      this.comparisonEmptySelection,
-      this.comparisonEmptyBaseline,
-    ];
+    const states = [this.comparisonPage, this.comparisonError, this.comparisonSideEmpty, this.comparisonNoFields];
     await this.page.locator(states.join(', ')).first().waitFor({ state: 'visible', timeout: 120000 });
     for (const state of states) {
-      if (await this.page.locator(state).isVisible().catch(() => false)) return state;
+      if (await this.page.locator(state).first().isVisible().catch(() => false)) return state;
     }
     return '';
   }
@@ -2191,19 +2191,30 @@ export class TracesPage {
     await this.page.locator(this.drillDownPage).waitFor({ state: 'hidden', timeout: 15000 });
   }
 
-  /** @returns {Promise<{ name: string, score: number }[]>} the comparison cards in render order */
+  /** @returns {Promise<{ name: string }[]>} the field panels in render order, most different first */
   async getComparisonCards() {
     return await this.page.locator(this.comparisonFieldCards).evaluateAll((cards) =>
-      cards.map((c) => ({
-        name: (c.getAttribute('data-test') || '').replace('traces-comparison-field-', ''),
-        score: Number(c.getAttribute('data-score')),
-      })),
+      cards.map((c) => ({ name: c.getAttribute('data-field') || '' })),
     );
   }
 
-  /** Click "Filter to this value" on the first value of a comparison card. */
+  /** Include the first value listed in a field panel's menu. */
   async includeFirstComparisonValue(field) {
-    await this.page.locator(`[data-test="traces-comparison-include-${field}-0"]`).click();
+    await this.page.locator(this.drillDownCardFor(field)).locator(this.drillDownCardMenu).click();
+    await this.page.locator(this.drillDownValueEntry).first().hover();
+    await this.page.locator(this.drillDownInclude).first().click();
+  }
+
+  /** Pick a compare option (errors, slow, recent, filter) from the compare menu. */
+  async pickDrillDownPreset(preset) {
+    await this.page.locator(this.drillDownPresetButton).click();
+    await this.page.locator(this.drillDownPresetOption(preset)).click();
+  }
+
+  /** Pick the baseline: "rest" of the range or the window "before" the selection. */
+  async pickDrillDownBaseline(mode) {
+    await this.page.locator(this.drillDownPresetButton).click();
+    await this.page.locator(this.drillDownBaselineOption(mode)).click();
   }
 
   // --- Error Only Toggle (SearchResult.vue — error-count badge) ---

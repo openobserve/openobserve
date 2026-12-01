@@ -37,16 +37,33 @@ export interface DrillDownStreamField {
 
 /** Which predicates split the rows into the two compared sides. */
 export interface DrillDownSides {
-  mode: "brush" | "errors" | "filter" | "slow" | "recent" | "none";
+  mode: "brush" | "custom" | "errors" | "filter" | "slow" | "recent" | "none";
   /** ANDed into both sides; empty when there is none. */
   common: string;
   /** Rows in the selection; empty in "none" mode. */
   selection: string;
   /** Rows in the baseline; empty in "none" mode. */
   baseline: string;
+  /** The baseline window lies outside the page range, so it holds no rows by construction. */
+  baselineOutOfRange?: boolean;
 }
 
+/** A selection predicate beyond time, e.g. a duration band from a heatmap box. */
+export interface DrillDownCustomSelection {
+  sql: string;
+  label: string;
+}
+
+/** "rest": everything else in the range; "before": the same-length window just before the selection. */
+export type DrillDownBaselineMode = "rest" | "before";
+
 export type DrillDownFieldKind = "categorical" | "numeric";
+
+/** Time unit a duration-like numeric field is stored in. */
+export type DrillDownDurationUnit = "ns" | "us" | "ms" | "s";
+
+/** Unit a numeric field is stored in: a duration unit or bytes. */
+export type DrillDownUnit = DrillDownDurationUnit | "bytes";
 
 /** One value of a categorical field, as shares of each side's rows (0..1). */
 export interface DrillDownValue {
@@ -93,6 +110,8 @@ export interface DrillDownRow {
   pinned: boolean;
   /** Schema type is numeric, so the row can be shown as a histogram. */
   numericCapable?: boolean;
+  /** Stored unit, so medians and bin edges can read as durations or sizes. */
+  unit?: DrillDownUnit;
 }
 
 /** Field/value pairs that mostly occur together in the selection. */
@@ -120,13 +139,26 @@ export interface DrillDownAnalysisInput {
   fields: DrillDownStreamField[];
   samples: Record<string, unknown>[];
   pinned: string[];
+  /** Both ends inclusive (the strip snaps to bucket end − 1 µs); the baseline is its exact complement. */
   selection: DrillDownRange | null;
   preset: DrillDownPreset | null;
   timestampColumn: string;
   /** Page run counter; a new value bypasses the analysis cache. */
   runKey?: number;
+  /** Wins over presets; ANDed with `selection` when both are set. */
+  customSelection?: DrillDownCustomSelection | null;
+  /** Applies to brush and custom selections; presets keep their own baseline. */
+  baselineMode?: DrillDownBaselineMode;
   /** Per-field chart choice; fields without one use defaultFieldChartKind. */
   kindOverrides?: Record<string, FieldChartKind>;
+}
+
+/** A failed search as the server reported it. */
+export interface DrillDownErrorInfo {
+  message: string;
+  detail?: string;
+  code?: number;
+  traceId?: string;
 }
 
 export interface DrillDownAnalysisState {
@@ -157,6 +189,15 @@ export interface DrillDownAnalysisState {
   rule?: { selection: string; baseline: string };
   /** What each available preset would select, for the compare menu. */
   presetRules?: Partial<Record<DrillDownPreset, string>>;
+  /** The whole analysis failed (histogram, threshold, or every field batch). */
+  errorDetail?: DrillDownErrorInfo | null;
+  /** Fields whose own queries failed, by field name. */
+  fieldErrors?: Record<string, DrillDownErrorInfo>;
+  /** A compared side holds no rows, so per-side queries for it are skipped. */
+  selectionEmpty?: boolean;
+  baselineEmpty?: boolean;
+  /** Fields scoreFields or rescoreField are querying right now. */
+  rescoringFields?: string[];
   /** Bumps each time a run finishes scoring, including cache restores. */
   runId?: number;
   error: string | null;

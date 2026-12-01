@@ -32,6 +32,9 @@ import {
   detectSlowField,
   needsSlowThreshold,
   quoteIdent,
+  beforeWindow,
+  durationUnit,
+  fieldUnit,
   quoteLiteral,
   recentSplit,
   selectCandidateFields,
@@ -469,6 +472,20 @@ describe("bins", () => {
     );
   });
 
+  it("never groups by a constant bucket for a single-valued field", () => {
+    const sql = buildBinsSql(
+      "app",
+      "bytes",
+      { lo: 0, hi: 0, count: 1, log: false },
+      brushSides,
+      "selection",
+    );
+    expect(sql).toBe(
+      'SELECT 0 AS b, count(*) AS c FROM "app" ' +
+        `WHERE (level = 'x') AND ("_timestamp" >= 1 AND "_timestamp" <= 2) AND ("bytes" IS NOT NULL)`,
+    );
+  });
+
   it("bins on log10(f + 1) in log mode", () => {
     const sql = buildBinsSql(
       "app",
@@ -524,5 +541,164 @@ describe("slow preset", () => {
 
   it("is none until the threshold is known", () => {
     expect(buildSides(input({ preset: "slow", fields })).mode).toBe("none");
+  });
+});
+
+describe("custom selections and the before baseline", () => {
+  const box = { sql: '"duration" >= 1000 AND "duration" < 5000', label: "1 ms – 5 ms" };
+
+  it("custom: compares the box against everything else and wins over a preset", () => {
+    const sides = buildSides(
+      input({ customSelection: box, preset: "errors", fields: [{ name: "level", type: "Utf8" }] }),
+    );
+    expect(sides).toEqual({
+      mode: "custom",
+      common: "",
+      selection: box.sql,
+      baseline: `(${box.sql}) IS NOT TRUE`,
+    });
+  });
+
+  it("custom with a brush ANDs the box with the window", () => {
+    const sides = buildSides(
+      input({ customSelection: box, selection: { start: 4000, end: 5000 } }),
+    );
+    expect(sides.mode).toBe("custom");
+    expect(sides.selection).toBe(
+      `(${box.sql}) AND ("_timestamp" >= 4000 AND "_timestamp" <= 5000)`,
+    );
+  });
+
+  it("before: a same-length window just before the brush, clipped to the range", () => {
+    const sides = buildSides(
+      input({ selection: { start: 4000, end: 5000 }, baselineMode: "before" }),
+    );
+    expect(sides.baseline).toBe('("_timestamp" >= 3000 AND "_timestamp" < 4000)');
+    expect(beforeWindow({ start: 1500, end: 5000 }, { start: 1000, end: 9000 })).toEqual({
+      start: 1000,
+      end: 1500,
+    });
+  });
+
+  it("before: keeps the box in the earlier window", () => {
+    const sides = buildSides(
+      input({
+        customSelection: box,
+        selection: { start: 4000, end: 5000 },
+        baselineMode: "before",
+      }),
+    );
+    expect(sides.baseline).toBe(`(${box.sql}) AND ("_timestamp" >= 3000 AND "_timestamp" < 4000)`);
+  });
+
+  it("before: a window ahead of the range is empty by construction", () => {
+    const sides = buildSides(input({ customSelection: box, baselineMode: "before" }));
+    expect(sides).toMatchObject({ baseline: "false", baselineOutOfRange: true });
+    expect(beforeWindow({ start: 1000, end: 2000 }, { start: 1000, end: 9000 })).toBeNull();
+  });
+});
+
+describe("traces streams", () => {
+  it("detects span errors and only HTTP-named codes", () => {
+    expect(
+      detectErrorRule(
+        [
+          { name: "status_code", type: "Int64" },
+          { name: "span_status", type: "Utf8" },
+        ],
+        "traces",
+      ),
+    ).toEqual({ sql: `"span_status" = 'ERROR'`, text: "span_status = ERROR" });
+    expect(detectErrorRule([{ name: "status_code", type: "Int64" }], "traces")).toBeNull();
+    expect(detectErrorRule([{ name: "http_status_code", type: "Int64" }], "traces")?.sql).toBe(
+      '"http_status_code" >= 500',
+    );
+    expect(detectErrorRule([{ name: "status_code", type: "Int64" }])?.sql).toBe(
+      '"status_code" >= 500',
+    );
+  });
+
+  it("knows the unit of duration-like fields", () => {
+    expect(durationUnit("duration", "traces")).toBe("us");
+    expect(durationUnit("duration", "logs")).toBeNull();
+    expect(durationUnit("latency_ms", "logs")).toBe("ms");
+    expect(durationUnit("busy_ns", "traces")).toBe("ns");
+    expect(durationUnit("upstream_service_time", "logs")).toBeNull();
+  });
+
+  it("compares duration and status_code, skipping the span time columns", () => {
+    const samples = Array.from({ length: 60 }, (_, i) => ({
+      duration: 1000 + i,
+      status_code: i % 3,
+      span_id: `s${i}`,
+    }));
+    const out = selectCandidateFields(
+      [
+        { name: "duration", type: "Int64" },
+        { name: "status_code", type: "Int64" },
+        { name: "span_id", type: "Utf8" },
+        { name: "start_time", type: "UInt64" },
+      ],
+      samples,
+      [],
+      { timestampColumn: "_timestamp", streamType: "traces" },
+    );
+    expect(out.map((c) => [c.name, c.kind])).toEqual([
+      ["duration", "numeric"],
+      ["status_code", "categorical"],
+    ]);
+  });
+});
+
+describe("duration units on candidates", () => {
+  it("marks numeric duration-like fields with their stored unit", () => {
+    const fields = [
+      { name: "duration", type: "Int64" },
+      { name: "busy_ns", type: "Int64" },
+      { name: "latency_ms", type: "Float64" },
+      { name: "idle_ns", type: "Utf8" },
+      { name: "bytes", type: "Int64" },
+    ];
+    const units = (streamType: string) =>
+      Object.fromEntries(
+        selectCandidateFields(fields, [], [], { timestampColumn: "_timestamp", streamType }).map(
+          (c) => [c.name, c.unit ?? null],
+        ),
+      );
+    expect(units("traces")).toEqual({
+      duration: "us",
+      busy_ns: "ns",
+      latency_ms: "ms",
+      idle_ns: null,
+      bytes: "bytes",
+    });
+    expect(units("logs").duration).toBeNull();
+  });
+
+  it("splits a brush into an inclusive window and its exact complement", () => {
+    const sides = buildSides(input({ selection: { start: 10, end: 19 } }));
+    expect(sides.selection).toBe('"_timestamp" >= 10 AND "_timestamp" <= 19');
+    expect(sides.baseline).toBe('"_timestamp" < 10 OR "_timestamp" > 19');
+  });
+});
+
+describe("fieldUnit", () => {
+  it("reads size-like names as bytes on any stream and keeps duration units first", () => {
+    for (const name of [
+      "bytes",
+      "bytes_sent",
+      "body_bytes_received",
+      "request_bytes",
+      "response_size",
+      "content_length",
+      "body_length",
+      "PayloadSize",
+    ]) {
+      expect(fieldUnit(name, "logs"), name).toBe("bytes");
+    }
+    expect(fieldUnit("duration", "traces")).toBe("us");
+    expect(fieldUnit("latency_ms", "logs")).toBe("ms");
+    expect(fieldUnit("retries", "logs")).toBeNull();
+    expect(fieldUnit("lengthy", "logs")).toBeNull();
   });
 });

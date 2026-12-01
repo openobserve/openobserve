@@ -15,7 +15,13 @@
 
 import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import { timestampToTimezoneDate } from "@/utils/timezone";
-import type { DrillDownRange } from "./types";
+import { formatBytes, formatTimeWithSuffix } from "@/utils/formatters";
+import type {
+  DrillDownDurationUnit,
+  DrillDownErrorInfo,
+  DrillDownRange,
+  DrillDownUnit,
+} from "./types";
 
 const TINY_SHARE = 0.001;
 
@@ -71,3 +77,28 @@ export const formatChipWindow = (range: DrillDownRange, timezone: string): strin
 
 export const formatTime = (us: number, timezone: string, withDate: boolean): string =>
   timestampToTimezoneDate(us / 1000, timezone, withDate ? "MMM dd HH:mm" : "HH:mm:ss");
+
+/** QueryErrorState reads a trace id out of the message, in the backend's "TraceID: …" form. */
+export const errorMessage = (
+  info: DrillDownErrorInfo | null | undefined,
+  fallback = "",
+): string => {
+  const message = info?.message || fallback;
+  return info?.traceId ? `${message} TraceID: ${info.traceId}` : message;
+};
+
+const MICROS_PER: Record<DrillDownDurationUnit, number> = {
+  ns: 0.001,
+  us: 1,
+  ms: 1000,
+  s: 1_000_000,
+};
+
+/** Durations read like the Traces spans table ("2.27ms"), sizes as B/KB/MB; anything else stays a compact number. */
+export const formatValue = (value: number | null | undefined, unit?: DrillDownUnit): string => {
+  if (!unit || value === null || value === undefined || !Number.isFinite(value)) {
+    return formatNumber(value);
+  }
+  if (unit === "bytes") return formatBytes(value);
+  return formatTimeWithSuffix(value * MICROS_PER[unit]);
+};

@@ -109,13 +109,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :notice="addToDashboardNotice"
     />
 
-    <Teleport v-if="showComparison" defer to="#traces-drill-down-page">
-      <TracesComparison
-        :selection="comparisonSelection"
-        :streamName="streamName"
-        :preset-context="presetContext"
-        @close="showComparison = false"
-        @apply-filter="onComparisonApply"
+    <Teleport v-if="drillDownContext" defer to="#traces-drill-down-page">
+      <TracesDrillDown
+        ref="drillDownRef"
+        :stream-name="chartsStreamName || streamName"
+        :streams="drillDownStreams"
+        :range="drillDownContext.range"
+        :base-filter="drillDownContext.baseFilter"
+        :run-key="drillDownRunKey"
+        :samples="drillDownSamples"
+        :state="drillDownState"
+        @update:state="onDrillDownState"
+        @update:analyzing="emit('drill-down-analyzing', $event)"
+        @summary="drillDownSides = $event"
+        @action="onDrillDownAction"
+        @stream-change="emit('request:stream-change', $event)"
+        @close="closeDrillDown"
       />
     </Teleport>
   </div>
@@ -133,6 +142,7 @@ import {
   watch,
 } from "vue";
 import { useStore } from "vuex";
+import { useRouter, type LocationQueryRaw } from "vue-router";
 import { useI18nTyped, raw } from "@/types/i18n";
 import useNotifications from "@/composables/useNotifications";
 import { convertDashboardSchemaVersion } from "@/utils/dashboard/convertDashboardSchemaVersion";
@@ -146,7 +156,23 @@ import TracesLatencyHeatmap, {
 } from "./TracesLatencyHeatmap.vue";
 import TracesRedPlaceholder from "./TracesRedPlaceholder.vue";
 import TracesRedPanelPlaceholder from "./TracesRedPanelPlaceholder.vue";
-import type { ComparisonSelection, PresetContext } from "./traceComparison";
+import {
+  actionTerms,
+  composeTerms,
+  decodeTracesDrillDown,
+  emptyTracesDrillDownState,
+  encodeTracesDrillDown,
+  selectedSlice,
+  TRACES_DRILLDOWN_URL_KEYS,
+  type TracesDrillDownState,
+} from "./tracesDrillDownState";
+import type {
+  DrillDownAction,
+  DrillDownRange,
+  DrillDownSides,
+  DrillDownStreamField,
+} from "@/plugins/logs/drilldown/types";
+import type { PickerStream } from "@/composables/useStreamPickerOptions";
 import {
   buildLatencyHeatmapSql,
   chartInterval,
@@ -195,7 +221,7 @@ const RenderDashboardCharts = defineAsyncComponent({
   delay: 0,
 });
 
-const TracesComparison = defineAsyncComponent(() => import("./TracesComparison.vue"));
+const TracesDrillDown = defineAsyncComponent(() => import("./TracesDrillDown.vue"));
 
 const AddToDashboard = defineAsyncComponent(() => import("@/plugins/metrics/AddToDashboard.vue"));
 
@@ -223,12 +249,17 @@ const emit = defineEmits<{
   (e: "editor-filter-set", text: string): void;
   (e: "editor-filter-run", text: string): void;
   (e: "send-to-ai-chat", payload: AiChatHandoff): void;
+  (e: "drill-down-analyzing", value: boolean): void;
+  (e: "show-spans", text: string): void;
+  (e: "group-by", field: string): void;
+  (e: "request:stream-change", stream: string): void;
 }>();
 
 const LATENCY_HEATMAP_PANEL_ID = "traces_latency_heatmap";
 
 const { showErrorNotification } = useNotifications();
 const store = useStore();
+const router = useRouter();
 const { searchObj, tracesParser } = useTraces();
 const { t } = useI18nTyped();
 
@@ -276,17 +307,6 @@ const heatmapRequest = ref<LatencyHeatmapRequest | null>(null);
 const heatmapSelection = shallowRef<LatencyHeatmapSelection | null>(null);
 const heatmapSource = ref<string | undefined>();
 
-const showComparison = ref(false);
-// The comparison is a snapshot of the search that opened it, so a new search closes it.
-watch(
-  () => searchObj.loading,
-  (loading, wasLoading) => {
-    if (loading && !wasLoading) showComparison.value = false;
-  },
-);
-const comparisonSelection = shallowRef<ComparisonSelection | null>(null);
-const presetContext = shallowRef<PresetContext | null>(null);
-let comparisonEntry: MetricsRangeFilter | null = null;
 // The range the charts were last loaded for, which a selection's baseline describes.
 let chartsRange: TimeRange | null = null;
 // The editor text the charts ran with; with auto-run off the editor may hold an unrun edit.
@@ -298,8 +318,6 @@ let chartsStream = "";
 let chartsMode: "spans" | "traces" = "traces";
 // The bucket the charts were drawn with, which an exported panel keeps.
 let chartsInterval: { sql: string; seconds: number } | null = null;
-// The range the open comparison measured, which its Filter/Exclude restores.
-let comparisonRange: TimeRange | null = null;
 // Store the original time range before selection for baseline comparison
 const originalTimeRangeBeforeSelection = ref<TimeRange | null>(null);
 
@@ -360,6 +378,7 @@ const loadDashboard = async () => {
     chartsInterval = interval;
     heatmapSelection.value = null;
 
+    refreshDrillDown();
     if (searchObj.meta.sqlMode && isSpansMode) {
       showSpanSet(deriveSpanSet(chartsFilter, tracesParser.value, { isTracesStream }), interval);
       return;
@@ -705,23 +724,13 @@ const onHeatmapDrillDown = () => {
   if (!box) return;
   // A box applied before the charts reload is still drawn on them, so it is checked against the editor.
   if (isAppliedBox(currentEntry("Duration"), box)) {
-    openComparison();
+    openDrillDown();
     return;
   }
-  const range = chartsRange ?? effectiveTimeRange.value;
-  comparisonEntry = null;
-  comparisonRange = { ...range };
-  comparisonSelection.value = {
-    kind: "duration",
-    windowStartUs: box.timeStartUs,
-    windowEndUs: box.timeEndUs,
-    rangeStartUs: range.startTime,
-    rangeEndUs: range.endTime,
-    durationLoUs: box.durationLoUs || null,
-    durationHiUs: box.durationHiUs,
-    filter: withScope(decodeFilter(chartsFilter), chartsScope),
-  };
-  showComparison.value = true;
+  showDrillDown(drillDownContextFor(null), {
+    selection: { start: box.timeStartUs, end: box.timeEndUs },
+    duration: { lo: box.durationLoUs || null, hi: box.durationHiUs },
+  });
 };
 
 const onHeatmapClear = () => {
@@ -850,69 +859,216 @@ const applySelection = async (
   emit("editor-filter-set", composeFilter(baselineFilter, selectionTerm(entry)));
 };
 
-const COMPARISON_KINDS: Record<string, ComparisonSelection["kind"]> = {
-  Duration: "duration",
-  Errors: "errors",
-  Rate: "rate",
-};
+interface DrillDownContext {
+  range: DrillDownRange;
+  /** The editor text the analysed search ran with; actions add their terms to it. */
+  filterText: string;
+  /** The same search as the WHERE body the analysis runs within. */
+  baseFilter: string;
+  /** The page is zoomed into a chart selection, which an action undoes. */
+  zoomed: boolean;
+}
+
+const drillDownContext = shallowRef<DrillDownContext | null>(null);
+const drillDownState = shallowRef<TracesDrillDownState>(emptyTracesDrillDownState());
+const drillDownRunKey = ref(0);
+const drillDownSides = shallowRef<DrillDownSides | null>(null);
+const drillDownSamples = shallowRef<Record<string, unknown>[]>([]);
+const drillDownRef = ref<{ cancel: () => void } | null>(null);
+// The stream the open Drill down analyses; picked fields and windows belong to it.
+let drillDownStream = "";
+
+const drillDownStreams = computed<PickerStream[]>(() =>
+  (searchObj.data.stream.streamLists ?? []).map((option: { value: string }) => ({
+    name: option.value,
+    is_internal: false,
+  })),
+);
+
+// Trace rows are summaries, so only the Spans view has rows that rank span fields.
+const spanSamples = (): Record<string, unknown>[] =>
+  searchObj.meta.searchMode === "spans" ? (searchObj.data.queryResults?.hits ?? []) : [];
+
+// A finished search brings the rows its re-analysis ranks fields by.
+watch(
+  () => searchObj.loading,
+  (loading) => {
+    if (!loading && drillDownContext.value) drillDownSamples.value = spanSamples();
+  },
+);
 
 // An applied box still waiting for Run counts as current, and so does one the charts ran before a staged edit.
-const openComparison = () => {
+const currentSelectionEntry = (): MetricsRangeFilter | null => {
   const entry = [...rangeFilters.value.values()][0];
-  const shown = chartsRange ?? effectiveTimeRange.value;
-  presetContext.value = {
-    rangeStartUs: shown.startTime,
-    rangeEndUs: shown.endTime,
-    filter: withScope(decodeFilter(chartsFilter), chartsScope),
-  };
-  const range = originalTimeRangeBeforeSelection.value ?? effectiveTimeRange.value;
-  const current =
-    entry &&
-    [searchObj.data.editorValue ?? "", chartsFilter].some((editorText) =>
-      isRangeSelectionCurrent(entry, {
-        startTime: searchObj.data.datetime.startTime,
-        endTime: searchObj.data.datetime.endTime,
-        stream: searchObj.data.stream.selectedStream.value,
-        searchMode: searchObj.meta.searchMode,
-        editorText,
-      }),
-    );
-  comparisonEntry = current ? entry : null;
-  comparisonRange = { ...(current ? range : shown) };
-  comparisonSelection.value =
-    current && COMPARISON_KINDS[entry.panelTitle]
-      ? {
-          kind: COMPARISON_KINDS[entry.panelTitle],
-          windowStartUs: entry.appliedStart,
-          windowEndUs: entry.appliedEnd,
-          rangeStartUs: range.startTime,
-          rangeEndUs: range.endTime,
-          durationLoUs: entry.start,
-          durationHiUs: entry.end,
-          filter: withScope(decodeFilter(entry.baselineFilter), chartsScope),
-        }
-      : null;
-  showComparison.value = true;
+  if (!entry) return null;
+  const current = [searchObj.data.editorValue ?? "", chartsFilter].some((editorText) =>
+    isRangeSelectionCurrent(entry, {
+      startTime: searchObj.data.datetime.startTime,
+      endTime: searchObj.data.datetime.endTime,
+      stream: searchObj.data.stream.selectedStream.value,
+      searchMode: searchObj.meta.searchMode,
+      editorText,
+    }),
+  );
+  return current ? entry : null;
 };
 
-const onComparisonApply = async (term: string) => {
-  const entry = comparisonEntry;
-  // Without a stored selection Drill down compared the editor's own filter, so the term joins it.
-  const base = entry?.baselineFilter ?? searchObj.data.editorValue ?? "";
-  const range =
-    comparisonRange ?? originalTimeRangeBeforeSelection.value ?? effectiveTimeRange.value;
-  // R holds instants, not chart wall-clock values, so it converts like a heatmap box.
-  emit("time-range-selected", {
-    start: instantToPickerMs(Math.floor(range.startTime / 1_000_000) * 1000, store.state.timezone),
-    end: instantToPickerMs(Math.ceil(range.endTime / 1_000_000) * 1000, store.state.timezone),
-  });
+// A chart selection zoomed the page into its window, so Drill down measures it against the range it came from.
+const drillDownContextFor = (entry: MetricsRangeFilter | null): DrillDownContext => {
+  const shown = chartsRange ?? effectiveTimeRange.value;
+  const range = entry ? (originalTimeRangeBeforeSelection.value ?? shown) : shown;
+  const filterText = entry ? (entry.baselineFilter ?? "") : chartsFilter;
+  return {
+    range: { start: range.startTime, end: range.endTime },
+    filterText,
+    baseFilter: withScope(decodeFilter(filterText), chartsScope),
+    zoomed: entry !== null,
+  };
+};
+
+// Without a chart selection the terms join the editor as shown, so a staged edit is kept.
+const actionBase = (context: DrillDownContext): string =>
+  context.zoomed ? context.filterText : (searchObj.data.editorValue ?? "");
+
+const entrySelection = (
+  entry: MetricsRangeFilter,
+): Pick<TracesDrillDownState, "selection" | "duration"> =>
+  entry.panelTitle === "Duration"
+    ? {
+        selection: {
+          start: entry.timeStart ?? entry.appliedStart,
+          end: entry.timeEnd ?? entry.appliedEnd,
+        },
+        duration: { lo: entry.start, hi: entry.end },
+      }
+    : { selection: { start: entry.appliedStart, end: entry.appliedEnd }, duration: null };
+
+const showDrillDown = (
+  context: DrillDownContext,
+  selection: Pick<TracesDrillDownState, "selection" | "duration"> | null,
+) => {
+  const stream = chartsStreamName.value;
+  const kept = stream === drillDownStream ? drillDownState.value.pinned : [];
+  drillDownStream = stream;
+  drillDownState.value = {
+    ...emptyTracesDrillDownState(),
+    pinned: kept,
+    ...(selection ?? {}),
+  };
+  drillDownSides.value = null;
+  drillDownSamples.value = spanSamples();
+  drillDownContext.value = context;
+  drillDownRunKey.value++;
+};
+
+const openDrillDown = () => {
+  const entry = currentSelectionEntry();
+  showDrillDown(drillDownContextFor(entry), entry ? entrySelection(entry) : null);
+};
+
+const closeDrillDown = () => {
+  drillDownContext.value = null;
+  drillDownSides.value = null;
+  emit("drill-down-analyzing", false);
+};
+
+const cancelDrillDown = () => {
+  drillDownRef.value?.cancel();
+  emit("drill-down-analyzing", false);
+};
+
+const onDrillDownState = (state: TracesDrillDownState) => {
+  drillDownState.value = state;
+};
+
+// Each search re-analyses the open Drill down over what that search ran.
+const refreshDrillDown = () => {
+  if (!drillDownContext.value) return;
+  if (searchObj.meta.sqlMode) {
+    closeDrillDown();
+    return;
+  }
+  const context = drillDownContextFor(currentSelectionEntry());
+  const state = drillDownState.value;
+  const otherStream = chartsStreamName.value !== drillDownStream;
+  const outside =
+    state.selection !== null &&
+    !(state.selection.end > context.range.start && state.selection.start < context.range.end);
+  if (otherStream || outside) {
+    drillDownState.value = {
+      ...state,
+      selection: null,
+      duration: null,
+      pinned: otherStream ? [] : state.pinned,
+    };
+  }
+  drillDownStream = chartsStreamName.value;
+  drillDownSides.value = null;
+  drillDownContext.value = context;
+  drillDownRunKey.value++;
+};
+
+const restoreDrillDownFromUrl = () => {
+  const restored = decodeTracesDrillDown(router.currentRoute.value.query);
+  if (!restored || searchObj.meta.sqlMode) return;
+  drillDownStream = chartsStreamName.value;
+  drillDownState.value = restored;
+  drillDownSamples.value = spanSamples();
+  drillDownContext.value = drillDownContextFor(currentSelectionEntry());
+  drillDownRunKey.value++;
+};
+
+const writeDrillDownUrl = () => {
+  const route = router.currentRoute.value;
+  if (route.name !== "traces") return;
+  const query: Record<string, unknown> = { ...route.query };
+  for (const key of TRACES_DRILLDOWN_URL_KEYS) delete query[key];
+  if (drillDownContext.value) Object.assign(query, encodeTracesDrillDown(drillDownState.value));
+  const current = route.query as Record<string, unknown>;
+  const keys = new Set([...Object.keys(current), ...Object.keys(query)]);
+  if ([...keys].every((key) => String(current[key] ?? "") === String(query[key] ?? ""))) return;
+  void router.replace({ query: query as LocationQueryRaw });
+};
+
+watch([drillDownContext, drillDownState], writeDrillDownUrl);
+
+// Moves the picker only when given a range, so an unzoomed relative range stays relative.
+const resetChartSelection = async (range: DrillDownRange | null) => {
+  // The picker keeps whole seconds; rounding outwards keeps a mid-second edge inside the range.
+  if (range) {
+    emit("time-range-selected", {
+      start: instantToPickerMs(Math.floor(range.start / 1_000_000) * 1000, store.state.timezone),
+      end: instantToPickerMs(Math.ceil(range.end / 1_000_000) * 1000, store.state.timezone),
+    });
+  }
   searchObj.meta.metricsRangeFilters.clear();
   clearOriginalTimeRange();
   rangeFiltersVersion.value++;
   heatmapSelection.value = null;
-  // The picker updates the search range in a watcher; searching before the tick would use the selection's window.
+  // The picker updates the search range in a watcher; searching before the tick would use the old range.
   await nextTick();
-  emit("editor-filter-run", composeFilter(base, term));
+};
+
+const onDrillDownAction = async (action: DrillDownAction, fields: DrillDownStreamField[]) => {
+  const context = drillDownContext.value;
+  if (!context) return;
+  if (action.type === "groupBy") {
+    closeDrillDown();
+    emit("group-by", action.field);
+    return;
+  }
+  const terms = actionTerms(action, fields);
+  if (action.type === "showLogs" || action.type === "showLogsRange") {
+    const slice = selectedSlice(drillDownState.value, context.range, drillDownSides.value);
+    const text = composeTerms(actionBase(context), [slice.term, ...terms]);
+    closeDrillDown();
+    await resetChartSelection(slice.window ?? (context.zoomed ? context.range : null));
+    emit("show-spans", text);
+    return;
+  }
+  if (terms.length === 0) return;
+  await resetChartSelection(context.zoomed ? context.range : null);
+  emit("editor-filter-run", composeTerms(actionBase(context), terms));
 };
 
 const clearOriginalTimeRange = () => {
@@ -923,6 +1079,7 @@ onMounted(() => {
   // Typed SQL waits for Run, so a remount over an unrun edit draws no panels yet.
   if (searchObj.meta.sqlMode && tracesEditorIsStaged(searchObj)) return;
   loadDashboard();
+  restoreDrillDownFromUrl();
 });
 
 defineExpose({
@@ -933,7 +1090,8 @@ defineExpose({
   loadDashboard,
   getBaseFilters,
   rangeFiltersVersion,
-  openComparison,
+  openDrillDown,
+  cancelDrillDown,
   clearOriginalTimeRange,
 });
 </script>

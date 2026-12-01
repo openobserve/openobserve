@@ -576,7 +576,6 @@ const useLogs = (t: TranslateFn) => {
         : null;
     searchObj.meta.drillDownSelection = parseDrillDownSelection(queryParams.drilldown_sel);
     searchObj.meta.drillDownPreset = parseDrillDownPreset(queryParams.drilldown_preset);
-    searchObj.meta.drillDownHideBaselineOnly = queryParams.drilldown_hbo === "true";
 
     //here we restore the fn editor state from the url query params
     if (queryParams.fn_editor) {

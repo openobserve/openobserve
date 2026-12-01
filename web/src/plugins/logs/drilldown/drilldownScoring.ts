@@ -18,6 +18,7 @@ import {
   binEdgeValue,
   type DrillDownBinSpec,
   type DrillDownCandidate,
+  type DurationUnit,
   type TogetherPair,
 } from "./drilldownSql";
 import type {
@@ -239,6 +240,7 @@ export const buildRow = (
     pinned: candidate.pinned,
     numericCapable: candidate.numericType,
   };
+  if (candidate.unit) row.unit = candidate.unit;
   if (candidate.kind === "numeric") {
     row.selectionMedian = selection.median;
     row.baselineMedian = baseline ? baseline.median : null;
@@ -514,6 +516,10 @@ export interface RuleWords {
   notMatching: string;
   faster90: string;
   restOfRange: string;
+  /** The before window, e.g. "before selection: 11:02 → 11:12". */
+  beforeSelection: (span: string) => string;
+  /** The before window would start ahead of the page range. */
+  beforeRange: string;
 }
 
 export interface RuleInput {
@@ -525,6 +531,12 @@ export interface RuleInput {
   errorText: string | null;
   slowField: string | null;
   slowThreshold: number | null;
+  /** Unit the slow field is stored in, so its threshold reads as a duration. */
+  slowUnit?: DurationUnit | null;
+  customLabel?: string | null;
+  /** The before baseline's window; null when the baseline is the rest of the range. */
+  before?: DrillDownRange | null;
+  baselineMode?: "rest" | "before";
   /** µs → clock text in the app time zone. */
   time: (us: number) => string;
   words: RuleWords;
@@ -541,6 +553,18 @@ export const formatCompact = (value: number): string => {
   return new Intl.NumberFormat(undefined, {
     maximumFractionDigits: abs >= 100 ? 0 : 2,
   }).format(value);
+};
+
+const TO_MICROS: Record<DurationUnit, number> = { ns: 0.001, us: 1, ms: 1_000, s: 1_000_000 };
+
+/** A duration in the largest unit that keeps it at or above 1, e.g. 742300 µs → "742 ms". */
+export const formatDuration = (value: number, unit: DurationUnit): string => {
+  const us = value * TO_MICROS[unit];
+  const abs = Math.abs(us);
+  if (abs >= 1_000_000) return `${formatCompact(us / 1_000_000)} s`;
+  if (abs >= 1_000) return `${formatCompact(us / 1_000)} ms`;
+  if (abs >= 1) return `${formatCompact(us)} µs`;
+  return `${formatCompact(us * 1_000)} ns`;
 };
 
 /** Human text for both sides of the active split and for every preset the menu can offer. */
@@ -563,18 +587,30 @@ export const describeRules = (
 
   const { words } = input;
   let rule: { selection: string; baseline: string } | undefined;
-  if (input.mode === "brush" && input.selection) {
-    rule = {
-      selection: span(input.selection.start, input.selection.end),
-      baseline: words.restOfRange,
-    };
+  if (input.mode === "brush" || input.mode === "custom") {
+    const window = input.selection ? span(input.selection.start, input.selection.end) : "";
+    const custom = input.mode === "custom" ? (input.customLabel ?? "") : "";
+    const selection = [custom, window].filter((t) => t !== "").join(" · ");
+    let baseline: string;
+    if (input.baselineMode === "before") {
+      baseline = input.before
+        ? words.beforeSelection(span(input.before.start, input.before.end))
+        : words.beforeRange;
+    } else {
+      baseline = custom === "" ? words.restOfRange : words.everythingElse;
+    }
+    if (selection !== "") rule = { selection, baseline };
   } else if (input.mode === "errors" && input.errorText !== null) {
     rule = { selection: input.errorText, baseline: words.everythingElse };
   } else if (input.mode === "slow" && input.slowField !== null) {
     rule = {
       selection:
         input.slowThreshold !== null && Number.isFinite(input.slowThreshold)
-          ? `${input.slowField} > ${formatCompact(input.slowThreshold)} (p90)`
+          ? `${input.slowField} > ${
+              input.slowUnit
+                ? formatDuration(input.slowThreshold, input.slowUnit)
+                : formatCompact(input.slowThreshold)
+            } (p90)`
           : `${input.slowField} > p90`,
       baseline: words.faster90,
     };

@@ -15,9 +15,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="bg-card-glass-bg flex h-full min-h-0 flex-col" data-test="logs-drilldown-dimensions">
-    <div class="flex shrink-0 flex-col gap-2 p-2.5">
-      <slot name="top" />
+  <div
+    class="border-border-default bg-surface-panel flex h-full min-h-0 flex-col border-e"
+    data-test="logs-drilldown-dimensions"
+  >
+    <slot name="top" />
+    <div class="px-page-edge shrink-0 py-1.5">
       <OSearchInput
         v-model="search"
         clearable
@@ -27,36 +30,48 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       />
     </div>
     <div class="min-h-0 flex-1 overflow-y-auto px-1.5">
-      <ul v-if="shownItems.length > 0" class="flex flex-col">
+      <ul
+        v-if="shownItems.length > 0"
+        ref="listRef"
+        class="flex flex-col"
+        data-test="logs-drilldown-dimensions-list"
+        @keydown="onListKeydown"
+        @focusin="onListFocus"
+      >
         <li
           v-for="item in shownItems"
           :key="item.field"
-          class="hover:bg-interactive-hover-bg rounded-default flex items-center gap-2 px-2 py-1"
+          class="hover:bg-interactive-hover-bg rounded-default flex cursor-pointer items-center gap-2 px-2 py-1"
           :data-test="`logs-drilldown-dimension-${item.field}`"
+          @click="emit('toggle', item.field)"
         >
           <OCheckbox
             size="xs"
-            class="min-w-0 flex-1"
+            class="shrink-0"
             :model-value="item.checked"
+            :aria-label="item.label"
             :data-test="`logs-drilldown-dimension-checkbox-${item.field}`"
             @update:model-value="emit('toggle', item.field)"
-          >
-            <template #label>
-              <OTruncatedText class="text-text-secondary min-w-0 text-sm">{{
-                item.label
-              }}</OTruncatedText>
-            </template>
-          </OCheckbox>
+          />
+          <OTruncatedText as="div" class="text-text-secondary min-w-0 flex-1 text-sm">{{
+            item.label
+          }}</OTruncatedText>
           <span
-            class="shrink-0 text-xs tabular-nums"
+            class="shrink-0 text-end text-xs tabular-nums"
             :class="item.metric === '—' ? 'text-text-muted' : 'text-text-secondary'"
             >{{ item.metric }}</span
           >
         </li>
       </ul>
-      <div v-else class="text-text-muted p-4 text-center text-sm">
-        {{ t("search.noResult") }}
-      </div>
+      <OEmptyState
+        v-else
+        size="inline"
+        icon="search"
+        filtered
+        :title="t('search.noResult')"
+        hide-action
+        data-test="logs-drilldown-dimensions-no-match"
+      />
     </div>
     <div
       class="border-card-glass-border text-text-secondary shrink-0 border-t px-3 py-2 text-xs"
@@ -68,11 +83,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, nextTick, onMounted, onUpdated, ref } from "vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 
 export interface DrilldownDimensionItem {
   field: string;
@@ -105,6 +121,49 @@ const shownItems = computed(() => {
     ? props.items.filter((item) => item.label.toLowerCase().includes(query))
     : props.items;
 });
+
+const listRef = ref<HTMLUListElement | null>(null);
+const activeIndex = ref(0);
+
+const checkboxes = (): HTMLElement[] =>
+  Array.from(listRef.value?.querySelectorAll<HTMLElement>('[role="checkbox"]') ?? []);
+
+// One tab stop for the whole list (roving tabindex); OCheckbox has no tabindex prop, so it is set on its button.
+const syncTabStops = () => {
+  const boxes = checkboxes();
+  if (boxes.length === 0) return;
+  const active = Math.min(activeIndex.value, boxes.length - 1);
+  boxes.forEach((box, index) => (box.tabIndex = index === active ? 0 : -1));
+};
+
+onMounted(syncTabStops);
+onUpdated(syncTabStops);
+
+const LIST_KEYS: Record<string, (index: number, last: number) => number> = {
+  ArrowDown: (index, last) => Math.min(last, index + 1),
+  ArrowUp: (index) => Math.max(0, index - 1),
+  Home: () => 0,
+  End: (_index, last) => last,
+};
+
+const onListKeydown = async (event: KeyboardEvent) => {
+  const move = LIST_KEYS[event.key];
+  const boxes = checkboxes();
+  if (!move || boxes.length === 0) return;
+  event.preventDefault();
+  activeIndex.value = move(activeIndex.value, boxes.length - 1);
+  syncTabStops();
+  await nextTick();
+  boxes[activeIndex.value]?.focus();
+};
+
+const onListFocus = (event: FocusEvent) => {
+  const index = checkboxes().indexOf(event.target as HTMLElement);
+  if (index >= 0 && index !== activeIndex.value) {
+    activeIndex.value = index;
+    syncTabStops();
+  }
+};
 
 const checkedCount = computed(() => props.items.filter((item) => item.checked).length);
 </script>

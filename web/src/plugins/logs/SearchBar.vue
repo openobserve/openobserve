@@ -2071,6 +2071,7 @@ export default defineComponent({
     "showSearchHistory",
     "extractPatterns",
     "buildModeToggle",
+    "cancelDrillDown",
   ],
   methods: {
     searchData() {
@@ -2186,6 +2187,10 @@ export default defineComponent({
       default: () => ({}),
     },
     buildRunBlocked: {
+      type: Boolean,
+      default: false,
+    },
+    drillDownAnalyzing: {
       type: Boolean,
       default: false,
     },
@@ -2318,10 +2323,15 @@ export default defineComponent({
         ? null
         : persistReasonText("logs", "visualize"),
     );
+    const isPageSearchInFlight = () =>
+      searchObj.loading === true || searchObj.loadingHistogram === true;
+    const isDrillDownAnalyzing = computed(
+      () => searchObj.meta.logsVisualizeToggle === "drilldown" && props.drillDownAnalyzing,
+    );
     const isGridInFlight = computed(
       () =>
-        searchObj.meta.logsVisualizeToggle !== "patterns" &&
-        (searchObj.loading === true || searchObj.loadingHistogram === true),
+        (searchObj.meta.logsVisualizeToggle !== "patterns" && isPageSearchInFlight()) ||
+        isDrillDownAnalyzing.value,
     );
     // Drill down is fed by the logs search, so its charts go stale the same way the grid does.
     const isLogsRunToggle = computed(() =>
@@ -4826,7 +4836,13 @@ export default defineComponent({
     };
 
     const cancelRun = () => {
-      autoRun.engine.cancelGeneration(null, { cause: "user" });
+      // Drill down's own queries run outside the search engine, so they are cancelled by the page.
+      if (isDrillDownAnalyzing.value) {
+        emit("cancelDrillDown");
+        if (isPageSearchInFlight()) autoRun.engine.cancelGeneration(null, { cause: "user" });
+      } else {
+        autoRun.engine.cancelGeneration(null, { cause: "user" });
+      }
       toast({
         variant: "info",
         message: t("toastMessages.useLogs.runningQueryCancelledSuccessfully"),

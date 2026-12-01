@@ -278,6 +278,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @editor-filter-set="onMetricsEditorFilterSet"
           @editor-filter-run="onMetricsEditorFilterRun"
           @send-to-ai-chat="$emit('send-to-ai-chat', $event)"
+          @drill-down-analyzing="$emit('drill-down-analyzing', $event)"
+          @show-spans="$emit('metrics:show-spans', $event)"
+          @group-by="$emit('metrics:group-by', $event)"
+          @request:stream-change="$emit('request:stream-change', $event)"
         />
         <TracesMetricsPlaceholder v-else-if="pending && searchObj.meta.showHistogram" />
 
@@ -518,6 +522,10 @@ export default defineComponent({
     "open-group",
     "update:scope",
     "update:groupBy",
+    "drill-down-analyzing",
+    "metrics:show-spans",
+    "metrics:group-by",
+    "request:stream-change",
   ],
   methods: {
     toggleErrorOnly() {
@@ -974,8 +982,12 @@ export default defineComponent({
       useLocalWrapTracesContent(searchObj.meta.resultGrid.wrapCells ? "true" : "false");
     }
 
-    function openComparison() {
-      metricsDashboardRef.value?.openComparison();
+    function openDrillDown() {
+      metricsDashboardRef.value?.openDrillDown();
+    }
+
+    function cancelDrillDown() {
+      metricsDashboardRef.value?.cancelDrillDown();
     }
 
     const toggleFieldList = () => {
@@ -1041,7 +1053,8 @@ export default defineComponent({
       groupsCount,
       groupsColumns,
       totalPages,
-      openComparison,
+      openDrillDown,
+      cancelDrillDown,
       toggleWrapCells,
       toggleFieldList,
       formatLargeNumber,

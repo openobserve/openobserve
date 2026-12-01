@@ -84,7 +84,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @service-graph-refresh="serviceGraphRef?.refresh()"
               @services-catalog-refresh="servicesCatalogRef?.refresh()"
               @filter-builder-growth="filterBuilderGrowth = $event"
-              @drill-down="searchResultRef?.openComparison()"
+              @drill-down="searchResultRef?.openDrillDown()"
+              :drill-down-analyzing="drillDownAnalyzing"
+              @cancel-drill-down="searchResultRef?.cancelDrillDown()"
               :assistant-set="assistantSet"
               @assistant-set-cleared="onAssistantSetCleared"
               @sql-stream-change="onSqlStreamChange"
@@ -344,6 +346,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         @open-group="onOpenGroup"
                         @update:scope="onScopeChange"
                         @update:groupBy="onGroupByChange"
+                        @drill-down-analyzing="drillDownAnalyzing = $event"
+                        @metrics:show-spans="onDrillDownShowSpans"
+                        @metrics:group-by="onDrillDownGroupBy"
+                        @request:stream-change="onChildStreamChangeRequest"
                       >
                         <template #ai-door>
                           <AiEntryButton v-bind="tracesErrorDoor" appearance="chip" />
@@ -450,6 +456,7 @@ import {
 import OTag from "@/lib/core/Badge/OTag.vue";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import { HOME_RETURN_QUERY_KEY } from "@/composables/goto/homeReturn";
+import { TRACES_DRILLDOWN_URL_KEYS } from "@/plugins/traces/metrics/tracesDrillDownState";
 
 import useTraces from "@/composables/useTraces";
 import { useTracesHistoryRestore } from "@/composables/useTracesHistoryRestore";
@@ -639,6 +646,12 @@ const correlationFilters = useCorrelationFilters({
 correlationFilters.watchQuery();
 
 const searchResultRef = ref<any>(null);
+// Drill down's own queries are in flight; the run button offers Cancel for them.
+const drillDownAnalyzing = ref(false);
+// An unmounted Drill down never reports its analysis ending.
+watch(searchResultRef, (instance) => {
+  if (!instance) drillDownAnalyzing.value = false;
+});
 const searchBarRef = ref(null);
 const serviceGraphRef = ref<any>(null);
 const servicesCatalogRef = ref<any>(null);
@@ -2305,6 +2318,11 @@ function carriedQuery(): Record<string, string> {
   if (typeof homeReturn === "string") carried[HOME_RETURN_QUERY_KEY] = homeReturn;
   if (assistantSet.value.size > 0)
     carried[ASSISTANT_SET_QUERY_KEY] = encodeAssistantSet([...assistantSet.value]);
+  // An open Drill down re-analyses each search, so its view state outlives the URL rewrite.
+  for (const key of TRACES_DRILLDOWN_URL_KEYS) {
+    const value = router.currentRoute.value.query[key];
+    if (typeof value === "string") carried[key] = value;
+  }
   return carried;
 }
 
@@ -2386,7 +2404,7 @@ const onMetricsEditorFilterSet = (text: string) => {
   if (store.state.zoConfig?.auto_query_enabled && searchObj.meta.liveMode) searchData();
 };
 
-// With auto-run off the comparison filter stays staged like any other edit; Run applies it and closes Drill down.
+// With auto-run off a Drill down filter stays staged like any other edit; Run applies it.
 const onMetricsEditorFilterRun = (text: string) => {
   searchObj.data.editorValue = text;
   searchBarRef.value?.setEditorValue?.(text);
@@ -2473,6 +2491,25 @@ const onScopeChange = (scope: TracesScope) => {
 };
 
 // Like the scope, a new Group by runs at once; None returns to the span list.
+// Show spans lists the compared slice in the Spans view, so it runs even with auto-run off.
+const onDrillDownShowSpans = (text: string) => {
+  searchObj.data.editorValue = text;
+  searchBarRef.value?.setEditorValue?.(text);
+  onAssistantSetCleared("query");
+  if (searchObj.meta.searchMode === "spans") searchData();
+  else onSearchModeChange("spans");
+};
+
+// Group by lives in the Spans view; moving there runs the grouped search.
+const onDrillDownGroupBy = (field: string) => {
+  if (searchObj.meta.searchMode === "spans") {
+    onGroupByChange(field);
+    return;
+  }
+  searchObj.meta.groupBy = field;
+  onSearchModeChange("spans");
+};
+
 const onGroupByChange = (field: string) => {
   searchObj.meta.groupBy = field;
   pendingUrlPage = null;

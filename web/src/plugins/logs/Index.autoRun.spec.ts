@@ -99,7 +99,6 @@ vi.mock("@/plugins/logs/drilldown/LogsDrillDown.vue", () => ({
       pinned: null,
       selection: null,
       preset: null,
-      hideBaselineOnly: Boolean,
       runKey: Number,
     },
     template: '<div data-test="drill-down-dashboard-stub" />',
