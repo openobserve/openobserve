@@ -901,6 +901,8 @@ describe("TemplatePreviewPanel", () => {
         makePreviewResponse({ variable_samples: { alert_name: "Sample CPU alert" } }) as any,
       );
     const w = await mountPanel();
+    // A fresh panel first clears samples a parent kept from an earlier mount.
+    expect(w.emitted("variable-samples")?.[0]).toEqual([null]);
     await vi.advanceTimersByTimeAsync(300);
     await flushPromises();
     expect(w.emitted("variable-samples")?.at(-1)).toEqual([{ alert_name: "Sample CPU alert" }]);
