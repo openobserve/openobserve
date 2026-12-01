@@ -146,6 +146,13 @@ const boxSizeClasses: Record<NonNullable<CheckboxProps["size"]>, string> = {
         // Indeterminate
         color === 'primary' && 'data-[state=indeterminate]:bg-checkbox-checked-bg',
         color === 'primary' && 'data-[state=indeterminate]:border-checkbox-checked-border',
+        color === 'primary' && 'disabled:data-[state=checked]:bg-checkbox-checked-disabled-bg',
+        color === 'primary' &&
+          'disabled:data-[state=checked]:border-checkbox-checked-disabled-border',
+        color === 'primary' &&
+          'disabled:data-[state=indeterminate]:bg-checkbox-checked-disabled-bg',
+        color === 'primary' &&
+          'disabled:data-[state=indeterminate]:border-checkbox-checked-disabled-border',
         color === 'negative' && 'data-[state=indeterminate]:bg-error-500',
         color === 'negative' && 'data-[state=indeterminate]:border-error-500',
         // Disabled
@@ -163,7 +170,12 @@ const boxSizeClasses: Record<NonNullable<CheckboxProps["size"]>, string> = {
       <!-- Clicks pass through the tick: unchecking removes it mid-click, and the label then re-clicks the box. -->
       <span
         v-if="checked === true"
-        class="text-checkbox-checked-fg pointer-events-none flex size-full items-center justify-center"
+        class="pointer-events-none flex size-full items-center justify-center"
+        :class="
+          isDisabled && color === 'primary'
+            ? 'text-checkbox-checked-disabled-fg'
+            : 'text-checkbox-checked-fg'
+        "
       >
         <svg
           xmlns="http://www.w3.org/2000/svg"
@@ -181,7 +193,12 @@ const boxSizeClasses: Record<NonNullable<CheckboxProps["size"]>, string> = {
       </span>
       <span
         v-else-if="checked === 'indeterminate'"
-        class="text-checkbox-checked-fg pointer-events-none flex size-full items-center justify-center"
+        class="pointer-events-none flex size-full items-center justify-center"
+        :class="
+          isDisabled && color === 'primary'
+            ? 'text-checkbox-checked-disabled-fg'
+            : 'text-checkbox-checked-fg'
+        "
       >
         <svg
           xmlns="http://www.w3.org/2000/svg"

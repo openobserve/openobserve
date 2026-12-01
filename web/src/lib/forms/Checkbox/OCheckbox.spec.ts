@@ -68,6 +68,14 @@ describe("OCheckbox", () => {
     expect(root.attributes("disabled")).toBeDefined();
   });
 
+  it("draws a locked tick with the disabled-checked tokens", () => {
+    wrapper = mount(OCheckbox, { props: { modelValue: true, disabled: true } });
+    expect(wrapper.find("button").classes()).toContain(
+      "disabled:data-[state=checked]:bg-checkbox-checked-disabled-bg",
+    );
+    expect(wrapper.find("button span").classes()).toContain("text-checkbox-checked-disabled-fg");
+  });
+
   it("applies sm size classes", () => {
     wrapper = mount(OCheckbox, { props: { size: "sm" } });
     expect(wrapper.find("button").classes()).toContain("size-3.5");
