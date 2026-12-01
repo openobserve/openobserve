@@ -491,7 +491,9 @@ pub async fn refresh_chat_history(
 
 /// Delete every chat `user_id` owns in `org_id` as the user's own delete does; returns their ids.
 pub async fn delete_all_for_user(org_id: &str, user_id: &str) -> Result<Vec<String>> {
-    match ai_chat_sessions::active_ids_for_user(org_id, user_id).await {
+    // A system's run (an AutoResolve run's session) is not the user's chat to clear or stop.
+    let except = admission::SYSTEM_SESSION_AGENT_TYPES;
+    match ai_chat_sessions::active_ids_for_user(org_id, user_id, &except).await {
         Ok(ids) => {
             for session_id in ids {
                 registry::cancel(org_id, &session_id, CancelReason::Deleted);
@@ -500,7 +502,7 @@ pub async fn delete_all_for_user(org_id: &str, user_id: &str) -> Result<Vec<Stri
         Err(e) => log::warn!("[AI-CHAT] cannot list chats of {org_id}/{user_id} to stop: {e}"),
     }
     let now = now_micros();
-    let session_ids = ai_chat_sessions::mark_all_deleted(org_id, user_id, now)
+    let session_ids = ai_chat_sessions::mark_all_deleted(org_id, user_id, &except, now)
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     if !session_ids.is_empty()

@@ -51,9 +51,12 @@ use config::{
     utils::time::now_micros,
 };
 use futures::StreamExt;
-use infra::table::{
-    ai_chat_sessions, ai_chat_turns,
-    rca_runs::{self as runs_table, Model as RunRow, RunSummaryPatch, RunUpdate},
+use infra::{
+    secret_store::toolset::AgentPrincipal,
+    table::{
+        ai_chat_sessions, ai_chat_turns,
+        rca_runs::{self as runs_table, Model as RunRow, RunSummaryPatch, RunUpdate},
+    },
 };
 use o2_enterprise::enterprise::{
     ai::{
@@ -392,11 +395,14 @@ async fn start_turn(
         }
     }
     let prompt = prompt.render();
+    let principal = AgentPrincipal::Automation {
+        run_id: run.run_id.clone(),
+    };
     let AgentTools {
         mut mcps,
         skills,
         unavailable,
-    } = load_agent_tools(&run.org_id).await;
+    } = load_agent_tools(&run.org_id, &principal).await;
     let toolsets = mcps.iter().map(|m| m.name.clone()).collect();
     // No person is behind an RCA turn, so it gets no user memory.
     let memory = load_turn_memory(&run.org_id, None, false, true, &mut mcps).await;
@@ -537,6 +543,7 @@ async fn start_turn(
     let spec = TurnSpec {
         identity,
         request,
+        toolset_principal: Some(principal),
         auth_header,
         forward_headers: Some(forward_headers),
         client,

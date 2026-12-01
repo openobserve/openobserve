@@ -50,7 +50,7 @@ use openobserve_api_management::request::{OutboundAudit, url_origin_or_redacted}
 use openobserve_api_management::request::{
     alerts, announcements, authz, dashboards, db_monitoring, downtimes, folders, gen_ai_health,
     ingest_rejections, kv, metrics_usage, model_pricing, organization, public_dashboards,
-    query_history, resources, rum_analytics, sample_data, security, service_accounts,
+    query_history, resources, rum_analytics, sample_data, secrets, security, service_accounts,
     service_identity, service_streams, service_versions, short_url, slack, slos, sourcemaps,
     starter_packs, status, status_pages, stream, synthetics, users,
 };
@@ -116,6 +116,14 @@ use crate::{
 const FLEET_RETRY_AFTER_SECS: &str = "60";
 #[cfg(feature = "enterprise")]
 const LICENSE_DENIAL_AUDIT_MSG: &str = "The license does not entitle this feature";
+/// Stream routes a `/{org_id}/secrets/{secret_id}/..` route would otherwise shadow for a stream
+/// named `secrets`.
+const SECRETS_STREAM_SUFFIXES: [&str; 5] =
+    ["_multi", "_json", "_around", "_values", "traces/values/dag"];
+const SECRETS_SEARCH_SUFFIXES: [&str; 2] = ["_around_multi", "traces/values/details"];
+
+#[derive(Clone)]
+struct StreamAliasExtensions(axum::http::Extensions);
 
 /// Create CORS layer for axum
 pub fn cors_layer() -> CorsLayer {
@@ -346,12 +354,16 @@ fn refusal_response(error: AuthError, denial: Option<Response>) -> Response {
     }
 }
 
-/// The route template axum matched, which a caller cannot shape the way it shapes the path.
+/// Ingestion auth classifies route templates, so concrete stream aliases must keep their
+/// parameterized stream identity.
 pub(crate) fn matched_route(request: &Request) -> Option<String> {
-    request
-        .extensions()
-        .get::<MatchedPath>()
-        .map(|route| route.as_str().to_owned())
+    let route = request.extensions().get::<MatchedPath>()?.as_str();
+    if let Some((prefix, suffix)) = route.rsplit_once("/{org_id}/secrets/")
+        && matches!(suffix, "_json" | "_multi")
+    {
+        return Some(format!("{prefix}/{{org_id}}/{{stream_name}}/{suffix}"));
+    }
+    Some(route.to_owned())
 }
 
 /// Authentication middleware for API routes.
@@ -559,6 +571,9 @@ fn is_secret_write(method: &Method, path: &str) -> bool {
     if method == Method::POST && segments.ends_with(&["http_trigger", "test"]) {
         return true;
     }
+    if paths_after_org(&segments).any(is_secret_store_family_write) {
+        return true;
+    }
     if let Some(slack) = slack_path(&segments) {
         return is_slack_secret_write(method, slack);
     }
@@ -570,6 +585,49 @@ fn is_secret_write(method: &Method, path: &str) -> bool {
         || task_path
             .iter()
             .any(|segment| matches!(*segment, "auth" | "headers" | "signing"))
+}
+
+/// Store, agent-token, toolset, check, variable and runner-ack bodies hold credentials in
+/// fields `is_secret_field` misses; AutoResolve's internal posts carry what MCPs answered.
+#[cfg(any(feature = "enterprise", test))]
+fn is_secret_store_family_write(rest: &[&str]) -> bool {
+    match rest {
+        ["secrets", ..]
+        | ["autoresolve", "runs", _, "plan" | "outcome" | "consume"]
+        | ["autoresolve", "runs", _, "steps", _, "result"]
+        | ["ai", "toolsets", ..]
+        | ["synthetics", "agent-tokens", ..]
+        | ["synthetics", "variables", ..]
+        | ["synthetics", "environments", _, "variables", ..]
+        | ["synthetics", _, "variables", ..]
+        | ["synthetics", "jobs", "ack"]
+        | ["synthetics"] => true,
+        ["synthetics", id] | ["synthetics", id, "run"] => !matches!(
+            *id,
+            "locations"
+                | "variables"
+                | "environments"
+                | "jobs"
+                | "agent"
+                | "agent-setup"
+                | "agent-tokens"
+        ),
+        _ => false,
+    }
+}
+
+// An org can itself be named `api`, so either slot may require redaction; a v2 path names its
+// org exactly as `org_from_path` does, so an org named `secrets` is not a store write.
+#[cfg(any(feature = "enterprise", test))]
+fn paths_after_org<'a>(segments: &'a [&'a str]) -> impl Iterator<Item = &'a [&'a str]> {
+    let (own, prefixed) = match segments {
+        ["v2", _, module, ..] if openobserve_core::auth::V2_ORG_MODULES.contains(module) => {
+            (None, segments.get(2..))
+        }
+        ["api", _, rest @ ..] => (segments.get(1..), Some(rest)),
+        _ => (segments.get(1..), None),
+    };
+    own.into_iter().chain(prefixed)
 }
 
 /// The segments after `{org}/slack/`: the audit layer runs below `/api` and the base URI.
@@ -1587,13 +1645,63 @@ fn autoresolve_routes(router: Router) -> Router {
         .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/corrections/{correction_id}", delete(autoresolve::saved::remove_correction))
 }
 
+fn with_secrets_stream_aliases(mut router: Router, suffixes: &[&str]) -> Router {
+    let target = router
+        .clone()
+        .route_layer(middleware::from_fn(restore_stream_alias_extensions));
+    let service = tower::service_fn(move |mut request: Request| {
+        // Rerouting must replace the outer org capture, or tuple Path extractors see it twice.
+        let extensions = std::mem::take(request.extensions_mut());
+        request
+            .extensions_mut()
+            .insert(StreamAliasExtensions(extensions));
+        tower::ServiceExt::oneshot(target.clone(), request)
+    });
+    for suffix in suffixes {
+        // These specialize existing stream operations; they do not add secret-store operations.
+        router = router.route_service(&format!("/{{org_id}}/secrets/{suffix}"), service.clone());
+    }
+    router
+}
+
+async fn restore_stream_alias_extensions(mut request: Request, next: Next) -> Response {
+    if let Some(StreamAliasExtensions(mut extensions)) =
+        request.extensions_mut().remove::<StreamAliasExtensions>()
+    {
+        if extensions.get::<axum::extract::OriginalUri>().is_some() {
+            request
+                .extensions_mut()
+                .remove::<axum::extract::OriginalUri>();
+        }
+        extensions.extend(std::mem::take(request.extensions_mut()));
+        *request.extensions_mut() = extensions;
+    }
+    next.run(request).await
+}
+
+#[rustfmt::skip]
+fn stream_suffix_routes() -> Router {
+    Router::new()
+        .route("/{org_id}/{stream_name}/_multi", post(logs::ingest::multi))
+        .route("/{org_id}/{stream_name}/_json", post(logs::ingest::json))
+        .route("/{org_id}/{stream_name}/_around", get(search::around_v1).post(search::around_v2))
+        .route("/{org_id}/{stream_name}/_values", get(search::values))
+        .route("/{org_id}/{stream_name}/traces/{trace_id}/dag", get(traces::dag::get_trace_dag))
+}
+
+fn secrets_stream_suffix_routes() -> Router {
+    let router = Router::new().merge(stream_suffix_routes());
+    with_secrets_stream_aliases(router, &SECRETS_STREAM_SUFFIXES)
+}
+
 #[rustfmt::skip]
 fn service_route_table() -> Router {
     // Downtimes, Slack, search and service streams live in their own tables to keep this function under the line limit.
     let mut router = Router::new()
         .merge(downtime_routes())
         .merge(slack_routes())
-        .merge(search_routes());
+        .merge(search_routes())
+        .merge(secrets_stream_suffix_routes());
     router = public_dashboard_admin_routes(router);
     router = router.merge(service_streams_routes());
     // Full UI configuration — authenticated counterpart of the unauthenticated
@@ -1692,8 +1800,6 @@ fn service_route_table() -> Router {
 
         // Logs ingestion
         .route("/{org_id}/_bulk", post(logs::ingest::bulk))
-        .route("/{org_id}/{stream_name}/_multi", post(logs::ingest::multi))
-        .route("/{org_id}/{stream_name}/_json", post(logs::ingest::json))
         .route("/{org_id}/_hec", post(logs::ingest::hec))
         .route("/{org_id}/loki/api/v1/push", post(logs::loki::loki_push))
         .route("/{org_id}/v1/logs", post(logs::ingest::otlp_logs_write))
@@ -1713,7 +1819,6 @@ fn service_route_table() -> Router {
         .route("/{org_id}/{stream_name}/traces/session/details", get(traces::session::get_session_details))
         .route("/{org_id}/{stream_name}/traces/user", get(traces::user::get_latest_users))
         .route("/{org_id}/{stream_name}/traces/time_range", get(traces::time_index::get_trace_time_range))
-        .route("/{org_id}/{stream_name}/traces/{trace_id}/dag", get(traces::dag::get_trace_dag))
 
         // Profiles query (ingest remains under /v1/profiles)
         .route("/{org_id}/{stream_name}/profiles/meta", get(profiles_query::get_profiles_meta))
@@ -1753,8 +1858,6 @@ fn service_route_table() -> Router {
         .route("/{org_id}/_search", post(search::search))
         .route("/{org_id}/query_functions", get(search::query_functions::list))
         .route("/{org_id}/_search_partition", post(search::search_partition))
-        .route("/{org_id}/{stream_name}/_around", get(search::around_v1).post(search::around_v2))
-        .route("/{org_id}/{stream_name}/_values", get(search::values))
         .route("/{org_id}/_search_history", post(search::search_history))
         .route("/{org_id}/result_schema", post(search::result_schema))
 
@@ -2282,7 +2385,75 @@ fn service_route_table() -> Router {
         .route(
             "/{org_id}/service_identity/aliases/{alias_key}",
             put(service_identity::update_alias).delete(service_identity::delete_alias),
-        );
+        )
+        .route("/{org_id}/secrets", get(secrets::list).post(secrets::create))
+        .route("/{org_id}/secrets/status", get(secrets::status))
+        .route("/{org_id}/secrets/prescan", get(secrets::prescan))
+        .route(
+            "/{org_id}/secrets/backends",
+            get(secrets::backends::list_backends).post(secrets::backends::create_backend),
+        )
+        .route(
+            "/{org_id}/secrets/backends/{backend_id}",
+            put(secrets::backends::update_backend).delete(secrets::backends::delete_backend),
+        )
+        .route(
+            "/{org_id}/secrets/backends/{backend_id}/credential",
+            put(secrets::backends::put_backend_credential),
+        )
+        .route(
+            "/{org_id}/secrets/backends/{backend_id}/test",
+            post(secrets::backends::test_backend),
+        )
+        .route(
+            "/{org_id}/secrets/backends/{backend_id}/grants",
+            get(secrets::backends::get_backend_grants).put(secrets::backends::put_backend_grants),
+        )
+        .route(
+            "/{org_id}/secrets/backends/{backend_id}/identity",
+            get(secrets::backends::get_backend_identity),
+        )
+        .route(
+            "/{org_id}/secrets/backends/{backend_id}/trust_template",
+            get(secrets::backends::get_backend_trust_template),
+        )
+        .route(
+            "/{org_id}/secrets/backends/{backend_id}/identity/rotate",
+            post(secrets::backends::rotate_backend_identity),
+        )
+        .route(
+            "/{org_id}/secrets/backend_identities/{target_org}/{provider}",
+            put(secrets::backends::put_backend_identity),
+        )
+        .route(
+            "/{org_id}/secrets/identity_jobs",
+            get(secrets::backends::list_identity_jobs),
+        )
+        .route(
+            "/{org_id}/secrets/identities/{target_org}/{provider}/retry",
+            post(secrets::backends::retry_backend_identity),
+        )
+        .route(
+            "/{org_id}/secrets/_all/grants",
+            get(secrets::get_create_grants).put(secrets::put_create_grants),
+        )
+        .route(
+            "/{org_id}/secrets/{secret_id}",
+            get(secrets::get).put(secrets::describe).delete(secrets::delete),
+        )
+        .route(
+            "/{org_id}/secrets/{secret_id}/values/{env}",
+            put(secrets::put_value).delete(secrets::delete_value),
+        )
+        .route("/{org_id}/secrets/{secret_id}/policy", put(secrets::put_policy))
+        .route(
+            "/{org_id}/secrets/{secret_id}/grants",
+            get(secrets::get_grants).put(secrets::put_grants),
+        )
+        .route("/{org_id}/secrets/{secret_id}/usage", get(secrets::usage))
+        .route("/{org_id}/secrets/{secret_id}/restore", post(secrets::restore))
+        .route("/{org_id}/secrets/{secret_id}/purge", post(secrets::purge))
+        .route("/{org_id}/secrets/{secret_id}/rename", put(secrets::rename));
 
     #[cfg(feature = "enterprise")]
     {
@@ -2443,6 +2614,7 @@ fn service_route_table() -> Router {
             .route("/{org_id}/synthetics/agent-tokens", get(synthetics::list_agent_tokens).post(synthetics::create_agent_token))
             .route("/{org_id}/synthetics/agent-tokens/rotate", post(synthetics::rotate_agent_token))
             .route("/{org_id}/synthetics/agent-tokens/{name}", patch(synthetics::set_agent_token_enabled))
+            .route("/{org_id}/synthetics/agent-tokens/{name}/view", post(synthetics::view_agent_token))
             .route("/{org_id}/synthetics/locations/{id}", get(synthetics::get_location).put(synthetics::update_location).delete(synthetics::delete_location))
             .route("/{org_id}/synthetics/variables", get(synthetics::list_synthetics_variables).post(synthetics::create_synthetics_variable))
             .route("/{org_id}/synthetics/variables/{id}", put(synthetics::update_synthetics_variable).delete(synthetics::delete_synthetics_variable))
@@ -2802,12 +2974,14 @@ fn search_routes() -> Router {
 #[rustfmt::skip]
 #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
 fn search_routes_with(llm_eval: bool) -> Router {
-    let router = Router::new()
+    let stream_routes = Router::new()
+        .route("/{org_id}/{stream_names}/_around_multi", get(search::multi_streams::around_multi))
+        .route("/{org_id}/{stream_name}/traces/{trace_id}/details", get(traces::details::get_trace_details));
+    let stream_routes = with_secrets_stream_aliases(stream_routes, &SECRETS_SEARCH_SUFFIXES);
+    let router = stream_routes
         .route("/{org_id}/_search_multi", post(search::multi_streams::search_multi))
         .route("/{org_id}/_search_multi_stream", post(search::multi_streams::search_multi_stream))
         .route("/{org_id}/_search_partition_multi", post(search::multi_streams::_search_partition_multi))
-        .route("/{org_id}/{stream_names}/_around_multi", get(search::multi_streams::around_multi))
-        .route("/{org_id}/{stream_name}/traces/{trace_id}/details", get(traces::details::get_trace_details))
         .route("/{org_id}/prometheus/api/v1/label/{label_name}/values", get(promql::label_values))
         .route("/v2/{org_id}/downtimes/resources", post(downtimes::downtime_resources))
         .route("/v2/{org_id}/downtimes/values", post(downtimes::downtime_values))
@@ -4449,10 +4623,7 @@ mod tests {
         for secret in ["u-1", "h-1", "h-2", "t-1", "c-1", "s-1", "e-1"] {
             assert!(!body.contains(secret), "{secret} leaked: {body}");
         }
-        assert!(
-            body.contains("kept") && body.contains("search_logs"),
-            "{body}"
-        );
+        assert_eq!(body, "[REDACTED: secret write]");
     }
 
     #[test]
@@ -6682,7 +6853,17 @@ mod tests {
 
     /// Paths where `in_scope` admits a request that axum hands to a route it refuses, or back.
     fn dispatch_disagreements(in_scope: fn(&Method, &str) -> bool) -> Vec<String> {
-        let routes = api_routes();
+        let mut routes = api_routes();
+        // The aliases are built with format!, so the source parser never sees them.
+        for suffix in SECRETS_STREAM_SUFFIXES
+            .iter()
+            .chain(&SECRETS_SEARCH_SUFFIXES)
+        {
+            routes.insert(
+                format!("/{{org_id}}/secrets/{suffix}"),
+                ["GET", "POST"].map(String::from).into(),
+            );
+        }
         let templates: Vec<&str> = routes.keys().map(String::as_str).collect();
         let mut wrong = Vec::new();
         for r in &templates {

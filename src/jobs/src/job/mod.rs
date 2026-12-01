@@ -803,6 +803,10 @@ pub async fn init() -> Result<(), anyhow::Error> {
         o2_enterprise::enterprise::oncall::sender::register_oncall_sender(|n| {
             Box::pin(openobserve_core::alerts::notifications::oncall::notify_destination(n))
         });
+        // Pipeline destinations with store refs resolve per attempt through the alert snapshot.
+        o2_enterprise::enterprise::pipeline::set_snapshot_source(|d| {
+            Box::pin(openobserve_core::alerts::destinations::destination_snapshot(d))
+        });
         if LOCAL_NODE.is_scheduler() {
             tokio::spawn(
                 openobserve_core::alerts::notifications::oncall::log_mail_destination_policies(),
@@ -882,9 +886,11 @@ pub async fn init() -> Result<(), anyhow::Error> {
         tokio::task::spawn(openobserve_core::pipeline::db::watch_id_to_org());
     }
 
-    // Dashboard id->org cache: maintained on every node type so HTTP handlers (e.g.
-    // timed annotations) can perform cross-org IDOR checks in O(1).
-    tokio::task::spawn(db::dashboards::watch_id_to_org());
+    // Every node but a single-role router, which returned above: it proxies API calls and
+    // runs no handler that checks dashboard ownership.
+    db::dashboards::cache()
+        .await
+        .expect("dashboards cache failed");
 
     #[cfg(feature = "enterprise")]
     if LOCAL_NODE.is_ingester() || LOCAL_NODE.is_querier() {
@@ -1464,6 +1470,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
     }
     // Every node that serves writes publishes them, not only the scheduler.
     openobserve_synthetics::service::start_publish_queue();
+    openobserve_synthetics::init_maintenance(openobserve_synthetics::StopToken::never());
     if LOCAL_NODE.is_scheduler() {
         // Ungated: synthetics is OSS, and without this an OSS build accepts a
         // check, stores it, and never runs it — the routes would be registered
@@ -1865,11 +1872,6 @@ pub async fn init_deferred() -> Result<(), anyhow::Error> {
     openobserve_core::pipeline::db::cache(wait_for_initialization)
         .await
         .expect("Pipeline cache failed");
-
-    // Lightweight dashboard id->org cache for cross-org IDOR checks. Runs on every node.
-    db::dashboards::cache_id_to_org()
-        .await
-        .expect("Dashboard id->org cache failed");
 
     Ok(())
 }

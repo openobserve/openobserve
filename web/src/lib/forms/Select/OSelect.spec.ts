@@ -665,6 +665,27 @@ describe("OSelect", () => {
       expect(wrapper.findAllComponents(OTooltip).every((t) => t.props("overflowOnly"))).toBe(true);
     });
 
+    it("orders chips by the options when chipsInOptionOrder is set", () => {
+      const chipTexts = (chipsInOptionOrder: boolean) => {
+        wrapper = mount(OSelect, {
+          props: { modelValue: ["b", "a"], multiple: true, options: OPTIONS, chipsInOptionOrder },
+        });
+        return wrapper
+          .findAllComponents(OTruncatedText)
+          .filter((c) => c.classes().includes("max-w-40"))
+          .map((c) => c.text());
+      };
+      expect(chipTexts(false)).toEqual([
+        "inventory-service",
+        "payment-service-production-eu-west-1",
+      ]);
+      wrapper.unmount();
+      expect(chipTexts(true)).toEqual([
+        "payment-service-production-eu-west-1",
+        "inventory-service",
+      ]);
+    });
+
     it("gives the listbox trigger label a cut-only tooltip", () => {
       wrapper = mount(OSelect, { props: { modelValue: "a", searchable: true, options: OPTIONS } });
       const tip = wrapper.findComponent(OTooltip);
