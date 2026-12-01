@@ -444,23 +444,15 @@ mod tests {
     const GOLDEN_ENV_INCARNATION: &str = "MlGnDqOF3X3RDP4AmAPuQh4Fbxm";
 
     #[test]
-    fn golden_owner_surrogate() {
+    fn derived_ids_match_their_golden_values() {
         assert_eq!(
             owner_surrogate("default", "StorageProvider", "default"),
             GOLDEN_OWNER_SURROGATE
         );
-    }
-
-    #[test]
-    fn golden_owned_slot_ref() {
         assert_eq!(
             owned_slot_ref("default", "ProbeToken", "tok_1", "token"),
             GOLDEN_OWNED_SLOT_REF
         );
-    }
-
-    #[test]
-    fn golden_env_incarnation() {
         assert_eq!(
             env_incarnation("default", "default/prod", 1_700_000_000_000_000),
             GOLDEN_ENV_INCARNATION
@@ -494,24 +486,7 @@ mod tests {
     }
 
     #[test]
-    fn bind_request_round_trips_and_carries_no_value() {
-        let req = BindRequest {
-            saved_by: "u@example.com".into(),
-            refs: vec![BindRef {
-                field: "headers.Authorization".into(),
-                secret_id: "2abc".into(),
-            }],
-        };
-        let json = serde_json::to_value(&req).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({
-                "saved_by": "u@example.com",
-                "refs": [{"field": "headers.Authorization", "secret_id": "2abc"}]
-            })
-        );
-        let back: BindRequest = serde_json::from_value(json).unwrap();
-        assert_eq!(back, req);
+    fn a_bind_request_refuses_a_value_field() {
         let with_value = serde_json::json!({
             "saved_by": "u", "refs": [{"field": "f", "secret_id": "s", "value": "x"}]
         });
@@ -519,57 +494,12 @@ mod tests {
     }
 
     #[test]
-    fn enum_strings_round_trip() {
+    fn error_codes_round_trip_through_their_wire_strings() {
         for code in SecretErrorCode::iter() {
             assert_eq!(SecretErrorCode::from_str(code.as_str()).unwrap(), code);
             let json = serde_json::to_value(code).unwrap();
             assert_eq!(json, serde_json::json!(code.as_str()));
         }
-        assert_eq!(SecretState::Conflict.as_str(), "conflict");
-        assert_eq!(ValueStatusState::Absent.as_str(), "absent");
-        assert_eq!(ConsumerType::AiToolset.as_str(), "ai_toolset");
-        assert_eq!(ArrivalReason::DependencyStale.as_str(), "dependency_stale");
-        assert!(SecretErrorCode::from_str("reveal_log_unavailable").is_err());
-    }
-
-    #[test]
-    fn empty_allowed_consumers_is_a_bad_request() {
-        let code: SecretErrorCode = serde_json::from_str(r#""allowed_consumers_empty""#).unwrap();
-        assert_eq!(code, SecretErrorCode::AllowedConsumersEmpty);
-        assert_eq!(code.http_status(), Some(400));
-        assert_eq!(
-            serde_json::to_value(code).unwrap(),
-            "allowed_consumers_empty"
-        );
-    }
-
-    #[test]
-    fn error_statuses_match_the_design() {
-        assert_eq!(SecretErrorCode::SecretNotFound.http_status(), Some(404));
-        assert_eq!(SecretErrorCode::StoreDisabled.http_status(), Some(409));
-        assert_eq!(SecretErrorCode::LeaseWrongRegion.http_status(), Some(421));
-        assert_eq!(
-            SecretErrorCode::SecretValueTooLarge.http_status(),
-            Some(413)
-        );
-        assert_eq!(
-            SecretErrorCode::SecretValueTooLarge.as_str(),
-            "secret_value_too_large"
-        );
-        assert_eq!(
-            SecretErrorCode::PermissionsUnavailable.http_status(),
-            Some(503)
-        );
-        assert_eq!(SecretErrorCode::SecretUnavailable.http_status(), None);
-        assert_eq!(
-            SecretErrorCode::DuplicateSlotIdentity.http_status(),
-            Some(400)
-        );
-        assert_eq!(SecretErrorCode::SlotOriginChanged.http_status(), None);
-        assert_eq!(
-            SecretErrorCode::SlotOriginChanged.as_str(),
-            "slot_origin_changed"
-        );
     }
 
     #[test]

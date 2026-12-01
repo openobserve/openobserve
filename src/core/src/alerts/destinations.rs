@@ -2410,32 +2410,11 @@ mod tests {
         }
 
         #[test]
-        fn human_send_authorizes_ref_free_and_rejects_unsaved_destinations() {
-            crate::ssrf_test_support::isolated(
-                concat!(
-                    module_path!(),
-                    "::human_send_authorizes_ref_free_and_rejects_unsaved_destinations"
-                ),
-                &[("O2_SECRET_STORE_REFS_ENABLED", "true")],
-                || async {
-                    let f = Fixture::new();
-                    authorize_human_send(&f.root, &f.destination("literal"))
-                        .await
-                        .unwrap();
-                    let refused = authorize_human_send(&f.root, &f.destination(TOKEN))
-                        .await
-                        .unwrap_err();
-                    assert_eq!(refused.code, SecretErrorCode::SecretUnbound);
-                },
-            );
-        }
-
-        #[test]
-        fn t22_super_cluster_ref_save_is_store_disabled() {
+        fn a_super_cluster_ref_save_is_store_disabled() {
             run(
                 concat!(
                     module_path!(),
-                    "::t22_super_cluster_ref_save_is_store_disabled"
+                    "::a_super_cluster_ref_save_is_store_disabled"
                 ),
                 true,
                 async {
@@ -2460,6 +2439,9 @@ mod tests {
                 true,
                 async {
                     let f = Fixture::new();
+                    authorize_human_send(&f.root, &f.destination("literal"))
+                        .await
+                        .unwrap();
                     let mut unbound = f.destination(TOKEN);
                     unbound.id = Some(ksuid().parse().unwrap());
                     let refused = authorize_human_send(&f.root, &unbound).await.unwrap_err();
@@ -2659,11 +2641,11 @@ mod tests {
         }
 
         #[test]
-        fn missing_variable_dependencies_follow_secret_role_visibility() {
+        fn missing_secrets_and_variables_follow_secret_role_visibility() {
             run(
                 concat!(
                     module_path!(),
-                    "::missing_variable_dependencies_follow_secret_role_visibility"
+                    "::missing_secrets_and_variables_follow_secret_role_visibility"
                 ),
                 true,
                 async {
@@ -2691,6 +2673,22 @@ mod tests {
                             code,
                         );
                         assert_eq!(absent.secret.as_deref(), Some("MISSING"));
+                        let mut destination = f.destination("Bearer {{secrets.MISSING}}");
+                        destination.id = Some(ksuid().parse().unwrap());
+                        let slots = destination_slots(&destination, None).unwrap();
+                        let refused = prepare_bind(
+                            get_orm_client_rw().await,
+                            &destination,
+                            None,
+                            &slots,
+                            &actor,
+                            &[],
+                        )
+                        .await
+                        .err()
+                        .unwrap();
+                        assert_eq!(refused.code, code);
+                        assert_eq!(refused.secret.as_deref(), Some("MISSING"));
                         if code == SecretErrorCode::SecretUseDenied {
                             let variable = f.variable("MISSING").await;
                             f.allow(&variable).await;
@@ -2891,44 +2889,6 @@ mod tests {
                         } else {
                             refusal(result.unwrap_err(), SecretErrorCode::RefNotAllowedInField);
                         }
-                    }
-                },
-            );
-        }
-
-        #[test]
-        fn missing_secret_is_not_found_for_org_admins_and_hidden_from_members() {
-            run(
-                concat!(
-                    module_path!(),
-                    "::missing_secret_is_not_found_for_org_admins_and_hidden_from_members"
-                ),
-                true,
-                async {
-                    for (role, code) in [
-                        (UserRole::Root, SecretErrorCode::SecretNotFound),
-                        (UserRole::Admin, SecretErrorCode::SecretNotFound),
-                        (UserRole::Editor, SecretErrorCode::SecretUseDenied),
-                        (UserRole::Viewer, SecretErrorCode::SecretUseDenied),
-                    ] {
-                        let f = Fixture::new();
-                        let mut destination = f.destination("Bearer {{secrets.MISSING}}");
-                        destination.id = Some(ksuid().parse().unwrap());
-                        let slots = destination_slots(&destination, None).unwrap();
-                        let actor = SavePrincipal { role, ..f.root };
-                        let refused = prepare_bind(
-                            get_orm_client_rw().await,
-                            &destination,
-                            None,
-                            &slots,
-                            &actor,
-                            &[],
-                        )
-                        .await
-                        .err()
-                        .unwrap();
-                        assert_eq!(refused.code, code);
-                        assert_eq!(refused.secret.as_deref(), Some("MISSING"));
                     }
                 },
             );
@@ -3186,11 +3146,11 @@ mod tests {
         }
 
         #[test]
-        fn a_vars_ref_naming_a_secret_is_refused_at_save() {
+        fn a_vars_ref_naming_a_secret_is_refused_at_save_and_after_the_use_check() {
             run(
                 concat!(
                     module_path!(),
-                    "::a_vars_ref_naming_a_secret_is_refused_at_save"
+                    "::a_vars_ref_naming_a_secret_is_refused_at_save_and_after_the_use_check"
                 ),
                 true,
                 async {
@@ -3203,22 +3163,6 @@ mod tests {
                         .unwrap_err();
                     let refused = refusal(err, SecretErrorCode::SecretKindMismatch);
                     assert_eq!(refused.secret.as_deref(), Some("TOKEN"));
-                },
-            );
-        }
-
-        #[test]
-        fn a_vars_ref_naming_a_secret_is_refused_after_the_use_check() {
-            run(
-                concat!(
-                    module_path!(),
-                    "::a_vars_ref_naming_a_secret_is_refused_after_the_use_check"
-                ),
-                true,
-                async {
-                    let f = Fixture::new();
-                    let secret = f.secret(PinMode::Hosts, ORG_ENV).await;
-                    f.allow(&secret).await;
                     let editor = SavePrincipal {
                         user_id: "editor@example.org".into(),
                         role: UserRole::Editor,
