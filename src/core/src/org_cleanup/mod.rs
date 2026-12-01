@@ -2776,8 +2776,8 @@ mod tests {
             include_str!("../../../infra/src/table/external_alerts.rs"),
         ),
         (
-            "infra/src/table/folders.rs",
-            include_str!("../../../infra/src/table/folders.rs"),
+            "infra/src/table/folders/mod.rs",
+            include_str!("../../../infra/src/table/folders/mod.rs"),
         ),
         (
             "infra/src/table/gen_ai_agents.rs",

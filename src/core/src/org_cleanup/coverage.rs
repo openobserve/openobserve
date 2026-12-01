@@ -413,6 +413,7 @@ pub const COVERAGE: &[Coverage] = &[
     covered(Kind::Cache, "DESTINATIONS", DB),
     covered(Kind::Cache, "DOWNTIMES", DB),
     covered(Kind::Cache, "ENRICHMENT_TABLES", DB),
+    covered(Kind::Cache, "table::folders CACHE", DB),
     covered(Kind::Cache, "KVS", DB),
     covered(Kind::Cache, "METRIC_CLUSTER_LEADER", DB),
     covered(Kind::Cache, "METRIC_CLUSTER_MAP", DB),

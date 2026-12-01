@@ -879,6 +879,11 @@ pub async fn init() -> Result<(), anyhow::Error> {
 
     cache_module_summaries().await;
 
+    // Every node type: folder names and primary keys resolve from it.
+    infra::table::folders::cache::init()
+        .await
+        .expect("folders cache failed");
+
     #[cfg(feature = "enterprise")]
     if LOCAL_NODE.is_ingester() || LOCAL_NODE.is_querier() {
         tokio::task::spawn(db::session::watch());
