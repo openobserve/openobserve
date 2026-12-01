@@ -35,6 +35,7 @@
               <a
                 v-if="inspect(item)"
                 :href="inspect(item)"
+                @click.prevent="inspectEvidence(item)"
                 class="text-accent text-xs no-underline"
               >
                 {{ t("alerts.incidents.v2.respond.cause.inspect") }}
@@ -44,6 +45,7 @@
               v-else-if="inspect(item)"
               as="a"
               :href="inspect(item)"
+              @click.prevent="inspectEvidence(item)"
               size="xs"
               variant="secondary"
             >
@@ -75,8 +77,14 @@
             </template>
           </div>
         </template>
-        <div v-if="disproveAllowed || canMarkWrong" class="mt-auto flex justify-end">
-          <ODropdown align="end">
+        <div
+          v-if="state === 'verdict' || disproveAllowed || canMarkWrong"
+          class="mt-auto flex justify-end gap-2"
+        >
+          <OButton v-if="state === 'verdict'" variant="link" size="xs" @click="emit('investigate')">
+            {{ t("alerts.incidents.investigate.seeReasoning") }}
+          </OButton>
+          <ODropdown v-if="disproveAllowed || canMarkWrong" align="end">
             <template #trigger>
               <OButton
                 data-test="incident-cause-not-right"
@@ -298,11 +306,7 @@ import incidents, {
 } from "@/services/incidents";
 import { useI18nTyped } from "@/types/i18n";
 import { rcaBlindSpotRoute } from "@/utils/incidents/rcaEvidenceLinks";
-import {
-  incidentEventIs,
-  respondEvidenceHref,
-  respondTime,
-} from "@/utils/incidents/respondAdapter";
+import { incidentEventIs, respondTime } from "@/utils/incidents/respondAdapter";
 import {
   causeCapabilityKey,
   completeRuleOut,
@@ -317,7 +321,6 @@ const props = defineProps<
     admin?: boolean;
     org: string;
     incident: string;
-    incidentBack?: string;
     timezone: string;
     events?: readonly IncidentEvent[];
     triggering?: boolean;
@@ -329,6 +332,8 @@ const emit = defineEmits<{
   resume: [id: string];
   feedback: [run: string, rows: RcaRunFeedback[]];
   steered: [];
+  "inspect-evidence": [id: string, rerun: boolean, run?: string];
+  investigate: [];
 }>();
 const { t } = useI18nTyped();
 const router = useRouter();
@@ -473,7 +478,18 @@ const fixRoute = computed(() => {
 });
 
 function inspect(item: RcaEvidenceEntry) {
-  return respondEvidenceHref(router, item, props.org, props.incident, props.incidentBack);
+  return router.resolve({
+    path: router.currentRoute.value.path,
+    query: {
+      ...router.currentRoute.value.query,
+      run: props.summary?.run_id,
+      ev: item.ids[0] ?? String(item.number),
+    },
+  }).href;
+}
+
+function inspectEvidence(item: RcaEvidenceEntry) {
+  emit("inspect-evidence", item.ids[0] ?? String(item.number), false, props.summary?.run_id);
 }
 
 async function write(action: (run: string) => Promise<void>) {

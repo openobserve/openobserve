@@ -24,6 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div class="flex h-full min-h-0 w-full flex-col" data-test="metrics-explorer">
     <h1 class="sr-only">{{ t("menu.metrics") }}</h1>
+    <IncidentContextStrip v-if="showIncidentContext" />
     <AnomalyOriginBanner class="mx-1.5 mt-1.5 shrink-0" data-test="metrics-anomaly-origin-banner" />
     <!-- No page title: Metrics is an EXPLORE surface like Logs and Traces, so the
          first row is the toolbar — scope on the left, time on the right, like the
@@ -861,7 +862,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  defineComponent,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import type { AcceptableValue } from "reka-ui";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import useNotifications from "@/composables/useNotifications";
@@ -962,6 +971,7 @@ import { operandStreamsOf, type MetricCard as MetricCardModel } from "@/utils/me
 import analytics from "@/services/product_analytics";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { isInputFocused } from "@/utils/keyboardShortcuts";
+import { incidentReturnQuery } from "@/composables/incidents/useIncidentDeclare";
 
 /**
  * Card min width; drives the responsive column count.
@@ -987,6 +997,9 @@ export default defineComponent({
   name: "MetricsExplorer",
   components: {
     OPageHeaderStatus,
+    IncidentContextStrip: defineAsyncComponent(
+      () => import("@/components/incidents/IncidentContextStrip.vue"),
+    ),
     OSkeleton,
     ODataAge,
     ORegionStatus,
@@ -1044,6 +1057,9 @@ export default defineComponent({
       useLicenseLock("dashboards");
     const router = useRouter();
     const route = useRoute();
+    const showIncidentContext = computed(
+      () => typeof route.query.incident === "string" && !!route.query.incident,
+    );
     const grid = useMetricsExplorerGrid(t);
 
     const scrollRef = ref<HTMLElement | null>(null);
@@ -2072,7 +2088,11 @@ export default defineComponent({
       router
         .push({
           name: "metrics",
-          query: { org_identifier: store.state.selectedOrganization?.identifier, ...query },
+          query: {
+            org_identifier: store.state.selectedOrganization?.identifier,
+            ...query,
+            ...incidentReturnQuery(route.query),
+          },
         })
         .catch(() => {});
       track("metrics_explorer_view_applied", { key_count: Object.keys(query).length });
@@ -2088,6 +2108,7 @@ export default defineComponent({
           query: {
             org_identifier: store.state.selectedOrganization?.identifier,
             ...(refresh ? { refresh } : {}),
+            ...incidentReturnQuery(route.query),
           },
         })
         .catch(() => {});
@@ -2712,6 +2733,7 @@ export default defineComponent({
       raw,
       t,
       store,
+      showIncidentContext,
       grid,
       scrollRef,
       dateTimePickerRef,

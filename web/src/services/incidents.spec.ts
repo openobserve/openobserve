@@ -14,7 +14,11 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
-import incidents, { type CancelRcaResponse, type TriggerRcaResponse } from "./incidents";
+import incidents, {
+  type CancelRcaResponse,
+  type RcaFeedbackRequest,
+  type TriggerRcaResponse,
+} from "./incidents";
 import http, { attemptTokenRefresh } from "./http";
 import serviceStreamsApi from "./service_streams";
 import { gt } from "@/types/i18n";
@@ -326,6 +330,39 @@ describe("incidents service", () => {
       expect(mockHttp.get).toHaveBeenCalledWith(
         "/api/v2/test-org/alerts/incidents/incident-123/rca/runs",
         { params: { limit: 20, before: "run-9" } },
+      );
+    });
+  });
+
+  describe("incident run feedback", () => {
+    const bodies: RcaFeedbackRequest[] = [
+      {
+        target_kind: "run",
+        target_id: "",
+        verdict: "partly",
+        cause_class: "config_change_or_deploy",
+        actual_cause: "Pool reset",
+        note: "Pool reset",
+      },
+      { target_kind: "hypothesis", target_id: "h2", verdict: "accept" },
+      { target_kind: "evidence", target_id: "e3", verdict: "wrong_data" },
+    ];
+    it.each(bodies)("posts the $target_kind verdict and target", (body) => {
+      incidents.postRunFeedback("test-org", "incident-123", "run-1", body);
+      expect(mockHttp.post).toHaveBeenCalledWith(
+        "/api/v2/test-org/alerts/incidents/incident-123/rca/runs/run-1/feedback",
+        body,
+        { skipAccessToast: true },
+      );
+    });
+
+    it("confirms the cause through the incident endpoint", () => {
+      const cause = { cause_class: "config_change_or_deploy", cause_text: "Pool reset" } as const;
+      incidents.confirmCause("test-org", "incident-123", cause);
+      expect(mockHttp.post).toHaveBeenCalledWith(
+        "/api/v2/test-org/alerts/incidents/incident-123/cause/confirm",
+        cause,
+        { skipAccessToast: true },
       );
     });
   });

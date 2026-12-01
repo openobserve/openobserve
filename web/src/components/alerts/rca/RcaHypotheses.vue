@@ -15,7 +15,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
+  <slot v-if="$slots.overview" name="overview" :rows="rows" />
   <section
+    v-else
     ref="section"
     data-test="rca-hypotheses"
     :aria-labelledby="headingId"

@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import type { IncidentLinkContext } from "@/utils/incidents/rcaEvidenceLinks";
 import type { I18nText, TranslateFn } from "@/types/i18n";
 
 import { ref, computed, watch, onUnmounted } from "vue";
@@ -33,6 +34,7 @@ export interface TimeRange {
 }
 
 export interface CorrelatedLogsProps {
+  incidentContext?: IncidentLinkContext;
   serviceName: string;
   matchedDimensions: Record<string, string>;
   additionalDimensions?: Record<string, string>;

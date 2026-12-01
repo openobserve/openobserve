@@ -280,9 +280,11 @@ onMounted(() => {
   const el = scrollRef.value;
   if (!el) return;
   el.addEventListener("scroll", updateScrollState, { passive: true });
-  ro = new ResizeObserver(updateScrollState);
-  ro.observe(el);
-  if (tablistRef.value) ro.observe(tablistRef.value);
+  if (typeof ResizeObserver !== "undefined") {
+    ro = new ResizeObserver(updateScrollState);
+    ro.observe(el);
+    if (tablistRef.value) ro.observe(tablistRef.value);
+  }
   // Reorders and add/removes don't resize the stretched tablist, so the
   // ResizeObserver misses them — watch the child list instead.
   if (tablistRef.value) {

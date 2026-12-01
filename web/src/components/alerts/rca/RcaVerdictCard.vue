@@ -15,7 +15,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
+  <slot v-if="$slots.overview" name="overview" :headline="headline" />
   <section
+    v-else
     data-test="rca-verdict-card"
     class="border-border-default flex flex-col gap-3 border-b pb-5"
   >

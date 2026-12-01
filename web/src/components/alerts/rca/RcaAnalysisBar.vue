@@ -22,21 +22,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     class="@container flex flex-nowrap items-center gap-2.5"
     :class="variant === 'report' ? 'max-md:flex-wrap' : ''"
   >
-    <ODropdown align="start" content-class="w-80">
-      <template #trigger>
-        <OButton data-test="rca-run-selector" variant="outline" size="sm" class="min-w-0">
-          <span
-            v-if="selectedIsLive"
-            class="bg-status-positive me-1.5 inline-block size-1.75 shrink-0 animate-pulse rounded-full motion-reduce:animate-none"
-            aria-hidden="true"
-          />
-          <OIcon v-else name="history" size="sm" class="text-text-secondary me-1.5 shrink-0" />
-          <span data-test="rca-run-selector-label" class="min-w-0 truncate">{{
-            selectorLabel
-          }}</span>
-          <OIcon name="expand-more" size="sm" class="ms-1 shrink-0" />
-        </OButton>
-      </template>
+    <RcaRunSelector :label="selectorLabel" :live="selectedIsLive">
       <ODropdownGroup :label="t('alerts.incidents.rcaHistory')">
         <ODropdownItem
           v-for="(item, idx) in items"
@@ -49,7 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <span :class="item.selected ? 'font-bold' : 'font-semibold'">{{ item.label }}</span>
         </ODropdownItem>
       </ODropdownGroup>
-    </ODropdown>
+    </RcaRunSelector>
 
     <span
       data-test="rca-analysis-subtitle"
@@ -203,6 +189,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, ref, type ComponentPublicInstance } from "vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import RcaRunSelector from "./RcaRunSelector.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";

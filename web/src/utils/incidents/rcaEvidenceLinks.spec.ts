@@ -79,7 +79,7 @@ describe("rcaEvidenceLink (03 VE29)", () => {
     }
   });
 
-  it("omits incident state on PromQL links to Metrics", () => {
+  it("carries the inspector return and original range on PromQL links to Metrics", () => {
     const link = rcaEvidenceLink({ signal: "metrics", streams: [], promql: "up" }, "default", {
       incident: "incident-id",
       back: "/incidents/incident-id?view=respond",
@@ -87,11 +87,13 @@ describe("rcaEvidenceLink (03 VE29)", () => {
       runNow: true,
     });
     const { query } = routeOf(link);
-    expect(query).not.toHaveProperty("incident");
-    expect(query).not.toHaveProperty("incident_back");
-    expect(query).not.toHaveProperty("incident_from");
-    expect(query).not.toHaveProperty("incident_to");
-    expect(query).not.toHaveProperty("incident_window");
+    expect(query).toMatchObject({
+      incident: "incident-id",
+      incident_back: "/incidents/incident-id?view=respond",
+      incident_from: String(START_US),
+      incident_to: String(END_US),
+      incident_window: "now",
+    });
   });
 
   it("pins the exact SQL link query (key order and values)", () => {

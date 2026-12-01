@@ -528,6 +528,7 @@ const props = withDefaults(
     runStats?: RcaRunStats | null;
     /** The run has no transcript to read (a pre-upgrade report), so no thread was requested. */
     noTranscript?: boolean;
+    investigate?: boolean;
     /** Evidence id → entry number from the run's summary; null shows raw ids. */
     evidenceNumbers?: Map<string, number> | null;
     /** Steering view of the thread's run; null while unread or not allowed. */
@@ -627,7 +628,11 @@ const emptyMessage = computed<I18nText | null>(() => {
   if (props.runLive && !props.thread && props.status === "expired") return null;
   switch (props.status) {
     case "expired":
-      return t("alerts.incidents.rcaThread.transcriptExpired");
+      return t(
+        props.investigate
+          ? "alerts.incidents.investigate.transcriptExpired"
+          : "alerts.incidents.rcaThread.transcriptExpired",
+      );
     case "incomplete":
       return t("alerts.incidents.rcaThread.transcriptIncomplete");
     case "unavailable":
@@ -639,7 +644,11 @@ const emptyMessage = computed<I18nText | null>(() => {
   }
   if (props.thread?.transcript === "none") return t("alerts.incidents.rcaThread.noTranscript");
   if (props.thread?.transcript === "expired")
-    return t("alerts.incidents.rcaThread.transcriptExpired");
+    return t(
+      props.investigate
+        ? "alerts.incidents.investigate.transcriptExpired"
+        : "alerts.incidents.rcaThread.transcriptExpired",
+    );
   return null;
 });
 

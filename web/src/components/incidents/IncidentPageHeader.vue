@@ -332,15 +332,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </span>
 
     <div
-      v-if="!phone || pendingCount || rankChangedText || staleInFreshness"
       class="border-border-default mt-1 flex h-9.5 items-center gap-2 border-b ps-3.25 pe-4 max-[47.5rem]:h-12"
     >
       <OTabs
-        v-if="!phone"
-        model-value="respond"
+        :model-value="view ?? 'respond'"
         class="self-stretch"
-        role="group"
         :aria-label="t('alerts.incidents.v2.views')"
+        @update:model-value="selectView"
       >
         <OTab
           id="incident-respond-tab"
@@ -348,7 +346,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :label="t('alerts.incidents.v2.respond.tab')"
           aria-controls="incident-respond"
           class="h-8.5! px-2.5! font-medium! max-[47.5rem]:h-11!"
-          @click="emit('respond')"
+        />
+        <OTab
+          id="incident-investigate-tab"
+          name="investigate"
+          :label="t('alerts.incidents.investigate.tab')"
+          aria-controls="incident-investigate"
+          class="h-8.5! px-2.5! font-medium! max-[47.5rem]:h-11!"
         />
       </OTabs>
       <div class="flex min-w-0 items-center gap-1" data-test="incident-findings">
@@ -432,6 +436,7 @@ import { formatIncidentElapsed } from "./useIncidentPoll";
 
 const props = defineProps<{
   incident?: Incident;
+  view?: "respond" | "investigate";
   now: number;
   timezone: string;
   back: RouteLocationRaw;
@@ -464,6 +469,7 @@ const emit = defineEmits<{
   "duplicate-dismissed": [];
   retry: [];
   respond: [];
+  investigate: [];
   "show-all": [];
   "show-findings": [keyboard: boolean];
   "reset-view": [];
@@ -475,6 +481,10 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
+function selectView(view: unknown) {
+  if (view === "investigate") emit("investigate");
+  if (view === "respond") emit("respond");
+}
 const tabletWidth = useMediaQuery("(max-width: 68.75rem)");
 const ownerBelow = computed(() => !props.phone && tabletWidth.value);
 const header = ref<HTMLElement | null>(null);
