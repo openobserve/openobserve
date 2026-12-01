@@ -63,8 +63,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   ? t('common.inlineEdit.autoHint')
                   : t('alerts.renameHint')
               "
-              @update:model-value="alertAutoName.markManual"
-              @commit="alertAutoName.onCommit"
+              @update:model-value="onNameInput"
+              @commit="onNameCommit"
               @cancel="alertAutoName.onCommit"
             />
           </template>
@@ -164,6 +164,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               />
               <OTruncatedText v-else class="text-text-body font-medium">
                 {{ activeFolderName }}
+              </OTruncatedText>
+              <OTruncatedText
+                v-if="nameHint"
+                class="text-text-secondary ms-2 text-xs"
+                data-test="add-alert-name-hint"
+              >
+                {{ nameHint }}
               </OTruncatedText>
             </span>
           </template>
@@ -584,7 +591,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="sm-action"
               :loading="isSubmitting || (isAnomalyMode && anomalySaving)"
               :disabled="compositeSaveDisabled"
-              @click="handleSave"
+              @click="saveAlert"
               >{{
                 isAnomalyMode && !anomalyEditMode ? t("alerts.saveAndTrain") : t("alerts.save")
               }}</OButton
@@ -829,6 +836,7 @@ import OSelect from "@/lib/forms/Select/OSelect.vue";
 import { useVisibleFieldError } from "@/lib/forms/Form/fieldError";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import { useAutoName } from "@/composables/useAutoName";
+import { cleanAlertName } from "@/components/alerts/AddAlert.schema";
 import { buildAlertAutoName } from "@/utils/autoName";
 import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
@@ -1348,6 +1356,31 @@ export default defineComponent({
       enabled: () => !alertForm.beingUpdated.value && !alertForm.anomalyEditMode.value,
     });
 
+    // ── Name checks ──────────────────────────────────────────────────────────
+    // Anomaly names have no character rule.
+    const checksName = () => !alertForm.isAnomalyMode.value;
+    const nameCleaned = ref(false);
+    const nameHint = computed(() => {
+      if (!checksName()) return undefined;
+      const typed = String(alertForm.formData.value?.name ?? "").trim();
+      const saved = cleanAlertName(typed);
+      if (saved && saved !== typed) return alertForm.t("alerts.nameSavesAs", { name: saved });
+      return nameCleaned.value ? alertForm.t("alerts.nameCleaned") : undefined;
+    });
+    const onNameInput = () => {
+      alertAutoName.markManual();
+      nameCleaned.value = false;
+    };
+    const onNameCommit = (value: string) => {
+      const saved = cleanAlertName(value);
+      if (checksName() && saved && saved !== value) {
+        alertForm.setF("name", saved);
+        nameCleaned.value = true;
+      }
+      alertAutoName.onCommit(checksName() && saved ? saved : value);
+    };
+    const saveAlert = () => alertForm.handleSave();
+
     // Its SQL is compiled from its Sigma rule, so the server refuses query edits from here.
     const siemDetectionId = computed(() => {
       const attrs = props.modelValue?.context_attributes;
@@ -1369,6 +1402,10 @@ export default defineComponent({
 
     return {
       raw,
+      nameHint,
+      onNameInput,
+      onNameCommit,
+      saveAlert,
       siemDetectionId,
       openInSecurity,
       ...alertForm,

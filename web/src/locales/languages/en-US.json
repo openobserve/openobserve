@@ -13764,6 +13764,8 @@
     "editAnomalyMode": "Edit Anomaly Detection",
     "nameRequired": "Alert name is required.",
     "nameNoSpecialChars": "Alert name cannot contain ':', '#', '?', '&', '%', quotes or space characters. Use underscores (_) instead.",
+    "nameSavesAs": "Saves as {name}: names can't have spaces or symbols",
+    "nameCleaned": "Spaces and symbols became underscores",
     "anomalyNamePlaceholder": "Anomaly name",
     "anomalyName": "Anomaly Name",
     "anomalyNameRequired": "Anomaly name is required.",

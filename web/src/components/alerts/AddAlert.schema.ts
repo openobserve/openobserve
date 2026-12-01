@@ -52,6 +52,14 @@ import { validateExpression } from "./composite/expression";
 /** Unsupported characters in an alert name. Requiredness = min 1 AND this regex. */
 export const ALERT_NAME_UNSUPPORTED_CHARS = /[:#?\s'"%&]+/;
 
+/** The name an alert saves under: each run of unsupported characters becomes one `_`. */
+export const cleanAlertName = (typed: string): string =>
+  typed
+    .trim()
+    .replace(new RegExp(ALERT_NAME_UNSUPPORTED_CHARS.source, "g"), "_")
+    .replace(/_{2,}/g, "_")
+    .replace(/_+$/g, "");
+
 export const isBlank = (v: unknown): boolean =>
   v === undefined || v === null || (typeof v === "string" && v.trim() === "");
 
