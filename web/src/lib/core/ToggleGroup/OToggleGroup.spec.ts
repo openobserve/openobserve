@@ -446,6 +446,38 @@ describe("OToggleGroup as a mobile dropdown", () => {
     breakpoint.forceMobile = false;
   });
 
+  it("uses the exact mobile item test ID only on the menu control", () => {
+    breakpoint.forceMobile = true;
+    const id = "incident-list-view-assigned_to_me";
+    const wrapper = mount(OToggleGroup, {
+      props: { mobileDropdown: true, type: "single", modelValue: "a" },
+      slots: {
+        default: () =>
+          h(
+            OToggleGroupItem,
+            {
+              value: "a",
+              "data-test": id,
+              menuItemDataTest: id,
+            },
+            () => "Assigned to me",
+          ),
+      },
+      global: {
+        stubs: {
+          ODropdown: { template: "<div><slot name='trigger' /><slot /></div>" },
+          ODropdownItem: { template: "<div><slot /></div>" },
+        },
+      },
+    });
+    try {
+      expect(wrapper.findAll(`[data-test="${id}"]`)).toHaveLength(1);
+      expect(wrapper.find(`[data-test="${id}-item"]`).exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it("puts aria-describedby on the dropdown trigger a screen reader enters, once", () => {
     breakpoint.forceMobile = true;
     const wrapper = mount(OToggleGroup, {

@@ -269,7 +269,18 @@ defineEmits<{
 const { t } = useI18nTyped();
 const router = useRouter();
 
-const link = computed(() => rcaEvidenceLink(props.entry.link, props.org));
+const link = computed(() => {
+  const current = router.currentRoute?.value;
+  const incident = current?.params.id;
+  if (current?.name !== "incidentDetail" || typeof incident !== "string") {
+    return rcaEvidenceLink(props.entry.link, props.org);
+  }
+  const back = router.resolve({
+    path: current.path,
+    query: { ...current.query, ev: String(props.entry.number) },
+  }).fullPath;
+  return rcaEvidenceLink(props.entry.link, props.org, { incident, back });
+});
 const query = computed(() => rcaEvidenceQuery(props.entry.link));
 
 const { isLocked, lockedReason } = useLicenseLocks();

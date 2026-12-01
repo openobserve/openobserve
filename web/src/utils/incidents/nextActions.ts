@@ -1,4 +1,5 @@
 import type { ChangeRow, RcaProposedAction } from "@/services/incidents";
+import { appliedMitigationOption } from "./recordRecovery";
 import type { RespondMessage } from "./respondRules.types";
 
 export interface RollbackOptionTarget {
@@ -21,6 +22,9 @@ export interface NextActionOption {
   command?: string;
   detail?: string;
   filled: boolean;
+  service?: string;
+  mitigationKind?: string;
+  citations?: { runId: string; numbers: readonly number[] };
 }
 
 interface NextActionInput {
@@ -30,10 +34,10 @@ interface NextActionInput {
   env?: string;
   region?: string;
   regions?: readonly string[];
-  runbook?: { href: string; alert: string };
+  runbook?: { href: string; alert: string; service?: string };
   proposals?: readonly RcaProposedAction[];
   canFillPrimary?: boolean;
-  failedRollback?: { service: string; ref: string };
+  failedRollbackKey?: string;
 }
 
 export function changeRowKey(row: ChangeRow) {
@@ -136,6 +140,8 @@ export function rankNextActions(input: NextActionInput): NextActionOption[] {
         reason: { key: "alerts.incidents.v2.respond.next.reason.rollback" },
         change: row,
         rollbackTarget,
+        service: row.service,
+        mitigationKind: "rollback",
         href: safeActionHref(row.url),
         command: pinnedCommand(row, rollbackTarget, input),
       },
@@ -157,6 +163,7 @@ export function rankNextActions(input: NextActionInput): NextActionOption[] {
         params: { name: input.runbook.alert },
       },
       href: runbook,
+      service: input.runbook.service,
     });
   }
   for (const row of changes) {
@@ -172,16 +179,18 @@ export function rankNextActions(input: NextActionInput): NextActionOption[] {
         },
         reason: { key: "alerts.incidents.v2.respond.next.reason.change" },
         change: row,
+        service: row.service,
+        mitigationKind: row.kind,
         href: safeActionHref(row.url),
       },
       JSON.stringify([row.service, row.env, row.region, ref ?? row.kind]),
     );
   }
-  const failed = input.failedRollback;
-  const failedIndex = options.findIndex(
-    ({ rollbackTarget }) =>
-      failed && rollbackTarget?.service === failed.service && rollbackTarget.ref === failed.ref,
+  const failed = appliedMitigationOption(
+    options.filter((option) => option.rollbackTarget),
+    input.failedRollbackKey,
   );
+  const failedIndex = failed ? options.indexOf(failed) : -1;
   if (failedIndex !== -1) {
     const [tried] = options.splice(failedIndex, 1);
     options.push(tried);
@@ -197,6 +206,7 @@ export function rankNextActions(input: NextActionInput): NextActionOption[] {
         params: { value: proposal.title },
       },
       detail: proposal.detail,
+      mitigationKind: proposal.kind,
     });
   }
   return options;

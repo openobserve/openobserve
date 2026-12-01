@@ -228,6 +228,13 @@ describe("G2 Respond layout deferral", () => {
   it("holds reason-chip removal and applies text edits to an existing chip", async () => {
     const view = await mountLayout();
     try {
+      const claimed = respondMessage("why.fixAppliedAt", { times: { time: AT - 1 } });
+      view.target.value = {
+        ...withFix,
+        panels: { ...withFix.panels, next: { ...withFix.panels.next, reason: claimed } },
+      };
+      vi.advanceTimersByTime(RESPOND_IDLE_MS + 1);
+      expect(view.applied.value?.panels.next.reason).toEqual(claimed);
       pointer(view.main, "pointerenter");
       const reason = respondMessage("why.fixAppliedAt", { times: { time: AT } });
       view.target.value = {

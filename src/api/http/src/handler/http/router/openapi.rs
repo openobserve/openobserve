@@ -940,6 +940,8 @@ const MCP_OPT_OUT_CATEGORIES: [&str; 2] = ["authorization", "users"];
             config::meta::alerts::incidents::AlertNode,
             config::meta::alerts::incidents::AlertEdge,
             config::meta::alerts::incidents::EdgeType,
+            config::meta::alerts::reviews::ReviewFormat,
+            config::meta::alerts::reviews::ReviewVariant,
             // Folders
             openobserve_api_management::models::folders::CreateFolderRequestBody,
             openobserve_api_management::models::folders::CreateFolderResponseBody,

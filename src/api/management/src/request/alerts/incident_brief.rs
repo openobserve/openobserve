@@ -153,8 +153,8 @@ struct Traffic {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
 #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+#[serde(rename_all = "snake_case")]
 enum ImpactUnit {
     Percent,
     Count,

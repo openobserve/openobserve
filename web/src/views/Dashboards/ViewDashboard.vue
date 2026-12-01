@@ -28,11 +28,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         isFullscreen ? 'bg-surface-base!' : '',
         store.state.printMode === true ? 'pb-6' : '',
         kioskMode && !kioskPointerActive ? 'cursor-none [&_*]:cursor-none!' : '',
+        showIncidentContext ? 'flex flex-col' : '',
       ]"
       class="h-full"
       :data-kiosk="kioskMode ? 'true' : undefined"
     >
+      <IncidentContextStrip
+        v-if="showIncidentContext"
+        page="dashboard"
+        @change-window="setIncidentWindow"
+      />
       <OPageLayout
+        :class="showIncidentContext ? 'min-h-0 flex-1' : undefined"
         bleed
         :main-panel="false"
         :header-class="
@@ -600,6 +607,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :layoutMode="layoutMode"
           @layoutChange="onLayoutChange"
           :dashboardData="currentDashboardData.data"
+          :dashboard-hash="currentDashboardData.hash"
           :folderId="route.query.folder"
           :reportId="reportId"
           :currentTimeObj="currentTimeObjPerPanel"
@@ -725,6 +733,11 @@ import {
   onBeforeMount,
   computed,
 } from "vue";
+import {
+  incidentReturnQuery,
+  useIncidentDeclare,
+} from "@/composables/incidents/useIncidentDeclare";
+import type { IncidentWindow } from "@/utils/incidents/incidentWindow";
 import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
 import { ANNOTATION_PREVIEW_CONTEXT_KEY } from "@/composables/dashboard/useDashboardAnnotationSources";
@@ -739,6 +752,7 @@ import {
 } from "vue-router";
 import {
   getDashboard,
+  getLoadedDashboardVersion,
   movePanelToAnotherTab,
   getFoldersList,
   findDashboardFolderId,
@@ -870,10 +884,15 @@ const DeployMarkersUnavailable = defineAsyncComponent(
   () => import("@/enterprise/components/ServiceVersions/DeployMarkersUnavailable.vue"),
 );
 
+const IncidentContextStrip = defineAsyncComponent(
+  () => import("@/components/incidents/IncidentContextStrip.vue"),
+);
+
 export default defineComponent({
   name: "ViewDashboard",
   emits: ["onDeletePanel"],
   components: {
+    IncidentContextStrip,
     OBanner,
     OPageLayout,
     DateTimePickerDashboard,
@@ -905,10 +924,13 @@ export default defineComponent({
     const { t } = useI18nTyped();
     const { isMobile } = useBreakpoint();
     const route = useRoute();
+    const { enabled: incidentsEnabled } = useIncidentDeclare();
+    const showIncidentContext = computed(() => incidentsEnabled.value && !!route.query.incident);
     const router = useRouter();
     const store = useStore();
     const currentDashboardData = reactive({
       data: {},
+      hash: undefined as string | undefined,
     });
     useDeployMarkerClicks(() => currentDashboardData.data);
     const showScheduledReportsDialog = ref(false);
@@ -1384,6 +1406,10 @@ export default defineComponent({
 
       // Set the dashboard data - RenderDashboardCharts will initialize the variables manager
       currentDashboardData.data = dashboard;
+      const cachedDashboards = store.state.organizationData.allDashboardData;
+      currentDashboardData.hash =
+        getLoadedDashboardVersion(recentId)?.hash ??
+        (cachedDashboards?.[recentId] === dashboard ? cachedDashboards?.hash : undefined);
       recordResourceVisit(recentScope, {
         type: "dashboard",
         id: recentId,
@@ -2192,6 +2218,10 @@ export default defineComponent({
       };
     });
 
+    const setIncidentWindow = ({ start_us, end_us }: IncidentWindow) => {
+      dateTimePicker.value?.applyAbsoluteWindow(start_us, end_us);
+    };
+
     const onDataZoom = (event: any) => {
       const selectedDateObj = {
         start: new Date(event.start),
@@ -2440,6 +2470,7 @@ export default defineComponent({
           print: store.state.printMode,
           searchtype: route.query.searchtype,
           ...cellParams, // Keep cell-explorer deep link intact
+          ...incidentReturnQuery(route.query),
           ...(kioskMode.value
             ? { ...pickKioskParams(route.query), ...pickPlaylistParams(route.query) }
             : {}),
@@ -3076,6 +3107,8 @@ export default defineComponent({
       initialVariableValues,
       getQueryParamsForDuration,
       onDataZoom,
+      setIncidentWindow,
+      showIncidentContext,
       dashboardShareURL,
       onDashboardShared,
       exportDashboard,

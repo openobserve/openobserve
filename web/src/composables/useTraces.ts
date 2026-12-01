@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import type { ExecutedTraceQuery } from "@/utils/incidents/declare/capture";
 import { reactive, computed, nextTick, shallowRef, watch } from "vue";
 import { debounce } from "lodash-es";
 import { b64EncodeStandard, b64EncodeUnicode, useLocalTraceFilterField } from "@/utils/zincutils";
@@ -176,6 +177,7 @@ const defaultObject = {
     redirectedFromLogs: false,
     searchApplied: false,
     lastRunAt: undefined as number | undefined,
+    incidentQuery: null as ExecutedTraceQuery | null,
     lastRunSignature: null as string | null,
     /** Epoch ms of a re-run that failed while the previous results stay on screen. */
     refreshFailedAt: null as number | null,
@@ -335,6 +337,7 @@ const useTraces = () => {
   const { loadSemanticGroups } = useServiceCorrelation();
 
   const resetSearchObj = () => {
+    searchObj.meta.incidentQuery = null;
     // delete searchObj.data;
     searchObj.data.errorMsg = "";
     searchObj.data.errorDetail = "";

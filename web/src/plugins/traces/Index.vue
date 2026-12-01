@@ -22,6 +22,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     style="min-height: auto"
   >
     <h1 class="sr-only">{{ t("menu.traces") }}</h1>
+    <IncidentContextStrip
+      v-if="showIncidentContext"
+      page="traces"
+      @change-window="setIncidentWindow"
+    />
     <FirstDataPanel
       v-if="firstDataArrival"
       signal="traces"
@@ -436,6 +441,12 @@ import {
   defineAsyncComponent,
   watch,
 } from "vue";
+import {
+  incidentReturnQuery,
+  useIncidentDeclare,
+} from "@/composables/incidents/useIncidentDeclare";
+import type { ExecutedTraceQuery } from "@/utils/incidents/declare/capture";
+import type { IncidentWindow } from "@/utils/incidents/incidentWindow";
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { tracesDoorBase, tracingQueryBuild } from "@/plugins/traces/tracesDoors";
@@ -566,6 +577,10 @@ interface TracesSavedView {
 
 defineOptions({ name: "AppTraces" });
 
+const IncidentContextStrip = defineAsyncComponent(
+  () => import("@/components/incidents/IncidentContextStrip.vue"),
+);
+
 const SearchBar = defineAsyncComponent(() => import("./SearchBar.vue"));
 const StreamFieldPanel = defineAsyncComponent(
   () => import("@/components/common/fieldPanel/StreamFieldPanel.vue"),
@@ -597,6 +612,10 @@ const activeTab = computed(() => {
   return "search";
 });
 const router = useRouter();
+const { enabled: incidentsEnabled } = useIncidentDeclare();
+const showIncidentContext = computed(
+  () => incidentsEnabled.value && !!router.currentRoute.value.query.incident,
+);
 trackPendingNavigation(router);
 const { t } = useI18nTyped();
 // The filters an assistant link set; each leaves once the user changes that control.
@@ -1285,10 +1304,12 @@ async function getQueryData(
         ? searchObj.data.queryResults
         : null;
     const keptPayload = keptResults ? searchObj.data.queryPayload : null;
+    const keptIncidentQuery = keptResults ? searchObj.meta.incidentQuery : null;
     searchObj.searchApplied = true;
     searchObj.loading = true;
 
     if (!isPagination) {
+      searchObj.meta.incidentQuery = null;
       searchCancelled.value = false;
       searchObj.data.sortedQueryResults = [];
       searchObj.data.histogram = {
@@ -1361,6 +1382,18 @@ async function getQueryData(
       queryReq.query.size = paging.size;
     }
     const combinedFilter = submittedFilter;
+    const incidentQuery: ExecutedTraceQuery | null = isPagination
+      ? null
+      : {
+          stream: selectedStreamName.value,
+          filter:
+            searchObj.meta.searchMode === "traces"
+              ? combinedFilter
+              : withScope(combinedFilter, submittedScope),
+          sql: submittedSql || undefined,
+          start_us: queryReq.query.start_time,
+          end_us: queryReq.query.end_time,
+        };
     const historyRun = recordRun && !isPagination ? tracesHistoryRun(queryReq) : null;
 
     // The results can mount before their async chunk resolves, so the method may not exist yet.
@@ -1593,6 +1626,7 @@ async function getQueryData(
             searchObj.data.queryResults = keptResults;
             // Next pages the window these rows came from, not the one that failed.
             searchObj.data.queryPayload = keptPayload;
+            searchObj.meta.incidentQuery = keptIncidentQuery;
             searchObj.data.resultGrid.currentPage = keptPage;
             shownPage = keptPage;
             searchObj.meta.refreshFailedAt = Date.now();
@@ -1666,7 +1700,8 @@ async function getQueryData(
             );
           }
           // Only a run that did not fail clears the notice and becomes the view a later failure may keep.
-          if (!isPagination && tracesRequestState[searchTraceId]) {
+          if (!isPagination && settled) {
+            searchObj.meta.incidentQuery = incidentQuery;
             if (!searchObj.meta.chartRefreshFailed) searchObj.meta.refreshFailedAt = null;
             lastSettledViewKey = dispatchViewKey;
           }
@@ -2300,7 +2335,7 @@ function restoreUrlQueryParams({ keepDraft = true } = {}) {
 
 // A search rebuilds the query from search state, which knows nothing of the way back or the assistant's labels.
 function carriedQuery(): Record<string, string> {
-  const carried: Record<string, string> = {};
+  const carried = incidentReturnQuery(router.currentRoute.value.query);
   const homeReturn = router.currentRoute.value.query[HOME_RETURN_QUERY_KEY];
   if (typeof homeReturn === "string") carried[HOME_RETURN_QUERY_KEY] = homeReturn;
   if (assistantSet.value.size > 0)
@@ -2566,6 +2601,7 @@ watch(
   (on) => {
     if (on) return;
     if (!searchObj.data.queryResults?.sql) return;
+    searchObj.meta.incidentQuery = null;
     searchObj.data.queryResults = {};
     searchObj.data.sortedQueryResults = [];
   },
@@ -2575,6 +2611,16 @@ const onRemoveTracesFilter = () => {
   searchObj.data.editorValue = "";
   searchBarRef.value?.updateQuery?.();
   searchObj.runQuery = true;
+};
+
+const setIncidentWindow = async ({ start_us, end_us }: IncidentWindow) => {
+  searchBarRef.value?.dateTimeRef?.applyAbsoluteWindow(start_us, end_us);
+  searchObj.data.datetime.startTime = start_us;
+  searchObj.data.datetime.endTime = end_us;
+  searchObj.data.datetime.type = "absolute";
+  searchObj.data.datetime.relativeTimePeriod = null;
+  await nextTick();
+  searchData();
 };
 
 const onJumpToTracesStreamData = (fromUs: number, toUs: number) => {

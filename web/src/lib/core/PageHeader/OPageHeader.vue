@@ -53,22 +53,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
        61px on some pages and 60px on others. -->
   <header
     ref="headerEl"
-    class="app-page-header px-page-edge border-border-default shrink-0 border-b"
+    class="app-page-header border-border-default shrink-0 border-b"
     :data-drawer-anchor="ownsSidebarTrigger ? 'page-layout-sidebar' : undefined"
-    :class="[ownRow ? 'flex flex-col' : ROW_CLASS]"
+    :class="[compactTitleRow ? 'px-3' : 'px-page-edge', ownRow ? 'flex flex-col' : rowClasses]"
   >
     <!-- Row 1. In two-row mode this is its own flex row; otherwise it collapses
          (display:contents) so the title block + actions stay direct children of
          the header — preserving the original single-row inline-tabs layout. -->
-    <div :class="ownRow ? [ROW_CLASS, contentSize && SIZE_CLASS[contentSize]] : 'contents'">
+    <div :class="ownRow ? [rowClasses, contentSize && SIZE_CLASS[contentSize]] : 'contents'">
       <!-- flex-1 is basis-0, so the min-w floor is what forces the actions to wrap. -->
       <div
-        class="flex h-full min-w-0 flex-1 items-center gap-3.25 max-lg:h-auto max-lg:self-stretch max-md:gap-2 md:max-lg:min-w-40 @max-4xl/page:h-auto @max-4xl/page:self-stretch"
-        :class="[
-          statusComponent ? 'md:@max-4xl/page:min-w-40' : '',
-          hasBack() ? 'max-md:min-w-40' : 'max-md:min-w-24',
-          hasTabs() && !tabsBelow ? 'max-md:flex-wrap' : 'max-md:flex-nowrap',
-        ]"
+        class="flex h-full min-w-0 flex-1 items-center max-lg:h-auto max-lg:self-stretch @max-4xl/page:h-auto @max-4xl/page:self-stretch"
+        :class="
+          compactTitleRow
+            ? 'gap-1'
+            : [
+                'gap-3.25 max-md:gap-2 md:max-lg:min-w-40',
+                statusComponent ? 'md:@max-4xl/page:min-w-40' : '',
+                hasBack() ? 'max-md:min-w-40' : 'max-md:min-w-24',
+                hasTabs() && !tabsBelow ? 'max-md:flex-wrap' : 'max-md:flex-nowrap',
+              ]
+        "
       >
         <FeatureLockExempt v-if="ownsSidebarTrigger" as="span" class="contents">
           <OButton
@@ -123,7 +128,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               ? ''
               : hasTabs() && !tabsBelow
                 ? 'shrink-0 max-md:shrink'
-                : statusComponent
+                : statusComponent || compactTitleRow
                   ? ''
                   : 'md:max-lg:min-w-32',
             titleMinWidth ? 'min-w-40' : '',
@@ -195,7 +200,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <!-- max-w-full + shrink let the group wrap within its row (shrink-0 alone runs it off-screen); phone date pickers go icon-only to share the title row. -->
       <div
         v-if="hasActions() || hasActionsOverflow()"
-        class="flex shrink-0 items-center gap-2 max-lg:ms-auto max-md:max-w-full max-md:shrink max-md:flex-wrap max-md:justify-end @max-4xl/page:ms-auto @max-4xl/page:max-w-full @max-4xl/page:shrink @max-4xl/page:flex-wrap @max-4xl/page:justify-end max-md:[&_.date-time-label]:hidden"
+        class="flex shrink-0 items-center gap-2 max-md:[&_.date-time-label]:hidden"
+        :class="
+          compactTitleRow
+            ? undefined
+            : 'max-lg:ms-auto max-md:max-w-full max-md:shrink max-md:flex-wrap max-md:justify-end @max-4xl/page:ms-auto @max-4xl/page:max-w-full @max-4xl/page:shrink @max-4xl/page:flex-wrap @max-4xl/page:justify-end'
+        "
       >
         <slot v-if="hasActionsOverflow() && !isMobile && overflowFirst" name="actions-overflow" />
         <slot name="actions" />
@@ -296,6 +306,7 @@ const props = withDefaults(
      * owns its own overflow (an inline-edited page name does exactly this).
      */
     titleOverflow?: "truncate" | "visible";
+    compactTitleRow?: boolean;
     /** Render #actions-overflow BEFORE #actions on desktop, so a trailing primary CTA stays last. */
     overflowFirst?: boolean;
     /** Keep the title at least 10rem wide at every width, for a #title-trail that competes for the row. */
@@ -325,6 +336,11 @@ const SIZE_CLASS = {
 // The @page half repeats the max-lg half against the page container: a wide viewport whose content column is narrow collapses the same way.
 const ROW_CLASS =
   "flex h-15 items-center justify-between gap-4 max-lg:h-auto max-lg:min-h-15 max-lg:flex-wrap max-lg:gap-y-1 max-lg:py-1.5 @max-4xl/page:h-auto @max-4xl/page:min-h-15 @max-4xl/page:flex-wrap @max-4xl/page:gap-y-1 @max-4xl/page:py-1.5";
+const rowClasses = computed(() =>
+  props.compactTitleRow
+    ? "flex min-h-11 flex-nowrap items-center justify-between gap-1"
+    : ROW_CLASS,
+);
 // Tailwind's `4xl` container width, the `@max-4xl/page` threshold above.
 const PAGE_WRAP_REM = 56;
 
