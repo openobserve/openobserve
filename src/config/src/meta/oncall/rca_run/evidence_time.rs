@@ -38,11 +38,11 @@ use crate::{
 };
 
 #[derive(Default)]
-struct TimeExpression {
-    time: bool,
-    bucket: bool,
-    aggregate: bool,
-    non_temporal_aggregate: bool,
+pub(super) struct TimeExpression {
+    pub(super) time: bool,
+    pub(super) bucket: bool,
+    pub(super) aggregate: bool,
+    pub(super) non_temporal_aggregate: bool,
 }
 
 impl Visitor for TimeExpression {
@@ -209,7 +209,7 @@ fn time_column(name: &str) -> bool {
     )
 }
 
-fn timestamp(value: &Value) -> Option<i64> {
+pub(super) fn timestamp(value: &Value) -> Option<i64> {
     match value {
         Value::String(text) => text_micros(text),
         Value::Number(number) => number.as_f64().and_then(epoch_micros),
@@ -217,7 +217,7 @@ fn timestamp(value: &Value) -> Option<i64> {
     }
 }
 
-fn number(value: &Value) -> Option<f64> {
+pub(super) fn number(value: &Value) -> Option<f64> {
     value
         .as_f64()
         .or_else(|| value.as_str()?.parse().ok())

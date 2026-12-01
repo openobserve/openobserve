@@ -36,7 +36,7 @@ use config::{
         alerts::alert::Alert,
         folder::{DEFAULT_FOLDER, FolderType},
         slo::{
-            SLICE_300_SECS, Slo, SloValidationError,
+            SLICE_300_SECS, Slo, SloStatusView, SloValidationError,
             alert_uptime::{EvalInterval, UptimeGrid, uptime_slices},
             budget_rows::{groups_reserved, rows_for_reservation},
             source_alert_ineligibility, validate_query_safety, validate_slo,
@@ -1072,6 +1072,30 @@ pub(crate) async fn group_status_for(
         .collect())
 }
 
+pub(crate) fn slo_window_view(
+    slo: &Slo,
+    group_key: String,
+    (good, total, covered): (Option<f64>, Option<f64>, Option<i64>),
+    coverage_floor: f64,
+    computed_at: Option<i64>,
+) -> SloStatusView {
+    SloStatusView::derive(
+        group_key,
+        good,
+        total,
+        covered,
+        config::meta::slo::window::expected_slices(
+            0,
+            slo.definition.window_secs,
+            slo.definition.slice_interval_secs,
+        ),
+        slo.target,
+        slo.definition.window_secs,
+        coverage_floor,
+        computed_at,
+    )
+}
+
 async fn rollup_view(
     db: &sea_orm::DatabaseConnection,
     slo: &Slo,
@@ -1153,19 +1177,10 @@ fn view_of(
     stale_k: i64,
     corrections: Vec<config::meta::downtimes::CorrectionRef>,
 ) -> config::meta::slo::SloStatusView {
-    let expected = config::meta::slo::window::expected_slices(
-        0,
-        slo.definition.window_secs,
-        slo.definition.slice_interval_secs,
-    );
-    let mut view = config::meta::slo::SloStatusView::derive(
+    let mut view = slo_window_view(
+        slo,
         row.group_key.clone(),
-        row.good,
-        row.total,
-        row.covered_slices.map(i64::from),
-        expected,
-        slo.target,
-        slo.definition.window_secs,
+        (row.good, row.total, row.covered_slices.map(i64::from)),
         coverage_floor,
         row.computed_at,
     );

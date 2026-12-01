@@ -134,6 +134,8 @@ fn ledger(cause: &str, cited: &[PlanEvidence]) -> EvidenceLedger {
         observation: e.observation.clone(),
         first_cited_seq: seq,
         claim_scope: None,
+        title: None,
+        explained_by: None,
     };
     let hypothesis = |id: String, statement: String, status, seq| Hypothesis {
         id,
@@ -300,6 +302,8 @@ mod tests {
             observed: None,
             result_summary: "OK".into(),
             coverage: None,
+            replay_source_incomplete: None,
+            capture: None,
         }
     }
 

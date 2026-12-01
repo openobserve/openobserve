@@ -182,11 +182,17 @@ impl CaseFence {
         Self::check_locked(&row)
     }
 
-    fn check_locked(row: &alert_incidents::Model) -> Result<(), Error> {
-        if row.security_case && Self::needs_check() {
+    pub(crate) fn check_classification(&self, row: &alert_incidents::Model) -> Result<(), Error> {
+        if row.security_case && !self.checked_case {
             return Err(Error::OtherError(CaseChanged.into()));
         }
         Ok(())
+    }
+
+    fn check_locked(row: &alert_incidents::Model) -> Result<(), Error> {
+        CASE_FENCE
+            .try_with(|fence| fence.check_classification(row))
+            .unwrap_or(Ok(()))
     }
 
     fn needs_check() -> bool {

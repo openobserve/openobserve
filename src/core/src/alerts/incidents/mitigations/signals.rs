@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+pub(in crate::alerts::incidents) mod pre_fix;
+
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
@@ -235,6 +237,8 @@ struct Measure {
     slo_alert_revision: Option<i64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     rest: Vec<SampleScope>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pre_fix_samples: Vec<pre_fix::PreFixSample>,
 }
 
 impl Measure {
@@ -251,6 +255,7 @@ impl Measure {
             slo_generation: None,
             slo_alert_revision: None,
             rest: Vec::new(),
+            pre_fix_samples: Vec::new(),
         }
     }
 
@@ -267,6 +272,7 @@ impl Measure {
             slo_generation: None,
             slo_alert_revision: None,
             rest: Vec::new(),
+            pre_fix_samples: Vec::new(),
         }
     }
 }
@@ -1021,16 +1027,32 @@ async fn measure_query(
         OnsetDirection::Up
     };
     let series = query_series(runner, measure, window, direction, scheduled_timeout).await?;
+    Ok(reading_from_series(
+        check,
+        scope,
+        window,
+        runner.target,
+        &series,
+    ))
+}
+
+fn reading_from_series(
+    check: &Check,
+    scope: &SampleScope,
+    window: (i64, i64),
+    target: &ContextTarget,
+    series: &BaselineSeries,
+) -> Reading {
     let Some((&at, &volume)) = series.volumes.last_key_value() else {
-        return Ok(Reading::without_values(Verdict::NoData));
+        return Reading::without_values(Verdict::NoData);
     };
-    let (value, volume) = if runner.target.promql.is_some() {
+    let (value, volume) = if target.promql.is_some() {
         (series.values.get(&at).copied(), volume)
     } else {
         let bucket_us = (window.1.min(at + MINUTE) - window.0.max(at)).max(1);
         let scale = MINUTE as f64 / bucket_us as f64;
         let value = series.values.get(&at).map(|&value| {
-            if measure.kind == "rate" {
+            if scope.measure.kind == "rate" {
                 value * scale
             } else {
                 value
@@ -1038,13 +1060,13 @@ async fn measure_query(
         });
         (value, volume * scale)
     };
-    Ok(classify(
+    classify(
         check,
         scope,
         value,
         volume,
         series.healthy_gates.contains(&at),
-    ))
+    )
 }
 
 async fn measure_slo(
@@ -1152,6 +1174,21 @@ async fn read_slo_status(
     } else {
         Vec::new()
     };
+    Ok(scoped_slo_reading(
+        check, scopes, &live_slo, &rollup, &groups,
+    ))
+}
+
+fn scoped_slo_reading(
+    check: &Check,
+    scopes: &[SampleScope],
+    slo: &Slo,
+    rollup: &config::meta::slo::SloStatusView,
+    groups: &[config::meta::slo::SloStatusView],
+) -> Reading {
+    if rollup.no_data || rollup.stale_watermark {
+        return Reading::without_values(Verdict::NoData);
+    }
     let readings = scopes
         .iter()
         .map(|scope| {
@@ -1163,12 +1200,12 @@ async fn read_slo_status(
                     .filter(|view| has_group_part(&view.group_key, &key))
                     .collect()
             } else {
-                vec![&rollup]
+                vec![rollup]
             };
-            slo_reading(check, scope, &live_slo, views)
+            slo_reading(check, scope, slo, views)
         })
         .collect();
-    Ok(worst_reading(check, readings))
+    worst_reading(check, readings)
 }
 
 async fn rollup_covers_alert_revision(
@@ -1182,12 +1219,17 @@ async fn rollup_covers_alert_revision(
         return Ok(true);
     }
     // The persisted backfill range bounds older slices even when the rollup window starts earlier.
+    Ok(alert_backfill_start(db, slo)
+        .await?
+        .is_some_and(|start| start >= floor))
+}
+
+async fn alert_backfill_start(db: &DatabaseConnection, slo: &Slo) -> anyhow::Result<Option<i64>> {
     Ok(
         slo_backfill_jobs::get(db, &slo.id, slo.definition_generation)
             .await?
-            .is_some_and(|job| {
-                job.kind == slo_backfill_jobs::KIND_BACKFILL && job.range_start >= floor
-            }),
+            .filter(|job| job.kind == slo_backfill_jobs::KIND_BACKFILL)
+            .map(|job| job.range_start),
     )
 }
 

@@ -17,6 +17,8 @@
 use std::collections::HashMap;
 #[cfg(any(feature = "enterprise", test))]
 use std::collections::HashSet;
+#[cfg(feature = "enterprise")]
+use std::ops::ControlFlow;
 #[cfg(all(feature = "enterprise", any(test, feature = "test-utils")))]
 use std::sync::RwLock;
 #[cfg(feature = "enterprise")]
@@ -37,6 +39,12 @@ use datafusion::common::TableReference;
 use db::user::is_root_user;
 #[cfg(any(feature = "enterprise", test))]
 use infra::table::service_streams::ServiceRecord;
+#[cfg(feature = "enterprise")]
+use sqlparser::{
+    ast::{Expr, Statement, TableFactor, Visit, Visitor},
+    dialect::PostgreSqlDialect,
+    parser::Parser,
+};
 
 use crate::auth::AuthExtractor;
 
@@ -56,6 +64,55 @@ pub enum StreamPermissionResourceType {
     Search,
     PatternExtract,
     Insights,
+}
+
+#[cfg(feature = "enterprise")]
+struct SqlSourceProof<'a> {
+    org_id: &'a str,
+}
+
+#[cfg(feature = "enterprise")]
+impl Visitor for SqlSourceProof<'_> {
+    type Break = ();
+
+    fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<()> {
+        let Expr::Function(function) = expr else {
+            return ControlFlow::Continue(());
+        };
+        let [name] = function.name.0.as_slice() else {
+            return ControlFlow::Break(());
+        };
+        let Some(name) = name.as_ident() else {
+            return ControlFlow::Break(());
+        };
+        let name = if name.quote_style.is_some() {
+            name.value.clone()
+        } else {
+            name.value.to_ascii_lowercase()
+        };
+        // Org transforms can shadow built-ins and read additional sources.
+        if search::datafusion::exec::registered_function_names()
+            .binary_search(&name)
+            .is_ok()
+            && !transform::QUERY_FUNCTIONS.contains_key(&format!("{}/{name}", self.org_id))
+        {
+            ControlFlow::Continue(())
+        } else {
+            ControlFlow::Break(())
+        }
+    }
+
+    fn pre_visit_table_factor(&mut self, table: &TableFactor) -> ControlFlow<()> {
+        if matches!(
+            table,
+            TableFactor::Table { args: None, .. }
+                | TableFactor::Derived { .. }
+                | TableFactor::NestedJoin { .. }
+        ) {
+            return ControlFlow::Continue(());
+        }
+        ControlFlow::Break(())
+    }
 }
 
 /// Every variant carries the org it reads in, which may differ from the request org.
@@ -825,6 +882,25 @@ pub fn resolve_sql_tables(sql: &str) -> Result<Vec<TableReference>, anyhow::Erro
     config::meta::sql::resolve_stream_names_with_type(&search_rewritten_sql(sql))
 }
 
+#[cfg(feature = "enterprise")]
+pub(crate) fn recorded_sql_sources_are_complete(org_id: &str, sql: &str) -> bool {
+    let rewritten = config::utils::query_select_utils::replace_o2_custom_patterns(sql);
+    let sql = rewritten.as_deref().unwrap_or(sql);
+    let Ok(statements) = Parser::parse_sql(&PostgreSqlDialect {}, sql) else {
+        return false;
+    };
+    matches!(statements.as_slice(), [Statement::Query(_)])
+        && statements
+            .visit(&mut SqlSourceProof { org_id })
+            .is_continue()
+}
+
+#[cfg(feature = "enterprise")]
+pub(crate) fn trace_filter_replay_sql(stream: &str, filter: &str) -> String {
+    let stream = config::utils::sql::quote_identifier(stream);
+    format!("SELECT * FROM {stream} WHERE {filter}")
+}
+
 #[cfg(any(feature = "enterprise", test))]
 pub fn source_orgs(resolved: &ResolvedSources) -> Vec<String> {
     let mut orgs: Vec<String> = Vec::new();
@@ -858,90 +934,22 @@ pub async fn authorize_with(
     user_id: &str,
     sources: &[QuerySource],
 ) -> Result<(), StreamAccessDenied> {
-    use futures::future::join_all;
-
     if !checker.enforces_rbac().await || checker.is_root(user_id).await {
         return Ok(());
     }
-    let resolved = resolve_query_sources(sources);
-    let orgs = source_orgs(&resolved);
-    let admin_flags = join_all(
-        orgs.iter()
-            .map(|org| checker.is_root_or_admin(org, user_id)),
-    )
-    .await;
-    let admin_orgs: HashSet<&str> = orgs
-        .iter()
-        .zip(admin_flags)
-        .filter_map(|(org, admin)| admin.then_some(org.as_str()))
-        .collect();
+    authorize_resolved_for_non_root(checker, user_id, &resolve_query_sources(sources)).await
+}
 
-    let streams: Vec<&TypedStream> = resolved
-        .streams
-        .iter()
-        .filter(|s| !admin_orgs.contains(s.org_id.as_str()))
-        .collect();
-    let keys: Vec<&(String, String)> = resolved
-        .cipher_keys
-        .iter()
-        .filter(|(org, _)| !admin_orgs.contains(org.as_str()))
-        .collect();
-    let dashboards: Vec<&(String, String, String)> = resolved
-        .dashboards
-        .iter()
-        .filter(|(org, ..)| !admin_orgs.contains(org.as_str()))
-        .collect();
-    let (stream_ok, key_ok, dashboard_ok) = futures::join!(
-        join_all(streams.iter().map(|s| checker.can_read_stream(user_id, s))),
-        join_all(
-            keys.iter()
-                .map(|(org, key)| checker.can_use_cipher_key(org, user_id, key))
-        ),
-        join_all(
-            dashboards
-                .iter()
-                .map(|(org, folder, id)| checker.can_read_dashboard(org, user_id, folder, id))
-        ),
-    );
-
-    let mut denials: Vec<Denial> = streams
-        .into_iter()
-        .zip(stream_ok)
-        .filter(|(_, ok)| !ok)
-        .map(|(s, _)| Denial::Stream(s.clone()))
-        .collect();
-    denials.extend(
-        keys.into_iter()
-            .zip(key_ok)
-            .filter(|(_, ok)| !ok)
-            .map(|((_, key), _)| Denial::CipherKey(key.clone())),
-    );
-    denials.extend(
-        dashboards
-            .into_iter()
-            .zip(dashboard_ok)
-            .filter(|(_, ok)| !ok)
-            .map(|((_, folder, id), _)| Denial::Dashboard {
-                folder: folder.clone(),
-                id: id.clone(),
-            }),
-    );
-    denials.extend(
-        resolved
-            .unparseable
-            .into_iter()
-            .filter(|denial| match denial {
-                Denial::Unparseable {
-                    org_id, from_vrl, ..
-                } => *from_vrl || !admin_orgs.contains(org_id.as_str()),
-                _ => true,
-            }),
-    );
-    if denials.is_empty() {
-        Ok(())
-    } else {
-        Err(StreamAccessDenied { denials })
+#[cfg(feature = "enterprise")]
+pub async fn authorize_resolved(
+    checker: &dyn StreamAccessChecker,
+    user_id: &str,
+    resolved: &ResolvedSources,
+) -> Result<(), StreamAccessDenied> {
+    if !checker.enforces_rbac().await || checker.is_root(user_id).await {
+        return Ok(());
     }
+    authorize_resolved_for_non_root(checker, user_id, resolved).await
 }
 
 /// Keeps, in order, the streams of `org_id` the user can read; an errored check denies. [no-fail]
@@ -1379,6 +1387,95 @@ fn service_record_streams(record: &mut ServiceRecord) -> [(StreamType, &mut serd
         (StreamType::Metrics, &mut record.metrics_streams),
         (StreamType::Profiles, &mut record.profiles_streams),
     ]
+}
+
+#[cfg(any(feature = "enterprise", test))]
+async fn authorize_resolved_for_non_root(
+    checker: &dyn StreamAccessChecker,
+    user_id: &str,
+    resolved: &ResolvedSources,
+) -> Result<(), StreamAccessDenied> {
+    use futures::future::join_all;
+
+    let orgs = source_orgs(resolved);
+    let admin_flags = join_all(
+        orgs.iter()
+            .map(|org| checker.is_root_or_admin(org, user_id)),
+    )
+    .await;
+    let admin_orgs: HashSet<&str> = orgs
+        .iter()
+        .zip(admin_flags)
+        .filter_map(|(org, admin)| admin.then_some(org.as_str()))
+        .collect();
+
+    let streams: Vec<&TypedStream> = resolved
+        .streams
+        .iter()
+        .filter(|s| !admin_orgs.contains(s.org_id.as_str()))
+        .collect();
+    let keys: Vec<&(String, String)> = resolved
+        .cipher_keys
+        .iter()
+        .filter(|(org, _)| !admin_orgs.contains(org.as_str()))
+        .collect();
+    let dashboards: Vec<&(String, String, String)> = resolved
+        .dashboards
+        .iter()
+        .filter(|(org, ..)| !admin_orgs.contains(org.as_str()))
+        .collect();
+    let (stream_ok, key_ok, dashboard_ok) = futures::join!(
+        join_all(streams.iter().map(|s| checker.can_read_stream(user_id, s))),
+        join_all(
+            keys.iter()
+                .map(|(org, key)| checker.can_use_cipher_key(org, user_id, key))
+        ),
+        join_all(
+            dashboards
+                .iter()
+                .map(|(org, folder, id)| checker.can_read_dashboard(org, user_id, folder, id))
+        ),
+    );
+
+    let mut denials: Vec<Denial> = streams
+        .into_iter()
+        .zip(stream_ok)
+        .filter(|(_, ok)| !ok)
+        .map(|(s, _)| Denial::Stream(s.clone()))
+        .collect();
+    denials.extend(
+        keys.into_iter()
+            .zip(key_ok)
+            .filter(|(_, ok)| !ok)
+            .map(|((_, key), _)| Denial::CipherKey(key.clone())),
+    );
+    denials.extend(
+        dashboards
+            .into_iter()
+            .zip(dashboard_ok)
+            .filter(|(_, ok)| !ok)
+            .map(|((_, folder, id), _)| Denial::Dashboard {
+                folder: folder.clone(),
+                id: id.clone(),
+            }),
+    );
+    denials.extend(
+        resolved
+            .unparseable
+            .iter()
+            .filter(|denial| match denial {
+                Denial::Unparseable {
+                    org_id, from_vrl, ..
+                } => *from_vrl || !admin_orgs.contains(org_id.as_str()),
+                _ => true,
+            })
+            .cloned(),
+    );
+    if denials.is_empty() {
+        Ok(())
+    } else {
+        Err(StreamAccessDenied { denials })
+    }
 }
 
 #[cfg(any(feature = "enterprise", test))]

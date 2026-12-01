@@ -19,7 +19,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
 
-use super::{CallCoverage, ClaimScope, EvidenceLedger, Polarity, Strength, TimeWindow};
+use super::{
+    CallCoverage, ClaimScope, EvidenceCapture, EvidenceItem, EvidenceLedger, Polarity, Strength,
+    TimeWindow,
+};
 use crate::meta::{
     oncall::confidence::{
         CallLog, KEY_ARG_MAX_BYTES, SignalClass, ToolCallRecord, UnverifiedCitation, cut_bytes,
@@ -93,7 +96,7 @@ fn as_i64(v: Option<&Value>) -> Option<i64> {
 
 /// A Prometheus time (RFC 3339 or epoch; a number's unit is read by magnitude, as PromQL does) in
 /// µs.
-fn prometheus_time_us(v: Option<&Value>) -> Option<i64> {
+pub(super) fn prometheus_time_us(v: Option<&Value>) -> Option<i64> {
     match v? {
         Value::Number(n) => n.as_f64().and_then(epoch_micros),
         Value::String(s) => {
@@ -553,6 +556,25 @@ pub struct Citation {
     pub observation: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claim_scope: Option<ClaimScope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explained_by: Option<EvidenceExplanation>,
+}
+
+impl Citation {
+    fn strip_gaps_b5_metadata(&mut self) {
+        if let Some(scope) = &mut self.claim_scope {
+            scope.env = None;
+        }
+        self.title = None;
+        self.explained_by = None;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct EvidenceExplanation {
+    pub evidence_number: u32,
 }
 
 /// One verified tool call that the ledger cites.
@@ -575,21 +597,87 @@ pub struct EvidenceEntry {
     /// call (incident details, topology, a code read) explains a mechanism but never decides one.
     pub decisive: bool,
     pub citations: Vec<Citation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay_access: Option<ReplayAccess>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture: Option<EvidenceCapture>,
+}
+
+impl EvidenceEntry {
+    pub fn redact(&mut self) {
+        self.link = EvidenceTarget {
+            signal: self.link.signal,
+            streams: Vec::new(),
+            sql: None,
+            promql: None,
+            filter: None,
+            start_us: None,
+            end_us: None,
+            command: None,
+        };
+        self.result_summary.clear();
+        self.coverage = None;
+        self.capture = None;
+        for citation in &mut self.citations {
+            citation.observation.clear();
+            citation.claim_scope = None;
+            citation.strip_gaps_b5_metadata();
+        }
+    }
+
+    pub(super) fn strip_gaps_b5_metadata(&mut self) {
+        self.replay_access = None;
+        self.capture = None;
+        for citation in &mut self.citations {
+            citation.strip_gaps_b5_metadata();
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ReplayAccess {
+    Allowed,
+    Denied {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        denied_streams: Vec<ReplayDeniedStream>,
+    },
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ReplayDeniedStream {
+    pub slot: u32,
+    pub reason: ReplayDenialReason,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplayDenialReason {
+    ReadDenied,
+}
+
+struct EvidenceAccumulator<'a> {
+    record: &'a ToolCallRecord,
+    first_cited_seq: i64,
+    ids: Vec<(i64, String)>,
+    citations: Vec<(&'a str, &'a EvidenceItem)>,
 }
 
 pub fn build_evidence(
     ledger: Option<&EvidenceLedger>,
     tool_log: &[ToolCallRecord],
 ) -> (Vec<EvidenceEntry>, Vec<UnverifiedCitation>) {
-    struct Acc<'a> {
-        record: &'a ToolCallRecord,
-        first_cited_seq: i64,
-        ids: Vec<(i64, String)>,
-        citations: Vec<Citation>,
-    }
+    build_evidence_with_metadata(ledger, tool_log, false)
+}
 
+pub(super) fn build_evidence_with_metadata(
+    ledger: Option<&EvidenceLedger>,
+    tool_log: &[ToolCallRecord],
+    evidence_metadata: bool,
+) -> (Vec<EvidenceEntry>, Vec<UnverifiedCitation>) {
     let calls = CallLog::new(tool_log);
-    let mut accs: Vec<Acc<'_>> = Vec::new();
+    let mut accs: Vec<EvidenceAccumulator<'_>> = Vec::new();
     let mut by_call: HashMap<&str, usize> = HashMap::new();
     let mut unverified = Vec::new();
     for h in ledger.map(|l| l.hypotheses.as_slice()).unwrap_or_default() {
@@ -597,12 +685,20 @@ pub fn build_evidence(
             let record = match calls.verify(item) {
                 Ok(record) => record,
                 Err(reason) => {
-                    unverified.push(UnverifiedCitation::of(&h.id, item, reason));
+                    let mut citation = UnverifiedCitation::of(&h.id, item, reason);
+                    if evidence_metadata {
+                        let description = item.observation.trim();
+                        citation.description =
+                            (!description.is_empty()).then(|| description.to_owned());
+                        citation.title = item.title.clone();
+                        citation.replay_targets = calls.replay_targets(item, reason);
+                    }
+                    unverified.push(citation);
                     continue;
                 }
             };
             let i = *by_call.entry(record.call_id.as_str()).or_insert_with(|| {
-                accs.push(Acc {
+                accs.push(EvidenceAccumulator {
                     record,
                     first_cited_seq: item.first_cited_seq,
                     ids: Vec::new(),
@@ -615,14 +711,7 @@ pub fn build_evidence(
             if !acc.ids.iter().any(|(_, id)| *id == item.id) {
                 acc.ids.push((item.first_cited_seq, item.id.clone()));
             }
-            acc.citations.push(Citation {
-                hypothesis_id: h.id.clone(),
-                evidence_id: item.id.clone(),
-                polarity: item.polarity,
-                strength: item.strength,
-                observation: item.observation.clone(),
-                claim_scope: item.claim_scope.clone(),
-            });
+            acc.citations.push((&h.id, item));
         }
     }
 
@@ -633,10 +722,24 @@ pub fn build_evidence(
             &b.record.call_id,
         ))
     });
+    let numbers = if evidence_metadata {
+        citation_numbers(&accs)
+    } else {
+        HashMap::new()
+    };
+    let captures = super::capture::budget_captures(accs.iter().map(|acc| {
+        if evidence_metadata {
+            acc.record.capture.as_ref()
+        } else {
+            None
+        }
+    }))
+    .collect::<Vec<_>>();
     let entries = accs
         .into_iter()
         .zip(1u32..)
-        .map(|(mut acc, number)| {
+        .zip(captures)
+        .map(|((mut acc, number), capture)| {
             acc.ids.sort_by_key(|(seq, _)| *seq);
             EvidenceEntry {
                 number,
@@ -652,12 +755,56 @@ pub fn build_evidence(
                     && acc
                         .citations
                         .iter()
-                        .any(|c| c.strength == Strength::Decisive),
-                citations: acc.citations,
+                        .any(|(_, item)| item.strength == Strength::Decisive),
+                citations: acc
+                    .citations
+                    .into_iter()
+                    .map(|(hypothesis_id, item)| {
+                        let explained_by = item
+                            .explained_by
+                            .as_deref()
+                            .and_then(|id| numbers.get(&(hypothesis_id, id)))
+                            .copied()
+                            .flatten()
+                            .filter(|&evidence_number| evidence_number != number)
+                            .map(|evidence_number| EvidenceExplanation { evidence_number });
+                        Citation {
+                            hypothesis_id: hypothesis_id.to_owned(),
+                            evidence_id: item.id.clone(),
+                            polarity: item.polarity,
+                            strength: item.strength,
+                            observation: item.observation.clone(),
+                            claim_scope: item.claim_scope.clone(),
+                            title: item.title.clone(),
+                            explained_by,
+                        }
+                    })
+                    .collect(),
+                replay_access: None,
+                capture,
             }
         })
         .collect();
     (entries, unverified)
+}
+
+fn citation_numbers<'a>(
+    accs: &[EvidenceAccumulator<'a>],
+) -> HashMap<(&'a str, &'a str), Option<u32>> {
+    let mut numbers = HashMap::new();
+    for (acc, number) in accs.iter().zip(1u32..) {
+        for &(hypothesis_id, item) in &acc.citations {
+            numbers
+                .entry((hypothesis_id, item.id.as_str()))
+                .and_modify(|existing| {
+                    if *existing != Some(number) {
+                        *existing = None;
+                    }
+                })
+                .or_insert(Some(number));
+        }
+    }
+    numbers
 }
 
 #[cfg(test)]
@@ -704,6 +851,8 @@ mod tests {
                     strength: Strength::Decisive,
                     observation: "e2 obs".into(),
                     claim_scope: None,
+                    title: None,
+                    explained_by: None,
                 },
                 Citation {
                     hypothesis_id: "h4".into(),
@@ -712,6 +861,8 @@ mod tests {
                     strength: Strength::Supporting,
                     observation: "e7 obs".into(),
                     claim_scope: None,
+                    title: None,
+                    explained_by: None,
                 },
             ]
         );
@@ -1285,6 +1436,9 @@ mod tests {
                     call_ref: None,
                     query: "never ran".into(),
                     reason: UnverifiedReason::NotRun,
+                    description: None,
+                    title: None,
+                    replay_targets: Vec::new(),
                 },
                 UnverifiedCitation {
                     hypothesis_id: "h1".into(),
@@ -1293,6 +1447,9 @@ mod tests {
                     call_ref: None,
                     query: "gh pr diff 812".into(),
                     reason: UnverifiedReason::Failed,
+                    description: None,
+                    title: None,
+                    replay_targets: Vec::new(),
                 },
             ]
         );
