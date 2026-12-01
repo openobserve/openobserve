@@ -346,11 +346,12 @@ async fn list_request(
     if !rca_scope::may_read_incident(org, &caller, incident).await {
         return Err(forbidden());
     }
-    let read = checks::list(org, incident, viewer)
+    let mut read = checks::list(org, incident, viewer)
         .await
         .map_err(error_response)?;
-    security::guard_siem_case(org, viewer, "GET", read.security_case).await?;
-    security::guard_case(org, viewer, "GET", incident).await?;
+    let security_case = read.security_case || security::incident_touches_siem(org, incident).await;
+    security::guard_siem_case(org, viewer, "GET", security_case).await?;
+    read.restrict_case_denials(security_case);
     if let rca_scope::RcaCaller::Bound { run_id, .. } = &caller
         && caller.own_incident() != Some(incident)
     {
@@ -450,6 +451,111 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn gaps_b5_recovery_pre_fix_http_revalidates_for_case_and_stream_access() {
+        use config::meta::stream::StreamType;
+        use openobserve_core::authz::{QuerySource, TypedStream, fake_checker};
+        use sea_orm::TransactionTrait as _;
+
+        if config::get_config().common.meta_store != "postgres" {
+            return;
+        }
+        security::tests::meta_store().await;
+        let org = config::ider::generate();
+        let viewer = format!("pre-fix-{org}@example.test");
+        let now = now_micros();
+        let row = alert_incidents::create(&org, "P3", json!({}), "AlertId", now, None)
+            .await
+            .unwrap();
+        let stream = TypedStream {
+            org_id: org.clone(),
+            stream_type: StreamType::Traces,
+            name: "pre_fix_traces".to_owned(),
+        };
+        let sources = [QuerySource::Stream {
+            org_id: org.clone(),
+            stream_type: stream.stream_type,
+            name: stream.name.clone(),
+        }];
+        let point = json!({"ts": now - 30_000_000, "value": 0.0});
+        let db = get_orm_client_rw().await;
+        let txn = db.begin().await.unwrap();
+        incident_recovery_checks::insert_in(
+            &txn,
+            infra::table::entity::incident_recovery_checks::Model {
+                id: config::ider::generate(),
+                org_id: org.clone(),
+                incident_id: row.id.clone(),
+                attempt_id: config::ider::generate(),
+                state: "unverified".to_owned(),
+                state_reason: Some("creator lost read access to pre_fix_traces".to_owned()),
+                source: "traces_red".to_owned(),
+                target: json!({"sources": sources}).to_string(),
+                measure: json!({
+                    "kind": "ratio", "cv": 1, "unit": "%", "reducer": "sum",
+                    "numerator": "errors", "denominator": "spans", "volume_probe": "spans",
+                    "pre_fix_samples": [point.clone()]
+                })
+                .to_string(),
+                recent_samples: "[]".to_owned(),
+                created_by: viewer.clone(),
+                trigger_at: now,
+                ..Default::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+        txn.commit().await.unwrap();
+        let get_checks = |headers| {
+            get(
+                Path((org.clone(), row.id.clone())),
+                Headers(UserEmail {
+                    user_id: viewer.clone(),
+                }),
+                headers,
+            )
+        };
+        with_incidents_v2(true, async {
+            alert_incidents::mark_security_case(&org, &row.id)
+                .await
+                .unwrap();
+            security::tests::grant(&viewer, &["GET"]);
+            let checker = fake_checker();
+            checker.grant_read(&viewer, &stream);
+            let visible = get_checks(HeaderMap::new()).await;
+            assert_eq!(visible.status(), StatusCode::OK);
+            let etag = visible.headers()[header::ETAG].clone();
+            assert_eq!(
+                body(visible).await["checks"][0]["pre_fix_samples"],
+                json!([point])
+            );
+            let mut conditional = HeaderMap::new();
+            conditional.insert(header::IF_NONE_MATCH, etag.clone());
+            assert_eq!(
+                get_checks(conditional.clone()).await.status(),
+                StatusCode::NOT_MODIFIED
+            );
+
+            checker.revoke_read(&viewer, &stream);
+            let denied = get_checks(conditional.clone()).await;
+            assert_eq!(denied.status(), StatusCode::OK);
+            assert_ne!(denied.headers()[header::ETAG], etag);
+            let check = &body(denied).await["checks"][0];
+            assert!(check.get("pre_fix_samples").is_none());
+            assert!(check.get("denied_streams").is_none());
+            assert!(check["state_reason"].is_null());
+            assert!(!check.to_string().contains("pre_fix_traces"));
+
+            security::tests::grant(&viewer, &[]);
+            assert_eq!(
+                get_checks(conditional).await.status(),
+                StatusCode::FORBIDDEN
+            );
+        })
+        .await;
     }
 
     async fn preview(org: &str, id: &str, expect_effect_secs: Option<i32>) -> Response {

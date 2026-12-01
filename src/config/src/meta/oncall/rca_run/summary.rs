@@ -23,7 +23,8 @@ use utoipa::ToSchema;
 use super::{
     BlindSpot, BlindSpotFix, EvidenceEntry, EvidenceLedger, HypothesisStatus, Impact, LeadingEntry,
     LedgerCall, OutcomeReason, Polarity, RcaOutcome, RcaRunRecord, TimelineEntry, TimelineStatus,
-    build_evidence, build_ledger, leading, leading_history, status_rank, subject,
+    evidence::build_evidence_with_metadata, leading, leading_history,
+    ledger::build_ledger_with_evidence_metadata, status_rank, subject,
 };
 use crate::meta::{
     alerts::{rca_runs::RunState, rca_steering::STEER_ID_PREFIX},
@@ -59,6 +60,17 @@ pub struct RcaRunSummary {
     pub blind_spots: Vec<BlindSpot>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unavailable_capabilities: Vec<String>,
+}
+
+impl RcaRunSummary {
+    pub fn strip_gaps_b5_metadata(&mut self) {
+        for entry in &mut self.evidence {
+            entry.strip_gaps_b5_metadata();
+        }
+        for citation in &mut self.unverified {
+            citation.strip_gaps_b5_metadata();
+        }
+    }
 }
 
 /// The verdict card.
@@ -562,9 +574,31 @@ pub fn summary_live(
     tool_log: &[ToolCallRecord],
     steer_authors: &BTreeMap<String, String>,
 ) -> RcaRunSummary {
-    let (ledger, blind_spots, _) = build_ledger(calls, None);
+    summary_live_with_evidence_metadata(
+        run_id,
+        state,
+        state_version,
+        calls,
+        tool_log,
+        steer_authors,
+        false,
+    )
+}
+
+pub fn summary_live_with_evidence_metadata(
+    run_id: &str,
+    state: RunState,
+    state_version: String,
+    calls: &[LedgerCall],
+    tool_log: &[ToolCallRecord],
+    steer_authors: &BTreeMap<String, String>,
+    evidence_metadata: bool,
+) -> RcaRunSummary {
+    let (ledger, blind_spots, _) =
+        build_ledger_with_evidence_metadata(calls, None, evidence_metadata);
     let ledger = ledger.unwrap_or_default();
-    let (evidence, unverified) = build_evidence(Some(&ledger), tool_log);
+    let (evidence, unverified) =
+        build_evidence_with_metadata(Some(&ledger), tool_log, evidence_metadata);
     let mut history = leading_history(calls);
     let lead = leading(&ledger).and_then(|_| history.pop());
     let verdict_so_far = lead.as_ref().map(|lead| match history.last() {
@@ -623,7 +657,7 @@ mod tests {
 
     use super::*;
     use crate::meta::oncall::rca_run::{
-        EndedBy, RunEndInput, SuspectChangeState,
+        EndedBy, RunEndInput, SuspectChangeState, build_ledger,
         fixtures::{
             BASH, PROM, SQL, hyp, hyp_input, item, logs, prom, shell, spot, submit, submitted,
             suspect,
@@ -639,6 +673,122 @@ mod tests {
             shell("d2", "gh pr diff 900", 4, false),
             shell("d3", "gh pr diff 901", 5, true),
         ]
+    }
+
+    fn gaps_b5_scoped_run(enabled: bool) -> RcaRunRecord {
+        let mut items = [
+            item("e1", SQL, "SELECT * FROM app", "rules_out", "decisive"),
+            item("e2", SQL, "SELECT * FROM app", "contradicts", "supporting"),
+            item("e3", SQL, "SELECT * FROM app", "rules_out", "supporting"),
+            item("e4", SQL, "SELECT * FROM app", "supports", "decisive"),
+        ];
+        let scope = json!({"service":"checkout", "stream":"app", "region":"west", "start_us":1, "end_us":2});
+        for item in &mut items {
+            item["claim_scope"] = scope.clone();
+        }
+        items[0]["claim_scope"]["env"] = json!("  prod  ");
+        items[2]["claim_scope"]["env"] = json!({"invalid":true});
+        items[3]["claim_scope"]["env"] = json!("prod");
+        let calls = [hyp(1, "h1", "root_cause", items.into())];
+        let report = submit(submitted("Checkout error", Confidence::High), vec![]);
+        super::super::record_run_end_with_evidence_metadata(
+            &RunEndInput {
+                submit: Some(&report),
+                calls: &calls,
+                tool_log: &log(),
+                stages_run: &[],
+                ended_by: EndedBy::Agent,
+                completed: true,
+                steer_authors: &BTreeMap::new(),
+                ended_at_us: 2,
+            },
+            &Default::default(),
+            enabled,
+        )
+        .record
+    }
+
+    #[test]
+    fn gaps_b5_claim_scope_env() {
+        let record = gaps_b5_scoped_run(true);
+        let stored: RcaRunRecord =
+            serde_json::from_value(serde_json::to_value(&record).unwrap()).unwrap();
+        let summary = summary_from_record("r", RunState::Completed, "v".into(), &stored);
+        let citations = &summary.evidence[0].citations;
+        for (citation, env) in citations.iter().take(3).zip([Some("prod"), None, None]) {
+            let scope = citation.claim_scope.as_ref().unwrap();
+            assert_eq!(scope.env.as_deref(), env);
+            assert_eq!(scope.service.as_deref(), Some("checkout"));
+            assert_eq!(scope.stream.as_deref(), Some("app"));
+            assert_eq!(scope.region.as_deref(), Some("west"));
+            assert_eq!((scope.start_us, scope.end_us), (1, 2));
+        }
+        assert!(citations[3].claim_scope.is_none());
+        assert_eq!(record.grade, gaps_b5_scoped_run(false).grade);
+    }
+
+    fn gaps_b5_inferred_summary(enabled: bool) -> RcaRunSummary {
+        let mut missing = item("e1", SQL, "SELECT * FROM absent", "supports", "supporting");
+        missing["observation"] = json!("   No confirmed call   ");
+        missing["title"] = json!("   Missing   ");
+        let mut failed = item("e2", BASH, "gh pr diff 900", "supports", "supporting");
+        failed["observation"] = json!(format!(" {} ", "x".repeat(520)));
+        failed["title"] = json!(format!(" {} ", "y".repeat(120)));
+        let mut ambiguous = super::super::fixtures::cited("e3", PROM, "call_20569", "supports");
+        ambiguous["observation"] = json!("  Two possible calls  ");
+        ambiguous["title"] = json!(false);
+        let mut tool_log = log();
+        tool_log.extend([
+            prom("call_20569", "events_a", 6),
+            prom("call_23557", "events_b", 7),
+        ]);
+        super::summary_live_with_evidence_metadata(
+            "r",
+            RunState::Running,
+            "v".into(),
+            &[hyp(1, "h1", "testing", vec![missing, failed, ambiguous])],
+            &tool_log,
+            &BTreeMap::new(),
+            enabled,
+        )
+    }
+
+    #[test]
+    fn gaps_b5_unverified_citation_description() {
+        use crate::meta::oncall::confidence::UnverifiedReason;
+
+        let summary = gaps_b5_inferred_summary(true);
+        let [missing, failed, ambiguous] = summary.unverified.as_slice() else {
+            panic!("expected all three verifier reasons");
+        };
+        assert_eq!(missing.reason, UnverifiedReason::NotRun);
+        assert_eq!(missing.description.as_deref(), Some("No confirmed call"));
+        assert_eq!(missing.title.as_deref(), Some("Missing"));
+        assert!(missing.replay_targets.is_empty());
+        assert_eq!(failed.reason, UnverifiedReason::Failed);
+        assert_eq!(
+            failed.description.as_ref().unwrap().len(),
+            super::super::MAX_TEXT_CHARS
+        );
+        assert_eq!(
+            failed.title.as_ref().unwrap().len(),
+            super::super::MAX_TITLE_CHARS
+        );
+        assert_eq!(failed.replay_targets.len(), 1);
+        assert_eq!(ambiguous.reason, UnverifiedReason::Ambiguous);
+        assert_eq!(ambiguous.description.as_deref(), Some("Two possible calls"));
+        assert!(ambiguous.title.is_none());
+        assert_eq!(ambiguous.replay_targets.len(), 2);
+    }
+
+    #[test]
+    fn gaps_b5_unverified_citation_v2_off() {
+        let wire = serde_json::to_value(gaps_b5_inferred_summary(false)).unwrap();
+        for entry in wire["unverified"].as_array().unwrap() {
+            assert!(entry.get("description").is_none());
+            assert!(entry.get("title").is_none());
+            assert!(entry.get("replay_targets").is_none());
+        }
     }
 
     fn record(

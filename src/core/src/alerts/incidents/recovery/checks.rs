@@ -49,14 +49,17 @@ use utoipa::ToSchema;
 use super::{
     super::mitigations::{
         MitigationError, ensure_recordable, keeps_human_impact_end,
-        signals::{self, StoredReadDenial},
+        signals::{
+            self, StoredReadDenial,
+            pre_fix::{self, PreFixSample},
+        },
     },
     Check, MICROS_PER_SECOND, micros, samples,
     state::due_after_scope_cancel,
     trigger_kind, watched_interval,
 };
 
-const RECOVERY_CHECK_VIEW_VERSION: u8 = 1;
+const RECOVERY_CHECK_VIEW_VERSION: u8 = 2;
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -116,6 +119,8 @@ pub struct RecoveryCheckView {
     denied_streams: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sample_interval_secs: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pre_fix_samples: Option<Vec<PreFixSample>>,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     details: Option<CheckDetails>,
 }
@@ -125,10 +130,12 @@ impl RecoveryCheckView {
         check: &Check,
         denial: Option<StoredReadDenial>,
         v2_settings: Option<&RecoverySettings>,
+        security_case: bool,
     ) -> anyhow::Result<Self> {
         let readable = denial.is_none();
+        let restricted_denial = !readable && security_case && v2_settings.is_some();
         let denied_streams = denial
-            .filter(|_| v2_settings.is_some())
+            .filter(|_| v2_settings.is_some() && !restricted_denial)
             .map_or_else(Vec::new, |denial| denial.streams);
         let sample_interval_secs = v2_settings
             .zip(CheckState::parse(&check.state))
@@ -137,7 +144,11 @@ impl RecoveryCheckView {
         Ok(Self {
             check_id: check.id.clone(),
             state: check.state.clone(),
-            state_reason: check.state_reason.clone(),
+            state_reason: if restricted_denial {
+                None
+            } else {
+                check.state_reason.clone()
+            },
             scope: check
                 .scope
                 .as_deref()
@@ -156,6 +167,7 @@ impl RecoveryCheckView {
             },
             denied_streams,
             sample_interval_secs,
+            pre_fix_samples: None,
             details: readable.then(|| CheckDetails::new(check)).transpose()?,
         })
     }
@@ -197,13 +209,17 @@ struct CheckDetails {
 
 impl CheckDetails {
     fn new(check: &Check) -> anyhow::Result<Self> {
+        let mut measure: Value = serde_json::from_str(&check.measure)?;
+        if let Some(measure) = measure.as_object_mut() {
+            measure.remove("pre_fix_samples");
+        }
         Ok(Self {
             attempt_id: check.attempt_id.clone(),
             generation: check.generation,
             source: check.source.clone(),
             source_ref: check.source_ref.clone(),
             target: serde_json::from_str(&check.target)?,
-            measure: serde_json::from_str(&check.measure)?,
+            measure,
             comparator: check.comparator.clone(),
             condition: condition(check),
             baseline: check.baseline,
@@ -226,6 +242,14 @@ pub struct RecoveryCheckRead {
 }
 
 impl RecoveryCheckRead {
+    pub fn restrict_case_denials(&mut self, security_case: bool) {
+        if self.v2_settings.is_some() && security_case && !self.security_case {
+            self.security_case = true;
+            let etag = canonical_sha256(&json!([self.etag, security_case]));
+            self.etag = format!(r#""{etag}""#);
+        }
+    }
+
     pub fn matches_etag<'a>(&self, headers: impl IntoIterator<Item = &'a str>) -> bool {
         headers
             .into_iter()
@@ -239,7 +263,16 @@ impl RecoveryCheckRead {
             .rows
             .into_iter()
             .map(|(check, denial)| {
-                RecoveryCheckView::new(&check, denial, self.v2_settings.as_ref())
+                let mut view = RecoveryCheckView::new(
+                    &check,
+                    denial,
+                    self.v2_settings.as_ref(),
+                    self.security_case,
+                )?;
+                if self.v2_settings.is_some() && view.details.is_some() {
+                    view.pre_fix_samples = pre_fix::stored_samples(&check);
+                }
+                Ok(view)
             })
             .collect::<anyhow::Result<_>>()?;
         Ok(RecoveryCheckList {
@@ -325,7 +358,7 @@ pub async fn cancel(
     Ok(Cancelled { cancelled: true })
 }
 
-pub(super) async fn list_with(
+pub(in crate::alerts::incidents) async fn list_with(
     db: &DatabaseConnection,
     org: &str,
     id: &str,
@@ -355,14 +388,22 @@ pub(super) async fn list_with(
         "case": incident.security_case,
     }));
     let v2_settings = incidents_v2_enabled().then(recovery_settings);
-    let etag = canonical_sha256(&json!({
-        "view_version": RECOVERY_CHECK_VIEW_VERSION,
+    let mut version = json!({
+        "view_version": if v2_settings.is_some() { RECOVERY_CHECK_VIEW_VERSION } else { 1 },
         "sample_intervals_secs": v2_settings.map(|settings| [settings.grid_secs, settings.held_interval_secs]),
         "incident": id,
         "checks": rows.iter().map(|(check, _)| (&check.id, check.updated_at)).collect::<Vec<_>>(),
         "authorization": fingerprint,
         "due_at": incident.recovery_due_at,
-    }));
+    });
+    if v2_settings.is_some() {
+        version["pre_fix_visible"] = json!(
+            rows.iter()
+                .map(|(check, denial)| denial.is_none() && pre_fix::stored_samples(check).is_some())
+                .collect::<Vec<_>>()
+        );
+    }
+    let etag = canonical_sha256(&version);
     Ok(RecoveryCheckRead {
         etag: format!("\"{etag}\""),
         security_case: incident.security_case,
@@ -410,6 +451,7 @@ pub(super) async fn edit_with(
         &attempt.checks[attempt.addressed],
         None,
         incidents_v2_enabled().then_some(settings),
+        attempt.incident.security_case,
     )?;
     txn.commit().await?;
     Ok(view)

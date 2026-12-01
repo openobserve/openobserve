@@ -15,6 +15,7 @@
 
 //! RCA report parsing, evidence grading and final run-record policy.
 
+mod capture;
 pub mod coverage;
 mod evidence;
 mod evidence_time;
@@ -25,10 +26,12 @@ mod summary;
 
 use std::collections::{BTreeMap, HashSet};
 
+pub use capture::{CapturePoint, CaptureSeries, EvidenceCapture, capture_result};
 pub use coverage::{CallCoverage, ComparisonCitation, call_coverage};
 pub use evidence::{
-    Citation, EvidenceEntry, EvidenceTarget, build_evidence, change_rows, evidence_kind,
-    evidence_target, exit_code, observed_window, summarize_result,
+    Citation, EvidenceEntry, EvidenceExplanation, EvidenceTarget, ReplayAccess, ReplayDenialReason,
+    ReplayDeniedStream, build_evidence, change_rows, evidence_kind, evidence_target, exit_code,
+    observed_window, summarize_result,
 };
 pub use ledger::{
     BlindSpot, BlindSpotAxis, BlindSpotFix, ClaimScope, DisproofCheck, DisproofCheckKind,
@@ -44,6 +47,7 @@ pub use summary::{
     RcaRunSummary, ShownChangeState, SummaryAction, SummaryCard, SummaryCause, SummaryHypothesis,
     SummaryStatusChange, SummarySuspectChange, SummaryTimelineEntry, TimelineView, VerdictSoFar,
     VerdictSoFarLabel, hypotheses_view, summary_from_record, summary_legacy, summary_live,
+    summary_live_with_evidence_metadata,
 };
 use utoipa::ToSchema;
 
@@ -577,6 +581,32 @@ pub struct RcaRunRecord {
     pub steer_authors: BTreeMap<String, String>,
 }
 
+impl RcaRunRecord {
+    pub fn strip_gaps_b5_metadata(&mut self) {
+        for item in self
+            .ledger
+            .hypotheses
+            .iter_mut()
+            .flat_map(|h| &mut h.evidence)
+        {
+            item.strip_gaps_b5_metadata();
+        }
+        for entry in &mut self.evidence {
+            entry.strip_gaps_b5_metadata();
+        }
+        for citation in &mut self.unverified {
+            citation.strip_gaps_b5_metadata();
+        }
+        for citation in self.grade.iter_mut().flat_map(|g| &mut g.unverified) {
+            citation.strip_gaps_b5_metadata();
+        }
+        for call in &mut self.cited_calls {
+            call.replay_source_incomplete = None;
+            call.capture = None;
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct RunEndInput<'a> {
     /// The last committed `submit_report`.
@@ -642,7 +672,19 @@ pub fn record_run_end(input: &RunEndInput) -> RunEndResult {
 }
 
 pub fn record_run_end_with(input: &RunEndInput, trust: &GradeTrust) -> RunEndResult {
-    let (ledger, mut blind_spots, counts) = build_ledger(input.calls, Some(input.ended_at_us));
+    record_run_end_with_evidence_metadata(input, trust, false)
+}
+
+pub fn record_run_end_with_evidence_metadata(
+    input: &RunEndInput,
+    trust: &GradeTrust,
+    evidence_metadata: bool,
+) -> RunEndResult {
+    let (ledger, mut blind_spots, counts) = ledger::build_ledger_with_evidence_metadata(
+        input.calls,
+        Some(input.ended_at_us),
+        evidence_metadata,
+    );
     if !input.completed
         && let Some(spot) = run_end_blind_spot(input.stages_run)
     {
@@ -650,7 +692,8 @@ pub fn record_run_end_with(input: &RunEndInput, trust: &GradeTrust) -> RunEndRes
     }
     let submit = input.submit.filter(|_| input.completed);
     let submitted = submit.and_then(|s| s.verdict.as_ref());
-    let (evidence, unverified) = build_evidence(ledger.as_ref(), input.tool_log);
+    let (evidence, unverified) =
+        evidence::build_evidence_with_metadata(ledger.as_ref(), input.tool_log, evidence_metadata);
 
     let (grade, outcome) = match submitted {
         Some(v) => {
@@ -680,8 +723,16 @@ pub fn record_run_end_with(input: &RunEndInput, trust: &GradeTrust) -> RunEndRes
     let timeline = submit.map(|s| s.timeline.clone()).unwrap_or_default();
     let cited_calls: Vec<ToolCallRecord> = evidence
         .iter()
-        .filter_map(|e| input.tool_log.iter().find(|r| r.call_id == e.call_id))
+        .filter_map(|e| {
+            input.tool_log.iter().find(|r| {
+                r.call_id == e.call_id && (!evidence_metadata || (r.success && r.target == e.link))
+            })
+        })
         .cloned()
+        .map(|mut call| {
+            call.capture = None;
+            call
+        })
         .collect();
     let timeline_unverified =
         summary::timeline_view(&timeline, &evidence, &unverified, &cited_calls)
@@ -706,7 +757,7 @@ pub fn record_run_end_with(input: &RunEndInput, trust: &GradeTrust) -> RunEndRes
         .map(|(id, author)| (id.clone(), author.clone()))
         .collect();
 
-    let record = RcaRunRecord {
+    let mut record = RcaRunRecord {
         schema_version: RCA_RECORD_SCHEMA_VERSION,
         verdict: verdict.clone(),
         claims: submitted.map(|v| VerdictClaims {
@@ -730,6 +781,9 @@ pub fn record_run_end_with(input: &RunEndInput, trust: &GradeTrust) -> RunEndRes
         cited_calls,
         steer_authors,
     };
+    if !evidence_metadata {
+        record.strip_gaps_b5_metadata();
+    }
     RunEndResult {
         record,
         verdict,
@@ -842,6 +896,9 @@ pub(crate) mod fixtures {
             change_rows: None,
             result_summary: format!("{call_id} summary"),
             coverage: None,
+            replay_source_incomplete: matches!(tool, "SearchSQL" | "ExtractPatterns")
+                .then_some(false),
+            capture: None,
         }
     }
 

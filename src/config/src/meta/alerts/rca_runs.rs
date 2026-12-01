@@ -366,6 +366,8 @@ pub struct RcaRunItem {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, ToSchema)]
 pub struct RcaRun {
     pub run_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_number: Option<u32>,
     pub report_format: ReportFormat,
     pub subject_type: RunSubjectType,
     pub subject_id: String,
@@ -486,6 +488,7 @@ impl V1Report {
     pub fn run(&self, incident_id: &str) -> RcaRun {
         RcaRun {
             run_id: self.run_id.clone(),
+            run_number: None,
             report_format: ReportFormat::V1,
             subject_type: RunSubjectType::Incident,
             subject_id: incident_id.to_string(),

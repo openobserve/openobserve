@@ -15,6 +15,7 @@
 
 use std::collections::HashMap;
 
+use common::meta::incidents_v2::incidents_v2_enabled;
 use config::{
     meta::{
         alerts::rca_steering::{
@@ -26,8 +27,8 @@ use config::{
                 stream_type, toolset_signal_class,
             },
             rca_run::{
-                LedgerCall, LedgerTool, RcaSubmit, call_coverage, change_rows, evidence_target,
-                exit_code, observed_window, parse_submit, summarize_result,
+                LedgerCall, LedgerTool, RcaSubmit, call_coverage, capture_result, change_rows,
+                evidence_target, exit_code, observed_window, parse_submit, summarize_result,
             },
         },
     },
@@ -238,6 +239,22 @@ pub async fn run_tool_classes(run: &rca_runs::Model) -> ToolClassMap {
         .with_toolsets(given_toolsets(run.context_used.as_deref()))
 }
 
+pub(crate) fn decode_run_for_org(
+    events: &[DurableEvent],
+    classes: &ToolClassMap,
+    org_id: &str,
+) -> RunTranscript {
+    let mut transcript = decode_run_with(events, classes);
+    if incidents_v2_enabled() {
+        for call in &mut transcript.tool_log {
+            if has_opaque_replay_sources(org_id, call) {
+                call.replay_source_incomplete = Some(true);
+            }
+        }
+    }
+    transcript
+}
+
 pub(crate) fn is_completed_hypothesis(part: &Map<String, Value>) -> bool {
     ToolPart::of(part)
         .is_some_and(|call| call.tool == RECORD_HYPOTHESIS && call.status == "completed")
@@ -430,15 +447,15 @@ fn tool_record(call: &ToolPart<'_>, classes: &ToolClassMap) -> Option<ToolCallRe
     } else {
         signal
     };
-    let (result_summary, result_count, error_type, observed, coverage) = match (body, failure) {
+    let (result_summary, result_count, error_type, observed, coverage) = match (&body, failure) {
         (Some(body), None) => {
-            let (summary, count) = summarize_result(call.tool, &body);
+            let (summary, count) = summarize_result(call.tool, body);
             (
                 summary,
                 count,
                 None,
-                observed_window(call.tool, &body, &target),
-                Some(call_coverage(call.tool, &input, &body, &target)),
+                observed_window(call.tool, body, &target),
+                Some(call_coverage(call.tool, &input, body, &target)),
             )
         }
         (_, failure) => (
@@ -450,7 +467,18 @@ fn tool_record(call: &ToolPart<'_>, classes: &ToolClassMap) -> Option<ToolCallRe
         ),
     };
     let started_at = call.started_at();
-    let duration_ms = started_at.zip(call.ended_at()).map_or(0, |(start, end)| {
+    let ended_at = call.ended_at();
+    let capture = if incidents_v2_enabled() {
+        ended_at
+            .zip(coverage.as_ref())
+            .zip(body.as_ref())
+            .and_then(|((at, coverage), body)| {
+                capture_result(call.tool, &input, body, &target, coverage, at)
+            })
+    } else {
+        None
+    };
+    let duration_ms = started_at.zip(ended_at).map_or(0, |(start, end)| {
         u64::try_from((end - start) / 1000).unwrap_or(0)
     });
     Some(ToolCallRecord {
@@ -469,7 +497,52 @@ fn tool_record(call: &ToolPart<'_>, classes: &ToolClassMap) -> Option<ToolCallRe
         change_rows,
         result_summary,
         coverage,
+        replay_source_incomplete: replay_source_incomplete(call.tool, &input),
+        capture,
     })
+}
+
+fn replay_source_incomplete(tool: &str, input: &Value) -> Option<bool> {
+    if !matches!(tool, "SearchSQL" | "ExtractPatterns") || !incidents_v2_enabled() {
+        return None;
+    }
+    let query_fn = input
+        .pointer("/request_body/query/query_fn")
+        .and_then(Value::as_str)
+        .is_some_and(|value| !value.is_empty());
+    let uses_zo_fn = input
+        .pointer("/request_body/query/uses_zo_fn")
+        .and_then(Value::as_bool)
+        .unwrap_or_default();
+    let encoded_sql = input
+        .pointer("/request_body/encoding")
+        .and_then(Value::as_str)
+        == Some("base64");
+    Some(query_fn || uses_zo_fn || encoded_sql)
+}
+
+fn has_opaque_replay_sources(org_id: &str, call: &ToolCallRecord) -> bool {
+    use crate::authz::{recorded_sql_sources_are_complete, trace_filter_replay_sql};
+
+    if call.replay_source_incomplete == Some(false) {
+        return call
+            .target
+            .sql
+            .as_deref()
+            .is_none_or(|sql| !recorded_sql_sources_are_complete(org_id, sql));
+    }
+    if call.tool == "GetLatestTraces"
+        && let (Some(filter), [stream]) = (
+            call.target.filter.as_deref(),
+            call.target.streams.as_slice(),
+        )
+    {
+        return !recorded_sql_sources_are_complete(
+            org_id,
+            &trace_filter_replay_sql(stream, filter),
+        );
+    }
+    false
 }
 
 /// A row's `tool_classes`; none when absent or unreadable, as the toolset itself is still known.
@@ -1954,6 +2027,31 @@ pub(crate) mod tests {
             110,
         );
         decode_run(&session.events).tool_log.remove(0)
+    }
+
+    #[tokio::test]
+    async fn gaps_b5_replay_source_provenance() {
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+        let record = |input| produced_record("c1", "SearchSQL", input, json!({"hits":[]}));
+        let plain = search_sql(SQL_ERRORS);
+        let mut transformed = plain.clone();
+        transformed["request_body"]["query"]["query_fn"] = json!("LnJlc3VsdA");
+        let mut encoded = plain.clone();
+        encoded["request_body"]["encoding"] = json!("base64");
+        with_incidents_v2(true, async {
+            assert_eq!(record(plain).replay_source_incomplete, Some(false));
+            assert_eq!(record(encoded).replay_source_incomplete, Some(true));
+            assert_eq!(
+                record(transformed.clone()).replay_source_incomplete,
+                Some(true)
+            );
+        })
+        .await;
+        with_incidents_v2(false, async {
+            assert!(record(transformed).replay_source_incomplete.is_none());
+        })
+        .await;
     }
 
     fn timed_sql(sql: &str, start: i64, end: i64) -> Value {

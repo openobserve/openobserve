@@ -16,7 +16,7 @@
 //! HTTP handlers for alert incident management
 
 #[cfg(feature = "enterprise")]
-use axum::Json;
+use axum::{Json, extract::RawQuery, response::IntoResponse};
 use axum::{
     extract::{Path, Query},
     response::Response,
@@ -998,8 +998,14 @@ pub struct RcaResumedResponse {
 pub struct CancelRcaResponse {
     /// The cancelled run
     pub run_id: String,
-    /// Always true: a cancel that ended nothing answers 400
     pub cancelled: bool,
+}
+
+#[cfg(feature = "enterprise")]
+#[derive(Debug, Serialize, ToSchema)]
+struct CancelRcaConflict {
+    code: &'static str,
+    message: &'static str,
 }
 
 /// Default page size of the incident's run list.
@@ -1409,6 +1415,31 @@ fn case_changed_response(error: &anyhow::Error) -> Option<Response> {
 }
 
 #[cfg(feature = "enterprise")]
+fn expected_cancel_run_id(query: Option<&str>) -> Option<String> {
+    let raw = query?.as_bytes();
+    if raw.iter().enumerate().any(|(index, byte)| {
+        *byte == b'%'
+            && !raw
+                .get(index + 1..index + 3)
+                .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit))
+    }) {
+        return None;
+    }
+    let mut ids = url::form_urlencoded::parse(raw)
+        .filter_map(|(key, value)| (key == "expected_run_id").then_some(value));
+    let id = ids.next()?;
+    let trimmed = id.trim();
+    if ids.next().is_some()
+        || trimmed.is_empty()
+        || trimmed.contains('\u{fffd}')
+        || id.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+#[cfg(feature = "enterprise")]
 async fn no_impact_resolution_counts(
     org_id: &str,
     incident: &IncidentWithAlerts,
@@ -1660,10 +1691,13 @@ async fn rca_fenced_response(
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("incident_id" = String, Path, description = "Incident ID"),
+        ("expected_run_id" = Option<String>, Query, description = "Selected run ID, required when Incidents v2 is enabled"),
     ),
     responses(
         (status = 200, description = "Analysis cancelled", content_type = "application/json", body = CancelRcaResponse),
-        (status = 400, description = "Analysis is not running", content_type = "application/json", body = ()),
+        (status = 400, description = "Missing or malformed run ID, or no analysis is running with Incidents v2 disabled"),
+        (status = 403, description = "Security triage permission required"),
+        (status = 409, description = "The selected run changed or the incident became a security case", body = CancelRcaConflict),
         (status = 500, description = "Internal error", content_type = "application/json", body = ()),
     ),
     extensions(
@@ -1674,26 +1708,48 @@ async fn rca_fenced_response(
 pub async fn cancel_incident_rca(
     Path((org_id, incident_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
+    RawQuery(query): RawQuery,
 ) -> Response {
-    if let Err(resp) = security::guard_case(&org_id, &user_email.user_id, "PUT", &incident_id).await
-    {
+    let user_id = &user_email.user_id;
+    let is_case = security::incident_touches_siem(&org_id, &incident_id).await;
+    if let Err(resp) = security::guard_siem_case(&org_id, user_id, "PUT", is_case).await {
         return resp;
     }
-    // Cancel's atomic guard prevents cancelling a replacement run.
-    match openobserve_core::alerts::rca_turn::cancel_rca_run(
-        &org_id,
-        &incident_id,
-        &user_email.user_id,
-    )
-    .await
-    {
-        // Nothing running — report it rather than writing a spurious terminal event.
+    let v2 = common::meta::incidents_v2::incidents_v2_enabled();
+    let result = if v2 {
+        let Some(run_id) = expected_cancel_run_id(query.as_deref()) else {
+            return MetaHttpResponse::bad_request("Provide one nonblank expected_run_id");
+        };
+        openobserve_core::alerts::rca_turn::cancel_expected_rca_run(
+            &org_id,
+            &incident_id,
+            &run_id,
+            user_id,
+            CaseFence {
+                checked_case: is_case,
+            },
+        )
+        .await
+    } else {
+        openobserve_core::alerts::rca_turn::cancel_rca_run(&org_id, &incident_id, user_id).await
+    };
+    match result {
+        Ok(None) if v2 => (
+            axum::http::StatusCode::CONFLICT,
+            Json(CancelRcaConflict {
+                code: "rca_run_changed",
+                message: "The selected analysis run is no longer current and live",
+            }),
+        )
+            .into_response(),
         Ok(None) => MetaHttpResponse::bad_request("Analysis is not running"),
         Ok(Some(run_id)) => MetaHttpResponse::json(CancelRcaResponse {
             run_id,
             cancelled: true,
         }),
-        Err(e) => MetaHttpResponse::internal_error(format!("Failed to cancel analysis: {e}")),
+        Err(e) => case_changed_response(&e).unwrap_or_else(|| {
+            MetaHttpResponse::internal_error(format!("Failed to cancel analysis: {e}"))
+        }),
     }
 }
 
@@ -1910,7 +1966,7 @@ pub async fn get_incident_rca_run(
         };
     }
     match infra::table::rca_runs::get(&org_id, &run_id).await {
-        Ok(Some(run)) if run.incident_id.as_deref() == Some(incident_id.as_str()) => {
+        Ok(Some(mut run)) if run.incident_id.as_deref() == Some(incident_id.as_str()) => {
             if !security::rca_scope::record_history_response(&org_id, &rca, true).await {
                 return MetaHttpResponse::forbidden("This analysis cannot read past runs");
             }
@@ -1918,11 +1974,28 @@ pub async fn get_incident_rca_run(
                 Ok(fenced) => fenced,
                 Err(error) => return MetaHttpResponse::internal_error(error),
             };
+            let v2 = common::meta::incidents_v2::incidents_v2_enabled();
+            let run_number = if v2 {
+                infra::table::rca_runs::run_number(&run)
+            } else {
+                None
+            };
+            if v2 && fenced {
+                run.fenced = true;
+            }
             let mut run = infra::table::rca_runs::to_run(run);
-            if !common::meta::incidents_v2::incidents_v2_enabled()
-                && let Some(result) = run.result.as_mut()
-            {
-                strip_run_result_citations(result);
+            run.run_number = run_number;
+            if let Some(result) = run.result.as_mut() {
+                openobserve_core::alerts::rca_live::project_run_result(
+                    &org_id,
+                    &user_email.user_id,
+                    result,
+                    v2,
+                )
+                .await;
+                if !v2 {
+                    strip_run_result_citations(result);
+                }
             }
             if fenced
                 && let Some(used) = run
@@ -2572,6 +2645,7 @@ pub async fn get_incident_rca_summary(
     Path((org_id, incident_id, run_id)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
     Query(query): Query<RcaThreadQuery>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
     use openobserve_core::alerts::rca_live::{
         RunParts, RunSession, StoreReader, summary_reads_session,
@@ -2582,11 +2656,31 @@ pub async fn get_incident_rca_summary(
         return resp;
     }
 
-    let run = match infra::table::rca_runs::get(&org_id, &run_id).await {
+    let v2 = common::meta::incidents_v2::incidents_v2_enabled();
+    let rca = if v2 {
+        let rca = security::rca_scope::rca_caller(&org_id, &user_email.user_id, &headers).await;
+        if !security::rca_scope::may_read_run_history(&org_id, &rca, &incident_id).await {
+            return MetaHttpResponse::forbidden("This analysis cannot read past runs");
+        }
+        Some(rca)
+    } else {
+        None
+    };
+    let row = if v2 {
+        infra::table::rca_runs::get_rw(&org_id, &run_id).await
+    } else {
+        infra::table::rca_runs::get(&org_id, &run_id).await
+    };
+    let run = match row {
         Ok(Some(run)) if run.incident_id.as_deref() == Some(incident_id.as_str()) => run,
         Ok(_) => return MetaHttpResponse::not_found("Run not found"),
         Err(e) => return MetaHttpResponse::internal_error(e),
     };
+    if let Some(rca) = rca
+        && !security::rca_scope::record_history_response(&org_id, &rca, true).await
+    {
+        return MetaHttpResponse::forbidden("This analysis cannot read past runs");
+    }
     let session = if summary_reads_session(&run) {
         match RunSession::load(&org_id, &run).await {
             Ok(session) => session,
@@ -2596,7 +2690,8 @@ pub async fn get_incident_rca_summary(
         RunSession::None
     };
     let parts = RunParts::new(&org_id, &run, &session, &StoreReader);
-    if let Some(version) = parts.summary_version()
+    if !v2
+        && let Some(version) = parts.summary_version()
         && query.known_version.as_deref() == Some(version.as_str())
     {
         return MetaHttpResponse::json(serde_json::json!({
@@ -2605,7 +2700,14 @@ pub async fn get_incident_rca_summary(
             "not_modified": true,
         }));
     }
-    match parts.summary(None).await {
+    match parts.summary_for_viewer(&user_email.user_id).await {
+        Ok(summary) if query.known_version.as_deref() == Some(summary.state_version.as_str()) => {
+            MetaHttpResponse::json(serde_json::json!({
+                "run_id": run_id,
+                "state_version": summary.state_version,
+                "not_modified": true,
+            }))
+        }
         Ok(summary) => MetaHttpResponse::json(summary),
         Err(e) => part_error_response(&e),
     }
@@ -2651,6 +2753,7 @@ pub async fn get_incident_rca_live_stream(
     Path((org_id, incident_id)): Path<(String, String)>,
     Query(query): Query<RcaLiveStreamQuery>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
     use openobserve_core::alerts::rca_live::{
         LIVE_PROBE_INTERVAL, LiveSpec, LiveStream, OpenStream, StoreReader,
@@ -2659,6 +2762,15 @@ pub async fn get_incident_rca_live_stream(
     if let Err(resp) = security::guard_case(&org_id, &user_email.user_id, "GET", &incident_id).await
     {
         return resp;
+    }
+
+    let viewer = user_email.user_id;
+    let rca_viewer = security::rca_scope::is_sys_rca_agent(&org_id, &viewer);
+    if rca_viewer
+        && common::meta::incidents_v2::incidents_v2_enabled()
+        && !can_read_rca_history(&org_id, &incident_id, &viewer, &headers).await
+    {
+        return MetaHttpResponse::forbidden("This analysis cannot read past runs");
     }
 
     // Everything the stream can refuse is a JSON answer before the first byte.
@@ -2679,12 +2791,9 @@ pub async fn get_incident_rca_live_stream(
                     Ok(show) => show,
                     Err(e) => return MetaHttpResponse::internal_error(e),
                 };
-            let can_steer = crate::request::ai::chat::can_run_incident_rca(
-                &org_id,
-                &user_email.user_id,
-                &incident_id,
-            )
-            .await;
+            let can_steer =
+                crate::request::ai::chat::can_run_incident_rca(&org_id, &viewer, &incident_id)
+                    .await;
             (show_tool_io, can_steer)
         }
         None => (false, false),
@@ -2692,8 +2801,9 @@ pub async fn get_incident_rca_live_stream(
 
     let open = OpenStream::open(&org_id);
     let spec = LiveSpec {
-        org_id,
-        incident_id,
+        org_id: org_id.clone(),
+        incident_id: incident_id.clone(),
+        viewer: Some(viewer.clone()),
         run_id: query.run_id,
         show_tool_io,
         can_steer,
@@ -2705,6 +2815,12 @@ pub async fn get_incident_rca_live_stream(
         probe.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         while !live.is_done() {
             probe.tick().await;
+            if rca_viewer
+                && common::meta::incidents_v2::incidents_v2_enabled()
+                && !can_read_rca_history(&org_id, &incident_id, &viewer, &headers).await
+            {
+                break;
+            }
             let now = config::utils::time::now_micros();
             // The head goes out before the tail reads the transcript.
             for frame in live.head(now).await {
@@ -3544,6 +3660,20 @@ async fn project_timeline_events(
 }
 
 #[cfg(feature = "enterprise")]
+async fn can_read_rca_history(
+    org_id: &str,
+    incident_id: &str,
+    user_id: &str,
+    headers: &axum::http::HeaderMap,
+) -> bool {
+    use security::rca_scope;
+
+    let caller = rca_scope::rca_caller(org_id, user_id, headers).await;
+    rca_scope::may_read_run_history(org_id, &caller, incident_id).await
+        && rca_scope::record_history_response(org_id, &caller, true).await
+}
+
+#[cfg(feature = "enterprise")]
 fn strip_run_result_citations(result: &mut serde_json::Value) {
     use serde_json::Value;
 
@@ -3729,6 +3859,109 @@ fn comma_list(raw: Option<&str>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "enterprise")]
+    const CAPTURE_END_US: i64 = 1_784_600_000_000_000;
+
+    #[cfg(feature = "enterprise")]
+    struct RcaNumberFixture {
+        org: String,
+        incident: String,
+        viewer: String,
+    }
+
+    #[cfg(feature = "enterprise")]
+    impl RcaNumberFixture {
+        async fn new() -> Option<Self> {
+            if config::get_config().common.meta_store != "postgres" {
+                return None;
+            }
+            security::tests::meta_store().await;
+            let org = steering_org("gaps_b5_rca_number");
+            let db = infra::db::get_orm_client_rw().await;
+            steering_incident(db, &org, "incident", None).await;
+            let incident = sid(&org, "incident");
+            let viewer = format!("{org}@example.test");
+            Some(Self {
+                org,
+                incident,
+                viewer,
+            })
+        }
+
+        async fn start(&self) -> String {
+            use config::meta::alerts::rca_runs::{RunMode, RunSubjectType, RunTrigger};
+            use infra::table::rca_runs::{self, NewRun, StartGuards, StartResult};
+
+            let started = rca_runs::start_run(
+                NewRun {
+                    run_id: rca_runs::new_run_id(),
+                    org_id: self.org.clone(),
+                    subject_type: RunSubjectType::Incident,
+                    subject_id: self.incident.clone(),
+                    incident_id: Some(self.incident.clone()),
+                    trigger: RunTrigger::Manual,
+                    mode: RunMode::Fresh,
+                    started_by: self.viewer.clone(),
+                    guidance: None,
+                    oncall_subjects: None,
+                    context_used: Some(serde_json::json!({"history_read": true})),
+                    recipients: Vec::new(),
+                    page_key: None,
+                },
+                StartGuards {
+                    now_us: config::utils::time::now_micros(),
+                    rca_timeout_secs: 600,
+                    cooldown_us: None,
+                    history_limit: 10,
+                    latest_run_id: None,
+                    first_run: false,
+                },
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+            let StartResult::Started { run_id, .. } = started else {
+                panic!("expected run to start: {started:?}");
+            };
+            run_id
+        }
+
+        async fn detail(&self, run_id: &str) -> (axum::http::StatusCode, serde_json::Value) {
+            status_and_body(
+                get_incident_rca_run(
+                    Path((self.org.clone(), self.incident.clone(), run_id.to_owned())),
+                    Headers(UserEmail {
+                        user_id: self.viewer.clone(),
+                    }),
+                    axum::http::HeaderMap::new(),
+                )
+                .await,
+            )
+            .await
+        }
+
+        async fn list(&self) -> config::meta::alerts::rca_runs::ListRcaRunsResponse {
+            let (status, body) = status_and_body(
+                list_incident_rca_runs(
+                    Path((self.org.clone(), self.incident.clone())),
+                    Headers(UserEmail {
+                        user_id: self.viewer.clone(),
+                    }),
+                    Query(ListRcaRunsQuery {
+                        limit: None,
+                        before: None,
+                    }),
+                    axum::http::HeaderMap::new(),
+                )
+                .await,
+            )
+            .await;
+            assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+            serde_json::from_value(body).unwrap()
+        }
+    }
 
     #[test]
     fn test_default_limit() {
@@ -4300,6 +4533,348 @@ mod tests {
                     StatusCode::CONFLICT
                 );
             }
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    mod cancel_regressions {
+        use axum::{extract::RawQuery, http::StatusCode};
+        use config::{
+            meta::{
+                alerts::{
+                    incidents::{IncidentEvent, IncidentEventType},
+                    rca_runs::{RunMode, RunState, RunSubjectType, RunTrigger},
+                },
+                oncall::{SubjectRef, SubjectType},
+            },
+            utils::time::now_micros,
+        };
+        use infra::{
+            race::Barriers,
+            table::{
+                alert_incidents, incident_events, rca_delivery_obligations,
+                rca_delivery_obligations::{ObligationKind, ObligationState, Recipient},
+                rca_runs::{self, NewRun, RunUpdate, StartGuards, StartResult},
+            },
+        };
+        use o2_enterprise::enterprise::{ai::chat::registry, common::config::with_incidents_v2};
+        use serde_json::json;
+
+        use super::*;
+
+        #[derive(Clone)]
+        struct Fixture {
+            org: String,
+            incident: String,
+            actor: String,
+        }
+
+        impl Fixture {
+            async fn postgres() -> Option<Self> {
+                if config::get_config().common.meta_store != "postgres" {
+                    return None;
+                }
+                security::tests::meta_store().await;
+                let org = steering_org("gaps_b5_cancel");
+                let actor = format!("{org}@example.com");
+                security::tests::grant(&actor, &[]);
+                let incident = alert_incidents::create(&org, "P2", json!({}), "AlertId", 1, None)
+                    .await
+                    .unwrap();
+                Some(Self {
+                    org,
+                    incident: incident.id,
+                    actor,
+                })
+            }
+
+            async fn start(&self) -> String {
+                let run_id = rca_runs::new_run_id();
+                let new = NewRun {
+                    run_id: run_id.clone(),
+                    org_id: self.org.clone(),
+                    subject_type: RunSubjectType::Incident,
+                    subject_id: self.incident.clone(),
+                    incident_id: Some(self.incident.clone()),
+                    trigger: RunTrigger::Manual,
+                    mode: RunMode::Fresh,
+                    started_by: self.actor.clone(),
+                    guidance: None,
+                    oncall_subjects: None,
+                    context_used: Some(json!({"history_read": false})),
+                    recipients: vec![Recipient {
+                        response_id: format!("response-{run_id}"),
+                        subject: SubjectRef::new(SubjectType::Incident, &self.incident, 1),
+                        ladder_run: 1,
+                    }],
+                    page_key: None,
+                };
+                let result = rca_runs::start_run(
+                    new,
+                    StartGuards {
+                        now_us: now_micros(),
+                        rca_timeout_secs: 60,
+                        cooldown_us: None,
+                        history_limit: 10,
+                        latest_run_id: None,
+                        first_run: false,
+                    },
+                    Some(IncidentEvent::ai_analysis_begin()),
+                    None,
+                )
+                .await
+                .unwrap();
+                assert!(matches!(result, StartResult::Started { .. }));
+                run_id
+            }
+
+            async fn update(&self, run: &str, patch: RunUpdate) {
+                assert!(rca_runs::update_run(&self.org, run, patch).await.unwrap());
+            }
+
+            async fn cancel(&self, query: Option<String>) -> Response {
+                cancel_incident_rca(
+                    Path((self.org.clone(), self.incident.clone())),
+                    Headers(UserEmail {
+                        user_id: self.actor.clone(),
+                    }),
+                    RawQuery(query),
+                )
+                .await
+            }
+
+            async fn row(&self) -> alert_incidents::Model {
+                alert_incidents::get_rw(&self.org, &self.incident)
+                    .await
+                    .unwrap()
+                    .unwrap()
+            }
+
+            async fn assert_conflict(response: Response) {
+                let (status, body) = status_and_body(response).await;
+                assert_eq!(status, StatusCode::CONFLICT);
+                assert_eq!(
+                    body,
+                    json!({"code": "rca_run_changed", "message": "The selected analysis run is no longer current and live"})
+                );
+            }
+
+            async fn cancel_events(&self) -> usize {
+                incident_events::get_rw(&self.org, &self.incident)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .filter(|event| {
+                        matches!(
+                            event.event_type,
+                            IncidentEventType::AIAnalysisCancelled { .. }
+                        )
+                    })
+                    .count()
+            }
+        }
+
+        async fn wait_for_arrival(race: &Barriers, point: &'static str) {
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while race.arrived(point) == 0 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+
+        #[tokio::test]
+        async fn gaps_b5_cancel_expected_run_race() {
+            for point in [
+                "rca_cancel.before_run_lookup",
+                "rca_fence.before_incident_lock",
+            ] {
+                let Some(fixture) = Fixture::postgres().await else {
+                    return;
+                };
+                let first = fixture.start().await;
+                let race = Barriers::new();
+                race.arm(point, 2);
+                let cancel = {
+                    let (fixture, race) = (fixture.clone(), race.clone());
+                    let query = format!("expected_run_id={first}");
+                    tokio::spawn(async move {
+                        with_incidents_v2(true, race.run(fixture.cancel(Some(query)))).await
+                    })
+                };
+                wait_for_arrival(&race, point).await;
+                fixture
+                    .update(
+                        &first,
+                        RunUpdate {
+                            state: Some(RunState::Completed),
+                            event: Some(IncidentEvent::ai_analysis_complete()),
+                            now_us: now_micros(),
+                            ..Default::default()
+                        },
+                    )
+                    .await;
+                let replacement = fixture.start().await;
+                fixture
+                    .update(
+                        &replacement,
+                        RunUpdate {
+                            session_id: Some(replacement.clone()),
+                            now_us: now_micros(),
+                            ..Default::default()
+                        },
+                    )
+                    .await;
+                let active =
+                    registry::register(&fixture.org, &replacement, "turn", &fixture.actor, None);
+                let before = rca_delivery_obligations::for_run(&fixture.org, &replacement)
+                    .await
+                    .unwrap();
+                assert_eq!(before.len(), 1);
+                assert_eq!(before[0].state, ObligationState::Armed);
+                race.wait(point).await;
+                let response = cancel.await.unwrap();
+                race.assert_all_met();
+                Fixture::assert_conflict(response).await;
+                let row = fixture.row().await;
+                assert_eq!(row.rca_run_id.as_deref(), Some(replacement.as_str()));
+                assert_eq!(row.rca_state.as_deref(), Some("running"));
+                let run = rca_runs::get_rw(&fixture.org, &replacement)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(run.state, "running");
+                assert_eq!(fixture.cancel_events().await, 0);
+                assert_eq!(active.signal().reason(), None);
+                assert_eq!(
+                    rca_delivery_obligations::for_run(&fixture.org, &replacement)
+                        .await
+                        .unwrap(),
+                    before
+                );
+            }
+        }
+
+        #[tokio::test]
+        async fn gaps_b5_cancel_current() {
+            let Some(fixture) = Fixture::postgres().await else {
+                return;
+            };
+            with_incidents_v2(true, async {
+                let run = fixture.start().await;
+                fixture
+                    .update(
+                        &run,
+                        RunUpdate {
+                            state: Some(RunState::WaitingInput),
+                            input_deadline_at: Some(Some(now_micros() + 60_000_000)),
+                            pending_question_id: Some(Some("pending".to_owned())),
+                            now_us: now_micros(),
+                            ..Default::default()
+                        },
+                    )
+                    .await;
+                alert_incidents::update_status(&fixture.org, &fixture.incident, "resolved")
+                    .await
+                    .unwrap();
+                let archived =
+                    alert_incidents::archive(&fixture.org, &fixture.incident, &fixture.actor)
+                        .await
+                        .unwrap();
+                let query = format!("expected_run_id={run}");
+                for invalid in [
+                    None,
+                    Some("expected_run_id=%20".to_owned()),
+                    Some("expected_run_id=%xx".to_owned()),
+                    Some(format!("{query}&{query}")),
+                ] {
+                    assert_eq!(
+                        fixture.cancel(invalid).await.status(),
+                        StatusCode::BAD_REQUEST
+                    );
+                }
+                let foreign = Fixture::postgres().await.unwrap().start().await;
+                for wrong in [rca_runs::new_run_id(), foreign] {
+                    let response = fixture
+                        .cancel(Some(format!("expected_run_id={wrong}")))
+                        .await;
+                    Fixture::assert_conflict(response).await;
+                }
+                let (status, body) =
+                    status_and_body(fixture.cancel(Some(query.clone())).await).await;
+                assert_eq!(status, StatusCode::OK);
+                assert_eq!(body, json!({"run_id": run, "cancelled": true}));
+                let row = fixture.row().await;
+                assert_eq!(row.archived_at, archived.archived_at);
+                assert_eq!(row.status, "resolved");
+                assert_eq!(row.rca_state.as_deref(), Some("cancelled"));
+                let cancelled = rca_runs::get_rw(&fixture.org, &run).await.unwrap().unwrap();
+                assert_eq!(cancelled.input_deadline_at, None);
+                assert_eq!(cancelled.pending_question_id, None);
+                let owed = rca_delivery_obligations::for_run(&fixture.org, &run)
+                    .await
+                    .unwrap();
+                assert_eq!(owed.len(), 1);
+                assert_eq!(owed[0].kind, Some(ObligationKind::NoVerdict));
+                assert_ne!(owed[0].state, ObligationState::Armed);
+                Fixture::assert_conflict(fixture.cancel(Some(query.clone())).await).await;
+                assert_eq!(fixture.cancel_events().await, 1);
+
+                alert_incidents::mark_security_case(&fixture.org, &fixture.incident)
+                    .await
+                    .unwrap();
+                let (status, body) = status_and_body(fixture.cancel(Some(query)).await).await;
+                assert_eq!(status, StatusCode::FORBIDDEN);
+                assert!(body.get("run_id").is_none());
+                assert_eq!(body["message"], security::case_refusal("PUT"));
+            })
+            .await;
+        }
+
+        #[tokio::test]
+        async fn gaps_b5_cancel_case_promotion_after_guard() {
+            let Some(fixture) = Fixture::postgres().await else {
+                return;
+            };
+            let run = fixture.start().await;
+            let race = Barriers::new();
+            let point = "rca_fence.before_incident_lock";
+            race.arm(point, 2);
+            let query = format!("expected_run_id={run}");
+            let cancel = {
+                let (fixture, race) = (fixture.clone(), race.clone());
+                tokio::spawn(async move {
+                    with_incidents_v2(true, race.run(fixture.cancel(Some(query)))).await
+                })
+            };
+            wait_for_arrival(&race, point).await;
+            alert_incidents::mark_security_case(&fixture.org, &fixture.incident)
+                .await
+                .unwrap();
+            race.wait(point).await;
+            let (status, body) = status_and_body(cancel.await.unwrap()).await;
+            race.assert_all_met();
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(body["message"], CaseChanged.to_string());
+            assert!(body.get("run_id").is_none());
+            assert_eq!(fixture.row().await.rca_state.as_deref(), Some("running"));
+            assert_eq!(fixture.cancel_events().await, 0);
+        }
+
+        #[tokio::test]
+        async fn gaps_b5_cancel_v2_off() {
+            let Some(fixture) = Fixture::postgres().await else {
+                return;
+            };
+            let run = fixture.start().await;
+            with_incidents_v2(false, async {
+                let (status, body) = status_and_body(fixture.cancel(None).await).await;
+                assert_eq!(status, StatusCode::OK);
+                assert_eq!(body, json!({"run_id": run, "cancelled": true}));
+                assert_eq!(fixture.cancel(None).await.status(), StatusCode::BAD_REQUEST);
+            })
+            .await;
         }
     }
 
@@ -5174,6 +5749,761 @@ mod tests {
 
     #[cfg(feature = "enterprise")]
     #[tokio::test]
+    async fn gaps_b5_run_detail_number() {
+        use axum::http::StatusCode;
+        use config::meta::alerts::rca_runs::{RunState, V1_REPORT_KEY};
+        use infra::table::{alert_incidents, entity, rca_runs};
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+        use sea_orm::{ActiveModelTrait, Set};
+
+        let Some(fixture) = RcaNumberFixture::new().await else {
+            return;
+        };
+        with_incidents_v2(true, async {
+            let db = infra::db::get_orm_client_rw().await;
+            steering_run(db, &fixture.org, "unnumbered", "incident", "completed").await;
+            entity::alert_incidents::ActiveModel {
+                id: Set(fixture.incident.clone()),
+                topology_context: Set(Some(serde_json::json!({V1_REPORT_KEY: "Old report"}))),
+                ..Default::default()
+            }
+            .update(db)
+            .await
+            .unwrap();
+            let first = fixture.start().await;
+            assert!(
+                rca_runs::update_run(
+                    &fixture.org,
+                    &first,
+                    rca_runs::RunUpdate {
+                        state: Some(RunState::Completed),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+            );
+            let second = fixture.start().await;
+            let listed = fixture.list().await;
+            for (run_id, ordinal) in [(&first, 1), (&second, 2)] {
+                let (status, detail) = fixture.detail(run_id).await;
+                assert_eq!(status, StatusCode::OK, "{detail}");
+                let listed = listed
+                    .runs
+                    .iter()
+                    .find(|item| item.run_id == *run_id)
+                    .unwrap();
+                assert_eq!(listed.run_number, Some(ordinal));
+                assert_eq!(detail["run_number"], ordinal);
+            }
+            for run_id in [sid(&fixture.org, "unnumbered"), "v1-0".to_owned()] {
+                let (status, detail) = fixture.detail(&run_id).await;
+                assert_eq!(status, StatusCode::OK, "{detail}");
+                assert!(detail.get("run_number").is_none());
+            }
+
+            alert_incidents::update_status_by(
+                &fixture.org,
+                &fixture.incident,
+                "resolved",
+                &fixture.viewer,
+            )
+            .await
+            .unwrap();
+            alert_incidents::archive(&fixture.org, &fixture.incident, &fixture.viewer)
+                .await
+                .unwrap();
+            let (status, detail) = fixture.detail(&first).await;
+            assert_eq!(status, StatusCode::OK, "{detail}");
+            assert_eq!(detail["run_number"], 1);
+
+            alert_incidents::mark_security_case(&fixture.org, &fixture.incident)
+                .await
+                .unwrap();
+            security::tests::grant(&fixture.viewer, &[]);
+            let (status, detail) = fixture.detail(&second).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{detail}");
+            assert!(detail.get("run_number").is_none());
+
+            security::tests::grant(&fixture.viewer, &["GET"]);
+            let (status, detail) = fixture.detail(&second).await;
+            assert_eq!(status, StatusCode::OK, "{detail}");
+            assert_eq!(detail["run_number"], 2);
+        })
+        .await;
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn gaps_b5_run_detail_number_v2_off() {
+        use axum::http::StatusCode;
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+        let Some(fixture) = RcaNumberFixture::new().await else {
+            return;
+        };
+        let run_id = with_incidents_v2(true, fixture.start()).await;
+        let (status, detail) = with_incidents_v2(false, fixture.detail(&run_id)).await;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        assert_eq!(detail["run_id"], run_id);
+        assert!(detail.get("run_number").is_none());
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn replay_record() -> serde_json::Value {
+        use config::meta::oncall::{
+            confidence::{GradeTrust, ToolCallRecord, call_ref, signal_class},
+            rca_run::{
+                EndedBy, LedgerCall, LedgerTool, RunEndInput, evidence_target, parse_submit,
+                record_run_end_with_evidence_metadata,
+            },
+        };
+        use serde_json::json;
+
+        const PUBLIC: &str = "SELECT count(*) FROM replay_public";
+        const MIXED: &str = "SELECT * FROM replay_public JOIN replay_private ON true \
+                             JOIN replay_private AS again ON true";
+        const FAILED: &str = "SELECT * FROM replay_public WHERE true";
+        const UNPROVEN: &str = "SELECT * FROM replay_unknown";
+        const OPAQUE: &str = "SELECT transform_value(message) FROM replay_private";
+        const AMBIGUOUS: &str = "SELECT * FROM replay_public WHERE false";
+        const TRACE_FILTER: &str = "service_name IN (SELECT service_name FROM logs.replay_private)";
+        let mut ambiguous = serde_json::json!({
+            "id": "e10", "tool": "SearchSQL", "query": AMBIGUOUS,
+            "polarity": "supports", "strength": "decisive", "observation": "Two possible calls",
+        });
+        ambiguous["ref"] = json!(call_ref("call_20569"));
+        let item = |id, query, polarity, target| {
+            json!({
+                "id": id, "tool": "SearchSQL", "query": query, "polarity": polarity,
+                "strength": "decisive", "observation": format!("Observed {id}"),
+                "title": format!("Title {id}"), "explained_by": target,
+                "claim_scope": {"env": "prod"},
+            })
+        };
+        let calls = [
+            LedgerCall {
+                seq: 1,
+                part_id: "hyp1".to_owned(),
+                at_us: 10,
+                tool: LedgerTool::Hypothesis,
+                input: json!({
+                    "id": "h1", "statement": "Hypothesis one", "status": "root_cause", "reason": "r",
+                    "evidence": [
+                        item("e1", PUBLIC, "contradicts", "e2"),
+                        item("e2", MIXED, "supports", "e1"),
+                        item("e3", PUBLIC, "contradicts", "e3"),
+                        item("e4", PUBLIC, "contradicts", "missing"),
+                        item("e5", PUBLIC, "contradicts", "e12"),
+                        item("e6", FAILED, "contradicts", "e1"),
+                        item("e7", UNPROVEN, "contradicts", "e1"),
+                        item("e8", OPAQUE, "supports", "e1"),
+                        item("e9", PUBLIC, "contradicts", "e10"),
+                        ambiguous,
+                    ],
+                }),
+            },
+            LedgerCall {
+                seq: 2,
+                part_id: "hyp2".to_owned(),
+                at_us: 20,
+                tool: LedgerTool::Hypothesis,
+                input: json!({
+                    "id": "h2", "statement": "Hypothesis two", "status": "likely", "reason": "r",
+                    "evidence": [
+                        item("e12", MIXED, "supports", "e1"),
+                        {"id": "e11", "tool": "GetLatestTraces", "ref": call_ref("trace-replay-call"),
+                         "polarity": "supports", "strength": "decisive", "observation": "Trace result"},
+                    ],
+                }),
+            },
+        ];
+        let mut tool_log = [
+            (PUBLIC, true),
+            (MIXED, true),
+            (FAILED, false),
+            (OPAQUE, true),
+            (AMBIGUOUS, true),
+            (AMBIGUOUS, true),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (sql, success))| {
+            let input = json!({"type": "logs", "request_body": {"query": {"sql": sql}}});
+            ToolCallRecord {
+                call_id: match index {
+                    4 => "call_20569".to_owned(),
+                    5 => "call_23557".to_owned(),
+                    _ => format!("replay-call-{index}"),
+                },
+                tool: "SearchSQL".to_owned(),
+                key_arg: sql.to_owned(),
+                stream_type: Some("logs".to_owned()),
+                replay_source_incomplete: Some(false),
+                capture: None,
+                success,
+                result_count: success.then_some(1),
+                started_at_us: index as i64 + 1,
+                duration_ms: 1,
+                error_type: None,
+                signal: signal_class("SearchSQL", &input),
+                target: evidence_target("SearchSQL", &input),
+                observed: None,
+                change_rows: None,
+                result_summary: format!("Result {sql}"),
+                coverage: None,
+            }
+        })
+        .collect::<Vec<_>>();
+        let trace_input = json!({"stream_name": "trace_main", "filter": TRACE_FILTER});
+        tool_log.push(ToolCallRecord {
+            call_id: "trace-replay-call".to_owned(),
+            tool: "GetLatestTraces".to_owned(),
+            key_arg: trace_input.to_string(),
+            stream_type: None,
+            replay_source_incomplete: None,
+            capture: None,
+            success: true,
+            result_count: Some(1),
+            started_at_us: 9,
+            duration_ms: 1,
+            error_type: None,
+            signal: signal_class("GetLatestTraces", &trace_input),
+            target: evidence_target("GetLatestTraces", &trace_input),
+            observed: None,
+            change_rows: None,
+            result_summary: "Trace result".to_owned(),
+            coverage: None,
+        });
+        let submit = parse_submit(&json!({
+            "markdown": "report",
+            "verdict": {
+                "probable_cause": "Hypothesis one",
+                "claimed_confidence": "high",
+                "claimed_outcome": "root_cause_identified",
+                "page_recommendation": {"action": "page", "reason": "r"},
+                "report_ref": "report",
+            },
+        }))
+        .unwrap();
+        let result = record_run_end_with_evidence_metadata(
+            &RunEndInput {
+                submit: Some(&submit),
+                calls: &calls,
+                tool_log: &tool_log,
+                stages_run: &[],
+                ended_by: EndedBy::Agent,
+                completed: true,
+                steer_authors: &Default::default(),
+                ended_at_us: 30,
+            },
+            &GradeTrust::default(),
+            true,
+        );
+        serde_json::to_value(result.record).unwrap()
+    }
+
+    #[cfg(feature = "enterprise")]
+    async fn store_replay_record(fixture: &RcaNumberFixture) -> String {
+        use config::{meta::alerts::rca_runs::RunState, utils::time::now_micros};
+        use infra::table::rca_runs::RunUpdate;
+
+        let run = fixture.start().await;
+        assert!(
+            openobserve_core::alerts::rca_runs::update_run(
+                &fixture.org,
+                &run,
+                RunUpdate {
+                    state: Some(RunState::Completed),
+                    result: Some(replay_record()),
+                    now_us: now_micros(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+        );
+        run
+    }
+
+    #[cfg(feature = "enterprise")]
+    async fn view_replay_summary(
+        fixture: &RcaNumberFixture,
+        run: &str,
+        known_version: Option<String>,
+    ) -> (axum::http::StatusCode, serde_json::Value) {
+        status_and_body(
+            get_incident_rca_summary(
+                Path((
+                    fixture.org.clone(),
+                    fixture.incident.clone(),
+                    run.to_owned(),
+                )),
+                Headers(UserEmail {
+                    user_id: fixture.viewer.clone(),
+                }),
+                Query(RcaThreadQuery { known_version }),
+                axum::http::HeaderMap::new(),
+            )
+            .await,
+        )
+        .await
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn replay_summary_frame(
+        frames: Vec<openobserve_core::alerts::rca_live::LiveFrame>,
+    ) -> serde_json::Value {
+        use openobserve_core::alerts::rca_live::LiveFrame;
+
+        frames
+            .into_iter()
+            .find_map(|frame| match frame {
+                LiveFrame::Event {
+                    name: "summary",
+                    data,
+                } => Some(serde_json::from_str(&data).unwrap()),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    #[cfg(feature = "enterprise")]
+    async fn store_capture_record(fixture: &RcaNumberFixture, v2: bool) -> String {
+        use config::{
+            meta::oncall::{
+                confidence::{GradeTrust, ToolClassMap},
+                rca_run::{EndedBy, RunEndInput, record_run_end_with_evidence_metadata},
+            },
+            utils::time::now_micros,
+        };
+        use infra::table::rca_runs::RunUpdate;
+        use o2_enterprise::enterprise::ai::chat::batcher::DurableEvent;
+        use openobserve_core::ai_chat::rca_ledger::decode_run_with;
+        use serde_json::{Value, json};
+
+        let start = CAPTURE_END_US - 300_000_000;
+        let end = CAPTURE_END_US + 10_000_000;
+        let session = config::ider::generate();
+        let event = |seq: i64, event_type: &str, data| DurableEvent {
+            id: format!("capture-{seq}"),
+            aggregate_id: session.clone(),
+            seq,
+            event_type: event_type.to_owned(),
+            data,
+        };
+        let mut events = vec![event(
+            0,
+            "message.updated.1",
+            json!({
+                "sessionID": session, "info": {"id": "m", "sessionID": session, "role": "assistant"}
+            }),
+        )];
+        let tool_event = |seq, tool, input: Value, output: Value| {
+            event(
+                seq,
+                "message.part.updated.1",
+                json!({
+                    "sessionID": session, "part": {
+                        "id": format!("part-{seq}"), "type": "tool", "callID": format!("call-{seq}"),
+                        "tool": tool, "sessionID": session, "messageID": "m", "state": {
+                            "status": "completed", "input": input, "output": output.to_string(),
+                            "time": {"start": CAPTURE_END_US / 1000 - 111, "end": CAPTURE_END_US / 1000}
+                        }
+                    }
+                }),
+            )
+        };
+        let mut citations = Vec::new();
+        let cases = [
+            (
+                "SELECT histogram(_timestamp, '1 minute') AS bucket, count(*) AS matches FROM capture_logs GROUP BY bucket",
+                json!({"is_partial": false, "total": 2, "hits": [
+                 {"bucket": start, "matches": 4}, {"bucket": start + 60_000_000, "matches": 5}]}),
+                false,
+            ),
+            (
+                "SELECT * FROM capture_logs WHERE status = 999",
+                json!({"is_partial": false, "total": 0, "hits": []}),
+                true,
+            ),
+            (
+                "SELECT histogram(_timestamp, '1 second') AS bucket, count(*) AS matches FROM capture_logs GROUP BY bucket",
+                json!({"is_partial": true, "total": 4, "hits": [
+                    {"bucket": CAPTURE_END_US + 1_000_000, "matches": 7},
+                    {"bucket": start - 1, "matches": 7},
+                    {"bucket": CAPTURE_END_US - 1, "matches": 0},
+                    {"bucket": start + 1, "matches": 1}
+                ]}),
+                false,
+            ),
+        ];
+        for (i, (sql, body, exact)) in cases.into_iter().enumerate() {
+            let seq = i as i64 + 1;
+            events.push(tool_event(seq, "o2_SearchSQL", json!({"type": "logs", "request_body": {
+                "query": {"sql": sql, "start_time": start, "end_time": end, "size": 20, "track_total_hits": exact}
+            }}), body));
+            citations.push(
+                json!({"id": format!("e{seq}"), "tool": "SearchSQL", "query": sql,
+                "polarity": "supports", "strength": "decisive", "observation": "Search completed"}),
+            );
+        }
+        for seq in 4..9 {
+            let query = format!(r#"capture_metric{{service="s{seq}"}}"#);
+            let series: Vec<_> = (0..9)
+                .map(|index| {
+                    let mut values: Vec<_> = (0..121)
+                        .map(|i| json!([CAPTURE_END_US / 1_000_000 - i, "1.25"]))
+                        .collect();
+                    values.push(json!([CAPTURE_END_US / 1_000_000 + 1, "9"]));
+                    values.push(json!([CAPTURE_END_US / 1_000_000 - 1, "NaN"]));
+                    json!({"metric": {"region": format!("r{index}")}, "values": values})
+                })
+                .collect();
+            events.push(tool_event(
+                seq,
+                "o2_PrometheusRangeQuery",
+                json!({
+                    "query": query, "start": start / 1_000_000, "end": end / 1_000_000,
+                }),
+                json!({"status": "success", "data": {"resultType": "matrix", "result": series}}),
+            ));
+            citations.push(
+                json!({"id": format!("e{seq}"), "tool": "PrometheusRangeQuery", "query": query,
+                "polarity": "supports", "strength": "decisive", "observation": "Range completed"}),
+            );
+        }
+        events.push(tool_event(
+            9,
+            "record_hypothesis",
+            json!({
+                "id": "h1", "statement": "One measured hypothesis", "status": "likely",
+                "reason": "Measurements", "evidence": citations,
+            }),
+            json!({}),
+        ));
+        let decoded = decode_run_with(&events, &ToolClassMap::default());
+        assert_eq!(decoded.tool_log.len(), 8);
+        assert_eq!(decoded.tool_log[0].capture.is_some(), v2);
+
+        let run = fixture.start().await;
+        let end = record_run_end_with_evidence_metadata(
+            &RunEndInput {
+                submit: None,
+                calls: &decoded.calls,
+                tool_log: &decoded.tool_log,
+                stages_run: &decoded.stages_run,
+                ended_by: EndedBy::Agent,
+                completed: true,
+                steer_authors: &Default::default(),
+                ended_at_us: now_micros(),
+            },
+            &GradeTrust::default(),
+            v2,
+        );
+        let record = serde_json::to_value(end.record).unwrap();
+        assert_eq!(record["evidence"][0].get("capture").is_some(), v2);
+        assert!(record["cited_calls"][0].get("capture").is_none());
+        assert!(
+            openobserve_core::alerts::rca_runs::complete_run(
+                &fixture.org,
+                &run,
+                "Completed report",
+                RunUpdate {
+                    session_id: Some(session),
+                    result: Some(record),
+                    now_us: now_micros(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+        );
+        run
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn gaps_b5_retained_capture() {
+        use axum::http::StatusCode;
+        use config::meta::stream::StreamType;
+        use infra::table::alert_incidents;
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+        use openobserve_core::{
+            alerts::rca_live::{LiveSpec, LiveStream, StoreReader},
+            authz::{TypedStream, fake_checker},
+        };
+
+        let Some(fixture) = RcaNumberFixture::new().await else {
+            return;
+        };
+        with_incidents_v2(true, async {
+            let run = store_capture_record(&fixture, true).await;
+            let checker = fake_checker();
+            let logs = TypedStream {
+                org_id: fixture.org.clone(),
+                stream_type: StreamType::Logs,
+                name: "capture_logs".to_owned(),
+            };
+            checker.grant_read(&fixture.viewer, &logs);
+            checker.grant_read(
+                &fixture.viewer,
+                &TypedStream {
+                    stream_type: StreamType::Metrics,
+                    name: "capture_metric".to_owned(),
+                    ..logs.clone()
+                },
+            );
+            let (status, summary) = view_replay_summary(&fixture, &run, None).await;
+            assert_eq!(status, StatusCode::OK);
+            let evidence = summary["evidence"].as_array().unwrap();
+            assert_eq!(evidence[0]["capture"]["match_count"], 9);
+            assert_eq!(
+                evidence[0]["capture"]["series"][0]["points"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
+            assert_eq!(evidence[1]["capture"]["match_count"], 0);
+            assert!(evidence[2]["capture"].get("match_count").is_none());
+            let points = evidence[2]["capture"]["series"][0]["points"]
+                .as_array()
+                .unwrap();
+            assert_eq!(points.len(), 2);
+            assert_eq!(points[1]["ts"], CAPTURE_END_US - 1);
+            assert_eq!(points[1]["value"], 0.0);
+            assert_eq!(evidence[3]["capture"]["captured_at_us"], CAPTURE_END_US);
+            assert_eq!(evidence[3]["capture"]["series_truncated"], true);
+            let series = evidence[3]["capture"]["series"].as_array().unwrap();
+            assert_eq!(series.len(), 8);
+            let points = series[0]["points"].as_array().unwrap();
+            assert_eq!(points.len(), 120);
+            assert_eq!(points[0]["ts"], CAPTURE_END_US - 119_000_000);
+            assert_eq!(points[119]["ts"], CAPTURE_END_US);
+            assert_eq!(points[119]["value"], 1.25);
+            let capture_bytes: usize = evidence
+                .iter()
+                .filter_map(|entry| entry.get("capture"))
+                .map(|capture| capture.to_string().len() + 1)
+                .sum();
+            assert!(capture_bytes <= 64 * 1024);
+            assert!(evidence[7]["capture"].get("series").is_none());
+            assert_eq!(evidence[7]["capture"]["series_truncated"], true);
+
+            let now = config::utils::time::now_micros();
+            let mut live = LiveStream::new(
+                LiveSpec {
+                    org_id: fixture.org.clone(),
+                    incident_id: fixture.incident.clone(),
+                    viewer: Some(fixture.viewer.clone()),
+                    run_id: Some(run.clone()),
+                    show_tool_io: false,
+                    can_steer: false,
+                },
+                StoreReader,
+                now,
+            );
+            assert_eq!(replay_summary_frame(live.tick(now).await), summary);
+            let (_, raw) = fixture.detail(&run).await;
+            assert!(raw["result"]["evidence"][0].get("capture").is_none());
+            alert_incidents::update_status_by(
+                &fixture.org,
+                &fixture.incident,
+                "resolved",
+                &fixture.viewer,
+            )
+            .await
+            .unwrap();
+            alert_incidents::archive(&fixture.org, &fixture.incident, &fixture.viewer)
+                .await
+                .unwrap();
+            let (status, archived) = view_replay_summary(&fixture, &run, None).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(archived["evidence"][0]["capture"], evidence[0]["capture"]);
+            checker.revoke_read(&fixture.viewer, &logs);
+            let (_, revoked) = view_replay_summary(&fixture, &run, None).await;
+            assert!(revoked["evidence"][0].get("capture").is_none());
+            alert_incidents::mark_security_case(&fixture.org, &fixture.incident)
+                .await
+                .unwrap();
+            security::tests::grant(&fixture.viewer, &[]);
+            assert_eq!(
+                view_replay_summary(&fixture, &run, None).await.0,
+                StatusCode::FORBIDDEN
+            );
+            security::tests::grant(&fixture.viewer, &["GET"]);
+            let (_, fenced) = view_replay_summary(&fixture, &run, None).await;
+            assert_eq!(fenced["evidence"], serde_json::json!([]));
+        })
+        .await;
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn gaps_b5_capture_v2_off() {
+        use axum::http::StatusCode;
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+        let Some(fixture) = RcaNumberFixture::new().await else {
+            return;
+        };
+        let stored = with_incidents_v2(true, store_capture_record(&fixture, true)).await;
+        with_incidents_v2(false, async {
+            let legacy = store_capture_record(&fixture, false).await;
+            for run in [legacy, stored] {
+                let (status, summary) = view_replay_summary(&fixture, &run, None).await;
+                assert_eq!(status, StatusCode::OK);
+                assert_eq!(summary["evidence"].as_array().unwrap().len(), 8);
+                assert!(
+                    summary["evidence"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|entry| entry.get("capture").is_none())
+                );
+            }
+        })
+        .await;
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn gaps_b5_evidence_replay_projection() {
+        use axum::http::StatusCode;
+        use config::{meta::stream::StreamType, utils::time::now_micros};
+        use infra::table::alert_incidents;
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+        use openobserve_core::{
+            alerts::rca_live::{LiveSpec, LiveStream, StoreReader},
+            authz::{TypedStream, fake_checker},
+        };
+        use serde_json::json;
+
+        let Some(fixture) = RcaNumberFixture::new().await else {
+            return;
+        };
+        with_incidents_v2(true, async {
+            let run = store_replay_record(&fixture).await;
+            fixture.start().await;
+            let checker = fake_checker();
+            let stream = |name: &str| TypedStream {
+                org_id: fixture.org.clone(),
+                stream_type: StreamType::Logs,
+                name: name.to_owned(),
+            };
+            checker.grant_read(&fixture.viewer, &stream("replay_public"));
+            checker.grant_read(&fixture.viewer, &stream("replay_private"));
+            checker.grant_read(&fixture.viewer, &TypedStream {
+                stream_type: StreamType::Traces,
+                ..stream("trace_main")
+            });
+            let (status, available) = view_replay_summary(&fixture, &run, None).await;
+            assert_eq!(status, StatusCode::OK);
+            let entry = &available["evidence"][0];
+            assert_eq!(entry["replay_access"], json!({"status": "allowed"}));
+            let citations = entry["citations"].as_array().unwrap();
+            let citation = |id: &str| citations.iter().find(|item| item["evidence_id"] == id).unwrap();
+            assert_eq!(citation("e1")["title"], "Title e1");
+            assert_eq!(citation("e1")["observation"], "Observed e1");
+            assert_eq!(citation("e1")["explained_by"], json!({"evidence_number": 2}));
+            for id in ["e3", "e4", "e5", "e9"] {
+                assert!(citation(id).get("explained_by").is_none(), "{id}");
+            }
+            assert_eq!(available["evidence"][2]["replay_access"], json!({"status": "unavailable"}));
+            assert_eq!(available["evidence"][2]["link"]["streams"], json!([]));
+            assert_eq!(available["evidence"][3]["replay_access"], json!({"status": "allowed"}));
+            assert_eq!(available["unverified"][0]["description"], "Observed e6");
+            assert_eq!(available["unverified"][0]["title"], "Title e6");
+            assert!(available["unverified"][1].get("description").is_none());
+            assert_eq!(available["unverified"][2]["reason"], "ambiguous");
+            let version = available["state_version"].as_str().unwrap().to_owned();
+            let (_, unchanged) = view_replay_summary(&fixture, &run, Some(version.clone())).await;
+            assert_eq!(unchanged, json!({"run_id": run, "state_version": version, "not_modified": true}));
+
+            let now = now_micros();
+            let mut live = LiveStream::new(
+                LiveSpec {
+                    org_id: fixture.org.clone(),
+                    incident_id: fixture.incident.clone(),
+                    viewer: Some(fixture.viewer.clone()),
+                    run_id: Some(run.clone()),
+                    show_tool_io: false,
+                    can_steer: false,
+                },
+                StoreReader,
+                now,
+            );
+            assert_eq!(replay_summary_frame(live.tick(now).await), available);
+            checker.revoke_read(&fixture.viewer, &stream("replay_private"));
+            let (_, denied) = view_replay_summary(&fixture, &run, Some(version)).await;
+            assert_eq!(replay_summary_frame(live.tick(now + 1_000_000).await), denied);
+            assert_eq!(denied["not_modified"], false);
+            assert_eq!(
+                denied["evidence"][1]["replay_access"],
+                json!({"status": "denied", "denied_streams": [{"slot": 1, "reason": "read_denied"}]}),
+            );
+            assert_eq!(denied["evidence"][3]["replay_access"], denied["evidence"][1]["replay_access"]);
+            assert!(denied["evidence"][3]["link"].get("filter").is_none());
+            assert!(denied["evidence"][0]["citations"][0].get("explained_by").is_none());
+            assert!(!denied.to_string().contains("replay_private"));
+
+            let (_, raw) = fixture.detail(&run).await;
+            let raw = raw["result"].to_string();
+            for hidden in ["replay_private", "replay_unknown", "replay_access", "replay_targets",
+                           "replay_source_incomplete", "explained_by", "Title e", "Observed e6", "prod"] {
+                assert!(!raw.contains(hidden), "{hidden}");
+            }
+
+            alert_incidents::mark_security_case(&fixture.org, &fixture.incident)
+                .await
+                .unwrap();
+            security::tests::grant(&fixture.viewer, &[]);
+            let (status, restricted) = view_replay_summary(&fixture, &run, None).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            assert!(restricted.get("evidence").is_none());
+            security::tests::grant(&fixture.viewer, &["GET"]);
+            let (status, fenced) = view_replay_summary(&fixture, &run, None).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(fenced["evidence"], json!([]));
+            assert_eq!(fenced["unverified"], json!([]));
+        })
+        .await;
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn gaps_b5_evidence_replay_v2_off() {
+        use axum::http::StatusCode;
+        use o2_enterprise::enterprise::common::config::with_incidents_v2;
+        use openobserve_core::authz::fake_checker;
+
+        let Some(fixture) = RcaNumberFixture::new().await else {
+            return;
+        };
+        let run = with_incidents_v2(true, store_replay_record(&fixture)).await;
+        let checker = fake_checker();
+        let before = checker.calls(&fixture.viewer);
+        let (status, summary) =
+            with_incidents_v2(false, view_replay_summary(&fixture, &run, None)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            summary["evidence"][1]["link"]["sql"]
+                .as_str()
+                .unwrap()
+                .contains("replay_private")
+        );
+        assert!(summary["evidence"][1].get("replay_access").is_none());
+        let citation = &summary["evidence"][0]["citations"][0];
+        assert!(citation.get("title").is_none());
+        assert!(citation.get("explained_by").is_none());
+        assert!(summary["unverified"][0].get("description").is_none());
+        assert!(summary["unverified"][0].get("title").is_none());
+        assert_eq!(checker.calls(&fixture.viewer), before);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
     async fn test_ai_on_but_unlicensed_is_a_403_naming_the_feature() {
         let (status, body) = status_and_body(ai_license_denial(true, false).unwrap()).await;
         assert_eq!(status, axum::http::StatusCode::FORBIDDEN);
@@ -5519,6 +6849,8 @@ mod tests {
             observed: None,
             change_rows: None,
             coverage: None,
+            replay_source_incomplete: Some(false),
+            capture: None,
             result_summary,
         }];
         let submit = parse_submit(&json!({
@@ -5633,6 +6965,7 @@ mod tests {
                 Query(RcaThreadQuery {
                     known_version: known.map(str::to_string),
                 }),
+                axum::http::HeaderMap::new(),
             )
         };
 
@@ -5827,6 +7160,7 @@ mod tests {
                 Query(RcaThreadQuery {
                     known_version: known.map(str::to_string),
                 }),
+                axum::http::HeaderMap::new(),
             )
         };
 
@@ -6614,6 +7948,7 @@ mod tests {
             Headers(UserEmail {
                 user_id: user.to_string(),
             }),
+            axum::http::HeaderMap::new(),
         )
     }
 
@@ -6781,8 +8116,16 @@ mod tests {
         };
         let (_, thread) =
             status_and_body(get_incident_rca_thread(path(), analyst(), no_version()).await).await;
-        let (_, summary) =
-            status_and_body(get_incident_rca_summary(path(), analyst(), no_version()).await).await;
+        let (_, summary) = status_and_body(
+            get_incident_rca_summary(
+                path(),
+                analyst(),
+                no_version(),
+                axum::http::HeaderMap::new(),
+            )
+            .await,
+        )
+        .await;
         let (_, steering) = steering_as(&org, "inc_1", "run_done", STEER_ROOT).await;
         assert_eq!(events["thread"], thread);
         assert_eq!(events["summary"], summary);
@@ -7748,7 +9091,7 @@ mod tests {
             )
             .await,
             list_incident_rca_runs(case(), stranger(), runs(), axum::http::HeaderMap::new()).await,
-            cancel_incident_rca(case(), stranger()).await,
+            cancel_incident_rca(case(), stranger(), RawQuery(None)).await,
             get_incident_rca_run(
                 Path((org.clone(), sid(&org, "case"), "run".to_string())),
                 stranger(),
@@ -8629,6 +9972,7 @@ mod tests {
                     Query(RcaThreadQuery {
                         known_version: None,
                     }),
+                    axum::http::HeaderMap::new(),
                 )
                 .await,
             )

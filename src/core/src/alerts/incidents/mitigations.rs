@@ -512,6 +512,8 @@ async fn record_with(
         return Ok(replay);
     }
     let watch = prepare(&measured).await?;
+    #[cfg(feature = "enterprise")]
+    let watch = signals::pre_fix::capture(db, &measured, watch).await;
 
     infra::race_point!("mitigations.before_budget_lock");
     let txn = budget_transaction(db, &prior.org_id).await?;
@@ -573,6 +575,8 @@ async fn record_with(
         watch_refused: None,
     };
     let rows = watch.into_checks(&mut result);
+    #[cfg(feature = "enterprise")]
+    let rows = signals::pre_fix::crop(&measured, rows, now);
     let due = create_checks(&txn, &row, rows, cap, &mut result, now).await?;
     write_attempt(
         &txn,

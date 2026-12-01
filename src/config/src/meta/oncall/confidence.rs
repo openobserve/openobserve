@@ -25,8 +25,9 @@ pub use super::rca_run::grading::GradeTrust;
 use super::{
     agent::Confidence,
     rca_run::{
-        BlindSpot, BlindSpotAxis, EvidenceItem, EvidenceLedger, EvidenceTarget, HypothesisStatus,
-        OutcomeReason, Polarity, RcaOutcome, Strength, SubmittedVerdict, TimeWindow,
+        BlindSpot, BlindSpotAxis, EvidenceCapture, EvidenceItem, EvidenceLedger, EvidenceTarget,
+        HypothesisStatus, OutcomeReason, Polarity, RcaOutcome, Strength, SubmittedVerdict,
+        TimeWindow,
         grading::{cited_change, effective_strength, independent_classes, rules_out},
         subject,
     },
@@ -285,6 +286,12 @@ pub struct ToolCallRecord {
     pub result_summary: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage: Option<super::rca_run::CallCoverage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(ignore)]
+    pub replay_source_incomplete: Option<bool>,
+    #[serde(skip)]
+    #[schema(ignore)]
+    pub capture: Option<EvidenceCapture>,
 }
 
 impl ToolCallRecord {
@@ -342,6 +349,13 @@ pub struct UnverifiedCitation {
     #[serde(default)]
     pub query: String,
     pub reason: UnverifiedReason,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schema(ignore)]
+    pub replay_targets: Vec<RecordedReplayTarget>,
 }
 
 impl UnverifiedCitation {
@@ -353,6 +367,41 @@ impl UnverifiedCitation {
             call_ref: item.call_ref.clone(),
             query: item.query.clone(),
             reason,
+            description: None,
+            title: None,
+            replay_targets: Vec::new(),
+        }
+    }
+
+    pub fn redact(&mut self) {
+        self.query.clear();
+        self.strip_gaps_b5_metadata();
+    }
+
+    pub(super) fn strip_gaps_b5_metadata(&mut self) {
+        self.description = None;
+        self.title = None;
+        self.replay_targets.clear();
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordedReplayTarget {
+    pub tool: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_type: Option<String>,
+    pub target: EvidenceTarget,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay_source_incomplete: Option<bool>,
+}
+
+impl From<&ToolCallRecord> for RecordedReplayTarget {
+    fn from(record: &ToolCallRecord) -> Self {
+        Self {
+            tool: record.tool.clone(),
+            stream_type: record.stream_type.clone(),
+            target: record.target.clone(),
+            replay_source_incomplete: record.replay_source_incomplete,
         }
     }
 }
@@ -396,6 +445,28 @@ impl<'a> CallLog<'a> {
             .find(|r| r.success)
             .copied()
             .ok_or(UnverifiedReason::Failed)
+    }
+
+    pub(super) fn replay_targets(
+        &self,
+        item: &EvidenceItem,
+        reason: UnverifiedReason,
+    ) -> Vec<RecordedReplayTarget> {
+        if reason == UnverifiedReason::NotRun {
+            return Vec::new();
+        }
+        if let Some(cited) = item.call_ref.as_deref() {
+            return self
+                .refs
+                .get(cited)
+                .into_iter()
+                .flatten()
+                .map(|record| RecordedReplayTarget::from(*record))
+                .collect();
+        }
+        matching_calls(&item.tool, &item.query, self.log)
+            .map(RecordedReplayTarget::from)
+            .collect()
     }
 }
 
@@ -930,14 +1001,9 @@ pub fn match_citation<'a>(
     query: &str,
     log: &'a [ToolCallRecord],
 ) -> Result<&'a ToolCallRecord, UnverifiedReason> {
-    let tool = tool.strip_prefix("o2_").unwrap_or(tool);
-    let cited = MatchKey::of(query);
     let mut matched = false;
     let mut best: Option<&ToolCallRecord> = None;
-    for record in log.iter().filter(|r| {
-        (r.tool == tool || toolset_tool(&r.tool).map(|(_, bare)| bare) == Some(tool))
-            && (MatchKey::of(&r.key_arg) == cited || code_citation_matches(r, &cited))
-    }) {
+    for record in matching_calls(tool, query, log) {
         matched = true;
         if !record.success {
             continue;
@@ -954,6 +1020,19 @@ pub fn match_citation<'a>(
         None if matched => Err(UnverifiedReason::Failed),
         None => Err(UnverifiedReason::NotRun),
     }
+}
+
+fn matching_calls<'a>(
+    tool: &str,
+    query: &str,
+    log: &'a [ToolCallRecord],
+) -> impl Iterator<Item = &'a ToolCallRecord> {
+    let tool = tool.strip_prefix("o2_").unwrap_or(tool);
+    let cited = MatchKey::of(query);
+    log.iter().filter(move |record| {
+        (record.tool == tool || toolset_tool(&record.tool).map(|(_, bare)| bare) == Some(tool))
+            && (MatchKey::of(&record.key_arg) == cited || code_citation_matches(record, &cited))
+    })
 }
 
 /// Whether a citation names what a code toolset call read, with arguments that differ only in
@@ -1523,6 +1602,8 @@ mod tests {
                     observation: String::new(),
                     first_cited_seq: 1,
                     claim_scope: None,
+                    title: None,
+                    explained_by: None,
                 })
                 .map(|r| (r.call_id.as_str(), r.started_at_us))
         };
@@ -2604,6 +2685,9 @@ mod tests {
                     call_ref: None,
                     query: "q".into(),
                     reason: UnverifiedReason::NotRun,
+                    description: None,
+                    title: None,
+                    replay_targets: Vec::new(),
                 })
                 .collect(),
             subject_id: Some("h1".into()),
