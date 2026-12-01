@@ -1324,6 +1324,7 @@
     "loadingFields": "Ładowanie pól…",
     "noFields": "Brak pasujących pól",
     "noValues": "Brak podpowiedzi. Wpisz wartość i naciśnij Enter",
+    "noCappedValues": "Brak wartości w ciągu ostatnich {hours} godz. wybranego zakresu. Wpisz wartość i naciśnij Enter",
     "noOperators": "Brak pasujących warunków",
     "removeFilter": "Usuń filtr",
     "clearAll": "Wyczyść wszystkie filtry",

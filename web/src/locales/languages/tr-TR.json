@@ -1324,6 +1324,7 @@
     "loadingFields": "Alanlar yükleniyor…",
     "noFields": "Eşleşen alan yok",
     "noValues": "Öneri yok. Bir değer yazın ve Enter'a basın",
+    "noCappedValues": "Seçilen aralığın son {hours} sa. içinde değer yok. Bir değer yazıp Enter'a basın",
     "noOperators": "Eşleşen koşul yok",
     "removeFilter": "Filtreyi kaldır",
     "clearAll": "Tüm filtreleri temizle",

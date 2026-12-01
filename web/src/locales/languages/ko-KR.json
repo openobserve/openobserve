@@ -1324,6 +1324,7 @@
     "loadingFields": "필드 로딩 중…",
     "noFields": "일치하는 필드 없음",
     "noValues": "제안 항목이 없습니다. 값을 입력하고 Enter를 누르세요",
+    "noCappedValues": "선택한 범위의 최근 {hours}시간 동안 값이 없습니다. 값을 입력하고 Enter를 누르세요",
     "noOperators": "일치하는 조건 없음",
     "removeFilter": "필터 제거",
     "clearAll": "모든 필터 지우기",

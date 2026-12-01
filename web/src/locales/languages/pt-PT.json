@@ -1324,6 +1324,7 @@
     "loadingFields": "A carregar campos…",
     "noFields": "Nenhum campo correspondente",
     "noValues": "Sem sugestões. Introduza um valor e prima Enter",
+    "noCappedValues": "Sem valores nas últimas {hours} h do intervalo selecionado. Introduza um valor e prima Enter",
     "noOperators": "Nenhuma condição correspondente",
     "removeFilter": "Remover filtro",
     "clearAll": "Limpar todos os filtros",

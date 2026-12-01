@@ -1324,6 +1324,7 @@
     "loadingFields": "フィールドを読み込み中…",
     "noFields": "一致するフィールドがありません",
     "noValues": "候補がありません。値を入力して Enter キーを押してください",
+    "noCappedValues": "選択した範囲の直近 {hours} 時間には値がありません。値を入力して Enter キーを押してください",
     "noOperators": "一致する条件がありません",
     "removeFilter": "フィルターを削除",
     "clearAll": "すべてのフィルターをクリア",

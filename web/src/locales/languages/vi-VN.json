@@ -1324,6 +1324,7 @@
     "loadingFields": "Đang tải các trường…",
     "noFields": "Không có trường phù hợp",
     "noValues": "Không có gợi ý. Nhập một giá trị và nhấn Enter",
+    "noCappedValues": "Không có giá trị nào trong {hours} giờ cuối của phạm vi đã chọn. Nhập một giá trị và nhấn Enter",
     "noOperators": "Không có điều kiện phù hợp",
     "removeFilter": "Xóa bộ lọc",
     "clearAll": "Xóa tất cả bộ lọc",

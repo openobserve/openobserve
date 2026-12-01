@@ -1324,6 +1324,7 @@
     "loadingFields": "Cargando campos…",
     "noFields": "No hay campos coincidentes",
     "noValues": "No hay sugerencias. Escribe un valor y pulsa Intro",
+    "noCappedValues": "No hay valores en las últimas {hours} h del rango seleccionado. Escribe un valor y pulsa Intro",
     "noOperators": "No hay condiciones coincidentes",
     "removeFilter": "Quitar filtro",
     "clearAll": "Borrar todos los filtros",

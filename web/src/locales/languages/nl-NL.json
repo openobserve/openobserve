@@ -1324,6 +1324,7 @@
     "loadingFields": "Velden laden…",
     "noFields": "Geen overeenkomende velden",
     "noValues": "Geen suggesties. Typ een waarde en druk op Enter",
+    "noCappedValues": "Geen waarden in de laatste {hours} u van het geselecteerde bereik. Typ een waarde en druk op Enter",
     "noOperators": "Geen overeenkomende voorwaarden",
     "removeFilter": "Filter verwijderen",
     "clearAll": "Alle filters wissen",
