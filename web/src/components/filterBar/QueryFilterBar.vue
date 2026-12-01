@@ -93,6 +93,7 @@ const editor = useFilterBarEditor({
   t,
   commit: commitTree,
   submit: () => emit("submit"),
+  enterCommit: () => emit("enter-commit"),
 });
 
 const {
@@ -111,6 +112,7 @@ const {
   autoHighlight,
   searchPlaceholder,
   valuesLoading,
+  valuesCappedToHours,
   targetGroup,
   nextConnector,
   atConditionLimit,
@@ -202,7 +204,10 @@ const emptyText = computed(() => {
   }
   if (step.value === "value") {
     if (valueHint.value) return valueHint.value;
-    return valuesLoading.value ? undefined : t("filterBar.noValues");
+    if (valuesLoading.value) return undefined;
+    return valuesCappedToHours.value !== null
+      ? t("filterBar.noCappedValues", { hours: valuesCappedToHours.value })
+      : t("filterBar.noValues");
   }
   return t("filterBar.noOperators");
 });
@@ -477,7 +482,11 @@ const draftOperator = computed(() => {
                   ref="draftRef"
                   :field="raw(newDraft.field)"
                   :operator="draftOperator"
-                  :value="newDraft.values.length ? raw(newDraft.values.join(', ')) : undefined"
+                  :value="
+                    newDraft.values.length
+                      ? raw(newDraft.values.map((v) => v || t('filterBar.emptyValue')).join(', '))
+                      : undefined
+                  "
                   :active-part="step"
                   :editable="false"
                   :data-test="`${dataTest}-draft`"
@@ -534,7 +543,11 @@ const draftOperator = computed(() => {
             ref="draftRef"
             :field="raw(newDraft.field)"
             :operator="draftOperator"
-            :value="newDraft.values.length ? raw(newDraft.values.join(', ')) : undefined"
+            :value="
+              newDraft.values.length
+                ? raw(newDraft.values.map((v) => v || t('filterBar.emptyValue')).join(', '))
+                : undefined
+            "
             :active-part="step"
             :editable="false"
             :data-test="`${dataTest}-draft`"

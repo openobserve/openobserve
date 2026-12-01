@@ -48,6 +48,9 @@ use {
                 TurnPolicy, get_agent_client, is_agent_unreachable, is_session_owner_unavailable,
                 upstream_error_code, upstream_error_status, upstream_retry_after,
             },
+            toolsets::push::{
+                load_agent_tools, load_turn_memory, report_unavailable, unregistered,
+            },
         },
         common::{
             auditor::{AuditMessage, DelegatedAudit, Protocol, ResponseMeta},
@@ -668,6 +671,17 @@ impl TurnAudit {
     }
 }
 
+/// Whose personal memory goes with the turn: a registered user's, never an RCA turn's.
+#[cfg(feature = "enterprise")]
+async fn memory_owner(user_email: &str, agent_type: &str) -> Option<String> {
+    if agent_type == RCA_AGENT_TYPE {
+        return None;
+    }
+    openobserve_core::ai_chat::admission::resolve_owner(user_email)
+        .await
+        .ok()
+}
+
 /// One `chat_stream` turn, ready to go to o2-ai with or without persistence.
 #[cfg(feature = "enterprise")]
 struct StreamTurn {
@@ -679,7 +693,9 @@ struct StreamTurn {
     /// The stored turn this one regenerates or edits, unvalidated.
     replaces_turn_id: Option<String>,
     agent_type: &'static str,
+    /// Without toolsets and memory: they load once the turn can be stopped.
     query: QueryRequest,
+    tools: TurnTools,
     auth: String,
     /// The browser login that sent the turn, so signing it out stops the turn.
     auth_session_id: Option<String>,
@@ -693,6 +709,52 @@ struct StreamTurn {
     client: Arc<o2_enterprise::enterprise::ai::client::AiAgentClient>,
     span: Option<opentelemetry::Context>,
     audit: TurnAudit,
+}
+
+/// What a turn's toolsets and memory are loaded for; an OAuth toolset can wait on its token.
+#[cfg(feature = "enterprise")]
+struct TurnTools {
+    mode: Option<ChatMode>,
+    memory_owner: Option<String>,
+    delegated: bool,
+    persisted: bool,
+}
+
+#[cfg(feature = "enterprise")]
+impl TurnTools {
+    async fn load_into(self, org_id: &str, query: &mut QueryRequest) {
+        let mut tools = load_agent_tools(org_id).await;
+        tools.mcps = turn_tools(self.mode, tools.mcps);
+        tools.unavailable = turn_tools(self.mode, tools.unavailable);
+        let memory = load_turn_memory(
+            org_id,
+            self.memory_owner.as_deref(),
+            self.delegated,
+            self.persisted,
+            &mut tools.mcps,
+        )
+        .await;
+        query.mcps = (!tools.mcps.is_empty()).then_some(tools.mcps);
+        query.unavailable_toolsets = (!tools.unavailable.is_empty()).then_some(tools.unavailable);
+        query.skills = (!tools.skills.is_empty()).then_some(tools.skills);
+        query.org_memory = memory.org;
+        query.user_memory = memory.user;
+    }
+
+    /// A Stop during the token wait leaves the turn without toolsets; it then ends as cancelled
+    /// before reaching o2-ai.
+    async fn load_stoppable(
+        self,
+        org_id: &str,
+        query: &mut QueryRequest,
+        mut stop: o2_enterprise::enterprise::ai::chat::registry::CancelSignal,
+    ) {
+        tokio::select! {
+            biased;
+            _ = stop.cancelled() => {}
+            () = self.load_into(org_id, query) => {}
+        }
+    }
 }
 
 /// Meters one turn's SSE stream and gives its `error` and `complete` frames the envelope keys.
@@ -1393,7 +1455,7 @@ fn confirm_refusal(status: u16, body: &str) -> Response {
     if status == 409 && reason == Some(SESSION_OWNER_UNAVAILABLE) {
         return AiErrorEnvelope::new(
             AiErrorCode::SessionOwnerUnavailable,
-            "The assistant replica holding this chat is unavailable; please send it again",
+            "The Autobot replica holding this chat is unavailable; please send it again",
         )
         .with("reason", SESSION_OWNER_UNAVAILABLE)
         .into_response();
@@ -1413,7 +1475,7 @@ fn confirm_refusal(status: u16, body: &str) -> Response {
         ),
         400 | 422 => (
             AiErrorCode::InvalidRequest,
-            "The assistant refused the confirmation body",
+            "Autobot refused the confirmation body",
         ),
         403 => (
             AiErrorCode::PermissionDenied,
@@ -1422,7 +1484,7 @@ fn confirm_refusal(status: u16, body: &str) -> Response {
         _ => {
             return AiErrorEnvelope::new(
                 AiErrorCode::ApprovalDeliveryFailed,
-                "The confirmation did not reach the assistant; please send it again",
+                "The confirmation did not reach Autobot; please send it again",
             )
             .into_response();
         }
@@ -1615,19 +1677,19 @@ fn upstream_failure(
         // The persisted path's split: only no answer at all or a gateway failure is retried.
         (None, _) if unreachable => AiErrorEnvelope::new(
             AiErrorCode::AgentUnavailable,
-            "The AI assistant is unavailable right now; please retry",
+            "Autobot is unavailable right now; please retry",
         ),
         (Some(StatusCode::BAD_GATEWAY), _)
         | (Some(StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT), _) => {
             AiErrorEnvelope::new(
                 AiErrorCode::AgentUnavailable,
-                "The AI assistant is unavailable right now; please retry",
+                "Autobot is unavailable right now; please retry",
             )
             .retry_after(retry_after)
         }
         _ => AiErrorEnvelope::new(
             AiErrorCode::Internal,
-            "The AI assistant could not answer this request",
+            "Autobot could not answer this request",
         )
         .action(Some(AiErrorAction::None)),
     };
@@ -1665,7 +1727,7 @@ fn agent_not_configured_error() -> Response {
 fn model_not_allowed_error() -> Response {
     AiErrorEnvelope::new(
         AiErrorCode::InvalidRequest,
-        "This model is not allowed for AI chat",
+        "This model is not allowed for Autobot",
     )
     .into_response()
 }
@@ -1683,7 +1745,7 @@ fn stream_interrupted_error() -> AiErrorEnvelope {
 fn approval_delivery_failed_error() -> Response {
     AiErrorEnvelope::new(
         AiErrorCode::ApprovalDeliveryFailed,
-        "The confirmation did not reach the assistant; please send it again",
+        "The confirmation did not reach Autobot; please send it again",
     )
     .into_response()
 }
@@ -2106,7 +2168,7 @@ fn confirm_timed_out() -> Response {
     log::warn!("Confirmation relay timed out");
     AiErrorEnvelope::new(
         AiErrorCode::ApprovalDeliveryFailed,
-        "The assistant did not answer the confirmation in time; it may still apply",
+        "Autobot did not answer the confirmation in time; it may still apply",
     )
     .status(StatusCode::GATEWAY_TIMEOUT)
     .into_response()
@@ -2597,7 +2659,7 @@ pub(super) fn sse_response(body: Body) -> Response {
         (status = StatusCode::PRECONDITION_FAILED, description = "Paid overage consent required", body = Object),
         (status = StatusCode::PAYMENT_REQUIRED, description = "Subscription or additional credits required", body = Object),
         (status = StatusCode::SERVICE_UNAVAILABLE, description = "Usage authorization unavailable", body = Object),
-        (status = StatusCode::CONFLICT, description = "O2 AI session owner unavailable", body = Object),
+        (status = StatusCode::CONFLICT, description = "Autobot session owner unavailable", body = Object),
         (status = StatusCode::TOO_MANY_REQUESTS, description = "Upstream AI rate limit exceeded", body = Object),
         (status = StatusCode::BAD_GATEWAY, description = "Upstream AI service unavailable", body = Object),
     ),
@@ -2676,7 +2738,7 @@ pub async fn chat(Path(org_id): Path<String>, in_req: axum::extract::Request) ->
         drop(auth_data);
         drop(trace_id);
         drop(prompt_body);
-        error::not_enabled("AI chat is only available in enterprise version")
+        error::not_enabled("Autobot is only available in the enterprise version")
     }
 }
 
@@ -2747,7 +2809,7 @@ impl TraceInfo {
         (status = StatusCode::PRECONDITION_FAILED, description = "Paid overage consent required", body = Object),
         (status = StatusCode::PAYMENT_REQUIRED, description = "Subscription or additional credits required", body = Object),
         (status = StatusCode::SERVICE_UNAVAILABLE, description = "Usage authorization unavailable", body = Object),
-        (status = StatusCode::CONFLICT, description = "O2 AI session owner unavailable", body = Object),
+        (status = StatusCode::CONFLICT, description = "Autobot session owner unavailable", body = Object),
         (status = StatusCode::TOO_MANY_REQUESTS, description = "Upstream AI rate limit exceeded", body = Object),
         (status = StatusCode::BAD_GATEWAY, description = "Upstream AI service unavailable", body = Object),
     ),
@@ -2970,8 +3032,8 @@ pub async fn feedback(Path(org_id): Path<String>, in_req: axum::extract::Request
         (status = StatusCode::BAD_REQUEST, description = "Invalid session ID, malformed body, or AI agent not configured", body = Object),
         (status = StatusCode::NOT_FOUND, description = "No such card, or it expired (`reason`: `approval_not_found` / `approval_expired`)", body = Object),
         (status = StatusCode::CONFLICT, description = "Already decided (`reason` `approval_resolved` with `resolved_by`, `at`) or not the pending card (`approval_mismatch`)", body = Object),
-        (status = StatusCode::INTERNAL_SERVER_ERROR, description = "The decision did not reach the assistant", body = Object),
-        (status = StatusCode::GATEWAY_TIMEOUT, description = "The assistant did not answer in time; the decision may still apply", body = Object),
+        (status = StatusCode::INTERNAL_SERVER_ERROR, description = "The decision did not reach Autobot", body = Object),
+        (status = StatusCode::GATEWAY_TIMEOUT, description = "Autobot did not answer in time; the decision may still apply", body = Object),
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})),
         ("x-o2-mcp" = json!({"enabled": false}))
@@ -3101,7 +3163,7 @@ pub async fn confirm_action(
         drop(session_id);
         drop(parts);
         drop(body_bytes);
-        error::not_enabled("AI chat is only available in enterprise version")
+        error::not_enabled("Autobot is only available in the enterprise version")
     }
 }
 
@@ -3186,7 +3248,7 @@ pub async fn cancel(
     #[cfg(not(feature = "enterprise"))]
     {
         drop((org_id, session_id, parts, body));
-        error::not_enabled("AI chat is only available in enterprise version")
+        error::not_enabled("Autobot is only available in the enterprise version")
     }
 }
 
@@ -3318,9 +3380,20 @@ async fn chat_turn(
                 .collect()
         });
 
-        let (tool_mcps, tool_skills) =
-            o2_enterprise::enterprise::ai::toolsets::push::load_agent_tools(org_id_str).await;
-        let tool_mcps = turn_tools(prompt_body.mode, tool_mcps);
+        let mut tools = load_agent_tools(org_id_str).await;
+        tools.mcps = turn_tools(prompt_body.mode, tools.mcps);
+        tools.unavailable = turn_tools(prompt_body.mode, tools.unavailable);
+        let given_toolsets = tools.mcps.iter().map(|m| m.name.clone()).collect();
+        // This endpoint never persists a turn, so its memory is read-only.
+        let owner = memory_owner(user_id, agent_type).await;
+        let memory = load_turn_memory(
+            org_id_str,
+            owner.as_deref(),
+            delegated,
+            false,
+            &mut tools.mcps,
+        )
+        .await;
         let session = parts
             .headers
             .get(X_O2_ASSISTANT_SESSION_ID.as_str())
@@ -3337,16 +3410,9 @@ async fn chat_turn(
                     Some(history)
                 },
                 images,
-                mcps: if tool_mcps.is_empty() {
-                    None
-                } else {
-                    Some(tool_mcps)
-                },
-                skills: if tool_skills.is_empty() {
-                    None
-                } else {
-                    Some(tool_skills)
-                },
+                mcps: (!tools.mcps.is_empty()).then_some(tools.mcps),
+                unavailable_toolsets: (!tools.unavailable.is_empty()).then_some(tools.unavailable),
+                skills: (!tools.skills.is_empty()).then_some(tools.skills),
                 // Set by persistence admission below; absent, o2-ai streams as before.
                 turn_id: None,
                 known_seq: None,
@@ -3356,6 +3422,8 @@ async fn chat_turn(
                 ephemeral: prompt_body.ephemeral,
                 attachments: forwarded_attachments(prompt_body.attachments),
                 confirm_timeout_secs: confirm_timeout(prompt_body.confirm_timeout_secs),
+                org_memory: memory.org,
+                user_memory: memory.user,
                 ..QueryRequest::new(last_user_message, context)
             },
             &policy,
@@ -3412,6 +3480,9 @@ async fn chat_turn(
             .await
         {
             Ok(response) => {
+                let unavailable =
+                    unregistered(response.toolsets_unavailable.as_ref(), &given_toolsets);
+                report_unavailable(org_id_str, unavailable);
                 #[cfg(feature = "cloud")]
                 if let Err(error) = openobserve_core::trial_quota::authorize_ai_usage(
                     org_id_str,
@@ -3618,7 +3689,7 @@ async fn stream_turn(
             audit
                 .report(
                     StatusCode::SERVICE_UNAVAILABLE,
-                    Some("O2 Assistant is known to be unreachable"),
+                    Some("Autobot is known to be unreachable"),
                 )
                 .await;
             return refusal;
@@ -3726,9 +3797,14 @@ async fn stream_turn(
                 .collect()
         });
 
-        let (tool_mcps, tool_skills) =
-            o2_enterprise::enterprise::ai::toolsets::push::load_agent_tools(&org_id_str).await;
-        let tool_mcps = turn_tools(prompt_body.mode, tool_mcps);
+        // Memory is writable only on a turn that is stored, as `persists_turn` decides below.
+        let persisted = o2_enterprise::enterprise::ai::chat::is_enabled() && !prompt_body.ephemeral;
+        let tools = TurnTools {
+            mode: prompt_body.mode,
+            memory_owner: memory_owner(&user_id, agent_type).await,
+            delegated,
+            persisted,
+        };
         let session = forward_headers
             .get(X_O2_ASSISTANT_SESSION_ID.as_str())
             .map(String::as_str);
@@ -3742,16 +3818,6 @@ async fn stream_turn(
                     Some(history)
                 },
                 images,
-                mcps: if tool_mcps.is_empty() {
-                    None
-                } else {
-                    Some(tool_mcps)
-                },
-                skills: if tool_skills.is_empty() {
-                    None
-                } else {
-                    Some(tool_skills)
-                },
                 // Set by persistence admission below; absent, o2-ai streams as before.
                 turn_id: None,
                 known_seq: None,
@@ -3774,6 +3840,7 @@ async fn stream_turn(
             replaces_turn_id,
             agent_type,
             query: query_req,
+            tools,
             auth: auth_str,
             auth_session_id: super::chats::login_key(&parts.headers),
             client_id: turn_client_id(&parts.headers),
@@ -3808,7 +3875,7 @@ async fn stream_turn(
         drop(prompt_body);
         drop(body_bytes);
         drop(persist_turn_id);
-        error::not_enabled("AI chat is only available in enterprise version")
+        error::not_enabled("Autobot is only available in the enterprise version")
     }
 }
 
@@ -3823,6 +3890,7 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
         replaces_turn_id,
         agent_type,
         query: mut query_req,
+        tools,
         auth,
         auth_session_id,
         client_id,
@@ -3912,6 +3980,9 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
         lease,
         registration,
     } = admitted;
+    tools
+        .load_stoppable(&org_id, &mut query_req, registration.signal())
+        .await;
     audit.report(StatusCode::OK, None).await;
     let session_id = row.session_id.clone();
     if row.last_committed_seq == infra::table::ai_chat_sessions::NO_SEQ
@@ -3955,19 +4026,27 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
     let store = std::sync::Arc::new(openobserve_core::ai_chat::StreamChatStore::new(
         settings.retention_days,
     ));
+    let identity = TurnIdentity {
+        org_id,
+        session_id,
+        user_id: owner,
+        agent_type,
+        turn_id,
+        trace_id,
+        epoch: row.session_epoch,
+        last_committed_seq: row.last_committed_seq,
+        opencode_session_id: row.opencode_session_id,
+    };
+    let toolsets = query_req.mcps.iter().flatten().map(|m| m.name.clone());
+    let on_commit = openobserve_core::ai_chat::toolset_calls::with_toolset_calls(
+        &identity,
+        &user_id,
+        toolsets.collect(),
+        None,
+    );
     let rx = spawn_turn(
         TurnSpec {
-            identity: TurnIdentity {
-                org_id,
-                session_id,
-                user_id: owner,
-                agent_type,
-                turn_id,
-                trace_id,
-                epoch: row.session_epoch,
-                last_committed_seq: row.last_committed_seq,
-                opencode_session_id: row.opencode_session_id,
-            },
+            identity,
             request: query_req,
             auth_header: auth,
             forward_headers,
@@ -3977,7 +4056,7 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
             registration,
             // The span outlives this response, so the task ends it.
             on_end: Some(turn_end(span, turn_mark)),
-            on_commit: None,
+            on_commit: Some(on_commit),
         },
         settings,
     );
@@ -4005,7 +4084,7 @@ fn admit_with_health(health: super::capabilities::HealthStatus) -> Result<(), Re
     if health == super::capabilities::HealthStatus::Unreachable {
         return Err(AiErrorEnvelope::new(
             AiErrorCode::AgentUnavailable,
-            "The AI assistant is unavailable right now; please retry",
+            "Autobot is unavailable right now; please retry",
         )
         .into_response());
     }
@@ -4048,7 +4127,8 @@ async fn direct_turn(turn: StreamTurn) -> Response {
         trace_id,
         turn_id,
         agent_type,
-        query,
+        mut query,
+        tools,
         auth,
         auth_session_id,
         forward_headers,
@@ -4113,6 +4193,13 @@ async fn direct_turn(turn: StreamTurn) -> Response {
     } else {
         None
     };
+    match &ephemeral_registration {
+        Some(registration) => {
+            let stop = registration.signal();
+            tools.load_stoppable(&org_id, &mut query, stop).await;
+        }
+        None => tools.load_into(&org_id, &mut query).await,
+    }
     // The upstream accepts before headers or usage go out, so startup errors keep statuses.
     let response = match client
         .query_stream_with_headers(agent_type, query, &auth, forward_headers.as_ref())
@@ -4465,6 +4552,12 @@ fn data_frame(line: &[u8]) -> Option<serde_json::Map<String, Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn an_rca_turn_carries_no_personal_memory() {
+        assert_eq!(memory_owner("u@example.com", RCA_AGENT_TYPE).await, None);
+    }
 
     #[cfg(feature = "cloud")]
     #[tokio::test]

@@ -4,7 +4,6 @@
 const { expect } = require("@playwright/test");
 const testLogger = require("../../playwright-tests/utils/test-logger.js");
 const MonacoEditorHelper = require("../../playwright-tests/utils/MonacoEditorHelper.js");
-const { getAuthHeaders, getOrgIdentifier } = require("../../playwright-tests/utils/cloud-auth.js");
 import { answerPanelDraftRestore } from "./panel-leave-dialog.js";
 import DashboardactionPage from "./dashboard-panel-actions.js";
 
@@ -293,14 +292,9 @@ export default class ChartTypeSelector {
         await streamOption.click();
         return; // Success
       } catch (error) {
-        // With ZO_RESTRICTED_ROUTES_ON_EMPTY_DATA on, the stream list is fetched at boot, so a stream ingested after navigation shows only after a reload.
+        // The stream list is cached for 5 min, so a stream ingested after the app loaded shows only after a reload.
         const missingFromList = (await popover.isVisible()) && (await streamOption.count()) === 0;
-        if (
-          !reloaded &&
-          missingFromList &&
-          (await this.isRestrictedRoutesOnEmptyDataOn()) &&
-          (await this.reloadPanelEditorKeepingSelections())
-        ) {
+        if (!reloaded && missingFromList && (await this.reloadPanelEditorKeepingSelections())) {
           reloaded = true;
           if (await isAlreadySelected()) return;
           attempt--;
@@ -319,21 +313,6 @@ export default class ChartTypeSelector {
         await this.page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {});
       }
     }
-  }
-
-  async isRestrictedRoutesOnEmptyDataOn() {
-    if (this.restrictedRoutesOnEmptyData !== undefined) return this.restrictedRoutesOnEmptyData;
-    const org = new URL(this.page.url()).searchParams.get("org_identifier") || getOrgIdentifier() || "default";
-    const res = await this.page.request
-      .get(`${process.env.ZO_BASE_URL}/api/${org}/config`, { headers: getAuthHeaders() })
-      .catch(() => null);
-    if (!res?.ok()) {
-      testLogger.warn(`selectStream: GET /api/${org}/config answered ${res ? `HTTP ${res.status()}` : "no response"}, treating restricted routes as off`);
-      this.restrictedRoutesOnEmptyData = false;
-    } else {
-      this.restrictedRoutesOnEmptyData = (await res.json().catch(() => ({})))?.restricted_routes_on_empty_data === true;
-    }
-    return this.restrictedRoutesOnEmptyData;
   }
 
   // A reload re-applies only chart type, stream type and panel name; any other setting it would reset makes it throw instead.
@@ -937,6 +916,17 @@ export default class ChartTypeSelector {
       await this.page.locator(`[data-test="dashboard-x-item-${xAlias}"]`).first().waitFor({ state: "attached", timeout: 15000 });
     }
     await this.page.locator(`[data-test="dashboard-y-item-${yAlias}"]`).first().waitFor({ state: "attached", timeout: 15000 });
+  }
+
+  /** The panel query editor's text, with Monaco's non-breaking spaces turned back into spaces. */
+  async getQueryEditorText() {
+    await this.monaco.waitForReady(this.queryEditor);
+    return ((await this.monaco.getContent(this.queryEditor)) ?? "").replace(/ /g, " ").trim();
+  }
+
+  /** Wait until the panel query editor holds exactly `query`. */
+  async expectQueryEditorText(query, timeout = 15000) {
+    await expect.poll(async () => this.getQueryEditorText(), { timeout }).toBe(query);
   }
 
   /**

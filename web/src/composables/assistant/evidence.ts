@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { memoryLine, type MemoryLine } from "@/components/ai_memory/memory";
 import type { ChatMessage, ContentBlock, NavigationAction } from "@/ts/interfaces/chat";
 import {
   epochMs,
@@ -24,6 +25,7 @@ import {
 import type { QueryRef } from "./actions/types";
 import type { ContextChip } from "./context/types";
 import { isFirstPartyTool } from "./navigationRoutes";
+import { isVendorLabel } from "./vendorTools";
 
 /** A typed query from a `query` frame or a tool result's `query`; times are epoch ms. */
 export interface QueryBlockData {
@@ -133,6 +135,8 @@ export interface StepFacts {
   suggestion: string | null;
   result: StepResult | null;
   command: string | null;
+  /** An `update_memory` call's own one-line outcome, which the trail shows as is. */
+  memory?: MemoryLine | null;
 }
 
 /** A fence of the answer as a runnable query. */
@@ -620,6 +624,7 @@ function stepFacts(block: ContentBlock, n: number, org: string): StepFacts {
     suggestion: failed ? bounded(block.suggestion) : null,
     result,
     command: kind === "cli" ? (text(args.command) ?? null) : null,
+    memory: tool === "update_memory" && !failed ? memoryLine(block.resultMessage) : null,
   };
 }
 
@@ -707,6 +712,7 @@ function flatContext(context: Record<string, any> | undefined): Record<string, u
 }
 
 function kindOf(tool: string, args: Record<string, unknown>): StepKind {
+  if (isVendorLabel(tool)) return "tool";
   const name = tool.replace(/^o2_/, "");
   if (/^searchsql$/i.test(name)) return "query";
   if (/promql|prometheus/i.test(name)) return "promql";

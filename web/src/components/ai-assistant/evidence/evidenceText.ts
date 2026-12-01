@@ -20,6 +20,7 @@ import {
   stepDoneLabel,
   stepLabelOf,
   toolWords,
+  isVendorLabel,
   type QueryRef,
   type StepFacts,
 } from "@/composables/assistant/pure";
@@ -111,9 +112,13 @@ export function stepLine(step: StepFacts, t: TranslateFn): I18nText {
   if (step.state === "failed") {
     const head = QUERY_KINDS.has(step.kind)
       ? t("assistant.steps.step.queryFailed")
-      : t("assistant.steps.step.toolFailed", { tool: raw(upperFirst(toolWords(step.tool))) });
+      : t("assistant.steps.step.toolFailed", {
+          tool: raw(isVendorLabel(step.tool) ? step.tool : upperFirst(toolWords(step.tool))),
+        });
     return joined([head, step.error ? raw(step.error) : null]);
   }
+  if (step.memory)
+    return step.memory.kind === "pending" ? t("aiMemory.sentForApproval") : raw(step.memory.text);
   const verb = stepVerb(step, t);
   if (step.state === "interrupted") return joined([verb, t("assistant.steps.stoppedBeforeFinish")]);
   return joined([verb, ...stepFactsText(step, t)]);

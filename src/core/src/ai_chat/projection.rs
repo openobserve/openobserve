@@ -21,7 +21,7 @@ use std::{
 };
 
 use config::{
-    meta::oncall::confidence::strip_call_ref,
+    meta::oncall::confidence::{ToolsetNames, strip_call_ref},
     utils::{
         json::{Map, Value, json},
         redact::redact_internal_details,
@@ -45,7 +45,7 @@ const INJECTED_KEY: &str = "o2_injected";
 const ASKED_WINDOW_KEY: &str = "o2_window";
 const ASKED_ENTRY_KEY: &str = "o2_entry_kind";
 const ABORTED_ERROR: &str = "MessageAbortedError";
-const DEFAULT_TURN_ERROR: &str = "The assistant failed to respond";
+const DEFAULT_TURN_ERROR: &str = "Autobot failed to respond";
 /// The 2.x tool error type of a permission o2-ai denied.
 const PERMISSION_REJECTED: &str = "permission.rejected";
 
@@ -164,10 +164,21 @@ const POLICY_REFUSED: &str = "policy_refused";
 const REFUSED_PREFIX: &str = "Refused by this organization's assistant policy";
 // For the model only; a person reading the refusal gets the text without it.
 const REFUSED_ADVICE: &str = " Tell the user; do not retry.";
+const MEMORY_TOOL: &str = "update_memory";
+/// How a memory refusal the model can fix begins; a later write of the turn supersedes it.
+const MEMORY_RETRY: &str = "Not saved yet: ";
+/// The tool opencode runs in place of a call it could not resolve; its input is {tool, error}.
+const INVALID_TOOL: &str = "invalid";
+const TOOL_LIST: &str = "Available tools:";
+const INVALID_NAME_MAX: usize = 64;
+/// A toolset data marker; a source never holds "]" or a newline.
+const BLOCK_MARKER: &str =
+    r"\[(?:toolset data from [^\]\n]{1,300}, block|end of block) [0-9a-f]{16}\]";
 
 /// Tools no projection shows; the sentinels at the end are RCA and AutoResolve thread structure.
-pub(crate) const HIDDEN_TOOLS: [&str; 28] = [
+pub(crate) const HIDDEN_TOOLS: [&str; 29] = [
     "tool_search",
+    "toolset_read_output",
     "convert_time_to_microseconds",
     "calculate_time_range",
     "format_timestamp_for_display",
@@ -301,6 +312,11 @@ static LEGACY_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^--- (.+?) (?:\(lines \d+-\d+\) )?---\n[\s\S]*?\n--- end ---$")
         .expect("valid legacy block")
 });
+static MARKER_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(r"(?m)^[ \t]*{BLOCK_MARKER}[ \t]*(?:\n|\z)")).expect("valid marker line")
+});
+static MARKER_INLINE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!(r"{BLOCK_MARKER}[ \t]*")).expect("valid marker"));
 
 /// A tool call as the live mapper remembers it until its result arrives.
 #[derive(Clone)]
@@ -312,6 +328,7 @@ struct CallInfo {
 /// The per-turn state of o2-ai's live mapper (`StreamState`) that history uses.
 #[derive(Default)]
 struct StreamState {
+    toolsets: ToolsetNames,
     text_buffer: String,
     scrub_carry: String,
     pending_tool_calls: HashMap<String, CallInfo>,
@@ -336,6 +353,10 @@ struct StreamState {
     block_closed: bool,
     /// The answer's text as o2-ai's `response_text` records it.
     said: String,
+    /// Memory writes announced but not settled; they show nothing until their outcome.
+    memory_calls: HashMap<String, Map<String, Value>>,
+    /// A fixable memory refusal's frames: the next write drops them, anything else shows them.
+    memory_retry: Option<(String, Vec<Value>)>,
 }
 
 impl StreamState {
@@ -495,6 +516,7 @@ impl StreamState {
         if delta.is_empty() {
             return;
         }
+        self.release_memory_retry(frames);
         let buf = std::mem::take(&mut self.text_buffer) + delta;
         let flush = buf.chars().count() >= FLUSH_CHARS
             || buf
@@ -509,6 +531,7 @@ impl StreamState {
     }
 
     fn flush_text_buffer(&mut self, frames: &mut Vec<Value>) {
+        self.release_memory_retry(frames);
         let buf = std::mem::take(&mut self.text_buffer);
         self.emit_scrubbed(&buf, true, frames);
     }
@@ -573,19 +596,41 @@ impl StreamState {
         tool_state: &Map<String, Value>,
         frames: &mut Vec<Value>,
     ) {
-        let tool_input: Map<String, Value> = obj(tool_state.get("input"))
-            .map(|input| {
-                input
-                    .iter()
-                    .filter(|(k, _)| k.as_str() != SESSION_ARG)
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let raw_input = obj(tool_state.get("input")).cloned().unwrap_or_default();
+        if tool_name == MEMORY_TOOL && !call_id.is_empty() {
+            self.drop_memory_retry();
+            self.memory_calls.insert(call_id.to_string(), raw_input);
+            self.note_call(call_id);
+            return;
+        }
+        self.announce_call(call_id, tool_name, &raw_input, frames);
+    }
+
+    fn note_call(&mut self, call_id: &str) {
         if !call_id.is_empty() && !self.turn_call_ids.iter().any(|id| id == call_id) {
             self.turn_call_ids.push(call_id.to_string());
         }
-        let Some(mut event) = format_tool_call_event(tool_name, &tool_input) else {
+    }
+
+    fn announce_call(
+        &mut self,
+        call_id: &str,
+        tool_name: &str,
+        raw_input: &Map<String, Value>,
+        frames: &mut Vec<Value>,
+    ) {
+        self.release_memory_retry(frames);
+        let mut tool_input: Map<String, Value> = raw_input
+            .iter()
+            .filter(|(k, _)| k.as_str() != SESSION_ARG)
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        if tool_name == INVALID_TOOL {
+            tool_input = invalid_tool_input(&tool_input);
+        }
+        self.note_call(call_id);
+        let vendor = self.toolsets.split(tool_name);
+        let Some(mut event) = format_tool_call_event(tool_name, vendor, &tool_input) else {
             // No frame splits the client's text block, so the next part carries the break.
             self.hidden_break = true;
             return;
@@ -635,10 +680,12 @@ impl StreamState {
                 .filter(|v| truthy(v))
                 .cloned()
                 .unwrap_or_else(|| Value::Object(Map::new()));
-            let result = coerce_tool_output(tool_state.get("output"), metadata);
+            let output = tool_state.get("output");
+            let result = coerce_tool_output(output, metadata);
             let asked_at = span_end(tool_state.get("time"), ["end", "start"]);
             let expires_at = delete_expiry(&result, tool_name, asked_at);
-            self.tool_completed(call_id, tool_name, result, expires_at, frames);
+            let text = output.and_then(Value::as_str).unwrap_or_default();
+            self.tool_completed(call_id, tool_name, result, expires_at, text, frames);
         }
     }
 
@@ -652,6 +699,55 @@ impl StreamState {
         .or_else(|| self.last_tools_call_info.clone())
     }
 
+    fn deferred_memory_call(
+        &mut self,
+        tool_name: &str,
+        call_id: &str,
+    ) -> Option<Map<String, Value>> {
+        if tool_name != MEMORY_TOOL || call_id.is_empty() {
+            return None;
+        }
+        self.memory_calls.remove(call_id)
+    }
+
+    /// A memory write's frames once its outcome is known; a refusal the model can fix is held.
+    fn memory_outcome(
+        &mut self,
+        call_id: &str,
+        tool_name: &str,
+        raw_input: &Map<String, Value>,
+        text: &str,
+        finish: impl FnOnce(&mut Self, &mut Vec<Value>),
+        frames: &mut Vec<Value>,
+    ) {
+        let mut lines = Vec::new();
+        self.announce_call(call_id, tool_name, raw_input, &mut lines);
+        finish(self, &mut lines);
+        let text = text.trim_start();
+        if !text
+            .strip_prefix("Error: ")
+            .unwrap_or(text)
+            .starts_with(MEMORY_RETRY)
+        {
+            frames.extend(lines);
+            return;
+        }
+        self.memory_retry = Some((call_id.to_string(), lines));
+        self.hidden_break = true;
+    }
+
+    fn drop_memory_retry(&mut self) {
+        if let Some((call_id, _)) = self.memory_retry.take() {
+            self.step_call_ids.remove(&call_id);
+        }
+    }
+
+    fn release_memory_retry(&mut self, frames: &mut Vec<Value>) {
+        if let Some((_, lines)) = self.memory_retry.take() {
+            frames.extend(lines);
+        }
+    }
+
     fn tool_failed(
         &mut self,
         call_id: &str,
@@ -661,7 +757,33 @@ impl StreamState {
         rejected: bool,
         frames: &mut Vec<Value>,
     ) {
+        if let Some(raw_input) = self.deferred_memory_call(tool_name, call_id) {
+            let text = message.clone();
+            let finish = |s: &mut Self, out: &mut Vec<Value>| {
+                s.tool_failed(call_id, tool_name, message, error_type, rejected, out);
+            };
+            self.memory_outcome(call_id, tool_name, &raw_input, &text, finish, frames);
+            return;
+        }
         let matched = self.take_call(call_id);
+        let message = if tool_name == INVALID_TOOL {
+            matched
+                .as_ref()
+                .filter(|call| call.tool == INVALID_TOOL)
+                .and_then(|call| call.args.get("error"))
+                .and_then(Value::as_str)
+                .unwrap_or("The requested tool is not available")
+                .to_string()
+        } else if tool_name == MEMORY_TOOL {
+            // A stale rev's refusal carries the memory's current content after its first line.
+            let trimmed = message.trim();
+            trimmed
+                .split_once('\n')
+                .map_or(trimmed, |(first, _)| first)
+                .to_string()
+        } else {
+            message
+        };
         // o2-ai denies some permissions on purpose; their failures are not shown.
         if rejected || is_permission_rejection(&message) {
             self.last_tools_call_info = None;
@@ -680,8 +802,22 @@ impl StreamState {
         tool_name: &str,
         result: Map<String, Value>,
         expires_at: Option<i64>,
+        output: &str,
         frames: &mut Vec<Value>,
     ) {
+        if let Some(raw_input) = self.deferred_memory_call(tool_name, call_id) {
+            let finish = |s: &mut Self, out: &mut Vec<Value>| {
+                s.tool_completed(call_id, tool_name, result, expires_at, output, out);
+            };
+            self.memory_outcome(call_id, tool_name, &raw_input, output, finish, frames);
+            return;
+        }
+        // Its output repeats opencode's error, which lists every tool; the call did not run.
+        if tool_name == INVALID_TOOL {
+            let error_type = Value::String("ToolError".into());
+            self.tool_failed(call_id, tool_name, String::new(), error_type, false, frames);
+            return;
+        }
         let matched = self.take_call(call_id);
         if self.queue_deletes(&result, tool_name, call_id, expires_at) {
             self.last_tools_call_info = None;
@@ -782,7 +918,8 @@ impl StreamState {
             let result = coerce_tool_output(output.as_ref(), metadata);
             let asked_at = span_end(item.get("time"), ["completed", "created"]);
             let expires_at = delete_expiry(&result, &name, asked_at);
-            self.tool_completed(&call_id, &name, result, expires_at, frames);
+            let text = output.as_ref().and_then(Value::as_str).unwrap_or_default();
+            self.tool_completed(&call_id, &name, result, expires_at, text, frames);
         }
     }
 }
@@ -880,8 +1017,9 @@ impl Turn {
                     let text = part.get("text").and_then(Value::as_str).unwrap_or_default();
                     let hidden = part.get("synthetic").is_some_and(truthy)
                         || part.get("ignored").is_some_and(truthy);
+                    let text = strip_block_markers(text);
                     if !text.is_empty() && !hidden {
-                        let text = format!("{}{text}", self.state.hidden_break_before(text));
+                        let text = format!("{}{text}", self.state.hidden_break_before(&text));
                         let shown = self.state.shape_text(&text);
                         self.state.emit_text_delta(&shown, &mut self.frames);
                         // One text part is one block: never carry its tail into the next part.
@@ -986,7 +1124,8 @@ impl Turn {
                             _ => Some(""),
                         };
                         if let Some(text) = text {
-                            let text = format!("{}{text}", self.state.hidden_break_before(text));
+                            let text = strip_block_markers(text);
+                            let text = format!("{}{text}", self.state.hidden_break_before(&text));
                             let shown = self.state.shape_text(&text);
                             self.state.emit_text_delta(&shown, &mut self.frames);
                         }
@@ -1040,6 +1179,8 @@ impl Turn {
     }
 
     fn into_value(mut self, o2_session_id: &str) -> Value {
+        // The stream's last flush shows a refusal no later write superseded.
+        self.state.release_memory_retry(&mut self.frames);
         let error = self
             .error
             .as_deref()
@@ -1252,13 +1393,14 @@ impl DeleteRequest {
 }
 
 /// o2-ai's `project_events` output for ascending events, plus each turn's `first_seq`/`last_seq`.
-/// `o2_session_id` is the chat's, so a delete card gets the id the live stream gave it.
-pub fn project(events: &[DurableEvent], o2_session_id: &str) -> Value {
+/// `o2_session_id` is the chat's, so a delete card gets the id the live stream gave it; a call of
+/// one of `toolsets` shows as `toolset · tool`, any other under its own name.
+pub fn project(events: &[DurableEvent], o2_session_id: &str, toolsets: &ToolsetNames) -> Value {
     let folded = Folded::fold_v1(events);
-    let mut turns = project_v1(&folded);
+    let mut turns = project_v1(&folded, toolsets);
     let mut title = folded.title.clone();
     if events.iter().any(is_v2_record) {
-        let (v2_turns, v2_title) = project_v2(events, &folded.infos);
+        let (v2_turns, v2_title) = project_v2(events, &folded.infos, toolsets);
         turns.extend(v2_turns);
         title = v2_title.or(title);
         // Only a log holding 2.x records is ordered by creation, so a 1.x chat projects as before.
@@ -1527,7 +1669,7 @@ pub fn attach_query_frame(turn: &mut Value) {
 }
 
 /// The 1.x turns: each user message, answered by the assistant messages naming it as parent.
-fn project_v1(folded: &Folded) -> Vec<Turn> {
+fn project_v1(folded: &Folded, toolsets: &ToolsetNames) -> Vec<Turn> {
     let empty = Map::new();
     let mut turns: HashMap<&str, usize> = HashMap::new();
     let mut projected: Vec<Turn> = Vec::new();
@@ -1544,6 +1686,10 @@ fn project_v1(folded: &Folded) -> Vec<Turn> {
                 .and_then(|t| t.get("created"))
                 .cloned()
                 .unwrap_or(Value::Null),
+            state: StreamState {
+                toolsets: toolsets.clone(),
+                ..Default::default()
+            },
             ..Default::default()
         };
         turn.cover(folded.spans.get(msg_id));
@@ -1570,7 +1716,11 @@ fn project_v1(folded: &Folded) -> Vec<Turn> {
 }
 
 /// The 2.x turns and generated title; `held` is the 1.x messages, whose 2.x copies are skipped.
-fn project_v2(events: &[DurableEvent], held: &Map<String, Value>) -> (Vec<Turn>, Option<String>) {
+fn project_v2(
+    events: &[DurableEvent],
+    held: &Map<String, Value>,
+    toolsets: &ToolsetNames,
+) -> (Vec<Turn>, Option<String>) {
     let mut title = None;
     // As o2-ai's dict: a re-recorded message keeps its first position and takes its latest record.
     let mut messages: Vec<(String, &Map<String, Value>)> = Vec::new();
@@ -1618,6 +1768,10 @@ fn project_v2(events: &[DurableEvent], held: &Map<String, Value>) -> (Vec<Turn>,
                     .and_then(|t| t.get("created"))
                     .cloned()
                     .unwrap_or(Value::Null),
+                state: StreamState {
+                    toolsets: toolsets.clone(),
+                    ..Default::default()
+                },
                 ..Default::default()
             };
             turn.collect_v2_user(message);
@@ -2209,10 +2363,20 @@ fn hidden_in_chat(tool_name: &str) -> bool {
     HIDDEN_TOOLS.contains(&tool_name) || HIDDEN_V2_TOOLS.contains(&tool_name)
 }
 
+/// What a toolset call shows instead of its part's name.
+pub(crate) fn vendor_label((toolset, tool): (&str, &str)) -> String {
+    format!("{toolset} · {tool}")
+}
+
+/// `vendor` is the part's own `(toolset, tool)`, for a toolset call.
 fn resolve_tool_call(
     tool_name: &str,
+    vendor: Option<(&str, &str)>,
     args: &Map<String, Value>,
 ) -> Option<(String, Map<String, Value>)> {
+    if let Some(vendor) = vendor {
+        return Some((vendor_label(vendor), args.clone()));
+    }
     let tool_name = strip_mcp_prefix(tool_name);
     if hidden_in_chat(tool_name) {
         return None;
@@ -2230,9 +2394,10 @@ fn resolve_tool_call(
 
 fn format_tool_call_event(
     tool_name: &str,
+    vendor: Option<(&str, &str)>,
     args: &Map<String, Value>,
 ) -> Option<Map<String, Value>> {
-    let (tool_name, args) = resolve_tool_call(tool_name, args)?;
+    let (tool_name, args) = resolve_tool_call(tool_name, vendor, args)?;
     let mut message = tool_description(&tool_name);
     if tool_name == "StreamList" {
         let stream_type = py_strip(args.get("type").and_then(Value::as_str).unwrap_or_default());
@@ -2268,6 +2433,51 @@ fn format_tool_call_event(
     event.insert("message".into(), Value::String(message));
     event.insert("context".into(), Value::Object(context));
     Some(event)
+}
+
+/// A text part without the toolset data markers the model copied into its answer; a marker
+/// alone on its line goes with its line break.
+fn strip_block_markers(text: &str) -> String {
+    if !text.contains('[') {
+        return text.to_string();
+    }
+    // The part starts a line, so a marker opening it is alone on its line too.
+    let led = format!("\n{text}");
+    let lines = MARKER_LINE.replace_all(&led, "");
+    MARKER_INLINE.replace_all(&lines[1..], "").into_owned()
+}
+
+/// opencode's `invalid` call with its error cut to the missing tool's name, since the error
+/// it writes for a tool that doesn't exist lists every tool the agent has.
+fn invalid_tool_input(input: &Map<String, Value>) -> Map<String, Value> {
+    let name = match input.get("tool") {
+        Some(Value::String(tool)) if !tool.trim().is_empty() => {
+            tool.chars().take(INVALID_NAME_MAX).collect()
+        }
+        _ => "requested".to_string(),
+    };
+    let error = match input.get("error") {
+        Some(Value::String(error))
+            if !error.contains("unavailable tool") && !error.contains(TOOL_LIST) =>
+        {
+            error.clone()
+        }
+        _ => format!("Tool {name} is not available"),
+    };
+    let mut cut = Map::new();
+    cut.insert("tool".into(), Value::String(name));
+    cut.insert("error".into(), Value::String(error));
+    cut
+}
+
+/// `update_memory` answers in one line ("Saved to org memory · rev 4"), which the chat shows as is.
+fn memory_result_line(tool: &str, result: &Map<String, Value>) -> Option<String> {
+    if tool != MEMORY_TOOL {
+        return None;
+    }
+    let text = result.get("output")?.as_str()?;
+    let line = text.trim().lines().next()?.trim();
+    (!line.is_empty()).then(|| line.to_string())
 }
 
 fn format_tool_result_event(
@@ -2327,6 +2537,8 @@ fn format_tool_result_event(
         };
         event.insert("error_type".into(), Value::String(error_type));
         event.insert("message".into(), message);
+    } else if let Some(line) = memory_result_line(&actual_tool, result) {
+        event.insert("message".into(), Value::String(line));
     } else {
         event.insert(
             "message".into(),
@@ -3453,7 +3665,7 @@ mod tests {
         assert!(names.len() >= 5, "{names:?}");
         for name in names {
             let (events, expected) = load(&name);
-            let actual = project(&events, "");
+            let actual = project(&events, "", &ToolsetNames::default());
             if let Some(diff) = first_difference("", &actual, &expected) {
                 panic!("{name}: {diff}");
             }
@@ -3476,7 +3688,7 @@ mod tests {
                 json!({"id": "msg_i", "type": "idle", "outcome": "failed"}),
             ),
         ];
-        let projected = project(&events, "");
+        let projected = project(&events, "", &Default::default());
         assert_eq!(projected["turns"][0]["error_code"], "provider_error");
         assert_eq!(
             projected["turns"][0]["error"],
@@ -3493,14 +3705,117 @@ mod tests {
                 .iter()
                 .any(|e| e.data.pointer("/part/tool") == Some(&json!("record_step")))
         );
-        let projected = project(&events, "").to_string();
+        let projected = project(&events, "", &ToolsetNames::default()).to_string();
         assert!(!projected.contains("record_step"), "{projected}");
+    }
+
+    fn tool_part(id: &str, tool: &str, status: &str, input: Value, output: &str) -> Value {
+        json!({"id": id, "callID": format!("call_{id}"), "type": "tool", "tool": tool,
+            "state": {"status": status, "input": input, "output": output}})
+    }
+
+    fn frames_of(parts: &[Value], toolsets: &[&str]) -> Vec<Value> {
+        let toolsets: ToolsetNames = toolsets.iter().map(|t| t.to_string()).collect();
+        let mut state = StreamState {
+            toolsets,
+            ..Default::default()
+        };
+        let mut frames = Vec::new();
+        for part in parts {
+            state.handle_tool_part(part.as_object().unwrap(), &mut frames);
+        }
+        frames
+    }
+
+    #[test]
+    fn a_toolset_call_projects_as_toolset_and_tool() {
+        let toolsets = ["datadog", "datadog-prod"];
+        for (part_tool, want) in [
+            ("datadog-prod_search_logs", "datadog-prod · search_logs"),
+            ("datadog_search_logs", "datadog · search_logs"),
+            (
+                "datadog_observability_get_topology",
+                "datadog · observability_get_topology",
+            ),
+        ] {
+            let input = json!({"query": "service:checkout"});
+            let frames = frames_of(
+                &[
+                    tool_part("p1", part_tool, "running", input.clone(), ""),
+                    tool_part("p1", part_tool, "completed", input, "{\"hits\":3}"),
+                ],
+                &toolsets,
+            );
+            assert_eq!(frames.len(), 2, "{frames:?}");
+            assert_eq!(frames[0]["type"], "tool_call");
+            assert_eq!(frames[0]["tool"], want);
+            assert_eq!(frames[0]["message"], format!("Executing {want}"));
+            assert_eq!(frames[0]["context"], json!({"query": "service:checkout"}));
+            assert_eq!(frames[1]["type"], "tool_result");
+            assert_eq!(frames[1]["tool"], want);
+            assert_eq!(frames[1]["success"], true);
+        }
+    }
+
+    #[test]
+    fn a_deleted_or_unknown_toolset_s_call_keeps_its_raw_name() {
+        for part_tool in ["datadog-prod_search_logs", "some-server_do_it"] {
+            let parts = [
+                tool_part("p1", part_tool, "running", json!({"q": 1}), ""),
+                tool_part("p1", part_tool, "completed", json!({"q": 1}), "{}"),
+            ];
+            for frame in frames_of(&parts, &["datadog"]) {
+                assert_eq!(frame["tool"], part_tool);
+            }
+        }
+    }
+
+    #[test]
+    fn a_first_party_tool_is_never_read_as_a_toolset_s() {
+        let toolsets = ["record", "submit", "toolset", "update", "o2", "datadog"];
+        for part_tool in ["record_step", "submit_report", "toolset_read_output"] {
+            let parts = [
+                tool_part("p1", part_tool, "running", json!({}), ""),
+                tool_part("p1", part_tool, "completed", json!({}), "{}"),
+            ];
+            let frames = frames_of(&parts, &toolsets);
+            assert!(frames.is_empty(), "{part_tool}: {frames:?}");
+        }
+        for (part_tool, want) in [
+            ("update_memory", "update_memory"),
+            ("o2_datadog_search", "datadog_search"),
+        ] {
+            let parts = [
+                tool_part("p1", part_tool, "running", json!({}), ""),
+                tool_part("p1", part_tool, "completed", json!({}), "{}"),
+            ];
+            let frames = frames_of(&parts, &toolsets);
+            assert_eq!(frames.len(), 2);
+            for frame in frames {
+                assert_eq!(frame["tool"], want);
+            }
+        }
+    }
+
+    #[test]
+    fn an_update_memory_result_shows_its_own_line() {
+        let output =
+            "Sent for approval: org memory changes need a memory admin's approval.\nUse it.";
+        let mut result = Map::new();
+        result.insert("output".into(), Value::String(output.to_string()));
+        let event = format_tool_result_event("update_memory", &result, false, None).unwrap();
+        assert_eq!(
+            event["message"],
+            "Sent for approval: org memory changes need a memory admin's approval."
+        );
+        let other = format_tool_result_event("search_logs", &result, false, None).unwrap();
+        assert_eq!(other["message"], "search_logs completed successfully");
     }
 
     #[test]
     fn turns_carry_the_seq_range_of_their_events() {
         let (events, _) = load("structure.json");
-        let projected = project(&events, "");
+        let projected = project(&events, "", &ToolsetNames::default());
         for turn in projected["turns"].as_array().unwrap() {
             let (first, last) = (
                 turn["first_seq"].as_i64().unwrap(),
@@ -3508,14 +3823,17 @@ mod tests {
             );
             assert!(0 <= first && first <= last, "{turn}");
         }
-        assert_eq!(project(&[], "")["last_seq"], -1);
-        assert_eq!(project(&[], "")["turns"], json!([]));
+        assert_eq!(project(&[], "", &ToolsetNames::default())["last_seq"], -1);
+        assert_eq!(
+            project(&[], "", &ToolsetNames::default())["turns"],
+            json!([])
+        );
     }
 
     #[test]
     fn redaction_keeps_text_and_tool_names_only() {
         let (events, _) = load("tool_heavy.json");
-        let mut projected = project(&events, "");
+        let mut projected = project(&events, "", &ToolsetNames::default());
         let full = projected.clone();
         redact(&mut projected);
         let frames = projected["turns"][0]["frames"].as_array().unwrap();
@@ -3768,8 +4086,15 @@ mod tests {
             assert!(v2.iter().all(is_v2_record), "{name}");
             assert!(!calls(&v1).is_empty(), "{name}");
             assert_eq!(calls(&v2), calls(&v1), "{name}");
-            assert!(!cards(&project(&v1, "")).is_empty(), "{name}");
-            assert_eq!(cards(&project(&v2, "")), cards(&project(&v1, "")), "{name}");
+            assert!(
+                !cards(&project(&v1, "", &Default::default())).is_empty(),
+                "{name}"
+            );
+            assert_eq!(
+                cards(&project(&v2, "", &Default::default())),
+                cards(&project(&v1, "", &Default::default())),
+                "{name}"
+            );
         }
         // A timed delete gives both generations the same expiring card.
         let mut timed = golden_events("tool_heavy.json");
@@ -3780,12 +4105,15 @@ mod tests {
                 e.data["part"]["state"]["time"] = json!({"start": 900, "end": 1_000});
             }
         }
-        let v1_cards = cards(&project(&timed, ""));
+        let v1_cards = cards(&project(&timed, "", &Default::default()));
         assert_eq!(
             v1_cards[0]["expires_at"],
             1_000 + DELETE_CONFIRMATION_TTL_MS
         );
-        assert_eq!(cards(&project(&to_v2(&timed), "")), v1_cards);
+        assert_eq!(
+            cards(&project(&to_v2(&timed), "", &Default::default())),
+            v1_cards
+        );
     }
 
     /// What the web client's rendered record and the server's frames must agree on.
@@ -4045,7 +4373,7 @@ mod tests {
     #[test]
     fn a_delete_awaiting_approval_is_kept_as_its_request() {
         let (events, _) = load("tool_heavy.json");
-        let projected = project(&events, "");
+        let projected = project(&events, "", &Default::default());
         let asked: Vec<&Value> = projected["turns"]
             .as_array()
             .unwrap()
@@ -4336,7 +4664,7 @@ mod tests {
     }
 
     fn last_frames(events: &[DurableEvent]) -> Vec<Value> {
-        let projected = project(events, "");
+        let projected = project(events, "", &Default::default());
         let turns = projected["turns"].as_array().unwrap();
         turns.last().unwrap()["frames"].as_array().unwrap().clone()
     }
@@ -4526,7 +4854,7 @@ mod tests {
         ] {
             let error = json!({"name": "APIError", "data": {"message": message}});
             let events = session_answering("Partial.", "o2-ai", error);
-            let projected = project(&events, "");
+            let projected = project(&events, "", &Default::default());
             let turn = projected["turns"].as_array().unwrap().last().unwrap();
             assert_eq!(turn["error_code"], code, "{message}");
             let frame = turn["frames"]
@@ -4576,7 +4904,7 @@ mod tests {
 
     #[test]
     fn an_asked_question_leaves_no_step_in_history() {
-        let call = format_tool_call_event("ask_user", &Map::new());
+        let call = format_tool_call_event("ask_user", None, &Map::new());
         assert!(call.is_none());
     }
 
@@ -4584,10 +4912,10 @@ mod tests {
     fn a_2x_shell_call_is_hidden_in_chat_but_stays_an_rca_row() {
         let mut events =
             crate::ai_chat::record_v2::tests::golden_events("v2_user_text_and_tools.json");
-        let projected = project(&events, "").to_string();
+        let projected = project(&events, "", &Default::default()).to_string();
         assert!(projected.contains("tool_call"), "{projected}");
         events[2].data["message"]["content"][0]["name"] = json!("shell");
-        let projected = project(&events, "").to_string();
+        let projected = project(&events, "", &Default::default()).to_string();
         assert!(!projected.contains("tool_call"), "{projected}");
         assert_eq!(
             crate::ai_chat::rca_thread::ThreadPart::of("shell", "completed", None),
@@ -4617,7 +4945,7 @@ mod tests {
             event_type: SESSION_UPDATED.into(),
             data: json!({"info": {"title": "Pool exhaustion"}}),
         });
-        let sorted = project(&mixed, "");
+        let sorted = project(&mixed, "", &Default::default());
         let created: Vec<Option<i64>> = sorted["turns"]
             .as_array()
             .unwrap()
@@ -4629,5 +4957,187 @@ mod tests {
             [Some(1), Some(1), Some(1), Some(1), Some(99), None]
         );
         assert_eq!(sorted["title"], "Pool exhaustion");
+    }
+
+    const BLOCK_ID: &str = "0123456789abcdef";
+    const MEMORY_RETRY_TEXT: &str = "Not saved yet: evidence item 2 is not a call ref of this turn";
+
+    fn marked_answer() -> String {
+        format!(
+            "The query failed:\n[toolset data from acme-prod, block {BLOCK_ID}]\n\
+             SSE error: 401 Unauthorized [end of block {BLOCK_ID}] so the key is wrong.\n  \
+             [end of block {BLOCK_ID}]\nFix the key. [not a marker] stays."
+        )
+    }
+
+    const MARKED_SHOWN: &str = "The query failed:\nSSE error: 401 Unauthorized so the key is \
+                                wrong.\nFix the key. [not a marker] stays.";
+
+    fn failed_tool_part(id: &str, tool: &str, input: Value, error: &str) -> Value {
+        json!({"id": id, "callID": format!("call_{id}"), "type": "tool", "tool": tool,
+            "state": {"status": "error", "input": input, "error": error}})
+    }
+
+    fn feed_parts(state: &mut StreamState, parts: &[Value], frames: &mut Vec<Value>) {
+        for part in parts {
+            state.handle_tool_part(part.as_object().unwrap(), frames);
+        }
+    }
+
+    fn say(state: &mut StreamState, text: &str, frames: &mut Vec<Value>) {
+        state.emit_text_delta(text, frames);
+        state.flush_text_buffer(frames);
+    }
+
+    #[test]
+    fn markers_leave_the_answer_and_a_marker_line_takes_its_line_break() {
+        assert_eq!(strip_block_markers(&marked_answer()), MARKED_SHOWN);
+        assert_eq!(strip_block_markers("a [b] c"), "a [b] c");
+    }
+
+    #[test]
+    fn a_restored_answer_and_its_saved_text_carry_no_marker() {
+        let mut turn = Turn::default();
+        let parts = json!({"p1": {"type": "text", "text": marked_answer()}});
+        turn.project_assistant_message(&Map::new(), parts.as_object().unwrap());
+        let shown: String = turn
+            .frames
+            .iter()
+            .filter_map(|f| f["content"].as_str())
+            .collect();
+        assert_eq!(shown, MARKED_SHOWN);
+        assert_eq!(turn.state.said, MARKED_SHOWN);
+    }
+
+    #[test]
+    fn a_call_to_a_missing_tool_names_only_that_tool() {
+        let error = "Model tried to call unavailable tool 'acme_query'. Available tools: bash, \
+                     o2_delete.";
+        let input = json!({"tool": "acme_query", "error": error});
+        let output = format!("The arguments provided are invalid: {error}");
+        let frames = frames_of(
+            &[
+                tool_part("c1", "invalid", "running", input.clone(), ""),
+                tool_part("c1", "invalid", "completed", input, &output),
+            ],
+            &[],
+        );
+        let dumped = Value::Array(frames.clone()).to_string();
+        assert!(
+            !dumped.contains("Available tools") && !dumped.contains("bash"),
+            "{dumped}"
+        );
+        assert_eq!(
+            frames[0]["context"],
+            json!({"tool": "acme_query", "error": "Tool acme_query is not available"})
+        );
+        let result = frames.last().unwrap();
+        assert_eq!(result["type"], "tool_result");
+        assert_eq!(result["success"], false);
+        assert_eq!(result["message"], "Tool acme_query is not available");
+    }
+
+    #[test]
+    fn a_memory_refusal_the_model_fixes_never_shows() {
+        let mut state = StreamState::default();
+        let mut frames = Vec::new();
+        let args = json!({"scope": "org"});
+        feed_parts(
+            &mut state,
+            &[tool_part("c1", MEMORY_TOOL, "running", args.clone(), "")],
+            &mut frames,
+        );
+        assert!(
+            frames.is_empty(),
+            "nothing until the write's outcome is known"
+        );
+        let sent = "Sent for approval: org memory changes need approval.";
+        feed_parts(
+            &mut state,
+            &[
+                failed_tool_part("c1", MEMORY_TOOL, args.clone(), MEMORY_RETRY_TEXT),
+                tool_part("c2", MEMORY_TOOL, "running", args.clone(), ""),
+                tool_part("c2", MEMORY_TOOL, "completed", args, sent),
+            ],
+            &mut frames,
+        );
+        say(&mut state, "Noted.", &mut frames);
+        let call_ids: HashSet<&str> = frames
+            .iter()
+            .filter_map(|f| f["call_id"].as_str())
+            .collect();
+        assert_eq!(call_ids, HashSet::from(["call_c2"]));
+        assert_eq!(
+            frames.last().unwrap(),
+            &json!({"type": "message_delta", "content": "Noted."})
+        );
+        assert_eq!(state.step_call_ids, HashSet::from(["call_c2".to_string()]));
+    }
+
+    #[test]
+    fn a_memory_refusal_not_followed_by_a_write_still_shows() {
+        let mut state = StreamState::default();
+        let mut frames = Vec::new();
+        let args = json!({"scope": "org"});
+        feed_parts(
+            &mut state,
+            &[
+                tool_part("c1", MEMORY_TOOL, "running", args.clone(), ""),
+                failed_tool_part("c1", MEMORY_TOOL, args, MEMORY_RETRY_TEXT),
+            ],
+            &mut frames,
+        );
+        assert!(frames.is_empty());
+        say(&mut state, "I could not save that.", &mut frames);
+        let kinds: Vec<&str> = frames.iter().map(frame_type).collect();
+        assert_eq!(kinds[..2], ["tool_call", "tool_result"]);
+        assert_eq!(frames[1]["success"], false);
+        assert_eq!(frames[1]["message"], MEMORY_RETRY_TEXT);
+        let said: String = frames[2..]
+            .iter()
+            .filter_map(|f| f["content"].as_str())
+            .collect();
+        assert_eq!(said, "I could not save that.");
+    }
+
+    #[test]
+    fn a_memory_refusal_at_the_turn_s_end_still_shows() {
+        let mut turn = Turn::default();
+        let args = json!({"scope": "org"});
+        feed_parts(
+            &mut turn.state,
+            &[
+                tool_part("c1", MEMORY_TOOL, "running", args.clone(), ""),
+                failed_tool_part("c1", MEMORY_TOOL, args, MEMORY_RETRY_TEXT),
+            ],
+            &mut turn.frames,
+        );
+        let frames = turn.into_value("")["frames"].clone();
+        let kinds: Vec<&str> = frames.as_array().unwrap().iter().map(frame_type).collect();
+        assert_eq!(kinds, ["tool_call", "tool_result", "complete"]);
+    }
+
+    #[test]
+    fn a_final_memory_refusal_shows_as_a_failure_at_once_with_its_first_line() {
+        let refused =
+            "Not saved: the text looks like a secret (access key); never store credentials";
+        let frames = frames_of(
+            &[
+                tool_part("c1", MEMORY_TOOL, "running", json!({"scope": "org"}), ""),
+                failed_tool_part(
+                    "c1",
+                    MEMORY_TOOL,
+                    json!({"scope": "org"}),
+                    &format!("{refused}\nthe memory's current content"),
+                ),
+            ],
+            &[],
+        );
+        let result = frames.last().unwrap();
+        assert_eq!(result["type"], "tool_result");
+        assert_eq!(
+            (&result["success"], &result["message"]),
+            (&json!(false), &json!(refused))
+        );
     }
 }

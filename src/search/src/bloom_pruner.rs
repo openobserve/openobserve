@@ -553,7 +553,7 @@ mod tests {
     }
 
     fn cond(conditions: Vec<Condition>) -> IndexCondition {
-        let mut c = IndexCondition::new();
+        let mut c = IndexCondition::new(Vec::new());
         for x in conditions {
             c.add_condition(x);
         }

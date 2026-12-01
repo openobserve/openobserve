@@ -86,7 +86,7 @@ docker run -d \
       -v $PWD/data:/data \
       -p 5080:5080 \
       -e ZO_ROOT_USER_EMAIL="root@example.com" \
-      -e ZO_ROOT_USER_PASSWORD="Complexpass#123" \
+      -e ZO_ROOT_USER_PASSWORD="<YOUR_PASSWORD>" \
       public.ecr.aws/zinclabs/openobserve:latest
 ```
 
@@ -166,11 +166,11 @@ Monitor your GenAI and LLM applications: track cost, tokens, latency percentiles
 
 ![AI/LLM observability insights](./screenshots/ai-observability.png)
 
-### ✨ O2 AI Assistant
+### ✨ Autobot
 
-An in-product assistant that writes your SQL, VRL, and PromQL and walks you through logs, traces, metrics, and incidents — turning natural-language questions into queries, dashboards, and alerts.
+Autobot, the in-product AI assistant, writes your SQL, VRL, and PromQL and walks you through logs, traces, metrics, and incidents — turning natural-language questions into queries, dashboards, and alerts.
 
-![O2 AI Assistant](./screenshots/ai-assistant.png)
+![Autobot](./screenshots/ai-assistant.png)
 
 For the full feature list, see the [documentation](https://openobserve.ai/docs/#project-status-features-and-roadmap).
 
@@ -281,7 +281,6 @@ For organizations that need enterprise-grade features and support, an Enterprise
 - **Audit trails** — comprehensive immutable audit logs with configurable retention
 - **Federated search** — query across multiple clusters and regions with Super Cluster
 - **Sensitive Data Redaction (SDR)** — automatically redact PII at ingestion and query time
-- **Advanced encryption** — AES-256 SIV cipher keys with Google Tink KeySet and Akeyless integration
 - **Query & workload management (QoS)** — control query resource usage and priorities in multi-tenant environments
 
 **Support & SLAs**

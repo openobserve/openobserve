@@ -53,6 +53,7 @@ const CHANNEL_ICON: Record<Channel, IconName> = {
   sms: "chat",
   voice: "smartphone",
   webhook: "webhook",
+  unknown: "help-outline",
 };
 
 const ordered = computed(() => ORDER.filter((channel) => props.channels.includes(channel)));
@@ -69,6 +70,8 @@ function channelLabel(channel: Channel): I18nText {
       return t("oncall.channel_voice");
     case "webhook":
       return t("oncall.channel_webhook");
+    case "unknown":
+      return t("oncall.channel_unknown");
     default: {
       const never: never = channel;
       return never;
