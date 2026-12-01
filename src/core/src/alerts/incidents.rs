@@ -23,6 +23,7 @@ mod archive_tests;
 mod auto_resolve;
 #[cfg(feature = "enterprise")]
 pub mod brief_impact;
+pub mod custom_fields;
 #[cfg(feature = "enterprise")]
 pub mod declare;
 mod duplicates;
@@ -46,7 +47,7 @@ pub mod reviews;
 pub mod status_page;
 #[cfg(feature = "enterprise")]
 pub mod status_update;
-mod v2_fields;
+pub mod v2_fields;
 
 use std::{
     collections::HashMap,
@@ -5754,7 +5755,12 @@ pub async fn get_incident_with_alerts(
     incident_id: &str,
     user_id: &str,
 ) -> Result<Option<IncidentWithAlerts>, anyhow::Error> {
-    let db = infra::db::get_orm_client_ro().await;
+    let custom_fields = common::meta::incidents_v2::incidents_v2_enabled();
+    let db = if custom_fields {
+        infra::db::get_orm_client_rw().await
+    } else {
+        infra::db::get_orm_client_ro().await
+    };
     let mut found = incident_with_alerts(
         db,
         org_id,
@@ -5767,6 +5773,9 @@ pub async fn get_incident_with_alerts(
     .await?;
     if let Some(found) = found.as_mut() {
         add_declared_sources(db, org_id, std::slice::from_mut(&mut found.incident)).await?;
+        if custom_fields {
+            custom_fields::populate(&mut found.incident).await?;
+        }
         crate::service_identity::display_feed::ensure(org_id).await;
         let identities = crate::service_identity::display_feed::identities(org_id).await;
         crate::service_identity::display_feed::decorate_incident(
@@ -6079,7 +6088,8 @@ pub async fn list_incidents_page(
     };
     let keep = (service.is_some() || needle.is_some())
         .then_some(&keep as &infra::table::alert_incidents::ListKeep<'_>);
-    let mut page = if common::meta::incidents_v2::incidents_v2_enabled() {
+    let custom_fields = common::meta::incidents_v2::incidents_v2_enabled();
+    let mut page = if custom_fields {
         let primary = infra::db::get_orm_client_rw().await;
         infra::table::alert_incidents::list_page_on(primary, primary, org_id, query, keep).await?
     } else {
@@ -6087,6 +6097,9 @@ pub async fn list_incidents_page(
     };
     let mut incidents = incidents_with_counts(std::mem::take(&mut page.rows)).await?;
     add_declared_sources(infra::db::get_orm_client_ro().await, org_id, &mut incidents).await?;
+    if custom_fields && !incidents.is_empty() {
+        add_list_field_values(org_id, &mut incidents).await?;
+    }
 
     crate::service_identity::display_feed::ensure(org_id).await;
     let identities = crate::service_identity::display_feed::identities(org_id).await;
@@ -6094,6 +6107,28 @@ pub async fn list_incidents_page(
         crate::service_identity::display_feed::decorate_incident(org_id, incident, &identities);
     }
     Ok((incidents, page))
+}
+
+async fn add_list_field_values(
+    org_id: &str,
+    incidents: &mut [Incident],
+) -> Result<(), sea_orm::DbErr> {
+    let ids: Vec<_> = incidents
+        .iter()
+        .map(|incident| incident.id.clone())
+        .collect();
+    let mut values = infra::table::incident_field_values::values_for(
+        infra::db::get_orm_client_rw().await,
+        org_id,
+        &ids,
+    )
+    .await?;
+    for incident in incidents {
+        let mut fields = values.remove(&incident.id).unwrap_or_default();
+        fields.retain(|field| !field.archived);
+        incident.fields = Some(fields);
+    }
+    Ok(())
 }
 
 async fn add_declared_sources(
@@ -7407,6 +7442,11 @@ fn model_to_incident_with_topology(
         id: db_model.id,
         org_id: db_model.org_id,
         number: db_model.number,
+        incident_type_id: db_model
+            .incident_type_id
+            .filter(|_| common::meta::incidents_v2::incidents_v2_enabled()),
+        incident_type: None,
+        fields: None,
         status: db_model.status.parse().unwrap_or_default(),
         severity: db_model.severity.parse().unwrap_or_default(),
         first_alert_at: db_model.first_alert_at,
@@ -7593,11 +7633,16 @@ pub async fn update_status_as(
     user_id: &str,
     quiet: bool,
 ) -> Result<Incident, anyhow::Error> {
-    Ok(
-        change_status_as(org_id, incident_id, status, user_id, quiet, None)
-            .await?
-            .0,
+    Ok(change_status_as(
+        org_id,
+        incident_id,
+        status,
+        user_id,
+        quiet,
+        Default::default(),
     )
+    .await?
+    .0)
 }
 
 pub async fn resolve_with_details(
@@ -7606,16 +7651,34 @@ pub async fn resolve_with_details(
     user_id: &str,
     details: &config::meta::alerts::incident_fields::ResolutionDetails,
 ) -> Result<Incident, anyhow::Error> {
-    Ok(change_status_as(
+    let fields = common::meta::incidents_v2::incidents_v2_enabled().then_some(&[][..]);
+    resolve_with_edit(
         org_id,
         incident_id,
-        "resolved",
         user_id,
-        false,
-        Some(details),
+        infra::table::alert_incidents::ResolutionEdit {
+            details: Some(details),
+            fields,
+        },
     )
-    .await?
-    .0)
+    .await
+}
+
+pub async fn resolve_with_edit(
+    org_id: &str,
+    incident_id: &str,
+    user_id: &str,
+    edit: infra::table::alert_incidents::ResolutionEdit<'_>,
+) -> Result<Incident, anyhow::Error> {
+    let (mut incident, _) =
+        change_status_as(org_id, incident_id, "resolved", user_id, false, edit).await?;
+    if let Some(fields) = edit.fields {
+        if !fields.is_empty() {
+            fanout::nudge(org_id, incident_id);
+        }
+        custom_fields::populate(&mut incident).await?;
+    }
+    Ok(incident)
 }
 
 /// Runs the one rule when the status change is the one ack's (AK-2, D20). [strong] (reads)
@@ -7709,7 +7772,7 @@ async fn change_status_as(
     status: &str,
     user_id: &str,
     quiet: bool,
-    resolution: Option<&config::meta::alerts::incident_fields::ResolutionDetails>,
+    resolution: infra::table::alert_incidents::ResolutionEdit<'_>,
 ) -> Result<(Incident, Repairs), anyhow::Error> {
     if is_the_one_ack(org_id, incident_id, status).await? {
         let incident = through_the_one_ack(org_id, incident_id, status, user_id).await?;
@@ -7739,7 +7802,7 @@ async fn change_status_in(
     user_id: &str,
     quiet: bool,
     turn: &IncidentTurn,
-    resolution: Option<&config::meta::alerts::incident_fields::ResolutionDetails>,
+    resolution: infra::table::alert_incidents::ResolutionEdit<'_>,
 ) -> Result<(Incident, Repairs), anyhow::Error> {
     // Read before the resolve clears it, so resolving a muted incident still notifies nobody.
     let before = infra::table::alert_incidents::get_rw(org_id, incident_id).await?;
@@ -7754,13 +7817,13 @@ async fn change_status_in(
     // A retry must preserve the resolution timestamp used to deduplicate its event.
     let again = status == "resolved" && before.as_ref().is_some_and(|m| m.status == "resolved");
     let by = resolver_of(user_id);
-    let (updated, reopened) = if let Some(details) = resolution {
-        let edited = infra::table::alert_incidents::update_resolution_with_event(
+    let (updated, reopened) = if resolution.details.is_some() || resolution.fields.is_some() {
+        let edited = infra::table::alert_incidents::resolve_with_edit(
             infra::db::get_orm_client_rw().await,
             org_id,
             incident_id,
             by,
-            details,
+            resolution,
         )
         .await?;
         v2_fields::dispatch_edit_event(org_id, incident_id, edited.event).await;
@@ -12964,6 +13027,7 @@ mod tests {
             security_case: false,
             historical: false,
             last_detection_at: None,
+            incident_type_id: None,
             ..Default::default()
         }
     }

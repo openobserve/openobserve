@@ -32,7 +32,7 @@ use sea_orm::{
     TransactionTrait, Value,
 };
 
-use super::{alert_incidents, entity, incident_recovery_checks, users};
+use super::{alert_incidents, entity, incident_field_values, incident_recovery_checks, users};
 use crate::{db::clock_micros, scheduler};
 
 #[cfg(test)]
@@ -153,7 +153,7 @@ pub(super) async fn record_locked_in(
         }
         _ => None,
     };
-    let snapshot = serde_json::to_string(&snapshot(&incident, measured_end))
+    let snapshot = serde_json::to_string(&snapshot(txn, &incident, measured_end).await?)
         .map_err(|error| DbErr::Custom(error.to_string()))?;
     let now = clock_micros(txn).await?;
     let n = incident.activity_n + 1;
@@ -372,7 +372,7 @@ pub async fn delete_by_org(conn: &impl ConnectionTrait, org: &str) -> Result<(),
     Ok(())
 }
 
-fn enabled() -> bool {
+pub(super) fn enabled() -> bool {
     #[cfg(test)]
     if let Ok(enabled) = ENABLED.try_with(|enabled| *enabled) {
         return enabled;
@@ -409,28 +409,29 @@ fn verified_impact_end(
     end
 }
 
-fn snapshot(
+async fn snapshot(
+    txn: &DatabaseTransaction,
     incident: &entity::alert_incidents::Model,
     measured_end: Option<i64>,
-) -> ActivitySnapshot {
+) -> Result<ActivitySnapshot, DbErr> {
     let topology = incident
         .topology_context
         .clone()
         .and_then(|value| serde_json::from_value(value).ok());
-    ActivitySnapshot {
+    Ok(ActivitySnapshot {
         severity: incident.severity.clone(),
         phase: incident.status.clone(),
         owner_team_id: incident.owner_team_id.clone(),
-        type_id: None,
+        type_id: incident.incident_type_id.clone(),
         services: affected_services(&incident.group_values, topology.as_ref()),
-        fields: Default::default(),
+        fields: incident_field_values::snapshot_fields(txn, incident).await?,
         security_case: incident.security_case,
         impact_start_us: incident.impact_start_at,
         impact_end_us: incident.impact_end_at,
         measured_recovery_end_us: measured_end,
         customer_impact: incident.customer_impact.clone(),
         cause_class: incident.resolution_cause.clone(),
-    }
+    })
 }
 
 async fn insert_cursors(
