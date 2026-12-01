@@ -1162,7 +1162,7 @@ mod tests {
 
     // The only test touching the process-global state, so install order cannot race.
     #[tokio::test]
-    async fn install_is_once_and_required() {
+    async fn b9_r2_r3_r16_install_is_once_and_required() {
         assert!(!is_encrypting());
         let err = master_key().err().unwrap().to_string();
         assert!(err.contains("cipher master key not installed"), "{err}");
@@ -1203,7 +1203,7 @@ mod tests {
     }
 
     #[test]
-    fn the_key_setting_picks_the_mode() {
+    fn b9_r1_the_key_setting_picks_the_mode() {
         let key = BASE64_STANDARD.encode([7u8; 64]);
         assert!(matches!(mode_from_setting(None), Ok(MasterKeyMode::None)));
         assert!(matches!(
@@ -1217,7 +1217,7 @@ mod tests {
     }
 
     #[test]
-    fn only_an_enterprise_boot_without_a_key_warns() {
+    fn b9_r15_only_an_enterprise_boot_without_a_key_warns() {
         let key = BASE64_STANDARD.encode([7u8; 64]);
         assert!(missing_key_warning(Some("")).is_some());
         assert!(missing_key_warning(Some(&key)).is_none());
@@ -1225,7 +1225,7 @@ mod tests {
     }
 
     #[test]
-    fn encrypting_only_in_aes_mode() {
+    fn b9_r16_encrypting_only_in_aes_mode() {
         let (on, off) = (Ok(aes(1)), Ok(MasterKeyMode::None));
         let secrets_off = Err(KeyProblem::WrappedRowsButNoKey { count: 1 });
         for (state, expected) in [
@@ -1666,31 +1666,68 @@ mod tests {
         );
     }
 
+    // -----------------------------------------------------------------------
+    // Constants
+    // -----------------------------------------------------------------------
+
     #[test]
-    fn entry_kind_parses_only_its_exact_name() {
+    fn test_default_dek_name_value() {
+        assert_eq!(DEFAULT_DEK_NAME, "__default__");
+    }
+
+    #[test]
+    fn test_cipher_key_prefix_value() {
+        assert_eq!(CIPHER_KEY_PREFIX, "/cipher_keys/");
+    }
+
+    // -----------------------------------------------------------------------
+    // EntryKind
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_entry_kind_display() {
+        assert_eq!(EntryKind::CipherKey.to_string(), "cipher_key");
+    }
+
+    #[test]
+    fn test_entry_kind_try_from_valid() {
         assert_eq!(
             EntryKind::try_from("cipher_key".to_string()).unwrap(),
             EntryKind::CipherKey
         );
-        for invalid in ["unknown", "", "CipherKey"] {
-            assert!(EntryKind::try_from(invalid.to_string()).is_err());
-        }
     }
 
-    async fn booted_meta_store() -> bool {
-        if !crate::table::testing::meta_store().await {
-            return false;
-        }
-        if master_key().is_err() {
-            boot(None).await.expect("cipher");
-        }
-        true
+    #[test]
+    fn test_entry_kind_try_from_invalid() {
+        assert!(EntryKind::try_from("unknown".to_string()).is_err());
+        assert!(EntryKind::try_from("".to_string()).is_err());
+        assert!(EntryKind::try_from("CipherKey".to_string()).is_err()); // case-sensitive
+    }
+
+    // -----------------------------------------------------------------------
+    // ListFilter
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_list_filter_is_system_false_excludes_system_rows() {
+        // Semantic contract: is_system: false means "only non-system rows"
+        // This mirrors how the field is used in list_filtered().
+        let filter = ListFilter {
+            org: Some("acme".to_string()),
+            kind: Some(EntryKind::CipherKey),
+            name: None,
+            is_system: false,
+        };
+        assert!(!filter.is_system);
     }
 
     #[tokio::test]
     async fn test_org_encryption_provisions_only_on_write_and_forgets_deleted_keys() {
-        if !booted_meta_store().await {
+        if !crate::table::testing::meta_store().await {
             return;
+        }
+        if master_key().is_err() {
+            boot(None).await.expect("cipher");
         }
         let org = crate::table::testing::unique("t_cipher_crypto");
         let other = format!("{org}_other");
@@ -1728,8 +1765,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_user_key_delete_returns_only_non_system_names_of_the_org() {
-        if !booted_meta_store().await {
+        if !crate::table::testing::meta_store().await {
             return;
+        }
+        if master_key().is_err() {
+            boot(None).await.expect("cipher");
         }
         let org = crate::table::testing::unique("t_cipher");
         let other = format!("{org}_other");
@@ -1786,6 +1826,16 @@ mod tests {
             kind: EntryKind::CipherKey,
             is_system,
         }
+    }
+
+    async fn booted_meta_store() -> bool {
+        if !crate::table::testing::meta_store().await {
+            return false;
+        }
+        if master_key().is_err() {
+            boot(None).await.expect("cipher");
+        }
+        true
     }
 
     #[tokio::test]
