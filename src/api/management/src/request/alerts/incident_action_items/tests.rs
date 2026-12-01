@@ -324,6 +324,8 @@ use axum::{
     http::{Method, Request, StatusCode},
     routing::{get, patch, post},
 };
+#[cfg(not(feature = "enterprise"))]
+use common::meta::incidents_v2::INCIDENTS_V2_OFF_MESSAGE;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -354,11 +356,16 @@ fn routes() -> Router {
             post(handler::tracker),
         );
     #[cfg(feature = "enterprise")]
-    let router = router.route(
-        "/api/v2/{org}/alerts/incidents/{id}/archive",
-        post(incident_archive::archive),
-    );
-    router
+    {
+        router.route(
+            "/api/v2/{org}/alerts/incidents/{id}/archive",
+            post(incident_archive::archive),
+        )
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        router
+    }
 }
 
 fn request(org: &str, actor: &str, method: Method, suffix: &str, body: Value) -> Request<Body> {
@@ -379,9 +386,13 @@ async fn send(request: Request<Body>) -> (StatusCode, Value) {
 }
 
 #[tokio::test]
-async fn s37_writes_return_v2_disabled() {
+async fn s37_routes_return_conflict_when_disabled() {
     let check = async {
         for (method, suffix) in [
+            #[cfg(not(feature = "enterprise"))]
+            (Method::GET, "/incident/action_items"),
+            #[cfg(not(feature = "enterprise"))]
+            (Method::GET, "/action_items"),
             (Method::POST, "/incident/action_items"),
             (Method::POST, "/action_items/item/accept"),
             (Method::PATCH, "/action_items/item"),
@@ -397,7 +408,13 @@ async fn s37_writes_return_v2_disabled() {
             ))
             .await;
             assert_eq!(status, StatusCode::CONFLICT, "{body}");
+            #[cfg(feature = "enterprise")]
             assert_eq!(body, json!({"code":"v2_disabled"}));
+            #[cfg(not(feature = "enterprise"))]
+            assert_eq!(
+                body,
+                json!({"code": 409, "message": INCIDENTS_V2_OFF_MESSAGE})
+            );
         }
     };
     #[cfg(feature = "enterprise")]
@@ -406,6 +423,7 @@ async fn s37_writes_return_v2_disabled() {
     check.await;
 }
 
+#[cfg(feature = "enterprise")]
 #[tokio::test]
 async fn s37_dedicated_rca_principal_cannot_read_action_items_outside_run_scope() {
     use config::meta::user::{SRE_AGENT_EMAIL_PREFIX, SRE_AGENT_EMAIL_SUFFIX};

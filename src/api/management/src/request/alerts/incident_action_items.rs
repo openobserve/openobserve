@@ -15,33 +15,42 @@
 
 use axum::{
     Json,
-    extract::{FromRequest, Path, Query, Request, rejection::QueryRejection},
-    http::StatusCode,
-    response::{IntoResponse, Response},
+    extract::{Path, Query, Request, rejection::QueryRejection},
+    response::Response,
 };
+#[cfg(feature = "enterprise")]
+use axum::{extract::FromRequest, http::StatusCode, response::IntoResponse};
+#[cfg(feature = "enterprise")]
 use common::meta::incidents_v2::incidents_v2_enabled;
-use config::{
-    meta::alerts::action_items::{ActionItem, ActionItemKind, ActionItemState},
-    utils::time::now_micros,
-};
+#[cfg(not(feature = "enterprise"))]
+use common::meta::incidents_v2::incidents_v2_off_response;
+use config::meta::alerts::action_items::{ActionItem, ActionItemKind, ActionItemState};
+#[cfg(feature = "enterprise")]
+use config::utils::time::now_micros;
+#[cfg(feature = "enterprise")]
 use infra::table::alert_incidents;
-use openobserve_api_common::{
-    auth::delegation::DelegatedCaller,
-    extractors::{Headers, ValidatedJson},
+use openobserve_api_common::extractors::Headers;
+#[cfg(feature = "enterprise")]
+use openobserve_api_common::{auth::delegation::DelegatedCaller, extractors::ValidatedJson};
+#[cfg(feature = "enterprise")]
+use openobserve_core::alerts::incidents::action_items::{
+    self, AcceptRequest, CreateRequest, Cursor, Error, ListFilter, PatchRequest, TrackerRequest,
 };
-use openobserve_core::{
-    alerts::incidents::action_items::{
-        self, AcceptRequest, CreateRequest, Cursor, Error, ListFilter, PatchRequest, TrackerRequest,
-    },
-    auth::UserEmail,
-};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use openobserve_core::auth::UserEmail;
+#[cfg(feature = "enterprise")]
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
+#[cfg(feature = "enterprise")]
 use super::{ack, incident_archive::archived_conflict};
-use crate::{common::meta::http::HttpResponse as MetaHttpResponse, request::security};
+use crate::common::meta::http::HttpResponse as MetaHttpResponse;
+#[cfg(feature = "enterprise")]
+use crate::request::security;
 
+#[cfg(feature = "enterprise")]
 const DEFAULT_LIMIT: u64 = 50;
+#[cfg(feature = "enterprise")]
 const MAX_LIMIT: u64 = 200;
 
 #[derive(Deserialize, IntoParams)]
@@ -57,6 +66,7 @@ pub struct ListQuery {
     pub limit: Option<u64>,
 }
 
+#[cfg(feature = "enterprise")]
 impl ListQuery {
     fn filter(
         &self,
@@ -103,7 +113,7 @@ pub struct ActionItemConflict {
     pub message: Option<String>,
 }
 
-#[utoipa::path(
+#[cfg_attr(feature = "enterprise", utoipa::path(
     get,
     path = "/v2/{org_id}/alerts/incidents/{incident_id}/action_items",
     context_path = "/api",
@@ -121,17 +131,40 @@ pub struct ActionItemConflict {
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"})),
         ("x-o2-mcp" = json!({"enabled": false}))
     )
-)]
+))]
+#[cfg_attr(not(feature = "enterprise"), utoipa::path(
+    get,
+    path = "/v2/{org_id}/alerts/incidents/{incident_id}/action_items",
+    context_path = "/api",
+    tag = "Incidents",
+    operation_id = "ListIncidentActionItems",
+    summary = "List action items for an incident",
+    security(("Authorization" = [])),
+    params(("org_id" = String, Path), ("incident_id" = String, Path)),
+    responses((status = 409, description = "Incidents v2 is off", body = MetaHttpResponse)),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+))]
 pub async fn list_for_incident(
     Path((org, incident)): Path<(String, String)>,
     Headers(user): Headers<UserEmail>,
 ) -> Result<Json<Vec<ActionItem>>, Response> {
-    require_read_principal(&org, &user.user_id)?;
-    let items = action_items::list_for_incident(&org, &incident)
-        .await
-        .map_err(error_response)?;
-    authorize_incident(&org, &incident, &user.user_id, "GET").await?;
-    Ok(Json(items))
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (org, incident, user);
+        Err(incidents_v2_off_response())
+    }
+    #[cfg(feature = "enterprise")]
+    {
+        require_read_principal(&org, &user.user_id)?;
+        let items = action_items::list_for_incident(&org, &incident)
+            .await
+            .map_err(error_response)?;
+        authorize_incident(&org, &incident, &user.user_id, "GET").await?;
+        Ok(Json(items))
+    }
 }
 
 #[cfg_attr(feature = "enterprise", utoipa::path(
@@ -168,7 +201,7 @@ pub async fn list_for_incident(
     security(("Authorization" = [])),
     params(("org_id" = String, Path), ("incident_id" = String, Path)),
     responses(
-        (status = 409, description = "Incidents v2 is off", body = ActionItemConflict),
+        (status = 409, description = "Incidents v2 is off", body = MetaHttpResponse),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "create"})),
@@ -180,13 +213,21 @@ pub async fn create(
     Headers(user): Headers<UserEmail>,
     request: Request,
 ) -> Result<Json<ActionItem>, Response> {
-    let actor = human_writer(&org, &user.user_id, &request)?;
-    let case = authorize_incident(&org, &incident, &actor, "POST").await?;
-    let body: CreateRequest = json_body(request).await?;
-    action_items::create(&org, &incident, &actor, case, body)
-        .await
-        .map(Json)
-        .map_err(error_response)
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (org, incident, user, request);
+        Err(incidents_v2_off_response())
+    }
+    #[cfg(feature = "enterprise")]
+    {
+        let actor = human_writer(&org, &user.user_id, &request)?;
+        let case = authorize_incident(&org, &incident, &actor, "POST").await?;
+        let body: CreateRequest = json_body(request).await?;
+        action_items::create(&org, &incident, &actor, case, body)
+            .await
+            .map(Json)
+            .map_err(error_response)
+    }
 }
 
 #[cfg_attr(feature = "enterprise", utoipa::path(
@@ -223,7 +264,7 @@ pub async fn create(
     security(("Authorization" = [])),
     params(("org_id" = String, Path), ("aid" = String, Path)),
     responses(
-        (status = 409, description = "Incidents v2 is off", body = ActionItemConflict),
+        (status = 409, description = "Incidents v2 is off", body = MetaHttpResponse),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
@@ -235,13 +276,21 @@ pub async fn accept(
     Headers(user): Headers<UserEmail>,
     request: Request,
 ) -> Result<Json<ActionItem>, Response> {
-    let actor = human_writer(&org, &user.user_id, &request)?;
-    let case = authorize_item_write(&org, &item, &actor).await?;
-    let body: AcceptRequest = json_body(request).await?;
-    action_items::accept(&org, &item, &actor, case, body)
-        .await
-        .map(Json)
-        .map_err(error_response)
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (org, item, user, request);
+        Err(incidents_v2_off_response())
+    }
+    #[cfg(feature = "enterprise")]
+    {
+        let actor = human_writer(&org, &user.user_id, &request)?;
+        let case = authorize_item_write(&org, &item, &actor).await?;
+        let body: AcceptRequest = json_body(request).await?;
+        action_items::accept(&org, &item, &actor, case, body)
+            .await
+            .map(Json)
+            .map_err(error_response)
+    }
 }
 
 #[cfg_attr(feature = "enterprise", utoipa::path(
@@ -278,7 +327,7 @@ pub async fn accept(
     security(("Authorization" = [])),
     params(("org_id" = String, Path), ("aid" = String, Path)),
     responses(
-        (status = 409, description = "Incidents v2 is off", body = ActionItemConflict),
+        (status = 409, description = "Incidents v2 is off", body = MetaHttpResponse),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
@@ -290,13 +339,21 @@ pub async fn patch(
     Headers(user): Headers<UserEmail>,
     request: Request,
 ) -> Result<Json<ActionItem>, Response> {
-    let actor = human_writer(&org, &user.user_id, &request)?;
-    let case = authorize_item_write(&org, &item, &actor).await?;
-    let body: PatchRequest = json_body(request).await?;
-    action_items::patch(&org, &item, &actor, case, body)
-        .await
-        .map(Json)
-        .map_err(error_response)
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (org, item, user, request);
+        Err(incidents_v2_off_response())
+    }
+    #[cfg(feature = "enterprise")]
+    {
+        let actor = human_writer(&org, &user.user_id, &request)?;
+        let case = authorize_item_write(&org, &item, &actor).await?;
+        let body: PatchRequest = json_body(request).await?;
+        action_items::patch(&org, &item, &actor, case, body)
+            .await
+            .map(Json)
+            .map_err(error_response)
+    }
 }
 
 #[cfg_attr(feature = "enterprise", utoipa::path(
@@ -330,7 +387,7 @@ pub async fn patch(
     security(("Authorization" = [])),
     params(("org_id" = String, Path), ("aid" = String, Path), DeleteQuery),
     responses(
-        (status = 409, description = "Incidents v2 is off", body = ActionItemConflict),
+        (status = 409, description = "Incidents v2 is off", body = MetaHttpResponse),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "delete"})),
@@ -343,13 +400,22 @@ pub async fn delete(
     query: Result<Query<DeleteQuery>, QueryRejection>,
     request: Request,
 ) -> Result<Json<DeletedActionItem>, Response> {
-    let actor = human_writer(&org, &user.user_id, &request)?;
-    let case = authorize_item_write(&org, &item, &actor).await?;
-    let Query(query) = query.map_err(|error| MetaHttpResponse::bad_request(error.body_text()))?;
-    action_items::delete(&org, &item, &actor, case, query.expected_updated_at)
-        .await
-        .map_err(error_response)?;
-    Ok(Json(DeletedActionItem { deleted: true }))
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (org, item, user, query, request);
+        Err(incidents_v2_off_response())
+    }
+    #[cfg(feature = "enterprise")]
+    {
+        let actor = human_writer(&org, &user.user_id, &request)?;
+        let case = authorize_item_write(&org, &item, &actor).await?;
+        let Query(query) =
+            query.map_err(|error| MetaHttpResponse::bad_request(error.body_text()))?;
+        action_items::delete(&org, &item, &actor, case, query.expected_updated_at)
+            .await
+            .map_err(error_response)?;
+        Ok(Json(DeletedActionItem { deleted: true }))
+    }
 }
 
 #[cfg_attr(feature = "enterprise", utoipa::path(
@@ -386,7 +452,7 @@ pub async fn delete(
     security(("Authorization" = [])),
     params(("org_id" = String, Path), ("aid" = String, Path)),
     responses(
-        (status = 409, description = "Incidents v2 is off", body = ActionItemConflict),
+        (status = 409, description = "Incidents v2 is off", body = MetaHttpResponse),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
@@ -398,19 +464,27 @@ pub async fn tracker(
     Headers(user): Headers<UserEmail>,
     request: Request,
 ) -> Result<Json<ActionItem>, Response> {
-    let actor = human_writer(&org, &user.user_id, &request)?;
-    let case = authorize_item_write(&org, &item, &actor).await?;
-    let body: TrackerRequest = json_body(request).await?;
-    if let TrackerRequest::Create { destination } = &body {
-        authorize_destination(&org, &actor, destination).await?;
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (org, item, user, request);
+        Err(incidents_v2_off_response())
     }
-    action_items::link_tracker(&org, &item, &actor, case, body)
-        .await
-        .map(Json)
-        .map_err(error_response)
+    #[cfg(feature = "enterprise")]
+    {
+        let actor = human_writer(&org, &user.user_id, &request)?;
+        let case = authorize_item_write(&org, &item, &actor).await?;
+        let body: TrackerRequest = json_body(request).await?;
+        if let TrackerRequest::Create { destination } = &body {
+            authorize_destination(&org, &actor, destination).await?;
+        }
+        action_items::link_tracker(&org, &item, &actor, case, body)
+            .await
+            .map(Json)
+            .map_err(error_response)
+    }
 }
 
-#[utoipa::path(
+#[cfg_attr(feature = "enterprise", utoipa::path(
     get,
     path = "/v2/{org_id}/alerts/incidents/action_items",
     context_path = "/api",
@@ -428,27 +502,47 @@ pub async fn tracker(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"})),
         ("x-o2-mcp" = json!({"enabled": false}))
     )
-)]
+))]
+#[cfg_attr(not(feature = "enterprise"), utoipa::path(
+    get,
+    path = "/v2/{org_id}/alerts/incidents/action_items",
+    context_path = "/api",
+    tag = "Incidents",
+    operation_id = "ListOrgIncidentActionItems",
+    summary = "List action items across incidents",
+    security(("Authorization" = [])),
+    params(("org_id" = String, Path), ListQuery),
+    responses((status = 409, description = "Incidents v2 is off", body = MetaHttpResponse)),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+))]
 pub async fn list(
     Path(org): Path<String>,
     Headers(user): Headers<UserEmail>,
     query: Result<Query<ListQuery>, QueryRejection>,
 ) -> Result<Json<ActionItemPage>, Response> {
-    let Query(query) = query.map_err(|error| MetaHttpResponse::bad_request(error.body_text()))?;
-    let principal = &user.user_id;
-    require_read_principal(&org, principal)?;
-    #[cfg(feature = "enterprise")]
-    let include_cases = {
-        require_incident_list(&org, principal).await?;
-        security::security_allowed(&org, principal, "GET").await
-    };
     #[cfg(not(feature = "enterprise"))]
-    let include_cases = false;
-    list_page(&org, principal, &query, include_cases)
-        .await
-        .map(Json)
+    {
+        let _ = (org, user, query);
+        Err(incidents_v2_off_response())
+    }
+    #[cfg(feature = "enterprise")]
+    {
+        let Query(query) =
+            query.map_err(|error| MetaHttpResponse::bad_request(error.body_text()))?;
+        let principal = &user.user_id;
+        require_read_principal(&org, principal)?;
+        require_incident_list(&org, principal).await?;
+        let include_cases = security::security_allowed(&org, principal, "GET").await;
+        list_page(&org, principal, &query, include_cases)
+            .await
+            .map(Json)
+    }
 }
 
+#[cfg(feature = "enterprise")]
 async fn list_page(
     org: &str,
     principal: &str,
@@ -514,6 +608,7 @@ async fn list_page(
     }
 }
 
+#[cfg(feature = "enterprise")]
 fn human_writer(org: &str, user: &str, request: &Request) -> Result<String, Response> {
     if !incidents_v2_enabled() {
         return Err(conflict("v2_disabled", None));
@@ -528,6 +623,7 @@ fn human_writer(org: &str, user: &str, request: &Request) -> Result<String, Resp
     Ok(caller.email)
 }
 
+#[cfg(feature = "enterprise")]
 fn require_read_principal(org: &str, principal: &str) -> Result<(), Response> {
     if security::rca_scope::is_sys_rca_agent(org, principal) {
         return Err(MetaHttpResponse::forbidden(
@@ -537,11 +633,13 @@ fn require_read_principal(org: &str, principal: &str) -> Result<(), Response> {
     Ok(())
 }
 
+#[cfg(feature = "enterprise")]
 async fn authorize_item_write(org: &str, item: &str, principal: &str) -> Result<bool, Response> {
     let item = action_items::get(org, item).await.map_err(error_response)?;
     authorize_incident(org, &item.incident_id, principal, "PUT").await
 }
 
+#[cfg(feature = "enterprise")]
 async fn authorize_incident(
     org: &str,
     incident: &str,
@@ -552,25 +650,12 @@ async fn authorize_incident(
         .await
         .map_err(internal_error)?
         .ok_or_else(|| MetaHttpResponse::not_found("Incident not found"))?;
-    #[cfg(feature = "enterprise")]
-    {
-        let security_method = if matches!(method, "POST" | "PUT") {
-            "PUT"
-        } else {
-            "GET"
-        };
-        security::guard_case_or_incidents(org, principal, incident, security_method, method)
-            .await?;
-    }
-    #[cfg(not(feature = "enterprise"))]
-    {
-        let _ = (principal, method);
-        if case {
-            return Err(MetaHttpResponse::forbidden(
-                "Security read permission is required",
-            ));
-        }
-    }
+    let security_method = if matches!(method, "POST" | "PUT") {
+        "PUT"
+    } else {
+        "GET"
+    };
+    security::guard_case_or_incidents(org, principal, incident, security_method, method).await?;
     Ok(case)
 }
 
@@ -594,6 +679,7 @@ async fn require_incident_list(org: &str, principal: &str) -> Result<(), Respons
     Err(MetaHttpResponse::forbidden("Unauthorized Access"))
 }
 
+#[cfg(feature = "enterprise")]
 async fn authorize_destination(
     org: &str,
     principal: &str,
@@ -619,6 +705,7 @@ async fn authorize_destination(
     ))
 }
 
+#[cfg(feature = "enterprise")]
 async fn json_body<T: DeserializeOwned>(request: Request) -> Result<T, Response> {
     ValidatedJson::<T>::from_request(request, &())
         .await
@@ -626,6 +713,7 @@ async fn json_body<T: DeserializeOwned>(request: Request) -> Result<T, Response>
         .map_err(IntoResponse::into_response)
 }
 
+#[cfg(feature = "enterprise")]
 fn conflict(code: &'static str, message: Option<String>) -> Response {
     (
         StatusCode::CONFLICT,
@@ -634,6 +722,7 @@ fn conflict(code: &'static str, message: Option<String>) -> Response {
         .into_response()
 }
 
+#[cfg(feature = "enterprise")]
 fn error_response(error: Error) -> Response {
     match error {
         Error::NotFound => MetaHttpResponse::not_found("Incident or action item not found"),
@@ -653,6 +742,7 @@ fn error_response(error: Error) -> Response {
     }
 }
 
+#[cfg(feature = "enterprise")]
 fn internal_error(error: impl std::fmt::Display) -> Response {
     log::error!("[incidents] action item request failed: {error}");
     MetaHttpResponse::internal_error("Could not process the incident action item request")

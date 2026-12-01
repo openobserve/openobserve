@@ -384,6 +384,7 @@ enum IssueIntent<'a> {
         description: &'a str,
         fence: Option<TrackerCreateFence<'a>>,
     },
+    #[cfg(feature = "enterprise")]
     TrackerSearch,
 }
 
@@ -391,7 +392,9 @@ impl IssueIntent<'_> {
     fn query(&self, project: &str, label: &str) -> String {
         match self {
             Self::Notification(_) => jql(project, label),
-            Self::Tracker { .. } | Self::TrackerSearch => tracker_jql(project, label),
+            Self::Tracker { .. } => tracker_jql(project, label),
+            #[cfg(feature = "enterprise")]
+            Self::TrackerSearch => tracker_jql(project, label),
         }
     }
 
@@ -408,7 +411,9 @@ impl IssueIntent<'_> {
                 cut(summary, SUMMARY_MAX_CHARS),
                 cut(&plain(description), DESCRIPTION_MAX_CHARS),
             )),
-            Self::Notification(_) | Self::TrackerSearch => None,
+            Self::Notification(_) => None,
+            #[cfg(feature = "enterprise")]
+            Self::TrackerSearch => None,
         }
     }
 }
@@ -480,6 +485,7 @@ pub async fn create_or_find_issue(
     .ok_or_else(|| anyhow!("Jira did not return an issue key"))
 }
 
+#[cfg(feature = "enterprise")]
 pub(crate) async fn find_issue(
     endpoint: &Endpoint,
     label: &str,
