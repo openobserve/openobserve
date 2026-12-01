@@ -385,7 +385,7 @@ impl UnverifiedCitation {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct RecordedReplayTarget {
     pub tool: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
