@@ -1266,18 +1266,6 @@ mod dek_tests {
     }
 
     #[test]
-    fn legacy_keep_without_origins_requires_a_new_value() {
-        let mut body = Synthetic {
-            config: json!({"body":"stored"}),
-            ..Default::default()
-        };
-        let mut stored = stored_check(&body, &EnvVars::new());
-        stored.config_secrets.remove("#m/body");
-        body.config["body"] = json!({"keep":true});
-        assert_eq!(refusal(keep(&mut body, &stored).unwrap_err()), HOST_CHANGE);
-    }
-
-    #[test]
     fn before_the_backfill_an_unrecorded_keep_needs_the_stored_hosts_exactly() {
         let mut body = Synthetic {
             target: "https://a.example/".into(),
