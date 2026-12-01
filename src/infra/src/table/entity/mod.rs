@@ -126,6 +126,7 @@ pub mod query_history;
 pub mod rate_limit_rules;
 pub mod rca_delivery_obligations;
 pub mod rca_feedback;
+pub mod rca_run_grades;
 pub mod rca_runs;
 pub mod rca_skipped_pages;
 pub mod rca_steering;

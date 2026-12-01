@@ -3992,6 +3992,7 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), errors::Error> {
         .filter(alert_incidents::Column::OrgId.eq(org_id))
         .exec(&txn)
         .await?;
+    super::rca_run_grades::delete_by_org(&txn, org_id).await?;
     alert_incident_numbers::Entity::delete_by_id(org_id)
         .exec(&txn)
         .await?;

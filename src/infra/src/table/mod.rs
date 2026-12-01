@@ -116,6 +116,7 @@ pub mod ratelimit;
 pub mod rca_delivery_obligations;
 pub mod rca_feedback;
 pub mod rca_fence;
+pub mod rca_run_grades;
 pub mod rca_runs;
 pub mod rca_skipped_pages;
 pub mod rca_steering;

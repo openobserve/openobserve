@@ -56,6 +56,7 @@ pub const COVERAGE: &[Coverage] = &[
     table("public_dashboards", DB),
     table("rca_delivery_obligations", DB),
     table("rca_feedback", DB),
+    table("rca_run_grades", DB),
     table("rca_runs", DB),
     table("rca_skipped_pages", DB),
     table("rca_steering", DB),

@@ -174,6 +174,7 @@ pub(super) async fn record_locked_in(
 
     if insert_cursors(txn, &org, &incident_id, n - 1, now).await? {
         arm_sweep(txn, &org, now).await?;
+        arm_grading_reconcile(txn, &org, now).await?;
     }
     Ok(true)
 }
@@ -185,6 +186,24 @@ pub async fn arm_sweep(conn: &impl ConnectionTrait, org: &str, now: i64) -> Resu
             org: org.to_owned(),
             module: TriggerModule::IncidentHousekeeping,
             module_key: HousekeepingKind::Fanout(org.to_owned()).key(),
+            next_run_at: now,
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+pub async fn arm_grading_reconcile(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    now: i64,
+) -> Result<(), DbErr> {
+    scheduler::push_if_missing_with(
+        conn,
+        &Trigger {
+            org: org.to_owned(),
+            module: TriggerModule::IncidentHousekeeping,
+            module_key: HousekeepingKind::GradeReconcile(org.to_owned()).key(),
             next_run_at: now,
             ..Default::default()
         },
@@ -205,6 +224,32 @@ pub async fn claim(
         .await?
         .map(|row| row.try_get("", "n"))
         .transpose()
+}
+
+pub async fn ensure_grading_cursor(
+    db: &impl TransactionTrait,
+    org: &str,
+    incident: &str,
+    now: i64,
+) -> Result<(), DbErr> {
+    let txn = db.begin().await?;
+    if let Some(row) = alert_incidents::get_locked(&txn, org, incident).await? {
+        txn.execute(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "INSERT INTO incident_activity_cursors
+             (org_id, incident_id, consumer, n, attempts, next_at, updated_at)
+             VALUES ($1, $2, $3, $4, 0, $5, $5) ON CONFLICT DO NOTHING",
+            [
+                org.into(),
+                incident.into(),
+                Consumer::Grading.as_str().into(),
+                row.activity_n.into(),
+                now.into(),
+            ],
+        ))
+        .await?;
+    }
+    txn.commit().await
 }
 
 pub async fn renew(

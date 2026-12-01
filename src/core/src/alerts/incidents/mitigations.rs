@@ -1088,7 +1088,10 @@ fn superseded<'a>(events: &'a [IncidentEvent], attempt: &str) -> Option<&'a str>
     })
 }
 
-fn applied<'a>(events: &'a [IncidentEvent], mut attempt: &'a str) -> Option<&'a IncidentEvent> {
+pub(super) fn applied<'a>(
+    events: &'a [IncidentEvent],
+    mut attempt: &'a str,
+) -> Option<&'a IncidentEvent> {
     let mut retracted = false;
     for e in events.iter().rev() {
         match &e.event_type {

@@ -1959,7 +1959,7 @@ pub async fn get_incident_rca_run(
                 if !security::rca_scope::record_history_response(&org_id, &rca, true).await {
                     return MetaHttpResponse::forbidden("This analysis cannot read past runs");
                 }
-                MetaHttpResponse::json(run)
+                incident_rca_run_response(&org_id, &incident_id, run).await
             }
             Ok(None) => MetaHttpResponse::not_found("Run not found"),
             Err(e) => MetaHttpResponse::internal_error(e),
@@ -2005,7 +2005,7 @@ pub async fn get_incident_rca_run(
             {
                 used.remove("past_causes");
             }
-            MetaHttpResponse::json(run)
+            incident_rca_run_response(&org_id, &incident_id, run).await
         }
         Ok(_) => MetaHttpResponse::not_found("Run not found"),
         Err(e) => MetaHttpResponse::internal_error(e),
@@ -3728,6 +3728,28 @@ fn move_event_endpoints(
         },
         _ => [None, None],
     }
+}
+
+#[cfg(feature = "enterprise")]
+async fn incident_rca_run_response(
+    org: &str,
+    incident: &str,
+    mut run: config::meta::alerts::rca_runs::RcaRun,
+) -> Response {
+    if common::meta::incidents_v2::incidents_v2_enabled() {
+        match infra::table::rca_run_grades::get(
+            infra::db::get_orm_client_rw().await,
+            org,
+            incident,
+            &run.run_id,
+        )
+        .await
+        {
+            Ok(grade) => run.grade = grade,
+            Err(error) => return MetaHttpResponse::internal_error(error),
+        }
+    }
+    MetaHttpResponse::json(run)
 }
 
 #[cfg(feature = "enterprise")]

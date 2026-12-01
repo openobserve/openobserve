@@ -1327,11 +1327,11 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
         incident_action_items, incident_activity, incident_contexts, incident_declare_keys,
         incident_events, incident_integrations, incident_links, incident_recovery_checks, llm_eval,
         llm_prompts, llm_secrets, oncall_teams, online_eval_jobs, org_ai_toolsets, org_telephony,
-        providers, query_history, ratelimit, rca_feedback, rca_runs, rca_steering, re_pattern,
-        re_pattern_stream_map, rum_pa, score_configs, scorers, search_queue, slack_alert_messages,
-        slo, slo_backfill_jobs, slo_budget, slos, status_pages, synthetics_agents,
-        synthetics_checks, synthetics_environments, synthetics_locations, synthetics_probe_tokens,
-        synthetics_variables, timed_annotations, workflows,
+        providers, query_history, ratelimit, rca_feedback, rca_run_grades, rca_runs, rca_steering,
+        re_pattern, re_pattern_stream_map, rum_pa, score_configs, scorers, search_queue,
+        slack_alert_messages, slo, slo_backfill_jobs, slo_budget, slos, status_pages,
+        synthetics_agents, synthetics_checks, synthetics_environments, synthetics_locations,
+        synthetics_probe_tokens, synthetics_variables, timed_annotations, workflows,
     };
 
     // FK-constrained children must be deleted before their parents.
@@ -1340,6 +1340,7 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     let conn = infra::db::get_orm_client_rw().await;
     rca_feedback::delete_by_org(conn, org_id).await?;
     incident_action_items::delete_by_org(conn, org_id).await?;
+    rca_run_grades::delete_by_org(conn, org_id).await?;
     incident_activity::delete_by_org(conn, org_id).await?;
     incident_recovery_checks::delete_by_org(conn, org_id).await?;
     incident_contexts::delete_by_org(conn, org_id).await?;
@@ -2743,6 +2744,10 @@ mod tests {
         (
             "infra/src/table/incident_activity.rs",
             include_str!("../../../infra/src/table/incident_activity.rs"),
+        ),
+        (
+            "infra/src/table/rca_run_grades.rs",
+            include_str!("../../../infra/src/table/rca_run_grades.rs"),
         ),
         (
             "infra/src/table/incident_integrations.rs",

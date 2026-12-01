@@ -20,7 +20,7 @@ use config::{
         incidents::{IncidentEvent, IncidentEventType},
         rca_runs::{
             RcaDetailFields, RcaRun, RcaSummary, ReportFormat, RunError, RunMode, RunState,
-            RunSubjectType, RunTrigger, V1Report, has_v1_reports, v1_reports,
+            RunSubjectType, RunTrigger, V1Report,
         },
     },
     utils::{redact::redact_rca_details, time::now_micros},
@@ -440,26 +440,8 @@ pub async fn v1_reports_of(
     org_id: &str,
     incident: &alert_incidents::Model,
 ) -> anyhow::Result<Vec<V1Report>> {
-    let Some(topology) = incident
-        .topology_context
-        .as_ref()
-        .filter(|topology| has_v1_reports(topology))
-    else {
-        return Ok(Vec::new());
-    };
-    // Runs write `AIAnalysisComplete` too; only the ones before the first run are pre-run.
-    let first_run = runs_table::first_started_at_for_incident(org_id, &incident.id).await?;
-    let mut completed_at: Vec<i64> = infra::table::incident_events::get(org_id, &incident.id)
-        .await?
-        .into_iter()
-        .filter(|event| {
-            matches!(event.event_type, IncidentEventType::AIAnalysisComplete)
-                && first_run.is_none_or(|first| event.timestamp < first)
-        })
-        .map(|event| event.timestamp)
-        .collect();
-    completed_at.sort_unstable_by(|a, b| b.cmp(a));
-    Ok(v1_reports(topology, &completed_at, incident.created_at))
+    anyhow::ensure!(org_id == incident.org_id, "RCA history org mismatch");
+    Ok(runs_table::v1_reports_for_incident(infra::db::get_orm_client_ro().await, incident).await?)
 }
 
 /// A pre-run report of the incident as a run, with its report text.

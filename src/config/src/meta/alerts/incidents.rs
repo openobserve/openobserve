@@ -1744,7 +1744,13 @@ impl ActivityKind {
                 (Self::TeamPaged, Some(actor.as_str()), Some(team_id.clone()))
             }
             E::CauseReviewed { actor, .. } => (Self::CauseReviewed, Some(actor.as_str()), None),
-            E::FeedbackGiven { actor, .. } => (Self::FeedbackGiven, Some(actor.as_str()), None),
+            E::FeedbackGiven {
+                actor, target_kind, ..
+            } => (
+                Self::FeedbackGiven,
+                Some(actor.as_str()),
+                (target_kind == "run").then(|| "run".to_owned()),
+            ),
             E::Alert { .. }
             | E::Archived { .. }
             | E::Restored { .. }
@@ -1840,14 +1846,16 @@ pub struct ActivitySnapshot {
 #[serde(rename_all = "snake_case")]
 pub enum Consumer {
     Stream,
+    Grading,
 }
 
 impl Consumer {
-    pub const ALL: [Self; 1] = [Self::Stream];
+    pub const ALL: [Self; 2] = [Self::Stream, Self::Grading];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Stream => "stream",
+            Self::Grading => "grading",
         }
     }
 }

@@ -317,6 +317,7 @@ mod m20270105_000001_add_incident_list_fields;
 mod m20270106_000001_add_incident_archive;
 mod m20270107_000001_create_incident_action_items;
 mod m20270109_000001_create_incident_activity;
+mod m20270112_000001_create_rca_run_grades;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -530,6 +531,15 @@ pub async fn create_incident_recovery_checks_for_test(
 #[cfg(any(test, feature = "test-utils"))]
 pub async fn create_rca_feedback_for_test(db: &sea_orm::DatabaseConnection) -> Result<(), DbErr> {
     m20270101_000001_create_rca_feedback::Migration
+        .up(&SchemaManager::new(db))
+        .await
+}
+
+#[cfg(test)]
+pub(super) async fn create_rca_run_grades_for_test(
+    db: &sea_orm::DatabaseConnection,
+) -> Result<(), DbErr> {
+    m20270112_000001_create_rca_run_grades::Migration
         .up(&SchemaManager::new(db))
         .await
 }
@@ -1063,6 +1073,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270106_000001_add_incident_archive::Migration),
             Box::new(m20270107_000001_create_incident_action_items::Migration),
             Box::new(m20270109_000001_create_incident_activity::Migration),
+            Box::new(m20270112_000001_create_rca_run_grades::Migration),
         ]
     }
 }
@@ -1245,6 +1256,7 @@ mod tests {
         (191, "m20270106_000001_add_incident_archive"),
         (192, "m20270107_000001_create_incident_action_items"),
         (194, "m20270109_000001_create_incident_activity"),
+        (197, "m20270112_000001_create_rca_run_grades"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail

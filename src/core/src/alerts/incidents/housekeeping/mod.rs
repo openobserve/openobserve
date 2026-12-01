@@ -41,6 +41,7 @@ use sea_orm::{EntityTrait, QuerySelect};
 pub(crate) use self::similarity::{
     enqueue_for_cause_review_in, enqueue_similarity, seed_backfills,
 };
+use super::fanout;
 
 #[cfg(test)]
 tokio::task_local! {
@@ -52,6 +53,7 @@ const MINUTE: i64 = 60_000_000;
 const DAY: i64 = 24 * 60 * MINUTE;
 const REMIND: &str = "remind";
 const FANOUT_INTERVAL_US: i64 = 15_000_000;
+const GRADE_RECONCILE_INTERVAL_US: i64 = 10 * MINUTE;
 
 pub(crate) async fn handle(trigger: &Trigger) -> anyhow::Result<()> {
     if !v2_enabled() {
@@ -69,6 +71,12 @@ pub(crate) async fn handle(trigger: &Trigger) -> anyhow::Result<()> {
                 log::warn!("[INCIDENT FANOUT] sweep for {org}: {error:#}");
             }
             return finish(trigger, Some(now_micros() + FANOUT_INTERVAL_US)).await;
+        }
+        HousekeepingKind::GradeReconcile(org) if *org == trigger.org => {
+            if let Err(error) = fanout::reconcile_grades(org).await {
+                log::warn!("[INCIDENT GRADING] reconciliation for {org}: {error:#}");
+            }
+            return finish(trigger, Some(now_micros() + GRADE_RECONCILE_INTERVAL_US)).await;
         }
         HousekeepingKind::Similarity(id) => {
             return similarity::handle_similarity(trigger, id).await;
@@ -120,7 +128,9 @@ pub(crate) async fn seed_existing_orgs() -> anyhow::Result<()> {
 pub(super) async fn seed_org(org: &str) -> anyhow::Result<()> {
     let now = now_micros();
     if v2_enabled() {
-        incident_activity::arm_sweep(get_orm_client_rw().await, org, now).await?;
+        let db = get_orm_client_rw().await;
+        incident_activity::arm_sweep(db, org, now).await?;
+        incident_activity::arm_grading_reconcile(db, org, now).await?;
     }
     arm(org, HousekeepingKind::RecoveryResync(org.to_owned()), now).await?;
     arm(
@@ -195,7 +205,8 @@ async fn dispatch(
         | HousekeepingKind::RecoveryResync(_)
         | HousekeepingKind::Similarity(_)
         | HousekeepingKind::FingerprintBackfill(_)
-        | HousekeepingKind::Fanout(_) => Ok(None),
+        | HousekeepingKind::Fanout(_)
+        | HousekeepingKind::GradeReconcile(_) => Ok(None),
     }
 }
 

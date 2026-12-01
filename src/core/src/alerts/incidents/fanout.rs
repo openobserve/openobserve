@@ -13,14 +13,20 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#[path = "fanout/grading.rs"]
+mod grading;
 #[path = "fanout/stream.rs"]
 mod stream;
 
-use std::time::Duration;
+#[cfg(feature = "enterprise")]
+use std::collections::BTreeMap;
+use std::{future::Future, time::Duration};
 
 #[cfg(not(feature = "enterprise"))]
 use common::meta::incidents_v2::incidents_v2_enabled as v2_enabled;
 use config::{ider, meta::alerts::incidents::Consumer};
+#[cfg(feature = "enterprise")]
+use infra::table::rca_run_grades;
 use infra::{
     db::{clock_micros, get_orm_client_rw},
     table::{
@@ -36,6 +42,8 @@ use super::housekeeping::v2_enabled;
 
 const RENEW_AFTER: Duration = Duration::from_secs(30);
 const BATCH_SIZE: u64 = 500;
+#[cfg(feature = "enterprise")]
+const RECONCILE_LIMIT: i64 = 100;
 
 struct DeliveryError {
     message: String,
@@ -64,6 +72,60 @@ pub(super) async fn sweep(org: &str) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(feature = "enterprise")]
+pub(super) async fn reconcile_grades(org: &str) -> anyhow::Result<()> {
+    let db = get_orm_client_rw().await;
+    let mut by_incident = BTreeMap::<_, Vec<_>>::new();
+    for run in rca_run_grades::ungraded_confirmed(db, org, RECONCILE_LIMIT).await? {
+        by_incident
+            .entry(run.incident_id)
+            .or_default()
+            .push(run.run_id);
+    }
+    for (incident, runs) in by_incident {
+        if let Err(error) = reconcile_incident(db, org, &incident, &runs).await {
+            log::warn!("[INCIDENT GRADING] reconciliation for {org}/{incident}: {error:#}");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "enterprise")]
+async fn reconcile_incident(
+    db: &DatabaseConnection,
+    org: &str,
+    incident: &str,
+    runs: &[String],
+) -> anyhow::Result<()> {
+    let owner = ider::uuid();
+    let lease = Lease {
+        org,
+        incident,
+        consumer: Consumer::Grading,
+        owner: &owner,
+    };
+    let now = clock_micros(db).await?;
+    incident_activity::ensure_grading_cursor(db, org, incident, now).await?;
+    if incident_activity::claim(db, &lease, now).await?.is_none() {
+        return Ok(());
+    }
+    let grade = grading::grade_runs(db, org, incident, Some(runs));
+    let Some(result) = with_lease(db, &lease, grade).await? else {
+        return Ok(());
+    };
+    let now = clock_micros(db).await?;
+    match result {
+        Ok(()) => {
+            incident_activity::release(db, &lease, now).await?;
+            Ok(())
+        }
+        Err(error) => {
+            incident_activity::fail(db, &lease, now, None, &error.to_string()).await?;
+            Err(error)
+        }
+    }
 }
 
 fn nudge(org: &str, incident: &str) {
@@ -104,7 +166,8 @@ async fn drive(org: &str, incident: &str, consumer: Consumer) -> anyhow::Result<
         if !incident_activity::renew(db, &lease, clock_micros(db).await?).await? {
             break;
         }
-        let Some(result) = deliver_with_lease(db, &lease, &rows).await? else {
+        let delivery = deliver(db, &lease, &rows);
+        let Some(result) = with_lease(db, &lease, delivery).await? else {
             break;
         };
         let now = clock_micros(db).await?;
@@ -119,14 +182,13 @@ async fn drive(org: &str, incident: &str, consumer: Consumer) -> anyhow::Result<
     Ok(())
 }
 
-async fn deliver_with_lease(
+async fn with_lease<T>(
     db: &DatabaseConnection,
     lease: &Lease<'_>,
-    rows: &[Model],
-) -> anyhow::Result<Option<Result<(), DeliveryError>>> {
+    send: impl Future<Output = T>,
+) -> anyhow::Result<Option<T>> {
     let mut renew = interval_at(Instant::now() + RENEW_AFTER, RENEW_AFTER);
     renew.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let send = deliver(lease.consumer, lease.org, rows);
     tokio::pin!(send);
     loop {
         tokio::select! {
@@ -141,15 +203,19 @@ async fn deliver_with_lease(
     }
 }
 
-async fn deliver(consumer: Consumer, org: &str, rows: &[Model]) -> Result<(), DeliveryError> {
-    match consumer {
-        Consumer::Stream => stream::send(org, rows)
-            .await
-            .map_err(|error| DeliveryError {
-                message: error.to_string(),
-                retry_after_us: None,
-            }),
-    }
+async fn deliver(
+    db: &DatabaseConnection,
+    lease: &Lease<'_>,
+    rows: &[Model],
+) -> Result<(), DeliveryError> {
+    let result = match lease.consumer {
+        Consumer::Stream => stream::send(lease.org, rows).await,
+        Consumer::Grading => grading::deliver(db, lease.org, lease.incident, rows).await,
+    };
+    result.map_err(|error| DeliveryError {
+        message: error.to_string(),
+        retry_after_us: None,
+    })
 }
 
 #[cfg(test)]
