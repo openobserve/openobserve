@@ -64,6 +64,7 @@ pub enum TriggerModule {
     // Stored by number, so the value is explicit and a variant added above cannot move it.
     AutoObserve = 13,
     IncidentRecovery = 14,
+    IncidentHousekeeping = 15,
 }
 
 impl TriggerModule {
@@ -75,7 +76,8 @@ impl TriggerModule {
             | Self::FleetRollout
             | Self::OncallSlackSync
             | Self::AutoObserve
-            | Self::IncidentRecovery => true,
+            | Self::IncidentRecovery
+            | Self::IncidentHousekeeping => true,
             Self::Report
             | Self::Alert
             | Self::DerivedStream
@@ -91,7 +93,7 @@ impl TriggerModule {
     /// Exhaustive; a hidden module's rows are stored realtime, which every older shared pull skips.
     pub fn hidden_from_older_pullers(&self) -> bool {
         match self {
-            Self::AutoObserve | Self::IncidentRecovery => true,
+            Self::AutoObserve | Self::IncidentRecovery | Self::IncidentHousekeeping => true,
             Self::Report
             | Self::Alert
             | Self::DerivedStream
@@ -127,6 +129,7 @@ impl std::fmt::Display for TriggerModule {
             Self::OncallSlackSync => write!(f, "oncall_slack_sync"),
             Self::AutoObserve => write!(f, "autoobserve"),
             Self::IncidentRecovery => write!(f, "incident_recovery"),
+            Self::IncidentHousekeeping => write!(f, "incident_housekeeping"),
         }
     }
 }
@@ -487,6 +490,7 @@ mod tests {
             TriggerModule::OncallSlackSync,
             TriggerModule::AutoObserve,
             TriggerModule::IncidentRecovery,
+            TriggerModule::IncidentHousekeeping,
         ]
         .map(|m| m as i32);
         let distinct: std::collections::HashSet<_> = taken.iter().collect();
@@ -511,6 +515,21 @@ mod tests {
         let module = TriggerModule::IncidentRecovery;
         let encoded = serde_json::to_string(&module).unwrap();
         assert_eq!(encoded, r#""IncidentRecovery""#);
+        assert_eq!(
+            serde_json::from_str::<TriggerModule>(&encoded).unwrap(),
+            module
+        );
+        assert!(module.completes_by_claim());
+        assert!(module.hidden_from_older_pullers());
+    }
+
+    #[test]
+    fn s41_housekeeping_trigger_round_trips_by_name_and_completes_by_claim() {
+        let module = TriggerModule::IncidentHousekeeping;
+        assert_eq!(module.clone() as i32, 15);
+        assert_eq!(module.to_string(), "incident_housekeeping");
+        let encoded = serde_json::to_string(&module).unwrap();
+        assert_eq!(encoded, r#""IncidentHousekeeping""#);
         assert_eq!(
             serde_json::from_str::<TriggerModule>(&encoded).unwrap(),
             module

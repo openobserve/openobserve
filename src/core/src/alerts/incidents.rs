@@ -26,6 +26,7 @@ pub mod declare;
 mod duplicates;
 pub mod feedback;
 mod first_open;
+pub(crate) mod housekeeping;
 pub mod mitigations;
 #[cfg(feature = "enterprise")]
 pub mod page_team;
@@ -3617,6 +3618,7 @@ async fn announce_opened(
         &subject.name,
         triggered_at,
     );
+    housekeeping::enqueue_similarity(org_id, incident_id).await;
     Ok(())
 }
 
@@ -7078,9 +7080,10 @@ async fn launch_incident_rca(
         &incident_id,
         previous_analysis,
         evidence,
-        super::rca_context::IncidentContextPrincipal::Run(
-            trigger.is_user_started().then_some(user_email.as_str()),
-        ),
+        super::rca_context::IncidentContextPrincipal::Run {
+            user: trigger.is_user_started().then_some(user_email.as_str()),
+            run_id: &run_id,
+        },
     )
     .await;
     let context = rca_service::rca_context_json(&context);
@@ -7839,6 +7842,7 @@ async fn resolve_follow_ups(
         if !reviewed {
             repairs.failed.push("review draft");
         }
+        housekeeping::enqueue_similarity(org_id, incident_id).await;
     }
     Ok(repairs)
 }
@@ -8007,12 +8011,14 @@ pub async fn record_auto_resolved(
     incident_id: &str,
     muted_by_downtime_id: Option<&str>,
 ) -> Result<(), anyhow::Error> {
-    let Some(downtime_id) = muted_by_downtime_id else {
-        return crate::incidents::append_event(org_id, incident_id, IncidentEvent::resolved(None))
-            .await;
+    let recorded = if let Some(downtime_id) = muted_by_downtime_id {
+        let conn = infra::db::get_orm_client_rw().await;
+        record_muted_auto_resolve(conn, org_id, incident_id, downtime_id).await
+    } else {
+        crate::incidents::append_event(org_id, incident_id, IncidentEvent::resolved(None)).await
     };
-    let conn = infra::db::get_orm_client_rw().await;
-    record_muted_auto_resolve(conn, org_id, incident_id, downtime_id).await
+    housekeeping::enqueue_similarity(org_id, incident_id).await;
+    recorded
 }
 
 /// Update incident title

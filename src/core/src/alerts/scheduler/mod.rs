@@ -27,7 +27,18 @@ pub use calibration::{LastRun, last_run};
 
 // The main function that creates and runs the scheduler
 pub async fn run() -> Result<(), anyhow::Error> {
-    worker::Scheduler::new(scheduler_config()).run().await
+    let scheduler = worker::Scheduler::new(scheduler_config());
+    #[cfg(feature = "enterprise")]
+    {
+        tokio::select! {
+            result = scheduler.run() => result,
+            () = scheduler.watch_housekeeping() => Ok(()),
+        }
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        scheduler.run().await
+    }
 }
 
 /// A region the job election passed over claims only its own AutoObserve row.

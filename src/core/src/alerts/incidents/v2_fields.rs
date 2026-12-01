@@ -131,8 +131,14 @@ pub(super) async fn record_owner_team(
     let Some(team) = owner_team(paged, routed) else {
         return;
     };
-    if let Err(e) = table::set_owner_team_if_unset(org_id, incident_id, &team).await {
-        log::error!("[incidents] could not store the owner team of {org_id}/{incident_id}: {e}");
+    match table::set_owner_team_if_unset(org_id, incident_id, &team).await {
+        Ok(true) => super::housekeeping::enqueue_similarity(org_id, incident_id).await,
+        Ok(false) => {}
+        Err(e) => {
+            log::error!(
+                "[incidents] could not store the owner team of {org_id}/{incident_id}: {e}"
+            );
+        }
     }
 }
 

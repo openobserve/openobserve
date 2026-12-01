@@ -1047,6 +1047,9 @@ pub async fn handle_triggers(
         db::scheduler::TriggerModule::IncidentRecovery => {
             handle_incident_recovery_trigger(&trigger).await
         }
+        db::scheduler::TriggerModule::IncidentHousekeeping => {
+            crate::alerts::incidents::housekeeping::handle(&trigger).await
+        }
     }
 }
 

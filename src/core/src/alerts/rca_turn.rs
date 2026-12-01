@@ -509,8 +509,6 @@ async fn start_turn(
         caps,
     )
     .await?;
-    let admitted = guard_admitted_run(&run, admitted).await?;
-
     let settings = crate::ai_chat::org_settings(&run.org_id)
         .await
         .inspect_err(|e| {
@@ -520,6 +518,21 @@ async fn start_turn(
             );
         })
         .ok();
+    let admitted = guard_admitted_run(&run, admitted).await?;
+    if let RunSubject::Incident(incident_id) = &run.subject
+        && run.context.get("similar_causes").is_some()
+    {
+        if let Err(error) = guard_history_fence(&run.org_id, &run.run_id).await {
+            admission::abandon_turn(admitted, ERROR_INTERRUPTED).await;
+            return Err(error);
+        }
+        super::rca_context::retain_dispatch_similar_causes(
+            &run.org_id,
+            incident_id,
+            &mut run.context,
+        )
+        .await;
+    }
     let mut request = rca_request(prompt, &run.context, settings.as_ref());
     request.org_memory = memory.org;
     request.mcps = (!mcps.is_empty()).then_some(mcps);
@@ -2634,7 +2647,10 @@ pub async fn turn_run_of(run: &RunRow) -> anyhow::Result<RcaTurnRun> {
         &incident_id,
         previous,
         None,
-        super::rca_context::IncidentContextPrincipal::Run(principal),
+        super::rca_context::IncidentContextPrincipal::Run {
+            user: principal,
+            run_id: &run.run_id,
+        },
     )
     .await;
     Ok(RcaTurnRun {

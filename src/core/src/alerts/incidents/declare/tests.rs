@@ -912,7 +912,10 @@ async fn rca_reads_the_declared_context_as_the_principal_and_caps_the_query() {
             &response.incident_id,
             None,
             None,
-            crate::alerts::rca_context::IncidentContextPrincipal::Run(principal),
+            crate::alerts::rca_context::IncidentContextPrincipal::Run {
+                user: principal,
+                run_id: "not-started",
+            },
         )
     };
     for principal in [None, Some(fixture.user.as_str())] {

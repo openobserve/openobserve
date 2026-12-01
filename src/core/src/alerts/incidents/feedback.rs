@@ -332,6 +332,7 @@ where
     })
     .await;
     turn.end().await;
+    super::housekeeping::enqueue_for_cause_review(org, incident).await;
     send_cause_notice(&fence, cause, dispatch).await;
     Ok(review)
 }

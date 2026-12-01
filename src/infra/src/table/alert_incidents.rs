@@ -1080,6 +1080,18 @@ pub async fn get_with<C: ConnectionTrait>(
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
 
+pub async fn get_many_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    ids: &[&str],
+) -> Result<Vec<alert_incidents::Model>, sea_orm::DbErr> {
+    alert_incidents::Entity::find()
+        .filter(alert_incidents::Column::OrgId.eq(org))
+        .filter(alert_incidents::Column::Id.is_in(ids.iter().copied()))
+        .all(conn)
+        .await
+}
+
 /// [get] on the primary, for a write that must not act on a lagging replica.
 pub async fn get_rw(
     org_id: &str,
@@ -1195,6 +1207,146 @@ pub async fn get_locked(
         .lock(LockType::Update)
         .one(txn)
         .await
+}
+
+pub fn is_similarity_eligible(incident: &alert_incidents::Model) -> bool {
+    !incident.security_case && incident.merged_into_id.is_none() && incident.archived_at.is_none()
+}
+
+pub async fn lock_similarity_incidents(
+    txn: &DatabaseTransaction,
+    org: &str,
+    ids: &[&str],
+) -> Result<Vec<alert_incidents::Model>, sea_orm::DbErr> {
+    use alert_incidents::Column as Col;
+
+    // Match the lock order of link editors and keep foreign-key checks compatible.
+    alert_incidents::Entity::find()
+        .filter(Col::OrgId.eq(org))
+        .filter(Col::Id.is_in(ids.iter().copied()))
+        .order_by_asc(Col::Id)
+        .lock(LockType::NoKeyUpdate)
+        .all(txn)
+        .await
+}
+
+pub async fn similarity_candidates<C: ConnectionTrait>(
+    conn: &C,
+    source: &alert_incidents::Model,
+    since_us: i64,
+    limit: u64,
+) -> Result<Vec<alert_incidents::Model>, sea_orm::DbErr> {
+    use alert_incidents::Column as Col;
+
+    let earlier_created = Col::CreatedAt.lt(source.created_at).or(Col::CreatedAt
+        .eq(source.created_at)
+        .and(Col::Id.lt(&source.id)));
+    let older = Col::FirstAlertAt
+        .lt(source.first_alert_at)
+        .or(Col::FirstAlertAt
+            .eq(source.first_alert_at)
+            .and(earlier_created));
+    let recent = ArchiveFilter::Exclude
+        .apply(alert_incidents::Entity::find())
+        .filter(Col::OrgId.eq(&source.org_id))
+        .filter(Col::Id.ne(&source.id))
+        .filter(Col::SecurityCase.eq(false))
+        .filter(Col::MergedIntoId.is_null())
+        .filter(Col::FirstAlertAt.between(since_us, source.first_alert_at))
+        .filter(older)
+        .order_by_desc(Col::FirstAlertAt)
+        .order_by_desc(Col::CreatedAt)
+        .order_by_desc(Col::Id);
+    let mut candidates = Vec::new();
+    if let Some(fingerprint) = &source.group_fingerprint {
+        candidates = recent
+            .clone()
+            .filter(Col::GroupFingerprint.eq(fingerprint))
+            .limit(limit)
+            .all(conn)
+            .await?;
+    }
+    let remaining = limit - candidates.len() as u64;
+    if let Some(team) = &source.owner_team_id
+        && remaining > 0
+    {
+        let mut team_rows = recent.filter(Col::OwnerTeamId.eq(team));
+        if let Some(fingerprint) = &source.group_fingerprint {
+            team_rows = team_rows.filter(
+                Col::GroupFingerprint
+                    .ne(fingerprint)
+                    .or(Col::GroupFingerprint.is_null()),
+            );
+        }
+        candidates.extend(team_rows.limit(remaining).all(conn).await?);
+    }
+    Ok(candidates)
+}
+
+pub async fn similarity_alert_ids<C: ConnectionTrait>(
+    conn: &C,
+    ids: Vec<&str>,
+) -> Result<HashMap<String, HashSet<String>>, sea_orm::DbErr> {
+    use alert_incident_alerts::Column as Col;
+
+    let mut incident_alerts = HashMap::<_, HashSet<_>>::new();
+    let pairs = alert_incident_alerts::Entity::find()
+        .filter(Col::IncidentId.is_in(ids))
+        .select_only()
+        .columns([Col::IncidentId, Col::AlertId])
+        .distinct()
+        .into_tuple::<(String, String)>()
+        .all(conn)
+        .await?;
+    for (incident, alert) in pairs {
+        incident_alerts.entry(incident).or_default().insert(alert);
+    }
+    Ok(incident_alerts)
+}
+
+pub async fn fingerprint_backfill_page<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    since_us: i64,
+    after: Option<&str>,
+    limit: u64,
+) -> Result<Vec<(String, serde_json::Value)>, sea_orm::DbErr> {
+    use alert_incidents::Column as Col;
+
+    let mut page = alert_incidents::Entity::find()
+        .filter(Col::OrgId.eq(org))
+        .filter(Col::FirstAlertAt.gte(since_us))
+        .filter(Col::SecurityCase.eq(false))
+        .filter(Col::GroupFingerprint.is_null());
+    if let Some(after) = after {
+        page = page.filter(Col::Id.gt(after));
+    }
+    page.select_only()
+        .columns([Col::Id, Col::GroupValues])
+        .order_by_asc(Col::Id)
+        .limit(limit)
+        .into_tuple::<(String, serde_json::Value)>()
+        .all(conn)
+        .await
+}
+
+pub async fn set_missing_fingerprint<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    id: &str,
+    fingerprint: String,
+) -> Result<(), sea_orm::DbErr> {
+    use alert_incidents::Column as Col;
+
+    alert_incidents::Entity::update_many()
+        .filter(Col::OrgId.eq(org))
+        .filter(Col::Id.eq(id))
+        .filter(Col::SecurityCase.eq(false))
+        .filter(Col::GroupFingerprint.is_null())
+        .col_expr(Col::GroupFingerprint, Expr::value(fingerprint))
+        .exec(conn)
+        .await?;
+    Ok(())
 }
 
 pub async fn declare_service_candidates<C: ConnectionTrait>(

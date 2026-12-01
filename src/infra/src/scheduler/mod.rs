@@ -494,20 +494,39 @@ pub async fn arm_with<C: ConnectionTrait>(
     conn: &C,
     trigger: &Trigger,
 ) -> std::result::Result<(), sea_orm::DbErr> {
-    let sql = "INSERT INTO scheduled_jobs (org, module, module_key, is_realtime, is_silenced, \
-               status, retries, next_run_at, data) VALUES (?, ?, ?, ?, false, ?, 0, ?, '') \
-               ON CONFLICT (org, module, module_key) DO UPDATE SET status = excluded.status, \
-               next_run_at = excluded.next_run_at, retries = 0";
+    arm_with_delay(conn, trigger, None).await
+}
+
+/// Use the stored claim's start time because a separate read can miss a concurrent claim.
+pub async fn arm_debounced_with<C: ConnectionTrait>(
+    conn: &C,
+    trigger: &Trigger,
+    debounce_us: i64,
+) -> std::result::Result<(), sea_orm::DbErr> {
+    arm_with_delay(conn, trigger, Some(debounce_us)).await
+}
+
+pub async fn is_pending_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    module: TriggerModule,
+    key: &str,
+) -> std::result::Result<bool, sea_orm::DbErr> {
+    let backend = conn.get_database_backend();
+    let sql = numbered(
+        backend,
+        "SELECT id FROM scheduled_jobs WHERE org = ? AND module = ? AND module_key = ? AND status <> ?",
+    )?;
     let values = [
-        trigger.org.clone().into(),
-        (trigger.module.clone() as i32).into(),
-        trigger.module_key.clone().into(),
-        trigger.module.hidden_from_older_pullers().into(),
-        (TriggerStatus::Waiting as i32).into(),
-        trigger.next_run_at.into(),
+        org.into(),
+        (module as i32).into(),
+        key.into(),
+        (TriggerStatus::Completed as i32).into(),
     ];
-    claim_statement(conn, sql, values).await?;
-    Ok(())
+    Ok(conn
+        .query_one(Statement::from_sql_and_values(backend, sql, values))
+        .await?
+        .is_some())
 }
 
 pub async fn delete_with<C: ConnectionTrait>(
@@ -708,6 +727,30 @@ async fn emit_realtime_trigger_event(trigger: &Trigger) -> Result<()> {
     cluster_coordinator
         .put(&key, json::to_vec(trigger).unwrap().into(), true, None)
         .await
+}
+
+async fn arm_with_delay<C: ConnectionTrait>(
+    conn: &C,
+    trigger: &Trigger,
+    debounce_us: Option<i64>,
+) -> std::result::Result<(), sea_orm::DbErr> {
+    let sql = "INSERT INTO scheduled_jobs (org, module, module_key, is_realtime, is_silenced, \
+               status, retries, next_run_at, data) VALUES (?, ?, ?, ?, false, ?, 0, ?, '') \
+               ON CONFLICT (org, module, module_key) DO UPDATE SET status = excluded.status, \
+               next_run_at = CASE WHEN scheduled_jobs.start_time + ? > excluded.next_run_at \
+               THEN scheduled_jobs.start_time + ? ELSE excluded.next_run_at END, retries = 0";
+    let values = [
+        trigger.org.clone().into(),
+        (trigger.module.clone() as i32).into(),
+        trigger.module_key.clone().into(),
+        trigger.module.hidden_from_older_pullers().into(),
+        (TriggerStatus::Waiting as i32).into(),
+        trigger.next_run_at.into(),
+        debounce_us.into(),
+        debounce_us.into(),
+    ];
+    claim_statement(conn, sql, values).await?;
+    Ok(())
 }
 
 /// Runs a claim-fenced statement written with `?`, numbered for PostgreSQL.

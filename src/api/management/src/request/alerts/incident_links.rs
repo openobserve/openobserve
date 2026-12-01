@@ -23,6 +23,8 @@ use axum::{
     http::HeaderMap,
     response::Response,
 };
+#[cfg(feature = "enterprise")]
+use common::meta::incidents_v2::incidents_v2_enabled;
 use common::meta::incidents_v2::incidents_v2_off_response;
 #[cfg(feature = "enterprise")]
 use config::meta::alerts::incidents::{IncidentLink, LinkKind, LinkState};
@@ -81,7 +83,7 @@ struct PatchLink {
     security(("Authorization" = [])),
     params(("org_id" = String, Path), ("incident_id" = String, Path)),
     responses(
-        (status = 200, description = "Incident links", body = [IncidentLink]),
+        (status = 200, description = "Incident links, including similar and recurrence when Incidents v2 is on", body = [IncidentLink]),
         (status = 403, description = "Caller cannot read the incident"),
         (status = 404, description = "Incident not found"),
     ),
@@ -313,10 +315,14 @@ async fn list_request(
     }
     let mut visible = Vec::new();
     let conn = get_orm_client_rw().await;
+    let v2 = incidents_v2_enabled();
     for link in incident_links::list_for(conn, org, incident)
         .await
         .map_err(MetaHttpResponse::internal_error)?
     {
+        if !v2 && is_similarity_link(&link) {
+            continue;
+        }
         let other = link.other_incident(incident);
         if visible_link_incident(org, other, viewer, headers, &caller)
             .await?
@@ -333,7 +339,15 @@ async fn list_request(
         return Err(MetaHttpResponse::forbidden(security::case_refusal("GET")));
     }
     visible.retain(|link| rechecked.contains(link.other_incident(incident)));
+    if !incidents_v2_enabled() {
+        visible.retain(|link| !is_similarity_link(link));
+    }
     Ok(MetaHttpResponse::json(visible))
+}
+
+#[cfg(feature = "enterprise")]
+fn is_similarity_link(link: &IncidentLink) -> bool {
+    matches!(link.kind, LinkKind::Similar | LinkKind::Recurrence)
 }
 
 #[cfg(feature = "enterprise")]
@@ -505,6 +519,15 @@ mod tests {
     }
 
     async fn insert(left: &Incident, right: &Incident, state: LinkState) -> String {
+        insert_kind(left, right, LinkKind::Duplicate, state).await
+    }
+
+    async fn insert_kind(
+        left: &Incident,
+        right: &Incident,
+        kind: LinkKind,
+        state: LinkState,
+    ) -> String {
         let (newer, older) = incident_links::canonical_pair(left, right);
         let id = config::ider::generate();
         incident_links::insert_suggested_in(
@@ -514,8 +537,8 @@ mod tests {
                 org_id: newer.org_id.clone(),
                 incident_id: newer.id.clone(),
                 related_incident_id: older.id.clone(),
-                kind: "duplicate".into(),
-                score: None,
+                kind: kind.as_str().into(),
+                score: matches!(kind, LinkKind::Similar | LinkKind::Recurrence).then_some(0.8),
                 reasons: r#"["same_service"]"#.into(),
                 merge_record: None,
                 source: "auto".into(),
@@ -546,6 +569,47 @@ mod tests {
 
     async fn body(response: Response) -> Value {
         serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn s41_links_get_v2_off() {
+        if config::get_config().common.meta_store != "postgres" {
+            return;
+        }
+        security::tests::meta_store().await;
+        let org = config::ider::generate();
+        let older = open(&org, 1).await;
+        let newer = open(&org, 2).await;
+        insert(&newer, &older, LinkState::Suggested).await;
+        insert_kind(&newer, &older, LinkKind::Similar, LinkState::Suggested).await;
+        insert_kind(&newer, &older, LinkKind::Recurrence, LinkState::Suggested).await;
+
+        let get_links = || {
+            get(
+                Path((org.clone(), newer.id.clone())),
+                viewer(),
+                HeaderMap::new(),
+            )
+        };
+        let response = with_incidents_v2(true, get_links()).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let visible = body(response).await;
+        for kind in ["similar", "recurrence"] {
+            let row = visible
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["kind"] == kind)
+                .unwrap();
+            assert_eq!(row["score"], 0.8);
+            assert_eq!(row["state"], "suggested");
+            assert_eq!(row["source"], "auto");
+        }
+        let response = with_incidents_v2(false, get_links()).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let visible = body(response).await;
+        assert_eq!(visible.as_array().unwrap().len(), 1);
+        assert_eq!(visible[0]["kind"], "duplicate");
     }
 
     #[tokio::test]

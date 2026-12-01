@@ -667,6 +667,7 @@ async fn declare_with(
             txn.commit().await?;
             if let Some(incident) = opened {
                 super::duplicates::suggest(&incident, possible.as_deref()).await;
+                super::housekeeping::enqueue_similarity(org, &incident.id).await;
             }
             infra::race_point!("declare.after_commit");
             response
