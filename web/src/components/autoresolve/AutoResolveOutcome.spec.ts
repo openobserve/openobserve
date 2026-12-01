@@ -66,6 +66,12 @@ describe("AutoResolveOutcome", () => {
   it.each([
     ["no MCP could fix", { cantFix: true }, "autoresolve.state.cantFix", "warning"],
     ["no longer needed", { notNeeded: true }, "autoresolve.state.notNeeded", "neutral"],
+    [
+      "whose plans were refused",
+      { plansRefused: true },
+      "autoresolve.state.plansRefused",
+      "warning",
+    ],
   ] as const)("names a run %s as its own end, ended not checked", (_case, end, label, tone) => {
     const w = mount(AutoResolveOutcome, {
       props: {
@@ -83,6 +89,32 @@ describe("AutoResolveOutcome", () => {
     expect(w.find("h2").text()).toBe(i18n.global.t(label));
     expect(w.find('[data-test="autoresolve-outcome"]').attributes("data-tone")).toBe(tone);
     expect(w.find('[data-test="autoresolve-outcome-at"]').text()).toMatch(/^Ended at /);
+    w.unmount();
+  });
+
+  it("says why the plans were refused and the cause found, not that no MCP can fix it", () => {
+    const w = mount(AutoResolveOutcome, {
+      props: {
+        outcome: {
+          verdict: "no_change",
+          system_summary: "The agent's plans did not pass OpenObserve's checks.",
+          explanation:
+            "The agent could not make a plan. Its plans did not pass OpenObserve's checks.",
+        },
+        endedAtUs: null,
+        plansRefused: true,
+        cause: "checkout-api is OOMKilled: peak 310 MB vs a 256 MB limit.",
+        error: "Step 1 uses a tool this run does not have.",
+      },
+      global: { plugins: [i18n] },
+    });
+
+    expect(w.find("h2").text()).not.toBe(i18n.global.t("autoresolve.state.cantFix"));
+    expect(w.find('[data-test="autoresolve-outcome-cause"]').text()).toContain("OOMKilled");
+    expect(w.find('[data-test="autoresolve-outcome-error"]').text()).toContain(
+      "Step 1 uses a tool this run does not have.",
+    );
+    expect(w.find('[data-test="autoresolve-outcome-explanation"]').exists()).toBe(false);
     w.unmount();
   });
 

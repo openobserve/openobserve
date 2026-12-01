@@ -414,8 +414,11 @@ impl MemorySize for RemoteStreamParams {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FileSelection {
     /// Row ids matched by the tantivy index, as a per-row bitmap of length
-    /// `num_rows` (one bit per parquet row).
-    Rows(Arc<BooleanBuffer>),
+    /// `num_rows`. `exact` is false when the index skipped conditions, so the rows are a superset.
+    Rows {
+        rows: Arc<BooleanBuffer>,
+        exact: bool,
+    },
     /// Sorted, non-overlapping physical row ranges selected by a compact
     /// secondary index. This avoids materializing one bitmap bit per row.
     RowRanges(Arc<Vec<Range<usize>>>),
@@ -456,6 +459,15 @@ impl FileKey {
 
     pub fn with_selection(&mut self, selection: FileSelection) {
         self.selection = Some(selection);
+    }
+
+    /// The index decided this file's rows exactly, so DataFusion need not apply
+    /// the index condition again.
+    pub fn index_exact(&self) -> bool {
+        matches!(
+            self.selection,
+            Some(FileSelection::Rows { exact: true, .. })
+        )
     }
 }
 
@@ -2347,11 +2359,17 @@ mod tests {
     fn test_file_key_with_selection() {
         let mut key = FileKey::from_file_name("files/k.parquet");
         assert!(key.selection.is_none());
-        let selection = FileSelection::Rows(Arc::new(BooleanBuffer::from_iter(
+        let rows = Arc::new(BooleanBuffer::from_iter(
             (0..16u32).map(|i| [1u32, 5, 9].contains(&i)),
-        )));
-        key.with_selection(selection);
+        ));
+        key.with_selection(FileSelection::Rows {
+            rows: rows.clone(),
+            exact: false,
+        });
         assert!(key.selection.is_some());
+        assert!(!key.index_exact());
+        key.with_selection(FileSelection::Rows { rows, exact: true });
+        assert!(key.index_exact());
     }
 
     #[test]

@@ -35449,6 +35449,7 @@
       "worked": "성공",
       "noChange": "변화 없음",
       "cantFix": "이 MCP로는 해결할 수 없음",
+      "plansRefused": "계획이 OpenObserve의 검사를 통과하지 못했습니다",
       "notNeeded": "더 이상 필요 없음",
       "worse": "악화됨",
       "declined": "거절됨",
@@ -35583,11 +35584,14 @@
       "outcome": {
         "checkedAt": "{time}에 확인함",
         "endedAt": "{time}에 종료됨",
-        "error": "실행에서 오류가 보고되었습니다: {reason}"
+        "error": "실행에서 오류가 보고되었습니다: {reason}",
+        "refusedReason": "마지막 계획이 거부된 이유: {reason}",
+        "causeFound": "에이전트가 찾은 원인: {cause}"
       },
       "timeline": {
         "title": "타임라인",
         "planned": "에이전트가 계획을 제안함",
+        "plannedNoOption": "에이전트가 변경을 제안하지 않음",
         "optionBand": "{title} ({band})",
         "correctionOn": "{name}님이 {option}에 수정 내용을 보냄: {kind}",
         "notFixedOn": "{option}이(가) 해결하지 못함: {note}",
@@ -37957,6 +37961,8 @@
       "historyUnavailable": "기록을 사용할 수 없음",
       "keepsAnswering": "“{title}” 계속 응답 중",
       "loadToContinue": "계속하려면 채팅을 불러오세요",
+      "autoresolveRun": "이 채팅은 AutoResolve 실행입니다. 실행 페이지에서 팔로우하거나 답변하세요.",
+      "openAutoresolveRun": "실행 열기",
       "newAnnounce": "새 채팅",
       "newChat": "새 채팅",
       "alreadyNew": "이미 새 채팅입니다",

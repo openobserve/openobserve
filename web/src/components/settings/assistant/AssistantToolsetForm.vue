@@ -181,6 +181,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :form="form"
                     :rows="headers"
                     :keepable="!keepRefused.headers"
+                    :picker-shown="pickerShown"
+                    :consumer-id="editId ?? ''"
                   />
                   <fieldset
                     ref="connectionAnchor"
@@ -276,6 +278,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <AssistantToolsetSecretRows
                       :form="form"
                       :rows="writeHeaders"
+                      :picker-shown="pickerShown"
+                      :consumer-id="editId ?? ''"
                       field="writeHeaders"
                       :legend="t('autoresolve.connection.writeCredential')"
                       :add-label="t('autoresolve.connection.addWriteHeader')"
@@ -283,6 +287,42 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       test-id="ai-toolset-write-header"
                     />
                   </div>
+                  <div
+                    v-if="pickerShown"
+                    class="border-border-default rounded-default flex flex-col gap-1 border p-3"
+                    data-test="ai-toolset-automation"
+                  >
+                    <OFormSwitch
+                      name="automation_allowed"
+                      :label="t('aiToolset.secrets.automationLabel')"
+                      :disabled="automationMissing.length > 0"
+                      data-test="ai-toolset-automation-switch"
+                    />
+                    <span
+                      v-if="automationMissing.length"
+                      class="text-text-secondary text-xs"
+                      data-test="ai-toolset-automation-locked"
+                    >
+                      {{
+                        t("aiToolset.secrets.automationNeedsManage", {
+                          names: automationMissing.join(", "),
+                        })
+                      }}
+                    </span>
+                    <span v-else class="text-text-secondary text-xs">
+                      {{ t("aiToolset.secrets.automationAudit", { event: raw("secret.export") }) }}
+                    </span>
+                  </div>
+                  <SecretBindBox
+                    v-if="secretConsumer.toBind.value.length"
+                    v-model:pins="secretConsumer.pins.value"
+                    v-model:allow="secretConsumer.allow.value"
+                    :items="secretConsumer.toBind.value"
+                  />
+                  <SecretSaveRefusal
+                    v-if="secretConsumer.refusal.value"
+                    :refusal="secretConsumer.refusal.value"
+                  />
                 </template>
 
                 <template v-if="kind === 'skill'">
@@ -409,6 +449,15 @@ import {
   toolsetQuery,
   updateToolsetMutation,
 } from "@/services/assistant_settings.queries";
+import { secretPickerQuery } from "@/services/secrets.queries";
+import SecretBindBox from "@/views/Secrets/SecretBindBox.vue";
+import SecretSaveRefusal from "@/views/Secrets/SecretSaveRefusal.vue";
+import { secretErrorText } from "@/views/Secrets/secretErrors";
+import {
+  refusalFrom,
+  useSecretConsumer,
+  useSecretPickerShown,
+} from "@/views/Secrets/useSecretConsumer";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import { getImageURL } from "@/utils/queryUtils";
 
@@ -436,6 +485,7 @@ import {
   type ToolsetDraft,
 } from "./assistantToolsetDraft";
 import { agentNameOf, type ToolsetRow } from "./assistantToolsets";
+import { missingManage } from "./assistantToolsetSecrets";
 import { useAssistantSettingsPage } from "./useAssistantSettingsPage";
 import { discoveryKey, readyToDiscover, useToolsetTools } from "./useToolsetTools";
 
@@ -486,6 +536,13 @@ const isEdit = props.mode === "edit" || !!props.editId;
 
 const record = useQuery(
   computed(() => ({ ...toolsetQuery(org, props.editId ?? ""), enabled: !!props.editId })),
+);
+const pickerShown = useSecretPickerShown();
+const usableSecrets = useQuery(
+  computed(() => ({
+    ...secretPickerQuery(org, "ai_toolset", props.editId ?? ""),
+    enabled: pickerShown.value && !!org,
+  })),
 );
 const create = useMutation(() => createToolsetMutation(org));
 const update = useMutation(() => updateToolsetMutation(org));
@@ -540,6 +597,42 @@ const skillContent = form.useStore((s) => s.values.skill.content ?? "");
 const typedName = form.useStore((s) => s.values.name);
 const submitted = form.useStore((s) => s.submissionAttempts > 0);
 
+const automationMissing = computed(() => {
+  if (!pickerShown.value || kind.value !== "mcp") return [];
+  const saved = record.data.value as
+    | { data?: { headers?: Record<string, unknown>; write_header_refs?: Record<string, unknown> } }
+    | undefined;
+  const headerValues = [
+    ...headers.value.map((row) => {
+      const value =
+        row.state === "unchanged" ? saved?.data?.headers?.[row.stored ?? row.key] : row.value;
+      return typeof value === "string" ? value : undefined;
+    }),
+    ...writeHeaders.value.map((row) => {
+      const value =
+        row.state === "unchanged"
+          ? saved?.data?.write_header_refs?.[row.stored ?? row.key]
+          : row.value;
+      return typeof value === "string" ? value : undefined;
+    }),
+  ];
+  return missingManage(headerValues, usableSecrets.data.value ?? []);
+});
+// Only typed or picked values need binds; the server already holds the refs of unchanged rows.
+const typedRefTexts = computed(() =>
+  pickerShown.value && kind.value === "mcp"
+    ? [...headers.value, ...writeHeaders.value]
+        .filter((row) => row.state !== "unchanged")
+        .map((row) => row.value)
+    : [],
+);
+const secretConsumer = useSecretConsumer(
+  ref(org),
+  ref("ai_toolset" as const),
+  typedRefTexts,
+  computed(() => values.value.mcp.url),
+  computed(() => props.editId ?? ""),
+);
 const agentName = computed(() => (typedName.value ? agentNameOf(typedName.value) : ""));
 const store = useStore();
 // AutoResolve runs an approved change through the MCP with this credential (enterprise, feature on).
@@ -920,7 +1013,15 @@ async function save(values: ToolsetFormValues): Promise<void> {
   }
   const data = savedData(values);
   const region_only = values.region_only;
+  const automation = pickerShown.value
+    ? { automation_allowed: values.automation_allowed === true }
+    : {};
+  secretConsumer.refusal.value = null;
   try {
+    // A ref typed just before Save may not have been looked up yet, so its bind would be missing.
+    await secretConsumer.loadPicked(props.editId ?? "").catch(() => undefined);
+    const secretBinds = await secretConsumer.binds();
+    const binds = secretBinds.length ? { secret_binds: secretBinds } : {};
     if (props.editId) {
       const stored = record.data.value as { updated_at?: unknown } | undefined;
       // The server refuses the edit with 409 when someone else saved since this copy loaded.
@@ -929,12 +1030,22 @@ async function save(values: ToolsetFormValues): Promise<void> {
         data,
         region_only,
         ...(stored?.updated_at !== undefined && { base_updated_at: stored.updated_at }),
+        ...automation,
+        ...binds,
       };
       await update.mutateAsync({ id: props.editId, body });
       toast({ variant: "success", message: t("assistant.toolsets.form.updated") });
     } else {
       const description = values.description || undefined;
-      const body = { name: values.name, kind: values.kind, description, data, region_only };
+      const body = {
+        name: values.name,
+        kind: values.kind,
+        description,
+        data,
+        region_only,
+        ...automation,
+        ...binds,
+      };
       await create.mutateAsync(body);
       toast({ variant: "success", message: t("assistant.toolsets.form.added") });
     }
@@ -982,6 +1093,16 @@ function keptVerifiedAt(mcp: ToolsetFormValues["mcp"]): number | undefined {
 /** A 403 is already toasted by the transport; a refused kept secret and a named field get their own message. */
 async function showSaveError(err: unknown, values: ToolsetFormValues) {
   const res = (err as { response?: { status?: number; data?: Record<string, unknown> } })?.response;
+  const refusal = refusalFrom(err);
+  if (refusal) {
+    secretConsumer.refusal.value = refusal;
+    return;
+  }
+  // A store refusal is a 403 too, but it is about one secret, not the Toolsets permission.
+  if (typeof res?.data?.code === "string" && res.data.code.startsWith("secret_")) {
+    formError.value = secretErrorText(t, err, t("assistant.toolsets.form.saveFailed"));
+    return;
+  }
   if (res?.status === 403) {
     formError.value = t("assistant.toolsets.viewOnly");
     emit("forbidden");

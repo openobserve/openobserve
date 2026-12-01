@@ -55,6 +55,7 @@ const PLAIN_METADATA_KEYS: &[&str] = &[
 
 impl From<meta_dest::Destination> for Destination {
     fn from(value: meta_dest::Destination) -> Self {
+        let id = value.id.map(|id| id.to_string());
         let mut dest = match value.module {
             meta_dest::Module::Alert {
                 template,
@@ -115,6 +116,7 @@ impl From<meta_dest::Destination> for Destination {
         {
             headers.retain(|key, _| !key.eq_ignore_ascii_case("authorization"));
         }
+        dest.id = id;
         dest
     }
 }
@@ -266,6 +268,10 @@ impl Template {
 /// ```
 #[derive(Clone, Debug, Default, Serialize, Deserialize, ToSchema)]
 pub struct Destination {
+    /// Server-assigned id that secret allowlists and bindings name; ignored on input.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    #[schema(read_only)]
+    pub id: Option<String>,
     /// Unique name for this destination. Must be unique within the organization.
     #[serde(default)]
     #[schema(example = "my_alert_webhook")]
@@ -319,6 +325,9 @@ pub struct Destination {
     /// Every consumer referencing this destination; present only when `include_usage=true`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub uses: Option<Vec<DestinationUseResponse>>,
+    /// Bind options for the secrets this save references; never stored or read back.
+    #[serde(default, skip_serializing)]
+    pub secret_binds: Vec<meta_dest::SecretBindInput>,
 }
 
 impl Destination {
@@ -576,6 +585,24 @@ mod tests {
     use config::meta::destinations as meta_dest;
 
     use super::*;
+
+    #[test]
+    fn the_response_carries_the_consumer_id_and_a_request_cannot_set_it() {
+        let id = config::ider::ksuid();
+        let stored = meta_dest::Destination {
+            id: Some(id.parse().unwrap()),
+            name: "hook".into(),
+            module: meta_dest::Module::Pipeline {
+                endpoint: Default::default(),
+            },
+            ..Default::default()
+        };
+        let body = serde_json::to_value(Destination::from(stored)).unwrap();
+        assert_eq!(body["id"], id);
+        let posted: Destination =
+            serde_json::from_value(serde_json::json!({"id": "forged", "name": "hook"})).unwrap();
+        assert!(posted.id.is_none());
+    }
 
     #[test]
     fn test_destination_type_from_str_email() {

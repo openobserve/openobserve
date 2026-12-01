@@ -213,6 +213,8 @@ export interface RecordMeta {
   historyUnavailable: boolean;
   ephemeral: boolean;
   pinned: boolean;
+  /** An AutoResolve run's chat: read-only here, answered on the run page; null on any other chat. */
+  autoresolve?: { runId: string | null } | null;
   seed?: ForkSeed;
   /** Ms `updated_at` of the read that found nothing waiting though the server still said pending. */
   lapsedAt?: number | null;
