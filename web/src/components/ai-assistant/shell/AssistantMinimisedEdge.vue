@@ -43,12 +43,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :aria-label="t('assistant.tray.toggle', { count: pills.length }, pills.length)"
           :aria-expanded="open ? 'true' : 'false'"
           :class="[
-            'text-assistant-primary-foreground! enabled:hover:text-assistant-primary-foreground! pointer-events-auto relative flex-col gap-0.5 p-0! shadow-md transition-[filter,height,width] duration-150 enabled:hover:brightness-110 motion-reduce:transition-none',
+            'text-assistant-primary-foreground! enabled:hover:text-assistant-primary-foreground! pointer-events-auto relative flex-col gap-0.5 p-0! shadow-md transition-[filter,height,width] duration-200 ease-out enabled:hover:brightness-105 motion-reduce:transition-none',
             'h-4! w-14! flex-row! rounded-t-full! rounded-b-none! group-hover/edge:h-6! group-hover/edge:w-20! group-data-[open]/edge:h-6! group-data-[open]/edge:w-20!',
             urgent === 'approval'
               ? 'bg-assistant-signal-attention! enabled:hover:bg-assistant-signal-attention! shadow-assistant-signal-attention/50'
               : 'bg-ai-accent! bg-gradient-ai enabled:hover:bg-ai-accent! shadow-ai-accent/50',
-            urgent === 'running' ? 'motion-safe:animate-pulse' : '',
+            urgent === 'running'
+              ? 'motion-safe:animate-[assistant-soft-pulse_2s_ease-in-out_infinite]'
+              : '',
           ]"
           :data-signal="urgent ?? undefined"
           data-test="assistant-minimised-focus"
@@ -62,11 +64,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="assistant-minimised-count"
             >{{ pills.length }}</span
           >
-          <OIcon
-            :name="chevron"
-            size="xs"
-            class="hidden! group-hover/edge:inline-flex! group-data-[open]/edge:inline-flex!"
-          />
+          <!-- The chevron grows in with the tab instead of popping in, so the icons do not jump -->
+          <span
+            aria-hidden="true"
+            class="inline-flex w-0 overflow-hidden opacity-0 transition-[width,opacity] duration-200 ease-out group-hover/edge:w-3 group-hover/edge:opacity-100 group-data-[open]/edge:w-3 group-data-[open]/edge:opacity-100 motion-reduce:transition-none"
+          >
+            <OIcon :name="chevron" size="xs" />
+          </span>
         </OButton>
         <div
           :class="[

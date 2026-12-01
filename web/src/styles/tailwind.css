@@ -285,6 +285,12 @@ html.theme-switching *::after {
     opacity: 1;
   }
 }
+/* A running chat's tab breathes; Tailwind's animate-pulse halves the opacity, which reads as a flicker */
+@keyframes assistant-soft-pulse {
+  50% {
+    opacity: 0.8;
+  }
+}
 @keyframes assistant-sweep {
   0% {
     --assistant-sweep-angle: 0deg;
