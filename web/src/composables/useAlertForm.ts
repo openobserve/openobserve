@@ -863,6 +863,8 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
   const prefillWarnings = ref<AlertPrefillWarning[]>([]);
   // The surface that seeded this form, so a source can hold the form to its own rules.
   const prefillSource = ref<string | null>(null);
+  // The stream the prefill opened the form with, offered first in the stream picker.
+  const prefillStream = ref<string | null>(null);
   // The service and check an AutoObserve draft was built for, remembered once it is saved.
   const prefillMeta = ref<Record<string, unknown> | null>(null);
   // An AutoObserve draft must reach a person: a target of its own, or an incident that pages on-call.
@@ -2067,6 +2069,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
 
       prefillWarnings.value = prefill.warnings ?? [];
       prefillSource.value = prefill.source;
+      prefillStream.value = prefill.streamName || null;
       prefillMeta.value = prefill.meta ?? null;
 
       toast({
@@ -3445,6 +3448,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     isLoadingPrefill,
     prefillWarnings,
     prefillSource,
+    prefillStream,
     anomalyLoadStatus,
     formReady,
     activeFolderId,

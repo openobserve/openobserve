@@ -299,17 +299,48 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <div class="text-text-heading text-xs font-semibold whitespace-nowrap">
                   {{ t("alerts.stream_name") }} <span class="text-text-body">*</span>
                 </div>
-                <OFormSelect
-                  ref="streamNameRef"
-                  name="stream_name"
-                  :aria-label="t('alerts.stream_name')"
-                  data-test="add-alert-stream-name-select-dropdown"
-                  :options="indexOptions"
-                  :loading="isFetchingStreams"
-                  class="stream-name-select w-full! max-w-75 min-w-0"
-                  :disabled="beingUpdated || anomalyEditMode || !formData.stream_type"
-                  @update:model-value="updateStreamFields($event)"
-                />
+                <!-- OSelect under form.Field, not OFormSelect: the rows need the #option slot. -->
+                <component :is="form.Field" name="stream_name">
+                  <template #default="{ field }">
+                    <OSelect
+                      ref="streamNameRef"
+                      :model-value="field.state.value as string"
+                      :error="shownFieldError(field).invalid"
+                      :error-message="fieldErrorText(shownFieldError(field).message)"
+                      :aria-label="t('alerts.stream_name')"
+                      data-test="add-alert-stream-name-select-dropdown"
+                      :options="streamPickerOptions"
+                      :search-placeholder="
+                        formData.stream_type === 'metrics'
+                          ? t('alerts.discovery.metricSearch')
+                          : undefined
+                      "
+                      :loading="isFetchingStreams"
+                      :option-size="streamRowSize"
+                      group-header-class="items-center border-y border-border-subtle bg-surface-subtle! text-text-secondary! font-semibold! tracking-wide"
+                      class="stream-name-select w-full! max-w-120 min-w-0"
+                      :disabled="beingUpdated || anomalyEditMode || !formData.stream_type"
+                      @update:model-value="
+                        field.handleChange($event);
+                        onStreamPicked($event as string);
+                      "
+                      @blur="field.handleBlur"
+                    >
+                      <template #option="{ option }">
+                        <span class="flex min-w-0 flex-col gap-0.5">
+                          <OTruncatedText class="text-compact leading-5 font-medium">{{
+                            option.label
+                          }}</OTruncatedText>
+                          <OTruncatedText
+                            v-if="option.detail"
+                            class="text-text-secondary text-xs leading-4 font-normal"
+                            >{{ option.detail }}</OTruncatedText
+                          >
+                        </span>
+                      </template>
+                    </OSelect>
+                  </template>
+                </component>
                 <OTooltip
                   v-if="!formData.stream_type"
                   :content="t('alerts.selectStreamTypeFirst')"
@@ -749,7 +780,19 @@ import {
   onMounted,
 } from "vue";
 import { useStore } from "vuex";
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- used only in a template `as` cast (:destinations), which eslint-plugin-vue cannot see; vue-tsc keeps it honest
+import { useQuery } from "@tanstack/vue-query";
+import { alertsListQuery } from "@/services/alerts.queries";
+import {
+  alertCountsByStream,
+  recentActivity,
+  isInternalStream,
+  recentStreams,
+  streamOptions,
+  streamRowSize,
+  suggestedStreams,
+  type DiscoveryStream,
+} from "@/composables/alerts/useStreamDiscovery";
+import { restoreAlertStreamPicks, saveAlertStreamPick } from "@/utils/streamPersist";
 import type { SelectOption } from "@/lib/forms/Select/OSelect.types";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
@@ -783,6 +826,8 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import OFormInlineEdit from "@/lib/forms/InlineEdit/OFormInlineEdit.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
+import OSelect from "@/lib/forms/Select/OSelect.vue";
+import { useVisibleFieldError } from "@/lib/forms/Form/fieldError";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import { useAutoName } from "@/composables/useAutoName";
 import { buildAlertAutoName } from "@/utils/autoName";
@@ -854,6 +899,7 @@ export default defineComponent({
     OForm,
     OFormInlineEdit,
     OFormSelect,
+    OSelect,
     OPageHeader,
     OTruncatedText,
     CompositeAlertForm,
@@ -1116,6 +1162,53 @@ export default defineComponent({
     // synchronous form store is current before updateStreams reads it — not
     // relying on the OFormSelect field-change flush order), then refresh streams
     // (which also resets stream_name via setF).
+    const orgId = () => store.state.selectedOrganization?.identifier ?? "";
+    // Org-wide list rows carry each alert's stream and folder; only a new alert needs them.
+    const alertRows = useQuery(() =>
+      Object.assign(alertsListQuery(orgId(), "", undefined, undefined, { silentForbidden: true }), {
+        enabled: !!orgId() && !alertForm.beingUpdated.value,
+      }),
+    );
+    // Freshness is judged when the type's list lands, from the stats each row already carries.
+    const streamPickerOptions = computed(() => {
+      const org = orgId();
+      const streamType = alertForm.formData.value.stream_type;
+      const list = alertForm.schemaList.value as DiscoveryStream[];
+      const folder = alertForm.activeFolderId.value as string | string[];
+      const nowMs = Date.now();
+      return streamOptions(list, {
+        t: alertForm.t,
+        nowUs: nowMs * 1000,
+        suggested: suggestedStreams(
+          new Set(list.filter((s) => !isInternalStream(s)).map((s) => s.name)),
+          {
+            context: alertForm.prefillStream.value
+              ? {
+                  stream: alertForm.prefillStream.value,
+                  source: alertForm.prefillSource.value ?? "",
+                }
+              : null,
+            picks: restoreAlertStreamPicks(org, streamType, nowMs),
+            searched: { streams: recentStreams(org, streamType), streamType },
+            alertCounts: alertCountsByStream(
+              alertRows.data.value ?? [],
+              streamType,
+              String((Array.isArray(folder) ? folder[0] : folder) || "default"),
+            ),
+            nowMs,
+          },
+          alertForm.t,
+        ),
+        activeNow: (name: string) => recentActivity({ org, streamType }, name),
+      });
+    });
+    const shownFieldError = useVisibleFieldError(alertForm.form);
+    const fieldErrorText = (message: string | undefined) => (message ? raw(message) : undefined);
+    const onStreamPicked = (name: string) => {
+      saveAlertStreamPick(orgId(), alertForm.formData.value.stream_type, name, Date.now());
+      return alertForm.updateStreamFields(name);
+    };
+
     const onStreamTypeChange = (value: any) => {
       alertForm.setF("stream_type", value);
       alertForm.updateStreams();
@@ -1247,6 +1340,11 @@ export default defineComponent({
       goBackToAlertsList,
       onStreamTypeChange,
       onAlertTypeChange,
+      streamPickerOptions,
+      streamRowSize,
+      onStreamPicked,
+      shownFieldError,
+      fieldErrorText,
       queryModeName,
       saveModeLead,
       saveModeInfo,

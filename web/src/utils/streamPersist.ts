@@ -143,3 +143,47 @@ export function pickDashboardPanelStream(
     .sort((a, b) => (b.stats?.doc_time_max ?? 0) - (a.stats?.doc_time_max ?? 0))[0];
   return freshest?.name ?? userStreams[0]?.name ?? names[0] ?? "";
 }
+
+const PICK_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const alertPicksKey = (orgId: string, streamType: string) =>
+  `oo_alert_stream_picks_${streamType}_${orgId}`;
+
+/** Times (ms) each stream was picked in the alert form, per org and stream type; entries older than 30 days dropped. */
+export function prunePicks(picks: unknown, nowMs: number): Record<string, number[]> {
+  const out: Record<string, number[]> = {};
+  if (!picks || typeof picks !== "object") return out;
+  for (const [name, times] of Object.entries(picks as Record<string, unknown>)) {
+    if (!Array.isArray(times)) continue;
+    const kept = times.filter((at) => typeof at === "number" && nowMs - at <= PICK_TTL_MS);
+    if (kept.length) out[name] = kept;
+  }
+  return out;
+}
+
+export function restoreAlertStreamPicks(
+  orgId: string,
+  streamType: string,
+  nowMs: number,
+): Record<string, number[]> {
+  try {
+    return prunePicks(JSON.parse(readStorage(alertPicksKey(orgId, streamType)) || "{}"), nowMs);
+  } catch {
+    return {};
+  }
+}
+
+export function saveAlertStreamPick(
+  orgId: string,
+  streamType: string,
+  stream: string,
+  nowMs: number,
+): void {
+  if (!orgId || !streamType || !stream) return;
+  const picks = restoreAlertStreamPicks(orgId, streamType, nowMs);
+  picks[stream] = [...(picks[stream] ?? []), nowMs];
+  try {
+    localStorage.setItem(alertPicksKey(orgId, streamType), JSON.stringify(picks));
+  } catch {
+    // Storage can be full or disabled; the picker then just has no pick-based suggestions.
+  }
+}
