@@ -109,6 +109,7 @@ const INCIDENT_ID_LITERALS: &[&str] = &[
     "page_team",
     "recovery_checks",
     "reviews",
+    "settings",
     "stats",
     "types",
     "workflows",
@@ -194,7 +195,7 @@ const ASSISTANT_SCOPE: &[ScopeRoute] = &[
     v2(&[Param, Lit("autoobserve"), Lit("incidents")], GET),
 ];
 
-/// The alert buttons' routes (spec 8.1); segments start at `{org_id}`, below `/api` and `/v2`.
+/// Routes for Slack buttons and commands; segments start at `{org_id}`, below `/api` and `/v2`.
 #[rustfmt::skip]
 const SLACK_ACTION_SCOPE: &[ScopeRoute] = &[
     v2(&[Param, Lit("alerts"), ALERT_ID], GET),
@@ -205,6 +206,10 @@ const SLACK_ACTION_SCOPE: &[ScopeRoute] = &[
     v2(&[Param, Lit("alerts"), ALERT_ID, Lit("mute")], POST),
     v2(&[Param, Lit("alerts"), ALERT_ID, Lit("mute"), Param, Lit("extend")], POST),
     v2(&[Param, Lit("alerts"), ALERT_ID, Lit("mute"), Param, Lit("cancel")], POST),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID], GET),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), Lit("declare")], POST),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("page_team")], POST),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("status_update"), Lit("send")], POST),
     v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("update")], PATCH),
     v1(&[Param, Lit("oncall"), Lit("responses"), Param, Lit("resolve")], POST),
     v1(&[Param, Lit("oncall"), Lit("responses"), Param, Lit("snooze")], POST),
@@ -1064,6 +1069,13 @@ mod tests {
             (Method::POST, "/v2/acme/alerts/a1/mute"),
             (Method::POST, "/v2/acme/alerts/a1/mute/d1/extend"),
             (Method::POST, "/v2/acme/alerts/a1/mute/d1/cancel"),
+            (Method::GET, "/v2/acme/alerts/incidents/i1"),
+            (Method::POST, "/v2/acme/alerts/incidents/declare"),
+            (Method::POST, "/v2/acme/alerts/incidents/i1/page_team"),
+            (
+                Method::POST,
+                "/v2/acme/alerts/incidents/i1/status_update/send",
+            ),
             (Method::PATCH, "/v2/acme/alerts/incidents/i1/update"),
             (Method::POST, "/acme/oncall/responses/r1/resolve"),
             (Method::POST, "/acme/oncall/responses/r1/snooze"),
@@ -1088,12 +1100,11 @@ mod tests {
             (Method::POST, "/v2/acme/downtimes/d1/cancel"),
             (Method::GET, "/acme/oncall/responses/r1"),
             (Method::POST, "/v2/acme/alerts/incidents/i1/events/comment"),
-            (Method::GET, "/v2/acme/alerts/incidents/i1"),
             (Method::GET, "/v2/acme/alerts"),
             (Method::GET, "/v2/acme/alerts/history"),
             (Method::GET, "/v2/acme/alerts/incidents"),
             (Method::GET, "/v2/acme/alerts/tags"),
-            (Method::GET, "/v2/acme/alerts/incidents/groups"),
+            (Method::GET, "/v2/acme/alerts/incidents/settings"),
             (Method::GET, "/v2/acme/alerts/a1/groups/transitions"),
             (Method::PUT, "/v2/acme/alerts/a1"),
             (Method::DELETE, "/v2/acme/alerts/a1"),
@@ -1306,12 +1317,23 @@ mod tests {
     }
 
     #[test]
-    fn s38_status_update_is_outside_delegated_scope() {
-        for action in ["draft", "send"] {
-            let path = format!("v2/acme/alerts/incidents/inc-1/status_update/{action}");
-            assert!(!in_assistant_scope(&Method::POST, &path));
-            assert!(!in_slack_action_scope(&Method::POST, &path));
-            assert!(!in_autoresolve_scope(&Method::POST, &path));
+    fn slack_commands_allow_only_the_incident_write_routes_they_use() {
+        let base = "v2/acme/alerts/incidents";
+        for (suffix, allowed) in [
+            ("declare", true),
+            ("inc-1/page_team", true),
+            ("inc-1/status_update/send", true),
+            ("declare/preview", false),
+            ("inc-1/status_update/draft", false),
+        ] {
+            let path = format!("{base}/{suffix}");
+            assert_eq!(
+                in_slack_action_scope(&Method::POST, &path),
+                allowed,
+                "{path}"
+            );
+            assert!(!in_assistant_scope(&Method::POST, &path), "{path}");
+            assert!(!in_autoresolve_scope(&Method::POST, &path), "{path}");
         }
     }
 
@@ -1335,11 +1357,15 @@ mod tests {
     }
 
     #[test]
-    fn page_team_is_outside_delegated_scope() {
-        assert!(!in_assistant_scope(
-            &Method::POST,
-            "v2/acme/alerts/incidents/inc-1/page_team"
+    fn slack_incident_get_excludes_reserved_routes() {
+        assert!(in_slack_action_scope(
+            &Method::GET,
+            "v2/acme/alerts/incidents/inc-1"
         ));
+        for literal in ["declare", "page_team", "settings", "stats"] {
+            let path = format!("v2/acme/alerts/incidents/{literal}");
+            assert!(!in_slack_action_scope(&Method::GET, &path), "{path}");
+        }
         assert!(!in_assistant_scope(
             &Method::GET,
             "v2/acme/alerts/incidents/page_team"
@@ -1419,6 +1445,7 @@ mod tests {
             "insights",
             "recovery_checks",
             "reviews",
+            "settings",
             "stats",
             "types",
             "workflows",

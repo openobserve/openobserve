@@ -6880,10 +6880,14 @@ mod tests {
 
         #[allow(unused_mut)]
         let mut expected = vec![
+            "GET /v2/{org_id}/alerts/incidents/{incident_id}",
             "GET /v2/{org_id}/alerts/{alert_id}",
             "GET /v2/{org_id}/alerts/{alert_id}/acks",
             "GET /v2/{org_id}/alerts/{alert_id}/groups",
             "PATCH /v2/{org_id}/alerts/incidents/{incident_id}/update",
+            "POST /v2/{org_id}/alerts/incidents/declare",
+            "POST /v2/{org_id}/alerts/incidents/{incident_id}/page_team",
+            "POST /v2/{org_id}/alerts/incidents/{incident_id}/status_update/send",
             "POST /v2/{org_id}/alerts/{alert_id}/ack",
             "POST /v2/{org_id}/alerts/{alert_id}/mute",
             "POST /v2/{org_id}/alerts/{alert_id}/mute/{downtime_id}/cancel",
@@ -6951,7 +6955,11 @@ mod tests {
         let assistant: fn(&Method, &str) -> bool = in_assistant_scope;
         let cases = [
             ("assistant", assistant, "RESERVED_STREAM_SLOTS"),
-            ("slack_action", in_slack_action_scope, "ALERT_ID_LITERALS"),
+            (
+                "slack_action",
+                in_slack_action_scope,
+                "ALERT_ID_LITERALS or INCIDENT_ID_LITERALS",
+            ),
             (
                 "autoresolve",
                 in_autoresolve_scope,

@@ -48,8 +48,8 @@ async fn s38_status_update_routes_return_409_while_disabled() {
 #[tokio::test]
 async fn s38_status_update_send_refuses_ai_and_delegation() {
     use axum::http::HeaderValue;
+    use config::utils::delegation::{SCOPE_ASSISTANT, SCOPE_AUTORESOLVE};
     use o2_enterprise::enterprise::common::config::with_incidents_v2;
-    use openobserve_api_common::auth::delegation::DelegatedCaller;
 
     let make = || {
         request(
@@ -63,16 +63,12 @@ async fn s38_status_update_send_refuses_ai_and_delegation() {
     let mut ai = make();
     ai.headers_mut()
         .insert("x-o2-mcp", HeaderValue::from_static("loopback"));
-    let mut delegated = make();
-    delegated.extensions_mut().insert(DelegatedCaller {
-        link_id: "link".into(),
-        installation_id: "install".into(),
-        org: "acme".into(),
-        jti: "token".into(),
-        scope: config::utils::delegation::SCOPE_SLACK_ACTION.into(),
-    });
     with_incidents_v2(true, async {
-        for request in [ai, delegated] {
+        for request in [
+            ai,
+            delegated(make(), "acme", SCOPE_ASSISTANT),
+            delegated(make(), "acme", SCOPE_AUTORESOLVE),
+        ] {
             let (status, body) = call(request).await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
             assert_eq!(
@@ -87,7 +83,10 @@ async fn s38_status_update_send_refuses_ai_and_delegation() {
 #[cfg(feature = "enterprise")]
 #[tokio::test]
 async fn s38_status_update_draft_is_read_only() {
-    use config::{meta::user::UserRole, utils::time::now_micros};
+    use config::{
+        meta::user::UserRole,
+        utils::{delegation::SCOPE_SLACK_ACTION, time::now_micros},
+    };
     use infra::table::{alert_incidents, incident_events, org_users::OrgUserRecord};
     use o2_enterprise::enterprise::common::config::with_incidents_v2;
 
@@ -131,15 +130,31 @@ async fn s38_status_update_draft_is_read_only() {
         assert!(text.contains("Impact now: Not measured"));
         assert!(text.ends_with(" UTC"));
 
-        let (status, body) = call(request(
-            &org,
-            &actor,
-            &incident.id,
-            "send",
-            json!({"audience": "team", "text": "Update"}),
-        ))
-        .await;
+        let send = || {
+            delegated(
+                request(
+                    &org,
+                    &actor,
+                    &incident.id,
+                    "send",
+                    json!({"audience": "team", "text": "Update"}),
+                ),
+                &org,
+                SCOPE_SLACK_ACTION,
+            )
+        };
+        let (status, body) = call(send()).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+        alert_incidents::mark_security_case(&org, &incident.id)
+            .await
+            .unwrap();
+        let (status, body) = call(send()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(
+            body["message"],
+            crate::request::security::case_refusal("PUT")
+        );
     })
     .await;
 
@@ -148,6 +163,20 @@ async fn s38_status_update_draft_is_read_only() {
         serde_json::to_value(before).unwrap(),
         serde_json::to_value(after).unwrap()
     );
+}
+
+#[cfg(feature = "enterprise")]
+fn delegated(mut request: Request<Body>, org: &str, scope: &str) -> Request<Body> {
+    request
+        .extensions_mut()
+        .insert(openobserve_api_common::auth::delegation::DelegatedCaller {
+            link_id: "link".into(),
+            installation_id: "install".into(),
+            org: org.into(),
+            jti: "token".into(),
+            scope: scope.into(),
+        });
+    request
 }
 
 fn request(org: &str, actor: &str, incident: &str, action: &str, body: Value) -> Request<Body> {

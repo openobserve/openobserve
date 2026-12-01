@@ -45,7 +45,7 @@ use config::{
 use infra::{
     db::{clock_micros, get_orm_client_ro, get_orm_client_rw},
     table::{
-        alert_incidents::{self, DeclaredIncident},
+        alert_incidents::{self, CaseFence, DeclaredIncident},
         entity::{alert_incidents::Model as Incident, incident_contexts::Model as ContextRow},
         incident_contexts, incident_declare_keys, incident_events,
         incident_field_defs::{self, CatalogError},
@@ -931,9 +931,13 @@ async fn replay<C: ConnectionTrait>(
     let Some(row) = incident_declare_keys::get(db, org, key).await? else {
         return Ok(None);
     };
-    let number = alert_incidents::get_with(db, org, &row.incident_id)
-        .await?
-        .and_then(|incident| incident.number);
+    let number =
+        if let Some(incident) = alert_incidents::get_with(db, org, &row.incident_id).await? {
+            CaseFence::check_locked(&incident).map_err(|_| DeclareError::Forbidden)?;
+            incident.number
+        } else {
+            None
+        };
     let context_id = incident_contexts::get_id_by_key(db, org, &row.incident_id, key).await?;
     Ok(Some(DeclareResponse {
         incident_id: row.incident_id,

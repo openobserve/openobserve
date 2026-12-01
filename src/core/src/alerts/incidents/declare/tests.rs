@@ -640,6 +640,25 @@ async fn gaps_b3_declare_number_survives_preview_attach_and_replay() {
 }
 
 #[tokio::test]
+async fn ops_only_declare_refuses_replay_after_case_promotion() {
+    if !initialize_meta_store().await {
+        return;
+    }
+    let fixture = Fixture::new();
+    let declare = || fixture.declare("case-replay", fixture.request(Subject::Service));
+    let first = declare().await.unwrap();
+    alert_incidents::mark_security_case(&fixture.org, &first.incident_id)
+        .await
+        .unwrap();
+    let replay = alert_incidents::CaseFence {
+        checked_case: false,
+    }
+    .run(declare())
+    .await;
+    assert!(matches!(replay, Err(DeclareError::Forbidden)));
+}
+
+#[tokio::test]
 async fn declare_rejects_source_without_read_permission() {
     if !initialize_meta_store().await {
         return;

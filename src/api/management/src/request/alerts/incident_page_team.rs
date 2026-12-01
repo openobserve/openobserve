@@ -23,6 +23,8 @@ use axum::{
 #[cfg(feature = "enterprise")]
 use common::meta::incidents_v2::incidents_v2_enabled;
 use common::meta::incidents_v2::incidents_v2_off_response;
+#[cfg(feature = "enterprise")]
+use infra::table::alert_incidents::CaseFence;
 use openobserve_api_common::extractors::Headers;
 #[cfg(feature = "enterprise")]
 use openobserve_api_common::{auth::delegation::DelegatedCaller, extractors::ValidatedJson};
@@ -106,15 +108,26 @@ pub async fn page(
         }
         let delegated = request.extensions().get::<DelegatedCaller>();
         let caller = ack::caller_of(&org, &user.user_id, delegated, request.headers());
-        if caller.ai || delegated.is_some() {
+        if caller.ai {
             return MetaHttpResponse::forbidden("Only a person can page an incident team");
         }
+        let slack = delegated.is_some_and(DelegatedCaller::is_slack_action);
         let ValidatedJson(body) =
             match ValidatedJson::<PageTeamRequest>::from_request(request, &()).await {
                 Ok(body) => body,
                 Err(error) => return error.into_response(),
             };
-        match page_team::page(&org, &incident, &body.team_id, &caller.email).await {
+        let page = page_team::page(&org, &incident, &body.team_id, &caller.email);
+        let result = if slack {
+            CaseFence {
+                checked_case: false,
+            }
+            .run(page)
+            .await
+        } else {
+            page.await
+        };
+        match result {
             Ok(result) => MetaHttpResponse::json(result),
             Err(error) => error_response(error),
         }
@@ -252,6 +265,36 @@ mod tests {
     async fn body(response: Response) -> Value {
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn slack_page_reaches_the_web_request_validation() {
+        use axum::body::Body;
+        use config::utils::delegation::SCOPE_SLACK_ACTION;
+
+        let request = Request::builder()
+            .header("content-type", "application/json")
+            .extension(DelegatedCaller {
+                link_id: "link".into(),
+                installation_id: "install".into(),
+                org: "acme".into(),
+                jti: "token".into(),
+                scope: SCOPE_SLACK_ACTION.into(),
+            })
+            .body(Body::from("{}"))
+            .unwrap();
+        let response = with_incidents_v2(
+            true,
+            page(
+                Path(("acme".into(), "incident".into())),
+                Headers(UserEmail {
+                    user_id: "ops@example.com".into(),
+                }),
+                request,
+            ),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[tokio::test]

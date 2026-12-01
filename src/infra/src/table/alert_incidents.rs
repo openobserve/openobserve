@@ -2067,10 +2067,11 @@ pub(crate) async fn hold_episode(
         .lock(LockType::Update)
         .one(&txn)
         .await?;
-    if held.is_none() {
+    let Some(held) = held else {
         txn.rollback().await?;
         return Ok(None);
-    }
+    };
+    CaseFence::check_locked(&held)?;
     Ok(Some(txn))
 }
 
