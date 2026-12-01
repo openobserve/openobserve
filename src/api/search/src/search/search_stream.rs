@@ -24,8 +24,6 @@ use axum::{
     response::Response,
 };
 #[cfg(feature = "enterprise")]
-use axum::{http::StatusCode, response::IntoResponse};
-#[cfg(feature = "enterprise")]
 use common::utils::http::get_extract_patterns_from_request;
 use config::{
     get_config,
@@ -758,14 +756,7 @@ pub async fn values_http2_stream(
     {
         // the request's SQL or filter may read streams other than the one it names
         if let Err(e) = search_service::check_org_search_allowed(&org_id) {
-            return (
-                StatusCode::TOO_MANY_REQUESTS,
-                axum::Json(MetaHttpResponse::error(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    e.to_string(),
-                )),
-            )
-                .into_response();
+            return MetaHttpResponse::search_refused(e);
         }
     }
 
@@ -871,6 +862,33 @@ pub async fn values_http2_stream(
         )
         .await;
         return res;
+    }
+
+    // The router checked the URL `type`, but the body's type and the filter's SQL decide what is
+    // read; SQL the parser rejects cannot run, so then the named stream is all it could read.
+    #[cfg(feature = "enterprise")]
+    {
+        let streams = crate::search::resolve_typed_stream_names(&req.query.sql, stream_type)
+            .unwrap_or_else(|_| vec![(values_req.stream_name.clone(), stream_type)]);
+        if let Some(res) = crate::search::feature_refusal(&org_id, &streams) {
+            report_to_audit(
+                user_id,
+                org_id.clone(),
+                trace_id,
+                res.status().into(),
+                Some("The license or contract does not entitle this feature".to_string()),
+                "POST".to_string(),
+                format!("/api/{}/_values_stream", org_id),
+                query
+                    .iter()
+                    .map(|(k, v)| format!("{}={}", k, v))
+                    .collect::<Vec<_>>()
+                    .join("&"),
+                body_bytes.clone(),
+            )
+            .await;
+            return res;
+        }
     }
 
     // Check permissions for each stream

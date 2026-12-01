@@ -23,6 +23,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use chrono::Utc;
+#[cfg(feature = "enterprise")]
+use config::meta::feature::Feature;
 use config::{
     META_ORG_ID, TIMESTAMP_COL_NAME, get_config,
     meta::{
@@ -499,14 +501,7 @@ pub async fn around_v1(
     {
         // the request's SQL or filter may read streams other than the one it names
         if let Err(e) = search_service::check_org_search_allowed(&org_id) {
-            return (
-                StatusCode::TOO_MANY_REQUESTS,
-                Json(MetaHttpResponse::error(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    e.to_string(),
-                )),
-            )
-                .into_response();
+            return MetaHttpResponse::search_refused(e);
         }
     }
 
@@ -645,14 +640,7 @@ pub async fn around_v2(
     {
         // the request's SQL or filter may read streams other than the one it names
         if let Err(e) = search_service::check_org_search_allowed(&org_id) {
-            return (
-                StatusCode::TOO_MANY_REQUESTS,
-                Json(MetaHttpResponse::error(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    e.to_string(),
-                )),
-            )
-                .into_response();
+            return MetaHttpResponse::search_refused(e);
         }
     }
 
@@ -773,14 +761,7 @@ pub async fn values(
     {
         // the request's SQL or filter may read streams other than the one it names
         if let Err(e) = search_service::check_org_search_allowed(&org_id) {
-            return (
-                StatusCode::TOO_MANY_REQUESTS,
-                Json(MetaHttpResponse::error(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    e.to_string(),
-                )),
-            )
-                .into_response();
+            return MetaHttpResponse::search_refused(e);
         }
     }
 
@@ -1320,7 +1301,7 @@ fn values_field_where(sql_where: &str, column: &str, keyword: &str) -> String {
 }
 
 /// Every stream `sql` reads, typed by its schema prefix as the search engine resolves it.
-fn resolve_typed_stream_names(
+pub(crate) fn resolve_typed_stream_names(
     sql: &str,
     stream_type: StreamType,
 ) -> Result<Vec<(String, StreamType)>, infra::errors::Error> {
@@ -1332,31 +1313,125 @@ fn resolve_typed_stream_names(
         .collect())
 }
 
+/// The org's own usage records, which cloud never refuses, so its usage page always loads.
+#[cfg(feature = "cloud")]
+fn is_own_usage_stream(stream: &str, stream_type: StreamType) -> bool {
+    stream == USAGE_STREAM && stream_type == StreamType::Logs
+}
+
 /// The licence 429 unless every stream `sql` reads, under the type its SQL names, is exempt.
 #[cfg(feature = "enterprise")]
 fn search_license_refusal(org_id: &str, sql: &str, stream_type: StreamType) -> Option<Response> {
     // an unparsed query is checked as the whole org, so a parse gap never opens the gate
     let refused = match resolve_typed_stream_names(sql, stream_type) {
         Ok(streams) => streams.iter().find_map(|(stream, stream_type)| {
+            #[cfg(feature = "cloud")]
+            if is_own_usage_stream(stream, *stream_type) {
+                return None;
+            }
             search_service::check_search_allowed(org_id, Some((stream, *stream_type))).err()
         }),
         Err(_) => search_service::check_search_allowed(org_id, None).err(),
     };
-    refused.map(|e| {
+    refused.map(MetaHttpResponse::search_refused)
+}
+
+/// The feature a search of `stream` needs; `None` for data no feature owns.
+#[cfg(feature = "enterprise")]
+fn stream_feature(_stream: &str, stream_type: StreamType) -> Option<Feature> {
+    #[cfg(feature = "cloud")]
+    if is_own_usage_stream(_stream, stream_type) {
+        return None;
+    }
+    Feature::of_stream_type(stream_type)
+}
+
+/// The licence, contract or usage-limit refusal for the features reading `streams` needs.
+#[cfg(feature = "enterprise")]
+pub(crate) fn feature_refusal(org_id: &str, streams: &[(String, StreamType)]) -> Option<Response> {
+    use infra::errors::ErrorCodes;
+    use o2_enterprise::enterprise::license::{Denial, org_denial};
+
+    let mut required: Vec<Feature> = streams
+        .iter()
+        .filter_map(|(stream, stream_type)| stream_feature(stream, *stream_type))
+        .collect();
+    required.sort_unstable_by_key(|feature| feature.index());
+    required.dedup();
+    let names = |missing: Vec<Feature>| {
+        let names: Vec<&str> = missing.into_iter().map(Into::into).collect();
+        names.join(", ")
+    };
+    let err = match org_denial(org_id, &required)? {
+        Denial::License(missing) => ErrorCodes::LicenseFeatureNotEntitled(names(missing)),
+        Denial::Contract(missing) => ErrorCodes::ContractFeatureNotEntitled(names(missing)),
+        Denial::UsageLimit(block) => search_service::usage_limit_code(&block),
+    };
+    Some(
         (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(MetaHttpResponse::error(
-                StatusCode::TOO_MANY_REQUESTS,
-                e.to_string(),
-            )),
+            StatusCode::from_u16(err.http_status()).unwrap_or(StatusCode::FORBIDDEN),
+            Json(MetaHttpResponse::error_code(err)),
         )
-            .into_response()
+            .into_response(),
+    )
+}
+
+/// The refusal naming every feature `sql`'s streams need that the org may not use; `None` =
+/// allowed.
+#[cfg(feature = "enterprise")]
+pub(crate) fn sql_feature_refusal(
+    org_id: &str,
+    sql: &str,
+    stream_type: StreamType,
+    trace_id: &str,
+) -> Option<Response> {
+    match resolve_typed_stream_names(sql, stream_type) {
+        Ok(streams) => feature_refusal(org_id, &streams),
+        Err(e) => Some(map_error_to_http_response(&e, Some(trace_id.to_string()))),
+    }
+}
+
+/// Whether `sql` reads only the org's own usage records, for the router to let through.
+#[cfg(feature = "cloud")]
+pub fn reads_only_own_usage(sql: &str, stream_type: StreamType) -> bool {
+    resolve_typed_stream_names(sql, stream_type).is_ok_and(|streams| {
+        !streams.is_empty()
+            && streams
+                .iter()
+                .all(|(stream, stream_type)| is_own_usage_stream(stream, *stream_type))
     })
 }
 
-/// Requires permission on every stream `sql` reads, under the type its SQL names; `None` = allowed.
+/// Requires the features and permission for every stream `sql` reads, under the type its SQL
+/// names; `None` = allowed.
 #[cfg(feature = "enterprise")]
 pub(crate) async fn check_sql_stream_permissions(
+    sql: &str,
+    org_id: &str,
+    user_id: &str,
+    stream_type: StreamType,
+    permission_resource_type: StreamPermissionResourceType,
+    trace_id: &str,
+) -> Option<Response> {
+    // The route gate leaves the feature to us: a schema prefix in the SQL can name another type.
+    if let Some(res) = sql_feature_refusal(org_id, sql, stream_type, trace_id) {
+        return Some(res);
+    }
+    check_sql_stream_access(
+        sql,
+        org_id,
+        user_id,
+        stream_type,
+        permission_resource_type,
+        trace_id,
+    )
+    .await
+}
+
+/// Requires permission on every stream `sql` reads but no feature, so a job on a locked feature
+/// can still be cancelled or deleted; `None` = allowed.
+#[cfg(feature = "enterprise")]
+pub(crate) async fn check_sql_stream_access(
     sql: &str,
     org_id: &str,
     user_id: &str,
@@ -1501,6 +1576,10 @@ pub(crate) async fn security_scope_admits(
     let Ok(streams) = resolve_typed_stream_names(sql, stream_type) else {
         return false;
     };
+    // The scope widens stream access only; it never lifts a licence or contract refusal.
+    if feature_refusal(org_id, &streams).is_some() {
+        return false;
+    }
     for (stream, stream_type) in streams {
         if stream_type == StreamType::Logs
             && openobserve_core::security::security_source_readable(org_id, user_id, &stream).await
@@ -2181,6 +2260,58 @@ mod tests {
 
     use super::*;
 
+    #[cfg(feature = "cloud")]
+    #[test]
+    fn only_sql_reading_nothing_but_the_usage_stream_is_usage_only() {
+        assert!(reads_only_own_usage(
+            r#"SELECT * FROM "usage""#,
+            StreamType::Logs
+        ));
+        assert!(reads_only_own_usage(
+            r#"SELECT * FROM "logs"."usage""#,
+            StreamType::EnrichmentTables
+        ));
+        assert!(!reads_only_own_usage(
+            r#"SELECT * FROM "usage""#,
+            StreamType::Metrics
+        ));
+        assert!(!reads_only_own_usage(
+            r#"SELECT * FROM "metrics"."usage""#,
+            StreamType::Logs
+        ));
+        let joined = r#"SELECT * FROM "usage" u JOIN "default" d ON u.a = d.a"#;
+        assert!(!reads_only_own_usage(joined, StreamType::Logs));
+        assert!(!reads_only_own_usage("not sql", StreamType::Logs));
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn the_sql_prefix_not_the_url_type_decides_the_feature_a_search_needs() {
+        let needs = |sql: &str, url_type: StreamType| -> Vec<Option<Feature>> {
+            resolve_typed_stream_names(sql, url_type)
+                .unwrap()
+                .iter()
+                .map(|(stream, stream_type)| stream_feature(stream, *stream_type))
+                .collect()
+        };
+        let enrichment = StreamType::EnrichmentTables;
+        for (prefix, feature) in [
+            ("logs", Feature::Logs),
+            ("metrics", Feature::Metrics),
+            ("traces", Feature::Traces),
+        ] {
+            let sql = format!(r#"SELECT * FROM "{prefix}"."triggers""#);
+            assert_eq!(needs(&sql, enrichment), [Some(feature)], "{prefix}");
+        }
+        assert_eq!(needs(r#"SELECT * FROM "lookup""#, enrichment), [None]);
+        let usage = (!cfg!(feature = "cloud")).then_some(Feature::Logs);
+        assert_eq!(needs(r#"SELECT * FROM "usage""#, StreamType::Logs), [usage]);
+        assert_eq!(
+            needs(r#"SELECT * FROM "metrics"."usage""#, StreamType::Logs),
+            [Some(Feature::Metrics)]
+        );
+    }
+
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn a_digest_query_is_refused_before_any_stream_permission() {
@@ -2357,8 +2488,10 @@ mod tests {
                 .unwrap_or_else(|| panic!("{file}: {signature} not found"));
             let body = &text[start..];
             let body = &body[..body.find("\n}\n").expect("handler end")];
+            // Job management checks access alone, so a locked feature never traps a job.
             assert!(
-                body.contains("check_sql_stream_permissions("),
+                body.contains("check_sql_stream_permissions(")
+                    || body.contains("check_sql_stream_access("),
                 "{file}: {signature} must authorize each stream under the type its SQL names"
             );
         }

@@ -15,6 +15,8 @@ import OLockBadge from "@/lib/core/Badge/OLockBadge.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import BetaBadge from "@/components/common/BetaBadge.vue";
 import { isSecurityAlpha } from "@/composables/security/useSecurityAccess";
+import { useLockReason } from "@/composables/useFeatureLock";
+import { denialCopyKeys } from "@/utils/featureGate";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 
 defineProps<{
@@ -30,6 +32,12 @@ const router = useRouter();
 const mode = computed(() => store.state.solutionMode as "observability" | "security");
 
 const securityAlpha = isSecurityAlpha();
+
+const lockReasonOf = useLockReason();
+const securityLockLabel = computed(() => {
+  const reason = lockReasonOf(["security"]);
+  return reason === "license" ? t("featureLock.routeTitle") : t(denialCopyKeys(reason).title);
+});
 
 const SOLUTIONS: {
   key: "observability" | "security";
@@ -110,7 +118,7 @@ function switchTo(solution: (typeof SOLUTIONS)[0]) {
           <OIcon :name="solution.icon" size="sm" />
           <OLockBadge
             v-if="solution.key === 'security' && securityLocked"
-            :label="t('featureLock.routeTitle')"
+            :label="securityLockLabel"
             data-test="solution-security-locked"
           />
         </div>

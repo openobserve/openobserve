@@ -1484,10 +1484,10 @@ pub async fn search_multi_stream(
         )
         .await
         {
-            let reason = if res.status() == StatusCode::FORBIDDEN {
-                "Unauthorized Access"
-            } else {
-                "Failed to parse SQL"
+            let reason = match res.status() {
+                StatusCode::FORBIDDEN => "Unauthorized Access",
+                StatusCode::TOO_MANY_REQUESTS => "Over a contract usage limit",
+                _ => "Failed to parse SQL",
             };
             report_to_audit(
                 user_id.clone(),

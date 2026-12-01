@@ -16,6 +16,8 @@
 use serde::Serialize;
 use strum::{EnumIter, EnumString, IntoEnumIterator, IntoStaticStr};
 
+use super::stream::StreamType;
+
 /// Product features as tags; the snake_case name is the gate-definition and license key.
 #[derive(
     Clone,
@@ -79,6 +81,22 @@ impl Feature {
         <Self as IntoEnumIterator>::iter()
     }
 
+    /// The signal feature reading a stream of `stream_type` needs; enrichment tables need none.
+    pub const fn of_stream_type(stream_type: StreamType) -> Option<Feature> {
+        // Types no signal owns hold log-derived data, so reading them needs Logs.
+        match stream_type {
+            StreamType::Metrics => Some(Feature::Metrics),
+            StreamType::Traces => Some(Feature::Traces),
+            StreamType::Profiles => Some(Feature::ContinuousProfiling),
+            StreamType::EnrichmentTables => None,
+            StreamType::Logs
+            | StreamType::ServiceGraph
+            | StreamType::Filelist
+            | StreamType::Metadata
+            | StreamType::Index => Some(Feature::Logs),
+        }
+    }
+
     /// Product name; `infra` has no access to the definition, so a parity test pins these to it.
     pub const fn display_name(self) -> &'static str {
         match self {
@@ -131,6 +149,27 @@ mod tests {
     use std::{collections::HashSet, str::FromStr};
 
     use super::*;
+
+    #[test]
+    fn each_stream_type_needs_its_signal_and_enrichment_tables_none() {
+        for (stream_type, expected) in [
+            (StreamType::Logs, Some(Feature::Logs)),
+            (StreamType::Metrics, Some(Feature::Metrics)),
+            (StreamType::Traces, Some(Feature::Traces)),
+            (StreamType::Profiles, Some(Feature::ContinuousProfiling)),
+            (StreamType::EnrichmentTables, None),
+            (StreamType::ServiceGraph, Some(Feature::Logs)),
+            (StreamType::Metadata, Some(Feature::Logs)),
+            (StreamType::Index, Some(Feature::Logs)),
+            (StreamType::Filelist, Some(Feature::Logs)),
+        ] {
+            assert_eq!(
+                Feature::of_stream_type(stream_type),
+                expected,
+                "{stream_type:?}"
+            );
+        }
+    }
 
     #[test]
     fn keys_round_trip() {

@@ -749,30 +749,19 @@ fn apply_pagination(response: SearchResponse, from: i64, size: i64) -> Response 
     Json(res).into_response()
 }
 
-// The route's `type` query param is caller-controlled, so gate on the type the job was submitted
-// with.
+// Gates on the streams the job's SQL reads; its URL `type` and stored type are caller-controlled.
 #[cfg(feature = "enterprise")]
 fn check_license(job: &JobModel) -> Option<Response> {
-    use config::meta::feature::Feature;
-    let feature = match StreamType::from(job.stream_type.as_str()) {
-        StreamType::EnrichmentTables => return None,
-        StreamType::Metrics => Feature::Metrics,
-        StreamType::Traces => Feature::Traces,
-        StreamType::Profiles => Feature::ContinuousProfiling,
-        _ => Feature::Logs,
-    };
-    if o2_enterprise::enterprise::license::check_features(&[feature]) {
-        return None;
+    let stream_type = StreamType::from(job.stream_type.as_str());
+    match json::from_str::<Request>(&job.payload) {
+        Ok(req) => crate::search::sql_feature_refusal(
+            &job.org_id,
+            &req.query.sql,
+            stream_type,
+            &job.trace_id,
+        ),
+        Err(_) => crate::search::feature_refusal(&job.org_id, &[(String::new(), stream_type)]),
     }
-    let name: &str = feature.into();
-    let err = infra::errors::ErrorCodes::LicenseFeatureNotEntitled(name.to_string());
-    Some(
-        (
-            StatusCode::FORBIDDEN,
-            Json(MetaHttpResponse::error_code(err)),
-        )
-            .into_response(),
-    )
 }
 
 // check permissions
@@ -780,7 +769,7 @@ fn check_license(job: &JobModel) -> Option<Response> {
 async fn check_permissions(job: &JobModel, org_id: &str, user_id: &str) -> Option<Response> {
     let stream_type = StreamType::from(job.stream_type.as_str());
     if let Ok(req) = json::from_str::<Request>(&job.payload) {
-        if let Some(res) = crate::search::check_sql_stream_permissions(
+        if let Some(res) = crate::search::check_sql_stream_access(
             &req.query.sql,
             org_id,
             user_id,

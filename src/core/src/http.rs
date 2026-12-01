@@ -170,6 +170,13 @@ impl From<AlertError> for Response {
                 )),
             )
                 .into_response(),
+            AlertError::FeatureNotContracted(features) => (
+                StatusCode::FORBIDDEN,
+                Json(MetaHttpResponse::error_code(
+                    infra::errors::ErrorCodes::ContractFeatureNotEntitled(features.clone()),
+                )),
+            )
+                .into_response(),
             AlertError::PermittedAlertsMissingUser => MetaHttpResponse::forbidden(""),
             AlertError::PermittedAlertsValidator(err) => MetaHttpResponse::forbidden(err),
             AlertError::NotSupportedAlertDestinationType(err) => MetaHttpResponse::forbidden(err),

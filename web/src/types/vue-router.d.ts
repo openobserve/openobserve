@@ -34,6 +34,8 @@ declare module "vue-router" {
     licenseFeature?: string;
     /** The license key comes from `query.stream_type` instead, via `streamTypeFeature`. */
     licenseFeatureFromStreamType?: boolean;
+    /** The page has no `OPageLayout`, so a locked feature shows the lock message in its place. */
+    lockReplacesPage?: boolean;
     /** Tab-title key per `?tab=` value, for a route several rail items share; wins over `titleKey`. */
     titleKeyByTab?: Record<string, I18nKey>;
     /** Tab-title key per `?folder=` value, for a pseudo-folder that swaps the page body. */
