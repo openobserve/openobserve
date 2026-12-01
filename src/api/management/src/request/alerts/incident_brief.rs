@@ -27,6 +27,7 @@ use axum::{
 };
 use config::meta::{
     alerts::{
+        incident_custom_fields::{FieldValue, IncidentTypeSummary},
         incidents::{CorrelationReason, StakeholderUpdateTiming},
         similarity::SimilarIncident,
         what_changed::{ChangeCoverage, ChangeRow},
@@ -67,8 +68,18 @@ struct Brief {
     grouping: Grouping,
     hidden: Vec<HiddenSection>,
     computed_at: i64,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    metadata: Option<BriefMetadata>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct BriefMetadata {
     #[serde(skip_serializing_if = "Option::is_none")]
     stakeholder_update: Option<StakeholderUpdateTiming>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    incident_type: Option<IncidentTypeSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fields: Option<Vec<FieldValue>>,
 }
 
 #[derive(Serialize, ToSchema)]

@@ -137,7 +137,7 @@ async fn reconcile_incident(
     }
 }
 
-fn nudge(org: &str, incident: &str) {
+pub(super) fn nudge(org: &str, incident: &str) {
     if v2_enabled() {
         let (org, incident) = (org.to_owned(), incident.to_owned());
         tokio::spawn(async move {

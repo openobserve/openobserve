@@ -24,7 +24,10 @@ use config::{
     },
     utils::time::now_micros,
 };
-use infra::table::{entity::incident_activity::Model, oncall_teams};
+use infra::{
+    db::get_orm_client_rw,
+    table::{entity::incident_activity::Model, incident_field_defs, oncall_teams},
+};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -65,6 +68,8 @@ struct IncidentFields<'a> {
     customer_impact: Option<&'a str>,
     cause_class: Option<&'a str>,
     detail: Option<&'a str>,
+    #[serde(flatten)]
+    custom_fields: HashMap<String, &'a str>,
 }
 
 pub(super) async fn provision(org: &str) -> Result<WriterToken, WriterTokenError> {
@@ -76,6 +81,12 @@ pub(super) async fn send(org: &str, activities: &[Model]) -> anyhow::Result<()> 
     let mut seen = HashSet::with_capacity(activities.len());
     let mut teams = HashMap::new();
     let window = get_config().limit.ingest_allowed_upto_micro;
+    let exported: HashSet<_> = incident_field_defs::list(get_orm_client_rw().await, org)
+        .await?
+        .into_iter()
+        .filter(|def| def.export_to_stream && def.archived_at.is_none())
+        .map(|def| def.key)
+        .collect();
     for activity in activities {
         if !seen.insert(&activity.id) {
             continue;
@@ -95,7 +106,7 @@ pub(super) async fn send(org: &str, activities: &[Model]) -> anyhow::Result<()> 
             }
             _ => None,
         };
-        if let Some(record) = project(activity, &snapshot, team, now_micros(), window)? {
+        if let Some(record) = project(activity, &snapshot, team, now_micros(), window, &exported)? {
             records.push(record);
         }
     }
@@ -118,6 +129,7 @@ fn project(
     team: Option<&Team>,
     now: i64,
     window: i64,
+    exported: &HashSet<String>,
 ) -> serde_json::Result<Option<Value>> {
     let reclassified = activity.kind == ActivityKind::ReclassifiedCase.as_str();
     if snapshot.security_case && !reclassified {
@@ -132,7 +144,7 @@ fn project(
         event_key: &activity.id,
         event: &activity.kind,
         incident_id: &activity.incident_id,
-        incident: (!reclassified).then(|| fields(activity, snapshot, team)),
+        incident: (!reclassified).then(|| fields(activity, snapshot, team, exported)),
     };
     serde_json::to_value(record).map(Some)
 }
@@ -141,6 +153,7 @@ fn fields<'a>(
     activity: &'a Model,
     snapshot: &'a ActivitySnapshot,
     team: Option<&Team>,
+    exported: &HashSet<String>,
 ) -> IncidentFields<'a> {
     let at = DateTime::<Utc>::from_timestamp_micros(activity.occurred_at)
         .unwrap_or(DateTime::<Utc>::UNIX_EPOCH);
@@ -166,6 +179,12 @@ fn fields<'a>(
         customer_impact: snapshot.customer_impact.as_deref(),
         cause_class: snapshot.cause_class.as_deref(),
         detail: activity.detail.as_deref(),
+        custom_fields: snapshot
+            .fields
+            .iter()
+            .filter(|(key, _)| exported.contains(*key))
+            .map(|(key, value)| (format!("field_{key}"), value.as_str()))
+            .collect(),
     }
 }
 
@@ -216,19 +235,26 @@ mod tests {
         let oldest = NOW - (WINDOW - INGEST_MARGIN_US);
         let mut activity = activity(ActivityKind::SeverityChanged, oldest);
         let snapshot = snapshot(false);
-        let timely = project(&activity, &snapshot, None, NOW, WINDOW)
+        let timely = project(&activity, &snapshot, None, NOW, WINDOW, &HashSet::new())
             .unwrap()
             .unwrap();
         assert_eq!(timely["_timestamp"], oldest);
         assert_eq!(timely["late"], false);
 
         activity.occurred_at -= 1;
-        let late = project(&activity, &snapshot, None, NOW, WINDOW)
+        let late = project(&activity, &snapshot, None, NOW, WINDOW, &HashSet::new())
             .unwrap()
             .unwrap();
-        let retry = project(&activity, &snapshot, None, NOW + SECOND_US, WINDOW)
-            .unwrap()
-            .unwrap();
+        let retry = project(
+            &activity,
+            &snapshot,
+            None,
+            NOW + SECOND_US,
+            WINDOW,
+            &HashSet::new(),
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(late["_timestamp"], NOW);
         assert_eq!(late["occurred_at_us"], oldest - 1);
         assert_eq!(late["late"], true);
@@ -242,7 +268,7 @@ mod tests {
         let snapshot = snapshot(true);
         let activity = activity(ActivityKind::Opened, NOW);
         assert!(
-            project(&activity, &snapshot, None, NOW, WINDOW)
+            project(&activity, &snapshot, None, NOW, WINDOW, &HashSet::new())
                 .unwrap()
                 .is_none()
         );
@@ -251,7 +277,7 @@ mod tests {
             kind: ActivityKind::ReclassifiedCase.as_str().into(),
             ..activity
         };
-        let row = project(&marker, &snapshot, None, NOW, WINDOW)
+        let row = project(&marker, &snapshot, None, NOW, WINDOW, &HashSet::new())
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -268,6 +294,20 @@ mod tests {
     }
 
     #[test]
+    fn only_selected_custom_fields_are_projected_from_the_snapshot() {
+        let activity = activity(ActivityKind::FieldChanged, NOW);
+        let mut snapshot = snapshot(false);
+        snapshot.fields.insert("region".into(), "West".into());
+        snapshot.fields.insert("internal".into(), "Private".into());
+        let exported = HashSet::from(["region".into()]);
+        let record = project(&activity, &snapshot, None, NOW, WINDOW, &exported)
+            .unwrap()
+            .unwrap();
+        assert_eq!(record["field_region"], "West");
+        assert!(record.get("field_internal").is_none());
+    }
+
+    #[test]
     fn local_time_uses_the_team_zone_at_the_activity_time() {
         let sunday_23_utc = 1_783_292_400 * SECOND_US;
         let activity = activity(ActivityKind::Acknowledged, sunday_23_utc);
@@ -277,10 +317,10 @@ mod tests {
             "created_at": 0, "updated_at": 0,
         }))
         .unwrap();
-        let local = fields(&activity, &snapshot, Some(&team));
+        let local = fields(&activity, &snapshot, Some(&team), &HashSet::new());
         assert_eq!((local.local_weekday, local.local_hour), (1, 1));
         team.timezone = "Invalid/Zone".into();
-        let utc = fields(&activity, &snapshot, Some(&team));
+        let utc = fields(&activity, &snapshot, Some(&team), &HashSet::new());
         assert_eq!((utc.local_weekday, utc.local_hour), (7, 23));
     }
 }

@@ -2161,11 +2161,16 @@ mod tests {
         db.execute_unprepared("ALTER TABLE alert_incidents DROP COLUMN activity_n")
             .await
             .unwrap();
-        let migration = Migrator::migrations()
-            .into_iter()
-            .find(|migration| migration.name() == "m20270109_000001_create_incident_activity")
-            .unwrap();
-        migration.up(&SchemaManager::new(&db)).await.unwrap();
+        for name in [
+            "m20270109_000001_create_incident_activity",
+            "m20270113_000001_create_incident_fields_types",
+        ] {
+            let migration = Migrator::migrations()
+                .into_iter()
+                .find(|migration| migration.name() == name)
+                .unwrap();
+            migration.up(&SchemaManager::new(&db)).await.unwrap();
+        }
         scheduler::create_scheduled_jobs_for_test(&db)
             .await
             .unwrap();
@@ -2182,6 +2187,115 @@ mod tests {
             consumer: Consumer::Stream,
             owner,
         }
+    }
+
+    #[tokio::test]
+    async fn a_field_edit_records_one_activity_with_the_updated_snapshot() {
+        use config::meta::alerts::{
+            incident_custom_fields::FieldValueInput,
+            incidents::{ActivityKind, ActivitySnapshot},
+        };
+
+        use crate::table::incident_field_values;
+
+        let Some((schema, db)) = activity_db().await else {
+            return;
+        };
+        seed_region_field(&db, "never").await;
+
+        incident_activity::with_enabled(true, async {
+            init_with(&db, "demo-org", "inc").await.unwrap();
+            let fields = [FieldValueInput {
+                field_key: "region".into(),
+                value: serde_json::json!("West"),
+            }];
+            let txn = db.begin().await.unwrap();
+            let row = crate::table::alert_incidents::get_locked(&txn, "demo-org", "inc")
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(
+                incident_field_values::set_in(&txn, &row, &fields, "actor", 20)
+                    .await
+                    .unwrap()
+            );
+            assert!(
+                !incident_field_values::set_in(&txn, &row, &fields, "actor", 20)
+                    .await
+                    .unwrap()
+            );
+            txn.commit().await.unwrap();
+        })
+        .await;
+        let rows = incident_activity::after(&db, "demo-org", "inc", 1, 500)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].kind, ActivityKind::FieldChanged.as_str());
+        assert_eq!(rows[0].detail.as_deref(), Some("region"));
+        let snapshot: ActivitySnapshot = serde_json::from_str(&rows[0].snapshot).unwrap();
+        assert_eq!(snapshot.fields["region"], "West");
+        drop_event_schema(Some(schema)).await;
+    }
+
+    #[tokio::test]
+    async fn an_oncall_close_records_missing_fields_without_blocking() {
+        use crate::table::{
+            alert_incidents::{self, CloseCaller, GuardedClose, ResolutionEdit},
+            incident_field_values::MissingField,
+        };
+
+        let Some((schema, db)) = activity_db().await else {
+            return;
+        };
+        seed_region_field(&db, "resolve").await;
+        incident_activity::with_enabled(true, async {
+            let error = alert_incidents::resolve_with_edit(
+                &db, "demo-org", "inc", "actor",
+                ResolutionEdit { fields: Some(&[]), details: None },
+            ).await.unwrap_err();
+            assert!(matches!(error, crate::errors::Error::OtherError(inner)
+                if inner.downcast_ref::<MissingField>().is_some_and(|field| field.key == "region")));
+
+            let txn = db.begin().await.unwrap();
+            let result = alert_incidents::resolve_guarded_in(
+                &txn, "demo-org", "inc", CloseCaller::OncallClose, 20, None,
+            ).await.unwrap();
+            assert!(matches!(result, GuardedClose::Closed { .. }));
+            txn.commit().await.unwrap();
+
+            let events = get_with(&db, "demo-org", "inc").await.unwrap();
+            assert!(events.iter().any(|event| matches!(&event.event_type,
+                IncidentEventType::MissingFields { keys } if keys == &["region"])));
+        }).await;
+        let activity = incident_activity::after(&db, "demo-org", "inc", 0, 500)
+            .await
+            .unwrap();
+        assert!(activity.is_empty());
+        drop_event_schema(Some(schema)).await;
+    }
+
+    async fn seed_region_field(db: &DatabaseConnection, stage: &str) {
+        use crate::table::entity::incident_field_defs;
+
+        incident_field_defs::ActiveModel {
+            id: Set("region-field".into()),
+            org_id: Set("demo-org".into()),
+            key: Set("region".into()),
+            label: Set("Region".into()),
+            kind: Set("text".into()),
+            options: Set(None),
+            required_at: Set(stage.into()),
+            export_to_stream: Set(true),
+            position: Set(0),
+            archived_at: Set(None),
+            created_by: Set("actor".into()),
+            created_at: Set(10),
+            updated_at: Set(10),
+        }
+        .insert(db)
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
@@ -2465,6 +2579,7 @@ mod tests {
             security_case: Set(false),
             historical: Set(false),
             last_detection_at: Set(None),
+            incident_type_id: Set(None),
             ..Default::default()
         }
         .insert(db)

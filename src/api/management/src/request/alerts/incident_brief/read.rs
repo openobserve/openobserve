@@ -32,10 +32,7 @@ use config::{
     meta::{
         alerts::{
             change_events::CHANGE_EVENTS_STREAM,
-            incidents::{
-                CorrelationReason, IncidentEventType, IncidentLink, LinkKind, LinkState,
-                StakeholderUpdateTiming,
-            },
+            incidents::{CorrelationReason, IncidentEventType, IncidentLink, LinkKind, LinkState},
             similarity::SimilarIncident,
             what_changed::WhatChanged,
         },
@@ -55,7 +52,7 @@ use openobserve_core::{
     alerts::{
         incidents::{
             brief_impact::{self as impact, ImpactPlan},
-            status_update,
+            custom_fields, status_update,
         },
         what_changed::{ChangeAccess, ChangeScope, ChangeSources, PreparedRead},
     },
@@ -63,7 +60,7 @@ use openobserve_core::{
 };
 use serde_json::{Value, json};
 
-use super::{Brief, BriefQuery, Grouping, Owner, Responder, changes, similar};
+use super::{Brief, BriefMetadata, BriefQuery, Grouping, Owner, Responder, changes, similar};
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
     request::{
@@ -208,29 +205,28 @@ pub(super) async fn brief(
         creators_read: plan.impact.incidents_v2 && changes::may_read_creators(org, viewer).await,
         dependency_filter: plan.impact.dependency_filter.clone(),
     };
-    let opened_at = plan.incident.created_at;
-    let updates_due = plan.incident.status != "resolved" && plan.incident.archived_at.is_none();
     let body = cache_brief(plan, &access, viewer, seq, query).await?;
     infra::race_point!("incident_brief.before_response");
     let related_active = related_active(org, id, viewer, headers, &access.caller).await?;
     let mut similar =
         similar::incidents(org, id, viewer, &access.caller, &body.similar_links).await?;
     let mut strip_v2 = !incidents_v2_enabled();
-    strip_v2 |= !finish_read(&access, org, id, viewer, headers).await?;
+    let latest_incident = finish_read(&access, org, id, viewer, headers).await?;
+    strip_v2 |= latest_incident.is_none();
     similar::retain_eligible(org, id, access.security_case, &mut similar).await?;
     strip_v2 |= !incidents_v2_enabled();
-    let stakeholder_update = if strip_v2 {
-        None
-    } else {
-        Some(read_stakeholder_update(org, id, opened_at, updates_due).await?)
+    let metadata = match latest_incident.filter(|_| !strip_v2) {
+        Some(incident) => Some(read_brief_metadata(&incident).await?),
+        None => None,
     };
+    strip_v2 |= !incidents_v2_enabled();
     let response = brief_response(
         &body.body,
         &related_active,
         &similar,
         headers,
         strip_v2,
-        stakeholder_update.as_ref(),
+        metadata.as_ref().filter(|_| !strip_v2),
     )?;
     if response.status() != StatusCode::OK || !access.caller.is_rca() {
         return Ok(response);
@@ -241,30 +237,34 @@ pub(super) async fn brief(
     }
     similar::retain_eligible(org, id, access.security_case, &mut similar).await?;
     strip_v2 |= !incidents_v2_enabled();
-    let stakeholder_update = stakeholder_update.as_ref().filter(|_| !strip_v2);
     brief_response(
         &body.body,
         &related_active,
         &similar,
         headers,
         strip_v2,
-        stakeholder_update,
+        metadata.as_ref().filter(|_| !strip_v2),
     )
 }
 
-async fn read_stakeholder_update(
-    org: &str,
-    id: &str,
-    opened_at: i64,
-    updates_due: bool,
-) -> Result<StakeholderUpdateTiming, Response> {
-    let mut timing = status_update::timing(get_orm_client_rw().await, org, id, opened_at)
+async fn read_brief_metadata(incident: &Incident) -> Result<BriefMetadata, Response> {
+    let org = &incident.org_id;
+    let id = &incident.id;
+    let mut timing = status_update::timing(get_orm_client_rw().await, org, id, incident.created_at)
         .await
         .map_err(MetaHttpResponse::internal_error)?;
-    if !updates_due {
+    if incident.status == "resolved" || incident.archived_at.is_some() {
         timing.next_due_at = None;
     }
-    Ok(timing)
+    let (incident_type, fields) =
+        custom_fields::read(org, id, incident.incident_type_id.as_deref())
+            .await
+            .map_err(MetaHttpResponse::internal_error)?;
+    Ok(BriefMetadata {
+        stakeholder_update: Some(timing),
+        incident_type,
+        fields: Some(fields),
+    })
 }
 
 async fn finish_read(
@@ -273,7 +273,7 @@ async fn finish_read(
     id: &str,
     viewer: &str,
     headers: &HeaderMap,
-) -> Result<bool, Response> {
+) -> Result<Option<Incident>, Response> {
     let forbidden = || MetaHttpResponse::forbidden("The brief's access changed during the read");
     let caller = rca_scope::rca_caller(org, viewer, headers).await;
     if caller != access.caller || !rca_scope::may_read_incident(org, &caller, id).await {
@@ -291,7 +291,10 @@ async fn finish_read(
         return Err(forbidden());
     }
     infra::race_point!("incident_brief.before_enrichment_recheck");
-    access.recheck_enrichments(org, viewer).await
+    Ok(access
+        .recheck_enrichments(org, viewer)
+        .await?
+        .then_some(incident))
 }
 
 async fn record_source_history(
@@ -360,20 +363,24 @@ fn brief_response(
     similar: &[SimilarIncident],
     request: &HeaderMap,
     strip_v2: bool,
-    stakeholder_update: Option<&StakeholderUpdateTiming>,
+    metadata: Option<&BriefMetadata>,
 ) -> Result<Response, Response> {
     let related = json!(related_active);
     let version = if strip_v2 { "-v2-off" } else { "" };
     let similar = if strip_v2 { &[][..] } else { similar };
     let similar_body = json!(similar);
-    // Link and org interval changes do not advance the incident event sequence.
-    let etag = if related_active.is_empty() && similar.is_empty() && stakeholder_update.is_none() {
+    let metadata = metadata
+        .map(serde_json::to_value)
+        .transpose()
+        .map_err(MetaHttpResponse::internal_error)?;
+    // Link and catalog changes do not advance the incident event sequence.
+    let etag = if related_active.is_empty() && similar.is_empty() && metadata.is_none() {
         format!("\"{}{version}\"", brief.computed_at)
     } else {
         format!(
             "\"{}{version}-{}\"",
             brief.computed_at,
-            canonical_sha256(&json!([related, similar_body, stakeholder_update]))
+            canonical_sha256(&json!([related, similar_body, metadata]))
         )
     };
     let matched = request
@@ -392,8 +399,8 @@ fn brief_response(
         if strip_v2 {
             strip_v2_fields(&mut body);
         }
-        if let Some(timing) = stakeholder_update {
-            body["stakeholder_update"] = json!(timing);
+        if let (Some(body), Some(Value::Object(metadata))) = (body.as_object_mut(), metadata) {
+            body.extend(metadata);
         }
         Json(body).into_response()
     };
@@ -673,7 +680,7 @@ async fn compute(
         grouping,
         hidden,
         computed_at,
-        stakeholder_update: None,
+        metadata: None,
     })
 }
 
