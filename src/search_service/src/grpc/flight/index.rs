@@ -90,7 +90,8 @@ pub(super) fn apply_index_rules(
         index_fields.clone(),
         settings.fts_fields_indexed_since(time_range.0),
         index_condition_ref.clone(),
-    );
+    )
+    .with_fts_fields(settings.fts_fields.clone());
     if settings.fts_index_disabled {
         index_rule = index_rule.without_match_all();
     }
@@ -152,10 +153,7 @@ pub(super) fn apply_index_rules(
     }
 
     let index = IndexPlan {
-        condition: index_condition_ref
-            .lock()
-            .take()
-            .map(|condition| condition.with_fts_fields(settings.fts_fields.clone())),
+        condition: index_condition_ref.lock().take(),
         mode: index_optimizer_rule_ref.lock().take(),
     };
     Ok((plan, index))

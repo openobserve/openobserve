@@ -58,7 +58,10 @@ use crate::{
 #[derive(Default, Debug)]
 pub struct IndexRule {
     index_fields: HashSet<String>,
-    fts_fields: HashSet<String>,
+    /// FTS fields whose terms `_all` holds for every file, so their LIKE can use the index.
+    like_fts_fields: HashSet<String>,
+    /// FTS fields `match_all` searches; the conditions this rule builds carry them.
+    fts_fields: Vec<String>,
     index_condition: Arc<Mutex<Option<IndexCondition>>>,
     // this set to true when all filter can be extract to
     // index condition(except _timestamp filter)
@@ -69,16 +72,22 @@ pub struct IndexRule {
 impl IndexRule {
     pub fn new(
         index_fields: HashSet<String>,
-        fts_fields: HashSet<String>,
+        like_fts_fields: HashSet<String>,
         index_condition: Arc<Mutex<Option<IndexCondition>>>,
     ) -> Self {
         Self {
             index_fields,
-            fts_fields,
+            like_fts_fields,
+            fts_fields: Vec::new(),
             index_condition,
             can_optimize: Arc::new(AtomicBool::new(false)),
             match_all: true,
         }
+    }
+
+    pub fn with_fts_fields(mut self, fts_fields: Vec<String>) -> Self {
+        self.fts_fields = fts_fields;
+        self
     }
 
     /// `match_all` reads the combined FTS terms, which hold raw values of redacted fields.
@@ -104,10 +113,11 @@ impl PhysicalOptimizerRule for IndexRule {
 
         let mut rewriter = IndexOptimizer::new(
             self.index_fields.clone(),
-            self.fts_fields.clone(),
+            self.like_fts_fields.clone(),
             self.index_condition.clone(),
         );
         rewriter.match_all = self.match_all;
+        rewriter.fts_fields = self.fts_fields.clone();
         let plan = plan.rewrite(&mut rewriter).data()?;
 
         // If no filter was found at all (e.g., SELECT count(*) FROM table),
@@ -121,7 +131,7 @@ impl PhysicalOptimizerRule for IndexRule {
         if self.index_condition.lock().is_none() && rewriter.can_optimize {
             *self.index_condition.lock() = Some(IndexCondition {
                 conditions: vec![Condition::All()],
-                ..Default::default()
+                fts_fields: self.fts_fields.clone(),
             });
         }
 
@@ -143,7 +153,8 @@ impl PhysicalOptimizerRule for IndexRule {
 
 struct IndexOptimizer {
     index_fields: HashSet<String>,
-    fts_fields: HashSet<String>,
+    like_fts_fields: HashSet<String>,
+    fts_fields: Vec<String>,
     index_condition: Arc<Mutex<Option<IndexCondition>>>,
     // set to true when the filter only have _timestamp filter
     can_optimize: bool,
@@ -157,12 +168,13 @@ struct IndexOptimizer {
 impl IndexOptimizer {
     pub fn new(
         index_fields: HashSet<String>,
-        fts_fields: HashSet<String>,
+        like_fts_fields: HashSet<String>,
         index_condition: Arc<Mutex<Option<IndexCondition>>>,
     ) -> Self {
         Self {
             index_fields,
-            fts_fields,
+            like_fts_fields,
+            fts_fields: Vec::new(),
             index_condition,
             can_optimize: false,
             has_filter: false,
@@ -179,14 +191,15 @@ impl IndexOptimizer {
     #[cfg(test)]
     fn new_with_config(
         index_fields: HashSet<String>,
-        fts_fields: HashSet<String>,
+        like_fts_fields: HashSet<String>,
         index_condition: Arc<Mutex<Option<IndexCondition>>>,
         is_remove_filter: bool,
         optimizer_enabled: bool,
     ) -> Self {
         Self {
             index_fields,
-            fts_fields,
+            like_fts_fields,
+            fts_fields: Vec::new(),
             index_condition,
             can_optimize: false,
             has_filter: false,
@@ -203,13 +216,14 @@ impl TreeNodeRewriter for IndexOptimizer {
     fn f_up(&mut self, node: Self::Node) -> Result<Transformed<Self::Node>> {
         if let Some(filter) = node.downcast_ref::<FilterExec>() {
             self.has_filter = true;
-            let mut index_conditions = IndexCondition::new();
+            let mut index_conditions =
+                IndexCondition::new().with_fts_fields(self.fts_fields.clone());
             let mut other_conditions = Vec::new();
             for expr in split_conjunction(filter.predicate()) {
                 if is_expr_valid_for_index(expr, &self.index_fields, self.match_all) {
                     let condition = Condition::from_physical_expr(expr);
                     index_conditions.add_condition(condition);
-                } else if let Some(condition) = fts_like_condition(expr, &self.fts_fields) {
+                } else if let Some(condition) = fts_like_condition(expr, &self.like_fts_fields) {
                     // `_all` only narrows the candidates, so the LIKE has to stay in the plan
                     other_conditions.push(expr.clone());
                     index_conditions.add_condition(condition);
