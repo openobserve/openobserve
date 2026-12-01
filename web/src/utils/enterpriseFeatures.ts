@@ -36,6 +36,7 @@ export type FeatureKey =
   | "nodes"
   | "license"
   | "correlationSettings"
+  | "secrets"
   | "llmProviders"
   | "genAiAgentMapping"
   | "incidents"
@@ -189,6 +190,11 @@ const FEATURE_GATES: Record<FeatureKey, FeatureGateDefinition> = {
   correlationSettings: {
     predicate: (c) => c.isEnterprise,
     labelKey: "settings.correlationSettings",
+    cloudOffers: false,
+  },
+  secrets: {
+    predicate: (c) => c.isEnterprise,
+    labelKey: "secrets.title",
     cloudOffers: false,
   },
   llmProviders: {

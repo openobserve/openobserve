@@ -899,27 +899,22 @@ pub async fn mark_deleted_with<C: ConnectionTrait>(
 pub async fn mark_all_deleted(
     org_id: &str,
     user_id: &str,
+    except_agent_types: &[&str],
     now: i64,
 ) -> Result<Vec<String>, errors::Error> {
-    mark_all_deleted_with(get_orm_client_rw().await, org_id, user_id, now).await
+    let conn = get_orm_client_rw().await;
+    mark_all_deleted_with(conn, org_id, user_id, except_agent_types, now).await
 }
 
+/// Tombstones every active chat `user_id` owns, except those of `except_agent_types`.
 pub async fn mark_all_deleted_with<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,
     user_id: &str,
+    except_agent_types: &[&str],
     now: i64,
 ) -> Result<Vec<String>, errors::Error> {
-    let session_ids: Vec<String> = Entity::find()
-        .select_only()
-        .column(Column::SessionId)
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Column::UserId.eq(user_id))
-        .filter(Column::Status.eq(STATUS_ACTIVE))
-        .into_tuple()
-        .all(conn)
-        .await
-        .map_err(db_err)?;
+    let session_ids = active_ids_for_user_with(conn, org_id, user_id, except_agent_types).await?;
     let mut deleted = Vec::with_capacity(session_ids.len());
     // Bounded statements: thousands of chats must not become one unbounded IN list.
     for chunk in session_ids.chunks(500) {
@@ -938,29 +933,32 @@ pub async fn mark_all_deleted_with<C: ConnectionTrait>(
     Ok(deleted)
 }
 
-/// Session ids of every active chat `user_id` owns in `org_id`.
+/// Session ids of every active chat `user_id` owns in `org_id`, except `except_agent_types`'.
 pub async fn active_ids_for_user(
     org_id: &str,
     user_id: &str,
+    except_agent_types: &[&str],
 ) -> Result<Vec<String>, errors::Error> {
-    active_ids_for_user_with(get_orm_client_ro().await, org_id, user_id).await
+    let conn = get_orm_client_ro().await;
+    active_ids_for_user_with(conn, org_id, user_id, except_agent_types).await
 }
 
 pub async fn active_ids_for_user_with<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,
     user_id: &str,
+    except_agent_types: &[&str],
 ) -> Result<Vec<String>, errors::Error> {
-    Entity::find()
+    let mut query = Entity::find()
         .select_only()
         .column(Column::SessionId)
         .filter(Column::OrgId.eq(org_id))
         .filter(Column::UserId.eq(user_id))
-        .filter(Column::Status.eq(STATUS_ACTIVE))
-        .into_tuple()
-        .all(conn)
-        .await
-        .map_err(db_err)
+        .filter(Column::Status.eq(STATUS_ACTIVE));
+    if !except_agent_types.is_empty() {
+        query = query.filter(Column::AgentType.is_not_in(except_agent_types.iter().copied()));
+    }
+    query.into_tuple().all(conn).await.map_err(db_err)
 }
 
 /// Deleted chats whose o2-ai copies are not yet confirmed gone, least recently tried first.
@@ -1800,6 +1798,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn clearing_every_chat_keeps_the_agent_types_it_is_told_to() {
+        let db = db().await;
+        chat(&db, "mine", ALICE, 10).await;
+        get_or_create_with(&db, ORG, "run", ALICE, "a@x", "autoresolve", 10)
+            .await
+            .unwrap();
+        let ids = active_ids_for_user_with(&db, ORG, ALICE, &["autoresolve"]).await;
+        assert_eq!(ids.unwrap(), vec!["mine".to_string()]);
+        let cleared = mark_all_deleted_with(&db, ORG, ALICE, &["autoresolve"], 20).await;
+        assert_eq!(cleared.unwrap(), vec!["mine".to_string()]);
+        let run = get_with(&db, ORG, "run").await.unwrap().unwrap();
+        assert_eq!(run.status, STATUS_ACTIVE);
+    }
+
+    #[tokio::test]
     async fn listing_is_per_owner_newest_first_and_keyset_paginated() {
         let db = db().await;
         for (i, sid) in ["s1", "s2", "s3", "s4"].iter().enumerate() {
@@ -1836,7 +1849,9 @@ mod tests {
         assert!(!mark_deleted_with(&db, ORG, "s2", BOB, 600).await.unwrap());
 
         // Clearing everything touches only the caller's own chats.
-        let mut cleared = mark_all_deleted_with(&db, ORG, ALICE, 700).await.unwrap();
+        let mut cleared = mark_all_deleted_with(&db, ORG, ALICE, &[], 700)
+            .await
+            .unwrap();
         cleared.sort();
         assert_eq!(cleared, vec!["s0", "s2", "s3", "s4"]);
         assert!(
@@ -2010,7 +2025,9 @@ mod tests {
         let active = get_with(&db, ORG, "active").await.unwrap().unwrap();
         assert_eq!(active.replica_purged_at, None);
         assert_eq!(
-            active_ids_for_user_with(&db, ORG, ALICE).await.unwrap(),
+            active_ids_for_user_with(&db, ORG, ALICE, &[])
+                .await
+                .unwrap(),
             vec!["active".to_string()]
         );
     }
