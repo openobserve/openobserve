@@ -390,6 +390,16 @@ pub async fn delete(pipeline_id: &str) -> Result<(), PipelineError> {
     Ok(())
 }
 
+/// Deletes every pipeline row of an org and returns the deleted ids, evicted on every node.
+pub async fn delete_by_org(org_id: &str) -> Result<Vec<String>, PipelineError> {
+    let deleted = infra_pipeline::delete_by_org(org_id).await?;
+    evict_deleted(&deleted, runs_pipelines(), |pipeline_id| async move {
+        update_cache(PipelineTableEvent::Remove(&pipeline_id)).await;
+    })
+    .await;
+    Ok(deleted)
+}
+
 /// Preloads the enabled pipelines this node executes; the refs load in [`cache_refs_and_watch`].
 pub async fn cache<W, WFut>(wait_for_mmdb: W) -> Result<(), anyhow::Error>
 where
@@ -684,10 +694,7 @@ async fn apply_event(event: Event) {
         return;
     };
     if matches!(event, Event::Delete(_)) {
-        REFS.write().await.remove(pipeline_id);
-        if runs_pipelines() {
-            uncache_executable_pipeline(pipeline_id).await;
-        }
+        forget_deleted(pipeline_id, runs_pipelines()).await;
         return;
     }
     // A put can arrive after the delete that followed it, so the primary decides.
@@ -756,6 +763,26 @@ async fn cache_executable_pipeline(pipeline_id: &str) {
                 }
             }
         }
+    }
+}
+
+/// Drops a deleted pipeline from this node's caches; an id it never cached changes nothing.
+async fn forget_deleted(pipeline_id: &str, executes: bool) {
+    REFS.write().await.remove(pipeline_id);
+    if executes {
+        uncache_executable_pipeline(pipeline_id).await;
+    }
+}
+
+/// Evicts each id here before broadcasting it, so this node never waits for its own event.
+async fn evict_deleted<B, BFut>(pipeline_ids: &[String], executes: bool, broadcast: B)
+where
+    B: Fn(String) -> BFut,
+    BFut: Future<Output = ()>,
+{
+    for pipeline_id in pipeline_ids {
+        forget_deleted(pipeline_id, executes).await;
+        broadcast(pipeline_id.clone()).await;
     }
 }
 
@@ -1729,6 +1756,75 @@ mod tests {
             [pipeline_ref("memory-org", "memory-pl", "M", true)]
         );
         REFS.write().await.remove("memory-pl");
+    }
+
+    #[tokio::test]
+    async fn an_org_delete_evicts_each_deleted_id_here_and_broadcasts_every_one() {
+        let org = "org_del_org";
+        let stream = StreamParams::new(org, "org_del_stream", StreamType::Logs);
+        let realtime = realtime_pipeline("org_del_rt", &stream);
+        let exec_pl = ExecutablePipeline::new(&realtime).await.unwrap();
+        upsert_realtime_pipeline_cache(&realtime.id, &stream, exec_pl).await;
+        let mut scheduled = realtime.clone();
+        scheduled.id = "org_del_sched".to_string();
+        SCHEDULED_PIPELINES
+            .write()
+            .await
+            .insert(scheduled.id.clone(), scheduled);
+        {
+            let mut refs = REFS.write().await;
+            refs.upsert(pipeline_ref(org, "org_del_rt", "R", true));
+            refs.upsert(pipeline_ref(org, "org_del_kept", "K", true));
+        }
+        let sent = Mutex::new(Vec::new());
+        let sent_ref = &sent;
+        let broadcast = move |id: String| async move { sent_ref.lock().unwrap().push(id) };
+        // A stale node lacks org_del_sched's ref and never cached org_del_none; both still go out.
+        let deleted = ["org_del_rt", "org_del_sched", "org_del_none"].map(String::from);
+
+        evict_deleted(&deleted, true, broadcast).await;
+
+        assert_eq!(*sent.lock().unwrap(), deleted);
+        assert_eq!(get_org_by_id("org_del_rt").await, None);
+        assert_eq!(
+            list_refs_by_org(org).await,
+            [pipeline_ref(org, "org_del_kept", "K", true)]
+        );
+        assert!(get_executable_pipelines(&stream).await.is_empty());
+        assert!(
+            !SCHEDULED_PIPELINES
+                .read()
+                .await
+                .contains_key("org_del_sched")
+        );
+        REFS.write().await.remove("org_del_kept");
+    }
+
+    #[tokio::test]
+    async fn a_node_that_runs_no_pipelines_evicts_only_the_refs() {
+        let mut pipeline = realtime_pipeline("org_del_router", &StreamParams::default());
+        pipeline.org = "org_del_router_org".to_string();
+        SCHEDULED_PIPELINES
+            .write()
+            .await
+            .insert(pipeline.id.clone(), pipeline);
+        REFS.write().await.upsert(pipeline_ref(
+            "org_del_router_org",
+            "org_del_router",
+            "R",
+            true,
+        ));
+
+        evict_deleted(&["org_del_router".to_string()], false, |_| async {}).await;
+
+        assert!(list_refs_by_org("org_del_router_org").await.is_empty());
+        assert!(
+            SCHEDULED_PIPELINES
+                .write()
+                .await
+                .remove("org_del_router")
+                .is_some()
+        );
     }
 
     #[tokio::test]

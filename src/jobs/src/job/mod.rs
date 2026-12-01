@@ -877,7 +877,8 @@ pub async fn init() -> Result<(), anyhow::Error> {
         });
     }
 
-    // Every node type; ingesters, queriers and schedulers also compile pipelines from its events.
+    // Every node but a single-role router, which returned above and reads no pipeline refs.
+    // Ingesters, queriers and schedulers also compile pipelines from its events.
     openobserve_core::pipeline::db::cache_refs_and_watch()
         .await
         .expect("pipeline refs cache failed");
