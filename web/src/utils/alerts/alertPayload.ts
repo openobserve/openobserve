@@ -196,9 +196,7 @@ export const getAlertPayload = (formData: PayloadFormData, context: PayloadConte
     ? (formData.recovery_destinations ?? [])
     : [];
   // Realtime alerts have no warning level, so the list could never act.
-  payload.warning_destinations = payload.is_real_time
-    ? []
-    : (formData.warning_destinations ?? []);
+  payload.warning_destinations = payload.is_real_time ? [] : (formData.warning_destinations ?? []);
 
   // Minutes on the form, seconds on the wire. Forced to 0 for realtime even
   // though the field is unreachable in that template — same belt-and-suspenders
