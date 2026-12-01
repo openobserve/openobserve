@@ -27,9 +27,20 @@ import incidents, {
   type IncidentUpdate,
   type IncidentWithAlerts,
   type ProblemAckRequest,
+  type StatusUpdateAudience,
   type MergeIncidentRequest,
   type SplitIncidentRequest,
 } from "./incidents";
+import type {
+  AcceptActionItem,
+  ActionItemListParams,
+  ApproveReview,
+  CreateActionItem,
+  LinkTracker,
+  PatchActionItem,
+  PutReview,
+  ReviewListParams,
+} from "@/ts/interfaces/incidentReview";
 import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert";
 import { incidentKeys } from "./incidents.querykeys";
 import { oneAckScopes } from "./alerts.querykeys";
@@ -51,6 +62,165 @@ export const incidentListQuery = (org: string, params: IncidentListParams) =>
     queryKey: incidentKeys.page(org, params),
     queryFn: async () => (await incidents.listPage(org, params)).data,
     staleTime: LIVE_STALE_TIME,
+  });
+
+export const incidentReviewQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: incidentKeys.review(org, id),
+    queryFn: async ({ signal }) => {
+      try {
+        return (await incidents.getReview(org, id, signal)).data;
+      } catch (error) {
+        if (isAxiosError(error) && error.response?.status === 404) return null;
+        throw error;
+      }
+    },
+    staleTime: LIVE_STALE_TIME,
+  });
+
+export const reviewListQuery = (org: string, params: ReviewListParams) =>
+  queryOptions({
+    queryKey: incidentKeys.reviewList(org, params),
+    queryFn: async ({ signal }) => (await incidents.listReviews(org, params, signal)).data,
+    staleTime: LIVE_STALE_TIME,
+  });
+
+export const actionItemListQuery = (org: string, params: ActionItemListParams) =>
+  queryOptions({
+    queryKey: incidentKeys.actionItemList(org, params),
+    queryFn: async ({ signal }) => (await incidents.listActionItems(org, params, signal)).data,
+    staleTime: LIVE_STALE_TIME,
+  });
+
+export const draftStatusUpdateQuery = (org: string, id: string, audience: StatusUpdateAudience) =>
+  queryOptions({
+    queryKey: [...incidentKeys.detail(org, id), "status-update-draft", audience],
+    queryFn: async ({ signal }) =>
+      (await incidents.draftStatusUpdate(org, id, { audience }, signal)).data,
+    gcTime: 0,
+    retry: false,
+  });
+
+export const sendStatusUpdateMutation = (org: string, id: string) =>
+  mutationOptions({
+    mutationFn: async (body: { audience: StatusUpdateAudience; text: string }) =>
+      (await incidents.sendStatusUpdate(org, id, body)).data,
+    meta: {
+      invalidates: [incidentKeys.brief(org, id), incidentKeys.events(org, id)],
+      silentError: true,
+    },
+  });
+
+export const incidentActionItemsQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: incidentKeys.actionItems(org, id),
+    queryFn: async ({ signal }) => (await incidents.listIncidentActionItems(org, id, signal)).data,
+    staleTime: LIVE_STALE_TIME,
+  });
+
+const reviewWriteMeta = (org: string, id: string) => ({
+  invalidates: [
+    incidentKeys.review(org, id),
+    incidentKeys.reviewLists(org),
+    incidentKeys.events(org, id),
+  ],
+  silentError: true,
+});
+
+export const putReviewMutation = (org: string, id: string) =>
+  mutationOptions({
+    mutationFn: async (body: PutReview) => (await incidents.putReview(org, id, body)).data,
+    meta: reviewWriteMeta(org, id),
+  });
+
+export const redraftReviewMutation = (org: string, id: string) =>
+  mutationOptions({
+    mutationFn: async (sections?: string[]) =>
+      (await incidents.redraftReview(org, id, sections)).data,
+    meta: reviewWriteMeta(org, id),
+  });
+
+export const submitReviewMutation = (org: string, id: string) =>
+  mutationOptions({
+    mutationFn: async (recipients: string[]) =>
+      (await incidents.submitReview(org, id, recipients)).data,
+    meta: reviewWriteMeta(org, id),
+  });
+
+export const approveReviewMutation = (org: string, id: string) =>
+  mutationOptions({
+    mutationFn: async (body: ApproveReview) => (await incidents.approveReview(org, id, body)).data,
+    meta: reviewWriteMeta(org, id),
+  });
+
+export const skipReviewMutation = (org: string, id: string) =>
+  mutationOptions({
+    mutationFn: async (reason: string) => (await incidents.skipReview(org, id, reason)).data,
+    meta: reviewWriteMeta(org, id),
+  });
+
+export const retryDeliveryMutation = (org: string, id: string) =>
+  mutationOptions({
+    mutationFn: async (key: string) => (await incidents.retryDelivery(org, id, key)).data,
+    meta: { invalidates: [incidentKeys.review(org, id)], silentError: true },
+  });
+
+const actionItemWriteMeta = (org: string, id?: string) => ({
+  invalidates: [
+    incidentKeys.actionItemLists(org),
+    ...(id ? [incidentKeys.actionItems(org, id), incidentKeys.events(org, id)] : []),
+  ],
+  awaitInvalidation: true,
+  silentError: true,
+});
+
+export const createActionItemMutation = (org: string, id: string) =>
+  mutationOptions({
+    mutationFn: async (body: CreateActionItem) =>
+      (await incidents.createActionItem(org, id, body)).data,
+    meta: actionItemWriteMeta(org, id),
+  });
+
+export const acceptActionItemMutation = (org: string, id?: string) =>
+  mutationOptions({
+    mutationFn: async ({ itemId, body }: { itemId: string; body: AcceptActionItem }) =>
+      (await incidents.acceptActionItem(org, itemId, body)).data,
+    onSuccess: async (item, _variables, _result, { client }) => {
+      if (id) return;
+      await Promise.all([
+        client.invalidateQueries({ queryKey: incidentKeys.actionItems(org, item.incident_id) }),
+        client.invalidateQueries({ queryKey: incidentKeys.events(org, item.incident_id) }),
+      ]);
+    },
+    meta: actionItemWriteMeta(org, id),
+  });
+
+export const patchActionItemMutation = (org: string, id: string) =>
+  mutationOptions({
+    mutationFn: async ({ itemId, body }: { itemId: string; body: PatchActionItem }) =>
+      (await incidents.patchActionItem(org, itemId, body)).data,
+    meta: actionItemWriteMeta(org, id),
+  });
+
+export const deleteActionItemMutation = (org: string, id: string) =>
+  mutationOptions({
+    mutationFn: ({ itemId, expectedUpdatedAt }: { itemId: string; expectedUpdatedAt?: number }) =>
+      incidents.deleteActionItem(org, itemId, expectedUpdatedAt),
+    meta: actionItemWriteMeta(org, id),
+  });
+
+export const linkTrackerMutation = (org: string, id: string) =>
+  mutationOptions({
+    mutationFn: async ({ itemId, body }: { itemId: string; body: LinkTracker }) =>
+      (await incidents.linkTracker(org, itemId, body)).data,
+    meta: actionItemWriteMeta(org, id),
+  });
+
+export const incidentResolveDraftQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: incidentKeys.resolveDraft(org, id),
+    queryFn: async ({ signal }) => (await incidents.getResolveDraft(org, id, signal)).data,
+    retry: false,
   });
 
 export const incidentQuery = (org: string, id: string, quiet = false) =>
@@ -175,6 +345,30 @@ export const incidentInsightsQuery = (org: string, params: IncidentInsightsParam
   queryOptions({
     queryKey: [...incidentKeys.all(org), "insights", params] as const,
     queryFn: async ({ signal }) => (await incidents.getInsights(org, params, signal)).data,
+    staleTime: LIVE_STALE_TIME,
+    retry: false,
+  });
+
+export const incidentFieldsQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...incidentKeys.fields(org), "list"],
+    queryFn: async ({ signal }) => (await incidents.getFields(org, signal)).data.fields,
+    staleTime: LIVE_STALE_TIME,
+    retry: false,
+  });
+
+export const incidentTypesQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...incidentKeys.types(org), "list"],
+    queryFn: async ({ signal }) => (await incidents.getTypes(org, signal)).data.types,
+    staleTime: LIVE_STALE_TIME,
+    retry: false,
+  });
+
+export const incidentRcaRunQuery = (org: string, id: string, run: string) =>
+  queryOptions({
+    queryKey: incidentKeys.rcaRun(org, id, run),
+    queryFn: async ({ signal }) => (await incidents.getRcaRun(org, id, run, signal)).data,
     staleTime: LIVE_STALE_TIME,
     retry: false,
   });

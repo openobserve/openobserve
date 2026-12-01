@@ -23,6 +23,8 @@ vi.mock("@/services/incidents", async (importOriginal) => {
   return overlayServiceMock(await importOriginal(), {
     default: {
       listPage: vi.fn(),
+      listReviews: vi.fn(),
+      listActionItems: vi.fn(),
       listLinks: vi.fn(),
       getInsights: vi.fn(),
       updateStatus: vi.fn(),
@@ -80,6 +82,7 @@ import { queryClient } from "@/composables/query/queryClient";
 import { oncallKeys } from "@/services/oncall.querykeys";
 import { userKeys } from "@/services/users.querykeys";
 import type { Incident, IncidentListParams } from "@/services/incidents";
+import type { Review } from "@/ts/interfaces/incidentReview";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
@@ -1551,6 +1554,12 @@ describe("Incidents v2 list", () => {
     );
     queryClient.setQueryData(oncallKeys.teams("default"), []);
     queryClient.setQueryData(oncallKeys.teamContext("default", [], true), []);
+    vi.mocked(incidentsService.listReviews).mockResolvedValue(
+      axiosReply({ reviews: [], next_cursor: null }),
+    );
+    vi.mocked(incidentsService.listActionItems).mockResolvedValue(
+      axiosReply({ items: [], next_cursor: null }),
+    );
     vi.mocked(incidentsService.listLinks).mockResolvedValue(axiosReply([]));
     vi.mocked(incidentsService.getInsights).mockResolvedValue(
       axiosReply({
@@ -1610,6 +1619,96 @@ describe("Incidents v2 list", () => {
     });
     return mounted;
   }
+
+  it("hides the Reviews page tab when the organization has no reviews", async () => {
+    const mounted = await mountList(undefined, undefined, { incidentTab: "reviews" });
+
+    expect(incidentsService.listReviews).toHaveBeenCalled();
+    expect(mounted.find('[data-test="incident-reviews-tab"]').exists()).toBe(false);
+    expect(mounted.find('[data-test="incident-list-table"]').exists()).toBe(true);
+  });
+
+  it("hides the Action items tab and ignores its deep link when the list is empty", async () => {
+    const mounted = await mountList(undefined, undefined, { incidentTab: "action-items" });
+
+    expect(incidentsService.listActionItems).toHaveBeenCalled();
+    expect(mounted.find('[data-test="incident-action-items-tab"]').exists()).toBe(false);
+    expect(mounted.find('[data-test="incident-list-table"]').exists()).toBe(true);
+  });
+
+  it.each([true, false])("shows populated Action items only with v2 enabled (%s)", async (v2) => {
+    store.state.zoConfig.incidents_v2_enabled = v2;
+    vi.mocked(incidentsService.listActionItems).mockResolvedValue(
+      axiosReply({ items: [{ id: "follow-up" }], next_cursor: null }),
+    );
+
+    const mounted = await mountList();
+
+    expect(mounted.find('[data-test="incident-action-items-tab"]').exists()).toBe(v2);
+    expect(vi.mocked(incidentsService.listActionItems).mock.calls).toHaveLength(v2 ? 1 : 0);
+  });
+
+  it.each([true, false])(
+    "shows the Reviews page tab for existing reviews only with v2 enabled (%s)",
+    async (enabled) => {
+      const at = 1700000000000000;
+      const review: Review = {
+        id: "review-1",
+        org_id: "default",
+        incident_id: "owned",
+        state: "draft",
+        required: true,
+        due_at: at,
+        overdue: true,
+        title: "Database connections exhausted",
+        leadership_summary: "",
+        body: "",
+        sections: {
+          impact: "",
+          trigger: "",
+          contributing: [],
+          ruled_out: [],
+          went_well: "",
+          hard: "",
+          open_questions: "",
+        },
+        timeline: [],
+        evidence_snapshot: null,
+        customer_statement: null,
+        ai_sections: [],
+        source_run_id: null,
+        author_email: "marcus@example.com",
+        approvers: [],
+        recipients: [],
+        approved_by: null,
+        approved_version: null,
+        approved_at: null,
+        published_at: null,
+        published_body: null,
+        deliveries: [],
+        skip_reason: null,
+        version: 1,
+        created_at: at,
+        updated_at: at,
+        draft: { state: null, sections: null, requested_at: null, attempts: 0, error: null },
+        warnings: [],
+      };
+      vi.mocked(incidentsService.listReviews).mockResolvedValue(
+        axiosReply({ reviews: [review], next_cursor: null }),
+      );
+      store.state.zoConfig = Object.assign(
+        { ...store.state.zoConfig },
+        {
+          incidents_v2_enabled: enabled,
+        },
+      );
+
+      const mounted = await mountList();
+
+      expect(mounted.find('[data-test="incident-reviews-tab"]').exists()).toBe(enabled);
+      expect(vi.mocked(incidentsService.listReviews).mock.calls).toHaveLength(enabled ? 1 : 0);
+    },
+  );
 
   it.each<[string, Partial<IncidentListParams>]>([
     ["needs_response", { phase: "open", sort: "needs_response" }],
@@ -1742,39 +1841,51 @@ describe("Incidents v2 list", () => {
     expect(list.find('[data-test="incident-list-bulk-bar"]').exists()).toBe(false);
   });
 
-  it("nests a merged source directly under its target when both are on the page", async () => {
+  it.each([
+    { server: "legacy", listMerges: false },
+    { server: "batch", listMerges: true },
+  ])("nests merged sources under their target on a $server server", async ({ listMerges }) => {
     const target = createIncident({ id: "unowned", number: 24 });
     const source = createIncident({ id: "merged", status: "resolved", phase: "merged_away" });
     const unrelated = createIncident({ id: "unrelated" });
-    vi.mocked(incidentsService.listPage).mockResolvedValue(
-      axiosReply({ incidents: [source, unrelated, target], total: 3 }),
-    );
-    vi.mocked(incidentsService.listLinks).mockResolvedValue(
-      axiosReply([
-        {
-          id: "merged-link",
-          org_id: "default",
-          incident_id: source.id,
-          related_incident_id: target.id,
-          kind: "merged_into",
-          score: null,
-          reasons: [],
-          merge_record: {
-            firing_keys: [["alert", source.updated_at]],
-            inserted_rows: [[target.id, "alert", source.updated_at]],
-            fix: "cancelled",
-            at: source.updated_at,
-            actor: "marcus@example.com",
-          },
-          source: "human",
-          state: "confirmed",
-          created_by: "marcus@example.com",
-          created_at: source.updated_at,
-          updated_at: source.updated_at,
-          deleted_at: null,
+    const links = [
+      {
+        id: "merged-link",
+        org_id: "default",
+        incident_id: source.id,
+        related_incident_id: target.id,
+        kind: "merged_into",
+        score: null,
+        reasons: [],
+        merge_record: {
+          firing_keys: [["alert", source.updated_at]],
+          inserted_rows: [[target.id, "alert", source.updated_at]],
+          notified_teams: listMerges ? ["Payments"] : undefined,
+          fix: "cancelled",
+          at: source.updated_at,
+          actor: "marcus@example.com",
         },
-      ]),
+        source: "human",
+        state: "confirmed",
+        created_by: "marcus@example.com",
+        created_at: source.updated_at,
+        updated_at: source.updated_at,
+        deleted_at: null,
+      },
+    ] satisfies Awaited<ReturnType<typeof incidentsService.listLinks>>["data"];
+    vi.mocked(incidentsService.listPage).mockResolvedValue(
+      axiosReply(
+        listMerges
+          ? {
+              incidents: [unrelated, target],
+              total: 2,
+              merge_links: links,
+              merged_sources: [source],
+            }
+          : { incidents: [source, unrelated, target], total: 3 },
+      ),
     );
+    vi.mocked(incidentsService.listLinks).mockResolvedValue(axiosReply(links));
     const list = await mountList("all");
 
     await vi.waitFor(() => {
@@ -1784,6 +1895,12 @@ describe("Incidents v2 list", () => {
       expect(list.get('[data-test="incident-list-merged-child"]').text()).toContain("INC-24");
       expect(list.get('[data-test="incident-list-unmerge"]').text()).toBe("Unmerge");
     });
+    if (listMerges) {
+      expect(list.get('[data-test="incident-list-merged-child"]').text()).toContain(
+        "Notified Payments",
+      );
+      expect(incidentsService.listLinks).not.toHaveBeenCalled();
+    }
   });
 
   describe("archive", () => {

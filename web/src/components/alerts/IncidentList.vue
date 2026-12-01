@@ -22,45 +22,120 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       icon="notifications-active"
       :subtitle="showDayOne || v2 ? undefined : t('alerts.incidents.subtitle')"
       :header-class="showDayOne ? '[&_.app-page-header]:px-4!' : undefined"
-      :tabs-below="insightsAvailable"
+      :tabs-below="hasPageTabs"
     >
-      <template v-if="showDayOne || canDeclare" #actions>
-        <IncidentDayOneActions v-if="showDayOne" :key="orgIdForList" :is-admin="isSetupAdmin" />
+      <template
+        v-if="
+          pageTab === 'insights' ||
+          pageTab === 'action-items' ||
+          (pageTab === 'incidents' && (showDayOne || canDeclare))
+        "
+        #actions
+      >
+        <OButton
+          v-if="pageTab === 'insights'"
+          variant="outline"
+          size="sm"
+          icon-left="dashboard"
+          :disabled="openingDashboard"
+          :loading="openingDashboard"
+          data-test="incident-insights-open-dashboard"
+          @click="openDashboard"
+        >
+          {{ t("alerts.incidents.insights.openDashboard") }}
+        </OButton>
+        <IncidentDayOneActions
+          v-if="pageTab === 'incidents' && showDayOne"
+          :key="orgIdForList"
+          :is-admin="isSetupAdmin"
+        />
         <DeclareIncidentAction
-          v-if="canDeclare"
+          v-if="pageTab === 'incidents' && canDeclare"
           variant="button"
           data-test="incident-list-declare-btn"
         />
+        <OButton
+          v-if="pageTab === 'action-items'"
+          variant="outline"
+          size="sm"
+          @click="addActionItemOpen = true"
+        >
+          {{ t("alerts.incidents.review.actions.add") }}
+        </OButton>
       </template>
-      <template v-if="insightsAvailable" #header-tabs>
-        <OTabs v-model="activeTab" dense data-test="incident-list-page-tabs">
-          <OTab name="incidents" :label="t('alerts.incidents.title')" />
-          <OTab name="insights" :label="t('alerts.incidents.insights.tab')" />
+      <template v-if="hasPageTabs" #header-tabs>
+        <OTabs
+          :model-value="pageTab"
+          :aria-label="t('alerts.incidents.review.list.tabs')"
+          dense
+          data-test="incident-list-page-tabs"
+          @update:model-value="selectPageTab"
+        >
+          <OTab
+            id="incident-list-tab"
+            name="incidents"
+            :label="t('alerts.incidents.title')"
+            aria-controls="incident-list-panel"
+          />
+          <OTab
+            v-if="hasReviews"
+            id="incident-reviews-tab"
+            name="reviews"
+            :label="t('alerts.incidents.review.list.tab')"
+            aria-controls="incident-reviews-panel"
+            data-test="incident-reviews-tab"
+          />
+          <OTab
+            v-if="hasActionItems"
+            id="incident-action-items-tab"
+            name="action-items"
+            :label="t('alerts.incidents.actionList.tab')"
+            aria-controls="incident-action-items-panel"
+            data-test="incident-action-items-tab"
+          />
+          <OTab
+            v-if="insightsAvailable"
+            id="incident-insights-tab"
+            name="insights"
+            :label="t('alerts.incidents.insights.tab')"
+            aria-controls="incident-insights-panel"
+          />
         </OTabs>
       </template>
+      <ReviewsTab
+        v-if="pageTab === 'reviews'"
+        :key="`reviews-${orgIdForList}`"
+        :org="orgIdForList"
+      />
+      <ActionItemsTab
+        v-else-if="pageTab === 'action-items'"
+        :key="`action-items-${orgIdForList}`"
+        v-model:add-open="addActionItemOpen"
+        :org="orgIdForList"
+      />
       <InsightsTab
-        v-if="insightsAvailable && activeTab === 'insights'"
-        id="tab-panel-insights"
+        v-else-if="pageTab === 'insights'"
+        id="incident-insights-panel"
+        :key="`insights-${orgIdForList}`"
         role="tabpanel"
-        aria-labelledby="tab-insights"
-        :key="orgIdForList"
+        aria-labelledby="incident-insights-tab"
         :org="orgIdForList"
         :timezone="timezone"
       />
       <IncidentDayOne
         v-else-if="showDayOne"
-        :id="insightsAvailable ? 'tab-panel-incidents' : undefined"
-        :role="insightsAvailable ? 'tabpanel' : undefined"
-        :aria-labelledby="insightsAvailable ? 'tab-incidents' : undefined"
         :key="orgIdForList"
         :is-admin="isSetupAdmin"
+        id="incident-list-panel"
+        :role="hasPageTabs ? 'tabpanel' : undefined"
+        :aria-labelledby="hasPageTabs ? 'incident-list-tab' : undefined"
       />
       <component
         :is="tableComponent"
         v-else
-        :id="insightsAvailable ? 'tab-panel-incidents' : undefined"
-        :role="insightsAvailable ? 'tabpanel' : undefined"
-        :aria-labelledby="insightsAvailable ? 'tab-incidents' : undefined"
+        id="incident-list-panel"
+        :role="hasPageTabs ? 'tabpanel' : undefined"
+        :aria-labelledby="hasPageTabs ? 'incident-list-tab' : undefined"
         v-bind="v2TableProps"
         ref="qTableRef"
         :data="visibleIncidents"
@@ -465,7 +540,12 @@ import { useOrgId } from "@/composables/query/useOrgId";
 import { fullConfigLoad } from "@/composables/useFullConfigLoad";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/vue-query";
 import { watchDebounced } from "@vueuse/core";
-import { incidentListQuery, updateIncidentStatusMutation } from "@/services/incidents.queries";
+import {
+  actionItemListQuery,
+  incidentListQuery,
+  reviewListQuery,
+  updateIncidentStatusMutation,
+} from "@/services/incidents.queries";
 import { incidentRefusalToast, incidentStatusToast } from "@/utils/alerts/ackState";
 import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert";
 import {
@@ -496,6 +576,8 @@ import { useIncidentInsightsAvailability } from "@/components/incidents/lists/in
 import { isLiveRca } from "@/utils/incidents/rcaCell";
 import { useListViewState } from "@/composables/useListViewState";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
+import OTab from "@/lib/navigation/Tabs/OTab.vue";
+import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
@@ -521,8 +603,6 @@ import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
-import OTab from "@/lib/navigation/Tabs/OTab.vue";
-import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { COL } from "@/lib/core/Table/OTable.types";
@@ -538,6 +618,7 @@ import {
   type ListFacets,
 } from "@/utils/incidents/listAdapter";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
+import { useOpenIncidentOpsDashboard } from "./incidents/insights/openIncidentOpsDashboard";
 
 /** Re-fetch period while a live RCA run is on the current page. */
 const RCA_LIVE_POLL_MS = 30_000;
@@ -564,8 +645,16 @@ const URL_KEYS = [
   "view",
   "team",
   "ai_outcome",
+  "type",
 ] as const;
+const fieldQueryKey = /^field\.[a-z0-9_]{1,64}$/;
 const IncidentListV2 = defineAsyncComponent(() => import("./incidents/IncidentListV2.vue"));
+const ActionItemsTab = defineAsyncComponent(
+  () => import("@/components/incidents/lists/ActionItemsTab.vue"),
+);
+const ReviewsTab = defineAsyncComponent(
+  () => import("@/components/incidents/lists/ReviewsTab.vue"),
+);
 const InsightsTab = defineAsyncComponent(
   () => import("@/components/incidents/lists/InsightsTab.vue"),
 );
@@ -582,6 +671,10 @@ export default defineComponent({
     IncidentDayOneActions,
     InsightsTab,
     OPageLayout,
+    OTab,
+    OTabs,
+    ReviewsTab,
+    ActionItemsTab,
     OEmptyState,
     OButton,
     ORefreshButton,
@@ -599,8 +692,6 @@ export default defineComponent({
     OToggleGroupItem,
     ODropdown,
     ODropdownItem,
-    OTab,
-    OTabs,
     IncidentAiAnalysisCell,
   },
   setup() {
@@ -614,12 +705,52 @@ export default defineComponent({
     const qTableRef = ref<{ refreshGrouping?: () => Promise<unknown> } | null>(null);
     const orgIdForList = useOrgId();
     const v2 = computed(() => store.state.zoConfig?.incidents_v2_enabled === true);
-    const activeTab = ref<string | number>("incidents");
+    const reviewPresence = useQuery(() => ({
+      ...reviewListQuery(orgIdForList.value, { limit: 1 }),
+      enabled: v2.value && !!orgIdForList.value,
+    }));
+    const hasReviews = computed(() => v2.value && !!reviewPresence.data.value?.reviews.length);
+    const actionItemPresence = useQuery(() => ({
+      ...actionItemListQuery(orgIdForList.value, { limit: 1 }),
+      enabled: v2.value && !!orgIdForList.value,
+    }));
+    const hasActionItems = computed(
+      () => v2.value && !!actionItemPresence.data.value?.items.length,
+    );
     const insightsAvailable = useIncidentInsightsAvailability(orgIdForList, v2);
-    watch([orgIdForList, insightsAvailable], ([org, available], [previousOrg]) => {
-      if (org !== previousOrg || !available) activeTab.value = "incidents";
-    });
+    const { openingDashboard, openDashboard } = useOpenIncidentOpsDashboard();
     const timezone = computed<string | undefined>(() => store.state.timezone);
+    const hasPageTabs = computed(
+      () => hasReviews.value || hasActionItems.value || insightsAvailable.value,
+    );
+    const pageTab = computed(() => {
+      if (route.query.incidentTab === "reviews" && hasReviews.value) return "reviews";
+      if (route.query.incidentTab === "action-items" && hasActionItems.value) return "action-items";
+      if (route.query.incidentTab === "insights" && insightsAvailable.value) return "insights";
+      return "incidents";
+    });
+    const addActionItemOpen = ref(false);
+    watch([pageTab, orgIdForList], () => {
+      addActionItemOpen.value = false;
+    });
+    function selectPageTab(tab: unknown) {
+      if (tab !== "incidents" && tab !== "reviews" && tab !== "action-items" && tab !== "insights")
+        return;
+      const query = { ...route.query };
+      if (tab === "incidents") delete query.incidentTab;
+      else query.incidentTab = tab;
+      void router.push({ query });
+    }
+    watch(
+      [orgIdForList, insightsAvailable],
+      ([org, available], [previousOrg, previouslyAvailable]) => {
+        if (org !== previousOrg || available || !previouslyAvailable) return;
+        if (route.name !== "incidentList" || route.query.incidentTab !== "insights") return;
+        const query = { ...route.query };
+        delete query.incidentTab;
+        void router.replace({ query });
+      },
+    );
     const tableComponent = computed(() => (v2.value ? IncidentListV2 : OTable));
     const refreshSlot = computed(() => (v2.value ? "toolbar-before-columns" : "toolbar-trailing"));
     const myTeams = useQuery(() => ({
@@ -640,10 +771,22 @@ export default defineComponent({
       const value = Number(queryText(key));
       return Number.isFinite(value) && queryText(key) ? value : undefined;
     };
+    const queryValues = (key: string) => {
+      const values = queryText(key)?.split(",").filter(Boolean);
+      return values?.length ? values : undefined;
+    };
+    const queryFields = Object.fromEntries(
+      Object.keys(route.query).flatMap<[string, string[]]>((key) => {
+        const values = fieldQueryKey.test(key) && queryValues(key);
+        return values ? [[key.slice("field.".length), values]] : [];
+      }),
+    );
     const linkedFilters = shallowRef<ListFacets>({
       ownerTeam: v2.value ? queryText("team") : undefined,
       assignedTo: v2.value || queryText("assignee") === "me" ? queryText("assignee") : undefined,
       aiOutcome: v2.value ? queryText("ai_outcome") : undefined,
+      type: queryValues("type"),
+      fields: Object.keys(queryFields).length ? queryFields : undefined,
       service: queryText("service"),
       startTime: queryMicros("from"),
       endTime: queryMicros("to"),
@@ -735,7 +878,12 @@ export default defineComponent({
         severityFilters.value.length > 0 ||
         Object.entries(linkedFilters.value).some(
           ([key, value]) =>
-            value !== undefined && (v2.value || (key !== "ownerTeam" && key !== "aiOutcome")),
+            value !== undefined &&
+            (v2.value ||
+              key === "assignedTo" ||
+              key === "service" ||
+              key === "startTime" ||
+              key === "endTime"),
         ),
     );
     watch([severityFilters, pageSize], () => {
@@ -796,6 +944,8 @@ export default defineComponent({
             assignedTo: linkedFilters.value.assignedTo === "me" ? "me" : undefined,
             ownerTeam: undefined,
             aiOutcome: undefined,
+            type: undefined,
+            fields: undefined,
             sort: sortBy.value ? `${sortBy.value}:${sortOrder.value}` : undefined,
           }),
       severity: severityFilters.value.length ? [...severityFilters.value] : undefined,
@@ -831,8 +981,10 @@ export default defineComponent({
           Object.entries(route.query).filter(
             ([key]) =>
               key !== "status" &&
+              (!v2.value || !fieldQueryKey.test(key)) &&
               (!(URL_KEYS as readonly string[]).includes(key) ||
-                (!v2.value && (key === "view" || key === "team" || key === "ai_outcome"))),
+                (!v2.value &&
+                  (key === "view" || key === "team" || key === "ai_outcome" || key === "type"))),
           ),
         );
         const owned: Record<(typeof URL_KEYS)[number], string | undefined> = {
@@ -849,12 +1001,19 @@ export default defineComponent({
           view: v2.value ? savedView.value : undefined,
           team: v2.value ? linkedFilters.value.ownerTeam : undefined,
           ai_outcome: v2.value ? linkedFilters.value.aiOutcome : undefined,
+          type: params.type?.join(","),
           service: params.service,
           from: params.startTime?.toString(),
           to: params.endTime?.toString(),
         };
         const set = Object.fromEntries(Object.entries(owned).filter(([, value]) => !!value));
-        router.replace({ query: { ...kept, ...set } });
+        const fields = Object.fromEntries(
+          Object.entries(params.fields ?? {}).map(([key, values]) => [
+            `field.${key}`,
+            values.join(","),
+          ]),
+        );
+        router.replace({ query: { ...kept, ...set, ...fields } });
       },
       { immediate: v2.value },
     );
@@ -870,7 +1029,7 @@ export default defineComponent({
       const params = listParams.value;
       return {
         ...incidentListQuery(orgIdForList.value, params),
-        enabled: !!orgIdForList.value,
+        enabled: !!orgIdForList.value && pageTab.value === "incidents",
         // Rows are frozen below, so a deep reactive result would hand out proxies of frozen rows.
         shallow: true,
         placeholderData: (
@@ -1352,6 +1511,8 @@ export default defineComponent({
             hasTeams: Boolean(myTeams.data.value?.length),
             severityCounts: listData.value?.counts_by_severity,
             viewCounts: listData.value?.view_counts,
+            mergeLinks: listData.value?.merge_links,
+            mergedSources: listData.value?.merged_sources,
             severityFilters: severityFilters.value,
             filters: linkedFilters.value,
             filtered: Boolean(
@@ -1546,11 +1707,12 @@ export default defineComponent({
     });
 
     const refreshIncidents = async () => {
-      const [list] = await Promise.all([
+      const [page] = await Promise.all([
         incidentsList.refetch(),
+        v2.value ? reviewPresence.refetch() : undefined,
         qTableRef.value?.refreshGrouping?.(),
       ]);
-      if (list.isError) return;
+      if (page.isError) return;
       toast({
         variant: "success",
         message: t("toastMessages.alerts.incidentsRefreshed"),
@@ -1562,15 +1724,22 @@ export default defineComponent({
       {
         id: "alertIncidentsRefresh",
         handler: () => {
-          if (!isInputFocused()) refreshIncidents();
+          if (pageTab.value === "incidents" && !isInputFocused()) refreshIncidents();
         },
       },
     ]);
 
     return {
       v2,
-      activeTab,
+      hasReviews,
+      hasActionItems,
       insightsAvailable,
+      hasPageTabs,
+      pageTab,
+      addActionItemOpen,
+      selectPageTab,
+      openingDashboard,
+      openDashboard,
       timezone,
       tableComponent,
       refreshSlot,

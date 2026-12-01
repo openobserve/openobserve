@@ -16,6 +16,14 @@
 import http, { attemptTokenRefresh } from "./http";
 import store from "@/stores";
 import type {
+  IncidentApprovalAttempt,
+  IncidentApprovalConfirmation,
+  IncidentApprovalRefusal,
+  IncidentAutoResolveFacts,
+  IncidentFixProvenance,
+  IncidentOmittedSignal,
+} from "@/ts/interfaces/incidentAutoResolve";
+import type {
   RcaBand,
   RcaConfidenceBreakdown,
   RcaEvidenceEntry,
@@ -225,6 +233,8 @@ export interface AutoResolvePlanAttempt {
   verdict: string | null;
   explanation: string | null;
   ended_at_us: number | null;
+  replan_note?: string;
+  replanned_by?: string;
 }
 
 /** `not_fixed` comes from "No, it didn't" under an outcome; the others correct a waiting plan. */
@@ -335,6 +345,8 @@ export interface AutoResolveErrorBody {
   reason?: string;
   message: string;
   approvers?: AutoResolveApprover[];
+  missing?: string;
+  current_attempt?: IncidentApprovalAttempt | null;
   /** The connection the refusal is about: not approvable, or removed. */
   connection?: AutoResolveConnectionRef;
 }
@@ -389,7 +401,7 @@ export interface AutoResolveStartInput {
 }
 
 /** The run `GET /incidents/{id}` shows: the incident's live run, else its latest. */
-export interface AutoResolveIncidentRun {
+export interface AutoResolveIncidentRun extends IncidentAutoResolveFacts {
   run_id: string;
   state: AutoResolveRunState;
   live: boolean;
@@ -433,7 +445,7 @@ export interface AutoResolveTurnStatus {
 }
 
 /** `GET /runs/{run}` (the server's `RunDetail`). */
-export interface AutoResolveRun {
+export interface AutoResolveRun extends IncidentAutoResolveFacts {
   id: string;
   goal: string;
   state: AutoResolveRunState;
@@ -474,6 +486,10 @@ export interface AutoResolveRun {
   corrections?: AutoResolveRunCorrection[];
   added_connections?: AutoResolveAddedConnection[];
   person_verdict?: AutoResolvePersonVerdict | null;
+  incident?: { id: string; title: string | null; phase: string | null } | null;
+  error?: string;
+  provenance?: IncidentFixProvenance | null;
+  omitted_signals?: IncidentOmittedSignal[];
 }
 
 /** One event of `GET /runs/{run}/live_stream`; a snapshot is the whole run. */
@@ -514,6 +530,23 @@ export const autoresolveErrorStatus = (error: unknown): number => {
 };
 
 export const isForbidden = (error: unknown): boolean => autoresolveErrorStatus(error) === 403;
+
+export function incidentApprovalRefusal(error: unknown): IncidentApprovalRefusal {
+  const status = autoresolveErrorStatus(error);
+  const body = errorBody(error);
+  if (status === 403) {
+    return {
+      reason: "forbidden",
+      missing: typeof body?.missing === "string" ? body.missing : undefined,
+      approvers: autoresolveErrorApprovers(error),
+    };
+  }
+  if (status === 409 && body?.reason === "needs_ownership") return { reason: "needs_ownership" };
+  if (status === 409 && body?.reason === "supersede") {
+    return { reason: "supersede", current_attempt: body.current_attempt ?? null };
+  }
+  return { reason: "other" };
+}
 
 const errorBody = (error: unknown): Partial<AutoResolveErrorBody> | undefined =>
   (error as { response?: { data?: Partial<AutoResolveErrorBody> } } | null)?.response?.data;
@@ -581,12 +614,19 @@ const autoresolve = {
   startRun: (org: string, body: AutoResolveStartInput) =>
     http().post<{ run_id: string }>(`${base(org)}/runs`, body, rendersForbidden),
 
-  getRun: (org: string, id: string) => http().get<AutoResolveRun>(runPath(org, id)),
+  getRun: (org: string, id: string, quiet = false) =>
+    http().get<AutoResolveRun>(runPath(org, id), quiet ? rendersForbidden : undefined),
 
-  approveRun: (org: string, id: string, optionId: string, fingerprint: string) =>
+  approveRun: (
+    org: string,
+    id: string,
+    optionId: string,
+    fingerprint: string,
+    confirmation?: IncidentApprovalConfirmation,
+  ) =>
     http().post<void>(
       `${runPath(org, id)}/approve`,
-      { option_id: optionId, plan_fingerprint: fingerprint },
+      { option_id: optionId, plan_fingerprint: fingerprint, ...confirmation },
       rendersForbidden,
     ),
 

@@ -6,7 +6,9 @@ import type {
   IncidentCurrentAttempt,
   IncidentEvent,
   IncidentRecoveryCheck,
+  IncidentWatchBudget,
 } from "@/services/incidents";
+import type { TranslateFn } from "@/types/i18n";
 import type { NextActionOption, RollbackOptionTarget } from "./nextActions";
 import { eventText } from "./respondAdapter";
 import type { RecoveryState } from "./respondRules.types";
@@ -25,6 +27,42 @@ export function mitigationConflict(error: unknown) {
     return { kind: "ownership", state: body as IncidentAckState } as const;
   }
   return undefined;
+}
+
+export function revivalWatchBudget(error: unknown): IncidentWatchBudget | undefined {
+  if (!isAxiosError(error) || error.response?.status !== 409) return;
+  const body: unknown = error.response.data;
+  if (!body || typeof body !== "object") return;
+  const budget = readWatchBudget(body);
+  if (
+    budget.watch_cap !== undefined ||
+    budget.watch_limit !== undefined ||
+    ("message" in body &&
+      body.message === "Recovery check capacity is unavailable for the superseded attempt")
+  ) {
+    return budget;
+  }
+  return undefined;
+}
+
+export function readWatchBudget(data: object): IncidentWatchBudget {
+  const cap = "watch_cap" in data ? data.watch_cap : undefined;
+  const limit = "watch_limit" in data ? data.watch_limit : undefined;
+  return {
+    watch_cap: typeof cap === "number" ? cap : undefined,
+    watch_limit: limit === "attempt" || limit === "org" ? limit : undefined,
+  };
+}
+
+export function watchBudgetLabel(t: TranslateFn, { watch_cap, watch_limit }: IncidentWatchBudget) {
+  if (watch_limit === "attempt") {
+    return watch_cap === undefined
+      ? t("alerts.incidents.recovery.watchLimitAttempt")
+      : t("alerts.incidents.recovery.watchLimitAttemptCap", { cap: watch_cap });
+  }
+  return watch_cap === undefined
+    ? t("alerts.incidents.recovery.watchLimitOrg")
+    : t("alerts.incidents.recovery.watchLimitOrgCap", { cap: watch_cap });
 }
 
 export function retractEligible(

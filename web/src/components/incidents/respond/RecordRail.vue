@@ -95,13 +95,20 @@ import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTextarea from "@/lib/forms/Input/OTextarea.vue";
 import incidents, {
+  type IncidentChat,
   type IncidentEvent,
   type RcaRunSummary,
   type RcaSummary,
 } from "@/services/incidents";
 import type { EscalationProgressEntry } from "@/ts/interfaces/oncall";
+import { resolveBadgeLabel } from "@/lib/core/Badge/badgeGroups";
 import { useI18nTyped } from "@/types/i18n";
-import { eventText, incidentEventIs, respondTime } from "@/utils/incidents/respondAdapter";
+import {
+  eventText,
+  incidentChatEventText,
+  incidentEventIs,
+  respondTime,
+} from "@/utils/incidents/respondAdapter";
 import { HUMAN_STATE_EVENTS } from "@/utils/incidents/respondRules";
 import RespondCardState from "./RespondCardState.vue";
 
@@ -109,6 +116,7 @@ type TimelineFilter = "all" | "human" | "ai" | "alerts";
 
 const props = defineProps<{
   events?: readonly IncidentEvent[];
+  chat?: readonly IncidentChat[];
   escalations?: readonly EscalationProgressEntry[];
   openedAt: number;
   startedAt?: number;
@@ -155,7 +163,6 @@ const eventLabels = {
   DimensionsUpgraded: "DimensionsUpgraded",
   EventAttached: "EventAttached",
   DetectionJoined: "DetectionJoined",
-  RecoveryHeld: "RecoveryHeld",
   RecoveryConditionChanged: "RecoveryConditionChanged",
   CauseReviewed: "CauseReviewed",
   ResolutionRecorded: "ResolutionRecorded",
@@ -177,6 +184,9 @@ function description(event: IncidentEvent, author?: string) {
   const actor = author ?? unknownActor;
   const data = event.data;
   switch (event.type) {
+    case "ChatRoomCreated":
+    case "ChatRoomArchived":
+      return incidentChatEventText(event, props.chat, t);
     case "Archived":
     case "Restored":
       return t(
@@ -234,10 +244,58 @@ function description(event: IncidentEvent, author?: string) {
         : t("alerts.incidents.v2.respond.timeline.ack", { actor });
     }
     case "FixApplied":
+      if (incidentEventIs(event, "FixApplied") && event.data.provenance?.source === "autoresolve") {
+        return t("alerts.incidents.v2.autoresolve.timeline.fix", {
+          actor: props.nameOf(event.data.actor),
+          summary: event.data.summary,
+        });
+      }
       return t("alerts.incidents.v2.respond.timeline.fixApplied", {
         actor,
         summary: eventText(event, "summary") ?? "",
       });
+    case "AutoResolveStarted":
+      return t("alerts.incidents.v2.autoresolve.timeline.started");
+    case "AutoResolveApproved": {
+      if (!incidentEventIs(event, "AutoResolveApproved")) return;
+      const { by, option_id } = event.data;
+      const index = ["A", "B", "C", "D"].indexOf(option_id);
+      return t("alerts.incidents.v2.autoresolve.timeline.approved", {
+        actor: props.nameOf(by),
+        option: index < 0 ? option_id : index + 1,
+      });
+    }
+    case "AutoResolveApplying":
+      return t("alerts.incidents.v2.autoresolve.timeline.applying", {
+        title: eventText(event, "title") ?? t("alerts.incidents.v2.autoresolve.timeline.change"),
+      });
+    case "AutoResolveEnded":
+      if (!incidentEventIs(event, "AutoResolveEnded")) return;
+      return event.data.reason
+        ? t("alerts.incidents.v2.autoresolve.timeline.endedWithReason", {
+            reason: event.data.reason,
+          })
+        : t("alerts.incidents.v2.autoresolve.timeline.ended", {
+            state: resolveBadgeLabel("autoresolveRunState", event.data.state),
+          });
+    case "AutoResolveVerdict":
+      if (!incidentEventIs(event, "AutoResolveVerdict")) return;
+      return t("alerts.incidents.v2.autoresolve.timeline.verdict", {
+        verdict: t(`alerts.incidents.v2.autoresolve.verdict.${event.data.verdict}`),
+      });
+    case "RecoveryWorse":
+      return t("alerts.incidents.v2.autoresolve.timeline.worse");
+    case "AutoResolveLaterStepFailed":
+      return t("alerts.incidents.v2.autoresolve.timeline.laterStepFailed");
+    case "AutoResolveLateResult":
+      if (!incidentEventIs(event, "AutoResolveLateResult")) return;
+      return t("alerts.incidents.v2.autoresolve.timeline.lateResult", {
+        outcome: t(`alerts.incidents.v2.autoresolve.verdict.${event.data.outcome}`),
+      });
+    case "RecoveryHeld":
+      if (incidentEventIs(event, "RecoveryHeld") && event.data.prompt_reason)
+        return t("alerts.incidents.v2.autoresolve.timeline.heldPrompt");
+      return t("alerts.incidents.v2.respond.timeline.event.RecoveryHeld");
     case "FixClaimed":
       return t("alerts.incidents.record.claimTimeline", {
         actor,
@@ -250,7 +308,12 @@ function description(event: IncidentEvent, author?: string) {
     case "RecoveryFailed":
       return t("alerts.incidents.v2.respond.timeline.recoveryFailed");
     case "RecoveryRelapsed":
-      return t("alerts.incidents.v2.respond.timeline.relapsed");
+      return t(
+        incidentEventIs(event, "RecoveryRelapsed") && event.data.phase === "held_watch"
+          ? "alerts.incidents.v2.autoresolve.timeline.heldRelapse"
+          : "alerts.incidents.v2.respond.timeline.relapsed",
+      );
+
     case "ai_analysis_begin":
       return t("alerts.incidents.v2.respond.timeline.started");
     case "ai_analysis_failed":
@@ -314,13 +377,19 @@ const rows = computed(() => {
   const id = String(viewer.value?.id ?? "");
   const events = (props.events ?? []).flatMap((event, index) => {
     const author =
-      eventText(event, "user_id") ?? eventText(event, "actor") ?? eventText(event, "declared_by");
+      eventText(event, "user_id") ??
+      eventText(event, "actor") ??
+      eventText(event, "declared_by") ??
+      (event.type === "AutoResolveApproved" ? eventText(event, "by") : undefined);
     const text = description(event, author);
     if (!text) return [];
     const ai =
       event.type.startsWith("ai_analysis_") ||
+      (event.type.startsWith("AutoResolve") && event.type !== "AutoResolveApproved") ||
       ["AnalysisSkipped", "CauseTheoryChanged"].includes(event.type);
-    const alert = ["Alert", "SeverityUpgrade", "PageEscalated"].includes(event.type);
+    const alert = ["Alert", "SeverityUpgrade", "PageEscalated", "RecoveryWorse"].includes(
+      event.type,
+    );
     const category: Exclude<TimelineFilter, "all"> = ai ? "ai" : alert ? "alerts" : "human";
     return [
       {

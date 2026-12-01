@@ -45,6 +45,7 @@ vi.mock("@/services/incidents", () => ({
   default: {
     acknowledge: vi.fn(),
     get: vi.fn(),
+    getReview: vi.fn(),
     getEvents: vi.fn(),
     getBrief: vi.fn(),
     listLinks: vi.fn(),
@@ -100,6 +101,10 @@ async function mountPage(
     });
   }
   vi.mocked(incidents.getContexts).mockResolvedValue(axiosReply([]));
+  vi.mocked(incidents.getReview).mockRejectedValue({
+    isAxiosError: true,
+    response: { status: 404 },
+  });
   vi.mocked(incidents.listLinks).mockResolvedValue(axiosReply([]));
   vi.mocked(incidents.getRecoveryChecks).mockResolvedValue(
     axiosReply({ checks: [], due_at: null }),

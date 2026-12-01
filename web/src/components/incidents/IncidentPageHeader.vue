@@ -129,6 +129,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OTruncatedText v-if="service" class="text-text-body">
             {{ service }}
           </OTruncatedText>
+          <slot name="respond-meta" />
         </div>
       </template>
       <template #actions>
@@ -160,6 +161,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </ODropdownItem>
           <ODropdownItem v-if="!archived && canReopen" icon-left="undo" @select="emit('reopen')">
             {{ t("alerts.incidents.resolve.reopen") }}
+          </ODropdownItem>
+          <ODropdownItem v-if="!archived && canDraftUpdate" @select="emit('draft-update')">
+            {{ t("alerts.incidents.stakeholderUpdate.draft") }}
           </ODropdownItem>
           <ODropdownItem v-if="canMerge" icon-left="merge" @select="emit('merge')">
             {{ t("alerts.incidents.moves.mergeMenu") }}
@@ -239,10 +243,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ t("alerts.incidents.v2.updated", { time: updatedClock(updatedAt) }) }}
       </time>
+      <slot name="respond-meta" />
     </div>
 
     <div
-      v-if="!phone || archived || statusText || ownershipNotice"
+      v-if="!phone || archived || statusText || ownershipNotice || $slots['status-line']"
       class="mt-0.5"
       :class="[phone && archived ? 'mx-3 mb-2' : 'mx-4', { 'min-h-7.5': !phone && !ownerBelow }]"
       data-test="incident-status-line"
@@ -314,6 +319,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{ t("alerts.incidents.v2.retry") }}
         </OButton>
       </div>
+      <slot v-else-if="!ownershipNotice" name="status-line" />
       <div
         v-if="!archived && ownershipNotice"
         class="bg-badge-warning-soft-bg text-badge-warning-soft-text ring-border-subtle text-compact rounded-default flex flex-wrap items-center gap-x-2 px-2.5 py-1 ring-1 ring-inset"
@@ -370,8 +376,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           aria-controls="incident-investigate"
           class="h-8.5! px-2.5! font-medium! max-[47.5rem]:h-11!"
         />
+        <OTab
+          v-if="showReview"
+          id="incident-review-tab"
+          name="review"
+          aria-controls="incident-review"
+          class="h-8.5! px-2.5! font-medium! max-[47.5rem]:h-11!"
+        >
+          <span class="flex items-center gap-1.5">
+            {{ t("alerts.incidents.review.tab") }}
+            <OTag v-if="reviewState" type="incidentReviewState" :value="reviewState" size="xs" />
+          </span>
+        </OTab>
       </OTabs>
-      <div class="flex min-w-0 items-center gap-1" data-test="incident-findings">
+      <div
+        v-if="view !== 'review'"
+        class="flex min-w-0 items-center gap-1"
+        data-test="incident-findings"
+      >
         <template v-if="pendingCount">
           <span class="text-text-secondary text-xs">{{ findingsText }}</span>
           <OButton variant="link" size="xs" @click="emit('show-findings', $event.detail === 0)">
@@ -449,11 +471,15 @@ import type {
 } from "@/utils/incidents/respondRules.types";
 import type { MoveIncident } from "@/utils/incidents/incidentMoves";
 import DuplicateChip from "./header/DuplicateChip.vue";
+import type { IncidentView } from "./incidentPageState";
+import type { ReviewState } from "@/ts/interfaces/incidentReview";
 import { formatIncidentElapsed } from "./useIncidentPoll";
 
 const props = defineProps<{
   incident?: Incident;
-  view?: "respond" | "investigate";
+  view?: IncidentView;
+  showReview?: boolean;
+  reviewState?: ReviewState;
   now: number;
   timezone: string;
   back: RouteLocationRaw;
@@ -475,6 +501,7 @@ const props = defineProps<{
   offerTakeOver?: boolean;
   phoneAckInMenu?: boolean;
   canResolve?: boolean;
+  canDraftUpdate?: boolean;
   canReopen?: boolean;
   canEditRecovery?: boolean;
   canMerge?: boolean;
@@ -491,12 +518,14 @@ const emit = defineEmits<{
   retry: [];
   respond: [];
   investigate: [];
+  review: [];
   "show-all": [];
   "show-findings": [keyboard: boolean];
   "reset-view": [];
   "take-over": [];
   "take-ownership": [];
   resolve: [];
+  "draft-update": [];
   reopen: [];
   "edit-recovery": [];
   merge: [];
@@ -509,6 +538,7 @@ const { t } = useI18nTyped();
 function selectView(view: unknown) {
   if (view === "investigate") emit("investigate");
   if (view === "respond") emit("respond");
+  if (view === "review" && props.showReview) emit("review");
 }
 const tabletWidth = useMediaQuery("(max-width: 68.75rem)");
 const ownerBelow = computed(() => !props.phone && tabletWidth.value);
@@ -581,7 +611,9 @@ const dataIncomplete = computed(
   () => status.value?.message.key === "alerts.incidents.v2.respond.status.noData",
 );
 const verified = computed(
-  () => status.value?.message.key === "alerts.incidents.v2.respond.status.verified",
+  () =>
+    status.value?.message.key === "alerts.incidents.v2.respond.status.verified" ||
+    status.value?.message.key === "alerts.incidents.v2.respond.status.autoResolveHeld",
 );
 const urgentStatus = computed(() => {
   const notice = status.value;

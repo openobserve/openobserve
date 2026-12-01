@@ -89,17 +89,19 @@ import { useStore } from "vuex";
 import { useQuery } from "@tanstack/vue-query";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import { useTheme } from "@/composables/useTheme";
-import incidentsService from "@/services/incidents";
+import incidentsService, { type IncidentChat } from "@/services/incidents";
 import { incidentEventsQuery } from "@/services/incidents.queries";
 import DOMPurify from "dompurify";
 import ActivityTimeline from "@/components/shared/ActivityTimeline.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { getActivityAvatarColor } from "@/utils/activityTimeline";
 import { formatToDateOnly } from "@/utils/date";
+import { incidentChatEventText } from "@/utils/incidents/respondAdapter";
 
 interface Props {
   orgId: string;
   incidentId: string;
+  chat?: readonly IncidentChat[];
   visible: boolean;
   refreshTrigger?: number;
   // Per-page option: how a page names an actor, such as the server's own account.
@@ -214,6 +216,10 @@ const getEventIcon = (event: any): string => {
   switch (event.type) {
     case "Created":
       return "add-circle";
+    case "ChatRoomCreated":
+      return "chat";
+    case "ChatRoomArchived":
+      return "archive-outline";
     case "SplitFrom":
       return "alt-route";
     case "Alert":
@@ -368,7 +374,12 @@ const isAiLabelled = (event: any): boolean => {
 // and carry no separate badge; AI/Alert system events lead with the badge;
 // every other system event trails it; user-authored events always lead.
 const getEventLayout = (event: any): "no-badge" | "before" | "after" => {
-  if (SEVERITY_TYPES.includes(event.type)) return "no-badge";
+  if (
+    SEVERITY_TYPES.includes(event.type) ||
+    event.type === "ChatRoomCreated" ||
+    event.type === "ChatRoomArchived"
+  )
+    return "no-badge";
   const isSystemEvent = getUserId(event) === "System";
   if (!isSystemEvent) return "before";
   if (isAiLabelled(event) || event.type === "Alert" || event.type === "SplitFrom") return "before";
@@ -416,6 +427,9 @@ const getInlineEventText = (event: any): string => {
   // username for user events), so several branches are deliberately sentence
   // fragments — "Incident was" + [Resolved], "alice" + [Resolved] + "the incident".
   switch (event.type) {
+    case "ChatRoomCreated":
+    case "ChatRoomArchived":
+      return esc(incidentChatEventText(event, props.chat, t) ?? "");
     case "Created":
     case "Acknowledged":
     case "Resolved":

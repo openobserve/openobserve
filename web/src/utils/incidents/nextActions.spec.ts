@@ -22,13 +22,21 @@ const proposal = { title: "Check DB pressure", kind: "other" as const, detail: "
 const after: ChangeRow = { ...rollback, onset_relation: "after", at_us: 101, ref: "v3" };
 const similar: SimilarIncident = {
   incident_id: "past-1",
+  number: 2311,
   title: "Checkout errors",
   first_alert_at: 20,
   kind: "similar",
   status: "resolved",
   score: 0.6,
   reasons: ["same_fingerprint"],
-  past_fix: { summary: "Fail over checkout", kind: "failover", verified: true, at: 25 },
+  past_fix: {
+    summary: "Fail over checkout",
+    kind: "failover",
+    verified: true,
+    at: 25,
+    command: "kubectl get deployments",
+    source_ref: "checkout-east",
+  },
 };
 
 describe("rankNextActions", () => {
@@ -66,6 +74,11 @@ describe("rankNextActions", () => {
     expect(past.reason && formatRespondMessage(gt, past.reason, "UTC")).toBe(
       "Past fix for Checkout errors",
     );
+    expect(past.source && formatRespondMessage(gt, past.source, "UTC")).toBe("Used on INC-2311");
+    expect(past.pastFix).toEqual({
+      command: "kubectl get deployments",
+      source_ref: "checkout-east",
+    });
     expect(past.command).toBeUndefined();
   });
 

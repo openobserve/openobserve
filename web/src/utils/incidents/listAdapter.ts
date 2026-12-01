@@ -14,7 +14,7 @@ export type IncidentListView = (typeof incidentListViews)[number];
 
 export type ListFacets = Pick<
   IncidentListParams,
-  "assignedTo" | "ownerTeam" | "service" | "startTime" | "endTime" | "aiOutcome"
+  "assignedTo" | "ownerTeam" | "service" | "startTime" | "endTime" | "aiOutcome" | "type" | "fields"
 >;
 
 type ViewFilters = Pick<IncidentListParams, "phase" | "assignedTo" | "ownerTeam" | "archived">;

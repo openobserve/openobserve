@@ -681,6 +681,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 v-if="activeTab === 'activity'"
                 :org-id="store.state.selectedOrganization.identifier"
                 :incident-id="incidentDetails?.id || ''"
+                :chat="incidentDetails?.chat"
                 :visible="activeTab === 'activity'"
                 :refresh-trigger="timelineRefreshTrigger"
                 :format-time="momentOf"

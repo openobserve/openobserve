@@ -17,8 +17,41 @@ import { isAxiosError } from "axios";
 import http, { attemptTokenRefresh } from "./http";
 import store from "@/stores";
 import analytics from "./product_analytics";
+import type {
+  AcceptActionItem,
+  ActionItem,
+  ActionItemListParams,
+  ActionItemPage,
+  ApproveReview,
+  CreateActionItem,
+  LinkTracker,
+  PatchActionItem,
+  PutReview,
+  Review,
+  ReviewDelivery,
+  ReviewFormat,
+  ReviewListParams,
+  ReviewPage,
+  ReviewVariant,
+} from "@/ts/interfaces/incidentReview";
+import type {
+  IncidentAutoResolveEvents,
+  IncidentCauseSource,
+  IncidentFixProvenance,
+  IncidentOmittedSignal,
+  IncidentResolveDraft,
+  RecoveryPromptReason,
+} from "@/ts/interfaces/incidentAutoResolve";
 import type { ResolutionCause } from "@/ts/interfaces/oncall";
 import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert";
+import type {
+  AiAccuracy,
+  FieldValueInput,
+  IncidentFieldsResponse,
+  IncidentFieldView,
+  IncidentTypesResponse,
+  RunGrade,
+} from "@/ts/interfaces/incidentFieldsSurface";
 import type { TranslateFn } from "@/types/i18n";
 import serviceStreamsApi, {
   type CorrelationRequest,
@@ -36,9 +69,10 @@ import {
   clearAllIdentityConfigCache,
 } from "@/utils/identityConfig";
 import { correlationDisplayProps, type ServiceDisplayFields } from "@/types/serviceRef";
+import { actionItemSearchTerm } from "@/utils/incidents/actionItemSearch";
 
 // Types matching backend API responses
-export interface Incident {
+export interface Incident extends IncidentFieldView {
   id: string;
   number?: number;
   org_id: string;
@@ -67,6 +101,7 @@ export interface Incident {
   declared_from?: "logs" | "panel" | "traces" | "metrics" | "page";
   impact_source?: "declared" | "slo" | "alert" | "traces_red";
   resolution_cause?: ResolutionCause;
+  cause_source?: IncidentCauseSource | null;
   customer_impact?: CustomerImpact;
   cause_line?: string;
   cause_reviewed_by?: string;
@@ -91,9 +126,30 @@ export interface Incident {
   alert_groups?: { alert_id: string; alert_name: string; count: number }[];
   /** A security case only backfills over past data fired into. */
   historical?: boolean;
+  incident_type_id?: string | null;
+  chat?: IncidentChat[];
 }
 
-export interface IncidentBrief {
+export interface IncidentChat {
+  provider: "slack";
+  channel_id: string;
+  channel_name: string;
+  state: "active" | "archived" | "failed" | "detached" | "restricted";
+  failure?: string;
+  url: string | null;
+}
+
+export type StatusUpdateAudience = "team" | "leadership";
+
+export interface StakeholderUpdateSummary {
+  last_sent_at: number | null;
+  last_audience: StatusUpdateAudience | null;
+  interval_min: number;
+  next_due_at: number | null;
+}
+
+export interface IncidentBrief extends IncidentFieldView {
+  stakeholder_update?: StakeholderUpdateSummary;
   computed_at: number;
   onset?: { at: number; precision_secs: number };
   impact?: {
@@ -147,6 +203,7 @@ export interface IncidentBrief {
 
 export interface SimilarIncident {
   incident_id: string;
+  number?: number;
   title: string;
   kind: "similar" | "recurrence";
   score: number;
@@ -156,13 +213,17 @@ export interface SimilarIncident {
   resolved_at?: number;
   cause_class?: ResolutionCause;
   cause_text?: string;
-  past_fix?: {
-    summary: string;
-    kind: string;
-    option_key?: string;
-    verified: boolean;
-    at: number;
-  };
+  past_fix?: PastFix;
+}
+
+export interface PastFix {
+  summary: string;
+  kind: string;
+  option_key?: string;
+  command?: string;
+  source_ref?: string;
+  verified: boolean;
+  at: number;
 }
 
 export interface IncidentMergeRecord {
@@ -171,6 +232,7 @@ export interface IncidentMergeRecord {
   source_owner_team_id?: string | null;
   source_severity?: Incident["severity"] | null;
   source_oncall_response_ids?: string[];
+  notified_teams?: string[];
   fix: "moved" | "cancelled" | "none";
   at: number;
   actor: string;
@@ -201,6 +263,7 @@ export interface MergeIncidentRequest {
 export interface MergeIncidentResponse {
   into: string;
   moved_alerts: number;
+  notified_teams?: string[];
 }
 
 export interface UnmergeIncidentResponse {
@@ -240,6 +303,7 @@ interface RecurrenceCounts {
 }
 
 export interface IncidentInsightsResponse {
+  ai_accuracy?: AiAccuracy | null;
   by_severity_week: (Record<Incident["severity"], number> & {
     week: number;
     impacting: number;
@@ -256,6 +320,12 @@ export interface IncidentInsightsResponse {
   top_blind_spots: { axis: RcaBlindSpotAxis; fix: RcaBlindSpotFix; incidents: number }[];
   noisiest_alerts: { alert_id: string; name: string; incidents: number }[];
   computed_at: number;
+  totals?: {
+    incidents: number;
+    reopened: Record<Incident["severity"], number>;
+    reviews_required: number;
+    reviews_on_time: number;
+  };
 }
 
 export type IncidentImpactSource =
@@ -376,7 +446,12 @@ export interface IncidentRecordRequest {
   };
 }
 
-export interface IncidentRecorded {
+export interface IncidentWatchBudget {
+  watch_cap?: number;
+  watch_limit?: "org" | "attempt";
+}
+
+export interface IncidentRecorded extends IncidentWatchBudget {
   attempt_id: string;
   fix_applied_at: number;
   check_ids: string[];
@@ -413,12 +488,51 @@ export interface IncidentRecoveryChecks {
   due_at: number | null;
 }
 
-export interface IncidentEventData {
+export interface IncidentEventData extends IncidentAutoResolveEvents {
+  StakeholderUpdateSent: {
+    audience: StatusUpdateAudience;
+    actor: string;
+    destination_id: string;
+    transition_id: string;
+  };
   Acknowledged: { source?: "ui" | "api" | "slack" | "oncall" | "incident" };
   Archived: { user_id: string };
   Restored: { user_id: string };
+  ChatRoomCreated: { provider: IncidentChat["provider"]; channel: string };
+  ChatRoomArchived: {
+    provider: IncidentChat["provider"];
+    channel: string;
+    reason: "resolved" | "merged" | "restricted";
+  };
   Merged: IncidentMoveEvent;
   Unmerged: IncidentMoveEvent;
+  FixApplied: IncidentWatchBudget & {
+    transition_id?: string;
+    attempt_id: string;
+    summary: string;
+    kind: string;
+    option_key?: string;
+    command?: string;
+    source_ref?: string;
+    observed_ref?: string;
+    watch_refused?: string;
+    provenance?: IncidentFixProvenance;
+    omitted_signals?: IncidentOmittedSignal[];
+    actor: string;
+  };
+  RecoveryHeld: {
+    transition_id: string;
+    attempt_id?: string;
+    generation?: number;
+    prompt_reason?: RecoveryPromptReason;
+  };
+  RecoveryRelapsed: {
+    transition_id: string;
+    attempt_id?: string;
+    check_id: string;
+    generation?: number;
+    phase: "soak" | "held_watch" | "after_resolve";
+  };
   SplitFrom: {
     from_incident_id: string;
     from_title?: string;
@@ -515,6 +629,8 @@ export interface DeclareRequest {
   impact_start_at?: number;
   page_team_id?: string;
   page_through_downtime?: boolean;
+  type_id?: string;
+  fields?: FieldValueInput[];
 }
 
 export interface DeclareCandidate {
@@ -573,6 +689,7 @@ export type RcaFeedbackRequest =
 export interface IncidentCauseRequest {
   cause_class: ResolutionCause;
   cause_text: string;
+  from_suggestion?: boolean;
 }
 
 export interface RcaRunFeedback {
@@ -703,6 +820,7 @@ export interface RcaRunStats {
 }
 
 export interface RcaRun {
+  grade?: RunGrade | null;
   run_id: string;
   /** Absent for runs created before numbering. */
   run_number?: number;
@@ -1291,6 +1409,7 @@ export interface IncidentAlert {
   alert_name: string;
   alert_kind?: "internal" | "external" | "autoobserve";
   alert_fired_at: number;
+  severity?: Incident["severity"];
   correlation_reason:
     "service_discovery" | "primary_match" | "secondary_match" | "alert_id" | "entity";
   created_at: number;
@@ -1360,6 +1479,8 @@ export interface BulkArchiveResult {
 export interface ListIncidentsResponse {
   view_counts?: IncidentListViewCounts;
   incidents: Incident[];
+  merge_links?: IncidentLink[];
+  merged_sources?: Incident[];
   total: number;
   /** Counted over every filter except `severity`. */
   counts_by_severity?: Record<"P1" | "P2" | "P3" | "P4", number>;
@@ -1373,12 +1494,14 @@ export interface IncidentListParams {
   status?: string;
   severity?: string[];
   phase?: string;
-  archived?: "only";
+  archived?: "only" | "include";
   aiOutcome?: string;
   viewCounts?: boolean;
   assignedTo?: string;
   ownerTeam?: string;
   service?: string;
+  type?: string[];
+  fields?: Record<string, string[]>;
   q?: string;
   /** Bounds on `first_alert_at`, in microseconds. */
   startTime?: number;
@@ -1418,9 +1541,11 @@ export type CustomerImpact = "confirmed" | "none" | "unknown";
 
 export interface ResolveIncidentUpdate {
   status: "resolved";
+  fields?: FieldValueInput[];
   impact_start_at?: number | null;
   impact_end_at?: number | null;
   resolution_cause?: ResolutionCause;
+  from_suggestion?: boolean;
   resolution_note?: string;
   customer_impact?: CustomerImpact;
 }
@@ -1431,6 +1556,8 @@ export type IncidentUpdate =
   | { assigned_to: string }
   | { owner_team_id: string | null }
   | { comms_owner: string }
+  | { type_id: string | null }
+  | { fields: FieldValueInput[] }
   | { status: "open" }
   | ResolveIncidentUpdate;
 
@@ -1525,7 +1652,79 @@ export function incidentRequestError(error: unknown) {
 const incidentPath = (org: string, id: string) =>
   `/api/v2/${org}/alerts/incidents/${encodeURIComponent(id)}`;
 
+const reviewPath = (org: string, id: string) => `${incidentPath(org, id)}/review`;
+const actionItemPath = (org: string, id: string) =>
+  `/api/v2/${org}/alerts/incidents/action_items/${encodeURIComponent(id)}`;
+
+const exportReviewUrl = (org: string, id: string, variant: ReviewVariant, format: ReviewFormat) =>
+  `${reviewPath(org, id)}/export?${new URLSearchParams({ variant, format })}`;
+
 const incidents = {
+  getReview: (org: string, id: string, signal?: AbortSignal) =>
+    http().get<Review>(reviewPath(org, id), { signal, skipAccessToast: true }),
+  putReview: (org: string, id: string, body: PutReview) =>
+    http().put<Review>(reviewPath(org, id), body),
+  redraftReview: (org: string, id: string, sections?: string[]) =>
+    http().post<Review>(`${reviewPath(org, id)}/draft`, { sections }),
+  submitReview: (org: string, id: string, recipients: string[]) =>
+    http().post<Review>(`${reviewPath(org, id)}/submit`, { recipients }),
+  approveReview: (org: string, id: string, body: ApproveReview) =>
+    http().post<Review>(`${reviewPath(org, id)}/approve`, body),
+  skipReview: (org: string, id: string, reason: string) =>
+    http().post<Review>(`${reviewPath(org, id)}/skip`, { reason }),
+  retryDelivery: (org: string, id: string, key: string) =>
+    http().post<ReviewDelivery>(
+      `${reviewPath(org, id)}/deliveries/${encodeURIComponent(key)}/retry`,
+    ),
+  exportReviewUrl,
+  exportReview: (org: string, id: string, variant: ReviewVariant, format: ReviewFormat) =>
+    http().get<Blob>(exportReviewUrl(org, id, variant, format), { responseType: "blob" }),
+  listReviews: (org: string, params: ReviewListParams, signal?: AbortSignal) =>
+    http().get<ReviewPage>(`/api/v2/${org}/alerts/incidents/reviews`, {
+      params,
+      signal,
+      skipAccessToast: true,
+    }),
+  listActionItems: (org: string, params: ActionItemListParams, signal?: AbortSignal) => {
+    const query = { ...params, q: actionItemSearchTerm(params.q) };
+    return http().get<ActionItemPage>(`/api/v2/${org}/alerts/incidents/action_items`, {
+      params: Object.fromEntries(
+        Object.entries(query).filter(([, value]) => value !== undefined && value !== ""),
+      ),
+      signal,
+      skipAccessToast: true,
+    });
+  },
+  draftStatusUpdate: (
+    org: string,
+    id: string,
+    body: { audience: StatusUpdateAudience },
+    signal?: AbortSignal,
+  ) =>
+    http().post<{ text: string }>(`${incidentPath(org, id)}/status_update/draft`, body, { signal }),
+  sendStatusUpdate: (
+    org: string,
+    id: string,
+    body: { audience: StatusUpdateAudience; text: string },
+  ) =>
+    http().post<{ sent_at: number; destination_id: string }>(
+      `${incidentPath(org, id)}/status_update/send`,
+      body,
+    ),
+  listIncidentActionItems: (org: string, id: string, signal?: AbortSignal) =>
+    http().get<ActionItem[]>(`${incidentPath(org, id)}/action_items`, { signal }),
+  createActionItem: (org: string, id: string, body: CreateActionItem) =>
+    http().post<ActionItem>(`${incidentPath(org, id)}/action_items`, body),
+  acceptActionItem: (org: string, itemId: string, body: AcceptActionItem) =>
+    http().post<ActionItem>(`${actionItemPath(org, itemId)}/accept`, body),
+  patchActionItem: (org: string, itemId: string, body: PatchActionItem) =>
+    http().patch<ActionItem>(actionItemPath(org, itemId), body),
+  deleteActionItem: (org: string, itemId: string, expectedUpdatedAt?: number) =>
+    http().delete<{ deleted: boolean }>(actionItemPath(org, itemId), {
+      params: { expected_updated_at: expectedUpdatedAt },
+    }),
+  linkTracker: (org: string, itemId: string, body: LinkTracker) =>
+    http().post<ActionItem>(`${actionItemPath(org, itemId)}/tracker`, body),
   /**
    * List incidents with optional filtering and pagination
    */
@@ -1550,7 +1749,7 @@ const incidents = {
     return http().get<ListIncidentsResponse>(url);
   },
 
-  listPage: (org_identifier: string, params: IncidentListParams) => {
+  listPage: (org_identifier: string, params: IncidentListParams, signal?: AbortSignal) => {
     const query = new URLSearchParams({ limit: String(params.limit) });
     const optional: [string, string | number | undefined][] = [
       ["status", params.status],
@@ -1562,6 +1761,7 @@ const incidents = {
       ["assigned_to", params.assignedTo],
       ["owner_team", params.ownerTeam],
       ["service", params.service],
+      ["type", params.type?.join(",")],
       ["q", params.q],
       ["start_time", params.startTime],
       ["end_time", params.endTime],
@@ -1571,10 +1771,27 @@ const incidents = {
     for (const [key, value] of optional) {
       if (value !== undefined && value !== "") query.set(key, String(value));
     }
-    return http().get<ListIncidentsResponse>(
-      `/api/v2/${org_identifier}/alerts/incidents?${query.toString()}`,
-    );
+    for (const [key, values] of Object.entries(params.fields ?? {})) {
+      if (values.length) query.set(`field.${key}`, values.join(","));
+    }
+    const url = `/api/v2/${org_identifier}/alerts/incidents?${query.toString()}`;
+    const client = http();
+    return signal
+      ? client.get<ListIncidentsResponse>(url, { signal })
+      : client.get<ListIncidentsResponse>(url);
   },
+
+  getFields: (org: string, signal?: AbortSignal) =>
+    http().get<IncidentFieldsResponse>(`/api/v2/${org}/alerts/incidents/fields`, {
+      signal,
+      skipAccessToast: true,
+    }),
+
+  getTypes: (org: string, signal?: AbortSignal) =>
+    http().get<IncidentTypesResponse>(`/api/v2/${org}/alerts/incidents/types`, {
+      signal,
+      skipAccessToast: true,
+    }),
 
   archiveIncident: (org: string, id: string) =>
     http()
@@ -2063,6 +2280,12 @@ const incidents = {
         if (response.data.created) analytics.track("incident_declared");
         return response;
       }),
+
+  getResolveDraft: (org: string, id: string, signal?: AbortSignal) =>
+    http().get<IncidentResolveDraft>(`${incidentPath(org, id)}/resolve_draft`, {
+      skipAccessToast: true,
+      signal,
+    }),
 
   getRecoveryChecks: (org: string, id: string, etag?: string, signal?: AbortSignal) =>
     http().get<IncidentRecoveryChecks>(`${incidentPath(org, id)}/recovery_checks`, {

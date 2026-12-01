@@ -13,14 +13,35 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { queryOptions } from "@tanstack/vue-query";
-import alertSources from "./alert_sources";
+import { mutationOptions, queryOptions } from "@tanstack/vue-query";
+import alertSources, { type AlertSourceIntegration } from "./alert_sources";
 import { alertSourceKeys } from "./alert_sources.querykeys";
 import { LIVE_STALE_TIME } from "@/composables/query/cachePolicy";
 
 export const alertSourcesQuery = (org: string) =>
   queryOptions({
     queryKey: alertSourceKeys.list(org),
-    queryFn: async (): Promise<any[]> => (await alertSources.list(org)).data?.integrations ?? [],
+    queryFn: async () => (await alertSources.list(org)).data?.integrations ?? [],
     staleTime: LIVE_STALE_TIME,
+  });
+
+export const rotateAlertSourceMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async (id: string) => (await alertSources.rotate(org, id)).data,
+    onMutate: (_id, { client }) => client.cancelQueries({ queryKey: alertSourceKeys.list(org) }),
+    onSuccess: ({ token }, id, _result, { client }) => {
+      client.setQueryData<AlertSourceIntegration[]>(alertSourceKeys.list(org), (rows) =>
+        rows?.map((row) =>
+          row.id === id ? { ...row, token, url: row.url?.replace(/[^/]+$/, () => token) } : row,
+        ),
+      );
+    },
+    meta: { silentError: true },
+  });
+
+export const createChangeEventsCredentialMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: () =>
+      alertSources.create(org, { name: "ci-change-events", source_type: "change_events" }),
+    meta: { invalidates: [alertSourceKeys.list(org)], awaitInvalidation: true, silentError: true },
   });

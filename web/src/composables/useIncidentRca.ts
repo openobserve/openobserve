@@ -22,6 +22,7 @@ import incidentsService, {
   type RcaSummary,
   type RcaThread,
 } from "@/services/incidents";
+import { incidentRcaRunQuery } from "@/services/incidents.queries";
 import { incidentKeys } from "@/services/incidents.querykeys";
 import {
   useRcaTrigger,
@@ -175,11 +176,8 @@ export function useIncidentRca(
       const id = incidentRef.value?.id ?? "";
       const run = investigation.runId.value ?? "";
       return {
-        queryKey: [...incidentKeys.detail(org, id), "rca-run", run],
+        ...incidentRcaRunQuery(org, id, run),
         enabled: !!(id && run && !listedRuns.value.has(run) && run !== summary.value?.run_id),
-        queryFn: async ({ signal }) =>
-          (await incidentsService.getRcaRun(org, id, run, signal)).data,
-        retry: false,
       };
     });
   const history = computed<RcaRunItem[]>(() => {
@@ -317,14 +315,16 @@ export function useIncidentRca(
     const org = orgRef.value;
     failedRunIds.value = failedRunIds.value.filter((id) => id !== runId);
     try {
-      const response = await incidentsService.getRcaRun(org, incident.id, runId);
+      const run = investigation
+        ? await queryClient.fetchQuery(incidentRcaRunQuery(org, incident.id, runId))
+        : (await incidentsService.getRcaRun(org, incident.id, runId)).data;
       if (!isCurrentIncident(org, incident.id)) return;
       failedRunIds.value = failedRunIds.value.filter((id) => id !== runId);
-      reports.value = { ...reports.value, [runId]: response.data.report ?? "" };
-      contexts.value = { ...contexts.value, [runId]: response.data.context_used ?? null };
-      const details = rcaVerdictDetails(response.data.result);
+      reports.value = { ...reports.value, [runId]: run.report ?? "" };
+      contexts.value = { ...contexts.value, [runId]: run.context_used ?? null };
+      const details = rcaVerdictDetails(run.result);
       const verdict = details
-        ? { ...details, pageRecommendation: rcaPageRecommendation(response.data.result) }
+        ? { ...details, pageRecommendation: rcaPageRecommendation(run.result) }
         : null;
       verdicts.value = { ...verdicts.value, [runId]: verdict };
     } catch (error) {

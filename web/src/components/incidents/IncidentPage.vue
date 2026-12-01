@@ -18,6 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <OPageLayout bleed data-test="incident-v2-page">
     <template #header>
       <a
+        v-if="!reviewing"
         href="#incident-next-action"
         class="sr-only focus:not-sr-only focus:absolute focus:z-10"
         @click.prevent="nextAction?.focus()"
@@ -28,6 +29,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         ref="pageHeader"
         :incident="incident"
         :view="activeView"
+        :show-review="v2"
+        :review-state="reviewStatus.data.value?.state"
         :phone="phone"
         :ownership-notice="ownershipNotice"
         :offer-take-over="offerTakeOver"
@@ -48,6 +51,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :archived-by-name="archivedByName"
         :saving="update.isPending.value"
         :can-resolve="canResolve"
+        :can-draft-update="canDraftUpdate"
         :can-reopen="canReopen"
         :can-edit-recovery="canEditRecovery"
         :can-merge="moveAllowed"
@@ -60,6 +64,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @split="showAlertsFor('split')"
         :recovery-run-now-href="recoveryRunNowHref"
         @resolve="resolveOpen = true"
+        @draft-update="openStakeholderUpdate"
         @reopen="reopen"
         @edit-recovery="editRecoveryCondition"
         :can-reset="showAll || Object.keys(layout).length > 0"
@@ -71,10 +76,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @take-ownership="takeOwnership?.takeOwnership()"
         @respond="respond"
         @investigate="setIncidentView(router, 'investigate')"
+        @review="setIncidentView(router, 'review')"
         @show-all="expandAll"
         @show-findings="showFindings"
         @reset-view="resetView"
       >
+        <template v-if="stakeholderReminder" #status-line>
+          <div
+            data-test="incident-stakeholder-reminder"
+            class="bg-surface-subtle text-text-body ring-border-subtle text-compact rounded-default flex min-h-7.5 flex-wrap items-center gap-x-2 px-2.5 ring-1 ring-inset"
+          >
+            <span role="status">{{ stakeholderReminder }}</span>
+            <OButton variant="link" size="sm" @click="openStakeholderUpdate">
+              {{ t("alerts.incidents.stakeholderUpdate.draft") }}
+            </OButton>
+          </div>
+        </template>
         <template #owner>
           <OwnerBlock
             v-bind="ownerBlockProps"
@@ -124,6 +141,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ t("alerts.incidents.archive.restore") }}
           </OButton>
         </template>
+        <template v-if="activeView === 'respond' && incident" #respond-meta>
+          <div
+            class="flex min-w-0 items-center gap-1.5 empty:hidden [&>*]:shrink-0"
+            :class="
+              phone ? 'basis-full flex-wrap' : '-m-1 [scrollbar-width:none] overflow-x-auto p-1'
+            "
+          >
+            <IncidentFieldChips
+              :incident="incident"
+              :brief="brief.data.value"
+              :readonly="archived"
+            />
+            <IncidentChatChip :chat="incident.chat" data-test="incident-chat-channel" />
+            <IncidentStatusPage
+              :key="incident.id"
+              :incident="incident"
+              :affected-services="affectedServices"
+            />
+          </div>
+        </template>
         <template #ownership>
           <Teleport defer :to="'#' + bottomBarId" :disabled="!showPhoneBar">
             <TakeOwnershipButton
@@ -148,12 +185,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div
         class="flex min-h-0 flex-1 flex-col max-md:overflow-y-auto"
         :class="{
-          'overflow-y-auto': phone || !investigateHasRun,
-          'max-incident-wide:pe-73': !!state.ev && !phone && !investigateHasRun,
+          'overflow-y-auto': reviewing || phone || !investigateHasRun,
+          'max-incident-wide:pe-73': !reviewing && !!state.ev && !phone && !investigateHasRun,
         }"
       >
         <IncidentPhoneSummary
-          v-if="phone && incident"
+          v-if="phone && incident && !reviewing"
           :incident="incident"
           :now="now"
           :timezone="timezone"
@@ -232,6 +269,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ t("alerts.incidents.v2.retry") }}
           </OButton>
         </div>
+        <ReviewView
+          v-if="reviewing && incident"
+          :org="org"
+          :incident="incident"
+          :timezone="timezone"
+          :viewer="viewer.id"
+          :admin="admin"
+          :section="state.section"
+          :brief="brief.data.value"
+          :events="events.data.value"
+          :name-of="nameOf"
+        />
         <IncidentInvestigateView
           v-if="investigating && incident"
           :org="org"
@@ -243,6 +292,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :impact-start="impactStart"
           :viewer="viewer.id"
           :name-of="nameOf"
+          :move-team-name="moveTeamName"
           :feedback-key="feedbackKey"
           :merges="incomingMerges"
           :unmerging="unmerge.isPending.value"
@@ -257,7 +307,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @inspect="inspectEvidence"
         />
         <div
-          v-if="!investigateHasRun"
+          v-if="!reviewing && !investigateHasRun"
           id="incident-respond"
           ref="main"
           :role="investigating ? undefined : 'tabpanel'"
@@ -546,7 +596,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @claim="claim"
                   @paged="refreshPageTeam"
                   @inspect-evidence="inspectNextEvidence"
-                />
+                >
+                  <template v-if="showAutoResolveNext && autoResolveRun" #autoresolve>
+                    <AutoResolveNextAction
+                      :key="autoResolveRun.id"
+                      :org="org"
+                      :run="autoResolveRun"
+                      :resolved="incident?.phase === 'resolved'"
+                      :can-replan="canReplanAfterReopen"
+                      :condition="approvalRecoveryCondition"
+                      :relapsed-at="relapsedAt"
+                      :verified-at="verifiedBeforeRelapse"
+                      :worse="worseAt !== undefined"
+                      :timezone="timezone"
+                      :now="now"
+                      :name-of="nameOf"
+                      @changed="refreshRecovery"
+                    />
+                  </template>
+                </NextActionCard>
               </IncidentRespondPanel>
               <p v-if="retractError" role="alert" class="text-badge-error-soft-text text-compact">
                 {{ retractError }}
@@ -565,6 +633,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :preview="effectivePreview"
                 :events="actionEvents"
                 :relapsed-at="relapsedAt"
+                :worse-at="worseAt"
+                :autoresolve-fix="autoResolveFix"
+                :autoresolve-run="autoResolveRun"
+                :autoresolve-verdict="autoResolveVerdict"
+                :name-of="nameOf"
                 :live="liveAlerts"
                 :timezone="timezone"
                 :now="now"
@@ -581,6 +654,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @edit-default="openRecord(true)"
                 @retry="retryRecovery"
                 @changed="refreshRecovery"
+              />
+              <IncidentStakeholderUpdate
+                v-if="incident && brief.data.value?.stakeholder_update && !archived"
+                :key="incident.id"
+                :incident="incident"
               />
             </section>
           </Teleport>
@@ -622,6 +700,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   v-if="panel === 'timeline'"
                   :key="layoutKey"
                   :events="events.data.value"
+                  :chat="incident?.chat"
                   :escalations="escalations.data.value"
                   :opened-at="openedAt"
                   :started-at="incident?.created_at"
@@ -671,7 +750,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
       </div>
       <EvidenceInspector
-        v-if="state.ev && incident"
+        v-if="!reviewing && state.ev && incident"
         :key="JSON.stringify([org, id, inspectorRunId, state.ev])"
         :entry="inspectedEvidence"
         :unverified="inspectedUnverified"
@@ -725,6 +804,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @cancel="closeRecord"
       @supersede="recordFlow.supersede()"
     />
+    <StakeholderUpdateDialog
+      v-if="stakeholderOpen && canDraftUpdate"
+      :key="id"
+      v-model="stakeholderOpen"
+      :org="org"
+      :incident-id="id"
+      @sent="stakeholderSent"
+    />
+    <span class="sr-only" role="status">{{ stakeholderNotice }}</span>
     <MergeDialog
       v-if="mergeOpen"
       v-model:open="mergeOpen"
@@ -737,8 +825,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-if="resolveOpen && incident"
       v-model:open="resolveOpen"
       :incident="incident"
+      :field-view="brief.data.value"
       :timezone="timezone"
       :soak-until="soakUntil"
+      :recovery-held="recoveryHeld"
       :now="now * 1_000"
       :summary="currentRcaSummary"
       :phone="phone"
@@ -756,6 +846,7 @@ import {
   useQueryClient,
 } from "@tanstack/vue-query";
 import { computed, defineAsyncComponent, nextTick, ref, shallowRef, useId, watch } from "vue";
+import config from "@/aws-exports";
 import { useRoute, useRouter, type LocationQueryRaw, type RouteLocationRaw } from "vue-router";
 import { useStore } from "vuex";
 import { useOrgId } from "@/composables/query/useOrgId";
@@ -793,6 +884,7 @@ import {
   incidentLinksQuery,
   incidentQuery,
   incidentRecoveryChecksQuery,
+  incidentReviewQuery,
   updateIncidentMutation,
   unmergeIncidentMutation,
 } from "@/services/incidents.queries";
@@ -838,12 +930,15 @@ import {
   mitigationOptionKey,
   recoveryStatusState,
   retractEligible,
+  revivalWatchBudget,
+  watchBudgetLabel,
 } from "@/utils/incidents/recordRecovery";
 import { FIRING_CLOCK_MS } from "@/utils/alerts/firingAlerts";
 import { sloDetailRoute } from "@/utils/alerts/sloAlertRouting";
 import { incidentLinkQuery, rcaEvidenceLink } from "@/utils/incidents/rcaEvidenceLinks";
 import {
   eventText,
+  incidentEventIs,
   firstFiring,
   impactSummary,
   respondDuplicates,
@@ -853,6 +948,11 @@ import {
 } from "@/utils/incidents/respondAdapter";
 import { causeState, causeLabel } from "@/utils/incidents/respondCause";
 import IncidentPageHeader from "./IncidentPageHeader.vue";
+import StakeholderUpdateDialog from "./StakeholderUpdateDialog.vue";
+import IncidentChatChip from "./IncidentChatChip.vue";
+import IncidentFieldChips from "./fields/IncidentFieldChips.vue";
+import IncidentStatusPage from "./respond/IncidentStatusPage.vue";
+import IncidentStakeholderUpdate from "./respond/IncidentStakeholderUpdate.vue";
 import DuplicateChip from "./header/DuplicateChip.vue";
 import OwnerBlock from "./header/OwnerBlock.vue";
 import TakeOwnershipButton from "./header/TakeOwnershipButton.vue";
@@ -860,6 +960,9 @@ import IncidentRespondPanel from "./IncidentRespondPanel.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import CauseCard from "./respond/CauseCard.vue";
 import ImpactPanel from "./respond/ImpactPanel.vue";
+import AutoResolveNextAction from "./respond/AutoResolveNextAction.vue";
+import { recoveryConditionText } from "./respond/recoveryState";
+import { recoveryReplan, useIncidentAutoResolve } from "./respond/useIncidentAutoResolve";
 import { useRecordMitigation } from "./respond/useRecordMitigation";
 import RecordRail from "./respond/RecordRail.vue";
 import RespondAiBadge from "./respond/RespondAiBadge.vue";
@@ -899,8 +1002,15 @@ const id = computed(() => String(route.params.id ?? ""));
 const ready = computed(() => Boolean(org.value && id.value));
 const timezone = computed(() => incidentZone(store.state.timezone));
 const state = computed(() => parseIncidentUrl(route.query));
-const activeView = computed(() => (state.value.view === "investigate" ? "investigate" : "respond"));
+const v2 = computed(() => store.state.zoConfig?.incidents_v2_enabled === true);
+const defaultReview = ref(false);
+const activeView = computed(() => {
+  if (state.value.view === "investigate") return "investigate";
+  if (!v2.value || route.query.view === "respond") return "respond";
+  return state.value.view === "review" || defaultReview.value ? "review" : "respond";
+});
 const investigating = computed(() => activeView.value === "investigate");
+const reviewing = computed(() => activeView.value === "review");
 const back = computed(() => incidentListLocation(route.query, org.value));
 const now = useTimestamp({ interval: 1_000 });
 const nextAction = ref<HTMLElement | null>(null);
@@ -912,6 +1022,7 @@ const NextActionCard = defineAsyncComponent(() => import("./respond/NextActionCa
 const IncidentInvestigateView = defineAsyncComponent(
   () => import("./investigate/IncidentInvestigateView.vue"),
 );
+const ReviewView = defineAsyncComponent(() => import("./review/ReviewView.vue"));
 const EvidenceInspector = defineAsyncComponent(() => import("./investigate/EvidenceInspector.vue"));
 const MergeDialog = defineAsyncComponent(() => import("./merge/MergeDialog.vue"));
 const RecoveryCard = defineAsyncComponent(() => import("./respond/RecoveryCard.vue"));
@@ -957,6 +1068,61 @@ const incident = computed(() =>
   incidentArchiveError(detail.error.value).status === 404 ? undefined : detail.data.value,
 );
 const archived = computed(() => incident.value?.archived_at !== undefined);
+const reviewStatus = useQuery(() => ({
+  ...incidentReviewQuery(org.value, id.value),
+  enabled: v2.value && ready.value && (incident.value?.phase === "resolved" || reviewing.value),
+}));
+const openReviewByDefault = ref<boolean>();
+watch(
+  incident,
+  (value) => {
+    if (value && openReviewByDefault.value === undefined) {
+      openReviewByDefault.value =
+        value.phase === "resolved" &&
+        !["respond", "investigate", "review"].some((view) => view === route.query.view);
+    }
+  },
+  { immediate: true },
+);
+watch(
+  [openReviewByDefault, reviewStatus.isSuccess],
+  ([eligible, loaded]) => {
+    if (eligible && loaded) {
+      const review = reviewStatus.data.value;
+      defaultReview.value =
+        !!review?.required && (review.state === "draft" || review.state === "in_review");
+      openReviewByDefault.value = false;
+    }
+  },
+  { immediate: true },
+);
+watch(
+  () => route.query.view,
+  () => {
+    if (openReviewByDefault.value === true) openReviewByDefault.value = false;
+  },
+);
+const autoResolveEnabled = computed(
+  () =>
+    ready.value &&
+    !!incident.value &&
+    !incident.value.security_case &&
+    incident.value.phase !== "merged_away" &&
+    !archived.value &&
+    config.isEnterprise === "true" &&
+    store.state.zoConfig?.autoresolve_enabled === true,
+);
+const {
+  run: autoResolveRun,
+  inFlightSteps: autoResolveInFlight,
+  refresh: refreshAutoResolve,
+} = useIncidentAutoResolve(
+  org,
+  id,
+  autoResolveEnabled,
+  computed(() => incident.value?.phase !== "resolved"),
+);
+
 const moveAllowed = computed(() => canMoveIncident(incident.value));
 const moveLinks = useQuery(() => ({
   ...incidentLinksQuery(org.value, id.value),
@@ -1016,15 +1182,16 @@ const moveTeams = useQuery(() => ({
     moveAllowed.value &&
     investigating.value &&
     state.value.tab === "alerts" &&
-    !!incident.value?.owner_team_id &&
+    (!!incident.value?.owner_team_id ||
+      incomingLinks.value.some((link) => link.merge_record?.notified_teams?.length)) &&
     store.state.zoConfig?.oncall_enabled === true,
 }));
 const splitOwner = computed(() =>
-  incident.value?.owner_team_id
-    ? (moveTeams.data.value?.find((team) => team.id === incident.value?.owner_team_id)?.name ??
-      incident.value.owner_team_id)
-    : undefined,
+  incident.value?.owner_team_id ? moveTeamName(incident.value.owner_team_id) : undefined,
 );
+function moveTeamName(id: string) {
+  return moveTeams.data.value?.find((team) => team.id === id)?.name ?? id;
+}
 const unmerge = useMutation(() => unmergeIncidentMutation(org.value));
 const mergeOpen = ref(false);
 const mergeIncidents = ref<MoveIncident[]>([]);
@@ -1098,7 +1265,11 @@ const ownershipPrimary = computed(() =>
 );
 const showPhoneBar = computed(
   () =>
-    phone.value && ownershipPrimary.value && !incident.value?.assigned_to && !offerTakeOver.value,
+    phone.value &&
+    !reviewing.value &&
+    ownershipPrimary.value &&
+    !incident.value?.assigned_to &&
+    !offerTakeOver.value,
 );
 const recordOwnershipTarget = computed(() => {
   if (!ownershipPrimary.value) return;
@@ -1327,7 +1498,9 @@ const retry = () => {
   if (responses.isError.value) void responses.refetch();
 };
 const respond = () => {
-  if (state.value.view !== "respond") void setIncidentView(router, "respond");
+  if (activeView.value !== "respond" || state.value.view !== "respond") {
+    void setIncidentView(router, "respond");
+  }
 };
 
 const declared = computed(() => events.data.value?.find((event) => event.type === "Declared"));
@@ -1337,6 +1510,8 @@ const isDeclared = computed(
 const { nameOf } = useOrgUserNames(() =>
   Boolean(
     declared.value ||
+    reviewing.value ||
+    autoResolveRun.value ||
     incident.value?.archived_by ||
     incident.value?.fix_attempt_id ||
     events.data.value?.some((event) => ["FixClaimed", "Archived", "Restored"].includes(event.type)),
@@ -1837,6 +2012,87 @@ const changeCoverage = computed(() => {
   return { complete, missing: complete ? undefined : respondMessage("why.coverageMissing") };
 });
 
+const stakeholderOpen = ref(false);
+let stakeholderTrigger: HTMLElement | undefined;
+const stakeholderNotice = ref("");
+const justSentAt = ref<number>();
+const phaseChangedAt = ref<number>();
+const stakeholderUpdate = computed(() => brief.data.value?.stakeholder_update);
+const canDraftUpdate = computed(
+  () =>
+    v2.value &&
+    !archived.value &&
+    incident.value != null &&
+    (incident.value.phase === "open" || incident.value.phase === "mitigated"),
+);
+const stakeholderReminder = computed(() => {
+  const summary = stakeholderUpdate.value;
+  const row = incident.value;
+  if (!canDraftUpdate.value || !summary || !row || !viewer.value.id) return undefined;
+  if (row.severity !== "P1" && row.severity !== "P2") return undefined;
+  const recipient =
+    row.comms_owner ??
+    brief.data.value?.owner?.comms ??
+    row.assigned_to ??
+    brief.data.value?.owner?.lead;
+  if (viewer.value.id !== recipient) return undefined;
+  // A StakeholderUpdateSent event records intent before delivery; the brief carries the receipt.
+  const last = Math.max(justSentAt.value ?? 0, summary.last_sent_at ?? 0);
+  const due = justSentAt.value
+    ? Math.max(summary.next_due_at ?? 0, last + summary.interval_min * 60_000_000)
+    : summary.next_due_at;
+  const phaseChanged =
+    !!phaseChangedAt.value &&
+    phaseChangedAt.value > last &&
+    now.value * 1_000 - phaseChangedAt.value < summary.interval_min * 60_000_000;
+  if (!phaseChanged && (due == null || due > now.value * 1_000)) return undefined;
+  return last
+    ? t(
+        "alerts.incidents.stakeholderUpdate.lastUpdate",
+        Math.max(0, Math.floor((now.value * 1_000 - last) / 60_000_000)),
+      )
+    : t("alerts.incidents.stakeholderUpdate.due");
+});
+watch(
+  () => incident.value?.phase,
+  (phase, previous) => {
+    if (phase && previous && phase !== previous) phaseChangedAt.value = Date.now() * 1_000;
+  },
+);
+watch([id, org], () => {
+  stakeholderOpen.value = false;
+  stakeholderNotice.value = "";
+  justSentAt.value = undefined;
+  phaseChangedAt.value = undefined;
+});
+watch(canDraftUpdate, (allowed) => {
+  if (!allowed) stakeholderOpen.value = false;
+});
+
+watch(stakeholderOpen, (open) => {
+  if (open) return;
+  const trigger = stakeholderTrigger;
+  stakeholderTrigger = undefined;
+  void nextTick(() => {
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    else pageHeader.value?.focusHeading();
+  });
+});
+
+function openStakeholderUpdate() {
+  if (!canDraftUpdate.value) return;
+  const active = document.activeElement;
+  stakeholderTrigger = active instanceof HTMLElement ? active : undefined;
+  stakeholderOpen.value = true;
+}
+
+function stakeholderSent(at: number) {
+  justSentAt.value = at;
+  stakeholderNotice.value = t("alerts.incidents.stakeholderUpdate.sent");
+  void eventsPoll.refresh();
+  void briefPoll.refresh();
+}
+
 const changeWindow = computed(() => {
   const at = brief.data.value?.onset?.at;
   return at === undefined
@@ -1850,8 +2106,8 @@ const changeMissing = computed(() => {
   return message ? formatRespondMessage(t, message, timezone.value) : undefined;
 });
 const changeSetupRoute = computed<RouteLocationRaw | undefined>(() =>
-  admin.value && changeCoverage.value?.complete === false && router.hasRoute("alertSources")
-    ? { name: "alertSources", query: { org_identifier: org.value } }
+  admin.value && changeCoverage.value?.complete === false && router.hasRoute("incidentsSettings")
+    ? { name: "incidentsSettings", query: { org_identifier: org.value } }
     : undefined,
 );
 const hiddenChanges = computed(() => [
@@ -1909,9 +2165,112 @@ const relapsedAt = computed(() => {
   );
   return latest?.type === "RecoveryRelapsed" ? latest.timestamp : undefined;
 });
+const recoveryAttemptId = computed(
+  () =>
+    incident.value?.fix_attempt_id ??
+    (relapsedAt.value !== undefined
+      ? eventText(
+          actionEvents.value.findLast((event) => event.type === "RecoveryRelapsed"),
+          "attempt_id",
+        )
+      : undefined),
+);
+const autoResolveFix = computed(() =>
+  autoResolveEnabled.value && recoveryAttemptId.value
+    ? actionEvents.value.findLast(
+        (event): event is IncidentEvent<"FixApplied"> =>
+          incidentEventIs(event, "FixApplied") &&
+          event.data.attempt_id === recoveryAttemptId.value &&
+          event.data.provenance?.source === "autoresolve",
+      )
+    : undefined,
+);
+const heldEvent = computed(() =>
+  actionEvents.value.findLast(
+    (event) =>
+      incidentEventIs(event, "RecoveryHeld") &&
+      !!recoveryAttemptId.value &&
+      event.data.attempt_id === recoveryAttemptId.value,
+  ),
+);
+const worseAt = computed(() => {
+  const attempt = recoveryAttemptId.value;
+  if (!attempt) return;
+  return actionEvents.value.findLast((event) => {
+    if (!incidentEventIs(event, "RecoveryWorse") || event.data.attempt_id !== attempt) return false;
+    const check = currentChecks.value.find((item) => item.check_id === event.data.check_id);
+    return check?.generation == null || check.generation === event.data.generation;
+  })?.timestamp;
+});
+const heldAt = computed(() => {
+  const held = heldEvent.value;
+  return held &&
+    relapsedAt.value === undefined &&
+    (worseAt.value === undefined || held.timestamp > worseAt.value)
+    ? held.timestamp
+    : undefined;
+});
+const verifiedBeforeRelapse = computed(() => {
+  const relapse = relapsedAt.value;
+  const attempt = recoveryAttemptId.value;
+  if (relapse == null || !attempt) return undefined;
+  return actionEvents.value.findLast(
+    (event) =>
+      event.type === "RecoveryVerified" &&
+      event.data?.attempt_id === attempt &&
+      event.timestamp < relapse,
+  )?.timestamp;
+});
+const autoResolveVerdict = computed(() => {
+  const fix = autoResolveFix.value;
+  if (!fix) return;
+  if (relapsedAt.value != null) return "relapsed";
+  if (worseAt.value != null) return "worse";
+  const verdictEvent = actionEvents.value.findLast(
+    (event): event is IncidentEvent<"AutoResolveVerdict"> =>
+      incidentEventIs(event, "AutoResolveVerdict") && event.data.attempt_id === fix.data.attempt_id,
+  );
+  if (verdictEvent) return verdictEvent.data.verdict;
+  const run = autoResolveRun.value;
+  if (run?.attempt_id === fix.data.attempt_id && run.platform_verdict) return run.platform_verdict;
+  if (heldAt.value != null) return "held";
+  if (fix.data.watch_refused === "no_signal") return "no_signal";
+  if (fix.data.watch_refused) return "unverified";
+  const recoveryState = recoveryStatusState(currentChecks.value);
+  if (recoveryState === "verified") return "verified";
+  return recoveryState === "checking" ? "checking" : undefined;
+});
+const canReplanAfterReopen = computed(() => {
+  const run = autoResolveRun.value;
+  if (
+    !run ||
+    !recordable.value ||
+    !["worked", "no_change", "outcome_unknown", "declined"].includes(run.state)
+  )
+    return false;
+  const lastReopen = actionEvents.value.findLast((event) => event.type === "Reopened");
+  return !!lastReopen && lastReopen.timestamp >= (run.ended_at_us ?? run.created_at_us);
+});
+const showAutoResolveNext = computed(() => {
+  const run = autoResolveRun.value;
+  return (
+    !!run &&
+    (["investigating", "waiting_approval", "proceeding", "checking", "outcome_unknown"].includes(
+      run.state,
+    ) ||
+      canReplanAfterReopen.value ||
+      !!run.error)
+  );
+});
 const recoveryAccessDenied = computed(() => recovery.data.value?.accessDenied === true);
 const currentChecks = computed(() =>
   currentRecoveryChecks(incident.value, recovery.data.value?.checks ?? [], relapsedAt.value),
+);
+const recoveryHeld = computed(
+  () =>
+    relapsedAt.value === undefined &&
+    worseAt.value === undefined &&
+    (heldAt.value !== undefined || recoveryStatusState(currentChecks.value) === "held"),
 );
 const soakUntil = computed(() => {
   const ends = currentChecks.value
@@ -1940,6 +2299,12 @@ const effectivePreview = computed(() => {
     expect_effect_secs: effectOverride.value ?? condition.expect_effect_secs,
   };
 });
+const approvalRecoveryCondition = computed(() =>
+  preview.data.value?.state === "ready" && !preview.isError.value && !recoveryAccessDenied.value
+    ? recoveryConditionText(t, preview.data.value)
+    : undefined,
+);
+
 const alertIds = computed(() => [
   ...new Set((incident.value?.triggers ?? []).map((trigger) => trigger.alert_id)),
 ]);
@@ -2111,9 +2476,11 @@ const target = computed(() => {
   }));
   const appliedEvent = appliedFixEvent.value;
   const kind = eventText(appliedEvent, "kind");
-  const summary = kind
-    ? t(`alerts.incidents.record.kind.${mitigationKind(kind)}`)
-    : eventText(appliedEvent, "summary");
+  const summary =
+    autoResolveFix.value?.data.summary ??
+    (kind
+      ? t(`alerts.incidents.record.kind.${mitigationKind(kind)}`)
+      : eventText(appliedEvent, "summary"));
   const who = detail.fix_applied_by ?? eventText(appliedEvent, "actor");
   const recoveryState = recoveryStatusState(currentChecks.value);
   const deploy = appliedMitigationOption(
@@ -2213,6 +2580,71 @@ const target = computed(() => {
       params: { target: summary, by: nameOf(who) },
       times: { time: detail.fix_applied_at },
     });
+  }
+  const autoFix = autoResolveFix.value;
+  const run = autoResolveRun.value;
+  const next = layoutResult.panels.next;
+  const needsDecision =
+    run?.state === "waiting_approval" ||
+    run?.state === "investigating" ||
+    run?.state === "outcome_unknown" ||
+    canReplanAfterReopen.value;
+  if (needsDecision && !(visitLayout.value ?? layout.value).next && recordable.value) {
+    next.state = "expanded";
+    next.reason = undefined;
+  }
+  if (autoFix && who && detail.fix_applied_at != null) {
+    next.summary = respondMessage("summary.autoResolveApplied", {
+      params: { target: autoFix.data.summary, by: nameOf(who) },
+      times: { time: detail.fix_applied_at },
+    });
+  }
+  if (autoResolveEnabled.value && layoutResult.statusLine?.kind !== "stale") {
+    const replan = recoveryReplan(run);
+    const due = recovery.data.value?.due_at ?? detail.recovery_due_at;
+    if (detail.phase === "resolved" && autoResolveInFlight.value) {
+      layoutResult.statusLine = {
+        kind: "recovery",
+        tone: "warning",
+        message: respondMessage("status.autoResolveInFlight", {
+          plural: autoResolveInFlight.value,
+        }),
+      };
+    } else if (replan && relapsedAt.value != null) {
+      layoutResult.statusLine = {
+        kind: "relapse",
+        tone: "danger",
+        message: respondMessage("status.autoResolveRelapse", { times: { time: relapsedAt.value } }),
+      };
+    } else if (worseAt.value != null && relapsedAt.value == null && recordable.value) {
+      layoutResult.statusLine = {
+        kind: "notRecovering",
+        tone: "danger",
+        message: respondMessage(
+          replan ? "status.autoResolveWorseReplan" : "status.autoResolveWorse",
+        ),
+      };
+    } else if (autoFix && heldAt.value != null && recordable.value) {
+      layoutResult.statusLine = {
+        kind: "recovery",
+        tone: "neutral",
+        message: respondMessage("status.autoResolveHeld", { times: { time: heldAt.value } }),
+      };
+    } else if (
+      autoFix &&
+      autoResolveVerdict.value === "checking" &&
+      due != null &&
+      detail.fix_applied_at != null &&
+      !layoutResult.statusLine
+    ) {
+      layoutResult.statusLine = {
+        kind: "recovery",
+        tone: "neutral",
+        message: respondMessage("status.autoResolveApplied", {
+          times: { applied: detail.fix_applied_at, ran: autoFix.timestamp, due },
+        }),
+      };
+    }
   }
   layoutResult.panels.impact.summary ??= impactSummary(facts?.impact);
   layoutResult.panels.cause.summary ??= causeLabel(
@@ -2591,6 +3023,8 @@ async function applyRecord(result: IncidentRecorded) {
       source_ref: request.source_ref,
       observed_ref: request.observed_ref,
       watch_refused: result.watch_refused,
+      watch_cap: result.watch_cap,
+      watch_limit: result.watch_limit,
     },
   };
   closeRecord();
@@ -2618,7 +3052,10 @@ async function retract() {
     if (id.value === detail.id && org.value === detail.org_id) await refreshRecovery();
   } catch (error) {
     if (id.value !== detail.id || org.value !== detail.org_id) return;
-    retractError.value = incidentRequestError(error) ?? t("alerts.incidents.record.retractFailed");
+    const budget = revivalWatchBudget(error);
+    retractError.value = budget
+      ? t("alerts.incidents.recovery.watchLimit", { limit: watchBudgetLabel(t, budget) })
+      : (incidentRequestError(error) ?? t("alerts.incidents.record.retractFailed"));
     void refreshRecovery();
   } finally {
     retracting.value = false;
@@ -2667,6 +3104,7 @@ async function refreshRecovery() {
     eventsPoll.refresh(),
     recoveryPoll.refresh(),
     briefPoll.refresh(),
+    refreshAutoResolve(),
     queryClient.invalidateQueries({ queryKey: incidentKeys.all(org.value), refetchType: "none" }),
   ]);
   show(["next", "recovery", "rollbackConfirmations", "nextOptions", "retract"]);
