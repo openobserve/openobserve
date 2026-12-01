@@ -117,27 +117,34 @@ pub(super) async fn record_history(
 pub(super) async fn retain_eligible(
     org: &str,
     source: &str,
+    security_case: bool,
     similar: &mut Vec<SimilarIncident>,
 ) -> Result<(), Response> {
-    if similar.is_empty() {
-        return Ok(());
-    }
     let ids: Vec<_> = std::iter::once(source)
         .chain(similar.iter().map(|row| row.incident_id.as_str()))
         .collect();
     let rows = alert_incidents::get_many_with(get_orm_client_rw().await, org, &ids)
         .await
         .map_err(MetaHttpResponse::internal_error)?;
+    let anchor = rows
+        .iter()
+        .find(|row| row.id == source)
+        .ok_or_else(|| MetaHttpResponse::not_found("Incident not found"))?;
+    if anchor.security_case != security_case {
+        return Err(MetaHttpResponse::forbidden(
+            "The brief's access changed during the read",
+        ));
+    }
+    if !alert_incidents::is_similarity_eligible(anchor) {
+        similar.clear();
+        return Ok(());
+    }
     let eligible: HashSet<_> = rows
         .iter()
         .filter(|row| alert_incidents::is_similarity_eligible(row))
         .map(|row| row.id.as_str())
         .collect();
-    if eligible.contains(source) {
-        similar.retain(|row| eligible.contains(row.incident_id.as_str()));
-    } else {
-        similar.clear();
-    }
+    similar.retain(|row| eligible.contains(row.incident_id.as_str()));
     Ok(())
 }
 

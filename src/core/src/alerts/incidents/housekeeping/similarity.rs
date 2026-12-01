@@ -44,12 +44,12 @@ use infra::{
         incident_events, incident_links, kv_store,
     },
 };
-use sea_orm::{DatabaseTransaction, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
 use serde::Deserialize;
 
 const MODULE: TriggerModule = TriggerModule::IncidentHousekeeping;
 const SIMILARITY_DEBOUNCE_US: i64 = 60 * 1_000_000;
-const BACKFILL_COMPLETED_VALUE: &[u8] = b"1";
+const BACKFILL_COMPLETED_VALUE: &[u8] = b"openobserve:incident-fingerprint-backfill:completed:v1";
 const DAY_US: i64 = 24 * 60 * 60 * 1_000_000;
 const CANDIDATE_WINDOW_US: i64 = 90 * DAY_US;
 const BACKFILL_WINDOW_US: i64 = 365 * DAY_US;
@@ -65,21 +65,35 @@ pub(crate) async fn enqueue_similarity(org: &str, id: &str) {
     }
 }
 
-pub(crate) async fn enqueue_for_cause_review(org: &str, id: &str) {
+pub(crate) async fn enqueue_for_cause_review_in(
+    txn: &DatabaseTransaction,
+    reviewed: &Incident,
+) -> anyhow::Result<()> {
     if !incidents_v2_enabled() {
-        return;
+        return Ok(());
     }
-    enqueue_similarity(org, id).await;
-    match incident_links::similarity_sources_for(get_orm_client_rw().await, org, id).await {
-        Ok(sources) => {
-            for source in sources {
-                enqueue_similarity(org, &source).await;
-            }
-        }
-        Err(error) => log::warn!(
-            "[INCIDENT HOUSEKEEPING] Could not find similarity sources for {org}/{id}: {error}"
-        ),
+    let org = &reviewed.org_id;
+    let sources = incident_links::similarity_sources_for(txn, org, &reviewed.id).await?;
+    let ids: Vec<_> = sources.iter().map(String::as_str).collect();
+    let mut eligible: Vec<_> = alert_incidents::get_many_with(txn, org, &ids)
+        .await?
+        .into_iter()
+        .filter(alert_incidents::is_similarity_eligible)
+        .map(|source| source.id)
+        .collect();
+    if alert_incidents::is_similarity_eligible(reviewed) {
+        eligible.push(reviewed.id.clone());
     }
+    if eligible.is_empty() {
+        return Ok(());
+    }
+    push_backfill(txn, org).await?;
+    eligible.sort_unstable();
+    eligible.dedup();
+    for id in eligible {
+        arm_job(txn, org, &id).await?;
+    }
+    Ok(())
 }
 
 #[cfg(any(test, feature = "enterprise"))]
@@ -89,7 +103,7 @@ pub(crate) async fn seed_backfills() -> anyhow::Result<()> {
     }
     let mut failure = None;
     for org in organizations::list_ids_by_status("active").await? {
-        if let Err(error) = push_backfill(&org).await {
+        if let Err(error) = push_backfill(get_orm_client_rw().await, &org).await {
             failure = Some(error.context(format!("could not seed org {org}")));
         }
     }
@@ -124,7 +138,7 @@ pub(super) async fn handle_backfill(claim: &Trigger, org: &str) -> anyhow::Resul
     );
     let mut finished = claim.clone();
     finished.next_run_at = now_micros();
-    if !backfill_completed(org).await? {
+    if !backfill_completed(get_orm_client_rw().await, org).await? {
         let after = (!claim.data.is_empty()).then_some(claim.data.as_str());
         let cursor = backfill(org, after).await?;
         if !incidents_v2_enabled() {
@@ -154,22 +168,49 @@ pub(super) async fn handle_backfill(claim: &Trigger, org: &str) -> anyhow::Resul
 }
 
 pub(super) async fn run(org: &str, id: &str) -> anyhow::Result<()> {
-    if !incidents_v2_enabled() {
-        return Ok(());
-    }
     infra::race_point!("incidents.similarity.before_refresh");
+    while incidents_v2_enabled() {
+        if refresh(org, id).await? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+pub(super) async fn backfill(org: &str, after: Option<&str>) -> anyhow::Result<Option<String>> {
+    if !incidents_v2_enabled() {
+        return Ok(None);
+    }
     let txn = get_orm_client_rw().await.begin().await?;
-    let Some(source) = alert_incidents::get_with(&txn, org, id)
+    let since = now_micros() - BACKFILL_WINDOW_US;
+    let mut page =
+        alert_incidents::fingerprint_backfill_page(&txn, org, since, after, BACKFILL_PAGE_SIZE)
+            .await?;
+    // The cursor follows the page query's order, which can differ from the bytewise lock order.
+    let cursor = page.last().map(|(id, _)| id.clone());
+    page.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+    for (id, values) in &page {
+        if let Some(fingerprint) = group_fingerprint(values) {
+            alert_incidents::set_missing_fingerprint(&txn, org, id, fingerprint).await?;
+        }
+    }
+    txn.commit().await?;
+    Ok(cursor)
+}
+
+async fn refresh(org: &str, id: &str) -> anyhow::Result<bool> {
+    let txn = get_orm_client_rw().await.begin().await?;
+    let Some(seen) = alert_incidents::get_with(&txn, org, id)
         .await?
         .filter(alert_incidents::is_similarity_eligible)
     else {
         txn.rollback().await?;
-        return Ok(());
+        return Ok(true);
     };
     let now = now_micros();
     let since = now - CANDIDATE_WINDOW_US;
     let candidates =
-        alert_incidents::similarity_candidates(&txn, &source, since, CANDIDATE_LIMIT).await?;
+        alert_incidents::similarity_candidates(&txn, &seen, since, CANDIDATE_LIMIT).await?;
     infra::race_point!("incidents.similarity.candidates_selected");
     infra::race_point!("incidents.similarity.before_candidate_lock");
     let ids = std::iter::once(id)
@@ -183,8 +224,16 @@ pub(super) async fn run(org: &str, id: &str) -> anyhow::Result<()> {
         .collect::<HashMap<_, _>>();
     let Some(source) = locked.remove(id) else {
         txn.rollback().await?;
-        return Ok(());
+        return Ok(true);
     };
+    // A changed query can need rows before our first lock in incident ID order.
+    if source.owner_team_id != seen.owner_team_id
+        || source.group_fingerprint != seen.group_fingerprint
+        || chronology(&source) != chronology(&seen)
+    {
+        txn.rollback().await?;
+        return Ok(false);
+    }
     let mut candidates: Vec<_> = candidates
         .into_iter()
         .filter_map(|row| locked.remove(&row.id))
@@ -214,27 +263,50 @@ pub(super) async fn run(org: &str, id: &str) -> anyhow::Result<()> {
         )
         .await?,
     );
+    refresh_decided_links(&txn, &source, &source_features, &candidate_features, &links).await?;
     incident_links::refresh_similarity_in(&txn, org, id, links, now).await?;
     txn.commit().await?;
-    Ok(())
+    Ok(true)
 }
 
-pub(super) async fn backfill(org: &str, after: Option<&str>) -> anyhow::Result<Option<String>> {
-    if !incidents_v2_enabled() {
-        return Ok(None);
-    }
-    let txn = get_orm_client_rw().await.begin().await?;
-    let since = now_micros() - BACKFILL_WINDOW_US;
-    let page =
-        alert_incidents::fingerprint_backfill_page(&txn, org, since, after, BACKFILL_PAGE_SIZE)
-            .await?;
-    for (id, values) in &page {
-        if let Some(fingerprint) = group_fingerprint(values) {
-            alert_incidents::set_missing_fingerprint(&txn, org, id, fingerprint).await?;
+async fn refresh_decided_links(
+    txn: &DatabaseTransaction,
+    source: &Incident,
+    features: &SimilarityFeatures,
+    candidates: &[SimilarityFeatures],
+    links: &[Link],
+) -> anyhow::Result<()> {
+    let refreshed: HashSet<_> = links
+        .iter()
+        .map(|link| (link.kind.as_str(), link.related_incident_id.as_str()))
+        .collect();
+    let candidates: HashMap<_, _> = candidates
+        .iter()
+        .map(|row| (row.incident_id.as_str(), row))
+        .collect();
+    for mut row in incident_links::decided_similarity_for(txn, &source.org_id, &source.id).await? {
+        if refreshed.contains(&(row.kind.as_str(), row.related_incident_id.as_str())) {
+            continue;
         }
+        let scored = if row.kind == LinkKind::Similar.as_str() {
+            candidates
+                .get(row.related_incident_id.as_str())
+                .and_then(|other| score(features, other))
+        } else {
+            None
+        };
+        let score = scored.as_ref().map(|scored| scored.score);
+        let reasons =
+            serde_json::to_string(&scored.map(|scored| scored.reasons).unwrap_or_default())?;
+        if row.score == score && row.reasons == reasons {
+            continue;
+        }
+        row.score = score;
+        row.reasons = reasons;
+        row.updated_at = now_micros();
+        incident_links::update_similarity_score_in(txn, row).await?;
     }
-    txn.commit().await?;
-    Ok(page.into_iter().last().map(|(id, _)| id))
+    Ok(())
 }
 
 async fn arm_similarity(org: &str, id: &str) -> anyhow::Result<()> {
@@ -245,29 +317,35 @@ async fn arm_similarity(org: &str, id: &str) -> anyhow::Result<()> {
     {
         return Ok(());
     }
-    if let Err(error) = push_backfill(org).await {
+    let conn = get_orm_client_rw().await;
+    if let Err(error) = push_backfill(conn, org).await {
         log::warn!(
             "[INCIDENT HOUSEKEEPING] Could not arm fingerprint backfill for {org}: {error:#}"
         );
     }
     if incidents_v2_enabled() {
-        let job = trigger(org, HousekeepingKind::Similarity.key(id));
-        scheduler::arm_debounced_with(get_orm_client_rw().await, &job, SIMILARITY_DEBOUNCE_US)
-            .await?;
+        arm_job(conn, org, id).await?;
     }
     Ok(())
 }
 
-async fn push_backfill(org: &str) -> anyhow::Result<()> {
-    if incidents_v2_enabled() && !backfill_completed(org).await? {
-        scheduler::push(trigger(org, HousekeepingKind::FingerprintBackfill.key(org))).await?;
+async fn arm_job(conn: &impl ConnectionTrait, org: &str, id: &str) -> anyhow::Result<()> {
+    let job = trigger(org, HousekeepingKind::Similarity.key(id));
+    scheduler::arm_debounced_with(conn, &job, SIMILARITY_DEBOUNCE_US).await?;
+    Ok(())
+}
+
+async fn push_backfill(conn: &impl ConnectionTrait, org: &str) -> anyhow::Result<()> {
+    if incidents_v2_enabled() && !backfill_completed(conn, org).await? {
+        let job = trigger(org, HousekeepingKind::FingerprintBackfill.key(org));
+        scheduler::push_if_missing_with(conn, &job).await?;
     }
     Ok(())
 }
 
-async fn backfill_completed(org: &str) -> anyhow::Result<bool> {
+async fn backfill_completed(conn: &impl ConnectionTrait, org: &str) -> anyhow::Result<bool> {
     Ok(
-        kv_store::get_primary(org, FINGERPRINT_BACKFILL_COMPLETED_KEY)
+        kv_store::get_in(conn, org, FINGERPRINT_BACKFILL_COMPLETED_KEY)
             .await?
             .is_some_and(|row| row.value.as_slice() == BACKFILL_COMPLETED_VALUE),
     )
@@ -395,7 +473,6 @@ fn link(
 #[tokio::test]
 async fn s41_housekeeping_v2_off() {
     enqueue_similarity("org", "incident").await;
-    enqueue_for_cause_review("org", "incident").await;
     seed_backfills().await.unwrap();
 }
 

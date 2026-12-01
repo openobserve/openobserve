@@ -1276,6 +1276,45 @@ async fn s41_brief_drops_targets_changed_during_finish_read() {
 }
 
 #[tokio::test]
+async fn s41_brief_refuses_source_reclassified_after_access_check() {
+    if config::get_config().common.meta_store != "postgres" {
+        return;
+    }
+    with_incidents_v2(true, async {
+        for has_similar in [true, false] {
+            let anchor = incident(json!({})).await;
+            let viewer = format!("s41-reader@{}.example", anchor.org_id);
+            security::tests::grant(&viewer, &[]);
+            if has_similar {
+                similarity_target(&anchor, LinkKind::Similar, LinkState::Suggested).await;
+            }
+            let mut headers = HeaderMap::new();
+            let cached = request(&anchor, &viewer, false, headers.clone()).await;
+            headers.insert(
+                header::IF_NONE_MATCH,
+                cached.headers()[header::ETAG].clone(),
+            );
+            assert_eq!(
+                body(cached).await["similar"].as_array().unwrap().len(),
+                if has_similar { 1 } else { 0 }
+            );
+            let response = change_at(
+                "incident_brief.before_enrichment_recheck",
+                request(&anchor, &viewer, false, headers),
+                async {
+                    alert_incidents::mark_security_case(&anchor.org_id, &anchor.id)
+                        .await
+                        .unwrap();
+                },
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn s41_brief_includes_reviewed_cause_and_latest_verified_fix() {
     if config::get_config().common.meta_store != "postgres" {
         return;

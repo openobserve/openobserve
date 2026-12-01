@@ -218,10 +218,8 @@ pub(super) async fn brief(
         similar::incidents(org, id, viewer, &access.caller, &body.similar_links).await?;
     let mut strip_v2 = !incidents_v2_enabled();
     strip_v2 |= !finish_read(&access, org, id, viewer, headers).await?;
-    if !strip_v2 {
-        similar::retain_eligible(org, id, &mut similar).await?;
-        strip_v2 = !incidents_v2_enabled();
-    }
+    similar::retain_eligible(org, id, access.security_case, &mut similar).await?;
+    strip_v2 |= !incidents_v2_enabled();
     let response = brief_response(&body.body, &related_active, &similar, headers, strip_v2)?;
     if response.status() != StatusCode::OK || !access.caller.is_rca() {
         return Ok(response);
@@ -229,8 +227,8 @@ pub(super) async fn brief(
     record_source_history(&access.caller, org, id, headers).await?;
     if !strip_v2 && incidents_v2_enabled() {
         similar::record_history(org, viewer, &access.caller, headers, &mut similar).await?;
-        similar::retain_eligible(org, id, &mut similar).await?;
     }
+    similar::retain_eligible(org, id, access.security_case, &mut similar).await?;
     strip_v2 |= !incidents_v2_enabled();
     brief_response(&body.body, &related_active, &similar, headers, strip_v2)
 }

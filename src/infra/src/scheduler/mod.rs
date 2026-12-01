@@ -506,6 +506,30 @@ pub async fn arm_debounced_with<C: ConnectionTrait>(
     arm_with_delay(conn, trigger, Some(debounce_us)).await
 }
 
+/// Keeps existing state and cursor when the same job is already queued.
+pub async fn push_if_missing_with(
+    conn: &impl ConnectionTrait,
+    trigger: &Trigger,
+) -> std::result::Result<(), sea_orm::DbErr> {
+    let trigger = shaped(trigger.clone());
+    let sql = "INSERT INTO scheduled_jobs (org, module, module_key, is_realtime, is_silenced, \
+               status, retries, next_run_at, start_time, end_time, data) \
+               VALUES (?, ?, ?, ?, ?, ?, 0, ?, 0, 0, ?) \
+               ON CONFLICT (org, module, module_key) DO NOTHING";
+    let values = [
+        trigger.org.into(),
+        (trigger.module as i32).into(),
+        trigger.module_key.into(),
+        trigger.is_realtime.into(),
+        trigger.is_silenced.into(),
+        (trigger.status as i32).into(),
+        trigger.next_run_at.into(),
+        trigger.data.into(),
+    ];
+    claim_statement(conn, sql, values).await?;
+    Ok(())
+}
+
 pub async fn is_pending_with<C: ConnectionTrait>(
     conn: &C,
     org: &str,

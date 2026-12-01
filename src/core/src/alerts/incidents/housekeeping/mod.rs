@@ -21,7 +21,7 @@ use infra::{db::get_orm_client_rw, scheduler};
 
 #[cfg(feature = "enterprise")]
 pub(crate) use self::similarity::seed_backfills;
-pub(crate) use self::similarity::{enqueue_for_cause_review, enqueue_similarity};
+pub(crate) use self::similarity::{enqueue_for_cause_review_in, enqueue_similarity};
 
 pub(crate) async fn handle(trigger: &Trigger) -> anyhow::Result<()> {
     if !incidents_v2_enabled() {

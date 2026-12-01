@@ -327,6 +327,57 @@ async fn s41_similarity_tombstones_archived_and_merged_suggestions() {
 }
 
 #[tokio::test]
+async fn s41_similarity_reselects_candidates_after_owner_team_edit() {
+    if !postgres().await {
+        return;
+    }
+    with_incidents_v2(true, async {
+        let org = config::ider::generate();
+        let now = now_micros();
+        let source = create(&org, now, json!({"service": "checkout", "env": "prod"})).await;
+        let old = create(&org, now - 1, json!({"service": "checkout", "env": "old"})).await;
+        let new = create(&org, now - 2, json!({"service": "checkout", "env": "new"})).await;
+        for (id, team) in [(&source.id, "old"), (&old.id, "old"), (&new.id, "new")] {
+            alert_incidents::set_owner_team_if_unset(&org, id, team)
+                .await
+                .unwrap();
+        }
+        run(&org, &source.id).await.unwrap();
+
+        let barriers = Barriers::new();
+        barriers
+            .arm("incidents.similarity.candidates_selected", 2)
+            .arm("incidents.similarity.before_candidate_lock", 2);
+        let edit = async {
+            barriers
+                .wait("incidents.similarity.candidates_selected")
+                .await;
+            alert_incidents::edit_fields(
+                &org,
+                &source.id,
+                alert_incidents::FieldEdit::OwnerTeam(Some("new".to_owned())),
+                ACTOR,
+            )
+            .await
+            .unwrap();
+            barriers
+                .wait("incidents.similarity.before_candidate_lock")
+                .await;
+        };
+        let (refreshed, ()) = tokio::join!(barriers.run(run(&org, &source.id)), edit);
+        barriers.assert_all_met();
+        refreshed.unwrap();
+        let links =
+            incident_links::list_similarity_for(get_orm_client_rw().await, &org, &source.id)
+                .await
+                .unwrap();
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].related_incident_id, new.id);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn s41_similarity_run_v2_off() {
     if !postgres().await {
         return;
@@ -472,6 +523,87 @@ async fn s41_cause_review_and_correction_rearm_inbound_similarity() {
                     .iter()
                     .any(|reason| reason.starts_with("same_reviewed_cause:")),
                 same_cause,
+            );
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn s41_cause_corrections_refresh_decided_links_outside_top_five() {
+    use incidents::feedback::{CauseRequest, FeedbackActor, confirm};
+
+    if !postgres().await {
+        return;
+    }
+    with_incidents_v2(true, async {
+        let (org, source, confirmed_target) = pair().await;
+        let db = get_orm_client_rw().await;
+        let source_row = incident(&org, &source).await;
+        let dismissed_target = create(
+            &org,
+            source_row.first_alert_at - DAY_US - 1,
+            source_row.group_values.clone(),
+        )
+        .await;
+        for offset in 1..=5 {
+            create(
+                &org,
+                source_row.first_alert_at - offset,
+                source_row.group_values.clone(),
+            )
+            .await;
+        }
+        for id in [&source, &confirmed_target, &dismissed_target.id] {
+            review(&org, id).await;
+        }
+        run(&org, &source).await.unwrap();
+        let first = incident_links::list_for(db, &org, &source).await.unwrap();
+        let mut decisions = Vec::new();
+        for (target, state) in [
+            (confirmed_target, LinkState::Confirmed),
+            (dismissed_target.id, LinkState::Dismissed),
+        ] {
+            let link = first
+                .iter()
+                .find(|link| link.related_incident_id == target)
+                .unwrap();
+            assert!(
+                link.reasons
+                    .iter()
+                    .any(|reason| reason.starts_with("same_reviewed_cause:"))
+            );
+            incident_links::set_state(db, &org, &link.id, state)
+                .await
+                .unwrap()
+                .unwrap();
+            confirm(
+                &org,
+                &target,
+                FeedbackActor {
+                    email: ACTOR,
+                    may_access_cases: false,
+                },
+                CauseRequest {
+                    cause_class: ResolutionCause::DependencyFailure,
+                    cause_text: "Dependency timed out".to_owned(),
+                },
+            )
+            .await
+            .unwrap();
+            decisions.push((link.id.clone(), state));
+        }
+        run(&org, &source).await.unwrap();
+        let links = incident_links::list_for(db, &org, &source).await.unwrap();
+        assert_eq!(links.len(), 7);
+        for (id, state) in decisions {
+            let link = links.iter().find(|link| link.id == id).unwrap();
+            assert_eq!(link.state, state);
+            assert_eq!(link.score, Some(0.8));
+            assert!(
+                link.reasons
+                    .iter()
+                    .all(|reason| !reason.starts_with("same_reviewed_cause:"))
             );
         }
     })
@@ -625,13 +757,18 @@ async fn s41_fingerprint_backfill_completion_survives_trigger_purge() {
     with_incidents_v2(true, async {
         let (org, source, _) = pair().await;
         let key = HousekeepingKind::FingerprintBackfill.key(&org);
+        let db = get_orm_client_rw().await;
+        kv_store::set(&org, FINGERPRINT_BACKFILL_COMPLETED_KEY, b"1")
+            .await
+            .unwrap();
+        assert!(!backfill_completed(db, &org).await.unwrap());
         enqueue_similarity(&org, &source).await;
         handle(&claimed_job(&org, key.clone()).await).await.unwrap();
         assert_eq!(
             scheduler::get(&org, MODULE, &key).await.unwrap().status,
             TriggerStatus::Completed
         );
-        assert!(backfill_completed(&org).await.unwrap());
+        assert!(backfill_completed(db, &org).await.unwrap());
         scheduler::delete(&org, MODULE, &key).await.unwrap();
 
         enqueue_similarity(&org, &source).await;

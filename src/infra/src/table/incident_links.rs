@@ -128,6 +128,36 @@ pub async fn similarity_sources_for<C: ConnectionTrait>(
         .await
 }
 
+pub async fn decided_similarity_for(
+    txn: &DatabaseTransaction,
+    org: &str,
+    incident: &str,
+) -> Result<Vec<Model>, DbErr> {
+    Entity::find()
+        .filter(Column::OrgId.eq(org))
+        .filter(Column::IncidentId.eq(incident))
+        .filter(Column::Kind.is_in([LinkKind::Similar.as_str(), LinkKind::Recurrence.as_str()]))
+        .filter(Column::State.is_in([LinkState::Confirmed.as_str(), LinkState::Dismissed.as_str()]))
+        .filter(Column::DeletedAt.is_null())
+        .all(txn)
+        .await
+}
+
+pub async fn update_similarity_score_in(
+    txn: &DatabaseTransaction,
+    row: Model,
+) -> Result<(), DbErr> {
+    Entity::update_many()
+        .filter(Column::Id.eq(row.id))
+        .filter(Column::DeletedAt.is_null())
+        .col_expr(Column::Score, Expr::value(row.score))
+        .col_expr(Column::Reasons, Expr::value(row.reasons))
+        .col_expr(Column::UpdatedAt, Expr::value(row.updated_at))
+        .exec(txn)
+        .await?;
+    Ok(())
+}
+
 pub async fn refresh_similarity_in(
     txn: &DatabaseTransaction,
     org: &str,
@@ -243,7 +273,7 @@ pub async fn lock_duplicate_incidents(
     // Matching lock order prevents deadlocks with link edits and case reclassification.
     open_ops_incidents(&incident.org_id)
         .filter(Col::Id.eq(&incident.id).or(Col::Id.in_subquery(candidates)))
-        .order_by_asc(Col::Id)
+        .order_by_asc(super::alert_incidents::incident_id_byte_order(txn))
         .lock_shared()
         .all(txn)
         .await
