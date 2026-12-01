@@ -15,10 +15,15 @@
 
 import http from "./http";
 import analytics from "./product_analytics";
+import type { AlertSourceIntegration } from "@/ts/interfaces/alertSources";
+
+export type { AlertSourceIntegration };
 
 const alertSources = {
   list: (org_identifier: string) => {
-    return http().get(`/api/v2/${org_identifier}/incidents/integrations`);
+    return http().get<{ integrations: AlertSourceIntegration[] }>(
+      `/api/v2/${org_identifier}/incidents/integrations`,
+    );
   },
   create: (org_identifier: string, data: any) => {
     return http()
@@ -40,7 +45,9 @@ const alertSources = {
   },
   rotate: (org_identifier: string, integration_id: string) => {
     return http()
-      .post(`/api/v2/${org_identifier}/incidents/integrations/${integration_id}/rotate`)
+      .post<{ token: string }>(
+        `/api/v2/${org_identifier}/incidents/integrations/${integration_id}/rotate`,
+      )
       .then((res) => {
         analytics.track("alert_source_token_rotated");
         return res;

@@ -51,10 +51,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :archived-by-name="archivedByName"
         :saving="update.isPending.value"
         :can-resolve="canResolve"
+        :can-draft-update="canDraftUpdate"
         :can-reopen="canReopen"
         :can-edit-recovery="canEditRecovery"
         :recovery-run-now-href="recoveryRunNowHref"
         @resolve="resolveOpen = true"
+        @draft-update="openStakeholderUpdate"
         @reopen="reopen"
         @edit-recovery="editRecoveryCondition"
         :can-reset="showAll || Object.keys(layout).length > 0"
@@ -71,6 +73,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @show-findings="showFindings"
         @reset-view="resetView"
       >
+        <template v-if="stakeholderReminder" #status-line>
+          <div
+            data-test="incident-stakeholder-reminder"
+            class="bg-surface-subtle text-text-body ring-border-subtle text-compact rounded-default flex min-h-7.5 flex-wrap items-center gap-x-2 px-2.5 ring-1 ring-inset"
+          >
+            <span role="status">{{ stakeholderReminder }}</span>
+            <OButton variant="link" size="sm" @click="openStakeholderUpdate">
+              {{ t("alerts.incidents.stakeholderUpdate.draft") }}
+            </OButton>
+          </div>
+        </template>
         <template #owner>
           <OwnerBlock
             v-bind="ownerBlockProps"
@@ -711,6 +724,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @cancel="closeRecord"
       @supersede="recordFlow.supersede()"
     />
+    <StakeholderUpdateDialog
+      v-if="stakeholderOpen && canDraftUpdate"
+      :key="id"
+      v-model="stakeholderOpen"
+      :org="org"
+      :incident-id="id"
+      @sent="stakeholderSent"
+    />
+    <span class="sr-only" role="status">{{ stakeholderNotice }}</span>
     <ResolveDialog
       v-if="resolveOpen && incident"
       v-model:open="resolveOpen"
@@ -813,6 +835,7 @@ import {
 } from "@/utils/incidents/respondAdapter";
 import { causeState, causeLabel } from "@/utils/incidents/respondCause";
 import IncidentPageHeader from "./IncidentPageHeader.vue";
+import StakeholderUpdateDialog from "./StakeholderUpdateDialog.vue";
 import DuplicateChip from "./header/DuplicateChip.vue";
 import OwnerBlock from "./header/OwnerBlock.vue";
 import TakeOwnershipButton from "./header/TakeOwnershipButton.vue";
@@ -1705,6 +1728,87 @@ const changeCoverage = computed(() => {
   return { complete, missing: complete ? undefined : respondMessage("why.coverageMissing") };
 });
 
+const stakeholderOpen = ref(false);
+let stakeholderTrigger: HTMLElement | undefined;
+const stakeholderNotice = ref("");
+const justSentAt = ref<number>();
+const phaseChangedAt = ref<number>();
+const stakeholderUpdate = computed(() => brief.data.value?.stakeholder_update);
+const canDraftUpdate = computed(
+  () =>
+    v2.value &&
+    !archived.value &&
+    incident.value != null &&
+    (incident.value.phase === "open" || incident.value.phase === "mitigated"),
+);
+const stakeholderReminder = computed(() => {
+  const summary = stakeholderUpdate.value;
+  const row = incident.value;
+  if (!canDraftUpdate.value || !summary || !row || !viewer.value.id) return undefined;
+  if (row.severity !== "P1" && row.severity !== "P2") return undefined;
+  const recipient =
+    row.comms_owner ??
+    brief.data.value?.owner?.comms ??
+    row.assigned_to ??
+    brief.data.value?.owner?.lead;
+  if (viewer.value.id !== recipient) return undefined;
+  // A StakeholderUpdateSent event records intent before delivery; the brief carries the receipt.
+  const last = Math.max(justSentAt.value ?? 0, summary.last_sent_at ?? 0);
+  const due = justSentAt.value
+    ? Math.max(summary.next_due_at ?? 0, last + summary.interval_min * 60_000_000)
+    : summary.next_due_at;
+  const phaseChanged =
+    !!phaseChangedAt.value &&
+    phaseChangedAt.value > last &&
+    now.value * 1_000 - phaseChangedAt.value < summary.interval_min * 60_000_000;
+  if (!phaseChanged && (due == null || due > now.value * 1_000)) return undefined;
+  return last
+    ? t(
+        "alerts.incidents.stakeholderUpdate.lastUpdate",
+        Math.max(0, Math.floor((now.value * 1_000 - last) / 60_000_000)),
+      )
+    : t("alerts.incidents.stakeholderUpdate.due");
+});
+watch(
+  () => incident.value?.phase,
+  (phase, previous) => {
+    if (phase && previous && phase !== previous) phaseChangedAt.value = Date.now() * 1_000;
+  },
+);
+watch([id, org], () => {
+  stakeholderOpen.value = false;
+  stakeholderNotice.value = "";
+  justSentAt.value = undefined;
+  phaseChangedAt.value = undefined;
+});
+watch(canDraftUpdate, (allowed) => {
+  if (!allowed) stakeholderOpen.value = false;
+});
+
+watch(stakeholderOpen, (open) => {
+  if (open) return;
+  const trigger = stakeholderTrigger;
+  stakeholderTrigger = undefined;
+  void nextTick(() => {
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    else pageHeader.value?.focusHeading();
+  });
+});
+
+function openStakeholderUpdate() {
+  if (!canDraftUpdate.value) return;
+  const active = document.activeElement;
+  stakeholderTrigger = active instanceof HTMLElement ? active : undefined;
+  stakeholderOpen.value = true;
+}
+
+function stakeholderSent(at: number) {
+  justSentAt.value = at;
+  stakeholderNotice.value = t("alerts.incidents.stakeholderUpdate.sent");
+  void eventsPoll.refresh();
+  void briefPoll.refresh();
+}
+
 const changeWindow = computed(() => {
   const at = brief.data.value?.onset?.at;
   return at === undefined
@@ -1718,8 +1822,8 @@ const changeMissing = computed(() => {
   return message ? formatRespondMessage(t, message, timezone.value) : undefined;
 });
 const changeSetupRoute = computed<RouteLocationRaw | undefined>(() =>
-  admin.value && changeCoverage.value?.complete === false && router.hasRoute("alertSources")
-    ? { name: "alertSources", query: { org_identifier: org.value } }
+  admin.value && changeCoverage.value?.complete === false && router.hasRoute("incidentsSettings")
+    ? { name: "incidentsSettings", query: { org_identifier: org.value } }
     : undefined,
 );
 const hiddenChanges = computed(() => [

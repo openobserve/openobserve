@@ -20,6 +20,8 @@ import analytics from "./product_analytics";
 import type {
   AcceptActionItem,
   ActionItem,
+  ActionItemListParams,
+  ActionItemPage,
   ApproveReview,
   CreateActionItem,
   LinkTracker,
@@ -108,7 +110,17 @@ export interface Incident {
   historical?: boolean;
 }
 
+export type StatusUpdateAudience = "team" | "leadership";
+
+export interface StakeholderUpdateSummary {
+  last_sent_at: number | null;
+  last_audience: StatusUpdateAudience | null;
+  interval_min: number;
+  next_due_at: number | null;
+}
+
 export interface IncidentBrief {
+  stakeholder_update?: StakeholderUpdateSummary;
   computed_at: number;
   onset?: { at: number; precision_secs: number };
   impact?: {
@@ -332,6 +344,12 @@ export interface IncidentRecoveryChecks {
 }
 
 export interface IncidentEventData {
+  StakeholderUpdateSent: {
+    audience: StatusUpdateAudience;
+    actor: string;
+    destination_id: string;
+    transition_id: string;
+  };
   Acknowledged: { source?: "ui" | "api" | "slack" | "oncall" | "incident" };
   Archived: { user_id: string };
   Restored: { user_id: string };
@@ -1273,7 +1291,7 @@ export interface IncidentListParams {
   status?: string;
   severity?: string[];
   phase?: string;
-  archived?: "only";
+  archived?: "only" | "include";
   aiOutcome?: string;
   viewCounts?: boolean;
   assignedTo?: string;
@@ -1458,6 +1476,28 @@ const incidents = {
       signal,
       skipAccessToast: true,
     }),
+  listActionItems: (org: string, params: ActionItemListParams, signal?: AbortSignal) =>
+    http().get<ActionItemPage>(`/api/v2/${org}/alerts/incidents/action_items`, {
+      params,
+      signal,
+      skipAccessToast: true,
+    }),
+  draftStatusUpdate: (
+    org: string,
+    id: string,
+    body: { audience: StatusUpdateAudience },
+    signal?: AbortSignal,
+  ) =>
+    http().post<{ text: string }>(`${incidentPath(org, id)}/status_update/draft`, body, { signal }),
+  sendStatusUpdate: (
+    org: string,
+    id: string,
+    body: { audience: StatusUpdateAudience; text: string },
+  ) =>
+    http().post<{ sent_at: number; destination_id: string }>(
+      `${incidentPath(org, id)}/status_update/send`,
+      body,
+    ),
   listIncidentActionItems: (org: string, id: string, signal?: AbortSignal) =>
     http().get<ActionItem[]>(`${incidentPath(org, id)}/action_items`, { signal }),
   createActionItem: (org: string, id: string, body: CreateActionItem) =>
@@ -1496,7 +1536,7 @@ const incidents = {
     return http().get<ListIncidentsResponse>(url);
   },
 
-  listPage: (org_identifier: string, params: IncidentListParams) => {
+  listPage: (org_identifier: string, params: IncidentListParams, signal?: AbortSignal) => {
     const query = new URLSearchParams({ limit: String(params.limit) });
     const optional: [string, string | number | undefined][] = [
       ["status", params.status],
@@ -1517,9 +1557,11 @@ const incidents = {
     for (const [key, value] of optional) {
       if (value !== undefined && value !== "") query.set(key, String(value));
     }
-    return http().get<ListIncidentsResponse>(
-      `/api/v2/${org_identifier}/alerts/incidents?${query.toString()}`,
-    );
+    const url = `/api/v2/${org_identifier}/alerts/incidents?${query.toString()}`;
+    const client = http();
+    return signal
+      ? client.get<ListIncidentsResponse>(url, { signal })
+      : client.get<ListIncidentsResponse>(url);
   },
 
   archiveIncident: (org: string, id: string) =>

@@ -159,6 +159,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <ODropdownItem v-if="!archived && canReopen" icon-left="undo" @select="emit('reopen')">
             {{ t("alerts.incidents.resolve.reopen") }}
           </ODropdownItem>
+          <ODropdownItem v-if="!archived && canDraftUpdate" @select="emit('draft-update')">
+            {{ t("alerts.incidents.stakeholderUpdate.draft") }}
+          </ODropdownItem>
           <ODropdownItem icon-left="link" @select="copy(windowLocation())">
             {{ t("alerts.incidents.v2.copyLink") }}
           </ODropdownItem>
@@ -226,7 +229,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
 
     <div
-      v-if="!phone || archived || statusText || ownershipNotice"
+      v-if="!phone || archived || statusText || ownershipNotice || $slots['status-line']"
       class="mt-0.5"
       :class="[phone && archived ? 'mx-3 mb-2' : 'mx-4', { 'min-h-7.5': !phone && !ownerBelow }]"
       data-test="incident-status-line"
@@ -298,6 +301,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{ t("alerts.incidents.v2.retry") }}
         </OButton>
       </div>
+      <slot v-else-if="!ownershipNotice" name="status-line" />
       <div
         v-if="!archived && ownershipNotice"
         class="bg-badge-warning-soft-bg text-badge-warning-soft-text ring-border-subtle text-compact rounded-default flex flex-wrap items-center gap-x-2 px-2.5 py-1 ring-1 ring-inset"
@@ -478,6 +482,7 @@ const props = defineProps<{
   offerTakeOver?: boolean;
   phoneAckInMenu?: boolean;
   canResolve?: boolean;
+  canDraftUpdate?: boolean;
   canReopen?: boolean;
   canEditRecovery?: boolean;
   recoveryRunNowHref?: string;
@@ -497,6 +502,7 @@ const emit = defineEmits<{
   "take-over": [];
   "take-ownership": [];
   resolve: [];
+  "draft-update": [];
   reopen: [];
   "edit-recovery": [];
 }>();

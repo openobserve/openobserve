@@ -195,3 +195,18 @@ export type PatchActionItem = Partial<
 };
 
 export type LinkTracker = { destination: string } | { url: string; key: string; kind: string };
+
+export interface ActionItemListParams {
+  state?: ActionItemState;
+  owner_team?: string;
+  owner?: string;
+  kind?: ActionItemKind;
+  overdue?: boolean;
+  cursor?: string;
+  limit: number;
+}
+
+export interface ActionItemPage {
+  items: ActionItem[];
+  next_cursor: string | null;
+}

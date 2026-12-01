@@ -118,6 +118,7 @@ export default defineComponent({
       regexPatterns: "regex_patterns",
       syntheticsLocations: "synthetics_locations",
       correlationSettings: "correlation_settings",
+      incidentsSettings: "incidents_settings",
       slack: "slack",
       assistantSettings: "assistant",
     };
@@ -427,6 +428,19 @@ export default defineComponent({
           licenseLocked: correlationLicense === "locked" && alertsLocked,
           dataTest: "correlation-settings-tab",
           group: "Data",
+        },
+        {
+          key: "incidents_settings",
+          label: t("settings.incidents.title"),
+          description: t("settings.incidents.description"),
+          icon: "notifications-active",
+          to: { name: "incidentsSettings", query: { org_identifier: org } },
+          visible:
+            z?.incidents_v2_enabled === true &&
+            featureState(z?.features, "incidents") === "enabled" &&
+            checkFeatureAccess("incidents", featureGateCtx).allowed,
+          dataTest: "incidents-settings-tab",
+          group: "Operations",
         },
         {
           key: "queryManagement",

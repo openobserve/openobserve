@@ -24,6 +24,7 @@ vi.mock("@/services/incidents", async (importOriginal) => {
     default: {
       listPage: vi.fn(),
       listReviews: vi.fn(),
+      listActionItems: vi.fn(),
       updateStatus: vi.fn(),
       acknowledge: vi.fn(),
       unacknowledge: vi.fn(),
@@ -1550,6 +1551,9 @@ describe("Incidents v2 list", () => {
     vi.mocked(incidentsService.listReviews).mockResolvedValue(
       axiosReply({ reviews: [], next_cursor: null }),
     );
+    vi.mocked(incidentsService.listActionItems).mockResolvedValue(
+      axiosReply({ items: [], next_cursor: null }),
+    );
     vi.mocked(incidentsService.listPage).mockResolvedValue(
       axiosReply({
         incidents: [
@@ -1603,6 +1607,26 @@ describe("Incidents v2 list", () => {
     expect(incidentsService.listReviews).toHaveBeenCalled();
     expect(mounted.find('[data-test="incident-reviews-tab"]').exists()).toBe(false);
     expect(mounted.find('[data-test="incident-list-table"]').exists()).toBe(true);
+  });
+
+  it("hides the Action items tab and ignores its deep link when the list is empty", async () => {
+    const mounted = await mountList(undefined, undefined, { incidentTab: "action-items" });
+
+    expect(incidentsService.listActionItems).toHaveBeenCalled();
+    expect(mounted.find('[data-test="incident-action-items-tab"]').exists()).toBe(false);
+    expect(mounted.find('[data-test="incident-list-table"]').exists()).toBe(true);
+  });
+
+  it.each([true, false])("shows populated Action items only with v2 enabled (%s)", async (v2) => {
+    store.state.zoConfig.incidents_v2_enabled = v2;
+    vi.mocked(incidentsService.listActionItems).mockResolvedValue(
+      axiosReply({ items: [{ id: "follow-up" }], next_cursor: null }),
+    );
+
+    const mounted = await mountList();
+
+    expect(mounted.find('[data-test="incident-action-items-tab"]').exists()).toBe(v2);
+    expect(vi.mocked(incidentsService.listActionItems).mock.calls).toHaveLength(v2 ? 1 : 0);
   });
 
   it.each([true, false])(

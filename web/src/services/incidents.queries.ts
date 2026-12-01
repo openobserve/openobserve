@@ -26,9 +26,11 @@ import incidents, {
   type IncidentUpdate,
   type IncidentWithAlerts,
   type ProblemAckRequest,
+  type StatusUpdateAudience,
 } from "./incidents";
 import type {
   AcceptActionItem,
+  ActionItemListParams,
   ApproveReview,
   CreateActionItem,
   LinkTracker,
@@ -78,6 +80,32 @@ export const reviewListQuery = (org: string, params: ReviewListParams) =>
     queryKey: incidentKeys.reviewList(org, params),
     queryFn: async ({ signal }) => (await incidents.listReviews(org, params, signal)).data,
     staleTime: LIVE_STALE_TIME,
+  });
+
+export const actionItemListQuery = (org: string, params: ActionItemListParams) =>
+  queryOptions({
+    queryKey: incidentKeys.actionItemList(org, params),
+    queryFn: async ({ signal }) => (await incidents.listActionItems(org, params, signal)).data,
+    staleTime: LIVE_STALE_TIME,
+  });
+
+export const draftStatusUpdateQuery = (org: string, id: string, audience: StatusUpdateAudience) =>
+  queryOptions({
+    queryKey: [...incidentKeys.detail(org, id), "status-update-draft", audience],
+    queryFn: async ({ signal }) =>
+      (await incidents.draftStatusUpdate(org, id, { audience }, signal)).data,
+    gcTime: 0,
+    retry: false,
+  });
+
+export const sendStatusUpdateMutation = (org: string, id: string) =>
+  mutationOptions({
+    mutationFn: async (body: { audience: StatusUpdateAudience; text: string }) =>
+      (await incidents.sendStatusUpdate(org, id, body)).data,
+    meta: {
+      invalidates: [incidentKeys.brief(org, id), incidentKeys.events(org, id)],
+      silentError: true,
+    },
   });
 
 export const incidentActionItemsQuery = (org: string, id: string) =>
@@ -134,8 +162,11 @@ export const retryDeliveryMutation = (org: string, id: string) =>
     meta: { invalidates: [incidentKeys.review(org, id)], silentError: true },
   });
 
-const actionItemWriteMeta = (org: string, id: string) => ({
-  invalidates: [incidentKeys.actionItems(org, id), incidentKeys.events(org, id)],
+const actionItemWriteMeta = (org: string, id?: string) => ({
+  invalidates: [
+    incidentKeys.actionItemLists(org),
+    ...(id ? [incidentKeys.actionItems(org, id), incidentKeys.events(org, id)] : []),
+  ],
   awaitInvalidation: true,
   silentError: true,
 });
@@ -147,10 +178,17 @@ export const createActionItemMutation = (org: string, id: string) =>
     meta: actionItemWriteMeta(org, id),
   });
 
-export const acceptActionItemMutation = (org: string, id: string) =>
+export const acceptActionItemMutation = (org: string, id?: string) =>
   mutationOptions({
     mutationFn: async ({ itemId, body }: { itemId: string; body: AcceptActionItem }) =>
       (await incidents.acceptActionItem(org, itemId, body)).data,
+    onSuccess: async (item, _variables, _result, { client }) => {
+      if (id) return;
+      await Promise.all([
+        client.invalidateQueries({ queryKey: incidentKeys.actionItems(org, item.incident_id) }),
+        client.invalidateQueries({ queryKey: incidentKeys.events(org, item.incident_id) }),
+      ]);
+    },
     meta: actionItemWriteMeta(org, id),
   });
 

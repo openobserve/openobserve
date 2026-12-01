@@ -22,19 +22,34 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       icon="notifications-active"
       :subtitle="showDayOne || v2 ? undefined : t('alerts.incidents.subtitle')"
       :header-class="showDayOne ? '[&_.app-page-header]:px-4!' : undefined"
-      :tabs-below="hasReviews"
+      :tabs-below="hasPageTabs"
     >
-      <template v-if="!reviewsActive && (showDayOne || canDeclare)" #actions>
-        <IncidentDayOneActions v-if="showDayOne" :key="orgIdForList" :is-admin="isSetupAdmin" />
+      <template
+        v-if="pageTab === 'action-items' || (pageTab === 'incidents' && (showDayOne || canDeclare))"
+        #actions
+      >
+        <IncidentDayOneActions
+          v-if="pageTab === 'incidents' && showDayOne"
+          :key="orgIdForList"
+          :is-admin="isSetupAdmin"
+        />
         <DeclareIncidentAction
-          v-if="canDeclare"
+          v-if="pageTab === 'incidents' && canDeclare"
           variant="button"
           data-test="incident-list-declare-btn"
         />
+        <OButton
+          v-if="pageTab === 'action-items'"
+          variant="outline"
+          size="sm"
+          @click="addActionItemOpen = true"
+        >
+          {{ t("alerts.incidents.review.actions.add") }}
+        </OButton>
       </template>
-      <template v-if="hasReviews" #header-tabs>
+      <template v-if="hasPageTabs" #header-tabs>
         <OTabs
-          :model-value="reviewsActive ? 'reviews' : 'incidents'"
+          :model-value="pageTab"
           :aria-label="t('alerts.incidents.review.list.tabs')"
           @update:model-value="selectPageTab"
         >
@@ -45,29 +60,48 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             aria-controls="incident-list-panel"
           />
           <OTab
+            v-if="hasReviews"
             id="incident-reviews-tab"
             name="reviews"
             :label="t('alerts.incidents.review.list.tab')"
             aria-controls="incident-reviews-panel"
             data-test="incident-reviews-tab"
           />
+          <OTab
+            v-if="hasActionItems"
+            id="incident-action-items-tab"
+            name="action-items"
+            :label="t('alerts.incidents.actionList.tab')"
+            aria-controls="incident-action-items-panel"
+            data-test="incident-action-items-tab"
+          />
         </OTabs>
       </template>
-      <ReviewsTab v-if="reviewsActive" :key="`reviews-${orgIdForList}`" :org="orgIdForList" />
+      <ReviewsTab
+        v-if="pageTab === 'reviews'"
+        :key="`reviews-${orgIdForList}`"
+        :org="orgIdForList"
+      />
+      <ActionItemsTab
+        v-else-if="pageTab === 'action-items'"
+        :key="`action-items-${orgIdForList}`"
+        v-model:add-open="addActionItemOpen"
+        :org="orgIdForList"
+      />
       <IncidentDayOne
         v-else-if="showDayOne"
         :key="orgIdForList"
         :is-admin="isSetupAdmin"
         id="incident-list-panel"
-        :role="hasReviews ? 'tabpanel' : undefined"
-        :aria-labelledby="hasReviews ? 'incident-list-tab' : undefined"
+        :role="hasPageTabs ? 'tabpanel' : undefined"
+        :aria-labelledby="hasPageTabs ? 'incident-list-tab' : undefined"
       />
       <component
         :is="tableComponent"
         v-else
         id="incident-list-panel"
-        :role="hasReviews ? 'tabpanel' : undefined"
-        :aria-labelledby="hasReviews ? 'incident-list-tab' : undefined"
+        :role="hasPageTabs ? 'tabpanel' : undefined"
+        :aria-labelledby="hasPageTabs ? 'incident-list-tab' : undefined"
         v-bind="v2TableProps"
         ref="qTableRef"
         :data="visibleIncidents"
@@ -473,6 +507,7 @@ import { fullConfigLoad } from "@/composables/useFullConfigLoad";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/vue-query";
 import { watchDebounced } from "@vueuse/core";
 import {
+  actionItemListQuery,
   incidentListQuery,
   reviewListQuery,
   updateIncidentStatusMutation,
@@ -576,6 +611,9 @@ const URL_KEYS = [
   "ai_outcome",
 ] as const;
 const IncidentListV2 = defineAsyncComponent(() => import("./incidents/IncidentListV2.vue"));
+const ActionItemsTab = defineAsyncComponent(
+  () => import("@/components/incidents/lists/ActionItemsTab.vue"),
+);
 const ReviewsTab = defineAsyncComponent(
   () => import("@/components/incidents/lists/ReviewsTab.vue"),
 );
@@ -594,6 +632,7 @@ export default defineComponent({
     OTab,
     OTabs,
     ReviewsTab,
+    ActionItemsTab,
     OEmptyState,
     OButton,
     ORefreshButton,
@@ -629,12 +668,28 @@ export default defineComponent({
       enabled: v2.value && !!orgIdForList.value,
     }));
     const hasReviews = computed(() => v2.value && !!reviewPresence.data.value?.reviews.length);
-    const reviewsActive = computed(() => hasReviews.value && route.query.incidentTab === "reviews");
+    const actionItemPresence = useQuery(() => ({
+      ...actionItemListQuery(orgIdForList.value, { limit: 1 }),
+      enabled: v2.value && !!orgIdForList.value,
+    }));
+    const hasActionItems = computed(
+      () => v2.value && !!actionItemPresence.data.value?.items.length,
+    );
+    const hasPageTabs = computed(() => hasReviews.value || hasActionItems.value);
+    const pageTab = computed(() => {
+      if (route.query.incidentTab === "reviews" && hasReviews.value) return "reviews";
+      if (route.query.incidentTab === "action-items" && hasActionItems.value) return "action-items";
+      return "incidents";
+    });
+    const addActionItemOpen = ref(false);
+    watch([pageTab, orgIdForList], () => {
+      addActionItemOpen.value = false;
+    });
     function selectPageTab(tab: unknown) {
-      if (!hasReviews.value || (tab !== "incidents" && tab !== "reviews")) return;
+      if (tab !== "incidents" && tab !== "reviews" && tab !== "action-items") return;
       const query = { ...route.query };
-      if (tab === "reviews") query.incidentTab = "reviews";
-      else delete query.incidentTab;
+      if (tab === "incidents") delete query.incidentTab;
+      else query.incidentTab = tab;
       void router.push({ query });
     }
     const tableComponent = computed(() => (v2.value ? IncidentListV2 : OTable));
@@ -887,7 +942,7 @@ export default defineComponent({
       const params = listParams.value;
       return {
         ...incidentListQuery(orgIdForList.value, params),
-        enabled: !!orgIdForList.value && !reviewsActive.value,
+        enabled: !!orgIdForList.value && pageTab.value === "incidents",
         // Rows are frozen below, so a deep reactive result would hand out proxies of frozen rows.
         shallow: true,
         placeholderData: (
@@ -1579,7 +1634,7 @@ export default defineComponent({
       {
         id: "alertIncidentsRefresh",
         handler: () => {
-          if (!reviewsActive.value && !isInputFocused()) refreshIncidents();
+          if (pageTab.value === "incidents" && !isInputFocused()) refreshIncidents();
         },
       },
     ]);
@@ -1587,7 +1642,10 @@ export default defineComponent({
     return {
       v2,
       hasReviews,
-      reviewsActive,
+      hasActionItems,
+      hasPageTabs,
+      pageTab,
+      addActionItemOpen,
       selectPageTab,
       tableComponent,
       refreshSlot,
