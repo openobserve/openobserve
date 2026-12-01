@@ -20,7 +20,7 @@ use std::{
 
 use config::meta::secret_store::{
     SecretErrorCode, SecretValue,
-    external::{ExternalSecretBackend, FetchError, Pointer, ResolvedIdentity},
+    external::{ExternalSecretBackend, Pointer, ResolvedIdentity},
 };
 use sea_orm::ConnectionTrait;
 
@@ -115,7 +115,9 @@ async fn fetch(
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use config::meta::secret_store::external::{BackendKind, FetchBudget, VersionSelector};
+    use config::meta::secret_store::external::{
+        BackendKind, FetchBudget, FetchError, VersionSelector,
+    };
     use parking_lot::Mutex;
 
     use super::*;
