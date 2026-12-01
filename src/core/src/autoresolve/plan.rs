@@ -506,16 +506,20 @@ pub(crate) fn history_keeping_attempt(run: &RunRow) -> Option<String> {
     let mut revisions: Vec<PlanRevision> =
         serde_json::from_str(run.plan_history.as_deref()?).ok()?;
     let entry = revisions.iter_mut().find(|r| r.revision == run.revision)?;
-    let incident_binding = entry.attempt.take().and_then(|a| a.incident_binding);
+    let previous = entry.attempt.take();
     entry.attempt = Some(PlanAttempt {
         option_id: run.chosen_option_id.clone(),
         approved_by: run.approved_by.clone(),
         approved_at_us: run.approved_at_us,
+        approved_via: previous
+            .as_ref()
+            .map(|a| a.approved_via)
+            .unwrap_or_default(),
         state: run.state.clone(),
         verdict: run.outcome_verdict.clone(),
         explanation: run.outcome_explanation.clone(),
         ended_at_us: run.ended_at_us,
-        incident_binding,
+        incident_binding: previous.and_then(|a| a.incident_binding),
         replan_note: None,
         replanned_by: None,
     });
@@ -528,6 +532,12 @@ pub(crate) fn history_attempt(run: &RunRow) -> Option<PlanAttempt> {
         .into_iter()
         .find(|entry| entry.revision == run.revision)?
         .attempt
+}
+
+pub(super) fn approved_via(run: &RunRow) -> config::meta::autoresolve::ApprovedVia {
+    history_attempt(run)
+        .map(|attempt| attempt.approved_via)
+        .unwrap_or_default()
 }
 
 pub(crate) fn history_with_approval(run: &RunRow, attempt: PlanAttempt) -> anyhow::Result<String> {

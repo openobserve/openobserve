@@ -60,7 +60,7 @@ use super::{
     grading::{grade_cause, grade_plan, option_band, plan_claim},
     incident::incident_permission,
     json_or_text,
-    plan::{OPTION_IDS, parse_missing_connection},
+    plan::{OPTION_IDS, approved_via, parse_missing_connection},
     trigger_by, trigger_label,
     turn::{Listed, not_connected},
 };
@@ -398,6 +398,7 @@ pub struct AutoResolveRunDetail {
     pub chosen_option_id: Option<String>,
     pub approved_by: Option<String>,
     pub approved_at_us: Option<i64>,
+    pub approved_via: config::meta::autoresolve::ApprovedVia,
     pub approvers: Vec<Approver>,
     /// The caller may approve every connection of at least one option.
     pub can_approve: bool,
@@ -744,6 +745,7 @@ impl Loaded {
             chosen_option_id: run.chosen_option_id.clone(),
             approved_by: run.approved_by.clone(),
             approved_at_us: run.approved_at_us,
+            approved_via: approved_via(run),
             approvers,
             can_approve,
             steps,

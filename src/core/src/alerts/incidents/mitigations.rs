@@ -41,9 +41,9 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "enterprise")]
-pub(crate) use signals::unreadable_default_source;
-#[cfg(feature = "enterprise")]
 pub use signals::{DefaultRecoveryCondition, default_recovery_condition, prepare_watch};
+#[cfg(feature = "enterprise")]
+pub(crate) use signals::{run_recovery_alert_names, unreadable_default_source};
 use utoipa::ToSchema;
 
 const MINUTE: i64 = 60_000_000;

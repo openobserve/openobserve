@@ -439,9 +439,7 @@ pub(crate) async fn prepare_watch_for_run(
     approver: &str,
 ) -> Result<PreparedWatch, MitigationError> {
     let inputs = watch_inputs_for_run(db, row).await?;
-    let (alerts, mut omitted) = linked_run_alerts(db, row, approver, &inputs).await?;
-    let denied = run_source_denials(approver, &alerts).await?;
-    let selected = select_run_alerts(alerts, &denied, &mut omitted);
+    let (selected, omitted) = recovery_alerts_for_run(db, row, approver, &inputs).await?;
     let expected = selected.len();
     let settings = recovery_settings();
     let effect = settings.expect_effect_secs;
@@ -481,6 +479,27 @@ pub(crate) async fn prepare_watch_for_run(
         inputs,
         omitted,
     })
+}
+
+pub(crate) async fn run_recovery_alert_names(
+    db: &DatabaseConnection,
+    row: &incident::Model,
+    approver: &str,
+) -> Result<Vec<String>, MitigationError> {
+    let inputs = watch_inputs_for_run(db, row).await?;
+    let (selected, _) = recovery_alerts_for_run(db, row, approver, &inputs).await?;
+    let mut names = Vec::new();
+    for RunAlert {
+        id, name, alert, ..
+    } in selected
+    {
+        if let Some(plan) = alert_plan(&row.org_id, id, alert).await?
+            && watch_schema_supported(row, &plan).await?
+        {
+            names.push(name);
+        }
+    }
+    Ok(names)
 }
 
 pub(super) fn pack_run_checks(
@@ -806,6 +825,17 @@ where
         Some(rows) => PreparedWatch::Checks(rows, inputs),
         None => PreparedWatch::CannotMeasure,
     })
+}
+
+async fn recovery_alerts_for_run(
+    db: &DatabaseConnection,
+    row: &incident::Model,
+    approver: &str,
+    inputs: &WatchInputs,
+) -> Result<(Vec<RunAlert>, Vec<OmittedSignal>), MitigationError> {
+    let (alerts, mut omitted) = linked_run_alerts(db, row, approver, inputs).await?;
+    let denied = run_source_denials(approver, &alerts).await?;
+    Ok((select_run_alerts(alerts, &denied, &mut omitted), omitted))
 }
 
 async fn linked_run_alerts(

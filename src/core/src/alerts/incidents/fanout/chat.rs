@@ -21,6 +21,8 @@ use config::meta::{
         ChatRoomInput, ChatRoomOutcome, ChatRoomState, ChatSettings, channel_name, wants_room,
     },
     alerts::incident_teams::{TeamsCardAction, TeamsCardInput, TeamsCardOutcome},
+    alerts::incidents::{IncidentEvent, IncidentEventType},
+    autoresolve::PlatformVerdict,
     system_settings::CHAT_SETTING_KEYS,
 };
 use infra::table::entity::incident_activity::Model;
@@ -28,9 +30,9 @@ use infra::table::entity::incident_activity::Model;
 use infra::{
     db::{clock_micros, get_orm_client_rw},
     table::{
-        alert_incidents,
+        alert_incidents, autoresolve_runs,
         entity::{alert_incidents::Model as Incident, incident_chat_rooms::Model as Room},
-        incident_chat_rooms, incident_recovery_checks, system_settings,
+        incident_chat_rooms, incident_events, incident_recovery_checks, system_settings,
     },
 };
 use sea_orm::DatabaseConnection;
@@ -40,6 +42,8 @@ use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
 #[cfg(feature = "enterprise")]
 use super::super::facts;
 use super::DeliveryError;
+#[cfg(feature = "enterprise")]
+use crate::autoresolve::chat as autoresolve_chat;
 
 #[cfg(feature = "enterprise")]
 const ARCHIVE_LIMIT: u64 = 25;
@@ -136,6 +140,11 @@ async fn sync_slack(db: &DatabaseConnection, org: &str, last: &Model) -> anyhow:
         ChatRoomOutcome::Created | ChatRoomOutcome::Restricted
     ) {
         incident_chat_rooms::arm_archive(&txn, org, clock_micros(&txn).await?).await?;
+    }
+    if outcome == ChatRoomOutcome::Created
+        && let Some(run) = autoresolve_runs::live_for_incident_with(&txn, org, &incident.id).await?
+    {
+        autoresolve_chat::queue_refresh(&txn, &run).await?;
     }
     txn.commit().await?;
     Ok(())
@@ -329,13 +338,16 @@ async fn sync_teams(db: &DatabaseConnection, org: &str, last: &Model) -> anyhow:
         if !teams_renderable(&incident, room.as_ref()) {
             return Ok(());
         }
-        card_facts = facts::build(db, &incident).await?;
+        let mut projected = facts::build(db, &incident).await?;
+        projected.autoresolve_line = autoresolve_line(db, &incident).await?;
+        card_facts = projected;
         // Facts span multiple reads, so recheck classification before sending them.
         if alert_incidents::get_with(db, org, &incident.id)
             .await?
             .is_none_or(|current| {
                 current.security_case
                     || !teams_renderable(&current, room.as_ref())
+                    || current.fix_attempt_id != incident.fix_attempt_id
                     || (room.is_none() && current.owner_team_id != incident.owner_team_id)
             })
         {
@@ -357,6 +369,62 @@ async fn sync_teams(db: &DatabaseConnection, org: &str, last: &Model) -> anyhow:
     )
     .await?;
     save_teams_card(db, &incident, room.as_ref(), last.n, outcome).await
+}
+
+#[cfg(feature = "enterprise")]
+async fn autoresolve_line(
+    db: &DatabaseConnection,
+    incident: &Incident,
+) -> anyhow::Result<Option<String>> {
+    let Some(attempt) = incident.fix_attempt_id.as_deref() else {
+        return Ok(None);
+    };
+    let events = incident_events::get_with(db, &incident.org_id, &incident.id).await?;
+    let Some((run_id, actor)) = autoresolve_fix(&events, attempt) else {
+        return Ok(None);
+    };
+    let verdict = autoresolve_runs::get_with(db, &incident.org_id, run_id)
+        .await?
+        .filter(|run| run.attempt_id.as_deref() == Some(attempt))
+        .and_then(|run| run.platform_verdict)
+        .or_else(|| {
+            events
+                .iter()
+                .rev()
+                .find_map(|event| match &event.event_type {
+                    IncidentEventType::AutoResolveVerdict {
+                        run_id: id,
+                        attempt_id,
+                        verdict,
+                    } if id == run_id && attempt_id == attempt => Some(verdict.as_str().to_owned()),
+                    _ => None,
+                })
+        })
+        .unwrap_or_else(|| PlatformVerdict::Checking.as_str().to_owned());
+    let approver = autoresolve_chat::approver_name(&incident.org_id, actor).await;
+    Ok(Some(format!(
+        "Fix applied by AutoResolve · approved by {approver} · {}",
+        verdict.replace('_', " ")
+    )))
+}
+
+#[cfg(feature = "enterprise")]
+fn autoresolve_fix<'a>(events: &'a [IncidentEvent], attempt: &str) -> Option<(&'a str, &'a str)> {
+    events
+        .iter()
+        .rev()
+        .find_map(|event| match &event.event_type {
+            IncidentEventType::FixApplied {
+                attempt_id,
+                provenance,
+                actor,
+                ..
+            } if attempt_id == attempt => provenance
+                .as_ref()
+                .filter(|fix| fix.source == "autoresolve")
+                .map(|fix| (fix.run_id.as_str(), actor.as_str())),
+            _ => None,
+        })
 }
 
 #[cfg(feature = "enterprise")]
@@ -433,4 +501,51 @@ async fn save_teams_card(
         .await?;
     }
     Ok(())
+}
+
+#[cfg(all(test, feature = "enterprise"))]
+mod tests {
+    use config::meta::alerts::incidents::FixProvenance;
+
+    use super::*;
+
+    #[test]
+    fn teams_fix_line_uses_only_the_current_autoresolve_attempt() {
+        let fix = |attempt: &str, source: Option<&str>| IncidentEvent {
+            timestamp: 1,
+            seq: 1,
+            event_type: IncidentEventType::FixApplied {
+                transition_id: None,
+                attempt_id: attempt.to_owned(),
+                summary: "private fix summary".into(),
+                kind: "change".into(),
+                option_key: None,
+                command: None,
+                source_ref: None,
+                observed_ref: None,
+                watch_refused: None,
+                provenance: source.map(|source| FixProvenance {
+                    source: source.into(),
+                    run_id: "run".into(),
+                    revision: 1,
+                    option_id: "A".into(),
+                    executor: "system:autoresolve".into(),
+                }),
+                omitted_signals: Vec::new(),
+                actor: "approver@example.com".into(),
+            },
+        };
+        let events = [
+            fix("ours", Some("autoresolve")),
+            fix("manual", None),
+            fix("other", Some("other")),
+        ];
+        for id in ["manual", "other", "missing"] {
+            assert_eq!(autoresolve_fix(&events, id), None);
+        }
+        assert_eq!(
+            autoresolve_fix(&events, "ours"),
+            Some(("run", "approver@example.com"))
+        );
+    }
 }

@@ -138,6 +138,7 @@ pub struct Facts {
     pub recovery: Option<RecoveryFacts>,
     pub status_page: Option<StatusPageFacts>,
     pub theory: Option<TheoryFacts>,
+    pub autoresolve_line: Option<String>,
     pub link: String,
     pub restricted: bool,
 }

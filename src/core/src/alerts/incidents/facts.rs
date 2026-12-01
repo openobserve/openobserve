@@ -57,6 +57,7 @@ pub(super) async fn build(
             .next()
             .map(|post| StatusPageFacts { state: post.state }),
         theory: theory(conn, incident).await?,
+        autoresolve_line: None,
         link,
         restricted: false,
     })

@@ -219,7 +219,7 @@ async fn with_lease<T>(
         biased;
         renewal = renew_until_lost => {
             #[cfg(feature = "enterprise")]
-            if lease.consumer == Consumer::ChatSlack {
+            if matches!(lease.consumer, Consumer::ChatSlack | Consumer::AutoResolve) {
                 // A canceled request could apply after the next incident lock holder's edit.
                 let _ = send.as_mut().await;
             }
@@ -236,7 +236,12 @@ async fn deliver(
 ) -> Result<Vec<String>, DeliveryError> {
     let result = match lease.consumer {
         Consumer::Stream => stream::send(lease.org, rows).await,
-        Consumer::AutoResolve => autoresolve::send(db, lease.org, rows).await,
+        Consumer::AutoResolve => {
+            return autoresolve::send(db, lease.org, rows)
+                .await
+                .map(|()| Vec::new())
+                .map_err(autoresolve_delivery_error);
+        }
         Consumer::Grading => grading::deliver(db, lease.org, lease.incident, rows).await,
         Consumer::StatusPage => status_page::send(lease.org, rows).await,
         Consumer::ChatSlack => {
@@ -262,12 +267,47 @@ fn delivery_error(error: anyhow::Error) -> DeliveryError {
     }
 }
 
+fn autoresolve_delivery_error(error: anyhow::Error) -> DeliveryError {
+    #[cfg(feature = "enterprise")]
+    let retry_after_us =
+        match error.downcast_ref::<o2_enterprise::enterprise::slack::client::SlackCallError>() {
+            Some(o2_enterprise::enterprise::slack::client::SlackCallError::RateLimited {
+                retry_after_secs,
+            }) => Some(
+                i64::try_from(*retry_after_secs)
+                    .unwrap_or(i64::MAX)
+                    .saturating_mul(1_000_000),
+            ),
+            _ => None,
+        };
+    #[cfg(not(feature = "enterprise"))]
+    let retry_after_us = None;
+    DeliveryError {
+        message: error.to_string(),
+        retry_after_us,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use config::meta::alerts::incidents::INCIDENT_EVENTS_STREAM;
 
     use super::*;
     use crate::ingestion::feature_writer::{SYSTEM_CREATOR, tests::meta_store};
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn autoresolve_keeps_slacks_rate_limit_delay_on_the_cursor_error() {
+        use o2_enterprise::enterprise::slack::client::SlackCallError;
+
+        let error = anyhow::Error::from(SlackCallError::RateLimited {
+            retry_after_secs: 7,
+        })
+        .context("editing Slack");
+        let delivery = autoresolve_delivery_error(error);
+        assert_eq!(delivery.retry_after_us, Some(7_000_000));
+        assert_eq!(delivery.message, "editing Slack");
+    }
 
     #[tokio::test]
     async fn sweep_provisions_the_token_once_and_leaves_it_disabled() {

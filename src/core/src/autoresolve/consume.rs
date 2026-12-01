@@ -83,6 +83,8 @@ enum Decision {
 
 enum ResultFollowup {
     None,
+    #[cfg(feature = "enterprise")]
+    RefreshCard,
     Transition(RunState),
     RecordAttempt,
 }
@@ -281,6 +283,8 @@ pub(crate) async fn record_result_with(
                 seams.turns.cancel(&run).await;
             }
         }
+        #[cfg(feature = "enterprise")]
+        ResultFollowup::RefreshCard => super::chat::nudge_refresh(org, run_id).await,
         ResultFollowup::None => {}
     }
     write_evidence(seams, org, run_id, step_id).await;
@@ -448,6 +452,11 @@ async fn finish_late_result(
         now,
     )
     .await?;
+    #[cfg(feature = "enterprise")]
+    if to.is_none() {
+        super::chat::queue_refresh(txn, run).await?;
+        return Ok(ResultFollowup::RefreshCard);
+    }
     Ok(to.map_or(ResultFollowup::None, ResultFollowup::Transition))
 }
 
@@ -1345,8 +1354,8 @@ mod tests {
     use crate::autoresolve::{
         ConnectionSource,
         approve::{
-            ApproveError, ApproveInput, ApproverFacts, Holders, ReplanInput, approve_with,
-            replan_from_activity, replan_with,
+            ApproveError, ApproveInput, ApproverFacts, DecisionSource, Holders, ReplanInput,
+            approve_with, replan_from_activity, replan_with,
         },
         test_support::{ORG, RecordingTurns, incident, memory_db, new_run},
     };
@@ -1611,7 +1620,7 @@ mod tests {
                 APPROVER,
                 ApproveInput {
                     option_id: "A",
-                    fingerprint: run.plan_fingerprint.as_deref().unwrap(),
+                    decision: DecisionSource::Web(run.plan_fingerprint.as_deref()),
                     confirm_supersede_attempt_id: confirm,
                     take_ownership,
                 },
@@ -2083,6 +2092,59 @@ mod tests {
             .collect();
         assert_eq!(applying.len(), 1);
         assert!(h.incident().await.fix_attempt_id.is_none());
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn incident_slack_approval_wins_over_page_and_redraws_the_approvals_card() {
+        use config::meta::autoresolve::ApprovedVia;
+        use o2_enterprise::enterprise::slack::autoresolve::SlackRef;
+
+        let h = Harness::linked().await;
+        h.facts
+            .acknowledge(&h.incident().await, APPROVER)
+            .await
+            .unwrap();
+        let pending = h.run().await;
+        let mut active: infra::table::entity::autoresolve_runs::ActiveModel =
+            pending.clone().into();
+        active.approval_channel = Set("slack".into());
+        active.slack_ref = Set(Some(
+            serde_json::to_string(&SlackRef {
+                installation_id: "installation".into(),
+                channel: "approvals-channel".into(),
+                ts: "12.00".into(),
+                ..Default::default()
+            })
+            .unwrap(),
+        ));
+        active.update(&h.db).await.unwrap();
+        let input = |revision| ApproveInput {
+            option_id: "A",
+            decision: DecisionSource::SlackIncident(revision),
+            confirm_supersede_attempt_id: None,
+            take_ownership: false,
+        };
+        let rev = i64::from(pending.revision);
+        assert!(matches!(
+            approve_with(&h.seams(), ORG, RUN, APPROVER, input(rev - 1)).await,
+            Err(ApproveError::PlanChanged)
+        ));
+        approve_with(&h.seams(), ORG, RUN, APPROVER, input(rev))
+            .await
+            .unwrap();
+        assert!(matches!(
+            h.approve(None, false).await,
+            Err(ApproveError::NotWaiting)
+        ));
+        assert_eq!(h.turns.executed.lock().unwrap().len(), 1);
+        let run = h.run().await;
+        assert_eq!(run.approved_by.as_deref(), Some(APPROVER));
+        assert_eq!(
+            history_attempt(&run).unwrap().approved_via,
+            ApprovedVia::SlackIncident
+        );
+        crate::autoresolve::chat::tests::assert_approvals_redraw(&h.db, run, APPROVER).await;
     }
 
     #[tokio::test]
@@ -3312,7 +3374,7 @@ mod tests {
             APPROVER,
             ApproveInput {
                 option_id: "A",
-                fingerprint: &fingerprint,
+                decision: DecisionSource::Web(Some(&fingerprint)),
                 confirm_supersede_attempt_id: None,
                 take_ownership: false,
             },
