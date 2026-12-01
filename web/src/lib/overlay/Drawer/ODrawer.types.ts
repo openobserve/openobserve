@@ -44,10 +44,10 @@ export interface DrawerProps {
   size?: DrawerSize;
 
   /**
-   * Explicit panel width as a percentage of the viewport width (1–100).
+   * Explicit panel width in rem or as a percentage of the viewport width (1–100).
    * When provided, overrides the `size` preset entirely.
    */
-  width?: number;
+  width?: number | string;
 
   /**
    * Full-bleed body (SPACING_AUDIT.md §7/§8). By default the drawer body owns a

@@ -361,7 +361,9 @@ const contentStyle = computed(() => {
     zIndex: contentZIndex.value,
     ...anchorStyle.value,
   };
-  if (props.width != null) {
+  if (typeof props.width === "string") {
+    style.width = `min(${props.width}, ${isContained.value ? "100%" : "100vw"})`;
+  } else if (props.width != null) {
     const w = isMobile.value ? Math.min(100, Math.max(88, props.width)) : props.width;
     style.width = isContained.value ? `${w}%` : `${w}vw`;
   }

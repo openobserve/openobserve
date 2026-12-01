@@ -1,6 +1,6 @@
 // Copyright 2026 OpenObserve Inc.
 
-import { mutationOptions, queryOptions } from "@tanstack/vue-query";
+import { infiniteQueryOptions, mutationOptions, queryOptions } from "@tanstack/vue-query";
 import { z } from "zod";
 import { NORMAL_STALE_TIME } from "@/composables/query/cachePolicy";
 import type {
@@ -16,11 +16,25 @@ import type {
   StatusPageImpactBySeverity,
   TypesResponse,
 } from "@/ts/interfaces/incidentFields";
+import type {
+  Workflow,
+  WorkflowInput,
+  WorkflowList,
+  WorkflowPreview,
+  WorkflowRunPage,
+} from "@/ts/interfaces/incidentWorkflows";
+import { apiErrorStatus } from "@/utils/oncall";
 import http from "./http";
 import { incidentKeys } from "./incidents.querykeys";
 
 const base = (org: string) => `/api/v2/${org}/alerts/incidents`;
 const handled = { silentForbidden: true };
+const workflowsBase = (org: string) => `${base(org)}/workflows`;
+
+export function isWorkflowUnavailable(error: unknown) {
+  const status = apiErrorStatus(error);
+  return status === 403 || status === 409;
+}
 
 export const getSettings = (org: string, signal?: AbortSignal) =>
   http().get<IncidentSettingsResponse>(`${base(org)}/settings`, { ...handled, signal });
@@ -147,6 +161,87 @@ export const archiveIncidentTypeMutation = (org: string) =>
     mutationFn: (id: string) => archiveType(org, id),
     onSuccess: (_, _id, _result, { client }) => client.invalidateQueries(incidentTypesQuery(org)),
     meta: { silentError: true },
+  });
+
+export const incidentWorkflowsQuery = (org: string) =>
+  queryOptions({
+    queryKey: incidentKeys.workflows(org),
+    queryFn: async ({ signal }) =>
+      (await http().get<WorkflowList>(workflowsBase(org), { ...handled, signal })).data,
+    retry: (attempt, error) => !isWorkflowUnavailable(error) && attempt < 2,
+    staleTime: NORMAL_STALE_TIME,
+  });
+
+export const incidentWorkflowPreviewQuery = (org: string, workflow: WorkflowInput | null) =>
+  queryOptions({
+    queryKey: incidentKeys.workflowPreview(org, workflow),
+    enabled: workflow !== null,
+    queryFn: async ({ signal }) =>
+      (
+        await http().post<WorkflowPreview>(
+          `${workflowsBase(org)}/preview`,
+          { workflow },
+          { ...handled, signal },
+        )
+      ).data,
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+  });
+
+export const incidentWorkflowRunsQuery = (org: string, id: string) =>
+  infiniteQueryOptions({
+    queryKey: incidentKeys.workflowRuns(org, id),
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) =>
+      (
+        await http().get<WorkflowRunPage>(`${workflowsBase(org)}/${id}/runs`, {
+          ...handled,
+          params: { cursor: pageParam },
+          signal,
+        })
+      ).data,
+    getNextPageParam: (page) => page.next_cursor,
+    retry: (attempt, error) => !isWorkflowUnavailable(error) && attempt < 2,
+    staleTime: NORMAL_STALE_TIME,
+  });
+
+export const saveIncidentWorkflowMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: ({ id, workflow }: { id?: string; workflow: WorkflowInput }) =>
+      id
+        ? http().put<Workflow>(`${workflowsBase(org)}/${id}`, workflow, handled)
+        : http().post<Workflow>(workflowsBase(org), workflow, handled),
+    meta: {
+      invalidates: [incidentKeys.workflows(org)],
+      awaitInvalidation: true,
+      silentError: true,
+    },
+  });
+
+export const toggleIncidentWorkflowMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
+      http().post<Workflow>(
+        `${workflowsBase(org)}/${id}/${enabled ? "enable" : "disable"}`,
+        undefined,
+        handled,
+      ),
+    meta: {
+      invalidates: [incidentKeys.workflows(org)],
+      awaitInvalidation: true,
+      silentError: true,
+    },
+  });
+
+export const deleteIncidentWorkflowMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: (id: string) => http().delete<void>(`${workflowsBase(org)}/${id}`, handled),
+    meta: {
+      invalidates: [incidentKeys.workflows(org)],
+      awaitInvalidation: true,
+      silentError: true,
+    },
   });
 
 const defaults: StatusPageImpactBySeverity = {

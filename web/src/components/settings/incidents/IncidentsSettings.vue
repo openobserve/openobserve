@@ -44,7 +44,7 @@
         :aria-labelledby="`incident-settings-${tab}-tab`"
         tabindex="0"
       >
-        <p v-if="!admin" class="text-text-secondary mb-3 text-sm">
+        <p v-if="!admin && tab !== 'workflows'" class="text-text-secondary mb-3 text-sm">
           {{ t("settings.incidents.readOnly") }}
         </p>
         <ChangeEventsTab v-if="tab === 'changes'" :key="org" :org="org" :read-only="!admin" />
@@ -57,6 +57,7 @@
         />
         <OwnershipTab v-else-if="tab === 'ownership'" :key="org" :org="org" :read-only="!admin" />
         <FieldsTypesTab v-else-if="tab === 'fields'" :key="org" :org="org" :read-only="!admin" />
+        <WorkflowsTab v-else-if="tab === 'workflows'" :key="org" :org="org" :read-only="!admin" />
         <ChatStatusTab v-else :key="org" :org="org" :read-only="!admin" :action-id="actionId" />
       </section>
     </OContent>
@@ -83,6 +84,7 @@ import ChatStatusTab from "./ChatStatusTab.vue";
 import FieldsTypesTab from "./FieldsTypesTab.vue";
 import OwnershipTab from "./OwnershipTab.vue";
 import ReviewPolicyTab from "./ReviewPolicyTab.vue";
+import WorkflowsTab from "./WorkflowsTab.vue";
 
 const { t } = useI18nTyped();
 const store = useStore();
@@ -90,7 +92,7 @@ const route = useRoute();
 const router = useRouter();
 const org = useOrgId();
 const actionId = useId();
-const tabs = ["changes", "policy", "ownership", "fields", "chat"] as const;
+const tabs = ["changes", "policy", "ownership", "fields", "workflows", "chat"] as const;
 const tab = computed(() => tabs.find((value) => value === route.params.tab) ?? "changes");
 const available = computed(
   () =>
