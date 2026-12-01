@@ -381,9 +381,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               <template #cards>
                 <slot name="cards">
+                  <!-- Empty, it would still take a flex gap and push the follow-ups down -->
                   <div
                     v-if="decisions"
-                    class="flex min-w-0 flex-col gap-2"
+                    class="flex min-w-0 flex-col gap-2 empty:hidden"
                     data-test="assistant-decisions"
                   >
                     <AssistantActionTimeline
