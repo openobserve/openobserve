@@ -212,6 +212,7 @@ describe("AssistantThreadHeader", () => {
     expect(String(store.state.sessions[sid].title)).toBe("Payments p95");
     expect(store.state.sessions[sid].titleSource).toBe("renamed");
     expect([...db.rows.values()][0]?.title).toBe("Payments p95");
+    await new Promise((resolve) => requestAnimationFrame(resolve));
     (wrapper.vm as unknown as { startRename(): void }).startRename();
     await flushPromises();
     const again = wrapper.get(editInput);
@@ -538,12 +539,12 @@ describe("AssistantThreadHeader", () => {
       expect(wrapper.find('[data-test="assistant-thread-more"]').exists()).toBe(true);
     });
 
-    it("shows the title as plain text that describes itself as Rename chat, with no pencil or hint", async () => {
+    it("shows the title as plain text, with no pencil or hint", async () => {
       const { wrapper } = await setup(toolbar);
       const trigger = wrapper.get('[data-test="assistant-thread-heading-edit-trigger"]');
       expect(trigger.text()).toBe("Checkout 5xx spike");
       expect(trigger.find("svg, [data-test='o-icon']").exists()).toBe(false);
-      expect(wrapper.get(`#${trigger.attributes("aria-describedby")}`).text()).toBe("Rename chat");
+      expect(trigger.attributes("aria-describedby")).toBeUndefined();
     });
 
     it("cancels a rename on Escape and saves one on blur", async () => {
@@ -585,10 +586,10 @@ describe("AssistantThreadHeader", () => {
       expect(label.text()).toBe("Checkout 5xx spike");
     });
 
-    it("names the title button by the title it shows and labels only the edit field", async () => {
+    it("labels the title button and the edit field Chat title", async () => {
       const { wrapper } = await setup(toolbar);
       const edit = '[data-test="assistant-thread-heading-edit';
-      expect(wrapper.get(`${edit}-trigger"]`).attributes("aria-label")).toBeUndefined();
+      expect(wrapper.get(`${edit}-trigger"]`).attributes("aria-label")).toBe("Chat title");
       await wrapper.get(`${edit}-trigger"]`).trigger("click");
       await flushPromises();
       expect(wrapper.get(`${edit}-input"]`).attributes("aria-label")).toBe("Chat title");

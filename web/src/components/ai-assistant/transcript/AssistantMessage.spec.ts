@@ -701,7 +701,7 @@ describe("AssistantMessage", () => {
       }
     });
 
-    it("runs no trail: the steps are rows of the queries line, after the text", () => {
+    it("runs no trail: the steps are rows of the queries line, opened above the text", () => {
       const wrapper = mountLive([
         { type: "text", text: "before" },
         ...steps,
@@ -711,7 +711,7 @@ describe("AssistantMessage", () => {
       const group = wrapper.get('[data-test="assistant-queries-group"]').element;
       const texts = wrapper.findAll('[data-test="assistant-block-text"]');
       expect(
-        texts.at(-1)!.element.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING,
+        group.compareDocumentPosition(texts[0].element) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
     });
 
@@ -890,7 +890,9 @@ describe("AssistantMessage", () => {
       const line = done.get('[data-test="assistant-answer-line"]');
       expect(line.find('[data-test="actions"]').exists()).toBe(true);
       const trigger = done.get('[data-test="assistant-queries-line"]').element;
-      expect(trigger.parentElement?.contains(line.element)).toBe(true);
+      expect(
+        trigger.compareDocumentPosition(line.element) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
       expect(done.find('[data-test="assistant-feedback"]').exists()).toBe(false);
       const live = mount(AssistantMessage, {
         props: { message: answer(blocks, { sentAt: 0 }), turnId: "t1", live: true },

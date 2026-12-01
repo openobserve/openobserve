@@ -31,7 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <AssistantSpark v-if="sparkGlyph" :size="16" />
         <span v-else class="relative inline-flex">
           <OIcon :name="glyph" size="sm" :class="locked ? 'text-text-secondary' : undefined" />
-          <span class="absolute -end-1 -bottom-1 flex" data-test="ai-entry-menu-spark">
+          <span class="absolute -end-1 -bottom-1 flex" data-test="assistant-menu-spark">
             <AssistantSpark :size="8" :muted="locked" />
           </span>
         </span>

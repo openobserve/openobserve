@@ -97,7 +97,7 @@ describe("AssistantQueriesGroup", () => {
     const line = wrapper.get('[data-test="assistant-queries-line"]');
     expect(line.text()).toBe("2 queries");
     expect(line.attributes("aria-expanded")).toBe("false");
-    expect(line.classes()).toContain("[&&:focus-visible]:outline-offset-0!");
+    expect(line.classes()).toContain("bg-surface-accent-hover!");
     expect(wrapper.find('[data-test="assistant-queries-rows"]').exists()).toBe(false);
     await line.trigger("click");
     expect(wrapper.get('[data-test="assistant-queries-range"]').text()).toMatch(
