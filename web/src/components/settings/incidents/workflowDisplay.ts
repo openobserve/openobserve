@@ -22,6 +22,7 @@ export const conditionKinds = [
   "service",
   "field",
   "opened_by",
+  "verdict",
 ] as const;
 export const actionKinds = [
   "notify",
@@ -82,6 +83,8 @@ export function workflowConditionSummary(
     values = values.map((value) => options.find(({ id }) => id === value)?.name ?? value);
   } else if (condition.kind === "opened_by") {
     values = condition.values.map((value) => t(`settings.incidents.workflows.openedBy.${value}`));
+  } else if (condition.kind === "verdict") {
+    values = condition.values.map((value) => t(`settings.incidents.workflows.verdicts.${value}`));
   }
   return `${label} ${values.join(", ")}`;
 }

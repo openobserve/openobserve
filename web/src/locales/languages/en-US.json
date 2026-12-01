@@ -18320,7 +18320,8 @@
           "phase_changed": "Phase changed",
           "recovery_relapsed": "Recovery relapsed",
           "field_changed": "Field changed",
-          "review_published": "Review published"
+          "review_published": "Review published",
+          "autoresolve_verdict": "AutoResolve verdict"
         },
         "triggerHelp": {
           "incident_opened": "Declared or opened by an alert",
@@ -18328,7 +18329,8 @@
           "phase_changed": "Recovery is verified or the incident is resolved",
           "recovery_relapsed": "The incident relapses during recovery",
           "field_changed": "The selected incident field changes",
-          "review_published": "The incident review is published"
+          "review_published": "The incident review is published",
+          "autoresolve_verdict": "AutoResolve reaches a verdict on a fix. Workflows never resolve the incident."
         },
         "conditionKinds": {
           "severity": "Severity",
@@ -18336,7 +18338,22 @@
           "owner_team": "Owner team",
           "service": "Service",
           "field": "Field",
-          "opened_by": "Opened by"
+          "opened_by": "Opened by",
+          "verdict": "Verdict"
+        },
+        "verdicts": {
+          "checking": "Checking",
+          "verified": "Verified",
+          "held": "Held",
+          "not_recovering": "Not recovering",
+          "worse": "Worse",
+          "relapsed": "Relapsed",
+          "expired": "Expired",
+          "unverified": "Unverified",
+          "no_signal": "No signal",
+          "superseded": "Superseded",
+          "cancelled": "Cancelled",
+          "retracted": "Retracted"
         },
         "openedBy": {
           "person": "Person",
@@ -18371,6 +18388,7 @@
           "nameRequired": "Enter a workflow name.",
           "nameLength": "Workflow names must be 128 characters or fewer.",
           "values": "Add at least one value.",
+          "verdictTrigger": "Only the AutoResolve verdict trigger accepts a verdict condition.",
           "actionsRequired": "Add at least one action.",
           "actionsLimit": "A workflow can have up to {limit} actions.",
           "templateLength": "Notification templates must be 4000 characters or fewer.",

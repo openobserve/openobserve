@@ -9,15 +9,33 @@ export const workflowTriggers = [
   "recovery_relapsed",
   "field_changed",
   "review_published",
+  "autoresolve_verdict",
+] as const;
+
+export const workflowVerdicts = [
+  "checking",
+  "verified",
+  "held",
+  "not_recovering",
+  "worse",
+  "relapsed",
+  "expired",
+  "unverified",
+  "no_signal",
+  "superseded",
+  "cancelled",
+  "retracted",
 ] as const;
 
 export type WorkflowTrigger = (typeof workflowTriggers)[number];
 export type WorkflowOpenedBy = "person" | "alert";
+export type WorkflowVerdict = (typeof workflowVerdicts)[number];
 
 export type WorkflowCondition =
   | { kind: "severity" | "type" | "owner_team" | "service"; values: string[] }
   | { kind: "field"; key: string; values: string[] }
-  | { kind: "opened_by"; values: WorkflowOpenedBy[] };
+  | { kind: "opened_by"; values: WorkflowOpenedBy[] }
+  | { kind: "verdict"; values: WorkflowVerdict[] };
 
 export type WorkflowAction =
   | { kind: "notify"; destination: string; template: string }

@@ -61,7 +61,7 @@ import { computed } from "vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import type { SelectModelValue, SelectOption } from "@/lib/forms/Select/OSelect.types";
-import type { WorkflowCondition } from "@/ts/interfaces/incidentWorkflows";
+import { workflowVerdicts, type WorkflowCondition } from "@/ts/interfaces/incidentWorkflows";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { workflowOpenedBy, workflowSeverities, type WorkflowCatalogs } from "./workflowDisplay";
 
@@ -98,6 +98,11 @@ const options = computed<SelectOption[]>(() => {
         value,
         label: t(`settings.incidents.workflows.openedBy.${value}`),
       }));
+    case "verdict":
+      return workflowVerdicts.map((value) => ({
+        value,
+        label: t(`settings.incidents.workflows.verdicts.${value}`),
+      }));
     case "field":
       if (field.value?.kind === "single_select") {
         return field.value.options
@@ -127,6 +132,11 @@ function setValues(value: SelectModelValue) {
     condition.value = {
       kind: "opened_by",
       values: values.filter((item) => item === "person" || item === "alert"),
+    };
+  } else if (condition.value.kind === "verdict") {
+    condition.value = {
+      kind: "verdict",
+      values: workflowVerdicts.filter((verdict) => values.includes(verdict)),
     };
   } else {
     condition.value = { ...condition.value, values };

@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { FieldDef } from "@/ts/interfaces/incidentFields";
 import {
   workflowTriggers,
+  workflowVerdicts,
   type WorkflowAction,
   type WorkflowCondition,
   type WorkflowInput,
@@ -67,6 +68,12 @@ export function incidentWorkflowSchema(t: TranslateFn, limit: number, fields: ()
         .array(z.enum(workflowOpenedBy))
         .min(1, t("settings.incidents.workflows.validation.values")),
     }),
+    z.object({
+      kind: z.literal("verdict"),
+      values: z
+        .array(z.enum(workflowVerdicts))
+        .min(1, t("settings.incidents.workflows.validation.values")),
+    }),
   ]);
   const action = z
     .discriminatedUnion("kind", [
@@ -115,6 +122,14 @@ export function incidentWorkflowSchema(t: TranslateFn, limit: number, fields: ()
         .max(limit, t("settings.incidents.workflows.validation.actionsLimit", { limit })),
     })
     .superRefine((value, context) => {
+      value.conditions.forEach((condition, index) => {
+        if (condition.kind !== "verdict" || value.trigger === "autoresolve_verdict") return;
+        context.addIssue({
+          code: "custom",
+          path: ["conditions", index],
+          message: t("settings.incidents.workflows.validation.verdictTrigger"),
+        });
+      });
       if (value.trigger !== "field_changed" || value.trigger_field_key?.trim()) return;
       context.addIssue({
         code: "custom",
@@ -141,7 +156,7 @@ export function workflowPayload(value: IncidentWorkflowForm): WorkflowInput {
 const isPlaceholder = (value: string) => /^<[^<>]+>$/.test(value);
 
 function templateCondition(condition: WorkflowCondition): WorkflowCondition {
-  if (condition.kind === "opened_by") return condition;
+  if (condition.kind === "opened_by" || condition.kind === "verdict") return condition;
   return { ...condition, values: condition.values.filter((value) => !isPlaceholder(value)) };
 }
 

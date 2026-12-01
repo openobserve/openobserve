@@ -91,7 +91,11 @@
               {{ t("settings.incidents.workflows.addCondition") }}
             </OButton>
           </template>
-          <ODropdownItem v-for="kind in conditionKinds" :key="kind" @select="addCondition(kind)">
+          <ODropdownItem
+            v-for="kind in availableConditionKinds"
+            :key="kind"
+            @select="addCondition(kind)"
+          >
             {{ t(`settings.incidents.workflows.conditionKinds.${kind}`) }}
           </ODropdownItem>
         </ODropdown>
@@ -177,7 +181,7 @@
 <script setup lang="ts">
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import { watchDebounced } from "@vueuse/core";
-import { computed, ref, shallowRef, useId } from "vue";
+import { computed, ref, shallowRef, useId, watch } from "vue";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -257,6 +261,11 @@ const triggerOptions = computed(() =>
     label: t(`settings.incidents.workflows.triggers.${value}`),
   })),
 );
+const availableConditionKinds = computed(() =>
+  conditionKinds.filter(
+    (kind) => kind !== "verdict" || values.value.trigger === "autoresolve_verdict",
+  ),
+);
 const fieldOptions = computed(() =>
   props.catalog.fields
     .filter(({ archived_at }) => archived_at == null)
@@ -285,6 +294,19 @@ const initialActions: Record<WorkflowAction["kind"], WorkflowAction> = {
   publish_status_page: { kind: "publish_status_page" },
   add_responder: { kind: "add_responder", user_email: "" },
 };
+
+watch(
+  () => values.value.trigger,
+  (trigger) => {
+    const conditions = values.value.conditions;
+    if (trigger !== "autoresolve_verdict") {
+      const kept = conditions.filter(({ kind }) => kind !== "verdict");
+      if (kept.length !== conditions.length) form.setFieldValue("conditions", kept);
+    } else if (!conditions.some(({ kind }) => kind === "verdict")) {
+      form.setFieldValue("conditions", [{ kind: "verdict", values: [] }, ...conditions]);
+    }
+  },
+);
 
 function rowError(section: "actions" | "conditions", index: number) {
   return issues.value.find(({ path }) => path[0] === section && path[1] === index)?.message;
