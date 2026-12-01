@@ -13,8 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use ::search::{
-    datafusion::physical_plan::streaming_aggs_exec::{
+use ::search::datafusion::{
+    physical_optimizer::stream_aggregate::streaming_cache_point,
+    physical_plan::streaming_aggs_exec::{
         files::{create_aggregation_cache_file_path, get_aggregation_cache_key_from_request},
         partition::{
             discovery::{CacheDiscoveryResult, discover_cache_for_query},
@@ -22,7 +23,6 @@ use ::search::{
         },
         registry,
     },
-    sql::visitor::streaming_aggregate,
 };
 use config::{
     TIMESTAMP_COL_NAME, ider,
@@ -33,7 +33,6 @@ use config::{
         },
         sql::resolve_stream_names,
     },
-    utils::sql::is_simple_aggregate_query,
 };
 use datafusion::common::TableReference;
 use infra::errors::Error;
@@ -46,20 +45,27 @@ use crate::{
     sql::Sql,
 };
 
-/// Determine whether a streaming aggregate query should be used for the given SQL query.
-pub fn is_streaming_aggregate(
-    sql: &str,
-    ts_column: Option<&str>,
-    is_ranked_histogram: bool,
-) -> bool {
-    let feature_query_streaming_aggs = config::get_config().search.feature_query_streaming_aggs;
-    let mut is_cachable_aggs = is_simple_aggregate_query(sql).unwrap_or(false);
-
-    if let Ok(matches_pattern) = streaming_aggregate::matches_streaming_aggregate_pattern(sql) {
-        is_cachable_aggs = matches_pattern || is_cachable_aggs;
+/// GROUP BY fields of the query's cache point when the streaming aggregation cache may serve it.
+/// `time_order_allows` holds the admission terms read from the SQL's time ordering.
+pub async fn streaming_aggregate_fields(
+    sql: &Sql,
+    is_complex: bool,
+    time_order_allows: bool,
+) -> Option<Vec<String>> {
+    // A query without an aggregate, GROUP BY or DISTINCT is not complex, so it is never planned.
+    if !config::get_config().search.feature_query_streaming_aggs
+        || !time_order_allows
+        || !is_complex
+    {
+        return None;
     }
-
-    (ts_column.is_none() || is_ranked_histogram) && is_cachable_aggs && feature_query_streaming_aggs
+    match streaming_cache_point(sql).await {
+        Ok(point) => point.map(|point| point.group_by_fields),
+        Err(e) => {
+            log::warn!("streaming aggregation admission could not plan the query: {e}");
+            None
+        }
+    }
 }
 
 /// Whether the leading ORDER BY is not the time column, so time slices cannot be concatenated.
@@ -151,8 +157,7 @@ pub async fn prepare_streaming_aggregate(
             }
         };
 
-        // check cardinality for group by fields
-        let group_by_fields = cardinality_fields(&ctx.sql).await?;
+        let group_by_fields = cardinality_fields(ctx);
         let cardinality_map = crate::cardinality::check_cardinality(
             org_id,
             stream_type,
@@ -291,13 +296,13 @@ pub async fn prepare_streaming_aggregate(
 }
 
 /// GROUP BY fields whose distinct counts size the aggregation cache chunks.
-pub(crate) async fn cardinality_fields(sql: &Sql) -> Result<Vec<String>, Error> {
-    let mut fields = crate::sql::visitor::group_by::get_group_by_fields(sql).await?;
+pub(crate) fn cardinality_fields(ctx: &PartitionSqlContext) -> Vec<String> {
+    let mut fields = ctx.streaming_group_by_fields.clone();
     // A chunk holds a bounded number of histogram buckets, not one per distinct _timestamp.
-    if sql.histogram_interval.is_some() {
+    if ctx.sql.histogram_interval.is_some() {
         fields.retain(|field| field != TIMESTAMP_COL_NAME);
     }
-    Ok(fields)
+    fields
 }
 
 #[cfg(test)]

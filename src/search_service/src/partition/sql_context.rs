@@ -29,7 +29,7 @@ use proto::cluster_rpc;
 use crate::{
     cache::{cacher::get_ts_col_order_by, result_utils::is_ts_order_field},
     partition::aggregate::{
-        is_ranked_by_non_ts_column, is_ranked_histogram, is_streaming_aggregate,
+        is_ranked_by_non_ts_column, is_ranked_histogram, streaming_aggregate_fields,
     },
     sql::Sql,
 };
@@ -43,6 +43,8 @@ pub struct PartitionSqlContext {
     pub is_complex_query: bool,
     pub ts_column: Option<String>,
     pub is_streaming_aggregate: bool,
+    /// GROUP BY columns of the cached Partial aggregate; empty unless `is_streaming_aggregate`.
+    pub streaming_group_by_fields: Vec<String>,
     pub is_ranked_by_non_ts: bool,
     pub use_single_partition: bool,
     pub is_histogram_eligible: bool,
@@ -69,11 +71,16 @@ impl PartitionSqlContext {
         let is_complex = is_complex_query(&req.sql).unwrap_or(false);
         let ts_column = get_ts_col_order_by(&sql, TIMESTAMP_COL_NAME, is_complex).map(|(v, _)| v);
         let is_ranked_by_non_ts = is_ranked_by_non_ts_column(&sql, ts_column.as_deref());
-        let is_streaming_agg = is_streaming_aggregate(
-            &req.sql,
-            ts_column.as_deref(),
-            is_ranked_histogram(&sql, ts_column.as_deref()),
-        );
+        let time_splittable = is_time_splittable(&req.sql).unwrap_or(false);
+        let streaming_group_by_fields = streaming_aggregate_fields(
+            &sql,
+            is_complex,
+            ts_column.is_none()
+                || is_ranked_histogram(&sql, ts_column.as_deref())
+                || !time_splittable,
+        )
+        .await;
+        let is_streaming_agg = streaming_group_by_fields.is_some();
         let apply_over_hits = req.query_fn.as_ref().is_some_and(|v| {
             !v.is_empty()
                 && RESULT_ARRAY.is_match(&base64::decode_url(v).unwrap_or_else(|_| v.to_string()))
@@ -82,7 +89,7 @@ impl PartitionSqlContext {
         // Non-UTC aggregates cannot share the persistent state that merges partition results.
         // Time slices are concatenated, so a non-time ranking needs one slice or the agg cache.
         let use_single_partition = is_explain
-            || !is_time_splittable(&req.sql).unwrap_or(false)
+            || (!time_splittable && !(req.streaming_output && is_streaming_agg))
             || (is_streaming_agg && sql.histogram_offset != Some(0))
             || ((ts_column.is_none() || apply_over_hits || is_ranked_by_non_ts)
                 && !(req.streaming_output && is_streaming_agg));
@@ -110,6 +117,7 @@ impl PartitionSqlContext {
             is_complex_query: is_complex,
             ts_column,
             is_streaming_aggregate: is_streaming_agg,
+            streaming_group_by_fields: streaming_group_by_fields.unwrap_or_default(),
             is_ranked_by_non_ts,
             use_single_partition,
             is_histogram_eligible,
@@ -205,15 +213,64 @@ mod tests {
     async fn test_cross_slice_query_uses_single_partition() {
         for sql in [
             r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" WHERE service IN (SELECT service FROM "default" WHERE duration > 10) GROUP BY ts ORDER BY ts"#,
-            r#"SELECT histogram(_timestamp, '1 day') AS ts, sum(count(*)) OVER (ORDER BY histogram(_timestamp, '1 day')) AS cum FROM "default" GROUP BY ts ORDER BY ts"#,
-            r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) * 100 / sum(count(*)) OVER () AS pct FROM "default" GROUP BY ts ORDER BY ts"#,
             r#"SELECT histogram(a._timestamp, '1 day') AS ts, count(*) AS c FROM "default" a JOIN "default" b ON a.service = b.service GROUP BY ts ORDER BY ts"#,
             r#"SELECT * FROM "default" ORDER BY _timestamp DESC LIMIT 10 OFFSET 5"#,
         ] {
             for streaming_output in [true, false] {
                 let ctx = ctx_with_output(sql, None, streaming_output).await;
+                assert!(!ctx.is_streaming_aggregate, "{sql}");
                 assert!(ctx.use_single_partition, "{sql}");
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_cross_slice_query_above_cache_point_splits_with_streaming_aggs() {
+        for sql in [
+            r#"SELECT histogram(_timestamp, '1 day') AS ts, sum(count(*)) OVER (ORDER BY histogram(_timestamp, '1 day')) AS cum FROM "default" GROUP BY ts ORDER BY ts"#,
+            r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) * 100 / sum(count(*)) OVER () AS pct FROM "default" GROUP BY ts ORDER BY ts"#,
+            r#"WITH selected AS (SELECT histogram(_timestamp, '1 day') AS day, service, count(service) AS c FROM "default" WHERE duration > 1 GROUP BY day, service HAVING c > 40) SELECT day, count(service) FROM selected GROUP BY day ORDER BY day DESC"#,
+            r#"SELECT max(c) FROM (SELECT service, count(*) AS c FROM "default" GROUP BY service)"#,
+        ] {
+            let ctx = ctx_with_output(sql, None, true).await;
+            assert!(ctx.is_streaming_aggregate, "{sql}");
+            assert!(!ctx.use_single_partition, "{sql}");
+            let ctx = ctx_with_output(sql, None, false).await;
+            assert!(ctx.is_streaming_aggregate, "{sql}");
+            assert!(ctx.use_single_partition, "{sql}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_time_dependent_query_skips_streaming_aggs() {
+        for (sql, admitted) in [
+            (
+                r#"SELECT service, count(*) AS c FROM "default" WHERE _timestamp > to_unixtime(now()) GROUP BY service"#,
+                false,
+            ),
+            (
+                r#"SELECT service, count(*) AS c FROM "default" WHERE _timestamp > to_unixtime(current_timestamp) GROUP BY service"#,
+                false,
+            ),
+            (
+                r#"SELECT service, count(*) * random() AS c FROM "default" GROUP BY service"#,
+                false,
+            ),
+            (
+                r#"SELECT service, count(*) AS c FROM "default" WHERE str_match(service, 'api') GROUP BY service"#,
+                true,
+            ),
+            (
+                r#"SELECT service, count(*) AS c FROM "default" WHERE re_match(service, 'api.*') GROUP BY service"#,
+                true,
+            ),
+            (
+                r#"SELECT service, count(*) AS c FROM "default" GROUP BY service"#,
+                true,
+            ),
+        ] {
+            let ctx = ctx_for(sql, None).await;
+            assert_eq!(ctx.is_streaming_aggregate, admitted, "{sql}");
         }
     }
 
@@ -268,20 +325,16 @@ mod tests {
     async fn test_histogram_cardinality_skips_time_column() {
         let sql = r#"SELECT histogram(_timestamp, '1 hour') AS ts, service, count(*) AS c FROM "default" GROUP BY ts, service ORDER BY c DESC LIMIT 5"#;
         let ctx = ctx_for(sql, None).await;
-        let raw = crate::sql::visitor::group_by::get_group_by_fields(&ctx.sql)
-            .await
-            .unwrap();
-        assert!(raw.contains(&TIMESTAMP_COL_NAME.to_string()), "{raw:?}");
-        let fields = crate::partition::aggregate::cardinality_fields(&ctx.sql)
-            .await
-            .unwrap();
+        assert_eq!(
+            ctx.streaming_group_by_fields,
+            vec![TIMESTAMP_COL_NAME.to_string(), "service".to_string()]
+        );
+        let fields = crate::partition::aggregate::cardinality_fields(&ctx);
         assert_eq!(fields, vec!["service".to_string()]);
 
         let sql = r#"SELECT histogram(_timestamp, '1 hour') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY c DESC LIMIT 5"#;
         let ctx = ctx_for(sql, None).await;
-        let fields = crate::partition::aggregate::cardinality_fields(&ctx.sql)
-            .await
-            .unwrap();
+        let fields = crate::partition::aggregate::cardinality_fields(&ctx);
         assert!(fields.is_empty(), "{fields:?}");
     }
 

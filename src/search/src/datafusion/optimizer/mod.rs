@@ -369,22 +369,20 @@ mod tests {
     use datafusion_proto::bytes::physical_plan_from_bytes_with_extension_codec;
 
     use super::*;
-    use crate::{
-        datafusion::{
-            context::SearchContextBuilder,
-            datasource::empty_table::NewEmptyTable,
-            distributed::{
-                codec::get_physical_extension_codec, remote_scan::remote_scan_exec::RemoteScanExec,
-            },
-            optimizer::rewrite_histogram::RewriteHistogram,
-            physical_optimizer::{
-                context::{RemoteScanContext, StreamingAggregationContext},
-                remote_scan::RemoteScanRule,
-            },
-            physical_plan::streaming_aggs_exec::registry,
-            udf::time::histogram,
+    use crate::datafusion::{
+        context::SearchContextBuilder,
+        datasource::empty_table::NewEmptyTable,
+        distributed::{
+            codec::get_physical_extension_codec, remote_scan::remote_scan_exec::RemoteScanExec,
         },
-        sql::visitor::streaming_aggregate::matches_streaming_aggregate_pattern,
+        optimizer::rewrite_histogram::RewriteHistogram,
+        physical_optimizer::{
+            context::{RemoteScanContext, StreamingAggregationContext},
+            remote_scan::RemoteScanRule,
+            stream_aggregate::plan_cache_point,
+        },
+        physical_plan::streaming_aggs_exec::registry,
+        udf::time::histogram,
     };
 
     const MINUTE_MICROS: i64 = 60_000_000;
@@ -853,18 +851,34 @@ mod tests {
         assert_eq!(actual, expected);
     }
 
+    fn every_rule_schema() -> Arc<Schema> {
+        Arc::new(Schema::new(vec![
+            Field::new("_timestamp", DataType::Int64, false),
+            Field::new("k8s_cluster", DataType::Utf8, true),
+            Field::new("event_name", DataType::Utf8, true),
+            Field::new("value", DataType::Int64, true),
+        ]))
+    }
+
+    // Plans the query as the partition admission does, without the remote scan rules.
+    async fn admits_streaming_aggregate(sql: &str) -> bool {
+        let ctx = SearchContextBuilder::new()
+            .build(&Request::default(), &Arc::new(test_sql()))
+            .await
+            .unwrap();
+        let partitions = ctx.state().config().target_partitions();
+        let table = NewEmptyTable::new("t", every_rule_schema()).with_partitions(partitions);
+        ctx.register_table("t", Arc::new(table)).unwrap();
+        plan_cache_point(&ctx, sql).await.unwrap().is_some()
+    }
+
     async fn plan_with_every_rule(
         sql: &str,
         is_leader: bool,
         streaming: bool,
         use_index: bool,
     ) -> Result<Arc<dyn ExecutionPlan>> {
-        let schema = Arc::new(Schema::new(vec![
-            Field::new("_timestamp", DataType::Int64, false),
-            Field::new("k8s_cluster", DataType::Utf8, true),
-            Field::new("event_name", DataType::Utf8, true),
-            Field::new("value", DataType::Int64, true),
-        ]));
+        let schema = every_rule_schema();
         let nodes = (0..3)
             .map(|_| {
                 Arc::new(config::meta::cluster::Node::default())
@@ -1020,10 +1034,8 @@ mod tests {
         ];
         let mut failures = vec![];
         for (sql, streamable) in queries {
-            // Mirrors is_streaming_aggregate, so a plan production never builds is not tested
-            let gate = config::utils::sql::is_simple_aggregate_query(sql).unwrap()
-                || matches_streaming_aggregate_pattern(sql).unwrap();
-            assert_eq!(gate, streamable, "{sql}");
+            // Mirrors the partition admission, so a plan production never builds is not tested
+            assert_eq!(admits_streaming_aggregate(sql).await, streamable, "{sql}");
             for is_leader in [false, true] {
                 for streaming in [false, streamable] {
                     for use_index in [false, true] {
