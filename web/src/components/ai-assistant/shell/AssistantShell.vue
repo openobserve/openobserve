@@ -2119,8 +2119,9 @@ watch(memoryOpen, (open) => {
 
 // The full page's composer runs to the bottom edge, so the minimised chips sit above it instead of on its controls.
 watch(
-  () => (props.placement === "full" ? lower.value : null),
-  (el, _was, onCleanup) => {
+  // The overlay flag is a source too: turning it on can leave the composer's size unchanged, so no resize fires.
+  () => [props.placement === "full" ? lower.value : null, composerOverlay.value] as const,
+  ([el], _was, onCleanup) => {
     if (!el || typeof ResizeObserver === "undefined") return;
     const style = document.documentElement.style;
     const lift = (): void => {

@@ -13,10 +13,19 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { ref } from "vue";
+
 import type { AssistantSignal } from "@/components/ai-assistant/common/assistantUi";
 import { raw, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
 
 import type { ThreadPill } from "./threadsBar";
+
+export type MinimisedPlacement = "right" | "bottom";
+
+// Prototype switch between the right and bottom edges; remove once one is picked.
+const PLACEMENT_KEY = "o2.assistant.minimizedPlacement";
+
+const placement = ref<MinimisedPlacement>(readPlacement());
 
 /** The dot each state shows; an idle chat shows none. */
 export const MINIMISED_DOT: Record<ThreadPill["signal"], AssistantSignal | null> = {
@@ -44,4 +53,25 @@ export function urgentOf(pills: readonly ThreadPill[]): ThreadPill["signal"] | n
 export function minimisedName(item: ThreadPill, t: TranslateFn): I18nText {
   const word = STATE_WORD[item.signal];
   return raw(word ? `${item.title}, ${String(t(word))}` : item.title);
+}
+
+function readPlacement(): MinimisedPlacement {
+  try {
+    return localStorage.getItem(PLACEMENT_KEY) === "bottom" ? "bottom" : "right";
+  } catch {
+    return "right";
+  }
+}
+
+/** The edge the minimised chats sit on, and the prototype toggle that moves them. */
+export function useMinimisedPlacement() {
+  function setPlacement(next: MinimisedPlacement): void {
+    placement.value = next;
+    try {
+      localStorage.setItem(PLACEMENT_KEY, next);
+    } catch {
+      // Blocked storage keeps the choice for this page only.
+    }
+  }
+  return { placement, setPlacement };
 }

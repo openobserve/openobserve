@@ -387,6 +387,7 @@ import { useI18nTyped } from "@/types/i18n";
 import { STARTER_PACKS_ENABLED } from "@/constants/starterPacks";
 import { digestPackIds } from "@/composables/starterPacks/packDigest";
 
+import AssistantFollowUps from "./AssistantFollowUps.vue";
 import AssistantHandoffMarker from "./AssistantHandoffMarker.vue";
 import AssistantHandoffSuggestion from "./AssistantHandoffSuggestion.vue";
 import { latestFollowUps } from "./followUpsText";
@@ -397,8 +398,6 @@ import { useTranscriptScroll } from "./useTranscriptScroll";
 
 // The answer's buttons act on the store, so a readonly page never loads them (constraint 29).
 const AssistantMessageActions = defineAsyncComponent(() => import("./AssistantMessageActions.vue"));
-
-const AssistantFollowUps = defineAsyncComponent(() => import("./AssistantFollowUps.vue"));
 
 // Pack rows act in the org, so they load only under an answer to a message that sent a pack digest.
 const StarterPackTurnRows = defineAsyncComponent(
@@ -676,6 +675,17 @@ const followUps = computed(() => {
   if (current.turn.state === "done" && current.turn.saved === "not_saved") return [];
   return latestFollowUps(messages.value, current.ui.activeVersion);
 });
+
+// Suggestions mount after the answer ends, so a reader already at the latest line is kept there.
+watch(
+  () => followUps.value.length,
+  (count, before) => {
+    const node = root.value;
+    if (!node || !count || before) return;
+    const atEnd = node.scrollHeight - node.scrollTop - node.clientHeight < 32;
+    if (atEnd) void nextTick(() => node.scrollTo({ top: node.scrollHeight }));
+  },
+);
 
 // A suggestion fills the composer for the reader to edit; it never sends on its own.
 function pickFollowUp(text: string): void {

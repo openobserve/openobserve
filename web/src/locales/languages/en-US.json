@@ -37767,7 +37767,10 @@
       "close": "Close {title}",
       "label": "Minimized chats",
       "toggle": "{count} minimized chat | {count} minimized chats",
-      "updated": "{time} ago"
+      "updated": "{time} ago",
+      "heading": "Minimized chats ({count})",
+      "showAtBottom": "Show at bottom edge",
+      "showAtRight": "Show at right edge"
     },
     "window": {
       "dropSidebar": "Pin as sidebar",

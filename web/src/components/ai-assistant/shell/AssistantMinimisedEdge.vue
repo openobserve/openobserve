@@ -20,7 +20,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     ref="root"
     :aria-label="t('assistant.tray.label')"
     :data-open="open ? '' : undefined"
-    class="group/edge pointer-events-none fixed end-0 bottom-18 z-5000"
+    :data-placement="placement"
+    :class="[
+      'group/edge pointer-events-none fixed z-5000',
+      bottom ? 'end-24 bottom-0' : 'end-0 bottom-18',
+    ]"
     data-test="assistant-minimised-edge"
     @pointerenter="onPointerEnter"
     @pointerleave="onPointerLeave"
@@ -33,7 +37,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       size="icon-chip"
       :aria-label="t('assistant.tray.toggle', { count: pills.length }, pills.length)"
       :aria-expanded="open ? 'true' : 'false'"
-      class="pointer-events-auto h-16! w-4! justify-end! rounded-none! bg-transparent! p-0! enabled:hover:bg-transparent!"
+      :class="[
+        'pointer-events-auto rounded-none! bg-transparent! p-0! enabled:hover:bg-transparent!',
+        bottom ? 'h-5! w-16! items-end!' : 'h-16! w-5! justify-end!',
+      ]"
       :data-signal="urgent ?? undefined"
       data-test="assistant-minimised-focus"
       @pointerdown="(e: PointerEvent) => (pointerType = e.pointerType)"
@@ -42,38 +49,47 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <span
         aria-hidden="true"
         :class="[
-          'h-14 w-1.5 rounded-s-full shadow-md',
+          'shadow-lg transition-[width,height] motion-reduce:transition-none',
+          bottom
+            ? 'h-2 w-16 rounded-t-full group-hover/edge:h-3 group-data-[open]/edge:h-3'
+            : 'h-16 w-2 rounded-s-full group-hover/edge:w-3 group-data-[open]/edge:w-3',
           urgent === 'approval'
-            ? 'bg-assistant-signal-attention shadow-assistant-signal-attention/50'
-            : 'bg-ai-accent bg-gradient-ai shadow-ai-accent/50',
+            ? 'bg-assistant-signal-attention shadow-assistant-signal-attention/60'
+            : 'bg-ai-accent bg-gradient-ai shadow-ai-accent/60',
           urgent === 'running' ? 'motion-safe:animate-pulse' : '',
         ]"
         data-test="assistant-minimised-sliver"
       />
     </OButton>
     <div
-      class="absolute end-4 bottom-0 translate-x-4 opacity-0 transition group-data-[open]/edge:pointer-events-auto group-data-[open]/edge:translate-x-0 group-data-[open]/edge:opacity-100 motion-reduce:transition-none"
+      :class="[
+        'absolute opacity-0 transition group-data-[open]/edge:pointer-events-auto group-data-[open]/edge:translate-0 group-data-[open]/edge:opacity-100 motion-reduce:transition-none',
+        bottom ? 'end-0 bottom-5 translate-y-2' : 'end-5 bottom-0 translate-x-2',
+      ]"
     >
       <div
-        class="bg-surface-base border-border-default rounded-surface flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-1 border p-2 shadow-lg"
+        class="bg-surface-base border-border-default rounded-surface flex w-76 max-w-[calc(100vw-2rem)] flex-col gap-0.5 overflow-hidden border p-1.5 shadow-md"
         data-test="assistant-minimised-panel"
       >
-        <OText as="span" variant="meta" class="px-1.5">{{ t("assistant.tray.label") }}</OText>
-        <ul class="flex max-h-[50vh] flex-col overflow-y-auto">
+        <span class="text-text-secondary px-2 pt-1 pb-1.5 text-xs">{{
+          t("assistant.tray.heading", { count: pills.length })
+        }}</span>
+        <ul class="flex max-h-[50vh] min-w-0 flex-col gap-0.5 overflow-x-hidden overflow-y-auto">
           <li
             v-for="item in pills"
             :key="item.sid"
-            class="group/row flex min-w-0 items-start gap-1"
+            class="group/row hover:bg-dropdown-item-hover-bg rounded-default relative min-w-0"
             :data-sid="item.sid"
             :data-signal="item.signal"
             data-test="assistant-tray-chip"
           >
+            <!-- The end padding keeps the close button's slot, so the title never moves under it -->
             <OButton
               variant="ghost"
               size="sm"
               block
               :aria-label="minimisedName(item, t)"
-              class="h-auto! min-w-0 flex-1 items-start! justify-start! gap-2 px-1.5! py-1.5! font-normal"
+              class="focus-visible:ring-focus-ring-accent h-auto! min-w-0 items-start! justify-start! gap-2 py-1.5! ps-2! pe-9! text-start font-normal whitespace-normal! focus-visible:ring-2 focus-visible:ring-inset enabled:hover:bg-transparent! enabled:active:bg-transparent!"
               data-test="assistant-tray-chip-restore"
               @click="restore(item.sid)"
             >
@@ -83,26 +99,43 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 placement="inline"
                 class="mt-1.5 shrink-0"
               />
-              <AssistantSpark v-else :size="16" class="mt-0.5" />
-              <span class="flex min-w-0 flex-1 flex-col items-start gap-0.5">
-                <OTruncatedText :lines="2" class="text-text-heading min-w-0 text-start text-sm">{{
-                  item.title
-                }}</OTruncatedText>
-                <OText v-if="timeOf(item.sid)" as="span" variant="meta">{{
+              <span
+                v-else
+                aria-hidden="true"
+                class="bg-ai-accent/50 mt-1.5 size-2 shrink-0 rounded-full"
+              />
+              <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+                <OTruncatedText
+                  :lines="2"
+                  :tooltip="false"
+                  class="text-text-heading text-sm break-words"
+                  >{{ item.title }}</OTruncatedText
+                >
+                <span v-if="timeOf(item.sid)" class="text-text-secondary text-xs">{{
                   timeOf(item.sid)
-                }}</OText>
+                }}</span>
               </span>
             </OButton>
             <AssistantIconButton
               :label="t('assistant.tray.close', { title: raw(item.title) })"
               :icon="assistantGlyph.close"
               no-tooltip
-              class="mt-0.5 shrink-0 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100"
+              class="absolute end-1 top-1 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100"
               data-test="assistant-tray-chip-close"
               @click="emit('close', item.sid)"
             />
           </li>
         </ul>
+        <!-- Prototype placement switch for comparing the two edges; remove once one is picked -->
+        <OButton
+          variant="ghost-primary"
+          size="chip"
+          class="mx-1 mt-1 self-start"
+          data-test="assistant-minimised-placement"
+          @click="setPlacement(bottom ? 'right' : 'bottom')"
+        >
+          {{ bottom ? t("assistant.tray.showAtRight") : t("assistant.tray.showAtBottom") }}
+        </OButton>
       </div>
     </div>
   </nav>
@@ -117,17 +150,15 @@ const LEAVE_DELAY_MS = 250;
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 
 import AssistantIconButton from "@/components/ai-assistant/common/AssistantIconButton.vue";
-import AssistantSpark from "@/components/ai-assistant/common/AssistantSpark.vue";
 import AssistantStatusDot from "@/components/ai-assistant/common/AssistantStatusDot.vue";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import { useAssistantHistory, type Sid } from "@/composables/assistant";
 import OButton from "@/lib/core/Button/OButton.vue";
-import OText from "@/lib/core/Typography/OText.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { formatRelativeCompact } from "@/utils/formatters";
 
-import { MINIMISED_DOT, minimisedName, urgentOf } from "./minimisedChats";
+import { MINIMISED_DOT, minimisedName, urgentOf, useMinimisedPlacement } from "./minimisedChats";
 import type { ThreadPill } from "./threadsBar";
 
 const props = defineProps<{ pills: ThreadPill[] }>();
@@ -142,6 +173,8 @@ const pointerType = ref("mouse");
 let leaveTimer: ReturnType<typeof setTimeout> | null = null;
 
 const urgent = computed(() => urgentOf(props.pills));
+const { placement, setPlacement } = useMinimisedPlacement();
+const bottom = computed(() => placement.value === "bottom");
 
 watch(
   () => props.pills.length,
