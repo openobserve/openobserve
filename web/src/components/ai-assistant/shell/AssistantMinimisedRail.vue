@@ -15,106 +15,99 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <!-- At rest only the tab peeks from the end edge; hover, focus or a tap slides the chats out above it -->
-  <nav
-    v-if="pills.length"
-    ref="root"
-    :aria-label="t('assistant.tray.label')"
-    :data-open="open ? '' : undefined"
-    class="group/rail pointer-events-none fixed end-0 bottom-[max(4.5rem,calc(var(--o-toast-lift,0rem)+0.5rem))] z-5100 flex flex-col-reverse items-end"
-    data-test="assistant-minimised-rail"
-    @keydown.esc="open = false"
-  >
-    <OButton
-      variant="ghost"
-      size="sm"
-      :aria-label="t('assistant.tray.toggle', { count: pills.length }, pills.length)"
-      :aria-expanded="open ? 'true' : 'false'"
-      class="bg-ai-accent! bg-gradient-ai text-assistant-primary-foreground! shadow-ai-accent/40 rounded-s-surface! pointer-events-auto relative h-auto! w-10 translate-x-1 flex-col gap-1 rounded-e-none! px-0! py-2.5! shadow-lg transition-transform group-focus-within/rail:translate-x-0 group-hover/rail:translate-x-0 group-data-[open]/rail:translate-x-0! motion-reduce:transition-none"
-      data-test="assistant-tray-toggle"
-      @click="open = !open"
+  <!-- The strip lives in the frame under the page card, so it never covers page content -->
+  <Teleport v-if="pills.length" :to="MAIN_SELECTOR">
+    <nav
+      ref="root"
+      :aria-label="t('assistant.tray.label')"
+      class="flex h-7 min-w-0 shrink-0 items-end justify-end gap-2 ps-2 max-md:pe-2"
+      data-test="assistant-minimised-rail"
     >
-      <OIcon :name="assistantGlyph.assistant" size="sm" />
-      <span
-        class="text-xs leading-none font-semibold tabular-nums"
-        data-test="assistant-tray-count"
-        >{{ pills.length }}</span
+      <ul
+        v-if="!isMobile"
+        ref="row"
+        class="flex h-6 min-w-0 flex-1 flex-wrap justify-end gap-2 overflow-hidden"
       >
-      <AssistantStatusDot
-        v-if="urgent && DOT[urgent]"
-        :state="DOT[urgent]!"
-        placement="corner"
-        class="pointer-events-none"
-      />
-    </OButton>
-    <div
-      class="flex translate-x-full flex-col-reverse items-center gap-2 pe-2.5 pb-2 opacity-0 transition group-focus-within/rail:pointer-events-auto group-focus-within/rail:translate-x-0 group-focus-within/rail:opacity-100 group-hover/rail:pointer-events-auto group-hover/rail:translate-x-0 group-hover/rail:opacity-100 group-data-[open]/rail:pointer-events-auto group-data-[open]/rail:translate-x-0 group-data-[open]/rail:opacity-100 motion-reduce:transition-none"
-      data-test="assistant-tray-list"
-    >
-      <div
-        v-for="item in shown"
-        :key="item.sid"
-        class="group/chip relative"
-        :data-sid="item.sid"
-        :data-signal="item.signal"
-        data-test="assistant-tray-chip"
-      >
-        <OButton
-          variant="ghost"
-          size="icon-sm"
-          :aria-label="nameOf(item)"
+        <li
+          v-for="(item, index) in newestFirst"
+          :key="item.sid"
           :class="[
-            'bg-assistant-mark-bg! text-assistant-mark-fg! hover:bg-surface-accent! rounded-full! text-sm font-semibold shadow-md ring-2',
-            item.signal === 'approval' ? 'ring-assistant-signal-attention' : 'ring-ai-accent/40',
+            'group bg-surface-base flex h-6 max-w-60 min-w-0 items-center rounded-full border ps-1 pe-0.5',
+            item.signal === 'approval'
+              ? 'border-assistant-signal-attention'
+              : 'border-ai-accent/40',
+            index >= fitCount ? 'invisible' : '',
           ]"
-          data-test="assistant-tray-chip-restore"
-          @click="restore(item.sid)"
+          :data-sid="item.sid"
+          :data-signal="item.signal"
+          data-test="assistant-tray-chip"
         >
-          <span aria-hidden="true">{{ initialOf(item.title) }}</span>
-          <OTooltip side="left" :content="raw(item.title)" />
-        </OButton>
-        <AssistantStatusDot
-          v-if="DOT[item.signal]"
-          :state="DOT[item.signal]!"
-          placement="corner"
-          class="pointer-events-none"
-        />
-        <!-- Close shows on hover or focus; touch has no hover, so it always shows there -->
-        <OButton
-          variant="ghost"
-          size="icon-chip"
-          :aria-label="t('assistant.tray.close', { title: raw(item.title) })"
-          class="bg-surface-base! border-border-default! absolute -start-2 -top-2 size-4.5! rounded-full! border opacity-0 group-focus-within/chip:opacity-100 group-hover/chip:opacity-100 pointer-coarse:opacity-100"
-          data-test="assistant-tray-chip-close"
-          @click="emit('close', item.sid)"
-        >
-          <OIcon :name="assistantGlyph.close" size="xs" />
-        </OButton>
-      </div>
-      <ODropdown v-if="hidden.length" side="left" align="end">
+          <OButton
+            variant="ghost"
+            size="xs"
+            :aria-label="nameOf(item)"
+            class="hover:text-text-heading h-5.5! min-w-0 flex-1 justify-start! gap-1.5 rounded-full! ps-1! pe-1! font-normal"
+            data-test="assistant-tray-chip-restore"
+            @click="emit('restore', item.sid)"
+          >
+            <AssistantStatusDot
+              v-if="DOT[item.signal]"
+              :state="DOT[item.signal]!"
+              placement="inline"
+            />
+            <AssistantSpark v-else :size="16" />
+            <OTruncatedText class="text-text-heading min-w-0 text-xs">{{
+              item.title
+            }}</OTruncatedText>
+          </OButton>
+          <!-- Close shows on hover or focus; touch has no hover, so it always shows there -->
+          <OButton
+            variant="ghost"
+            size="icon-chip"
+            :aria-label="t('assistant.tray.close', { title: raw(item.title) })"
+            class="size-5! shrink-0 rounded-full! opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100"
+            data-test="assistant-tray-chip-close"
+            @click="emit('close', item.sid)"
+          >
+            <OIcon :name="assistantGlyph.close" size="xs" />
+          </OButton>
+        </li>
+      </ul>
+      <ODropdown v-if="overflow.length" side="top" align="end">
         <template #trigger>
           <OButton
             variant="ghost"
-            size="icon-sm"
-            :aria-label="t('assistant.tray.more', { count: hidden.length })"
-            class="bg-surface-base! text-text-secondary rounded-full! text-xs font-medium tabular-nums shadow-md"
+            size="xs"
+            class="bg-surface-base! h-6! shrink-0 gap-1.5 rounded-full! border font-normal tabular-nums"
             data-test="assistant-tray-more"
           >
-            {{ raw(`+${hidden.length}`) }}
-            <OTooltip side="left" :content="t('assistant.tray.more', { count: hidden.length })" />
+            <AssistantSpark v-if="isMobile" :size="16" />
+            {{
+              isMobile
+                ? t("assistant.tray.toggle", { count: pills.length }, pills.length)
+                : raw(`+${overflow.length}`)
+            }}
           </OButton>
         </template>
         <ODropdownItem
-          v-for="item in hidden"
+          v-for="item in overflow"
           :key="item.sid"
+          :aria-label="nameOf(item)"
           :data-test="`assistant-tray-more-${item.sid}`"
-          @select="restore(item.sid)"
+          @select="emit('restore', item.sid)"
         >
-          <OTruncatedText class="min-w-0 flex-1">{{ item.title }}</OTruncatedText>
+          <span class="flex min-w-0 flex-1 items-center gap-2">
+            <AssistantStatusDot
+              v-if="DOT[item.signal]"
+              :state="DOT[item.signal]!"
+              placement="inline"
+            />
+            <OTruncatedText class="min-w-0 flex-1">{{ item.title }}</OTruncatedText>
+          </span>
         </ODropdownItem>
       </ODropdown>
-    </div>
-  </nav>
+    </nav>
+  </Teleport>
 </template>
 
 <script lang="ts">
@@ -129,12 +122,7 @@ export interface AssistantMinimisedRailProps {
   order: Sid[];
 }
 
-/** The resting tab's width, which floating windows keep clear of while it shows. */
-export const RAIL_REM = 3;
-
-const SHOWN = 6;
-
-const URGENCY: ThreadPill["signal"][] = ["approval", "running", "failed", "unread"];
+const MAIN_SELECTOR = "main[data-test='main-content']";
 
 const DOT: Record<ThreadPill["signal"], AssistantSignal | null> = {
   running: "working",
@@ -152,17 +140,18 @@ const STATE_WORD: Partial<Record<ThreadPill["signal"], I18nKey>> = {
 </script>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
+import AssistantSpark from "@/components/ai-assistant/common/AssistantSpark.vue";
 import AssistantStatusDot from "@/components/ai-assistant/common/AssistantStatusDot.vue";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import { useAssistantStore } from "@/composables/assistant";
+import useBreakpoint from "@/composables/useBreakpoint";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
-import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 
 import { minimisedPill } from "./threadsBar";
@@ -173,39 +162,50 @@ const emit = defineEmits<{ restore: [sid: Sid]; close: [sid: Sid] }>();
 
 const { t } = useI18nTyped();
 const store = useAssistantStore();
+const { isMobile } = useBreakpoint();
 const root = ref<HTMLElement | null>(null);
-// A tap pins the list open, since touch has no hover to slide it out.
-const open = ref(false);
+const row = ref<HTMLElement | null>(null);
+const fitCount = ref(Number.POSITIVE_INFINITY);
+let sizes: ResizeObserver | null = null;
 
 const pills = computed(() =>
   props.order.map((sid) =>
     minimisedPill(sid, store.state.sessions[sid], String(t("assistant.thread.newChatTitle"))),
   ),
 );
-// The newest chats sit nearest the tab; the oldest move behind the count.
-const shown = computed(() => pills.value.slice(-SHOWN).reverse());
-const hidden = computed(() => pills.value.slice(0, Math.max(pills.value.length - SHOWN, 0)));
+// The newest chats keep a chip; the oldest are first to move behind the count.
+const newestFirst = computed(() => [...pills.value].reverse());
+const overflow = computed(() =>
+  isMobile.value ? newestFirst.value : newestFirst.value.slice(fitCount.value),
+);
 
-// The tab carries the most urgent state among its chats.
-const urgent = computed(
-  () => URGENCY.find((signal) => pills.value.some((pill) => pill.signal === signal)) ?? null,
+// Chips that wrap past the strip's one line are hidden there and listed behind "+N" instead.
+function measure(): void {
+  const items = [...(row.value?.children ?? [])] as HTMLElement[];
+  const top = items[0]?.offsetTop ?? 0;
+  const wrapped = items.findIndex((item) => item.offsetTop > top);
+  fitCount.value = wrapped < 0 ? Number.POSITIVE_INFINITY : wrapped;
+}
+
+watch(
+  row,
+  (el) => {
+    sizes?.disconnect();
+    sizes = null;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    sizes = new ResizeObserver(measure);
+    sizes.observe(el);
+  },
+  { flush: "post" },
 );
 
 watch(
-  () => pills.value.length,
-  (count) => {
-    if (!count) open.value = false;
-  },
+  () => props.order.join(),
+  () => void nextTick(measure),
+  { flush: "post" },
 );
 
-function restore(sid: Sid): void {
-  open.value = false;
-  emit("restore", sid);
-}
-
-function initialOf(title: string): string {
-  return Array.from(title.trim())[0]?.toLocaleUpperCase() ?? "";
-}
+onBeforeUnmount(() => sizes?.disconnect());
 
 function nameOf(item: ThreadPill): I18nText {
   const word = STATE_WORD[item.signal];

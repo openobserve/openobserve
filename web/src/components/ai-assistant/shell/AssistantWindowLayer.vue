@@ -25,8 +25,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-for="win in windowsShown"
       :key="win.sid"
       :win="win"
-      :area="windowArea"
-      :band-rem="0"
+      :area="area"
+      :band-rem="trayOrder.length ? STRIP_REM : 0"
       :focused="focusedSid === win.sid"
       :obscured="obscured[win.sid] ?? null"
       :tear-off="tearOffRequest?.sid === win.sid ? tearOffRequest : null"
@@ -68,10 +68,13 @@ import { ASSISTANT_SURFACES_SELECTOR } from "@/composables/assistant/pure";
 
 const MAIN_SELECTOR = "main[data-test='main-content']";
 
+// The minimised chats' strip under the page card, which windows keep their bottom edge above.
+const STRIP_REM = 1.75;
+
 const UNMOUNTED_GATES: ReadonlySet<string> = new Set(["loading", "not_entitled", "not_configured"]);
 
 // Only the assistant's own surfaces stay out of the focus-not-obscured check.
-const OWN_SURFACES = `${ASSISTANT_SURFACES_SELECTOR}, [data-test='threads-bar']`;
+const OWN_SURFACES = `${ASSISTANT_SURFACES_SELECTOR}, [data-test='threads-bar'], [data-test='assistant-minimised-rail']`;
 </script>
 
 <script setup lang="ts">
@@ -98,7 +101,7 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 
-import AssistantMinimisedRail, { RAIL_REM } from "./AssistantMinimisedRail.vue";
+import AssistantMinimisedRail from "./AssistantMinimisedRail.vue";
 import AssistantStatusRegion from "./AssistantStatusRegion.vue";
 import ThreadsBar from "./ThreadsBar.vue";
 import AssistantWindow from "./AssistantWindow.vue";
@@ -135,12 +138,6 @@ const trayOrder = computed(() => {
 });
 const chatOpen = computed(
   () => shell.value.placement.kind !== "hidden" || windowsShown.value.length > 0,
-);
-// Windows keep clear of the minimised chats' rail at the viewport's end edge.
-const windowArea = computed<PageArea>(() =>
-  trayOrder.value.length > 0
-    ? { ...area.value, end: Math.min(area.value.end, area.value.viewport - RAIL_REM) }
-    : area.value,
 );
 const focusedSid = computed(() => {
   const focused = shell.value.lastFocusedContainer;
