@@ -27,7 +27,10 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use config::{
-    meta::stream::{SESSION_REPLAY_RESOURCES_STREAM, StreamType},
+    meta::{
+        self_reporting::redaction::is_fail_closed_rejection,
+        stream::{SESSION_REPLAY_RESOURCES_STREAM, StreamType},
+    },
     utils::{base64, json},
 };
 use flate2::read::ZlibDecoder;
@@ -208,7 +211,7 @@ pub async fn data(
         // the SDKs read only the status, and the shared ingestion response would show every
         // browser the internal stream names and counts.
         Ok(_) => StatusCode::ACCEPTED.into_response(),
-        Err(e) => MetaHttpResponse::bad_request(e),
+        Err(e) => ingest_error_response(e),
     }
 }
 
@@ -272,7 +275,7 @@ pub async fn log(
         // the SDKs read only the status, and the shared ingestion response would show every
         // browser the internal stream names and counts.
         Ok(_) => StatusCode::ACCEPTED.into_response(),
-        Err(e) => MetaHttpResponse::bad_request(e),
+        Err(e) => ingest_error_response(e),
     }
 }
 
@@ -510,6 +513,16 @@ fn resource_write_status(result: &Result<(), ResourceWriteError>) -> StatusCode 
     }
 }
 
+/// The browser SDK retries a 5xx but drops a 400, so only an overload refusal answers 503: a
+/// retried redaction refusal can duplicate what a pipeline destination already queued.
+fn ingest_error_response(e: Error) -> Response {
+    if matches!(&e, Error::ResourceError(reason) if !is_fail_closed_rejection(reason)) {
+        MetaHttpResponse::service_unavailable(e)
+    } else {
+        MetaHttpResponse::bad_request(e)
+    }
+}
+
 fn encoded_row_size(data: &Bytes) -> usize {
     data.len().div_ceil(3) * 4 + RESOURCE_ROW_OVERHEAD_BYTES
 }
@@ -742,13 +755,14 @@ pub async fn sessionreplay(
         // the SDKs read only the status, and the shared ingestion response would show every
         // browser the internal stream names and counts.
         Ok(_) => StatusCode::ACCEPTED.into_response(),
-        Err(e) => MetaHttpResponse::bad_request(e),
+        Err(e) => ingest_error_response(e),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use axum::http::header;
+    use config::meta::self_reporting::redaction::fail_closed_rejection;
     use flate2::{Compression, write::ZlibEncoder};
 
     use super::*;
@@ -1318,6 +1332,20 @@ mod tests {
         ] {
             assert_eq!(status(e.into()), StatusCode::INTERNAL_SERVER_ERROR);
         }
+    }
+
+    #[test]
+    fn an_overload_refusal_answers_503_and_any_other_ingest_error_400() {
+        let overload = Error::ResourceError("DiskCircuitBreakerError".to_string());
+        let status = ingest_error_response(overload).status();
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        let streams = ["app"].into_iter();
+        let reason = fail_closed_rejection(true, "org", StreamType::Logs, streams, |_| false);
+        let status = ingest_error_response(Error::ResourceError(reason.unwrap())).status();
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let refused = Error::IngestionError("not an ingester".to_string());
+        let status = ingest_error_response(refused).status();
+        assert_eq!(status, StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]

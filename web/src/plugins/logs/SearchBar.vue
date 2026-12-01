@@ -585,6 +585,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               if (!open) showDownloadSubmenu = false;
             }
           "
+          @close-auto-focus="keepFocusInExplainDialog"
         >
           <template #trigger>
             <OButton
@@ -5351,6 +5352,10 @@ export default defineComponent({
         showExplainDialog.value = true;
       }
     };
+    // Refocusing the menu trigger opens its tooltip over the dialog, eating the first click.
+    const keepFocusInExplainDialog = (event: Event) => {
+      if (showExplainDialog.value) event.preventDefault();
+    };
     // [END] explain query functionality
 
     // [START] query editor placeholder overlay
@@ -5615,6 +5620,7 @@ export default defineComponent({
       showExplainDialog,
       isExplainQuery,
       openExplainDialog,
+      keepFocusInExplainDialog,
       vrlEditorNlpMode,
       shouldMoveShareToMenu,
       toolbarLeftRef,
