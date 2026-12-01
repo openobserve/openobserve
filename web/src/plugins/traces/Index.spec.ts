@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
-import { defineComponent, h, KeepAlive, nextTick, reactive, ref } from "vue";
+import { defineComponent, h, KeepAlive, nextTick, reactive, ref, type Component } from "vue";
 import { mount, flushPromises, VueWrapper } from "@vue/test-utils";
 import { createMemoryHistory, createRouter } from "vue-router";
 import Index from "@/plugins/traces/Index.vue";
@@ -35,6 +35,7 @@ import queryHistory from "@/services/query_history";
 import type { QueryHistoryEntry } from "@/services/query_history";
 import { openRecentOnItsPage, takeRecentLanding } from "@/utils/queryHistory/routes";
 import { landingRouter, landWithoutRestore } from "@/test/unit/helpers/recentLanding";
+import { explorerTarget } from "@/utils/assistant/explorerRoutes";
 import {
   announceTracesRowNav,
   tracesRowNavAnnouncement,
@@ -245,6 +246,22 @@ vi.mock("@/aws-exports", () => ({
   default: { isCloud: "false", isEnterprise: "true" },
 }));
 
+const breakpoint = vi.hoisted(() => ({ mobile: null as { value: boolean } | null }));
+vi.mock("@/composables/useBreakpoint", async () => {
+  const { computed, ref } = await import("vue");
+  const mobile = ref(false);
+  breakpoint.mobile = mobile;
+  return {
+    default: () => ({
+      isMobile: computed(() => mobile.value),
+      isTablet: computed(() => false),
+      isDesktop: computed(() => !mobile.value),
+      mdUp: computed(() => !mobile.value),
+      lgUp: computed(() => !mobile.value),
+    }),
+  };
+});
+
 vi.mock("@/composables/useTraces", () => ({
   default: () => ({
     searchObj: mockSearchObj,
@@ -268,6 +285,10 @@ vi.mock("@/composables/useTraces", () => ({
     ...mockSqlTexts(),
     resetSqlTexts: mockSqlTexts().reset,
   }),
+  DEFAULT_TRACE_COLUMNS: {
+    spans: ["service_name", "operation_name", "duration", "span_status"],
+    traces: ["service_name", "operation_name", "duration", "spans", "status", "service_latency"],
+  },
 }));
 
 // A search calls getDashboardData once results show, and the shrinking query bar re-renders them into view.
@@ -278,6 +299,14 @@ let sharedSqlTexts: ReturnType<typeof createTracesSqlTexts> | null = null;
 const mockSqlTexts = () =>
   (sharedSqlTexts ??= createTracesSqlTexts(mockSearchObj as any, mockSqlTextsParser));
 const mockSqlTextsParser: { value: any } = { value: null };
+
+const historyRestore = vi.hoisted(() => ({ onRestore: null as null | (() => void) }));
+vi.mock("@/composables/useTracesHistoryRestore", () => ({
+  useTracesHistoryRestore: (_router: unknown, onRestore: () => void) => {
+    historyRestore.onRestore = onRestore;
+    return () => {};
+  },
+}));
 
 vi.mock("@/utils/streamPersist", () => ({
   saveTracesStream: vi.fn(),
@@ -515,7 +544,7 @@ describe("Index.vue (Main Traces Page)", () => {
           },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -538,7 +567,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -568,7 +597,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -605,7 +634,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -645,7 +674,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -679,7 +708,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -716,7 +745,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -754,7 +783,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -780,7 +809,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -818,7 +847,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": ServiceGraphStub,
             "services-catalog": true,
@@ -944,7 +973,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -1004,6 +1033,196 @@ describe("Index.vue (Main Traces Page)", () => {
     });
   });
 
+  describe("assistant links", () => {
+    afterEach(() => {
+      delete store.state.zoConfig.auto_query_enabled;
+    });
+
+    const mountAssistantLink = (query: Record<string, string>) => {
+      mockSearchObj.meta.liveMode = false;
+      routerCurrentRouteSpy.mockReturnValue({
+        value: { query, name: "traces", path: "/traces" },
+      } as any);
+      wrapper = mount(Index, {
+        attachTo: node,
+        global: {
+          plugins: [i18n, router],
+          provide: { store: store },
+          stubs: {
+            "search-bar": true,
+            "index-list": true,
+            "search-result": true,
+            "service-graph": true,
+            "services-catalog": true,
+            SanitizedHtmlRenderer: true,
+          },
+        },
+      });
+    };
+
+    const tracesLink = (text: string) =>
+      explorerTarget(
+        { language: "sql", text, stream: "default", streamType: "traces", org: "default" },
+        "traces",
+        "1",
+      ).query as Record<string, string>;
+
+    it("shows exactly a bare-filter link's filter in the editor, not the last visit's text", async () => {
+      const filter = "service_name='payment' AND span_status='ERROR'";
+      mockSearchObj.data.editorValue = "duration > 999";
+      mountAssistantLink(tracesLink(filter));
+      await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+      await flushPromises();
+      expect(mockSearchObj.data.editorValue).toBe(filter);
+    });
+
+    it("clears the last visit's text when the link carries no filter", async () => {
+      mockSearchObj.data.editorValue = "duration > 999";
+      mountAssistantLink(tracesLink('SELECT * FROM "default"'));
+      await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+      await flushPromises();
+      expect(mockSearchObj.data.editorValue).toBe("");
+    });
+
+    it("applies an assistant link's stream and window without running it", async () => {
+      store.state.zoConfig.auto_query_enabled = true;
+      mockSearchObj.meta.liveMode = false;
+      routerCurrentRouteSpy.mockReturnValue({
+        value: {
+          query: { stream: "default", type: "ai_chat_query", t: "1", from: "1", to: "2" },
+          name: "traces",
+          path: "/traces",
+        },
+      } as any);
+      wrapper = mount(Index, {
+        attachTo: node,
+        global: {
+          plugins: [i18n, router],
+          provide: { store: store },
+          stubs: {
+            "search-bar": true,
+            "index-list": true,
+            "search-result": true,
+            "service-graph": true,
+            "services-catalog": true,
+            SanitizedHtmlRenderer: true,
+          },
+        },
+      });
+      await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+      await flushPromises();
+      expect(mockSearchObj.data.stream.selectedStream.value).toBe("default");
+      expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
+    });
+
+    it("re-applies a second assistant link on the open page from its nonce, still without running", async () => {
+      mockSearchObj.meta.liveMode = false;
+      const current = ref({
+        query: { stream: "default", type: "ai_chat_query", t: "1", from: "1", to: "2" } as Record<
+          string,
+          string
+        >,
+        name: "traces",
+        path: "/traces",
+      });
+      routerCurrentRouteSpy.mockReturnValue(current as any);
+      wrapper = mount(Index, {
+        attachTo: node,
+        global: {
+          plugins: [i18n, router],
+          provide: { store: store },
+          stubs: {
+            "search-bar": true,
+            "index-list": true,
+            "search-result": true,
+            "service-graph": true,
+            "services-catalog": true,
+            SanitizedHtmlRenderer: true,
+          },
+        },
+      });
+      await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+      await flushPromises();
+      current.value = {
+        ...current.value,
+        query: { ...current.value.query, t: "2", from: "5", to: "9", query: btoa("duration > 10") },
+      };
+      await vi.waitFor(() => expect(mockSearchObj.data.editorValue).toBe("duration > 10"));
+      expect(mockSearchObj.data.datetime).toMatchObject({ startTime: 5, endTime: 9 });
+      expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
+    });
+
+    describe("with the page kept alive", () => {
+      const assistantRoute = (name: string, t: string) => ({
+        query: { stream: "default", type: "ai_chat_query", t } as Record<string, string>,
+        name,
+        path: `/${name}`,
+      });
+
+      async function mountCached() {
+        mockSearchObj.meta.liveMode = false;
+        const current = ref(assistantRoute("traces", "1"));
+        routerCurrentRouteSpy.mockReturnValue(current as any);
+        const show = ref(true);
+        const Parent = defineComponent({
+          setup: () => () =>
+            h(KeepAlive, null, {
+              default: () => (show.value ? h(Index) : h("div", { key: "placeholder" })),
+            }),
+        });
+        wrapper = mount(Parent, {
+          attachTo: node,
+          global: {
+            plugins: [i18n, router],
+            provide: { store: store },
+            stubs: {
+              "search-bar": true,
+              "index-list": true,
+              "search-result": true,
+              "service-graph": true,
+              "services-catalog": true,
+              SanitizedHtmlRenderer: true,
+            },
+          },
+        });
+        await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+        await flushPromises();
+        return { current, show };
+      }
+
+      it("leaves the hidden page alone on a link to another page", async () => {
+        const { current, show } = await mountCached();
+        show.value = false;
+        await flushPromises();
+        mockGetStreams.mockClear();
+        current.value = assistantRoute("logs", "2");
+        await flushPromises();
+        expect(mockGetStreams).not.toHaveBeenCalled();
+      });
+
+      it("leaves the page alone on a link away that lands before it deactivates", async () => {
+        const { current } = await mountCached();
+        mockGetStreams.mockClear();
+        current.value = assistantRoute("logs", "2");
+        await flushPromises();
+        expect(mockGetStreams).not.toHaveBeenCalled();
+      });
+
+      it("loads a link to the hidden page once, on activation", async () => {
+        const { current, show } = await mountCached();
+        show.value = false;
+        await flushPromises();
+        mockGetStreams.mockClear();
+        current.value = assistantRoute("traces", "2");
+        await flushPromises();
+        expect(mockGetStreams).not.toHaveBeenCalled();
+        show.value = true;
+        await flushPromises();
+        expect(mockGetStreams).toHaveBeenCalledTimes(1);
+      });
+    });
+  });
+
   describe("Copy link shortcut", () => {
     const pressCopyLink = async () => {
       const modifier = isMacOS() ? { metaKey: true } : { ctrlKey: true };
@@ -1019,7 +1238,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -1057,7 +1276,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -1093,7 +1312,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -1126,7 +1345,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -1166,7 +1385,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -1191,7 +1410,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -1223,7 +1442,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -1282,7 +1501,7 @@ describe("Index.vue (Main Traces Page)", () => {
               },
             },
             "search-result": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "service-graph": true,
             "services-catalog": true,
             SanitizedHtmlRenderer: true,
@@ -1544,7 +1763,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -1687,7 +1906,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -1721,7 +1940,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -1751,7 +1970,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -1803,7 +2022,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -2420,7 +2639,7 @@ describe("Index.vue (Main Traces Page)", () => {
                 };
               },
             },
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -2599,7 +2818,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -2626,7 +2845,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -2648,7 +2867,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -2670,7 +2889,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -2692,7 +2911,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": { template: '<div data-test="logs-search-bar" />' },
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -2732,7 +2951,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -2759,7 +2978,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -2785,7 +3004,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -2809,7 +3028,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -2836,7 +3055,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -2881,7 +3100,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -2975,7 +3194,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -3020,7 +3239,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -3061,7 +3280,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -3113,7 +3332,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -3170,7 +3389,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -3201,7 +3420,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -3235,7 +3454,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -3279,7 +3498,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -3320,7 +3539,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -3354,7 +3573,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -3391,7 +3610,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -3509,7 +3728,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -3610,7 +3829,7 @@ describe("Index.vue (Main Traces Page)", () => {
             provide: { store: store },
             stubs: {
               "search-bar": true,
-              "index-list": true,
+              StreamFieldPanel: true,
               "search-result": true,
               "service-graph": true,
               "services-catalog": true,
@@ -3837,7 +4056,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -3871,7 +4090,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -3908,7 +4127,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -3945,7 +4164,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -3977,7 +4196,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -4115,6 +4334,173 @@ describe("Index.vue (Main Traces Page)", () => {
       }
     });
 
+    it("Back to another search shows and runs it, and its URL write replaces the entry", async () => {
+      store.state.zoConfig = { ...store.state.zoConfig, auto_query_enabled: false };
+      const sortBy = mockSearchObj.meta.resultGrid.sortBy;
+      // A sort column checked against the schema would hold the run until the fields load.
+      mockSearchObj.meta.resultGrid.sortBy = "start_time";
+      try {
+        routerCurrentRouteSpy.mockReturnValue({
+          value: {
+            query: {
+              stream: "default",
+              period: "15m",
+              query: b64EncodeUnicode("service_name = 'a'"),
+            },
+            name: "traces",
+            path: "/traces",
+          },
+        } as any);
+        wrapper = mountIndexStubbed();
+        await vi.waitFor(
+          () => expect(mockSearchObj.data.stream.streamLists.length).toBeGreaterThan(0),
+          { timeout: 2000 },
+        );
+        await flushPromises();
+        routerCurrentRouteSpy.mockReturnValue({
+          value: {
+            query: {
+              stream: "default",
+              period: "15m",
+              query: b64EncodeUnicode("service_name = 'b'"),
+            },
+            name: "traces",
+            path: "/traces",
+          },
+        } as any);
+        mockFetchQueryDataWithHttpStream.mockClear();
+        routerPushSpy.mockClear();
+        routerReplaceSpy.mockClear();
+        historyRestore.onRestore!();
+        await flushPromises();
+        expect(mockSearchObj.data.editorValue).toBe("service_name = 'b'");
+        expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalled();
+        expect(routerPushSpy).not.toHaveBeenCalled();
+        expect(routerReplaceSpy).toHaveBeenCalled();
+      } finally {
+        mockSearchObj.meta.resultGrid.sortBy = sortBy;
+      }
+    });
+
+    it("Back to a handoff entry runs with the filter the handoff carries", async () => {
+      store.state.zoConfig = { ...store.state.zoConfig, auto_query_enabled: false };
+      const sortBy = mockSearchObj.meta.resultGrid.sortBy;
+      mockSearchObj.meta.resultGrid.sortBy = "start_time";
+      try {
+        routerCurrentRouteSpy.mockReturnValue({
+          value: {
+            query: {
+              stream: "default",
+              period: "15m",
+              query: b64EncodeUnicode("service_name = 'a'"),
+            },
+            name: "traces",
+            path: "/traces",
+          },
+        } as any);
+        wrapper = mountIndexStubbed();
+        await vi.waitFor(
+          () => expect(mockSearchObj.data.stream.streamLists.length).toBeGreaterThan(0),
+          { timeout: 2000 },
+        );
+        await flushPromises();
+        routerCurrentRouteSpy.mockReturnValue({
+          value: {
+            query: { stream: "default", period: "15m", filter: "service_name = 'checkout'" },
+            name: "traces",
+            path: "/traces",
+          },
+        } as any);
+        mockFetchQueryDataWithHttpStream.mockClear();
+        historyRestore.onRestore!();
+        await flushPromises();
+        expect(mockSearchObj.data.editorValue).toBe("service_name = 'checkout'");
+        expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalled();
+      } finally {
+        mockSearchObj.meta.resultGrid.sortBy = sortBy;
+      }
+    });
+
+    it("Back to an entry with the SQL that ran shows that SQL, not the draft typed since", async () => {
+      const ranSql = `SELECT * FROM "default" WHERE a = 1`;
+      const sqlRoute = (period: string) => ({
+        value: {
+          query: {
+            stream: "default",
+            period,
+            tab: "spans",
+            query: b64EncodeUnicode(ranSql),
+            sql_mode: "true",
+          },
+          name: "traces",
+          path: "/traces",
+        },
+      });
+      routerCurrentRouteSpy.mockReturnValue(sqlRoute("1h") as any);
+      try {
+        wrapper = mountIndexStubbed();
+        await vi.waitFor(
+          () => expect(mockSearchObj.data.stream.streamLists.length).toBeGreaterThan(0),
+          { timeout: 2000 },
+        );
+        await flushPromises();
+        mockSearchObj.data.appliedEditorValue = ranSql;
+        mockSearchObj.data.editorValue = `SELECT * FROM "default" WHERE a = 2`;
+        routerCurrentRouteSpy.mockReturnValue(sqlRoute("15m") as any);
+        historyRestore.onRestore!();
+        await flushPromises();
+        expect(mockSearchObj.meta.sqlMode).toBe(true);
+        expect(mockSearchObj.data.editorValue).toBe(ranSql);
+      } finally {
+        mockSearchObj.meta.sqlMode = false;
+        mockSearchObj.data.appliedEditorValue = null;
+        mockSearchObj.data.editorValue = "";
+      }
+    });
+
+    it("Back from a trace keeps SQL that waits for Run over the SQL the URL holds", async () => {
+      const ranSql = `SELECT * FROM "default" WHERE a = 1`;
+      const draftSql = `SELECT * FROM "default" WHERE a = 2`;
+      store.state.zoConfig = { ...store.state.zoConfig, auto_query_enabled: false };
+      mockSearchObj.data.stream.selectedStream = { label: "default", value: "default" };
+      mockSearchObj.meta.searchMode = "spans";
+      mockSearchObj.meta.sqlMode = true;
+      mockSearchObj.data.editorValue = ranSql;
+      mockSearchObj.data.appliedEditorValue = ranSql;
+      mockSearchObj.meta.lastRunSignature = tracesSearchRunSignature(mockSearchObj);
+      mockSearchObj.data.editorValue = draftSql;
+      mockSearchObj.data.queryResults = { hits: [{ trace_id: "t1" }] };
+      routerCurrentRouteSpy.mockReturnValue({
+        value: {
+          query: {
+            stream: "default",
+            period: "15m",
+            tab: "spans",
+            query: b64EncodeUnicode(ranSql),
+            sql_mode: "true",
+          },
+          name: "traces",
+          path: "/traces",
+        },
+      } as any);
+
+      try {
+        wrapper = mountIndexStubbed();
+        await vi.waitFor(
+          () => expect(mockSearchObj.data.stream.streamLists.length).toBeGreaterThan(0),
+          { timeout: 2000 },
+        );
+        await flushPromises();
+        expect(mockSearchObj.meta.sqlMode).toBe(true);
+        expect(mockSearchObj.data.editorValue).toBe(draftSql);
+      } finally {
+        mockSearchObj.meta.lastRunSignature = null;
+        mockSearchObj.meta.sqlMode = false;
+        mockSearchObj.data.appliedEditorValue = null;
+        mockSearchObj.data.editorValue = "";
+      }
+    });
+
     it("runs an apply-and-view link from a trace over a staged edit with auto-run off", async () => {
       const ranFilter = "service_name = 'a'";
       const appliedFilter = "service_name = 'a' and status_code = '500'";
@@ -4174,6 +4560,28 @@ describe("Index.vue (Main Traces Page)", () => {
       wrapper = undefined as any;
     });
 
+    it("mounts one field panel at a time: the pane on desktop, the drawer on mobile", async () => {
+      const desktopPanel = () => wrapper.find('[data-test="traces-search-index-list"]');
+      const mobilePanel = () =>
+        document.body.querySelector('[data-test="traces-search-index-list-mobile"]');
+      wrapper = mountIndexStubbed();
+      await flushPromises();
+      expect(desktopPanel().exists()).toBe(true);
+      expect(mobilePanel()).toBeNull();
+
+      breakpoint.mobile!.value = true;
+      wrapper.vm.mobileFieldsOpen = true;
+      await flushPromises();
+      await nextTick();
+      expect(desktopPanel().exists()).toBe(false);
+      expect(mobilePanel()).not.toBeNull();
+
+      breakpoint.mobile!.value = false;
+      await nextTick();
+      expect(desktopPanel().exists()).toBe(true);
+      expect(mobilePanel()).toBeNull();
+    });
+
     it("should NOT call searchData (getQueryData) after loadPageData when no stream resolves", async () => {
       // No URL stream, no previously selected, auto_query disabled → no stream selected.
       mockSearchObj.data.stream.selectedStream = { label: "", value: "" };
@@ -4186,17 +4594,17 @@ describe("Index.vue (Main Traces Page)", () => {
       routerCurrentRouteSpy.mockReturnValue({
         value: { query: {}, name: "traces", path: "/traces" },
       } as any);
+      // Any listed stream resolves (a "default" stream always wins), so only an empty org has none.
+      mockGetStreams.mockResolvedValueOnce({ list: [] });
 
       wrapper = mountIndexStubbed();
-      await flushPromises();
+      await vi.waitFor(() => expect(mockGetStreams).toHaveBeenCalled(), { timeout: 2000 });
+      for (let i = 0; i < 3; i++) {
+        await flushPromises();
+        await new Promise((r) => setTimeout(r, 0));
+      }
 
-      await vi.waitFor(
-        () => {
-          expect(mockSearchObj.data.stream.streamLists.length).toBeGreaterThan(0);
-        },
-        { timeout: 2000 },
-      );
-
+      expect(mockSearchObj.data.stream.selectedStream.value).toBe("");
       expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
 
       store.state.zoConfig = {
@@ -4234,7 +4642,7 @@ describe("Index.vue (Main Traces Page)", () => {
               props: ["refreshLoading", "refreshLastRunAt"],
               template: "<div />",
             },
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": view("service-graph", graph),
             "services-catalog": view("services-catalog", catalog),
@@ -4308,7 +4716,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": {
               name: "service-graph",
@@ -4365,6 +4773,38 @@ describe("Index.vue (Main Traces Page)", () => {
 
       expect(wrapper.vm.streamChangeDialog.show).toBe(false);
       expect(mockSearchObj.data.stream.selectedStream.value).toBe("new-stream");
+    });
+
+    it("switches at once from the sidebar picker, with no dialog even when the editor holds text", async () => {
+      mockSearchObj.data.editorValue = "service_name = 'test'";
+      wrapper = mountIndexStubbed();
+      await flushPromises();
+      mockSearchObj.data.stream.streamLists = [
+        { label: "sidebar-stream", value: "sidebar-stream" },
+      ];
+
+      await wrapper.vm.onSidebarStreamChange("sidebar-stream");
+      await flushPromises();
+
+      expect(wrapper.vm.streamChangeDialog.show).toBe(false);
+      expect(mockSearchObj.data.stream.selectedStream.value).toBe("sidebar-stream");
+      expect(mockSearchObj.data.editorValue).toBe("");
+    });
+
+    it("forgets the old stream's filter when the sidebar switches streams in SQL mode, so SQL off shows an empty editor", async () => {
+      wrapper = mountIndexStubbed();
+      await flushPromises();
+      mockSearchObj.meta.sqlMode = true;
+      mockSearchObj.data.editorValue = `SELECT * FROM "default"`;
+      mockSqlTexts().sqlTexts.filter = "service_name = 'svc'";
+
+      await wrapper.vm.onSidebarStreamChange("sidebar-stream");
+      await flushPromises();
+      mockSqlTexts().leaveSql();
+
+      expect(wrapper.vm.streamChangeDialog.show).toBe(false);
+      expect(mockSearchObj.data.editorValue).toBe("");
+      mockSearchObj.meta.sqlMode = false;
     });
 
     it("should show confirmation dialog when editorValue has content", async () => {
@@ -4517,7 +4957,7 @@ describe("Index.vue (Main Traces Page)", () => {
       }
     };
 
-    const mountPage = async (searchBar: any = true, indexList: any = true) => {
+    const mountPage = async (searchBar: boolean | Component = true) => {
       wrapper = mount(Index, {
         attachTo: node,
         global: {
@@ -4525,7 +4965,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": searchBar,
-            "index-list": indexList,
+            StreamFieldPanel: true,
             "search-result": SearchResultStub,
             "service-graph": true,
             "services-catalog": true,
@@ -4599,6 +5039,29 @@ describe("Index.vue (Main Traces Page)", () => {
       ]);
       expect(mockGetStream).not.toHaveBeenCalled();
       expect(mockUpdatedLocalLogFilterField).toHaveBeenCalledWith("spans");
+    });
+
+    it("drops every assistant label, since the view replaces stream, query and window", async () => {
+      routerCurrentRouteSpy.mockReturnValue({
+        value: {
+          query: { stream: "default", assistant_set: "query,stream,time", home_return: "row=x" },
+          name: "traces",
+          path: "/traces",
+        },
+      } as any);
+      try {
+        await mountPage();
+        expect([...wrapper.vm.assistantSet]).toEqual(["query", "stream", "time"]);
+        await applyView(savedView());
+        expect(wrapper.vm.assistantSet.size).toBe(0);
+        const query = routerReplaceSpy.mock.calls.at(-1)?.[0].query;
+        expect(query).not.toHaveProperty("assistant_set");
+        expect(query.home_return).toBe("row=x");
+      } finally {
+        routerCurrentRouteSpy.mockReturnValue({
+          value: { query: {}, name: "traces", path: "/traces" },
+        } as any);
+      }
     });
 
     it.each([
@@ -4717,12 +5180,14 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(ownSearches()).toHaveLength(1);
     });
 
+    // The page refreshes through the adapter, so the spy sits on the adapter instance.
+    const spyOnRefresh = (onRefresh: () => void) =>
+      vi.spyOn(wrapper.vm.fieldSource, "refreshOpenFieldValues").mockImplementation(onRefresh);
+
     it("refreshes open field values once the other stream's view filter has landed", async () => {
+      await mountPage();
       const editorAtRefresh: string[] = [];
-      const refreshOpenFieldValues = vi.fn(() =>
-        editorAtRefresh.push(mockSearchObj.data.editorValue),
-      );
-      await mountPage(true, { template: "<div />", methods: { refreshOpenFieldValues } });
+      spyOnRefresh(() => editorAtRefresh.push(mockSearchObj.data.editorValue));
 
       await applyViewAndWaitForSearch(
         savedView({ stream: { label: "test-stream", value: "test-stream" } }),
@@ -4732,11 +5197,11 @@ describe("Index.vue (Main Traces Page)", () => {
     });
 
     it("refreshes open field values once the picked stream's fields have loaded", async () => {
+      await mountPage();
       const fieldsAtRefresh: number[] = [];
-      const refreshOpenFieldValues = vi.fn(() =>
+      spyOnRefresh(() =>
         fieldsAtRefresh.push(mockSearchObj.data.stream.selectedStreamFields.length),
       );
-      await mountPage(true, { template: "<div />", methods: { refreshOpenFieldValues } });
 
       await wrapper.vm.applyStreamChange("test-stream");
       await drain();
@@ -4746,8 +5211,8 @@ describe("Index.vue (Main Traces Page)", () => {
     });
 
     it("leaves open field values alone when the view keeps the stream", async () => {
-      const refreshOpenFieldValues = vi.fn();
-      await mountPage(true, { template: "<div />", methods: { refreshOpenFieldValues } });
+      await mountPage();
+      const refreshOpenFieldValues = spyOnRefresh(() => {});
 
       await applyViewAndWaitForSearch(savedView());
 
@@ -5037,7 +5502,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -5094,7 +5559,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -5121,7 +5586,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -5163,7 +5628,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -5202,7 +5667,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -5257,7 +5722,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -5397,7 +5862,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": true,
             "service-graph": true,
             "services-catalog": true,
@@ -5422,10 +5887,203 @@ describe("Index.vue (Main Traces Page)", () => {
     });
   });
 
+  describe("Set by assistant and service preselect from the URL", () => {
+    const RETURN = "row=service%3Acheckout&period=1h";
+    const mountAt = async (query: Record<string, string>) => {
+      routerCurrentRouteSpy.mockReturnValue({
+        value: { query, name: "traces", path: "/traces" },
+      } as any);
+      wrapper = mount(Index, {
+        attachTo: node,
+        global: {
+          plugins: [i18n, router],
+          provide: { store: store },
+          stubs: {
+            "search-bar": true,
+            "index-list": true,
+            "search-result": true,
+            "service-graph": true,
+            "services-catalog": true,
+            SanitizedHtmlRenderer: true,
+          },
+        },
+      });
+      await flushPromises();
+      routerReplaceSpy.mockClear();
+      routerPushSpy.mockClear();
+    };
+    const cleared = async (field: string) => {
+      await wrapper.findComponent({ name: "search-bar" }).vm.$emit("assistant-set-cleared", field);
+      await flushPromises();
+    };
+
+    it("reads assistant_set and service from the URL", async () => {
+      await mountAt({
+        tab: "services-catalog",
+        assistant_set: "query,stream,bogus",
+        service: "checkout",
+      });
+      expect([...wrapper.vm.assistantSet]).toEqual(["query", "stream"]);
+      expect(wrapper.vm.initialService).toBe("checkout");
+    });
+
+    it("drops a field the user changed and replaces the URL, keeping home_return", async () => {
+      await mountAt({
+        assistant_set: "query,time",
+        home_return: RETURN,
+        org_identifier: "default",
+      });
+      await cleared("time");
+      expect([...wrapper.vm.assistantSet]).toEqual(["query"]);
+      expect(routerReplaceSpy).toHaveBeenLastCalledWith({
+        query: { assistant_set: "query", home_return: RETURN, org_identifier: "default" },
+      });
+      await cleared("query");
+      expect(routerReplaceSpy.mock.calls.at(-1)?.[0].query).not.toHaveProperty("assistant_set");
+      expect(routerReplaceSpy.mock.calls.at(-1)?.[0].query.home_return).toBe(RETURN);
+    });
+
+    it("takes the query label with the stream, since a stream change empties the editor", async () => {
+      await mountAt({ assistant_set: "query,stream,time" });
+      await cleared("stream");
+      expect([...wrapper.vm.assistantSet]).toEqual(["time"]);
+    });
+
+    it.each(["onMetricsEditorFilterSet", "onMetricsEditorFilterRun"])(
+      "drops the query label when %s replaces the editor text",
+      async (handler) => {
+        await mountAt({ assistant_set: "query,time" });
+        wrapper.vm[handler]("duration < '1ms'");
+        await flushPromises();
+        expect([...wrapper.vm.assistantSet]).toEqual(["time"]);
+      },
+    );
+
+    it("drops the stream and query labels when the user picks another stream", async () => {
+      await mountAt({ assistant_set: "query,stream,time" });
+      await wrapper.vm.applyStreamChange("other");
+      await flushPromises();
+      expect([...wrapper.vm.assistantSet]).toEqual(["time"]);
+    });
+
+    it("ignores a field the assistant did not set", async () => {
+      await mountAt({ assistant_set: "time" });
+      await cleared("query");
+      expect(routerReplaceSpy).not.toHaveBeenCalled();
+    });
+
+    it("keeps home_return and the remaining labels when a search rewrites the URL", async () => {
+      await mountAt({ assistant_set: "time", home_return: RETURN, stream: "default" });
+      wrapper.vm.buildSearch();
+      const query = routerPushSpy.mock.calls.at(-1)?.[0].query;
+      expect(query.home_return).toBe(RETURN);
+      expect(query.assistant_set).toBe("time");
+    });
+
+    it("hands a second service link to the kept-alive catalog, and the same name again", async () => {
+      const route = (query: Record<string, string>) =>
+        routerCurrentRouteSpy.mockReturnValue({
+          value: { query, name: "traces", path: "/traces" },
+        } as any);
+      route({ tab: "services-catalog", service: "checkout" });
+      mockSearchObj.organizationIdentifier = "default";
+      const show = ref(true);
+      const Parent = defineComponent({
+        setup: () => () =>
+          h(KeepAlive, null, {
+            default: () => (show.value ? h(Index) : h("div", { key: "placeholder" })),
+          }),
+      });
+      const parent = mount(Parent, {
+        attachTo: node,
+        global: {
+          plugins: [i18n, router],
+          provide: { store: store },
+          stubs: {
+            "search-bar": true,
+            "index-list": true,
+            "search-result": true,
+            "service-graph": true,
+            "services-catalog": true,
+            SanitizedHtmlRenderer: true,
+          },
+        },
+      });
+      await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+      await flushPromises();
+      const catalog = () => parent.findComponent({ name: "services-catalog" });
+      const handoff = () => Number(catalog().attributes("service-handoff"));
+      expect(catalog().attributes("initial-service")).toBe("checkout");
+      const first = handoff();
+      const revisit = async (query: Record<string, string>) => {
+        show.value = false;
+        await flushPromises();
+        route(query);
+        show.value = true;
+        await flushPromises();
+      };
+      await revisit({ tab: "services-catalog", service: "payments" });
+      expect(catalog().attributes("initial-service")).toBe("payments");
+      const second = handoff();
+      expect(second).toBeGreaterThan(first);
+      await revisit({ tab: "services-catalog", service: "payments", t: "2" });
+      expect(handoff()).toBeGreaterThan(second);
+      parent.unmount();
+    });
+
+    it("applies a service link's service and stream on the open page from its nonce", async () => {
+      const current = ref({
+        query: { tab: "services-catalog", service: "checkout", t: "1" } as Record<string, string>,
+        name: "traces",
+        path: "/traces",
+      });
+      routerCurrentRouteSpy.mockReturnValue(current as any);
+      wrapper = mount(Index, {
+        attachTo: node,
+        global: {
+          plugins: [i18n, router],
+          provide: { store: store },
+          stubs: {
+            "search-bar": true,
+            "index-list": true,
+            "search-result": true,
+            "service-graph": true,
+            "services-catalog": true,
+            SanitizedHtmlRenderer: true,
+          },
+        },
+      });
+      await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+      await flushPromises();
+      const handoff = () =>
+        Number(wrapper.findComponent({ name: "services-catalog" }).attributes("service-handoff"));
+      const first = handoff();
+      current.value = {
+        ...current.value,
+        query: { tab: "services-catalog", service: "payments", stream: "other", t: "2" },
+      };
+      await flushPromises();
+      expect(wrapper.vm.initialService).toBe("payments");
+      expect(mockSearchObj.data.stream.selectedStream.value).toBe("other");
+      const second = handoff();
+      expect(second).toBeGreaterThan(first);
+      current.value = { ...current.value, query: { ...current.value.query, t: "3" } };
+      await flushPromises();
+      expect(handoff()).toBeGreaterThan(second);
+    });
+
+    it("drops the preselect once the user leaves the catalog tab", async () => {
+      await mountAt({ tab: "services-catalog", service: "checkout" });
+      mockSearchObj.meta.searchMode = "spans";
+      await flushPromises();
+      expect(wrapper.vm.initialService).toBeNull();
+    });
+  });
+
   describe("SQL mode", () => {
     const grouped = `SELECT service_name, count(*) AS n FROM "default" WHERE a = 1 GROUP BY service_name`;
 
-    const mountSql = async () => {
+    const mountPage = () => {
       mockSearchObj.meta.searchMode = "spans";
       mockSearchObj.data.stream.selectedStream = { label: "default", value: "default" };
       wrapper = mount(Index, {
@@ -5435,7 +6093,7 @@ describe("Index.vue (Main Traces Page)", () => {
           provide: { store: store },
           stubs: {
             "search-bar": true,
-            "index-list": true,
+            StreamFieldPanel: true,
             "search-result": SearchResultStub,
             "service-graph": true,
             "services-catalog": true,
@@ -5443,6 +6101,10 @@ describe("Index.vue (Main Traces Page)", () => {
           },
         },
       });
+    };
+
+    const mountSql = async () => {
+      mountPage();
       await flushPromises();
       await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
       await flushPromises();
@@ -5702,11 +6364,27 @@ describe("Index.vue (Main Traces Page)", () => {
       try {
         await mountSql();
         const vm = wrapper.vm as any;
-        expect(vm.activeIncludeFilterValues).toEqual({ http_route: ["/a", "/b"] });
-        expect(vm.activeExcludeFilterValues).toEqual({ peer: ["null"] });
+        expect(vm.fieldSource.activeIncludeValues.value).toEqual({ http_route: ["/a", "/b"] });
+        expect(vm.fieldSource.activeExcludeValues.value).toEqual({ peer: ["null"] });
       } finally {
         mockSearchObj.data.stream.sqlFieldConditions = {};
       }
+    });
+
+    it("notes _all in SQL mode only when the stream stores extra fields there", async () => {
+      await mountSql();
+      mockSearchObj.meta.sqlMode = true;
+      const vm = wrapper.vm as any;
+      vm.storesExtraFieldsInAll = true;
+      expect(vm.showAllFieldsNote).toBe(true);
+      expect(vm.allFieldsNote).toBe(
+        "Fields outside the stream schema are stored in _all. Use json_get_str(_all, 'field').",
+      );
+      vm.storesExtraFieldsInAll = false;
+      expect(vm.showAllFieldsNote).toBe(false);
+      vm.storesExtraFieldsInAll = true;
+      mockSearchObj.meta.sqlMode = false;
+      expect(vm.showAllFieldsNote).toBe(false);
     });
 
     const big = `SELECT trace_id FROM "default" GROUP BY trace_id HAVING count(*) > 200`;
@@ -5893,6 +6571,52 @@ describe("Index.vue (Main Traces Page)", () => {
         await redraw();
         expect(mockSqlTexts().sqlTexts.sql).toBe("");
       });
+    });
+
+    it("shows the run prompt, not a filter run's old error, for SQL that has not run", async () => {
+      await mountSql();
+      mockSearchObj.data.editorValue = "a = 1";
+      wrapper.vm.searchData();
+      await flushPromises();
+      const [, handlers] = mockFetchQueryDataWithHttpStream.mock.calls.at(-1) as any[];
+      handlers.error({}, { content: { code: 20009, message: "Field not found" } });
+      handlers.complete({});
+      await redraw();
+      expect(wrapper.find('[data-test="traces-search-error-message"]').exists()).toBe(true);
+      mockSearchObj.data.editorValue = `SELECT * FROM "default"`;
+      mockSearchObj.meta.sqlMode = true;
+      await redraw();
+      expect(wrapper.find('[data-test="traces-sql-awaiting-run"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="traces-search-error-message"]').exists()).toBe(false);
+    });
+
+    it("blocks two statements with a message instead of running them", async () => {
+      await mountSql();
+      mockSearchObj.meta.sqlMode = true;
+      mockSearchObj.data.editorValue = `SELECT a FROM "default"; SELECT b FROM "default"`;
+      wrapper.vm.searchData();
+      await redraw();
+      expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
+      const error = wrapper.find('[data-test="traces-search-error-message"]');
+      expect(error.exists()).toBe(true);
+      expect(error.text()).toContain("Only one statement can run");
+      expect(wrapper.find('[data-test="traces-sql-awaiting-run"]').exists()).toBe(false);
+    });
+
+    it("drops an earlier failure's code when it blocks two statements", async () => {
+      await mountSql();
+      const { handlers } = await runSql(`SELECT trace_id FROM "default"`);
+      handlers.error({}, { content: { code: 20003, message: "Stream not found" } });
+      handlers.complete({});
+      await flushPromises();
+      expect(mockSearchObj.data.errorCode).toBe(20003);
+      mockSearchObj.data.editorValue = `SELECT a FROM "default"; SELECT b FROM "default"`;
+      wrapper.vm.searchData();
+      await redraw();
+      expect(mockSearchObj.data.errorCode).toBe(0);
+      const state = wrapper.findComponent({ name: "TracesSqlErrorState" });
+      expect(state.props("errorCode")).toBe(0);
+      expect(state.props("errorMsg")).toContain("Only one statement can run");
     });
 
     describe("the SQL switch in the Traces view", () => {
@@ -6170,6 +6894,26 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(mockSearchObj.meta.sqlMode).toBe(false);
     });
 
+    it("opens a link whose query cannot be decoded with an empty editor and says so", async () => {
+      routerCurrentRouteSpy.mockReturnValue({
+        value: {
+          name: "traces",
+          path: "/traces",
+          query: { stream: "default", tab: "spans", query: "%%%", sql_mode: "true" },
+        },
+      } as any);
+      mockToast.mockClear();
+      await mountSql();
+      expect(mockSearchObj.meta.sqlMode).toBe(false);
+      expect(mockSearchObj.data.editorValue).toBe("");
+      expect(mockToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          variant: "warning",
+          message: "The query in this link could not be read",
+        }),
+      );
+    });
+
     it("opens a Traces link that carries SQL in the Spans view, with SQL on", async () => {
       routerCurrentRouteSpy.mockReturnValue({
         value: {
@@ -6222,7 +6966,7 @@ describe("Index.vue (Main Traces Page)", () => {
         global: {
           plugins: [i18n, router],
           provide: { store: store },
-          stubs: { "search-bar": true, "index-list": true, "search-result": true },
+          stubs: { "search-bar": true, StreamFieldPanel: true, "search-result": true },
         },
       });
       await flushPromises();
@@ -6292,6 +7036,34 @@ describe("Index.vue (Main Traces Page)", () => {
       );
       const dashboard = wrapper.findComponent({ name: "TracesMetricsDashboard" });
       expect(dashboard.vm.$.vnode.props).not.toHaveProperty("stream-fields");
+    });
+
+    it("shows no RED strip above the block on two statements, and shows it again on the next run", async () => {
+      await mountSql();
+      mockSearchObj.meta.sqlMode = true;
+      mockSearchObj.data.editorValue = `SELECT a FROM "default"; SELECT b FROM "default"`;
+      wrapper.vm.searchData();
+      await redraw();
+      for (const splitter of wrapper.findAllComponents(OSplitter)) splitter.vm.$forceUpdate();
+      await flushPromises();
+      const error = wrapper.find('[data-test="traces-search-error-message"]');
+      expect(error.text()).toContain("Only one statement can run");
+      expect(error.findComponent({ name: "TracesMetricsDashboard" }).exists()).toBe(false);
+      await failRun(`SELECT servce_name FROM "default"`, { code: 20004, message: "x" });
+      await vi.waitFor(() =>
+        expect(wrapper.findComponent({ name: "TracesMetricsDashboard" }).exists()).toBe(true),
+      );
+    });
+
+    it("keeps the RED strip above a failed query when a second statement is only typed", async () => {
+      await mountSql();
+      await failRun(`SELECT servce_name FROM "default"`, { code: 20004, message: "x" });
+      mockSearchObj.data.editorValue = `SELECT servce_name FROM "default"; SELECT 1`;
+      for (const splitter of wrapper.findAllComponents(OSplitter)) splitter.vm.$forceUpdate();
+      await flushPromises();
+      await vi.waitFor(() =>
+        expect(wrapper.findComponent({ name: "TracesMetricsDashboard" }).exists()).toBe(true),
+      );
     });
 
     it("keeps the filter-mode error as it was", async () => {
@@ -6464,6 +7236,38 @@ describe("Index.vue (Main Traces Page)", () => {
         expect(b64DecodeUnicode(request.queryReq.query.sql)).toContain(`WHERE ${ROOT}`);
       });
 
+      it("waits for the stream schema before a Root or Entry landing search", async () => {
+        const base = mockStreamList.list.find((st: any) => st.name === "default")!;
+        const expected = {
+          root: ROOT,
+          entrypoint: `CAST(span_kind AS VARCHAR) IN ('2','5') OR ${ROOT}`,
+        };
+        for (const [scope, predicate] of Object.entries(expected)) {
+          let release = () => {};
+          mockGetStream.mockImplementation(
+            () =>
+              new Promise((resolve) => {
+                release = () =>
+                  resolve({
+                    ...base,
+                    schema: [...base.schema, { name: "reference_parent_span_id", type: "Utf8" }],
+                  });
+              }),
+          );
+          mockSearchObj.meta.scope = scope;
+          mockSearchObj.data.stream.hasParentColumn = false;
+          mockFetchQueryDataWithHttpStream.mockClear();
+          mountPage();
+          await flushPromises();
+          expect(ownCalls()).toHaveLength(0);
+          release();
+          await vi.waitFor(() => expect(ownCalls().length).toBeGreaterThan(0));
+          const [request] = ownCalls()[0];
+          expect(b64DecodeUnicode(request.queryReq.query.sql)).toContain(predicate);
+          wrapper.unmount();
+        }
+      });
+
       it("reads whether the stream records reference_parent_span_id", async () => {
         await mountSql();
         const base = mockStreamList.list.find((st: any) => st.name === "default")!;
@@ -6590,7 +7394,7 @@ describe("Index.vue (Main Traces Page)", () => {
       it("groups by a field picked from the field list", async () => {
         await mountSql();
         mockSearchObj.data.resultGrid.currentPage = 2;
-        wrapper.findComponent({ name: "index-list" }).vm.$emit("group-by", "http_method");
+        wrapper.vm.fieldSource.groupBy("http_method");
         await flushPromises();
         expect(mockSearchObj.meta.groupBy).toBe("http_method");
         expect(mockSearchObj.data.resultGrid.currentPage).toBe(0);
@@ -6610,6 +7414,17 @@ describe("Index.vue (Main Traces Page)", () => {
           "http_method = 'GET' and service_name = 'cart'",
         );
         expect(ownSqls()[0]).toMatch(/^SELECT \* FROM "default" WHERE .*service_name = 'cart'/);
+      });
+
+      it("opening a group keeps an earlier condition on the same field", async () => {
+        await mountSql();
+        mockSearchObj.meta.groupBy = "service_name";
+        await runGrouped("service_name != 'batch'");
+        wrapper.vm.onOpenGroup("service_name = 'cart'");
+        await flushPromises();
+        expect(mockSearchObj.data.editorValue).toBe(
+          "service_name != 'batch' and service_name = 'cart'",
+        );
       });
 
       it("records no recent search for a grouped run, as a recent entry holds no Group by", async () => {

@@ -445,6 +445,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
         </template>
 
+        <!-- Main row actions plus the AI fix door beside them, as on the Blocked page. -->
+        <template #row-actions="{ row }">
+          <span class="inline-flex items-center gap-1">
+            <OTableRowActions
+              :actions="rowActions"
+              :row="row"
+              more-data-test="dbm-queries-row-more-actions"
+            />
+            <AiEntryButton
+              v-if="!row.isOther && !row.isFold"
+              v-bind="queryFixDoor(row)"
+              appearance="toolbar-icon"
+            />
+          </span>
+        </template>
+
         <template #cell-services="{ row }">
           <DbmServiceList :services="row.services" data-test="dbm-queries-service" />
         </template>
@@ -573,7 +589,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 // silently drop the page from the cache and bring back the refetch-on-return.
 defineOptions({ name: "DbmQueriesPage" });
 
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, shallowRef } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
 
@@ -600,6 +616,7 @@ import OTable from "@/lib/core/Table/OTable.vue";
 import OTableColumnToggle from "@/lib/core/Table/sub-components/OTableColumnToggle.vue";
 import { useDbmColumnToggle } from "@/composables/dbm/useDbmColumnToggle";
 import type { OTableColumnDef, OTableRowAction } from "@/lib/core/Table/OTable.types";
+import OTableRowActions from "@/lib/core/Table/sub-components/OTableRowActions.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
@@ -613,7 +630,6 @@ import dbMonitoringService, {
   type QuerySortKey,
   type ServerQueryRow,
 } from "@/services/db_monitoring";
-import config from "@/aws-exports";
 import analytics from "@/services/product_analytics";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { hasDbmTraceVantage } from "@/composables/dbm/useDbmTraceVantage";
@@ -625,7 +641,8 @@ import { tabCountProps } from "@/composables/dbm/useDbmTabCounts";
 import { useDbmListPage } from "@/composables/dbm/useDbmListPage";
 import { useDbmOwnFilterSync } from "@/composables/dbm/useDbmScopeFilters";
 import { createDbmContextProvider } from "@/composables/contextProviders";
-import { buildQueryFixPrompt } from "@/utils/dbm/aiPrompts";
+import { dbmFixDoor } from "@/components/dbm/dbmDoors";
+import { useLoadedOrg } from "@/utils/assistant/doorBinding";
 import { buildDbmPrefill } from "@/utils/alerts/prefill/fromDbm";
 import { requestAlertCreation } from "@/composables/alerts/useAlertCreation";
 import { emptyColumnIds } from "@/utils/dbm/emptyColumns";
@@ -676,16 +693,7 @@ const store = useStore();
 const route = useRoute();
 const router = useRouter();
 
-// This page is a route root, so MainLayout's `@sendToAiChat` binding is on it
-// directly — no re-emit chain needed.
-const emit = defineEmits<{
-  (e: "sendToAiChat", value: { query: string; autoSend: boolean }): void;
-}>();
-
 const aiLock = useLicenseLock("ai_assistant");
-const aiEnabled = computed(
-  () => config.isEnterprise == "true" && Boolean(store.state.zoConfig?.ai_enabled),
-);
 
 // The shared list-page spine: scope from the URL, the request-sequence guard,
 // the shell's badge snapshot, refresh/date-change handlers and the load
@@ -1930,12 +1938,15 @@ const rowActions = computed<OTableRowAction[]>(() => {
     action("traces", "account-tree", t("dbm.queries.actions.traces")),
     action("copy", "content-copy", t("dbm.queries.actions.copy")),
     action("alert", "notifications-active", t("dbm.common.createAlert")),
-    {
-      ...action("ai", "brain-circuit", t("dbm.ai.rowSuggestFix")),
-      // Absent when AI is off, locked when the license lacks it.
-      visible: (row) => !row.isOther && !row.isFold && (aiLock.locked.value || aiEnabled.value),
-      disabled: () => (aiLock.locked.value ? aiLock.lockedReason.value : false),
-    },
+    // Locked when the license lacks it; otherwise the fix is its own door beside the row actions.
+    ...(aiLock.locked.value
+      ? [
+          {
+            ...action("ai", "brain-circuit", t("dbm.ai.rowSuggestFix")),
+            disabled: () => aiLock.lockedReason.value,
+          },
+        ]
+      : []),
   ];
 });
 
@@ -1943,10 +1954,6 @@ const onRowAction = async (id: string, row: QueryRow) => {
   analytics.track("dbm_row_action_clicked", { page: "queries", action: id });
   if (id === "traces") {
     openQueryDetail(row, "samples");
-    return;
-  }
-  if (id === "ai") {
-    askAiForFix(row);
     return;
   }
   if (id === "copy") {
@@ -2348,24 +2355,35 @@ const onEmptyAction = (cause: DbmEmptyCauseId) => {
  * about them rather than sending an empty list, which a model reads as "nobody
  * calls it".
  */
-const askAiForFix = (row: QueryRow) => {
-  emit("sendToAiChat", {
-    query: buildQueryFixPrompt({
-      queryNorm: row.query_norm || row.queryText,
-      dbSystem: row.db_system,
-      dbInstance: row.db_instance,
-      p50Ns: row.p50_ns,
-      p95Ns: row.p95_ns,
-      p99Ns: row.p99_ns,
-      maxNs: row.max_ns,
-      totalTimeNs: row.total_time_ns,
-      calls: row.calls,
-      errors: row.errors,
-      callsPerTrace: row.callsPerTrace,
-    }),
-    autoSend: true,
-  });
-};
+const queryFixInput = (row: QueryRow) => ({
+  queryNorm: row.query_norm || row.queryText,
+  dbSystem: row.db_system,
+  dbInstance: row.db_instance,
+  p50Ns: row.p50_ns,
+  p95Ns: row.p95_ns,
+  p99Ns: row.p99_ns,
+  maxNs: row.max_ns,
+  totalTimeNs: row.total_time_ns,
+  calls: row.calls,
+  errors: row.errors,
+  callsPerTrace: row.callsPerTrace,
+});
+
+const AiEntryButton = defineAsyncComponent(
+  () => import("@/components/ai-assistant/entry/AiEntryButton.vue"),
+);
+// The org the rows were loaded under, so a door left on screen after an org switch is refused.
+const loadedOrg = useLoadedOrg(
+  () => rows.value,
+  () => store.state.selectedOrganization?.identifier ?? "",
+);
+const queryFixDoor = (row: QueryRow) =>
+  dbmFixDoor(
+    { label: t("dbm.ai.rowSuggestFix"), tooltip: t("dbm.ai.suggestFixHint") },
+    () => ({ kind: "query", input: queryFixInput(row) }),
+    store.state,
+    loadedOrg.value,
+  );
 
 // Registered/unregistered by useDbmListPage around this page's lifecycle.
 const dbmContext = createDbmContextProvider(

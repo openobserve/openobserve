@@ -18,12 +18,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <div class="scheduled-pipeline-container h-full w-full">
     <!-- <OSeparator /> -->
 
-    <div class="stepper-header mb-2 flex h-full w-full">
-      <div
-        :class="store.state.isAiChatEnabled ? 'w-[75%]' : 'w-full'"
-        class="flex"
-        style="height: 100% !important"
-      >
+    <div :ref="docked ? docked.dockSlot : undefined" class="stepper-header mb-2 flex h-full w-full">
+      <div class="flex w-full max-md:overflow-y-auto" style="height: 100% !important">
         <!-- Collapsed field list bar (shown when hidden) -->
         <div
           v-if="collapseFields"
@@ -41,7 +37,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OSplitter
           v-model="splitterModel"
           :style="{ width: collapseFields ? 'calc(100% - 3.125rem)' : '100%' }"
-          class="o2-custom-splitter"
+          class="o2-custom-splitter max-md:flex-col! max-md:self-start"
+          before-class="max-md:w-full! max-md:h-auto!"
+          after-class="max-md:w-full! max-md:h-auto! max-md:flex-none"
+          separator-class="max-md:hidden"
         >
           <template #before>
             <div class="flex h-full flex-col">
@@ -53,7 +52,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <OButton
                   variant="outline"
                   size="icon-xs-sq"
-                  class="rotate-90"
+                  class="rotate-90 max-md:hidden"
                   icon-left="unfold-less"
                   :title="t('search.collapseFields')"
                   data-test="scheduled-pipeline-collapse-btn"
@@ -61,9 +60,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 />
               </div>
               <div class="flex min-h-0 flex-1 flex-col ps-2">
-                <div class="min-h-0 w-full flex-1 overflow-y-auto">
-                  <!-- fieldlist section -->
-                  <div class="flex flex-col overflow-hidden">
+                <div class="flex min-h-0 w-full flex-1 flex-col">
+                  <div
+                    class="flex min-h-0 flex-col"
+                    :class="expandState.buildQuery ? 'flex-1' : 'shrink-0'"
+                  >
                     <span @click.stop="expandState.buildQuery = !expandState.buildQuery">
                       <FullViewContainer
                         name="query"
@@ -71,155 +72,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         :label="t('pipeline.buildQuery')"
                       />
                     </span>
-                    <div v-show="expandState.buildQuery" class="flex flex-col pt-2">
-                      <div class="shrink-0">
-                        <OFormSelect
-                          name="stream_type"
-                          :options="streamTypes"
-                          :label="t('alerts.streamType')"
-                          required
-                          class="no-case mb-1 w-full"
-                          data-test="scheduled-pipeline-stream-type-select"
-                        />
-
-                        <OFormSelect
-                          name="stream_name"
-                          :options="filteredStreams"
-                          labelKey="label"
-                          valueKey="value"
-                          :label="t('alerts.stream_name')"
-                          :placeholder="t('pipeline.selectStream')"
-                          :loading="streamsLoading"
-                          class="no-case my-1 w-full"
-                          data-test="scheduled-pipeline-stream-name-select"
-                          @open="getStreamList"
-                        />
-                      </div>
-
-                      <!-- FieldList scrolls within a capped height -->
-                      <div
-                        style="max-height: 40vh"
-                        class="pipeline-field-list-wrapper overflow-y-auto"
-                      >
-                        <GroupedFieldList
-                          :fields="streamFields"
-                          :theme="store.state.theme"
-                          :show-pagination="false"
-                          :page-size="50"
-                          search-class="px-0!"
-                        >
-                          <template #field-row="{ row }">
-                            <FieldRow
-                              :field="row"
-                              :selected-fields="[]"
-                              :timestamp-column="store.state.zoConfig.timestamp_column"
-                              :theme="store.state.theme"
-                              :show-quick-mode="false"
-                              :show-visibility-toggle="false"
-                              :show-fts-field-values="showFtsFieldValues"
-                              @add-to-filter="addFieldSearchTerm(`${row.name}=''`)"
-                            >
-                              <template v-if="isFieldExpandable(row)" #expansion="{ field }">
-                                <FieldExpansion
-                                  :field="field"
-                                  :field-values="fieldValues[field.name]"
-                                  :expanded="expandedRows?.[field.name] ?? false"
-                                  :theme="store.state.theme"
-                                  :show-visibility-toggle="false"
-                                  :show-filter-icon="false"
-                                  :show-quick-mode="false"
-                                  :default-values-count="defaultValuesCount"
-                                  @add-to-filter="(val: string) => addFieldSearchTerm(val)"
-                                  @add-search-term="handleAddSearchTerm"
-                                  @add-multiple-search-terms="handleAddMultipleSearchTerms"
-                                  @remove-field-filter="
-                                    (fn: string) => handleSidebarEvent('remove-field', fn)
-                                  "
-                                  @search-field-values="handleSearchFieldValues"
-                                  @load-more-values="handleLoadMoreValues"
-                                  @before-show="(event: any, f: any) => openFilterCreator(f)"
-                                  @before-hide="(f: any) => closeField(f.name)"
-                                >
-                                  <!-- Duration percentiles for traces -->
-                                  <template
-                                    v-if="
-                                      field.name === 'duration' && selectedStreamType === 'traces'
-                                    "
-                                    #body
-                                  >
-                                    <div
-                                      v-if="durationPercentilesLoading"
-                                      class="flex justify-center py-2"
-                                    >
-                                      <OSpinner size="xs" />
-                                    </div>
-                                    <template v-else-if="hasDurationPercentiles">
-                                      <div
-                                        v-for="p in PERCENTILE_LABELS"
-                                        :key="p.key"
-                                        class="flex items-center justify-between py-[0.15rem] ps-2"
-                                      >
-                                        <span class="text-2xs w-8 shrink-0">{{ p.label }}</span>
-                                        <span class="text-2xs flex-1 pe-1 text-right">
-                                          {{ formatPercentile(durationPercentiles[p.key]) }}
-                                        </span>
-                                        <div class="flex w-[2.7rem]">
-                                          <OButton
-                                            v-if="p.key !== 'max'"
-                                            variant="ghost"
-                                            size="icon-xs-circle"
-                                            :title="
-                                              t('common.durationGte', {
-                                                value: formatPercentile(durationPercentiles[p.key]),
-                                              })
-                                            "
-                                            @click.stop="
-                                              addFieldSearchTerm(
-                                                `duration>='${formatPercentile(durationPercentiles[p.key])}'`,
-                                              )
-                                            "
-                                            class="border-card-glass-border! ms-0.5! border!"
-                                          >
-                                            <OIcon
-                                              name="arrow-forward-ios"
-                                              size="sm"
-                                              class="h-[0.4rem]! w-[0.4rem]!"
-                                            />
-                                          </OButton>
-                                          <OButton
-                                            variant="ghost"
-                                            size="icon-xs-circle"
-                                            :title="
-                                              t('common.durationLte', {
-                                                value: formatPercentile(durationPercentiles[p.key]),
-                                              })
-                                            "
-                                            @click.stop="
-                                              addFieldSearchTerm(
-                                                `duration<='${formatPercentile(durationPercentiles[p.key])}'`,
-                                              )
-                                            "
-                                            class="border-card-glass-border! ms-auto! me-2! border!"
-                                          >
-                                            <OIcon
-                                              name="arrow-back-ios"
-                                              size="sm"
-                                              class="h-[0.4rem]! w-[0.4rem]!"
-                                            />
-                                          </OButton>
-                                        </div>
-                                      </div>
-                                    </template>
-                                    <div v-else class="text-2xs text-text-secondary py-1 ps-2">
-                                      {{ durationPercentileErrMsg || t("common.noValuesFound") }}
-                                    </div>
-                                  </template>
-                                </FieldExpansion>
-                              </template>
-                            </FieldRow>
-                          </template>
-                        </GroupedFieldList>
-                      </div>
+                    <div v-show="expandState.buildQuery" class="flex min-h-0 flex-1 flex-col pt-2">
+                      <StreamFieldPanel
+                        :capabilities="fieldPanelCapabilities"
+                        :source="fieldSource"
+                        test-id-prefix="scheduled-pipeline"
+                        stream-test-id="scheduled-pipeline-stream-name-select"
+                        stream-type-test-id="scheduled-pipeline-stream-type-select"
+                        class="min-h-0 flex-1 max-md:h-[70vh] max-md:flex-none"
+                      />
                     </div>
                   </div>
                   <span @click.stop="expandState.setVariables = !expandState.setVariables">
@@ -231,7 +92,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       class="mt-1"
                     />
                   </span>
-                  <div v-show="expandState.setVariables" class="flex flex-col pt-2">
+                  <div
+                    v-show="expandState.setVariables"
+                    class="flex max-h-1/2 shrink-0 flex-col overflow-y-auto pt-2"
+                  >
                     <div class="flex w-full flex-col gap-4">
                       <div
                         v-if="
@@ -725,7 +589,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :label="tab === 'sql' ? t('pipeline.sqlQuery') : t('pipeline.promqlQuery')"
                     />
                   </span>
-                  <div class="relative">
+                  <AiLabel
+                    v-if="docked?.proposal.label.value"
+                    :state="docked.proposal.label.value"
+                    class="px-2 py-1"
+                    @revert="docked.proposal.revert"
+                    @ask-again="docked.dock.askAgain"
+                  />
+                  <div ref="editorArea" class="relative">
+                    <AssistantDiffBlock
+                      v-if="docked?.proposal.pending.value"
+                      :key="docked.proposal.pending.value.id"
+                      :proposal="docked.proposal.pending.value"
+                      class="absolute inset-0 z-1000"
+                    />
                     <!-- eslint-disable local/no-hardcoded-px -- mixed with vh/vw — vh tracks the window while rem tracks font-size; keep the expression unit-consistent -->
                     <UnifiedQueryEditor
                       v-show="expandState.query"
@@ -749,10 +626,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       "
                       @blur="onBlurQueryEditor"
                       editor-height="calc(100vh - 190px)"
+                      :assistant="scheduledAssistant"
+                      :placeholder="scheduledAssistant ? editorPlaceholder : undefined"
                     />
                     <!-- eslint-enable local/no-hardcoded-px -->
                     <div
-                      v-if="!query && queryEditorPlaceholderFlag && expandState.query"
+                      v-if="
+                        !scheduledAssistant &&
+                        !query &&
+                        queryEditorPlaceholderFlag &&
+                        expandState.query
+                      "
                       class="query-editor-placeholder-overlay pointer-events-none absolute inset-0 z-1 flex items-start ps-[2.15rem] pe-2 pt-0.75 select-none"
                     >
                       <span
@@ -760,6 +644,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         >{{ editorPlaceholder }}</span
                       >
                     </div>
+                  </div>
+                  <div
+                    v-if="tab !== 'promql'"
+                    data-test="scheduled-pipeline-row-limit-note"
+                    class="text-accent px-2 py-0.5 text-xs leading-3"
+                  >
+                    {{ rowLimitNote }}
                   </div>
 
                   <div>
@@ -798,16 +689,31 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :expand-on-row-click="true"
                       :cell-overflow-tooltip="false"
                       data-test="scheduled-pipeline-sql-preview-table"
+                      focus-toolbar
                     >
                       <!-- eslint-enable local/no-hardcoded-px -->
                       <template #cell-source="{ row }">
                         <span class="font-mono text-xs">{{ JSON.stringify(row) }}</span>
                       </template>
-                      <template #cell-hover-actions="{ row, column, active }">
-                        <O2AIContextAddBtn
-                          v-if="active && column.id === '_timestamp'"
-                          data-test="scheduled-pipeline-send-to-ai-btn"
-                          @send-to-ai-chat="sendToAiChat(JSON.stringify(row), true)"
+                      <template #cell-hover-actions="{ row, column, active, menu }">
+                        <ODropdown v-if="menu">
+                          <template #trigger>
+                            <OButton
+                              variant="ghost"
+                              size="icon-sm"
+                              class="max-md:min-h-11 max-md:min-w-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                              :aria-label="t('assistant.entry.rowActions')"
+                              data-test="scheduled-pipeline-preview-row-menu"
+                            >
+                              <OIcon name="more-vert" size="sm" />
+                            </OButton>
+                          </template>
+                          <AiEntryButton v-bind="previewRowDoor(row)" appearance="menu-item" />
+                        </ODropdown>
+                        <AiEntryButton
+                          v-else-if="active && column.id === previewTimestampColumn"
+                          v-bind="previewRowDoor(row)"
+                          appearance="toolbar-icon"
                         />
                       </template>
                       <template #expansion="{ row }">
@@ -820,7 +726,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           :hide-view-related="true"
                           :hide-search-term-actions="true"
                           @copy="copyLogToClipboard"
-                          @send-to-ai-chat="sendToAiChat"
                         />
                       </template>
                     </OTable>
@@ -916,21 +821,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- query-eidtor-part -->
       </div>
 
-      <!-- eslint-disable local/no-hardcoded-px -- mixed with vh/vw — vh tracks the window while rem tracks font-size; keep the expression unit-consistent -->
-      <div
-        class="ms-2 w-1/4 max-w-full"
-        v-if="store.state.isAiChatEnabled"
-        style="min-width: 4.6875rem; height: calc(100vh - 70px) !important"
-      >
-        <O2AIChat
-          style="height: calc(100vh - 70px) !important"
-          :is-open="store.state.isAiChatEnabled"
-          @close="store.state.isAiChatEnabled = false"
-          :aiChatInputContext="aiChatInputContext"
-          :appendMode="aiChatAppendMode"
-        />
-        <!-- eslint-enable local/no-hardcoded-px -->
-      </div>
+      <AssistantDock v-if="docked" :host="docked.adapter" />
     </div>
   </div>
 </template>
@@ -950,23 +841,21 @@ import {
 } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
-import useTheme from "@/composables/useTheme";
-import {
-  getImageURL,
-  timestampToTimezoneDate,
-  formatTimeWithSuffix,
-  b64EncodeUnicode,
-  queryIndexSplit,
-} from "@/utils/zincutils";
+import { timestampToTimezoneDate, queryIndexSplit } from "@/utils/zincutils";
 import searchService from "@/services/search";
 import { toggleFullscreen } from "@/utils/dom";
 import { copyToClipboard } from "@/utils/clipboard";
 import CronExpressionParser from "cron-parser";
 import useDragAndDrop from "@/plugins/pipelines/useDnD";
 import FullViewContainer from "@/components/functions/FullViewContainer.vue";
-import O2AIChat from "@/components/O2AIChat.vue";
+import {
+  useDockedEditor,
+  type DockedEditor,
+  type QueryEditorAssistant,
+} from "@/composables/assistant/pure";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
 import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
@@ -977,24 +866,17 @@ import { firstFieldError } from "@/lib/forms/Form/fieldError";
 
 import useLogs from "@/composables/useLogs";
 
-import GroupedFieldList from "@/components/common/GroupedFieldList.vue";
-import FieldRow from "@/components/common/FieldRow.vue";
+import StreamFieldPanel from "@/components/common/fieldPanel/StreamFieldPanel.vue";
+import DurationPercentilesBody from "@/components/common/fieldPanel/DurationPercentilesBody.vue";
+import useLocalFieldSource from "@/components/common/fieldPanel/useLocalFieldSource";
+import type { FieldPanelCapabilities } from "@/components/common/fieldPanel/fieldPanel.types";
 import useStreams from "@/composables/useStreams";
-import useFieldValuesStream from "@/composables/useFieldValuesStream";
-import useDurationPercentiles from "@/composables/useDurationPercentiles";
-import { applyFieldGrouping, buildSemanticIndex, type FieldObj } from "@/utils/fieldCategories";
-import {
-  useServiceCorrelation,
-  type KeyFieldsConfig,
-  type FieldGroupingConfig,
-} from "@/composables/useServiceCorrelation";
 
 import OTable from "@/lib/core/Table/OTable.vue";
 import JsonPreview from "@/plugins/logs/JsonPreview.vue";
-import O2AIContextAddBtn from "@/components/common/O2AIContextAddBtn.vue";
+import { useLoadedOrg } from "@/utils/assistant/doorBinding";
+import { rowKeyOf } from "@/plugins/logs/logsDoors";
 import PreviewPromqlQuery from "./PreviewPromqlQuery.vue";
-
-import config from "../../../aws-exports";
 
 import useAiChat from "@/composables/useAiChat";
 import { useQueryPlaceholder } from "@/components/logs/useQueryPlaceholder";
@@ -1003,9 +885,8 @@ import useSqlSuggestions from "@/composables/useSuggestions";
 import { useSqlEditorDiagnostics } from "@/composables/useSqlEditorDiagnostics";
 import { type SqlErrorRange } from "@/utils/query/sqlDiagnostics";
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
-import { escapeSingleQuotes } from "@/utils/queryUtils";
+import { logsUtils } from "@/composables/useLogs/logsUtils";
 import { createPipelinesContextProvider } from "@/composables/contextProviders/pipelinesContextProvider";
-import { contextRegistry } from "@/composables/contextProviders";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import {
   getFieldFromExpression,
@@ -1015,7 +896,6 @@ import {
 } from "@/plugins/logs/filterUtils";
 
 const UnifiedQueryEditor = defineAsyncComponent(() => import("@/components/QueryEditor.vue"));
-const FieldExpansion = defineAsyncComponent(() => import("@/components/common/FieldExpansion.vue"));
 
 const props = defineProps([
   "columns",
@@ -1060,7 +940,6 @@ const emits = defineEmits([
   "cancel:form",
   "delete:node",
   "update:fullscreen",
-  "update:stream_type",
   "update:delay",
 ]);
 const { t } = useI18nTyped();
@@ -1073,7 +952,6 @@ const {
   searchObj?: { data?: { stream?: { pipelineQueryStream?: string[] } } };
 } = useLogs(t);
 const { getStream, getStreams } = useStreams(t);
-const { loadSemanticGroups, loadKeyFields, loadFieldGrouping } = useServiceCorrelation();
 const { registerAiChatHandler, removeAiChatHandler } = useAiChat();
 let parser: any;
 
@@ -1169,11 +1047,7 @@ const setAggregation = (value: any) => {
   });
 };
 
-// Stream type / name are form-owned: the two <OFormSelect> controls own
-// `stream_type` / `stream_name`. These are reactive READ views of that single
-// source of truth — every programmatic write goes through form.setFieldValue so
-// all the internal read-sites (query preview, field lists, watches, AI context)
-// keep working off one value, and nothing mirrors it.
+// Stream type / name are form-owned; the field panel's picker writes them through form.setFieldValue.
 const selectedStreamType = form.useStore(
   (s: any) => s.values.stream_type ?? props.streamType ?? "logs",
 );
@@ -1194,7 +1068,6 @@ const query = ref(
 const collapseFields = ref(false);
 
 const store = useStore();
-const { isDark } = useTheme();
 
 const queryEditorPlaceholderFlag = ref(true);
 const pipelineEditorRef: any = ref(null);
@@ -1217,7 +1090,6 @@ const {
   externalErrors: sqlErrorRanges,
 });
 const expandedLogs = ref<any[]>([]);
-const cursorPosition = ref(-1);
 const splitterModel = ref(30);
 const step = ref(1);
 const dateTime = ref<{
@@ -1233,35 +1105,96 @@ const dateTime = ref<{
 });
 const streamFields: any = ref([]);
 const previewPromqlQueryRef: any = ref(null);
-const isHovered = ref(false);
 const loading = ref(false);
 const streamsLoading = ref(false);
 // Flag to prevent the "stream changed → generate default query" watch from
 // firing when the stream name is updated programmatically from the SQL text.
 const isSyncingStreamFromQuery = ref(false);
 
-const aiChatInputContext = ref("");
-const aiChatAppendMode = ref(true);
-
 const userDefinedFields = ref<any[]>([]);
 
-// ─── Field value streaming & duration percentiles ────────────────────
+// ─── Field panel ─────────────────────────────────────────────────────
 
-const {
-  fieldValues,
-  fieldValuesFinalizedValues,
-  fieldValuesCurrentSize,
-  fetchFieldValues,
-  cancelFieldStream,
-  resetFieldValues,
-} = useFieldValuesStream(t);
+const filteredStreams = ref<any[]>([]);
+const streams = ref([]);
+const loadedStreamTypes = ref(new Set());
+
+// Falls back to the last 15 min until the parent's DateTime has reported a range.
+const getEffectiveTimeRange = () => {
+  const now = Date.now() * 1000;
+  return {
+    start_time: dateTime.value.startTime ?? now - 900_000_000,
+    end_time: dateTime.value.endTime ?? now,
+  };
+};
+
+// PromQL has no WHERE to carry a value filter, so its values expansion is read-only.
+const fieldPanelCapabilities = computed<FieldPanelCapabilities>(() => ({
+  streamPicker: "single",
+  streamType: "select",
+  values: true,
+  valueFilters: tab.value === "sql",
+  drag: false,
+  actions: ["add-filter"],
+  footerToggles: [],
+  highlightColumns: false,
+}));
+
+const fieldsLoading = ref(false);
+
+const { fnParsedSQL } = logsUtils();
+
+const namesOtherTable = (node: unknown, table: string): boolean => {
+  if (!node || typeof node !== "object") return false;
+  if (Array.isArray(node)) return node.some((child) => namesOtherTable(child, table));
+  const record = node as Record<string, unknown>;
+  if (record.type === "column_ref" && record.table && record.table !== table) return true;
+  return Object.values(record).some((child) => namesOtherTable(child, table));
+};
+
+// The values query reads the bare stream, so a WHERE over an alias, another table, a sub-select or a CTE would fail there and is left out.
+const fieldPanelSql = computed(() => {
+  if (tab.value !== "sql") return "";
+  const sql = query.value ?? "";
+  const parsed = fnParsedSQL(sql);
+  const from = (parsed?.from ?? []) as { table?: string | null; as?: string | null }[];
+  const table = from[0]?.table;
+  if (from.length !== 1 || !table || from[0].as || parsed?.with?.length) return "";
+  return namesOtherTable(parsed?.where, table) ? "" : sql;
+});
+
+const definedSchemaFields = ref<string[] | null>(null);
+
+const fieldSource = useLocalFieldSource({
+  fields: streamFields,
+  definedSchemaFields,
+  streamName: selectedStreamName,
+  streamType: selectedStreamType,
+  streams: filteredStreams,
+  streamsLoading,
+  loading: fieldsLoading,
+  timeRange: () => {
+    const { start_time, end_time } = getEffectiveTimeRange();
+    return { startTime: start_time, endTime: end_time };
+  },
+  sql: fieldPanelSql,
+  expansionOverride: (field) =>
+    field.name === "duration" && selectedStreamType.value === "traces"
+      ? DurationPercentilesBody
+      : null,
+  onSelectStream: (name) => form.setFieldValue("stream_name", name, { dontUpdateMeta: true }),
+  onChangeStreamType: (type) => form.setFieldValue("stream_type", type, { dontUpdateMeta: true }),
+  onOpenStreams: () => getStreamList(),
+  onAddFilter: (expression) => handleSidebarEvent("add-field", expression),
+  onRemoveFieldFilter: (name) => handleSidebarEvent("remove-field", name),
+});
 
 // ─── Query editor typewriter placeholder ─────────────────────────────
 const isSqlMode = computed(() => tab.value === "sql");
 const noStream = computed(() => !selectedStreamName.value);
 const { placeholder: editorPlaceholder } = useQueryPlaceholder(
   streamFields,
-  fieldValues,
+  fieldSource.fieldValues,
   isSqlMode,
   noStream,
   t,
@@ -1279,40 +1212,12 @@ const {
   resolveFieldValues,
 } = useSqlSuggestions();
 
-const PERCENTILE_LABELS = [
-  { key: "p25", label: raw("P25") },
-  { key: "p50", label: raw("P50") },
-  { key: "p75", label: raw("P75") },
-  { key: "p95", label: raw("P95") },
-  { key: "p99", label: raw("P99") },
-  { key: "max", label: t("pipeline.percentileMax") },
-] as const;
-
-const {
-  percentiles: durationPercentiles,
-  isLoading: durationPercentilesLoading,
-  fetchPercentiles,
-  cancelFetch: cancelPercentileFetch,
-  errMsg: durationPercentileErrMsg,
-} = useDurationPercentiles(t);
-
-const hasDurationPercentiles = computed(() =>
-  PERCENTILE_LABELS.some((p) => durationPercentiles.value[p.key] !== null),
-);
-
-// Percentile values are `number | null`; formatTimeWithSuffix already renders
-// null as "0us", so `?? 0` preserves runtime output while satisfying its `number` param.
-const formatPercentile = (value: number | null) => formatTimeWithSuffix(value ?? 0);
-
-const expandedRows: Ref<Record<string, boolean>> = ref({});
-const expandedIds = ref<string[]>([]);
-const currentSizePerField: Ref<Record<string, number>> = ref({});
-const currentKeyword: Ref<Record<string, string>> = ref({});
-const fieldValuesTimeRange: Ref<Record<string, { start_time: number; end_time: number }>> = ref({});
-
-const defaultValuesCount = computed(() => store.state.zoConfig?.query_values_default_num || 10);
-
-const showFtsFieldValues = computed(() => store.state.zoConfig?.showFtsFieldValues ?? false);
+const rowLimitNote = computed(() => {
+  const limit = store.state.zoConfig?.query_default_limit;
+  return limit
+    ? t("pipeline.queryRowLimitNote", { limit })
+    : t("pipeline.queryRowLimitNoteNoLimit");
+});
 
 const tabOptions = computed(() => [
   {
@@ -1328,12 +1233,6 @@ const tabOptions = computed(() => [
     tooltipLabel: selectedStreamType.value !== "metrics" ? t("pipeline.promqlOnlyForMetrics") : "",
   },
 ]);
-
-const filteredStreams = ref<any[]>([]);
-const streams = ref([]);
-
-// Add a loading state and track stream types that have been loaded
-const loadedStreamTypes = ref(new Set());
 
 watch(
   () => collapseFields.value,
@@ -1365,9 +1264,7 @@ watch(
   },
 );
 
-// The stream-name <OFormSelect> owns `stream_name`; react to the form-owned value
-// here to load the selected stream's fields. The SQL-sync path awaits
-// getStreamFields explicitly, so skip it there to avoid a double fetch.
+// The SQL-sync path awaits getStreamFields itself, so it is skipped here to avoid a double fetch.
 watch(
   () => selectedStreamName.value,
   (val) => {
@@ -1447,59 +1344,12 @@ watch(
   },
 );
 
-// Watch for stream name changes and update context provider
-watch(selectedStreamName, (newStreamName) => {
-  const contextProvider = createPipelinesContextProvider(
-    pipelineObj,
-    store,
-    newStreamName,
-    selectedStreamType.value,
-    tab.value,
-  );
-  contextRegistry.register("pipelines", contextProvider);
-});
-
-// Watch for stream type changes and update context provider
-watch(selectedStreamType, (newStreamType) => {
-  const contextProvider = createPipelinesContextProvider(
-    pipelineObj,
-    store,
-    selectedStreamName.value,
-    newStreamType,
-    tab.value,
-  );
-  contextRegistry.register("pipelines", contextProvider);
-});
-
-// Watch for query type changes and update context provider
-watch(tab, (newTab) => {
-  const contextProvider = createPipelinesContextProvider(
-    pipelineObj,
-    store,
-    selectedStreamName.value,
-    selectedStreamType.value,
-    newTab,
-  );
-  contextRegistry.register("pipelines", contextProvider);
-});
-
 onBeforeMount(async () => {
   await importSqlParser();
 });
 
 onMounted(async () => {
   await getStreamList();
-
-  // Initialize context provider for AI queries
-  const contextProvider = createPipelinesContextProvider(
-    pipelineObj,
-    store,
-    selectedStreamName.value,
-    selectedStreamType.value,
-    tab.value,
-  );
-  contextRegistry.register("pipelines", contextProvider);
-  contextRegistry.setActive("pipelines");
 
   setTimeout(() => {
     if (tab.value === "sql" && query.value != "") {
@@ -1523,8 +1373,6 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   removeAiContextHandler();
-  contextRegistry.unregister("pipelines");
-  contextRegistry.setActive("");
 });
 
 const importSqlParser = async () => {
@@ -1677,8 +1525,6 @@ const getNumericColumns = computed(() => {
 const formIsSubmitting = form.useStore((s: any) => s.isSubmitting);
 
 const filteredNumericColumns = ref(getNumericColumns.value);
-
-const streamTypes = ["logs", "metrics", "traces"];
 
 const rows = ref([]);
 
@@ -1927,11 +1773,13 @@ const collapseFieldList = () => {
 };
 
 const getStreamFields = () => {
+  fieldsLoading.value = true;
   return new Promise((resolve) => {
     getStream(selectedStreamName.value, selectedStreamType.value, true)
       .then(async (stream: any) => {
         streamFields.value = [];
         userDefinedFields.value = [];
+        definedSchemaFields.value = stream.settings?.defined_schema_fields ?? null;
         const ftsKeys: string[] = stream.settings?.full_text_search_keys || [];
         const timestampColumn: string = store.state.zoConfig.timestamp_column;
         stream.schema?.forEach((field: any) => {
@@ -1948,232 +1796,15 @@ const getStreamFields = () => {
             ...field,
           });
         });
-
-        // Apply field grouping (same as logs/traces)
-        try {
-          const isEnterprise = config.isEnterprise === "true" || config.isCloud === "true";
-          const [semanticAliases, keyFieldsConfig, fieldGrouping] = await Promise.all([
-            isEnterprise ? loadSemanticGroups() : Promise.resolve([]),
-            loadKeyFields(),
-            loadFieldGrouping(),
-          ]);
-          const grouping = (fieldGrouping as FieldGroupingConfig).prefix_aliases
-            ? (fieldGrouping as FieldGroupingConfig)
-            : null;
-          const semanticIndex =
-            semanticAliases.length > 0 ? buildSemanticIndex(semanticAliases, grouping) : null;
-          const keySpec = (keyFieldsConfig as KeyFieldsConfig)[selectedStreamType.value] ?? {
-            fields: [],
-            groups: [],
-          };
-          const keyFieldSet = new Set(keySpec.fields.map((f: string) => f.toLowerCase()));
-          const keyGroupSet = new Set(keySpec.groups.map((g: string) => g.toLowerCase()));
-
-          streamFields.value = applyFieldGrouping(
-            streamFields.value as FieldObj[],
-            semanticIndex,
-            keyFieldSet,
-            keyGroupSet,
-          );
-        } catch (groupErr) {
-          console.warn("Field grouping failed for pipeline, using flat list", groupErr);
-        }
       })
       .finally(() => {
+        fieldsLoading.value = false;
         // Query is cleared when stream changes (see watch on selectedStreamName);
         // initial query generation happens in onMounted.
         expandState.value.query = true;
         expandState.value.output = false;
         resolve(true);
       });
-  });
-};
-
-// ─── Field value helpers (moved from sidebar/FieldList) ──────────────
-
-const buildSql = (streamName: string, whereClause?: string) =>
-  b64EncodeUnicode(`SELECT * FROM "${streamName}"${whereClause ? ` WHERE ${whereClause}` : ""}`) ||
-  "";
-
-function isFieldExpandable(row: any) {
-  if (row.isGroup || row.label) return false;
-  if (row.ftsKey && !showFtsFieldValues.value) return false;
-  if (!row.showValues) return false;
-  return true;
-}
-
-// Default to last 15 min when dateTime hasn't been set yet (mount-order race
-// with the parent's DateTime component — see Query.vue).
-const getEffectiveTimeRange = () => {
-  const now = Date.now() * 1000;
-  return {
-    start_time: dateTime.value.startTime ?? now - 900_000_000,
-    end_time: dateTime.value.endTime ?? now,
-  };
-};
-
-function openFilterCreator({ name, ftsKey, stream_name }: any) {
-  if (ftsKey && !showFtsFieldValues.value) return;
-
-  expandedRows.value[name] = true;
-  expandedIds.value = [name];
-
-  // Duration field in traces — fetch percentiles instead of regular values
-  if (name === "duration" && selectedStreamType.value === "traces") {
-    cancelPercentileFetch();
-    const { start_time, end_time } = getEffectiveTimeRange();
-    fetchPercentiles({
-      streamName: stream_name || selectedStreamName.value,
-      startTime: start_time,
-      endTime: end_time,
-      whereClause: "",
-    });
-    return;
-  }
-
-  cancelFieldStream(name);
-  currentSizePerField.value[name] = defaultValuesCount.value;
-  currentKeyword.value[name] = "";
-  const { start_time, end_time } = getEffectiveTimeRange();
-  fieldValuesTimeRange.value[name] = { start_time, end_time };
-  resetFieldValues(name, true);
-
-  const resolvedStream = stream_name || selectedStreamName.value;
-  fieldValuesCurrentSize.value[name] = defaultValuesCount.value;
-
-  fetchFieldValues({
-    fields: [name],
-    size: defaultValuesCount.value,
-    no_count: false,
-    start_time,
-    end_time,
-    stream_name: resolvedStream,
-    stream_type: selectedStreamType.value,
-    sql: buildSql(resolvedStream),
-    timeout: 30000,
-    use_cache: (globalThis as any).use_cache ?? true,
-  });
-}
-
-function closeField(fieldName: string) {
-  if (fieldName === "duration" && selectedStreamType.value === "traces") {
-    cancelPercentileFetch();
-  } else {
-    cancelFieldStream(fieldName);
-    currentSizePerField.value[fieldName] = 0;
-    currentKeyword.value[fieldName] = "";
-    delete fieldValuesTimeRange.value[fieldName];
-    resetFieldValues(fieldName);
-  }
-  expandedRows.value[fieldName] = false;
-  expandedIds.value = expandedIds.value.filter((id) => id !== fieldName);
-}
-
-const handleSearchFieldValues = (fieldName: string, term: string) => {
-  const row: any = (streamFields.value as any[]).find((f: any) => f.name === fieldName);
-  const resolvedStream = row?.stream_name || selectedStreamName.value;
-  currentKeyword.value[fieldName] = term;
-  currentSizePerField.value[fieldName] = defaultValuesCount.value;
-  fieldValuesCurrentSize.value[fieldName] = defaultValuesCount.value;
-  delete fieldValuesFinalizedValues.value[fieldName];
-  cancelFieldStream(fieldName);
-  resetFieldValues(fieldName, true);
-
-  const pinnedTime = fieldValuesTimeRange.value[fieldName];
-  const effective = getEffectiveTimeRange();
-  fetchFieldValues({
-    fields: [fieldName],
-    size: defaultValuesCount.value,
-    no_count: false,
-    start_time: pinnedTime?.start_time ?? effective.start_time,
-    end_time: pinnedTime?.end_time ?? effective.end_time,
-    stream_name: resolvedStream,
-    stream_type: selectedStreamType.value,
-    sql: buildSql(resolvedStream),
-    keyword: term || undefined,
-    timeout: 30000,
-    use_cache: (globalThis as any).use_cache ?? true,
-  });
-};
-
-const handleLoadMoreValues = (fieldName: string) => {
-  const row: any = (streamFields.value as any[]).find((f: any) => f.name === fieldName);
-  const resolvedStream = row?.stream_name || selectedStreamName.value;
-  const newSize =
-    (currentSizePerField.value[fieldName] ?? defaultValuesCount.value) + defaultValuesCount.value;
-  currentSizePerField.value[fieldName] = newSize;
-  fieldValuesCurrentSize.value[fieldName] = newSize;
-  fieldValuesFinalizedValues.value[fieldName] = [...(fieldValues.value[fieldName]?.values || [])];
-
-  const pinnedTime = fieldValuesTimeRange.value[fieldName];
-  const effective2 = getEffectiveTimeRange();
-  fetchFieldValues({
-    fields: [fieldName],
-    size: newSize,
-    no_count: false,
-    start_time: pinnedTime?.start_time ?? effective2.start_time,
-    end_time: pinnedTime?.end_time ?? effective2.end_time,
-    stream_name: resolvedStream,
-    stream_type: selectedStreamType.value,
-    sql: buildSql(resolvedStream),
-    keyword: currentKeyword.value[fieldName] || undefined,
-    timeout: 30000,
-    use_cache: (globalThis as any).use_cache ?? true,
-  });
-};
-
-const isNullValue = (v: string) =>
-  v === null || v === undefined || v === "" || v.toLowerCase() === "null";
-
-const buildExpression = (fieldName: string, v: string, action: string) =>
-  isNullValue(v)
-    ? action === "include"
-      ? `${fieldName} IS NULL`
-      : `${fieldName} IS NOT NULL`
-    : action === "include"
-      ? `${fieldName}='${escapeSingleQuotes(v)}'`
-      : `${fieldName}!='${escapeSingleQuotes(v)}'`;
-
-const handleAddSearchTerm = (fieldName: string, value: string, action: string) => {
-  handleSidebarEvent("add-field", buildExpression(fieldName, value, action));
-};
-
-const handleAddMultipleSearchTerms = (fieldName: string, values: string[], action: string) => {
-  const joinOp = action === "include" ? " or " : " and ";
-  const expressions = values.map((v) => buildExpression(fieldName, v, action));
-  handleSidebarEvent(
-    "add-field",
-    expressions.length > 1 ? `(${expressions.join(joinOp)})` : expressions[0],
-  );
-};
-
-const addFieldSearchTerm = (term: string) => {
-  handleSidebarEvent("add-field", term);
-};
-
-const filterStreams = (val: string, update: any) => {
-  update(() => {
-    if (!val || val === "") {
-      // If value is empty, show all streams
-      filteredStreams.value = streams.value.map((stream: any) => ({
-        label: raw(stream.name),
-        value: stream.name,
-      }));
-      // Only fetch if we haven't loaded this stream type yet
-      if (!loadedStreamTypes.value.has(selectedStreamType.value) && !streamsLoading.value) {
-        getStreamList();
-      }
-    } else {
-      // Filter existing streams based on the search value
-      filteredStreams.value = streams.value
-        .map((stream: any) => ({
-          label: raw(stream.name),
-          value: stream.name,
-        }))
-        .filter((stream: any) => {
-          return stream.label.toLowerCase().indexOf(val.toLowerCase()) > -1;
-        });
-    }
   });
 };
 
@@ -2232,18 +1863,7 @@ const getFirstSqlTerminatingClause = (sql: string): string | null => {
   return firstClause;
 };
 
-const normalizeFilterValue = (filter: string) => {
-  const isFilterValueNull = filter.split(/=|!=/)[1] === "'null'";
-
-  if (!isFilterValueNull) return filter;
-
-  return filter
-    .replace(/=|!=/, (match) => (match === "=" ? " is " : " is not "))
-    .replace(/'null'/, "null");
-};
-
-const insertSqlFilter = (sql: string, filterValue: string) => {
-  const filter = normalizeFilterValue(filterValue);
+const insertSqlFilter = (sql: string, filter: string) => {
   const query = sql.trimEnd().replace(/;$/, "").trimEnd();
 
   if (!query) return filter;
@@ -2299,56 +1919,32 @@ const removeSqlFieldFilter = (sql: string, fieldName: string) => {
   return trailingClause.trim() ? `${nextSql} ${trailingClause.trim()}` : nextSql;
 };
 
-const handleSidebarEvent = (event: string, value: any) => {
-  if (pipelineEditorRef.value) {
-    const currentQuery: string = pipelineEditorRef.value.getValue() ?? "";
+// The editor inserts at its own selection; before Monaco is ready there is no caret, so the text is appended.
+const insertAtEditorCaret = (currentQuery: string, text: string): string => {
+  if (pipelineEditorRef.value.insertAtCursor?.(text))
+    return pipelineEditorRef.value.getValue() ?? "";
+  pipelineEditorRef.value.setValue(currentQuery + text);
+  return currentQuery + text;
+};
 
-    if (event === "remove-field") {
-      const newQuery =
-        tab.value === "sql"
-          ? removeSqlFieldFilter(currentQuery, value)
-          : removeFieldCondition(currentQuery, value);
-      pipelineEditorRef.value.setValue(newQuery);
-      updateQueryValue(newQuery);
-      cursorPosition.value = newQuery.length - 1;
-      return;
-    }
-
-    // For include/exclude expressions in SQL mode, append with WHERE / AND so the
-    // resulting query stays syntactically valid.
-    if (tab.value === "sql" && !value.endsWith("=''")) {
-      const newQuery = insertSqlFilter(currentQuery, value);
-      pipelineEditorRef.value.setValue(newQuery);
-      updateQueryValue(newQuery);
-      cursorPosition.value = newQuery.length - 1;
-      return;
-    }
-
-    // For bare field names (add button) or non-SQL modes: insert at cursor.
-    const insertValue = value.endsWith("=''") ? value.split("=")[0].trim() : value;
-    const valueToInsert = ` ${insertValue} `;
-    let cursorIndex = pipelineEditorRef.value?.getCursorIndex();
-    if (cursorIndex != -1) {
-      cursorPosition.value = cursorIndex;
-    } else if (cursorIndex == -1 && cursorPosition.value == -1) {
-      cursorPosition.value = currentQuery.length;
-    }
-
-    // Insert at cursor position
+const handleSidebarEvent = (event: string, value: string) => {
+  if (!pipelineEditorRef.value) return;
+  // PromQL carries no value filters, so there is nothing to remove there.
+  if (event === "remove-field" && tab.value !== "sql") return;
+  const currentQuery: string = pipelineEditorRef.value.getValue() ?? "";
+  // The + action sends `field=''`; on every tab it drops only the bare name at the caret, so the user writes the condition.
+  const isPlaceholder = value.endsWith("=''");
+  if (event === "remove-field" || (tab.value === "sql" && !isPlaceholder)) {
     const newQuery =
-      currentQuery.slice(0, cursorPosition.value + 1) +
-      valueToInsert +
-      currentQuery.slice(cursorPosition.value + 1);
-    if (cursorPosition.value != -1) {
-      cursorPosition.value += valueToInsert.length;
-    }
-
-    // Set the new value
+      event === "remove-field"
+        ? removeSqlFieldFilter(currentQuery, value)
+        : insertSqlFilter(currentQuery, value);
     pipelineEditorRef.value.setValue(newQuery);
     updateQueryValue(newQuery);
-  } else {
-    console.log("Could not find editor instance");
+    return;
   }
+  const text = isPlaceholder ? value.split("=")[0].trim() : value;
+  updateQueryValue(insertAtEditorCaret(currentQuery, ` ${text} `));
 };
 const updateDateChange = (date: any) => {
   if (JSON.stringify(date) === JSON.stringify(dateTime.value)) return;
@@ -2456,22 +2052,7 @@ const updateDelay = (val: any) => {
   emits("update:delay", val);
 };
 
-const toggleAIChat = () => {
-  const isEnabled = !store.state.isAiChatEnabled;
-  store.dispatch("setIsAiChatEnabled", isEnabled);
-};
-
-const getBtnLogo = computed(() => {
-  if (isHovered.value || store.state.isAiChatEnabled) {
-    return getImageURL("images/common/ai_icon_dark.svg");
-  }
-
-  return isDark.value
-    ? getImageURL("images/common/ai_icon_dark.svg")
-    : getImageURL("images/common/ai_icon_gradient.svg");
-});
-
-// [START] O2 AI Context Handler
+// [START] AI Context Handler
 
 const registerAiContextHandler = () => {
   registerAiChatHandler(getContext);
@@ -2528,18 +2109,117 @@ const removeAiContextHandler = () => {
   removeAiChatHandler();
 };
 
-// [END] O2 AI Context Handler
+// [END] AI Context Handler
 
-const sendToAiChat = (value: any, append: boolean = true) => {
-  aiChatAppendMode.value = append;
-  aiChatInputContext.value = value;
-  store.dispatch("setIsAiChatEnabled", true);
+const loadedOrg = useLoadedOrg(
+  () => rows.value,
+  () => store.state.selectedOrganization?.identifier ?? "",
+);
+const AiLabel = defineAsyncComponent(() => import("@/components/ai-assistant/entry/AiLabel.vue"));
+const AssistantDiffBlock = defineAsyncComponent(
+  () => import("@/components/ai-assistant/evidence/AssistantDiffBlock.vue"),
+);
+const AssistantDock = defineAsyncComponent(
+  () => import("@/components/ai-assistant/shell/AssistantDock.vue"),
+);
+const AiEntryButton = defineAsyncComponent(
+  () => import("@/components/ai-assistant/entry/AiEntryButton.vue"),
+);
+// The org's timestamp column, not the literal `_timestamp`.
+const previewTimestampColumn = computed(
+  () => store.state.zoConfig?.timestamp_column || "_timestamp",
+);
 
-  // Clear context after setting to prevent accumulation
-  nextTick(() => {
-    aiChatInputContext.value = "";
+const previewRowDoor = (row: Record<string, unknown>) => ({
+  verb: "add_to_chat" as const,
+  entryKind: "object_verb" as const,
+  boundOrg: loadedOrg.value,
+  objectKind: "log_row" as const,
+  thread: "current" as const,
+  dockHost: "scheduled_query" as const,
+  label: t("assistant.entry.addPreviewRow"),
+  tooltip: t("assistant.entry.tooltip.add"),
+  dataTest: "ai-entry-pipeline-preview-add" as const,
+  objectKey: rowKeyOf(row, previewTimestampColumn.value),
+  build: async () => {
+    const now = Date.now();
+    const from = Number(dateTime.value.startTime) / 1000;
+    const to = Number(dateTime.value.endTime) / 1000;
+    return (await import("@/utils/assistant/prompts")).buildLogRowPrompt({
+      org: store.state.selectedOrganization?.identifier ?? "",
+      stream: selectedStreamName.value || "",
+      row,
+      timestampField: previewTimestampColumn.value,
+      range: from > 0 && to > 0 ? { from, to } : { from: now - 15 * 60_000, to: now },
+      timeZone: store.state.timezone || "UTC",
+      query: String(query.value ?? ""),
+      mode: "sql",
+      source: {
+        kind: "pipeline",
+        name: String(pipelineObj.currentSelectedPipeline?.name ?? ""),
+      },
+    });
+  },
+});
+
+const editorArea = ref<HTMLElement | null>(null);
+const openedWithQuery = query.value ?? "";
+const docked: DockedEditor | null = scheduledQueryHost();
+const scheduledAssistant: QueryEditorAssistant | null = docked
+  ? {
+      id: "scheduled_query",
+      proposal: docked.proposal,
+      get stream() {
+        return String(selectedStreamName.value ?? "");
+      },
+      get streamType() {
+        return String(selectedStreamType.value ?? "");
+      },
+      get timeRange() {
+        const minutes = Number(triggerData.value.period);
+        if (!Number.isFinite(minutes) || minutes <= 0) return undefined;
+        const to = Date.now();
+        return { from: to - minutes * 60_000, to, period: `${minutes}m` };
+      },
+      run: () => void runQuery(),
+    }
+  : null;
+
+function scheduledQueryHost(): DockedEditor {
+  const nodeEdited = form.useStore((s: { isDirty: boolean }) => s.isDirty);
+  return useDockedEditor({
+    id: "scheduled_query",
+    objectKind: "pipeline_node",
+    objectTitle: () => {
+      const pipeline = String(pipelineObj.currentSelectedPipeline?.name ?? "");
+      return pipeline
+        ? t("assistant.editor.title.queryNode", { pipeline: raw(pipeline) })
+        : t("assistant.editor.title.queryNodeNew");
+    },
+    language: () => (tab.value === "promql" ? "promql" : "sql"),
+    getBuffer: () => String(query.value ?? ""),
+    getContext: () => ({
+      ...createPipelinesContextProvider(
+        pipelineObj,
+        store,
+        selectedStreamName.value,
+        selectedStreamType.value,
+        tab.value,
+      ).getContext(),
+      ...(tab.value === "sql"
+        ? { currentSQLQuery: String(query.value ?? "") }
+        : { currentQuery: String(query.value ?? "") }),
+    }),
+    isDirty: () => !!nodeEdited.value || String(query.value ?? "") !== openedWithQuery,
+    run: () => void runQuery(),
+    focusEditor: () => editorArea.value?.querySelector<HTMLElement>("textarea")?.focus(),
+    write(text) {
+      updateQueryValue(text);
+      pipelineEditorRef.value?.replaceValue?.(text);
+    },
+    area: () => editorArea.value,
   });
-};
+}
 
 defineExpose({
   tab,
@@ -2572,7 +2252,8 @@ defineExpose({
   filteredStreams,
   streams,
   selectedStreamType,
-  filterStreams,
+  fieldSource,
+  fieldPanelCapabilities,
   handleSidebarEvent,
   dateTime,
   updateDateChange,
@@ -2583,21 +2264,14 @@ defineExpose({
   loading,
   sideBarSplitterModel,
   previewPromqlQueryRef,
-  cursorPosition,
   focusQueryEditor,
   expandedLogs,
   copyLogToClipboard,
   copyToClipboard,
   updateDelay,
   delayCondition,
-  toggleAIChat,
-  isHovered,
-  getBtnLogo,
   isFullscreen,
   handleFullScreen,
-  sendToAiChat,
-  aiChatInputContext,
-  aiChatAppendMode,
   effectiveKeywords,
   effectiveSuggestions,
   streamsLoading,
@@ -2609,22 +2283,10 @@ defineExpose({
 </script>
 
 <style scoped>
-/* keep(lib-override): all of these reach into DOM owned by child/third-party components —
-   OSplitter panes (.o-splitter__*), the field-list component (.index-menu/.index-table/
-   .traces-field-table) and the Monaco-based query editor (.monaco-editor/
-   .query-editor-container) — so they cannot be expressed as template utilities. */
+/* keep(lib-override): OSplitter panes and the Monaco editor are child DOM, unreachable by utilities. */
 .scheduled-pipeline-container :deep(.o-splitter__before),
 .scheduled-pipeline-container :deep(.o-splitter__after) {
   overflow: hidden;
-}
-
-.scheduled-pipeline-container .pipeline-field-list-wrapper :deep(.index-menu),
-.scheduled-pipeline-container .pipeline-field-list-wrapper :deep(.index-table) {
-  height: 100%;
-}
-
-.scheduled-pipeline-container .pipeline-field-list-wrapper :deep(.traces-field-table) {
-  height: 100% !important;
 }
 
 .scheduled-pipeline-container .scheduled-pipelines :deep(.monaco-editor) {

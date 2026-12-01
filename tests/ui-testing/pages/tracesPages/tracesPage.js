@@ -196,7 +196,7 @@ export class TracesPage {
     // Index List / Field List
     this.streamSelect = '[data-test="log-search-index-list-select-stream"]';
     this.fieldSearchInput = '[data-test="log-search-index-list-field-search-input"]';
-    this.fieldsTable = '[data-test="log-search-index-list-fields-table"]';
+    this.fieldsTable = '[data-test="traces-search-index-list"]';
 
     // Span Components
     this.spanBlock = '[data-test="span-block"]';
@@ -250,6 +250,7 @@ export class TracesPage {
 
     this.moreMenuButton = '[data-test="traces-search-bar-more-menu-btn"]';
     this.openDropdownMenu = page.getByRole('menu');
+    this.sqlModeSwitch = '[data-test="traces-search-bar-sql-mode-toggle-btn"]';
     this.menuPinSavedViewsButton = '[data-test="traces-search-bar-menu-pin-saved-views-btn"]';
     this.menuListSavedViewsButton = '[data-test="traces-search-bar-menu-list-saved-views-btn"]';
     this.menuCreateSavedViewButton = '[data-test="traces-search-bar-menu-create-saved-view-btn"]';
@@ -1164,18 +1165,20 @@ export class TracesPage {
 
   /**
    * Expand field in field list.
-   * Source: web/src/components/common/FieldExpansion.vue
+   * Source: web/src/components/common/fieldPanel/FieldPanelRow.vue
    *   data-test="log-search-expand-{field.name}-field-btn"
    * @param {string} fieldName - Name of field to expand
-   * @returns {boolean} True if expanded successfully
+   * @param {number} [timeout] - How long to wait for the field row to show up
+   * @returns {boolean} True once the field's expansion is open
    */
-  async expandTraceField(fieldName) {
+  async expandTraceField(fieldName, timeout = 3000) {
     const expandButton = this.page.locator(`[data-test="log-search-expand-${fieldName}-field-btn"]`);
+    const expansion = this.page.locator(`[data-test="o-field-list-expansion-${fieldName}"]`);
 
     try {
-      await expect(expandButton).toBeVisible({ timeout: 3000 });
+      await expect(expandButton).toBeVisible({ timeout });
       await expandButton.click();
-      await this.page.waitForTimeout(1000);
+      await expect(expansion).toBeVisible({ timeout: 10000 });
       return true;
     } catch {
       return false;
@@ -1183,19 +1186,34 @@ export class TracesPage {
   }
 
   /**
-   * Add a field=value filter to the query via the field expansion's
-   * "Add to filter" button. Source: FieldExpansion.vue
-   *   data-test="log-search-index-list-add-{field.name}-field-btn"
-   * @param {string} fieldName - Name of field
-   * @returns {boolean} True if added successfully
+   * Wait until the field list has rendered a given field row.
+   * @param {string} fieldName - A field every traces stream lists
+   * @param {number} [timeout] - CI-sized wait for the stream's fields to load
    */
-  async selectFieldValue(fieldName) {
-    const addBtn = this.page.locator(`[data-test="log-search-index-list-add-${fieldName}-field-btn"]`).first();
+  async waitForTraceFieldList(fieldName = 'service_name', timeout = 20000) {
+    await expect(
+      this.page.locator(`[data-test="log-search-expand-${fieldName}-field-btn"]`),
+    ).toBeVisible({ timeout });
+  }
+
+  /**
+   * Include a value of an expanded field as a filter by ticking it in the field's values list.
+   * Source: web/src/components/common/FieldValuesPanel.vue
+   *   data-test="field-values-panel-checkbox-{fieldName}-{value}"
+   * @param {string} fieldName - Name of a field already expanded with expandTraceField
+   * @param {string} [value] - Value to include; the first listed value when omitted
+   * @param {number} [timeout] - CI-sized wait for the values stream to list the value
+   * @returns {boolean} True if the value was ticked
+   */
+  async selectFieldValue(fieldName, value, timeout = 20000) {
+    const prefix = `field-values-panel-checkbox-${fieldName}-`;
+    const checkbox = value === undefined
+      ? this.page.locator(`[data-test^="${prefix}"]`).first()
+      : this.page.locator(`[data-test="${prefix}${value}"]`);
 
     try {
-      await expect(addBtn).toBeVisible({ timeout: 3000 });
-      await addBtn.click();
-      await this.page.waitForTimeout(1000);
+      await expect(checkbox).toBeVisible({ timeout });
+      await checkbox.click();
       return true;
     } catch {
       return false;
@@ -2933,19 +2951,10 @@ export class TracesPage {
 
   /**
    * Get field expansion headers in the traces field list
-   * (.field-expansion-item is a framework component class, not a data-test hook)
    * @returns {Locator}
    */
   getFieldExpansionHeaders() {
-    return this.page.locator('.field-expansion-item .field-expansion-header');
-  }
-
-  /**
-   * Get field expansion items anywhere on the page (fallback locator)
-   * @returns {Locator}
-   */
-  getFieldExpansionItems() {
-    return this.page.locator('.field-expansion-item');
+    return this.page.locator(`${this.fieldsTable} [data-test^="log-search-expand-"][data-test$="-field-btn"]`);
   }
 
   /**
@@ -3322,6 +3331,28 @@ export class TracesPage {
       .toHaveAttribute('data-state', 'on', { timeout: 10000 });
   }
 
+  // The switch runs a search; its count query follows the list and the RED charts follow on their own timer.
+  async switchToTracesModeAndSettle() {
+    let lastSent = Date.now();
+    const onRequest = (request) => {
+      if (this.isTracesSearchRequest(request)) lastSent = Date.now();
+    };
+    this.page.on('request', onRequest);
+    try {
+      await this.switchToTracesMode();
+      await expect(this.page.locator(this.tracesCountBadge))
+        .toHaveText(/[1-9][\d.,]*\s*[KMB]?\s+traces?/i, { timeout: 60000 });
+      await expect.poll(() => Date.now() - lastSent, { timeout: 15000 }).toBeGreaterThan(1000);
+    } finally {
+      this.page.off('request', onRequest);
+    }
+  }
+
+  // The Traces view lists through latest_stream; the other list, count and chart searches use _search_stream.
+  isTracesSearchRequest(request) {
+    return /_search_stream|\/traces\/latest_stream/.test(request.url());
+  }
+
   async expectGenericQueryError() {
     const errorState = this.page.locator(this.errorMessage);
     await expect(errorState).toBeVisible({ timeout: 15000 });
@@ -3375,6 +3406,15 @@ export class TracesPage {
     // A nested submenu consumes the first Escape, so repeat until no menu is left.
     await expect(async () => {
       if (await this.openDropdownMenu.count()) await this.page.keyboard.press('Escape');
+      await expect(this.openDropdownMenu).toHaveCount(0, { timeout: 1000 });
+    }).toPass({ timeout: 10000 });
+  }
+
+  // closeMoreMenu presses Escape, which closes every open toast too.
+  async closeMoreMenuKeepingToasts() {
+    const trigger = this.page.locator(this.moreMenuButton);
+    await expect(async () => {
+      if ((await trigger.getAttribute('aria-expanded')) === 'true') await trigger.click();
       await expect(this.openDropdownMenu).toHaveCount(0, { timeout: 1000 });
     }).toPass({ timeout: 10000 });
   }
@@ -4022,9 +4062,9 @@ export class TracesPage {
       await pinned.click();
       return;
     }
-    await this.page.locator('[data-test="traces-search-bar-more-menu-btn"]').click();
-    await this.page.locator('[data-test="traces-search-bar-sql-mode-toggle-btn"]').click();
-    await this.page.keyboard.press('Escape');
+    await this.page.locator(this.moreMenuButton).click();
+    await this.page.locator(this.sqlModeSwitch).click();
+    await this.closeMoreMenuKeepingToasts();
   }
 
   async expectSqlMode(on) {
@@ -4035,11 +4075,10 @@ export class TracesPage {
       });
       return;
     }
-    await this.page.locator('[data-test="traces-search-bar-more-menu-btn"]').click();
-    await expect(
-      this.page.locator('[data-test="traces-search-bar-sql-mode-toggle-btn"]'),
-    ).toHaveAttribute('aria-checked', String(on), { timeout: 10000 });
-    await this.page.keyboard.press('Escape');
+    await this.page.locator(this.moreMenuButton).click();
+    await expect(this.page.locator(this.sqlModeSwitch))
+      .toHaveAttribute('aria-checked', String(on), { timeout: 10000 });
+    await this.closeMoreMenuKeepingToasts();
   }
 
   // Monaco auto-closes quotes and brackets on typed input, so SQL is set through its API.
@@ -4116,11 +4155,11 @@ export class TracesPage {
     return dataTest.replace(`logs-search-subfield-add-${field}-`, '');
   }
 
-  // Counts _search_stream requests sent while `action` runs, until `settled` sees the page at rest and 1.5 s after.
+  // Counts search requests sent while `action` runs, until `settled` sees the page at rest and 1.5 s after.
   async countSearchStreams(action, settled) {
     let searches = 0;
     const onRequest = (request) => {
-      if (request.url().includes('_search_stream')) searches++;
+      if (this.isTracesSearchRequest(request)) searches++;
     };
     this.page.on('request', onRequest);
     try {

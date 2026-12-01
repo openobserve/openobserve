@@ -37,6 +37,20 @@ const { mockQCopyToClipboard, cellActionsColumnRef } = vi.hoisted(() => ({
     meta: { disableCellAction: false },
   },
 }));
+vi.mock("@/components/ai-assistant/entry/AiEntryButton.vue", async () => {
+  const { defineComponent, h } = await import("vue");
+  return {
+    __esModule: true,
+    default: defineComponent({
+      inheritAttrs: false,
+      setup:
+        (_, { attrs }) =>
+        () =>
+          h("i", { "data-test": attrs.dataTest }),
+    }),
+  };
+});
+
 vi.mock("@/utils/clipboard", () => ({
   copyToClipboard: mockQCopyToClipboard,
 }));
@@ -54,7 +68,7 @@ const sharedSearchObj = {
     },
   },
   data: {
-    stream: { selectedStreamFields: [] as string[], addToFilter: "" },
+    stream: { selectedStreamFields: [] as string[], addToFilter: "", addToFilterMode: "replace" },
     resultGrid: { columns: [] as any[], pageRequest: null as any, pageLoad: null as any },
   },
 };
@@ -199,6 +213,7 @@ describe("TracesSearchResultList", () => {
     vi.clearAllMocks();
     // Reset shared searchObj state between tests
     sharedSearchObj.data.stream.addToFilter = "";
+    sharedSearchObj.data.stream.addToFilterMode = "replace";
     sharedSearchObj.data.stream.selectedStreamFields = [];
     sharedSearchObj.data.resultGrid.columns = [];
     // Reset the column ref so copy tests don't bleed into each other
@@ -468,6 +483,16 @@ describe("TracesSearchResultList", () => {
         item()!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
         await flushPromises();
         expect(wrapper.emitted("open-in-new-tab")![0]).toEqual([hit]);
+      });
+
+      it("has no AI items, as on main", async () => {
+        await openMenu({});
+        expect(
+          wrapper.element.querySelector('[data-test="trace-context-menu-field"]'),
+        ).not.toBeNull();
+        await vi.dynamicImportSettled();
+        await flushPromises();
+        expect(document.querySelector('[data-test^="ai-entry-trace-"]')).toBeNull();
       });
 
       it("omits open in new tab when the parent gives no href", async () => {
@@ -830,6 +855,82 @@ describe("TracesSearchResultList", () => {
   // The component handler is invoked by CellActions via its @add-search-term event.
   // We emit the event on the CellActions stub and assert the resulting
   // searchObj.data.stream.addToFilter string.
+  // A host such as the dashboard Trace Explorer owns the columns and the filter.
+  describe("host-owned columns", () => {
+    const hostColumns = () => [
+      { id: "service_name", size: 160, meta: {} },
+      { id: "duration", size: 120, meta: {} },
+      { id: "spans", size: 100, meta: {} },
+    ];
+    const pageColumns = [{ id: "page_only", size: 100, meta: {} }];
+
+    beforeEach(() => {
+      sharedSearchObj.data.resultGrid.columns = [...pageColumns];
+      (sharedSearchObj.data.stream as any).selectedFields = ["page_only"];
+    });
+
+    const mountHosted = () =>
+      mount_({
+        hits: [makeHit("t1")],
+        loading: false,
+        columns: hostColumns(),
+        streamFields: [{ name: "service_name", isSchemaField: true }],
+        streamName: "otel",
+      });
+
+    it("renders the host's columns, not the Traces page's", () => {
+      wrapper = mountHosted();
+      const ids = wrapper
+        .findComponent({ name: "OTable" })
+        .props("columns")
+        .map((c: any) => c.id);
+      expect(ids).toEqual(["service_name", "duration", "spans"]);
+    });
+
+    it("reorders and closes columns locally, leaving the Traces page state alone", async () => {
+      wrapper = mountHosted();
+      const table = wrapper.findComponent({ name: "OTable" });
+      await table.vm.$emit("column-order-change", ["spans", "service_name", "duration"]);
+      await table.vm.$emit("close-column", { id: "duration" });
+
+      expect(table.props("columns").map((c: any) => c.id)).toEqual(["spans", "service_name"]);
+      expect(sharedSearchObj.data.resultGrid.columns).toEqual(pageColumns);
+      expect((sharedSearchObj.data.stream as any).selectedFields).toEqual(["page_only"]);
+    });
+
+    it("sends include and exclude to the host instead of the Traces page query", async () => {
+      wrapper = mountHosted();
+      const cellActions = wrapper.findComponent({ name: "CellActions" });
+      expect(cellActions.props("selectedStreamFields")).toEqual([
+        { name: "service_name", isSchemaField: true },
+      ]);
+      await cellActions.vm.$emit("add-search-term", "service_name", "cart", "exclude");
+
+      expect(wrapper.emitted("add-filter")).toEqual([["service_name != 'cart'"]]);
+      expect(sharedSearchObj.data.stream.addToFilter).toBe("");
+    });
+
+    it("labels span_kind for its own filter even while the Traces page is in SQL mode", async () => {
+      (sharedSearchObj.meta as any).sqlMode = true;
+      try {
+        wrapper = mountHosted();
+        const cellActions = wrapper.findComponent({ name: "CellActions" });
+        await cellActions.vm.$emit("add-search-term", "span_kind", "2", "include");
+        expect(wrapper.emitted("add-filter")).toEqual([["span_kind = 'Server'"]]);
+      } finally {
+        (sharedSearchObj.meta as any).sqlMode = false;
+      }
+    });
+
+    it("keeps its row selection out of the Traces page's navigation", () => {
+      sharedSearchObj.meta.resultGrid.navigation.lastOpenedId = "t1";
+      sharedSearchObj.meta.resultGrid.navigation.selectionActive = false;
+      wrapper = mountHosted();
+      expect(sharedSearchObj.meta.resultGrid.navigation.selectionActive).toBe(false);
+      sharedSearchObj.meta.resultGrid.navigation.lastOpenedId = null;
+    });
+  });
+
   describe("addSearchTerm — span_kind translation", () => {
     const hit = makeHit("t1");
 
@@ -870,6 +971,17 @@ describe("TracesSearchResultList", () => {
       } finally {
         (sharedSearchObj.meta as any).sqlMode = false;
       }
+    });
+
+    it.each([
+      ["include", "my-svc"],
+      ["exclude", "my-svc"],
+      ["exclude", ""],
+    ])("writes %s of %j in append mode, so it adds to the filter", async (action, value) => {
+      wrapper = mount_({ hits: [hit], loading: false });
+      const cellActions = wrapper.findComponent({ name: "CellActions" });
+      await cellActions.vm.$emit("add-search-term", "service_name", value, action);
+      expect(sharedSearchObj.data.stream.addToFilterMode).toBe("append");
     });
 
     it("should use != operator for exclude action", async () => {

@@ -106,6 +106,18 @@ test.describe("Pre-Test Cleanup", () => {
       ['default'],
     );
 
+    // Safety net for the per-run log streams of the Logs regression specs, should their own afterAll not run.
+    await pm.apiCleanup.cleanupStreams(
+      [
+        /^e2e_16987_viz_/,
+        /^e2e_16987_rerun_/,
+        /^e2e_16987dd_/,
+        /^e2e_17219_/,
+        /^e2e_offset_/,
+      ],
+      ['default'],
+    );
+
 
     // Clean up all reports owned by automation user
     await pm.apiCleanup.cleanupReports();
@@ -350,6 +362,7 @@ test.describe("Pre-Test Cleanup", () => {
         /^e2e_12647_dest_/,            // pipeline-preview-bounds.spec.js (#12647) destination stream
         /^e2e7030[a-z0-9]+-(alpha|beta)_dest$/, // pipeline-export.spec.js (#7030) destination streams
         /^e2e_10602_/,                 // logs-v040-limit-and-stream-list.spec.js (#10602)
+        /^e2e_logs_panel$/,            // dashboard-config-logs.spec.js seed stream (rows scoped by run_id, re-seeded each run)
         /^sanitylogstream_/,           // sanitylogstream_61hj, etc.
         /^test\d+$/,                   // test1, test2, test3, etc.
         /^stress_test/,                // stress_test*, stress_test_<runId>_w0, stress_test1, etc.
@@ -359,6 +372,7 @@ test.describe("Pre-Test Cleanup", () => {
         /^e2e_apostrophe_/,            // e2e_apostrophe_* (Bug #9475 apostrophe test streams from logs-regression.spec.js)
         /^e2e_highlighting_test$/,     // e2e_highlighting_test (Bug #9754 logs highlighting test stream from logs-9754.spec.js)
         /^e2e_streamcreation_/,        // e2e_streamcreation_* (Stream creation UI test streams)
+        /^e2e_streamfv_/,              // streams-form-validation.spec.js streams (suffixed per test)
         /^e2e_qp_more_stream_/,        // e2e_qp_more_stream_* (logsQuickPick.spec.js more-footer seed streams)
         /^e2e_MyUpperStream/i,         // e2e_MyUpperStream* (Stream name casing test streams)
         /^e2e_mylowerstream/i,         // e2e_mylowerstream* (Stream name casing test streams)

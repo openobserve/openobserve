@@ -40,12 +40,14 @@ use datafusion::{
     },
     error::{DataFusionError, Result},
     physical_plan::{
-        Partitioning, execute_stream_partitioned, expressions::Column, repartition::RepartitionExec,
+        Partitioning, SendableRecordBatchStream, execute_stream_partitioned, expressions::Column,
+        repartition::RepartitionExec,
     },
     prelude::{DataFrame, SessionContext, col},
 };
 use futures::TryStreamExt;
 use hashbrown::{HashMap, HashSet, hash_map::Entry};
+pub use label_cache::label_cache_used_bytes;
 use promql_parser::parser::VectorSelector;
 
 use self::labels::load_series_labels;
@@ -439,10 +441,7 @@ where
 async fn partition_streams(
     trace_id: &str,
     df: DataFrame,
-) -> Result<(
-    Arc<Schema>,
-    Vec<datafusion::physical_plan::SendableRecordBatchStream>,
-)> {
+) -> Result<(Arc<Schema>, Vec<SendableRecordBatchStream>)> {
     let ctx = Arc::new(df.task_ctx());
     let target_partitions = ctx.session_config().target_partitions();
     let plan = df.create_physical_plan().await?;

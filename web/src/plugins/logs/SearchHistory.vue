@@ -619,8 +619,11 @@ export default defineComponent({
       // with userChangedValue=false — so we don't loop or double-fetch.
       if (value.userChangedValue) fetchSearchHistory();
     };
-    const formatTime = (took) => {
-      return t("logs.searchHistory.tookSeconds", { seconds: took.toFixed(2) });
+    // The usage row stores `took` in milliseconds.
+    const formatTime = (tookMs) => {
+      return t("logs.searchHistory.tookSeconds", {
+        seconds: (tookMs / 1000).toFixed(2),
+      });
     };
     const calculateDuration = (startTime, endTime) => {
       const durationMicroseconds = endTime - startTime;
@@ -724,10 +727,14 @@ export default defineComponent({
 
       const query = b64EncodeUnicode(row.sql);
 
+      const hasRange = !!row.toBeStoredStartTime && !!row.toBeStoredEndTime;
       const queryObject = {
         stream_type: row.stream_type || "logs",
         stream,
-        period: "15m",
+        // Rows without a stored range (legacy) still open over the last 15 minutes.
+        ...(hasRange
+          ? { from: row.toBeStoredStartTime, to: row.toBeStoredEndTime }
+          : { period: "15m" }),
         refresh,
         sql_mode: "true",
         query,
