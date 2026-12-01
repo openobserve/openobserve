@@ -109,6 +109,16 @@ export interface Incident {
   alert_groups?: { alert_id: string; alert_name: string; count: number }[];
   /** A security case only backfills over past data fired into. */
   historical?: boolean;
+  chat?: IncidentChat[];
+}
+
+export interface IncidentChat {
+  provider: "slack";
+  channel_id: string;
+  channel_name: string;
+  state: "active" | "archived" | "failed" | "detached" | "restricted";
+  failure?: string;
+  url: string | null;
 }
 
 export type StatusUpdateAudience = "team" | "leadership";
@@ -451,6 +461,12 @@ export interface IncidentEventData {
   Acknowledged: { source?: "ui" | "api" | "slack" | "oncall" | "incident" };
   Archived: { user_id: string };
   Restored: { user_id: string };
+  ChatRoomCreated: { provider: IncidentChat["provider"]; channel: string };
+  ChatRoomArchived: {
+    provider: IncidentChat["provider"];
+    channel: string;
+    reason: "resolved" | "merged" | "restricted";
+  };
   Merged: IncidentMoveEvent;
   Unmerged: IncidentMoveEvent;
   SplitFrom: {

@@ -2,12 +2,14 @@ import { DateTime } from "luxon";
 import type { Router } from "vue-router";
 import type {
   IncidentBrief,
+  IncidentChat,
   IncidentContext,
   IncidentEvent,
   IncidentEventData,
   IncidentWithAlerts,
   RcaEvidenceEntry,
 } from "@/services/incidents";
+import type { TranslateFn } from "@/types/i18n";
 import { runbookOf } from "./incidentAlertPanel";
 import { rcaEvidenceLink } from "./rcaEvidenceLinks";
 import { respondMessage } from "./respondRules";
@@ -44,6 +46,27 @@ export function incidentEventIs<Type extends keyof IncidentEventData>(
   type: Type,
 ): event is IncidentEvent<Type> {
   return event.type === type && event.data != null;
+}
+
+export function incidentChatEventText(
+  event: IncidentEvent,
+  chat: readonly IncidentChat[] | undefined,
+  t: TranslateFn,
+) {
+  const channelId = eventText(event, "channel");
+  if (!channelId) return undefined;
+  const channelName = chat?.find(({ channel_id }) => channel_id === channelId)?.channel_name;
+  const channel = (channelName || channelId).replace(/^#/, "");
+  if (incidentEventIs(event, "ChatRoomCreated")) {
+    return t("alerts.incidents.chat.timelineCreated", { channel });
+  }
+  if (incidentEventIs(event, "ChatRoomArchived")) {
+    return t("alerts.incidents.chat.timelineArchived", {
+      channel,
+      reason: t(`alerts.incidents.chat.archiveReason.${event.data.reason}`),
+    });
+  }
+  return undefined;
 }
 
 export function respondEvidenceHref(

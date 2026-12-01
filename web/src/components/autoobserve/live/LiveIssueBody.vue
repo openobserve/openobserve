@@ -229,6 +229,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <IncidentTimeline
         :org-id="org"
         :incident-id="item.incident.id"
+        :chat="detail?.chat"
         :visible="tab === 'activity'"
         :actor-label="(id: string) => String(actorName(t, id))"
         :format-time="triggerTime"

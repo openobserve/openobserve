@@ -12943,6 +12943,24 @@
           }
         }
       },
+      "chat": {
+        "slack": "Slack",
+        "withState": "{name} · {state}",
+        "state": {
+          "archived": "Archived",
+          "failed": "Failed",
+          "detached": "Detached",
+          "restricted": "Restricted"
+        },
+        "createFailed": "Could not create the incident channel: {failure}",
+        "timelineCreated": "Slack channel #{channel} created",
+        "timelineArchived": "Slack channel #{channel} archived · {reason}",
+        "archiveReason": {
+          "resolved": "incident resolved",
+          "merged": "incident merged",
+          "restricted": "incident restricted"
+        }
+      },
       "archive": {
         "action": "Archive",
         "bulkAction": "Archive ({count})",
@@ -18323,6 +18341,33 @@
           "nameLength": "Use 64 characters or fewer.",
           "template": "Use 32 characters or fewer."
         }
+      },
+      "slack": {
+        "title": "Slack: a channel per incident",
+        "description": "On-call, lead and declarer invited; a pinned card keeps the live facts, edited in place.",
+        "channelPerIncident": "Channel per incident",
+        "onFor": "On for",
+        "health": {
+          "ok": "Slack connected",
+          "waiting_approval": "Waiting for Slack approval",
+          "disabled": "Slack disabled",
+          "not_installed": "Slack not installed"
+        },
+        "archivedChannels": "1 archived channel | {count} archived channels",
+        "approvalHelp": "The OpenObserve app needs 5 more permissions (create, pin and archive channels). Until a workspace admin approves, incidents post in the team channel as today.",
+        "approve": "Approve in Slack",
+        "name": "Name",
+        "invalidName": "Enter up to {limit} characters using lowercase letters, digits, hyphens, underscores, {numberToken} or {slugToken}.",
+        "visibility": "Visibility",
+        "public": "Public",
+        "private": "Private",
+        "securityVisibility": "security cases always private",
+        "archiveAfter": "Archive after",
+        "days": "days",
+        "invalidArchiveDays": "Enter a whole number from 0 to 90.",
+        "severityRequired": "Select at least one severity.",
+        "saveError": "Could not save chat and status page settings",
+        "saved": "Chat and status page settings saved"
       },
       "statusPage": {
         "title": "Status page",

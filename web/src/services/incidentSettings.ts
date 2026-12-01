@@ -8,6 +8,7 @@ import type {
   FieldDefInput,
   FieldsResponse,
   IncidentSettings,
+  IncidentSettingsResponse,
   IncidentSettingsUpdate,
   IncidentType,
   IncidentTypeInput,
@@ -22,7 +23,7 @@ const base = (org: string) => `/api/v2/${org}/alerts/incidents`;
 const handled = { silentForbidden: true };
 
 export const getSettings = (org: string, signal?: AbortSignal) =>
-  http().get<IncidentSettings>(`${base(org)}/settings`, { ...handled, signal });
+  http().get<IncidentSettingsResponse>(`${base(org)}/settings`, { ...handled, signal });
 
 export const updateSettings = (org: string, patch: IncidentSettingsUpdate) =>
   http().put<IncidentSettings>(`${base(org)}/settings`, patch, handled);
@@ -75,10 +76,15 @@ export const updateIncidentSettingsMutation = (org: string) =>
   mutationOptions({
     mutationFn: async (patch: IncidentSettingsUpdate) => (await updateSettings(org, patch)).data,
     scope: { id: `incident-settings:${org}` },
-    onSuccess: async (data, _, _result, { client }) => {
+    onSuccess: async (data, patch, _result, { client }) => {
       const queryKey = incidentKeys.settings(org);
       await client.cancelQueries({ queryKey });
-      client.setQueryData(queryKey, data);
+      client.setQueryData<IncidentSettingsResponse>(queryKey, (previous) =>
+        previous ? { ...data, slack: previous.slack } : undefined,
+      );
+      if (patch.chat_channel_per_incident !== undefined) {
+        await client.invalidateQueries({ queryKey });
+      }
     },
     meta: { silentError: true },
   });

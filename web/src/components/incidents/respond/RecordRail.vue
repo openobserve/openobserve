@@ -95,13 +95,19 @@ import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTextarea from "@/lib/forms/Input/OTextarea.vue";
 import incidents, {
+  type IncidentChat,
   type IncidentEvent,
   type RcaRunSummary,
   type RcaSummary,
 } from "@/services/incidents";
 import type { EscalationProgressEntry } from "@/ts/interfaces/oncall";
 import { useI18nTyped } from "@/types/i18n";
-import { eventText, incidentEventIs, respondTime } from "@/utils/incidents/respondAdapter";
+import {
+  eventText,
+  incidentChatEventText,
+  incidentEventIs,
+  respondTime,
+} from "@/utils/incidents/respondAdapter";
 import { HUMAN_STATE_EVENTS } from "@/utils/incidents/respondRules";
 import RespondCardState from "./RespondCardState.vue";
 
@@ -109,6 +115,7 @@ type TimelineFilter = "all" | "human" | "ai" | "alerts";
 
 const props = defineProps<{
   events?: readonly IncidentEvent[];
+  chat?: readonly IncidentChat[];
   escalations?: readonly EscalationProgressEntry[];
   openedAt: number;
   startedAt?: number;
@@ -177,6 +184,9 @@ function description(event: IncidentEvent, author?: string) {
   const actor = author ?? unknownActor;
   const data = event.data;
   switch (event.type) {
+    case "ChatRoomCreated":
+    case "ChatRoomArchived":
+      return incidentChatEventText(event, props.chat, t);
     case "Archived":
     case "Restored":
       return t(

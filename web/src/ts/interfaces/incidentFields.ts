@@ -80,7 +80,25 @@ export interface StatusPageComponentMapping {
   service: string;
 }
 
-export interface IncidentSettings {
+export interface IncidentChatSettings {
+  chat_channel_per_incident: boolean;
+  chat_channel_severities: string;
+  chat_channel_name_pattern: string;
+  chat_channel_visibility: "public" | "private";
+  chat_channel_archive_days: number;
+}
+
+export interface IncidentSlackHealth {
+  state: "ok" | "waiting_approval" | "disabled" | "not_installed";
+  approve_url?: string;
+  archived_channels: number;
+}
+
+export interface IncidentSettingsResponse extends IncidentSettings {
+  readonly slack: IncidentSlackHealth;
+}
+
+export interface IncidentSettings extends IncidentChatSettings {
   status_page_id: string | null;
   status_page_mode: "ask" | "auto";
   status_page_auto_severities: string;

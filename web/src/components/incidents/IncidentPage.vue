@@ -651,6 +651,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   v-if="panel === 'timeline'"
                   :key="layoutKey"
                   :events="events.data.value"
+                  :chat="incident?.chat"
                   :escalations="escalations.data.value"
                   :opened-at="openedAt"
                   :started-at="incident?.created_at"
