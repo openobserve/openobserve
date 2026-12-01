@@ -49,7 +49,7 @@ export class LogsFieldValuesPage {
   async expectValueCount(field, value, count) {
     await expect(
       this.page.locator(
-        `[data-test="${this.valueRowPrefix(field)}${value}"] div[title="${count}"]`,
+        `[data-test="${this.valueRowPrefix(field)}${value}"] [data-test="field-values-panel-value-count"][title="${count}"]`,
       ),
       `the ${value} value of ${field} counts ${count} rows`,
     ).toBeVisible({ timeout: 30000 });

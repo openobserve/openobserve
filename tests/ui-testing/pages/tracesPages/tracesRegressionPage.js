@@ -161,12 +161,10 @@ export class TracesRegressionPage {
 
   /** The `<=` (or `>=`) button on a duration percentile row such as Max or P25. */
   durationPercentileButton(label, op) {
-    const row = this.page
-      .locator("div")
-      .filter({ has: this.page.getByText(label, { exact: true }) })
-      .filter({ has: this.page.locator(`button[title^="duration ${op}"]`) })
-      .last();
-    return row.locator(`button[title^="duration ${op}"]`);
+    const kind = { "<=": "lte", ">=": "gte" }[op];
+    return this.page.locator(
+      `[data-test="field-panel-duration-${kind}-${label.toLowerCase()}"]`,
+    );
   }
 
   async clickDurationPercentile(label, op) {
@@ -184,6 +182,11 @@ export class TracesRegressionPage {
     );
     await expect(box).toBeVisible({ timeout: 15000 });
     await box.click();
+  }
+
+  /** Ticks the row of spans missing `field`; the text "null" is an ordinary value with its own row. */
+  async clickMissingFieldValue(field) {
+    await this.clickFieldValue(field, "__null__");
   }
 
   /** Reads the badge's own tooltip, which offers to clear the filter only while errors-only is on. */

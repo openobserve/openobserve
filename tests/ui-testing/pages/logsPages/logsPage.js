@@ -2293,16 +2293,15 @@ export class LogsPage {
     }
 
     /**
-     * Rendered text and wrapping of a sidebar field's first value row.
-     *
-     * The wrapping lives on an inner value div carrying `title`, not on the
-     * labelled element itself, so reading the label's own computed style
-     * reports the wrapper's `normal` and misses the fix entirely.
+     * Rendered text and wrapping of the full value of a sidebar field's first value row.
+     * The row shows a multi-line value as its first line, so the whole value lives in the hover tooltip.
      */
     async getFirstFieldValueRendering(field) {
-        const label = this.page.locator(this.fieldValueLabelPrefix(field)).first();
-        await label.waitFor({ state: 'visible', timeout: 20000 });
-        const value = label.locator('div[title]').first();
+        const row = this.page.locator(this.fieldValueLabelPrefix(field)).first();
+        await row.waitFor({ state: 'visible', timeout: 20000 });
+        await row.locator('[data-test="field-values-panel-value-text"]').hover();
+        // The bubble's first span holds only the value; the bubble itself also carries the arrow.
+        const value = this.page.locator('[data-test="o-tooltip-content"]').filter({ visible: true }).first().locator('span').first();
         await value.waitFor({ state: 'visible', timeout: 10000 });
         return await value.evaluate((el) => ({
             whiteSpace: getComputedStyle(el).whiteSpace,
@@ -7093,18 +7092,12 @@ export class LogsPage {
      * // Returns: ['service-a', 'service-b', 'service-c']
      */
     async getFieldValuesText(fieldName) {
-        const valueElements = this.page.locator(`[data-test^="logs-search-subfield-add-${fieldName}-"]`);
-        const count = await valueElements.count();
-        const values = [];
-        for (let i = 0; i < count; i++) {
-            const text = await valueElements.nth(i).textContent();
-            if (text) {
-                // Extract just the value part (before any count indicator)
-                const cleanValue = text.trim().split(/\s+/)[0];
-                values.push(cleanValue);
-            }
-        }
-        return values;
+        // A middle-cut value shows "head…tail" and keeps the whole value in a screen-reader span.
+        return await this.page
+            .locator(`[data-test^="logs-search-subfield-add-${fieldName}-"] [data-test="field-values-panel-value-text"]`)
+            .evaluateAll((els) => els
+                .map((el) => (el.querySelector('.sr-only') ?? el).textContent.trim())
+                .filter(Boolean));
     }
 
     /**
@@ -14534,9 +14527,9 @@ export class LogsPage {
         await this.expectSuggestWidgetVisible();
     }
 
-    /** Field-value row (label) in the expanded field list, matched by visible text. */
+    /** Field-value row in the expanded field list, matched by its value text. */
     fieldValueRow(field, text) {
-        return this.page.locator(`label${this.fieldValueLabelPrefix(field)}`).filter({ hasText: text });
+        return this.page.locator(this.fieldValueLabelPrefix(field)).filter({ hasText: text });
     }
 
     /** Checkbox inside the field-value row matched by text. */
