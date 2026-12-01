@@ -27,6 +27,7 @@ import patternsService from "@/services/patterns";
 import { clearDrilldownCache, useDrilldownAnalysis } from "./useDrilldownAnalysis";
 import { PATTERNS_FIELD } from "./drilldownScoring";
 import type { DrillDownAnalysisInput } from "./types";
+import { resetFieldChartOverrides, useFieldChartOverrides } from "@/utils/fieldChartKind";
 
 interface SearchArgs {
   org_identifier: string;
@@ -117,6 +118,23 @@ describe("useDrilldownAnalysis", () => {
     searchMock.mockReset();
     patternsMock.mockReset();
     patternsMock.mockResolvedValue({ data: { patterns: [] } } as never);
+  });
+
+  it("zero-fills the histogram at the interval the server picked", async () => {
+    searchMock.mockImplementation(((args: SearchArgs) => {
+      const sql = args.query.query.sql;
+      return Promise.resolve({
+        data: sql.includes("histogram(")
+          ? { hits: [{ t: "1970-01-01T00:00:30", c: 5 }], histogram_interval: 30 }
+          : { hits: respond(sql) },
+      });
+    }) as never);
+    const { state, run } = useDrilldownAnalysis();
+    run(input({ range: { start: 0, end: 120_000_000 }, selection: null }));
+    await flushPromises();
+
+    expect(state.value.histogramInterval).toBe(30_000_000);
+    expect(state.value.histogram.map((b) => b.count)).toEqual([0, 5, 0, 0, 0]);
   });
 
   it("runs the histogram and per-side scoring and ranks rows", async () => {
@@ -500,5 +518,104 @@ describe("useDrilldownAnalysis", () => {
     const rows = a.state.value.rows.map((r) => [r.field, r.pinned]);
     expect(rows[0]).toEqual(["latency", true]);
     expect(rows[rows.length - 1]).toEqual(["body", true]);
+  });
+});
+
+describe("useDrilldownAnalysis rules and chart kinds", () => {
+  beforeEach(() => {
+    clearDrilldownCache();
+    searchMock.mockReset();
+    patternsMock.mockReset();
+    patternsMock.mockResolvedValue({ data: { patterns: [] } } as never);
+    localStorage.clear();
+    resetFieldChartOverrides();
+  });
+
+  it("words the brush split and every preset the stream offers", async () => {
+    mockSearch();
+    const { state, run } = useDrilldownAnalysis();
+    const T0 = Date.UTC(2026, 10, 30, 9, 35) * 1000;
+    const MIN = 60_000_000;
+    run(
+      input({
+        range: { start: T0, end: T0 + 60 * MIN },
+        selection: { start: T0 + 31 * MIN, end: T0 + 37 * MIN },
+        fields: [
+          { name: "host", type: "Utf8" },
+          { name: "response_code", type: "Int64" },
+        ],
+      }),
+    );
+    expect(state.value.rule).toEqual({
+      selection: "10:06 → 10:12",
+      baseline: "rest of the range",
+    });
+    expect(state.value.presetRules).toEqual({
+      errors: "response_code ≥ 500",
+      recent: "10:05 → 10:35",
+    });
+    await flushPromises();
+  });
+
+  it("compares the second half of the range with the first under the recent preset", async () => {
+    mockSearch();
+    const { state, run } = useDrilldownAnalysis();
+    run(input({ selection: null, preset: "recent" }));
+    await flushPromises();
+    expect(state.value.sides.mode).toBe("recent");
+    expect(state.value.comparing).toBe(true);
+    expect(sqls().some((s) => s.includes('"_timestamp" >= 5000'))).toBe(true);
+    expect(sqls().some((s) => s.includes('"_timestamp" < 5000'))).toBe(true);
+  });
+
+  it("charts a field the way the stored choice says", async () => {
+    mockSearch();
+    useFieldChartOverrides(() => ({ org: "org1", streamType: "logs", stream: "app" })).set(
+      "latency",
+      "categorical",
+    );
+    const { state, run } = useDrilldownAnalysis();
+    run(input());
+    await flushPromises();
+    expect(state.value.rows.find((r) => r.field === "latency")?.kind).toBe("categorical");
+    expect(sqls().some((s) => s.includes('approx_percentile_cont("latency"'))).toBe(false);
+  });
+
+  it("rescores one toggled field in place and leaves the others alone", async () => {
+    mockSearch();
+    const { state, run, rescoreField } = useDrilldownAnalysis();
+    run(input());
+    await flushPromises();
+    expect(state.value.rows.map((r) => [r.field, r.kind])).toEqual([
+      ["host", "categorical"],
+      ["latency", "numeric"],
+    ]);
+    const before = searchMock.mock.calls.length;
+    useFieldChartOverrides(() => ({ org: "org1", streamType: "logs", stream: "app" })).set(
+      "latency",
+      "categorical",
+    );
+    rescoreField?.("latency");
+    await flushPromises();
+    const fresh = sqls().slice(before);
+    expect(fresh).toHaveLength(2);
+    expect(fresh.every((s) => s.includes('approx_topk("latency"') && !s.includes('"host"'))).toBe(
+      true,
+    );
+    expect(state.value.rows.map((r) => [r.field, r.kind])).toEqual([
+      ["host", "categorical"],
+      ["latency", "categorical"],
+    ]);
+  });
+
+  it("does nothing when the toggled kind is already shown", async () => {
+    mockSearch();
+    const { run, rescoreField } = useDrilldownAnalysis();
+    run(input());
+    await flushPromises();
+    const before = searchMock.mock.calls.length;
+    rescoreField?.("host");
+    await flushPromises();
+    expect(searchMock.mock.calls.length).toBe(before);
   });
 });

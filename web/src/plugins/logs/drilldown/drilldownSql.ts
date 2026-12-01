@@ -13,8 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { defaultFieldChartKind, type FieldChartKind } from "@/utils/fieldChartKind";
 import type {
   DrillDownAnalysisInput,
+  DrillDownRange,
   DrillDownFieldKind,
   DrillDownSides,
   DrillDownStreamField,
@@ -101,9 +103,6 @@ const FULL_TEXT_FN = /\b(match_all\w*|fuzzy_match_all)\s*\(/i;
 
 export const hasFullTextFunction = (filter: string): boolean => FULL_TEXT_FN.test(filter);
 
-const isFloatType = (type: string | undefined): boolean =>
-  typeof type === "string" && /^(float|double|decimal)/i.test(type.trim());
-
 /** ANDs the non-empty predicates, each parenthesized. */
 export const andAll = (...parts: string[]): string =>
   parts
@@ -117,7 +116,13 @@ const whereClause = (...parts: string[]): string => {
   return where === "" ? "" : ` WHERE ${where}`;
 };
 
-export const detectErrorPredicate = (fields: DrillDownStreamField[]): string | null => {
+/** The error split as SQL and as the words the compare menu shows. */
+export interface ErrorRule {
+  sql: string;
+  text: string;
+}
+
+export const detectErrorRule = (fields: DrillDownStreamField[]): ErrorRule | null => {
   const byLowerName = new Map<string, DrillDownStreamField>();
   for (const f of fields) {
     if (f.label === true || typeof f.name !== "string") continue;
@@ -128,19 +133,39 @@ export const detectErrorPredicate = (fields: DrillDownStreamField[]): string | n
     const f = byLowerName.get(name);
     if (f && isStringType(f.type)) {
       const values = ERROR_LEVEL_VALUES.map(quoteLiteral).join(", ");
-      return `lower(CAST(${quoteIdent(f.name)} AS VARCHAR)) IN (${values})`;
+      return {
+        sql: `lower(CAST(${quoteIdent(f.name)} AS VARCHAR)) IN (${values})`,
+        text: `${f.name} ≥ error`,
+      };
     }
   }
   for (const name of ERROR_CODE_FIELDS) {
     const f = byLowerName.get(name);
-    if (f && isNumericType(f.type)) return `${quoteIdent(f.name)} >= 500`;
+    if (f && isNumericType(f.type)) {
+      return { sql: `${quoteIdent(f.name)} >= 500`, text: `${f.name} ≥ 500` };
+    }
   }
   for (const name of ERROR_SEVERITY_NUMBER_FIELDS) {
     const f = byLowerName.get(name);
-    if (f && isNumericType(f.type)) return `${quoteIdent(f.name)} >= ${OTEL_ERROR_SEVERITY}`;
+    if (f && isNumericType(f.type)) {
+      return {
+        sql: `${quoteIdent(f.name)} >= ${OTEL_ERROR_SEVERITY}`,
+        text: `${f.name} ≥ ${OTEL_ERROR_SEVERITY}`,
+      };
+    }
   }
   return null;
 };
+
+export const detectErrorPredicate = (fields: DrillDownStreamField[]): string | null =>
+  detectErrorRule(fields)?.sql ?? null;
+
+/** Second half of the range is the selection, the first half its baseline. */
+export const recentSplit = (range: DrillDownRange): DrillDownRange & { mid: number } => ({
+  start: range.start,
+  end: range.end,
+  mid: range.end - Math.floor((range.end - range.start) / 2),
+});
 
 export const detectSlowField = (fields: DrillDownStreamField[]): string | null => {
   const byLowerName = new Map<string, DrillDownStreamField>();
@@ -204,6 +229,16 @@ export const buildSides = (
       };
     }
   }
+  if (input.preset === "recent" && input.range.end > input.range.start) {
+    const ts = quoteIdent(input.timestampColumn || "_timestamp");
+    const mid = sqlNumber(recentSplit(input.range).mid);
+    return {
+      mode: "recent",
+      common: baseFilter,
+      selection: `${ts} >= ${mid}`,
+      baseline: `${ts} < ${mid}`,
+    };
+  }
   if (input.preset === "filter" && baseFilter !== "") {
     return {
       mode: "filter",
@@ -265,19 +300,20 @@ const profileSamples = (samples: Record<string, unknown>[]): Map<string, SampleP
   return out;
 };
 
-export const detectFieldKind = (
+/** A histogram needs numeric SQL aggregates, so only numeric schema types honour a numeric choice. */
+export const candidateKind = (
+  name: string,
   type: string | undefined,
-  profile: SampleProfile | undefined,
+  overrides?: Record<string, FieldChartKind>,
 ): DrillDownFieldKind => {
   if (!isNumericType(type)) return "categorical";
-  if (isFloatType(type)) return "numeric";
-  if (!profile || profile.nonNull === 0) return "numeric";
-  return profile.distinct > 20 ? "numeric" : "categorical";
+  return overrides?.[name] ?? defaultFieldChartKind({ name, type });
 };
 
 export interface CandidateOptions {
   timestampColumn: string;
   allFieldsName?: string;
+  kindOverrides?: Record<string, FieldChartKind>;
 }
 
 export const selectCandidateFields = (
@@ -313,7 +349,7 @@ export const selectCandidateFields = (
 
   const toCandidate = (name: string): DrillDownCandidate => ({
     name,
-    kind: detectFieldKind(byName.get(name)?.type, profiles.get(name)),
+    kind: candidateKind(name, byName.get(name)?.type, options.kindOverrides),
     numericType: isNumericType(byName.get(name)?.type),
     integerType: isIntegerType(byName.get(name)?.type),
     pinned: pinnedSet.has(name),

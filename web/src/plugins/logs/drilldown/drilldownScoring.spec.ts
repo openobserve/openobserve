@@ -19,9 +19,13 @@ import {
   PATTERNS_FIELD,
   buildPatternsRow,
   buildRow,
+  describeRules,
   evaluateTogether,
+  formatCompact,
   parseBins,
+  fillHistogram,
   parseHistogram,
+  parseHistogramInterval,
   parsePatternsResponse,
   parseSideBatch,
   parseTopk,
@@ -140,6 +144,32 @@ describe("parsing", () => {
   });
 });
 
+describe("fillHistogram", () => {
+  const S = 30_000_000;
+
+  it("reads the server interval in seconds as µs", () => {
+    expect(parseHistogramInterval({ histogram_interval: 30 })).toBe(S);
+    expect(parseHistogramInterval({ histogram_interval: 0 })).toBeNull();
+    expect(parseHistogramInterval({ hits: [] })).toBeNull();
+  });
+
+  it("zero-fills every bucket on the server grid across the range", () => {
+    const range = { start: 10_000_000, end: 100_000_000 };
+    expect(fillHistogram([{ ts: 60_000_000, count: 7 }], range, S)).toEqual([
+      { ts: 0, count: 0 },
+      { ts: S, count: 0 },
+      { ts: 2 * S, count: 7 },
+      { ts: 3 * S, count: 0 },
+    ]);
+  });
+
+  it("keeps the buckets as they are without an interval or past the bucket cap", () => {
+    const buckets = [{ ts: S, count: 1 }];
+    expect(fillHistogram(buckets, { start: 0, end: 4 * S }, null)).toBe(buckets);
+    expect(fillHistogram(buckets, { start: 0, end: 20_000 * S }, S)).toBe(buckets);
+  });
+});
+
 describe("buildRow (categorical)", () => {
   it("computes shares of each side's total with a (no value) bucket", () => {
     const r = buildRow(
@@ -254,6 +284,7 @@ describe("buildRow (numeric)", () => {
     expect(r.selectionMedian).toBe(300);
     expect(r.baselineMedian).toBe(100);
     expect(r.values).toEqual([]);
+    expect(r.numericCapable).toBe(true);
   });
 
   it("treats two zero medians as no difference", () => {
@@ -547,5 +578,83 @@ describe("bin edges", () => {
     const bins = parseBins({ lo: 0, hi: Math.log10(1001), count: 3, log: true }, [], [], 0, 0);
     expect(bins[2].to).toBe(1000);
     expect(bins.every((b) => String(b.from).length < 16)).toBe(true);
+  });
+});
+
+describe("describeRules", () => {
+  const MIN = 60_000_000;
+  const T0 = Date.UTC(2026, 10, 30, 9, 35) * 1000;
+  const base = {
+    range: { start: T0, end: T0 + 60 * MIN },
+    selection: null,
+    recentMid: T0 + 30 * MIN,
+    baseFilter: "",
+    errorText: null,
+    slowField: null,
+    slowThreshold: null,
+    time: (us: number) => new Date(us / 1000).toISOString().slice(11, 16),
+    words: {
+      everythingElse: "everything else",
+      notMatching: "not matching",
+      faster90: "faster 90%",
+      restOfRange: "rest of the range",
+    },
+  };
+
+  it("words each split and leaves browse mode without a rule", () => {
+    expect(describeRules({ ...base, mode: "none" }).rule).toBeUndefined();
+    expect(
+      describeRules({
+        ...base,
+        mode: "brush",
+        selection: { start: T0 + 31 * MIN, end: T0 + 37 * MIN },
+      }).rule,
+    ).toEqual({ selection: "10:06 → 10:12", baseline: "rest of the range" });
+    expect(describeRules({ ...base, mode: "recent" }).rule).toEqual({
+      selection: "10:05 → 10:35",
+      baseline: "09:35 → 10:05",
+    });
+    expect(
+      describeRules({ ...base, mode: "errors", errorText: "response_code ≥ 500" }).rule,
+    ).toEqual({ selection: "response_code ≥ 500", baseline: "everything else" });
+    expect(describeRules({ ...base, mode: "filter", baseFilter: " level = 'x' " }).rule).toEqual({
+      selection: "level = 'x'",
+      baseline: "not matching",
+    });
+  });
+
+  it("shows the slow threshold once known", () => {
+    const slow = { ...base, mode: "slow" as const, slowField: "duration" };
+    expect(describeRules(slow).rule?.selection).toBe("duration > p90");
+    expect(describeRules({ ...slow, slowThreshold: 742.31 }).rule).toEqual({
+      selection: "duration > 742 (p90)",
+      baseline: "faster 90%",
+    });
+  });
+
+  it("lists only the presets the stream can offer", () => {
+    expect(describeRules({ ...base, mode: "none" }).presetRules).toEqual({
+      recent: "10:05 → 10:35",
+    });
+    expect(
+      describeRules({
+        ...base,
+        mode: "none",
+        errorText: "level ≥ error",
+        slowField: "latency_ms",
+        baseFilter: "a = 1",
+      }).presetRules,
+    ).toEqual({
+      errors: "level ≥ error",
+      slow: "latency_ms > p90",
+      filter: "a = 1",
+      recent: "10:05 → 10:35",
+    });
+  });
+
+  it("keeps numbers compact", () => {
+    expect(formatCompact(1.2345)).toBe("1.23");
+    expect(formatCompact(742.6)).toBe("743");
+    expect(formatCompact(1_500_000)).toBe("1.5M");
   });
 });

@@ -31,10 +31,13 @@ export function parseDrillDownSelection(value: unknown): DrillDownRange | null {
   return { start, end };
 }
 
-const PRESETS: readonly unknown[] = ["errors", "filter", "slow"];
+const PRESETS: readonly DrillDownPreset[] = ["errors", "filter", "recent", "slow"];
+
+const isDrillDownPreset = (value: unknown): value is DrillDownPreset =>
+  PRESETS.some((preset) => preset === value);
 
 export function parseDrillDownPreset(value: unknown): DrillDownPreset | null {
-  return PRESETS.includes(value) ? (value as DrillDownPreset) : null;
+  return isDrillDownPreset(value) ? value : null;
 }
 
 /** Whether a brushed window still overlaps the page range. */

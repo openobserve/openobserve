@@ -23,7 +23,10 @@ import {
 import type {
   DrillDownBin,
   DrillDownHistogramBucket,
+  DrillDownPreset,
+  DrillDownRange,
   DrillDownRow,
+  DrillDownSides,
   DrillDownTogether,
   DrillDownValue,
 } from "./types";
@@ -234,6 +237,7 @@ export const buildRow = (
     bins: [],
     binsLoading: false,
     pinned: candidate.pinned,
+    numericCapable: candidate.numericType,
   };
   if (candidate.kind === "numeric") {
     row.selectionMedian = selection.median;
@@ -403,6 +407,35 @@ export const parseHistogram = (rows: Record<string, unknown>[]): DrillDownHistog
   return out.sort((a, b) => a.ts - b.ts);
 };
 
+const MAX_FILLED_BUCKETS = 10000;
+
+/** The bucket width the server used, µs; null when the response names none. */
+export const parseHistogramInterval = (data: unknown): number | null => {
+  const seconds = isRecord(data) ? toNumber(data.histogram_interval) : null;
+  return seconds !== null && seconds > 0 ? seconds * 1_000_000 : null;
+};
+
+/** Zero-fills every bucket across the range, as the Search histogram does, so bars keep one bucket's width. */
+export const fillHistogram = (
+  buckets: DrillDownHistogramBucket[],
+  range: DrillDownRange,
+  step: number | null,
+): DrillDownHistogramBucket[] => {
+  if (step === null || step <= 0 || range.end < range.start) return buckets;
+  if ((range.end - range.start) / step > MAX_FILLED_BUCKETS) return buckets;
+  // Server buckets sit on a fixed grid, so any returned bucket anchors it.
+  const anchor = buckets.length > 0 ? buckets[0].ts : 0;
+  const counts = new Map(buckets.map((b) => [b.ts, b.count]));
+  const out: DrillDownHistogramBucket[] = [];
+  const first = anchor + Math.floor((range.start - anchor) / step) * step;
+  for (let ts = first; ts <= range.end; ts += step) {
+    out.push({ ts, count: counts.get(ts) ?? 0 });
+    counts.delete(ts);
+  }
+  for (const [ts, count] of counts) out.push({ ts, count });
+  return out.sort((a, b) => a.ts - b.ts);
+};
+
 /** One side's pattern list; shares are of the logs the extractor analyzed. */
 export interface PatternsSide {
   total: number;
@@ -474,4 +507,84 @@ export const buildPatternsRow = (
     binsLoading: false,
     pinned: false,
   };
+};
+
+export interface RuleWords {
+  everythingElse: string;
+  notMatching: string;
+  faster90: string;
+  restOfRange: string;
+}
+
+export interface RuleInput {
+  mode: DrillDownSides["mode"];
+  range: DrillDownRange;
+  selection: DrillDownRange | null;
+  recentMid: number;
+  baseFilter: string;
+  errorText: string | null;
+  slowField: string | null;
+  slowThreshold: number | null;
+  /** µs → clock text in the app time zone. */
+  time: (us: number) => string;
+  words: RuleWords;
+}
+
+export const formatCompact = (value: number): string => {
+  const abs = Math.abs(value);
+  if (abs >= 100_000) {
+    return new Intl.NumberFormat(undefined, {
+      notation: "compact",
+      maximumFractionDigits: 1,
+    }).format(value);
+  }
+  return new Intl.NumberFormat(undefined, {
+    maximumFractionDigits: abs >= 100 ? 0 : 2,
+  }).format(value);
+};
+
+/** Human text for both sides of the active split and for every preset the menu can offer. */
+export const describeRules = (
+  input: RuleInput,
+): {
+  rule: { selection: string; baseline: string } | undefined;
+  presetRules: Partial<Record<DrillDownPreset, string>>;
+} => {
+  const span = (a: number, b: number) => `${input.time(a)} → ${input.time(b)}`;
+  const filter = input.baseFilter.trim();
+  const slowPreset = input.slowField === null ? null : `${input.slowField} > p90`;
+  const presetRules: Partial<Record<DrillDownPreset, string>> = {};
+  if (input.errorText !== null) presetRules.errors = input.errorText;
+  if (slowPreset !== null) presetRules.slow = slowPreset;
+  if (filter !== "") presetRules.filter = filter;
+  if (input.range.end > input.range.start) {
+    presetRules.recent = span(input.recentMid, input.range.end);
+  }
+
+  const { words } = input;
+  let rule: { selection: string; baseline: string } | undefined;
+  if (input.mode === "brush" && input.selection) {
+    rule = {
+      selection: span(input.selection.start, input.selection.end),
+      baseline: words.restOfRange,
+    };
+  } else if (input.mode === "errors" && input.errorText !== null) {
+    rule = { selection: input.errorText, baseline: words.everythingElse };
+  } else if (input.mode === "slow" && input.slowField !== null) {
+    rule = {
+      selection:
+        input.slowThreshold !== null && Number.isFinite(input.slowThreshold)
+          ? `${input.slowField} > ${formatCompact(input.slowThreshold)} (p90)`
+          : `${input.slowField} > p90`,
+      baseline: words.faster90,
+    };
+  } else if (input.mode === "filter" && filter !== "") {
+    rule = { selection: filter, baseline: words.notMatching };
+  } else if (input.mode === "recent") {
+    rule = {
+      selection: span(input.recentMid, input.range.end),
+      baseline: span(input.range.start, input.recentMid),
+    };
+  }
+  return { rule, presetRules };
 };

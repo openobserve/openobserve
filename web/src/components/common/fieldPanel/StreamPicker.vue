@@ -46,6 +46,20 @@
           @search="emit('search', $event)"
           @header-action="onHeaderAction"
         >
+          <template v-if="chip && mode === 'single'" #trigger>
+            <div class="flex flex-1 items-center overflow-hidden pe-2">
+              <OTruncatedText
+                v-if="selected[0]"
+                class="rounded-default bg-select-item-selected-bg text-select-item-selected-text inline-block max-w-40 shrink-0 px-2 py-0.5 text-xs leading-none"
+                data-test="stream-picker-chip"
+              >
+                {{ selected[0] }}
+              </OTruncatedText>
+              <span v-else class="text-select-placeholder flex-1 truncate text-start text-sm">{{
+                t("search.selectStream")
+              }}</span>
+            </div>
+          </template>
           <template v-if="$slots['before-options']" #before-options>
             <slot name="before-options" />
           </template>
@@ -72,6 +86,7 @@ import { computed, ref, watch } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import type { SelectModelValue } from "@/lib/forms/Select/OSelect.types";
 import type { StreamOption, StreamTypeMode } from "./fieldPanel.types";
 
@@ -91,6 +106,8 @@ const props = withDefaults(
     closeSignal?: number;
     locked?: boolean;
     optionTooltip?: boolean;
+    /** Single mode shows the stream as the same tinted chip multi mode uses. */
+    chip?: boolean;
     streamTestId?: string;
     typeTestId?: string;
   }>(),
@@ -103,6 +120,7 @@ const props = withDefaults(
     closeSignal: 0,
     locked: false,
     optionTooltip: false,
+    chip: false,
     streamTestId: "log-search-index-list-select-stream",
     typeTestId: "stream-picker-stream-type",
   },
@@ -133,6 +151,8 @@ watch(
 function onHeaderAction(option: unknown) {
   emit("header-action", option as StreamOption);
 }
+
+defineExpose({ focus: () => select.value?.focus() });
 
 function onTypeChange(value: SelectModelValue) {
   if (typeof value === "string" && value !== props.type) emit("update:type", value);

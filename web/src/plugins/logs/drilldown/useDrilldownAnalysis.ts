@@ -18,6 +18,9 @@ import { useStore } from "vuex";
 import searchService from "@/services/search";
 import patternsService from "@/services/patterns";
 import { b64EncodeUnicode } from "@/utils/formatters";
+import { gt } from "@/types/i18n";
+import { timestampToTimezoneDate } from "@/utils/timezone";
+import { readFieldChartOverrides, type FieldChartKind } from "@/utils/fieldChartKind";
 import {
   BATCH_SIZE,
   buildBatchSql,
@@ -29,9 +32,10 @@ import {
   buildTogetherSql,
   chunk,
   computeBinSpec,
-  detectErrorPredicate,
+  detectErrorRule,
   detectSlowField,
   needsSlowThreshold,
+  recentSplit,
   selectCandidateFields,
   type DrillDownCandidate,
   type DrillDownSideKey,
@@ -40,9 +44,12 @@ import {
   PATTERNS_FIELD,
   buildPatternsRow,
   buildRow,
+  describeRules,
   evaluateTogether,
+  fillHistogram,
   parseBins,
   parseHistogram,
+  parseHistogramInterval,
   parsePatternsResponse,
   parseSideBatch,
   pickTogetherPairs,
@@ -82,10 +89,13 @@ interface RunContext {
   scoringDone: boolean;
   /** Fields asked for by scoreFields before the main batches finished. */
   deferred: Set<string>;
+  /** Fields whose chart kind changed before the main batches finished. */
+  rescore: Set<string>;
 }
 
 interface SearchStoreState {
   zoConfig?: { sql_base64_enabled?: boolean; all_fields_name?: string };
+  timezone?: string;
 }
 
 class StaleRunError extends Error {}
@@ -135,7 +145,13 @@ interface CacheEntry {
   at: number;
   snapshot: Pick<
     DrillDownAnalysisState,
-    "histogram" | "together" | "selectionTotal" | "baselineTotal" | "sides" | "comparing"
+    | "histogram"
+    | "histogramInterval"
+    | "together"
+    | "selectionTotal"
+    | "baselineTotal"
+    | "sides"
+    | "comparing"
   > & { slowThreshold: number | null; slowEmpty: boolean };
   rows: Map<string, DrillDownRow>;
   distinct: Map<string, number>;
@@ -187,6 +203,7 @@ const emptyState = (): DrillDownAnalysisState => ({
   sides: { mode: "none", common: "", selection: "", baseline: "" },
   comparing: false,
   histogram: [],
+  histogramInterval: null,
   histogramLoading: false,
   rows: [],
   pendingFields: 0,
@@ -236,7 +253,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     return body;
   };
 
-  const query = async (c: RunContext, sql: string): Promise<Hit[]> => {
+  const search = async (c: RunContext, sql: string): Promise<unknown> => {
     if (isStale(c) || c.signal.aborted) throw new StaleRunError();
     const body = requestBody(c, sql);
     const res = await searchService.search({
@@ -246,9 +263,15 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
       signal: c.signal,
     });
     if (isStale(c)) throw new StaleRunError();
-    const hits: unknown = res?.data?.hits;
+    return res?.data;
+  };
+
+  const hitsOf = (data: unknown): Hit[] => {
+    const hits = isRecord(data) ? data.hits : null;
     return Array.isArray(hits) ? hits.filter(isRecord) : [];
   };
+
+  const query = async (c: RunContext, sql: string): Promise<Hit[]> => hitsOf(await search(c, sql));
 
   const runSides = (c: RunContext, build: (side: DrillDownSideKey) => string) =>
     Promise.all(c.sideKeys.map((side) => c.schedule(() => query(c, build(side)))));
@@ -259,10 +282,12 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
 
   const runHistogram = async (c: RunContext) => {
     try {
-      const hits = await c.schedule(() =>
-        query(c, buildHistogramSql(c.input.streamName, c.input.timestampColumn, c.sides)),
+      const data = await c.schedule(() =>
+        search(c, buildHistogramSql(c.input.streamName, c.input.timestampColumn, c.sides)),
       );
-      state.value.histogram = parseHistogram(hits);
+      const interval = parseHistogramInterval(data);
+      state.value.histogramInterval = interval;
+      state.value.histogram = fillHistogram(parseHistogram(hitsOf(data)), c.input.range, interval);
     } catch (err) {
       fail(c, err);
     } finally {
@@ -354,12 +379,46 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     }
   };
 
+  const timeText = (input: DrillDownAnalysisInput) => {
+    const tz = store?.state?.timezone || "UTC";
+    const day = (us: number) => timestampToTimezoneDate(us / 1000, tz, "yyyy-MM-dd");
+    const format = day(input.range.start) === day(input.range.end) ? "HH:mm" : "MM-dd HH:mm";
+    return (us: number) => timestampToTimezoneDate(us / 1000, tz, format);
+  };
+
+  const ruleState = (
+    input: DrillDownAnalysisInput,
+    sides: DrillDownSides,
+    slowThreshold: number | null,
+  ) => {
+    const slowField = detectSlowField(input.fields);
+    const pendingSlow = sides.mode === "none" && needsSlowThreshold(input);
+    return describeRules({
+      mode: pendingSlow ? "slow" : sides.mode,
+      range: input.range,
+      selection: input.selection,
+      recentMid: recentSplit(input.range).mid,
+      baseFilter: input.baseFilter,
+      errorText: detectErrorRule(input.fields)?.text ?? null,
+      slowField,
+      slowThreshold,
+      time: timeText(input),
+      words: {
+        everythingElse: gt("drillDown.rule.everythingElse"),
+        notMatching: gt("drillDown.rule.notMatching"),
+        faster90: gt("drillDown.rule.faster90"),
+        restOfRange: gt("drillDown.rule.restOfRange"),
+      },
+    });
+  };
+
   const applySides = (c: RunContext, sides: DrillDownSides) => {
     c.sides = sides;
     c.comparing = sides.mode !== "none";
     c.sideKeys = c.comparing ? ["selection", "baseline"] : ["selection"];
     state.value.sides = sides;
     state.value.comparing = c.comparing;
+    state.value.rule = ruleState(c.input, sides, state.value.slowThreshold ?? null).rule;
   };
 
   /** Resolves false when scoring must not start. */
@@ -394,7 +453,9 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     c.scoringDone = true;
     const deferred = [...c.deferred];
     c.deferred.clear();
-    const extra = scoreExtra(c, deferred);
+    const again = [...c.rescore];
+    c.rescore.clear();
+    const extra = Promise.all([scoreExtra(c, deferred), ...again.map((f) => rescoreNow(c, f))]);
     if (!c.comparing) return extra;
     const prev = lastFinished !== null && lastFinished.scope === scopeKey(c) ? lastFinished : null;
     if (prev?.patterns) {
@@ -419,9 +480,18 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     };
   };
 
+  const kindOverrides = (input: DrillDownAnalysisInput): Record<string, FieldChartKind> =>
+    input.kindOverrides ??
+    readFieldChartOverrides({
+      org: input.org,
+      streamType: input.streamType,
+      stream: input.streamName,
+    });
+
   const candidateOptions = (input: DrillDownAnalysisInput) => ({
     timestampColumn: input.timestampColumn || "_timestamp",
     allFieldsName: store?.state?.zoConfig?.all_fields_name,
+    kindOverrides: kindOverrides(input),
   });
 
   const candidateIdentity = (input: DrillDownAnalysisInput): string =>
@@ -466,6 +536,53 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     );
   };
 
+  /** Replaces the row in place so a chart toggle never moves the panel. */
+  const rescoreNow = async (c: RunContext, field: string) => {
+    const [built] = selectCandidateFields(
+      c.input.fields,
+      c.input.samples,
+      [field],
+      candidateOptions(c.input),
+    );
+    if (!built || built.name !== field) return;
+    const known = c.candidates.get(field);
+    if (c.rows.get(field)?.kind === built.kind) return;
+    const cand = { ...(known ?? built), kind: built.kind, pinned: c.input.pinned.includes(field) };
+    c.candidates.set(field, cand);
+    c.binsRequested.delete(field);
+    c.numeric.delete(field);
+    c.distinct.delete(field);
+    try {
+      const [row] = await scoreInto(c, [cand]);
+      if (isStale(c) || !row) return;
+      const shown = state.value.rows.some((r) => r.field === field);
+      state.value.rows = shown
+        ? state.value.rows.map((r) => (r.field === field ? row : r))
+        : [...state.value.rows, row];
+    } catch (err) {
+      fail(c, err);
+    }
+  };
+
+  const rescoreField = (field: string) => {
+    const c = ctx;
+    if (!c || field === "" || field === PATTERNS_FIELD) return;
+    // The chart choice lives in the shared store, so the toggle that just changed it is read here.
+    c.input = {
+      ...c.input,
+      kindOverrides: readFieldChartOverrides({
+        org: c.input.org,
+        streamType: c.input.streamType,
+        stream: c.input.streamName,
+      }),
+    };
+    if (!c.scoringDone) {
+      c.rescore.add(field);
+      return;
+    }
+    void rescoreNow(c, field);
+  };
+
   const scoreFields = (fields: string[]) => {
     const c = ctx;
     if (!c) return;
@@ -507,6 +624,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
       candidateKey: base ? base.candidateKey : candidateIdentity(input),
       scoringDone: base !== undefined,
       deferred: new Set(),
+      rescore: new Set(),
     };
   };
 
@@ -528,6 +646,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
       histogramLoading: false,
       pendingFields: 0,
     };
+    state.value.rule = ruleState(c.input, c.sides, entry.snapshot.slowThreshold).rule;
     publishRows(c);
     c.scoringDone = true;
     finish(c);
@@ -539,22 +658,26 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     ctx = c;
     const key = cacheKey(c);
     const slowField = detectSlowField(input.fields);
+    const rules = ruleState(input, c.sides, null);
     state.value = {
       sides: c.sides,
       // A pending slow threshold still ends in a comparison, so the UI should not flash browse mode.
       comparing: c.comparing || needsSlowThreshold(input),
       histogram: [],
+      histogramInterval: null,
       histogramLoading: true,
       rows: [],
       pendingFields: c.candidates.size,
       together: null,
       selectionTotal: null,
       baselineTotal: null,
-      errorsPresetAvailable: detectErrorPredicate(input.fields) !== null,
+      errorsPresetAvailable: detectErrorRule(input.fields) !== null,
       slowPresetAvailable: slowField !== null,
       slowPresetField: slowField,
       slowThreshold: null,
       slowEmpty: false,
+      rule: rules.rule,
+      presetRules: rules.presetRules,
       runId,
       error: null,
     };
@@ -571,6 +694,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
         at: Date.now(),
         snapshot: {
           histogram: state.value.histogram,
+          histogramInterval: state.value.histogramInterval,
           together: state.value.together,
           selectionTotal: state.value.selectionTotal,
           baselineTotal: state.value.baselineTotal,
@@ -658,5 +782,5 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     });
   }
 
-  return { state, run, cancel, loadBins, scoreFields };
+  return { state, run, cancel, loadBins, scoreFields, rescoreField };
 }

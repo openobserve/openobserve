@@ -22,7 +22,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="h-full w-full"
       data-test="logs-drilldown-strip-skeleton"
     />
-    <div v-else class="h-24 w-full" data-test="logs-drilldown-strip-plot">
+    <div v-else class="h-24 w-full cursor-crosshair" data-test="logs-drilldown-strip-plot">
       <!-- ChartRenderer escape hatch: the zoom brush is snapped to whole buckets and emitted as a selection, never as a page time range -->
       <ChartRenderer
         :data="chartData"
@@ -37,12 +37,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, defineAsyncComponent } from "vue";
 import { useStore } from "vuex";
+import { fromZonedTime, toZonedTime } from "date-fns-tz";
 import { useI18nTyped } from "@/types/i18n";
 import useTheme from "@/composables/useTheme";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { chartAxisLine, chartColor, chartTextColor, dataZoomBrushStyle } from "@/utils/chartTheme";
 import { formatCountAxisLabel } from "@/utils/logs/convertLogData";
-import { timestampToTimezoneDate } from "@/utils/timezone";
 import { escapeHtml } from "@/utils/html";
 import type { DrillDownHistogramBucket, DrillDownRange } from "./types";
 import { formatNumber, formatTime, spansDays } from "./drilldownFormat";
@@ -53,6 +53,8 @@ const ChartRenderer = defineAsyncComponent(
 
 const props = defineProps<{
   buckets: DrillDownHistogramBucket[];
+  /** Bucket width, µs; null falls back to the smallest step between buckets. */
+  interval: number | null;
   loading: boolean;
   range: DrillDownRange;
   selection: DrillDownRange | null;
@@ -71,6 +73,7 @@ const timezone = computed<string>(() => store.state.timezone || "UTC");
 
 // Missing buckets (no rows) leave gaps, so the bucket width is the smallest step seen.
 const interval = computed(() => {
+  if (props.interval !== null && props.interval > 0) return props.interval;
   let step = Number.POSITIVE_INFINITY;
   for (let i = 1; i < props.buckets.length; i++) {
     const diff = props.buckets[i].ts - props.buckets[i - 1].ts;
@@ -81,13 +84,19 @@ const interval = computed(() => {
 
 const withDate = computed(() => spansDays(props.range, timezone.value));
 
+// Same wall-clock shift as the Search histogram, so ECharts' default time labels read in the user's zone.
+const toChart = (us: number): number => toZonedTime(us / 1000, timezone.value).getTime();
+const fromChart = (ms: number): number => fromZonedTime(ms, timezone.value).getTime() * 1000;
+
 // Mirrors the Search histogram (utils/logs/convertLogData.ts) so both views read the same.
 const options = computed(() => {
   void isDark.value; // The resolved token values are cached, so a theme flip must re-read them.
   const standard = chartColor("--color-theme-accent");
   const selected = chartColor("--color-drilldown-selection");
   const sel = props.selection;
-  const inside = (ts: number) => sel !== null && ts >= sel.start && ts <= sel.end;
+  // Overlap, not containment, since the window is clamped to the range inside the edge buckets.
+  const inside = (ts: number) =>
+    sel !== null && ts <= sel.end && ts + interval.value - 1 >= sel.start;
   return {
     animation: false,
     backgroundColor: "transparent",
@@ -107,22 +116,19 @@ const options = computed(() => {
         const value = params?.[0]?.value;
         if (!value) return "";
         return [
-          escapeHtml(formatTime(value[0] * 1000, timezone.value, withDate.value)),
+          escapeHtml(formatTime(fromChart(value[0]), timezone.value, withDate.value)),
           escapeHtml(formatNumber(value[1])),
         ].join("<br/>");
       },
     },
     xAxis: {
       type: "time",
-      min: props.range.start / 1000,
-      max: props.range.end / 1000,
+      // Zero-filled buckets already span the range; pinning the axis would clip the edge bars.
+      ...(props.interval === null
+        ? { min: toChart(props.range.start), max: toChart(props.range.end) }
+        : {}),
       axisLine: { lineStyle: { color: chartAxisLine() } },
-      axisLabel: {
-        color: chartTextColor(),
-        hideOverlap: true,
-        formatter: (ms: number) =>
-          timestampToTimezoneDate(ms, timezone.value, withDate.value ? "MM/dd HH:mm" : "HH:mm"),
-      },
+      axisLabel: { color: chartTextColor() },
     },
     yAxis: {
       type: "value",
@@ -149,14 +155,14 @@ const options = computed(() => {
       {
         type: "bar",
         data: props.buckets.map((bucket) => ({
-          value: [bucket.ts / 1000, bucket.count],
+          value: [toChart(bucket.ts), bucket.count],
           itemStyle: { color: inside(bucket.ts) ? selected : standard },
         })),
         markArea: sel
           ? {
               silent: true,
               itemStyle: { color: selected, opacity: 0.12 },
-              data: [[{ xAxis: sel.start / 1000 }, { xAxis: sel.end / 1000 }]],
+              data: [[{ xAxis: toChart(sel.start) }, { xAxis: toChart(sel.end) }]],
             }
           : undefined,
       },
@@ -181,18 +187,18 @@ const snap = (a: number, b: number): DrillDownRange => {
   };
 };
 
-/** The zoom brush reports time-axis values in ms. */
+/** The zoom brush reports shifted time-axis values in ms. */
 const onZoom = (zoom: { start?: unknown; end?: unknown }) => {
   const start = Number(zoom?.start);
   const end = Number(zoom?.end);
   if (!Number.isFinite(start) || !Number.isFinite(end) || start === end) return;
-  emit("update:selection", snap(start * 1000, end * 1000));
+  emit("update:selection", snap(fromChart(start), fromChart(end)));
 };
 
 const onBarClick = (params: { value?: unknown }) => {
   const value = params?.value;
   if (!Array.isArray(value)) return;
   const ms = Number(value[0]);
-  if (Number.isFinite(ms)) emit("update:selection", snap(ms * 1000, ms * 1000));
+  if (Number.isFinite(ms)) emit("update:selection", snap(fromChart(ms), fromChart(ms)));
 };
 </script>

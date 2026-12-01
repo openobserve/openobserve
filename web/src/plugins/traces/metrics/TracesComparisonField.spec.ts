@@ -59,7 +59,8 @@ const numeric = (): FieldComparison => {
     v: String(i < 50 ? i * 10 : 950 + (i % 5)),
   }));
   const base = Array.from({ length: 100 }, (_, i) => ({ v: String(i * 10) }));
-  return compareFields(sel, base, [{ name: "v", type: "Utf8" }], "duration").ranked[0];
+  return compareFields(sel, base, [{ name: "v", type: "Utf8" }], "duration", { v: "numeric" })
+    .ranked[0];
 };
 
 const mountField = (field: FieldComparison) =>
@@ -92,6 +93,30 @@ afterEach(() => {
 });
 
 describe("TracesComparisonField", () => {
+  it("offers a histogram for a values card whose values are all numbers", async () => {
+    const sel = Array.from({ length: 40 }, (_, i) => ({ v: String(i % 4) }));
+    const base = Array.from({ length: 40 }, (_, i) => ({ v: String(i % 2) }));
+    const field = compareFields(sel, base, [{ name: "v", type: "Utf8" }], "duration").ranked[0];
+    wrapper = mountField(field);
+    const toggle = wrapper.find('[data-test="traces-comparison-chart-kind-v"]');
+    expect(toggle.attributes("aria-label")).toBe("Show as histogram");
+    await toggle.trigger("click");
+    expect(wrapper.emitted("chart-kind")).toEqual([["numeric"]]);
+  });
+
+  it("offers values for a histogram card", async () => {
+    wrapper = mountField(numeric());
+    const toggle = wrapper.find('[data-test="traces-comparison-chart-kind-v"]');
+    expect(toggle.attributes("aria-label")).toBe("Show as values");
+    await toggle.trigger("click");
+    expect(wrapper.emitted("chart-kind")).toEqual([["categorical"]]);
+  });
+
+  it("offers no chart toggle for text values", () => {
+    wrapper = mountField(categorical());
+    expect(wrapper.find('[data-test="traces-comparison-chart-kind-op"]').exists()).toBe(false);
+  });
+
   it("identifies the card by field name and carries its score", () => {
     const field = categorical();
     wrapper = mountField(field);

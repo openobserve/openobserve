@@ -23,7 +23,9 @@ import {
   buildP90Sql,
   buildSampleSql,
   comparisonColumns,
+  compareField,
   compareFields,
+  replaceField,
   filterTermFor,
   populations,
   presetSelection,
@@ -453,7 +455,7 @@ describe("compareFields", () => {
 
   it("sends every ID field to high cardinality", () => {
     const ids = ["trace_id", "span_id", "reference_parent_span_id", "reference_parent_trace_id"];
-    const sample = rows(5, (i) => Object.fromEntries(ids.map((id) => [id, "x"])));
+    const sample = rows(5, () => Object.fromEntries(ids.map((id) => [id, "x"])));
     const r = compareFields(
       sample,
       sample,
@@ -463,9 +465,16 @@ describe("compareFields", () => {
     expect(r.highCardinality.map((f) => f.name).sort()).toEqual([...ids].sort());
   });
 
-  it("bins a Utf8 field whose values all parse as numbers into 10 bins", () => {
+  it("keeps a Utf8 field of numbers as values unless the user picks a histogram", () => {
+    const sel = rows(40, (i) => ({ tcp_rtt_ms: String(i % 5) }));
+    const f = ranked(compareFields(sel, sel, [field("tcp_rtt_ms")], "duration"), "tcp_rtt_ms")!;
+    expect(f.kind).toBe("categorical");
+    expect(f.numericCapable).toBe(true);
+  });
+
+  it("bins a Utf8 field whose values all parse as numbers into 10 bins when chosen", () => {
     const sel = rows(40, (i) => ({ tcp_rtt_ms: String(i) }));
-    const r = compareFields(sel, sel, [field("tcp_rtt_ms")], "duration");
+    const r = compareFields(sel, sel, [field("tcp_rtt_ms")], "duration", { tcp_rtt_ms: "numeric" });
     const f = ranked(r, "tcp_rtt_ms")!;
     expect(f.kind).toBe("numeric");
     expect(f.bins).toHaveLength(10);
@@ -476,20 +485,22 @@ describe("compareFields", () => {
     // Number() reads hex, binary and blank text, which TRY_CAST(... AS DOUBLE) turns into null.
     for (const odd of ["0x1f", "0b11", " "]) {
       const sel = rows(40, (i) => ({ v: i === 0 ? odd : String(i) }));
-      const f = ranked(compareFields(sel, sel, [field("v")], "duration"), "v")!;
+      const f = ranked(compareFields(sel, sel, [field("v")], "duration", { v: "numeric" }), "v")!;
       expect(f.kind, odd).toBe("categorical");
+      expect(f.numericCapable, odd).toBe(false);
     }
   });
 
   it("reads signed, decimal and exponent text as numbers", () => {
     const values = ["-5", "0.5", ".25", "1e3", "2E-2", " 7 ", "10.", "12", "13", "14", "15"];
     const sel = rows(values.length, (i) => ({ v: values[i] }));
-    expect(ranked(compareFields(sel, sel, [field("v")], "duration"), "v")!.kind).toBe("numeric");
+    const r = compareFields(sel, sel, [field("v")], "duration", { v: "numeric" });
+    expect(ranked(r, "v")!.kind).toBe("numeric");
   });
 
   it("keeps an empty string in its own (empty) bucket next to the bins", () => {
     const sel = rows(40, (i) => ({ size: i < 10 ? "" : String(i) }));
-    const r = compareFields(sel, sel, [field("size")], "duration");
+    const r = compareFields(sel, sel, [field("size")], "duration", { size: "numeric" });
     const f = ranked(r, "size")!;
     expect(f.kind).toBe("numeric");
     const empty = f.rows.find((row) => row.bucket.kind === "empty")!;
@@ -515,7 +526,8 @@ describe("compareFields", () => {
   it("adds significant digits until a narrow range keeps 11 increasing edges", () => {
     const values = Array.from({ length: 11 }, (_, i) => 1000 + i);
     const sel = rows(11, (i) => ({ port: String(values[i]) }));
-    const f = ranked(compareFields(sel, sel, [field("port")], "duration"), "port")!;
+    const r = compareFields(sel, sel, [field("port")], "duration", { port: "numeric" });
+    const f = ranked(r, "port")!;
     const edges = [f.bins![0].lo, ...f.bins!.map((b) => b.hi)];
     expect(edges).toEqual(values);
     const selected = new Set<string>();
@@ -537,18 +549,30 @@ describe("compareFields", () => {
     // Every raw value differs between the samples, but both fill the same bins.
     const sel = rows(100, (i) => ({ v: String(i * 10) }));
     const base = rows(100, (i) => ({ v: String(i * 10 + 1) }));
-    const f = ranked(compareFields(sel, base, [field("v")], "duration"), "v")!;
+    const f = ranked(compareFields(sel, base, [field("v", "Float64")], "duration"), "v")!;
     expect(f.kind).toBe("numeric");
     expect(f.score).toBeLessThan(5);
   });
 
-  it("treats a numeric field with 10 or fewer distinct values as categorical", () => {
-    const sel = rows(50, (i) => ({ status_code: [200, 404, 500][i % 3] }));
-    const f = ranked(
-      compareFields(sel, sel, [field("status_code", "Int64")], "duration"),
-      "status_code",
-    )!;
-    expect(f.kind).toBe("categorical");
+  it("shows a code-like integer as values and other integers as a histogram, from the schema alone", () => {
+    const sel = rows(50, (i) => ({ status_code: [200, 404, 500][i % 3], retries: i % 3 }));
+    const r = compareFields(
+      sel,
+      sel,
+      [field("status_code", "Int64"), field("retries", "Int64")],
+      "duration",
+    );
+    expect(ranked(r, "status_code")!.kind).toBe("categorical");
+    expect(ranked(r, "retries")!.kind).toBe("numeric");
+  });
+
+  it("lets a values choice keep a near-unique number out of high cardinality", () => {
+    const sel = rows(60, (i) => ({ duration: 1000 + i }));
+    const r = compareFields(sel, sel, [field("duration", "Int64")], "rate", {
+      duration: "categorical",
+    });
+    expect(ranked(r, "duration")!.kind).toBe("categorical");
+    expect(r.highCardinality).toHaveLength(0);
   });
 
   it("bins duration on the heatmap's 1-2-5 buckets for brush kinds, only those holding data", () => {
@@ -568,7 +592,7 @@ describe("compareFields", () => {
     const sel = rows(30, (i) => ({ url: `/u/${i}` }));
     const base = rows(30, (i) => ({ url: `/v/${i}` }));
     const r = compareFields(sel, base, [field("url")], "duration");
-    expect(r.highCardinality).toEqual([{ name: "url", distinct: 60 }]);
+    expect(r.highCardinality).toEqual([{ name: "url", distinct: 60, numericCapable: false }]);
   });
 
   it("counts a field with one bucket everywhere as constant", () => {
@@ -630,6 +654,28 @@ describe("compareFields", () => {
   });
 });
 
+describe("replaceField", () => {
+  const sel = rows(60, (i) => ({ a: i % 2 ? "x" : "y", b: String(i % 3), n: String(1000 + i) }));
+  const base = rows(60, (i) => ({ a: "x", b: String(i % 2), n: String(i) }));
+  const fields = [field("a"), field("b"), field("n")];
+
+  it("swaps a toggled field in place without reordering the rest", () => {
+    const before = compareFields(sel, base, fields, "duration");
+    const order = before.ranked.map((f) => f.name);
+    const next = replaceField(before, compareField(sel, base, field("b"), "duration", "numeric"));
+    expect(next.ranked.map((f) => f.name)).toEqual(order);
+    expect(next.ranked.find((f) => f.name === "b")!.kind).toBe("numeric");
+  });
+
+  it("moves a high-cardinality field into the ranked cards when charted", () => {
+    const before = compareFields(sel, base, fields, "duration");
+    expect(before.highCardinality.map((f) => f.name)).toEqual(["n"]);
+    const next = replaceField(before, compareField(sel, base, field("n"), "duration", "numeric"));
+    expect(next.highCardinality).toHaveLength(0);
+    expect(next.ranked.find((f) => f.name === "n")!.kind).toBe("numeric");
+  });
+});
+
 describe("filterTermFor", () => {
   beforeAll(() => {
     // The quoting helper reads the reserved words from the server config.
@@ -684,9 +730,9 @@ describe("filterTermFor", () => {
 
   const numeric = (name: string, type: string): FieldComparison => {
     const sample = rows(50, (i) => ({ [name]: type === "Utf8" ? String(i * 100) : i * 100 }));
-    return compareFields(sample, sample, [{ name, type }], "rate").ranked.concat(
-      compareFields(sample, sample, [{ name, type }], "rate").mostlyEmpty,
-    )[0];
+    const out = compareField(sample, sample, { name, type }, "rate", "numeric");
+    if (out.list !== "ranked" && out.list !== "mostlyEmpty") throw new Error(out.list);
+    return out.comparison;
   };
 
   it("bounds a numeric bin with >= lo and < hi, and offers neither past the ends", () => {

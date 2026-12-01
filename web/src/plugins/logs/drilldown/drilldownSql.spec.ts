@@ -25,12 +25,15 @@ import {
   buildTogetherSql,
   chunk,
   computeBinSpec,
+  candidateKind,
   detectErrorPredicate,
+  detectErrorRule,
   hasFullTextFunction,
   detectSlowField,
   needsSlowThreshold,
   quoteIdent,
   quoteLiteral,
+  recentSplit,
   selectCandidateFields,
   type DrillDownCandidate,
 } from "./drilldownSql";
@@ -137,7 +140,45 @@ describe("detectErrorPredicate", () => {
   });
 });
 
+describe("candidateKind", () => {
+  it("keeps text as values even when a histogram was chosen", () => {
+    expect(candidateKind("size", "Utf8", { size: "numeric" })).toBe("categorical");
+    expect(candidateKind("size", "Int64")).toBe("numeric");
+    expect(candidateKind("severity_number", "Int32")).toBe("categorical");
+  });
+});
+
+describe("detectErrorRule", () => {
+  it("words each kind of error split", () => {
+    expect(detectErrorRule([{ name: "level", type: "Utf8" }])?.text).toBe("level ≥ error");
+    expect(detectErrorRule([{ name: "response_code", type: "Int64" }])).toEqual({
+      sql: '"response_code" >= 500',
+      text: "response_code ≥ 500",
+    });
+    expect(detectErrorRule([{ name: "severity_number", type: "Int32" }])?.text).toBe(
+      "severity_number ≥ 17",
+    );
+    expect(detectErrorRule([{ name: "x" }])).toBeNull();
+  });
+});
+
 describe("buildSides", () => {
+  it("recent: second half of the range against the first half", () => {
+    const sides = buildSides(input({ preset: "recent", baseFilter: "a = 1" }));
+    expect(recentSplit({ start: 1000, end: 9000 }).mid).toBe(5000);
+    expect(sides).toEqual({
+      mode: "recent",
+      common: "a = 1",
+      selection: '"_timestamp" >= 5000',
+      baseline: '"_timestamp" < 5000',
+    });
+  });
+
+  it("recent loses to a brush", () => {
+    const sides = buildSides(input({ preset: "recent", selection: { start: 2000, end: 3000 } }));
+    expect(sides.mode).toBe("brush");
+  });
+
   it("brush: splits on the timestamp and keeps the filter common", () => {
     const sides = buildSides(
       input({ baseFilter: " code = 1 ", selection: { start: 10, end: 20 } }),
@@ -275,6 +316,44 @@ describe("selectCandidateFields", () => {
     ]);
   });
 
+  it("picks the kind from the schema alone, whatever the samples hold", () => {
+    const samples = Array.from({ length: 30 }, () => ({ retries: 1, http_status_code: 200 }));
+    const out = selectCandidateFields(
+      [
+        { name: "retries", type: "Int64" },
+        { name: "http_status_code", type: "Int64" },
+      ],
+      samples,
+      [],
+      opts,
+    );
+    expect(out.map((c) => [c.name, c.kind])).toEqual([
+      ["retries", "numeric"],
+      ["http_status_code", "categorical"],
+    ]);
+  });
+
+  it("applies a chart choice only where the schema type can be binned", () => {
+    const out = selectCandidateFields(
+      [
+        { name: "latency", type: "Float64" },
+        { name: "response_code", type: "Int64" },
+        { name: "host", type: "Utf8" },
+      ],
+      [],
+      [],
+      {
+        ...opts,
+        kindOverrides: { latency: "categorical", response_code: "numeric", host: "numeric" },
+      },
+    );
+    expect(Object.fromEntries(out.map((c) => [c.name, c.kind]))).toEqual({
+      latency: "categorical",
+      response_code: "numeric",
+      host: "categorical",
+    });
+  });
+
   it("detects numeric kind only for many-valued numeric fields", () => {
     const samples = Array.from({ length: 30 }, (_, i) => ({
       latency: i * 1.5,
@@ -325,7 +404,7 @@ describe("query builders", () => {
     );
   });
 
-  it("builds the histogram on the common filter only", () => {
+  it("builds the histogram on the common filter only, leaving the interval to the server as Search does", () => {
     expect(buildHistogramSql("app", "_timestamp", brushSides)).toBe(
       `SELECT histogram("_timestamp") AS t, count(*) AS c FROM "app" WHERE (level = 'x') GROUP BY t ORDER BY t`,
     );

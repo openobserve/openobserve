@@ -516,17 +516,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             <div
               v-if="!drillDownShowsDashboard"
-              class="border-card-glass-border px-page-edge flex shrink-0 items-center border-b py-1.5"
+              class="border-card-glass-border flex shrink-0 items-center border-b pb-1.5"
               data-test="logs-drill-down-stream-row"
             >
               <LogsDrillDownStreamSelect
                 ref="drillDownStreamSelectRef"
+                class="w-72 shrink-0"
                 :streams="drillDownPickerStreams"
                 :model-value="searchObj.data.stream.selectedStream[0] ?? null"
                 @update:model-value="onDrillDownStreamChange"
               />
               <span
-                class="text-text-heading ms-3 shrink-0 text-sm font-semibold"
+                class="text-text-heading shrink-0 pt-1.5 text-sm font-semibold"
                 data-test="logs-drill-down-stream-row-title"
               >
                 {{ t("search.drillDown") }}
@@ -616,10 +617,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @action="onDrillDownAction"
                 @summary="onDrillDownSummary"
               >
-                <template #header-start>
+                <template #sidebar-top>
                   <LogsDrillDownStreamSelect
                     ref="drillDownStreamSelectRef"
-                    class="me-3"
                     :streams="drillDownPickerStreams"
                     :model-value="searchObj.data.stream.selectedStream[0] ?? null"
                     @update:model-value="onDrillDownStreamChange"

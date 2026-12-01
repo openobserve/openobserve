@@ -20,10 +20,10 @@ const { deleteStreamOrFail } = require("../../utils/auto-run-helpers.js");
 const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
 const { decodedSqlOf } = require("../../../pages/tracesPages/tracesPage.js");
 
-// Drill down is the Logs page's web/src/plugins/logs/drilldown/LogsDrillDown.vue; fields are pinned from its Dimensions sidebar.
+// Drill down is the Logs page's web/src/plugins/logs/drilldown/LogsDrillDown.vue; a sidebar checkbox shows and keeps a field.
 const ROWS = 40;
 const FIELDS = ["level", "svc_name", "reason", "msg", "code"];
-test.describe("Drill down pinned fields and empty states (#16952)", () => {
+test.describe("Drill down kept fields and empty states (#16952)", () => {
   test.describe.configure({ mode: "serial" });
   const stream = uniqueTraceStream("16952");
   let tr;
@@ -49,7 +49,7 @@ test.describe("Drill down pinned fields and empty states (#16952)", () => {
   });
 
   test(
-    "ticking a dimension pins its card first, and unticking unpins it",
+    "ticking a field shows its panel, and unticking removes it",
     {
       tag: ["@bug-16952", "@P2", "@regression", "@logsRegression"],
     },
@@ -59,31 +59,31 @@ test.describe("Drill down pinned fields and empty states (#16952)", () => {
       await tr.openDrillDown();
       await tr.waitForDrillDownDashboard();
 
-      const pinned = await pm.logsPage.getDrillDownPinnedFields();
-      const field = FIELDS.find((f) => !pinned.includes(f));
+      const checked = await pm.logsPage.getDrillDownCheckedFields();
+      const field = FIELDS.find((f) => !checked.includes(f));
       expect(
         field,
-        `Precondition: one seeded field must start unpinned (pinned: ${pinned})`,
+        `Precondition: one seeded field must start unticked (ticked: ${checked})`,
       ).toBeTruthy();
 
       await tr.untilSearchesSettle(() =>
-        pm.logsPage.toggleDrillDownPin(field),
+        pm.logsPage.toggleDrillDownField(field),
       );
       await expect
-        .poll(() => pm.logsPage.getDrillDownPinnedFields(), {
-          message: `ticking "${field}" must pin it`,
+        .poll(() => pm.logsPage.getDrillDownCheckedFields(), {
+          message: `ticking "${field}" must keep it`,
         })
         .toContain(field);
-      expect(
-        (await pm.logsPage.getDrillDownCardFields())[0],
-        "a pinned field's card comes first",
-      ).toBe(field);
-      expect(await pm.logsPage.isDrillDownDimensionChecked(field)).toBe(true);
-
-      await pm.logsPage.toggleDrillDownPin(field);
       await expect
-        .poll(() => pm.logsPage.getDrillDownPinnedFields(), {
-          message: `unticking "${field}" must unpin it`,
+        .poll(() => pm.logsPage.getDrillDownCardFields(), {
+          message: `ticking "${field}" must show its panel`,
+        })
+        .toContain(field);
+
+      await pm.logsPage.toggleDrillDownField(field);
+      await expect
+        .poll(() => pm.logsPage.getDrillDownCheckedFields(), {
+          message: `unticking "${field}" must drop it`,
         })
         .not.toContain(field);
     },
@@ -117,7 +117,7 @@ test.describe("Drill down pinned fields and empty states (#16952)", () => {
   );
 
   test(
-    "pinned fields survive a Run, a reload and a time change, and ride in the URL",
+    "ticked fields survive a Run, a reload and a time change, and ride in the URL",
     {
       tag: ["@bug-16987", "@P2", "@regression", "@logsRegression"],
     },
@@ -127,20 +127,20 @@ test.describe("Drill down pinned fields and empty states (#16952)", () => {
       await tr.openDrillDown();
       await tr.waitForDrillDownDashboard();
 
-      const initial = await pm.logsPage.getDrillDownPinnedFields();
+      const initial = await pm.logsPage.getDrillDownCheckedFields();
       const extra = FIELDS.filter((f) => !initial.includes(f)).slice(0, 2);
       expect(
         extra.length,
-        `Precondition: two seeded fields start unpinned (pinned: ${initial})`,
+        `Precondition: two seeded fields start unticked (ticked: ${initial})`,
       ).toBe(2);
       for (const field of extra)
         await tr.untilSearchesSettle(() =>
-          pm.logsPage.toggleDrillDownPin(field),
+          pm.logsPage.toggleDrillDownField(field),
         );
       const picked = [...initial, ...extra].sort();
-      const pinnedNow = async () =>
-        (await pm.logsPage.getDrillDownPinnedFields()).sort();
-      await expect.poll(pinnedNow).toEqual(picked);
+      const checkedNow = async () =>
+        (await pm.logsPage.getDrillDownCheckedFields()).sort();
+      await expect.poll(checkedNow).toEqual(picked);
       await expect
         .poll(() =>
           (new URL(page.url()).searchParams.get("drilldown_dims") || "")
@@ -153,14 +153,14 @@ test.describe("Drill down pinned fields and empty states (#16952)", () => {
       await tr.runLogsSearch();
       await tr.waitForDrillDownDashboard();
       await expect
-        .poll(pinnedNow, { message: "Run must keep the pinned fields" })
+        .poll(checkedNow, { message: "Run must keep the ticked fields" })
         .toEqual(picked);
 
       await page.reload();
       await tr.waitForDrillDownDashboard();
       await expect
-        .poll(pinnedNow, {
-          message: "a reload must restore the pinned fields from the URL",
+        .poll(checkedNow, {
+          message: "a reload must restore the ticked fields from the URL",
         })
         .toEqual(picked);
 
@@ -178,7 +178,7 @@ test.describe("Drill down pinned fields and empty states (#16952)", () => {
         .toBe(pickedRange === "Last 1 hour" ? "1h" : "15m");
       await tr.waitForDrillDownDashboard();
       await expect
-        .poll(pinnedNow, { message: "a time change must keep the pinned fields" })
+        .poll(checkedNow, { message: "a time change must keep the ticked fields" })
         .toEqual(picked);
     },
   );

@@ -314,7 +314,7 @@ vi.mock("@/plugins/logs/drilldown/LogsDrillDown.vue", () => ({
       "summary",
     ],
     template:
-      '<div data-test="drill-down-dashboard-stub"><slot name="header-start" /><slot name="header-end" /></div>',
+      '<div data-test="drill-down-dashboard-stub"><slot name="sidebar-top" /><slot name="header-end" /></div>',
   },
 }));
 
@@ -2121,7 +2121,7 @@ describe("Logs Index", async () => {
 
     const streamSelect = () => wrapper.find('[data-test="logs-drilldown-stream-select-trigger"]');
 
-    it("shows the stream select with the selected stream in the Drill down header", async () => {
+    it("shows the stream select with the selected stream at the top of the Drill down sidebar", async () => {
       await enterDrillDown();
 
       expect(dashboard().find('[data-test="logs-drilldown-stream-select-trigger"]').exists()).toBe(

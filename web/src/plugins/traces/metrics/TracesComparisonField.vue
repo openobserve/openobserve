@@ -32,6 +32,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ t("traces.comparison.scorePts", { pts: Math.round(field.score) }) }}
       </span>
+      <OTooltip v-if="chartToggle" :content="chartToggle.label">
+        <OButton
+          variant="ghost"
+          size="icon-xs-circle"
+          :icon-left="chartToggle.icon"
+          :aria-label="chartToggle.label"
+          :data-test="`traces-comparison-chart-kind-${field.name}`"
+          @click="emit('chart-kind', chartToggle.kind)"
+        />
+      </OTooltip>
     </div>
     <div class="text-text-secondary text-xs">
       {{ t("traces.comparison.presentIn", { pct: percent(field.presenceSel) }) }}
@@ -131,6 +141,8 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OProgressBar from "@/lib/data/ProgressBar/OProgressBar.vue";
 import EqualIcon from "@/components/icons/EqualIcon.vue";
 import NotEqualIcon from "@/components/icons/NotEqualIcon.vue";
+import type { IconName } from "@/lib/core/Icon/OIcon.icons";
+import type { FieldChartKind } from "@/utils/fieldChartKind";
 import { formatDurationBound } from "./latencyHeatmap";
 import { filterTermFor, type BucketRow, type FieldComparison } from "./traceComparison";
 
@@ -139,7 +151,10 @@ const ChartRenderer = defineAsyncComponent(
 );
 
 const props = defineProps<{ field: FieldComparison; noiseFloorPts: number }>();
-const emit = defineEmits<{ (e: "apply", term: string): void }>();
+const emit = defineEmits<{
+  (e: "apply", term: string): void;
+  (e: "chart-kind", kind: FieldChartKind): void;
+}>();
 
 const { t } = useI18nTyped();
 const { isDark } = useTheme();
@@ -147,6 +162,20 @@ const { isDark } = useTheme();
 // A sparse field's shares are small, so keep one decimal below 1% rather than showing a non-zero share as 0%.
 const percent = (share: number) =>
   share > 0 && share < 0.01 ? `${(share * 100).toFixed(1)}%` : `${Math.round(share * 100)}%`;
+
+const chartToggle = computed<{ kind: FieldChartKind; icon: IconName; label: I18nText } | null>(
+  () => {
+    if (props.field.kind === "numeric") {
+      return {
+        kind: "categorical",
+        icon: "format-list-bulleted",
+        label: t("traces.comparison.showAsValues"),
+      };
+    }
+    if (!props.field.numericCapable) return null;
+    return { kind: "numeric", icon: "bar-chart", label: t("traces.comparison.showAsHistogram") };
+  },
+);
 
 const boundLabel = (value: number) =>
   props.field.durationLiterals ? formatDurationBound(value) : String(+value.toPrecision(6));

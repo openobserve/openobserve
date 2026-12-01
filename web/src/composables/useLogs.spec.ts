@@ -470,6 +470,14 @@ describe("Use Logs Composable", () => {
       wrapper.vm.router.currentRoute.value.query = {
         stream: "stream1",
         period: "15m",
+        drilldown_preset: "recent",
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.meta.drillDownPreset).toBe("recent");
+
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
         drilldown_sel: "2000-1000",
         drilldown_preset: "bogus",
       };

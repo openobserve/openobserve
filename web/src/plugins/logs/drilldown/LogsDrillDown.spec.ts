@@ -19,6 +19,8 @@ import { ref, type Ref } from "vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import { dropdownStubs } from "@/test/unit/helpers/dropdownStubs";
+import OProgressBar from "@/lib/data/ProgressBar/OProgressBar.vue";
+import { fieldChartStorageKey, resetFieldChartOverrides } from "@/utils/fieldChartKind";
 import LogsDrillDown from "./LogsDrillDown.vue";
 import type { DrillDownAnalysisState, DrillDownRange, DrillDownRow } from "./types";
 
@@ -28,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   cancel: vi.fn(),
   loadBins: vi.fn(),
   scoreFields: vi.fn(),
+  rescoreField: vi.fn(),
 }));
 
 // `__esModule` is load-bearing: the components reach this through defineAsyncComponent.
@@ -48,6 +51,7 @@ vi.mock("./useDrilldownAnalysis", () => ({
     cancel: mocks.cancel,
     loadBins: mocks.loadBins,
     scoreFields: mocks.scoreFields,
+    rescoreField: mocks.rescoreField,
   }),
 }));
 
@@ -88,6 +92,7 @@ const makeState = (): DrillDownAnalysisState => ({
   sides: { mode: "brush", common: "", selection: "a", baseline: "b" },
   comparing: true,
   histogram: Array.from({ length: 10 }, (_, i) => ({ ts: RANGE_START + i * STEP, count: i + 1 })),
+  histogramInterval: null,
   histogramLoading: false,
   rows: [categoricalRow("status", 0.6), categoricalRow("service", 0.2)],
   pendingFields: 0,
@@ -100,9 +105,14 @@ const makeState = (): DrillDownAnalysisState => ({
 
 let wrapper: VueWrapper | null = null;
 
-const mountDrillDown = (selection: DrillDownRange | null = null) => {
+const mountDrillDown = (
+  selection: DrillDownRange | null = null,
+  extra: Record<string, unknown> = {},
+  slots: Record<string, string> = {},
+) => {
   wrapper = mount(LogsDrillDown, {
     attachTo: document.body,
+    slots,
     props: {
       streamName: "app_logs",
       streamType: "logs",
@@ -115,6 +125,7 @@ const mountDrillDown = (selection: DrillDownRange | null = null) => {
       preset: null,
       hideBaselineOnly: false,
       runKey: 0,
+      ...extra,
     },
     global: {
       plugins: [i18n, store],
@@ -141,11 +152,15 @@ describe("LogsDrillDown", () => {
     mocks.run.mockClear();
     mocks.cancel.mockClear();
     mocks.scoreFields.mockClear();
+    mocks.rescoreField.mockClear();
+    localStorage.clear();
+    resetFieldChartOverrides();
   });
 
   afterEach(() => {
     wrapper?.unmount();
     wrapper = null;
+    store.state.timezone = "UTC";
   });
 
   it("runs the analysis on mount with the org and timestamp column", () => {
@@ -160,21 +175,35 @@ describe("LogsDrillDown", () => {
     });
   });
 
-  it("renders ranked cards whose charts pair baseline then selection shares", async () => {
+  it("renders ranked cards whose value rows pair a baseline bar above a selection bar", async () => {
     mountDrillDown();
     await flushPromises();
 
     const cards = wrapper!.findAll('[data-test="logs-drilldown-card"]');
     expect(cards.map((card) => card.attributes("data-field"))).toEqual(["status", "service"]);
-    const chart = wrapper!
-      .findAllComponents({ name: "ChartRenderer" })
-      .find((component) => component.props("label") === "status");
-    const series = (
-      chart!.props("data") as { options: { series: { name: string; data: { value: number }[] }[] } }
-    ).options.series;
-    expect(series.map((item) => item.name)).toEqual(["Baseline", "Selected"]);
-    expect(series[0].data[0].value).toBe(0.03);
-    expect(series[1].data[0].value).toBe(0.18);
+    const firstValue = cards[0].findAll('[data-test="logs-drilldown-value"]')[0];
+    const bars = firstValue.findAllComponents(OProgressBar);
+    expect(bars.map((bar) => bar.attributes("data-test"))).toEqual([
+      "logs-drilldown-value-baseline",
+      "logs-drilldown-value-selection",
+    ]);
+    expect(bars.map((bar) => bar.props("value"))).toEqual([0.03, 0.18]);
+    expect(firstValue.text()).toContain("18% · 3%");
+  });
+
+  it("opens a value's actions from a click on its row", async () => {
+    mountDrillDown();
+    await flushPromises();
+
+    await wrapper!
+      .find('[data-field="status"] [data-test="logs-drilldown-value"]')
+      .trigger("click", { clientX: 20, clientY: 30 });
+    await flushPromises();
+    await wrapper!.find('[data-test="logs-drilldown-point-exclude"]').trigger("click");
+
+    expect(wrapper!.emitted("action")?.[0]).toEqual([
+      { type: "exclude", field: "status", raw: "500" },
+    ]);
   });
 
   it("emits an include action from a value menu", async () => {
@@ -184,6 +213,33 @@ describe("LogsDrillDown", () => {
 
     expect(wrapper!.emitted("action")?.[0]).toEqual([
       { type: "include", field: "status", raw: "500" },
+    ]);
+  });
+
+  it("draws every bucket in the user's zone without pinning the axis once the interval is known", async () => {
+    mocks.state!.value.histogramInterval = STEP;
+    store.state.timezone = "Asia/Kolkata";
+    mountDrillDown();
+    await flushPromises();
+    const strip = wrapper!
+      .findAllComponents({ name: "ChartRenderer" })
+      .find((chart) => chart.props("label") === "Events over time");
+    const options = strip!.props("data").options as {
+      xAxis: Record<string, unknown>;
+      series: { data: { value: [number, number] }[] }[];
+    };
+    const shift = 5.5 * 3600 * 1000;
+
+    expect(options.xAxis.min).toBeUndefined();
+    expect(options.series[0].data[0].value).toEqual([RANGE_START / 1000 + shift, 1]);
+
+    strip!.vm.$emit("updated:dataZoom", {
+      start: (RANGE_START + 2.2 * STEP) / 1000 + shift,
+      end: (RANGE_START + 4.5 * STEP) / 1000 + shift,
+    });
+
+    expect(wrapper!.emitted("update:selection")?.[0]).toEqual([
+      { start: RANGE_START + 2 * STEP, end: RANGE_START + 5 * STEP - 1 },
     ]);
   });
 
@@ -285,19 +341,100 @@ describe("LogsDrillDown", () => {
     expect(wrapper!.find('[data-test="logs-drilldown-card"]').exists()).toBe(false);
   });
 
-  it("offers the slow preset labelled with its field and emits it", async () => {
+  it("offers every available comparison, ticks the active one and emits a pick", async () => {
     mocks.state!.value.slowPresetAvailable = true;
     mocks.state!.value.slowPresetField = "duration";
+    mocks.state!.value.errorsPresetAvailable = true;
+    mocks.state!.value.presetRules = { errors: "response_code ≥ 500" };
+    mountDrillDown(null, { preset: "errors" });
+    await flushPromises();
+
+    const items = wrapper!.findAll('[data-test^="logs-drilldown-preset-"]');
+    expect(items.map((item) => item.attributes("data-test"))).toEqual([
+      "logs-drilldown-preset-errors",
+      "logs-drilldown-preset-slow",
+      "logs-drilldown-preset-recent",
+    ]);
+    expect(wrapper!.find('[data-test="logs-drilldown-preset"]').text()).toContain(
+      "Errors vs the rest",
+    );
+    await wrapper!.find('[data-test="logs-drilldown-preset-slow"]').trigger("click");
+    expect(wrapper!.emitted("update:preset")?.[0]).toEqual(["slow"]);
+  });
+
+  it("drops the brush when a preset is picked over it", async () => {
+    mountDrillDown({ start: RANGE_START + STEP, end: RANGE_START + 2 * STEP });
+    await flushPromises();
+
+    expect(wrapper!.find('[data-test="logs-drilldown-preset-window"]').exists()).toBe(true);
+    await wrapper!.find('[data-test="logs-drilldown-preset-recent"]').trigger("click");
+
+    expect(wrapper!.emitted("update:selection")?.[0]).toEqual([null]);
+    expect(wrapper!.emitted("update:preset")?.[0]).toEqual(["recent"]);
+  });
+
+  it("names each side's rule and row count in the chips", async () => {
+    mocks.state!.value.rule = { selection: "response_code ≥ 500", baseline: "everything else" };
+    mocks.state!.value.selectionTotal = 674;
+    mocks.state!.value.baselineTotal = 4_700_000;
     mountDrillDown();
     await flushPromises();
-    const select = wrapper!
-      .findAllComponents({ name: "OSelect" })
-      .find((component) => component.attributes("data-test") === "logs-drilldown-preset");
 
-    const options = select!.props("options") as { label: string; value: unknown }[];
-    expect(options).toContainEqual({ label: "duration > p90", value: "slow" });
-    select!.vm.$emit("update:modelValue", "slow");
-    expect(wrapper!.emitted("update:preset")?.[0]).toEqual(["slow"]);
+    const selected = wrapper!.find('[data-test="logs-drilldown-selected-chip"]').text();
+    const baseline = wrapper!.find('[data-test="logs-drilldown-baseline-chip"]').text();
+    expect(selected).toContain("response_code ≥ 500");
+    expect(selected).toContain("674 rows");
+    expect(baseline).toContain("everything else");
+    expect(baseline).toContain("4.7M rows");
+  });
+
+  it("switches a panel to a histogram, stores the choice and rescores only that field", async () => {
+    mountDrillDown();
+    await flushPromises();
+
+    await wrapper!
+      .find('[data-field="status"] [data-test="logs-drilldown-card-chart-kind"]')
+      .trigger("click");
+
+    expect(mocks.rescoreField).toHaveBeenCalledWith("status");
+    expect(mocks.run).toHaveBeenCalledTimes(1);
+    const key = fieldChartStorageKey({ org: "default", streamType: "logs", stream: "app_logs" });
+    expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toEqual({ status: "numeric" });
+  });
+
+  it("forgets the override when a panel goes back to its default chart", async () => {
+    mocks.state!.value.rows = [{ ...categoricalRow("status", 0.6), kind: "numeric" }];
+    mountDrillDown();
+    await flushPromises();
+
+    await wrapper!
+      .find('[data-field="status"] [data-test="logs-drilldown-card-chart-kind"]')
+      .trigger("click");
+
+    const key = fieldChartStorageKey({ org: "default", streamType: "logs", stream: "app_logs" });
+    expect(localStorage.getItem(key)).toBeNull();
+    expect(mocks.rescoreField).toHaveBeenCalledWith("status");
+  });
+
+  it("offers no histogram for a field whose type holds no numbers", async () => {
+    mocks.state!.value.rows = [{ ...categoricalRow("status", 0.6), numericCapable: false }];
+    mountDrillDown();
+    await flushPromises();
+
+    expect(wrapper!.find('[data-test="logs-drilldown-card-chart-kind"]').exists()).toBe(false);
+  });
+
+  it("shows no pin controls and puts the sidebar-top slot above the field search", async () => {
+    mountDrillDown(null, {}, { "sidebar-top": '<div data-test="stream-slot" />' });
+    await flushPromises();
+
+    expect(wrapper!.find('[data-test="logs-drilldown-card-pin"]').exists()).toBe(false);
+    expect(wrapper!.find('[data-test="logs-drilldown-card-pinned"]').exists()).toBe(false);
+    const sidebar = wrapper!.find('[data-test="logs-drilldown-dimensions"]');
+    expect(sidebar.find('[data-test="stream-slot"]').exists()).toBe(true);
+
+    await wrapper!.find('[data-test="logs-drilldown-dimensions-toggle"]').trigger("click");
+    expect(wrapper!.find('[data-test="logs-drilldown-dimensions"]').exists()).toBe(false);
   });
 
   it("hides a card closed with its remove button", async () => {
@@ -327,7 +464,7 @@ describe("LogsDrillDown", () => {
       wrapper!.findAll('[data-test="logs-drilldown-card"]').map((c) => c.attributes("data-field")),
     ).toEqual(["service"]);
     expect(wrapper!.find('[data-test="logs-drilldown-dimensions-count"]').text()).toContain(
-      "1 dimension selected",
+      "1 selected",
     );
   });
 

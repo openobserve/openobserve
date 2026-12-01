@@ -19,18 +19,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     ref="rootRef"
     data-test="logs-drilldown-card"
     :data-field="row.field"
+    :data-kind="row.kind"
     tabindex="-1"
-    class="border-border-default bg-surface-base rounded-default flex h-60 min-w-0 flex-col overflow-hidden border outline-none"
+    class="border-border-default bg-surface-base rounded-default flex h-64 min-w-0 flex-col overflow-hidden border outline-none"
   >
     <PanelBar class="w-full min-w-0 gap-1">
       <OTruncatedText class="min-w-0">{{ title }}</OTruncatedText>
-      <OIcon
-        v-if="pinned"
-        name="keep"
-        size="xs"
-        class="text-accent shrink-0"
-        data-test="logs-drilldown-card-pinned"
-      />
       <span
         class="text-text-secondary inline-flex shrink-0 cursor-help"
         tabindex="0"
@@ -94,14 +88,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ action.label }}
           </ODropdownItem>
         </ODropdownSub>
-        <template v-if="!isPatterns">
+        <template v-if="canToggleKind">
           <ODropdownSeparator v-if="menuEntries.length > 0" />
           <ODropdownItem
-            data-test="logs-drilldown-card-pin"
-            :icon-left="pinned ? 'keep-outline' : 'keep'"
-            @select="emit('toggle-pin', row.field)"
+            data-test="logs-drilldown-card-chart-kind"
+            :icon-left="row.kind === 'numeric' ? 'list' : 'bar-chart'"
+            @select="toggleKind"
           >
-            {{ pinned ? t("drillDown.unpin") : t("drillDown.pin") }}
+            {{
+              row.kind === "numeric" ? t("drillDown.showAsValues") : t("drillDown.showAsHistogram")
+            }}
           </ODropdownItem>
         </template>
       </ODropdown>
@@ -118,7 +114,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </PanelBar>
 
     <div
-      class="relative flex min-h-0 min-w-0 flex-1 flex-col p-2"
+      ref="bodyRef"
+      class="relative flex min-h-0 min-w-0 flex-1 flex-col p-3"
       data-test="logs-drilldown-card-chart"
     >
       <template v-if="row.kind === 'numeric'">
@@ -136,14 +133,34 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
         <template v-else>
           <!-- ChartRenderer escape hatch: a bar click opens that bin's actions at the pointer, a click PanelSchemaRenderer does not forward -->
-          <div class="min-h-0 flex-1">
+          <div class="min-h-0 flex-1 cursor-pointer">
             <ChartRenderer :data="chartData" :label="title" @click="onChartClick" />
           </div>
-          <span
-            data-test="logs-drilldown-card-median"
-            class="text-text-secondary text-2xs self-end tabular-nums"
-            >{{ medianLabel }}</span
+          <div
+            class="text-text-muted text-2xs flex justify-between tabular-nums"
+            data-test="logs-drilldown-card-range"
           >
+            <span>{{ rangeLabels.min }}</span>
+            <span>{{ rangeLabels.max }}</span>
+          </div>
+          <div
+            data-test="logs-drilldown-card-median"
+            class="text-text-secondary text-2xs mt-1 flex flex-wrap items-center gap-x-3 tabular-nums"
+          >
+            <template v-if="comparing">
+              <span class="flex items-center gap-1">
+                <span class="bg-drilldown-selection size-2 shrink-0 rounded-full" />
+                {{ t("drillDown.selectedMedian", { value: formatNumber(row.selectionMedian) }) }}
+              </span>
+              <span class="flex items-center gap-1">
+                <span class="bg-drilldown-baseline size-2 shrink-0 rounded-full" />
+                {{ t("drillDown.baselineMedian", { value: formatNumber(row.baselineMedian) }) }}
+              </span>
+            </template>
+            <span v-else>{{
+              t("drillDown.median", { value: formatNumber(row.selectionMedian) })
+            }}</span>
+          </div>
         </template>
       </template>
       <div
@@ -152,8 +169,44 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ raw("—") }}
       </div>
-      <!-- ChartRenderer escape hatch: a bar click opens that value's actions at the pointer, a click PanelSchemaRenderer does not forward -->
-      <ChartRenderer v-else :data="chartData" :label="title" @click="onChartClick" />
+      <div v-else class="-mx-1 flex min-h-0 flex-1 flex-col overflow-y-auto" role="list">
+        <div
+          v-for="(bar, index) in valueBars"
+          :key="bar.key"
+          role="listitem"
+          tabindex="0"
+          data-test="logs-drilldown-value"
+          class="hover:bg-interactive-hover-bg rounded-default focus-visible:ring-focus-ring-accent flex cursor-pointer items-center gap-2 px-1 py-0.5 outline-none focus-visible:ring-2"
+          :class="{ 'bg-interactive-hover-bg': index === selectedIndex }"
+          @click="onValueClick(index, $event)"
+          @keydown.enter.prevent="onValueClick(index, $event)"
+          @keydown.space.prevent="onValueClick(index, $event)"
+        >
+          <OTruncatedText class="text-text-body w-2/5 min-w-0 shrink-0 text-xs">{{
+            bar.label
+          }}</OTruncatedText>
+          <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+            <OProgressBar
+              size="xs"
+              :value="bar.baseline"
+              :color="barColors.baseline"
+              :class="{ 'opacity-40': bar.baselineBound }"
+              data-test="logs-drilldown-value-baseline"
+            />
+            <OProgressBar
+              v-if="comparing"
+              size="xs"
+              :value="bar.selection"
+              :color="barColors.selection"
+              :class="{ 'opacity-40': bar.selectionBound }"
+              data-test="logs-drilldown-value-selection"
+            />
+          </div>
+          <span class="text-text-secondary text-2xs w-22 shrink-0 text-end tabular-nums">{{
+            bar.share
+          }}</span>
+        </div>
+      </div>
 
       <!-- The point position is a runtime value, so it reaches the anchor as custom properties. -->
       <ODropdown v-if="pointEntry" v-model:open="pointMenuOpen" side="bottom" align="start">
@@ -212,6 +265,7 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
+import OProgressBar from "@/lib/data/ProgressBar/OProgressBar.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
@@ -221,9 +275,10 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import EqualIcon from "@/components/icons/EqualIcon.vue";
 import NotEqualIcon from "@/components/icons/NotEqualIcon.vue";
 import useTheme from "@/composables/useTheme";
-import { chartAxisLine, chartColor, chartTextColor } from "@/utils/chartTheme";
+import { chartAxisLine, chartColor } from "@/utils/chartTheme";
 import { copyToClipboard } from "@/utils/clipboard";
 import { escapeHtml } from "@/utils/html";
+import type { FieldChartKind } from "@/utils/fieldChartKind";
 import type { DrillDownAction, DrillDownBin, DrillDownRow, DrillDownValue } from "./types";
 import { formatNumber, formatPercent, pairLabel, shareLabel } from "./drilldownFormat";
 import { PATTERNS_FIELD } from "./drilldownScoring";
@@ -234,24 +289,19 @@ const ChartRenderer = defineAsyncComponent(
 
 const props = defineProps<{
   row: DrillDownRow;
-  /** From the page, so pinning updates at once without waiting for a re-run. */
-  pinned: boolean;
   comparing: boolean;
   hideBaselineOnly: boolean;
 }>();
 
 const emit = defineEmits<{
   action: [action: DrillDownAction];
-  "toggle-pin": [field: string];
+  "set-kind": [field: string, kind: FieldChartKind];
   "load-bins": [field: string];
   dismiss: [field: string];
 }>();
 
 const { t } = useI18nTyped();
 const { isDark } = useTheme();
-
-const VALUE_LABEL_CHARS = 14;
-const PATTERN_LABEL_CHARS = 28;
 
 interface EntryAction {
   id: string;
@@ -270,6 +320,7 @@ interface Entry {
 }
 
 const rootRef = ref<HTMLElement | null>(null);
+const bodyRef = ref<HTMLElement | null>(null);
 const menuOpen = ref(false);
 const pointMenuOpen = ref(false);
 const pointIndex = ref<number | null>(null);
@@ -326,14 +377,6 @@ const infoLines = computed<I18nText[]>(() => {
   return props.comparing && props.row.score !== null
     ? [t("drillDown.differenceValue", { value: formatPercent(props.row.score) }), coverage]
     : [coverage];
-});
-
-const medianLabel = computed<I18nText>(() => {
-  const selection = raw(formatNumber(props.row.selectionMedian));
-  const value = props.comparing
-    ? pairLabel(t, selection, raw(formatNumber(props.row.baselineMedian)))
-    : selection;
-  return t("drillDown.median", { value });
 });
 
 const copy = (text: string) => {
@@ -465,39 +508,94 @@ interface ChartClickParams {
   event?: { offsetX?: number; offsetY?: number };
 }
 
-const onChartClick = async (params: ChartClickParams) => {
-  if (typeof params?.dataIndex !== "number" || !entries.value[params.dataIndex]) return;
-  selectedIndex.value = params.dataIndex;
-  pointIndex.value = params.dataIndex;
-  // The chart sits inside the body's padding, so its offsets are shifted by that inset.
-  pointX.value = (params.event?.offsetX ?? 0) + 8;
-  pointY.value = (params.event?.offsetY ?? 0) + 8;
+const openPoint = async (index: number, x: number, y: number) => {
+  selectedIndex.value = index;
+  pointIndex.value = index;
+  pointX.value = x;
+  pointY.value = y;
   pointMenuOpen.value = false;
   await nextTick();
   pointMenuOpen.value = true;
 };
 
-const truncate = (text: string, max: number): string =>
-  text.length > max ? `${text.slice(0, max - 1)}…` : text;
+// The chart sits inside the body's padding, so its offsets are shifted by that inset.
+const BODY_INSET = 12;
 
-const countText = (count: number | null): string => (count === null ? "—" : formatNumber(count));
-
-const valueTooltip = (value: DrillDownValue): string => {
-  const selection = shareLabel(t, value.selectionShare, value.selectionBelow);
-  const shares = props.comparing
-    ? t("drillDown.tooltipShares", {
-        selection,
-        baseline: shareLabel(t, value.baselineShare, value.baselineBelow),
-      })
-    : selection;
-  const counts = props.comparing
-    ? t("drillDown.tooltipCounts", {
-        selection: countText(value.selectionCount),
-        baseline: countText(value.baselineCount),
-      })
-    : t("drillDown.tooltipCount", { value: countText(value.selectionCount) });
-  return [valueText(value), shares, counts].map((line) => escapeHtml(line)).join("<br/>");
+const onChartClick = (params: ChartClickParams) => {
+  if (typeof params?.dataIndex !== "number" || !entries.value[params.dataIndex]) return;
+  void openPoint(
+    params.dataIndex,
+    (params.event?.offsetX ?? 0) + BODY_INSET,
+    (params.event?.offsetY ?? 0) + BODY_INSET,
+  );
 };
+
+// A keyboard press has no pointer, so the menu opens under the row instead.
+const onValueClick = (index: number, event: MouseEvent | KeyboardEvent) => {
+  const body = bodyRef.value;
+  const target = event.currentTarget;
+  if (!body || !(target instanceof HTMLElement)) return;
+  const box = body.getBoundingClientRect();
+  const row = target.getBoundingClientRect();
+  const pointer = event instanceof MouseEvent && event.detail > 0;
+  void openPoint(
+    index,
+    pointer ? event.clientX - box.left : row.left - box.left,
+    pointer ? event.clientY - box.top : row.bottom - box.top,
+  );
+};
+
+// A text field has no numbers to bin, so it only ever shows values.
+const canToggleKind = computed(
+  () => !isPatterns.value && (props.row.kind === "numeric" || props.row.numericCapable !== false),
+);
+
+const toggleKind = () =>
+  emit("set-kind", props.row.field, props.row.kind === "numeric" ? "categorical" : "numeric");
+
+interface ValueBar {
+  key: string;
+  label: I18nText;
+  share: I18nText;
+  baseline: number;
+  selection: number;
+  /** The share is only an upper bound, so the bar reads fainter. */
+  baselineBound: boolean;
+  selectionBound: boolean;
+}
+
+// Without a comparison the one bar shows the selection share in the baseline colour.
+const valueBars = computed<ValueBar[]>(() =>
+  visibleValues.value.map((value) => {
+    const selection = value.selectionShare ?? value.selectionBelow ?? 0;
+    const selectionBound = value.selectionShare === null;
+    return {
+      key: value.raw ?? "\u0000null",
+      label: valueText(value),
+      share: valueShare(value),
+      baseline: props.comparing ? (value.baselineShare ?? value.baselineBelow ?? 0) : selection,
+      selection,
+      baselineBound: props.comparing ? value.baselineShare === null : selectionBound,
+      selectionBound,
+    };
+  }),
+);
+
+const barColors = computed(() => {
+  void isDark.value; // The resolved token values are cached, so a theme flip must re-read them.
+  return {
+    baseline: chartColor("--color-drilldown-baseline"),
+    selection: chartColor("--color-drilldown-selection"),
+  };
+});
+
+const rangeLabels = computed(() => {
+  const bins = props.row.bins;
+  return {
+    min: formatNumber(bins[0]?.from),
+    max: formatNumber(bins[bins.length - 1]?.to),
+  };
+});
 
 const tooltipBase = () => ({
   // The hover tooltip would sit on top of the open point menu.
@@ -512,140 +610,49 @@ const tooltipBase = () => ({
   textStyle: { color: chartColor("--color-tooltip-text"), fontSize: 12 },
 });
 
-// Near-full shares pin the axis to 0–100% in quarters, so no cramped extra tick lands under 100%.
-const shareAxis = (show: boolean, dataMax: number) => ({
-  type: "value",
-  show,
-  ...(dataMax > 0.8 ? { max: 1, interval: 0.25 } : { splitNumber: 3 }),
-  axisLabel: {
-    color: chartTextColor(),
-    fontSize: 10,
-    formatter: (value: number) => formatPercent(value),
-  },
-  splitLine: { lineStyle: { color: chartColor("--color-border-subtle") } },
-});
+const shareMax = (bins: DrillDownBin[]): number =>
+  Math.max(0, ...bins.map((bin) => Math.max(bin.selectionShare, bin.baselineShare)));
 
 const chartData = computed(() => {
   void isDark.value; // The resolved token values are cached, so a theme flip must re-read them.
-  const textColor = chartTextColor();
   const baselineColor = chartColor("--color-drilldown-baseline");
   const selectedColor = chartColor("--color-drilldown-selection");
-  const legend = {
-    show: props.comparing,
-    bottom: 0,
-    // ECharts measures the legend on canvas, so its sizes are pixel numbers.
-    itemWidth: 20,
-    itemHeight: 12,
-    textStyle: { color: textColor, fontSize: 12 },
-  };
-  const gridBottom = props.comparing ? 28 : 4;
   const marked = { borderColor: chartColor("--color-border-strong"), borderWidth: 1.5 };
-
-  if (props.row.kind === "numeric") {
-    const bins = props.row.bins;
-    const series = (key: "baselineShare" | "selectionShare", color: string) => ({
-      type: "bar",
-      name: key === "baselineShare" ? t("drillDown.baseline") : t("drillDown.selection"),
-      itemStyle: { color },
-      data: bins.map((bin, index) => ({
-        value: bin[key],
-        ...(index === selectedIndex.value ? { itemStyle: marked } : {}),
-      })),
-    });
-    return {
-      options: {
-        animation: false,
-        backgroundColor: "transparent",
-        // ECharts canvas sizes are pixel numbers with no CSS cascade, and no chart size tokens exist.
-        grid: { left: 4, right: 8, top: 8, bottom: gridBottom, containLabel: true },
-        legend,
-        tooltip: {
-          ...tooltipBase(),
-          formatter: (params: { dataIndex?: number }[]) => {
-            const bin = bins[params?.[0]?.dataIndex ?? -1];
-            return bin ? [escapeHtml(binText(bin)), escapeHtml(binShare(bin))].join("<br/>") : "";
-          },
-        },
-        xAxis: {
-          type: "category",
-          data: bins.map((bin) => formatNumber(bin.from)),
-          axisTick: { show: false },
-          axisLine: { lineStyle: { color: chartAxisLine() } },
-          axisLabel: { color: textColor, fontSize: 10, hideOverlap: true },
-        },
-        yAxis: shareAxis(
-          true,
-          Math.max(0, ...bins.map((bin) => Math.max(bin.selectionShare, bin.baselineShare))),
-        ),
-        series: props.comparing
-          ? [series("baselineShare", baselineColor), series("selectionShare", selectedColor)]
-          : [series("selectionShare", baselineColor)],
-      },
-    };
-  }
-
-  const values = visibleValues.value;
-  const valueMax = Math.max(
-    0,
-    ...values.map((value) =>
-      Math.max(
-        value.selectionShare ?? value.selectionBelow ?? 0,
-        value.baselineShare ?? value.baselineBelow ?? 0,
-      ),
-    ),
-  );
-  const horizontal = isPatterns.value;
-  const labelChars = horizontal ? PATTERN_LABEL_CHARS : VALUE_LABEL_CHARS;
-  const series = (side: "baseline" | "selection", color: string) => ({
+  const bins = props.row.bins;
+  const series = (key: "baselineShare" | "selectionShare", color: string) => ({
     type: "bar",
-    name: side === "baseline" ? t("drillDown.baseline") : t("drillDown.selection"),
+    name: key === "baselineShare" ? t("drillDown.baseline") : t("drillDown.selection"),
     itemStyle: { color },
-    data: values.map((value, index) => {
-      const share = side === "baseline" ? value.baselineShare : value.selectionShare;
-      const below = side === "baseline" ? value.baselineBelow : value.selectionBelow;
-      return {
-        value: share ?? below ?? 0,
-        // An upper bound, not a measured share, so it reads fainter.
-        itemStyle: {
-          ...(share === null ? { opacity: 0.4 } : {}),
-          ...(index === selectedIndex.value ? marked : {}),
-        },
-      };
-    }),
+    data: bins.map((bin, index) => ({
+      value: bin[key],
+      ...(index === selectedIndex.value ? { itemStyle: marked } : {}),
+    })),
   });
-  const categoryAxis = {
-    type: "category",
-    data: values.map((value) => valueText(value)),
-    inverse: horizontal,
-    axisTick: { show: false },
-    axisLine: { lineStyle: { color: chartAxisLine() } },
-    axisLabel: {
-      color: textColor,
-      fontSize: 10,
-      interval: 0,
-      hideOverlap: true,
-      formatter: (label: string) => truncate(label, labelChars),
-    },
-  };
   return {
     options: {
       animation: false,
       backgroundColor: "transparent",
       // ECharts canvas sizes are pixel numbers with no CSS cascade, and no chart size tokens exist.
-      grid: { left: 4, right: 8, top: 8, bottom: gridBottom, containLabel: true },
-      legend,
+      grid: { left: 0, right: 0, top: 4, bottom: 0, containLabel: false },
+      legend: { show: false },
       tooltip: {
         ...tooltipBase(),
         formatter: (params: { dataIndex?: number }[]) => {
-          const value = values[params?.[0]?.dataIndex ?? -1];
-          return value ? valueTooltip(value) : "";
+          const bin = bins[params?.[0]?.dataIndex ?? -1];
+          return bin ? [escapeHtml(binText(bin)), escapeHtml(binShare(bin))].join("<br/>") : "";
         },
       },
-      xAxis: horizontal ? shareAxis(false, valueMax) : categoryAxis,
-      yAxis: horizontal ? categoryAxis : shareAxis(true, valueMax),
+      xAxis: {
+        type: "category",
+        data: bins.map((bin) => formatNumber(bin.from)),
+        axisTick: { show: false },
+        axisLine: { lineStyle: { color: chartAxisLine() } },
+        axisLabel: { show: false },
+      },
+      yAxis: { type: "value", show: false, max: shareMax(bins) },
       series: props.comparing
-        ? [series("baseline", baselineColor), series("selection", selectedColor)]
-        : [series("selection", baselineColor)],
+        ? [series("baselineShare", baselineColor), series("selectionShare", selectedColor)]
+        : [series("selectionShare", baselineColor)],
     },
   };
 });

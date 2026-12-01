@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import type { Ref } from "vue";
+import type { FieldChartKind } from "@/utils/fieldChartKind";
 
 /** A time window in microseconds since epoch. */
 export interface DrillDownRange {
@@ -22,7 +23,7 @@ export interface DrillDownRange {
 }
 
 /** No brush: compare a signal against everything else in the same range. */
-export type DrillDownPreset = "errors" | "filter" | "slow";
+export type DrillDownPreset = "errors" | "filter" | "slow" | "recent";
 
 /** One stream schema entry as the logs page holds it. */
 export interface DrillDownStreamField {
@@ -36,7 +37,7 @@ export interface DrillDownStreamField {
 
 /** Which predicates split the rows into the two compared sides. */
 export interface DrillDownSides {
-  mode: "brush" | "errors" | "filter" | "slow" | "none";
+  mode: "brush" | "errors" | "filter" | "slow" | "recent" | "none";
   /** ANDed into both sides; empty when there is none. */
   common: string;
   /** Rows in the selection; empty in "none" mode. */
@@ -90,6 +91,8 @@ export interface DrillDownRow {
   selectionMedian?: number | null;
   baselineMedian?: number | null;
   pinned: boolean;
+  /** Schema type is numeric, so the row can be shown as a histogram. */
+  numericCapable?: boolean;
 }
 
 /** Field/value pairs that mostly occur together in the selection. */
@@ -122,12 +125,16 @@ export interface DrillDownAnalysisInput {
   timestampColumn: string;
   /** Page run counter; a new value bypasses the analysis cache. */
   runKey?: number;
+  /** Per-field chart choice; fields without one use defaultFieldChartKind. */
+  kindOverrides?: Record<string, FieldChartKind>;
 }
 
 export interface DrillDownAnalysisState {
   sides: DrillDownSides;
   comparing: boolean;
   histogram: DrillDownHistogramBucket[];
+  /** Bucket width the server picked for the range, µs. */
+  histogramInterval: number | null;
   histogramLoading: boolean;
   /** Ranked rows; pinned rows first. */
   rows: DrillDownRow[];
@@ -146,6 +153,10 @@ export interface DrillDownAnalysisState {
   slowThreshold?: number | null;
   /** The "slow" preset found no values to take a p90 of. */
   slowEmpty?: boolean;
+  /** What each side holds, in words; undefined without a comparison. */
+  rule?: { selection: string; baseline: string };
+  /** What each available preset would select, for the compare menu. */
+  presetRules?: Partial<Record<DrillDownPreset, string>>;
   /** Bumps each time a run finishes scoring, including cache restores. */
   runId?: number;
   error: string | null;
@@ -159,6 +170,8 @@ export interface DrillDownAnalysis {
   loadBins: (field: string) => void;
   /** Score fields not yet in `rows` and append them without reordering the rest. */
   scoreFields?: (fields: string[]) => void;
+  /** Scores one field again with its current chart kind, keeping its place. */
+  rescoreField?: (field: string) => void;
 }
 
 /** What a value or bucket action asks the page to do. */

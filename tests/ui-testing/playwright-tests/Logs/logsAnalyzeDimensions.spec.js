@@ -142,31 +142,90 @@ test.describe("Logs Analyze Dimensions testcases", () => {
     await pm.logsPage.closeAnalysisDashboard();
   });
 
-  test("P1: Ticking a dimension pins its card first and rides in the URL", {
+  test("P1: Ticking a field shows its panel and rides in the URL; unticking removes it", {
     tag: ['@logsAnalyze', '@logs', '@functional', '@P1', '@all']
   }, async ({ page }) => {
-    testLogger.info('Testing a Dimensions checkbox pins a field');
+    testLogger.info('Testing a sidebar checkbox shows and keeps a field panel');
 
     await searchAndOpenAnalyzeButton(page);
 
     await pm.logsPage.clickAnalyzeDimensionsButton();
     await pm.logsPage.waitForAnalysisDashboardLoad();
 
-    const fields = await pm.logsPage.getDrillDownCardFields();
-    expect(fields.length, 'Drill down must show field cards').toBeGreaterThan(1);
+    const checked = await pm.logsPage.getDrillDownCheckedFields();
+    const field = (await pm.logsPage.getDrillDownDimensionFields()).find((f) => !checked.includes(f));
+    expect(field, 'Precondition: one field starts unticked').toBeTruthy();
+    const order = await pm.logsPage.getDrillDownDimensionFields();
 
-    // The last-ranked card moves to the front once pinned.
-    const field = fields[fields.length - 1];
-    await pm.logsPage.toggleDrillDownPin(field);
-    await expect.poll(() => pm.logsPage.getDrillDownPinnedFields()).toContain(field);
-    await expect.poll(async () => (await pm.logsPage.getDrillDownCardFields())[0]).toBe(field);
-    expect(await pm.logsPage.isDrillDownDimensionChecked(field)).toBeTruthy();
+    await pm.logsPage.toggleDrillDownField(field);
+    await expect.poll(() => pm.logsPage.getDrillDownCheckedFields()).toContain(field);
+    await expect.poll(() => pm.logsPage.getDrillDownCardFields()).toContain(field);
+    expect(await pm.logsPage.getDrillDownDimensionFields(), 'ticking never reorders the list').toEqual(order);
     expect(new URL(page.url()).searchParams.get('drilldown_dims')).toContain(field);
 
-    await pm.logsPage.toggleDrillDownPin(field);
-    await expect.poll(() => pm.logsPage.getDrillDownPinnedFields()).not.toContain(field);
+    await pm.logsPage.toggleDrillDownField(field);
+    await expect.poll(() => pm.logsPage.getDrillDownCheckedFields()).not.toContain(field);
+    await expect.poll(() => pm.logsPage.getDrillDownCardFields()).not.toContain(field);
 
     await pm.logsPage.closeAnalysisDashboard();
+  });
+
+  test("P1: Stream select sits atop the sidebar and no pin icons render", {
+    tag: ['@logsAnalyze', '@logs', '@functional', '@P1', '@all']
+  }, async ({ page }) => {
+    await searchAndOpenAnalyzeButton(page);
+
+    await pm.logsPage.clickAnalyzeDimensionsButton();
+    await pm.logsPage.waitForAnalysisDashboardLoad();
+
+    await expect(pm.logsPage.drillDownSidebarStreamSelect()).toBeVisible();
+    await expect(pm.logsPage.drillDownSidebarStreamSelect()).toHaveAttribute('data-test-selected-value', logData.Stream);
+    expect(await pm.logsPage.getDrillDownPinIconCount()).toBe(0);
+
+    await pm.logsPage.closeAnalysisDashboard();
+  });
+
+  test("P1: Recent preset compares the halves of the range and rides in the URL", {
+    tag: ['@logsAnalyze', '@logs', '@functional', '@P1', '@all']
+  }, async ({ page }) => {
+    await searchAndOpenAnalyzeButton(page);
+
+    await pm.logsPage.clickAnalyzeDimensionsButton();
+    await pm.logsPage.waitForAnalysisDashboardLoad();
+
+    await pm.logsPage.selectDrillDownPreset('recent');
+    await expect.poll(() => new URL(page.url()).searchParams.get('drilldown_preset')).toBe('recent');
+    await expect(page.locator(pm.logsPage.drillDownSelectedChip)).toContainText('→');
+    await expect(page.locator(pm.logsPage.drillDownBaselineChip)).toContainText('→');
+
+    await page.reload();
+    await pm.logsPage.waitForAnalysisDashboardLoad();
+    expect(new URL(page.url()).searchParams.get('drilldown_preset')).toBe('recent');
+    await expect(page.locator(pm.logsPage.drillDownSelectedChip)).toContainText('→');
+  });
+
+  test("P1: Panel menu switches a field between values and histogram and remembers it", {
+    tag: ['@logsAnalyze', '@logs', '@functional', '@P1', '@all']
+  }, async ({ page }) => {
+    await searchAndOpenAnalyzeButton(page);
+
+    await pm.logsPage.clickAnalyzeDimensionsButton();
+    await pm.logsPage.waitForAnalysisDashboardLoad();
+
+    const [field] = await pm.logsPage.getDrillDownCardFields();
+    expect(field, 'Precondition: Drill down shows a panel').toBeTruthy();
+    const before = await pm.logsPage.getDrillDownCardKind(field);
+    const after = before === 'numeric' ? 'categorical' : 'numeric';
+
+    await pm.logsPage.toggleDrillDownChartKind(field);
+    await expect.poll(() => pm.logsPage.getDrillDownCardKind(field)).toBe(after);
+
+    await page.reload();
+    await pm.logsPage.waitForAnalysisDashboardLoad();
+    await expect.poll(() => pm.logsPage.getDrillDownCardKind(field)).toBe(after);
+
+    await pm.logsPage.toggleDrillDownChartKind(field);
+    await expect.poll(() => pm.logsPage.getDrillDownCardKind(field)).toBe(before);
   });
 
   // ─── P2 — Edge Cases ─────────────────────────────────────────────────────────

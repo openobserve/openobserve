@@ -417,7 +417,7 @@ export class LogsPage {
         this.correlationErrorMessage = '.tw\\:text-red-500';
 
         // ===== DRILL DOWN SELECTORS (web/src/plugins/logs/drilldown) =====
-        // The Search toggle leaves Drill down; its own Dimensions sidebar pins fields with checkboxes.
+        // The Search toggle leaves Drill down; a field's checkbox in its sidebar shows and keeps that field's panel.
         this.logsAnalyzeDimensionsButton = '[data-test="logs-drilldown-toggle"]';
         this.analysisDashboardCard = '[data-test="logs-drilldown"]';
         this.analysisDashboardClose = '[data-test="logs-logs-toggle"]';
@@ -432,6 +432,14 @@ export class LogsPage {
         this.drillDownLoading = '[data-test="logs-drilldown-card-skeleton"], [data-test="logs-drilldown-strip-skeleton"]';
         this.drillDownStripPlot = '[data-test="logs-drilldown-strip-plot"]';
         this.drillDownSelectedChip = '[data-test="logs-drilldown-selected-chip"]';
+        this.drillDownBaselineChip = '[data-test="logs-drilldown-baseline-chip"]';
+        this.drillDownPresetButton = '[data-test="logs-drilldown-preset"]';
+        this.drillDownPresetOption = (preset) => `[data-test="logs-drilldown-preset-${preset}"]`;
+        this.drillDownCardFor = (field) => `[data-test="logs-drilldown-card"][data-field="${field}"]`;
+        this.drillDownCardMenu = '[data-test="logs-drilldown-card-menu"]';
+        this.drillDownCardChartKindToggle = '[data-test="logs-drilldown-card-chart-kind"]';
+        this.drillDownPinIcons = '[data-test="logs-drilldown-card-pinned"], [data-test="logs-drilldown-card-pin"]';
+        this.drillDownSidebarStreamSelect = '[data-test="logs-drilldown"] [data-test="logs-drilldown-stream-select-trigger"]';
         // SQL Mode toggle (OSwitch) — sourced from SearchBar.vue
         this.sqlModeToggleBtn = '[data-test="logs-search-bar-sql-mode-toggle-btn"]';
         // Inner <button role="switch"> rendered by OSwitch — carries data-state="checked|unchecked"
@@ -7685,22 +7693,86 @@ export class LogsPage {
     }
 
     /**
-     * Field names of the pinned Drill down cards
+     * Field names whose sidebar checkbox is ticked
      * @returns {Promise<string[]>}
      */
-    async getDrillDownPinnedFields() {
-        return await this.page
-            .locator(`${this.drillDownCard}:has([data-test="logs-drilldown-card-pinned"])`)
-            .evaluateAll((els) => els.map((el) => el.getAttribute('data-field')));
+    async getDrillDownCheckedFields() {
+        const prefix = 'logs-drilldown-dimension-checkbox-';
+        return await this.page.locator(this.drillDownDimensionCheckboxAny).evaluateAll((els, prefix) =>
+            els
+                .filter((el) => {
+                    const box = el.matches('[role=checkbox]') ? el : el.querySelector('[role=checkbox]');
+                    return box?.getAttribute('aria-checked') === 'true' || box?.getAttribute('data-state') === 'checked';
+                })
+                .map((el) => el.getAttribute('data-test').slice(prefix.length)), prefix);
     }
 
     /**
-     * Pin or unpin a field with its Dimensions checkbox
+     * Field names listed in the sidebar, in its order
+     * @returns {Promise<string[]>}
+     */
+    async getDrillDownDimensionFields() {
+        const prefix = 'logs-drilldown-dimension-checkbox-';
+        return await this.page.locator(this.drillDownDimensionCheckboxAny).evaluateAll(
+            (els, prefix) => els.map((el) => el.getAttribute('data-test').slice(prefix.length)), prefix);
+    }
+
+    /**
+     * Tick or untick a field's sidebar checkbox
      * @param {string} field
      */
-    async toggleDrillDownPin(field) {
+    async toggleDrillDownField(field) {
         await this.page.locator(this.drillDownDimensionCheckbox(field)).click();
-        testLogger.info(`Toggled Drill down pin: ${field}`);
+        testLogger.info(`Toggled Drill down field: ${field}`);
+    }
+
+    /**
+     * Number of pin icons and pin menu items Drill down renders
+     * @returns {Promise<number>}
+     */
+    async getDrillDownPinIconCount() {
+        return await this.page.locator(this.drillDownPinIcons).count();
+    }
+
+    /**
+     * Pick a comparison from the compare menu
+     * @param {'errors'|'slow'|'filter'|'recent'} preset
+     */
+    async selectDrillDownPreset(preset) {
+        await this.page.locator(this.drillDownPresetButton).first().click();
+        await this.page.locator(this.drillDownPresetOption(preset)).click();
+        testLogger.info(`Selected Drill down preset: ${preset}`);
+    }
+
+    /**
+     * Whether the compare menu offers a preset
+     * @param {'errors'|'slow'|'filter'|'recent'} preset
+     * @returns {Promise<boolean>}
+     */
+    async isDrillDownPresetOffered(preset) {
+        await this.page.locator(this.drillDownPresetButton).first().click();
+        const offered = await this.page.locator(this.drillDownPresetOption(preset)).isVisible({ timeout: 5000 }).catch(() => false);
+        await this.page.keyboard.press('Escape');
+        return offered;
+    }
+
+    /**
+     * Chart kind a field's panel renders, from its `data-kind`
+     * @param {string} field
+     * @returns {Promise<string|null>}
+     */
+    async getDrillDownCardKind(field) {
+        return await this.page.locator(this.drillDownCardFor(field)).getAttribute('data-kind');
+    }
+
+    /**
+     * Switch a field's panel between values and histogram from its ⋮ menu
+     * @param {string} field
+     */
+    async toggleDrillDownChartKind(field) {
+        await this.page.locator(this.drillDownCardFor(field)).locator(this.drillDownCardMenu).click();
+        await this.page.locator(this.drillDownCardChartKindToggle).click();
+        testLogger.info(`Toggled Drill down chart kind: ${field}`);
     }
 
     /**
@@ -13701,6 +13773,10 @@ export class LogsPage {
 
     drillDownStreamSelect() {
         return this.page.locator(this.drillDownStreamSelectTrigger);
+    }
+
+    drillDownSidebarStreamSelect() {
+        return this.page.locator(this.drillDownSidebarStreamSelect);
     }
 
     // Renders only while a brushed window is compared.

@@ -16,6 +16,7 @@
 import { SPAN_KIND_MAP } from "@/utils/traces/constants";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
+import { defaultFieldChartKind, type FieldChartKind } from "@/utils/fieldChartKind";
 import { DURATION_BOUNDS_US, formatDurationBound } from "./latencyHeatmap";
 
 export const SAMPLE_TARGET = 2000;
@@ -101,12 +102,20 @@ export interface FieldComparison {
   topBin?: number;
   numericCast?: boolean;
   durationLiterals?: boolean;
+  // Every value parses as a number, so the field can be charted as a histogram.
+  numericCapable?: boolean;
+}
+
+export interface HighCardinalityField {
+  name: string;
+  distinct: number;
+  numericCapable?: boolean;
 }
 
 export interface ComparisonResult {
   ranked: FieldComparison[];
   mostlyEmpty: FieldComparison[];
-  highCardinality: { name: string; distinct: number }[];
+  highCardinality: HighCardinalityField[];
   constant: string[];
   noiseFloorPts: number;
 }
@@ -340,147 +349,217 @@ const tally = (rows: SampleRow[], name: string, map: (v: unknown) => Key) => {
   return counts;
 };
 
+export type FieldOutcome =
+  | { list: "ranked" | "mostlyEmpty"; comparison: FieldComparison }
+  | { list: "highCardinality"; entry: HighCardinalityField }
+  | { list: "constant"; name: string };
+
+const noiseFloor = (ns: number, nb: number) =>
+  ns && nb ? 200 * Math.sqrt(0.25 * (1 / ns + 1 / nb)) : 0;
+
+/** One field's comparison; `choice` is the user's chart kind, else the schema default applies. */
+export function compareField(
+  selRows: SampleRow[],
+  baseRows: SampleRow[],
+  field: SchemaField,
+  kind: ComparisonKind,
+  choice: FieldChartKind | null = null,
+): FieldOutcome {
+  const { name, type = "" } = field;
+  const ns = selRows.length;
+  const nb = baseRows.length;
+  const all = [...selRows, ...baseRows].map((row) => row[name]);
+  const present = all.filter((v) => v !== undefined && v !== null);
+  const distinct = new Set(present.map(String));
+
+  if (ID_FIELDS.includes(name)) {
+    return { list: "highCardinality", entry: { name, distinct: distinct.size } };
+  }
+
+  const filled = present.filter((v) => v !== "");
+  const numbers = filled.map(toNumber);
+  const parses = filled.length > 0 && numbers.every((n) => n !== null);
+  // A histogram needs numbers, so a numeric choice on text values falls back to values.
+  const numeric = parses && (choice ?? defaultFieldChartKind({ name, type })) === "numeric";
+
+  if (
+    !numeric &&
+    choice !== "categorical" &&
+    present.length >= 50 &&
+    distinct.size / present.length >= 0.9
+  ) {
+    return {
+      list: "highCardinality",
+      entry: { name, distinct: distinct.size, numericCapable: parses },
+    };
+  }
+
+  let bins: { lo: number; hi: number }[] = [];
+  let map: (v: unknown) => Key = keyOf;
+  if (numeric) {
+    const values = numbers as number[];
+    const durationBins = name === "duration" && kind !== "duration";
+    if (durationBins) {
+      bins = durationEdges(values);
+    } else {
+      let min = Infinity;
+      let max = -Infinity;
+      for (const v of values) {
+        min = Math.min(min, v);
+        max = Math.max(max, v);
+      }
+      const edges = roundedEdges(min, max);
+      bins = edges.slice(0, -1).map((lo, k) => ({ lo, hi: edges[k + 1] }));
+    }
+    map = (v) => {
+      const key = keyOf(v);
+      if (key === NO_VALUE || key === EMPTY) return key;
+      return `bin:${binOf(toNumber(v) ?? 0, bins)}`;
+    };
+  }
+
+  const selCounts = tally(selRows, name, map);
+  const baseCounts = tally(baseRows, name, map);
+  const keys = new Set([...selCounts.keys(), ...baseCounts.keys()]);
+  if (keys.size <= 1) return { list: "constant", name };
+
+  let score = 0;
+  for (const key of keys) {
+    score = Math.max(score, Math.abs(share(selCounts, key, ns) - share(baseCounts, key, nb)));
+  }
+  const presence = (counts: Map<Key, number>, n: number) =>
+    n ? (n - (counts.get(NO_VALUE) ?? 0)) / n : 0;
+
+  const comparison: FieldComparison = {
+    name,
+    dataType: type,
+    kind: numeric ? "numeric" : "categorical",
+    score: score * 100,
+    presenceSel: presence(selCounts, ns),
+    presenceBase: presence(baseCounts, nb),
+    rows: [],
+    numericCapable: parses,
+  };
+
+  if (numeric) {
+    comparison.bins = bins.map((b, k) => ({
+      lo: b.lo,
+      hi: b.hi,
+      sel: share(selCounts, `bin:${k}`, ns),
+      base: share(baseCounts, `bin:${k}`, nb),
+    }));
+    comparison.topBin = comparison.bins.reduce(
+      (best, b, k, all) =>
+        Math.abs(b.sel - b.base) > Math.abs(all[best].sel - all[best].base) ? k : best,
+      0,
+    );
+    comparison.numericCast = !isNumericType(type);
+    comparison.durationLiterals = name === "duration";
+    comparison.rows = [NO_VALUE, EMPTY]
+      .filter((key) => keys.has(key))
+      .map((key) => ({
+        bucket: bucketOf(key),
+        label: "",
+        sel: share(selCounts, key, ns),
+        base: share(baseCounts, key, nb),
+      }));
+  } else {
+    const ordered = [...keys]
+      .map((key) => ({ key, sel: share(selCounts, key, ns), base: share(baseCounts, key, nb) }))
+      .sort(
+        (x, y) => Math.max(y.sel, y.base) - Math.max(x.sel, x.base) || x.key.localeCompare(y.key),
+      );
+    const top = ordered.slice(0, TOP_VALUES);
+    const rest = ordered.slice(TOP_VALUES);
+    comparison.rows = top.map(({ key, sel, base }) => ({
+      bucket: bucketOf(key),
+      label: name === "span_kind" ? (SPAN_KIND_MAP[key] ?? key) : key,
+      sel,
+      base,
+    }));
+    if (rest.length) {
+      comparison.rows.push({
+        bucket: { kind: "other", count: rest.length },
+        label: "",
+        sel: rest.reduce((sum, r) => sum + r.sel, 0),
+        base: rest.reduce((sum, r) => sum + r.base, 0),
+      });
+    }
+  }
+
+  const mostlyEmpty = Math.max(comparison.presenceSel, comparison.presenceBase) < 0.1;
+  return { list: mostlyEmpty ? "mostlyEmpty" : "ranked", comparison };
+}
+
+const byScore = (x: FieldComparison, y: FieldComparison) =>
+  y.score - x.score || x.name.localeCompare(y.name);
+
 export function compareFields(
   selRows: SampleRow[],
   baseRows: SampleRow[],
   fields: SchemaField[],
   kind: ComparisonKind,
+  overrides: Record<string, FieldChartKind> = {},
 ): ComparisonResult {
-  const ns = selRows.length;
-  const nb = baseRows.length;
   const result: ComparisonResult = {
     ranked: [],
     mostlyEmpty: [],
     highCardinality: [],
     constant: [],
-    noiseFloorPts: ns && nb ? 200 * Math.sqrt(0.25 * (1 / ns + 1 / nb)) : 0,
+    noiseFloorPts: noiseFloor(selRows.length, baseRows.length),
   };
 
-  for (const { name, type = "" } of fields) {
-    const all = [...selRows, ...baseRows].map((row) => row[name]);
-    const present = all.filter((v) => v !== undefined && v !== null);
-    const distinct = new Set(present.map(String));
-
-    if (ID_FIELDS.includes(name)) {
-      result.highCardinality.push({ name, distinct: distinct.size });
-      continue;
-    }
-
-    const filled = present.filter((v) => v !== "");
-    const numbers = filled.map(toNumber);
-    const parses = filled.length > 0 && numbers.every((n) => n !== null);
-    const numeric = parses && new Set(numbers).size > NUMERIC_BINS;
-
-    if (!numeric && present.length >= 50 && distinct.size / present.length >= 0.9) {
-      result.highCardinality.push({ name, distinct: distinct.size });
-      continue;
-    }
-
-    let bins: { lo: number; hi: number }[] = [];
-    let map: (v: unknown) => Key = keyOf;
-    if (numeric) {
-      const values = numbers as number[];
-      const durationBins = name === "duration" && kind !== "duration";
-      if (durationBins) {
-        bins = durationEdges(values);
-      } else {
-        let min = Infinity;
-        let max = -Infinity;
-        for (const v of values) {
-          min = Math.min(min, v);
-          max = Math.max(max, v);
-        }
-        const edges = roundedEdges(min, max);
-        bins = edges.slice(0, -1).map((lo, k) => ({ lo, hi: edges[k + 1] }));
-      }
-      map = (v) => {
-        const key = keyOf(v);
-        if (key === NO_VALUE || key === EMPTY) return key;
-        return `bin:${binOf(toNumber(v) ?? 0, bins)}`;
-      };
-    }
-
-    const selCounts = tally(selRows, name, map);
-    const baseCounts = tally(baseRows, name, map);
-    const keys = new Set([...selCounts.keys(), ...baseCounts.keys()]);
-    if (keys.size <= 1) {
-      result.constant.push(name);
-      continue;
-    }
-
-    let score = 0;
-    for (const key of keys) {
-      score = Math.max(score, Math.abs(share(selCounts, key, ns) - share(baseCounts, key, nb)));
-    }
-    const presence = (counts: Map<Key, number>, n: number) =>
-      n ? (n - (counts.get(NO_VALUE) ?? 0)) / n : 0;
-
-    const comparison: FieldComparison = {
-      name,
-      dataType: type,
-      kind: numeric ? "numeric" : "categorical",
-      score: score * 100,
-      presenceSel: presence(selCounts, ns),
-      presenceBase: presence(baseCounts, nb),
-      rows: [],
-    };
-
-    if (numeric) {
-      comparison.bins = bins.map((b, k) => ({
-        lo: b.lo,
-        hi: b.hi,
-        sel: share(selCounts, `bin:${k}`, ns),
-        base: share(baseCounts, `bin:${k}`, nb),
-      }));
-      comparison.topBin = comparison.bins.reduce(
-        (best, b, k, all) =>
-          Math.abs(b.sel - b.base) > Math.abs(all[best].sel - all[best].base) ? k : best,
-        0,
-      );
-      comparison.numericCast = !isNumericType(type);
-      comparison.durationLiterals = name === "duration";
-      comparison.rows = [NO_VALUE, EMPTY]
-        .filter((key) => keys.has(key))
-        .map((key) => ({
-          bucket: bucketOf(key),
-          label: "",
-          sel: share(selCounts, key, ns),
-          base: share(baseCounts, key, nb),
-        }));
-    } else {
-      const ordered = [...keys]
-        .map((key) => ({ key, sel: share(selCounts, key, ns), base: share(baseCounts, key, nb) }))
-        .sort(
-          (x, y) => Math.max(y.sel, y.base) - Math.max(x.sel, x.base) || x.key.localeCompare(y.key),
-        );
-      const top = ordered.slice(0, TOP_VALUES);
-      const rest = ordered.slice(TOP_VALUES);
-      comparison.rows = top.map(({ key, sel, base }) => ({
-        bucket: bucketOf(key),
-        label: name === "span_kind" ? (SPAN_KIND_MAP[key] ?? key) : key,
-        sel,
-        base,
-      }));
-      if (rest.length) {
-        comparison.rows.push({
-          bucket: { kind: "other", count: rest.length },
-          label: "",
-          sel: rest.reduce((sum, r) => sum + r.sel, 0),
-          base: rest.reduce((sum, r) => sum + r.base, 0),
-        });
-      }
-    }
-
-    const mostlyEmpty = Math.max(comparison.presenceSel, comparison.presenceBase) < 0.1;
-    (mostlyEmpty ? result.mostlyEmpty : result.ranked).push(comparison);
+  for (const field of fields) {
+    const outcome = compareField(selRows, baseRows, field, kind, overrides[field.name] ?? null);
+    if (outcome.list === "highCardinality") result.highCardinality.push(outcome.entry);
+    else if (outcome.list === "constant") result.constant.push(outcome.name);
+    else result[outcome.list].push(outcome.comparison);
   }
 
-  const byScore = (x: FieldComparison, y: FieldComparison) =>
-    y.score - x.score || x.name.localeCompare(y.name);
   result.ranked.sort(byScore);
   result.mostlyEmpty.sort(byScore);
   result.constant.sort();
   return result;
+}
+
+const outcomeName = (outcome: FieldOutcome): string =>
+  outcome.list === "constant"
+    ? outcome.name
+    : outcome.list === "highCardinality"
+      ? outcome.entry.name
+      : outcome.comparison.name;
+
+/** Swaps one field's outcome into a result, keeping its place when it stays in the same list. */
+export function replaceField(result: ComparisonResult, outcome: FieldOutcome): ComparisonResult {
+  const name = outcomeName(outcome);
+  const swap = <T extends { name: string }>(
+    list: T[],
+    item: T | null,
+    sorted?: (x: T, y: T) => number,
+  ): T[] => {
+    const i = list.findIndex((f) => f.name === name);
+    if (item === null) return i < 0 ? list : list.filter((_, k) => k !== i);
+    if (i >= 0) return list.map((f, k) => (k === i ? item : f));
+    const out = [...list, item];
+    return sorted ? out.sort(sorted) : out;
+  };
+  return {
+    ...result,
+    ranked: swap(result.ranked, outcome.list === "ranked" ? outcome.comparison : null, byScore),
+    mostlyEmpty: swap(
+      result.mostlyEmpty,
+      outcome.list === "mostlyEmpty" ? outcome.comparison : null,
+      byScore,
+    ),
+    highCardinality: swap(
+      result.highCardinality,
+      outcome.list === "highCardinality" ? outcome.entry : null,
+    ),
+    constant:
+      outcome.list === "constant"
+        ? [...new Set([...result.constant, name])].sort()
+        : result.constant.filter((n) => n !== name),
+  };
 }
 
 export type FilterAction = "include" | "exclude" | "gte" | "lt";

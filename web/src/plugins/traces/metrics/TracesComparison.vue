@@ -167,6 +167,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :field="field"
             :noise-floor-pts="result.noiseFloorPts"
             @apply="(term: string) => emit('apply-filter', term)"
+            @chart-kind="(kind: FieldChartKind) => setChartKind(field.name, kind)"
           />
         </div>
         <div v-if="remaining > 0">
@@ -191,6 +192,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :field="field"
               :noise-floor-pts="result.noiseFloorPts"
               @apply="(term: string) => emit('apply-filter', term)"
+              @chart-kind="(kind: FieldChartKind) => setChartKind(field.name, kind)"
             />
           </div>
         </OCollapsible>
@@ -203,7 +205,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <li
               v-for="field in result.highCardinality"
               :key="field.name"
-              class="flex min-w-0 gap-2 text-xs"
+              class="flex min-w-0 items-center gap-2 text-xs"
             >
               <span class="text-text-body truncate font-mono">{{ raw(field.name) }}</span>
               <span class="text-text-secondary shrink-0">
@@ -211,6 +213,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   t("traces.comparison.distinctInSample", { count: field.distinct }, field.distinct)
                 }}
               </span>
+              <OButton
+                v-if="field.numericCapable"
+                variant="ghost"
+                size="xs"
+                icon-left="bar-chart"
+                :data-test="`traces-comparison-chart-kind-${field.name}`"
+                @click="setChartKind(field.name, 'numeric')"
+              >
+                {{ t("traces.comparison.showAsHistogram") }}
+              </OButton>
             </li>
           </ul>
         </OCollapsible>
@@ -261,6 +273,7 @@ import OContent from "@/lib/core/Content/OContent.vue";
 import TracesDrillDownPage from "./TracesDrillDownPage.vue";
 import TracesComparisonField from "./TracesComparisonField.vue";
 import { formatTimeWithSuffix } from "@/utils/formatters";
+import { useFieldChartOverrides, type FieldChartKind } from "@/utils/fieldChartKind";
 import { formatDurationBound } from "./latencyHeatmap";
 import {
   CARDS_PAGE,
@@ -269,12 +282,15 @@ import {
   buildCountSql,
   buildP90Sql,
   buildSampleSql,
+  compareField,
   compareFields,
   comparisonColumns,
   populations,
   presetSelection,
+  replaceField,
   sampleThreshold,
   type BaselineMode,
+  type ComparisonKind,
   type ComparisonPreset,
   type ComparisonResult,
   type ComparisonSelection,
@@ -352,6 +368,24 @@ const limitHours = computed<number>(
       .queryRangeRestrictionInHour ?? 0,
 );
 const limitUs = computed(() => (limitHours.value > 0 ? limitHours.value * 3600 * 1_000_000 : 0));
+
+const chartKinds = useFieldChartOverrides(() => ({
+  org: org.value,
+  streamType: "traces",
+  stream: props.streamName,
+}));
+// The last compared samples, kept plain so a chart toggle recomputes one field without a new search.
+let compared: { selRows: SampleRow[]; baseRows: SampleRow[]; kind: ComparisonKind } | null = null;
+
+function setChartKind(name: string, kind: FieldChartKind) {
+  chartKinds.set(name, kind);
+  const field = columns.value.find((c) => c.name === name);
+  if (!field || !compared || !result.value) return;
+  result.value = replaceField(
+    result.value,
+    compareField(compared.selRows, compared.baseRows, field, compared.kind, kind),
+  );
+}
 
 const mode = ref<BaselineMode>("outside");
 const status = ref<
@@ -557,6 +591,7 @@ async function compare() {
   const id = ++run;
   const sel = active.value;
   result.value = null;
+  compared = null;
   if (!sel) {
     status.value = "noSelection";
     return;
@@ -617,7 +652,14 @@ async function compare() {
     }
     const [selRows, baseRows] = await Promise.all([s.rows ?? sample(s, ns), sample(b, nb)]);
     if (id !== run) return;
-    result.value = compareFields(selRows, baseRows, columns.value, sel.kind);
+    result.value = compareFields(
+      selRows,
+      baseRows,
+      columns.value,
+      sel.kind,
+      chartKinds.overrides.value,
+    );
+    compared = { selRows, baseRows, kind: sel.kind };
     b.rows = null;
     sizes.value = {
       selSampled: selRows.length,

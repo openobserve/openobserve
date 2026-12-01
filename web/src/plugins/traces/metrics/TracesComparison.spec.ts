@@ -72,6 +72,7 @@ vi.mock("@/components/dashboards/panels/ChartRenderer.vue", () => ({
 }));
 
 import TracesComparison from "./TracesComparison.vue";
+import { resetFieldChartOverrides } from "@/utils/fieldChartKind";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 
@@ -419,6 +420,43 @@ describe("TracesComparison", () => {
       await settle();
       expect(wrapper.find(`[data-test="${group}"]`).text()).toContain(field);
     }
+  });
+
+  it("switches one card between values and a histogram from the samples, remembering the choice", async () => {
+    localStorage.clear();
+    resetFieldChartOverrides();
+    const lat = (rows: SampleRow[], shift: number) =>
+      rows.map((row, i) => ({ ...row, lat: String(i * 7 + shift) }));
+    schemaFields.value = [...SCHEMA, { name: "lat", type: "Utf8" }];
+    autoRespond = (c) =>
+      isCount(c)
+        ? defaultResponse(c)
+        : { hits: isSelection(c) ? lat(selRows, 300) : lat(baseRows, 0) };
+    await mountPanel();
+    const card = () => wrapper.find('[data-test="traces-comparison-field-lat"]');
+    const order = () =>
+      wrapper
+        .findAll('[data-test^="traces-comparison-field-"]')
+        .map((c: any) => c.attributes("data-test"));
+    // Near-unique text starts in the high-cardinality list, which offers the histogram.
+    expect(card().exists()).toBe(false);
+    await wrapper.find('[data-test="traces-comparison-high-cardinality"] button').trigger("click");
+    await settle();
+    const sent = calls.length;
+    await wrapper.find('[data-test="traces-comparison-chart-kind-lat"]').trigger("click");
+    await settle();
+    expect(card().findComponent({ name: "ChartRenderer" }).exists()).toBe(true);
+    expect(JSON.parse(localStorage.getItem("o2.fieldChartKind.org1.traces.default")!)).toEqual({
+      lat: "numeric",
+    });
+    const before = order();
+    await card().find('[data-test="traces-comparison-chart-kind-lat"]').trigger("click");
+    await settle();
+    expect(card().findComponent({ name: "ChartRenderer" }).exists()).toBe(false);
+    expect(order()).toEqual(before);
+    expect(calls.length).toBe(sent);
+    localStorage.clear();
+    resetFieldChartOverrides();
   });
 
   it("emits apply-filter with the term of a clicked value", async () => {

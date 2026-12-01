@@ -17,45 +17,41 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div
     data-test="logs-drilldown-together"
-    class="border-border-default bg-surface-base rounded-default flex shrink-0 flex-col overflow-hidden border"
+    class="border-border-default bg-surface-base rounded-default flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border px-3 py-2"
   >
-    <PanelBar class="w-full min-w-0 gap-2">
-      <span class="truncate">{{ t("drillDown.together") }}</span>
+    <span class="text-text-heading flex shrink-0 items-center gap-1.5 text-xs font-semibold">
+      <OIcon name="link" size="sm" />
+      {{ t("drillDown.together") }}
       <span
         class="text-text-secondary inline-flex shrink-0 cursor-help"
         tabindex="0"
         data-test="logs-drilldown-together-share"
       >
         <OIcon name="info-outline" size="xs" />
-        <span class="sr-only">{{ t("drillDown.togetherShare") }}. {{ shareText }}</span>
-        <OTooltip>
-          <template #content>
-            <div>{{ t("drillDown.togetherShare") }}</div>
-            <div>{{ shareText }}</div>
-          </template>
-        </OTooltip>
+        <span class="sr-only">{{ shareText }}</span>
+        <OTooltip :content="shareText" />
       </span>
-      <span class="flex-1" />
-      <OButton
-        variant="outline"
-        size="chip"
-        class="shrink-0"
-        data-test="logs-drilldown-together-include-all"
-        @click="includeAll"
-      >
-        {{ t("drillDown.includeAll") }}
-      </OButton>
-    </PanelBar>
-    <div class="flex min-w-0 flex-wrap items-center gap-1.5 p-2">
-      <ODimensionChip
-        v-for="pair in together.pairs"
-        :key="pair.field"
-        data-test="logs-drilldown-together-pair"
-        :dim-key="pair.field"
-        :value="pair.value"
-        class="max-w-96"
-      />
+    </span>
+    <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+      <template v-for="(pair, index) in together.pairs" :key="pair.field">
+        <OIcon v-if="index > 0" name="add" size="xs" class="text-text-muted shrink-0" />
+        <ODimensionChip
+          data-test="logs-drilldown-together-pair"
+          :dim-key="pair.field"
+          :value="pair.value"
+          class="max-w-96"
+        />
+      </template>
     </div>
+    <OButton
+      variant="outline"
+      size="chip"
+      class="shrink-0"
+      data-test="logs-drilldown-together-include-all"
+      @click="includeAll"
+    >
+      {{ t("drillDown.includeAll") }}
+    </OButton>
   </div>
 </template>
 
@@ -66,7 +62,6 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import ODimensionChip from "@/lib/core/Badge/ODimensionChip.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import PanelBar from "@/components/common/PanelBar.vue";
 import type { DrillDownAction, DrillDownTogether } from "./types";
 import { shareLabel } from "./drilldownFormat";
 
@@ -81,7 +76,7 @@ const emit = defineEmits<{
 const { t } = useI18nTyped();
 
 const shareText = computed(() =>
-  t("drillDown.tooltipShares", {
+  t("drillDown.togetherInfo", {
     selection: shareLabel(t, props.together.selectionShare),
     baseline: shareLabel(t, props.together.baselineShare),
   }),

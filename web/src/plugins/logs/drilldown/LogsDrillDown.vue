@@ -15,118 +15,176 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div data-test="logs-drilldown" class="flex h-full min-h-0 flex-col" @keydown.esc="onEscape">
-    <div
-      class="border-card-glass-border px-page-edge flex shrink-0 flex-wrap items-center gap-2 border-b py-1.5"
+  <div
+    data-test="logs-drilldown"
+    class="flex h-full min-h-0 overflow-hidden"
+    @keydown.esc="onEscape"
+  >
+    <OSplitter
+      :model-value="sidebarOpen ? splitterModel : 0"
+      :limits="sidebarOpen ? SPLITTER_LIMITS : [0, 0]"
+      :disable="!sidebarOpen"
+      class="h-full min-w-0 flex-1"
+      @update:model-value="splitterModel = $event"
     >
-      <slot name="header-start" />
-      <span
-        class="text-text-heading flex shrink-0 items-center gap-2 text-sm font-semibold"
-        data-test="logs-drilldown-title"
-      >
-        {{ t("drillDown.insights") }}
-        <OIcon name="timeline" size="md" />
-      </span>
-      <span
-        data-test="logs-drilldown-baseline-chip"
-        class="border-drilldown-baseline/50 bg-drilldown-baseline/20 text-text-heading rounded-default text-2xs flex items-center gap-1 border px-2 py-1 font-medium whitespace-nowrap"
-      >
-        <span class="text-text-secondary">{{ t("drillDown.baseline") }}</span>
-        <span class="tabular-nums">{{ baselineChipText }}</span>
-      </span>
-      <span
-        v-if="selectedChipText"
-        data-test="logs-drilldown-selected-chip"
-        class="border-drilldown-selection/50 bg-drilldown-selection/20 text-text-heading rounded-default text-2xs flex items-center gap-1 border px-2 py-1 font-medium whitespace-nowrap"
-      >
-        <span class="text-text-secondary">{{ t("drillDown.selection") }}</span>
-        <span class="tabular-nums">{{ selectedChipText }}</span>
-        <OButton
-          v-if="selection"
-          variant="ghost"
-          size="icon-chip"
-          class="-me-1 size-4!"
-          data-test="logs-drilldown-strip-clear"
-          :aria-label="t('drillDown.clearSelection')"
-          @click="emit('update:selection', null)"
+      <template #before>
+        <DrilldownDimensionList
+          v-if="sidebarOpen"
+          :items="dimensionItems"
+          @toggle="onToggleDimension"
         >
-          <OIcon name="close" size="xs" />
-        </OButton>
-      </span>
-      <OSelect
-        v-if="showPresetSelect"
-        data-test="logs-drilldown-preset"
-        width="sm"
-        size="xs"
-        :aria-label="t('drillDown.compare')"
-        :placeholder="t('drillDown.compare')"
-        :model-value="selection ? WINDOW_OPTION : preset"
-        :options="presetOptions"
-        @update:model-value="onPresetChange"
-      />
-      <OSwitch
-        v-if="state.comparing"
-        data-test="logs-drilldown-hide-baseline-only"
-        size="sm"
-        class="ms-1"
-        :model-value="hideBaselineOnly"
-        :label="t('drillDown.hideBaselineOnly')"
-        @update:model-value="emit('update:hideBaselineOnly', $event === true)"
-      />
-      <span class="flex-1" />
-      <span v-if="state.pendingFields > 0" class="flex items-center gap-1.5">
-        <OSpinner size="xs" />
-        <OButton
-          variant="outline"
-          size="chip"
-          data-test="logs-drilldown-cancel"
-          @click="analysis.cancel()"
-        >
-          {{ t("common.cancel") }}
-        </OButton>
-      </span>
-      <slot name="header-end" />
-    </div>
-
-    <div class="bg-surface-subtle flex min-h-0 flex-1 overflow-hidden pt-2">
-      <button
-        v-if="!sidebarOpen"
-        type="button"
-        class="bg-surface-panel text-text-heading flex h-full w-12.5 shrink-0 cursor-pointer flex-col items-center gap-1.5 pt-2"
-        data-test="logs-drilldown-dimensions-expand"
-        :aria-label="t('drillDown.expandDimensions')"
-        @click="sidebarOpen = true"
-      >
-        <OIcon name="expand-all" size="sm" class="mt-2.5 rotate-90" />
-        <span class="text-xs font-bold [text-orientation:mixed] [writing-mode:vertical-rl]">{{
-          t("drillDown.dimensions")
-        }}</span>
-      </button>
-      <OSplitter
-        :model-value="sidebarOpen ? splitterModel : 0"
-        :limits="sidebarOpen ? SPLITTER_LIMITS : [0, 0]"
-        :disable="!sidebarOpen"
-        class="h-full min-w-0 flex-1"
-        @update:model-value="splitterModel = $event"
-      >
-        <template #before>
-          <DrilldownDimensionList
-            v-if="sidebarOpen"
-            :items="dimensionItems"
-            @toggle="onToggleDimension"
-            @collapse="sidebarOpen = false"
-          />
-        </template>
-        <template #separator>
+          <template #top><slot name="sidebar-top" /></template>
+        </DrilldownDimensionList>
+      </template>
+      <template #separator>
+        <div
+          v-if="sidebarOpen"
+          class="hover:bg-splitter-hover h-full w-1 bg-transparent transition-colors"
+        />
+      </template>
+      <template #after>
+        <div class="flex h-full min-h-0 min-w-0 flex-col">
           <div
-            v-if="sidebarOpen"
-            class="hover:bg-splitter-hover h-full w-1 bg-transparent transition-colors"
-          />
-        </template>
-        <template #after>
-          <OContent class="@container flex h-full min-h-0 flex-col gap-3 overflow-y-auto pt-0">
+            class="border-card-glass-border flex min-h-10 shrink-0 flex-wrap items-center gap-2 border-b px-1.5 py-1.5"
+          >
+            <OButton
+              variant="outline"
+              size="icon-chip"
+              class="shrink-0"
+              data-test="logs-drilldown-dimensions-toggle"
+              :aria-label="
+                sidebarOpen ? t('drillDown.collapseFields') : t('drillDown.expandFields')
+              "
+              @click="sidebarOpen = !sidebarOpen"
+            >
+              <OIcon
+                :name="sidebarOpen ? 'keyboard-double-arrow-left' : 'keyboard-double-arrow-right'"
+                size="sm"
+              />
+              <OTooltip
+                :content="sidebarOpen ? t('drillDown.collapseFields') : t('drillDown.expandFields')"
+                side="bottom"
+              />
+            </OButton>
+            <ODropdown
+              v-if="compareOptions.length > 0"
+              v-model:open="compareOpen"
+              side="bottom"
+              align="start"
+            >
+              <template #trigger>
+                <OButton
+                  variant="outline"
+                  size="xs"
+                  class="shrink-0"
+                  icon-left="tune"
+                  icon-right="expand-more"
+                  data-test="logs-drilldown-preset"
+                >
+                  {{ compareLabel }}
+                </OButton>
+              </template>
+              <ODropdownItem
+                v-for="option in compareOptions"
+                :key="option.value"
+                :data-test="`logs-drilldown-preset-${option.value}`"
+                @select="onPresetChange(option.value)"
+              >
+                <template #icon-left>
+                  <OIcon
+                    name="check"
+                    size="sm"
+                    class="text-accent shrink-0"
+                    :class="{ invisible: option.value !== activeCompare }"
+                  />
+                </template>
+                <span class="min-w-0 flex-1">{{ option.label }}</span>
+                <template #icon-right>
+                  <span
+                    class="text-text-secondary ms-3 inline-flex shrink-0"
+                    :data-test="`logs-drilldown-preset-${option.value}-info`"
+                  >
+                    <OIcon name="info-outline" size="xs" />
+                    <OTooltip :content="option.info" side="right" />
+                  </span>
+                </template>
+              </ODropdownItem>
+            </ODropdown>
+            <span
+              v-if="selectedRule"
+              data-test="logs-drilldown-selected-chip"
+              class="border-drilldown-selection/50 bg-drilldown-selection/15 text-text-heading rounded-default flex h-7 min-w-0 items-center gap-1.5 border px-2 text-xs font-medium whitespace-nowrap"
+            >
+              <span class="bg-drilldown-selection size-2 shrink-0 rounded-full" />
+              <span class="shrink-0">{{ t("drillDown.selection") }}</span>
+              <span class="text-text-secondary shrink-0">{{ raw("·") }}</span>
+              <span
+                role="button"
+                tabindex="0"
+                data-test="logs-drilldown-selected-rule"
+                class="min-w-0 cursor-pointer font-mono hover:underline"
+                @click="compareOpen = true"
+                @keydown.enter.prevent="compareOpen = true"
+              >
+                <OTruncatedText class="max-w-56">{{ selectedRule }}</OTruncatedText>
+              </span>
+              <template v-if="selectionCount">
+                <span class="text-text-secondary shrink-0">{{ raw("·") }}</span>
+                <span class="shrink-0 tabular-nums">{{ selectionCount }}</span>
+              </template>
+              <OButton
+                v-if="selection"
+                variant="ghost"
+                size="icon-chip"
+                class="-me-1 size-4!"
+                data-test="logs-drilldown-strip-clear"
+                :aria-label="t('drillDown.clearSelection')"
+                @click="emit('update:selection', null)"
+              >
+                <OIcon name="close" size="xs" />
+              </OButton>
+            </span>
+            <span
+              v-if="baselineRule"
+              data-test="logs-drilldown-baseline-chip"
+              class="border-drilldown-baseline/50 bg-drilldown-baseline/15 text-text-heading rounded-default flex h-7 min-w-0 items-center gap-1.5 border px-2 text-xs font-medium whitespace-nowrap"
+            >
+              <span class="bg-drilldown-baseline size-2 shrink-0 rounded-full" />
+              <span class="shrink-0">{{ t("drillDown.baseline") }}</span>
+              <span class="text-text-secondary shrink-0">{{ raw("·") }}</span>
+              <OTruncatedText class="max-w-56 min-w-0">{{ baselineRule }}</OTruncatedText>
+              <template v-if="baselineCount">
+                <span class="text-text-secondary shrink-0">{{ raw("·") }}</span>
+                <span class="shrink-0 tabular-nums">{{ baselineCount }}</span>
+              </template>
+            </span>
+            <span class="flex-1" />
+            <span v-if="state.pendingFields > 0" class="flex items-center gap-1.5">
+              <OSpinner size="xs" />
+              <OButton
+                variant="outline"
+                size="chip"
+                data-test="logs-drilldown-cancel"
+                @click="analysis.cancel()"
+              >
+                {{ t("common.cancel") }}
+              </OButton>
+            </span>
+            <OSwitch
+              v-if="state.comparing"
+              data-test="logs-drilldown-hide-baseline-only"
+              size="sm"
+              :model-value="hideBaselineOnly"
+              :label="t('drillDown.hideBaselineOnly')"
+              @update:model-value="emit('update:hideBaselineOnly', $event === true)"
+            />
+            <slot name="header-end" />
+          </div>
+
+          <div class="px-page-edge flex shrink-0 flex-col gap-2 pt-1">
             <DrilldownHistogramStrip
               :buckets="state.histogram"
+              :interval="state.histogramInterval"
               :loading="state.histogramLoading"
               :range="range"
               :selection="selection"
@@ -140,6 +198,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :text="raw(state.error)"
             />
 
+            <DrilldownTogetherCard
+              v-if="!selectionEmpty && state.comparing && state.together"
+              :together="state.together"
+              @action="emit('action', $event)"
+            />
+          </div>
+
+          <OContent class="@container flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto py-3">
             <OEmptyState
               v-if="selectionEmpty"
               data-test="logs-drilldown-selection-empty"
@@ -149,12 +215,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             />
 
             <template v-else>
-              <DrilldownTogetherCard
-                v-if="state.comparing && state.together"
-                :together="state.together"
-                @action="emit('action', $event)"
-              />
-
               <div
                 ref="rowsRef"
                 role="list"
@@ -167,11 +227,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :key="row.field"
                   role="listitem"
                   :row="row"
-                  :pinned="pinned.includes(row.field)"
                   :comparing="state.comparing"
                   :hide-baseline-only="hideBaselineOnly"
                   @action="emit('action', $event)"
-                  @toggle-pin="onTogglePin"
+                  @set-kind="onSetKind"
                   @load-bins="analysis.loadBins($event)"
                   @dismiss="onDismiss"
                 />
@@ -183,7 +242,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     class="border-border-default rounded-default flex flex-col overflow-hidden border"
                   >
                     <PanelBar class="w-full"><OSkeleton type="text" class="h-3 w-1/3" /></PanelBar>
-                    <div class="h-52 p-2"><OSkeleton type="rect" class="h-full w-full" /></div>
+                    <div class="h-55 p-2"><OSkeleton type="rect" class="h-full w-full" /></div>
                   </div>
                 </template>
               </div>
@@ -208,34 +267,42 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               hide-action
             />
           </OContent>
-        </template>
-      </OSplitter>
-    </div>
+        </div>
+      </template>
+    </OSplitter>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useStore } from "vuex";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OContent from "@/lib/core/Content/OContent.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
-import OSelect from "@/lib/forms/Select/OSelect.vue";
-import type { SelectModelValue, SelectOption } from "@/lib/forms/Select/OSelect.types";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
+import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
 import DrilldownFieldCard from "./DrilldownFieldCard.vue";
 import DrilldownDimensionList, { type DrilldownDimensionItem } from "./DrilldownDimensionList.vue";
 import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
 import { PATTERNS_FIELD } from "./drilldownScoring";
 import { formatPercent } from "./drilldownFormat";
+import { formatEventCount } from "@/utils/formatters";
 import DrilldownHistogramStrip from "./DrilldownHistogramStrip.vue";
 import DrilldownTogetherCard from "./DrilldownTogetherCard.vue";
 import { useDrilldownAnalysis } from "./useDrilldownAnalysis";
 import { formatChipWindow } from "./drilldownFormat";
+import {
+  defaultFieldChartKind,
+  useFieldChartOverrides,
+  type FieldChartKind,
+} from "@/utils/fieldChartKind";
 import PanelBar from "@/components/common/PanelBar.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import type {
@@ -281,6 +348,8 @@ const emit = defineEmits<{
 }>();
 
 defineSlots<{
+  /** Above the field search, where the Logs sidebar keeps its stream select. */
+  "sidebar-top"?: () => unknown;
   "header-end"?: () => unknown;
 }>();
 
@@ -300,6 +369,14 @@ const rowsRef = ref<HTMLElement | null>(null);
 const started = ref(false);
 
 const timestampColumn = (): string => store.state.zoConfig?.timestamp_column || "_timestamp";
+
+const orgId = (): string => store.state.selectedOrganization?.identifier ?? "";
+
+const chartKinds = useFieldChartOverrides(() => ({
+  org: orgId(),
+  streamType: props.streamType,
+  stream: props.streamName,
+}));
 
 // Rank by the result alone, so pinning or checking a field never moves it.
 const naturalOrder = (rows: DrillDownRow[], comparing: boolean): string[] =>
@@ -452,60 +529,118 @@ const showEmpty = computed(
     filteredRows.value.length === 0,
 );
 
-// Shown only while a brush exists, so an idle select reads as a prompt rather than a comparison.
+// Offered only while a brush exists; picking a preset drops the brush.
 const WINDOW_OPTION = "window";
 
-const presetOptions = computed<SelectOption[]>(() => {
-  const options: SelectOption[] = props.selection
-    ? [{ label: t("drillDown.compareWindow"), value: WINDOW_OPTION }]
+type CompareValue = DrillDownPreset | typeof WINDOW_OPTION;
+
+interface CompareOption {
+  value: CompareValue;
+  label: I18nText;
+  info: I18nText;
+}
+
+const compareOpen = ref(false);
+
+const compareOptions = computed<CompareOption[]>(() => {
+  const rules = state.value.presetRules ?? {};
+  const options: CompareOption[] = props.selection
+    ? [
+        {
+          value: WINDOW_OPTION,
+          label: t("drillDown.compareWindow"),
+          info: t("drillDown.compareWindowInfo"),
+        },
+      ]
     : [];
   if (state.value.errorsPresetAvailable || props.preset === "errors") {
-    options.push({ label: t("drillDown.compareErrors"), value: "errors" });
+    options.push({
+      value: "errors",
+      label: t("drillDown.compareErrors"),
+      info: rules.errors
+        ? t("drillDown.compareErrorsRuleInfo", { rule: rules.errors })
+        : t("drillDown.compareErrorsInfo"),
+    });
   }
   const slowField = state.value.slowPresetField;
   if ((state.value.slowPresetAvailable && slowField) || props.preset === "slow") {
     options.push({
-      label: slowField
-        ? t("drillDown.compareSlow", { field: slowField })
-        : t("drillDown.compareSlowAny"),
       value: "slow",
+      label: t("drillDown.compareSlowAny"),
+      info: slowField
+        ? t("drillDown.compareSlowInfo", { field: slowField })
+        : t("drillDown.compareSlowAnyInfo"),
     });
   }
   if (props.baseFilter.trim() !== "" || props.preset === "filter") {
-    options.push({ label: t("drillDown.compareFilter"), value: "filter" });
+    options.push({
+      value: "filter",
+      label: t("drillDown.compareFilter"),
+      info: t("drillDown.compareFilterInfo"),
+    });
   }
+  options.push({
+    value: "recent",
+    label: t("drillDown.compareRecent"),
+    info: t("drillDown.compareRecentInfo"),
+  });
   return options;
 });
 
-const showPresetSelect = computed(() =>
-  presetOptions.value.some((option) => option.value !== WINDOW_OPTION),
+const activeCompare = computed<CompareValue | null>(() =>
+  props.selection ? WINDOW_OPTION : props.preset,
+);
+
+const compareLabel = computed<I18nText>(
+  () =>
+    compareOptions.value.find((option) => option.value === activeCompare.value)?.label ??
+    t("drillDown.compare"),
 );
 
 const timezone = computed<string>(() => store.state.timezone || "UTC");
 
-const baselineChipText = computed(() => formatChipWindow(props.range, timezone.value));
-
-const selectedChipText = computed<string>(() => {
+const fallbackSelectionRule = (): string => {
   if (props.selection) return formatChipWindow(props.selection, timezone.value);
-  if (!state.value.comparing) return "";
   const mode = state.value.sides.mode;
   if (mode === "errors") return t("drillDown.presetErrors");
-  if (mode === "filter") return t("drillDown.presetFilter");
+  if (mode === "filter") return props.baseFilter.trim() || t("drillDown.presetFilter");
   if (mode === "slow") {
     const field = state.value.slowPresetField;
     return field ? t("drillDown.compareSlow", { field }) : t("drillDown.compareSlowAny");
   }
   return "";
+};
+
+const selectedRule = computed<string>(() => {
+  if (!state.value.comparing && !props.selection) return "";
+  return state.value.rule?.selection || fallbackSelectionRule();
 });
 
-const isPreset = (value: SelectModelValue): value is DrillDownPreset =>
-  value === "errors" || value === "filter" || value === "slow";
+const baselineRule = computed<string>(() => {
+  if (!selectedRule.value) return "";
+  return state.value.rule?.baseline || t("drillDown.rule.everythingElse");
+});
 
-const onPresetChange = (value: SelectModelValue) => {
-  const next = isPreset(value) ? value : null;
+const rowCount = (total: number | null): string =>
+  total === null ? "" : t("drillDown.rowCount", { count: formatEventCount(total) }, total);
+
+const selectionCount = computed(() => rowCount(state.value.selectionTotal));
+const baselineCount = computed(() => rowCount(state.value.baselineTotal));
+
+const isPreset = (value: CompareValue): value is DrillDownPreset => value !== WINDOW_OPTION;
+
+const onPresetChange = (value: CompareValue) => {
+  if (!isPreset(value)) return;
   // A brush wins over a preset, so picking one drops the brush to let it apply.
-  if (next !== null && props.selection) emit("update:selection", null);
-  if (next !== props.preset) emit("update:preset", next);
+  if (props.selection) emit("update:selection", null);
+  if (value !== props.preset) emit("update:preset", value);
+};
+
+const onSetKind = (field: string, kind: FieldChartKind) => {
+  const type = props.fields.find((item) => item.name === field)?.type;
+  // Storing only departures from the default lets a later default change reach this field.
+  chartKinds.set(field, kind === defaultFieldChartKind({ name: field, type }) ? null : kind);
+  analysis.rescoreField?.(field);
 };
 
 const onDismiss = (field: string) => {
@@ -526,17 +661,8 @@ watch(
   },
 );
 
-const onTogglePin = (field: string) => {
-  emit(
-    "update:pinned",
-    props.pinned.includes(field)
-      ? props.pinned.filter((name) => name !== field)
-      : [...props.pinned, field],
-  );
-};
-
 const buildInput = (): DrillDownAnalysisInput => ({
-  org: store.state.selectedOrganization?.identifier ?? "",
+  org: orgId(),
   streamName: props.streamName,
   streamType: props.streamType,
   range: props.range,
@@ -548,6 +674,7 @@ const buildInput = (): DrillDownAnalysisInput => ({
   preset: props.preset,
   timestampColumn: timestampColumn(),
   runKey: props.runKey,
+  kindOverrides: { ...chartKinds.overrides.value },
 });
 
 let runTimer: ReturnType<typeof setTimeout> | undefined;

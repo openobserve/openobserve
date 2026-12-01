@@ -16,27 +16,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div class="bg-card-glass-bg flex h-full min-h-0 flex-col" data-test="logs-drilldown-dimensions">
-    <div
-      class="border-card-glass-border flex shrink-0 items-center justify-between border-b px-3 py-2"
-    >
-      <span class="text-text-heading text-sm font-semibold">{{ t("drillDown.dimensions") }}</span>
-      <OButton
-        variant="outline"
-        size="icon-xs-sq"
-        class="rotate-90"
-        icon-left="unfold-less"
-        data-test="logs-drilldown-dimensions-collapse"
-        :aria-label="t('drillDown.collapseDimensions')"
-        @click="emit('collapse')"
-      />
-    </div>
-    <div class="p-2.5">
+    <div class="flex shrink-0 flex-col gap-2 p-2.5">
+      <slot name="top" />
       <OSearchInput
         v-model="search"
         clearable
         class="w-full"
         data-test="logs-drilldown-dimensions-search"
-        :placeholder="t('drillDown.searchDimensions')"
+        :placeholder="t('search.searchField')"
       />
     </div>
     <div class="min-h-0 flex-1 overflow-y-auto px-1.5">
@@ -44,7 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <li
           v-for="item in shownItems"
           :key="item.field"
-          class="hover:bg-interactive-hover-bg rounded-default flex items-center gap-2 px-3 py-1"
+          class="hover:bg-interactive-hover-bg rounded-default flex items-center gap-2 px-2 py-1"
           :data-test="`logs-drilldown-dimension-${item.field}`"
         >
           <OCheckbox
@@ -60,7 +47,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               }}</OTruncatedText>
             </template>
           </OCheckbox>
-          <span class="text-text-muted shrink-0 text-xs tabular-nums">{{ item.metric }}</span>
+          <span
+            class="shrink-0 text-xs tabular-nums"
+            :class="item.metric === '—' ? 'text-text-muted' : 'text-text-secondary'"
+            >{{ item.metric }}</span
+          >
         </li>
       </ul>
       <div v-else class="text-text-muted p-4 text-center text-sm">
@@ -68,10 +59,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
     </div>
     <div
-      class="border-card-glass-border border-t p-3 text-xs"
+      class="border-card-glass-border text-text-secondary shrink-0 border-t px-3 py-2 text-xs"
       data-test="logs-drilldown-dimensions-count"
     >
-      {{ t("drillDown.dimensionsSelected", { count: checkedCount }, checkedCount) }}
+      {{ t("drillDown.selectedCount", { count: checkedCount }) }}
     </div>
   </div>
 </template>
@@ -79,7 +70,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
-import OButton from "@/lib/core/Button/OButton.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
@@ -98,7 +88,11 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   toggle: [field: string];
-  collapse: [];
+}>();
+
+defineSlots<{
+  /** Sits above the field search, where the Logs sidebar keeps its stream select. */
+  top?: () => unknown;
 }>();
 
 const { t } = useI18nTyped();

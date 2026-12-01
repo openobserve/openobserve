@@ -390,6 +390,8 @@ describe("logsUtils URL registry (4c C7, C7b)", () => {
       expect(query.drilldown_hbo).toBe("true");
       searchObj.meta.drillDownPreset = "slow";
       expect(utils.generateURLQuery().drilldown_preset).toBe("slow");
+      searchObj.meta.drillDownPreset = "recent";
+      expect(utils.generateURLQuery().drilldown_preset).toBe("recent");
 
       searchObj.meta.drillDownSelection = null;
       searchObj.meta.drillDownPreset = null;
