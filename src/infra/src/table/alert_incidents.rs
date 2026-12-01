@@ -33,8 +33,8 @@ use std::{
 use config::meta::alerts::{
     incident_fields::{CustomerImpact, ResolutionDetails},
     incidents::{
-        AlertNoImpactCount, IncidentAlertGroup, IncidentEvent, IncidentEventType, KeyType,
-        ListViewCounts, MANUAL_REOPEN_REASON,
+        ActivityKind, ActorKind, AlertNoImpactCount, IncidentAlertGroup, IncidentEvent,
+        IncidentEventType, KeyType, ListViewCounts, MANUAL_REOPEN_REASON,
     },
     rca_runs::{V1_PREVIOUS_REPORTS_KEY, V1_REPORT_KEY},
     recovery::transitions::RecoveryEvent,
@@ -75,7 +75,7 @@ use super::{
         alert_incident_alerts, alert_incident_numbers, alert_incidents, alert_states, alerts,
         incident_reviews, oncall_responses, rca_feedback,
     },
-    incident_recovery_checks,
+    incident_activity, incident_recovery_checks,
 };
 use crate::{
     db::{get_orm_client_ro, get_orm_client_rw},
@@ -922,6 +922,7 @@ fn new_incident(
         lifecycle_epoch: sea_orm::NotSet,
         suggested_cause: sea_orm::NotSet,
         cause_source: sea_orm::NotSet,
+        activity_n: Set(0),
     }
 }
 
@@ -1480,8 +1481,8 @@ pub async fn mark_security_case(org_id: &str, id: &str) -> Result<(), errors::Er
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
 
-pub async fn mark_security_case_with<C: TransactionTrait>(
-    db: &C,
+pub async fn mark_security_case_with(
+    db: &DatabaseConnection,
     org_id: &str,
     id: &str,
 ) -> Result<(), sea_orm::DbErr> {
@@ -1493,19 +1494,23 @@ pub async fn mark_security_case_with<C: TransactionTrait>(
     )
     .one(&txn)
     .await?;
-    mark_security_case_in(&txn, org_id, id).await?;
-    txn.commit().await
+    let recorded = mark_security_case_in(&txn, org_id, id, None).await?;
+    txn.commit().await?;
+    incident_activity::nudge_if_recorded(org_id, id, recorded);
+    Ok(())
 }
 
 pub async fn prepare_case_attachment(
     org_id: &str,
     id: &str,
+    user_id: &str,
 ) -> Result<alert_incidents::Model, Error> {
     let txn = get_orm_client_rw().await.begin().await?;
     let mut case = lock_case_for_attachment(&txn, org_id, id).await?;
-    mark_security_case_in(&txn, org_id, id).await?;
+    let recorded = mark_security_case_in(&txn, org_id, id, Some(user_id)).await?;
     txn.commit().await?;
     case.lifecycle_epoch += i64::from(!case.security_case);
+    incident_activity::nudge_if_recorded(org_id, id, recorded);
     case.security_case = true;
     Ok(case)
 }
@@ -1906,9 +1911,14 @@ pub async fn attach_case_event(
         active.updated_at = Set(chrono::Utc::now().timestamp_micros());
         active.update(&txn).await?;
     }
-    mark_security_case_in(&txn, org_id, id).await?;
+    let actor = match &event.event_type {
+        IncidentEventType::EventAttached { user_id, .. } => Some(user_id.as_str()),
+        _ => None,
+    };
+    let recorded = mark_security_case_in(&txn, org_id, id, actor).await?;
     super::incident_events::append_in(&txn, org_id, id, event).await?;
     txn.commit().await?;
+    incident_activity::nudge_if_recorded(org_id, id, recorded);
     Ok(())
 }
 
@@ -4240,8 +4250,9 @@ async fn mark_security_case_in(
     txn: &DatabaseTransaction,
     org_id: &str,
     id: &str,
-) -> Result<(), sea_orm::DbErr> {
-    alert_incidents::Entity::update_many()
+    actor: Option<&str>,
+) -> Result<bool, sea_orm::DbErr> {
+    let updated = alert_incidents::Entity::update_many()
         .col_expr(alert_incidents::Column::SecurityCase, Expr::value(true))
         .col_expr(alert_incidents::Column::LifecycleEpoch, epoch_bump())
         .filter(alert_incidents::Column::OrgId.eq(org_id))
@@ -4256,7 +4267,19 @@ async fn mark_security_case_in(
         .filter(super::entity::rca_runs::Column::State.is_in(["running", "waiting_input"]))
         .exec(txn)
         .await?;
-    Ok(())
+    if updated.rows_affected == 0 {
+        return Ok(false);
+    }
+    incident_activity::record_in(
+        txn,
+        org_id,
+        id,
+        ActivityKind::ReclassifiedCase,
+        ActorKind::of_user(actor),
+        None,
+        config::utils::time::now_micros(),
+    )
+    .await
 }
 
 async fn lock_case_endpoints<'a>(
@@ -4925,14 +4948,16 @@ async fn acknowledge_in_store(
         active.acknowledged_at = Set(Some(now));
     }
     active.updated_at = Set(now);
-    let event = if let Some(lead) = lead {
+    if let Some(lead) = lead {
         active.assigned_to = Set(Some(lead.to_owned()));
+    }
+    let row = active.update(&txn).await?;
+    let event = if let Some(lead) = lead {
         let event = IncidentEvent::assignment_changed_via_ack(None, Some(lead.to_owned()), lead);
         Some(ownership::append_assignment_in(&txn, org_id, id, event).await?)
     } else {
         None
     };
-    let row = active.update(&txn).await?;
     txn.commit().await?;
     Ok(Some(AckClaim {
         row,
@@ -5027,12 +5052,13 @@ async fn write_status_with(
             active.resolved_by = Set(Some(by.to_string()));
         }
     }
-    if let Some(details) = resolution
-        && let Some(actor) = resolved_by
-    {
-        record_resolution_in(&txn, &mut active, details, org_id, id, actor, recorded_at).await?;
-    }
+    let resolution_event = resolution
+        .zip(resolved_by)
+        .map(|(details, actor)| apply_resolution(&mut active, details, actor, recorded_at));
     let row = active.update(&txn).await?;
+    if let Some(event) = resolution_event {
+        super::incident_events::append_in(&txn, org_id, id, event).await?;
+    }
     txn.commit().await?;
     incident_recovery_checks::retire_stopped_triggers(conn, org_id, stopped).await;
     Ok(Edited { row, event })
@@ -5103,15 +5129,12 @@ async fn has_resolution_details(
     Ok(matches_window && matches_details)
 }
 
-async fn record_resolution_in(
-    txn: &sea_orm::DatabaseTransaction,
+fn apply_resolution(
     active: &mut alert_incidents::ActiveModel,
     details: &ResolutionDetails,
-    org: &str,
-    id: &str,
     actor: &str,
     at: i64,
-) -> Result<(), errors::Error> {
+) -> IncidentEvent {
     if let Some(cause) = details.resolution_cause {
         active.resolution_cause = Set(Some(cause.as_str().to_owned()));
     }
@@ -5121,22 +5144,15 @@ async fn record_resolution_in(
     if let Some(impact) = details.customer_impact {
         active.customer_impact = Set(Some(impact.as_str().to_owned()));
     }
-    super::incident_events::append_in(
-        txn,
-        org,
-        id,
-        IncidentEvent {
-            timestamp: at,
-            seq: 0,
-            event_type: IncidentEventType::ResolutionRecorded {
-                transition_id: config::ider::generate_ulid(at),
-                actor: actor.to_owned(),
-                details: details.clone(),
-            },
+    IncidentEvent {
+        timestamp: at,
+        seq: 0,
+        event_type: IncidentEventType::ResolutionRecorded {
+            transition_id: config::ider::generate_ulid(at),
+            actor: actor.to_owned(),
+            details: details.clone(),
         },
-    )
-    .await?;
-    Ok(())
+    }
 }
 
 async fn resolve_recovery_in(

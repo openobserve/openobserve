@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -29,6 +29,7 @@ use super::{
 use crate::meta::{
     oncall::{confidence::SignalClass, response::ResolutionCause},
     stream::StreamType,
+    user::{SRE_AGENT_EMAIL_PREFIX, SRE_AGENT_EMAIL_SUFFIX},
 };
 
 /// The `Reopened` reason of a manual status change; an unacknowledge writes another one.
@@ -38,6 +39,7 @@ pub const MANUAL_REOPEN_REASON: &str = "Manually reopened";
 pub const COMMS_ROLE: &str = "comms";
 pub const FIRING_LABELS_MAX_KEYS: usize = 64;
 pub const FIRING_LABELS_MAX_BYTES: usize = 4096;
+pub const INCIDENT_EVENTS_STREAM: &str = "_o2_incident_events";
 const FIRING_LABEL_VALUE_MAX_BYTES: usize = 256;
 
 /// Incident status lifecycle: Open → Acknowledged → Resolved
@@ -1684,6 +1686,206 @@ impl IncidentEventType {
         raw.get("type")
             .and_then(|t| t.as_str())
             .is_some_and(|tag| Self::KNOWN_TAGS.contains(&tag))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivityKind {
+    Opened,
+    Acknowledged,
+    LeadChanged,
+    OwnerTeamChanged,
+    SeverityChanged,
+    FixApplied,
+    RecoveryVerified,
+    RecoveryHeld,
+    RecoveryRelapsed,
+    RecoveryFailed,
+    Resolved,
+    Reopened,
+    TeamPaged,
+    CauseReviewed,
+    FeedbackGiven,
+    ReclassifiedCase,
+}
+
+impl ActivityKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Opened => "opened",
+            Self::Acknowledged => "acknowledged",
+            Self::LeadChanged => "lead_changed",
+            Self::OwnerTeamChanged => "owner_team_changed",
+            Self::SeverityChanged => "severity_changed",
+            Self::FixApplied => "fix_applied",
+            Self::RecoveryVerified => "recovery_verified",
+            Self::RecoveryHeld => "recovery_held",
+            Self::RecoveryRelapsed => "recovery_relapsed",
+            Self::RecoveryFailed => "recovery_failed",
+            Self::Resolved => "resolved",
+            Self::Reopened => "reopened",
+            Self::TeamPaged => "team_paged",
+            Self::CauseReviewed => "cause_reviewed",
+            Self::FeedbackGiven => "feedback_given",
+            Self::ReclassifiedCase => "reclassified_case",
+        }
+    }
+
+    pub fn of(
+        event: &IncidentEventType,
+    ) -> Option<(Self, ActorKind, Option<String>, Option<String>)> {
+        use IncidentEventType as E;
+
+        let (kind, actor, detail) = match event {
+            E::Created => (Self::Opened, None, None),
+            E::Declared { declared_by } => (Self::Opened, Some(declared_by.as_str()), None),
+            E::Acknowledged { user_id, .. } => (Self::Acknowledged, Some(user_id.as_str()), None),
+            E::AssignmentChanged { user_id, role, .. }
+                if role.as_deref().is_none_or(|r| r == "lead") =>
+            {
+                (Self::LeadChanged, user_id.as_deref(), None)
+            }
+            E::OwnerTeamChanged { from, to, user_id } => (
+                Self::OwnerTeamChanged,
+                user_id.as_deref(),
+                Some(format!(
+                    "{}>{}",
+                    from.as_deref().unwrap_or(""),
+                    to.as_deref().unwrap_or("")
+                )),
+            ),
+            E::SeverityUpgrade { from, to, .. } => {
+                (Self::SeverityChanged, None, Some(format!("{from}>{to}")))
+            }
+            E::SeverityOverride { from, to, user_id } => (
+                Self::SeverityChanged,
+                Some(user_id.as_str()),
+                Some(format!("{from}>{to}")),
+            ),
+            E::FixApplied {
+                attempt_id, actor, ..
+            } => (
+                Self::FixApplied,
+                Some(actor.as_str()),
+                Some(attempt_id.clone()),
+            ),
+            E::RecoveryVerified { .. } => (Self::RecoveryVerified, None, None),
+            E::RecoveryHeld { .. } => (Self::RecoveryHeld, None, None),
+            E::RecoveryRelapsed { .. } => (Self::RecoveryRelapsed, None, None),
+            E::RecoveryFailed { .. } => (Self::RecoveryFailed, None, None),
+            E::Resolved { user_id } => (Self::Resolved, user_id.as_deref(), None),
+            E::ResolutionRecorded { actor, .. } => (Self::Resolved, Some(actor.as_str()), None),
+            E::Reopened { user_id, .. } => (Self::Reopened, Some(user_id.as_str()), None),
+            E::TeamPaged { team_id, actor, .. } => {
+                (Self::TeamPaged, Some(actor.as_str()), Some(team_id.clone()))
+            }
+            E::CauseReviewed { actor, .. } => (Self::CauseReviewed, Some(actor.as_str()), None),
+            E::FeedbackGiven { actor, .. } => (Self::FeedbackGiven, Some(actor.as_str()), None),
+            E::Alert { .. }
+            | E::Archived { .. }
+            | E::Restored { .. }
+            | E::AckEndedByPageResolve { .. }
+            | E::DimensionsUpgraded { .. }
+            | E::TitleChanged { .. }
+            | E::AssignmentChanged { .. }
+            | E::ImpactWindowChanged { .. }
+            | E::Verdict { .. }
+            | E::AlertsAttached { .. }
+            | E::EventAttached { .. }
+            | E::DetectionJoined { .. }
+            | E::Comment { .. }
+            | E::AIAnalysisBegin
+            | E::AIAnalysisComplete
+            | E::AIAnalysisFailed { .. }
+            | E::AIAnalysisCancelled { .. }
+            | E::AiAnalysisSteered { .. }
+            | E::AiAnalysisNeedsInput { .. }
+            | E::CauseTheoryChanged { .. }
+            | E::AnalysisSkipped { .. }
+            | E::SplitFrom { .. }
+            | E::Merged { .. }
+            | E::Unmerged { .. }
+            | E::ContextAttached { .. }
+            | E::FixSuperseded { .. }
+            | E::FixRetracted { .. }
+            | E::FixClaimed { .. }
+            | E::RollbackObserved { .. }
+            | E::StakeholderUpdateSent { .. }
+            | E::RecoveryConditionChanged { .. }
+            | E::ReviewStateChanged { .. }
+            | E::ActionItemChanged { .. }
+            | E::Unknown(_) => return None,
+        };
+        let (actor_kind, actor_id) = ActorKind::of_user(actor);
+        let detail = detail.map(|value| value.chars().take(1_000).collect());
+        Some((kind, actor_kind, actor_id, detail))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActorKind {
+    Person,
+    System,
+    Ai,
+    Workflow,
+}
+
+impl ActorKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Person => "person",
+            Self::System => "system",
+            Self::Ai => "ai",
+            Self::Workflow => "workflow",
+        }
+    }
+
+    pub fn of_user(actor: Option<&str>) -> (Self, Option<String>) {
+        match actor {
+            None | Some("" | "system" | "system@openobserve.ai" | "system (relapse)") => {
+                (Self::System, None)
+            }
+            Some(id)
+                if id.starts_with(SRE_AGENT_EMAIL_PREFIX)
+                    && id.ends_with(SRE_AGENT_EMAIL_SUFFIX) =>
+            {
+                (Self::Ai, Some(id.to_owned()))
+            }
+            Some(id) => (Self::Person, Some(id.to_owned())),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ActivitySnapshot {
+    pub severity: String,
+    pub phase: String,
+    pub owner_team_id: Option<String>,
+    pub type_id: Option<String>,
+    pub services: Vec<String>,
+    pub fields: BTreeMap<String, String>,
+    pub security_case: bool,
+    pub impact_start_us: Option<i64>,
+    pub impact_end_us: Option<i64>,
+    pub customer_impact: Option<String>,
+    pub cause_class: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Consumer {
+    Stream,
+}
+
+impl Consumer {
+    pub const ALL: [Self; 1] = [Self::Stream];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stream => "stream",
+        }
     }
 }
 

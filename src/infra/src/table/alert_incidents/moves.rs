@@ -857,7 +857,7 @@ async fn merge_fix_in(
     if let Some(event) = events.into_iter().rev().find(|event| {
         matches!(&event.event_type, IncidentEventType::FixApplied { attempt_id, .. } if attempt_id == attempt)
     }) {
-        incident_events::append_in(txn, &target.org_id, &target.id, event).await?;
+        incident_events::copy_history_in(txn, &target.org_id, &target.id, event).await?;
     }
     survivor.fix_attempt_id = Set(Some(attempt.clone()));
     survivor.fix_applied_at = Set(source.fix_applied_at);

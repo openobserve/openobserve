@@ -1925,7 +1925,10 @@ mod tests {
 
     #[tokio::test]
     async fn otlp_refuses_feature_writer_streams_for_every_caller() {
-        use config::meta::self_reporting::usage::is_feature_writer_stream;
+        use config::meta::{
+            alerts::incidents::INCIDENT_EVENTS_STREAM,
+            self_reporting::usage::is_feature_writer_stream,
+        };
         for stream in [
             "_o2_alert_calibration_digests",
             "_o2_autoresolve_runs",
@@ -1933,6 +1936,7 @@ mod tests {
             "_o2_service_verdicts",
             "_o2_service_requests_total",
             "_o2_sessionreplay_resources",
+            INCIDENT_EVENTS_STREAM,
         ] {
             let err = handle_request(
                 0,

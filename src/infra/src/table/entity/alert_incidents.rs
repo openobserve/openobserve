@@ -98,6 +98,8 @@ pub struct Model {
     pub suggested_cause: Option<String>,
     #[sea_orm(column_type = "String(StringLen::N(32))", nullable)]
     pub cause_source: Option<String>,
+    #[sea_orm(default_value = 0)]
+    pub activity_n: i64,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
