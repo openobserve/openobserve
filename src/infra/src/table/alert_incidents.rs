@@ -1171,6 +1171,18 @@ pub async fn get_many_with<C: ConnectionTrait>(
         .await
 }
 
+pub async fn get_by_number(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    number: i64,
+) -> Result<Option<alert_incidents::Model>, sea_orm::DbErr> {
+    alert_incidents::Entity::find()
+        .filter(alert_incidents::Column::OrgId.eq(org))
+        .filter(alert_incidents::Column::Number.eq(number))
+        .one(conn)
+        .await
+}
+
 /// [get] on the primary, for a write that must not act on a lagging replica.
 pub async fn get_rw(
     org_id: &str,

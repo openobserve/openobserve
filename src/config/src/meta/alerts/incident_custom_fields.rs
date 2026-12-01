@@ -105,6 +105,20 @@ pub struct FieldDef {
     pub archived_at: Option<i64>,
 }
 
+impl FieldDef {
+    pub fn is_required_at(&self, stage: RequiredAt, kind: Option<&IncidentType>) -> bool {
+        if self.archived_at.is_some() || stage == RequiredAt::Never {
+            return false;
+        }
+        self.required_at == stage
+            || kind.is_some_and(|kind| match stage {
+                RequiredAt::Declare => kind.required_at_declare_ids.contains(&self.id),
+                RequiredAt::Resolve => kind.required_at_resolve_ids.contains(&self.id),
+                RequiredAt::Never => false,
+            })
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FieldOption {

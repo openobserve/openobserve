@@ -105,6 +105,21 @@ pub async fn required_missing<C: ConnectionTrait>(
     incident: &alert_incidents::Model,
     stage: RequiredAt,
 ) -> Result<Vec<MissingField>, DbErr> {
+    Ok(required_missing_defs(conn, incident, stage)
+        .await?
+        .into_iter()
+        .map(|def| MissingField {
+            key: def.key,
+            label: def.label,
+        })
+        .collect())
+}
+
+pub async fn required_missing_defs<C: ConnectionTrait>(
+    conn: &C,
+    incident: &alert_incidents::Model,
+    stage: RequiredAt,
+) -> Result<Vec<FieldDef>, DbErr> {
     if stage == RequiredAt::Never {
         return Ok(Vec::new());
     }
@@ -113,20 +128,10 @@ pub async fn required_missing<C: ConnectionTrait>(
         Some(id) => incident_types::get(conn, org, id).await?,
         None => incident_types::get_default(conn, org).await?,
     };
-    let type_requirements = incident_type
-        .map(|kind| match stage {
-            RequiredAt::Declare => kind.required_at_declare_ids,
-            RequiredAt::Resolve => kind.required_at_resolve_ids,
-            RequiredAt::Never => Vec::new(),
-        })
-        .unwrap_or_default();
     let mut required: Vec<_> = incident_field_defs::list(conn, org)
         .await?
         .into_iter()
-        .filter(|def| {
-            def.archived_at.is_none()
-                && (def.required_at == stage || type_requirements.contains(&def.id))
-        })
+        .filter(|def| def.is_required_at(stage, incident_type.as_ref()))
         .collect();
     if required.is_empty() {
         return Ok(Vec::new());
@@ -146,13 +151,7 @@ pub async fn required_missing<C: ConnectionTrait>(
         .map(|row| row.field_id)
         .collect();
     required.retain(|def| !set_ids.contains(&def.id));
-    Ok(required
-        .into_iter()
-        .map(|def| MissingField {
-            key: def.key,
-            label: def.label,
-        })
-        .collect())
+    Ok(required)
 }
 
 pub async fn set_in(

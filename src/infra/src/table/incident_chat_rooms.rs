@@ -51,6 +51,23 @@ pub async fn get_by_incident(
         .await
 }
 
+pub async fn get_by_channel(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    provider: ChatProvider,
+    installation: &str,
+    channel: &str,
+) -> Result<Option<Model>, DbErr> {
+    Entity::find()
+        .filter(Column::OrgId.eq(org))
+        .filter(Column::Provider.eq(provider.as_str()))
+        .filter(Column::InstallationId.eq(installation))
+        .filter(Column::ChannelId.eq(channel))
+        .filter(Column::ChannelId.ne(""))
+        .one(conn)
+        .await
+}
+
 pub async fn list_by_incident(
     conn: &impl ConnectionTrait,
     org: &str,
