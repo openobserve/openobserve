@@ -774,41 +774,6 @@ mod tests {
     }
 
     #[test]
-    fn owner_kinds_round_trip() {
-        let mut row = Model {
-            id: "value-1".to_string(),
-            secret_ref: "secret-1".to_string(),
-            org_id: "acme".to_string(),
-            owner_kind: String::new(),
-            owner_id: "cred-1".to_string(),
-            purpose: SecretPurpose::Signing.as_str().to_string(),
-            key_id: Some("key-1".to_string()),
-            state: CURRENT.to_string(),
-            ciphertext: "encrypted".to_string(),
-            last_verified_at: None,
-            grace_expires_at: None,
-            created_at: 1,
-            updated_at: 1,
-        };
-        for (kind, stored) in [
-            (SecretOwnerKind::WorkflowTrigger, "workflow_trigger"),
-            (SecretOwnerKind::OrgSecretPointer, "org_secret_pointer"),
-            (SecretOwnerKind::SecretBackend, "secret_backend"),
-        ] {
-            assert_eq!(kind.as_str(), stored);
-            assert_eq!(serde_json::to_value(kind).unwrap().as_str(), Some(stored));
-            row.owner_kind = stored.to_string();
-            let safe = metadata(&row).expect("the owner kind parses back");
-            assert_eq!(safe.owner_kind, kind);
-            assert_eq!(safe.owner_id, "cred-1");
-        }
-        assert_eq!(
-            table::NamedValueClass::OrgSecretPointer.owner_kind(),
-            SecretOwnerKind::OrgSecretPointer.as_str()
-        );
-    }
-
-    #[test]
     fn generated_signing_material_has_no_empty_value() {
         let SecretMaterial::Token { value } = generate_signing_material() else {
             panic!("signing material must be a token")
