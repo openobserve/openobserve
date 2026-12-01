@@ -15801,7 +15801,6 @@
     "linkUrlPlaceholder": "https://…",
     "rowsFormatPlaceholder": "e.g. {'{'}level{'}'} {'{'}message{'}'}",
     "insertVariable": "Insert variable",
-    "moreVariables": "+{count} more",
     "viewAlertLinkLabel": "View in OpenObserve",
     "variableAlertUrlLabelDescription": "ป้ายของลิงก์หลัก เช่น \"View logs\"",
     "variableAlertDetailUrlDescription": "ลิงก์ไปยังหน้าของการแจ้งเตือนที่ส่งข้อความนี้ ว่างเมื่อลิงก์หลักเปิดหน้านั้นอยู่แล้ว",
@@ -15859,7 +15858,6 @@
     "previewSeveritySingle": "Single-level (no level)",
     "previewEmptyTitle": "Preview will appear here",
     "unknownVariables": "Unknown variables",
-    "emptyVariables": "ว่างสำหรับ {kind}: {names}",
     "channelSlack": "Slack",
     "channelTeamsAdaptiveCard": "Teams (Adaptive Card)",
     "channelTeamsMessageCard": "Teams (MessageCard)",
@@ -15879,16 +15877,34 @@
     "testSendSuccess": "Test message sent",
     "testSendRateLimited": "Too many test-sends — please wait a moment and try again",
     "testSendNoDestination": "Select a destination first",
-    "appliesTo": "ใช้กับ",
     "appliesToAll": "ทุกชนิด",
-    "appliesToAny": "ชนิดใดก็ได้",
-    "allKindsNotice": "เทมเพลตที่ใช้กับทุกชนิด: {count} รายการ ปลายทางที่ใช้เทมเพลตเหล่านี้จะใช้เทมเพลตดังกล่าวกับข้อความแจ้งความผิดปกติ ข้อความการตรวจสอบสังเคราะห์ (Synthetics) ข้อความเวรประจำการ (On-Call) ข้อความช่วงเวลาปิดปรับปรุง และข้อความเหตุการณ์ขัดข้องด้วย โปรดตรวจทาน",
-    "allKindsNoticeReview": "ตรวจทาน",
-    "appliesToInferred": "อนุมานจากตัวแปรในเนื้อความ",
-    "appliesToManual": "คุณเป็นผู้เลือก",
-    "appliesToReset": "รีเซ็ตกลับเป็นค่าที่อนุมาน",
-    "appliesToAllHint": "ยังไม่ได้เลือกชนิดใด เทมเพลตนี้จึงมีผลกับทุกชนิด",
     "previewKind": "ชนิด",
+    "previewAs": "แสดงตัวอย่างเป็น",
+    "previewKindNotUsed": "{kind} · ไม่ได้ใช้",
+    "previewKindNotUsedNote": "ข้อความ {kind} บนปลายทางเหล่านี้ไม่ใช้เทมเพลตนี้ แต่ใช้ prebuilt_default เว้นแต่จะตั้งค่าการแทนที่",
+    "searchVariables": "ค้นหาตัวแปร",
+    "commonVariables": "ทั่วไป:",
+    "variableSearchHint": "พิมพ์ {'{'} ในชื่อเรื่องหรือเนื้อหาเพื่อค้นหาตัวแปรทั้งหมด",
+    "emptyForKind": "ว่างสำหรับ {kind}",
+    "noVariablesMatch": "ไม่มีตัวแปรที่ตรงกัน",
+    "variableGroupCount": "{group} ({count})",
+    "variableTabAll": "ทั้งหมด",
+    "pickerTabHint": "ตัวอย่างสำหรับ {kind} แท็บนี้ไม่เปลี่ยน \"{previewAs}\"",
+    "previewAsHintAll": "เทมเพลตนี้ใช้กับทุกประเภท \"แสดงตัวอย่างเป็น\" เปลี่ยนเฉพาะข้อมูลตัวอย่าง",
+    "previewAsHintLimited": "\"แสดงตัวอย่างเป็น\" เปลี่ยนเฉพาะข้อมูลตัวอย่าง ดูหมายเหตุทางซ้ายสำหรับประเภทที่ใช้เทมเพลตนี้",
+    "emptyVariablesSummary": "ตัวแปร {count} ตัวในชื่อเรื่องหรือเนื้อหาว่างสำหรับ {kind}: {names} | ตัวแปร {count} ตัวในชื่อเรื่องหรือเนื้อหาว่างสำหรับ {kind}: {names}",
+    "emptyVariablesMore": "{names} และอีก {count} รายการ",
+    "showAll": "แสดงทั้งหมด",
+    "showLess": "แสดงน้อยลง",
+    "limitedNote": "จำกัดเฉพาะ {kinds} ที่ปลายทาง ข้อความ {skipped} ใช้ prebuilt_default เว้นแต่ตั้งค่าการแทนที่ไว้ ข้อความแจ้งเตือนยังใช้เทมเพลตนี้",
+    "limitedNoteAlertOnly": "จำกัดเฉพาะ {kinds} ข้อความแจ้งเตือนที่ปลายทางยังใช้เทมเพลตนี้",
+    "limitedChip": "จำกัด: {kinds}",
+    "useForAllKinds": "ใช้กับทุกประเภท",
+    "useForAllKindsTitle": "ใช้เทมเพลตนี้กับทุกประเภทหรือไม่",
+    "useForAllKindsMessage": "หลังบันทึก ปลายทางจะใช้เทมเพลตนี้กับทุกประเภท เว้นแต่ตั้งค่าการแทนที่ไว้",
+    "useForAllKindsWebhook": "ปลายทาง webhook ที่ไม่มีรูปแบบ payload อาจส่ง JSON แบบเดิมสำหรับข้อความความผิดปกติ synthetics เวร หรือการหยุดทำงาน ที่ตอนนี้ใช้เทมเพลตในตัว หลังการเปลี่ยนแปลงนี้ จะส่งเทมเพลตนี้สำหรับข้อความเหล่านั้น เว้นแต่ตั้งค่าการแทนที่ไว้",
+    "useForAllKindsPending": "เทมเพลตนี้จะใช้กับทุกประเภทหลังจากบันทึก",
+    "prebuiltChannelBadgeHint": "ในตัว ใช้สำหรับข้อความแจ้งเตือน ประเภทอื่นที่ปลายทางใช้ prebuilt_default เว้นแต่ตั้งค่าการแทนที่ไว้",
     "previewForbidden": "คุณไม่มีสิทธิ์ดูตัวอย่างเทมเพลต",
     "previewFailed": "ดูตัวอย่างไม่สำเร็จ: {message}",
     "severityFailed": "ล้มเหลว",
@@ -24855,6 +24871,7 @@
       "assistantComposerNewline": "ขึ้นบรรทัดใหม่",
       "assistantComposerRecall": "เรียกคืนพรอมป์ก่อนหน้า",
       "assistantComposerSend": "ส่งข้อความ",
+      "assistantComposerSendWindow": "ส่งในหน้าต่างลอย",
       "assistantGoToAnswer": "ไปยังคำตอบล่าสุด",
       "assistantHistory": "เปิดแชต",
       "assistantOpen": "เปิด {product}",
@@ -36358,10 +36375,26 @@
         "offline": "ออฟไลน์ · เก็บฉบับร่างไว้",
         "busyFor": "ไม่ว่าง · ส่งอีกครั้งใน {s} วินาที",
         "pasteInline": "วางในข้อความ",
-        "enterQueues": "กำลังตอบ · กด Enter เพื่อจัดคิวข้อความนี้"
+        "enterQueues": "กำลังตอบ · Enter เพื่อเข้าคิว · {mod} Enter ส่งทันที",
+        "steerOff": "ตัดสินใจด้านบนเพื่อดำเนินการต่อ · {mod} Enter ปิดอยู่ระหว่างรอการตัดสินใจ",
+        "enterQueuesAttached": "กำลังตอบ · เมื่อมีไฟล์แนบ {mod} Enter จะเข้าคิวด้วย"
       },
       "queuedSentence": "ข้อความถัดไปของคุณจะถูกส่งเมื่อคำตอบนี้เสร็จสิ้น",
-      "queuedAlreadySentence": "มีข้อความหนึ่งรายการอยู่ในคิวแล้ว"
+      "queuedAlreadySentence": "มีข้อความหนึ่งรายการอยู่ในคิวแล้ว",
+      "queue": {
+        "waiting": "อยู่ในคิว · ส่งเมื่อคำตอบนี้เสร็จ",
+        "held": "พักไว้ · คุณหยุดคำตอบแล้ว",
+        "send": "ส่ง {count}",
+        "editItem": "แก้ไขข้อความในคิว {n}",
+        "removeItem": "นำข้อความในคิว {n} ออก",
+        "removed": "นำออกจากคิวแล้ว",
+        "full": "คิวรับได้ 5 ข้อความ นำออกหนึ่งข้อความหรือรอคำตอบนี้",
+        "tooLong": "ข้อความที่นี่ยาวได้สูงสุด 2,000 อักขระ"
+      },
+      "steer": {
+        "queuedInstead": "เพิ่มในคิวแทน จะส่งเมื่อคำตอบนี้เสร็จ",
+        "limit": "มีข้อความสำหรับคำตอบนี้มากเกินไป ลองอีกครั้งในอีกสักครู่"
+      }
     },
     "consent": {
       "aMember": "สมาชิก",
@@ -36582,7 +36615,6 @@
       "addedAnnounce": "เพิ่มไปยังแชตแล้ว {count} รายการ | เพิ่มไปยังแชตแล้ว {count} รายการ",
       "addedBehindCard": "เพิ่มไปยังแชตแล้ว ตอบคำถามที่ค้างอยู่เพื่อส่ง.",
       "addedToDraft": "เพิ่มไปยังข้อความของคุณแล้ว กดส่งเมื่อพร้อม.",
-      "addedToast": "เพิ่มไปยังแชตแล้ว",
       "ask": "ถาม {product}",
       "assistant": "@:{'brand.askAutobot'}",
       "buildFailed": "ไม่สามารถเตรียมคำขอนี้ได้",
@@ -36796,7 +36828,8 @@
       },
       "run_limit_member": {
         "action": "แสดงแชทที่กำลังทำงาน",
-        "title": "มีแชท {n} รายการกำลังทำงานหรือรอคุณอยู่ ข้อความของคุณไม่ได้ถูกส่ง."
+        "title": "มีแชท {n} รายการกำลังทำงานหรือรอคุณอยู่ ข้อความของคุณไม่ได้ถูกส่ง.",
+        "titleWaiting": "การอนุมัติที่รอคุณ: {n} รายการ อนุมัติหรือปฏิเสธหนึ่งรายการเพื่อดำเนินการต่อ"
       },
       "run_limit_org": {
         "action": "ลองใหม่",
@@ -37297,7 +37330,6 @@
       "cantOpen": "ไม่สามารถเปิดสิ่งนี้ที่นี่",
       "fromAnswer": "ลิงก์ในคำตอบ",
       "groupName": "{title}, {details}",
-      "id": "ID {id}",
       "more": "การดำเนินการลิงก์เพิ่มเติม",
       "newTab": "เปิดในแท็บใหม่",
       "open": {
@@ -37311,15 +37343,20 @@
         "incidents": "เปิดเหตุการณ์ขัดข้อง",
         "pipeline": "เปิดไปป์ไลน์ “{name}”",
         "pipelines": "เปิดไปป์ไลน์",
-        "trace": "เปิดเทรซ {id}",
         "services": "เปิดบริการ",
         "service": "เปิดบริการ “{name}”",
         "ingestion": "เปิดแหล่งข้อมูล (Data Sources)",
         "home": "กลับไปยังหน้าแรก"
       },
       "openAction": "เปิด",
-      "opened": "เปิดแล้ว · {time}",
       "openIn": "เปิดใน {explorer}",
+      "openUnnamed": {
+        "alert": "เปิดการแจ้งเตือน",
+        "dashboard": "เปิดแดชบอร์ด",
+        "incident": "เปิดเหตุการณ์ขัดข้อง",
+        "service": "เปิดบริการ",
+        "trace": "เปิดเทรซ"
+      },
       "redacted": "มุมมองที่เชื่อมโยง (ซ่อนรายละเอียด)",
       "unsupported": "ปลายทางนี้ไม่รองรับในเวอร์ชันนี้"
     },
@@ -37860,7 +37897,11 @@
       "popOut": "หน้าต่างลอย"
     },
     "tray": {
-      "close": "ปิด {title}"
+      "close": "ปิด {title}",
+      "label": "แชทที่ย่อไว้",
+      "toggle": "{count} แชทที่ย่อไว้ | {count} แชทที่ย่อไว้",
+      "updated": "{time} ที่แล้ว",
+      "heading": "แชทที่ย่อไว้ ({count})"
     },
     "window": {
       "dropSidebar": "ปักหมุดเป็นแถบด้านข้าง",
@@ -37997,7 +38038,9 @@
         "openAs": "เปิดเป็น"
       },
       "autoresolveRun": "แชทนี้คือการทำงานของ AutoResolve ติดตามหรือตอบกลับได้ในหน้าการทำงาน",
-      "openAutoresolveRun": "เปิดการทำงาน"
+      "openAutoresolveRun": "เปิดการทำงาน",
+      "copyForAgent": "คัดลอกสำหรับเอเจนต์เขียนโค้ด",
+      "copyForAgentBusy": "รอให้คำตอบเสร็จก่อน"
     },
     "toolsets": {
       "add": "ชุดเครื่องมือใหม่",
@@ -38084,7 +38127,7 @@
     "transcript": {
       "answerName": "{agent} คำตอบสำหรับ {prompt}",
       "earlierCount": "{count} ข้อความก่อนหน้า | {count} ข้อความก่อนหน้า",
-      "followUps": "คำถามติดตาม",
+      "followUps": "คำถามติดตามที่แนะนำ",
       "name": "บทสนทนากับ {product}",
       "showEarlier": "แสดงข้อความก่อนหน้า",
       "turnLabel": "รอบที่ {n}: {prompt}"
@@ -38190,7 +38233,8 @@
         "ask": "ถาม",
         "inputName": "ถาม {product}",
         "recentThreads": "แชตล่าสุด",
-        "askEmpty": "พิมพ์คำถามหรือแนบรูปภาพเพื่อถาม"
+        "askEmpty": "พิมพ์คำถามหรือแนบรูปภาพเพื่อถาม",
+        "askInWindow": "ถามในหน้าต่างลอย"
       },
       "prefill": {
         "append": "ต่อท้าย",
@@ -38271,7 +38315,9 @@
         }
       },
       "viewAll": "ดูทั้งหมด",
-      "whatCanYouDo": "คุณทำอะไรได้บ้าง"
+      "whatCanYouDo": "คุณทำอะไรได้บ้าง",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "ฉันคือ {product} ฉันสามารถเขียน {sql}, {vrl} และ {promql} ให้คุณ พร้อมพาคุณสำรวจล็อก เทรซ เมทริกซ์ และเหตุการณ์ขัดข้องของคุณ"
     },
     "rca": {
       "tag": "การวิเคราะห์เหตุการณ์ขัดข้อง",
@@ -38378,6 +38424,48 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "ซีรีส์"
+    },
+    "steer": {
+      "sent": "ส่งแล้ว · เอเจนต์จะอ่านในขั้นตอนถัดไป",
+      "read": "เอเจนต์อ่านแล้ว",
+      "unread": "ยังไม่อ่าน · ย้ายไปที่คิวแล้ว",
+      "pending": "ยังไม่อ่าน · เอเจนต์จะเห็นพร้อมข้อความถัดไปของคุณ"
+    },
+    "codingAgent": {
+      "title": "คัดลอกสำหรับเอเจนต์เขียนโค้ด",
+      "mode": "สิ่งที่จะคัดลอก",
+      "summary": "พรอมต์สรุป",
+      "full": "บทสนทนาทั้งหมด",
+      "generating": "กำลังสร้างสรุป…",
+      "partial": "สรุป {used} รอบล่าสุดจากทั้งหมด {total} รอบ",
+      "partialCut": "สรุปบางส่วนของรอบล่าสุดแล้ว เนื่องจากยาวเกินกว่าจะรวมไว้ทั้งหมด",
+      "disclaimer": "ฟีเจอร์ทดลอง ตรวจสอบข้อความก่อนวาง ข้อมูลลับจะแสดงเป็น [redacted]",
+      "copy": "คัดลอกไปยังคลิปบอร์ด",
+      "copied": "คัดลอกแล้ว",
+      "copyManually": "คัดลอกไม่ได้ เลือกข้อความแล้วกด {keys}",
+      "unsaved": "สรุปได้เฉพาะแชตที่บันทึกไว้ เลือกบทสนทนาทั้งหมดแทน",
+      "summaryIdle": "AI จะเขียนพรอมต์สั้น ๆ จากแชทนี้ และจะทำงานก็ต่อเมื่อคุณสั่งเท่านั้น",
+      "generate": "สร้างบทสรุป",
+      "regenerate": "สร้างใหม่"
+    },
+    "walkthrough": {
+      "show": "แสดงขั้นตอนของเอเจนต์",
+      "hide": "ซ่อนขั้นตอนของเอเจนต์",
+      "title": "ขั้นตอนของเอเจนต์",
+      "close": "ปิดขั้นตอนของเอเจนต์",
+      "results": "ผลลัพธ์",
+      "items": "{count} รายการ | {count} รายการ",
+      "showAll": "แสดงทั้งหมด {count}",
+      "openStreams": "เปิดในสตรีม",
+      "openAlert": "เปิดการแจ้งเตือน",
+      "openDashboard": "เปิดแดชบอร์ด",
+      "openIncident": "เปิดเหตุการณ์",
+      "alert": "การแจ้งเตือน",
+      "dashboard": "แดชบอร์ด",
+      "incident": "เหตุการณ์",
+      "details": "รายละเอียด",
+      "repeated": "×{count}",
+      "repeatedName": "{count} ครั้งติดต่อกัน"
     }
   },
   "llmObservability": {

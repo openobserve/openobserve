@@ -40,8 +40,10 @@ import { registerApplier, type ActionEnv, type Applier } from "../registry";
 import type { ActionResult, AssistantAction, RouteTarget } from "../types";
 
 // Every route a link card may open; anything else is refused before the router sees it.
+// The walkthrough also opens the streams list, which answers never link to.
 const LINK_ROUTE_NAMES: ReadonlySet<string> = new Set([
   ...MARKDOWN_LINK_ROUTES,
+  "logstreams",
   EXPLORER_ROUTE_NAMES.logs,
   EXPLORER_ROUTE_NAMES.metrics,
   EXPLORER_ROUTE_NAMES.traces,

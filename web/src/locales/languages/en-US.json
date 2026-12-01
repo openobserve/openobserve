@@ -15801,7 +15801,6 @@
     "linkUrlPlaceholder": "https://…",
     "rowsFormatPlaceholder": "e.g. {'{'}level{'}'} {'{'}message{'}'}",
     "insertVariable": "Insert variable",
-    "moreVariables": "+{count} more",
     "viewAlertLinkLabel": "View in OpenObserve",
     "variableAlertUrlLabelDescription": "Label of the main link, for example \"View logs\"",
     "variableAlertDetailUrlDescription": "Link to the page of the alert that sent this message. Empty when the main link already opens that page.",
@@ -15859,7 +15858,6 @@
     "previewSeveritySingle": "Single-level (no level)",
     "previewEmptyTitle": "Preview will appear here",
     "unknownVariables": "Unknown variables",
-    "emptyVariables": "Empty for {kind}: {names}",
     "channelSlack": "Slack",
     "channelTeamsAdaptiveCard": "Teams (Adaptive Card)",
     "channelTeamsMessageCard": "Teams (MessageCard)",
@@ -15879,16 +15877,34 @@
     "testSendSuccess": "Test message sent",
     "testSendRateLimited": "Too many test-sends — please wait a moment and try again",
     "testSendNoDestination": "Select a destination first",
-    "appliesTo": "Applies to",
     "appliesToAll": "All kinds",
-    "appliesToAny": "Any kind",
-    "allKindsNotice": "Templates that apply to every kind: {count}. Their destinations also use them for anomaly, synthetics, on-call, downtime and incident messages. Review them.",
-    "allKindsNoticeReview": "Review",
-    "appliesToInferred": "Inferred from the variables in the body",
-    "appliesToManual": "Chosen by you",
-    "appliesToReset": "Reset to inferred",
-    "appliesToAllHint": "No kind is ticked, so this template applies to all kinds.",
     "previewKind": "Kind",
+    "previewAs": "Preview as",
+    "previewKindNotUsed": "{kind} · not used",
+    "previewKindNotUsedNote": "{kind} messages on these destinations do not use this template. They use prebuilt_default unless an override is set.",
+    "searchVariables": "Search variables",
+    "commonVariables": "Common:",
+    "variableSearchHint": "Type {'{'} in the title or body to search every variable.",
+    "emptyForKind": "empty for {kind}",
+    "noVariablesMatch": "No variable matches",
+    "variableGroupCount": "{group} ({count})",
+    "variableTabAll": "All",
+    "pickerTabHint": "Samples for {kind}. The tab does not change \"{previewAs}\".",
+    "previewAsHintAll": "This template is used for every kind. \"Preview as\" only changes the sample data.",
+    "previewAsHintLimited": "\"Preview as\" only changes the sample data. See the note on the left for the kinds that use this template.",
+    "emptyVariablesSummary": "{count} variable in the title or body is empty for {kind}: {names}. | {count} variables in the title or body are empty for {kind}: {names}.",
+    "emptyVariablesMore": "{names} and {count} more",
+    "showAll": "Show all",
+    "showLess": "Show less",
+    "limitedNote": "Limited to {kinds}. On its destinations, {skipped} messages use prebuilt_default, unless an override is set. Alert messages still use this template.",
+    "limitedNoteAlertOnly": "Limited to {kinds}. Alert messages on its destinations still use this template.",
+    "limitedChip": "Limited: {kinds}",
+    "useForAllKinds": "Use for all kinds",
+    "useForAllKindsTitle": "Use this template for all kinds?",
+    "useForAllKindsMessage": "After you save, its destinations use this template for every kind, unless an override is set.",
+    "useForAllKindsWebhook": "A webhook destination without a payload format can send legacy JSON for anomaly, synthetics, on-call or downtime messages that now use the built-in template. After this change, it sends this template for those messages, unless an override is set.",
+    "useForAllKindsPending": "This template will apply to every kind after you save.",
+    "prebuiltChannelBadgeHint": "Built-in. Used for alert messages. Other kinds on its destinations use prebuilt_default, unless an override is set.",
     "previewForbidden": "You do not have permission to preview templates",
     "previewFailed": "Preview failed: {message}",
     "severityFailed": "Failed",
@@ -24855,6 +24871,7 @@
       "assistantComposerNewline": "New line",
       "assistantComposerRecall": "Recall previous prompt",
       "assistantComposerSend": "Send message",
+      "assistantComposerSendWindow": "Send in a floating window",
       "assistantGoToAnswer": "Go to the latest answer",
       "assistantHistory": "Open chats",
       "assistantOpen": "Open {product}",
@@ -36358,10 +36375,26 @@
         "offline": "Offline · draft kept",
         "busyFor": "Busy · send again in {s} s",
         "pasteInline": "Paste into the message",
-        "enterQueues": "Answer running · Enter queues this"
+        "enterQueues": "Answer running · Enter queues · {mod} Enter sends now",
+        "steerOff": "Decide above to continue · {mod} Enter is off while a decision waits",
+        "enterQueuesAttached": "Answer running · With an attachment, {mod} Enter queues too"
       },
       "queuedSentence": "Your next message is sent when this answer finishes.",
-      "queuedAlreadySentence": "One message is already queued."
+      "queuedAlreadySentence": "One message is already queued.",
+      "queue": {
+        "waiting": "Queued · sent when this answer finishes",
+        "held": "Held · you stopped the answer",
+        "send": "Send {count}",
+        "editItem": "Edit queued message {n}",
+        "removeItem": "Remove queued message {n}",
+        "removed": "Removed from the queue",
+        "full": "The queue holds 5 messages. Remove one or wait for this answer.",
+        "tooLong": "A message here holds 2,000 characters at most."
+      },
+      "steer": {
+        "queuedInstead": "Queued instead. It goes when this answer finishes.",
+        "limit": "Too many messages for this answer. Try again in a moment."
+      }
     },
     "consent": {
       "aMember": "a member",
@@ -36582,7 +36615,6 @@
       "addedAnnounce": "Added to chat, {count} item | Added to chat, {count} items",
       "addedBehindCard": "Added to chat. Answer the pending question to send.",
       "addedToDraft": "Added to your message. Press Send when ready.",
-      "addedToast": "Added to chat",
       "ask": "Ask {product}",
       "assistant": "@:{'brand.askAutobot'}",
       "buildFailed": "Couldn't prepare this request",
@@ -36796,7 +36828,8 @@
       },
       "run_limit_member": {
         "action": "Show running chats",
-        "title": "{n} chats are running or waiting for you. Your message wasn't sent."
+        "title": "{n} chats are running or waiting for you. Your message wasn't sent.",
+        "titleWaiting": "Approvals waiting for you: {n}. Approve or deny one to continue."
       },
       "run_limit_org": {
         "action": "Retry",
@@ -37297,7 +37330,6 @@
       "cantOpen": "Can't open this here",
       "fromAnswer": "Link in the answer",
       "groupName": "{title}, {details}",
-      "id": "ID {id}",
       "more": "More link actions",
       "newTab": "Open in new tab",
       "open": {
@@ -37311,15 +37343,20 @@
         "incidents": "Open incidents",
         "pipeline": "Open pipeline “{name}”",
         "pipelines": "Open pipelines",
-        "trace": "Open trace {id}",
         "services": "Open services",
         "service": "Open service “{name}”",
         "ingestion": "Open data sources",
         "home": "Back to Home"
       },
       "openAction": "Open",
-      "opened": "Opened · {time}",
       "openIn": "Open in {explorer}",
+      "openUnnamed": {
+        "alert": "Open alert",
+        "dashboard": "Open dashboard",
+        "incident": "Open incident",
+        "service": "Open service",
+        "trace": "Open trace"
+      },
       "redacted": "A linked view (details hidden)",
       "unsupported": "This destination isn't supported in this version"
     },
@@ -37860,7 +37897,11 @@
       "popOut": "Floating window"
     },
     "tray": {
-      "close": "Close {title}"
+      "close": "Close {title}",
+      "label": "Minimized chats",
+      "toggle": "{count} minimized chat | {count} minimized chats",
+      "updated": "{time} ago",
+      "heading": "Minimized chats ({count})"
     },
     "window": {
       "dropSidebar": "Pin as sidebar",
@@ -37997,7 +38038,9 @@
         "more": "More actions",
         "newChat": "New chat",
         "openAs": "Open as"
-      }
+      },
+      "copyForAgent": "Copy for coding agent",
+      "copyForAgentBusy": "Wait for the answer to finish"
     },
     "toolsets": {
       "add": "New toolset",
@@ -38084,7 +38127,7 @@
     "transcript": {
       "answerName": "{agent}, answer to {prompt}",
       "earlierCount": "{count} earlier message | {count} earlier messages",
-      "followUps": "Follow-ups",
+      "followUps": "Suggested follow-ups",
       "name": "Conversation with {product}",
       "showEarlier": "Show earlier messages",
       "turnLabel": "Turn {n}: {prompt}"
@@ -38190,7 +38233,8 @@
         "ask": "Ask",
         "inputName": "Ask {product}",
         "recentThreads": "Recent chats",
-        "askEmpty": "Type a question or attach an image to ask"
+        "askEmpty": "Type a question or attach an image to ask",
+        "askInWindow": "Ask in a floating window"
       },
       "prefill": {
         "append": "Append",
@@ -38271,7 +38315,9 @@
         }
       },
       "viewAll": "View all",
-      "whatCanYouDo": "What can you do?"
+      "whatCanYouDo": "What can you do?",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "I'm {product}. I can write your {sql}, {vrl} and {promql}, and walk you through your logs, traces, metrics and incidents."
     },
     "rca": {
       "tag": "Incident analysis",
@@ -38378,6 +38424,48 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Series"
+    },
+    "steer": {
+      "sent": "Sent · the agent reads it at its next step",
+      "read": "Read by the agent",
+      "unread": "Not read · moved to the queue",
+      "pending": "Not read yet · the agent sees it with your next message"
+    },
+    "codingAgent": {
+      "title": "Copy for coding agent",
+      "mode": "What to copy",
+      "summary": "Summary prompt",
+      "full": "Full conversation",
+      "generating": "Generating summary…",
+      "partial": "Summarised the last {used} of {total} turns",
+      "partialCut": "Summarised part of the newest turn; it is too long to include whole",
+      "disclaimer": "Experimental. Check the text before you paste it. Secrets show as [redacted].",
+      "copy": "Copy to clipboard",
+      "copied": "Copied",
+      "copyManually": "Couldn't copy. Select the text and press {keys}.",
+      "unsaved": "Only saved chats can be summarised. Pick Full conversation instead.",
+      "summaryIdle": "The AI writes a short prompt from this chat. It runs only when you ask.",
+      "generate": "Generate summary",
+      "regenerate": "Regenerate"
+    },
+    "walkthrough": {
+      "show": "Show agent walkthrough",
+      "hide": "Hide agent walkthrough",
+      "title": "Agent walkthrough",
+      "close": "Close agent walkthrough",
+      "results": "Results",
+      "items": "{count} item | {count} items",
+      "showAll": "Show all {count}",
+      "openStreams": "Open in Streams",
+      "openAlert": "Open alert",
+      "openDashboard": "Open dashboard",
+      "openIncident": "Open incident",
+      "alert": "Alert",
+      "dashboard": "Dashboard",
+      "incident": "Incident",
+      "details": "Details",
+      "repeated": "×{count}",
+      "repeatedName": "{count} times in a row"
     }
   },
   "llmObservability": {

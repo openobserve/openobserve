@@ -879,20 +879,22 @@ pub async fn init() -> Result<(), anyhow::Error> {
         });
     }
 
-    // pipeline not used on compactors
-    if LOCAL_NODE.is_ingester() || LOCAL_NODE.is_querier() || LOCAL_NODE.is_scheduler() {
-        tokio::task::spawn(openobserve_core::pipeline::db::watch());
-    } else {
-        // On nodes that do not run the heavy pipeline watch (e.g. routers), still maintain
-        // PIPELINE_ID_TO_ORG so HTTP handlers can perform cross-org IDOR checks in O(1).
-        tokio::task::spawn(openobserve_core::pipeline::db::watch_id_to_org());
-    }
+    // Every node but a single-role router, which returned above and reads no pipeline refs.
+    // Ingesters, queriers and schedulers also compile pipelines from its events.
+    openobserve_core::pipeline::db::cache_refs_and_watch()
+        .await
+        .expect("pipeline refs cache failed");
 
     // Every node but a single-role router, which returned above: it proxies API calls and
     // runs no handler that checks dashboard ownership.
     db::dashboards::cache()
         .await
         .expect("dashboards cache failed");
+
+    // Every node type but a single-role router, which returned above: composites list from memory.
+    infra::table::alert_composites::cache::init()
+        .await
+        .expect("composite alerts cache failed");
 
     #[cfg(feature = "enterprise")]
     if LOCAL_NODE.is_ingester() || LOCAL_NODE.is_querier() {

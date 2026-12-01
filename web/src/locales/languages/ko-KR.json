@@ -15803,7 +15803,6 @@
     "linkUrlPlaceholder": "https://…",
     "rowsFormatPlaceholder": "예: {'{'}level{'}'} {'{'}message{'}'}",
     "insertVariable": "변수 삽입",
-    "moreVariables": "+{count}개 더",
     "viewAlertLinkLabel": "OpenObserve에서 보기",
     "variableAlertUrlLabelDescription": "기본 링크의 레이블(예: \"View logs\")",
     "variableAlertDetailUrlDescription": "이 메시지를 보낸 알림의 페이지 링크입니다. 기본 링크가 이미 그 페이지를 열면 비어 있습니다.",
@@ -15861,7 +15860,6 @@
     "previewSeveritySingle": "단일 레벨 (레벨 없음)",
     "previewEmptyTitle": "미리보기가 여기에 표시됩니다",
     "unknownVariables": "알 수 없는 변수",
-    "emptyVariables": "{kind}에 대해 비어 있음: {names}",
     "channelSlack": "Slack",
     "channelTeamsAdaptiveCard": "Teams (Adaptive Card)",
     "channelTeamsMessageCard": "Teams (MessageCard)",
@@ -15881,16 +15879,34 @@
     "testSendSuccess": "테스트 메시지 전송됨",
     "testSendRateLimited": "테스트 전송이 너무 많습니다 — 잠시 후 다시 시도하세요.",
     "testSendNoDestination": "먼저 대상을 선택하세요.",
-    "appliesTo": "적용 대상",
     "appliesToAll": "모든 종류",
-    "appliesToAny": "종류 무관",
-    "allKindsNotice": "모든 종류에 적용되는 템플릿: {count}개. 이 템플릿의 대상은 이상 탐지, Synthetics, 온콜, 다운타임 및 인시던트 메시지에도 이 템플릿을 사용합니다. 검토하세요.",
-    "allKindsNoticeReview": "검토",
-    "appliesToInferred": "본문의 변수에서 추론됨",
-    "appliesToManual": "직접 선택함",
-    "appliesToReset": "추론값으로 재설정",
-    "appliesToAllHint": "선택된 유형이 없으므로 이 템플릿은 모든 유형에 적용됩니다.",
     "previewKind": "종류",
+    "previewAs": "미리보기 종류",
+    "previewKindNotUsed": "{kind} · 사용 안 함",
+    "previewKindNotUsedNote": "이 대상의 {kind} 메시지는 이 템플릿을 사용하지 않습니다. 재정의가 설정되지 않으면 prebuilt_default를 사용합니다.",
+    "searchVariables": "변수 검색",
+    "commonVariables": "공통:",
+    "variableSearchHint": "제목이나 본문에 {'{'} 를 입력하면 모든 변수를 검색합니다.",
+    "emptyForKind": "{kind}에서 비어 있음",
+    "noVariablesMatch": "일치하는 변수가 없습니다",
+    "variableGroupCount": "{group} ({count})",
+    "variableTabAll": "전체",
+    "pickerTabHint": "{kind} 샘플입니다. 탭은 \"{previewAs}\"를 바꾸지 않습니다.",
+    "previewAsHintAll": "이 템플릿은 모든 종류에 사용됩니다. \"미리보기 종류\"는 샘플 데이터만 바꿉니다.",
+    "previewAsHintLimited": "\"미리보기 종류\"는 샘플 데이터만 바꿉니다. 이 템플릿을 사용하는 종류는 왼쪽 메모를 참고하세요.",
+    "emptyVariablesSummary": "제목 또는 본문의 변수 {count}개가 {kind}에서 비어 있습니다: {names}. | 제목 또는 본문의 변수 {count}개가 {kind}에서 비어 있습니다: {names}.",
+    "emptyVariablesMore": "{names} 외 {count}개",
+    "showAll": "모두 보기",
+    "showLess": "간단히 보기",
+    "limitedNote": "{kinds}(으)로 제한됩니다. 대상에서는 재정의가 없으면 {skipped} 메시지가 prebuilt_default를 사용합니다. 알림 메시지는 계속 이 템플릿을 사용합니다.",
+    "limitedNoteAlertOnly": "{kinds}(으)로 제한됩니다. 대상의 알림 메시지는 계속 이 템플릿을 사용합니다.",
+    "limitedChip": "제한: {kinds}",
+    "useForAllKinds": "모든 종류에 사용",
+    "useForAllKindsTitle": "이 템플릿을 모든 종류에 사용할까요?",
+    "useForAllKindsMessage": "저장 후에는 재정의가 없으면 대상이 모든 종류에 이 템플릿을 사용합니다.",
+    "useForAllKindsWebhook": "페이로드 형식이 없는 웹훅 대상은 현재 기본 제공 템플릿을 쓰는 이상, synthetics, 온콜, 다운타임 메시지에 기존 JSON을 보낼 수 있습니다. 이 변경 후에는 재정의가 없으면 해당 메시지에 이 템플릿을 보냅니다.",
+    "useForAllKindsPending": "저장하면 이 템플릿이 모든 종류에 적용됩니다.",
+    "prebuiltChannelBadgeHint": "기본 제공. 알림 메시지에 사용됩니다. 대상의 다른 종류는 재정의가 없으면 prebuilt_default를 사용합니다.",
     "previewForbidden": "템플릿을 미리 볼 권한이 없습니다",
     "previewFailed": "미리보기 실패: {message}",
     "severityFailed": "실패",
@@ -24857,6 +24873,7 @@
       "assistantComposerNewline": "새 줄",
       "assistantComposerRecall": "이전 프롬프트 불러오기",
       "assistantComposerSend": "메시지 보내기",
+      "assistantComposerSendWindow": "플로팅 창에서 보내기",
       "assistantGoToAnswer": "최신 답변으로 이동",
       "assistantHistory": "채팅 열기",
       "assistantOpen": "{product} 열기",
@@ -36360,10 +36377,26 @@
         "offline": "오프라인 · 초안 보관됨",
         "busyFor": "사용 중 · {s}초 후 다시 전송",
         "pasteInline": "메시지에 붙여넣기",
-        "enterQueues": "답변 진행 중 · Enter를 누르면 대기열에 추가됨"
+        "enterQueues": "응답 진행 중 · Enter로 대기열 추가 · {mod} Enter로 즉시 전송",
+        "steerOff": "계속하려면 위에서 결정하세요 · 결정을 기다리는 동안 {mod} Enter는 꺼져 있습니다",
+        "enterQueuesAttached": "답변 진행 중 · 첨부가 있으면 {mod} Enter도 대기열에 추가합니다"
       },
       "queuedSentence": "이 답변이 끝나면 다음 메시지가 전송됩니다.",
-      "queuedAlreadySentence": "이미 한 개의 메시지가 대기 중입니다."
+      "queuedAlreadySentence": "이미 한 개의 메시지가 대기 중입니다.",
+      "queue": {
+        "waiting": "대기 중 · 이 답변이 끝나면 전송",
+        "held": "보류됨 · 답변을 중지했습니다",
+        "send": "{count}개 보내기",
+        "editItem": "대기 중인 메시지 {n} 편집",
+        "removeItem": "대기 중인 메시지 {n} 제거",
+        "removed": "대기열에서 제거됨",
+        "full": "대기열에는 메시지를 5개까지 넣을 수 있습니다. 하나를 제거하거나 이 답변을 기다리세요.",
+        "tooLong": "여기서 메시지는 최대 2,000자입니다."
+      },
+      "steer": {
+        "queuedInstead": "대신 대기열에 추가했습니다. 이 답변이 끝나면 전송됩니다.",
+        "limit": "이 답변에 메시지가 너무 많습니다. 잠시 후 다시 시도하세요."
+      }
     },
     "consent": {
       "aMember": "구성원",
@@ -36584,7 +36617,6 @@
       "addedAnnounce": "채팅에 {count}개 항목 추가됨 | 채팅에 {count}개 항목 추가됨",
       "addedBehindCard": "채팅에 추가되었습니다. 보내려면 대기 중인 질문에 답하세요.",
       "addedToDraft": "메시지에 추가되었습니다. 준비되면 보내기를 누르세요.",
-      "addedToast": "채팅에 추가됨",
       "ask": "{product}에게 질문하기",
       "assistant": "@:{'brand.askAutobot'}",
       "buildFailed": "이 요청을 준비하지 못했습니다",
@@ -36798,7 +36830,8 @@
       },
       "run_limit_member": {
         "action": "실행 중인 채팅 보기",
-        "title": "{n}개의 채팅이 실행 중이거나 사용자를 기다리고 있습니다. 메시지가 전송되지 않았습니다."
+        "title": "{n}개의 채팅이 실행 중이거나 사용자를 기다리고 있습니다. 메시지가 전송되지 않았습니다.",
+        "titleWaiting": "대기 중인 승인: {n}개. 계속하려면 하나를 승인하거나 거부하세요."
       },
       "run_limit_org": {
         "action": "재시도",
@@ -37299,7 +37332,6 @@
       "cantOpen": "여기서는 열 수 없습니다",
       "fromAnswer": "답변의 링크",
       "groupName": "{title}, {details}",
-      "id": "ID {id}",
       "more": "링크 작업 더 보기",
       "newTab": "새 탭에서 열기",
       "open": {
@@ -37313,15 +37345,20 @@
         "incidents": "인시던트 열기",
         "pipeline": "파이프라인 “{name}” 열기",
         "pipelines": "파이프라인 열기",
-        "trace": "트레이스 {id} 열기",
         "services": "서비스 열기",
         "service": "서비스 “{name}” 열기",
         "ingestion": "데이터 소스 열기",
         "home": "홈으로 돌아가기"
       },
       "openAction": "열기",
-      "opened": "열림 · {time}",
       "openIn": "{explorer}에서 열기",
+      "openUnnamed": {
+        "alert": "알림 열기",
+        "dashboard": "대시보드 열기",
+        "incident": "인시던트 열기",
+        "service": "서비스 열기",
+        "trace": "트레이스 열기"
+      },
       "redacted": "연결된 보기 (세부 정보 숨김)",
       "unsupported": "이 버전에서는 이 대상이 지원되지 않습니다"
     },
@@ -37862,7 +37899,11 @@
       "popOut": "플로팅 창"
     },
     "tray": {
-      "close": "{title} 닫기"
+      "close": "{title} 닫기",
+      "label": "최소화된 채팅",
+      "toggle": "{count}개의 최소화된 채팅 | {count}개의 최소화된 채팅",
+      "updated": "{time} 전",
+      "heading": "최소화된 채팅 ({count})"
     },
     "window": {
       "dropSidebar": "사이드바로 고정",
@@ -37999,7 +38040,9 @@
         "more": "추가 작업",
         "newChat": "새 채팅",
         "openAs": "다음으로 열기"
-      }
+      },
+      "copyForAgent": "코딩 에이전트용으로 복사",
+      "copyForAgentBusy": "답변이 끝날 때까지 기다리세요"
     },
     "toolsets": {
       "add": "새 도구 세트",
@@ -38086,7 +38129,7 @@
     "transcript": {
       "answerName": "{agent}, {prompt}에 대한 답변",
       "earlierCount": "{count}개의 이전 메시지 | {count}개의 이전 메시지",
-      "followUps": "후속 질문",
+      "followUps": "추천 후속 질문",
       "name": "{product}와의 대화",
       "showEarlier": "이전 메시지 보기",
       "turnLabel": "턴 {n}: {prompt}"
@@ -38192,7 +38235,8 @@
         "ask": "질문하기",
         "inputName": "{product}에 질문하기",
         "recentThreads": "최근 채팅",
-        "askEmpty": "질문을 입력하거나 이미지를 첨부하여 질문하세요"
+        "askEmpty": "질문을 입력하거나 이미지를 첨부하여 질문하세요",
+        "askInWindow": "플로팅 창에서 질문하기"
       },
       "prefill": {
         "append": "추가",
@@ -38273,7 +38317,9 @@
         }
       },
       "viewAll": "모두 보기",
-      "whatCanYouDo": "무엇을 할 수 있나요?"
+      "whatCanYouDo": "무엇을 할 수 있나요?",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "저는 {product}입니다. {sql}, {vrl}, {promql}을 작성해 드리고, 로그·트레이스·메트릭·인시던트를 안내해 드립니다."
     },
     "rca": {
       "tag": "인시던트 분석",
@@ -38380,6 +38426,48 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "시리즈"
+    },
+    "steer": {
+      "sent": "전송됨 · 에이전트가 다음 단계에서 읽습니다",
+      "read": "에이전트가 읽음",
+      "unread": "읽지 않음 · 대기열로 이동됨",
+      "pending": "아직 읽지 않음 · 다음 메시지와 함께 에이전트가 봅니다"
+    },
+    "codingAgent": {
+      "title": "코딩 에이전트용으로 복사",
+      "mode": "복사할 내용",
+      "summary": "요약 프롬프트",
+      "full": "전체 대화",
+      "generating": "요약 생성 중…",
+      "partial": "전체 {total}개 중 최근 {used}개 턴을 요약했습니다",
+      "partialCut": "최신 턴의 일부를 요약했습니다. 전체를 포함하기에는 너무 깁니다",
+      "disclaimer": "실험적 기능입니다. 붙여넣기 전에 텍스트를 확인하세요. 비밀 값은 [redacted]로 표시됩니다.",
+      "copy": "클립보드에 복사",
+      "copied": "복사됨",
+      "copyManually": "복사할 수 없습니다. 텍스트를 선택하고 {keys}를 누르세요.",
+      "unsaved": "저장된 채팅만 요약할 수 있습니다. 대신 전체 대화를 선택하세요.",
+      "summaryIdle": "AI가 이 채팅에서 짧은 프롬프트를 작성합니다. 요청할 때만 실행됩니다.",
+      "generate": "요약 생성",
+      "regenerate": "다시 생성"
+    },
+    "walkthrough": {
+      "show": "에이전트 단계 보기",
+      "hide": "에이전트 단계 숨기기",
+      "title": "에이전트 단계",
+      "close": "에이전트 단계 닫기",
+      "results": "결과",
+      "items": "{count}개 항목 | {count}개 항목",
+      "showAll": "{count}개 모두 보기",
+      "openStreams": "스트림에서 열기",
+      "openAlert": "알림 열기",
+      "openDashboard": "대시보드 열기",
+      "openIncident": "인시던트 열기",
+      "alert": "알림",
+      "dashboard": "대시보드",
+      "incident": "인시던트",
+      "details": "세부 정보",
+      "repeated": "×{count}",
+      "repeatedName": "{count}회 연속"
     }
   },
   "llmObservability": {

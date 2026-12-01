@@ -476,6 +476,10 @@ export function errorTitle(
   if (copy.t && error.handoffFrom)
     params.fromAgent = agentName(agentIdOf(error.handoffFrom) ?? DEFAULT_AGENT, copy.t);
   if (error.limit !== undefined) params.n = error.limit;
+  if (error.code === "run_limit_member" && error.waitingApprovals) {
+    params.n = error.waitingApprovals;
+    return { key: "assistant.error.run_limit_member.titleWaiting", params };
+  }
   // A `retry_after` countdown is on the button, so the title gives no estimate of its own.
   if (error.code === "rate_limited" && error.retryAfterMs)
     return { key: "assistant.error.rate_limited.titleTimed", params };

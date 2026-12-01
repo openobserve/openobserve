@@ -16,6 +16,8 @@
 #[cfg(feature = "enterprise")]
 pub mod ai;
 pub mod ai_factory;
+#[cfg(not(feature = "enterprise"))]
+pub mod ai_oss;
 #[cfg(feature = "enterprise")]
 pub mod alert_calibration;
 #[cfg(feature = "enterprise")]

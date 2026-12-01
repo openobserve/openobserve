@@ -34,6 +34,10 @@ export interface SseHandlers {
   keepalive(): void;
   /** Counted as `ai_frame_unknown{type}` and ignored; one bad line never halts the stream. */
   unknown(type: string): void;
+  /** Takes every `data:` payload raw instead of `frame`, for a stream that is not a turn. */
+  data?(payload: string): void;
+  /** Every line, keepalives included, so a silence watchdog counts bytes rather than frames. */
+  line?(): void;
 }
 
 export interface SseParser {
@@ -86,6 +90,7 @@ export function createSseParser(handlers: SseHandlers): SseParser {
   const handle = (rawLine: string): boolean => {
     const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
     if (line.length > MAX_LINE_LENGTH) return false;
+    handlers.line?.();
     const trimmed = line.trimStart();
     if (!trimmed) {
       if (messageId && !messageData && lastEventId !== null) handlers.boundary?.(lastEventId);
@@ -96,7 +101,8 @@ export function createSseParser(handlers: SseHandlers): SseParser {
       messageId = true;
     } else if (trimmed.startsWith("data:")) {
       messageData = true;
-      dispatchPayload(trimmed.slice(5), lastEventId, handlers);
+      if (handlers.data) handlers.data(trimmed.slice(5).trim());
+      else dispatchPayload(trimmed.slice(5), lastEventId, handlers);
     }
     return true;
   };

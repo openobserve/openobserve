@@ -30,10 +30,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :data-state="state"
     >
       <div
-        class="relative mx-auto flex min-h-0 w-full max-w-5xl min-w-0 flex-1 flex-col justify-center-safe gap-4 max-md:justify-start md:pb-[8vh]"
+        class="relative isolate mx-auto flex min-h-0 w-full max-w-5xl min-w-0 flex-1 flex-col justify-center-safe gap-4 max-md:justify-start md:pb-[8vh]"
         data-test="assistant-home-main"
       >
-        <AgentHomeGreeting :class="entering && RISE.greeting" />
+        <AssistantHomeHero :class="[HOME_COLUMN_CLASS, entering && RISE.greeting]">
+          <AgentHomeGreeting />
+        </AssistantHomeHero>
         <AgentHomeAskNote
           v-if="offReason"
           :reason="offReason"
@@ -41,6 +43,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :class="HOME_COLUMN_CLASS"
         />
         <AssistantLauncher v-else ref="launcher" :class="HOME_COLUMN_CLASS" />
+        <AssistantCapabilityCards
+          v-if="state === 'ai' && !offReason"
+          :class="HOME_COLUMN_CLASS"
+          @select="(prompt, agent) => launcher?.fill(prompt, agent)"
+        />
         <StarterPackCatalogGate v-if="packsShown" :org="org">
           <StarterPackOffer
             :key="org"
@@ -55,11 +62,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :class="[HOME_COLUMN_CLASS, 'pt-2']"
           @ask="(prompt) => launcher?.send(prompt)"
           @open-chat="openChat"
-          @view-all="viewAllOpen = true"
         />
       </div>
     </div>
-    <AssistantChatSearch v-model:open="viewAllOpen" mode="rail" />
   </div>
 </template>
 
@@ -76,7 +81,8 @@ import {
 import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
 
-import AssistantChatSearch from "@/components/ai-assistant/history/AssistantChatSearch.vue";
+import AssistantCapabilityCards from "@/components/ai-assistant/welcome/AssistantCapabilityCards.vue";
+import AssistantHomeHero from "@/components/ai-assistant/welcome/AssistantHomeHero.vue";
 import AssistantLauncher from "@/components/ai-assistant/welcome/AssistantLauncher.vue";
 import AssistantNewChatBelow from "@/components/ai-assistant/welcome/AssistantNewChatBelow.vue";
 import { STARTER_PACKS_ENABLED } from "@/constants/starterPacks";
@@ -103,7 +109,7 @@ const HOME_COLUMN_CLASS = "mx-auto w-full max-w-174";
 const { t } = useI18nTyped();
 const store = useStore();
 const { lgUp } = useBreakpoint();
-const { state, offReason } = useAgentHomeState();
+const { state, offReason, historyOnly } = useAgentHomeState();
 
 const org = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
 
@@ -116,8 +122,10 @@ const StarterPackOffer = defineAsyncComponent(
 );
 const packsShown = computed(() => STARTER_PACKS_ENABLED && !!org.value && !offReason.value);
 
-// Past chats stay readable with the credits used up; no agent, Open Source or a loading gate draws no rail.
-const railShown = computed(() => lgUp.value && (state.value === "ai" || state.value === "budget"));
+// Past chats stay readable without credits or chat access; no agent, Open Source or a loading gate draws no rail.
+const railShown = computed(
+  () => lgUp.value && (state.value === "ai" || state.value === "budget" || historyOnly.value),
+);
 onMounted(() => focusAsk());
 // A kept-alive return to Home is an arrival too; the first activation follows the mount, which already asked.
 let activatedOnce = false;
@@ -144,6 +152,4 @@ function openChat(sid: Sid): void {
     .push({ name: "assistant", params: { chatId: sid }, query: homeQueryFrom(route) })
     .catch(() => undefined);
 }
-
-const viewAllOpen = ref(false);
 </script>

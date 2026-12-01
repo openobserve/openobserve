@@ -150,7 +150,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <template #header-right>
       <OButton
         v-if="!aiAccess.allowed"
-        variant="ghost"
+        variant="ai-subtle"
         size="icon-toolbar"
         @click="openUpgradeDialog"
         data-test="menu-link-ai-item"
