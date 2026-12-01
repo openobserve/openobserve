@@ -37766,7 +37766,8 @@
     "tray": {
       "close": "Close {title}",
       "label": "Minimized chats",
-      "more": "{count} more"
+      "more": "{count} more",
+      "toggle": "{count} minimized chat | {count} minimized chats"
     },
     "window": {
       "dropSidebar": "Pin as sidebar",

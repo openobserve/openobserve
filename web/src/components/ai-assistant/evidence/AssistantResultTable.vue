@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div ref="root" class="relative min-w-0" :data-test="dataTest">
+  <div ref="root" class="relative w-full min-w-0" :data-test="dataTest">
     <OTable
       :data="tableRows"
       :columns="tableColumns"
@@ -30,11 +30,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       dense
       :row-height="fit ? FIT_ROW_HEIGHT : undefined"
       :max-height="fit ? undefined : '20rem'"
+      :fill-height="!fit"
     />
     <div
       v-if="cutEnd"
       aria-hidden="true"
-      class="from-border-strong pointer-events-none absolute inset-y-0 end-0 z-30 w-3 bg-linear-to-l to-transparent rtl:bg-linear-to-r"
+      :class="[
+        'pointer-events-none absolute inset-y-0 end-0 z-30 bg-linear-to-l to-transparent rtl:bg-linear-to-r',
+        fit ? 'from-surface-panel w-6' : 'from-border-strong w-3',
+      ]"
       data-test="assistant-result-table-fade"
     />
   </div>

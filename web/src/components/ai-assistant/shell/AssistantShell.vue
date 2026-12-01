@@ -428,9 +428,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :class="[
             'flex shrink-0 flex-col max-md:min-h-0 max-md:shrink max-md:overflow-y-auto',
             centered && 'md:mb-auto md:pb-[8vh]',
-            composerOverlay &&
-              'bg-surface-base md:absolute md:inset-x-4 md:bottom-0 md:z-10 md:mx-auto',
-            readingWidth,
+            composerOverlay
+              ? 'bg-surface-base md:absolute md:start-0 md:end-[var(--o-scrollbar-w,0rem)] md:bottom-0 md:z-10 md:mx-auto md:max-w-188 md:px-1'
+              : readingWidth,
           ]"
           :data-overlay="composerOverlay ? '' : undefined"
           data-test="assistant-shell-lower"
@@ -2124,10 +2124,17 @@ watch(
     if (!el || typeof ResizeObserver === "undefined") return;
     const style = document.documentElement.style;
     const lift = (): void => {
-      // The log pads its end by the composer it scrolls under, so its last line clears it.
+      // The log pads its end by the composer it scrolls under, and the composer stops short of its scrollbar.
       const overlaid = getComputedStyle(el).position === "absolute" && el.clientHeight > 0;
-      if (overlaid) root.value?.style.setProperty("--o-composer-h", `${el.clientHeight / 16}rem`);
-      else root.value?.style.removeProperty("--o-composer-h");
+      const log = root.value?.querySelector<HTMLElement>("[data-transcript-scroll]");
+      const bar = log ? log.offsetWidth - log.clientWidth : 0;
+      if (overlaid) {
+        root.value?.style.setProperty("--o-composer-h", `${el.clientHeight / 16}rem`);
+        root.value?.style.setProperty("--o-scrollbar-w", `${bar / 16}rem`);
+      } else {
+        root.value?.style.removeProperty("--o-composer-h");
+        root.value?.style.removeProperty("--o-scrollbar-w");
+      }
       if (!el.clientHeight) {
         style.removeProperty("--o-tray-lift");
         return;
@@ -2144,6 +2151,7 @@ watch(
       window.removeEventListener("resize", lift);
       style.removeProperty("--o-tray-lift");
       root.value?.style.removeProperty("--o-composer-h");
+      root.value?.style.removeProperty("--o-scrollbar-w");
     });
   },
   { flush: "post" },

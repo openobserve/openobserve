@@ -29,7 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-dd-privacy="mask"
       :data-readonly="readonly ? '' : undefined"
       :class="[
-        'data-[tabbed]:focus-visible:ring-border-default flex min-h-0 flex-1 flex-col overflow-y-auto contain-layout contain-paint contain-size outline-none data-[tabbed]:focus-visible:ring-1 data-[tabbed]:focus-visible:ring-inset',
+        'data-[tabbed]:focus-visible:ring-border-default flex min-h-0 flex-1 [scrollbar-gutter:stable] flex-col overflow-y-auto contain-layout contain-paint contain-size outline-none data-[tabbed]:focus-visible:ring-1 data-[tabbed]:focus-visible:ring-inset',
         'px-4',
         density === 'roomy'
           ? 'pt-4 pb-[calc(var(--o-composer-h,0rem)+1rem)]'
