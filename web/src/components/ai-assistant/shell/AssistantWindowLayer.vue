@@ -26,7 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :key="win.sid"
       :win="win"
       :area="area"
-      :band-rem="trayOrder.length ? STRIP_REM : 0"
+      :band-rem="0"
       :focused="focusedSid === win.sid"
       :obscured="obscured[win.sid] ?? null"
       :tear-off="tearOffRequest?.sid === win.sid ? tearOffRequest : null"
@@ -44,7 +44,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :chat-open="chatOpen"
       @restore="restore"
     />
-    <AssistantMinimisedRail :order="trayOrder" @restore="restore" @close="close" />
     <div
       v-if="lgUp && dropTarget === 'sidebar'"
       class="border-border-strong text-text-secondary fixed end-[calc(var(--o-tray-end,0)*1rem)] top-[calc(var(--o-drop-top,0)*1rem)] bottom-2 z-5000 flex w-48 items-center justify-center border-2 border-dashed text-sm"
@@ -68,13 +67,10 @@ import { ASSISTANT_SURFACES_SELECTOR } from "@/composables/assistant/pure";
 
 const MAIN_SELECTOR = "main[data-test='main-content']";
 
-// The minimised chats' strip under the page card, which windows keep their bottom edge above.
-const STRIP_REM = 1.75;
-
 const UNMOUNTED_GATES: ReadonlySet<string> = new Set(["loading", "not_entitled", "not_configured"]);
 
 // Only the assistant's own surfaces stay out of the focus-not-obscured check.
-const OWN_SURFACES = `${ASSISTANT_SURFACES_SELECTOR}, [data-test='threads-bar'], [data-test='assistant-minimised-rail']`;
+const OWN_SURFACES = `${ASSISTANT_SURFACES_SELECTOR}, [data-test='threads-bar']`;
 </script>
 
 <script setup lang="ts">
@@ -101,11 +97,10 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 
-import AssistantMinimisedRail from "./AssistantMinimisedRail.vue";
 import AssistantStatusRegion from "./AssistantStatusRegion.vue";
 import ThreadsBar from "./ThreadsBar.vue";
 import AssistantWindow from "./AssistantWindow.vue";
-import { tearOffRequest, type WindowKeyboardMode } from "./shellHelpers";
+import { minimisedTray, tearOffRequest, type WindowKeyboardMode } from "./shellHelpers";
 
 const { t } = useI18nTyped();
 const store = useAssistantStore();
@@ -175,19 +170,17 @@ function titleOf(title: I18nText | null | undefined): ReturnType<typeof raw> {
   return raw(String(title ?? t("assistant.thread.newChatTitle")));
 }
 
-// Focus goes to the previous container's composer, else the page element it came from, else the minimised chip.
+// Focus goes to the previous container's composer, else the page element it came from, else the minimised chats' menu.
 function leaveWindow(minimised: Sid | null = null): void {
   if (store.focusNextContainer()) return;
   if (pageFocus?.isConnected) return pageFocus.focus();
-  if (minimised) return void nextTick(() => focusChip(minimised));
+  if (minimised) return void nextTick(focusTray);
   document.querySelector<HTMLElement>(MAIN_SELECTOR)?.focus();
 }
 
-function focusChip(sid: Sid): void {
-  const chip = document.querySelector<HTMLElement>(
-    `[data-test="assistant-tray-chip"][data-sid="${CSS.escape(sid)}"] [data-test="assistant-tray-chip-restore"]`,
-  );
-  (chip ?? document.querySelector<HTMLElement>(MAIN_SELECTOR))?.focus();
+function focusTray(): void {
+  const menu = document.querySelector<HTMLElement>('[data-test="assistant-header-minimised"]');
+  (menu ?? document.querySelector<HTMLElement>(MAIN_SELECTOR))?.focus();
 }
 
 function minimise(sid: Sid, reason: MinimiseReason): void {
@@ -327,6 +320,7 @@ watch(openWindows, (windows) => {
 });
 
 onMounted(() => {
+  minimisedTray.value = { order: () => trayOrder.value, restore, close };
   measure();
   window.addEventListener("resize", measure, { passive: true });
   document.addEventListener("focusin", onFocusIn);
@@ -341,6 +335,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  minimisedTray.value = null;
   unregisterRung();
   window.removeEventListener("resize", measure);
   document.removeEventListener("focusin", onFocusIn);

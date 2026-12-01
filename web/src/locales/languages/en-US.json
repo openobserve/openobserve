@@ -37767,7 +37767,9 @@
       "close": "Close {title}",
       "label": "Minimized chats",
       "more": "{count} more",
-      "toggle": "{count} minimized chat | {count} minimized chats"
+      "toggle": "{count} minimized chat | {count} minimized chats",
+      "updated": "{time} ago",
+      "closeHint": "Press Delete to close a chat"
     },
     "window": {
       "dropSidebar": "Pin as sidebar",
