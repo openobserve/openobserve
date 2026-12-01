@@ -17,9 +17,10 @@ use config::meta::alerts::incident_chat::ChatProvider;
 #[cfg(feature = "enterprise")]
 use config::meta::{
     alerts::incident_chat::{
-        ChatArchiveInput, ChatArchiveReason, ChatError, ChatRoomAction, ChatRoomInput,
-        ChatRoomOutcome, ChatRoomState, ChatSettings, channel_name, wants_room,
+        ChatArchiveInput, ChatArchiveReason, ChatError, ChatErrorKind, ChatRoomAction,
+        ChatRoomInput, ChatRoomOutcome, ChatRoomState, ChatSettings, channel_name, wants_room,
     },
+    alerts::incident_teams::{TeamsCardAction, TeamsCardInput, TeamsCardOutcome},
     system_settings::CHAT_SETTING_KEYS,
 };
 use infra::table::entity::incident_activity::Model;
@@ -53,7 +54,11 @@ pub(super) async fn deliver(
     let Some(last) = rows.last() else {
         return Ok(());
     };
-    sync(db, org, provider, last).await.map_err(|error| {
+    let result = match provider {
+        ChatProvider::Slack => sync_slack(db, org, last).await,
+        ChatProvider::Teams => sync_teams(db, org, last).await,
+    };
+    result.map_err(|error| {
         let retry_after_us = error
             .downcast_ref::<ChatError>()
             .and_then(|error| error.retry_after_us);
@@ -97,12 +102,8 @@ pub(in crate::alerts::incidents) async fn sweep_archive(org: &str) -> anyhow::Re
 }
 
 #[cfg(feature = "enterprise")]
-async fn sync(
-    db: &DatabaseConnection,
-    org: &str,
-    provider: ChatProvider,
-    last: &Model,
-) -> anyhow::Result<()> {
+async fn sync_slack(db: &DatabaseConnection, org: &str, last: &Model) -> anyhow::Result<()> {
+    let provider = ChatProvider::Slack;
     let txn = db.begin().await?;
     // Hold the case marker stable through the provider effect and its room write.
     let Some(incident) = alert_incidents::get_locked(&txn, org, &last.incident_id).await? else {
@@ -112,9 +113,8 @@ async fn sync(
     let outcome = if incident.security_case {
         match room {
             Some(room) if room.state != ChatRoomState::Restricted.as_str() => {
-                sync_room(
+                o2_enterprise::enterprise::slack::incidents::sync_room(
                     &txn,
-                    provider,
                     ChatRoomInput {
                         org,
                         incident_id: &incident.id,
@@ -129,7 +129,7 @@ async fn sync(
             _ => ChatRoomOutcome::Unchanged,
         }
     } else {
-        render(&txn, &incident, provider, room, last.n).await?
+        render_slack(&txn, &incident, room, last.n).await?
     };
     if matches!(
         outcome,
@@ -142,10 +142,9 @@ async fn sync(
 }
 
 #[cfg(feature = "enterprise")]
-async fn render(
+async fn render_slack(
     txn: &DatabaseTransaction,
     incident: &Incident,
-    provider: ChatProvider,
     room: Option<Room>,
     last_rendered_n: i64,
 ) -> anyhow::Result<ChatRoomOutcome> {
@@ -183,9 +182,8 @@ async fn render(
         .number
         .map_or_else(|| incident.id.clone(), |n| n.to_string());
     let channel_name = channel_name(&settings.name_pattern, &number, &facts.title);
-    Ok(sync_room(
+    Ok(o2_enterprise::enterprise::slack::incidents::sync_room(
         txn,
-        provider,
         ChatRoomInput {
             org,
             incident_id: &incident.id,
@@ -301,15 +299,138 @@ async fn read_settings(conn: &impl ConnectionTrait, org: &str) -> anyhow::Result
 }
 
 #[cfg(feature = "enterprise")]
-async fn sync_room(
-    txn: &DatabaseTransaction,
-    provider: ChatProvider,
-    input: ChatRoomInput<'_>,
-) -> Result<ChatRoomOutcome, ChatError> {
-    match provider {
-        ChatProvider::Slack => {
-            o2_enterprise::enterprise::slack::incidents::sync_room(txn, input).await
-        }
-        ChatProvider::Teams => Ok(ChatRoomOutcome::Unchanged),
+async fn sync_teams(db: &DatabaseConnection, org: &str, last: &Model) -> anyhow::Result<()> {
+    use o2_enterprise::enterprise::teams::incidents::sync_card;
+
+    let room =
+        incident_chat_rooms::get_by_incident(db, org, &last.incident_id, ChatProvider::Teams)
+            .await?;
+    if room
+        .as_ref()
+        .is_some_and(|room| room.last_rendered_n >= last.n)
+    {
+        return Ok(());
     }
+
+    let Some(incident) = alert_incidents::get_with(db, org, &last.incident_id).await? else {
+        return Ok(());
+    };
+    let card_facts;
+    let link;
+    let action = if incident.security_case {
+        if room.as_ref().is_none_or(|room| {
+            room.facts_message_id.is_empty() || room.state == ChatRoomState::Restricted.as_str()
+        }) {
+            return Ok(());
+        }
+        link = facts::incident_link(&incident);
+        TeamsCardAction::Restrict { link: &link }
+    } else {
+        if !teams_renderable(&incident, room.as_ref()) {
+            return Ok(());
+        }
+        card_facts = facts::build(db, &incident).await?;
+        // Facts span multiple reads, so recheck classification before sending them.
+        if alert_incidents::get_with(db, org, &incident.id)
+            .await?
+            .is_none_or(|current| {
+                current.security_case
+                    || !teams_renderable(&current, room.as_ref())
+                    || (room.is_none() && current.owner_team_id != incident.owner_team_id)
+            })
+        {
+            return Ok(());
+        }
+        TeamsCardAction::Render {
+            facts: &card_facts,
+            owner_team_id: incident.owner_team_id.as_deref(),
+        }
+    };
+    let outcome = sync_card(
+        TeamsCardInput {
+            org,
+            incident_id: &incident.id,
+            last_rendered_n: last.n,
+            action,
+        },
+        room.as_ref(),
+    )
+    .await?;
+    save_teams_card(db, &incident, room.as_ref(), last.n, outcome).await
+}
+
+#[cfg(feature = "enterprise")]
+fn teams_renderable(incident: &Incident, room: Option<&Room>) -> bool {
+    if incident.archived_at.is_some() || incident.merged_into_id.is_some() {
+        return false;
+    }
+    room.map_or(incident.owner_team_id.is_some(), |room| {
+        room.state == ChatRoomState::Active.as_str()
+    })
+}
+
+#[cfg(feature = "enterprise")]
+async fn save_teams_card(
+    db: &DatabaseConnection,
+    incident: &Incident,
+    room: Option<&Room>,
+    n: i64,
+    outcome: TeamsCardOutcome,
+) -> anyhow::Result<()> {
+    let restricted = incident.security_case;
+    let (target, activity_id, mut state, failure) = match outcome {
+        TeamsCardOutcome::Unchanged => return Ok(()),
+        TeamsCardOutcome::Detached { reason, .. } if restricted => {
+            return Err(ChatError {
+                message: reason,
+                retry_after_us: None,
+                kind: ChatErrorKind::Retryable,
+            }
+            .into());
+        }
+        TeamsCardOutcome::Created {
+            target,
+            activity_id,
+        } => (Some(target), activity_id, ChatRoomState::Active, None),
+        TeamsCardOutcome::Updated => (None, String::new(), ChatRoomState::Active, None),
+        TeamsCardOutcome::Detached { target, reason } => (
+            Some(target),
+            String::new(),
+            ChatRoomState::Detached,
+            Some(reason),
+        ),
+    };
+    if restricted {
+        state = ChatRoomState::Restricted;
+    }
+    if let Some(room) = room {
+        let txn = db.begin().await?;
+        if incident_chat_rooms::cas_rendered(&txn, &room.id, n).await?
+            && state.as_str() != room.state
+        {
+            incident_chat_rooms::set_state(&txn, &room.id, state, failure.as_deref(), None).await?;
+        }
+        txn.commit().await?;
+    } else if let Some(target) = target {
+        incident_chat_rooms::insert(
+            db,
+            Room {
+                id: config::ider::uuid(),
+                org_id: incident.org_id.clone(),
+                incident_id: incident.id.clone(),
+                provider: ChatProvider::Teams.as_str().to_owned(),
+                installation_id: target.installation_id,
+                channel_id: target.conversation_id,
+                channel_name: target.conversation_name,
+                facts_message_id: activity_id,
+                state: state.as_str().to_owned(),
+                last_rendered_n: n,
+                failure,
+                created_at: clock_micros(db).await?,
+                archived_at: None,
+            },
+        )
+        .await?;
+    }
+    Ok(())
 }

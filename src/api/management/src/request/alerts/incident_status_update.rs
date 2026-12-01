@@ -29,7 +29,10 @@ use config::meta::alerts::incidents::{
 use openobserve_api_common::auth::delegation::DelegatedCaller;
 use openobserve_api_common::extractors::Headers;
 #[cfg(feature = "enterprise")]
-use openobserve_core::alerts::incidents::status_update::{self, Error};
+use openobserve_core::alerts::{
+    ack::Caller,
+    incidents::status_update::{self, Error},
+};
 use openobserve_core::auth::UserEmail;
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -94,8 +97,9 @@ pub async fn draft(
     }
     #[cfg(feature = "enterprise")]
     {
-        let human = is_human(&org, &user.user_id, &request);
-        let case = match authorize(&org, &incident, &user.user_id, "GET", human).await {
+        let delegated = request.extensions().get::<DelegatedCaller>();
+        let caller = ack::caller_of(&org, &user.user_id, delegated, request.headers());
+        let case = match authorize(&org, &incident, &caller, "GET", delegated).await {
             Ok(case) => case,
             Err(response) => return response,
         };
@@ -162,8 +166,9 @@ pub async fn send(
     }
     #[cfg(feature = "enterprise")]
     {
-        let human = is_human(&org, &user.user_id, &request);
-        let case = match authorize(&org, &incident, &user.user_id, "PUT", human).await {
+        let delegated = request.extensions().get::<DelegatedCaller>();
+        let caller = ack::caller_of(&org, &user.user_id, delegated, request.headers());
+        let case = match authorize(&org, &incident, &caller, "PUT", delegated).await {
             Ok(case) => case,
             Err(response) => return response,
         };
@@ -189,29 +194,28 @@ pub fn off_response() -> Response {
 }
 
 #[cfg(feature = "enterprise")]
-fn is_human(org: &str, principal: &str, request: &Request) -> bool {
-    request.extensions().get::<DelegatedCaller>().is_none()
-        && !ack::is_ai_principal(org, principal, None, request.headers())
-}
-
-#[cfg(feature = "enterprise")]
 async fn authorize(
     org: &str,
     incident: &str,
-    principal: &str,
+    caller: &Caller,
     case_method: &str,
-    human: bool,
+    delegated: Option<&DelegatedCaller>,
 ) -> Result<bool, Response> {
     if !incidents_v2_enabled() {
         return Err(off_response());
     }
-    if !human {
+    if caller.ai {
         return Err(MetaHttpResponse::forbidden(
             "Only a person can draft or send incident status updates",
         ));
     }
     let row = security::read_incident_v2_row(org, incident).await?;
-    security::guard_case_or_incidents(org, principal, incident, case_method, "POST").await?;
+    if row.security_case && delegated.is_some_and(DelegatedCaller::is_chat_action) {
+        return Err(MetaHttpResponse::forbidden(security::case_refusal(
+            case_method,
+        )));
+    }
+    security::guard_case_or_incidents(org, &caller.email, incident, case_method, "POST").await?;
     Ok(row.security_case)
 }
 

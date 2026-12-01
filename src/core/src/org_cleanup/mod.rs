@@ -1334,7 +1334,7 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
         re_pattern_stream_map, rum_pa, score_configs, scorers, search_queue, slack_alert_messages,
         slo, slo_backfill_jobs, slo_budget, slos, status_pages, synthetics_agents,
         synthetics_checks, synthetics_environments, synthetics_locations, synthetics_probe_tokens,
-        synthetics_variables, timed_annotations, workflows,
+        synthetics_variables, teams_installations, timed_annotations, workflows,
     };
 
     // FK-constrained children must be deleted before their parents.
@@ -1349,6 +1349,7 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     incident_workflows::delete_by_org(conn, org_id).await?;
     incident_workflow_actions::delete_by_org(conn, org_id).await?;
     incident_workflow_runs::delete_by_org(conn, org_id).await?;
+    teams_installations::delete_by_org(conn, org_id).await?;
     incident_activity::delete_by_org(conn, org_id).await?;
     incident_field_values::delete_by_org(conn, org_id).await?;
     incident_field_defs::delete_by_org(conn, org_id).await?;
@@ -2528,7 +2529,7 @@ mod tests {
     ];
 
     /// Every infra and db-layer source the org-deletion program touches, by path under `src/`.
-    const TEARDOWN_SOURCES: [(&str, &str); 99] = [
+    const TEARDOWN_SOURCES: [(&str, &str); 106] = [
         (
             "db/src/alerts/alert.rs",
             include_str!("../../../db/src/alerts/alert.rs"),
@@ -2912,6 +2913,10 @@ mod tests {
         (
             "infra/src/table/system_settings.rs",
             include_str!("../../../infra/src/table/system_settings.rs"),
+        ),
+        (
+            "infra/src/table/teams_installations.rs",
+            include_str!("../../../infra/src/table/teams_installations.rs"),
         ),
         (
             "infra/src/table/templates.rs",

@@ -51,6 +51,33 @@ pub async fn get_by_incident(
         .await
 }
 
+pub async fn get_by_channel(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    provider: ChatProvider,
+    installation: &str,
+    channel: &str,
+) -> Result<Option<Model>, DbErr> {
+    rooms_in_channel(org, provider, installation, channel)
+        .one(conn)
+        .await
+}
+
+pub async fn get_by_message(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    provider: ChatProvider,
+    installation: &str,
+    channel: &str,
+    message: &str,
+) -> Result<Option<Model>, DbErr> {
+    rooms_in_channel(org, provider, installation, channel)
+        .filter(Column::FactsMessageId.eq(message))
+        .filter(Column::FactsMessageId.ne(""))
+        .one(conn)
+        .await
+}
+
 pub async fn list_by_incident(
     conn: &impl ConnectionTrait,
     org: &str,
@@ -146,6 +173,7 @@ pub async fn due_archive(
     limit: u64,
 ) -> Result<Vec<Model>, DbErr> {
     Entity::find()
+        .filter(Column::Provider.eq(ChatProvider::Slack.as_str()))
         .join(JoinType::InnerJoin, Relation::Incident.def())
         .filter(Column::OrgId.eq(org))
         .filter(IncidentColumn::OrgId.eq(org))
@@ -226,4 +254,18 @@ fn for_incident(org: &str, incident: &str) -> Select<Entity> {
     Entity::find()
         .filter(Column::OrgId.eq(org))
         .filter(Column::IncidentId.eq(incident))
+}
+
+fn rooms_in_channel(
+    org: &str,
+    provider: ChatProvider,
+    installation: &str,
+    channel: &str,
+) -> Select<Entity> {
+    Entity::find()
+        .filter(Column::OrgId.eq(org))
+        .filter(Column::Provider.eq(provider.as_str()))
+        .filter(Column::InstallationId.eq(installation))
+        .filter(Column::ChannelId.eq(channel))
+        .filter(Column::ChannelId.ne(""))
 }

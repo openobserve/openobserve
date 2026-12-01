@@ -14,7 +14,10 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use config::meta::{
-    alerts::recovery::transitions::{self, CheckState, GuardFacts, Phase, RecoveryEvent},
+    alerts::{
+        incident_fields::ImpactWindow,
+        recovery::transitions::{self, CheckState, GuardFacts, Phase, RecoveryEvent},
+    },
     triggers::{Trigger, TriggerModule},
 };
 use sea_orm::{
@@ -60,6 +63,38 @@ pub async fn list(
         .order_by_asc(Column::Id)
         .all(conn)
         .await
+}
+
+pub async fn resolve_impact_window(
+    conn: &impl ConnectionTrait,
+    incident: &alert_incidents::Model,
+) -> Result<Option<ImpactWindow>, DbErr> {
+    let start = incident.impact_start_at.unwrap_or(incident.first_alert_at);
+    if start <= 0 {
+        return Ok(None);
+    }
+    let stored_end = incident.impact_end_at.filter(|end| *end > start);
+    let end = match (stored_end, &incident.fix_attempt_id) {
+        (None, Some(attempt)) => {
+            // The passing interval starts before the check verifies it.
+            for_incident(&incident.org_id, &incident.id)
+                .filter(Column::AttemptId.eq(attempt))
+                .filter(
+                    Column::State.is_in([CheckState::Soaking.as_str(), CheckState::Held.as_str()]),
+                )
+                .filter(Column::VerifiedAt.is_not_null())
+                .filter(Column::PassStartedAt.gt(start))
+                .order_by_desc(Column::VerifiedAt)
+                .order_by_desc(Column::PassStartedAt)
+                .select_only()
+                .column(Column::PassStartedAt)
+                .into_tuple::<i64>()
+                .one(conn)
+                .await?
+        }
+        (end, _) => end,
+    };
+    Ok(Some(ImpactWindow { start, end }))
 }
 
 pub async fn list_with_incident(
