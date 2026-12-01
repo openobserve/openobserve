@@ -879,7 +879,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
 
     cache_module_summaries().await;
 
-    // Every node type: folder names and primary keys resolve from it.
+    // Every node type but a single-role router, which returned above; its lookups read the DB.
     infra::table::folders::cache::init()
         .await
         .expect("folders cache failed");

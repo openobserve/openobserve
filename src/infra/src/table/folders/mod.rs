@@ -322,7 +322,7 @@ pub async fn get_pk<C: ConnectionTrait>(
 /// The public `folder_id` of the folder with primary key `pk`. A cache miss reads the database
 /// but never fills the cache, so a stale read cannot bring back a deleted folder.
 pub async fn get_name_by_pk(pk: &str) -> Result<Option<String>, errors::Error> {
-    if let Some(folder) = cache::get_by_pk(pk).await {
+    if let Some(folder) = cache::get_by_pk(pk) {
         return Ok(Some(folder.folder_id));
     }
     let client = get_orm_client_ro().await;
@@ -385,7 +385,7 @@ pub async fn get_pks_by_names<C: ConnectionTrait>(
 pub async fn get_name_and_display_name_by_pk(
     pk: &str,
 ) -> Result<Option<(String, String)>, errors::Error> {
-    if let Some(folder) = cache::get_by_pk(pk).await {
+    if let Some(folder) = cache::get_by_pk(pk) {
         return Ok(Some((folder.folder_id, folder.name)));
     }
     let client = get_orm_client_ro().await;
@@ -514,7 +514,7 @@ async fn publish_put(folder: FolderRef) {
         folder.folder_type,
         folder.folder_id.clone(),
     );
-    cache::upsert(folder).await;
+    cache::upsert(folder);
     if let Err(e) =
         crate::coordinator::folders::emit_put_event(&org_id, folder_type, &folder_id).await
     {

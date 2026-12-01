@@ -53,7 +53,7 @@ pub async fn emit_delete_event(
     folder_type: FolderType,
     folder_id: &str,
 ) -> Result<(), Error> {
-    cache::remove(org_id, folder_type, folder_id).await;
+    cache::remove(org_id, folder_type, folder_id);
     super::emit_delete(&key(org_id, folder_type, folder_id)).await
 }
 
