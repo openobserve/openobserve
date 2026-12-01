@@ -3525,6 +3525,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_parent_save_racing_a_child_delete_cannot_commit_a_dangling_reference() {
+        // The save reads the write-only marker from `kv_store` through the global connection.
+        infra::db_init().await.unwrap();
+        infra::table::migrate().await.unwrap();
         race_parent_save_against_child_delete("org-t1-save-first", true).await;
         race_parent_save_against_child_delete("org-t1-delete-first", false).await;
     }
