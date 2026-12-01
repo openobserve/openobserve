@@ -51,7 +51,11 @@ import {
 import { leafConditions } from "./codecs/types";
 import { PLACEHOLDER } from "./codecs/dashboardFilterCodec";
 import { arityFor, type FilterEditorConfig } from "./filterProfiles";
-import type { FilterBarExtraSection, FilterValueLabel, LoadedFieldValues } from "./QueryFilterBar.types";
+import type {
+  FilterBarExtraSection,
+  FilterValueLabel,
+  LoadedFieldValues,
+} from "./QueryFilterBar.types";
 
 export type FilterBarStep = "field" | "operator" | "value";
 
@@ -80,7 +84,9 @@ export interface FilterBarEditorOptions {
   tree: Ref<FilterGroup>;
   fields: Ref<FilterField[]>;
   config: Ref<FilterEditorConfig>;
-  loadValues: Ref<((field: string, search: string) => Promise<string[] | LoadedFieldValues>) | undefined>;
+  loadValues: Ref<
+    ((field: string, search: string) => Promise<string[] | LoadedFieldValues>) | undefined
+  >;
   /** Values offered before the loaded ones for every field, e.g. dashboard `$variables`. */
   extraValues?: Ref<((field: string) => string[]) | undefined>;
   valueLabel?: Ref<((field: string, value: string) => FilterValueLabel | undefined) | undefined>;
