@@ -44,8 +44,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :aria-label="t('assistant.tray.toggle', { count: pills.length }, pills.length)"
           :aria-expanded="open ? 'true' : 'false'"
           :class="[
-            'text-assistant-primary-foreground! enabled:hover:text-assistant-primary-foreground! pointer-events-auto relative flex-col gap-0.5 p-0! shadow-md transition-[filter,height,width] duration-200 ease-out enabled:hover:brightness-105 motion-reduce:transition-none',
-            'h-4! w-14! flex-row! rounded-t-full! rounded-b-none! group-hover/edge:h-6! group-hover/edge:w-20! group-data-[open]/edge:h-6! group-data-[open]/edge:w-20!',
+            'text-assistant-primary-foreground! enabled:hover:text-assistant-primary-foreground! pointer-events-auto relative flex-col gap-x-1! shadow-md transition-[filter,height] duration-200 ease-out enabled:hover:brightness-105 motion-reduce:transition-none',
+            'rounded-t-default! h-4! w-auto! flex-row! rounded-b-none! px-4! group-hover/edge:h-6! group-data-[open]/edge:h-6!',
             urgent === 'approval'
               ? 'bg-assistant-signal-attention! enabled:hover:bg-assistant-signal-attention! shadow-assistant-signal-attention/50'
               : 'bg-ai-accent! bg-gradient-ai enabled:hover:bg-ai-accent! shadow-ai-accent/50',
