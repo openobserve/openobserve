@@ -2463,10 +2463,6 @@ mod tests {
         assert!(status.is_success(), "{}", String::from_utf8_lossy(&body));
         let dashboard: Dashboard = json::from_slice(&body).unwrap();
         let dashboard_id = dashboard.dashboard_id().unwrap().to_string();
-        common::infra::config::DASHBOARD_ID_TO_ORG
-            .write()
-            .await
-            .insert(dashboard_id.clone(), org.to_string());
         let folder = Folder {
             folder_id: String::new(),
             name: "orgdelReports".to_string(),
@@ -2618,12 +2614,14 @@ mod tests {
 
     /// Asserts the raw-routed rows and the caches their db-layer deletes evict.
     async fn assert_raw_routed_rows(org: &str, dashboard_id: &str, present: bool) {
-        use common::infra::config::{ALERTS_TEMPLATES, DASHBOARD_ID_TO_ORG, DESTINATIONS};
+        use common::infra::config::{ALERTS_TEMPLATES, DESTINATIONS};
 
         let dashboard = infra::table::dashboards::get_by_id(org, dashboard_id).await;
         assert_eq!(dashboard.unwrap().is_some(), present, "dashboard of {org}");
-        let mapped = DASHBOARD_ID_TO_ORG.read().await.contains_key(dashboard_id);
-        assert_eq!(mapped, present, "DASHBOARD_ID_TO_ORG for {org}");
+        let cached = db::dashboards::list_by_org(org)
+            .iter()
+            .any(|d| d.dashboard_id == dashboard_id);
+        assert_eq!(cached, present, "dashboards cache for {org}");
         for (table, column) in [
             ("reports", "org"),
             ("folders", "org"),

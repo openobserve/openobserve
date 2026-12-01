@@ -151,7 +151,11 @@ impl SimpleSelectPruner {
                 .expect("candidate files were retained above");
             let row_ids =
                 selection_from_row_ids(file.meta.records as usize, doc_ids.iter().copied());
-            file.with_selection(FileSelection::Rows(Arc::new(row_ids)));
+            // candidates come only from searches that skipped no condition
+            file.with_selection(FileSelection::Rows {
+                rows: Arc::new(row_ids),
+                exact: true,
+            });
         }
 
         // with a full winner set, drop the files without candidates that
@@ -276,7 +280,7 @@ mod tests {
 
     fn selected_rows(file: &FileKey) -> Vec<usize> {
         match file.selection.as_ref().expect("selection should be set") {
-            FileSelection::Rows(bitmap) => bitmap.set_indices().collect(),
+            FileSelection::Rows { rows, .. } => rows.set_indices().collect(),
             other => panic!("expected a Rows selection, got {other:?}"),
         }
     }
