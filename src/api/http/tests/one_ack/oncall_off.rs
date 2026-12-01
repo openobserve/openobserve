@@ -39,12 +39,12 @@ use config::{
 use infra::table::{
     alert_incidents, alert_states, folders, org_users, organizations, users, users::UserRecord,
 };
+use openobserve_api_http::handler::http::router::create_app_router;
 use openobserve_core::alerts::ack::{self, Groups, Problem};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use super::one_ack_tests::{meta_store, oncall};
-use crate::handler::http::router::create_app_router;
+use super::{RUNTIME, meta_store, oncall};
 
 const PASSWORD: &str = "Complexpass#123";
 const SALT: &str = "0123456789abcdef";
@@ -151,30 +151,32 @@ async fn ack_as_admin(alert_id: &str) -> (StatusCode, Value) {
 }
 
 /// AK-1, decision 1: with on-call off the problem is still the incident, and nothing is paged.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn with_oncall_off_an_ack_is_the_problems_and_pages_nothing() {
-    let _oncall = oncall(false).await;
-    meta_store().await;
-    seed().await;
-    let alone = firing_alert("off-alone").await;
-    assert!(matches!(
-        ack::problem_of_alert(org(), &alone, Groups::All)
+#[test]
+fn with_oncall_off_an_ack_is_the_problems_and_pages_nothing() {
+    RUNTIME.block_on(async {
+        let _oncall = oncall(false).await;
+        meta_store().await;
+        seed().await;
+        let alone = firing_alert("off-alone").await;
+        assert!(matches!(
+            ack::problem_of_alert(org(), &alone, Groups::All)
+                .await
+                .unwrap(),
+            Problem::Firing { .. }
+        ));
+        let joined = firing_alert("off-joined").await;
+        let incident = alert_incidents::create(org(), "P2", json!({}), "alert", FIRING, None)
             .await
-            .unwrap(),
-        Problem::Firing { .. }
-    ));
-    let joined = firing_alert("off-joined").await;
-    let incident = alert_incidents::create(org(), "P2", json!({}), "alert", FIRING, None)
-        .await
-        .unwrap();
-    alert_incidents::add_alert_to_incident(&incident.id, &joined, "j", "alert", FIRING, "t")
-        .await
-        .unwrap();
-    let (status, body) = ack_as_admin(&joined).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["incident"]["status"], "acknowledged", "{body}");
-    assert!(
-        body.get("oncall").is_none(),
-        "no pages with on-call off: {body}"
-    );
+            .unwrap();
+        alert_incidents::add_alert_to_incident(&incident.id, &joined, "j", "alert", FIRING, "t")
+            .await
+            .unwrap();
+        let (status, body) = ack_as_admin(&joined).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["incident"]["status"], "acknowledged", "{body}");
+        assert!(
+            body.get("oncall").is_none(),
+            "no pages with on-call off: {body}"
+        );
+    });
 }

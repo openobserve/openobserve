@@ -15,10 +15,6 @@
 
 pub mod decompression;
 pub mod middlewares;
-#[cfg(all(test, feature = "enterprise"))]
-mod one_ack_oncall_off_tests;
-#[cfg(all(test, feature = "enterprise"))]
-mod one_ack_tests;
 pub mod openapi;
 #[cfg(test)]
 mod openapi_coverage;
@@ -5614,7 +5610,13 @@ mod tests {
                 token,
             )
         });
-        infra::db::create_table().await.unwrap();
+        // Coordinator only: a meta-store connection dies with the test runtime that opened it.
+        std::fs::create_dir_all(&config::get_config().common.data_db_dir).unwrap();
+        infra::coordinator::get_coordinator()
+            .await
+            .create_table()
+            .await
+            .unwrap();
         infra::coordinator::ingest_rejection::delete(org)
             .await
             .unwrap();

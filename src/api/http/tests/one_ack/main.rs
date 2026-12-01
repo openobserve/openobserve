@@ -14,6 +14,11 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 //! One acknowledge across alerts, incidents and pages, through the router over the sqlite store.
+//! Own test binary: other tests' runtimes must not open connections in the meta-store pools.
+
+#![cfg(feature = "enterprise")]
+
+mod oncall_off;
 
 use std::{collections::HashMap, sync::LazyLock};
 
@@ -47,19 +52,30 @@ use infra::table::{
     org_users, organizations, users, users::UserRecord,
 };
 use o2_enterprise::enterprise::oncall::{escalation, service, token};
+use openobserve_api_http::handler::http::router::create_app_router;
 use openobserve_core::alerts::{
     ack::{self, Groups, Problem},
     slack_view,
 };
 use serde_json::{Value, json};
-use tokio::sync::{Mutex, MutexGuard, OnceCell};
+use tokio::{
+    runtime::Runtime,
+    sync::{Mutex, MutexGuard, OnceCell},
+};
 use tower::ServiceExt;
-
-use crate::handler::http::router::create_app_router;
 
 const PASSWORD: &str = "Complexpass#123";
 const SALT: &str = "0123456789abcdef";
 const FIRING: i64 = 1_760_000_000_000_000;
+
+/// Every test runs here: a pooled connection fails once the runtime that opened it shuts down.
+static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .enable_all()
+        .build()
+        .unwrap()
+});
 
 /// The meta store outlives a run and is shared with the crate's other tests: ids are per run.
 static ORG: LazyLock<String> = LazyLock::new(|| format!("acme{}", now_micros()));
@@ -87,7 +103,7 @@ fn root() -> &'static str {
 }
 
 /// Migrates the meta store once per test binary; two migrations at once collide.
-pub(super) async fn meta_store() {
+async fn meta_store() {
     static ONCE: OnceCell<()> = OnceCell::const_new();
     ONCE.get_or_init(|| async {
         std::fs::create_dir_all(&config::get_config().common.data_db_dir).unwrap();
@@ -99,7 +115,7 @@ pub(super) async fn meta_store() {
 }
 
 /// Turns on-call on or off until the guard drops: the flag is process-wide.
-pub(super) async fn oncall(enabled: bool) -> MutexGuard<'static, ()> {
+async fn oncall(enabled: bool) -> MutexGuard<'static, ()> {
     static SWITCH: Mutex<()> = Mutex::const_new(());
     let guard = SWITCH.lock().await;
     // SAFETY: only holders of this lock write the variable, and they read config after it.
@@ -1767,52 +1783,54 @@ async fn a_resent_incident_resolve_repairs_its_pages() {
     assert_eq!(resolved, 1);
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn one_ack_end_to_end() {
-    // Boxed: inline, debug builds give each step its own slot here and overflow a 2 MB thread.
-    let _oncall = oncall(true).await;
-    Box::pin(meta_store()).await;
-    Box::pin(seed()).await;
-    Box::pin(the_problem_is_the_incident_when_there_is_one_else_the_firing()).await;
-    Box::pin(every_page_action_runs_the_one_rule()).await;
-    Box::pin(a_teamless_page_refuses_escalate_and_snooze_and_can_be_handed_off()).await;
-    let f = Box::pin(incident_with_owner_and_impacted_pages("ak8")).await;
-    Box::pin(an_alert_ack_acknowledges_its_incident_and_stops_every_page(
-        &f,
-    ))
-    .await;
-    Box::pin(a_take_over_moves_every_record(&f)).await;
-    Box::pin(an_unack_clears_every_record(&f)).await;
-    Box::pin(the_incident_routes_admit_a_paged_member_and_refuse_a_stranger(&f)).await;
-    Box::pin(a_firing_joining_an_acknowledged_incident_is_acknowledged(
-        &f,
-    ))
-    .await;
-    Box::pin(a_refused_hand_off_keeps_the_ack_and_the_page()).await;
-    Box::pin(a_hand_off_clears_the_ack_and_moves_the_page()).await;
-    Box::pin(a_mute_snoozes_the_open_page()).await;
-    Box::pin(an_impacted_page_acknowledges_the_whole_problem()).await;
-    Box::pin(a_page_whose_alert_stopped_firing_still_stops_and_restarts()).await;
-    Box::pin(promote_runs_the_one_rule()).await;
-    Box::pin(a_failed_page_step_is_finished_by_the_next_press()).await;
-    Box::pin(a_mute_says_why_a_page_was_not_snoozed()).await;
-    Box::pin(a_failed_release_stops_the_hand_off()).await;
-    Box::pin(a_hand_off_to_a_person_clears_the_ack()).await;
-    Box::pin(every_surface_reaches_the_one_ack()).await;
-    Box::pin(the_phone_and_the_link_refuse_someone_the_rule_refuses()).await;
-    Box::pin(openfga_edit_on_any_alert_of_an_incident_admits()).await;
-    Box::pin(a_page_whose_alert_is_gone_can_be_taken_over()).await;
-    Box::pin(a_failed_incident_read_is_an_error()).await;
-    Box::pin(a_press_on_a_closed_page_answers_from_the_page()).await;
-    Box::pin(a_press_on_an_older_open_page_stops_it()).await;
-    Box::pin(a_leftover_page_stays_stopped_on_unack_and_take_over()).await;
-    Box::pin(a_leftover_pages_team_is_a_responder()).await;
-    Box::pin(a_press_that_changes_nothing_says_so()).await;
-    Box::pin(an_unack_whose_restart_lost_its_trigger_still_reports_it()).await;
-    Box::pin(a_failed_page_read_is_an_error()).await;
-    Box::pin(every_resolve_ends_the_acknowledgement()).await;
-    Box::pin(a_failed_clear_is_an_error_and_a_retried_resolve_clears_it()).await;
-    Box::pin(a_failed_incident_clear_is_finished_by_resolving_again()).await;
-    Box::pin(a_resolve_ends_the_firings_its_page_covered_up_to_its_close()).await;
-    Box::pin(a_resent_incident_resolve_repairs_its_pages()).await;
+#[test]
+fn one_ack_end_to_end() {
+    RUNTIME.block_on(async {
+        // Boxed: inline, debug builds give each step its own slot here and overflow a 2 MB thread.
+        let _oncall = oncall(true).await;
+        Box::pin(meta_store()).await;
+        Box::pin(seed()).await;
+        Box::pin(the_problem_is_the_incident_when_there_is_one_else_the_firing()).await;
+        Box::pin(every_page_action_runs_the_one_rule()).await;
+        Box::pin(a_teamless_page_refuses_escalate_and_snooze_and_can_be_handed_off()).await;
+        let f = Box::pin(incident_with_owner_and_impacted_pages("ak8")).await;
+        Box::pin(an_alert_ack_acknowledges_its_incident_and_stops_every_page(
+            &f,
+        ))
+        .await;
+        Box::pin(a_take_over_moves_every_record(&f)).await;
+        Box::pin(an_unack_clears_every_record(&f)).await;
+        Box::pin(the_incident_routes_admit_a_paged_member_and_refuse_a_stranger(&f)).await;
+        Box::pin(a_firing_joining_an_acknowledged_incident_is_acknowledged(
+            &f,
+        ))
+        .await;
+        Box::pin(a_refused_hand_off_keeps_the_ack_and_the_page()).await;
+        Box::pin(a_hand_off_clears_the_ack_and_moves_the_page()).await;
+        Box::pin(a_mute_snoozes_the_open_page()).await;
+        Box::pin(an_impacted_page_acknowledges_the_whole_problem()).await;
+        Box::pin(a_page_whose_alert_stopped_firing_still_stops_and_restarts()).await;
+        Box::pin(promote_runs_the_one_rule()).await;
+        Box::pin(a_failed_page_step_is_finished_by_the_next_press()).await;
+        Box::pin(a_mute_says_why_a_page_was_not_snoozed()).await;
+        Box::pin(a_failed_release_stops_the_hand_off()).await;
+        Box::pin(a_hand_off_to_a_person_clears_the_ack()).await;
+        Box::pin(every_surface_reaches_the_one_ack()).await;
+        Box::pin(the_phone_and_the_link_refuse_someone_the_rule_refuses()).await;
+        Box::pin(openfga_edit_on_any_alert_of_an_incident_admits()).await;
+        Box::pin(a_page_whose_alert_is_gone_can_be_taken_over()).await;
+        Box::pin(a_failed_incident_read_is_an_error()).await;
+        Box::pin(a_press_on_a_closed_page_answers_from_the_page()).await;
+        Box::pin(a_press_on_an_older_open_page_stops_it()).await;
+        Box::pin(a_leftover_page_stays_stopped_on_unack_and_take_over()).await;
+        Box::pin(a_leftover_pages_team_is_a_responder()).await;
+        Box::pin(a_press_that_changes_nothing_says_so()).await;
+        Box::pin(an_unack_whose_restart_lost_its_trigger_still_reports_it()).await;
+        Box::pin(a_failed_page_read_is_an_error()).await;
+        Box::pin(every_resolve_ends_the_acknowledgement()).await;
+        Box::pin(a_failed_clear_is_an_error_and_a_retried_resolve_clears_it()).await;
+        Box::pin(a_failed_incident_clear_is_finished_by_resolving_again()).await;
+        Box::pin(a_resolve_ends_the_firings_its_page_covered_up_to_its_close()).await;
+        Box::pin(a_resent_incident_resolve_repairs_its_pages()).await;
+    });
 }
