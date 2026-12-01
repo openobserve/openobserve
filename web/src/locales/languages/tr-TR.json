@@ -1324,6 +1324,7 @@
     "loadingFields": "Alanlar yükleniyor…",
     "noFields": "Eşleşen alan yok",
     "noValues": "Öneri yok. Bir değer yazın ve Enter'a basın",
+    "noCappedValues": "Seçili aralığın son {hours} saatinde değer yok. Bir değer yazın ve Enter'a basın",
     "noOperators": "Eşleşen koşul yok",
     "removeFilter": "Filtreyi kaldır",
     "clearAll": "Tüm filtreleri temizle",
@@ -24743,6 +24744,7 @@
       "assistantComposerNewline": "Yeni satır",
       "assistantComposerRecall": "Önceki istemi geri çağır",
       "assistantComposerSend": "Mesaj gönder",
+      "assistantComposerSendWindow": "Yüzen pencerede gönder",
       "assistantGoToAnswer": "En son yanıta git",
       "assistantHistory": "Sohbetleri aç",
       "assistantOpen": "{product} aç",
@@ -36242,7 +36244,7 @@
         "offline": "Çevrimdışı · taslak korundu",
         "busyFor": "Meşgul · {s} sn sonra tekrar gönderin",
         "pasteInline": "İletiye yapıştır",
-        "enterQueues": "Yanıt sürüyor · Enter sıraya ekler · {mod} Enter şimdi gönderir",
+        "enterQueues": "Yanıt sürüyor · Enter kuyruğa alır · {mod} Enter hemen gönderir",
         "steerOff": "Devam etmek için yukarıda karar verin · Bir karar beklerken {mod} Enter kapalıdır",
         "enterQueuesAttached": "Yanıt sürüyor · Ek varken {mod} Enter da sıraya ekler"
       },
@@ -37197,7 +37199,6 @@
       "cantOpen": "Bu burada açılamıyor",
       "fromAnswer": "Yanıttaki bağlantı",
       "groupName": "{title}, {details}",
-      "id": "ID {id}",
       "more": "Diğer bağlantı işlemleri",
       "newTab": "Yeni sekmede aç",
       "open": {
@@ -37211,15 +37212,20 @@
         "incidents": "Vakaları aç",
         "pipeline": "“{name}” işlem hattını aç",
         "pipelines": "İşlem hatlarını aç",
-        "trace": "{id} izini aç",
         "services": "Hizmetleri aç",
         "service": "“{name}” hizmetini aç",
         "ingestion": "Veri kaynaklarını aç",
         "home": "Ana Sayfa'ya dön"
       },
       "openAction": "Aç",
-      "opened": "Açıldı · {time}",
       "openIn": "{explorer} içinde aç",
+      "openUnnamed": {
+        "alert": "Uyarıyı aç",
+        "dashboard": "Gösterge panosunu aç",
+        "incident": "Vakayı aç",
+        "service": "Hizmeti aç",
+        "trace": "İzi aç"
+      },
       "redacted": "Bağlantılı bir görünüm (ayrıntılar gizli)",
       "unsupported": "Bu hedef bu sürümde desteklenmiyor"
     },
@@ -37760,7 +37766,11 @@
       "popOut": "Yüzen pencere"
     },
     "tray": {
-      "close": "{title} penceresini kapat"
+      "close": "{title} penceresini kapat",
+      "label": "Küçültülmüş sohbetler",
+      "toggle": "{count} küçültülmüş sohbet | {count} küçültülmüş sohbet",
+      "updated": "{time} önce",
+      "heading": "Küçültülmüş sohbetler ({count})"
     },
     "window": {
       "dropSidebar": "Kenar çubuğu olarak sabitle",
@@ -37984,7 +37994,7 @@
     "transcript": {
       "answerName": "{agent}, {prompt} için yanıt",
       "earlierCount": "{count} önceki mesaj | {count} önceki mesaj",
-      "followUps": "Takip soruları",
+      "followUps": "Önerilen takip soruları",
       "name": "{product} ile sohbet",
       "showEarlier": "Önceki mesajları göster",
       "turnLabel": "Tur {n}: {prompt}"
@@ -38090,7 +38100,8 @@
         "ask": "Sor",
         "inputName": "{product} ürününe sor",
         "recentThreads": "Son sohbetler",
-        "askEmpty": "Soru yazın veya sormak için bir görsel ekleyin."
+        "askEmpty": "Soru yazın veya sormak için bir görsel ekleyin.",
+        "askInWindow": "Yüzen pencerede sor"
       },
       "prefill": {
         "append": "Sona ekle",
@@ -38171,7 +38182,9 @@
         }
       },
       "viewAll": "Tümünü görüntüle",
-      "whatCanYouDo": "Neler yapabilirsin?"
+      "whatCanYouDo": "Neler yapabilirsin?",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "Ben {product}. {sql}, {vrl} ve {promql} yazabilir, günlükleriniz, izleriniz, metrikleriniz ve vakalarınız arasında size yol gösterebilirim."
     },
     "rca": {
       "tag": "Vaka analizi",
@@ -38297,7 +38310,10 @@
       "copy": "Panoya kopyala",
       "copied": "Kopyalandı",
       "copyManually": "Kopyalanamadı. Metni seçip {keys} tuşlarına basın.",
-      "unsaved": "Yalnızca kaydedilmiş sohbetler özetlenebilir. Bunun yerine Tüm konuşma'yı seçin."
+      "unsaved": "Yalnızca kaydedilmiş sohbetler özetlenebilir. Bunun yerine Tüm konuşma'yı seçin.",
+      "summaryIdle": "Yapay zeka bu sohbetten kısa bir istem yazar. Yalnızca siz istediğinizde çalışır.",
+      "generate": "Özet oluştur",
+      "regenerate": "Yeniden oluştur"
     },
     "walkthrough": {
       "show": "Ajan adımlarını göster",
@@ -38314,7 +38330,9 @@
       "alert": "Uyarı",
       "dashboard": "Pano",
       "incident": "Olay",
-      "details": "Ayrıntılar"
+      "details": "Ayrıntılar",
+      "repeated": "×{count}",
+      "repeatedName": "{count} kez üst üste"
     }
   },
   "llmObservability": {

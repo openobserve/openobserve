@@ -1324,6 +1324,7 @@
     "loadingFields": "正在載入欄位…",
     "noFields": "沒有符合的欄位",
     "noValues": "沒有建議。輸入值並按 Enter",
+    "noCappedValues": "在所選範圍的最近 {hours} 小時內沒有值。請輸入值並按 Enter",
     "noOperators": "沒有符合的條件",
     "removeFilter": "移除篩選條件",
     "clearAll": "清除所有篩選條件",
@@ -24738,6 +24739,7 @@
       "assistantComposerNewline": "換行",
       "assistantComposerRecall": "叫回上一個提示",
       "assistantComposerSend": "傳送訊息",
+      "assistantComposerSendWindow": "在浮動視窗中傳送",
       "assistantGoToAnswer": "前往最新回答",
       "assistantHistory": "開啟對話",
       "assistantOpen": "開啟 {product}",
@@ -36237,7 +36239,7 @@
         "offline": "離線 · 草稿已保留",
         "busyFor": "忙碌 · 請在 {s} 秒後再傳送",
         "pasteInline": "貼到訊息中",
-        "enterQueues": "正在回答 · Enter 加入佇列 · {mod} Enter 立即傳送",
+        "enterQueues": "回答進行中 · Enter 排入佇列 · {mod} Enter 立即傳送",
         "steerOff": "請在上方做出決定以繼續 · 等待決定時 {mod} Enter 無法使用",
         "enterQueuesAttached": "正在回答 · 有附件時，{mod} Enter 也會加入佇列"
       },
@@ -37192,7 +37194,6 @@
       "cantOpen": "無法在此開啟",
       "fromAnswer": "回答中的連結",
       "groupName": "{title}，{details}",
-      "id": "ID {id}",
       "more": "更多連結操作",
       "newTab": "在新分頁開啟",
       "open": {
@@ -37206,15 +37207,20 @@
         "incidents": "開啟事件",
         "pipeline": "開啟管線「{name}」",
         "pipelines": "開啟管線",
-        "trace": "開啟追蹤 {id}",
         "services": "開啟服務",
         "service": "開啟服務「{name}」",
         "ingestion": "開啟資料來源",
         "home": "返回首頁"
       },
       "openAction": "開啟",
-      "opened": "已開啟 · {time}",
       "openIn": "在 {explorer} 中開啟",
+      "openUnnamed": {
+        "alert": "開啟警示",
+        "dashboard": "開啟儀表板",
+        "incident": "開啟事件",
+        "service": "開啟服務",
+        "trace": "開啟追蹤"
+      },
       "redacted": "連結的檢視（詳細資料已隱藏）",
       "unsupported": "此版本不支援此目標"
     },
@@ -37755,7 +37761,11 @@
       "popOut": "浮動視窗"
     },
     "tray": {
-      "close": "關閉 {title}"
+      "close": "關閉 {title}",
+      "label": "已最小化的對話",
+      "toggle": "{count} 個已最小化的對話 | {count} 個已最小化的對話",
+      "updated": "{time}前",
+      "heading": "已最小化的對話（{count}）"
     },
     "window": {
       "dropSidebar": "固定為側邊欄",
@@ -37979,7 +37989,7 @@
     "transcript": {
       "answerName": "{agent}，對 {prompt} 的回答",
       "earlierCount": "{count} 則先前訊息 | {count} 則先前訊息",
-      "followUps": "後續追問",
+      "followUps": "建議的後續問題",
       "name": "與 {product} 的對話",
       "showEarlier": "顯示較早的訊息",
       "turnLabel": "第 {n} 輪：{prompt}"
@@ -38085,7 +38095,8 @@
         "ask": "提問",
         "inputName": "向 {product} 提問",
         "recentThreads": "最近的對話",
-        "askEmpty": "輸入問題或附加圖片以提問"
+        "askEmpty": "輸入問題或附加圖片以提問",
+        "askInWindow": "在浮動視窗中提問"
       },
       "prefill": {
         "append": "附加",
@@ -38166,7 +38177,9 @@
         }
       },
       "viewAll": "查看全部",
-      "whatCanYouDo": "你能做什麼？"
+      "whatCanYouDo": "你能做什麼？",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "我是 {product}。我可以為你撰寫 {sql}、{vrl} 和 {promql}，並帶你逐步了解你的日誌、追蹤、指標和事件。"
     },
     "rca": {
       "tag": "事件分析",
@@ -38292,7 +38305,10 @@
       "copy": "複製到剪貼簿",
       "copied": "已複製",
       "copyManually": "無法複製。請選取文字並按 {keys}。",
-      "unsaved": "只能摘要已儲存的對話。請改選「完整對話」。"
+      "unsaved": "只能摘要已儲存的對話。請改選「完整對話」。",
+      "summaryIdle": "AI 會根據此對話撰寫簡短提示詞。只有在您要求時才會執行。",
+      "generate": "產生摘要",
+      "regenerate": "重新產生"
     },
     "walkthrough": {
       "show": "顯示代理步驟",
@@ -38309,7 +38325,9 @@
       "alert": "警示",
       "dashboard": "儀表板",
       "incident": "事件",
-      "details": "詳細資料"
+      "details": "詳細資料",
+      "repeated": "×{count}",
+      "repeatedName": "連續 {count} 次"
     }
   },
   "llmObservability": {

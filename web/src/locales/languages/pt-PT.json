@@ -1324,6 +1324,7 @@
     "loadingFields": "A carregar campos…",
     "noFields": "Nenhum campo correspondente",
     "noValues": "Sem sugestões. Introduza um valor e prima Enter",
+    "noCappedValues": "Sem valores nas últimas {hours} h do intervalo selecionado. Introduza um valor e prima Enter",
     "noOperators": "Nenhuma condição correspondente",
     "removeFilter": "Remover filtro",
     "clearAll": "Limpar todos os filtros",
@@ -24743,6 +24744,7 @@
       "assistantComposerNewline": "Nova linha",
       "assistantComposerRecall": "Recuperar o pedido anterior",
       "assistantComposerSend": "Enviar mensagem",
+      "assistantComposerSendWindow": "Enviar numa janela flutuante",
       "assistantGoToAnswer": "Ir para a resposta mais recente",
       "assistantHistory": "Abrir conversas",
       "assistantOpen": "Abrir {product}",
@@ -37197,7 +37199,6 @@
       "cantOpen": "Não é possível abrir isto aqui",
       "fromAnswer": "Link na resposta",
       "groupName": "{title}, {details}",
-      "id": "ID {id}",
       "more": "Mais ações de link",
       "newTab": "Abrir num novo separador",
       "open": {
@@ -37211,15 +37212,20 @@
         "incidents": "Abrir incidentes",
         "pipeline": "Abrir pipeline “{name}”",
         "pipelines": "Abrir pipelines",
-        "trace": "Abrir trace {id}",
         "services": "Abrir serviços",
         "service": "Abrir serviço “{name}”",
         "ingestion": "Abrir fontes de dados",
         "home": "Voltar ao Início"
       },
       "openAction": "Abrir",
-      "opened": "Aberto · {time}",
       "openIn": "Abrir em {explorer}",
+      "openUnnamed": {
+        "alert": "Abrir alerta",
+        "dashboard": "Abrir dashboard",
+        "incident": "Abrir incidente",
+        "service": "Abrir serviço",
+        "trace": "Abrir trace"
+      },
       "redacted": "Uma vista associada (detalhes ocultos)",
       "unsupported": "Este destino não é suportado nesta versão"
     },
@@ -37760,7 +37766,11 @@
       "popOut": "Janela flutuante"
     },
     "tray": {
-      "close": "Fechar {title}"
+      "close": "Fechar {title}",
+      "label": "Conversas minimizadas",
+      "toggle": "{count} conversa minimizada | {count} conversas minimizadas",
+      "updated": "há {time}",
+      "heading": "Conversas minimizadas ({count})"
     },
     "window": {
       "dropSidebar": "Fixar como barra lateral",
@@ -37984,7 +37994,7 @@
     "transcript": {
       "answerName": "{agent}, resposta a {prompt}",
       "earlierCount": "{count} mensagem anterior | {count} mensagens anteriores",
-      "followUps": "Perguntas de seguimento",
+      "followUps": "Sugestões de seguimento",
       "name": "Conversa com {product}",
       "showEarlier": "Mostrar mensagens anteriores",
       "turnLabel": "Turno {n}: {prompt}"
@@ -38090,7 +38100,8 @@
         "ask": "Perguntar",
         "inputName": "Pergunte ao {product}",
         "recentThreads": "Conversas recentes",
-        "askEmpty": "Escreva uma pergunta ou anexe uma imagem para perguntar"
+        "askEmpty": "Escreva uma pergunta ou anexe uma imagem para perguntar",
+        "askInWindow": "Perguntar numa janela flutuante"
       },
       "prefill": {
         "append": "Acrescentar",
@@ -38171,7 +38182,9 @@
         }
       },
       "viewAll": "Ver tudo",
-      "whatCanYouDo": "O que pode fazer?"
+      "whatCanYouDo": "O que pode fazer?",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "Sou o {product}. Posso escrever o seu {sql}, {vrl} e {promql}, e acompanhá-lo pelos seus logs, traces, métricas e incidentes."
     },
     "rca": {
       "tag": "Análise de incidentes",
@@ -38297,7 +38310,10 @@
       "copy": "Copiar para a área de transferência",
       "copied": "Copiado",
       "copyManually": "Não foi possível copiar. Selecione o texto e prima {keys}.",
-      "unsaved": "Só é possível resumir conversas guardadas. Escolha Conversa completa."
+      "unsaved": "Só é possível resumir conversas guardadas. Escolha Conversa completa.",
+      "summaryIdle": "A IA escreve um prompt curto a partir desta conversa. Só é executado quando o pedir.",
+      "generate": "Gerar resumo",
+      "regenerate": "Regenerar"
     },
     "walkthrough": {
       "show": "Mostrar passos do agente",
@@ -38314,7 +38330,9 @@
       "alert": "Alerta",
       "dashboard": "Painel",
       "incident": "Incidente",
-      "details": "Detalhes"
+      "details": "Detalhes",
+      "repeated": "×{count}",
+      "repeatedName": "{count} vezes seguidas"
     }
   },
   "llmObservability": {

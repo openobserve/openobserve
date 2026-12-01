@@ -1324,6 +1324,7 @@
     "loadingFields": "กำลังโหลดฟิลด์…",
     "noFields": "ไม่พบฟิลด์ที่ตรงกัน",
     "noValues": "ไม่มีคำแนะนำ พิมพ์ค่าแล้วกด Enter",
+    "noCappedValues": "ไม่มีค่าในช่วง {hours} ชม. ล่าสุดของช่วงที่เลือก พิมพ์ค่าแล้วกด Enter",
     "noOperators": "ไม่พบเงื่อนไขที่ตรงกัน",
     "removeFilter": "ลบตัวกรอง",
     "clearAll": "ล้างตัวกรองทั้งหมด",
@@ -24741,6 +24742,7 @@
       "assistantComposerNewline": "ขึ้นบรรทัดใหม่",
       "assistantComposerRecall": "เรียกคืนพรอมป์ก่อนหน้า",
       "assistantComposerSend": "ส่งข้อความ",
+      "assistantComposerSendWindow": "ส่งในหน้าต่างลอย",
       "assistantGoToAnswer": "ไปยังคำตอบล่าสุด",
       "assistantHistory": "เปิดแชต",
       "assistantOpen": "เปิด {product}",
@@ -36240,7 +36242,7 @@
         "offline": "ออฟไลน์ · เก็บฉบับร่างไว้",
         "busyFor": "ไม่ว่าง · ส่งอีกครั้งใน {s} วินาที",
         "pasteInline": "วางในข้อความ",
-        "enterQueues": "กำลังตอบ · Enter เพิ่มในคิว · {mod} Enter ส่งทันที",
+        "enterQueues": "กำลังตอบ · Enter เพื่อเข้าคิว · {mod} Enter ส่งทันที",
         "steerOff": "ตัดสินใจด้านบนเพื่อดำเนินการต่อ · {mod} Enter ปิดอยู่ระหว่างรอการตัดสินใจ",
         "enterQueuesAttached": "กำลังตอบ · เมื่อมีไฟล์แนบ {mod} Enter จะเข้าคิวด้วย"
       },
@@ -37195,7 +37197,6 @@
       "cantOpen": "ไม่สามารถเปิดสิ่งนี้ที่นี่",
       "fromAnswer": "ลิงก์ในคำตอบ",
       "groupName": "{title}, {details}",
-      "id": "ID {id}",
       "more": "การดำเนินการลิงก์เพิ่มเติม",
       "newTab": "เปิดในแท็บใหม่",
       "open": {
@@ -37209,15 +37210,20 @@
         "incidents": "เปิดเหตุการณ์ขัดข้อง",
         "pipeline": "เปิดไปป์ไลน์ “{name}”",
         "pipelines": "เปิดไปป์ไลน์",
-        "trace": "เปิดเทรซ {id}",
         "services": "เปิดบริการ",
         "service": "เปิดบริการ “{name}”",
         "ingestion": "เปิดแหล่งข้อมูล (Data Sources)",
         "home": "กลับไปยังหน้าแรก"
       },
       "openAction": "เปิด",
-      "opened": "เปิดแล้ว · {time}",
       "openIn": "เปิดใน {explorer}",
+      "openUnnamed": {
+        "alert": "เปิดการแจ้งเตือน",
+        "dashboard": "เปิดแดชบอร์ด",
+        "incident": "เปิดเหตุการณ์ขัดข้อง",
+        "service": "เปิดบริการ",
+        "trace": "เปิดเทรซ"
+      },
       "redacted": "มุมมองที่เชื่อมโยง (ซ่อนรายละเอียด)",
       "unsupported": "ปลายทางนี้ไม่รองรับในเวอร์ชันนี้"
     },
@@ -37758,7 +37764,11 @@
       "popOut": "หน้าต่างลอย"
     },
     "tray": {
-      "close": "ปิด {title}"
+      "close": "ปิด {title}",
+      "label": "แชทที่ย่อไว้",
+      "toggle": "{count} แชทที่ย่อไว้ | {count} แชทที่ย่อไว้",
+      "updated": "{time} ที่แล้ว",
+      "heading": "แชทที่ย่อไว้ ({count})"
     },
     "window": {
       "dropSidebar": "ปักหมุดเป็นแถบด้านข้าง",
@@ -37982,7 +37992,7 @@
     "transcript": {
       "answerName": "{agent} คำตอบสำหรับ {prompt}",
       "earlierCount": "{count} ข้อความก่อนหน้า | {count} ข้อความก่อนหน้า",
-      "followUps": "คำถามติดตาม",
+      "followUps": "คำถามติดตามที่แนะนำ",
       "name": "บทสนทนากับ {product}",
       "showEarlier": "แสดงข้อความก่อนหน้า",
       "turnLabel": "รอบที่ {n}: {prompt}"
@@ -38088,7 +38098,8 @@
         "ask": "ถาม",
         "inputName": "ถาม {product}",
         "recentThreads": "แชตล่าสุด",
-        "askEmpty": "พิมพ์คำถามหรือแนบรูปภาพเพื่อถาม"
+        "askEmpty": "พิมพ์คำถามหรือแนบรูปภาพเพื่อถาม",
+        "askInWindow": "ถามในหน้าต่างลอย"
       },
       "prefill": {
         "append": "ต่อท้าย",
@@ -38169,7 +38180,9 @@
         }
       },
       "viewAll": "ดูทั้งหมด",
-      "whatCanYouDo": "คุณทำอะไรได้บ้าง"
+      "whatCanYouDo": "คุณทำอะไรได้บ้าง",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "ฉันคือ {product} ฉันสามารถเขียน {sql}, {vrl} และ {promql} ให้คุณ พร้อมพาคุณสำรวจล็อก เทรซ เมทริกซ์ และเหตุการณ์ขัดข้องของคุณ"
     },
     "rca": {
       "tag": "การวิเคราะห์เหตุการณ์ขัดข้อง",
@@ -38295,7 +38308,10 @@
       "copy": "คัดลอกไปยังคลิปบอร์ด",
       "copied": "คัดลอกแล้ว",
       "copyManually": "คัดลอกไม่ได้ เลือกข้อความแล้วกด {keys}",
-      "unsaved": "สรุปได้เฉพาะแชตที่บันทึกไว้ เลือกบทสนทนาทั้งหมดแทน"
+      "unsaved": "สรุปได้เฉพาะแชตที่บันทึกไว้ เลือกบทสนทนาทั้งหมดแทน",
+      "summaryIdle": "AI จะเขียนพรอมต์สั้น ๆ จากแชทนี้ และจะทำงานก็ต่อเมื่อคุณสั่งเท่านั้น",
+      "generate": "สร้างบทสรุป",
+      "regenerate": "สร้างใหม่"
     },
     "walkthrough": {
       "show": "แสดงขั้นตอนของเอเจนต์",
@@ -38312,7 +38328,9 @@
       "alert": "การแจ้งเตือน",
       "dashboard": "แดชบอร์ด",
       "incident": "เหตุการณ์",
-      "details": "รายละเอียด"
+      "details": "รายละเอียด",
+      "repeated": "×{count}",
+      "repeatedName": "{count} ครั้งติดต่อกัน"
     }
   },
   "llmObservability": {

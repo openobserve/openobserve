@@ -1324,6 +1324,7 @@
     "loadingFields": "Caricamento campi…",
     "noFields": "Nessun campo corrispondente",
     "noValues": "Nessun suggerimento. Digita un valore e premi Invio",
+    "noCappedValues": "Nessun valore nelle ultime {hours} h dell'intervallo selezionato. Digita un valore e premi Invio",
     "noOperators": "Nessuna condizione corrispondente",
     "removeFilter": "Rimuovi filtro",
     "clearAll": "Cancella tutti i filtri",
@@ -24743,6 +24744,7 @@
       "assistantComposerNewline": "Nuova riga",
       "assistantComposerRecall": "Richiama il prompt precedente",
       "assistantComposerSend": "Invia messaggio",
+      "assistantComposerSendWindow": "Invia in una finestra flottante",
       "assistantGoToAnswer": "Vai alla risposta più recente",
       "assistantHistory": "Apri chat",
       "assistantOpen": "Apri {product}",
@@ -36242,7 +36244,7 @@
         "offline": "Offline · bozza conservata",
         "busyFor": "Occupato · invia di nuovo tra {s} s",
         "pasteInline": "Incolla nel messaggio",
-        "enterQueues": "Risposta in corso · Invio mette in coda · {mod} Invio invia ora",
+        "enterQueues": "Risposta in corso · Invio accoda · {mod} Invio invia subito",
         "steerOff": "Decidi sopra per continuare · {mod} Invio è disattivato mentre una decisione è in attesa",
         "enterQueuesAttached": "Risposta in corso · Con un allegato, anche {mod} Invio mette in coda"
       },
@@ -37197,7 +37199,6 @@
       "cantOpen": "Impossibile aprirlo qui",
       "fromAnswer": "Link nella risposta",
       "groupName": "{title}, {details}",
-      "id": "ID {id}",
       "more": "Altre azioni sul link",
       "newTab": "Apri in una nuova scheda",
       "open": {
@@ -37211,15 +37212,20 @@
         "incidents": "Apri incidenti",
         "pipeline": "Apri pipeline “{name}”",
         "pipelines": "Apri pipeline",
-        "trace": "Apri traccia {id}",
         "services": "Apri servizi",
         "service": "Apri servizio “{name}”",
         "ingestion": "Apri origini dei dati",
         "home": "Torna alla Home"
       },
       "openAction": "Apri",
-      "opened": "Aperto · {time}",
       "openIn": "Apri in {explorer}",
+      "openUnnamed": {
+        "alert": "Apri avviso",
+        "dashboard": "Apri dashboard",
+        "incident": "Apri incidente",
+        "service": "Apri servizio",
+        "trace": "Apri traccia"
+      },
       "redacted": "Una vista collegata (dettagli nascosti)",
       "unsupported": "Questa destinazione non è supportata in questa versione"
     },
@@ -37760,7 +37766,11 @@
       "popOut": "Finestra flottante"
     },
     "tray": {
-      "close": "Chiudi {title}"
+      "close": "Chiudi {title}",
+      "label": "Chat ridotte a icona",
+      "toggle": "{count} chat ridotta a icona | {count} chat ridotte a icona",
+      "updated": "{time} fa",
+      "heading": "Chat ridotte a icona ({count})"
     },
     "window": {
       "dropSidebar": "Fissa come barra laterale",
@@ -37984,7 +37994,7 @@
     "transcript": {
       "answerName": "{agent}, risposta a {prompt}",
       "earlierCount": "{count} messaggio precedente | {count} messaggi precedenti",
-      "followUps": "Follow-up",
+      "followUps": "Follow-up suggeriti",
       "name": "Conversazione con {product}",
       "showEarlier": "Mostra messaggi precedenti",
       "turnLabel": "Turno {n}: {prompt}"
@@ -38090,7 +38100,8 @@
         "ask": "Chiedi",
         "inputName": "Chiedi a {product}",
         "recentThreads": "Chat recenti",
-        "askEmpty": "Scrivi una domanda o allega un'immagine per chiedere"
+        "askEmpty": "Scrivi una domanda o allega un'immagine per chiedere",
+        "askInWindow": "Chiedi in una finestra flottante"
       },
       "prefill": {
         "append": "Aggiungi",
@@ -38171,7 +38182,9 @@
         }
       },
       "viewAll": "Visualizza tutto",
-      "whatCanYouDo": "Cosa puoi fare?"
+      "whatCanYouDo": "Cosa puoi fare?",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "Sono {product}. Posso scrivere le tue query {sql}, {vrl} e {promql} e guidarti tra log, tracce, metriche e incidenti."
     },
     "rca": {
       "tag": "Analisi dell'incidente",
@@ -38297,7 +38310,10 @@
       "copy": "Copia negli appunti",
       "copied": "Copiato",
       "copyManually": "Impossibile copiare. Seleziona il testo e premi {keys}.",
-      "unsaved": "Solo le chat salvate possono essere riepilogate. Scegli Conversazione completa."
+      "unsaved": "Solo le chat salvate possono essere riepilogate. Scegli Conversazione completa.",
+      "summaryIdle": "L'AI scrive un breve prompt da questa chat. Viene eseguito solo quando lo richiedi.",
+      "generate": "Genera riepilogo",
+      "regenerate": "Rigenera"
     },
     "walkthrough": {
       "show": "Mostra i passaggi dell'agente",
@@ -38314,7 +38330,9 @@
       "alert": "Avviso",
       "dashboard": "Dashboard",
       "incident": "Incidente",
-      "details": "Dettagli"
+      "details": "Dettagli",
+      "repeated": "×{count}",
+      "repeatedName": "{count} volte di seguito"
     }
   },
   "llmObservability": {

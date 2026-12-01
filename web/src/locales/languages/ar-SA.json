@@ -1324,6 +1324,7 @@
     "loadingFields": "جارٍ تحميل الحقول…",
     "noFields": "لا توجد حقول مطابقة",
     "noValues": "لا توجد اقتراحات. اكتب قيمة واضغط Enter",
+    "noCappedValues": "لا توجد قيم في آخر {hours} ساعة من النطاق المحدد. اكتب قيمة واضغط Enter",
     "noOperators": "لا توجد شروط مطابقة",
     "removeFilter": "إزالة الفلتر",
     "clearAll": "مسح جميع الفلاتر",
@@ -24743,6 +24744,7 @@
       "assistantComposerNewline": "سطر جديد",
       "assistantComposerRecall": "استدعاء التوجيه السابق",
       "assistantComposerSend": "إرسال الرسالة",
+      "assistantComposerSendWindow": "الإرسال في نافذة عائمة",
       "assistantGoToAnswer": "الانتقال إلى أحدث إجابة",
       "assistantHistory": "فتح الدردشات",
       "assistantOpen": "فتح {product}",
@@ -36242,7 +36244,7 @@
         "offline": "غير متصل · تم الاحتفاظ بالمسودة",
         "busyFor": "مشغول · أرسل مجددًا بعد {s} ث",
         "pasteInline": "لصق في الرسالة",
-        "enterQueues": "الإجابة قيد التشغيل · Enter يضيف إلى قائمة الانتظار · {mod} Enter يرسل الآن",
+        "enterQueues": "الإجابة قيد التشغيل · Enter يضع في الانتظار · {mod} Enter يرسل الآن",
         "steerOff": "قرّر في الأعلى للمتابعة · {mod} Enter معطّل أثناء انتظار قرار",
         "enterQueuesAttached": "الإجابة قيد التشغيل · مع وجود مرفق، يضيف {mod} Enter إلى قائمة الانتظار أيضًا"
       },
@@ -37197,7 +37199,6 @@
       "cantOpen": "لا يمكن فتح هذا هنا",
       "fromAnswer": "رابط في الإجابة",
       "groupName": "{title}، {details}",
-      "id": "المعرّف {id}",
       "more": "مزيد من إجراءات الرابط",
       "newTab": "فتح في علامة تبويب جديدة",
       "open": {
@@ -37211,15 +37212,20 @@
         "incidents": "فتح الحوادث",
         "pipeline": "فتح مسار المعالجة «{name}»",
         "pipelines": "فتح مسارات المعالجة",
-        "trace": "فتح التتبع {id}",
         "services": "فتح الخدمات",
         "service": "فتح الخدمة «{name}»",
         "ingestion": "فتح مصادر البيانات",
         "home": "العودة إلى الرئيسية"
       },
       "openAction": "فتح",
-      "opened": "فُتح · {time}",
       "openIn": "فتح في {explorer}",
+      "openUnnamed": {
+        "alert": "فتح التنبيه",
+        "dashboard": "فتح لوحة المعلومات",
+        "incident": "فتح الحادث",
+        "service": "فتح الخدمة",
+        "trace": "فتح التتبع"
+      },
       "redacted": "عرض مرتبط (التفاصيل مخفية)",
       "unsupported": "هذه الوجهة غير مدعومة في هذا الإصدار"
     },
@@ -37760,7 +37766,11 @@
       "popOut": "نافذة عائمة"
     },
     "tray": {
-      "close": "إغلاق {title}"
+      "close": "إغلاق {title}",
+      "label": "الدردشات المصغّرة",
+      "toggle": "{count} دردشة مصغّرة | {count} دردشة مصغّرة",
+      "updated": "منذ {time}",
+      "heading": "الدردشات المصغّرة ({count})"
     },
     "window": {
       "dropSidebar": "تثبيت كشريط جانبي",
@@ -37984,7 +37994,7 @@
     "transcript": {
       "answerName": "{agent}، الإجابة على {prompt}",
       "earlierCount": "{count} رسالة سابقة | {count} رسائل سابقة",
-      "followUps": "المتابعات",
+      "followUps": "متابعات مقترحة",
       "name": "محادثة مع {product}",
       "showEarlier": "إظهار الرسائل السابقة",
       "turnLabel": "الدور {n}: {prompt}"
@@ -38090,7 +38100,8 @@
         "ask": "اسأل",
         "inputName": "اسأل {product}",
         "recentThreads": "المحادثات الأخيرة",
-        "askEmpty": "اكتب سؤالًا أو أرفق صورة للسؤال"
+        "askEmpty": "اكتب سؤالًا أو أرفق صورة للسؤال",
+        "askInWindow": "اسأل في نافذة عائمة"
       },
       "prefill": {
         "append": "إلحاق",
@@ -38171,7 +38182,9 @@
         }
       },
       "viewAll": "عرض الكل",
-      "whatCanYouDo": "ماذا يمكنك أن تفعل؟"
+      "whatCanYouDo": "ماذا يمكنك أن تفعل؟",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "أنا {product}. يمكنني كتابة {sql} و{vrl} و{promql} الخاصة بك، ومرافقتك خلال سجلاتك وتتبعاتك ومقاييسك وحوادثك."
     },
     "rca": {
       "tag": "تحليل الحادث",
@@ -38297,7 +38310,10 @@
       "copy": "نسخ إلى الحافظة",
       "copied": "تم النسخ",
       "copyManually": "تعذّر النسخ. حدّد النص واضغط {keys}.",
-      "unsaved": "يمكن تلخيص المحادثات المحفوظة فقط. اختر المحادثة كاملة بدلاً من ذلك."
+      "unsaved": "يمكن تلخيص المحادثات المحفوظة فقط. اختر المحادثة كاملة بدلاً من ذلك.",
+      "summaryIdle": "يكتب الذكاء الاصطناعي طلبًا قصيرًا من هذه الدردشة. لا يعمل إلا عندما تطلب ذلك.",
+      "generate": "إنشاء الملخص",
+      "regenerate": "إعادة الإنشاء"
     },
     "walkthrough": {
       "show": "عرض خطوات الوكيل",
@@ -38314,7 +38330,9 @@
       "alert": "تنبيه",
       "dashboard": "لوحة معلومات",
       "incident": "حادث",
-      "details": "التفاصيل"
+      "details": "التفاصيل",
+      "repeated": "×{count}",
+      "repeatedName": "{count} مرة على التوالي"
     }
   },
   "llmObservability": {

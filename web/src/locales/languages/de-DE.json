@@ -1324,6 +1324,7 @@
     "loadingFields": "Felder werden geladen…",
     "noFields": "Keine passenden Felder",
     "noValues": "Keine Vorschläge. Geben Sie einen Wert ein und drücken Sie die Eingabetaste",
+    "noCappedValues": "Keine Werte in den letzten {hours} h des ausgewählten Bereichs. Geben Sie einen Wert ein und drücken Sie die Eingabetaste",
     "noOperators": "Keine passenden Bedingungen",
     "removeFilter": "Filter entfernen",
     "clearAll": "Alle Filter zurücksetzen",
@@ -24743,6 +24744,7 @@
       "assistantComposerNewline": "Neue Zeile",
       "assistantComposerRecall": "Vorherigen Prompt abrufen",
       "assistantComposerSend": "Nachricht senden",
+      "assistantComposerSendWindow": "In einem schwebenden Fenster senden",
       "assistantGoToAnswer": "Zur neuesten Antwort springen",
       "assistantHistory": "Chats öffnen",
       "assistantOpen": "{product} öffnen",
@@ -36242,7 +36244,7 @@
         "offline": "Offline · Entwurf beibehalten",
         "busyFor": "Ausgelastet · erneut senden in {s} s",
         "pasteInline": "In die Nachricht einfügen",
-        "enterQueues": "Antwort läuft · Eingabetaste stellt in Warteschlange · {mod} Eingabetaste sendet sofort",
+        "enterQueues": "Antwort läuft · Enter stellt in Warteschlange · {mod}+Enter sendet sofort",
         "steerOff": "Oben entscheiden, um fortzufahren · {mod} Eingabetaste ist aus, solange eine Entscheidung wartet",
         "enterQueuesAttached": "Antwort läuft · Mit Anhang reiht auch {mod} Eingabetaste ein"
       },
@@ -37197,7 +37199,6 @@
       "cantOpen": "Kann hier nicht geöffnet werden",
       "fromAnswer": "Link in der Antwort",
       "groupName": "{title}, {details}",
-      "id": "ID {id}",
       "more": "Weitere Link-Aktionen",
       "newTab": "In neuem Tab öffnen",
       "open": {
@@ -37211,15 +37212,20 @@
         "incidents": "Vorfälle öffnen",
         "pipeline": "Pipeline „{name}“ öffnen",
         "pipelines": "Pipelines öffnen",
-        "trace": "Trace {id} öffnen",
         "services": "Services öffnen",
         "service": "Service „{name}“ öffnen",
         "ingestion": "Datenquellen öffnen",
         "home": "Zurück zur Startseite"
       },
       "openAction": "Öffnen",
-      "opened": "Geöffnet · {time}",
       "openIn": "In {explorer} öffnen",
+      "openUnnamed": {
+        "alert": "Alarm öffnen",
+        "dashboard": "Dashboard öffnen",
+        "incident": "Vorfall öffnen",
+        "service": "Service öffnen",
+        "trace": "Trace öffnen"
+      },
       "redacted": "Eine verlinkte Ansicht (Details ausgeblendet)",
       "unsupported": "Dieses Ziel wird in dieser Version nicht unterstützt"
     },
@@ -37760,7 +37766,11 @@
       "popOut": "Schwebendes Fenster"
     },
     "tray": {
-      "close": "{title} schließen"
+      "close": "{title} schließen",
+      "label": "Minimierte Chats",
+      "toggle": "{count} minimierter Chat | {count} minimierte Chats",
+      "updated": "vor {time}",
+      "heading": "Minimierte Chats ({count})"
     },
     "window": {
       "dropSidebar": "Als Seitenleiste anheften",
@@ -37984,7 +37994,7 @@
     "transcript": {
       "answerName": "{agent}, Antwort auf {prompt}",
       "earlierCount": "{count} frühere Nachricht | {count} frühere Nachrichten",
-      "followUps": "Nachfragen",
+      "followUps": "Vorgeschlagene Folgefragen",
       "name": "Unterhaltung mit {product}",
       "showEarlier": "Frühere Nachrichten anzeigen",
       "turnLabel": "Runde {n}: {prompt}"
@@ -38090,7 +38100,8 @@
         "ask": "Fragen",
         "inputName": "{product} fragen",
         "recentThreads": "Letzte Chats",
-        "askEmpty": "Geben Sie eine Frage ein oder hängen Sie ein Bild an, um zu fragen"
+        "askEmpty": "Geben Sie eine Frage ein oder hängen Sie ein Bild an, um zu fragen",
+        "askInWindow": "In einem schwebenden Fenster fragen"
       },
       "prefill": {
         "append": "Anhängen",
@@ -38171,7 +38182,9 @@
         }
       },
       "viewAll": "Alle anzeigen",
-      "whatCanYouDo": "Was können Sie tun?"
+      "whatCanYouDo": "Was können Sie tun?",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "Ich bin {product}. Ich kann Ihre {sql}, {vrl} und {promql} schreiben und Sie durch Ihre Logs, Traces, Metriken und Vorfälle führen."
     },
     "rca": {
       "tag": "Vorfallanalyse",
@@ -38297,7 +38310,10 @@
       "copy": "In die Zwischenablage kopieren",
       "copied": "Kopiert",
       "copyManually": "Kopieren nicht möglich. Markieren Sie den Text und drücken Sie {keys}.",
-      "unsaved": "Nur gespeicherte Chats können zusammengefasst werden. Wählen Sie stattdessen Gesamte Unterhaltung."
+      "unsaved": "Nur gespeicherte Chats können zusammengefasst werden. Wählen Sie stattdessen Gesamte Unterhaltung.",
+      "summaryIdle": "Die KI erstellt aus diesem Chat einen kurzen Prompt. Dieser wird nur auf Ihre Anfrage ausgeführt.",
+      "generate": "Zusammenfassung erstellen",
+      "regenerate": "Neu generieren"
     },
     "walkthrough": {
       "show": "Agentenschritte anzeigen",
@@ -38314,7 +38330,9 @@
       "alert": "Alarm",
       "dashboard": "Dashboard",
       "incident": "Vorfall",
-      "details": "Details"
+      "details": "Details",
+      "repeated": "×{count}",
+      "repeatedName": "{count}-mal in Folge"
     }
   },
   "llmObservability": {

@@ -1324,6 +1324,7 @@
     "loadingFields": "필드 로딩 중…",
     "noFields": "일치하는 필드 없음",
     "noValues": "제안 항목이 없습니다. 값을 입력하고 Enter를 누르세요",
+    "noCappedValues": "선택한 범위의 최근 {hours}시간 내에 값이 없습니다. 값을 입력하고 Enter를 누르세요",
     "noOperators": "일치하는 조건 없음",
     "removeFilter": "필터 제거",
     "clearAll": "모든 필터 지우기",
@@ -24743,6 +24744,7 @@
       "assistantComposerNewline": "새 줄",
       "assistantComposerRecall": "이전 프롬프트 불러오기",
       "assistantComposerSend": "메시지 보내기",
+      "assistantComposerSendWindow": "플로팅 창에서 보내기",
       "assistantGoToAnswer": "최신 답변으로 이동",
       "assistantHistory": "채팅 열기",
       "assistantOpen": "{product} 열기",
@@ -36242,7 +36244,7 @@
         "offline": "오프라인 · 초안 보관됨",
         "busyFor": "사용 중 · {s}초 후 다시 전송",
         "pasteInline": "메시지에 붙여넣기",
-        "enterQueues": "답변 실행 중 · Enter로 대기열에 추가 · {mod} Enter로 지금 보내기",
+        "enterQueues": "응답 진행 중 · Enter로 대기열 추가 · {mod} Enter로 즉시 전송",
         "steerOff": "계속하려면 위에서 결정하세요 · 결정을 기다리는 동안 {mod} Enter는 꺼져 있습니다",
         "enterQueuesAttached": "답변 진행 중 · 첨부가 있으면 {mod} Enter도 대기열에 추가합니다"
       },
@@ -37197,7 +37199,6 @@
       "cantOpen": "여기서는 열 수 없습니다",
       "fromAnswer": "답변의 링크",
       "groupName": "{title}, {details}",
-      "id": "ID {id}",
       "more": "링크 작업 더 보기",
       "newTab": "새 탭에서 열기",
       "open": {
@@ -37211,15 +37212,20 @@
         "incidents": "인시던트 열기",
         "pipeline": "파이프라인 “{name}” 열기",
         "pipelines": "파이프라인 열기",
-        "trace": "트레이스 {id} 열기",
         "services": "서비스 열기",
         "service": "서비스 “{name}” 열기",
         "ingestion": "데이터 소스 열기",
         "home": "홈으로 돌아가기"
       },
       "openAction": "열기",
-      "opened": "열림 · {time}",
       "openIn": "{explorer}에서 열기",
+      "openUnnamed": {
+        "alert": "알림 열기",
+        "dashboard": "대시보드 열기",
+        "incident": "인시던트 열기",
+        "service": "서비스 열기",
+        "trace": "트레이스 열기"
+      },
       "redacted": "연결된 보기 (세부 정보 숨김)",
       "unsupported": "이 버전에서는 이 대상이 지원되지 않습니다"
     },
@@ -37760,7 +37766,11 @@
       "popOut": "플로팅 창"
     },
     "tray": {
-      "close": "{title} 닫기"
+      "close": "{title} 닫기",
+      "label": "최소화된 채팅",
+      "toggle": "{count}개의 최소화된 채팅 | {count}개의 최소화된 채팅",
+      "updated": "{time} 전",
+      "heading": "최소화된 채팅 ({count})"
     },
     "window": {
       "dropSidebar": "사이드바로 고정",
@@ -37984,7 +37994,7 @@
     "transcript": {
       "answerName": "{agent}, {prompt}에 대한 답변",
       "earlierCount": "{count}개의 이전 메시지 | {count}개의 이전 메시지",
-      "followUps": "후속 질문",
+      "followUps": "추천 후속 질문",
       "name": "{product}와의 대화",
       "showEarlier": "이전 메시지 보기",
       "turnLabel": "턴 {n}: {prompt}"
@@ -38090,7 +38100,8 @@
         "ask": "질문하기",
         "inputName": "{product}에 질문하기",
         "recentThreads": "최근 채팅",
-        "askEmpty": "질문을 입력하거나 이미지를 첨부하여 질문하세요"
+        "askEmpty": "질문을 입력하거나 이미지를 첨부하여 질문하세요",
+        "askInWindow": "플로팅 창에서 질문하기"
       },
       "prefill": {
         "append": "추가",
@@ -38171,7 +38182,9 @@
         }
       },
       "viewAll": "모두 보기",
-      "whatCanYouDo": "무엇을 할 수 있나요?"
+      "whatCanYouDo": "무엇을 할 수 있나요?",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "저는 {product}입니다. {sql}, {vrl}, {promql}을 작성해 드리고, 로그·트레이스·메트릭·인시던트를 안내해 드립니다."
     },
     "rca": {
       "tag": "인시던트 분석",
@@ -38297,7 +38310,10 @@
       "copy": "클립보드에 복사",
       "copied": "복사됨",
       "copyManually": "복사할 수 없습니다. 텍스트를 선택하고 {keys}를 누르세요.",
-      "unsaved": "저장된 채팅만 요약할 수 있습니다. 대신 전체 대화를 선택하세요."
+      "unsaved": "저장된 채팅만 요약할 수 있습니다. 대신 전체 대화를 선택하세요.",
+      "summaryIdle": "AI가 이 채팅에서 짧은 프롬프트를 작성합니다. 요청할 때만 실행됩니다.",
+      "generate": "요약 생성",
+      "regenerate": "다시 생성"
     },
     "walkthrough": {
       "show": "에이전트 단계 보기",
@@ -38314,7 +38330,9 @@
       "alert": "알림",
       "dashboard": "대시보드",
       "incident": "인시던트",
-      "details": "세부 정보"
+      "details": "세부 정보",
+      "repeated": "×{count}",
+      "repeatedName": "{count}회 연속"
     }
   },
   "llmObservability": {

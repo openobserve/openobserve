@@ -1324,6 +1324,7 @@
     "loadingFields": "Cargando campos…",
     "noFields": "No hay campos coincidentes",
     "noValues": "No hay sugerencias. Escribe un valor y pulsa Intro",
+    "noCappedValues": "No hay valores en las últimas {hours} h del rango seleccionado. Escribe un valor y pulsa Intro",
     "noOperators": "No hay condiciones coincidentes",
     "removeFilter": "Quitar filtro",
     "clearAll": "Borrar todos los filtros",
@@ -24743,6 +24744,7 @@
       "assistantComposerNewline": "Nueva línea",
       "assistantComposerRecall": "Recuperar el prompt anterior",
       "assistantComposerSend": "Enviar mensaje",
+      "assistantComposerSendWindow": "Enviar en una ventana flotante",
       "assistantGoToAnswer": "Ir a la última respuesta",
       "assistantHistory": "Abrir chats",
       "assistantOpen": "Abrir {product}",
@@ -36242,7 +36244,7 @@
         "offline": "Sin conexión · borrador conservado",
         "busyFor": "Ocupado · vuelve a enviar en {s} s",
         "pasteInline": "Pegar en el mensaje",
-        "enterQueues": "Respuesta en curso · Intro pone en cola · {mod} Intro envía ahora",
+        "enterQueues": "Respuesta en curso · Intro añade a la cola · {mod} Intro envía ahora",
         "steerOff": "Decide arriba para continuar · {mod} Intro está desactivado mientras espera una decisión",
         "enterQueuesAttached": "Respuesta en curso · Con un adjunto, {mod} Intro también pone en cola"
       },
@@ -37197,7 +37199,6 @@
       "cantOpen": "No se puede abrir aquí",
       "fromAnswer": "Enlace en la respuesta",
       "groupName": "{title}, {details}",
-      "id": "ID {id}",
       "more": "Más acciones del enlace",
       "newTab": "Abrir en una pestaña nueva",
       "open": {
@@ -37211,15 +37212,20 @@
         "incidents": "Abrir incidentes",
         "pipeline": "Abrir pipeline «{name}»",
         "pipelines": "Abrir pipelines",
-        "trace": "Abrir traza {id}",
         "services": "Abrir servicios",
         "service": "Abrir servicio «{name}»",
         "ingestion": "Abrir fuentes de datos",
         "home": "Volver a Inicio"
       },
       "openAction": "Abrir",
-      "opened": "Abierto · {time}",
       "openIn": "Abrir en {explorer}",
+      "openUnnamed": {
+        "alert": "Abrir alerta",
+        "dashboard": "Abrir dashboard",
+        "incident": "Abrir incidente",
+        "service": "Abrir servicio",
+        "trace": "Abrir traza"
+      },
       "redacted": "Una vista vinculada (detalles ocultos)",
       "unsupported": "Este destino no es compatible con esta versión"
     },
@@ -37760,7 +37766,11 @@
       "popOut": "Ventana flotante"
     },
     "tray": {
-      "close": "Cerrar {title}"
+      "close": "Cerrar {title}",
+      "label": "Chats minimizados",
+      "toggle": "{count} chat minimizado | {count} chats minimizados",
+      "updated": "hace {time}",
+      "heading": "Chats minimizados ({count})"
     },
     "window": {
       "dropSidebar": "Fijar como barra lateral",
@@ -37984,7 +37994,7 @@
     "transcript": {
       "answerName": "{agent}, respuesta a {prompt}",
       "earlierCount": "{count} mensaje anterior | {count} mensajes anteriores",
-      "followUps": "Seguimientos",
+      "followUps": "Sugerencias de seguimiento",
       "name": "Conversación con {product}",
       "showEarlier": "Mostrar mensajes anteriores",
       "turnLabel": "Turno {n}: {prompt}"
@@ -38090,7 +38100,8 @@
         "ask": "Preguntar",
         "inputName": "Pregunta a {product}",
         "recentThreads": "Chats recientes",
-        "askEmpty": "Escribe una pregunta o adjunta una imagen para preguntar"
+        "askEmpty": "Escribe una pregunta o adjunta una imagen para preguntar",
+        "askInWindow": "Preguntar en una ventana flotante"
       },
       "prefill": {
         "append": "Añadir",
@@ -38171,7 +38182,9 @@
         }
       },
       "viewAll": "Ver todo",
-      "whatCanYouDo": "¿Qué puedes hacer?"
+      "whatCanYouDo": "¿Qué puedes hacer?",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "Soy {product}. Puedo escribir tus consultas {sql}, {vrl} y {promql}, y guiarte por tus logs, trazas, métricas e incidentes."
     },
     "rca": {
       "tag": "Análisis de incidentes",
@@ -38297,7 +38310,10 @@
       "copy": "Copiar al portapapeles",
       "copied": "Copiado",
       "copyManually": "No se pudo copiar. Selecciona el texto y pulsa {keys}.",
-      "unsaved": "Solo se pueden resumir los chats guardados. Elige Conversación completa."
+      "unsaved": "Solo se pueden resumir los chats guardados. Elige Conversación completa.",
+      "summaryIdle": "La IA redacta un prompt breve a partir de este chat. Solo se ejecuta cuando se lo pides.",
+      "generate": "Generar resumen",
+      "regenerate": "Regenerar"
     },
     "walkthrough": {
       "show": "Mostrar pasos del agente",
@@ -38314,7 +38330,9 @@
       "alert": "Alerta",
       "dashboard": "Panel",
       "incident": "Incidente",
-      "details": "Detalles"
+      "details": "Detalles",
+      "repeated": "×{count}",
+      "repeatedName": "{count} veces seguidas"
     }
   },
   "llmObservability": {

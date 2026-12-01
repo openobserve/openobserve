@@ -1324,6 +1324,7 @@
     "loadingFields": "正在加载字段…",
     "noFields": "没有匹配的字段",
     "noValues": "无建议。输入值后按 Enter",
+    "noCappedValues": "所选范围最近 {hours} 小时内没有值。输入一个值并按 Enter",
     "noOperators": "没有匹配的条件",
     "removeFilter": "移除过滤器",
     "clearAll": "清除所有过滤器",
@@ -24743,6 +24744,7 @@
       "assistantComposerNewline": "换行",
       "assistantComposerRecall": "调出上一条提示词",
       "assistantComposerSend": "发送消息",
+      "assistantComposerSendWindow": "在浮动窗口中发送",
       "assistantGoToAnswer": "跳转到最新回答",
       "assistantHistory": "打开聊天",
       "assistantOpen": "打开 {product}",
@@ -36242,7 +36244,7 @@
         "offline": "离线 · 已保留草稿",
         "busyFor": "繁忙 · {s} 秒后可再次发送",
         "pasteInline": "粘贴到消息中",
-        "enterQueues": "正在回答 · Enter 加入队列 · {mod} Enter 立即发送",
+        "enterQueues": "回答进行中 · Enter 排队 · {mod} Enter 立即发送",
         "steerOff": "请在上方做出决定以继续 · 等待决定时 {mod} Enter 不可用",
         "enterQueuesAttached": "正在回答 · 有附件时，{mod} Enter 也会加入队列"
       },
@@ -37197,7 +37199,6 @@
       "cantOpen": "无法在此打开",
       "fromAnswer": "答案中的链接",
       "groupName": "{title}，{details}",
-      "id": "ID {id}",
       "more": "更多链接操作",
       "newTab": "在新标签页中打开",
       "open": {
@@ -37211,15 +37212,20 @@
         "incidents": "打开事件",
         "pipeline": "打开流水线“{name}”",
         "pipelines": "打开流水线",
-        "trace": "打开追踪 {id}",
         "services": "打开服务",
         "service": "打开服务“{name}”",
         "ingestion": "打开数据源",
         "home": "返回主页"
       },
       "openAction": "打开",
-      "opened": "已打开 · {time}",
       "openIn": "在{explorer}中打开",
+      "openUnnamed": {
+        "alert": "打开告警",
+        "dashboard": "打开仪表盘",
+        "incident": "打开事件",
+        "service": "打开服务",
+        "trace": "打开追踪"
+      },
       "redacted": "链接视图（详情已隐藏）",
       "unsupported": "此版本不支持该目标"
     },
@@ -37760,7 +37766,11 @@
       "popOut": "浮动窗口"
     },
     "tray": {
-      "close": "关闭 {title}"
+      "close": "关闭 {title}",
+      "label": "已最小化的对话",
+      "toggle": "{count} 个已最小化的对话 | {count} 个已最小化的对话",
+      "updated": "{time}前",
+      "heading": "已最小化的对话（{count}）"
     },
     "window": {
       "dropSidebar": "固定为侧边栏",
@@ -37984,7 +37994,7 @@
     "transcript": {
       "answerName": "{agent}，对 {prompt} 的回答",
       "earlierCount": "{count} 条更早的消息 | {count} 条更早的消息",
-      "followUps": "追问",
+      "followUps": "建议的后续问题",
       "name": "与 {product} 的对话",
       "showEarlier": "显示更早的消息",
       "turnLabel": "第 {n} 轮：{prompt}"
@@ -38090,7 +38100,8 @@
         "ask": "提问",
         "inputName": "向 {product} 提问",
         "recentThreads": "最近对话",
-        "askEmpty": "输入问题或附上图片进行提问"
+        "askEmpty": "输入问题或附上图片进行提问",
+        "askInWindow": "在浮动窗口中提问"
       },
       "prefill": {
         "append": "追加",
@@ -38171,7 +38182,9 @@
         }
       },
       "viewAll": "查看全部",
-      "whatCanYouDo": "你能做什么？"
+      "whatCanYouDo": "你能做什么？",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "我是 {product}。我可以帮你编写 {sql}、{vrl} 和 {promql}，并带你了解你的日志、追踪、指标和事件。"
     },
     "rca": {
       "tag": "事件分析",
@@ -38297,7 +38310,10 @@
       "copy": "复制到剪贴板",
       "copied": "已复制",
       "copyManually": "无法复制。请选中文本并按 {keys}。",
-      "unsaved": "只能摘要已保存的对话。请改选“完整对话”。"
+      "unsaved": "只能摘要已保存的对话。请改选“完整对话”。",
+      "summaryIdle": "AI 会根据此对话生成一段简短的提示词。仅在您要求时才运行。",
+      "generate": "生成摘要",
+      "regenerate": "重新生成"
     },
     "walkthrough": {
       "show": "显示智能体步骤",
@@ -38314,7 +38330,9 @@
       "alert": "告警",
       "dashboard": "仪表盘",
       "incident": "事件",
-      "details": "详情"
+      "details": "详情",
+      "repeated": "×{count}",
+      "repeatedName": "连续 {count} 次"
     }
   },
   "llmObservability": {
