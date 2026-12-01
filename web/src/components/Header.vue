@@ -268,19 +268,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="header-utility-icons flex items-center gap-x-2 max-md:shrink-0 max-md:gap-x-1 md:max-xl:shrink-0"
         >
           <!-- AI ASSISTANT: leads the utility-icon cluster; a license that lacks it shows the lock. -->
-          <OButton
-            v-if="aiLicenseLocked"
-            variant="ghost"
-            size="icon-toolbar"
-            @click="openLockedAiAssistant"
-            data-test="menu-link-ai-locked"
-            :aria-label="aiButtonLabel"
-            class="relative"
-          >
-            <AssistantSpark :size="20" />
-            <OLockBadge class="-end-2! -top-1!" />
-            <OTooltip side="bottom" align="center" :content="aiButtonLabel" />
-          </OButton>
+          <!-- A locked assistant explains itself in place; leaving the page would lose the user's work. -->
+          <OPopover v-if="aiLicenseLocked" side="bottom" align="end" :aria-label="aiButtonLabel">
+            <template #trigger>
+              <OButton
+                variant="ghost"
+                size="icon-toolbar"
+                data-test="menu-link-ai-locked"
+                :aria-label="aiButtonLabel"
+                class="relative"
+              >
+                <AssistantSpark :size="20" />
+                <OLockBadge class="-end-2! -top-1!" />
+                <OTooltip side="bottom" align="center" :content="aiButtonLabel" />
+              </OButton>
+            </template>
+            <p class="text-text-body max-w-64 text-sm" data-test="menu-link-ai-locked-popover">
+              {{ aiButtonLabel }}
+            </p>
+          </OPopover>
           <AssistantHeaderButton v-else-if="aiAssistantShown" />
 
           <!-- THEME SWITCHER: Toggle between light and dark mode -->
@@ -524,6 +530,7 @@ import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OPageHeaderStatus from "@/lib/core/PageHeader/OPageHeaderStatus.vue";
 import AssistantSpark from "@/components/ai-assistant/common/AssistantSpark.vue";
 import OLockBadge from "@/lib/core/Badge/OLockBadge.vue";
+import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { checkFeatureAccess } from "@/utils/enterpriseFeatures";
 import { readSlackOrgConfig } from "@/utils/slackSettings";
@@ -539,13 +546,14 @@ import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
 import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
 
 import { getImageURL } from "@/utils/zincutils";
-import { featureLockedPath, menuState } from "@/utils/featureGate";
+import { menuState } from "@/utils/featureGate";
 import { useFeatureNames, useLockedLabel } from "@/composables/useFeatureLock";
 import { chartColor } from "@/utils/chartTheme";
 
 export default defineComponent({
   name: "HeaderComponent",
   components: {
+    OPopover,
     // Async, so the header's chunk does not carry the assistant.
     AssistantHeaderButton: defineAsyncComponent(
       () => import("@/components/ai-assistant/shell/AssistantHeaderButton.vue"),
@@ -827,13 +835,6 @@ export default defineComponent({
       emit("goToAbout");
     };
 
-    const openLockedAiAssistant = () => {
-      router.push({
-        path: featureLockedPath("ai_assistant"),
-        query: { org_identifier: props.store.state.selectedOrganization?.identifier },
-      });
-    };
-
     const openSlack = () => {
       emit("openSlack");
     };
@@ -889,7 +890,6 @@ export default defineComponent({
       goToHome,
       homeUrl,
       goToAbout,
-      openLockedAiAssistant,
       aiButtonLabel,
       focusMode,
       aiLicenseLocked,

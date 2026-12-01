@@ -562,6 +562,15 @@ const tableData = computed<TData[]>(() => {
   return source ? source.slice() : [];
 });
 
+// A filtered-out row takes its cell away without a mouseleave, so the bubble would stay on screen.
+watch(
+  tableData,
+  () => {
+    if (overflowAnchor.value && !overflowAnchor.value.isConnected) hideCellOverflow();
+  },
+  { flush: "post" },
+);
+
 watch(
   [tableData, () => props.loading, () => props.error, () => props.loadingResetKey],
   ([rows, loading, error, resetKey], previous) => {

@@ -52,6 +52,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <LicenseSearchBanner v-if="config.isEnterprise === 'true' && config.isCloud === 'false'" />
         <LicenseExpiryBanner v-if="config.isEnterprise === 'true' && config.isCloud === 'false'" />
         <ContractUsageBanner v-if="config.isCloud === 'true'" />
+        <ContractBufferBanner v-if="config.isCloud === 'true'" />
       </div>
 
       <!-- Header component containing logo, navigation, and user controls -->
@@ -170,17 +171,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <!-- Enter-only fade, skipped on a return; the body's slide lives in OPageLayout so the header stays put. -->
               <FeatureLockBoundary :feature="lockedFeature">
                 <SecurityPageGate v-if="securityGated" />
-                <router-view v-else v-slot="{ Component }">
-                  <OAccessBoundary>
-                    <keep-alive :include="KEPT_ALIVE_VIEWS" @vue:unmounted="forgetKeptViews">
-                      <component
-                        :is="Component"
-                        :class="[routeEnterClass(Component), 'h-full']"
-                        @sendToAiChat="relayToChat"
-                      />
-                    </keep-alive>
-                  </OAccessBoundary>
-                </router-view>
+                <OPageLockedBody v-else :replace="!!$route.meta.lockReplacesPage">
+                  <router-view v-slot="{ Component }">
+                    <OAccessBoundary>
+                      <keep-alive :include="KEPT_ALIVE_VIEWS" @vue:unmounted="forgetKeptViews">
+                        <component
+                          :is="Component"
+                          :class="[routeEnterClass(Component), 'h-full']"
+                          @sendToAiChat="relayToChat"
+                        />
+                      </keep-alive>
+                    </OAccessBoundary>
+                  </router-view>
+                </OPageLockedBody>
               </FeatureLockBoundary>
             </div>
             <div
@@ -328,6 +331,7 @@ import useStreams from "@/composables/useStreams";
 import { userDataStreams } from "@/utils/internalStreams";
 import FirstDataNotice from "@/components/ingestion/FirstDataNotice.vue";
 import FeatureLockBoundary from "@/components/common/FeatureLockBoundary.vue";
+import OPageLockedBody from "@/lib/core/PageLayout/OPageLockedBody.vue";
 import SecurityPageGate from "@/components/security/SecurityPageGate.vue";
 import { clearLicenseDenials } from "@/composables/useLicenseDenials";
 import { dashboardSaveConflictState } from "@/composables/dashboard/dashboardSaveConflictState";
@@ -346,6 +350,7 @@ import PasswordExpiryBanner from "@/components/common/PasswordExpiryBanner.vue";
 import LicenseExpiryBanner from "@/enterprise/components/billings/LicenseExpiryBanner.vue";
 import LicenseSearchBanner from "@/enterprise/components/billings/LicenseSearchBanner.vue";
 import ContractUsageBanner from "@/enterprise/components/billings/ContractUsageBanner.vue";
+import ContractBufferBanner from "@/enterprise/components/billings/ContractBufferBanner.vue";
 import useRoutePrefetch from "@/composables/useRoutePrefetch";
 import { toast, dismissAll } from "@/lib/feedback/Toast/useToast";
 import { purgeOrgQueries, queryClient } from "@/composables/query/queryClient";
@@ -391,6 +396,7 @@ export default defineComponent({
     LicenseSearchBanner,
     LicenseExpiryBanner,
     ContractUsageBanner,
+    ContractBufferBanner,
     "keep-alive": KeepAlive,
     OAccessBoundary,
     ONavbar,
@@ -412,6 +418,7 @@ export default defineComponent({
     FirstDataNotice,
     EditorDraftSignOutDialog,
     FeatureLockBoundary,
+    OPageLockedBody,
     SecurityPageGate,
     VersionCompareDrawerHost: defineAsyncComponent(
       () => import("@/enterprise/components/ServiceVersions/VersionCompareDrawerHost.vue"),
@@ -1077,7 +1084,13 @@ export default defineComponent({
 
       const anchor = linksList.value.findIndex((link) => link.name === anchorName);
       if (anchor === -1) return;
-      linksList.value.splice(anchor + 1, 0, { ...entry, locked, lockedMessage, licenseLocked });
+      linksList.value.splice(anchor + 1, 0, {
+        ...entry,
+        locked,
+        lockedMessage,
+        licenseLocked,
+        licenseFeature: featureKey,
+      });
     };
 
     const updateIncidentsMenu = () => {
@@ -1139,6 +1152,7 @@ export default defineComponent({
         link: "/downtimes",
         name: "downtimes",
         licenseLocked,
+        licenseFeature: "alerts",
       });
     };
     watch(downtimesMenuState, () => updateDowntimesMenu(), { immediate: false });
@@ -1168,6 +1182,7 @@ export default defineComponent({
           icon: "auto-awesome",
           link: "/ai",
           name: "aiObservability",
+          licenseFeature: "ai_observability",
         },
         aiObservabilityMenuState.value,
         () => {
@@ -1197,6 +1212,7 @@ export default defineComponent({
           icon: "radar",
           link: "/synthetics",
           name: "synthetics",
+          licenseFeature: "synthetics",
         },
         syntheticsMenuState.value,
         () => {
@@ -1223,6 +1239,7 @@ export default defineComponent({
           icon: "memory",
           link: "/profiles",
           name: "profiles",
+          licenseFeature: "continuous_profiling",
         },
         profilesMenuState.value,
         () => {
@@ -1253,7 +1270,7 @@ export default defineComponent({
         const state = featureState(features.value, key);
         if (state === "hidden") return [];
         const { licenseLocked: _, ...rest } = link;
-        return [state === "locked" ? { ...rest, licenseLocked: true } : rest];
+        return [state === "locked" ? { ...rest, licenseLocked: true, licenseFeature: key } : rest];
       });
     };
     watch(features, () => applyLicenseStates(), { immediate: false });

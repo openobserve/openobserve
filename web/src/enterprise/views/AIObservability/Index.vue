@@ -119,6 +119,8 @@ import type { SectionHubGroup, SectionHubItem } from "@/components/common/Sectio
 import { navSection } from "./navSection";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import { buildFeatureGateContext, checkFeatureAccess } from "@/utils/enterpriseFeatures";
+import { featureState } from "@/utils/featureGate";
+import { useLockedLabel } from "@/composables/useFeatureLock";
 import {
   AI_OBSERVABILITY_SECTIONS,
   AI_OBSERVABILITY_TABBED_ITEMS,
@@ -198,6 +200,14 @@ type SectionEntry = Omit<SectionHubItem, "icon" | "dataTest"> & {
   footer?: true;
 };
 
+// The license or contract locks the whole shell at once, so every entry carries its lock.
+const lockedLabelOf = useLockedLabel();
+const shellLockLabel = computed(() =>
+  featureState(store.state.zoConfig?.features, "ai_observability") === "locked"
+    ? lockedLabelOf(["ai_observability"])
+    : undefined,
+);
+
 // Derived from AI_OBSERVABILITY_SECTIONS, the list the routers use, so nav keys can't drift from routes.
 const sectionEntries = computed<SectionEntry[]>(() => {
   const featureGateCtx = buildFeatureGateContext(store.state.zoConfig);
@@ -236,7 +246,8 @@ const sectionEntries = computed<SectionEntry[]>(() => {
       footer: section.footer,
       locked,
       lockedMessage,
-      lockedLabel: locked ? lockedMessage : undefined,
+      licenseLocked: !!shellLockLabel.value || undefined,
+      lockedLabel: locked ? lockedMessage : shellLockLabel.value,
     };
   });
 });
@@ -272,7 +283,8 @@ const railItems = computed<SectionEntry[]>(() => {
       group: entry.group,
       locked: !open || undefined,
       lockedMessage: open ? undefined : entry.lockedMessage,
-      lockedLabel: open ? undefined : entry.lockedMessage,
+      licenseLocked: entry.licenseLocked,
+      lockedLabel: open ? shellLockLabel.value : entry.lockedMessage,
     });
   }
   return items;

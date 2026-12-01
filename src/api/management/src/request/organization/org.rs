@@ -297,6 +297,7 @@ pub async fn all_organizations(
         })
         .collect();
 
+    let contract_credits = contract_ai_credit_limits().await;
     let quota = openobserve_core::trial_quota::synthetics_quota_for_orgs(
         all_orgs.iter().map(|org| org.identifier.clone()).collect(),
     )
@@ -325,7 +326,10 @@ pub async fn all_organizations(
                 .map(|(st, ..)| i16::from(*st) as i32)
                 .unwrap_or_default(),
             credits_used: openobserve_core::trial_quota::get_used(&org.identifier),
-            credits_limit: openobserve_core::trial_quota::get_limit(&org.identifier),
+            credits_limit: contract_credits
+                .get(&org.identifier)
+                .copied()
+                .unwrap_or_else(|| openobserve_core::trial_quota::get_limit(&org.identifier)),
             browser_steps_used: synthetics.browser_used,
             browser_steps_limit: synthetics.browser_limit,
             protocol_steps_used: synthetics.protocol_used,
@@ -1138,6 +1142,28 @@ pub async fn set_paid_overage_status(
         )
     };
     apply_paid_overage_change(request.enabled, read, write).await
+}
+
+/// Each contract org's AI-credit limit from its live contract, which the trial quota does not hold.
+#[cfg(feature = "cloud")]
+async fn contract_ai_credit_limits() -> HashMap<String, u64> {
+    use o2_enterprise::enterprise::cloud::org_contracts_synced;
+
+    let rows = match org_contracts_synced::list_active(config::utils::time::now_micros()).await {
+        Ok(rows) => rows,
+        Err(e) => {
+            log::warn!("[CONTRACTS] listing live contracts for AI credit limits failed: {e}");
+            return HashMap::new();
+        }
+    };
+    // a contract cloud refused to apply sets nothing for its org
+    rows.iter()
+        .filter(|row| row.blocked_reason.is_none())
+        .filter_map(|row| {
+            let limit = row.document().ok()?.typed_limits().get("ai_credits")?.limit;
+            Some((row.org_id.clone(), limit))
+        })
+        .collect()
 }
 
 #[cfg(feature = "cloud")]

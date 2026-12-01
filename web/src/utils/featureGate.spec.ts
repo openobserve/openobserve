@@ -190,8 +190,19 @@ describe("lockReason", () => {
 });
 
 describe("usageBlockEnd", () => {
-  it("formats the block's end in microseconds as the banner does, in UTC", () => {
-    expect(usageBlockEnd(Date.UTC(2026, 10, 27, 0, 0) * 1000)).toBe("2026-11-27 00:00 UTC");
+  it("shows the end in UTC at minute precision with the time left", () => {
+    const now = Date.UTC(2026, 10, 26, 15, 0);
+    expect(usageBlockEnd(Date.UTC(2026, 10, 27, 0, 0) * 1000, now)).toBe(
+      "Nov 27 00:00 UTC (in 9 hr.)",
+    );
+  });
+
+  it("drops the date when the end is today and adds the year when it is in another", () => {
+    const now = Date.UTC(2026, 10, 26, 15, 0);
+    expect(usageBlockEnd(Date.UTC(2026, 10, 26, 18, 0) * 1000, now)).toBe("18:00 UTC (in 3 hr.)");
+    expect(usageBlockEnd(Date.UTC(2027, 0, 2, 0, 0) * 1000, now)).toContain(
+      "Jan 2, 2027 00:00 UTC",
+    );
   });
 });
 

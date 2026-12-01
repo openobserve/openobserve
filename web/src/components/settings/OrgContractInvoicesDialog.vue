@@ -19,11 +19,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :open="open"
     size="lg"
     :title="t('settings.organizationManagementPage.contractInvoicesTitle', { name: orgName })"
-    :sub-title="t('settings.organizationManagementPage.contractInvoicesSubtitle')"
     data-test="org-contract-invoices-dialog"
     @update:open="$emit('update:open', $event)"
   >
-    <div>
+    <div class="flex flex-col gap-3">
+      <!-- In the body, not the dialog subtitle: the subtitle is one cut line, and this sentence must be read whole. -->
+      <p class="text-text-secondary text-sm" data-test="org-contract-invoices-subtitle">
+        {{ t("settings.organizationManagementPage.contractInvoicesSubtitle") }}
+      </p>
       <div
         v-if="loading && !invoices.length"
         class="text-text-secondary py-8 text-center text-sm"
@@ -52,16 +55,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="rounded-default bg-surface-secondary flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2"
           :data-test="`org-contract-invoice-${invoice.invoice_id}`"
         >
-          <div class="flex min-w-0 flex-1 flex-col">
-            <span class="text-text-body truncate text-sm font-medium">
-              {{ invoice.invoice_id }}
+          <div class="flex min-w-0 flex-1 basis-60 flex-col gap-0.5">
+            <span
+              class="text-text-body text-sm font-medium"
+              data-test="org-contract-invoice-headline"
+            >
+              {{ headline(invoice) }}
             </span>
-            <span class="text-text-secondary text-xs">
+            <span class="text-text-secondary text-xs break-all">{{ invoice.invoice_id }}</span>
+            <span
+              v-for="line in invoice.lines ?? []"
+              :key="line.meter"
+              class="text-text-body text-xs"
+              data-test="org-contract-invoice-line"
+            >
+              {{ lineText(line) }}
+            </span>
+            <span class="text-text-secondary text-xs" data-test="org-contract-invoice-recipients">
               {{
-                t("settings.organizationManagementPage.contractInvoiceWindow", {
-                  start: formatTime(invoice.window_start),
-                  end: formatTime(invoice.window_end),
-                })
+                invoice.recipients?.length
+                  ? t("settings.organizationManagementPage.contractInvoiceRecipients", {
+                      recipients: raw(invoice.recipients.join(", ")),
+                    })
+                  : t("settings.organizationManagementPage.contractInvoiceNoRecipients")
               }}
             </span>
           </div>
@@ -108,17 +124,36 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 import { defineComponent, ref, watch } from "vue";
 import { useStore } from "vuex";
-import { useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import { formatOrgRange, formatOrgTime } from "@/utils/formatters";
+import {
+  meterLabel,
+  meterLabels,
+  overagePrice,
+  quantity,
+} from "@/enterprise/components/billings/contractMeters";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import OrganizationServices from "@/services/organizations";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import { timestampToTimezoneDate } from "@/utils/zincutils";
+
+/** One meter of an invoice: what was included, used and billed over it. */
+export interface ContractInvoiceLine {
+  meter: string;
+  unit: string;
+  included: number;
+  used: number;
+  overage: number;
+  unit_amount: string;
+  divide_by: number;
+  amount: string;
+}
 
 export interface ContractInvoice {
   invoice_id: string;
+  lines?: ContractInvoiceLine[];
   contract_id: string;
   org_id: string;
   window_kind: string;
@@ -204,7 +239,31 @@ export default defineComponent({
     };
 
     const formatTime = (micros: number): string =>
-      `${timestampToTimezoneDate(micros, "UTC", "yyyy-MM-dd HH:mm")} UTC`;
+      formatOrgTime(micros / 1000, { timeZone: "UTC", showZone: true });
+
+    // Contract windows close on UTC boundaries, so the period reads in UTC whatever the org's zone is.
+    const headline = (invoice: ContractInvoice): I18nText =>
+      t("settings.organizationManagementPage.contractInvoiceHeadline", {
+        period: raw(
+          formatOrgRange(invoice.window_start / 1000, invoice.window_end / 1000, {
+            timeZone: "UTC",
+          }),
+        ),
+        meters: meterLabels(
+          (invoice.lines ?? []).map((line) => line.meter),
+          t,
+        ),
+      });
+
+    const lineText = (line: ContractInvoiceLine): I18nText =>
+      t("settings.organizationManagementPage.contractInvoiceLine", {
+        meter: meterLabel(line.meter, t),
+        used: quantity(line.unit, line.used, t),
+        included: quantity(line.unit, line.included, t),
+        over: quantity(line.unit, line.overage, t),
+        price: overagePrice({ ...line, until: 0 }, t),
+        amount: raw(line.amount),
+      });
 
     const statusVariant = (status: ContractInvoice["status"]): BadgeVariant => {
       if (status === "sent") return "success-soft";
@@ -236,6 +295,9 @@ export default defineComponent({
       resending,
       resend,
       formatTime,
+      headline,
+      lineText,
+      raw,
       statusVariant,
       statusLabel,
     };

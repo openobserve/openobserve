@@ -22,12 +22,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :subtitle="t('settings.organizationManagementPage.subtitle')"
       bleed
     >
-      <div
+      <OContent
         v-if="contractStatus?.sync_active"
         class="mt-2.5 flex flex-col gap-2 text-sm"
         data-test="org-management-contract-sync-status"
       >
-        <div data-test="org-management-contract-last-sync">
+        <div class="text-text-secondary" data-test="org-management-contract-last-sync">
           {{
             contractStatus.last_success
               ? t("settings.organizationManagementPage.lastContractSync", {
@@ -48,40 +48,97 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             })
           "
         />
-        <div v-if="contractStatus.blocked.length" data-test="org-management-contract-blocked">
-          <div class="font-semibold">
-            {{ t("settings.organizationManagementPage.blockedContractsTitle") }}
+        <OBanner
+          v-if="contractStatus.blocked.length || contractStatus.usage_blocks?.length"
+          variant="warning"
+          icon="warning"
+          data-test="org-management-contract-notices"
+        >
+          <div class="flex flex-col gap-2">
+            <div v-if="contractStatus.blocked.length" data-test="org-management-contract-blocked">
+              <div class="font-semibold">
+                {{ t("settings.organizationManagementPage.blockedContractsTitle") }}
+              </div>
+              <ul>
+                <li
+                  v-for="contract in contractStatus.blocked"
+                  :key="contract.contract_id"
+                  class="flex flex-wrap items-center gap-x-2"
+                  :data-test="`org-management-contract-blocked-${contract.org_id}`"
+                >
+                  <i18n-t
+                    keypath="settings.organizationManagementPage.blockedContractLine"
+                    tag="span"
+                    scope="global"
+                  >
+                    <template #org>
+                      <OButton
+                        v-if="orgRow(contract.org_id)"
+                        variant="link"
+                        size="xs"
+                        type="button"
+                        :data-test="`org-management-contract-blocked-link-${contract.org_id}`"
+                        @click="showOrgRow(contract.org_id)"
+                        >{{ orgLabel(contract.org_id) }}</OButton
+                      >
+                      <template v-else>{{ contract.org_id }}</template>
+                    </template>
+                    <template #reason>{{ contract.reason ?? "—" }}</template>
+                  </i18n-t>
+                  <OButton
+                    v-if="orgRow(contract.org_id)"
+                    variant="outline"
+                    size="xs"
+                    icon-left="sync"
+                    :loading="syncingOrg === contract.org_id"
+                    :disabled="!!syncingOrg"
+                    :data-test="`org-management-contract-blocked-sync-${contract.org_id}`"
+                    @click="syncContract(orgRow(contract.org_id))"
+                  >
+                    {{ t("settings.organizationManagementPage.syncContract") }}
+                  </OButton>
+                </li>
+              </ul>
+            </div>
+            <div v-if="contractStatus.usage_blocks?.length" data-test="org-management-usage-blocks">
+              <div class="font-semibold">
+                {{ t("settings.organizationManagementPage.usageBlocksTitle") }}
+              </div>
+              <ul>
+                <li
+                  v-for="block in contractStatus.usage_blocks"
+                  :key="block.org_id"
+                  :data-test="`org-management-usage-block-${block.org_id}`"
+                >
+                  <i18n-t
+                    keypath="settings.organizationManagementPage.usageBlockLine"
+                    tag="span"
+                    scope="global"
+                  >
+                    <template #org>
+                      <OButton
+                        v-if="orgRow(block.org_id)"
+                        variant="link"
+                        size="xs"
+                        type="button"
+                        :data-test="`org-management-usage-block-link-${block.org_id}`"
+                        @click="showOrgRow(block.org_id)"
+                        >{{ orgLabel(block.org_id) }}</OButton
+                      >
+                      <template v-else>{{ block.org_id }}</template>
+                    </template>
+                    <template #meters>{{ meterLabels(block.meters, t) }}</template>
+                    <template #until>{{ usageBlockEnd(block.until) }}</template>
+                  </i18n-t>
+                  <span v-if="!block.applied">
+                    {{ t("settings.organizationManagementPage.usageBlockNotApplied") }}
+                  </span>
+                </li>
+              </ul>
+            </div>
           </div>
-          <ul>
-            <li v-for="contract in contractStatus.blocked" :key="contract.contract_id">
-              {{ contract.org_id }}: {{ contract.reason }}
-            </li>
-          </ul>
-        </div>
-        <div v-if="contractStatus.usage_blocks?.length" data-test="org-management-usage-blocks">
-          <div class="font-semibold">
-            {{ t("settings.organizationManagementPage.usageBlocksTitle") }}
-          </div>
-          <ul>
-            <li
-              v-for="block in contractStatus.usage_blocks"
-              :key="block.org_id"
-              :data-test="`org-management-usage-block-${block.org_id}`"
-            >
-              {{
-                t("settings.organizationManagementPage.usageBlockLine", {
-                  org: block.org_id,
-                  meters: block.meters.join(", "),
-                  until: formatMicrosToDateTime(block.until),
-                })
-              }}
-              <span v-if="!block.applied" class="text-text-secondary">
-                {{ t("settings.organizationManagementPage.usageBlockNotApplied") }}
-              </span>
-            </li>
-          </ul>
-        </div>
-      </div>
+        </OBanner>
+      </OContent>
       <div class="bg-card-glass-bg mt-2.5 min-h-0 flex-1 overflow-hidden">
         <OTable
           :frame="false"
@@ -162,7 +219,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ formatCredits(row.status_steps_limit) }}
           </template>
           <template #cell-status="{ row }">
-            <OBadge :variant="statusVariant(row)" size="sm">
+            <OBadge
+              v-if="usageBlockOf(row)"
+              variant="error-soft"
+              size="sm"
+              :data-test="`org-management-usage-blocked-${row.identifier}`"
+            >
+              {{ t("settings.organizationManagementPage.statusUsageBlocked") }}
+              <OTooltip
+                :content="
+                  t('settings.organizationManagementPage.statusUsageBlockedUntil', {
+                    until: usageBlockEnd(usageBlockOf(row)!.until),
+                  })
+                "
+              />
+            </OBadge>
+            <OBadge v-else :variant="statusVariant(row)" size="sm">
               {{ statusLabel(row) }}
             </OBadge>
           </template>
@@ -190,18 +262,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <OTooltip :content="t('settings.extendTrial')" />
               </OButton>
               <OButton
-                v-if="contractSyncActive"
+                v-if="contractSyncActive && canSyncContract(row)"
                 variant="ghost"
                 size="icon-xs-circle"
                 icon-left="sync"
                 class="max-md:hidden"
+                :loading="syncingOrg === row.identifier"
+                :disabled="!!syncingOrg"
                 data-test="org-management-sync-contract-btn"
                 @click.stop="syncContract(row)"
               >
                 <OTooltip :content="t('settings.organizationManagementPage.syncContract')" />
               </OButton>
               <OButton
-                v-if="contractSyncActive"
+                v-if="contractSyncActive && isContractOrg(row)"
                 variant="ghost"
                 size="icon-xs-circle"
                 icon-left="receipt-long"
@@ -353,8 +427,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <span>{{ t("settings.extendTrial") }}</span>
                 </ODropdownItem>
                 <ODropdownItem
-                  v-if="contractSyncActive"
+                  v-if="contractSyncActive && canSyncContract(row)"
                   icon-left="sync"
+                  :disabled="!!syncingOrg"
                   class="md:hidden"
                   data-test="org-management-sync-contract-btn-menu"
                   @select="syncContract(row)"
@@ -362,7 +437,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <span>{{ t("settings.organizationManagementPage.syncContract") }}</span>
                 </ODropdownItem>
                 <ODropdownItem
-                  v-if="contractSyncActive"
+                  v-if="contractSyncActive && isContractOrg(row)"
                   icon-left="receipt-long"
                   class="md:hidden"
                   data-test="org-management-contract-invoices-btn-menu"
@@ -644,7 +719,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           {{
             t("settings.organizationManagementPage.currentEndDate", {
-              date: formatMicrosToDate(contractDataRow.contract_end_date),
+              date: formatLastDay(contractDataRow.contract_end_date),
             })
           }}
         </div>
@@ -673,6 +748,9 @@ import { useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import OContent from "@/lib/core/Content/OContent.vue";
+import { usageBlockEnd } from "@/utils/featureGate";
+import { meterLabels } from "@/enterprise/components/billings/contractMeters";
 import OrgCleanupTasksDialog from "@/components/iam/organizations/OrgCleanupTasksDialog.vue";
 import OrgContractInvoicesDialog from "./OrgContractInvoicesDialog.vue";
 import { timestampToTimezoneDate, getImageURL } from "@/utils/zincutils";
@@ -762,6 +840,7 @@ export default defineComponent({
     OEmptyState,
     OBadge,
     OBanner,
+    OContent,
     OrgCleanupTasksDialog,
     OrgContractInvoicesDialog,
     OButton,
@@ -1095,10 +1174,33 @@ export default defineComponent({
       "3": t("settings.organizationManagementPage.planExternalContract"),
     };
 
-    const formatMicrosToDate = (micros: number): string => {
+    // A synced contract ends at 00:00 of the day after its last (exclusive); a legacy one at 23:59:59
+    // of its last day. One microsecond back lands on the last day for both.
+    const formatLastDay = (micros: number): string => {
       if (!micros || micros <= 0) return "-";
-      return timestampToTimezoneDate(micros, "UTC", "yyyy-MM-dd");
+      return timestampToTimezoneDate(micros - 1, "UTC", "yyyy-MM-dd");
     };
+
+    const FREE_PLAN = 0;
+    const EXTERNAL_CONTRACT_PLAN = 3;
+    const isContractOrg = (row: any): boolean => row.plan_code === EXTERNAL_CONTRACT_PLAN;
+    // A free org may have a contract waiting to apply; a paying Stripe org never takes one.
+    const canSyncContract = (row: any): boolean =>
+      row.plan_code === FREE_PLAN || isContractOrg(row);
+
+    const orgRow = (orgId: string) => tabledata.value.find((row: any) => row.identifier === orgId);
+
+    const orgLabel = (orgId: string): string => orgRow(orgId)?.name || orgId;
+
+    // Filtering, not scrolling: the table pages client-side, so the row may be on another page.
+    const showOrgRow = (orgId: string) => {
+      filterQuery.value = orgId;
+    };
+
+    const usageBlockOf = (row: any) =>
+      contractStatus.value?.usage_blocks?.find(
+        (block) => block.org_id === row.identifier && block.applied,
+      );
 
     const formatMicrosToDateTime = (micros: number): string =>
       `${timestampToTimezoneDate(micros, "UTC", "yyyy-MM-dd HH:mm:ss")} UTC`;
@@ -1132,6 +1234,7 @@ export default defineComponent({
               name: responseData[i].name,
               identifier: responseData[i].identifier,
               plan: subscriptionPlans[responseData[i].plan],
+              plan_code: Number(responseData[i].plan),
               billing_provider: responseData[i].billing_provider || "-",
               credits_used: Number(responseData[i].credits_used ?? 0),
               credits_limit: Number(responseData[i].credits_limit ?? 0),
@@ -1148,7 +1251,7 @@ export default defineComponent({
                 "yyyy-MM-dd",
               ),
               contract_end_date: responseData[i].contract_end_date || 0,
-              contract_end_date_display: formatMicrosToDate(responseData[i].contract_end_date),
+              contract_end_date_display: formatLastDay(responseData[i].contract_end_date),
               org_storage_enabled: responseData[i].org_storage_enabled || false,
               status: responseData[i].status ?? "active",
               deleted_at: responseData[i].deleted_at ?? null,
@@ -1388,7 +1491,10 @@ export default defineComponent({
       showInvoicesDialog.value = true;
     };
 
+    const syncingOrg = ref("");
     const syncContract = async (row: any) => {
+      if (syncingOrg.value) return;
+      syncingOrg.value = row.identifier;
       const dismiss = toast({
         variant: "loading",
         message: t("settings.organizationManagementPage.syncingContract"),
@@ -1402,15 +1508,21 @@ export default defineComponent({
         const result = res.data;
         // a contract that wasn't stored leaves reconcile reading the old one, so the outcome may be stale
         const incomplete = result.store_failures > 0 || result.skipped > 0;
+        const nothing = !incomplete && result.outcome === "nothing";
         toast({
-          variant: incomplete || result.outcome === "blocked" ? "warning" : "success",
+          variant:
+            incomplete || result.outcome === "blocked" ? "warning" : nothing ? "info" : "success",
           message: incomplete
             ? t("settings.organizationManagementPage.contractSyncIncomplete")
             : result.outcome === "blocked"
               ? t("settings.organizationManagementPage.contractSyncBlocked", {
                   reason: result.blocked_reason,
                 })
-              : t(CONTRACT_SYNC_MESSAGES[result.outcome as ContractSyncOutcome]),
+              : nothing
+                ? t("settings.organizationManagementPage.contractSyncNothingFor", {
+                    org: row.name || row.identifier,
+                  })
+                : t(CONTRACT_SYNC_MESSAGES[result.outcome as ContractSyncOutcome]),
           timeout: 5000,
         });
         getData();
@@ -1424,6 +1536,7 @@ export default defineComponent({
         });
       } finally {
         dismiss();
+        syncingOrg.value = "";
         getContractStatus();
       }
     };
@@ -1726,7 +1839,16 @@ export default defineComponent({
       toggleOrgStorage,
       byobLocked,
       byobLockedReason,
-      formatMicrosToDate,
+      formatLastDay,
+      isContractOrg,
+      canSyncContract,
+      orgLabel,
+      orgRow,
+      showOrgRow,
+      usageBlockOf,
+      usageBlockEnd,
+      meterLabels,
+      syncingOrg,
       formatCredits,
       filterQuery,
       filterData,

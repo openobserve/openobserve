@@ -19,6 +19,7 @@ import { defineComponent, h, nextTick, ref, type Ref } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { createStore } from "vuex";
 import i18n from "@/locales";
+import { usageBlockEnd } from "@/utils/featureGate";
 import {
   isPageLocked,
   markLicenseDenial,
@@ -317,13 +318,16 @@ describe("useLicenseLocks", () => {
   });
 
   it("says a usage-limit lock is paused until the block ends, not that the feature is missing", () => {
+    const until = (Date.now() + 3 * 3_600_000) * 1000;
     const { lockedReason } = licenseLocksOf({
       features: { traces: "locked" },
       feature_names: { traces: "Traces" },
       feature_locks: { traces: "usage_limit" },
-      contract_usage_block: { meters: ["ingestion"], until: Date.UTC(2026, 10, 27) * 1000 },
+      contract_usage_block: { meters: ["ingestion"], until },
     });
-    expect(lockedReason("traces")).toBe("Paused: usage limit reached until 2026-11-27 00:00 UTC");
+    expect(lockedReason("traces")).toBe(
+      `Paused: usage limit reached until ${usageBlockEnd(until)}`,
+    );
   });
 
   it("says paused without a time when the block's end is unknown", () => {

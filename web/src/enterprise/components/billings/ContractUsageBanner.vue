@@ -36,8 +36,9 @@ import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
-import { useI18nTyped } from "@/types/i18n";
-import { timestampToTimezoneDate } from "@/utils/zincutils";
+import { raw, useI18nTyped } from "@/types/i18n";
+import { usageBlockEnd } from "@/utils/featureGate";
+import { meterLabels } from "./contractMeters";
 
 interface ContractUsageBlock {
   meters: string[];
@@ -56,8 +57,8 @@ const block = computed<ContractUsageBlock | null>(
 const message = computed(() =>
   block.value
     ? t("featureLock.usageLimitBanner", {
-        meters: block.value.meters.join(", "),
-        until: `${timestampToTimezoneDate(block.value.until, "UTC", "yyyy-MM-dd HH:mm")} UTC`,
+        meters: meterLabels(block.value.meters, t),
+        until: raw(usageBlockEnd(block.value.until)),
       })
     : "",
 );

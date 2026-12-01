@@ -35,10 +35,6 @@ vi.mock("@/services/organizations", async (importOriginal) => {
   });
 });
 
-vi.mock("@/utils/zincutils", () => ({
-  timestampToTimezoneDate: vi.fn(() => "2026-11-01 00:00"),
-}));
-
 const i18n = createI18n({
   locale: "en",
   fallbackLocale: "en",
@@ -61,6 +57,18 @@ const invoice = (over: Record<string, any> = {}) => ({
   window_kind: "day",
   window_start: 1793491200000000,
   window_end: 1793577600000000,
+  lines: [
+    {
+      meter: "ingestion",
+      unit: "mb",
+      included: 512000,
+      used: 600000,
+      overage: 88000,
+      unit_amount: "0.50",
+      divide_by: 1024,
+      amount: "42.97",
+    },
+  ],
   total: "42.97",
   recipients: ["admin@acme.example"],
   status: "sent",
@@ -103,7 +111,15 @@ describe("OrgContractInvoicesDialog.vue", () => {
       "Overage invoices for Acme",
     );
     const first = wrapper.find('[data-test="org-contract-invoice-CO-c1-20261101T0000-day"]');
-    expect(first.text()).toContain("2026-11-01 00:00 UTC to 2026-11-01 00:00 UTC");
+    expect(first.find('[data-test="org-contract-invoice-headline"]').text()).toBe(
+      "Nov 1 00:00 – Nov 2 00:00 UTC · Ingestion",
+    );
+    expect(first.find('[data-test="org-contract-invoice-line"]').text()).toBe(
+      "Ingestion: 600,000 MB used of 512,000 MB included, 88,000 MB over at $0.50 per GB = $42.97",
+    );
+    expect(first.find('[data-test="org-contract-invoice-recipients"]').text()).toBe(
+      "Sent to admin@acme.example",
+    );
     expect(first.find('[data-test="org-contract-invoice-total"]').text()).toBe("$42.97");
     expect(first.find('[data-test="org-contract-invoice-status"]').text()).toBe("Sent");
     const second = wrapper.find('[data-test="org-contract-invoice-CO-c1-20261102T0000-day"]');

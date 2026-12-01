@@ -146,9 +146,40 @@ export const lockReason = (
   return "license";
 };
 
-/** A usage block's end (epoch microseconds) as the usage banner shows it: `yyyy-MM-dd HH:mm UTC`. */
-export const usageBlockEnd = (untilMicros: number): string =>
-  `${new Date(Math.floor(untilMicros / 1000)).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+const MINUTE_S = 60;
+const HOUR_S = 3_600;
+const DAY_S = 86_400;
+
+/** The UI language as `applyDocumentLocale` records it on <html>; en-US until it has. */
+const uiLocale = (): string =>
+  (typeof document !== "undefined" && document.documentElement.lang) || "en-US";
+
+const relativeTime = (ms: number, now: number, locale: string): string => {
+  const seconds = Math.round((ms - now) / 1000);
+  const abs = Math.abs(seconds);
+  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "short" });
+  if (abs < 45) return rtf.format(0, "second");
+  if (abs < HOUR_S) return rtf.format(Math.round(seconds / MINUTE_S), "minute");
+  if (abs < DAY_S) return rtf.format(Math.round(seconds / HOUR_S), "hour");
+  if (abs < 30 * DAY_S) return rtf.format(Math.round(seconds / DAY_S), "day");
+  if (abs < 365 * DAY_S) return rtf.format(Math.round(seconds / (30 * DAY_S)), "month");
+  return rtf.format(Math.round(seconds / (365 * DAY_S)), "year");
+};
+
+/** A contract end time (epoch microseconds) as every notice shows it: "Nov 27 00:00 UTC (in 9 hr.)". */
+export const usageBlockEnd = (untilMicros: number, now: number = Date.now()): string => {
+  // formatOrgTime + formatRelative in UTC, inlined: this module loads before the i18n stack they need.
+  const ms = Math.floor(untilMicros / 1000);
+  const locale = uiLocale();
+  const end = new Date(ms);
+  const utc = (options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat(locale, { timeZone: "UTC", ...options }).format(end);
+  const time = utc({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const today = end.toISOString().slice(0, 10) === new Date(now).toISOString().slice(0, 10);
+  const sameYear = end.getUTCFullYear() === new Date(now).getUTCFullYear();
+  const day = utc({ day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) });
+  return `${today ? "" : `${day} `}${time} UTC (${relativeTime(ms, now, locale)})`;
+};
 
 /** A usage-limit refusal (429 + 40003): the server's message, which names the meters and the end. */
 export const usageLimitMessage = (error: unknown): string | null => {

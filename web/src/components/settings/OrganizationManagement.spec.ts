@@ -373,6 +373,7 @@ describe("OrganizationManagement.vue", () => {
         name: "Test Org 1",
         identifier: "test-org-1",
         plan: "Pay as you go",
+        plan_code: 1,
         billing_provider: "-",
         credits_used: 125,
         credits_limit: 5000,
@@ -908,6 +909,48 @@ describe("OrganizationManagement.vue", () => {
         );
       });
 
+      it("links a notice to its org's row and offers a sync when the org exists here", async () => {
+        await mounted({
+          ...syncOn,
+          blocked: [
+            ...syncOn.blocked,
+            { contract_id: "c2", org_id: "test-org", ends_at: 2, reason: "paused" },
+          ],
+          usage_blocks: [
+            { org_id: "test-org", contract_id: "c2", meters: ["query"], until: 1, applied: true },
+          ],
+        });
+        expect(
+          wrapper.find('[data-test="org-management-contract-blocked-link-acme"]').exists(),
+        ).toBe(false);
+        expect(
+          wrapper.find('[data-test="org-management-contract-blocked-sync-acme"]').exists(),
+        ).toBe(false);
+        expect(
+          wrapper.find('[data-test="org-management-contract-blocked-test-org"]').text(),
+        ).toContain("Test Org: paused");
+
+        await wrapper
+          .find('[data-test="org-management-usage-block-link-test-org"]')
+          .trigger("click");
+        expect(wrapper.vm.filterQuery).toBe("test-org");
+
+        wrapper.vm.filterQuery = "";
+        await wrapper
+          .find('[data-test="org-management-contract-blocked-link-test-org"]')
+          .trigger("click");
+        expect(wrapper.vm.filterQuery).toBe("test-org");
+
+        syncService().mockResolvedValue({
+          data: { outcome: "unchanged", store_failures: 0, skipped: 0 },
+        });
+        await wrapper
+          .find('[data-test="org-management-contract-blocked-sync-test-org"]')
+          .trigger("click");
+        await flushPromises();
+        expect(syncService()).toHaveBeenCalledWith(expect.anything(), "test-org");
+      });
+
       it("offers each org's overage invoices while sync is on", async () => {
         await mounted(syncOn);
         expect(wrapper.find('[data-test="org-management-contract-invoices-btn"]').exists()).toBe(
@@ -951,7 +994,7 @@ describe("OrganizationManagement.vue", () => {
           ],
         });
         const applied = wrapper.find('[data-test="org-management-usage-block-acme"]').text();
-        expect(applied).toContain("acme: ingestion, query until");
+        expect(applied).toContain("acme: Ingestion, Search until");
         expect(applied).not.toContain("reported only");
         expect(wrapper.find('[data-test="org-management-usage-block-beta"]').text()).toContain(
           "(reported only; enforcement is set to notify)",
@@ -1021,6 +1064,68 @@ describe("OrganizationManagement.vue", () => {
             }),
           );
         }
+      });
+
+      it("sends one sync while one is running, however often the button is pressed", async () => {
+        await mounted(syncOn);
+        let finish: (value: unknown) => void = () => {};
+        syncService().mockReset();
+        syncService().mockReturnValue(new Promise((resolve) => (finish = resolve)));
+        const first = wrapper.vm.syncContract({ identifier: "test-org" });
+        await wrapper.vm.syncContract({ identifier: "test-org" });
+        expect(syncService()).toHaveBeenCalledTimes(1);
+        finish({ data: { outcome: "unchanged" } });
+        await first;
+        await flushPromises();
+      });
+
+      it("says in a neutral toast, naming the org, that it has no active contract", async () => {
+        await mounted(syncOn);
+        syncService().mockResolvedValue({ data: { outcome: "nothing" } });
+        mockToastFn.mockClear();
+        await wrapper.vm.syncContract({ identifier: "test-org", name: "Test Org" });
+        await flushPromises();
+        expect(mockToastFn).toHaveBeenCalledWith(
+          expect.objectContaining({
+            variant: "info",
+            message: "Test Org has no active contract.",
+          }),
+        );
+      });
+
+      it("offers sync on free and contract orgs only, and invoices on contract orgs only", async () => {
+        await mounted(syncOn);
+        const row = (plan: number) => ({ plan_code: plan });
+        expect([0, 1, 2, 3].map((p) => wrapper.vm.canSyncContract(row(p)))).toEqual([
+          true,
+          false,
+          false,
+          true,
+        ]);
+        expect([0, 1, 2, 3].map((p) => wrapper.vm.isContractOrg(row(p)))).toEqual([
+          false,
+          false,
+          false,
+          true,
+        ]);
+      });
+
+      it("marks an org whose usage block is applied as blocked by its usage limit", async () => {
+        await mounted({
+          ...syncOn,
+          usage_blocks: [
+            {
+              org_id: "test-org",
+              contract_id: "c1",
+              meters: ["ingestion"],
+              until: 1,
+              applied: true,
+            },
+          ],
+        });
+        expect(
+          wrapper.find('[data-test="org-management-usage-blocked-test-org"]').text(),
+        ).toContain("Blocked: usage limit");
       });
 
       it("still reloads the status when a sync fails", async () => {
@@ -1785,7 +1890,7 @@ describe("OrganizationManagement.vue", () => {
         .find((d: any) => (d.attributes("data-title") || "").includes("External Contract"));
       expect(dialog?.exists()).toBe(true);
       expect(dialog!.attributes("data-title")).toBe("Create External Contract for Acme");
-      expect(dialog!.attributes("data-primary-label")).toBe("Create Contract");
+      expect(dialog!.attributes("data-primary-label")).toBe("Create contract");
       expect(dialog!.attributes("data-secondary-label")).toBe("Cancel");
     });
 
@@ -1799,7 +1904,7 @@ describe("OrganizationManagement.vue", () => {
         .find((d: any) => (d.attributes("data-title") || "").includes("External Contract"));
       expect(dialog?.exists()).toBe(true);
       expect(dialog!.attributes("data-title")).toBe("Extend External Contract for Acme");
-      expect(dialog!.attributes("data-primary-label")).toBe("Extend Contract");
+      expect(dialog!.attributes("data-primary-label")).toBe("Extend contract");
     });
 
     it("should close the contract dialog when secondary is clicked", async () => {
@@ -2192,16 +2297,19 @@ describe("OrganizationManagement.vue", () => {
     });
   });
 
-  describe("formatMicrosToDate Function", () => {
+  describe("formatLastDay Function", () => {
     it("should return '-' for falsy values", () => {
       wrapper = createWrapper();
-      expect(wrapper.vm.formatMicrosToDate(0)).toBe("-");
-      expect(wrapper.vm.formatMicrosToDate(undefined as any)).toBe("-");
+      expect(wrapper.vm.formatLastDay(0)).toBe("-");
+      expect(wrapper.vm.formatLastDay(undefined as any)).toBe("-");
     });
 
-    it("should return a formatted date for positive timestamps", () => {
+    it("reads the day one microsecond before the end, the contract's last day", async () => {
+      const { timestampToTimezoneDate } = await import("@/utils/zincutils");
       wrapper = createWrapper();
-      expect(wrapper.vm.formatMicrosToDate(1234567890000000)).toBe("2023-12-01");
+      const midnight = Date.UTC(2026, 11, 17) * 1000;
+      expect(wrapper.vm.formatLastDay(midnight)).toBe("2023-12-01");
+      expect(timestampToTimezoneDate).toHaveBeenCalledWith(midnight - 1, "UTC", "yyyy-MM-dd");
     });
   });
 

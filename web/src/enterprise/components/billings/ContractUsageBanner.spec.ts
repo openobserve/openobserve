@@ -25,8 +25,9 @@ vi.mock("vue-router", async (importOriginal) => ({
   useRouter: () => ({ push }),
 }));
 
-vi.mock("@/utils/zincutils", () => ({
-  timestampToTimezoneDate: vi.fn(() => "2026-11-02 00:00"),
+vi.mock("@/utils/featureGate", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/utils/featureGate")>()),
+  usageBlockEnd: vi.fn(() => "Nov 2 00:00 UTC (in 3 hr.)"),
 }));
 
 const mountWith = (zoConfig: Record<string, unknown>) =>
@@ -53,12 +54,12 @@ describe("ContractUsageBanner", () => {
     ).toBe(false);
   });
 
-  it("names the meters and the UTC end of the block", () => {
+  it("names the meters as people do and says until when everything is paused", () => {
     const wrapper = mountWith({
       contract_usage_block: { meters: ["ingestion", "query"], until: 1793577600000000 },
     });
     expect(wrapper.find('[data-test="contract-usage-banner"]').text()).toContain(
-      "over a usage limit on its contract (ingestion, query). Ingestion, search, pipelines, AI and synthetics are blocked until 2026-11-02 00:00 UTC.",
+      "over its contract's Ingestion, Search limit. Until Nov 2 00:00 UTC (in 3 hr.), everything that reads or writes data is paused",
     );
   });
 

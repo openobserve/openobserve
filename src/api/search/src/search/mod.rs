@@ -1353,18 +1353,7 @@ fn stream_feature(_stream: &str, stream_type: StreamType) -> Option<Feature> {
     if is_own_usage_stream(_stream, stream_type) {
         return None;
     }
-    // Types no signal owns hold log-derived data, so reading them needs Logs.
-    match stream_type {
-        StreamType::Metrics => Some(Feature::Metrics),
-        StreamType::Traces => Some(Feature::Traces),
-        StreamType::Profiles => Some(Feature::ContinuousProfiling),
-        StreamType::EnrichmentTables => None,
-        StreamType::Logs
-        | StreamType::ServiceGraph
-        | StreamType::Filelist
-        | StreamType::Metadata
-        | StreamType::Index => Some(Feature::Logs),
-    }
+    Feature::of_stream_type(stream_type)
 }
 
 /// The licence, contract or usage-limit refusal for the features reading `streams` needs.
