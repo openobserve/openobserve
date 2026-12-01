@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#[path = "fanout/autoresolve.rs"]
+mod autoresolve;
 #[path = "fanout/stream.rs"]
 mod stream;
 
@@ -143,13 +145,13 @@ async fn deliver_with_lease(
 
 async fn deliver(consumer: Consumer, org: &str, rows: &[Model]) -> Result<(), DeliveryError> {
     match consumer {
-        Consumer::Stream => stream::send(org, rows)
-            .await
-            .map_err(|error| DeliveryError {
-                message: error.to_string(),
-                retry_after_us: None,
-            }),
+        Consumer::Stream => stream::send(org, rows).await,
+        Consumer::AutoResolve => autoresolve::send(get_orm_client_rw().await, org, rows).await,
     }
+    .map_err(|error| DeliveryError {
+        message: error.to_string(),
+        retry_after_us: None,
+    })
 }
 
 #[cfg(test)]

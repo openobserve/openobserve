@@ -317,7 +317,7 @@ async fn trace_samples(
     stream::iter(grid.into_iter().rev().map(|ts| async move {
         measure(db, check, ts, settings)
             .await
-            .map(|reading| PreFixSample::of_reading(ts, reading))
+            .map(|(reading, _)| PreFixSample::of_reading(ts, reading))
     }))
     .buffered(PARALLEL_READS)
     .try_collect()

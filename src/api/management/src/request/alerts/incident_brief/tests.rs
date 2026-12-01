@@ -1387,6 +1387,8 @@ async fn s41_brief_includes_reviewed_cause_and_latest_verified_fix() {
             reviewed_at - 4,
             IncidentEventType::RecoveryVerified {
                 transition_id: config::ider::generate(),
+                attempt_id: None,
+                generation: None,
             },
         ),
         (reviewed_at - 3, fix_event("second", "Reduce the load")),

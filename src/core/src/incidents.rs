@@ -391,6 +391,38 @@ async fn get_event_metadata(
                 metadata.push(("transition_id", id.into()));
             }
         }
+        IncidentEventType::AutoResolveStarted { run_id, .. } => {
+            metadata.push(("event_type", "autoresolve_started".into()));
+            metadata.push(("run_id", run_id.into()));
+        }
+        IncidentEventType::AutoResolveApproved { run_id, .. } => {
+            metadata.push(("event_type", "autoresolve_approved".into()));
+            metadata.push(("run_id", run_id.into()));
+        }
+        IncidentEventType::AutoResolveApplying { run_id, .. } => {
+            metadata.push(("event_type", "autoresolve_applying".into()));
+            metadata.push(("run_id", run_id.into()));
+        }
+        IncidentEventType::AutoResolveEnded { run_id, .. } => {
+            metadata.push(("event_type", "autoresolve_ended".into()));
+            metadata.push(("run_id", run_id.into()));
+        }
+        IncidentEventType::AutoResolveVerdict { run_id, .. } => {
+            metadata.push(("event_type", "autoresolve_verdict".into()));
+            metadata.push(("run_id", run_id.into()));
+        }
+        IncidentEventType::RecoveryWorse {
+            transition_id,
+            check_id,
+            attempt_id,
+            generation,
+        } => {
+            metadata.push(("event_type", "recovery_worse".into()));
+            metadata.push(("transition_id", transition_id.into()));
+            metadata.push(("check_id", check_id.into()));
+            metadata.push(("attempt_id", attempt_id.into()));
+            metadata.push(("generation", generation.into()));
+        }
         IncidentEventType::AutoResolveLaterStepFailed { .. } => {
             anyhow::bail!("AutoResolve later step failures are timeline events");
         }
@@ -447,11 +479,11 @@ async fn get_event_metadata(
             metadata.push(("change_ref", change_ref.into()));
             metadata.push(("at", at.into()));
         }
-        IncidentEventType::RecoveryVerified { transition_id } => {
+        IncidentEventType::RecoveryVerified { transition_id, .. } => {
             metadata.push(("event_type", "recovery_verified".into()));
             metadata.push(("transition_id", transition_id.into()));
         }
-        IncidentEventType::RecoveryHeld { transition_id } => {
+        IncidentEventType::RecoveryHeld { transition_id, .. } => {
             metadata.push(("event_type", "recovery_held".into()));
             metadata.push(("transition_id", transition_id.into()));
         }
@@ -459,6 +491,7 @@ async fn get_event_metadata(
             transition_id,
             check_id,
             phase,
+            ..
         } => {
             metadata.push(("event_type", "recovery_relapsed".into()));
             metadata.push(("transition_id", transition_id.into()));
@@ -471,6 +504,7 @@ async fn get_event_metadata(
             check_id,
             reason,
             attempt_id,
+            ..
         } => {
             metadata.push(("event_type", "recovery_failed".into()));
             metadata.push(("transition_id", transition_id.into()));

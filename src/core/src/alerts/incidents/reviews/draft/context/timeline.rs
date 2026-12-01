@@ -280,6 +280,8 @@ mod tests {
                     transition_id: "relapse".into(),
                     check_id: "check".into(),
                     phase: RecoveryRelapsePhase::Soak,
+                    attempt_id: None,
+                    generation: None,
                 },
             },
             fix_retracted(4, "retracted", Some("revived")),

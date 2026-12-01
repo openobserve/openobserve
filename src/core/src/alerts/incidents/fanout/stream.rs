@@ -77,7 +77,7 @@ pub(super) async fn send(org: &str, activities: &[Model]) -> anyhow::Result<()> 
     let mut teams = HashMap::new();
     let window = get_config().limit.ingest_allowed_upto_micro;
     for activity in activities {
-        if !seen.insert(&activity.id) {
+        if activity.kind == ActivityKind::RecoveryChanged.as_str() || !seen.insert(&activity.id) {
             continue;
         }
         let snapshot: ActivitySnapshot = serde_json::from_str(&activity.snapshot)?;

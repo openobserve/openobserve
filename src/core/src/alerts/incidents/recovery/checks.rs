@@ -22,7 +22,9 @@ use common::meta::incidents_v2::{
 use config::{
     ider::generate_ulid,
     meta::alerts::{
-        incidents::{IncidentEvent, IncidentEventType, RecoveryFailureReason},
+        incidents::{
+            ActivityKind, ActorKind, IncidentEvent, IncidentEventType, RecoveryFailureReason,
+        },
         recovery::{
             RecoveryCondition,
             transitions::{
@@ -38,7 +40,7 @@ use infra::{
     table::{
         alert_incidents,
         entity::{alert_incidents as incident, incident_recovery_checks as check},
-        incident_events, incident_recovery_checks as table,
+        incident_activity, incident_events, incident_recovery_checks as table,
     },
 };
 use sea_orm::{ActiveModelTrait, DatabaseConnection, DatabaseTransaction, Set, TransactionTrait};
@@ -494,11 +496,24 @@ pub(super) async fn cancel_with(
             IncidentEventType::RecoveryFailed {
                 transition_id: transition_id.clone(),
                 check_id: row.id.clone(),
-                attempt_id: None,
+                attempt_id: Some(row.attempt_id.clone()),
+                generation: Some(row.generation),
                 reason: RecoveryFailureReason::Unverified,
             },
         )
         .await?;
+    } else {
+        incident_activity::record_in(
+            &txn,
+            key.org,
+            key.incident,
+            ActivityKind::RecoveryChanged,
+            ActorKind::of_user(Some(actor)),
+            Some(row.id.clone()),
+            now,
+        )
+        .await
+        .map_err(anyhow::Error::from)?;
     }
     if checking {
         let due = if transition.incident == IncidentEffect::ClearDueKeepingLatch {
@@ -554,6 +569,15 @@ async fn restart_edited_attempt(
             state,
             Some(CheckState::Checking | CheckState::Soaking | CheckState::Held)
         ) {
+            if row.pre_fix_values.is_some() || row.worse_at.is_some() {
+                row.pre_fix_values = None;
+                row.worse_at = None;
+                row.updated_at = now.max(row.updated_at.saturating_add(1));
+                check::ActiveModel::from(row.clone())
+                    .reset_all()
+                    .update(txn)
+                    .await?;
+            }
             continue;
         }
         let transition = transitions::apply(
@@ -566,6 +590,8 @@ async fn restart_edited_attempt(
         )
         .map_err(MitigationError::Refused)?;
         let timing = transition.timing.context("T2 must set check timing")?;
+        row.pre_fix_values = None;
+        row.worse_at = None;
         row.effect_from_at = timing.effect_from_at;
         row.deadline_at = timing
             .recovery_due_at

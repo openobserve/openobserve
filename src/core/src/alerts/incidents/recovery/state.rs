@@ -41,7 +41,10 @@ use sea_orm::{ActiveModelTrait, DatabaseConnection, DatabaseTransaction, Set, Tr
 
 #[cfg(feature = "enterprise")]
 use super::super::{housekeeping::notify, relapse_repage::RelapseRepage};
-use super::{ApplyMetadata, Check, micros, next_grid, samples, trigger_kind, watched_interval};
+use super::{
+    super::mitigations::applied, ApplyMetadata, Check, micros, next_grid, samples, trigger_kind,
+    watched_interval,
+};
 
 const RELAPSE_DEFERRED: &str = "awaiting a live recovery check slot";
 pub(super) const RELAPSE_ACTOR: &str = "system (relapse)";
@@ -166,8 +169,8 @@ impl<'a> Attempt<'a> {
         let event = IncidentEventType::RecoveryFailed {
             transition_id: generate_ulid(now_micros()),
             check_id: check.id.clone(),
-            attempt_id: (reason == RecoveryFailureReason::NotRecovering)
-                .then(|| check.attempt_id.clone()),
+            attempt_id: Some(check.attempt_id.clone()),
+            generation: Some(check.generation),
             reason,
         };
         self.append(at, event).await
@@ -182,7 +185,10 @@ impl<'a> Attempt<'a> {
             entry.state = state;
             entry.check.state = state.as_str().to_owned();
         }
-        entry.check.generation += i64::from(transition.bump_generation);
+        if transition.bump_generation {
+            entry.check.generation += 1;
+            entry.check.worse_at = None;
+        }
         if transition.reset_passes {
             entry.check.passes = 0;
             entry.check.pass_started_at = None;
@@ -357,10 +363,7 @@ async fn apply_locked(
     } else {
         match entry.state {
             CheckState::Checking => {
-                let passing = history
-                    .last()
-                    .is_some_and(|s| s.eligible && s.verdict == Verdict::Pass);
-                apply_checking(&mut attempt, index, at, passing, settings).await?;
+                apply_checking(&mut attempt, index, at, &history, settings).await?;
             }
             CheckState::Soaking | CheckState::Held => {
                 if entry.state == CheckState::Soaking {
@@ -383,10 +386,20 @@ async fn apply_checking(
     attempt: &mut Attempt<'_>,
     index: usize,
     at: i64,
-    passing: bool,
+    history: &[samples::Sample],
     settings: &RecoverySettings,
 ) -> anyhow::Result<()> {
+    if samples::worse_pair(
+        &attempt.checks[index].check,
+        history,
+        micros(settings.grid_secs),
+    ) {
+        latch_worse(attempt, index, at).await?;
+    }
     let check = &mut attempt.checks[index].check;
+    let passing = history
+        .last()
+        .is_some_and(|s| s.eligible && s.verdict == Verdict::Pass);
     let broke_streak = !passing && check.passes > 0;
     if passing {
         check.passes = check.passes.saturating_add(1);
@@ -396,11 +409,40 @@ async fn apply_checking(
         check.pass_started_at = None;
     }
     if all_scopes_passed(attempt, at, micros(settings.grid_secs))? {
-        verify(attempt, at).await?;
+        verify(attempt, index, at).await?;
     } else if attempt.row.not_recovering_at.is_none() {
         update_due(attempt, settings, broke_streak.then_some(at)).await?;
     }
     Ok(())
+}
+
+async fn latch_worse(attempt: &mut Attempt<'_>, index: usize, at: i64) -> anyhow::Result<()> {
+    let check = &attempt.checks[index].check;
+    let events =
+        incident_events::get_with(attempt.txn, &attempt.row.org_id, &attempt.row.id).await?;
+    let Some(IncidentEvent {
+        event_type:
+            IncidentEventType::FixApplied {
+                attempt_id,
+                provenance: Some(provenance),
+                ..
+            },
+        ..
+    }) = applied(&events, &check.attempt_id)
+    else {
+        return Ok(());
+    };
+    if attempt_id != &check.attempt_id || provenance.source != "autoresolve" {
+        return Ok(());
+    }
+    let event = IncidentEventType::RecoveryWorse {
+        transition_id: generate_ulid(now_micros()),
+        check_id: check.id.clone(),
+        attempt_id: check.attempt_id.clone(),
+        generation: check.generation,
+    };
+    attempt.checks[index].check.worse_at = Some(at);
+    attempt.append(at, event).await
 }
 
 fn all_scopes_passed(attempt: &Attempt<'_>, at: i64, interval: i64) -> anyhow::Result<bool> {
@@ -439,7 +481,7 @@ fn all_scopes_passed(attempt: &Attempt<'_>, at: i64, interval: i64) -> anyhow::R
     Ok(true)
 }
 
-async fn verify(attempt: &mut Attempt<'_>, at: i64) -> anyhow::Result<()> {
+async fn verify(attempt: &mut Attempt<'_>, index: usize, at: i64) -> anyhow::Result<()> {
     let phase = attempt.phase();
     let impact_end = attempt
         .checks
@@ -470,6 +512,8 @@ async fn verify(attempt: &mut Attempt<'_>, at: i64) -> anyhow::Result<()> {
             at,
             IncidentEventType::RecoveryVerified {
                 transition_id: generate_ulid(now_micros()),
+                attempt_id: Some(attempt.checks[index].check.attempt_id.clone()),
+                generation: Some(attempt.checks[index].check.generation),
             },
         )
         .await
@@ -560,6 +604,8 @@ async fn apply_relapse(
                 transition_id,
                 check_id: attempt.checks[index].check.id.clone(),
                 phase: relapse_phase,
+                attempt_id: Some(attempt.checks[index].check.attempt_id.clone()),
+                generation: Some(attempt.checks[index].check.generation),
             },
         )
         .await
@@ -595,6 +641,8 @@ async fn reopen_after_relapse(
                 transition_id: transition_id.clone(),
                 check_id: check_id.clone(),
                 phase: RecoveryRelapsePhase::AfterResolve,
+                attempt_id: Some(attempt_id.clone()),
+                generation: Some(generation),
             },
         )
         .await?;
@@ -998,6 +1046,12 @@ async fn complete_soak(
                 now,
                 IncidentEventType::RecoveryHeld {
                     transition_id: generate_ulid(now_micros()),
+                    attempt_id: attempt.row.fix_attempt_id.clone(),
+                    generation: attempt
+                        .checks
+                        .iter()
+                        .map(|entry| entry.check.generation)
+                        .max(),
                 },
             )
             .await?;
@@ -1225,6 +1279,8 @@ mod tests {
                 transition_id: format!("transition-{timestamp}"),
                 check_id: check_id.to_owned(),
                 phase: RecoveryRelapsePhase::HeldWatch,
+                attempt_id: None,
+                generation: None,
             },
         };
         let condition = RecoveryCondition {

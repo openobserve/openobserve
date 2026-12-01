@@ -36,9 +36,13 @@ use config::{
             incident_fields::{OnsetDirection, QueryMeasurement, median, recovery_alert_sql},
             incidents::{ContextKind, ContextTarget, OmittedSignal, OmittedSignalReason},
             level::threshold_context,
-            recovery::{Verdict, transitions::RecoveryEvent},
+            recovery::{
+                Verdict,
+                transitions::{CheckState, RecoveryEvent},
+            },
             state::ROLLUP_GROUP_KEY,
         },
+        autoresolve::PreFixValues,
         oncall::confidence::SignalClass,
         promql::{
             MetricType,
@@ -103,6 +107,7 @@ use crate::{
     background_access::{alert_sources, slo_sources},
 };
 
+const WORSE_MARGIN: f64 = 0.20;
 const HOUR: i64 = 60 * MINUTE;
 const SECOND: i64 = 1_000_000;
 const PROBE_LABEL: &str = "zo_recovery_probe";
@@ -633,12 +638,14 @@ pub(in crate::alerts::incidents) async fn measure(
     check: &Check,
     sample_ts: i64,
     settings: &RecoverySettings,
-) -> anyhow::Result<Reading> {
+) -> anyhow::Result<(Reading, Vec<String>)> {
     let scopes = sample_scopes(check)?;
-    if check.source == "slo" {
-        return measure_slo(db, check, &scopes, settings).await;
-    }
-    let readings = measure_query_scopes(check, &scopes, sample_ts, settings).await?;
+    let readings = if check.source == "slo" {
+        measure_slo(db, check, &scopes, settings).await?
+    } else {
+        measure_query_scopes(check, &scopes, sample_ts, settings).await?
+    };
+    let worse = worse_scopes(check, sample_ts, &scopes, &readings);
     let mut reading = worst_reading(check, readings);
     if check.source == "alert"
         && matches!(reading.verdict, Verdict::Pass)
@@ -653,7 +660,54 @@ pub(in crate::alerts::incidents) async fn measure(
     {
         reading.verification_blocked = true;
     }
-    Ok(reading)
+    Ok((reading, worse))
+}
+
+fn worse_scopes(
+    check: &Check,
+    sample_ts: i64,
+    scopes: &[SampleScope],
+    readings: &[Reading],
+) -> Vec<String> {
+    let effect_at = check
+        .effect_from_at
+        .saturating_add(i64::from(check.expect_effect_secs) * SECOND);
+    let Some(raw) = check.pre_fix_values.as_deref().filter(|_| {
+        check.state == CheckState::Checking.as_str()
+            && check.worse_at.is_none()
+            && sample_ts >= effect_at
+    }) else {
+        return Vec::new();
+    };
+    let baseline = match serde_json::from_str::<PreFixValues>(raw) {
+        Ok(baseline) => baseline,
+        Err(error) => {
+            log::warn!(
+                "[INCIDENTS] Invalid pre-fix baseline for {}: {error}",
+                check.id
+            );
+            return Vec::new();
+        }
+    };
+    scopes
+        .iter()
+        .zip(readings)
+        .filter_map(|(scope, reading)| {
+            let key = scope.region.as_deref().unwrap_or_default();
+            let baseline = *baseline.get(key)?;
+            let value = reading.value?;
+            if baseline <= 0.0 || reading.verdict != Verdict::Breach {
+                return None;
+            }
+            let down = check.comparator == "lt";
+            let past_margin = if down {
+                value <= baseline * (1.0 - WORSE_MARGIN)
+            } else {
+                value >= baseline * (1.0 + WORSE_MARGIN)
+            };
+            (past_margin && breaches(value, scope.alert_threshold, down)).then(|| key.to_owned())
+        })
+        .collect()
 }
 
 async fn measure_query_scopes(
@@ -1533,7 +1587,7 @@ async fn measure_slo(
     check: &Check,
     scopes: &[SampleScope],
     settings: &RecoverySettings,
-) -> anyhow::Result<Reading> {
+) -> anyhow::Result<Vec<Reading>> {
     let id = check.source_ref.as_deref().unwrap_or("");
     let timeout = Duration::from_secs(settings.query_timeout_secs as u64);
     let Some((slo, sources)) =
@@ -1541,7 +1595,7 @@ async fn measure_slo(
             .await
             .context("Recovery SLO source lookup timed out")??
     else {
-        return Ok(Reading::without_values(Verdict::NoData));
+        return Ok(Vec::new());
     };
     if let Some(verdict) = tokio::time::timeout(
         timeout,
@@ -1556,14 +1610,14 @@ async fn measure_slo(
     .await
     .context("Recovery SLO authorization timed out")??
     {
-        return Ok(Reading::without_values(verdict));
+        return Ok(vec![Reading::without_values(verdict)]);
     }
     let read = async {
         let reading = read_slo_status(db, check, scopes, &slo, sources.alert_revision).await?;
         if let Some(expected) = sources.alert_revision
             && !alert_revision_matches(db, &slo, expected).await?
         {
-            return Ok(Reading::without_values(Verdict::NoData));
+            return Ok(Vec::new());
         }
         Ok(reading)
     };
@@ -1611,44 +1665,31 @@ async fn read_slo_status(
     scopes: &[SampleScope],
     slo: &Slo,
     alert_revision: Option<i64>,
-) -> anyhow::Result<Reading> {
+) -> anyhow::Result<Vec<Reading>> {
     let Some((live_slo, Some(rollup))) =
         crate::slo::service::get_with_status(&check.org_id, &slo.id).await?
     else {
-        return Ok(Reading::without_values(Verdict::NoData));
+        return Ok(Vec::new());
     };
     if rollup.no_data
         || rollup.stale_watermark
         || live_slo.definition_generation != slo.definition_generation
     {
-        return Ok(Reading::without_values(Verdict::NoData));
+        return Ok(Vec::new());
     }
     if let Some(revision) = alert_revision
         && !rollup_covers_alert_revision(db, slo, rollup.watermark_end, revision).await?
     {
-        return Ok(Reading::without_values(Verdict::NoData));
+        return Ok(Vec::new());
     }
     let groups = if scopes.iter().any(|scope| scope.region.is_some()) {
         crate::slo::service::group_status_for(&live_slo).await?
     } else {
         Vec::new()
     };
-    Ok(scoped_slo_reading(
+    Ok(slo_scope_readings(
         check, scopes, &live_slo, &rollup, &groups,
     ))
-}
-
-fn scoped_slo_reading(
-    check: &Check,
-    scopes: &[SampleScope],
-    slo: &Slo,
-    rollup: &config::meta::slo::SloStatusView,
-    groups: &[config::meta::slo::SloStatusView],
-) -> Reading {
-    worst_reading(
-        check,
-        slo_scope_readings(check, scopes, slo, rollup, groups),
-    )
 }
 
 fn slo_scope_readings(
@@ -3093,6 +3134,50 @@ mod tests {
             &recorded.queries,
             &snapshot("original", Some(121))
         ));
+    }
+
+    #[test]
+    fn worse_uses_its_scopes_threshold_baseline_and_comparator() {
+        let raw = serde_json::to_string(&Measure::value("count".into(), None, "value")).unwrap();
+        for (direction, threshold, baseline, value, at, expected) in [
+            ("gt", 11.0, 10.0, 12.0, 3_000_000, true),
+            ("gt", 11.0, 10.0, 11.9, 3_000_000, false),
+            ("gt", 12.0, 10.0, 12.0, 3_000_000, false),
+            ("lt", 9.0, 10.0, 8.0, 3_000_000, true),
+            ("gt", 1.0, 0.0, 10.0, 3_000_000, false),
+            ("gt", 1.0, -1.0, 10.0, 3_000_000, false),
+            ("gt", 11.0, 10.0, 12.0, 2_999_999, false),
+        ] {
+            let check = Check {
+                id: "check".into(),
+                state: CheckState::Checking.as_str().into(),
+                comparator: direction.to_owned(),
+                pre_fix_values: Some(json!({"eu": baseline, "us": 1000.0}).to_string()),
+                alert_threshold: threshold,
+                effect_from_at: 1_000_000,
+                expect_effect_secs: 2,
+                scope: Some(json!({"region": "eu"}).to_string()),
+                measure: raw.clone(),
+                ..Default::default()
+            };
+            let scopes = sample_scopes(&check).unwrap();
+            let reading = Reading {
+                verdict: Verdict::Breach,
+                value: Some(value),
+                volume_pct: None,
+                verification_blocked: false,
+            };
+            let worse = worse_scopes(&check, at, &scopes, &[reading]);
+            assert_eq!(
+                worse,
+                if expected {
+                    vec!["eu".to_owned()]
+                } else {
+                    Vec::new()
+                },
+                "{direction}/{threshold}/{baseline}/{value}/{at}"
+            );
+        }
     }
 
     #[test]

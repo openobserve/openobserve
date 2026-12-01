@@ -1246,7 +1246,7 @@ async fn append_unless_in(
         AppendSource::CopiedHistory => None,
     };
     // State mutations that append timeline events take the incident lock first.
-    let activity = match mapped {
+    let mut activity = match mapped {
         Some(mapped) => incident_activity::lock_incident(txn, org_id, incident_id)
             .await?
             .map(|incident| (incident, mapped)),
@@ -1261,6 +1261,21 @@ async fn append_unless_in(
             let mut events = decode_events(org_id, incident_id, &model.events);
             if skip(&events) {
                 return Ok(AppendOutcome::Skipped);
+            }
+            if let Some((_, (ActivityKind::RecoveryWorse, _, _, detail))) = &mut activity
+                && let IncidentEventType::RecoveryWorse { attempt_id, .. } = &event.event_type
+            {
+                *detail = events
+                    .iter()
+                    .rev()
+                    .find_map(|event| match &event.event_type {
+                        IncidentEventType::FixApplied {
+                            attempt_id: id,
+                            provenance: Some(provenance),
+                            ..
+                        } if id == attempt_id => Some(provenance.run_id.clone()),
+                        _ => None,
+                    });
             }
             event.seq = model.seq + 1;
             events.push(event);
@@ -2182,6 +2197,79 @@ mod tests {
             consumer: Consumer::Stream,
             owner,
         }
+    }
+
+    #[tokio::test]
+    async fn autoresolve_start_activity_and_its_cursor_roll_back_with_the_event() {
+        use config::meta::{alerts::incidents::Consumer, autoresolve::TriggerKind};
+
+        let Some((schema, db)) = activity_db().await else {
+            return;
+        };
+        let event = IncidentEvent {
+            timestamp: 10,
+            seq: 0,
+            event_type: IncidentEventType::AutoResolveStarted {
+                run_id: "run".into(),
+                trigger: TriggerKind::Incident,
+            },
+        };
+        incident_activity::with_enabled(true, async {
+            let txn = db.begin().await.unwrap();
+            append_in(&txn, "demo-org", "inc", event.clone())
+                .await
+                .unwrap();
+            txn.rollback().await.unwrap();
+
+            assert!(get_with(&db, "demo-org", "inc").await.unwrap().is_empty());
+            assert!(
+                incident_activity::after(&db, "demo-org", "inc", 0, 10)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            append_with(&db, "demo-org", "inc", event).await.unwrap();
+        })
+        .await;
+
+        let rows = incident_activity::after(&db, "demo-org", "inc", 0, 10)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].n, 1);
+        assert_eq!(rows[0].kind, ActivityKind::AutoResolveStarted.as_str());
+        assert_eq!(rows[0].detail.as_deref(), Some("run"));
+        assert_eq!(rows[0].actor_kind, ActorKind::System.as_str());
+        let lease = incident_activity::Lease {
+            consumer: Consumer::AutoResolve,
+            ..test_lease("owner")
+        };
+        let now = clock_micros(&db).await.unwrap();
+        assert_eq!(
+            incident_activity::claim(&db, &lease, now).await.unwrap(),
+            Some(0)
+        );
+        let competing = incident_activity::Lease {
+            owner: "another-node",
+            ..lease
+        };
+        assert_eq!(
+            incident_activity::claim(&db, &competing, now)
+                .await
+                .unwrap(),
+            None
+        );
+        assert!(
+            !incident_activity::advance(&db, &competing, 1, now)
+                .await
+                .unwrap()
+        );
+        assert!(
+            incident_activity::advance(&db, &lease, 1, now)
+                .await
+                .unwrap()
+        );
+        drop_event_schema(Some(schema)).await;
     }
 
     #[tokio::test]

@@ -19,8 +19,8 @@ use std::collections::{HashMap, HashSet};
 
 use config::meta::autoresolve::StepState;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
+    QueryOrder, QuerySelect, Set,
     sea_query::{Expr, Query},
 };
 
@@ -79,6 +79,16 @@ pub struct ConsumePins {
 
 pub async fn list_for_run(org: &str, run_id: &str) -> Result<Vec<Model>, Error> {
     list_for_run_with(get_orm_client_ro().await, org, run_id).await
+}
+
+pub async fn count_running(org: &str, run_id: &str) -> Result<u32, Error> {
+    let count = Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::RunId.eq(run_id))
+        .filter(Column::State.eq(StepState::Running.as_str()))
+        .count(get_orm_client_rw().await)
+        .await?;
+    Ok(u32::try_from(count).unwrap_or(u32::MAX))
 }
 
 pub async fn list_for_run_with<C: ConnectionTrait>(

@@ -1235,6 +1235,7 @@ async fn insert_checks(
         check.deadline_at = base.saturating_add(grace);
         check.created_at = now;
         check.generation = 1;
+        check.worse_at = None;
         check.state = CheckState::Checking.as_str().to_owned();
         check.state_reason = None;
         check.verified_at = None;

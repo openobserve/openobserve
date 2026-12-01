@@ -78,10 +78,11 @@ impl TriggerKind {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct ApplyMetadata {
     measured_at: Option<i64>,
     verification_blocked: bool,
+    worse_scopes: Vec<String>,
 }
 
 pub async fn handle(trigger: &Trigger) -> anyhow::Result<()> {

@@ -18,8 +18,10 @@
 
 use std::future::Future;
 
-use config::meta::autoresolve::RunState;
-use infra::table::{alert_incidents, autoresolve as table, autoresolve_runs, rca_runs};
+use config::meta::autoresolve::{RunState, SuggestedCause};
+use infra::table::{
+    alert_incidents, autoresolve as table, autoresolve_runs, autoresolve_steps, rca_runs,
+};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -55,6 +57,12 @@ pub struct IncidentRun {
     pub trigger: AutoResolveTrigger,
     pub created_at_us: i64,
     pub ended_at_us: Option<i64>,
+    pub platform_verdict: Option<String>,
+    pub platform_verdict_at_us: Option<i64>,
+    pub attempt_id: Option<String>,
+    pub agent_verdict: Option<String>,
+    pub in_flight_steps: u32,
+    pub suggested_cause: Option<SuggestedCause>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -113,6 +121,21 @@ pub async fn view(
     })
 }
 
+pub async fn may_read_runs(org: &str, viewer: &str) -> bool {
+    crate::auth::check_permissions(
+        &format!("_all_{org}"),
+        org,
+        viewer,
+        "autoresolve",
+        "GET",
+        None,
+        false,
+        false,
+        false,
+    )
+    .await
+}
+
 pub(super) async fn incident_permission(org: &str, id: &str, viewer: &str, method: &str) -> bool {
     #[cfg(feature = "enterprise")]
     {
@@ -167,6 +190,7 @@ async fn incident_run(
         Some(id) => table::get(org, id).await?.map(|row| row.name),
         None => None,
     };
+    let in_flight_steps = autoresolve_steps::count_running(org, &run.id).await?;
     Ok(IncidentRun {
         trigger: live::trigger_of(&run),
         live: !RunState::parse(&run.state).is_some_and(|s| s.is_terminal()),
@@ -177,6 +201,12 @@ async fn incident_run(
         goal: run.goal,
         created_at_us: run.created_at_us,
         ended_at_us: run.ended_at_us,
+        platform_verdict: run.platform_verdict,
+        platform_verdict_at_us: run.platform_verdict_at_us,
+        attempt_id: run.attempt_id,
+        agent_verdict: run.outcome_verdict,
+        in_flight_steps,
+        suggested_cause: None,
     })
 }
 

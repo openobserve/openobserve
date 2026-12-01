@@ -3628,6 +3628,21 @@ async fn project_timeline_events(
     use config::meta::alerts::incidents::IncidentEventType;
 
     let has_move_history = project_move_events(org_id, incident_id, viewer, events).await?;
+    let has_run_titles = events.iter().any(|event| {
+        matches!(
+            event.event_type,
+            IncidentEventType::AutoResolveApplying { .. }
+        )
+    });
+    if has_run_titles
+        && !openobserve_core::autoresolve::incident::may_read_runs(org_id, viewer).await
+    {
+        for event in events.iter_mut() {
+            if let IncidentEventType::AutoResolveApplying { title, .. } = &mut event.event_type {
+                "Change".clone_into(title);
+            }
+        }
+    }
     let is_revision = |event: &config::meta::alerts::incidents::IncidentEvent| {
         matches!(
             event.event_type,
@@ -3636,7 +3651,7 @@ async fn project_timeline_events(
             if raw["type"] == "CauseTheoryChanged")
     };
     if !events.iter().any(is_revision) {
-        return Ok(!has_move_history && seq_complete(events));
+        return Ok(!has_move_history && !has_run_titles && seq_complete(events));
     }
     events.retain(|event| {
         !is_revision(event)

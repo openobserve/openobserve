@@ -84,7 +84,7 @@ enum Decision {
 pub(in crate::alerts::incidents) fn transition_key(event: &IncidentEvent) -> Option<String> {
     match &event.event_type {
         IncidentEventType::RecoveryRelapsed { transition_id, .. }
-        | IncidentEventType::RecoveryVerified { transition_id }
+        | IncidentEventType::RecoveryVerified { transition_id, .. }
         | IncidentEventType::RecoveryFailed {
             transition_id,
             reason: RecoveryFailureReason::Unverified,

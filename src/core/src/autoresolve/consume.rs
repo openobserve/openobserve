@@ -520,8 +520,20 @@ async fn record_attempt_in_run(
     )
     .await
     .map_err(anyhow::Error::from)?;
+    let incident = alert_incidents::get_with(&txn, &run.org, incident_id)
+        .await?
+        .ok_or(AutoResolveError::IncidentNotFound)?;
+    // Earlier activities may replay after a new attempt is linked.
+    let activity_floor = incident.activity_n.saturating_sub(1).max(0);
     anyhow::ensure!(
-        autoresolve_runs::set_attempt_in(&txn, &run, &recorded.attempt_id, now_micros()).await?,
+        autoresolve_runs::set_attempt_in(
+            &txn,
+            &run,
+            &recorded.attempt_id,
+            now_micros(),
+            activity_floor
+        )
+        .await?,
         "Run {} lost its attempt write",
         run.id,
     );
@@ -631,10 +643,11 @@ async fn decide(
     let Some(next) = chosen.iter().find(|s| in_state(s, StepState::Approved)) else {
         return Ok(answer(NOT_PROCEEDING));
     };
-    if fenced
+    let first_incident_change = fenced
         && !change_started
         && next.kind == StepKind::Change.as_str()
-        && run.incident_id.is_some()
+        && run.incident_id.is_some();
+    if first_incident_change
         && let Some(refusal) = fence_handout(txn, run, &chosen, incident, lookups).await?
     {
         return Ok(refusal);
@@ -653,7 +666,14 @@ async fn decide(
         return fail_step(txn, run, &chosen, next, PIN_MOVED.to_string()).await;
     }
     if same_call(next, caller_id, req) {
-        return run_next(txn, run, &chosen, next, &conn, req).await;
+        let decision = run_next(txn, run, &chosen, next, &conn, req).await?;
+        if first_incident_change
+            && matches!(decision, Decision::Answer(ConsumeResponse::Run { .. }))
+            && let Some(id) = &run.incident_id
+        {
+            append_applying(txn, run, next, id).await?;
+        }
+        return Ok(decision);
     }
     // Steps that differ only at reference paths share a hash, so a replay is matched after next.
     let replay = chosen.iter().any(|s| {
@@ -752,6 +772,36 @@ async fn fence_handout(
     stop_handout(txn, run, chosen, refusal.0, refusal.1)
         .await
         .map(Some)
+}
+
+async fn append_applying(
+    txn: &DatabaseTransaction,
+    run: &RunRow,
+    step: &StepRow,
+    incident_id: &str,
+) -> Result<(), AutoResolveError> {
+    let title = step
+        .option_id
+        .as_deref()
+        .and_then(|id| option_title(run, id))
+        .unwrap_or_else(|| step.tool.clone());
+    incident_events::append_in(
+        txn,
+        &run.org,
+        incident_id,
+        IncidentEvent {
+            timestamp: now_micros().max(step.created_at_us),
+            seq: 0,
+            event_type: IncidentEventType::AutoResolveApplying {
+                run_id: run.id.clone(),
+                revision: run.revision,
+                step_id: step.id.clone(),
+                title,
+            },
+        },
+    )
+    .await?;
+    Ok(())
 }
 
 async fn supersede_message(
@@ -1903,6 +1953,40 @@ mod tests {
         assert_eq!(h.run().await.state, RunState::Checking.as_str());
         assert!(h.run().await.attempt_id.is_none());
         assert!(h.incident().await.fix_attempt_id.is_none());
+        assert!(h.incident_events().await.iter().all(|event| !matches!(
+            event.event_type,
+            IncidentEventType::AutoResolveStarted { .. }
+                | IncidentEventType::AutoResolveApproved { .. }
+                | IncidentEventType::AutoResolveApplying { .. }
+                | IncidentEventType::AutoResolveEnded { .. }
+        )));
+    }
+
+    #[tokio::test]
+    async fn first_incident_change_appends_applying_once() {
+        let h = Harness::linked().await;
+        h.approve(None, true).await.unwrap();
+        assert_eq!(
+            h.consume(call("restart", json!({}))).await,
+            run_with("s1", json!({}))
+        );
+        assert_eq!(
+            h.consume(call("restart", json!({}))).await,
+            refuse(ALREADY_RAN)
+        );
+        let events = h.incident_events().await;
+        let applying: Vec<_> = events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    &event.event_type,
+                    IncidentEventType::AutoResolveApplying { run_id, revision: 1, step_id, .. }
+                        if run_id == RUN && step_id == "s1"
+                )
+            })
+            .collect();
+        assert_eq!(applying.len(), 1);
+        assert!(h.incident().await.fix_attempt_id.is_none());
     }
 
     #[tokio::test]
@@ -2044,9 +2128,10 @@ mod tests {
         finish_step_result(&h.seams(), ORG, RUN, "s1", result, h.turn().await)
             .await
             .unwrap();
+        let txn = h.db.begin().await.unwrap();
         assert!(
             transition_with(
-                &h.db,
+                &txn,
                 ORG,
                 RUN,
                 &[RunState::Proceeding],
@@ -2056,6 +2141,7 @@ mod tests {
             .await
             .unwrap()
         );
+        txn.commit().await.unwrap();
         let before = h.run().await;
         let candidates = autoresolve_runs::recordable_runs(&h.db, &before.region, None, 10)
             .await

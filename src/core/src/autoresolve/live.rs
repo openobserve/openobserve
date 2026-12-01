@@ -22,10 +22,13 @@ use std::{
 
 use config::{
     meta::{
-        alerts::recovery::transitions::Phase,
+        alerts::{
+            incidents::{FixProvenance, IncidentEvent, IncidentEventType, OmittedSignal},
+            recovery::transitions::Phase,
+        },
         autoresolve::{
-            PlanInput, PlanRevision, RunState, StepKind, StepRef, StepState, mcp_short_description,
-            result_text,
+            PlanInput, PlanRevision, RunState, StepKind, StepRef, StepState, SuggestedCause,
+            mcp_short_description, result_text,
         },
         oncall::{
             agent::Confidence,
@@ -41,7 +44,7 @@ use infra::table::{
     autoresolve_runs::{self, RunFilter},
     autoresolve_steps,
     entity::{autoresolve_runs::Model as RunRow, autoresolve_steps::Model as StepRow},
-    incident_recovery_checks, org_ai_toolsets,
+    incident_events, incident_recovery_checks, org_ai_toolsets,
 };
 use o2_enterprise::enterprise::{
     ai::toolsets::push::normalize_tool_name, common::config::get_config as get_o2_config,
@@ -67,7 +70,10 @@ use crate::{
         rca_thread::{self, RcaThread, Transcript},
         read_committed_prefix,
     },
-    alerts::rca_live::{LIVE_STREAM_MAX, LiveFrame},
+    alerts::{
+        incidents::mitigations::applied,
+        rca_live::{LIVE_STREAM_MAX, LiveFrame},
+    },
 };
 
 pub(super) const MCP_KIND: &str = "mcp";
@@ -399,6 +405,14 @@ pub struct AutoResolveRunDetail {
     pub thread: RcaThread,
     pub autoresolve: Option<AutoResolveRunOf>,
     pub incident: Option<AutoResolveRunIncident>,
+    pub platform_verdict: Option<String>,
+    pub platform_verdict_at_us: Option<i64>,
+    pub attempt_id: Option<String>,
+    pub agent_verdict: Option<String>,
+    pub in_flight_steps: u32,
+    pub suggested_cause: Option<SuggestedCause>,
+    pub provenance: Option<FixProvenance>,
+    pub omitted_signals: Vec<OmittedSignal>,
     /// Names of the org's MCP connections the run does not have, one per key, sorted by key.
     pub not_connected: Vec<String>,
     pub corrections_used: Vec<AutoResolveCorrectionUsed>,
@@ -635,7 +649,13 @@ impl Loaded {
     /// Changes whenever the run, a step or the transcript does; a step can move alone.
     fn version(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
-        (self.run.updated_at_us, &self.run.state).hash(&mut hasher);
+        (
+            self.run.updated_at_us,
+            &self.run.state,
+            &self.run.platform_verdict,
+            self.run.platform_verdict_at_us,
+        )
+            .hash(&mut hasher);
         if let Some(session) = &self.session {
             let committed = (session.last_committed_seq, session.last_event_at);
             (committed, session.updated_at).hash(&mut hasher);
@@ -687,6 +707,10 @@ impl Loaded {
         } else {
             None
         };
+        let fix = match incident.as_ref().filter(|view| view.phase.is_some()) {
+            Some(incident) => run_fix(run, &incident.id).await?,
+            None => (None, Vec::new()),
+        };
         let error = run.error.as_ref().filter(|_| {
             run.state == RunState::WaitingApproval.as_str()
                 && incident.as_ref().is_some_and(|view| view.phase.is_some())
@@ -724,6 +748,20 @@ impl Loaded {
             thread,
             autoresolve: self.autoresolve().await?,
             incident,
+            platform_verdict: run.platform_verdict.clone(),
+            platform_verdict_at_us: run.platform_verdict_at_us,
+            attempt_id: run.attempt_id.clone(),
+            agent_verdict: run.outcome_verdict.clone(),
+            in_flight_steps: u32::try_from(
+                self.steps
+                    .iter()
+                    .filter(|step| step.state == StepState::Running.as_str())
+                    .count(),
+            )
+            .unwrap_or(u32::MAX),
+            suggested_cause: None,
+            provenance: fix.0,
+            omitted_signals: fix.1,
             not_connected: self.not_connected(&names, listable.as_deref()),
             corrections_used: self.corrections_used().await?,
             corrections: self.corrections().await?,
@@ -1443,6 +1481,30 @@ pub(crate) fn trigger_of(run: &RunRow) -> AutoResolveTrigger {
         by: trigger_by(run),
         label: trigger_label(run),
         alert_id: trigger_alert_id(run.trigger_context.as_deref()),
+    }
+}
+
+async fn run_fix(
+    run: &RunRow,
+    incident_id: &str,
+) -> Result<(Option<FixProvenance>, Vec<OmittedSignal>), AutoResolveError> {
+    let Some(attempt) = run.attempt_id.as_deref() else {
+        return Ok((None, Vec::new()));
+    };
+    let events = incident_events::get_rw(&run.org, incident_id).await?;
+    match applied(&events, attempt) {
+        Some(IncidentEvent {
+            event_type:
+                IncidentEventType::FixApplied {
+                    provenance: Some(provenance),
+                    omitted_signals,
+                    ..
+                },
+            ..
+        }) if provenance.run_id == run.id => {
+            Ok((Some(provenance.clone()), omitted_signals.clone()))
+        }
+        _ => Ok((None, Vec::new())),
     }
 }
 

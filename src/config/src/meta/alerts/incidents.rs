@@ -27,6 +27,7 @@ use super::{
     recovery::{RecoveryCondition, transitions::Phase},
 };
 use crate::meta::{
+    autoresolve::{PlatformVerdict, RunState, TriggerKind},
     oncall::{confidence::SignalClass, response::ResolutionCause},
     stream::StreamType,
     user::{SRE_AGENT_EMAIL_PREFIX, SRE_AGENT_EMAIL_SUFFIX},
@@ -1493,6 +1494,39 @@ pub enum IncidentEventType {
         omitted_signals: Vec<OmittedSignal>,
         actor: String,
     },
+    AutoResolveStarted {
+        run_id: String,
+        trigger: TriggerKind,
+    },
+    AutoResolveApproved {
+        run_id: String,
+        revision: i32,
+        option_id: String,
+        by: String,
+    },
+    AutoResolveApplying {
+        run_id: String,
+        revision: i32,
+        step_id: String,
+        title: String,
+    },
+    AutoResolveEnded {
+        run_id: String,
+        state: RunState,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    AutoResolveVerdict {
+        run_id: String,
+        attempt_id: String,
+        verdict: PlatformVerdict,
+    },
+    RecoveryWorse {
+        transition_id: String,
+        check_id: String,
+        attempt_id: String,
+        generation: i64,
+    },
     AutoResolveLaterStepFailed {
         #[serde(default)]
         attempt_id: String,
@@ -1531,17 +1565,31 @@ pub enum IncidentEventType {
     },
     RecoveryVerified {
         transition_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generation: Option<i64>,
     },
     RecoveryHeld {
         transition_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generation: Option<i64>,
     },
     RecoveryRelapsed {
         transition_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generation: Option<i64>,
         check_id: String,
         phase: RecoveryRelapsePhase,
     },
     RecoveryFailed {
         transition_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generation: Option<i64>,
         check_id: String,
         reason: RecoveryFailureReason,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1658,6 +1706,12 @@ impl IncidentEventType {
         "Declared",
         "ContextAttached",
         "FixApplied",
+        "AutoResolveStarted",
+        "AutoResolveApproved",
+        "AutoResolveApplying",
+        "AutoResolveEnded",
+        "AutoResolveVerdict",
+        "RecoveryWorse",
         "AutoResolveLaterStepFailed",
         "FixSuperseded",
         "FixRetracted",
@@ -1702,6 +1756,13 @@ pub enum ActivityKind {
     RecoveryHeld,
     RecoveryRelapsed,
     RecoveryFailed,
+    AutoResolveStarted,
+    AutoResolveApproved,
+    AutoResolveEnded,
+    AutoResolveVerdict,
+    RecoveryWorse,
+    // Some changes to a verdict have no public activity of their own.
+    RecoveryChanged,
     Resolved,
     Reopened,
     TeamPaged,
@@ -1723,6 +1784,12 @@ impl ActivityKind {
             Self::RecoveryHeld => "recovery_held",
             Self::RecoveryRelapsed => "recovery_relapsed",
             Self::RecoveryFailed => "recovery_failed",
+            Self::AutoResolveStarted => "autoresolve_started",
+            Self::AutoResolveApproved => "autoresolve_approved",
+            Self::AutoResolveEnded => "autoresolve_ended",
+            Self::AutoResolveVerdict => "autoresolve_verdict",
+            Self::RecoveryWorse => "recovery_worse",
+            Self::RecoveryChanged => "recovery_changed",
             Self::Resolved => "resolved",
             Self::Reopened => "reopened",
             Self::TeamPaged => "team_paged",
@@ -1772,7 +1839,50 @@ impl ActivityKind {
             ),
             E::RecoveryVerified { .. } => (Self::RecoveryVerified, None, None),
             E::RecoveryHeld { .. } => (Self::RecoveryHeld, None, None),
-            E::RecoveryRelapsed { .. } => (Self::RecoveryRelapsed, None, None),
+            E::RecoveryRelapsed { transition_id, .. } => {
+                (Self::RecoveryRelapsed, None, Some(transition_id.clone()))
+            }
+            E::AutoResolveStarted { run_id, .. } => {
+                (Self::AutoResolveStarted, None, Some(run_id.clone()))
+            }
+            E::AutoResolveApproved { run_id, by, .. } => {
+                return Some((
+                    Self::AutoResolveApproved,
+                    ActorKind::Person,
+                    Some(by.clone()),
+                    Some(run_id.clone()),
+                ));
+            }
+            E::AutoResolveEnded { run_id, .. } => {
+                (Self::AutoResolveEnded, None, Some(run_id.clone()))
+            }
+            E::AutoResolveVerdict { run_id, .. } => {
+                (Self::AutoResolveVerdict, None, Some(run_id.clone()))
+            }
+            E::RecoveryWorse { .. } => (Self::RecoveryWorse, None, None),
+            E::FixSuperseded {
+                superseded_attempt_id,
+                ..
+            } => (
+                Self::RecoveryChanged,
+                None,
+                Some(superseded_attempt_id.clone()),
+            ),
+            E::FixRetracted { attempt_id, .. } => {
+                (Self::RecoveryChanged, None, Some(attempt_id.clone()))
+            }
+            E::RecoveryConditionChanged {
+                check_id, actor, ..
+            } => (
+                Self::RecoveryChanged,
+                Some(actor.as_str()),
+                Some(check_id.clone()),
+            ),
+            E::Merged { source, actor, .. } => (
+                Self::RecoveryChanged,
+                Some(actor.as_str()),
+                Some(source.clone()),
+            ),
             E::RecoveryFailed { .. } => (Self::RecoveryFailed, None, None),
             E::Resolved { user_id } => (Self::Resolved, user_id.as_deref(), None),
             E::ResolutionRecorded { actor, .. } => (Self::Resolved, Some(actor.as_str()), None),
@@ -1804,15 +1914,13 @@ impl ActivityKind {
             | E::CauseTheoryChanged { .. }
             | E::AnalysisSkipped { .. }
             | E::SplitFrom { .. }
-            | E::Merged { .. }
             | E::Unmerged { .. }
             | E::ContextAttached { .. }
-            | E::FixSuperseded { .. }
-            | E::FixRetracted { .. }
+            | E::AutoResolveApplying { .. }
+            | E::AutoResolveLaterStepFailed { .. }
             | E::FixClaimed { .. }
             | E::RollbackObserved { .. }
             | E::StakeholderUpdateSent { .. }
-            | E::RecoveryConditionChanged { .. }
             | E::ReviewStateChanged { .. }
             | E::ActionItemChanged { .. }
             | E::Unknown(_) => return None,
@@ -1877,14 +1985,16 @@ pub struct ActivitySnapshot {
 #[serde(rename_all = "snake_case")]
 pub enum Consumer {
     Stream,
+    AutoResolve,
 }
 
 impl Consumer {
-    pub const ALL: [Self; 1] = [Self::Stream];
+    pub const ALL: [Self; 2] = [Self::Stream, Self::AutoResolve];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Stream => "stream",
+            Self::AutoResolve => "autoresolve",
         }
     }
 }
@@ -2912,6 +3022,38 @@ mod tests {
                 omitted_signals: Vec::new(),
                 actor: "actor".to_owned(),
             },
+            IncidentEventType::AutoResolveStarted {
+                run_id: "run".into(),
+                trigger: TriggerKind::Person,
+            },
+            IncidentEventType::AutoResolveApproved {
+                run_id: "run".into(),
+                revision: 1,
+                option_id: "A".into(),
+                by: "person".into(),
+            },
+            IncidentEventType::AutoResolveApplying {
+                run_id: "run".into(),
+                revision: 1,
+                step_id: "step".into(),
+                title: "Change".into(),
+            },
+            IncidentEventType::AutoResolveEnded {
+                run_id: "run".into(),
+                state: RunState::OutcomeUnknown,
+                reason: Some("outcome_unknown".into()),
+            },
+            IncidentEventType::AutoResolveVerdict {
+                run_id: "run".into(),
+                attempt_id: "attempt".into(),
+                verdict: PlatformVerdict::Checking,
+            },
+            IncidentEventType::RecoveryWorse {
+                transition_id: "transition".into(),
+                check_id: "check".into(),
+                attempt_id: "attempt".into(),
+                generation: 1,
+            },
             IncidentEventType::AutoResolveLaterStepFailed {
                 attempt_id: "attempt".into(),
                 step_id: "step".into(),
@@ -2942,17 +3084,24 @@ mod tests {
             },
             IncidentEventType::RecoveryVerified {
                 transition_id: "transition".into(),
+                generation: Some(1),
+                attempt_id: Some("attempt".into()),
             },
             IncidentEventType::RecoveryHeld {
                 transition_id: "transition".into(),
+                generation: Some(1),
+                attempt_id: Some("attempt".into()),
             },
             IncidentEventType::RecoveryRelapsed {
                 transition_id: "transition".into(),
+                generation: Some(1),
+                attempt_id: Some("attempt".into()),
                 check_id: "check".into(),
                 phase: RecoveryRelapsePhase::Soak,
             },
             IncidentEventType::RecoveryFailed {
                 transition_id: "transition".into(),
+                generation: Some(1),
                 check_id: "check".into(),
                 reason: RecoveryFailureReason::NotRecovering,
                 attempt_id: Some("attempt".into()),

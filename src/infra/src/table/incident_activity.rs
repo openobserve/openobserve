@@ -286,6 +286,22 @@ pub async fn due(
     Ok(rows)
 }
 
+pub async fn at(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    incident: &str,
+    n: i64,
+) -> Result<Option<entity::incident_activity::Model>, DbErr> {
+    use entity::incident_activity::{Column, Entity};
+
+    Entity::find()
+        .filter(Column::OrgId.eq(org))
+        .filter(Column::IncidentId.eq(incident))
+        .filter(Column::N.eq(n))
+        .one(conn)
+        .await
+}
+
 pub async fn after(
     conn: &impl ConnectionTrait,
     org: &str,

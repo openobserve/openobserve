@@ -15,7 +15,7 @@
 
 //! `autoresolve_runs`: one row per autoresolve run; state moves are conditional updates.
 
-use config::meta::autoresolve::{RunState, StepKind, StepState, TriggerKind};
+use config::meta::autoresolve::{PlatformVerdict, RunState, StepKind, StepState, TriggerKind};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend,
     DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select,
@@ -29,7 +29,7 @@ use super::{
     entity::{
         alert_incidents as incidents, autoresolve_run_connections as chosen,
         autoresolve_runs::{ActiveModel, Column, Entity, Model},
-        autoresolve_steps as steps,
+        autoresolve_steps as steps, incident_activity,
     },
 };
 use crate::{
@@ -448,14 +448,91 @@ pub async fn set_state_with<C: ConnectionTrait>(
     Ok(res.rows_affected == 1)
 }
 
+pub async fn verdict_run_ids(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    incident_id: &str,
+) -> Result<Vec<String>, Error> {
+    Ok(Entity::find()
+        .select_only()
+        .column(Column::Id)
+        .filter(Column::Org.eq(org))
+        .filter(
+            Condition::any()
+                .add(Column::VerdictIncidentId.eq(incident_id))
+                .add(
+                    Condition::all()
+                        .add(Column::IncidentId.eq(incident_id))
+                        .add(Column::AttemptId.is_not_null()),
+                ),
+        )
+        .into_tuple()
+        .all(conn)
+        .await?)
+}
+
+pub async fn set_platform_verdict_in(
+    txn: &DatabaseTransaction,
+    run: &Model,
+    activity: &incident_activity::Model,
+    verdict: PlatformVerdict,
+    sticky_relapse: bool,
+) -> Result<bool, Error> {
+    let mut terminal = vec![
+        PlatformVerdict::Superseded.as_str(),
+        PlatformVerdict::Retracted.as_str(),
+    ];
+    if sticky_relapse {
+        terminal.push(PlatformVerdict::Relapsed.as_str());
+    }
+    let res = Entity::update_many()
+        .col_expr(Column::PlatformVerdict, Expr::value(verdict.as_str()))
+        .col_expr(
+            Column::PlatformVerdictAtUs,
+            Expr::value(activity.occurred_at),
+        )
+        .col_expr(Column::PlatformVerdictN, Expr::value(activity.n))
+        .col_expr(
+            Column::VerdictIncidentId,
+            Expr::value(activity.incident_id.as_str()),
+        )
+        .filter(Column::Org.eq(&activity.org_id))
+        .filter(Column::Id.eq(&run.id))
+        .filter(
+            Condition::any()
+                .add(Column::VerdictIncidentId.is_null())
+                .add(Column::VerdictIncidentId.eq(&activity.incident_id)),
+        )
+        .filter(Column::PlatformVerdictN.lt(activity.n))
+        .filter(
+            Condition::any()
+                .add(Column::PlatformVerdict.is_null())
+                .add(Column::PlatformVerdict.is_not_in(terminal)),
+        )
+        .exec(txn)
+        .await?;
+    Ok(res.rows_affected == 1)
+}
+
 pub async fn set_attempt_in(
     txn: &DatabaseTransaction,
     run: &Model,
     attempt_id: &str,
     at: i64,
+    activity_floor: i64,
 ) -> Result<bool, Error> {
     let res = Entity::update_many()
         .col_expr(Column::AttemptId, Expr::value(attempt_id))
+        .col_expr(Column::PlatformVerdict, Expr::value(Option::<String>::None))
+        .col_expr(
+            Column::PlatformVerdictAtUs,
+            Expr::value(Option::<i64>::None),
+        )
+        .col_expr(Column::PlatformVerdictN, Expr::value(activity_floor))
+        .col_expr(
+            Column::VerdictIncidentId,
+            Expr::value(Option::<String>::None),
+        )
         .col_expr(Column::UpdatedAtUs, Expr::value(at))
         .filter(Column::Org.eq(&run.org))
         .filter(Column::Id.eq(&run.id))

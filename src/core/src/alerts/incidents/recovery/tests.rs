@@ -509,6 +509,65 @@ async fn t4_walk(db: &DatabaseConnection, walk: Walk) {
 }
 
 #[tokio::test]
+async fn worse_latches_once_on_an_autoresolve_check_without_moving_it() {
+    use config::meta::alerts::incidents::FixProvenance;
+    use infra::table::entity::incident_recovery_checks::ActiveModel;
+    use sea_orm::{ActiveModelTrait, Set};
+
+    for db in backends("autoresolve_worse_latch").await {
+        let fixture = Fixture::new(&db).await;
+        let check = fixture.check().await;
+        let mut write = ActiveModel::from(check.clone());
+        write.pre_fix_values = Set(Some(r#"{ "": 1.0 }"#.into()));
+        let check = write.update(&db).await.unwrap();
+
+        let mut applied = fixture
+            .events()
+            .await
+            .into_iter()
+            .find(|event| matches!(event.event_type, IncidentEventType::FixApplied { .. }))
+            .unwrap();
+        if let IncidentEventType::FixApplied { provenance, .. } = &mut applied.event_type {
+            *provenance = Some(FixProvenance {
+                source: "autoresolve".into(),
+                run_id: "run".into(),
+                revision: 1,
+                option_id: "A".into(),
+                executor: "system:autoresolve".into(),
+            });
+        }
+        incident_events::append_with(&db, &fixture.org, &fixture.id, applied)
+            .await
+            .unwrap();
+
+        let first = check.effect_from_at + i64::from(check.expect_effect_secs) * SECOND + GRID;
+        for at in [first, first + GRID, first + 2 * GRID] {
+            fixture
+                .apply_with_metadata(
+                    &fixture.observation(&check, at, Verdict::Breach),
+                    ApplyMetadata {
+                        worse_scopes: vec![String::new()],
+                        ..Default::default()
+                    },
+                )
+                .await;
+            let actual = fixture.check().await;
+            assert_eq!(actual.state, check.state);
+            assert_eq!(actual.generation, check.generation);
+            assert_eq!(actual.worse_at, (at > first).then_some(first + GRID));
+        }
+        let events = fixture.events().await;
+        let worse: Vec<_> = events.iter().filter(|event| matches!(
+            &event.event_type,
+            IncidentEventType::RecoveryWorse { check_id, attempt_id, generation, .. }
+                if check_id == &check.id && attempt_id == &check.attempt_id && *generation == check.generation
+        )).collect();
+        assert_eq!(worse.len(), 1);
+        assert_eq!(worse[0].timestamp, first + GRID);
+    }
+}
+
+#[tokio::test]
 async fn t4_pass_then_no_data_never_latches() {
     for db in backends("recovery_t4_nodata").await {
         t4_walk(&db, Walk::PassThenNoData).await;

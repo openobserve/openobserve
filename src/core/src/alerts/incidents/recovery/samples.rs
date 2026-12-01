@@ -33,6 +33,8 @@ pub(super) struct Sample {
     pub cv: u64,
     pub generation: i64,
     pub eligible: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worse_scopes: Vec<String>,
 }
 
 impl Sample {
@@ -84,6 +86,11 @@ pub(super) fn record(
         cv: measure["cv"].as_u64().unwrap_or(1),
         generation: observation.generation,
         eligible,
+        worse_scopes: if timely {
+            metadata.worse_scopes
+        } else {
+            Vec::new()
+        },
     });
     if samples.len() > SAMPLE_LIMIT {
         samples.drain(..samples.len() - SAMPLE_LIMIT);
@@ -115,6 +122,26 @@ pub(super) fn breach_pair(check: &Check, samples: &[Sample], interval: i64) -> b
     }) && fresh(previous.ts, latest.ts, interval)
 }
 
+pub(super) fn worse_pair(check: &Check, samples: &[Sample], interval: i64) -> bool {
+    let [.., previous, latest] = samples else {
+        return false;
+    };
+    let effect_at = check
+        .effect_from_at
+        .saturating_add(micros(i64::from(check.expect_effect_secs)));
+    check.worse_at.is_none()
+        && check.pre_fix_values.is_some()
+        && previous.generation == check.generation
+        && latest.generation == check.generation
+        && previous.ts >= effect_at
+        && fresh(previous.ts, latest.ts, interval)
+        && fresh(previous.measurement_at(), latest.measurement_at(), interval)
+        && previous
+            .worse_scopes
+            .iter()
+            .any(|scope| latest.worse_scopes.contains(scope))
+}
+
 pub(super) fn extend_soak(check: &mut Check, samples: &[Sample]) {
     let (Some(until), Some(verified), [.., previous, latest]) =
         (check.soak_until, check.verified_at, samples)
@@ -141,4 +168,62 @@ pub(super) fn soak_pause(check: &Check, samples: &[Sample], now: i64, interval: 
         now.saturating_sub(latest_at).max(0)
     };
     until - verified - micros(i64::from(check.soak_secs)) + ongoing
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn breach(ts: i64, scope: &str) -> Sample {
+        Sample {
+            ts,
+            measured_at: None,
+            verdict: Verdict::Breach,
+            verification_blocked: false,
+            value: Some(20.0),
+            volume_pct: None,
+            cv: 1,
+            generation: 2,
+            eligible: true,
+            worse_scopes: vec![scope.to_owned()],
+        }
+    }
+
+    #[test]
+    fn worse_pair_requires_current_consecutive_samples_of_one_scope() {
+        let mut check = Check {
+            generation: 2,
+            pre_fix_values: Some(r#"{"eu":10}"#.into()),
+            ..Default::default()
+        };
+        assert!(!worse_pair(&check, &[breach(10, "eu")], 10));
+        assert!(worse_pair(
+            &check,
+            &[breach(10, "eu"), breach(30, "eu")],
+            10
+        ));
+        assert!(!worse_pair(
+            &check,
+            &[breach(10, "eu"), breach(31, "eu")],
+            10
+        ));
+        assert!(!worse_pair(
+            &check,
+            &[breach(10, "eu"), breach(20, "us")],
+            10
+        ));
+        check.generation += 1;
+        assert!(!worse_pair(
+            &check,
+            &[breach(10, "eu"), breach(20, "eu")],
+            10
+        ));
+        check.generation -= 1;
+        check.pre_fix_values = None;
+        assert!(!worse_pair(
+            &check,
+            &[breach(10, "eu"), breach(20, "eu")],
+            10
+        ));
+    }
 }

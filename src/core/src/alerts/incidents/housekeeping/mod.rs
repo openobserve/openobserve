@@ -41,6 +41,7 @@ use sea_orm::{EntityTrait, QuerySelect};
 pub(crate) use self::similarity::{
     enqueue_for_cause_review_in, enqueue_similarity, seed_backfills,
 };
+use super::fanout;
 
 #[cfg(test)]
 tokio::task_local! {
