@@ -70,7 +70,7 @@ pub async fn correlate_with(
                 .iter()
                 .map(|row| (row.id.as_str(), &row.streams, row.streams_cut))
                 .collect();
-            crate::authz::admitted_rows(checker, user_id, org_id, &view).await
+            crate::authz::admitted_rows(checker, user_id, org_id, &view).await?
         }
     };
     correlate(org_id, dims, identity, groups, source, admitted.as_ref()).await

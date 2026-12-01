@@ -1808,7 +1808,7 @@ pub async fn admitted_rows(
     user_id: &str,
     org_id: &str,
     rows: &[(&str, &ServiceStreams, i16)],
-) -> Option<HashSet<String>> {
+) -> Result<Option<HashSet<String>>, AuthzUnavailable> {
     use config::meta::service_streams::{
         CorrelateAccess, STREAMS_CUT_OUTSIDE_FORM, STREAMS_CUT_TYPES, row_counts,
     };
@@ -1824,7 +1824,18 @@ pub async fn admitted_rows(
             wanted.extend(names.iter().map(|name| (stream_type, name.clone())));
         }
     }
-    let readable = readable_streams(checker, user_id, org_id, wanted).await?;
+    let Some(readable) = readable_streams(
+        checker,
+        list::SITE_SERVICE_STREAMS_CORRELATE,
+        user_id,
+        org_id,
+        wanted,
+        &list::Scope::every(),
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
     let mut cut_types: Vec<StreamType> = Vec::new();
     for (_, _, cut) in rows.iter().filter(|r| r.2 & STREAMS_CUT_OUTSIDE_FORM == 0) {
         for (stream_type, bit) in STREAMS_CUT_TYPES {
@@ -1842,12 +1853,12 @@ pub async fn admitted_rows(
         readable,
         org_wide_types,
     };
-    Some(
+    Ok(Some(
         rows.iter()
             .filter(|(_, lists, cut)| row_counts(lists, *cut, &access))
             .map(|(id, ..)| (*id).to_string())
             .collect(),
-    )
+    ))
 }
 
 /// Whether the caller may correlate from the source it names. Correlate never reads that stream,
@@ -3633,7 +3644,7 @@ mod tests {
         let mut out = Vec::new();
         let mut c1_union = String::new();
         for caller in ["c1", "c2", "c3"] {
-            let admitted = admitted_rows(&checker, caller, "o1", &view).await;
+            let admitted = admitted_rows(&checker, caller, "o1", &view).await.unwrap();
             let names = admitted.as_ref().map(|ids| {
                 let mut names: Vec<String> = rows
                     .iter()

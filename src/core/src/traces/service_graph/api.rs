@@ -277,7 +277,9 @@ pub async fn downstream_edge_filter(
     user_id: &str,
     client: &str,
 ) -> Option<EdgeFilter> {
-    let readable = readable_trace_streams(org_id, user_id).await;
+    let readable = readable_trace_streams(org_id, user_id, None, &Scope::every())
+        .await
+        .ok()?;
     let scope = scope_streams(None, readable)?;
     Some(EdgeFilter {
         client: Some(client.to_owned()),
