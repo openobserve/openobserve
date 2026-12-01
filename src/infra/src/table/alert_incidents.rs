@@ -1346,6 +1346,31 @@ pub async fn similarity_candidates<C: ConnectionTrait>(
     Ok(candidates)
 }
 
+pub async fn fingerprint_occurrences(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    fingerprints: &HashSet<&str>,
+    since: i64,
+    include_cases: bool,
+) -> Result<Vec<(String, i64)>, sea_orm::DbErr> {
+    use alert_incidents::Column as Col;
+
+    let mut query = alert_incidents::Entity::find()
+        .filter(Col::OrgId.eq(org))
+        .filter(Col::GroupFingerprint.is_in(fingerprints.iter().copied()))
+        .filter(Col::FirstAlertAt.gte(since))
+        .filter(Col::MergedIntoId.is_null());
+    if !include_cases {
+        query = query.filter(Col::SecurityCase.eq(false));
+    }
+    query
+        .select_only()
+        .columns([Col::GroupFingerprint, Col::FirstAlertAt])
+        .into_tuple::<(String, i64)>()
+        .all(conn)
+        .await
+}
+
 pub async fn similarity_alert_ids<C: ConnectionTrait>(
     conn: &C,
     ids: Vec<&str>,

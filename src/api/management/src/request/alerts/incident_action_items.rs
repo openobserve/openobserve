@@ -39,7 +39,7 @@ use openobserve_core::alerts::incidents::action_items::{
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 #[cfg(feature = "enterprise")]
@@ -52,15 +52,27 @@ use crate::request::security;
 const DEFAULT_LIMIT: u64 = 50;
 #[cfg(feature = "enterprise")]
 const MAX_LIMIT: u64 = 200;
+#[cfg(feature = "enterprise")]
+const MAX_SEARCH_CHARS: usize = 200;
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ListQuery {
-    pub state: Option<ActionItemState>,
+    /// One or more comma-separated values from proposed, open, in_progress, done, and wont_do.
+    #[serde(default, deserialize_with = "parse_states")]
+    #[param(value_type = String, example = "open,in_progress")]
+    pub state: Vec<ActionItemState>,
     pub owner_team: Option<String>,
     pub owner: Option<String>,
     pub kind: Option<ActionItemKind>,
     pub overdue: Option<bool>,
+    /// Case-insensitive substring of title, detail, or tracker key.
+    /// Blank text is ignored. The 200-character limit applies after trimming.
+    pub q: Option<String>,
+    /// Inclusive incident creation time, in Unix microseconds.
+    pub incident_from: Option<i64>,
+    /// Exclusive incident creation time, in Unix microseconds.
+    pub incident_to: Option<i64>,
     pub cursor: Option<String>,
     #[param(minimum = 1, maximum = 200)]
     pub limit: Option<u64>,
@@ -70,22 +82,39 @@ pub struct ListQuery {
 impl ListQuery {
     fn filter(
         &self,
-        after: Option<Cursor>,
         limit: u64,
         now: i64,
         include_cases: bool,
-    ) -> ListFilter<'_> {
-        ListFilter {
-            state: self.state,
+    ) -> Result<ListFilter<'_>, Response> {
+        let q = self.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
+        if q.is_some_and(|q| q.chars().count() > MAX_SEARCH_CHARS) {
+            return Err(MetaHttpResponse::bad_request(
+                "q must be at most 200 characters",
+            ));
+        }
+        if self
+            .incident_from
+            .zip(self.incident_to)
+            .is_some_and(|(from, to)| from > to)
+        {
+            return Err(MetaHttpResponse::bad_request(
+                "incident_from must be less than or equal to incident_to",
+            ));
+        }
+        Ok(ListFilter {
+            states: &self.state,
             owner_team: self.owner_team.as_deref(),
             owner: self.owner.as_deref(),
             kind: self.kind,
             overdue: self.overdue,
+            q,
+            incident_from: self.incident_from,
+            incident_to: self.incident_to,
             now,
-            after,
+            after: None,
             limit,
             include_cases,
-        }
+        })
     }
 }
 
@@ -542,6 +571,21 @@ pub async fn list(
     }
 }
 
+fn parse_states<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ActionItemState>, D::Error> {
+    let mut states = Vec::new();
+    for state in String::deserialize(deserializer)?.split(',').map(str::trim) {
+        let parsed = state.parse().map_err(|_| {
+            <D::Error as serde::de::Error>::custom(format!("Invalid action item state: {state}"))
+        })?;
+        if !states.contains(&parsed) {
+            states.push(parsed);
+        }
+    }
+    Ok(states)
+}
+
 #[cfg(feature = "enterprise")]
 async fn list_page(
     org: &str,
@@ -564,13 +608,13 @@ async fn list_page(
         .transpose()?;
     let now = now_micros();
     let batch_size = limit + 1;
+    let filter = query.filter(batch_size, now, include_cases)?;
     let mut items = Vec::new();
     let mut last_visible: Option<Cursor> = None;
-    loop {
-        let rows =
-            action_items::list_page(org, query.filter(after, batch_size, now, include_cases))
-                .await
-                .map_err(error_response)?;
+    let next_cursor = 'page: loop {
+        let rows = action_items::list_page(org, ListFilter { after, ..filter })
+            .await
+            .map_err(error_response)?;
         let exhausted = rows.len() < batch_size as usize;
         after = rows.last().map(|(cursor, _)| cursor.clone());
         for (cursor, item) in rows {
@@ -587,25 +631,23 @@ async fn list_page(
                 Err(response) => return Err(response),
             }
             if items.len() == limit as usize {
-                return Ok(ActionItemPage {
-                    items,
-                    next_cursor: last_visible
-                        .as_ref()
-                        .map(Cursor::encode)
-                        .transpose()
-                        .map_err(internal_error)?,
-                });
+                break 'page last_visible
+                    .as_ref()
+                    .map(Cursor::encode)
+                    .transpose()
+                    .map_err(internal_error)?;
             }
             items.push(item);
             last_visible = Some(cursor);
         }
         if exhausted {
-            return Ok(ActionItemPage {
-                items,
-                next_cursor: None,
-            });
+            break None;
         }
-    }
+    };
+    action_items::fill_recurrence_counts(org, &mut items, include_cases, now)
+        .await
+        .map_err(error_response)?;
+    Ok(ActionItemPage { items, next_cursor })
 }
 
 #[cfg(feature = "enterprise")]

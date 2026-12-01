@@ -24,13 +24,16 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbErr,
     EntityTrait, FromQueryResult, JoinType, QueryFilter, QueryOrder, QuerySelect, RelationTrait,
     Select,
-    sea_query::{Expr, LockType},
+    sea_query::{Expr, Func, LikeExpr, LockType},
 };
 use serde::{Deserialize, Serialize};
 
-use super::entity::{
-    alert_incidents,
-    incident_action_items::{ActiveModel, Column, Entity, Model, Relation},
+use super::{
+    ai_chat_sessions::escape_like,
+    entity::{
+        alert_incidents,
+        incident_action_items::{ActiveModel, Column, Entity, Model, Relation},
+    },
 };
 use crate::db::get_orm_client_rw;
 
@@ -85,11 +88,14 @@ impl From<&Model> for Cursor {
 }
 
 pub struct ListFilter<'a> {
-    pub state: Option<ActionItemState>,
+    pub states: &'a [ActionItemState],
     pub owner_team: Option<&'a str>,
     pub owner: Option<&'a str>,
     pub kind: Option<ActionItemKind>,
     pub overdue: Option<bool>,
+    pub q: Option<&'a str>,
+    pub incident_from: Option<i64>,
+    pub incident_to: Option<i64>,
     pub now: i64,
     pub after: Option<Cursor>,
     pub limit: u64,
@@ -230,8 +236,10 @@ pub async fn list_page(org: &str, filter: ListFilter<'_>) -> Result<Vec<Model>, 
     if !filter.include_cases {
         query = query.filter(alert_incidents::Column::SecurityCase.eq(false));
     }
-    if let Some(state) = filter.state {
-        query = query.filter(Column::State.eq(state.as_str()));
+    if !filter.states.is_empty() {
+        query = query.filter(
+            Column::State.is_in(filter.states.iter().copied().map(ActionItemState::as_str)),
+        );
     }
     if let Some(team) = filter.owner_team {
         query = query.filter(Column::OwnerTeamId.eq(team));
@@ -251,6 +259,25 @@ pub async fn list_page(org: &str, filter: ListFilter<'_>) -> Result<Vec<Model>, 
                 .add(Column::DueAt.is_null())
         };
         query = query.filter(condition);
+    }
+    if let Some(q) = filter.q {
+        let pattern = format!("%{}%", escape_like(&q.to_lowercase()));
+        let like = |column: Column| {
+            Expr::expr(Func::lower(Expr::col((Entity, column))))
+                .like(LikeExpr::new(&pattern).escape('\\'))
+        };
+        query = query.filter(
+            Condition::any()
+                .add(like(Column::Title))
+                .add(like(Column::Detail))
+                .add(like(Column::TrackerKey)),
+        );
+    }
+    if let Some(from) = filter.incident_from {
+        query = query.filter(alert_incidents::Column::CreatedAt.gte(from));
+    }
+    if let Some(to) = filter.incident_to {
+        query = query.filter(alert_incidents::Column::CreatedAt.lt(to));
     }
     if let Some(cursor) = filter.after {
         query = query.filter(cursor.after());
@@ -336,6 +363,8 @@ pub fn to_action_item(row: Model) -> Result<ActionItem, DbErr> {
         suggested_owner_email: None,
         suggested_due_at: None,
         overdue: false,
+        recurrence_count: None,
+        recurrences_since_done: None,
     })
 }
 
