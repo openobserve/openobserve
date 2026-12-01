@@ -10,6 +10,7 @@ GET /api/public_dashboards/{slug}/data | backend of the anonymous browser dashbo
 POST /api/slack/commands | third-party callback from Slack
 POST /api/slack/events | third-party callback from Slack
 POST /api/slack/interactions | third-party callback from Slack
+POST /api/teams/messages | third-party callback from Microsoft Teams
 POST /api/status_pages_public/{slug}/auth | browser-only password gate that sets a cookie
 GET /api/v2/{org_id}/alerts/charts/render | signed image URL embedded in notifications, not an API
 GET /api/v2/{org_id}/oncall/ack | browser-only HTML page behind an emailed link

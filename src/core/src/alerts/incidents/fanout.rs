@@ -248,6 +248,9 @@ async fn deliver(
                 .await
                 .map_err(delivery_error);
         }
+        Consumer::ChatTeams => {
+            return chat::deliver(db, lease.org, ChatProvider::Teams, rows).await;
+        }
     };
     result.map(|()| Vec::new()).map_err(delivery_error)
 }

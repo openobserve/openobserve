@@ -22,6 +22,8 @@ pub struct Model {
     pub slack_channel_name: Option<String>,
     /// Name of the team's webhook destination that posts to the same Slack room.
     pub slack_same_room_destination: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub teams_conversation_ref: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }

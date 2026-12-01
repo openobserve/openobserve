@@ -25,7 +25,7 @@ use config::meta::{
 use infra::{
     db::{clock_micros, get_orm_client_rw},
     table::{
-        alert_incidents,
+        alert_incidents::{self, CaseFence},
         entity::alert_incidents as incident,
         incident_events::{self, ReopenEffect},
         oncall_ownership, oncall_responses, oncall_teams,
@@ -345,6 +345,7 @@ async fn reserve(
     {
         return Err(DeclareError::Forbidden);
     }
+    CaseFence::check_locked(&row).map_err(|_| DeclareError::Forbidden)?;
     if row.security_case
         && (caller.reservation_key.is_some()
             || !crate::security::security_allowed(org, caller.actor, "PUT").await)
@@ -755,6 +756,39 @@ pub(in crate::alerts::incidents) mod tests {
             );
         })
         .await;
+    }
+
+    #[tokio::test]
+    async fn ops_only_page_reservation_refuses_cases() {
+        if !initialize_meta_store().await {
+            return;
+        }
+        let fixture = Fixture::new().await;
+        alert_incidents::mark_security_case(&fixture.org, &fixture.incident)
+            .await
+            .unwrap();
+        let events = incident_events::get_rw(&fixture.org, &fixture.incident)
+            .await
+            .unwrap();
+        let result = CaseFence {
+            checked_case: false,
+        }
+        .run(reserve_page(
+            &fixture.org,
+            &fixture.incident,
+            &fixture.first,
+            A,
+            true,
+        ))
+        .await;
+        assert!(matches!(result, Err(DeclareError::Forbidden)));
+        let after = incident_events::get_rw(&fixture.org, &fixture.incident)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(after).unwrap(),
+            serde_json::to_value(events).unwrap()
+        );
     }
 
     #[tokio::test]

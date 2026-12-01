@@ -917,6 +917,9 @@ async fn open_declared_incident(
     let txn = client.begin().await?;
     let incident =
         super::alert_incidents::get_locked(&txn, &episode.org_id, &episode.incident_id).await?;
+    if let Some(incident) = &incident {
+        CaseFence::check_locked(incident)?;
+    }
     let active_episode = incident.as_ref().is_some_and(|incident| {
         matches!(incident.status.as_str(), "open" | "acknowledged")
             && incident.reopen_count == episode.reopen_count

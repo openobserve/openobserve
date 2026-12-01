@@ -80,6 +80,7 @@ pub async fn take_ownership_with(
         txn.rollback().await?;
         return Ok(OwnershipResult::Missing);
     };
+    super::CaseFence::check_locked(&row)?;
     super::ArchivedIncident::check(&row)?;
     if row.acknowledged_by.as_deref() != request.expected_holder
         || row.assigned_to.as_deref() != request.expected_lead

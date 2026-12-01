@@ -26,6 +26,8 @@ use config::meta::alerts::incidents::{
     AddContextRequest, ContextKind, ContextOrigin, ContextTarget, DeclareRequest, ResultSummary,
 };
 #[cfg(feature = "enterprise")]
+use infra::table::alert_incidents::CaseFence;
+#[cfg(feature = "enterprise")]
 use openobserve_api_common::auth::delegation::DelegatedCaller;
 use openobserve_api_common::extractors::Headers;
 #[cfg(feature = "enterprise")]
@@ -203,6 +205,10 @@ pub async fn declare(
             Ok(None) => return MetaHttpResponse::bad_request("Idempotency-Key is required"),
             Err(response) => return response,
         };
+        let slack = request
+            .extensions()
+            .get::<DelegatedCaller>()
+            .is_some_and(DelegatedCaller::is_slack_action);
         let body = match json_body(request).await {
             Ok(body) => body,
             Err(response) => return response,
@@ -210,7 +216,17 @@ pub async fn declare(
         if let Err(response) = require_permission(&org, &user.user_id, "POST").await {
             return response;
         }
-        match service::declare_incident(&org, &user.user_id, &key, body).await {
+        let declare = service::declare_incident(&org, &user.user_id, &key, body);
+        let result = if slack {
+            CaseFence {
+                checked_case: false,
+            }
+            .run(declare)
+            .await
+        } else {
+            declare.await
+        };
+        match result {
             Ok(result) => {
                 let status = if result.created {
                     StatusCode::CREATED
@@ -495,6 +511,11 @@ fn refuse_write(org: &str, user: &str, request: &Request) -> Option<Response> {
         return Some(incidents_v2_off_response());
     }
     let delegated = request.extensions().get::<DelegatedCaller>();
+    if delegated.is_some_and(DelegatedCaller::is_teams_action) {
+        return Some(MetaHttpResponse::forbidden(
+            "Teams cannot declare incidents or add context",
+        ));
+    }
     ack::is_ai_principal(org, user, delegated, request.headers()).then(|| {
         MetaHttpResponse::forbidden("Only a person can declare an incident or add a context")
     })
@@ -597,7 +618,7 @@ mod tests {
     };
     use config::{
         meta::user::{SRE_AGENT_EMAIL_PREFIX, SRE_AGENT_EMAIL_SUFFIX},
-        utils::delegation::SCOPE_ASSISTANT,
+        utils::delegation::{SCOPE_ASSISTANT, SCOPE_SLACK_ACTION},
     };
     use o2_enterprise::enterprise::common::config::with_incidents_v2;
     use serde_json::json;
@@ -776,6 +797,23 @@ mod tests {
             assert_eq!(response.status(), StatusCode::BAD_REQUEST);
             assert!(response_message(response).await.contains("Idempotency-Key"));
         }
+    }
+
+    #[tokio::test]
+    async fn slack_declare_reaches_the_web_request_validation() {
+        let write = request(DECLARE, "alice@acme.example", None).extension(DelegatedCaller {
+            link_id: "link".into(),
+            installation_id: "install".into(),
+            org: "acme".into(),
+            jti: "token".into(),
+            scope: SCOPE_SLACK_ACTION.into(),
+        });
+        let response = with_incidents_v2(true, send(write, REQUEST)).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            response_message(response).await,
+            "Idempotency-Key is required"
+        );
     }
 
     #[tokio::test]

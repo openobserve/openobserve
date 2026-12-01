@@ -91,6 +91,17 @@ async fn allowed(org_id: &str, user_id: &str, resource: &str, permission: &str) 
     .await
 }
 
+#[cfg(feature = "enterprise")]
+pub(crate) async fn can_edit_team(org: &str, team_id: &str, user: &str) -> bool {
+    if !openobserve_core::authz::rbac_enforced().await {
+        return openobserve_core::users::get_user(Some(org), user)
+            .await
+            .is_some_and(|user| user.role == config::meta::user::UserRole::Editor);
+    }
+    allowed(org, user, CONFIG, "PUT").await
+        || check_permissions(team_id, org, user, CONFIG, "PUT", None, true, false, false).await
+}
+
 /// Fails closed: any verb but GET on `/telephony` changes how the org is paged, so it needs PUT.
 #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
 fn telephony_permission(method: &axum::http::Method) -> &'static str {

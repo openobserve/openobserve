@@ -2180,16 +2180,18 @@ pub enum Consumer {
     StatusPage,
     ChatSlack,
     Workflows,
+    ChatTeams,
 }
 
 impl Consumer {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Stream,
         Self::AutoResolve,
         Self::Grading,
         Self::StatusPage,
         Self::ChatSlack,
         Self::Workflows,
+        Self::ChatTeams,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -2200,6 +2202,7 @@ impl Consumer {
             Self::StatusPage => "status_page",
             Self::ChatSlack => "chat_slack",
             Self::Workflows => "workflows",
+            Self::ChatTeams => "chat_teams",
         }
     }
 }
@@ -2750,6 +2753,26 @@ mod tests {
             IncidentCorrelationOutcome::repeated("inc_1".into(), "checkout".into(), after_reopen),
             IncidentCorrelationOutcome::FiredAfterReopen { .. }
         )
+    }
+
+    #[test]
+    fn consumers_use_the_same_storage_and_serde_names() {
+        let expected = [
+            "stream",
+            "grading",
+            "status_page",
+            "chat_slack",
+            "chat_teams",
+        ];
+        assert_eq!(Consumer::ALL.map(Consumer::as_str), expected);
+        for (consumer, name) in Consumer::ALL.into_iter().zip(expected) {
+            let serialized = serde_json::Value::String(name.to_owned());
+            assert_eq!(serde_json::to_value(consumer).unwrap(), serialized);
+            assert_eq!(
+                serde_json::from_value::<Consumer>(serialized).unwrap(),
+                consumer
+            );
+        }
     }
 
     #[test]
@@ -4495,6 +4518,7 @@ mod tests {
             (Some(AckSource::Ui), Some("ui")),
             (Some(AckSource::Api), Some("api")),
             (Some(AckSource::Slack), Some("slack")),
+            (Some(AckSource::Teams), Some("teams")),
             (Some(AckSource::Oncall), Some("oncall")),
             (Some(AckSource::Incident), Some("incident")),
             (None, None),

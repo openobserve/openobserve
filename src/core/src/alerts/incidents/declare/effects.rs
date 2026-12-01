@@ -361,6 +361,7 @@ async fn run_current(
     let Some(incident) = alert_incidents::get_rw(effect.org, id).await? else {
         return Ok(());
     };
+    alert_incidents::CaseFence::check_locked(&incident)?;
     if matches!(
         effect.kind,
         DeclareEffectKind::Page | DeclareEffectKind::Rca

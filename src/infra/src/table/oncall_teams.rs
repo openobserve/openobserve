@@ -22,12 +22,15 @@ use std::{
 
 use config::{
     RwHashMap, ider,
-    meta::oncall::{SlackRoomEdit, Team, TeamMember},
+    meta::{
+        alerts::incident_teams::TeamsConversationRef,
+        oncall::{SlackRoomEdit, Team, TeamMember},
+    },
     utils::time::now_micros,
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Select, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DbErr, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect, Select, Set, TransactionTrait,
     sea_query::{Expr, Func, SimpleExpr},
 };
 
@@ -195,6 +198,7 @@ pub async fn create(
         slack_channel_id: Set(None),
         slack_channel_name: Set(None),
         slack_same_room_destination: Set(None),
+        teams_conversation_ref: Set(None),
         created_at: Set(now),
         updated_at: Set(now),
     };
@@ -324,6 +328,55 @@ pub async fn get(org_id: &str, id: &str) -> Result<Option<Team>, errors::Error> 
         .one(client)
         .await?
         .map(to_team))
+}
+
+pub async fn set_teams_conversation_ref(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    team_id: &str,
+    reference: &TeamsConversationRef,
+    now: i64,
+) -> Result<bool, DbErr> {
+    let value = serde_json::to_string(reference).map_err(|err| DbErr::Custom(err.to_string()))?;
+    write_teams_conversation_ref(conn, org, team_id, Some(value), now).await
+}
+
+pub async fn clear_teams_conversation_ref(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    team_id: &str,
+    now: i64,
+) -> Result<bool, DbErr> {
+    write_teams_conversation_ref(conn, org, team_id, None, now).await
+}
+
+pub async fn get_teams_conversation_ref(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    team_id: &str,
+) -> Result<Option<TeamsConversationRef>, DbErr> {
+    oncall_teams::Entity::find_by_id(team_id)
+        .filter(oncall_teams::Column::OrgId.eq(org))
+        .select_only()
+        .column(oncall_teams::Column::TeamsConversationRef)
+        .into_tuple::<Option<String>>()
+        .one(conn)
+        .await?
+        .flatten()
+        .map(|value| serde_json::from_str(&value).map_err(|err| DbErr::Custom(err.to_string())))
+        .transpose()
+}
+
+pub async fn list_with_teams_conversation_ref(
+    conn: &impl ConnectionTrait,
+    org: &str,
+) -> Result<Vec<oncall_teams::Model>, DbErr> {
+    oncall_teams::Entity::find()
+        .filter(oncall_teams::Column::OrgId.eq(org))
+        .filter(oncall_teams::Column::TeamsConversationRef.is_not_null())
+        .order_by_asc(oncall_teams::Column::Name)
+        .all(conn)
+        .await
 }
 
 pub async fn get_by_name(org_id: &str, name: &str) -> Result<Option<Team>, errors::Error> {
@@ -733,6 +786,25 @@ fn membership_email(backend: DatabaseBackend, user_email: &str) -> SimpleExpr {
     Expr::expr(Func::lower(email)).eq(user_email.to_ascii_lowercase())
 }
 
+async fn write_teams_conversation_ref(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    team_id: &str,
+    value: Option<String>,
+    now: i64,
+) -> Result<bool, DbErr> {
+    use oncall_teams::Column;
+
+    oncall_teams::Entity::update_many()
+        .col_expr(Column::TeamsConversationRef, Expr::value(value))
+        .col_expr(Column::UpdatedAt, Expr::value(now))
+        .filter(Column::OrgId.eq(org))
+        .filter(Column::Id.eq(team_id))
+        .exec(conn)
+        .await
+        .map(|result| result.rows_affected != 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -751,6 +823,7 @@ mod tests {
             slack_channel_id: Some("C1".into()),
             slack_channel_name: Some("oncall".into()),
             slack_same_room_destination: Some("oncall-hook".into()),
+            teams_conversation_ref: None,
             created_at: 10,
             updated_at: 20,
         };
@@ -843,6 +916,7 @@ mod tests {
                 slack_channel_id: None,
                 slack_channel_name: None,
                 slack_same_room_destination: None,
+                teams_conversation_ref: None,
                 created_at: 0,
                 updated_at: 0,
             })
