@@ -5908,6 +5908,7 @@ where
     }
 
     // Convert incident_alerts to triggers
+    let v2_enabled = common::meta::incidents_v2::incidents_v2_enabled();
     let mut triggers: Vec<IncidentAlert> = incident_alerts
         .iter()
         .map(|a| IncidentAlert {
@@ -5916,6 +5917,7 @@ where
             alert_name: a.alert_name.clone(),
             alert_kind: AlertKind::from_stored(&a.alert_kind),
             alert_fired_at: a.alert_fired_at,
+            severity: if v2_enabled { a.severity.clone() } else { None },
             correlation_reason: a
                 .correlation_reason
                 .as_ref()
@@ -6130,6 +6132,21 @@ async fn add_list_field_values(
         incident.fields = Some(fields);
     }
     Ok(())
+}
+
+pub async fn list_merged_sources(
+    db: &sea_orm::DatabaseConnection,
+    org: &str,
+    page_ids: &[&str],
+    cases: infra::table::alert_incidents::CaseFilter,
+    limit: u64,
+) -> Result<Vec<Incident>, sea_orm::DbErr> {
+    let rows =
+        infra::table::alert_incidents::list_merged_sources(db, org, page_ids, cases, limit).await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| model_to_incident_with_topology(row, None))
+        .collect())
 }
 
 async fn add_declared_sources(

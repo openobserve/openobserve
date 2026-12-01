@@ -567,6 +567,8 @@ pub struct IncidentAlert {
     #[serde(default)]
     pub alert_kind: AlertKind,
     pub alert_fired_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity: Option<String>,
     pub correlation_reason: CorrelationReason,
     pub created_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1239,6 +1241,13 @@ pub enum PromptReason {
     RevisionChanged,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WatchLimit {
+    Org,
+    Attempt,
+}
+
 /// Tagged enum of all possible incident event types
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "type", content = "data")]
@@ -1525,6 +1534,10 @@ pub enum IncidentEventType {
         provenance: Option<FixProvenance>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         omitted_signals: Vec<OmittedSignal>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        watch_cap: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        watch_limit: Option<WatchLimit>,
         actor: String,
     },
     AutoResolveStarted {
@@ -3328,6 +3341,8 @@ mod tests {
                 watch_refused: None,
                 provenance: None,
                 omitted_signals: Vec::new(),
+                watch_cap: None,
+                watch_limit: None,
                 actor: "actor".to_owned(),
             },
             IncidentEventType::AutoResolveStarted {
@@ -4732,6 +4747,7 @@ mod tests {
             alert_name: "External Alert".to_string(),
             alert_kind: AlertKind::External,
             alert_fired_at: 1000,
+            severity: Some("P2".to_owned()),
             correlation_reason: CorrelationReason::AlertId,
             created_at: 1000,
             source_url: Some("https://example.com/alert/1".to_string()),
@@ -4748,12 +4764,14 @@ mod tests {
 
         let json = serde_json::to_value(&alert).unwrap();
         assert_eq!(json["alert_kind"], "external");
+        assert_eq!(json["severity"], "P2");
         assert_eq!(json["source_url"], "https://example.com/alert/1");
         assert_eq!(json["detected_source"], "pagerduty");
         assert_eq!(json["annotations"]["description"], "p99 disk latency > 2s");
 
         let round_tripped: IncidentAlert = serde_json::from_value(json).unwrap();
         assert_eq!(round_tripped.alert_kind, AlertKind::External);
+        assert_eq!(round_tripped.severity, alert.severity);
         assert_eq!(
             round_tripped.source_url,
             Some("https://example.com/alert/1".to_string())
@@ -4781,6 +4799,7 @@ mod tests {
         assert_eq!(alert.annotations, None);
         let json = serde_json::to_value(&alert).unwrap();
         assert!(json.get("annotations").is_none());
+        assert!(json.get("severity").is_none());
     }
 
     #[test]

@@ -44,9 +44,9 @@ use error_utils::map_error_to_http_response;
 use hashbrown::HashMap;
 use http::HeaderMap;
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::UserEmail;
 #[cfg(feature = "cloud")]
 use openobserve_core::organization::is_org_in_free_trial_period;
+use openobserve_core::{auth::UserEmail, authz::admin_read_refused};
 use search::{
     datafusion::logical_plan::projections::get_result_schema,
     sql::visitor::pickup_where::pickup_where, utils::is_permissable_function_error,
@@ -277,7 +277,9 @@ pub async fn search(
     }
 
     #[cfg(not(feature = "enterprise"))]
-    if let Some(res) = digest_query_refusal(&req.query.sql, stream_type, &trace_id) {
+    if let Some(res) =
+        restricted_query_refusal(&req.query.sql, &org_id, user_id, stream_type, &trace_id).await
+    {
         return res;
     }
 
@@ -525,6 +527,10 @@ pub async fn around_v1(
     let stream_type = get_stream_type_from_request(&url_query).unwrap_or_default();
     let stream_name = around::resolve_around_stream(&stream_name, None, &url_query);
 
+    #[cfg(not(feature = "enterprise"))]
+    if admin_read_refused(&org_id, &user_email.user_id, stream_type, &stream_name).await {
+        return MetaHttpResponse::forbidden("Unauthorized Access");
+    }
     #[cfg(feature = "enterprise")]
     if let Some(res) = check_stream_permissions(
         &stream_name,
@@ -671,6 +677,10 @@ pub async fn around_v2(
     let stream_type = get_stream_type_from_request(&url_query).unwrap_or_default();
     let stream_name = around::resolve_around_stream(&stream_name, None, &url_query);
 
+    #[cfg(not(feature = "enterprise"))]
+    if admin_read_refused(&org_id, &user_email.user_id, stream_type, &stream_name).await {
+        return MetaHttpResponse::forbidden("Unauthorized Access");
+    }
     #[cfg(feature = "enterprise")]
     if let Some(res) = check_stream_permissions(
         &stream_name,
@@ -985,6 +995,10 @@ async fn values_inner(
     trace_id: String,
     http_span: Span,
 ) -> Response {
+    if admin_read_refused(org_id, user_id, stream_type, stream_name).await {
+        return MetaHttpResponse::forbidden("Unauthorized Access");
+    }
+
     let start = std::time::Instant::now();
     let started_at = Utc::now().timestamp_micros();
 
@@ -1476,11 +1490,24 @@ fn calibration_refusal(streams: &[(String, StreamType)], trace_id: &str) -> Opti
     }
 }
 
-/// The digest refusal on its own, for builds and handlers without the stream-permission check.
-fn digest_query_refusal(sql: &str, stream_type: StreamType, trace_id: &str) -> Option<Response> {
+async fn restricted_query_refusal(
+    sql: &str,
+    org_id: &str,
+    user_id: &str,
+    stream_type: StreamType,
+    trace_id: &str,
+) -> Option<Response> {
     // SQL that does not parse is answered by the handler's own resolution or by the search.
     let streams = resolve_typed_stream_names(sql, stream_type).ok()?;
-    calibration_refusal(&streams, trace_id)
+    if let Some(res) = calibration_refusal(&streams, trace_id) {
+        return Some(res);
+    }
+    for (stream, stream_type) in streams {
+        if admin_read_refused(org_id, user_id, stream_type, &stream).await {
+            return Some(MetaHttpResponse::forbidden("Unauthorized Access"));
+        }
+    }
+    None
 }
 
 /// A Security page's search (`security_scope=true`) may also read the org's Security sources.
@@ -1619,7 +1646,9 @@ pub async fn search_partition(
     }
 
     #[cfg(not(feature = "enterprise"))]
-    if let Some(res) = digest_query_refusal(&req.sql, stream_type, &trace_id) {
+    if let Some(res) =
+        restricted_query_refusal(&req.sql, &org_id, user_id, stream_type, &trace_id).await
+    {
         return res;
     }
 
@@ -1994,7 +2023,9 @@ pub async fn result_schema(
     };
 
     #[cfg(not(feature = "enterprise"))]
-    if let Some(res) = digest_query_refusal(&req.query.sql, stream_type, "") {
+    if let Some(res) =
+        restricted_query_refusal(&req.query.sql, &org_id, user_id, stream_type, "").await
+    {
         return res;
     }
 
@@ -2206,13 +2237,16 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_digest_refusal_runs_in_every_build_and_only_for_the_digest() {
-        let res = digest_query_refusal(
+    #[tokio::test]
+    async fn restricted_query_refusal_preserves_the_digest_error() {
+        let res = restricted_query_refusal(
             r#"WITH d AS (SELECT * FROM "_o2_alert_calibration_digests") SELECT * FROM d"#,
+            "ops",
+            "u-stream@example.com",
             StreamType::Logs,
             "t",
         )
+        .await
         .expect("refused");
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
         let code = res.headers().get(crate::common::meta::http::ERROR_HEADER);
@@ -2223,14 +2257,16 @@ mod tests {
             "not sql",
         ] {
             assert!(
-                digest_query_refusal(sql, StreamType::Logs, "t").is_none(),
+                restricted_query_refusal(sql, "ops", "u-stream@example.com", StreamType::Logs, "t")
+                    .await
+                    .is_none(),
                 "{sql}"
             );
         }
     }
 
     #[test]
-    fn oss_search_handlers_refuse_the_digest_before_they_run() {
+    fn oss_sql_search_handlers_check_restricted_streams() {
         let handlers = [
             ("mod.rs", include_str!("mod.rs"), "pub async fn search("),
             (
@@ -2276,8 +2312,8 @@ mod tests {
             let body = &text[start..];
             let body = &body[..body.find("\n}\n").expect("handler end")];
             assert!(
-                body.contains("digest_query_refusal("),
-                "{file}: {signature} must refuse the digest in builds without enterprise"
+                body.contains("restricted_query_refusal("),
+                "{file}: {signature} must check restricted streams in builds without enterprise"
             );
         }
     }

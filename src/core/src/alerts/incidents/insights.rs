@@ -28,8 +28,8 @@ use config::meta::{
         incidents::{IncidentEvent, IncidentEventType, IncidentSeverity},
         insights::{
             AfterCompletion, AlertAggregate, BlindSpotAggregate, CauseRecurrence,
-            FingerprintRecurrence, InsightsQuery, InsightsResponse, Recurrence, SeverityWeek,
-            TeamActionItems, TimeAggregate, TimeMetric, utc_monday,
+            FingerprintRecurrence, InsightsQuery, InsightsResponse, InsightsTotals, Recurrence,
+            SeverityWeek, TeamActionItems, TimeAggregate, TimeMetric, utc_monday,
         },
         similarity::{RecurrenceRow, recurrence_counts, reviewed_cause},
     },
@@ -42,7 +42,7 @@ use infra::{
     db::get_orm_client_rw,
     table::{
         incident_insights::{
-            self, ActionRow, IncidentRow, Population, RelatedRows, matches_service,
+            self, ActionRow, IncidentRow, Population, RelatedRows, ReviewCounts, matches_service,
         },
         rca_run_grades,
     },
@@ -151,7 +151,8 @@ struct Fact {
     fingerprint: Option<String>,
     reviewed_cause: Option<ResolutionCause>,
     actions: Vec<ActionRow>,
-    reviews_overdue: usize,
+    reopened: bool,
+    reviews: ReviewCounts,
     alerts: Vec<(String, String)>,
     blind_spots: HashSet<(BlindSpotAxis, BlindSpotFix)>,
 }
@@ -180,7 +181,10 @@ impl Fact {
             fingerprint: row.group_fingerprint,
             reviewed_cause: reviewed_cause(row.cause_reviewed_at, row.resolution_cause.as_deref()),
             actions: related.action_items.remove(&row.id).unwrap_or_default(),
-            reviews_overdue: related.reviews_overdue.remove(&row.id).unwrap_or_default(),
+            reopened: timeline
+                .iter()
+                .any(|event| matches!(event.event_type, IncidentEventType::Reopened { .. })),
+            reviews: related.reviews.remove(&row.id).unwrap_or_default(),
             alerts: related
                 .alerts
                 .remove(&row.id)
@@ -375,12 +379,34 @@ fn aggregate(facts: &[&Fact], end: i64, computed_at: i64) -> InsightsResponse {
         times: time_aggregates(facts),
         recurrence: recurrence(facts, end),
         action_items: team_action_items(facts, computed_at),
-        reviews_overdue: facts.iter().map(|fact| fact.reviews_overdue).sum(),
+        reviews_overdue: facts.iter().map(|fact| fact.reviews.overdue).sum(),
         top_blind_spots: top_blind_spots(facts),
         noisiest_alerts: noisiest_alerts(facts),
         ai_accuracy: Default::default(),
         computed_at,
+        totals: Some(totals(facts)),
     }
+}
+
+fn totals(facts: &[&Fact]) -> InsightsTotals {
+    let mut totals = InsightsTotals {
+        incidents: facts.len(),
+        ..Default::default()
+    };
+    for fact in facts {
+        totals.reviews_required += fact.reviews.required;
+        totals.reviews_on_time += fact.reviews.on_time;
+        if fact.reopened {
+            let count = match fact.severity {
+                IncidentSeverity::P1 => &mut totals.reopened.p1,
+                IncidentSeverity::P2 => &mut totals.reopened.p2,
+                IncidentSeverity::P3 => &mut totals.reopened.p3,
+                IncidentSeverity::P4 => &mut totals.reopened.p4,
+            };
+            *count += 1;
+        }
+    }
+    totals
 }
 
 fn severity_weeks(facts: &[&Fact]) -> Vec<SeverityWeek> {

@@ -87,6 +87,7 @@ enum MergeMode<'a> {
 struct Merged {
     closed: Vec<String>,
     moved_alerts: usize,
+    notified_teams: Vec<String>,
 }
 
 pub async fn lock_move_transition(
@@ -113,7 +114,7 @@ pub async fn merge_incidents(
     target: &str,
     confirm_cross_team: bool,
     actor: &str,
-) -> Result<usize, MoveError> {
+) -> Result<(usize, Vec<String>), MoveError> {
     if target.trim().is_empty() || source == target {
         return Err(MoveError::Invalid(
             "Name a different incident to merge into",
@@ -128,7 +129,7 @@ pub async fn merge_incidents(
         actor,
     )
     .await?;
-    Ok(merged.moved_alerts)
+    Ok((merged.moved_alerts, merged.notified_teams))
 }
 
 pub async fn unmerge_incident(
@@ -478,6 +479,7 @@ async fn merge_cases_in(
     Ok(Merged {
         closed,
         moved_alerts: 0,
+        notified_teams: Vec::new(),
     })
 }
 
@@ -533,14 +535,24 @@ async fn merge_incident_in(
         target_recoveries(txn, target_id, &overlapping_firings).await?;
     survivor.alert_count = Set(target.alert_count + inserted_rows.len() as i32);
     survivor.update(txn).await?;
-    let source_oncall_response_ids =
-        responses::open_pages(responses::pages_held_by_incident(org, source_id))
-            .select_only()
-            .column(oncall_responses::Column::Id)
-            .order_by_asc(oncall_responses::Column::Id)
-            .into_tuple()
-            .all(txn)
-            .await?;
+    let pages = responses::open_pages(responses::pages_held_by_incident(org, source_id))
+        .select_only()
+        .columns([
+            oncall_responses::Column::Id,
+            oncall_responses::Column::TeamId,
+        ])
+        .order_by_asc(oncall_responses::Column::Id)
+        .into_tuple::<(String, Option<String>)>()
+        .all(txn)
+        .await?;
+    let (source_oncall_response_ids, page_teams): (Vec<_>, Vec<_>) = pages.into_iter().unzip();
+    let notified_teams: Vec<_> = page_teams
+        .into_iter()
+        .flatten()
+        .chain(source.owner_team_id.iter().cloned())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
     let record = MergeRecord {
         firing_keys: firings
             .into_iter()
@@ -550,6 +562,7 @@ async fn merge_incident_in(
         source_owner_team_id: source.owner_team_id.clone(),
         source_severity: source.severity.clone(),
         source_oncall_response_ids,
+        notified_teams: notified_teams.clone(),
         fix,
         at: now,
         actor: actor.to_owned(),
@@ -582,6 +595,7 @@ async fn merge_incident_in(
     Ok(Some(Merged {
         closed: vec![source_id.to_owned()],
         moved_alerts,
+        notified_teams,
     }))
 }
 

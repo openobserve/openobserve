@@ -1398,6 +1398,31 @@ pub async fn similarity_candidates<C: ConnectionTrait>(
     Ok(candidates)
 }
 
+pub async fn fingerprint_occurrences(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    fingerprints: &HashSet<&str>,
+    since: i64,
+    include_cases: bool,
+) -> Result<Vec<(String, i64)>, sea_orm::DbErr> {
+    use alert_incidents::Column as Col;
+
+    let mut query = alert_incidents::Entity::find()
+        .filter(Col::OrgId.eq(org))
+        .filter(Col::GroupFingerprint.is_in(fingerprints.iter().copied()))
+        .filter(Col::FirstAlertAt.gte(since))
+        .filter(Col::MergedIntoId.is_null());
+    if !include_cases {
+        query = query.filter(Col::SecurityCase.eq(false));
+    }
+    query
+        .select_only()
+        .columns([Col::GroupFingerprint, Col::FirstAlertAt])
+        .into_tuple::<(String, i64)>()
+        .all(conn)
+        .await
+}
+
 pub async fn similarity_alert_ids<C: ConnectionTrait>(
     conn: &C,
     ids: Vec<&str>,
@@ -2897,6 +2922,28 @@ pub async fn list_page_with<C: ConnectionTrait + StreamTrait>(
     keep: Option<&ListKeep<'_>>,
 ) -> Result<ListPage, errors::Error> {
     list_page_excluding(client, org_id, query, keep, &[]).await
+}
+
+pub async fn list_merged_sources<C: ConnectionTrait>(
+    client: &C,
+    org: &str,
+    page_ids: &[&str],
+    cases: CaseFilter,
+    limit: u64,
+) -> Result<Vec<alert_incidents::Model>, sea_orm::DbErr> {
+    let mut query = list_columns(alert_incidents::Entity::find())
+        .filter(alert_incidents::Column::OrgId.eq(org))
+        .filter(alert_incidents::Column::MergedIntoId.is_in(page_ids.iter().copied()))
+        .filter(alert_incidents::Column::Id.is_not_in(page_ids.iter().copied()));
+    if let Some(condition) = case_condition(cases) {
+        query = query.filter(condition);
+    }
+    query
+        .order_by_desc(alert_incidents::Column::LastAlertAt)
+        .order_by_asc(alert_incidents::Column::Id)
+        .limit(limit)
+        .all(client)
+        .await
 }
 
 pub async fn list_view_counts(

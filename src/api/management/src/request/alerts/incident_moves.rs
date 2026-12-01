@@ -51,6 +51,8 @@ pub struct MergeRequest {
 pub struct MergeResponse {
     pub into: String,
     pub moved_alerts: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notified_teams: Vec<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -124,9 +126,10 @@ pub async fn merge(
         )
         .await
         {
-            Ok(moved_alerts) => MetaHttpResponse::json(MergeResponse {
+            Ok((moved_alerts, notified_teams)) => MetaHttpResponse::json(MergeResponse {
                 into: body.into,
                 moved_alerts,
+                notified_teams,
             }),
             Err(error) => move_error(error),
         }

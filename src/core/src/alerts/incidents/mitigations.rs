@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 
 use config::{
     meta::alerts::{
-        incidents::{FixProvenance, IncidentEvent, IncidentEventType, OmittedSignal},
+        incidents::{FixProvenance, IncidentEvent, IncidentEventType, OmittedSignal, WatchLimit},
         recovery::transitions::{
             self, CheckState, CheckTiming, GuardFacts, RecoveryEvent, Refusal,
         },
@@ -206,6 +206,10 @@ pub struct Recorded {
     pub check_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub watch_refused: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch_cap: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch_limit: Option<WatchLimit>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -295,7 +299,10 @@ pub enum MitigationError {
     #[error("The incident changed while measuring recovery")]
     MeasurementChanged,
     #[error("Recovery check capacity is unavailable for the superseded attempt")]
-    RevivalBudget,
+    RevivalBudget {
+        watch_cap: usize,
+        watch_limit: WatchLimit,
+    },
     #[error("Incident not found")]
     Missing,
     #[error("The incident recovery transition was refused")]
@@ -352,6 +359,14 @@ pub(crate) enum Prepared {
         onset: i64,
         watch: PreparedWatch,
         trigger_at: Option<i64>,
+    },
+}
+
+enum CheckCreation {
+    Due(Option<i64>),
+    Budget {
+        watch_cap: usize,
+        watch_limit: WatchLimit,
     },
 }
 
@@ -495,6 +510,8 @@ pub(crate) async fn record_in(
         fix_applied_at: trigger_at.unwrap_or(now),
         check_ids: Vec::new(),
         watch_refused: None,
+        watch_cap: None,
+        watch_limit: None,
     };
     let transition_id = config::ider::generate_ulid(now);
     supersede_attempt(txn, &row, &result, &transition_id, now).await?;
@@ -539,6 +556,8 @@ pub(crate) async fn record_in(
             source_ref: request.source_ref,
             observed_ref: request.observed_ref,
             watch_refused: result.watch_refused.clone(),
+            watch_cap: result.watch_cap,
+            watch_limit: result.watch_limit,
             actor: actor.to_owned(),
             provenance,
             omitted_signals,
@@ -898,10 +917,19 @@ async fn record_checks(
     };
     #[cfg(feature = "enterprise")]
     let rows = signals::pre_fix::crop(_onset, rows, now);
-    Ok((
-        create_checks(txn, row, rows, cap, MAX_PER_ATTEMPT, result, now).await?,
-        Vec::new(),
-    ))
+    let due = match create_checks(txn, row, rows, cap, MAX_PER_ATTEMPT, result, now).await? {
+        CheckCreation::Due(due) => due,
+        CheckCreation::Budget {
+            watch_cap,
+            watch_limit,
+        } => {
+            result.watch_refused = Some("budget".to_owned());
+            result.watch_cap = Some(watch_cap);
+            result.watch_limit = Some(watch_limit);
+            None
+        }
+    };
+    Ok((due, Vec::new()))
 }
 
 fn record_guard(
@@ -916,7 +944,8 @@ fn record_guard(
         .fix_attempt_id
         .as_deref()
         .and_then(|id| applied(events, id));
-    let (summary, kind, same_mitigation, watch_refused) = match applied.map(|e| &e.event_type) {
+    let applied_type = applied.map(|e| &e.event_type);
+    let (summary, kind, same_mitigation) = match applied_type {
         Some(IncidentEventType::FixApplied {
             summary,
             kind,
@@ -924,7 +953,6 @@ fn record_guard(
             command,
             source_ref,
             observed_ref,
-            watch_refused,
             ..
         }) => (
             Some(summary),
@@ -940,9 +968,8 @@ fn record_guard(
                 }
                 _ => false,
             },
-            watch_refused.as_ref(),
         ),
-        _ => (None, None, false, None),
+        _ => (None, None, false),
     };
     let same_actor = row.fix_applied_by.as_deref() == Some(actor);
     let at = row.fix_applied_at.or_else(|| applied.map(|e| e.timestamp));
@@ -960,12 +987,20 @@ fn record_guard(
         && recent
         && (!stale_confirm || replay_confirm)
         && let Some((attempt_id, fix_applied_at)) = row.fix_attempt_id.clone().zip(at)
+        && let Some(IncidentEventType::FixApplied {
+            watch_refused,
+            watch_cap,
+            watch_limit,
+            ..
+        }) = applied_type
     {
         return Ok(Some(Recorded {
             attempt_id,
             fix_applied_at,
             check_ids: current.into_iter().map(|c| c.id).collect(),
-            watch_refused: watch_refused.cloned(),
+            watch_refused: watch_refused.clone(),
+            watch_cap: *watch_cap,
+            watch_limit: *watch_limit,
         }));
     }
     let guarded = row.fix_attempt_id.is_some()
@@ -1205,16 +1240,26 @@ async fn create_checks(
     max_per_attempt: usize,
     result: &mut Recorded,
     now: i64,
-) -> Result<Option<i64>, MitigationError> {
+) -> Result<CheckCreation, MitigationError> {
     if rows.is_empty() {
-        return Ok(None);
+        return Ok(CheckCreation::Due(None));
+    }
+    if rows.len() > max_per_attempt {
+        return Ok(CheckCreation::Budget {
+            watch_cap: max_per_attempt,
+            watch_limit: WatchLimit::Attempt,
+        });
     }
     let live = checks::count_live_org(txn, &row.org_id).await?;
-    if rows.len() > max_per_attempt || live.saturating_add(rows.len() as u64) > cap as u64 {
-        result.watch_refused = Some("budget".to_owned());
-        return Ok(None);
+    if live.saturating_add(rows.len() as u64) > cap as u64 {
+        return Ok(CheckCreation::Budget {
+            watch_cap: cap,
+            watch_limit: WatchLimit::Org,
+        });
     }
-    insert_checks(txn, rows, result, now).await
+    Ok(CheckCreation::Due(
+        insert_checks(txn, rows, result, now).await?,
+    ))
 }
 
 async fn insert_checks(
@@ -1313,16 +1358,26 @@ async fn revive(
         fix_applied_at: at,
         check_ids: Vec::new(),
         watch_refused: None,
+        watch_cap: None,
+        watch_limit: None,
     };
     let max_per_attempt = if provenance.is_some() {
         cap
     } else {
         MAX_PER_ATTEMPT
     };
-    let due = create_checks(txn, row, rows, cap, max_per_attempt, &mut result, now).await?;
-    if result.watch_refused.is_some() {
-        return Err(MitigationError::RevivalBudget);
-    }
+    let due = match create_checks(txn, row, rows, cap, max_per_attempt, &mut result, now).await? {
+        CheckCreation::Due(due) => due,
+        CheckCreation::Budget {
+            watch_cap,
+            watch_limit,
+        } => {
+            return Err(MitigationError::RevivalBudget {
+                watch_cap,
+                watch_limit,
+            });
+        }
+    };
     Ok(Some((result.attempt_id, actor.clone(), at, due)))
 }
 

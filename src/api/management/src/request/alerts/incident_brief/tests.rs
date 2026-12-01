@@ -1164,12 +1164,14 @@ fn fix_event(attempt: &str, summary: &str) -> IncidentEventType {
         summary: summary.into(),
         kind: "rollback".into(),
         option_key: Some("deploy:restore".into()),
-        command: None,
-        source_ref: None,
+        command: Some(format!("deploy restore {attempt}")),
+        source_ref: Some(attempt.into()),
         observed_ref: None,
         watch_refused: None,
         provenance: None,
         omitted_signals: Vec::new(),
+        watch_cap: None,
+        watch_limit: None,
         actor: "responder@example.test".into(),
     }
 }
@@ -1423,6 +1425,7 @@ async fn s41_brief_includes_reviewed_cause_and_latest_verified_fix() {
         *row,
         json!({
             "incident_id": other.id,
+            "number": other.number.unwrap(),
             "title": "Past checkout errors",
             "kind": "recurrence",
             "score": 0.8,
@@ -1436,6 +1439,8 @@ async fn s41_brief_includes_reviewed_cause_and_latest_verified_fix() {
                 "summary": "Restore the old image",
                 "kind": "rollback",
                 "option_key": "deploy:restore",
+                "command": "deploy restore first",
+                "source_ref": "first",
                 "verified": true,
                 "at": reviewed_at - 5
             }

@@ -308,6 +308,8 @@ mod tests {
                 watch_refused: None,
                 provenance: None,
                 omitted_signals: Vec::new(),
+                watch_cap: None,
+                watch_limit: None,
                 actor: "system".into(),
             },
         }

@@ -48,6 +48,7 @@ use config::{
             PublicVariable, TimeRange, TimeRangePolicy, Window, public_dashboard_identity,
         },
         search,
+        self_reporting::protected_streams::is_admin_read_stream,
         sql::{TableReferenceExt, resolve_stream_names, resolve_stream_names_with_type},
         stream::StreamType,
     },
@@ -1255,13 +1256,19 @@ pub async fn authorize_query(
     target: (StreamType, &str),
     probe: &AuthorizerProbe,
 ) -> Result<Vec<(StreamType, String)>, NotAvailableReason> {
+    // An unreadable query can't be proven safe, so it is withheld rather than run.
+    let streams =
+        query_streams(query_type, text, target.0).map_err(|_| NotAvailableReason::Unauthorized)?;
+    if streams
+        .iter()
+        .any(|(name, ty)| is_admin_read_stream(*ty, name))
+    {
+        return Err(NotAvailableReason::Unauthorized);
+    }
+    let typed: Vec<_> = streams.into_iter().map(|(name, ty)| (ty, name)).collect();
     #[cfg(feature = "enterprise")]
     {
         use crate::authz::check_cipher_key_permissions;
-        // An unreadable query can't be proven safe, so it is withheld rather than run.
-        let streams = query_streams(query_type, text, target.0)
-            .map_err(|_| NotAvailableReason::Unauthorized)?;
-        let typed: Vec<(StreamType, String)> = streams.into_iter().map(|(s, t)| (t, s)).collect();
         let cipher_denied = query_type != "promql"
             && check_cipher_key_permissions(org, user_id, text)
                 .await
@@ -1269,10 +1276,8 @@ pub async fn authorize_query(
         if cipher_denied || !streams_allowed(org, user_id, typed.iter()).await {
             return Err(probe.refusal(org, user_id).await);
         }
-        Ok(typed)
     }
-    #[cfg(not(feature = "enterprise"))]
-    Ok(typed_sources(query_type, text, target))
+    Ok(typed)
 }
 
 /// Checks the `(org, table)` enrichment tables a VRL function reads, as [`authorize_query`] does.
@@ -1283,6 +1288,9 @@ pub async fn authorize_tables(
     tables: &[(String, String)],
     probe: &AuthorizerProbe,
 ) -> Result<(), NotAvailableReason> {
+    if has_admin_read_tables(tables) {
+        return Err(NotAvailableReason::Unauthorized);
+    }
     #[cfg(feature = "enterprise")]
     if !tables_allowed(org, user_id, tables).await {
         return Err(probe.refusal(org, user_id).await);
@@ -1298,15 +1306,22 @@ pub async fn authorize_manifest(
     panel: &ManifestPanel,
     probe: &AuthorizerProbe,
 ) -> Result<bool, anyhow::Error> {
-    #[cfg(feature = "enterprise")]
-    {
-        let streams = panel.sources.iter().chain(
+    let streams = || {
+        panel.sources.iter().chain(
             panel
                 .values_dependencies
                 .iter()
                 .flat_map(|d| d.sources.iter()),
-        );
-        let denied = !streams_allowed(org, user_id, streams).await
+        )
+    };
+    if streams().any(|(ty, name)| is_admin_read_stream(*ty, name))
+        || has_admin_read_tables(&panel.enrichment_tables)
+    {
+        return Ok(false);
+    }
+    #[cfg(feature = "enterprise")]
+    {
+        let denied = !streams_allowed(org, user_id, streams()).await
             || !tables_allowed(org, user_id, &panel.enrichment_tables).await
             || !crate::authz::denied_named_cipher_keys(org, user_id, &panel.cipher_keys)
                 .await
@@ -1969,6 +1984,23 @@ async fn run_sql_panel(
             let gap = shift.map_or(0, |s| s.gap_ms * 1000);
             let (start, end) = (ctx.start - gap, ctx.end - gap);
             let sql = vars.substitute(tmpl, "sql", start, end);
+            if sql != base {
+                let unparsed = record_sources(&mut manifest, "sql", &sql, target);
+                if let Err(reason) = ctx
+                    .search
+                    .authorize(
+                        &ctx.link.org_id,
+                        &ctx.link.published_by,
+                        "sql",
+                        &sql,
+                        target,
+                        ctx.probe,
+                    )
+                    .await
+                {
+                    return ctx.refused(panel, manifest, reason, unparsed);
+                }
+            }
             let (start, range_error) = clamp_start(
                 &ctx.link.org_id,
                 &ctx.identity,
@@ -2676,6 +2708,12 @@ fn parse_frozen_vars(json: Option<&str>) -> BTreeMap<String, serde_json::Value> 
         .unwrap_or_default()
 }
 
+fn has_admin_read_tables(tables: &[(String, String)]) -> bool {
+    tables
+        .iter()
+        .any(|(_, name)| is_admin_read_stream(StreamType::EnrichmentTables, name))
+}
+
 /// Whether `user` may search every one of `streams`.
 #[cfg(feature = "enterprise")]
 async fn streams_allowed<'a>(
@@ -2736,7 +2774,7 @@ async fn authorizer_answers(org: &str, user_id: &str) -> Result<(), anyhow::Erro
 }
 
 /// The typed streams a query reads; one that does not parse falls back to the panel's stream.
-#[cfg(any(not(feature = "enterprise"), test))]
+#[cfg(test)]
 fn typed_sources(
     query_type: &str,
     text: &str,
@@ -5267,6 +5305,53 @@ mod tests {
             .await
             .unwrap();
         assert!(header.is_withheld("p"));
+    }
+
+    #[tokio::test]
+    async fn public_shares_refuse_admin_read_sources_for_root() {
+        use common::infra::config::ORG_USERS;
+        use config::{
+            DEFAULT_ORG,
+            meta::{alerts::incidents::INCIDENT_EVENTS_STREAM, user::UserRole},
+        };
+        use infra::table::org_users::OrgUserRecord;
+
+        let publisher = "public-share-incident-events-root@example.com";
+        let key = format!("{DEFAULT_ORG}/{publisher}");
+        ORG_USERS.insert(
+            key.clone(),
+            OrgUserRecord::new(DEFAULT_ORG, publisher, UserRole::Root, "", None),
+        );
+        let sql = format!("SELECT * FROM app JOIN logs.\"{INCIDENT_EVENTS_STREAM}\" USING (id)");
+        let probe = AuthorizerProbe::default();
+        let query = authorize_query(
+            "o1",
+            publisher,
+            "sql",
+            &sql,
+            (StreamType::Logs, "app"),
+            &probe,
+        )
+        .await;
+        let sources = vec![(StreamType::Logs, INCIDENT_EVENTS_STREAM.to_string())];
+        let panel = ManifestPanel {
+            sources: sources.clone(),
+            ..Default::default()
+        };
+        let variable = ManifestPanel {
+            values_dependencies: vec![ValuesDependency {
+                variable: "incident".into(),
+                sources,
+            }],
+            ..Default::default()
+        };
+        let panel_allowed = authorize_manifest("o1", publisher, &panel, &probe).await;
+        let variable_allowed = authorize_manifest("o1", publisher, &variable, &probe).await;
+        ORG_USERS.remove(&key);
+
+        assert_eq!(query, Err(NotAvailableReason::Unauthorized));
+        assert!(!panel_allowed.unwrap());
+        assert!(!variable_allowed.unwrap());
     }
 
     #[cfg(all(feature = "enterprise", feature = "test-utils"))]

@@ -24,6 +24,7 @@ use config::{
     meta::alerts::{
         incidents::{
             ActivityKind, ActorKind, IncidentEvent, IncidentEventType, RecoveryFailureReason,
+            WatchLimit,
         },
         recovery::{
             RecoveryCondition,
@@ -669,9 +670,13 @@ async fn require_live_capacity(
         .filter(|row| row.state == CheckState::Held.as_str())
         .count();
     if held > 0 {
+        let watch_cap = recovery_max_checks_per_org();
         let live = table::count_live_org(txn, &attempt.incident.org_id).await?;
-        if live.saturating_add(held as u64) > recovery_max_checks_per_org() as u64 {
-            return Err(MitigationError::RevivalBudget);
+        if live.saturating_add(held as u64) > watch_cap as u64 {
+            return Err(MitigationError::RevivalBudget {
+                watch_cap,
+                watch_limit: WatchLimit::Org,
+            });
         }
     }
     Ok(())

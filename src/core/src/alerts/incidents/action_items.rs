@@ -16,17 +16,20 @@
 mod proposals;
 mod tracker;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use common::meta::incidents_v2::incidents_v2_enabled;
 use config::{
-    meta::alerts::{
-        action_items::{
-            ActionItem, ActionItemChange, ActionItemKind, ActionItemState, ActionOrigin,
-            default_due,
+    meta::{
+        alerts::{
+            action_items::{
+                ActionItem, ActionItemChange, ActionItemKind, ActionItemState, ActionOrigin,
+                default_due,
+            },
+            incidents::{IncidentEvent, IncidentEventType, IncidentSeverity},
+            reviews::PublishedActionItem,
         },
-        incidents::{IncidentEvent, IncidentEventType, IncidentSeverity},
-        reviews::PublishedActionItem,
+        oncall::rotation::MICROS_PER_DAY,
     },
     utils::time::now_micros,
 };
@@ -48,6 +51,7 @@ pub use tracker::{TrackerRequest, create_tracker, link_tracker};
 use utoipa::ToSchema;
 
 const REVIEW_ACTION_ITEM_LIMIT: u64 = 50;
+const RECURRENCE_WINDOW_US: i64 = 365 * MICROS_PER_DAY;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -250,6 +254,58 @@ pub async fn list_page(
         items.push((cursor, item));
     }
     Ok(items)
+}
+
+pub async fn fill_recurrence_counts(
+    org: &str,
+    items: &mut [ActionItem],
+    include_cases: bool,
+    now: i64,
+) -> Result<(), Error> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let mut incident_ids: Vec<_> = items.iter().map(|item| item.incident_id.as_str()).collect();
+    incident_ids.sort_unstable();
+    incident_ids.dedup();
+    let conn = get_orm_client_rw().await;
+    let by_incident: HashMap<_, _> = alert_incidents::get_many_with(conn, org, &incident_ids)
+        .await?
+        .into_iter()
+        .filter_map(|incident| incident.group_fingerprint.map(|fp| (incident.id, fp)))
+        .collect();
+    if by_incident.is_empty() {
+        return Ok(());
+    }
+
+    let fingerprints: HashSet<_> = by_incident.values().map(String::as_str).collect();
+    let since = now.saturating_sub(RECURRENCE_WINDOW_US);
+    let occurrences =
+        alert_incidents::fingerprint_occurrences(conn, org, &fingerprints, since, include_cases)
+            .await?;
+    let mut by_fingerprint: HashMap<_, Vec<_>> = HashMap::new();
+    for (fingerprint, at) in occurrences.into_iter().filter(|(_, at)| *at <= now) {
+        by_fingerprint.entry(fingerprint).or_default().push(at);
+    }
+    for times in by_fingerprint.values_mut() {
+        times.sort_unstable();
+    }
+    for item in items {
+        let Some(fingerprint) = by_incident.get(&item.incident_id) else {
+            continue;
+        };
+        let times = by_fingerprint
+            .get(fingerprint)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        item.recurrence_count = Some(u32::try_from(times.len()).map_err(anyhow::Error::from)?);
+        if let (ActionItemState::Done, Some(done_at)) = (item.state, item.done_at) {
+            let after_done = times.len() - times.partition_point(|&at| at <= done_at);
+            item.recurrences_since_done =
+                Some(u32::try_from(after_done).map_err(anyhow::Error::from)?);
+        }
+    }
+    Ok(())
 }
 
 pub fn recurrences_after<'a>(

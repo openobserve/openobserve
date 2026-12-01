@@ -126,6 +126,33 @@ pub async fn list_for<C: ConnectionTrait>(
         .collect()
 }
 
+pub async fn list_confirmed_merges<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    page_ids: &[&str],
+    merged_source_ids: &[&str],
+) -> Result<Vec<IncidentLink>, DbErr> {
+    let visible_ids = page_ids.iter().chain(merged_source_ids).copied();
+    Entity::find()
+        .filter(Column::OrgId.eq(org))
+        .filter(Column::Kind.eq(LinkKind::MergedInto.as_str()))
+        .filter(Column::State.eq(LinkState::Confirmed.as_str()))
+        .filter(Column::DeletedAt.is_null())
+        .filter(Column::IncidentId.is_in(visible_ids.clone()))
+        .filter(Column::RelatedIncidentId.is_in(visible_ids))
+        .order_by_desc(Column::CreatedAt)
+        .order_by_asc(Column::Id)
+        .all(conn)
+        .await?
+        .into_iter()
+        .filter(|row| {
+            page_ids.contains(&row.incident_id.as_str())
+                || page_ids.contains(&row.related_incident_id.as_str())
+        })
+        .map(decode)
+        .collect()
+}
+
 pub async fn list_similarity_for<C: ConnectionTrait>(
     conn: &C,
     org: &str,

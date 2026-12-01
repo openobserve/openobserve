@@ -243,6 +243,8 @@ impl Fixture {
                     watch_refused: None,
                     provenance: None,
                     omitted_signals: Vec::new(),
+                    watch_cap: None,
+                    watch_limit: None,
                     actor: self.actor.clone(),
                 },
             },
@@ -389,7 +391,8 @@ async fn s42_unmerge_moves_only_recorded_firings() {
         for id in [&source, &target] {
             fixture.owner(id, "checkout-team").await;
         }
-        expect_status(fixture.merge(&source, &target).await, StatusCode::OK);
+        let response = expect_status(fixture.merge(&source, &target).await, StatusCode::OK);
+        assert_eq!(response["notified_teams"], json!(["checkout-team"]));
         fixture.fire(&target, "errors", 2, "P2").await;
 
         let db = get_orm_client_rw().await;
@@ -404,6 +407,7 @@ async fn s42_unmerge_moves_only_recorded_firings() {
         assert_eq!(merged.related_incident_id, target);
         assert_eq!(merged.source, "human");
         let merge_record = merged.merge_record.as_ref().unwrap();
+        assert_eq!(merge_record["notified_teams"], response["notified_teams"]);
         assert_eq!(merge_record["firing_keys"], json!([["errors", fixture.at]]));
         assert_eq!(
             merge_record["inserted_rows"],

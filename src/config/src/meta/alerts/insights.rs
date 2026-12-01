@@ -45,6 +45,28 @@ pub struct InsightsResponse {
     pub noisiest_alerts: Vec<AlertAggregate>,
     pub ai_accuracy: AiAccuracy,
     pub computed_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub totals: Option<InsightsTotals>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, ToSchema)]
+pub struct InsightsTotals {
+    pub incidents: usize,
+    pub reopened: ReopenedCounts,
+    pub reviews_required: usize,
+    pub reviews_on_time: usize,
+}
+
+#[derive(Clone, Debug, Default, Serialize, ToSchema)]
+pub struct ReopenedCounts {
+    #[serde(rename = "P1")]
+    pub p1: usize,
+    #[serde(rename = "P2")]
+    pub p2: usize,
+    #[serde(rename = "P3")]
+    pub p3: usize,
+    #[serde(rename = "P4")]
+    pub p4: usize,
 }
 
 #[derive(Clone, Debug, Default, Serialize, ToSchema)]

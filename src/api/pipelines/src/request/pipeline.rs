@@ -22,11 +22,14 @@ use axum::{
 };
 use config::{ider, meta::pipeline::Pipeline};
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::UserEmail;
+use openobserve_core::{
+    auth::UserEmail, background_access::StreamReadCheck, pipeline::db::PipelineError,
+};
 #[cfg(feature = "enterprise")]
-use openobserve_core::auth::check_permissions;
-#[cfg(feature = "enterprise")]
-use openobserve_core::background_access::StreamReadCheck;
+use openobserve_core::{
+    auth::check_permissions,
+    authz::{StreamAccessDenied, stream_access_message},
+};
 
 #[cfg(feature = "enterprise")]
 use crate::request::{Target, allowed};
@@ -116,7 +119,7 @@ EXAMPLE - Simple pipeline with function:
 pub async fn save_pipeline(
     Path(org_id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
-    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
+    Headers(user_email): Headers<UserEmail>,
     Json(mut pipeline): Json<Pipeline>,
 ) -> Response {
     pipeline.name = pipeline.name.trim().to_lowercase();
@@ -148,7 +151,6 @@ pub async fn save_pipeline(
     {
         return MetaHttpResponse::forbidden("Unauthorized Access");
     }
-    #[cfg(feature = "enterprise")]
     let saved = {
         let org_id = pipeline.org.clone();
         let check = StreamReadCheck {
@@ -157,8 +159,6 @@ pub async fn save_pipeline(
         };
         pipeline::save_user_pipeline_checked(pipeline, Some(&check)).await
     };
-    #[cfg(not(feature = "enterprise"))]
-    let saved = pipeline::save_user_pipeline(pipeline).await;
     match saved {
         Ok(()) => MetaHttpResponse::json(
             MetaHttpResponse::message(StatusCode::OK, "Pipeline created successfully")
@@ -507,7 +507,7 @@ pub async fn delete_pipeline_bulk(
 )]
 pub async fn update_pipeline(
     Path(org_id): Path<String>,
-    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
+    Headers(user_email): Headers<UserEmail>,
     Json(mut pipeline): Json<Pipeline>,
 ) -> Response {
     pipeline.org = org_id;
@@ -525,15 +525,11 @@ pub async fn update_pipeline(
     {
         return MetaHttpResponse::forbidden("Unauthorized Access");
     }
-    #[cfg(feature = "enterprise")]
     let check = StreamReadCheck {
         org_id: &org_id,
         user_id: &user_email.user_id,
     };
-    #[cfg(feature = "enterprise")]
     let updated = pipeline::update_user_pipeline_checked(&org_id, pipeline, Some(&check)).await;
-    #[cfg(not(feature = "enterprise"))]
-    let updated = pipeline::update_user_pipeline(&org_id, pipeline).await;
     match updated {
         Ok(()) => MetaHttpResponse::json(MetaHttpResponse::message(
             StatusCode::OK,
@@ -574,30 +570,24 @@ pub async fn update_pipeline(
 pub async fn enable_pipeline(
     Path((org_id, pipeline_id)): Path<(String, String)>,
     Query(query): Query<HashMap<String, String>>,
-    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
+    Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     let enable = query
         .get("value")
         .and_then(|v| v.parse::<bool>().ok())
         .unwrap_or_default();
-    #[cfg(feature = "enterprise")]
-    if enable
-        && let Err(resp) = openobserve_core::background_access::guard_loaded(
-            &org_id,
-            &user_email.user_id,
-            stored_pipeline_sources(&org_id, &pipeline_id),
-        )
-        .await
-    {
-        return resp;
-    }
-
     let starts_from_now = query
         .get("from_now")
         .and_then(|v| v.parse::<bool>().ok())
         .unwrap_or_default();
 
-    match pipeline::enable_user_pipeline(&org_id, &pipeline_id, enable, starts_from_now).await {
+    let check = StreamReadCheck {
+        org_id: &org_id,
+        user_id: &user_email.user_id,
+    };
+    match pipeline::enable_user_pipeline(&org_id, &pipeline_id, enable, starts_from_now, &check)
+        .await
+    {
         Ok(()) => {
             let resp_msg = format!(
                 "Pipeline successfully {}",
@@ -639,7 +629,7 @@ pub async fn enable_pipeline(
 pub async fn enable_pipeline_bulk(
     Path(org_id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
-    Headers(_user_email): Headers<UserEmail>,
+    Headers(user_email): Headers<UserEmail>,
     Json(req): Json<PipelineBulkEnableRequest>,
 ) -> Response {
     let enable = query
@@ -653,7 +643,7 @@ pub async fn enable_pipeline_bulk(
 
     #[cfg(feature = "enterprise")]
     {
-        let user_id = &_user_email.user_id;
+        let user_id = &user_email.user_id;
 
         for id in &req.ids {
             if !check_permissions(
@@ -677,17 +667,25 @@ pub async fn enable_pipeline_bulk(
     let mut successful = Vec::with_capacity(req.ids.len());
     let mut unsuccessful = Vec::with_capacity(req.ids.len());
     let mut err = None;
+    let check = StreamReadCheck {
+        org_id: &org_id,
+        user_id: &user_email.user_id,
+    };
 
     for id in req.ids {
-        #[cfg(feature = "enterprise")]
-        if enable && let Some(message) = enable_denial(&org_id, &_user_email.user_id, &id).await {
-            err = Some(message);
-            unsuccessful.push(id);
-            continue;
-        }
-        match pipeline::enable_user_pipeline(&org_id, &id, enable, starts_from_now).await {
+        match pipeline::enable_user_pipeline(&org_id, &id, enable, starts_from_now, &check).await {
             Ok(()) => {
                 successful.push(id);
+            }
+            Err(PipelineError::Refused(refusal)) => {
+                let response = refusal.into_response();
+                #[cfg(feature = "enterprise")]
+                if let Some(denied) = response.extensions().get::<StreamAccessDenied>() {
+                    err = Some(stream_access_message(&org_id, denied));
+                    unsuccessful.push(id);
+                    continue;
+                }
+                return response;
             }
             Err(e) => {
                 log::error!("error in enabling pipeline {id} : {e}");
@@ -701,29 +699,6 @@ pub async fn enable_pipeline_bulk(
         unsuccessful,
         err,
     })
-}
-
-#[cfg(feature = "enterprise")]
-async fn enable_denial(org_id: &str, user_id: &str, id: &str) -> Option<String> {
-    openobserve_core::background_access::loaded_denial_message(
-        org_id,
-        user_id,
-        stored_pipeline_sources(org_id, id),
-    )
-    .await
-}
-
-#[cfg(feature = "enterprise")]
-async fn stored_pipeline_sources(
-    org_id: &str,
-    id: &str,
-) -> Result<Option<Vec<openobserve_core::authz::QuerySource>>, anyhow::Error> {
-    let stored = pipeline::get_user_pipeline(org_id, id)
-        .await
-        .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-    openobserve_core::background_access::pipeline_sources(&stored)
-        .await
-        .map(Some)
 }
 
 #[cfg(test)]
@@ -827,11 +802,13 @@ mod tests {
         use super::super::*;
 
         async fn guard_pipeline(user_id: &str, pipeline: &Pipeline) -> Result<(), Response> {
+            let mut pipeline = pipeline.clone();
+            pipeline.validate().unwrap();
             let check = StreamReadCheck {
                 org_id: &pipeline.org,
                 user_id,
             };
-            check.check(pipeline).await
+            check.check(&pipeline).await
         }
 
         fn user() -> String {
