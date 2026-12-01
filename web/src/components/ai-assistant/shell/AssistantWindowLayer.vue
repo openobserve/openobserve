@@ -128,9 +128,8 @@ let modalWatch: MutationObserver | null = null;
 
 const shell = computed(() => store.state.shell);
 const mountable = computed(() => !UNMOUNTED_GATES.has(capability.gate.value));
-const onShellPage = computed(() => !isFullThreadRoute(route));
-// Floating windows need the wide shell and stay off the full page; the chips show at every width and on every page.
-const windowsShown = computed(() => (lgUp.value && onShellPage.value ? openWindows.value : []));
+// Floating windows need the wide shell and stay up over the full page; that page's own chat leaves its window.
+const windowsShown = computed(() => (lgUp.value ? openWindows.value : []));
 const openWindows = computed(() => openWindowsOf(shell.value));
 // Every minimised chat keeps its chip, except the one the full page shows.
 const trayOrder = computed(() => {

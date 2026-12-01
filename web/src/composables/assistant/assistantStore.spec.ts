@@ -1446,14 +1446,13 @@ describe("floating windows (WP-32)", () => {
     expect(store.frontSid()).toBe(pinned);
   });
 
-  it("hides windows in the full view without changing them", () => {
+  it("keeps windows up over the full view; only the chat the full view takes leaves its window", () => {
     const { store } = makeStore();
     const win = floated(store);
-    store.open({ kind: "full" }, { focus: "none" });
-    expect(openWindowsOf(store.state.shell)).toEqual([]);
-    expect(store.windowOf(win)?.state).toBe("open");
-    store.close("close");
+    const other = floated(store);
+    store.open({ kind: "full" }, { sid: other, focus: "none" });
     expect(openWindowsOf(store.state.shell).map((w) => w.sid)).toEqual([win]);
+    expect(store.windowOf(other)).toBeNull();
   });
 
   it("does not count a minimised chat as visible, so its end marks it unread", () => {
