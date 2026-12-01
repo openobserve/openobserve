@@ -470,6 +470,22 @@ pub async fn list_by_org<C: ConnectionTrait>(
         .await
 }
 
+/// The org's composites among `ids`; an id naming anything else is skipped.
+pub async fn list_by_ids<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    ids: &[&str],
+) -> Result<Vec<alert_composites::Model>, sea_orm::DbErr> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    alert_composites::Entity::find()
+        .filter(alert_composites::Column::Org.eq(org))
+        .filter(alert_composites::Column::Id.is_in(ids.iter().copied()))
+        .all(conn)
+        .await
+}
+
 /// Composites in a folder, by the folder slug they store.
 pub async fn count_in_folder<C: ConnectionTrait>(
     conn: &C,
