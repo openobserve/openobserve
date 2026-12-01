@@ -15801,7 +15801,6 @@
     "linkUrlPlaceholder": "https://…",
     "rowsFormatPlaceholder": "ví dụ: {'{'}level{'}'} {'{'}message{'}'}",
     "insertVariable": "Chèn biến",
-    "moreVariables": "+{count} nữa",
     "viewAlertLinkLabel": "Xem trong OpenObserve",
     "variableAlertUrlLabelDescription": "Nhãn của liên kết chính, ví dụ \"View logs\"",
     "variableAlertDetailUrlDescription": "Liên kết đến trang của cảnh báo đã gửi tin nhắn này. Để trống khi liên kết chính đã mở trang đó.",
@@ -15859,7 +15858,6 @@
     "previewSeveritySingle": "Một cấp độ (không có cấp độ)",
     "previewEmptyTitle": "Bản xem trước sẽ xuất hiện ở đây",
     "unknownVariables": "Biến không xác định",
-    "emptyVariables": "Trống cho {kind}: {names}",
     "channelSlack": "Slack",
     "channelTeamsAdaptiveCard": "Teams (Adaptive Card)",
     "channelTeamsMessageCard": "Teams (MessageCard)",
@@ -15879,16 +15877,34 @@
     "testSendSuccess": "Tin nhắn kiểm tra đã được gửi",
     "testSendRateLimited": "Quá nhiều lần gửi kiểm tra — vui lòng chờ một lát và thử lại",
     "testSendNoDestination": "Chọn một đích trước",
-    "appliesTo": "Áp dụng cho",
     "appliesToAll": "Tất cả các loại",
-    "appliesToAny": "Mọi loại",
-    "allKindsNotice": "Số template áp dụng cho mọi loại: {count}. Các đích của chúng cũng dùng chúng cho tin nhắn bất thường, synthetics, trực, thời gian bảo trì và sự cố. Hãy xem lại.",
-    "allKindsNoticeReview": "Xem lại",
-    "appliesToInferred": "Suy ra từ các biến trong nội dung",
-    "appliesToManual": "Do bạn chọn",
-    "appliesToReset": "Đặt lại về suy luận",
-    "appliesToAllHint": "Không có loại nào được chọn, vì vậy mẫu này áp dụng cho tất cả các loại.",
     "previewKind": "Loại",
+    "previewAs": "Xem trước dưới dạng",
+    "previewKindNotUsed": "{kind} · không dùng",
+    "previewKindNotUsedNote": "Tin nhắn {kind} trên các đích này không dùng mẫu này. Chúng dùng prebuilt_default trừ khi đặt ghi đè.",
+    "searchVariables": "Tìm biến",
+    "commonVariables": "Chung:",
+    "variableSearchHint": "Gõ {'{'} trong tiêu đề hoặc nội dung để tìm mọi biến.",
+    "emptyForKind": "trống cho {kind}",
+    "noVariablesMatch": "Không có biến phù hợp",
+    "variableGroupCount": "{group} ({count})",
+    "variableTabAll": "Tất cả",
+    "pickerTabHint": "Mẫu cho {kind}. Thẻ này không đổi \"{previewAs}\".",
+    "previewAsHintAll": "Mẫu này được dùng cho mọi loại. \"Xem trước dưới dạng\" chỉ đổi dữ liệu mẫu.",
+    "previewAsHintLimited": "\"Xem trước dưới dạng\" chỉ đổi dữ liệu mẫu. Xem ghi chú bên trái để biết các loại dùng mẫu này.",
+    "emptyVariablesSummary": "{count} biến trong tiêu đề hoặc nội dung trống cho {kind}: {names}. | {count} biến trong tiêu đề hoặc nội dung trống cho {kind}: {names}.",
+    "emptyVariablesMore": "{names} và {count} biến khác",
+    "showAll": "Hiện tất cả",
+    "showLess": "Thu gọn",
+    "limitedNote": "Chỉ dùng cho {kinds}. Tại các đích của mẫu, tin nhắn {skipped} dùng prebuilt_default, trừ khi có ghi đè. Tin nhắn cảnh báo vẫn dùng mẫu này.",
+    "limitedNoteAlertOnly": "Chỉ dùng cho {kinds}. Tin nhắn cảnh báo tại các đích của mẫu vẫn dùng mẫu này.",
+    "limitedChip": "Giới hạn: {kinds}",
+    "useForAllKinds": "Dùng cho mọi loại",
+    "useForAllKindsTitle": "Dùng mẫu này cho mọi loại?",
+    "useForAllKindsMessage": "Sau khi lưu, các đích dùng mẫu này cho mọi loại, trừ khi có ghi đè.",
+    "useForAllKindsWebhook": "Đích webhook không có định dạng payload có thể gửi JSON cũ cho tin nhắn bất thường, synthetics, trực hoặc thời gian bảo trì hiện đang dùng mẫu tích hợp. Sau thay đổi này, đích gửi mẫu này cho các tin nhắn đó, trừ khi có ghi đè.",
+    "useForAllKindsPending": "Mẫu này sẽ áp dụng cho mọi loại sau khi lưu.",
+    "prebuiltChannelBadgeHint": "Tích hợp sẵn. Dùng cho tin nhắn cảnh báo. Các loại khác tại các đích dùng prebuilt_default, trừ khi có ghi đè.",
     "previewForbidden": "Bạn không có quyền xem trước template",
     "previewFailed": "Xem trước thất bại: {message}",
     "severityFailed": "Thất bại",
@@ -24849,6 +24865,7 @@
       "assistantComposerNewline": "Dòng mới",
       "assistantComposerRecall": "Gọi lại lời nhắc trước đó",
       "assistantComposerSend": "Gửi tin nhắn",
+      "assistantComposerSendWindow": "Gửi trong cửa sổ nổi",
       "assistantGoToAnswer": "Đi đến câu trả lời mới nhất",
       "assistantHistory": "Mở các cuộc trò chuyện",
       "assistantOpen": "Mở {product}",
@@ -36352,10 +36369,26 @@
         "offline": "Ngoại tuyến · đã giữ bản nháp",
         "busyFor": "Đang bận · gửi lại sau {s} giây",
         "pasteInline": "Dán vào tin nhắn",
-        "enterQueues": "Câu trả lời đang chạy · Enter đưa vào hàng chờ"
+        "enterQueues": "Đang trả lời · Enter xếp vào hàng đợi · {mod} Enter gửi ngay",
+        "steerOff": "Quyết định ở trên để tiếp tục · {mod} Enter tắt khi đang chờ quyết định",
+        "enterQueuesAttached": "Đang trả lời · Khi có tệp đính kèm, {mod} Enter cũng đưa vào hàng đợi"
       },
       "queuedSentence": "Tin nhắn tiếp theo của bạn sẽ được gửi khi câu trả lời này hoàn tất.",
-      "queuedAlreadySentence": "Đã có một tin nhắn trong hàng chờ."
+      "queuedAlreadySentence": "Đã có một tin nhắn trong hàng chờ.",
+      "queue": {
+        "waiting": "Đang xếp hàng · gửi khi câu trả lời này xong",
+        "held": "Đang giữ · bạn đã dừng câu trả lời",
+        "send": "Gửi {count}",
+        "editItem": "Sửa tin nhắn đang chờ {n}",
+        "removeItem": "Xóa tin nhắn đang chờ {n}",
+        "removed": "Đã xóa khỏi hàng đợi",
+        "full": "Hàng đợi chứa tối đa 5 tin nhắn. Xóa một tin hoặc chờ câu trả lời này.",
+        "tooLong": "Tin nhắn ở đây tối đa 2.000 ký tự."
+      },
+      "steer": {
+        "queuedInstead": "Đã xếp hàng thay thế. Sẽ gửi khi câu trả lời này xong.",
+        "limit": "Quá nhiều tin nhắn cho câu trả lời này. Hãy thử lại sau giây lát."
+      }
     },
     "consent": {
       "aMember": "một thành viên",
@@ -36576,7 +36609,6 @@
       "addedAnnounce": "Đã thêm vào chat, {count} mục | Đã thêm vào chat, {count} mục",
       "addedBehindCard": "Đã thêm vào chat. Trả lời câu hỏi đang chờ để gửi.",
       "addedToDraft": "Đã thêm vào tin nhắn của bạn. Nhấn Gửi khi sẵn sàng.",
-      "addedToast": "Đã thêm vào chat",
       "ask": "Hỏi {product}",
       "assistant": "@:{'brand.askAutobot'}",
       "buildFailed": "Không thể chuẩn bị yêu cầu này",
@@ -36790,7 +36822,8 @@
       },
       "run_limit_member": {
         "action": "Xem các cuộc trò chuyện đang chạy",
-        "title": "{n} cuộc trò chuyện đang chạy hoặc đang chờ bạn. Tin nhắn của bạn chưa được gửi."
+        "title": "{n} cuộc trò chuyện đang chạy hoặc đang chờ bạn. Tin nhắn của bạn chưa được gửi.",
+        "titleWaiting": "Phê duyệt đang chờ bạn: {n}. Hãy phê duyệt hoặc từ chối một mục để tiếp tục."
       },
       "run_limit_org": {
         "action": "Thử lại",
@@ -37291,7 +37324,6 @@
       "cantOpen": "Không thể mở tại đây",
       "fromAnswer": "Liên kết trong câu trả lời",
       "groupName": "{title}, {details}",
-      "id": "ID {id}",
       "more": "Thêm hành động liên kết",
       "newTab": "Mở trong tab mới",
       "open": {
@@ -37305,15 +37337,20 @@
         "incidents": "Mở sự cố",
         "pipeline": "Mở pipeline “{name}”",
         "pipelines": "Mở pipeline",
-        "trace": "Mở trace {id}",
         "services": "Mở dịch vụ",
         "service": "Mở dịch vụ “{name}”",
         "ingestion": "Mở nguồn dữ liệu",
         "home": "Quay lại Trang chủ"
       },
       "openAction": "Mở",
-      "opened": "Đã mở · {time}",
       "openIn": "Mở trong {explorer}",
+      "openUnnamed": {
+        "alert": "Mở cảnh báo",
+        "dashboard": "Mở bảng điều khiển",
+        "incident": "Mở sự cố",
+        "service": "Mở dịch vụ",
+        "trace": "Mở trace"
+      },
       "redacted": "Chế độ xem được liên kết (chi tiết bị ẩn)",
       "unsupported": "Đích này không được hỗ trợ trong phiên bản này"
     },
@@ -37854,7 +37891,11 @@
       "popOut": "Cửa sổ nổi"
     },
     "tray": {
-      "close": "Đóng {title}"
+      "close": "Đóng {title}",
+      "label": "Cuộc trò chuyện đã thu nhỏ",
+      "toggle": "{count} cuộc trò chuyện đã thu nhỏ | {count} cuộc trò chuyện đã thu nhỏ",
+      "updated": "{time} trước",
+      "heading": "Cuộc trò chuyện đã thu nhỏ ({count})"
     },
     "window": {
       "dropSidebar": "Ghim làm thanh bên",
@@ -37991,7 +38032,9 @@
         "openAs": "Mở dưới dạng"
       },
       "autoresolveRun": "Cuộc trò chuyện này là một lượt chạy AutoResolve. Hãy theo dõi hoặc trả lời trên trang lượt chạy.",
-      "openAutoresolveRun": "Mở lượt chạy"
+      "openAutoresolveRun": "Mở lượt chạy",
+      "copyForAgent": "Sao chép cho tác tử lập trình",
+      "copyForAgentBusy": "Hãy chờ câu trả lời hoàn tất"
     },
     "toolsets": {
       "add": "Bộ công cụ mới",
@@ -38078,7 +38121,7 @@
     "transcript": {
       "answerName": "Câu trả lời của {agent} cho {prompt}",
       "earlierCount": "{count} tin nhắn trước đó | {count} tin nhắn trước đó",
-      "followUps": "Câu hỏi tiếp theo",
+      "followUps": "Gợi ý câu hỏi tiếp theo",
       "name": "Cuộc trò chuyện với {product}",
       "showEarlier": "Hiện tin nhắn trước đó",
       "turnLabel": "Lượt {n}: {prompt}"
@@ -38184,7 +38227,8 @@
         "ask": "Hỏi",
         "inputName": "Hỏi {product}",
         "recentThreads": "Cuộc trò chuyện gần đây",
-        "askEmpty": "Nhập câu hỏi hoặc đính kèm ảnh để hỏi"
+        "askEmpty": "Nhập câu hỏi hoặc đính kèm ảnh để hỏi",
+        "askInWindow": "Hỏi trong cửa sổ nổi"
       },
       "prefill": {
         "append": "Thêm vào",
@@ -38265,7 +38309,9 @@
         }
       },
       "viewAll": "Xem tất cả",
-      "whatCanYouDo": "Bạn có thể làm gì?"
+      "whatCanYouDo": "Bạn có thể làm gì?",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "Tôi là {product}. Tôi có thể viết {sql}, {vrl} và {promql} cho bạn, đồng thời hướng dẫn bạn xem nhật ký, trace, chỉ số và sự cố của bạn."
     },
     "rca": {
       "tag": "Phân tích sự cố",
@@ -38372,6 +38418,48 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Chuỗi"
+    },
+    "steer": {
+      "sent": "Đã gửi · tác tử sẽ đọc ở bước tiếp theo",
+      "read": "Tác tử đã đọc",
+      "unread": "Chưa đọc · đã chuyển vào hàng đợi",
+      "pending": "Chưa đọc · tác tử sẽ thấy khi bạn gửi tin nhắn tiếp theo"
+    },
+    "codingAgent": {
+      "title": "Sao chép cho tác tử lập trình",
+      "mode": "Nội dung sao chép",
+      "summary": "Prompt tóm tắt",
+      "full": "Toàn bộ cuộc trò chuyện",
+      "generating": "Đang tạo bản tóm tắt…",
+      "partial": "Đã tóm tắt {used} lượt gần nhất trong {total} lượt",
+      "partialCut": "Đã tóm tắt một phần lượt mới nhất; lượt này quá dài để đưa vào đầy đủ",
+      "disclaimer": "Thử nghiệm. Hãy kiểm tra văn bản trước khi dán. Bí mật hiển thị là [redacted].",
+      "copy": "Sao chép vào bộ nhớ tạm",
+      "copied": "Đã sao chép",
+      "copyManually": "Không sao chép được. Hãy chọn văn bản và nhấn {keys}.",
+      "unsaved": "Chỉ có thể tóm tắt các cuộc trò chuyện đã lưu. Hãy chọn Toàn bộ cuộc trò chuyện.",
+      "summaryIdle": "AI viết một prompt ngắn từ cuộc trò chuyện này. Nó chỉ chạy khi bạn yêu cầu.",
+      "generate": "Tạo tóm tắt",
+      "regenerate": "Tạo lại"
+    },
+    "walkthrough": {
+      "show": "Hiện các bước của tác tử",
+      "hide": "Ẩn các bước của tác tử",
+      "title": "Các bước của tác tử",
+      "close": "Đóng các bước của tác tử",
+      "results": "Kết quả",
+      "items": "{count} mục | {count} mục",
+      "showAll": "Hiện tất cả {count}",
+      "openStreams": "Mở trong Luồng",
+      "openAlert": "Mở cảnh báo",
+      "openDashboard": "Mở bảng điều khiển",
+      "openIncident": "Mở sự cố",
+      "alert": "Cảnh báo",
+      "dashboard": "Bảng điều khiển",
+      "incident": "Sự cố",
+      "details": "Chi tiết",
+      "repeated": "×{count}",
+      "repeatedName": "{count} lần liên tiếp"
     }
   },
   "llmObservability": {

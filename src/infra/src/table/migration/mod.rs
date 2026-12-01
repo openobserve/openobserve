@@ -317,6 +317,8 @@ mod m20261230_000006_probe_token_partial_unique;
 mod m20261230_000007_add_requested_by_to_oncall_responses;
 mod m20261230_000008_add_autoresolve_step_sent_values;
 mod m20261230_000009_drop_pre_upgrade_secret_store_kv;
+mod m20261230_000010_create_ai_chat_user_versions;
+mod m20261231_000001_fold_ai_assistant_tables;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1073,6 +1075,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261230_000007_add_requested_by_to_oncall_responses::Migration),
             Box::new(m20261230_000008_add_autoresolve_step_sent_values::Migration),
             Box::new(m20261230_000009_drop_pre_upgrade_secret_store_kv::Migration),
+            Box::new(m20261230_000010_create_ai_chat_user_versions::Migration),
+            Box::new(m20261231_000001_fold_ai_assistant_tables::Migration),
         ]
     }
 }
@@ -1242,6 +1246,8 @@ mod tests {
         (181, "m20261227_000001_status_page_domain_manager"),
         (182, "m20261230_000007_add_requested_by_to_oncall_responses"),
         (183, "m20261230_000009_drop_pre_upgrade_secret_store_kv"),
+        (184, "m20261230_000010_create_ai_chat_user_versions"),
+        (185, "m20261231_000001_fold_ai_assistant_tables"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1461,6 +1467,14 @@ mod tests {
                 "m20261228_000001_add_autoresolve_run_incident",
             ),
             (
+                "m20261225_000013_create_paid_overage_attribution",
+                "m20261231_000001_fold_ai_assistant_tables",
+            ),
+            (
+                "m20261225_000015_ai_chat_sessions_branched_from",
+                "m20261231_000001_fold_ai_assistant_tables",
+            ),
+            (
                 "m20251204_000001_create_alert_incidents_table",
                 "m20261222_000001_incident_membership_and_catalog_cleanup",
             ),
@@ -1579,6 +1593,10 @@ mod tests {
             (
                 "m20261225_000008_add_history_to_ai_chat_sessions",
                 "m20261225_000015_ai_chat_sessions_branched_from",
+            ),
+            (
+                "m20261225_000015_ai_chat_sessions_branched_from",
+                "m20261230_000010_create_ai_chat_user_versions",
             ),
             (
                 "m20261225_000005_create_ai_actions",

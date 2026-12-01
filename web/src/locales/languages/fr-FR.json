@@ -15801,7 +15801,6 @@
     "linkUrlPlaceholder": "https://…",
     "rowsFormatPlaceholder": "par ex. {'{'}level{'}'} {'{'}message{'}'}",
     "insertVariable": "Insérer une variable",
-    "moreVariables": "+{count} autres",
     "viewAlertLinkLabel": "Voir dans OpenObserve",
     "variableAlertUrlLabelDescription": "Libellé du lien principal, par exemple « View logs »",
     "variableAlertDetailUrlDescription": "Lien vers la page de l'alerte qui a envoyé ce message. Vide lorsque le lien principal ouvre déjà cette page.",
@@ -15859,7 +15858,6 @@
     "previewSeveritySingle": "Niveau unique (aucun niveau)",
     "previewEmptyTitle": "L'aperçu apparaîtra ici",
     "unknownVariables": "Variables inconnues",
-    "emptyVariables": "Vides pour {kind} : {names}",
     "channelSlack": "Slack",
     "channelTeamsAdaptiveCard": "Teams (carte adaptative)",
     "channelTeamsMessageCard": "Teams (MessageCard)",
@@ -15879,16 +15877,34 @@
     "testSendSuccess": "Message de test envoyé",
     "testSendRateLimited": "Trop d'envois de test — veuillez patienter un moment et réessayer",
     "testSendNoDestination": "Sélectionnez d'abord une destination",
-    "appliesTo": "S'applique à",
     "appliesToAll": "Tous les types",
-    "appliesToAny": "N'importe quel type",
-    "allKindsNotice": "Modèles s'appliquant à tous les types : {count}. Leurs destinations les utilisent aussi pour les messages d'anomalie, de surveillance synthétique, d'astreinte, de période de maintenance et d'incident. Vérifiez-les.",
-    "allKindsNoticeReview": "Vérifier",
-    "appliesToInferred": "Déduit des variables du corps",
-    "appliesToManual": "Choisi par vous",
-    "appliesToReset": "Revenir à la valeur déduite",
-    "appliesToAllHint": "Aucun type n'est coché, donc ce modèle s'applique à tous les types.",
     "previewKind": "Type",
+    "previewAs": "Aperçu en tant que",
+    "previewKindNotUsed": "{kind} · non utilisé",
+    "previewKindNotUsedNote": "Les messages {kind} sur ces destinations n'utilisent pas ce modèle. Ils utilisent prebuilt_default, sauf si une substitution est définie.",
+    "searchVariables": "Rechercher des variables",
+    "commonVariables": "Courantes :",
+    "variableSearchHint": "Tapez {'{'} dans le titre ou le corps pour rechercher toutes les variables.",
+    "emptyForKind": "vide pour {kind}",
+    "noVariablesMatch": "Aucune variable ne correspond",
+    "variableGroupCount": "{group} ({count})",
+    "variableTabAll": "Toutes",
+    "pickerTabHint": "Exemples pour {kind}. L'onglet ne change pas « {previewAs} ».",
+    "previewAsHintAll": "Ce modèle est utilisé pour tous les types. « Aperçu en tant que » ne change que les données d'exemple.",
+    "previewAsHintLimited": "« Aperçu en tant que » ne change que les données d'exemple. La note à gauche indique les types qui utilisent ce modèle.",
+    "emptyVariablesSummary": "{count} variable du titre ou du corps est vide pour {kind} : {names}. | {count} variables du titre ou du corps sont vides pour {kind} : {names}.",
+    "emptyVariablesMore": "{names} et {count} de plus",
+    "showAll": "Tout afficher",
+    "showLess": "Afficher moins",
+    "limitedNote": "Limité à {kinds}. Sur ses destinations, les messages {skipped} utilisent prebuilt_default, sauf si une substitution est définie. Les messages d'alerte utilisent toujours ce modèle.",
+    "limitedNoteAlertOnly": "Limité à {kinds}. Les messages d'alerte sur ses destinations utilisent toujours ce modèle.",
+    "limitedChip": "Limité : {kinds}",
+    "useForAllKinds": "Utiliser pour tous les types",
+    "useForAllKindsTitle": "Utiliser ce modèle pour tous les types ?",
+    "useForAllKindsMessage": "Après l'enregistrement, ses destinations utilisent ce modèle pour tous les types, sauf si une substitution est définie.",
+    "useForAllKindsWebhook": "Une destination webhook sans format de payload peut envoyer du JSON hérité pour les messages d'anomalie, synthetics, astreinte ou maintenance qui utilisent désormais le modèle intégré. Après ce changement, elle envoie ce modèle pour ces messages, sauf si une substitution est définie.",
+    "useForAllKindsPending": "Ce modèle s'appliquera à tous les types après l'enregistrement.",
+    "prebuiltChannelBadgeHint": "Intégré. Utilisé pour les messages d'alerte. Les autres types sur ses destinations utilisent prebuilt_default, sauf si une substitution est définie.",
     "previewForbidden": "Vous n'avez pas l'autorisation de prévisualiser les modèles",
     "previewFailed": "Échec de l'aperçu : {message}",
     "severityFailed": "Échoué",
@@ -24849,6 +24865,7 @@
       "assistantComposerNewline": "Nouvelle ligne",
       "assistantComposerRecall": "Rappeler l'invite précédente",
       "assistantComposerSend": "Envoyer le message",
+      "assistantComposerSendWindow": "Envoyer dans une fenêtre flottante",
       "assistantGoToAnswer": "Aller à la dernière réponse",
       "assistantHistory": "Ouvrir les conversations",
       "assistantOpen": "Ouvrir {product}",
@@ -36352,10 +36369,26 @@
         "offline": "Hors ligne · brouillon conservé",
         "busyFor": "Occupé · réessayez dans {s} s",
         "pasteInline": "Coller dans le message",
-        "enterQueues": "Réponse en cours · Entrée place ceci en file d’attente"
+        "enterQueues": "Réponse en cours · Entrée met en file d'attente · {mod} Entrée envoie immédiatement",
+        "steerOff": "Décidez ci-dessus pour continuer · {mod} Entrée est désactivé tant qu’une décision attend",
+        "enterQueuesAttached": "Réponse en cours · Avec une pièce jointe, {mod} Entrée met aussi en file"
       },
       "queuedSentence": "Votre prochain message sera envoyé lorsque cette réponse sera terminée.",
-      "queuedAlreadySentence": "Un message est déjà en file d’attente."
+      "queuedAlreadySentence": "Un message est déjà en file d’attente.",
+      "queue": {
+        "waiting": "En file d’attente · envoyé à la fin de cette réponse",
+        "held": "En attente · vous avez arrêté la réponse",
+        "send": "Envoyer {count}",
+        "editItem": "Modifier le message en attente {n}",
+        "removeItem": "Retirer le message en attente {n}",
+        "removed": "Retiré de la file d’attente",
+        "full": "La file d’attente contient 5 messages au maximum. Retirez-en un ou attendez cette réponse.",
+        "tooLong": "Un message ici contient 2 000 caractères au maximum."
+      },
+      "steer": {
+        "queuedInstead": "Mis en file d’attente à la place. Il part à la fin de cette réponse.",
+        "limit": "Trop de messages pour cette réponse. Réessayez dans un instant."
+      }
     },
     "consent": {
       "aMember": "un membre",
@@ -36576,7 +36609,6 @@
       "addedAnnounce": "Ajouté au chat, {count} élément | Ajouté au chat, {count} éléments",
       "addedBehindCard": "Ajouté au chat. Répondez à la question en attente pour envoyer.",
       "addedToDraft": "Ajouté à votre message. Appuyez sur Envoyer lorsque vous êtes prêt.",
-      "addedToast": "Ajouté au chat",
       "ask": "Demander à {product}",
       "assistant": "@:{'brand.askAutobot'}",
       "buildFailed": "Impossible de préparer cette requête",
@@ -36790,7 +36822,8 @@
       },
       "run_limit_member": {
         "action": "Afficher les conversations en cours",
-        "title": "{n} conversations sont en cours ou en attente. Votre message n'a pas été envoyé."
+        "title": "{n} conversations sont en cours ou en attente. Votre message n'a pas été envoyé.",
+        "titleWaiting": "Approbations en attente : {n}. Approuvez-en ou refusez-en une pour continuer."
       },
       "run_limit_org": {
         "action": "Réessayer",
@@ -37291,7 +37324,6 @@
       "cantOpen": "Impossible d'ouvrir ceci ici",
       "fromAnswer": "Lien dans la réponse",
       "groupName": "{title}, {details}",
-      "id": "ID {id}",
       "more": "Plus d'actions sur le lien",
       "newTab": "Ouvrir dans un nouvel onglet",
       "open": {
@@ -37305,15 +37337,20 @@
         "incidents": "Ouvrir les incidents",
         "pipeline": "Ouvrir le pipeline « {name} »",
         "pipelines": "Ouvrir les pipelines",
-        "trace": "Ouvrir la trace {id}",
         "services": "Ouvrir les services",
         "service": "Ouvrir le service « {name} »",
         "ingestion": "Ouvrir les sources de données",
         "home": "Retour à l'accueil"
       },
       "openAction": "Ouvrir",
-      "opened": "Ouvert · {time}",
       "openIn": "Ouvrir dans {explorer}",
+      "openUnnamed": {
+        "alert": "Ouvrir l'alerte",
+        "dashboard": "Ouvrir le tableau de bord",
+        "incident": "Ouvrir l'incident",
+        "service": "Ouvrir le service",
+        "trace": "Ouvrir la trace"
+      },
       "redacted": "Une vue liée (détails masqués)",
       "unsupported": "Cette destination n'est pas prise en charge dans cette version"
     },
@@ -37854,7 +37891,11 @@
       "popOut": "Fenêtre flottante"
     },
     "tray": {
-      "close": "Fermer {title}"
+      "close": "Fermer {title}",
+      "label": "Conversations réduites",
+      "toggle": "{count} conversation réduite | {count} conversations réduites",
+      "updated": "il y a {time}",
+      "heading": "Conversations réduites ({count})"
     },
     "window": {
       "dropSidebar": "Épingler comme barre latérale",
@@ -37991,7 +38032,9 @@
         "openAs": "Ouvrir en tant que"
       },
       "autoresolveRun": "Cette conversation est une exécution AutoResolve. Suivez-la ou répondez-y sur la page d'exécution.",
-      "openAutoresolveRun": "Ouvrir l'exécution"
+      "openAutoresolveRun": "Ouvrir l'exécution",
+      "copyForAgent": "Copier pour un agent de code",
+      "copyForAgentBusy": "Attendez la fin de la réponse"
     },
     "toolsets": {
       "add": "Nouvel ensemble d'outils",
@@ -38078,7 +38121,7 @@
     "transcript": {
       "answerName": "{agent}, réponse à {prompt}",
       "earlierCount": "{count} message précédent | {count} messages précédents",
-      "followUps": "Relances",
+      "followUps": "Suggestions de suivi",
       "name": "Conversation avec {product}",
       "showEarlier": "Afficher les messages précédents",
       "turnLabel": "Tour {n} : {prompt}"
@@ -38184,7 +38227,8 @@
         "ask": "Demander",
         "inputName": "Demander à {product}",
         "recentThreads": "Conversations récentes",
-        "askEmpty": "Saisissez une question ou joignez une image pour demander"
+        "askEmpty": "Saisissez une question ou joignez une image pour demander",
+        "askInWindow": "Demander dans une fenêtre flottante"
       },
       "prefill": {
         "append": "Ajouter",
@@ -38265,7 +38309,9 @@
         }
       },
       "viewAll": "Tout afficher",
-      "whatCanYouDo": "Que pouvez-vous faire ?"
+      "whatCanYouDo": "Que pouvez-vous faire ?",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "Je suis {product}. Je peux écrire vos {sql}, {vrl} et {promql}, et vous guider dans vos logs, traces, métriques et incidents."
     },
     "rca": {
       "tag": "Analyse d'incident",
@@ -38372,6 +38418,48 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Séries"
+    },
+    "steer": {
+      "sent": "Envoyé · l’agent le lit à sa prochaine étape",
+      "read": "Lu par l’agent",
+      "unread": "Non lu · déplacé dans la file d’attente",
+      "pending": "Pas encore lu · l’agent le verra avec votre prochain message"
+    },
+    "codingAgent": {
+      "title": "Copier pour un agent de code",
+      "mode": "Que copier",
+      "summary": "Prompt de résumé",
+      "full": "Conversation complète",
+      "generating": "Génération du résumé…",
+      "partial": "Résumé des {used} derniers tours sur {total}",
+      "partialCut": "Une partie du dernier tour a été résumée ; il est trop long pour être inclus en entier",
+      "disclaimer": "Expérimental. Vérifiez le texte avant de le coller. Les secrets apparaissent comme [redacted].",
+      "copy": "Copier dans le presse-papiers",
+      "copied": "Copié",
+      "copyManually": "Copie impossible. Sélectionnez le texte et appuyez sur {keys}.",
+      "unsaved": "Seules les conversations enregistrées peuvent être résumées. Choisissez Conversation complète.",
+      "summaryIdle": "L'IA rédige un court prompt à partir de cette conversation. Il ne s'exécute que lorsque vous le demandez.",
+      "generate": "Générer le résumé",
+      "regenerate": "Régénérer"
+    },
+    "walkthrough": {
+      "show": "Afficher les étapes de l'agent",
+      "hide": "Masquer les étapes de l'agent",
+      "title": "Étapes de l'agent",
+      "close": "Fermer les étapes de l'agent",
+      "results": "Résultats",
+      "items": "{count} élément | {count} éléments",
+      "showAll": "Tout afficher ({count})",
+      "openStreams": "Ouvrir dans Streams",
+      "openAlert": "Ouvrir l'alerte",
+      "openDashboard": "Ouvrir le tableau de bord",
+      "openIncident": "Ouvrir l'incident",
+      "alert": "Alerte",
+      "dashboard": "Tableau de bord",
+      "incident": "Incident",
+      "details": "Détails",
+      "repeated": "×{count}",
+      "repeatedName": "{count} fois de suite"
     }
   },
   "llmObservability": {

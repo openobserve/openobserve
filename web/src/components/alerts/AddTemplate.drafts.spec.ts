@@ -243,9 +243,7 @@ describe("AddTemplate drafts", () => {
 
     const draft = readEditorDraft<{ values: { body: string } }>(editScope);
     expect(draft?.data.values.body).toBe('{"text":"changed"}');
-    expect(draft?.baseHash).toBe(
-      hashDraftValue({ ...savedTemplate, appliesTo: [], appliesToMode: "manual" }),
-    );
+    expect(draft?.baseHash).toBe(hashDraftValue({ ...savedTemplate, widenAppliesTo: false }));
     expect(localStorage.getItem(editorDraftKey(newScope))).toBeNull();
   });
 
@@ -320,5 +318,62 @@ describe("AddTemplate drafts", () => {
     expect(emitted).toEqual({ cancel: 1, refresh: 1 });
     expect(readEditorDraft(editScope)).toBeNull();
     expect(byTest("editor-draft-leave-dialog")).toBeNull();
+  });
+
+  describe("a limited template", () => {
+    const limitedTemplate = { ...savedTemplate, applies_to: ["synthetics", "downtime"] };
+    const widen = async () => {
+      window.dispatchEvent(new Event("pointerdown"));
+      await wrapper!.get('[data-test="add-template-use-all-kinds-btn"]').trigger("click");
+      const dialog = wrapper!
+        .findAllComponents({ name: "ConfirmDialog" })
+        .find((c) => c.props("title") === i18n.global.t("alert_templates.useForAllKindsTitle"))!;
+      dialog.vm.$emit("update:ok");
+      await nextTick();
+    };
+
+    it("drafts Use for all kinds alone, and the restored draft saves applies_to []", async () => {
+      await mountEditor({ template: { ...limitedTemplate } });
+      const editor = wrapper!.findComponent(AddTemplate).vm as any;
+      expect(editor.templateDraft.hasUnsavedChanges()).toBe(false);
+      await widen();
+      expect(editor.templateDraft.hasUnsavedChanges()).toBe(true);
+      window.dispatchEvent(new Event("pagehide"));
+      expect(readEditorDraft<{ widenAppliesTo: boolean }>(editScope)?.data.widenAppliesTo).toBe(
+        true,
+      );
+
+      wrapper!.unmount();
+      await mountEditor({ template: { ...limitedTemplate } });
+      click("editor-draft-continue");
+      await flushPromises();
+      expect(wrapper!.find('[data-test="add-template-use-all-kinds-pending"]').exists()).toBe(true);
+      await form().handleSubmit();
+      await flushPromises();
+      expect(vi.mocked(templateService.update).mock.calls[0][0].data.applies_to).toEqual([]);
+    });
+
+    it("ignores an older draft's appliesTo and saves without applies_to", async () => {
+      writeEditorDraft(editScope, {
+        data: {
+          values: { ...savedTemplate, body: '{"text":"old draft"}' },
+          contentSpec: emptyContentSpec(),
+          customBodyStash: null,
+          appliesTo: [],
+          appliesToMode: "manual",
+        },
+      });
+      await mountEditor({ template: { ...limitedTemplate } });
+      click("editor-draft-continue");
+      await flushPromises();
+      expect(form().state.values.body).toBe('{"text":"old draft"}');
+      expect(wrapper!.find('[data-test="add-template-limited-note"]').exists()).toBe(true);
+
+      await form().handleSubmit();
+      await flushPromises();
+      const sent = vi.mocked(templateService.update).mock.calls[0][0].data;
+      expect(sent.body).toBe('{"text":"old draft"}');
+      expect(sent).not.toHaveProperty("applies_to");
+    });
   });
 });

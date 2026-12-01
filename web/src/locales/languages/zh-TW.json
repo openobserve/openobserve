@@ -15796,7 +15796,6 @@
     "linkUrlPlaceholder": "https://…",
     "rowsFormatPlaceholder": "例如：{'{'}level{'}'} {'{'}message{'}'}",
     "insertVariable": "插入變數",
-    "moreVariables": "+{count} 更多",
     "viewAlertLinkLabel": "在 OpenObserve 中檢視",
     "variableAlertUrlLabelDescription": "主連結的標籤，例如 \"View logs\"",
     "variableAlertDetailUrlDescription": "指向傳送此訊息的告警頁面的連結。當主連結已開啟該頁面時為空。",
@@ -15854,7 +15853,6 @@
     "previewSeveritySingle": "單一層級（無層級）",
     "previewEmptyTitle": "預覽將顯示在此處",
     "unknownVariables": "未知變數",
-    "emptyVariables": "在 {kind} 中為空：{names}",
     "channelSlack": "Slack",
     "channelTeamsAdaptiveCard": "Teams（Adaptive Card）",
     "channelTeamsMessageCard": "Teams（MessageCard）",
@@ -15874,16 +15872,34 @@
     "testSendSuccess": "測試訊息已傳送",
     "testSendRateLimited": "傳送測試次數過多——請稍候片刻再試",
     "testSendNoDestination": "請先選擇目標",
-    "appliesTo": "適用於",
     "appliesToAll": "所有類型",
-    "appliesToAny": "任何類型",
-    "allKindsNotice": "適用於所有類型的範本：{count} 個。其目標也會將這些範本用於異常、合成監控、值班、停機時段與事件訊息。請檢閱。",
-    "allKindsNoticeReview": "檢閱",
-    "appliesToInferred": "由內文中的變數推斷",
-    "appliesToManual": "由您選擇",
-    "appliesToReset": "重設為推斷結果",
-    "appliesToAllHint": "未勾選任何類型，因此此範本適用於所有類型。",
     "previewKind": "類型",
+    "previewAs": "預覽類型",
+    "previewKindNotUsed": "{kind} · 未使用",
+    "previewKindNotUsedNote": "這些目的地上的 {kind} 訊息不使用此範本。除非設定了覆寫，否則使用 prebuilt_default。",
+    "searchVariables": "搜尋變數",
+    "commonVariables": "常用：",
+    "variableSearchHint": "在標題或內文中輸入 {'{'} 可搜尋所有變數。",
+    "emptyForKind": "{kind} 中為空",
+    "noVariablesMatch": "沒有符合的變數",
+    "variableGroupCount": "{group}（{count}）",
+    "variableTabAll": "全部",
+    "pickerTabHint": "{kind} 的範例值。切換分頁不會變更「{previewAs}」。",
+    "previewAsHintAll": "此範本用於所有類型。「預覽類型」只改變範例資料。",
+    "previewAsHintLimited": "「預覽類型」只改變範例資料。使用此範本的類型見左側說明。",
+    "emptyVariablesSummary": "標題或內文中有 {count} 個變數在 {kind} 中為空：{names}。 | 標題或內文中有 {count} 個變數在 {kind} 中為空：{names}。",
+    "emptyVariablesMore": "{names} 等另外 {count} 個",
+    "showAll": "顯示全部",
+    "showLess": "收合",
+    "limitedNote": "僅限 {kinds}。在其目的地上，除非設定了覆寫，{skipped} 訊息使用 prebuilt_default。警示訊息仍使用此範本。",
+    "limitedNoteAlertOnly": "僅限 {kinds}。其目的地上的警示訊息仍使用此範本。",
+    "limitedChip": "受限：{kinds}",
+    "useForAllKinds": "用於所有類型",
+    "useForAllKindsTitle": "將此範本用於所有類型？",
+    "useForAllKindsMessage": "儲存後，除非設定了覆寫，其目的地對所有類型使用此範本。",
+    "useForAllKindsWebhook": "沒有負載格式的 Webhook 目的地可能會對現在使用內建範本的異常、synthetics、值班或停機訊息傳送舊版 JSON。此變更後，除非設定了覆寫，它會對這些訊息傳送此範本。",
+    "useForAllKindsPending": "儲存後，此範本將套用到所有類型。",
+    "prebuiltChannelBadgeHint": "內建。用於警示訊息。其目的地上的其他類型使用 prebuilt_default，除非設定了覆寫。",
     "previewForbidden": "您沒有預覽範本的權限",
     "previewFailed": "預覽失敗：{message}",
     "severityFailed": "失敗",
@@ -24844,6 +24860,7 @@
       "assistantComposerNewline": "換行",
       "assistantComposerRecall": "叫回上一個提示",
       "assistantComposerSend": "傳送訊息",
+      "assistantComposerSendWindow": "在浮動視窗中傳送",
       "assistantGoToAnswer": "前往最新回答",
       "assistantHistory": "開啟對話",
       "assistantOpen": "開啟 {product}",
@@ -36347,10 +36364,26 @@
         "offline": "離線 · 草稿已保留",
         "busyFor": "忙碌 · 請在 {s} 秒後再傳送",
         "pasteInline": "貼到訊息中",
-        "enterQueues": "回答執行中 · 按 Enter 會排入佇列"
+        "enterQueues": "回答進行中 · Enter 排入佇列 · {mod} Enter 立即傳送",
+        "steerOff": "請在上方做出決定以繼續 · 等待決定時 {mod} Enter 無法使用",
+        "enterQueuesAttached": "正在回答 · 有附件時，{mod} Enter 也會加入佇列"
       },
       "queuedSentence": "此回答完成後，您的下一則訊息就會送出。",
-      "queuedAlreadySentence": "已有一則訊息在佇列中。"
+      "queuedAlreadySentence": "已有一則訊息在佇列中。",
+      "queue": {
+        "waiting": "已排入佇列 · 此回答結束後傳送",
+        "held": "已保留 · 你停止了回答",
+        "send": "傳送 {count} 則",
+        "editItem": "編輯佇列中的訊息 {n}",
+        "removeItem": "移除佇列中的訊息 {n}",
+        "removed": "已從佇列移除",
+        "full": "佇列最多容納 5 則訊息。請移除一則或等待此回答。",
+        "tooLong": "此處的訊息最多 2,000 個字元。"
+      },
+      "steer": {
+        "queuedInstead": "已改為排入佇列。此回答結束後傳送。",
+        "limit": "此回答的訊息過多。請稍後再試。"
+      }
     },
     "consent": {
       "aMember": "一位成員",
@@ -36571,7 +36604,6 @@
       "addedAnnounce": "已加入對話，{count} 個項目 | 已加入對話，{count} 個項目",
       "addedBehindCard": "已加入對話。請回答待處理的問題以送出。",
       "addedToDraft": "已加入您的訊息。準備好後請按傳送。",
-      "addedToast": "已加入對話",
       "ask": "詢問 {product}",
       "assistant": "@:{'brand.askAutobot'}",
       "buildFailed": "無法準備此請求",
@@ -36785,7 +36817,8 @@
       },
       "run_limit_member": {
         "action": "顯示執行中的對話",
-        "title": "{n} 個對話正在執行或等待您處理。您的訊息未送出。"
+        "title": "{n} 個對話正在執行或等待您處理。您的訊息未送出。",
+        "titleWaiting": "等待您處理的審批：{n} 個。請核准或拒絕其中一個以繼續。"
       },
       "run_limit_org": {
         "action": "重試",
@@ -37286,7 +37319,6 @@
       "cantOpen": "無法在此開啟",
       "fromAnswer": "回答中的連結",
       "groupName": "{title}，{details}",
-      "id": "ID {id}",
       "more": "更多連結操作",
       "newTab": "在新分頁開啟",
       "open": {
@@ -37300,15 +37332,20 @@
         "incidents": "開啟事件",
         "pipeline": "開啟管線「{name}」",
         "pipelines": "開啟管線",
-        "trace": "開啟追蹤 {id}",
         "services": "開啟服務",
         "service": "開啟服務「{name}」",
         "ingestion": "開啟資料來源",
         "home": "返回首頁"
       },
       "openAction": "開啟",
-      "opened": "已開啟 · {time}",
       "openIn": "在 {explorer} 中開啟",
+      "openUnnamed": {
+        "alert": "開啟警示",
+        "dashboard": "開啟儀表板",
+        "incident": "開啟事件",
+        "service": "開啟服務",
+        "trace": "開啟追蹤"
+      },
       "redacted": "連結的檢視（詳細資料已隱藏）",
       "unsupported": "此版本不支援此目標"
     },
@@ -37849,7 +37886,11 @@
       "popOut": "浮動視窗"
     },
     "tray": {
-      "close": "關閉 {title}"
+      "close": "關閉 {title}",
+      "label": "已最小化的對話",
+      "toggle": "{count} 個已最小化的對話 | {count} 個已最小化的對話",
+      "updated": "{time}前",
+      "heading": "已最小化的對話（{count}）"
     },
     "window": {
       "dropSidebar": "固定為側邊欄",
@@ -37986,7 +38027,9 @@
         "openAs": "開啟為"
       },
       "autoresolveRun": "此對話是 AutoResolve 的一次執行。請在執行頁面追蹤或回覆。",
-      "openAutoresolveRun": "開啟執行"
+      "openAutoresolveRun": "開啟執行",
+      "copyForAgent": "複製給程式設計代理",
+      "copyForAgentBusy": "請等待回答完成"
     },
     "toolsets": {
       "add": "新增工具集",
@@ -38073,7 +38116,7 @@
     "transcript": {
       "answerName": "{agent}，對 {prompt} 的回答",
       "earlierCount": "{count} 則先前訊息 | {count} 則先前訊息",
-      "followUps": "後續追問",
+      "followUps": "建議的後續問題",
       "name": "與 {product} 的對話",
       "showEarlier": "顯示較早的訊息",
       "turnLabel": "第 {n} 輪：{prompt}"
@@ -38179,7 +38222,8 @@
         "ask": "提問",
         "inputName": "向 {product} 提問",
         "recentThreads": "最近的對話",
-        "askEmpty": "輸入問題或附加圖片以提問"
+        "askEmpty": "輸入問題或附加圖片以提問",
+        "askInWindow": "在浮動視窗中提問"
       },
       "prefill": {
         "append": "附加",
@@ -38260,7 +38304,9 @@
         }
       },
       "viewAll": "查看全部",
-      "whatCanYouDo": "你能做什麼？"
+      "whatCanYouDo": "你能做什麼？",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "我是 {product}。我可以為你撰寫 {sql}、{vrl} 和 {promql}，並帶你逐步了解你的日誌、追蹤、指標和事件。"
     },
     "rca": {
       "tag": "事件分析",
@@ -38367,6 +38413,48 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "序列"
+    },
+    "steer": {
+      "sent": "已傳送 · 代理程式會在下一步讀取",
+      "read": "代理程式已讀",
+      "unread": "未讀 · 已移到佇列",
+      "pending": "尚未讀取 · 代理會在你的下一則訊息中看到"
+    },
+    "codingAgent": {
+      "title": "複製給程式設計代理",
+      "mode": "複製內容",
+      "summary": "摘要提示詞",
+      "full": "完整對話",
+      "generating": "正在產生摘要…",
+      "partial": "已摘要 {total} 輪中最近的 {used} 輪",
+      "partialCut": "已摘要最新一輪的部分內容；該輪內容過長，無法完整納入",
+      "disclaimer": "實驗性功能。貼上前請檢查文字。機密會顯示為 [redacted]。",
+      "copy": "複製到剪貼簿",
+      "copied": "已複製",
+      "copyManually": "無法複製。請選取文字並按 {keys}。",
+      "unsaved": "只能摘要已儲存的對話。請改選「完整對話」。",
+      "summaryIdle": "AI 會根據此對話撰寫簡短提示詞。只有在您要求時才會執行。",
+      "generate": "產生摘要",
+      "regenerate": "重新產生"
+    },
+    "walkthrough": {
+      "show": "顯示代理步驟",
+      "hide": "隱藏代理步驟",
+      "title": "代理步驟",
+      "close": "關閉代理步驟",
+      "results": "結果",
+      "items": "{count} 項 | {count} 項",
+      "showAll": "顯示全部 {count} 項",
+      "openStreams": "在資料流中開啟",
+      "openAlert": "開啟警示",
+      "openDashboard": "開啟儀表板",
+      "openIncident": "開啟事件",
+      "alert": "警示",
+      "dashboard": "儀表板",
+      "incident": "事件",
+      "details": "詳細資料",
+      "repeated": "×{count}",
+      "repeatedName": "連續 {count} 次"
     }
   },
   "llmObservability": {

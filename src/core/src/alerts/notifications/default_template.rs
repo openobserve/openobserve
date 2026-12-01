@@ -131,7 +131,13 @@ pub fn default_field_applies(field: &ContentField, kind: NotificationKind) -> bo
 pub fn compiled_default_content() -> ContentSpec {
     ContentSpec {
         title: "{status_dot} {alert_name} {alert_status}".into(),
-        title_overrides: Default::default(),
+        // Slack draws the severity as the attachment color bar, so its title drops the dot.
+        title_overrides: [(
+            "slack".to_string(),
+            "{alert_name} {alert_status}".to_string(),
+        )]
+        .into_iter()
+        .collect(),
         body: "{alert_description}".into(),
         fields: FIELDS
             .iter()

@@ -15801,7 +15801,6 @@
     "linkUrlPlaceholder": "https://…",
     "rowsFormatPlaceholder": "على سبيل المثال {'{'}level{'}'} {'{'}message{'}'}",
     "insertVariable": "إدراج متغير",
-    "moreVariables": "+{count} أكثر",
     "viewAlertLinkLabel": "عرض في OpenObserve",
     "variableAlertUrlLabelDescription": "تسمية الرابط الرئيسي، مثل \"View logs\"",
     "variableAlertDetailUrlDescription": "رابط إلى صفحة التنبيه الذي أرسل هذه الرسالة. يكون فارغًا عندما يفتح الرابط الرئيسي تلك الصفحة بالفعل.",
@@ -15859,7 +15858,6 @@
     "previewSeveritySingle": "المستوى الواحد (بدون مستوى)",
     "previewEmptyTitle": "ستظهر معاينة هنا",
     "unknownVariables": "المتغيرات غير المعروفة",
-    "emptyVariables": "فارغة لـ {kind}: {names}",
     "channelSlack": "Slack",
     "channelTeamsAdaptiveCard": "الفرق (البطاقة التكيفية)",
     "channelTeamsMessageCard": "Teams (بطاقة الرسائل)",
@@ -15879,16 +15877,34 @@
     "testSendSuccess": "تم إرسال رسالة الاختبار",
     "testSendRateLimited": "الكثير من الاختبارات — يرجى الانتظار لحظة والمحاولة مرة أخرى",
     "testSendNoDestination": "اختر وجهة أولا",
-    "appliesTo": "ينطبق على",
     "appliesToAll": "جميع الأنواع",
-    "appliesToAny": "أي نوع",
-    "allKindsNotice": "القوالب التي تنطبق على جميع الأنواع: {count}. تستخدمها وجهاتها أيضًا لرسائل الشذوذ والمراقبة الاصطناعية والمناوبة وفترة الصيانة والحوادث. راجعها.",
-    "allKindsNoticeReview": "راجع",
-    "appliesToInferred": "مستنتج من المتغيرات في النص",
-    "appliesToManual": "اختيارك",
-    "appliesToReset": "أعد التعيين إلى المستنتج",
-    "appliesToAllHint": "لم يتم تحديد أي نوع، لذا ينطبق هذا القالب على جميع الأنواع.",
     "previewKind": "النوع",
+    "previewAs": "معاينة كـ",
+    "previewKindNotUsed": "{kind} · غير مستخدم",
+    "previewKindNotUsedNote": "رسائل {kind} على هذه الوجهات لا تستخدم هذا القالب. تستخدم prebuilt_default ما لم يتم تعيين تجاوز.",
+    "searchVariables": "البحث في المتغيرات",
+    "commonVariables": "شائعة:",
+    "variableSearchHint": "اكتب {'{'} في العنوان أو النص للبحث في كل المتغيرات.",
+    "emptyForKind": "فارغ لـ {kind}",
+    "noVariablesMatch": "لا يوجد متغير مطابق",
+    "variableGroupCount": "{group} ({count})",
+    "variableTabAll": "الكل",
+    "pickerTabHint": "عينات {kind}. لا تغيّر علامة التبويب \"{previewAs}\".",
+    "previewAsHintAll": "يُستخدم هذا القالب لكل الأنواع. \"معاينة كـ\" يغيّر بيانات المثال فقط.",
+    "previewAsHintLimited": "\"معاينة كـ\" يغيّر بيانات المثال فقط. تذكر الملاحظة على اليسار الأنواع التي تستخدم هذا القالب.",
+    "emptyVariablesSummary": "{count} متغير في العنوان أو النص فارغ لـ {kind}: {names}. | {count} متغيرات في العنوان أو النص فارغة لـ {kind}: {names}.",
+    "emptyVariablesMore": "{names} و{count} أخرى",
+    "showAll": "عرض الكل",
+    "showLess": "عرض أقل",
+    "limitedNote": "مقيّد بـ {kinds}. في وجهاته، تستخدم رسائل {skipped} القالب prebuilt_default ما لم يُضبط تجاوز. ما زالت رسائل التنبيه تستخدم هذا القالب.",
+    "limitedNoteAlertOnly": "مقيّد بـ {kinds}. ما زالت رسائل التنبيه في وجهاته تستخدم هذا القالب.",
+    "limitedChip": "مقيّد: {kinds}",
+    "useForAllKinds": "استخدام لكل الأنواع",
+    "useForAllKindsTitle": "هل تريد استخدام هذا القالب لكل الأنواع؟",
+    "useForAllKindsMessage": "بعد الحفظ، تستخدم وجهاته هذا القالب لكل الأنواع ما لم يُضبط تجاوز.",
+    "useForAllKindsWebhook": "قد ترسل وجهة webhook بلا تنسيق حمولة بيانات JSON القديمة لرسائل الشذوذ وsynthetics والمناوبة والتوقف التي تستخدم الآن القالب المدمج. بعد هذا التغيير، ترسل هذا القالب لتلك الرسائل ما لم يُضبط تجاوز.",
+    "useForAllKindsPending": "سينطبق هذا القالب على كل الأنواع بعد الحفظ.",
+    "prebuiltChannelBadgeHint": "مدمج. يُستخدم لرسائل التنبيه. تستخدم الأنواع الأخرى في وجهاته القالب prebuilt_default ما لم يُضبط تجاوز.",
     "previewForbidden": "ليس لديك إذن لمعاينة القوالب",
     "previewFailed": "فشلت المعاينة: {message}",
     "severityFailed": "فشل",
@@ -24849,6 +24865,7 @@
       "assistantComposerNewline": "سطر جديد",
       "assistantComposerRecall": "استدعاء التوجيه السابق",
       "assistantComposerSend": "إرسال الرسالة",
+      "assistantComposerSendWindow": "الإرسال في نافذة عائمة",
       "assistantGoToAnswer": "الانتقال إلى أحدث إجابة",
       "assistantHistory": "فتح الدردشات",
       "assistantOpen": "فتح {product}",
@@ -36352,10 +36369,26 @@
         "offline": "غير متصل · تم الاحتفاظ بالمسودة",
         "busyFor": "مشغول · أرسل مجددًا بعد {s} ث",
         "pasteInline": "لصق في الرسالة",
-        "enterQueues": "الإجابة قيد التشغيل · Enter يضع هذا في الانتظار"
+        "enterQueues": "الإجابة قيد التشغيل · Enter يضع في الانتظار · {mod} Enter يرسل الآن",
+        "steerOff": "قرّر في الأعلى للمتابعة · {mod} Enter معطّل أثناء انتظار قرار",
+        "enterQueuesAttached": "الإجابة قيد التشغيل · مع وجود مرفق، يضيف {mod} Enter إلى قائمة الانتظار أيضًا"
       },
       "queuedSentence": "تُرسل رسالتك التالية عند انتهاء هذه الإجابة.",
-      "queuedAlreadySentence": "هناك رسالة واحدة في قائمة الانتظار بالفعل."
+      "queuedAlreadySentence": "هناك رسالة واحدة في قائمة الانتظار بالفعل.",
+      "queue": {
+        "waiting": "في قائمة الانتظار · يُرسل عند انتهاء هذه الإجابة",
+        "held": "محتجز · أوقفت الإجابة",
+        "send": "إرسال {count}",
+        "editItem": "تعديل الرسالة {n} في قائمة الانتظار",
+        "removeItem": "إزالة الرسالة {n} من قائمة الانتظار",
+        "removed": "أُزيلت من قائمة الانتظار",
+        "full": "تتسع قائمة الانتظار لـ 5 رسائل. أزل واحدة أو انتظر هذه الإجابة.",
+        "tooLong": "الرسالة هنا 2000 حرف كحد أقصى."
+      },
+      "steer": {
+        "queuedInstead": "أُضيفت إلى قائمة الانتظار بدلًا من ذلك. تُرسل عند انتهاء هذه الإجابة.",
+        "limit": "رسائل كثيرة جدًا لهذه الإجابة. حاول مرة أخرى بعد قليل."
+      }
     },
     "consent": {
       "aMember": "أحد الأعضاء",
@@ -36576,7 +36609,6 @@
       "addedAnnounce": "تمت الإضافة إلى الدردشة، {count} عنصر | تمت الإضافة إلى الدردشة، {count} عناصر",
       "addedBehindCard": "تمت الإضافة إلى الدردشة. أجب عن السؤال المعلّق للإرسال.",
       "addedToDraft": "تمت الإضافة إلى رسالتك. اضغط على إرسال عندما تكون جاهزًا.",
-      "addedToast": "تمت الإضافة إلى الدردشة",
       "ask": "اسأل {product}",
       "assistant": "@:{'brand.askAutobot'}",
       "buildFailed": "تعذّر إعداد هذا الطلب",
@@ -36790,7 +36822,8 @@
       },
       "run_limit_member": {
         "action": "عرض المحادثات الجارية",
-        "title": "{n} محادثة قيد التشغيل أو في انتظارك. لم تُرسل رسالتك."
+        "title": "{n} محادثة قيد التشغيل أو في انتظارك. لم تُرسل رسالتك.",
+        "titleWaiting": "موافقات بانتظارك: {n}. وافق على إحداها أو ارفضها للمتابعة."
       },
       "run_limit_org": {
         "action": "إعادة المحاولة",
@@ -37291,7 +37324,6 @@
       "cantOpen": "لا يمكن فتح هذا هنا",
       "fromAnswer": "رابط في الإجابة",
       "groupName": "{title}، {details}",
-      "id": "المعرّف {id}",
       "more": "مزيد من إجراءات الرابط",
       "newTab": "فتح في علامة تبويب جديدة",
       "open": {
@@ -37305,15 +37337,20 @@
         "incidents": "فتح الحوادث",
         "pipeline": "فتح مسار المعالجة «{name}»",
         "pipelines": "فتح مسارات المعالجة",
-        "trace": "فتح التتبع {id}",
         "services": "فتح الخدمات",
         "service": "فتح الخدمة «{name}»",
         "ingestion": "فتح مصادر البيانات",
         "home": "العودة إلى الرئيسية"
       },
       "openAction": "فتح",
-      "opened": "فُتح · {time}",
       "openIn": "فتح في {explorer}",
+      "openUnnamed": {
+        "alert": "فتح التنبيه",
+        "dashboard": "فتح لوحة المعلومات",
+        "incident": "فتح الحادث",
+        "service": "فتح الخدمة",
+        "trace": "فتح التتبع"
+      },
       "redacted": "عرض مرتبط (التفاصيل مخفية)",
       "unsupported": "هذه الوجهة غير مدعومة في هذا الإصدار"
     },
@@ -37854,7 +37891,11 @@
       "popOut": "نافذة عائمة"
     },
     "tray": {
-      "close": "إغلاق {title}"
+      "close": "إغلاق {title}",
+      "label": "الدردشات المصغّرة",
+      "toggle": "{count} دردشة مصغّرة | {count} دردشة مصغّرة",
+      "updated": "منذ {time}",
+      "heading": "الدردشات المصغّرة ({count})"
     },
     "window": {
       "dropSidebar": "تثبيت كشريط جانبي",
@@ -37991,7 +38032,9 @@
         "openAs": "فتح كـ"
       },
       "autoresolveRun": "هذه المحادثة عبارة عن تشغيل AutoResolve. تابعها أو رُدّ عليها في صفحة التشغيل.",
-      "openAutoresolveRun": "فتح التشغيل"
+      "openAutoresolveRun": "فتح التشغيل",
+      "copyForAgent": "نسخ لوكيل البرمجة",
+      "copyForAgentBusy": "انتظر حتى تكتمل الإجابة"
     },
     "toolsets": {
       "add": "مجموعة أدوات جديدة",
@@ -38078,7 +38121,7 @@
     "transcript": {
       "answerName": "{agent}، الإجابة على {prompt}",
       "earlierCount": "{count} رسالة سابقة | {count} رسائل سابقة",
-      "followUps": "المتابعات",
+      "followUps": "متابعات مقترحة",
       "name": "محادثة مع {product}",
       "showEarlier": "إظهار الرسائل السابقة",
       "turnLabel": "الدور {n}: {prompt}"
@@ -38184,7 +38227,8 @@
         "ask": "اسأل",
         "inputName": "اسأل {product}",
         "recentThreads": "المحادثات الأخيرة",
-        "askEmpty": "اكتب سؤالًا أو أرفق صورة للسؤال"
+        "askEmpty": "اكتب سؤالًا أو أرفق صورة للسؤال",
+        "askInWindow": "اسأل في نافذة عائمة"
       },
       "prefill": {
         "append": "إلحاق",
@@ -38265,7 +38309,9 @@
         }
       },
       "viewAll": "عرض الكل",
-      "whatCanYouDo": "ماذا يمكنك أن تفعل؟"
+      "whatCanYouDo": "ماذا يمكنك أن تفعل؟",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "أنا {product}. يمكنني كتابة {sql} و{vrl} و{promql} الخاصة بك، ومرافقتك خلال سجلاتك وتتبعاتك ومقاييسك وحوادثك."
     },
     "rca": {
       "tag": "تحليل الحادث",
@@ -38372,6 +38418,48 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "السلاسل"
+    },
+    "steer": {
+      "sent": "أُرسلت · يقرؤها الوكيل في خطوته التالية",
+      "read": "قرأها الوكيل",
+      "unread": "لم تُقرأ · نُقلت إلى قائمة الانتظار",
+      "pending": "لم تُقرأ بعد · يراها الوكيل مع رسالتك التالية"
+    },
+    "codingAgent": {
+      "title": "نسخ لوكيل البرمجة",
+      "mode": "ما الذي يُنسخ",
+      "summary": "موجّه الملخص",
+      "full": "المحادثة كاملة",
+      "generating": "جارٍ إنشاء الملخص…",
+      "partial": "تم تلخيص آخر {used} من {total} أدوار",
+      "partialCut": "تم تلخيص جزء من أحدث دورة؛ فهي أطول من أن تُضمَّن كاملة",
+      "disclaimer": "ميزة تجريبية. راجع النص قبل لصقه. تظهر الأسرار على شكل [redacted].",
+      "copy": "نسخ إلى الحافظة",
+      "copied": "تم النسخ",
+      "copyManually": "تعذّر النسخ. حدّد النص واضغط {keys}.",
+      "unsaved": "يمكن تلخيص المحادثات المحفوظة فقط. اختر المحادثة كاملة بدلاً من ذلك.",
+      "summaryIdle": "يكتب الذكاء الاصطناعي طلبًا قصيرًا من هذه الدردشة. لا يعمل إلا عندما تطلب ذلك.",
+      "generate": "إنشاء الملخص",
+      "regenerate": "إعادة الإنشاء"
+    },
+    "walkthrough": {
+      "show": "عرض خطوات الوكيل",
+      "hide": "إخفاء خطوات الوكيل",
+      "title": "خطوات الوكيل",
+      "close": "إغلاق خطوات الوكيل",
+      "results": "النتائج",
+      "items": "{count} عنصر | {count} عناصر",
+      "showAll": "عرض الكل ({count})",
+      "openStreams": "فتح في التدفقات",
+      "openAlert": "فتح التنبيه",
+      "openDashboard": "فتح لوحة المعلومات",
+      "openIncident": "فتح الحادث",
+      "alert": "تنبيه",
+      "dashboard": "لوحة معلومات",
+      "incident": "حادث",
+      "details": "التفاصيل",
+      "repeated": "×{count}",
+      "repeatedName": "{count} مرة على التوالي"
     }
   },
   "llmObservability": {

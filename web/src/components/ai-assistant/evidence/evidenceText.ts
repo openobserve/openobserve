@@ -41,6 +41,8 @@ const HOUR_MS = 3_600_000;
 // Up to two days an age reads in hours, then in days.
 const HOURS_SHOWN = 48;
 
+const MAX_DETAIL_NAMES = 3;
+
 const SQL_SHAPE =
   /^SELECT\s+([\s\S]+?)\s+FROM\s+\S+(?:\s+WHERE\s+([\s\S]+?))?(\s+(?:GROUP|ORDER|LIMIT|HAVING)\b[\s\S]*)?;?$/i;
 
@@ -178,6 +180,19 @@ export function citationName(n: number, step: StepFacts, t: TranslateFn): I18nTe
 /** The verb and window of a step, a footnote's label. */
 export function stepCitation(step: StepFacts, t: TranslateFn): I18nText {
   return joined([stepVerb(step, t), step.range ? rangeText(step.range) : null]);
+}
+
+/** What sets a finished step apart from a neighbour with the same verb: its counts and the first names it listed. */
+export function stepDetail(step: StepFacts, t: TranslateFn): I18nText | null {
+  // Each kind's facts end with the time it took, which is no part of what the step found.
+  const kept = QUERY_KINDS.has(step.kind) ? 2 : step.kind === "cli" ? 3 : 1;
+  const facts = stepFactsText(step, t).slice(0, kept);
+  const names = (step.result?.items ?? [])
+    .map((item) => item.name ?? item.title)
+    .filter((name): name is string => !!name)
+    .slice(0, MAX_DETAIL_NAMES);
+  if (names.length) facts.push(raw(names.join(", ")));
+  return facts.some(Boolean) ? joined(facts) : null;
 }
 
 function stepFactsText(step: StepFacts, t: TranslateFn): (I18nText | null)[] {

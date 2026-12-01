@@ -13,6 +13,7 @@
     "can_write": true,
     "can_share": true,
     "can_read_shares": true,
+    "can_read_history": true,
     "persistence": true,
     "public_links": false,
     "retention_days": 90,
@@ -51,7 +52,8 @@
     "answer_locale": true,
     "context_used": true,
     "attachments": true,
-    "data_sharing_level": "raw"
+    "data_sharing_level": "raw",
+    "live_sync": false
   },
   "custom": {
     "health": {
@@ -67,6 +69,7 @@
     "can_write": true,
     "can_share": false,
     "can_read_shares": true,
+    "can_read_history": false,
     "persistence": true,
     "public_links": false,
     "retention_days": 90,
@@ -99,7 +102,8 @@
     "answer_locale": true,
     "context_used": true,
     "attachments": true,
-    "data_sharing_level": "raw"
+    "data_sharing_level": "raw",
+    "live_sync": false
   },
   "editor": {
     "health": {
@@ -115,6 +119,7 @@
     "can_write": true,
     "can_share": false,
     "can_read_shares": false,
+    "can_read_history": true,
     "persistence": true,
     "public_links": false,
     "retention_days": 90,
@@ -153,7 +158,8 @@
     "answer_locale": true,
     "context_used": true,
     "attachments": true,
-    "data_sharing_level": "raw"
+    "data_sharing_level": "raw",
+    "live_sync": false
   },
   "user": {
     "health": {
@@ -169,6 +175,7 @@
     "can_write": false,
     "can_share": false,
     "can_read_shares": false,
+    "can_read_history": false,
     "persistence": true,
     "public_links": false,
     "retention_days": 90,
@@ -203,7 +210,8 @@
     "answer_locale": true,
     "context_used": true,
     "attachments": true,
-    "data_sharing_level": "raw"
+    "data_sharing_level": "raw",
+    "live_sync": false
   },
   "viewer": {
     "health": {
@@ -219,6 +227,7 @@
     "can_write": false,
     "can_share": false,
     "can_read_shares": false,
+    "can_read_history": true,
     "persistence": true,
     "public_links": false,
     "retention_days": 90,
@@ -259,6 +268,7 @@
     "answer_locale": true,
     "context_used": true,
     "attachments": true,
-    "data_sharing_level": "raw"
+    "data_sharing_level": "raw",
+    "live_sync": false
   }
 }

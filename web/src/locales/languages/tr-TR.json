@@ -15801,7 +15801,6 @@
     "linkUrlPlaceholder": "https://…",
     "rowsFormatPlaceholder": "örn. {'{'}level{'}'} {'{'}message{'}'}",
     "insertVariable": "Değişken ekle",
-    "moreVariables": "+{count} daha",
     "viewAlertLinkLabel": "OpenObserve'de görüntüle",
     "variableAlertUrlLabelDescription": "Ana bağlantının etiketi, örneğin \"View logs\"",
     "variableAlertDetailUrlDescription": "Bu mesajı gönderen uyarının sayfasına bağlantı. Ana bağlantı o sayfayı zaten açıyorsa boştur.",
@@ -15859,7 +15858,6 @@
     "previewSeveritySingle": "Tek seviye (seviye yok)",
     "previewEmptyTitle": "Önizleme burada görünecek",
     "unknownVariables": "Bilinmeyen değişkenler",
-    "emptyVariables": "{kind} için boş: {names}",
     "channelSlack": "Slack",
     "channelTeamsAdaptiveCard": "Teams (Uyarlanabilir Kart)",
     "channelTeamsMessageCard": "Teams (Mesaj Kartı)",
@@ -15879,16 +15877,34 @@
     "testSendSuccess": "Test mesajı gönderildi",
     "testSendRateLimited": "Çok fazla test gönderimi — lütfen bir an bekleyin ve tekrar deneyin",
     "testSendNoDestination": "Önce bir hedef seçin",
-    "appliesTo": "Şunlara uygulanır",
     "appliesToAll": "Tüm türler",
-    "appliesToAny": "Herhangi bir tür",
-    "allKindsNotice": "Her türe uygulanan şablonlar: {count}. Hedefleri bunları anomali, sentetikler, nöbet, bakım penceresi ve vaka iletileri için de kullanır. Bunları gözden geçirin.",
-    "allKindsNoticeReview": "Gözden geçir",
-    "appliesToInferred": "Gövdedeki değişkenlerden çıkarıldı",
-    "appliesToManual": "Sizin seçiminiz",
-    "appliesToReset": "Çıkarılan değere sıfırla",
-    "appliesToAllHint": "Hiçbir tür işaretlenmedi, bu nedenle bu şablon tüm türlere uygulanır.",
     "previewKind": "Tür",
+    "previewAs": "Şu olarak önizle",
+    "previewKindNotUsed": "{kind} · kullanılmıyor",
+    "previewKindNotUsedNote": "Bu hedeflerdeki {kind} mesajları bu şablonu kullanmaz. Bir geçersiz kılma ayarlanmadıkça prebuilt_default kullanırlar.",
+    "searchVariables": "Değişken ara",
+    "commonVariables": "Ortak:",
+    "variableSearchHint": "Tüm değişkenleri aramak için başlıkta veya gövdede {'{'} yazın.",
+    "emptyForKind": "{kind} için boş",
+    "noVariablesMatch": "Eşleşen değişken yok",
+    "variableGroupCount": "{group} ({count})",
+    "variableTabAll": "Tümü",
+    "pickerTabHint": "{kind} için örnekler. Sekme \"{previewAs}\" ayarını değiştirmez.",
+    "previewAsHintAll": "Bu şablon her tür için kullanılır. \"Şu olarak önizle\" yalnızca örnek verileri değiştirir.",
+    "previewAsHintLimited": "\"Şu olarak önizle\" yalnızca örnek verileri değiştirir. Bu şablonu kullanan türler soldaki notta yazar.",
+    "emptyVariablesSummary": "Başlık veya gövdedeki {count} değişken {kind} için boş: {names}. | Başlık veya gövdedeki {count} değişken {kind} için boş: {names}.",
+    "emptyVariablesMore": "{names} ve {count} tane daha",
+    "showAll": "Tümünü göster",
+    "showLess": "Daha az göster",
+    "limitedNote": "{kinds} ile sınırlı. Hedeflerinde {skipped} mesajları, bir geçersiz kılma ayarlı değilse prebuilt_default kullanır. Uyarı mesajları bu şablonu kullanmaya devam eder.",
+    "limitedNoteAlertOnly": "{kinds} ile sınırlı. Hedeflerindeki uyarı mesajları bu şablonu kullanmaya devam eder.",
+    "limitedChip": "Sınırlı: {kinds}",
+    "useForAllKinds": "Tüm türler için kullan",
+    "useForAllKindsTitle": "Bu şablon tüm türler için kullanılsın mı?",
+    "useForAllKindsMessage": "Kaydettikten sonra hedefleri, bir geçersiz kılma ayarlı değilse bu şablonu her tür için kullanır.",
+    "useForAllKindsWebhook": "Payload biçimi olmayan bir webhook hedefi, artık yerleşik şablonu kullanan anomali, synthetics, nöbet veya bakım mesajları için eski JSON gönderebilir. Bu değişiklikten sonra, bir geçersiz kılma ayarlı değilse bu mesajlar için bu şablonu gönderir.",
+    "useForAllKindsPending": "Bu şablon kaydettikten sonra her tür için geçerli olacak.",
+    "prebuiltChannelBadgeHint": "Yerleşik. Uyarı mesajları için kullanılır. Hedeflerindeki diğer türler, bir geçersiz kılma ayarlı değilse prebuilt_default kullanır.",
     "previewForbidden": "Şablonları önizleme izniniz yok",
     "previewFailed": "Önizleme başarısız: {message}",
     "severityFailed": "Başarısız",
@@ -24849,6 +24865,7 @@
       "assistantComposerNewline": "Yeni satır",
       "assistantComposerRecall": "Önceki istemi geri çağır",
       "assistantComposerSend": "Mesaj gönder",
+      "assistantComposerSendWindow": "Yüzen pencerede gönder",
       "assistantGoToAnswer": "En son yanıta git",
       "assistantHistory": "Sohbetleri aç",
       "assistantOpen": "{product} aç",
@@ -36352,10 +36369,26 @@
         "offline": "Çevrimdışı · taslak korundu",
         "busyFor": "Meşgul · {s} sn sonra tekrar gönderin",
         "pasteInline": "İletiye yapıştır",
-        "enterQueues": "Yanıt sürüyor · Enter bunu kuyruğa alır"
+        "enterQueues": "Yanıt sürüyor · Enter kuyruğa alır · {mod} Enter hemen gönderir",
+        "steerOff": "Devam etmek için yukarıda karar verin · Bir karar beklerken {mod} Enter kapalıdır",
+        "enterQueuesAttached": "Yanıt sürüyor · Ek varken {mod} Enter da sıraya ekler"
       },
       "queuedSentence": "Sonraki mesajınız bu yanıt bitince gönderilir.",
-      "queuedAlreadySentence": "Bir mesaj zaten kuyrukta."
+      "queuedAlreadySentence": "Bir mesaj zaten kuyrukta.",
+      "queue": {
+        "waiting": "Sırada · bu yanıt bitince gönderilir",
+        "held": "Bekletiliyor · yanıtı durdurdunuz",
+        "send": "{count} gönder",
+        "editItem": "Sıradaki {n}. mesajı düzenle",
+        "removeItem": "Sıradaki {n}. mesajı kaldır",
+        "removed": "Sıradan kaldırıldı",
+        "full": "Sıra en fazla 5 mesaj alır. Birini kaldırın veya bu yanıtı bekleyin.",
+        "tooLong": "Buradaki bir mesaj en fazla 2.000 karakterdir."
+      },
+      "steer": {
+        "queuedInstead": "Bunun yerine sıraya eklendi. Bu yanıt bitince gider.",
+        "limit": "Bu yanıt için çok fazla mesaj var. Biraz sonra tekrar deneyin."
+      }
     },
     "consent": {
       "aMember": "bir üye",
@@ -36576,7 +36609,6 @@
       "addedAnnounce": "Sohbete eklendi, {count} öğe | Sohbete eklendi, {count} öğe",
       "addedBehindCard": "Sohbete eklendi. Göndermek için bekleyen soruyu yanıtlayın.",
       "addedToDraft": "Mesajınıza eklendi. Hazır olduğunuzda Gönder'e basın.",
-      "addedToast": "Sohbete eklendi",
       "ask": "{product} ürününe sor",
       "assistant": "@:{'brand.askAutobot'}",
       "buildFailed": "Bu istek hazırlanamadı",
@@ -36790,7 +36822,8 @@
       },
       "run_limit_member": {
         "action": "Çalışan sohbetleri göster",
-        "title": "{n} sohbet çalışıyor veya sizi bekliyor. Mesajınız gönderilmedi."
+        "title": "{n} sohbet çalışıyor veya sizi bekliyor. Mesajınız gönderilmedi.",
+        "titleWaiting": "Onayınızı bekleyenler: {n}. Devam etmek için birini onaylayın veya reddedin."
       },
       "run_limit_org": {
         "action": "Yeniden dene",
@@ -37291,7 +37324,6 @@
       "cantOpen": "Bu burada açılamıyor",
       "fromAnswer": "Yanıttaki bağlantı",
       "groupName": "{title}, {details}",
-      "id": "ID {id}",
       "more": "Diğer bağlantı işlemleri",
       "newTab": "Yeni sekmede aç",
       "open": {
@@ -37305,15 +37337,20 @@
         "incidents": "Vakaları aç",
         "pipeline": "“{name}” işlem hattını aç",
         "pipelines": "İşlem hatlarını aç",
-        "trace": "{id} izini aç",
         "services": "Hizmetleri aç",
         "service": "“{name}” hizmetini aç",
         "ingestion": "Veri kaynaklarını aç",
         "home": "Ana Sayfa'ya dön"
       },
       "openAction": "Aç",
-      "opened": "Açıldı · {time}",
       "openIn": "{explorer} içinde aç",
+      "openUnnamed": {
+        "alert": "Uyarıyı aç",
+        "dashboard": "Gösterge panosunu aç",
+        "incident": "Vakayı aç",
+        "service": "Hizmeti aç",
+        "trace": "İzi aç"
+      },
       "redacted": "Bağlantılı bir görünüm (ayrıntılar gizli)",
       "unsupported": "Bu hedef bu sürümde desteklenmiyor"
     },
@@ -37854,7 +37891,11 @@
       "popOut": "Yüzen pencere"
     },
     "tray": {
-      "close": "{title} penceresini kapat"
+      "close": "{title} penceresini kapat",
+      "label": "Küçültülmüş sohbetler",
+      "toggle": "{count} küçültülmüş sohbet | {count} küçültülmüş sohbet",
+      "updated": "{time} önce",
+      "heading": "Küçültülmüş sohbetler ({count})"
     },
     "window": {
       "dropSidebar": "Kenar çubuğu olarak sabitle",
@@ -37991,7 +38032,9 @@
         "openAs": "Şu şekilde aç"
       },
       "autoresolveRun": "Bu sohbet bir AutoResolve çalıştırmasıdır. Çalıştırma sayfasından takip edin veya yanıtlayın.",
-      "openAutoresolveRun": "Çalıştırmayı aç"
+      "openAutoresolveRun": "Çalıştırmayı aç",
+      "copyForAgent": "Kodlama ajanı için kopyala",
+      "copyForAgentBusy": "Yanıtın bitmesini bekleyin"
     },
     "toolsets": {
       "add": "Yeni araç seti",
@@ -38078,7 +38121,7 @@
     "transcript": {
       "answerName": "{agent}, {prompt} için yanıt",
       "earlierCount": "{count} önceki mesaj | {count} önceki mesaj",
-      "followUps": "Takip soruları",
+      "followUps": "Önerilen takip soruları",
       "name": "{product} ile sohbet",
       "showEarlier": "Önceki mesajları göster",
       "turnLabel": "Tur {n}: {prompt}"
@@ -38184,7 +38227,8 @@
         "ask": "Sor",
         "inputName": "{product} ürününe sor",
         "recentThreads": "Son sohbetler",
-        "askEmpty": "Soru yazın veya sormak için bir görsel ekleyin."
+        "askEmpty": "Soru yazın veya sormak için bir görsel ekleyin.",
+        "askInWindow": "Yüzen pencerede sor"
       },
       "prefill": {
         "append": "Sona ekle",
@@ -38265,7 +38309,9 @@
         }
       },
       "viewAll": "Tümünü görüntüle",
-      "whatCanYouDo": "Neler yapabilirsin?"
+      "whatCanYouDo": "Neler yapabilirsin?",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "Ben {product}. {sql}, {vrl} ve {promql} yazabilir, günlükleriniz, izleriniz, metrikleriniz ve vakalarınız arasında size yol gösterebilirim."
     },
     "rca": {
       "tag": "Vaka analizi",
@@ -38372,6 +38418,48 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Seriler"
+    },
+    "steer": {
+      "sent": "Gönderildi · ajan bir sonraki adımda okur",
+      "read": "Ajan tarafından okundu",
+      "unread": "Okunmadı · sıraya taşındı",
+      "pending": "Henüz okunmadı · ajan bunu bir sonraki mesajınızla görür"
+    },
+    "codingAgent": {
+      "title": "Kodlama ajanı için kopyala",
+      "mode": "Ne kopyalanacak",
+      "summary": "Özet istemi",
+      "full": "Tüm konuşma",
+      "generating": "Özet oluşturuluyor…",
+      "partial": "{total} turdan son {used} tanesi özetlendi",
+      "partialCut": "En yeni turun bir kısmı özetlendi; tamamını eklemek için çok uzun",
+      "disclaimer": "Deneysel. Yapıştırmadan önce metni kontrol edin. Gizli bilgiler [redacted] olarak görünür.",
+      "copy": "Panoya kopyala",
+      "copied": "Kopyalandı",
+      "copyManually": "Kopyalanamadı. Metni seçip {keys} tuşlarına basın.",
+      "unsaved": "Yalnızca kaydedilmiş sohbetler özetlenebilir. Bunun yerine Tüm konuşma'yı seçin.",
+      "summaryIdle": "Yapay zeka bu sohbetten kısa bir istem yazar. Yalnızca siz istediğinizde çalışır.",
+      "generate": "Özet oluştur",
+      "regenerate": "Yeniden oluştur"
+    },
+    "walkthrough": {
+      "show": "Ajan adımlarını göster",
+      "hide": "Ajan adımlarını gizle",
+      "title": "Ajan adımları",
+      "close": "Ajan adımlarını kapat",
+      "results": "Sonuçlar",
+      "items": "{count} öğe | {count} öğe",
+      "showAll": "Tümünü göster ({count})",
+      "openStreams": "Akışlarda aç",
+      "openAlert": "Uyarıyı aç",
+      "openDashboard": "Panoyu aç",
+      "openIncident": "Olayı aç",
+      "alert": "Uyarı",
+      "dashboard": "Pano",
+      "incident": "Olay",
+      "details": "Ayrıntılar",
+      "repeated": "×{count}",
+      "repeatedName": "{count} kez üst üste"
     }
   },
   "llmObservability": {

@@ -138,6 +138,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </template>
             <template #send>
               <AssistantIconButton
+                v-if="windowAskShown"
+                :size="BAR_CONTROL_SIZE"
+                :label="t('assistant.welcome.launcher.askInWindow')"
+                :icon="assistantGlyph.floatingWindow"
+                :disabled="!canSend"
+                shortcut-id="assistantComposerSendWindow"
+                data-test="assistant-launcher-ask-window"
+                @click="askInWindow()"
+              />
+              <AssistantIconButton
                 variant="primary"
                 :size="BAR_CONTROL_SIZE"
                 :label="t('assistant.welcome.launcher.ask')"
@@ -221,6 +231,7 @@ import AssistantMentionMenu, {
   type MentionOption,
 } from "@/components/ai-assistant/context/AssistantMentionMenu.vue";
 import {
+  MAX_FLOATING_CHATS,
   MAX_IMAGES,
   focusWhenReady,
   openAssistant,
@@ -294,7 +305,7 @@ const route = useRoute();
 const vuex = useStore();
 const capability = useAssistantCapability();
 const assistant = useAssistantStore();
-const { mdUp } = useBreakpoint();
+const { mdUp, lgUp } = useBreakpoint();
 const text = ref("");
 const input = ref<InstanceType<typeof AssistantComposerFrame> | null>(null);
 const mention = ref<InstanceType<typeof AssistantMentionMenu> | null>(null);
@@ -322,6 +333,10 @@ const canSend = computed(
 // The ask field stays with the dock open, and always starts a new chat.
 const shown = computed(() => state.value !== null);
 const sidebarOpen = computed(() => assistant.state.shell.placement.kind === "sidebar");
+// Floating windows exist only on wide screens and up to their cap.
+const windowAskShown = computed(
+  () => lgUp.value && assistant.state.shell.windows.length < MAX_FLOATING_CHATS,
+);
 
 // The Home field folds chips into "+N" at the composer's widths, so a phone never squashes them.
 const field = ref<HTMLElement | null>(null);
@@ -585,8 +600,11 @@ onBeforeUnmount(() => {
 function onKeydown(event: KeyboardEvent): void {
   if (event.isComposing || event.keyCode === 229) return;
   if (mentionAt.value !== null && mentionKey(event)) return;
-  // Shift+Enter is a new line, as in every composer.
-  if (event.key === "Enter" && !event.shiftKey) {
+  // Shift+Enter is a new line, as in every composer; Alt+Enter asks in a floating window.
+  if (event.key === "Enter" && event.altKey && !event.shiftKey) {
+    event.preventDefault();
+    askInWindow();
+  } else if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     ask();
   } else if (event.key === "Escape") {
@@ -596,23 +614,61 @@ function onKeydown(event: KeyboardEvent): void {
   }
 }
 
-// The launcher is a door, not a composer: the line goes to `/assistant` and nothing stays here (`70` §5 note 6).
-function ask(): void {
-  if (!fieldReady.value) return;
-  if (fixedOff.value) return announceComposer(LAUNCHER_DRAFT, fixedOff.value);
-  if (props.fixedAgent && !fixedAvailable.value) return;
+// The draft the box hands on, cleared here; null when there is nothing to ask or the box may not ask.
+function takeDraft(): {
+  line: string;
+  chips: ContextChip[];
+  attached: ImageAttachment[];
+  picked: AgentId | null;
+} | null {
+  if (!fieldReady.value) return null;
+  if (fixedOff.value) {
+    announceComposer(LAUNCHER_DRAFT, fixedOff.value);
+    return null;
+  }
+  if (props.fixedAgent && !fixedAvailable.value) return null;
   if (voice.mine.value) voice.stop("send");
   const line = text.value.trim();
   const attached = images.value;
   // Home's box is the assistant there, so an empty ask only says why instead of leaving the page.
-  if (!line && attached.length === 0)
-    return announceComposer(LAUNCHER_DRAFT, t("assistant.welcome.launcher.askEmpty"));
-  text.value = "";
+  if (!line && attached.length === 0) {
+    announceComposer(LAUNCHER_DRAFT, t("assistant.welcome.launcher.askEmpty"));
+    return null;
+  }
   const chips = mentionChips.value;
   const picked = props.fixedAgent ?? agent.value;
+  text.value = "";
   mentionChips.value = [];
   images.value = [];
   agent.value = null;
+  return { line, chips, attached, picked };
+}
+
+// A chat asked into a floating window answers there, and Home stays on its Ask box.
+function askInWindow(): void {
+  if (!windowAskShown.value) return ask();
+  const draft = takeDraft();
+  if (!draft) return;
+  const sid = assistant.createSession({
+    origin: { entryKind: "home_launcher", objectKind: "none", container: "window" },
+    detached: true,
+  });
+  if (draft.picked) assistant.pickAgent(sid, draft.picked, "picker");
+  assistant.stage(sid, { chips: draft.chips, text: draft.line, mode: "replace" });
+  for (const image of draft.attached) assistant.addImage(sid, image);
+  // A window that cannot open after all (cap or room) sends the same draft to the full page instead.
+  if (!assistant.floatChat(sid, { focus: "none" }).ok) return askFull(draft);
+  void assistant.send(sid);
+}
+
+// The launcher is a door, not a composer: the line goes to `/assistant` and nothing stays here (`70` §5 note 6).
+function ask(): void {
+  const draft = takeDraft();
+  if (draft) askFull(draft);
+}
+
+function askFull(draft: NonNullable<ReturnType<typeof takeDraft>>): void {
+  const { line, chips, attached, picked } = draft;
   void openAssistant({
     entryKind: "home_launcher",
     entryVerb: "ask",

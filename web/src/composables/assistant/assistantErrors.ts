@@ -169,6 +169,7 @@ const CODE_ALIASES: Record<string, AssistantErrorCode> = {
   consent_required: "consent_declined",
   credit_exhausted: "credits_exhausted",
   lease_conflict: "turn_busy",
+  unauthorized: "permission_denied",
 };
 
 // A stored turn and an `error` frame still say `agent_unreachable` for the service-wide failure; only an HTTP refusal is per agent.
@@ -218,6 +219,7 @@ interface WireBody {
   scope?: unknown;
   limit?: unknown;
   active?: unknown;
+  waiting_approvals?: unknown;
   action?: unknown;
   trace_id?: unknown;
   turn_id?: unknown;
@@ -366,6 +368,8 @@ function runLimitCode(named: AssistantErrorCode, body: WireBody): AssistantError
 function readRunLimit(error: AssistantError, body: WireBody): void {
   if (typeof body.limit === "number") error.limit = body.limit;
   if (typeof body.active === "number") error.active = body.active;
+  if (typeof body.waiting_approvals === "number" && body.waiting_approvals > 0)
+    error.waitingApprovals = body.waiting_approvals;
   if (typeof body.retry_after_ms === "number") error.retryAfterMs = body.retry_after_ms;
   else if (typeof body.retry_after === "number") error.retryAfterMs = body.retry_after * 1000;
 }
