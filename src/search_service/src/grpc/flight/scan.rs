@@ -324,7 +324,6 @@ pub(super) async fn collect_table_providers(
             source.sort_order,
             file_stats_cache,
             index.condition.clone(),
-            settings.fts_fields.clone(),
             settings.bloom_fields.clone(),
             index.scan_mode(),
         )
@@ -363,7 +362,6 @@ pub(super) async fn collect_table_providers(
         &settings.search_partition_keys,
         source.sort_order,
         index.condition.clone(),
-        settings.fts_fields.clone(),
     )
     .await
     .inspect_err(|e| {
@@ -379,7 +377,6 @@ pub(super) async fn collect_table_providers(
         &settings.search_partition_keys,
         source.sort_order,
         index.condition.clone(),
-        settings.fts_fields.clone(),
         memtable_ids,
     )
     .await

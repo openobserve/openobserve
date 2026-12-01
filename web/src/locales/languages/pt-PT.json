@@ -29079,6 +29079,7 @@
     "channel_sms": "SMS",
     "channel_voice": "Chamada de voz",
     "channel_webhook": "Chat / webhook",
+    "channel_unknown": "Unknown channel",
     "ownership": "Responsabilidade",
     "ownershipHint": "Esta equipa é acionada por qualquer coisa que corresponda a estes caminhos de identidade. A regra de correspondência mais específica vence, pelo que uma regra de namespace se sobrepõe a uma regra de cluster.",
     "editOwnershipRule": "Editar regra",

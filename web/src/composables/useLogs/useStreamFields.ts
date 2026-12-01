@@ -77,7 +77,7 @@ export interface InitialStreamInput {
 export interface InitialStreamPick {
   selected: string[];
   missing: string[];
-  source: "url" | "current" | "persisted" | "latest" | "none";
+  source: "url" | "current" | "persisted" | "default" | "latest" | "none";
 }
 
 export interface StreamListOptions {
@@ -123,6 +123,12 @@ export function pickInitialLogsStreams(input: InitialStreamInput): InitialStream
   }
   const persisted = input.persisted.filter((name) => readable.has(name));
   if (persisted.length) return { selected: persisted, missing: [], source: "persisted" };
+  const hasDefault = input.list.some(
+    (entry) => entry.name === "default" && Number(entry.stats?.doc_time_max ?? 0) > 0,
+  );
+  if (input.allowLatest && hasDefault) {
+    return { selected: ["default"], missing: [], source: "default" };
+  }
   const latest = input.allowLatest ? pickLatestStream(input.list) : null;
   if (latest) return { selected: [latest], missing: [], source: "latest" };
   return { selected: [], missing: [], source: "none" };
