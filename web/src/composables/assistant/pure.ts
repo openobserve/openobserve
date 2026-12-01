@@ -104,6 +104,7 @@ export {
   type TurnProgress,
 } from "./turnStateMachine";
 export { isRunning, isTerminal } from "./turnStates";
+export { isVendorLabel } from "./vendorTools";
 export { widerPeriodText } from "./chatHelpers";
 export { diffCounts, diffLines, type DiffLine } from "./lineDiff";
 export {

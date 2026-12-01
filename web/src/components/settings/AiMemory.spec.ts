@@ -20,6 +20,7 @@ import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
 import aiMemory from "@/services/ai_memory";
+import aiToolsets from "@/services/ai_toolsets";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import AiMemory from "./AiMemory.vue";
 
@@ -38,7 +39,7 @@ vi.mock("@/services/ai_memory", () => ({
 vi.mock("@/services/ai_toolsets", () => ({
   default: {
     list: vi.fn(() =>
-      Promise.resolve({ data: { toolsets: [{ id: "ts1", name: "grafana", kind: "mcp" }] } }),
+      Promise.resolve({ data: { toolsets: [{ id: "ts1", name: "acme-mcp", kind: "mcp" }] } }),
     ),
   },
 }));
@@ -69,6 +70,7 @@ const OTableStub = defineComponent({
       return h("div", [
         slots["toolbar"]?.(),
         slots["toolbar-trailing"]?.(),
+        slots.subheader?.(),
         props.selectedIds?.length ? h("div", slots["selection-actions"]?.()) : null,
         ...props.data.map((row: any) =>
           h("div", { "data-test": "row", onClick: () => emit("row-click", row) }, [
@@ -269,9 +271,9 @@ describe("AiMemory page", () => {
     const rows = w.findAll('[data-test="row"]');
     expect(rows).toHaveLength(2);
     expect(rows[0].text()).toContain("2.0 KiB / 16.0 KiB");
-    expect(rows[1].text()).toContain("grafana");
+    expect(rows[1].text()).toContain("acme-mcp");
     await rows[1].trigger("click");
-    expect(w.find('[data-test="ai-memory-drawer"] h2').text()).toBe("grafana");
+    expect(w.find('[data-test="ai-memory-drawer"] h2').text()).toBe("acme-mcp");
     expect(w.find('[data-test="editor"]').exists()).toBe(true);
     await w.find('[data-test="editor"]').trigger("click");
     await flushPromises();
@@ -320,7 +322,7 @@ describe("AiMemory page", () => {
     const w = await mountPage();
     await openHistory(w, 1);
     const drawer = w.find('[data-test="ai-memory-history-drawer"]');
-    expect(drawer.find("h2").text()).toBe("History · grafana");
+    expect(drawer.find("h2").text()).toBe("History · acme-mcp");
     expect(aiMemory.revisions).toHaveBeenCalledWith(expect.any(String), {
       scope: "toolset",
       toolsetId: "ts1",
@@ -402,6 +404,10 @@ describe("AiMemory page", () => {
     expect(rows[0].find('[data-test="ai-memory-flag-states_absence"]').exists()).toBe(true);
     expect(rows[0].find('[data-test="ai-memory-flag-suppression_text"]').exists()).toBe(true);
     expect(w.text()).not.toContain("Accept all");
+    const ids = (w.vm as any).$.setupState.pendingColumns.map((c: any) => c.id);
+    expect(ids).toEqual(["name", "change", "reason", "proposedBy", "actions"]);
+    const change = rows[0].findComponent('[data-test="ai-memory-pending-change"]');
+    expect(change.props("lines")).toBe(3);
     await rows[0].find('[data-test^="ai-memory-accept-"]').trigger("click");
     await flushPromises();
     expect(aiMemory.accept).toHaveBeenCalledWith(expect.any(String), ["p1", "p2"]);
@@ -507,6 +513,81 @@ describe("AiMemory page", () => {
     await drawer.find('[data-test="table-retry"]').trigger("click");
     await flushPromises();
     expect(drawer.findAll('[data-test="row"]')).toHaveLength(2);
+  });
+
+  it("shows what a role may read when the org memory read is refused", async () => {
+    setup();
+    vi.mocked(aiMemory.get).mockImplementation(((_o: string, target: any) =>
+      target.scope === "org"
+        ? Promise.reject({ response: { status: 403, data: { message: "Unauthorized Access" } } })
+        : Promise.resolve({ data: memory({ scope: "toolset" }) })) as any);
+    const w = await mountPage();
+    expect(w.find('[data-test="table-error"]').exists()).toBe(false);
+    const rows = w.findAll('[data-test="row"]');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].text()).toContain("acme-mcp");
+    expect(w.find('[data-test="ai-memory-some-hidden"]').text()).toBe(
+      i18n.global.t("aiMemory.someHidden"),
+    );
+    await openPending(w);
+    expect(pendingRowEls(w)).toHaveLength(2);
+    expect(w.find('[data-test^="ai-memory-accept-"]').exists()).toBe(true);
+  });
+
+  it("keeps pending edits reachable when no memory is readable at all", async () => {
+    setup();
+    vi.mocked(aiMemory.get).mockRejectedValue({ response: { status: 403 } });
+    vi.mocked(aiToolsets.list).mockRejectedValueOnce({ response: { status: 403 } });
+    const w = await mountPage();
+    expect(w.find('[data-test="table-error"]').exists()).toBe(false);
+    const empty = w.findComponent('[data-test="ai-memory-no-access"]');
+    expect(empty.props()).toMatchObject({
+      title: i18n.global.t("aiMemory.noAccess"),
+      description: i18n.global.t("aiMemory.noAccessPendingHint"),
+    });
+    expect(w.text()).not.toContain(i18n.global.t("aiMemory.noMemories"));
+    await openPending(w);
+    expect(pendingRowEls(w)).toHaveLength(2);
+    expect(w.find('[data-test^="ai-memory-accept-"]').exists()).toBe(false);
+  });
+
+  it("says pending is unreachable too when neither memories nor pending load", async () => {
+    setup();
+    vi.mocked(aiMemory.get).mockRejectedValue({ response: { status: 403 } });
+    vi.mocked(aiMemory.pending).mockRejectedValueOnce({ response: { status: 403 } });
+    const w = await mountPage();
+    expect(w.findComponent('[data-test="ai-memory-no-access"]').props("description")).toBe(
+      i18n.global.t("aiMemory.noAccessHint"),
+    );
+  });
+
+  it("adds no hidden-memories note when every memory was readable", async () => {
+    setup();
+    const w = await mountPage();
+    expect(w.findAll('[data-test="row"]')).toHaveLength(2);
+    expect(w.find('[data-test="ai-memory-no-access"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-memory-some-hidden"]').exists()).toBe(false);
+  });
+
+  it("still shows the error when a memory read fails for another reason", async () => {
+    setup();
+    vi.mocked(aiMemory.get).mockRejectedValue({
+      response: { status: 500, data: { message: "boom" } },
+    });
+    const w = await mountPage();
+    expect(w.find('[data-test="table-error"]').text()).toContain("boom");
+  });
+
+  it("opens a memory the caller cannot edit with Close and no Save", async () => {
+    setup();
+    vi.mocked(aiMemory.get).mockResolvedValue({
+      data: memory({ can_apply: false, can_edit: false }),
+    } as any);
+    const w = await mountPage();
+    await w.findAll('[data-test="row"]')[0].trigger("click");
+    const drawer = w.find('[data-test="ai-memory-drawer"]');
+    expect(drawer.find('[data-test="dlg-primary"]').exists()).toBe(false);
+    expect(drawer.find('[data-test="dlg-secondary"]').exists()).toBe(true);
   });
 
   it("shows a skeleton while the first load is in flight", async () => {
