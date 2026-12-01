@@ -54,7 +54,7 @@ pub async fn search(
     file_list: &[FileKey],
     sort_order: FileSortOrder,
     file_stat_cache: Option<Arc<FileStatisticsCache>>,
-    mut index_condition: Option<IndexCondition>,
+    index_condition: Option<IndexCondition>,
     bloom_indexed_fields: Vec<String>,
     idx_optimize_rule: Option<IndexOptimizeMode>,
 ) -> super::SearchTable {
@@ -63,7 +63,6 @@ pub async fn search(
         org_id,
         stream_type,
         stream_name,
-        use_inverted_index,
         work_group,
         ..
     } = query.as_ref();
@@ -80,8 +79,7 @@ pub async fn search(
     );
 
     let mut idx_took = 0;
-    let mut is_add_filter_back = false;
-    if *use_inverted_index && !index_condition.as_ref().unwrap().is_condition_all() {
+    if index_condition.is_some() {
         // check bloom filter first
         let (bloom_took, ok) = check_bloom_filter(
             query.clone(),
@@ -114,7 +112,7 @@ pub async fn search(
         }
 
         // check tantivy index
-        (idx_took, is_add_filter_back, ..) = tantivy_search(
+        (idx_took, _) = tantivy_search(
             query.clone(),
             &mut files,
             index_condition.clone(),
@@ -142,11 +140,6 @@ pub async fn search(
                     .build()
             )
         );
-    }
-
-    // set index_condition to None, means we do not need to add filter back
-    if !is_add_filter_back {
-        index_condition = None;
     }
 
     let cfg = get_config();

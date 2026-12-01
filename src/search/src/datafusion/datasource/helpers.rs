@@ -58,7 +58,7 @@ pub fn generate_access_plan(file: &mut PartitionedFile) {
 
     match file_format {
         FileFormat::Parquet => match selection {
-            FileSelection::Rows(row_ids) => {
+            FileSelection::Rows { rows: row_ids, .. } => {
                 let selection = RowSelection::from_boolean_buffer((*row_ids).clone());
                 file.extensions.insert(ParquetRowSelection::new(selection));
             }
@@ -71,7 +71,7 @@ pub fn generate_access_plan(file: &mut PartitionedFile) {
             }
         },
         FileFormat::Vortex => match selection {
-            FileSelection::Rows(row_ids) => {
+            FileSelection::Rows { rows: row_ids, .. } => {
                 if let Some(access_plan) = generate_vortex_access_plan(&row_ids) {
                     file.extensions.insert(access_plan);
                 }
@@ -238,15 +238,11 @@ mod tests {
         selection: FileSelection,
         num_rows: Option<usize>,
     ) -> PartitionedFile {
-        let format = FileFormat::from_extension(file_key).unwrap().to_string();
         let mut file = FileKey::from_file_name(file_key);
         file.with_selection(selection);
-        storage::file_list::set(trace_id, "schema", &format, vec![file]).await;
-        let location =
-            storage::file_list::get(&format!("{trace_id}/schema=schema/format={format}"))
-                .unwrap()
-                .remove(0)
-                .location;
+        let key = format!("{trace_id}/schema=schema");
+        storage::file_list::set(&key, vec![file]).await;
+        let location = storage::file_list::get(&key).unwrap().remove(0).location;
         let mut partitioned_file = PartitionedFile::new(location.to_string(), 100);
         if let Some(num_rows) = num_rows {
             let mut stats = Statistics::new_unknown(&Schema::empty());
@@ -266,7 +262,10 @@ mod tests {
         let file = attach_plan(
             "helpers_parquet_mask",
             "files/org/logs/app/2026/01/01/00/indexed-v1-1.parquet",
-            FileSelection::Rows(row_ids.clone()),
+            FileSelection::Rows {
+                rows: row_ids.clone(),
+                exact: true,
+            },
             None,
         )
         .await;
