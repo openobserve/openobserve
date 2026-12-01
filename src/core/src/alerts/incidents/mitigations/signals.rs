@@ -32,9 +32,9 @@ use config::{
         alerts::{
             AlertConditionParams, ConditionList, Operator, QueryCondition, QueryType,
             TriggerCondition,
-            alert::{Alert, is_siem_detection},
+            alert::{Alert, ListAlertsParams, is_siem_detection},
             incident_fields::{OnsetDirection, QueryMeasurement, median, recovery_alert_sql},
-            incidents::{ContextKind, ContextTarget},
+            incidents::{ContextKind, ContextTarget, OmittedSignal, OmittedSignalReason},
             level::threshold_context,
             recovery::{Verdict, transitions::RecoveryEvent},
             state::ROLLUP_GROUP_KEY,
@@ -78,13 +78,13 @@ use utoipa::ToSchema;
 
 use super::{
     Check, DEFAULT_VOLUME_FLOOR_PCT, MAX_PER_ATTEMPT, MINUTE, MitigationError, PreparedWatch,
-    Signal, SignalKind, Watch, WatchInputs, WatchReadSources, ensure_open, ensure_recordable,
-    incident, validate_effect_secs, watch_inputs,
+    RunAlertChecks, Signal, SignalKind, Watch, WatchInputs, WatchReadSources, ensure_open,
+    ensure_recordable, incident, validate_effect_secs, watch_inputs, watch_inputs_for_run,
 };
 use crate::{
     alerts::{
         QueryConditionExt, ScheduledEvaluation,
-        alert::{AlertError, get_by_id_db},
+        alert::{AlertError, get_by_id, is_alert_permitted},
         build_sql,
         incidents::{
             can_read_alert,
@@ -95,7 +95,9 @@ use crate::{
         },
     },
     authz::{
-        Denial, QuerySource, StreamAccessDenied, TypedStream, authorize_query_sources,
+        Denial, QuerySource, ResolvedSources, StreamAccessDenied, TypedStream, active_checker,
+        authorize_query_sources, authorize_resolved,
+        list::{Scope, StreamSet, readable_streams},
         resolve_query_sources, stream_access_message,
     },
     background_access::{alert_sources, slo_sources},
@@ -104,6 +106,7 @@ use crate::{
 const HOUR: i64 = 60 * MINUTE;
 const SECOND: i64 = 1_000_000;
 const PROBE_LABEL: &str = "zo_recovery_probe";
+const MAX_RUN_ALERTS: usize = 5;
 static READ_ACCESS: LazyLock<Mutex<LruCache<String, ReadAccess>>> =
     LazyLock::new(|| Mutex::new(LruCache::new(NonZeroUsize::new(4096).unwrap())));
 
@@ -215,6 +218,13 @@ struct SignalPlan {
     slo: Option<Slo>,
 }
 
+struct RunAlert {
+    id: String,
+    name: String,
+    alert: Alert,
+    sources: ResolvedSources,
+}
+
 struct SloSources {
     queries: Vec<QuerySource>,
     alert_revision: Option<i64>,
@@ -240,6 +250,8 @@ struct Measure {
     rest: Vec<SampleScope>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pre_fix_samples: Vec<pre_fix::PreFixSample>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    omitted_signals: Vec<OmittedSignal>,
 }
 
 impl Measure {
@@ -257,6 +269,7 @@ impl Measure {
             slo_alert_revision: None,
             rest: Vec::new(),
             pre_fix_samples: Vec::new(),
+            omitted_signals: Vec::new(),
         }
     }
 
@@ -274,6 +287,7 @@ impl Measure {
             slo_alert_revision: None,
             rest: Vec::new(),
             pre_fix_samples: Vec::new(),
+            omitted_signals: Vec::new(),
         }
     }
 }
@@ -403,6 +417,7 @@ where
     F: Future<Output = Result<(), MitigationError>> + Send,
 {
     prepare_watch_with_signal_guard(
+        (get_orm_client_rw().await, get_orm_client_ro().await),
         row,
         actor,
         watch,
@@ -413,16 +428,96 @@ where
     .await
 }
 
+pub(crate) async fn prepare_watch_for_run(
+    db: &DatabaseConnection,
+    row: &incident::Model,
+    approver: &str,
+) -> Result<PreparedWatch, MitigationError> {
+    let inputs = watch_inputs_for_run(db, row).await?;
+    let (alerts, mut omitted) = linked_run_alerts(db, row, approver, &inputs).await?;
+    let denied = run_source_denials(approver, &alerts).await?;
+    let selected = select_run_alerts(alerts, &denied, &mut omitted);
+    let expected = selected.len();
+    let settings = recovery_settings();
+    let effect = settings.expect_effect_secs;
+    let groups = if selected.is_empty() {
+        prepare_run_fallback(db, row, approver, effect, &omitted).await?
+    } else {
+        let defaults = org_recovery_defaults(&row.org_id, &settings).await;
+        let mut groups = Vec::with_capacity(selected.len());
+        for RunAlert {
+            id, name, alert, ..
+        } in selected
+        {
+            if let Some(plan) = alert_plan(&row.org_id, id.clone(), alert).await?
+                && watch_schema_supported(row, &plan).await?
+                && let Some(checks) = prepare_scopes(
+                    row,
+                    approver,
+                    None,
+                    effect,
+                    &inputs,
+                    &plan,
+                    (&settings, defaults),
+                )
+                .await?
+            {
+                groups.push(RunAlertChecks {
+                    alert: Some((id, name)),
+                    checks,
+                });
+            }
+        }
+        groups
+    };
+    Ok(PreparedWatch::Run {
+        measurement_incomplete: groups.len() < expected,
+        groups,
+        inputs,
+        omitted,
+    })
+}
+
+pub(super) fn pack_run_checks(
+    groups: Vec<RunAlertChecks>,
+    omitted: &mut Vec<OmittedSignal>,
+    mut available: usize,
+) -> Result<Vec<Check>, MitigationError> {
+    let mut rows = Vec::new();
+    for group in groups {
+        if group.checks.len() <= available {
+            available -= group.checks.len();
+            rows.extend(group.checks);
+        } else if let Some((alert_id, name)) = group.alert {
+            omitted.push(OmittedSignal {
+                alert_id,
+                name,
+                reason: OmittedSignalReason::OverBudget,
+            });
+        }
+    }
+    if !omitted.is_empty() {
+        for check in &mut rows {
+            let mut measure: Measure =
+                serde_json::from_str(&check.measure).map_err(anyhow::Error::from)?;
+            measure.omitted_signals.clone_from(omitted);
+            check.measure = serde_json::to_string(&measure).map_err(anyhow::Error::from)?;
+        }
+    }
+    Ok(rows)
+}
+
 pub(crate) async fn unreadable_default_source(
     row: &incident::Model,
     actor: &str,
 ) -> Result<Option<String>, MitigationError> {
     let inputs = watch_inputs(get_orm_client_rw().await, row, None).await?;
+    let signal_db = get_orm_client_ro().await;
     let guard_signal = |_| std::future::ready(Ok(()));
-    let Some(signal) = watch_signal(row, None, &inputs, &guard_signal).await? else {
+    let Some(signal) = watch_signal(signal_db, row, None, &inputs, &guard_signal).await? else {
         return Ok(None);
     };
-    let Some(plan) = load_plan(row, signal).await? else {
+    let Some(plan) = load_plan(signal_db, row, signal).await? else {
         return Ok(None);
     };
     Ok(missing_watch_source(&row.org_id, actor, &plan.target.sources, &plan.reference).await)
@@ -444,6 +539,7 @@ where
     let mut signal = None;
     let preview_signal = &mut signal;
     let prepared = prepare_watch_with_signal_guard(
+        (get_orm_client_rw().await, get_orm_client_ro().await),
         row,
         viewer,
         None,
@@ -466,7 +562,7 @@ where
             return default_recovery_details(signal, effect, &rows, inputs.regions.len());
         }
         Ok(PreparedWatch::None) => DefaultRecoveryState::NoSignal,
-        Ok(PreparedWatch::CannotMeasure | PreparedWatch::Budget)
+        Ok(PreparedWatch::CannotMeasure | PreparedWatch::Budget | PreparedWatch::Run { .. })
         | Err(MitigationError::BadRequest(_)) => DefaultRecoveryState::CannotMeasure,
         Err(MitigationError::Forbidden) => DefaultRecoveryState::NotReadable,
         Err(error) => return Err(error),
@@ -542,18 +638,45 @@ pub(in crate::alerts::incidents) async fn measure(
     if check.source == "slo" {
         return measure_slo(db, check, &scopes, settings).await;
     }
+    let readings = measure_query_scopes(check, &scopes, sample_ts, settings).await?;
+    let mut reading = worst_reading(check, readings);
+    if check.source == "alert"
+        && matches!(reading.verdict, Verdict::Pass)
+        && let Some(id) = &check.source_ref
+        && tokio::time::timeout(
+            Duration::from_secs(settings.query_timeout_secs as u64),
+            infra::table::alert_states::get(id, ROLLUP_GROUP_KEY),
+        )
+        .await
+        .context("Alert episode lookup timed out")??
+        .is_some_and(|state| state.episode_id.is_some())
+    {
+        reading.verification_blocked = true;
+    }
+    Ok(reading)
+}
+
+async fn measure_query_scopes(
+    check: &Check,
+    scopes: &[SampleScope],
+    sample_ts: i64,
+    settings: &RecoverySettings,
+) -> anyhow::Result<Vec<Reading>> {
     let mut stored: serde_json::Map<String, Value> = serde_json::from_str(&check.target)?;
     stored.remove("sources");
     let target: ContextTarget = serde_json::from_value(Value::Object(stored))?;
     let timeout = Duration::from_secs(settings.query_timeout_secs as u64);
     if let Some(verdict) = tokio::time::timeout(
         timeout,
-        query_read_denial(check, &target, &scopes, settings.permission_cache_secs),
+        query_read_denial(check, &target, scopes, settings.permission_cache_secs),
     )
     .await
     .context("Recovery source authorization timed out")??
     {
-        return Ok(Reading::without_values(verdict));
+        return Ok(scopes
+            .iter()
+            .map(|_| Reading::without_values(verdict.clone()))
+            .collect());
     }
     let start = sample_ts.saturating_sub(settings.window_secs.saturating_mul(1_000_000));
     let runner = QueryRunner {
@@ -567,27 +690,13 @@ pub(in crate::alerts::incidents) async fn measure(
         futures::future::try_join_all(scopes.iter().map(|scope| {
             measure_query(check, &runner, scope, (start, sample_ts), scheduled_timeout)
         }));
-    let readings = tokio::time::timeout(timeout, reads)
+    tokio::time::timeout(timeout, reads)
         .await
-        .context("Recovery query timed out")??;
-    let mut reading = worst_reading(check, readings);
-    if check.source == "alert"
-        && matches!(reading.verdict, Verdict::Pass)
-        && let Some(id) = &check.source_ref
-        && tokio::time::timeout(
-            timeout,
-            infra::table::alert_states::get(id, ROLLUP_GROUP_KEY),
-        )
-        .await
-        .context("Alert episode lookup timed out")??
-        .is_some_and(|state| state.episode_id.is_some())
-    {
-        reading.verification_blocked = true;
-    }
-    Ok(reading)
+        .context("Recovery query timed out")?
 }
 
 async fn prepare_watch_with_signal_guard<SignalFuture, SourcesFuture>(
+    (db, signal_db): (&DatabaseConnection, &DatabaseConnection),
     row: &incident::Model,
     actor: &str,
     watch: Option<&Watch>,
@@ -599,29 +708,19 @@ where
     SignalFuture: Future<Output = Result<(), MitigationError>> + Send,
     SourcesFuture: Future<Output = Result<(), MitigationError>> + Send,
 {
-    let inputs = watch_inputs(get_orm_client_rw().await, row, watch).await?;
-    let Some(signal) = watch_signal(row, watch, &inputs, &guard_signal).await? else {
+    let inputs = watch_inputs(db, row, watch).await?;
+    let Some(signal) = watch_signal(signal_db, row, watch, &inputs, &guard_signal).await? else {
         return Ok(PreparedWatch::None);
     };
-    let Some(plan) = load_plan(row, signal).await? else {
+    let Some(plan) = load_plan(signal_db, row, signal).await? else {
         return Ok(PreparedWatch::CannotMeasure);
     };
     authorize_query_sources(actor, &plan.target.sources)
         .await
         .map_err(|_| MitigationError::Forbidden)?;
     let sources = resolve_query_sources(&plan.target.sources);
-    if let Some(promql) = &plan.target.query.promql {
-        let Some((_, _, counter)) = promql_measure(promql, None) else {
-            return Ok(PreparedWatch::CannotMeasure);
-        };
-        let schema = infra::schema::get(&row.org_id, &counter, StreamType::Metrics)
-            .await
-            .map_err(anyhow::Error::from)?;
-        if !crate::metrics::get_prom_metadata_from_schema(&schema)
-            .is_some_and(|metadata| metadata.metric_type == MetricType::Counter)
-        {
-            return Ok(PreparedWatch::CannotMeasure);
-        }
+    if !watch_schema_supported(row, &plan).await? {
+        return Ok(PreparedWatch::CannotMeasure);
     }
     let logs = sources
         .streams
@@ -639,6 +738,250 @@ where
     .await?;
     let settings = recovery_settings();
     let defaults = org_recovery_defaults(&row.org_id, &settings).await;
+    let rows = prepare_scopes(
+        row,
+        actor,
+        watch,
+        expect_effect_secs,
+        &inputs,
+        &plan,
+        (&settings, defaults),
+    )
+    .await?;
+    Ok(match rows {
+        Some(rows) => PreparedWatch::Checks(rows, inputs),
+        None => PreparedWatch::CannotMeasure,
+    })
+}
+
+async fn linked_run_alerts(
+    db: &DatabaseConnection,
+    row: &incident::Model,
+    approver: &str,
+    inputs: &WatchInputs,
+) -> Result<(Vec<RunAlert>, Vec<OmittedSignal>), MitigationError> {
+    if inputs.run_alerts.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let ids = inputs.run_alerts.iter().map(|(id, _)| id.clone()).collect();
+    let params = ListAlertsParams::new(&row.org_id).with_tag_alert_ids(ids);
+    let definitions = alert_table::list(db, params)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let mut definitions: BTreeMap<_, _> = definitions
+        .into_iter()
+        .filter(|(_, alert)| {
+            alert.query_condition.query_type != QueryType::Slo
+                && alert.query_condition.slo_condition.is_none()
+        })
+        .filter_map(|(folder, alert)| Some((alert.id?.to_string(), (folder, alert))))
+        .collect();
+    if definitions.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let grants = run_alert_grants(&row.org_id, approver).await?;
+    let security_allowed = definitions
+        .values()
+        .any(|(_, alert)| is_siem_detection(alert.context_attributes.as_ref()))
+        && crate::security::security_allowed(&row.org_id, approver, "GET").await;
+    let mut selected = Vec::new();
+    let mut omitted = Vec::new();
+    for (id, name) in &inputs.run_alerts {
+        let Some((folder, alert)) = definitions.remove(id) else {
+            continue;
+        };
+        if !grants
+            .as_ref()
+            .is_none_or(|grants| is_alert_permitted(&folder, &alert, grants))
+            || is_siem_detection(alert.context_attributes.as_ref()) && !security_allowed
+        {
+            omitted.push(OmittedSignal {
+                alert_id: id.clone(),
+                name: name.clone(),
+                reason: OmittedSignalReason::NoReadAccess,
+            });
+            continue;
+        }
+        selected.push(RunAlert {
+            id: id.clone(),
+            name: name.clone(),
+            sources: resolve_query_sources(&alert_sources(&row.org_id, &alert)),
+            alert,
+        });
+    }
+    Ok((selected, omitted))
+}
+
+async fn run_alert_grants(org: &str, approver: &str) -> anyhow::Result<Option<Vec<String>>> {
+    let (alerts, folders) = tokio::try_join!(
+        db::authz::list_permitted_objects(org, approver, "GET_INDIVIDUAL_FROM_ROLE", "alert"),
+        db::authz::list_permitted_objects(org, approver, "GET", "afolder"),
+    )?;
+    let Some(mut alerts) = alerts else {
+        return Ok(None);
+    };
+    let Some(folders) = folders else {
+        return Ok(None);
+    };
+    if alerts.contains(&format!("alert:_all_{org}"))
+        || folders.contains(&format!("afolder:_all_{org}"))
+    {
+        return Ok(None);
+    }
+    alerts.extend(folders);
+    Ok(Some(alerts))
+}
+
+async fn run_source_denials(
+    approver: &str,
+    alerts: &[RunAlert],
+) -> Result<Vec<Denial>, MitigationError> {
+    if alerts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut streams = BTreeMap::<String, StreamSet>::new();
+    let mut other = ResolvedSources::default();
+    for alert in alerts {
+        for stream in &alert.sources.streams {
+            streams
+                .entry(stream.org_id.clone())
+                .or_default()
+                .insert((stream.stream_type, stream.name.clone()));
+        }
+        for key in &alert.sources.cipher_keys {
+            if !other.cipher_keys.contains(key) {
+                other.cipher_keys.push(key.clone());
+            }
+        }
+        for denial in &alert.sources.unparseable {
+            if !other.unparseable.contains(denial) {
+                other.unparseable.push(denial.clone());
+            }
+        }
+    }
+    let checker = active_checker();
+    let mut denials = authorize_resolved(checker.as_ref(), approver, &other)
+        .await
+        .err()
+        .map_or_else(Vec::new, |error| error.denials);
+    for (org, wanted) in streams {
+        let readable = readable_streams(
+            checker.as_ref(),
+            "autoresolve_recovery",
+            approver,
+            &org,
+            wanted.clone(),
+            &Scope::every(),
+        )
+        .await
+        .map_err(anyhow::Error::from)?;
+        if let Some(readable) = readable {
+            denials.extend(wanted.difference(&readable).map(|(kind, name)| {
+                Denial::Stream(TypedStream {
+                    org_id: org.clone(),
+                    stream_type: *kind,
+                    name: name.clone(),
+                })
+            }));
+        }
+    }
+    Ok(denials)
+}
+
+fn select_run_alerts(
+    alerts: Vec<RunAlert>,
+    denied: &[Denial],
+    omitted: &mut Vec<OmittedSignal>,
+) -> Vec<RunAlert> {
+    let mut selected = Vec::new();
+    for alert in alerts {
+        let unreadable = denied.iter().any(|denial| match denial {
+            Denial::Stream(stream) => alert.sources.streams.contains(stream),
+            Denial::CipherKey(key) => alert.sources.cipher_keys.iter().any(|(_, id)| id == key),
+            Denial::Unparseable { .. } => alert.sources.unparseable.contains(denial),
+            Denial::Dashboard { .. } => false,
+        });
+        let reason = if unreadable {
+            OmittedSignalReason::NoReadAccess
+        } else if selected.len() == MAX_RUN_ALERTS {
+            OmittedSignalReason::OverCap
+        } else {
+            selected.push(alert);
+            continue;
+        };
+        omitted.push(OmittedSignal {
+            alert_id: alert.id,
+            name: alert.name,
+            reason,
+        });
+    }
+    selected
+}
+
+async fn prepare_run_fallback(
+    db: &DatabaseConnection,
+    row: &incident::Model,
+    approver: &str,
+    effect: i32,
+    omitted: &[OmittedSignal],
+) -> Result<Vec<RunAlertChecks>, MitigationError> {
+    let watch = prepare_watch_with_signal_guard(
+        (db, db),
+        row,
+        approver,
+        None,
+        effect,
+        |signal: Signal| async move {
+            if matches!(signal.kind, SignalKind::Alert)
+                && omitted
+                    .iter()
+                    .any(|alert| alert.alert_id == signal.source_ref)
+            {
+                return Err(MitigationError::Forbidden);
+            }
+            default_recovery_signal(row, approver, signal)
+                .await
+                .map(|_| ())
+        },
+        |_| std::future::ready(Ok(())),
+    )
+    .await;
+    match watch {
+        Ok(PreparedWatch::Checks(checks, _)) => Ok(vec![RunAlertChecks {
+            alert: None,
+            checks,
+        }]),
+        Ok(_) | Err(MitigationError::Forbidden) => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+}
+
+async fn watch_schema_supported(
+    row: &incident::Model,
+    plan: &SignalPlan,
+) -> Result<bool, MitigationError> {
+    let Some(promql) = &plan.target.query.promql else {
+        return Ok(true);
+    };
+    let Some((_, _, counter)) = promql_measure(promql, None) else {
+        return Ok(false);
+    };
+    let schema = infra::schema::get(&row.org_id, &counter, StreamType::Metrics)
+        .await
+        .map_err(anyhow::Error::from)?;
+    Ok(crate::metrics::get_prom_metadata_from_schema(&schema)
+        .is_some_and(|metadata| metadata.metric_type == MetricType::Counter))
+}
+
+async fn prepare_scopes(
+    row: &incident::Model,
+    actor: &str,
+    watch: Option<&Watch>,
+    expect_effect_secs: i32,
+    inputs: &WatchInputs,
+    plan: &SignalPlan,
+    (settings, defaults): (&RecoverySettings, IncidentRecoveryDefaults),
+) -> Result<Option<Vec<Check>>, MitigationError> {
     let combined_scope = [None];
     let regions = if defaults.per_scope {
         inputs.regions.as_slice()
@@ -651,14 +994,14 @@ where
     let mut rows = Vec::with_capacity(regions.len());
     let mut measurements = Vec::with_capacity(regions.len());
     for region in regions {
-        let Some(measure) = scope_measure(&plan, region.as_deref()) else {
-            return Ok(PreparedWatch::CannotMeasure);
+        let Some(measure) = scope_measure(plan, region.as_deref()) else {
+            return Ok(None);
         };
         measurements.push(measure);
     }
     let reads = measurements.iter().zip(regions).map(|(measure, region)| {
         read_signal(
-            &plan,
+            plan,
             measure,
             QueryRunner {
                 org: &row.org_id,
@@ -681,7 +1024,7 @@ where
         .await
         .context("Recovery source alert revision lookup timed out")??
     {
-        return Ok(PreparedWatch::CannotMeasure);
+        return Ok(None);
     }
     for ((region, measure), read) in regions.iter().cloned().zip(measurements).zip(reads) {
         let (readings, history, interval) = match read {
@@ -691,30 +1034,31 @@ where
                     "[INCIDENTS] Recovery baseline unavailable for {}: {error}",
                     row.id
                 );
-                return Ok(PreparedWatch::CannotMeasure);
+                return Ok(None);
             }
         };
         let Some(check) = scoped_check(
             row,
             actor,
-            &plan,
+            plan,
             watch,
             expect_effect_secs,
             &target,
             (region, measure, readings),
         )?
         else {
-            return Ok(PreparedWatch::CannotMeasure);
+            return Ok(None);
         };
         let history = post_onset(history, interval, &check);
         rows.push((check, history));
     }
-    let rows = pack_scopes(rows, plan.eval_period_secs, &settings, defaults)
+    let rows = pack_scopes(rows, plan.eval_period_secs, settings, defaults)
         .map_err(anyhow::Error::from)?;
-    Ok(PreparedWatch::Checks(rows, inputs))
+    Ok(Some(rows))
 }
 
 async fn watch_signal<F>(
+    db: &DatabaseConnection,
     row: &incident::Model,
     watch: Option<&Watch>,
     inputs: &WatchInputs,
@@ -725,7 +1069,7 @@ where
 {
     let signal = match watch.and_then(|w| w.signal.clone()) {
         Some(signal) => Some(signal),
-        None => default_signal(row, inputs.opening_alert.as_deref(), guard_signal).await?,
+        None => default_signal(db, row, inputs.opening_alert.as_deref(), guard_signal).await?,
     };
     if let Some(signal) = &signal {
         guard_signal(signal.clone()).await?;
@@ -900,9 +1244,13 @@ async fn query_read_denial(
         sources.extend(measurement_sources(check, target, &scope.measure)?);
     }
     if check.source == "alert" {
-        let Some(alert) = load_alert(&check.org_id, check.source_ref.as_deref().unwrap_or(""))
-            .await
-            .map_err(anyhow::Error::new)?
+        let Some(alert) = load_alert(
+            get_orm_client_ro().await,
+            &check.org_id,
+            check.source_ref.as_deref().unwrap_or(""),
+        )
+        .await
+        .map_err(anyhow::Error::new)?
         else {
             return Ok(Some(Verdict::NoData));
         };
@@ -1297,10 +1645,23 @@ fn scoped_slo_reading(
     rollup: &config::meta::slo::SloStatusView,
     groups: &[config::meta::slo::SloStatusView],
 ) -> Reading {
+    worst_reading(
+        check,
+        slo_scope_readings(check, scopes, slo, rollup, groups),
+    )
+}
+
+fn slo_scope_readings(
+    check: &Check,
+    scopes: &[SampleScope],
+    slo: &Slo,
+    rollup: &config::meta::slo::SloStatusView,
+    groups: &[config::meta::slo::SloStatusView],
+) -> Vec<Reading> {
     if rollup.no_data || rollup.stale_watermark {
-        return Reading::without_values(Verdict::NoData);
+        return Vec::new();
     }
-    let readings = scopes
+    scopes
         .iter()
         .map(|scope| {
             let views = if let Some(region) = &scope.region {
@@ -1315,8 +1676,7 @@ fn scoped_slo_reading(
             };
             slo_reading(check, scope, slo, views)
         })
-        .collect();
-    worst_reading(check, readings)
+        .collect()
 }
 
 async fn rollup_covers_alert_revision(
@@ -1478,6 +1838,7 @@ fn kind_name(kind: SignalKind) -> &'static str {
 }
 
 async fn default_signal<F>(
+    db: &DatabaseConnection,
     row: &incident::Model,
     opening_alert: Option<&str>,
     guard_signal: &(impl Fn(Signal) -> F + Sync),
@@ -1486,7 +1847,7 @@ where
     F: Future<Output = Result<(), MitigationError>> + Send,
 {
     if let Some(id) = opening_alert
-        && let Some(alert) = load_alert(&row.org_id, id).await?
+        && let Some(alert) = load_alert(db, &row.org_id, id).await?
     {
         return Ok(Some(match alert.query_condition.slo_condition {
             Some(cond) => {
@@ -1511,7 +1872,7 @@ where
         .filter(contexts::Column::IncidentId.eq(&row.id))
         .filter(contexts::Column::Role.eq("declared"))
         .filter(contexts::Column::DeletedAt.is_null())
-        .one(get_orm_client_ro().await)
+        .one(db)
         .await?
         .map(|ctx| Signal {
             kind: SignalKind::Query,
@@ -1520,6 +1881,7 @@ where
 }
 
 async fn load_plan(
+    db: &DatabaseConnection,
     row: &incident::Model,
     signal: Signal,
 ) -> Result<Option<SignalPlan>, MitigationError> {
@@ -1532,14 +1894,13 @@ async fn load_plan(
     let reference = signal.source_ref;
     match signal.kind {
         SignalKind::Alert => {
-            let Some(alert) = load_alert(org, &reference).await? else {
+            let Some(alert) = load_alert(db, org, &reference).await? else {
                 return Ok(None);
             };
             alert_plan(org, reference, alert).await
         }
         SignalKind::Slo => slo_plan(org, reference).await,
         SignalKind::Query => {
-            let db = get_orm_client_ro().await;
             let Some(ctx) =
                 infra::table::incident_contexts::get(db, org, &row.id, &reference).await?
             else {
@@ -1560,12 +1921,16 @@ async fn load_plan(
     }
 }
 
-async fn load_alert(org: &str, id: &str) -> Result<Option<Alert>, MitigationError> {
+async fn load_alert(
+    db: &DatabaseConnection,
+    org: &str,
+    id: &str,
+) -> Result<Option<Alert>, MitigationError> {
     let Ok(id) = Ksuid::from_str(id) else {
         return Ok(None);
     };
-    match get_by_id_db(org, id).await {
-        Ok(alert) => Ok(Some(alert)),
+    match get_by_id(db, org, id).await {
+        Ok((_, alert)) => Ok(Some(alert)),
         Err(AlertError::AlertNotFound) => Ok(None),
         Err(err) => Err(anyhow::Error::new(err).into()),
     }
@@ -2524,6 +2889,125 @@ fn has_group_part(key: &str, expected: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn autoresolve_unreadable_alert_leaves_incomplete_coverage_on_each_check() {
+        let checker = crate::authz::fake_checker();
+        let approver = "autoresolve-coverage@example.test";
+        let org = "autoresolve-coverage";
+        let first = run_alert("first", Some(org));
+        let second = run_alert("second", Some(org));
+        checker.grant_read(approver, &first.sources.streams[0]);
+        let alerts = vec![first, second];
+        let denied = run_source_denials(approver, &alerts).await.unwrap();
+        let mut omitted = Vec::new();
+        let selected = select_run_alerts(alerts, &denied, &mut omitted);
+        let checks = pack_run_checks(
+            selected
+                .iter()
+                .map(|alert| run_group(&alert.id, 2))
+                .collect(),
+            &mut omitted,
+            10,
+        )
+        .unwrap();
+        assert_eq!(checks.len(), 2);
+        assert_eq!(
+            omitted,
+            [OmittedSignal {
+                alert_id: "second".into(),
+                name: "second".into(),
+                reason: OmittedSignalReason::NoReadAccess,
+            }]
+        );
+        for check in checks {
+            let measure: Measure = serde_json::from_str(&check.measure).unwrap();
+            assert_eq!(measure.omitted_signals, omitted);
+        }
+    }
+
+    #[test]
+    fn autoresolve_takes_five_eligible_alerts_in_firing_order() {
+        let alerts = ["six", "five", "four", "three", "two", "one"]
+            .into_iter()
+            .map(|id| run_alert(id, None))
+            .collect();
+        let mut omitted = Vec::new();
+        let selected = select_run_alerts(alerts, &[], &mut omitted);
+        let checks = pack_run_checks(
+            selected
+                .iter()
+                .map(|alert| run_group(&alert.id, 1))
+                .collect(),
+            &mut omitted,
+            10,
+        )
+        .unwrap();
+        let ids: Vec<_> = checks
+            .iter()
+            .map(|check| check.source_ref.as_deref().unwrap())
+            .collect();
+        assert_eq!(ids, ["six", "five", "four", "three", "two"]);
+        assert_eq!(omitted.len(), 1);
+        assert_eq!(omitted[0].alert_id, "one");
+        assert_eq!(omitted[0].reason, OmittedSignalReason::OverCap);
+    }
+
+    #[test]
+    fn autoresolve_budget_keeps_whole_alert_groups() {
+        let groups = vec![
+            run_group("first", 2),
+            run_group("second", 2),
+            run_group("third", 1),
+        ];
+        let mut omitted = Vec::new();
+        let checks = pack_run_checks(groups, &mut omitted, 3).unwrap();
+        let ids: Vec<_> = checks
+            .iter()
+            .map(|check| check.source_ref.as_deref().unwrap())
+            .collect();
+        assert_eq!(ids, ["first", "first", "third"]);
+        assert_eq!(omitted.len(), 1);
+        assert_eq!(omitted[0].alert_id, "second");
+        assert_eq!(omitted[0].reason, OmittedSignalReason::OverBudget);
+    }
+
+    fn run_alert(id: &str, org: Option<&str>) -> RunAlert {
+        let streams = org
+            .into_iter()
+            .map(|org| TypedStream {
+                org_id: org.into(),
+                stream_type: StreamType::Logs,
+                name: id.into(),
+            })
+            .collect();
+        RunAlert {
+            id: id.into(),
+            name: id.into(),
+            alert: Alert::default(),
+            sources: ResolvedSources {
+                streams,
+                ..Default::default()
+            },
+        }
+    }
+
+    fn run_group(id: &str, scopes: usize) -> RunAlertChecks {
+        let measure =
+            serde_json::to_string(&Measure::value("count".into(), None, "value")).unwrap();
+        RunAlertChecks {
+            alert: Some((id.into(), id.into())),
+            checks: vec![
+                Check {
+                    source: "alert".into(),
+                    source_ref: Some(id.into()),
+                    measure,
+                    ..Default::default()
+                };
+                scopes
+            ],
+        }
+    }
 
     #[tokio::test]
     async fn approval_names_the_unreadable_recovery_stream() {

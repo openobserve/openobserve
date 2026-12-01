@@ -399,6 +399,11 @@ pub(super) async fn launch_check(
             return;
         }
     };
+    if common::meta::incidents_v2::incidents_v2_enabled()
+        && let Err(error) = super::consume::retry_recording(db, &run).await
+    {
+        log::error!("[autoresolve] run {run_id} check could not record the attempt: {error}");
+    }
     // A stalled or timed-out turn may still run in the AI service and hold the session.
     turns.cancel(&run).await;
     let launched = match autoresolve_steps::list_for_run_with(db, org, run_id).await {

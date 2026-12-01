@@ -701,6 +701,7 @@ pub(crate) async fn approve_with(
         turn_deadline_us: Some(Some(turn_deadline_us(now))),
         turn_started_at_us: Some(Some(next_turn_started_at(&current, now))),
         plan_history,
+        attempt_id: fenced.then_some(None),
         error: fenced.then_some(None),
         updated_at_us: now,
         ..Default::default()
@@ -971,6 +972,13 @@ pub(crate) fn person_verdict_json(
 pub(crate) fn waiting_in_time(run: &RunRow, now_us: i64) -> bool {
     run.state == RunState::WaitingApproval.as_str()
         && run.approval_deadline_us.is_none_or(|d| now_us <= d)
+}
+
+/// The stored plan's title of the option with this id.
+pub(super) fn option_title(run: &RunRow, option_id: &str) -> Option<String> {
+    let plan: PlanInput = serde_json::from_str(run.plan.as_deref()?).ok()?;
+    let at = OPTION_IDS.iter().position(|id| *id == option_id)?;
+    plan.options.into_iter().nth(at).map(|o| o.title)
 }
 
 async fn prepare_approval(
@@ -1388,13 +1396,6 @@ fn replannable(state: RunState, run: &RunRow, kind: Option<CorrectionKind>, now:
 
 fn not_fixed_verdict(run: &RunRow, note: &str, email: &str, now: i64) -> String {
     person_verdict_json(run, PersonVerdict::NotFixed, Some(note), email, now)
-}
-
-/// The stored plan's title of the option with this id.
-fn option_title(run: &RunRow, option_id: &str) -> Option<String> {
-    let plan: PlanInput = serde_json::from_str(run.plan.as_deref()?).ok()?;
-    let at = OPTION_IDS.iter().position(|id| *id == option_id)?;
-    plan.options.into_iter().nth(at).map(|o| o.title)
 }
 
 fn clean_correction(note: &str) -> Option<String> {

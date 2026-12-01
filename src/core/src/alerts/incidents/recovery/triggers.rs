@@ -31,7 +31,7 @@ use super::{Check, TriggerKind, next_grid, trigger_kind};
 
 const MODULE: TriggerModule = TriggerModule::IncidentRecovery;
 
-pub(in crate::alerts::incidents) async fn sync_best_effort(org: &str, id: &str) {
+pub(crate) async fn sync_best_effort(org: &str, id: &str) {
     if incidents_v2_enabled()
         && let Err(error) = sync_incident(org, id).await
     {

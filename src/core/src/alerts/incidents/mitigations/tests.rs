@@ -381,6 +381,97 @@ async fn budget_lock_caps_org_checks() {
     }
 }
 
+#[cfg(feature = "enterprise")]
+#[tokio::test]
+async fn autoresolve_record_persists_check_timing_baseline_and_omissions() {
+    use config::meta::{alerts::incidents::OmittedSignalReason, autoresolve::PreFixValues};
+
+    for db in backends("autoresolve_record").await {
+        let row = new_incident(&db, "acme").await;
+        let trigger = now_micros() - MINUTE;
+        let values = PreFixValues::from([("us".to_owned(), 15.0)]);
+        let omitted = OmittedSignal {
+            alert_id: "unreadable".into(),
+            name: "Unreachable service".into(),
+            reason: OmittedSignalReason::NoReadAccess,
+        };
+        let mut request = request(None, None);
+        request.source_ref = Some("autoresolve:run:1:A".into());
+        let mut prepared = prepare_record(&db, &row, "ana", &request, async |measured| {
+            let check = Check {
+                source: "alert".into(),
+                source_ref: Some("readable".into()),
+                measure: json!({
+                    "kind": "value", "numerator": "count", "reducer": "sum", "unit": "count",
+                    "cv": 1,
+                })
+                .to_string(),
+                pre_fix_values: Some(serde_json::to_string(&values).unwrap()),
+                ..check(measured)
+            };
+            Ok(PreparedWatch::Run {
+                groups: vec![RunAlertChecks {
+                    alert: Some(("readable".into(), "Error count".into())),
+                    checks: vec![check],
+                }],
+                omitted: vec![omitted.clone()],
+                inputs: watch_inputs_for_run(&db, measured).await?,
+                measurement_incomplete: false,
+            })
+        })
+        .await
+        .unwrap();
+        let Prepared::Watch { trigger_at, .. } = &mut prepared else {
+            panic!("Expected a prepared watch");
+        };
+        *trigger_at = Some(trigger);
+        let txn = budget_transaction(&db, &row.org_id).await.unwrap();
+        let locked = get_locked(&txn, &row.org_id, &row.id).await.unwrap();
+        let provenance = FixProvenance {
+            source: "autoresolve".into(),
+            run_id: "run".into(),
+            revision: 1,
+            option_id: "A".into(),
+            executor: "system:autoresolve".into(),
+        };
+        let recorded = record_in(
+            &txn,
+            prepared,
+            locked,
+            "ana",
+            request,
+            Some(provenance.clone()),
+            50,
+        )
+        .await
+        .unwrap();
+        txn.commit().await.unwrap();
+        let [check_id] = recorded.check_ids.as_slice() else {
+            panic!("{recorded:?}");
+        };
+        let check = checks::get(&db, &row.org_id, check_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(check.trigger_at, trigger);
+        assert_eq!(recorded.fix_applied_at, trigger);
+        assert_eq!(check.attempt_id, recorded.attempt_id);
+        let baseline: PreFixValues =
+            serde_json::from_str(check.pre_fix_values.as_deref().unwrap()).unwrap();
+        assert_eq!(baseline, values);
+        let measure: Value = serde_json::from_str(&check.measure).unwrap();
+        assert_eq!(measure["omitted_signals"], json!([omitted]));
+        let events = incident_events::get_with(&db, &row.org_id, &row.id)
+            .await
+            .unwrap();
+        assert!(events.iter().any(|event| matches!(
+            &event.event_type, IncidentEventType::FixApplied {
+                provenance: Some(actual), omitted_signals, ..
+            } if actual == &provenance && omitted_signals.as_slice() == [omitted.clone()]
+        )));
+    }
+}
+
 #[tokio::test]
 async fn mitigation_r17_conflict_confirmation_expiry_and_replay() {
     for db in backends("recovery_conflict").await {

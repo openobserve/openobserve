@@ -15,7 +15,7 @@
 
 //! `autoresolve_runs`: one row per autoresolve run; state moves are conditional updates.
 
-use config::meta::autoresolve::{RunState, TriggerKind};
+use config::meta::autoresolve::{RunState, StepKind, StepState, TriggerKind};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend,
     DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select,
@@ -27,14 +27,27 @@ use svix_ksuid::KsuidLike;
 use super::{
     autoresolve_run_connections,
     entity::{
-        autoresolve_run_connections as chosen,
+        alert_incidents as incidents, autoresolve_run_connections as chosen,
         autoresolve_runs::{ActiveModel, Column, Entity, Model},
+        autoresolve_steps as steps,
     },
 };
 use crate::{
     db::{escape_like_prefix, get_orm_client_ro, get_orm_client_rw},
     errors::{DbError, Error},
 };
+
+// A turn can end between committing a confirmed change and recording its attempt.
+pub const RECORDABLE_STATES: [RunState; 8] = [
+    RunState::Proceeding,
+    RunState::Checking,
+    RunState::Worked,
+    RunState::NoChange,
+    RunState::Worse,
+    RunState::StepFailed,
+    RunState::OutcomeUnknown,
+    RunState::Failed,
+];
 
 /// The row a run starts as: `investigating`, revision 1.
 #[derive(Debug, Clone)]
@@ -86,6 +99,7 @@ pub struct RunPatch {
     pub ended_at_us: Option<Option<i64>>,
     pub person_verdict: Option<Option<String>>,
     pub plan_history: Option<String>,
+    pub attempt_id: Option<Option<String>>,
     pub updated_at_us: i64,
 }
 
@@ -114,6 +128,7 @@ impl RunPatch {
         let update = set(update, Column::Error, self.error);
         let update = set(update, Column::PersonVerdict, self.person_verdict);
         let update = set(update, Column::PlanHistory, self.plan_history);
+        let update = set(update, Column::AttemptId, self.attempt_id);
         set(update, Column::EndedAtUs, self.ended_at_us)
     }
 }
@@ -293,6 +308,64 @@ pub async fn list_live_past_turn_deadline_with<C: ConnectionTrait>(
         .await?)
 }
 
+pub async fn recordable_runs(
+    conn: &impl ConnectionTrait,
+    region: &str,
+    after: Option<&str>,
+    limit: u64,
+) -> Result<Vec<Model>, Error> {
+    let done = Query::select()
+        .expr(Expr::val(1))
+        .from(steps::Entity)
+        .and_where(Expr::col((steps::Entity, steps::Column::Org)).equals((Entity, Column::Org)))
+        .and_where(Expr::col((steps::Entity, steps::Column::RunId)).equals((Entity, Column::Id)))
+        .and_where(
+            Expr::col((steps::Entity, steps::Column::Revision)).equals((Entity, Column::Revision)),
+        )
+        .and_where(
+            Expr::col((steps::Entity, steps::Column::OptionId))
+                .equals((Entity, Column::ChosenOptionId)),
+        )
+        .and_where(Expr::col((steps::Entity, steps::Column::Kind)).eq(StepKind::Change.as_str()))
+        .and_where(Expr::col((steps::Entity, steps::Column::State)).eq(StepState::Done.as_str()))
+        .and_where(
+            Expr::col((steps::Entity, steps::Column::ConsumedAtUs))
+                .gte(Expr::col((steps::Entity, steps::Column::CreatedAtUs))),
+        )
+        .to_owned();
+    let incident = Query::select()
+        .expr(Expr::val(1))
+        .from(incidents::Entity)
+        .and_where(
+            Expr::col((incidents::Entity, incidents::Column::OrgId)).equals((Entity, Column::Org)),
+        )
+        .and_where(
+            Expr::col((incidents::Entity, incidents::Column::Id))
+                .equals((Entity, Column::IncidentId)),
+        )
+        .and_where(Expr::col((incidents::Entity, incidents::Column::Status)).ne("resolved"))
+        .and_where(Expr::col((incidents::Entity, incidents::Column::SecurityCase)).eq(false))
+        .and_where(Expr::col((incidents::Entity, incidents::Column::ArchivedAt)).is_null())
+        .and_where(Expr::col((incidents::Entity, incidents::Column::MergedIntoId)).is_null())
+        .to_owned();
+    let mut query = Entity::find()
+        .filter(Column::Region.eq(region))
+        .filter(Column::IncidentId.is_not_null())
+        .filter(Column::PlanHistory.is_not_null())
+        .filter(Column::AttemptId.is_null())
+        .filter(Column::State.is_in(RECORDABLE_STATES.iter().map(RunState::as_str)))
+        .filter(Expr::exists(done))
+        .filter(Expr::exists(incident));
+    if let Some(after) = after {
+        query = query.filter(Column::Id.gt(after));
+    }
+    Ok(query
+        .order_by_asc(Column::Id)
+        .limit(limit)
+        .all(conn)
+        .await?)
+}
+
 /// The incident's run that has not ended, one waiting for approval included, if any.
 pub async fn live_for_incident_with<C: ConnectionTrait>(
     conn: &C,
@@ -372,6 +445,23 @@ pub async fn set_state_with<C: ConnectionTrait>(
         .exec(conn)
         .await
         .map_err(unique_violation)?;
+    Ok(res.rows_affected == 1)
+}
+
+pub async fn set_attempt_in(
+    txn: &DatabaseTransaction,
+    run: &Model,
+    attempt_id: &str,
+    at: i64,
+) -> Result<bool, Error> {
+    let res = Entity::update_many()
+        .col_expr(Column::AttemptId, Expr::value(attempt_id))
+        .col_expr(Column::UpdatedAtUs, Expr::value(at))
+        .filter(Column::Org.eq(&run.org))
+        .filter(Column::Id.eq(&run.id))
+        .filter(Column::AttemptId.is_null())
+        .exec(txn)
+        .await?;
     Ok(res.rows_affected == 1)
 }
 

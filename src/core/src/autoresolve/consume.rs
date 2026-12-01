@@ -19,10 +19,14 @@
 use std::collections::{BTreeMap, HashMap};
 
 use config::{
-    meta::autoresolve::{
-        ConsumeRequest, ConsumeResponse, OptionInput, PlanInput, RESULT_CAP_BYTES, RefError,
-        RunState, StepInput, StepKind, StepRef, StepResultInput, StepState, args_hash, capitalized,
-        named_mcp, plan_fingerprint, redacted_text, resolve_refs, shown_result,
+    meta::{
+        alerts::incidents::{FixProvenance, IncidentEvent, IncidentEventType},
+        autoresolve::{
+            ConsumeRequest, ConsumeResponse, IncidentBinding, OptionInput, PlanInput,
+            RESULT_CAP_BYTES, RefError, RunState, StepInput, StepKind, StepRef, StepResultInput,
+            StepState, args_hash, capitalized, named_mcp, plan_fingerprint, redacted_text,
+            resolve_refs, shown_result,
+        },
     },
     utils::{delegation::RunTurn, time::now_micros},
 };
@@ -34,18 +38,23 @@ use infra::table::{
         alert_incidents::Model as IncidentRow, autoresolve_runs::Model as RunRow,
         autoresolve_steps::Model as StepRow,
     },
+    incident_events, incident_recovery_checks,
 };
 use o2_enterprise::enterprise::ai::toolsets::{AutoResolveConnection, push::normalize_tool_name};
-use sea_orm::{DatabaseTransaction, TransactionTrait};
+use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use serde_json::Value;
 
 use super::{
     AutoResolveError, after_transition, approval_deadline_us,
-    approve::{INCIDENT_MOVED, Seams, current_attempt, incident_moved},
+    approve::{INCIDENT_MOVED, Seams, current_attempt, incident_moved, option_title},
     chosen_steps, evidence, mark_not_run,
     plan::{OPTION_IDS, history_attempt, history_keeping_attempt},
     run_connection_ids, transition_with,
     turn::{ensure_run_turn, ensure_turn_incident, unknown_result},
+};
+use crate::alerts::incidents::{
+    mitigations::{self, MitigationError, Prepared, RecordRequest},
+    recovery,
 };
 
 /// `result_raw` only fills later steps' references; a larger result is not kept for them.
@@ -69,6 +78,18 @@ enum Decision {
     Failed { step_id: String, message: String },
     Held { step_id: String },
     IncidentRefusal { state: RunState, message: String },
+}
+
+enum ResultFollowup {
+    None,
+    Transition(RunState),
+    RecordAttempt,
+}
+
+struct PendingAttempt<'a> {
+    step: &'a StepRow,
+    binding: IncidentBinding,
+    trigger_at: i64,
 }
 
 struct ApprovalWrite {
@@ -204,6 +225,12 @@ pub(crate) async fn consume_with(
         fenced,
     )
     .await?;
+    if fenced
+        && let Decision::Failed { step_id, .. } = &decision
+        && let Some(step) = steps.iter().find(|step| &step.id == step_id)
+    {
+        append_later_step_failed(&txn, &run, step, now_micros()).await?;
+    }
     txn.commit().await?;
 
     match decision {
@@ -240,6 +267,67 @@ pub(crate) async fn record_result_with(
     input: StepResultInput,
     turn: RunTurn,
 ) -> Result<(), AutoResolveError> {
+    let (run, followup) = finish_step_result(seams, org, run_id, step_id, input, turn).await?;
+    match followup {
+        ResultFollowup::RecordAttempt => {
+            if let Err(error) = retry_recording(seams.db, &run).await {
+                log::error!("[autoresolve] run {run_id} attempt record will be retried: {error}");
+            }
+        }
+        ResultFollowup::Transition(to) => {
+            after_transition(org, run_id, to).await;
+            if to != RunState::Checking {
+                seams.turns.cancel(&run).await;
+            }
+        }
+        ResultFollowup::None => {}
+    }
+    write_evidence(seams, org, run_id, step_id).await;
+    Ok(())
+}
+
+pub(super) async fn retry_recording(
+    db: &DatabaseConnection,
+    run: &RunRow,
+) -> Result<(), AutoResolveError> {
+    if run.attempt_id.is_some() || run.incident_id.is_none() || approval_binding(run).is_none() {
+        return Ok(());
+    }
+    let steps = autoresolve_steps::list_for_run_with(db, &run.org, &run.id).await?;
+    let chosen = chosen_steps(run, &steps);
+    let Some(pending) = pending_attempt(run, &chosen) else {
+        return Ok(());
+    };
+    let Some((request, prepared)) = prepare_for_run(db, run, &pending).await? else {
+        return Ok(());
+    };
+    infra::race_point!("autoresolve.before_attempt_lock");
+    let Some((incident_id, checking)) =
+        record_attempt_in_run(db, run, &pending, request, prepared).await?
+    else {
+        return Ok(());
+    };
+    recovery::sync_best_effort(&run.org, &incident_id).await;
+    if checking {
+        after_transition(&run.org, &run.id, RunState::Checking).await;
+    }
+    Ok(())
+}
+
+pub(super) fn change_option(run: &RunRow) -> Option<(String, String)> {
+    let option_id = run.chosen_option_id.clone()?;
+    let summary = option_title(run, &option_id)?;
+    Some((option_id, summary))
+}
+
+async fn finish_step_result(
+    seams: &Seams<'_>,
+    org: &str,
+    run_id: &str,
+    step_id: &str,
+    input: StepResultInput,
+    turn: RunTurn,
+) -> Result<(RunRow, ResultFollowup), AutoResolveError> {
     let now = now_micros();
     let txn = seams.db.begin().await?;
     let run = autoresolve_runs::locked(&txn, org, run_id)
@@ -273,28 +361,232 @@ pub(crate) async fn record_result_with(
     if !finished {
         return Err(AutoResolveError::StepNotRunning);
     }
-    let mut moved = false;
-    if let Some(to) = run_to {
+    let fenced = seams.facts.incident_fence_enabled();
+    let followup = if fenced
+        && step_to == StepState::Done
+        && (pending_attempt(&run, &chosen).is_some()
+            || (run.attempt_id.is_none()
+                && change_handed_out(step)
+                && approval_binding(&run).is_some()))
+    {
+        ResultFollowup::RecordAttempt
+    } else if let Some(to) = run_to {
         let patch = RunPatch {
             error: run_error.map(Some),
             updated_at_us: now,
             ..Default::default()
         };
-        moved = transition_with(&txn, org, run_id, &[RunState::Proceeding], to, patch).await?;
-        if !moved {
+        if !transition_with(&txn, org, run_id, &[RunState::Proceeding], to, patch).await? {
             return Err(AutoResolveError::StepNotRunning);
         }
         mark_not_run(&txn, org, &chosen).await?;
-    }
-    txn.commit().await?;
-
-    if let Some(to) = run_to.filter(|_| moved) {
-        after_transition(org, run_id, to).await;
-        if to != RunState::Checking {
-            seams.turns.cancel(&run).await;
+        if fenced && step_to == StepState::Failed {
+            append_later_step_failed(&txn, &run, step, now).await?;
         }
+        ResultFollowup::Transition(to)
+    } else {
+        ResultFollowup::None
+    };
+    txn.commit().await?;
+    Ok((run, followup))
+}
+
+fn approval_binding(run: &RunRow) -> Option<IncidentBinding> {
+    let attempt = history_attempt(run)?;
+    if attempt.option_id != run.chosen_option_id {
+        return None;
     }
-    write_evidence(seams, org, run_id, step_id).await;
+    attempt.incident_binding
+}
+
+fn pending_attempt<'a>(run: &RunRow, chosen: &[&'a StepRow]) -> Option<PendingAttempt<'a>> {
+    if run.attempt_id.is_some()
+        || run.incident_id.is_none()
+        || !RunState::parse(&run.state)
+            .is_some_and(|state| autoresolve_runs::RECORDABLE_STATES.contains(&state))
+    {
+        return None;
+    }
+    let step = chosen
+        .iter()
+        .copied()
+        .find(|step| step.state == StepState::Done.as_str() && change_handed_out(step))?;
+    Some(PendingAttempt {
+        step,
+        binding: approval_binding(run)?,
+        trigger_at: step.consumed_at_us?,
+    })
+}
+
+async fn prepare_for_run(
+    db: &DatabaseConnection,
+    run: &RunRow,
+    pending: &PendingAttempt<'_>,
+) -> Result<Option<(RecordRequest, Prepared)>, AutoResolveError> {
+    let Some(incident_id) = &run.incident_id else {
+        return Ok(None);
+    };
+    let Some(row) = alert_incidents::get_with(db, &run.org, incident_id).await? else {
+        return Ok(None);
+    };
+    if !recording_is_current(&row, &pending.binding) {
+        return Ok(None);
+    }
+    let (option_id, summary) = change_option(run)
+        .ok_or_else(|| anyhow::anyhow!("Approved option missing for run {}", run.id))?;
+    let source_ref = format!("autoresolve:{}:{}:{option_id}", run.id, run.revision);
+    let request = RecordRequest {
+        summary,
+        kind: StepKind::Change.as_str().to_owned(),
+        option_key: Some(option_id),
+        command: None,
+        source_ref: Some(source_ref),
+        observed_ref: None,
+        expected_attempt_id: pending.binding.seen_attempt_id.clone(),
+        supersede_attempt_id: pending.binding.seen_attempt_id.clone(),
+        expect_effect_secs: None,
+        watch: None,
+    };
+    let actor = &pending.binding.approved_by;
+    let prepared = mitigations::prepare_record(db, &row, actor, &request, async |row| {
+        mitigations::prepare_run_watch(db, row, actor, pending.trigger_at).await
+    })
+    .await;
+    match prepared {
+        Ok(mut prepared) => match &mut prepared {
+            Prepared::Watch { trigger_at, .. } => {
+                *trigger_at = Some(pending.trigger_at);
+                Ok(Some((request, prepared)))
+            }
+            Prepared::Replay(_) => Ok(None),
+        },
+        Err(MitigationError::Current(_)) => Ok(None),
+        Err(error) => Err(anyhow::Error::from(error).into()),
+    }
+}
+
+async fn record_attempt_in_run(
+    db: &DatabaseConnection,
+    seen: &RunRow,
+    pending: &PendingAttempt<'_>,
+    request: RecordRequest,
+    prepared: Prepared,
+) -> Result<Option<(String, bool)>, AutoResolveError> {
+    let txn = db.begin().await?;
+    let Some(run) = autoresolve_runs::locked(&txn, &seen.org, &seen.id).await? else {
+        return Ok(None);
+    };
+    if run.attempt_id.is_some()
+        || run.revision != seen.revision
+        || run.chosen_option_id != seen.chosen_option_id
+        || run.incident_id != seen.incident_id
+    {
+        return Ok(None);
+    }
+    let steps = autoresolve_steps::list_for_run_with(&txn, &run.org, &run.id).await?;
+    let chosen = chosen_steps(&run, &steps);
+    let Some(fresh) = pending_attempt(&run, &chosen).filter(|fresh| {
+        fresh.step.id == pending.step.id
+            && fresh.trigger_at == pending.trigger_at
+            && fresh.binding == pending.binding
+    }) else {
+        return Ok(None);
+    };
+    let (Some(incident_id), Some(option_id)) = (&run.incident_id, &run.chosen_option_id) else {
+        return Ok(None);
+    };
+    incident_recovery_checks::lock_budget(&txn, &run.org).await?;
+    let Some(row) = alert_incidents::get_locked(&txn, &run.org, incident_id).await? else {
+        return Ok(None);
+    };
+    if !recording_is_current(&row, &fresh.binding) {
+        return Ok(None);
+    }
+    let provenance = FixProvenance {
+        source: "autoresolve".to_owned(),
+        run_id: run.id.clone(),
+        revision: run.revision,
+        option_id: option_id.clone(),
+        executor: "system:autoresolve".to_owned(),
+    };
+    let recorded = mitigations::record_in(
+        &txn,
+        prepared,
+        row,
+        &fresh.binding.approved_by,
+        request,
+        Some(provenance),
+        common::meta::incidents_v2::recovery_max_checks_per_org(),
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
+    anyhow::ensure!(
+        autoresolve_runs::set_attempt_in(&txn, &run, &recorded.attempt_id, now_micros()).await?,
+        "Run {} lost its attempt write",
+        run.id,
+    );
+    let checking = move_to_checking(&txn, &run, &chosen).await?;
+    txn.commit().await?;
+    Ok(Some((incident_id.clone(), checking)))
+}
+
+fn recording_is_current(row: &IncidentRow, binding: &IncidentBinding) -> bool {
+    !row.security_case
+        && row.archived_at.is_none()
+        && !incident_moved(row)
+        && row.lifecycle_epoch == binding.lifecycle_epoch
+        && row.fix_attempt_id == binding.seen_attempt_id
+}
+
+async fn move_to_checking(
+    txn: &DatabaseTransaction,
+    run: &RunRow,
+    chosen: &[&StepRow],
+) -> Result<bool, AutoResolveError> {
+    if !is_proceeding(run)
+        || chosen
+            .iter()
+            .any(|step| step.state != StepState::Done.as_str())
+    {
+        return Ok(false);
+    }
+    transition_with(
+        txn,
+        &run.org,
+        &run.id,
+        &[RunState::Proceeding],
+        RunState::Checking,
+        RunPatch::default(),
+    )
+    .await
+}
+
+async fn append_later_step_failed(
+    txn: &DatabaseTransaction,
+    run: &RunRow,
+    step: &StepRow,
+    now: i64,
+) -> Result<(), AutoResolveError> {
+    let (Some(incident_id), Some(attempt_id)) = (&run.incident_id, &run.attempt_id) else {
+        return Ok(());
+    };
+    if step.kind == StepKind::Change.as_str() {
+        incident_events::append_in(
+            txn,
+            &run.org,
+            incident_id,
+            IncidentEvent {
+                timestamp: now,
+                seq: 0,
+                event_type: IncidentEventType::AutoResolveLaterStepFailed {
+                    attempt_id: attempt_id.clone(),
+                    step_id: step.id.clone(),
+                    message: "a later step failed".to_owned(),
+                },
+            },
+        )
+        .await?;
+    }
     Ok(())
 }
 
@@ -332,6 +624,9 @@ async fn decide(
     if let Some(running) = chosen.iter().find(|s| in_state(s, StepState::Running)) {
         let replay = same_call(running, caller_id, req);
         return Ok(answer(if replay { ALREADY_RAN } else { STILL_RUNNING }));
+    }
+    if fenced && pending_attempt(run, &chosen).is_some() {
+        return Ok(answer(STILL_RUNNING));
     }
     let Some(next) = chosen.iter().find(|s| in_state(s, StepState::Approved)) else {
         return Ok(answer(NOT_PROCEEDING));
@@ -896,8 +1191,9 @@ mod tests {
     use infra::{
         race::{Barriers, Order, in_both_orders},
         table::entity::{
-            alert_incidents as incidents, autoresolve_steps::Entity as Steps,
-            incident_events as events, incident_recovery_checks as recovery_checks,
+            alert_incident_alerts as members, alert_incidents as incidents,
+            autoresolve_steps::Entity as Steps, incident_contexts, incident_events as events,
+            incident_recovery_checks as recovery_checks,
         },
     };
     use sea_orm::{
@@ -1042,6 +1338,8 @@ mod tests {
                 let backend = db.get_database_backend();
                 let schema = Schema::new(backend);
                 for table in [
+                    schema.create_table_from_entity(members::Entity),
+                    schema.create_table_from_entity(incident_contexts::Entity),
                     schema.create_table_from_entity(events::Entity),
                     schema.create_table_from_entity(recovery_checks::Entity),
                 ] {
@@ -1182,6 +1480,12 @@ mod tests {
                 .unwrap()
         }
 
+        async fn incident_events(&self) -> Vec<IncidentEvent> {
+            incident_events::get_with(&self.db, ORG, INCIDENT)
+                .await
+                .unwrap()
+        }
+
         async fn resolve(&self) -> IncidentRow {
             alert_incidents::update_status_by_with(
                 &self.db,
@@ -1225,6 +1529,8 @@ mod tests {
                         source_ref: None,
                         observed_ref: None,
                         watch_refused: None,
+                        provenance: None,
+                        omitted_signals: Vec::new(),
                         actor: "Priya".into(),
                     },
                 },
@@ -1537,7 +1843,8 @@ mod tests {
             h.consume(call("refresh", json!({}))).await,
             ConsumeResponse::Hold { .. }
         ));
-        h.approve(None, false).await.unwrap();
+        let attempt = h.incident().await.fix_attempt_id.unwrap();
+        h.approve(Some(&attempt), false).await.unwrap();
         h.resolve().await;
         assert_eq!(
             h.consume(call("verify", json!({}))).await,
@@ -1592,6 +1899,280 @@ mod tests {
             h.consume(call("restart", json!({}))).await,
             run_with("s1", json!({}))
         );
+        h.record_ok("s1", json!({"ok": true})).await;
+        assert_eq!(h.run().await.state, RunState::Checking.as_str());
+        assert!(h.run().await.attempt_id.is_none());
+        assert!(h.incident().await.fix_attempt_id.is_none());
+    }
+
+    #[tokio::test]
+    async fn confirmed_change_supersedes_the_approved_attempt_only_after_done() {
+        let h = Harness::linked().await;
+        h.record_failover().await;
+        h.approve(Some("failover"), true).await.unwrap();
+        assert!(h.run().await.attempt_id.is_none());
+        assert_eq!(
+            h.consume(call("restart", json!({}))).await,
+            run_with("s1", json!({}))
+        );
+        assert!(h.run().await.attempt_id.is_none());
+        assert_eq!(
+            h.incident().await.fix_attempt_id.as_deref(),
+            Some("failover")
+        );
+
+        h.record_ok("s1", json!({"ok": true})).await;
+        let run = h.run().await;
+        let attempt = run.attempt_id.as_deref().unwrap();
+        let incident = h.incident().await;
+        assert_eq!(run.state, RunState::Checking.as_str());
+        assert_eq!(incident.fix_attempt_id.as_deref(), Some(attempt));
+        assert_eq!(incident.fix_applied_by.as_deref(), Some(APPROVER));
+        assert!(
+            incident_recovery_checks::list(&h.db, ORG, INCIDENT)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        retry_recording(&h.db, &run).await.unwrap();
+        let events = h.incident_events().await;
+        let superseded: Vec<_> = events
+            .iter()
+            .filter_map(|event| match &event.event_type {
+                IncidentEventType::FixSuperseded {
+                    superseded_attempt_id,
+                    ..
+                } => Some(superseded_attempt_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(superseded, ["failover"]);
+        let applied: Vec<_> = events
+            .iter()
+            .filter_map(|event| match &event.event_type {
+                IncidentEventType::FixApplied {
+                    provenance: Some(provenance),
+                    source_ref,
+                    actor,
+                    watch_refused,
+                    attempt_id,
+                    ..
+                } => Some((provenance, source_ref, actor, watch_refused, attempt_id)),
+                _ => None,
+            })
+            .collect();
+        let [(provenance, source_ref, actor, watch_refused, attempt_id)] = applied.as_slice()
+        else {
+            panic!("{applied:?}");
+        };
+        assert_eq!(attempt_id.as_str(), attempt);
+        assert_eq!(actor.as_str(), APPROVER);
+        assert_eq!(source_ref.as_deref(), Some("autoresolve:run1:1:A"));
+        assert_eq!(watch_refused.as_deref(), Some("no_signal"));
+        assert_eq!(provenance.run_id, RUN);
+        assert_eq!(provenance.revision, 1);
+        assert_eq!(provenance.option_id, "A");
+        assert_eq!(provenance.source, "autoresolve");
+        assert_eq!(provenance.executor, "system:autoresolve");
+    }
+
+    #[tokio::test]
+    async fn concurrent_replays_record_a_committed_change_once() {
+        let h = Harness::linked().await;
+        h.approve(None, true).await.unwrap();
+        h.consume(call("restart", json!({}))).await;
+        assert!(h.incident().await.fix_attempt_id.is_none());
+        let result = StepResultInput {
+            ok: true,
+            unknown: false,
+            error: None,
+            result: None,
+        };
+        let (_, followup) = finish_step_result(&h.seams(), ORG, RUN, "s1", result, h.turn().await)
+            .await
+            .unwrap();
+        assert!(matches!(followup, ResultFollowup::RecordAttempt));
+        let before = h.run().await;
+        assert_eq!(before.state, RunState::Proceeding.as_str());
+        assert_eq!(h.states(1).await, [state("done", None)]);
+        assert!(before.attempt_id.is_none());
+        assert!(h.incident().await.fix_attempt_id.is_none());
+
+        let candidates = autoresolve_runs::recordable_runs(&h.db, &before.region, None, 10)
+            .await
+            .unwrap();
+        let [candidate] = candidates.as_slice() else {
+            panic!("{candidates:?}");
+        };
+        let barriers = Barriers::new();
+        barriers.arm("autoresolve.before_attempt_lock", 2);
+        let (first, second) = tokio::join!(
+            barriers.run(retry_recording(&h.db, candidate)),
+            barriers.run(retry_recording(&h.db, candidate)),
+        );
+        first.unwrap();
+        second.unwrap();
+        barriers.assert_all_met();
+        let after = h.run().await;
+        assert_eq!(after.state, RunState::Checking.as_str());
+        assert!(after.attempt_id.is_some());
+        assert_eq!(after.attempt_id, h.incident().await.fix_attempt_id);
+        assert_eq!(
+            h.incident_events()
+                .await
+                .iter()
+                .filter(|event| {
+                    matches!(event.event_type, IncidentEventType::FixApplied { .. })
+                })
+                .count(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn replay_records_a_confirmed_change_after_the_turn_ends() {
+        let h = Harness::linked().await;
+        h.approve(None, true).await.unwrap();
+        h.consume(call("restart", json!({}))).await;
+        let result = StepResultInput {
+            ok: true,
+            unknown: false,
+            error: None,
+            result: None,
+        };
+        finish_step_result(&h.seams(), ORG, RUN, "s1", result, h.turn().await)
+            .await
+            .unwrap();
+        assert!(
+            transition_with(
+                &h.db,
+                ORG,
+                RUN,
+                &[RunState::Proceeding],
+                RunState::Failed,
+                RunPatch::default(),
+            )
+            .await
+            .unwrap()
+        );
+        let before = h.run().await;
+        let candidates = autoresolve_runs::recordable_runs(&h.db, &before.region, None, 10)
+            .await
+            .unwrap();
+        let [candidate] = candidates.as_slice() else {
+            panic!("{candidates:?}");
+        };
+        retry_recording(&h.db, candidate).await.unwrap();
+
+        let after = h.run().await;
+        assert_eq!(after.state, RunState::Failed.as_str());
+        assert!(after.attempt_id.is_some());
+        assert_eq!(after.attempt_id, h.incident().await.fix_attempt_id);
+    }
+
+    #[tokio::test]
+    async fn failed_and_unknown_first_changes_record_no_attempt() {
+        for (unknown, expected) in [
+            (false, RunState::StepFailed),
+            (true, RunState::OutcomeUnknown),
+        ] {
+            let h = Harness::linked().await;
+            h.approve(None, true).await.unwrap();
+            h.consume(call("restart", json!({}))).await;
+            let result = StepResultInput {
+                ok: false,
+                unknown,
+                error: Some("connection lost".to_owned()),
+                result: None,
+            };
+            record_result_with(&h.seams(), ORG, RUN, "s1", result, h.turn().await)
+                .await
+                .unwrap();
+            let run = h.run().await;
+            assert_eq!(run.state, expected.as_str());
+            assert!(run.attempt_id.is_none());
+            assert!(h.incident().await.fix_attempt_id.is_none());
+            assert!(h.incident_events().await.iter().all(|event| !matches!(
+                event.event_type,
+                IncidentEventType::FixApplied { .. }
+                    | IncidentEventType::AutoResolveLaterStepFailed { .. }
+            )));
+            if unknown {
+                assert_eq!(run.error.as_deref(), Some(unknown_result(1).as_str()));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_later_change_failure_keeps_the_recorded_attempt_and_appends_an_event() {
+        let h = Harness::build(
+            vec![
+                step("restart", json!({}), vec![]),
+                step("refresh", json!({}), vec![]),
+                step("reload", json!({}), vec![]),
+            ],
+            test_connection(FP),
+            true,
+        )
+        .await;
+        h.approve(None, true).await.unwrap();
+        h.consume(call("restart", json!({}))).await;
+        h.record_ok("s1", json!({"ok": true})).await;
+        let attempt = h.run().await.attempt_id.unwrap();
+        assert_eq!(
+            h.consume(call("refresh", json!({}))).await,
+            run_with("s2", json!({}))
+        );
+        h.record_ok("s2", json!({"ok": true})).await;
+        assert_eq!(h.run().await.attempt_id.as_deref(), Some(attempt.as_str()));
+        assert_eq!(
+            h.consume(call("reload", json!({}))).await,
+            run_with("s3", json!({}))
+        );
+        let result = StepResultInput {
+            ok: false,
+            unknown: false,
+            error: Some("reload refused".to_owned()),
+            result: None,
+        };
+        record_result_with(&h.seams(), ORG, RUN, "s3", result, h.turn().await)
+            .await
+            .unwrap();
+
+        assert_eq!(h.run().await.state, RunState::StepFailed.as_str());
+        assert_eq!(h.run().await.attempt_id.as_deref(), Some(attempt.as_str()));
+        assert_eq!(
+            h.incident().await.fix_attempt_id.as_deref(),
+            Some(attempt.as_str())
+        );
+        assert!(h.incident_events().await.iter().any(|event| matches!(
+            &event.event_type, IncidentEventType::AutoResolveLaterStepFailed { attempt_id, step_id, message }
+                if attempt_id == &attempt && step_id == "s3" && message == "a later step failed"
+        )));
+    }
+
+    #[tokio::test]
+    async fn confirmed_result_after_the_incident_epoch_moves_records_no_attempt() {
+        let h = Harness::linked().await;
+        h.approve(None, true).await.unwrap();
+        h.consume(call("restart", json!({}))).await;
+        let result = StepResultInput {
+            ok: true,
+            unknown: false,
+            error: None,
+            result: None,
+        };
+        finish_step_result(&h.seams(), ORG, RUN, "s1", result, h.turn().await)
+            .await
+            .unwrap();
+        let mut moved: incidents::ActiveModel = h.incident().await.into();
+        moved.lifecycle_epoch = Set(1);
+        moved.update(&h.db).await.unwrap();
+        retry_recording(&h.db, &h.run().await).await.unwrap();
+
+        assert!(h.run().await.attempt_id.is_none());
+        assert!(h.incident().await.fix_attempt_id.is_none());
     }
 
     #[tokio::test]

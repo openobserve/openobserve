@@ -391,6 +391,9 @@ async fn get_event_metadata(
                 metadata.push(("transition_id", id.into()));
             }
         }
+        IncidentEventType::AutoResolveLaterStepFailed { .. } => {
+            anyhow::bail!("AutoResolve later step failures are timeline events");
+        }
         IncidentEventType::FixSuperseded {
             transition_id,
             attempt_id,

@@ -1168,6 +1168,8 @@ fn fix_event(attempt: &str, summary: &str) -> IncidentEventType {
         source_ref: None,
         observed_ref: None,
         watch_refused: None,
+        provenance: None,
+        omitted_signals: Vec::new(),
         actor: "responder@example.test".into(),
     }
 }

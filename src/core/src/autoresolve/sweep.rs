@@ -28,8 +28,9 @@ use sea_orm::{DatabaseConnection, TransactionTrait};
 use tokio::task::JoinHandle;
 
 use super::{
-    AutoResolveError, LiveTurns, TurnLauncher, after_transition, chosen_steps, mark_not_run,
-    transition_with,
+    AutoResolveError, LiveTurns, TurnLauncher, after_transition, chosen_steps,
+    consume::retry_recording,
+    mark_not_run, transition_with,
     turn::{self, Phase},
 };
 
@@ -91,6 +92,9 @@ pub(crate) async fn sweep_with(
     region: &str,
     now_us: i64,
 ) -> (SweepCounts, Vec<JoinHandle<()>>) {
+    if common::meta::incidents_v2::incidents_v2_enabled() {
+        retry_recordable_runs(db, region).await;
+    }
     let mut counts = SweepCounts::default();
     let mut launched = Vec::new();
     for rule in RULES {
@@ -98,6 +102,38 @@ pub(crate) async fn sweep_with(
         launched.extend(end_listed(db, &turns, rule, listed, now_us, &mut counts).await);
     }
     (counts, launched)
+}
+
+async fn retry_recordable_runs(db: &DatabaseConnection, region: &str) {
+    let mut after = None;
+    loop {
+        let runs = match autoresolve_runs::recordable_runs(
+            db,
+            region,
+            after.as_deref(),
+            SWEEP_BATCH,
+        )
+        .await
+        {
+            Ok(runs) => runs,
+            Err(error) => {
+                log::error!("[autoresolve] sweep could not list recordable runs: {error}");
+                return;
+            }
+        };
+        for run in &runs {
+            if let Err(error) = retry_recording(db, run).await {
+                log::error!(
+                    "[autoresolve] sweep could not record run {}: {error}",
+                    run.id
+                );
+            }
+        }
+        if runs.len() < SWEEP_BATCH as usize {
+            return;
+        }
+        after = runs.last().map(|run| run.id.clone());
+    }
 }
 
 async fn end_listed(

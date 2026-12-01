@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 
 use config::{
     meta::alerts::{
-        incidents::{IncidentEvent, IncidentEventType},
+        incidents::{FixProvenance, IncidentEvent, IncidentEventType, OmittedSignal},
         recovery::transitions::{
             self, CheckState, CheckTiming, GuardFacts, RecoveryEvent, Refusal,
         },
@@ -315,19 +315,19 @@ pub enum PreparedWatch {
     CannotMeasure,
     Budget,
     Checks(Vec<Check>, WatchInputs),
+    #[cfg(feature = "enterprise")]
+    Run {
+        groups: Vec<RunAlertChecks>,
+        inputs: WatchInputs,
+        omitted: Vec<OmittedSignal>,
+        measurement_incomplete: bool,
+    },
 }
 
-impl PreparedWatch {
-    fn into_checks(self, result: &mut Recorded) -> Vec<Check> {
-        let reason = match self {
-            Self::Checks(rows, _) => return rows,
-            Self::None => return Vec::new(),
-            Self::CannotMeasure => "cannot_measure",
-            Self::Budget => "budget",
-        };
-        result.watch_refused = Some(reason.to_owned());
-        Vec::new()
-    }
+#[cfg(feature = "enterprise")]
+pub struct RunAlertChecks {
+    pub(crate) alert: Option<(String, String)>,
+    pub(crate) checks: Vec<Check>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -335,6 +335,8 @@ pub struct WatchInputs {
     onset_minute: i64,
     regions: Vec<Option<String>>,
     opening_alert: Option<String>,
+    #[cfg(feature = "enterprise")]
+    run_alerts: Vec<(String, String)>,
 }
 
 #[cfg(feature = "enterprise")]
@@ -343,10 +345,14 @@ pub struct WatchReadSources {
     signal: Signal,
 }
 
-struct RecordSnapshot {
-    row: incident::Model,
-    events: Vec<IncidentEvent>,
-    replay: Option<Recorded>,
+pub(crate) enum Prepared {
+    Replay(Recorded),
+    Watch {
+        reopen_count: i32,
+        onset: i64,
+        watch: PreparedWatch,
+        trigger_at: Option<i64>,
+    },
 }
 
 #[cfg(feature = "enterprise")]
@@ -412,6 +418,134 @@ pub async fn claim(
         request,
     )
     .await
+}
+
+pub(crate) async fn prepare_record(
+    db: &DatabaseConnection,
+    prior: &incident::Model,
+    actor: &str,
+    request: &RecordRequest,
+    prepare: impl AsyncFnOnce(&incident::Model) -> Result<PreparedWatch, MitigationError>,
+) -> Result<Prepared, MitigationError> {
+    let txn = db.begin().await?;
+    let row = get_locked(&txn, &prior.org_id, &prior.id).await?;
+    let (_, replay) = preflight_record(&txn, &row, request, actor).await?;
+    txn.commit().await?;
+    if let Some(replay) = replay {
+        return Ok(Prepared::Replay(replay));
+    }
+
+    let watch = prepare(&row).await?;
+    #[cfg(feature = "enterprise")]
+    let watch = signals::pre_fix::capture(db, &row, watch).await;
+    Ok(Prepared::Watch {
+        reopen_count: row.reopen_count,
+        onset: row.impact_start_at.unwrap_or(row.first_alert_at),
+        watch,
+        trigger_at: None,
+    })
+}
+
+#[cfg(feature = "enterprise")]
+pub(crate) async fn prepare_run_watch(
+    db: &DatabaseConnection,
+    row: &incident::Model,
+    actor: &str,
+    trigger_at: i64,
+) -> Result<PreparedWatch, MitigationError> {
+    let mut watch = signals::prepare_watch_for_run(db, row, actor).await?;
+    if let PreparedWatch::Run { groups, .. } = &mut watch {
+        for group in groups {
+            signals::pre_fix::capture_for_run(db, &mut group.checks, trigger_at).await;
+        }
+    }
+    Ok(watch)
+}
+
+pub(crate) async fn record_in(
+    txn: &DatabaseTransaction,
+    prepared: Prepared,
+    row: incident::Model,
+    actor: &str,
+    request: RecordRequest,
+    provenance: Option<FixProvenance>,
+    cap: usize,
+) -> Result<Recorded, MitigationError> {
+    let (events, replay) = preflight_record(txn, &row, &request, actor).await?;
+    if let Some(replay) = replay {
+        return Ok(replay);
+    }
+    let Prepared::Watch {
+        reopen_count,
+        onset,
+        watch,
+        trigger_at,
+    } = prepared
+    else {
+        return Err(MitigationError::MeasurementChanged);
+    };
+    if reopen_count != row.reopen_count {
+        return Err(MitigationError::MeasurementChanged);
+    }
+    verify_watch_inputs(txn, &row, request.watch.as_ref(), &watch).await?;
+    let observed = confirmed_rollout(txn, &row, actor, &request).await?;
+    let now = now_micros();
+    let mut result = Recorded {
+        attempt_id: config::ider::generate(),
+        fix_applied_at: trigger_at.unwrap_or(now),
+        check_ids: Vec::new(),
+        watch_refused: None,
+    };
+    let transition_id = config::ider::generate_ulid(now);
+    supersede_attempt(txn, &row, &result, &transition_id, now).await?;
+    let (due, omitted_signals) =
+        record_checks(txn, &row, (watch, onset), cap, &mut result, now).await?;
+    write_attempt(
+        txn,
+        row.clone(),
+        Some((&result.attempt_id, actor, result.fix_applied_at)),
+        due,
+        now,
+        &events,
+    )
+    .await?;
+    if row.fix_attempt_id.is_none()
+        && let Some((reference, at)) = request.observed_ref.as_deref().zip(observed)
+    {
+        append(
+            txn,
+            &row,
+            now,
+            IncidentEventType::RollbackObserved {
+                transition_id: transition_id.clone(),
+                attempt_id: result.attempt_id.clone(),
+                change_ref: reference.to_owned(),
+                at,
+            },
+        )
+        .await?;
+    }
+    append(
+        txn,
+        &row,
+        now,
+        IncidentEventType::FixApplied {
+            transition_id: Some(transition_id),
+            attempt_id: result.attempt_id.clone(),
+            summary: request.summary,
+            kind: request.kind,
+            option_key: request.option_key,
+            command: request.command,
+            source_ref: request.source_ref,
+            observed_ref: request.observed_ref,
+            watch_refused: result.watch_refused.clone(),
+            actor: actor.to_owned(),
+            provenance,
+            omitted_signals,
+        },
+    )
+    .await?;
+    Ok(result)
 }
 
 pub fn ensure_recordable(row: &incident::Model) -> Result<(), MitigationError> {
@@ -527,13 +661,52 @@ async fn watch_inputs(
     row: &incident::Model,
     watch: Option<&Watch>,
 ) -> Result<WatchInputs, MitigationError> {
-    let links = members::Entity::find()
+    watch_inputs_for_links(row, watch, &linked_alerts(db, row).await?)
+}
+
+#[cfg(feature = "enterprise")]
+async fn watch_inputs_for_run(
+    db: &impl ConnectionTrait,
+    row: &incident::Model,
+) -> Result<WatchInputs, MitigationError> {
+    use config::meta::alerts::incidents::AlertKind;
+
+    let mut links = linked_alerts(db, row).await?;
+    let mut inputs = watch_inputs_for_links(row, None, &links)?;
+    links.sort_by(|a, b| {
+        b.alert_fired_at
+            .cmp(&a.alert_fired_at)
+            .then_with(|| a.alert_id.cmp(&b.alert_id))
+    });
+    let mut seen = BTreeSet::new();
+    for link in links {
+        if AlertKind::from_stored(&link.alert_kind) == AlertKind::Internal
+            && seen.insert(link.alert_id.clone())
+        {
+            inputs.run_alerts.push((link.alert_id, link.alert_name));
+        }
+    }
+    Ok(inputs)
+}
+
+async fn linked_alerts(
+    db: &impl ConnectionTrait,
+    row: &incident::Model,
+) -> Result<Vec<members::Model>, MitigationError> {
+    Ok(members::Entity::find()
         .filter(members::Column::IncidentId.eq(&row.id))
         .order_by_asc(members::Column::CreatedAt)
         .order_by_asc(members::Column::AlertFiredAt)
         .order_by_asc(members::Column::AlertId)
         .all(db)
-        .await?;
+        .await?)
+}
+
+fn watch_inputs_for_links(
+    row: &incident::Model,
+    watch: Option<&Watch>,
+    links: &[members::Model],
+) -> Result<WatchInputs, MitigationError> {
     let opening_alert = watch
         .and_then(|watch| watch.signal.as_ref())
         .is_none()
@@ -548,8 +721,8 @@ async fn watch_inputs(
     };
     let mut regions = BTreeSet::from_iter(region(&row.group_values));
     for link in links {
-        if let Some(labels) = link.labels {
-            let labels = serde_json::from_str(&labels).map_err(anyhow::Error::from)?;
+        if let Some(labels) = &link.labels {
+            let labels = serde_json::from_str(labels).map_err(anyhow::Error::from)?;
             regions.extend(region(&labels));
         }
     }
@@ -562,6 +735,8 @@ async fn watch_inputs(
             regions.into_iter().map(Some).collect()
         },
         opening_alert,
+        #[cfg(feature = "enterprise")]
+        run_alerts: Vec::new(),
     })
 }
 
@@ -573,139 +748,26 @@ async fn record_with(
     prepare: impl AsyncFnOnce(&incident::Model) -> Result<PreparedWatch, MitigationError>,
     cap: usize,
 ) -> Result<Recorded, MitigationError> {
-    let txn = db.begin().await?;
-    let RecordSnapshot {
-        row: measured,
-        replay,
-        ..
-    } = preflight_record(&txn, prior, &request, actor).await?;
-    txn.commit().await?;
-    if let Some(replay) = replay {
+    let prepared = prepare_record(db, prior, actor, &request, prepare).await?;
+    if let Prepared::Replay(replay) = prepared {
         return Ok(replay);
     }
-    let watch = prepare(&measured).await?;
-    #[cfg(feature = "enterprise")]
-    let watch = signals::pre_fix::capture(db, &measured, watch).await;
-
     infra::race_point!("mitigations.before_budget_lock");
     let txn = budget_transaction(db, &prior.org_id).await?;
-    let RecordSnapshot {
-        row,
-        events,
-        replay,
-    } = preflight_record(&txn, prior, &request, actor).await?;
-    if let Some(replay) = replay {
-        txn.commit().await?;
-        return Ok(replay);
-    }
-    if measured.reopen_count != row.reopen_count {
-        return Err(MitigationError::MeasurementChanged);
-    }
-    if let PreparedWatch::Checks(_, inputs) = &watch
-        && *inputs != watch_inputs(&txn, &row, request.watch.as_ref()).await?
-    {
-        return Err(MitigationError::MeasurementChanged);
-    }
-    let previous = row.fix_attempt_id.as_deref();
-    let observed = match request.observed_ref.as_deref() {
-        #[cfg(feature = "enterprise")]
-        Some(reference) => Some(
-            crate::alerts::what_changed::confirm_rollout(
-                &txn,
-                &row,
-                actor,
-                reference,
-                request.option_key.as_deref(),
-            )
-            .await?,
-        ),
-        #[cfg(not(feature = "enterprise"))]
-        Some(_) => return Err(MitigationError::BadRequest("observed_ref is unavailable")),
-        None => None,
-    };
-    let now = now_micros();
-    let attempt = config::ider::generate();
-    let transition_id = config::ider::generate_ulid(now);
-    if let Some(previous) = previous {
-        checks::supersede_in(&txn, &row, previous, now).await?;
-        append(
-            &txn,
-            &row,
-            now,
-            IncidentEventType::FixSuperseded {
-                transition_id: Some(transition_id.clone()),
-                attempt_id: attempt.clone(),
-                superseded_attempt_id: previous.to_owned(),
-            },
-        )
-        .await?;
-    }
-    let mut result = Recorded {
-        attempt_id: attempt,
-        fix_applied_at: now,
-        check_ids: Vec::new(),
-        watch_refused: None,
-    };
-    let rows = watch.into_checks(&mut result);
-    #[cfg(feature = "enterprise")]
-    let rows = signals::pre_fix::crop(&measured, rows, now);
-    let due = create_checks(&txn, &row, rows, cap, &mut result, now).await?;
-    write_attempt(
-        &txn,
-        row.clone(),
-        Some((&result.attempt_id, actor, now)),
-        due,
-        now,
-        &events,
-    )
-    .await?;
-    if previous.is_none()
-        && let Some((reference, at)) = request.observed_ref.as_deref().zip(observed)
-    {
-        append(
-            &txn,
-            &row,
-            now,
-            IncidentEventType::RollbackObserved {
-                transition_id: transition_id.clone(),
-                attempt_id: result.attempt_id.clone(),
-                change_ref: reference.to_owned(),
-                at,
-            },
-        )
-        .await?;
-    }
-    append(
-        &txn,
-        &row,
-        now,
-        IncidentEventType::FixApplied {
-            transition_id: Some(transition_id),
-            attempt_id: result.attempt_id.clone(),
-            summary: request.summary,
-            kind: request.kind,
-            option_key: request.option_key,
-            command: request.command,
-            source_ref: request.source_ref,
-            observed_ref: request.observed_ref,
-            watch_refused: result.watch_refused.clone(),
-            actor: actor.to_owned(),
-        },
-    )
-    .await?;
+    let row = get_locked(&txn, &prior.org_id, &prior.id).await?;
+    let result = record_in(&txn, prepared, row, actor, request, None, cap).await?;
     txn.commit().await?;
     Ok(result)
 }
 
 async fn preflight_record(
     txn: &DatabaseTransaction,
-    prior: &incident::Model,
+    row: &incident::Model,
     request: &RecordRequest,
     actor: &str,
-) -> Result<RecordSnapshot, MitigationError> {
-    let row = get_locked(txn, &prior.org_id, &prior.id).await?;
-    ensure_recordable(&row)?;
-    ensure_open(&row, RecoveryEvent::Record)?;
+) -> Result<(Vec<IncidentEvent>, Option<Recorded>), MitigationError> {
+    ensure_recordable(row)?;
+    ensure_open(row, RecoveryEvent::Record)?;
     if row.acknowledged_by.is_none() {
         return Err(MitigationError::AcknowledgementRequired);
     }
@@ -716,12 +778,130 @@ async fn preflight_record(
         .into_iter()
         .filter(|r| Some(r.attempt_id.as_str()) == row.fix_attempt_id.as_deref())
         .collect();
-    let replay = record_guard(&row, request, actor, now, &events, current)?;
-    Ok(RecordSnapshot {
+    let replay = record_guard(row, request, actor, now, &events, current)?;
+    Ok((events, replay))
+}
+
+async fn verify_watch_inputs(
+    txn: &DatabaseTransaction,
+    row: &incident::Model,
+    request: Option<&Watch>,
+    prepared: &PreparedWatch,
+) -> Result<(), MitigationError> {
+    let (expected, actual) = match prepared {
+        PreparedWatch::Checks(_, inputs) => (inputs, watch_inputs(txn, row, request).await?),
+        #[cfg(feature = "enterprise")]
+        PreparedWatch::Run { inputs, .. } => (inputs, watch_inputs_for_run(txn, row).await?),
+        PreparedWatch::None | PreparedWatch::CannotMeasure | PreparedWatch::Budget => return Ok(()),
+    };
+    if *expected != actual {
+        return Err(MitigationError::MeasurementChanged);
+    }
+    Ok(())
+}
+
+async fn confirmed_rollout(
+    _txn: &DatabaseTransaction,
+    _row: &incident::Model,
+    _actor: &str,
+    request: &RecordRequest,
+) -> Result<Option<i64>, MitigationError> {
+    match request.observed_ref.as_deref() {
+        #[cfg(feature = "enterprise")]
+        Some(reference) => Ok(Some(
+            crate::alerts::what_changed::confirm_rollout(
+                _txn,
+                _row,
+                _actor,
+                reference,
+                request.option_key.as_deref(),
+            )
+            .await?,
+        )),
+        #[cfg(not(feature = "enterprise"))]
+        Some(_) => Err(MitigationError::BadRequest("observed_ref is unavailable")),
+        None => Ok(None),
+    }
+}
+
+async fn supersede_attempt(
+    txn: &DatabaseTransaction,
+    row: &incident::Model,
+    result: &Recorded,
+    transition_id: &str,
+    now: i64,
+) -> Result<(), MitigationError> {
+    let Some(previous) = row.fix_attempt_id.as_deref() else {
+        return Ok(());
+    };
+    checks::supersede_in(txn, row, previous, now).await?;
+    append(
+        txn,
         row,
-        events,
-        replay,
-    })
+        now,
+        IncidentEventType::FixSuperseded {
+            transition_id: Some(transition_id.to_owned()),
+            attempt_id: result.attempt_id.clone(),
+            superseded_attempt_id: previous.to_owned(),
+        },
+    )
+    .await
+}
+
+async fn record_checks(
+    txn: &DatabaseTransaction,
+    row: &incident::Model,
+    (watch, _onset): (PreparedWatch, i64),
+    cap: usize,
+    result: &mut Recorded,
+    now: i64,
+) -> Result<(Option<i64>, Vec<OmittedSignal>), MitigationError> {
+    let rows = match watch {
+        PreparedWatch::None => return Ok((None, Vec::new())),
+        PreparedWatch::CannotMeasure | PreparedWatch::Budget => {
+            let reason = if matches!(watch, PreparedWatch::Budget) {
+                "budget"
+            } else {
+                "cannot_measure"
+            };
+            result.watch_refused = Some(reason.to_owned());
+            return Ok((None, Vec::new()));
+        }
+        PreparedWatch::Checks(rows, _) => rows,
+        #[cfg(feature = "enterprise")]
+        PreparedWatch::Run {
+            groups,
+            mut omitted,
+            measurement_incomplete,
+            ..
+        } => {
+            if groups.is_empty() {
+                let reason = if measurement_incomplete {
+                    "cannot_measure"
+                } else {
+                    "no_signal"
+                };
+                result.watch_refused = Some(reason.to_owned());
+                return Ok((None, omitted));
+            }
+            let live = checks::count_live_org(txn, &row.org_id).await?;
+            let available = cap.saturating_sub(usize::try_from(live).unwrap_or(usize::MAX));
+            let rows = signals::pack_run_checks(groups, &mut omitted, available)?;
+            if rows.is_empty() {
+                result.watch_refused = Some("budget".to_owned());
+            } else if measurement_incomplete {
+                result.watch_refused = Some("cannot_measure".to_owned());
+            }
+            let due = insert_checks(txn, rows, result, now).await?;
+            return Ok((due, omitted));
+        }
+    };
+    #[cfg(feature = "enterprise")]
+    let rows = signals::pre_fix::crop(_onset, rows, now);
+    Ok((
+        create_checks(txn, row, rows, cap, MAX_PER_ATTEMPT, result, now).await?,
+        Vec::new(),
+    ))
 }
 
 fn record_guard(
@@ -1022,6 +1202,7 @@ async fn create_checks(
     row: &incident::Model,
     rows: Vec<Check>,
     cap: usize,
+    max_per_attempt: usize,
     result: &mut Recorded,
     now: i64,
 ) -> Result<Option<i64>, MitigationError> {
@@ -1029,10 +1210,19 @@ async fn create_checks(
         return Ok(None);
     }
     let live = checks::count_live_org(txn, &row.org_id).await?;
-    if rows.len() > MAX_PER_ATTEMPT || live.saturating_add(rows.len() as u64) > cap as u64 {
+    if rows.len() > max_per_attempt || live.saturating_add(rows.len() as u64) > cap as u64 {
         result.watch_refused = Some("budget".to_owned());
         return Ok(None);
     }
+    insert_checks(txn, rows, result, now).await
+}
+
+async fn insert_checks(
+    txn: &DatabaseTransaction,
+    rows: Vec<Check>,
+    result: &mut Recorded,
+    now: i64,
+) -> Result<Option<i64>, MitigationError> {
     let grace = common::meta::incidents_v2::recovery_settings().deadline_secs * 1_000_000;
     let mut due = None;
     for mut check in rows {
@@ -1103,7 +1293,9 @@ async fn revive(
     };
     let Some(IncidentEvent {
         timestamp,
-        event_type: IncidentEventType::FixApplied { actor, .. },
+        event_type: IncidentEventType::FixApplied {
+            actor, provenance, ..
+        },
         ..
     }) = applied(events, id)
     else {
@@ -1120,7 +1312,12 @@ async fn revive(
         check_ids: Vec::new(),
         watch_refused: None,
     };
-    let due = create_checks(txn, row, rows, cap, &mut result, now).await?;
+    let max_per_attempt = if provenance.is_some() {
+        cap
+    } else {
+        MAX_PER_ATTEMPT
+    };
+    let due = create_checks(txn, row, rows, cap, max_per_attempt, &mut result, now).await?;
     if result.watch_refused.is_some() {
         return Err(MitigationError::RevivalBudget);
     }

@@ -24,7 +24,7 @@ use config::{
     meta::{
         alerts::recovery::transitions::Phase,
         autoresolve::{
-            PlanInput, PlanRevision, RunState, StepKind, StepRef, mcp_short_description,
+            PlanInput, PlanRevision, RunState, StepKind, StepRef, StepState, mcp_short_description,
             result_text,
         },
         oncall::{
@@ -347,6 +347,15 @@ pub struct AutoResolveTurnStatus {
     pub check_retry: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct AutoResolveRecordPrefill {
+    pub summary: String,
+    pub kind: String,
+    pub option_key: String,
+    pub command: String,
+    pub source_ref: Option<String>,
+}
+
 /// `GET …/autoresolve/runs/{run_id}` and each `snapshot` of its live stream.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct AutoResolveRunDetail {
@@ -384,6 +393,8 @@ pub struct AutoResolveRunDetail {
     pub can_approve: bool,
     /// The chosen option's steps in the current revision; empty until an option is approved.
     pub steps: Vec<AutoResolveStep>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prefill: Option<AutoResolveRecordPrefill>,
     pub outcome: Option<AutoResolveOutcome>,
     pub thread: RcaThread,
     pub autoresolve: Option<AutoResolveRunOf>,
@@ -669,6 +680,13 @@ impl Loaded {
             None => Vec::new(),
         };
         let (incident, trigger) = incident_detail(run, email).await?;
+        let prefill = if common::meta::incidents_v2::incidents_v2_enabled()
+            && incident.as_ref().is_some_and(|view| view.phase.is_some())
+        {
+            record_prefill(run, &steps)
+        } else {
+            None
+        };
         let error = run.error.as_ref().filter(|_| {
             run.state == RunState::WaitingApproval.as_str()
                 && incident.as_ref().is_some_and(|view| view.phase.is_some())
@@ -701,6 +719,7 @@ impl Loaded {
             approvers,
             can_approve,
             steps,
+            prefill,
             outcome,
             thread,
             autoresolve: self.autoresolve().await?,
@@ -1382,6 +1401,23 @@ fn step_view(row: &StepRow, names: &ConnectionNames) -> AutoResolveStep {
     }
 }
 
+fn record_prefill(run: &RunRow, steps: &[AutoResolveStep]) -> Option<AutoResolveRecordPrefill> {
+    if run.state != RunState::OutcomeUnknown.as_str() {
+        return None;
+    }
+    let step = steps.iter().find(|step| {
+        step.kind == StepKind::Change.as_str() && step.state == StepState::OutcomeUnknown.as_str()
+    })?;
+    let (option_key, summary) = super::consume::change_option(run)?;
+    Some(AutoResolveRecordPrefill {
+        summary,
+        kind: step.kind.clone(),
+        option_key,
+        command: step.tool.clone(),
+        source_ref: None,
+    })
+}
+
 fn changed_mcps(steps: &[AutoResolveStep], names: &ConnectionNames) -> Vec<AutoResolveChangedMcp> {
     let mut seen = HashSet::new();
     steps
@@ -1486,6 +1522,55 @@ mod tests {
         assert!(incident.is_none());
         assert!(trigger.alert_id.is_none());
         assert_eq!(trigger.label, "Started by an incident");
+    }
+
+    #[tokio::test]
+    async fn outcome_unknown_prefills_the_change_for_person_recording() {
+        let db = memory_db().await;
+        let run = autoresolve_runs::insert_with(&db, new_run("run"))
+            .await
+            .unwrap();
+        let mut step = new_step("run", "s1", "A", 1, "c1", "ops");
+        step.state = StepState::OutcomeUnknown;
+        step.tool = "restart".into();
+        autoresolve_steps::insert_many(&db, vec![step])
+            .await
+            .unwrap();
+        let steps = autoresolve_steps::list_for_run_with(&db, ORG, "run")
+            .await
+            .unwrap();
+        let names = names(&[], &[]);
+        let steps: Vec<_> = steps.iter().map(|step| step_view(step, &names)).collect();
+        let run = RunRow {
+            state: RunState::OutcomeUnknown.as_str().into(),
+            chosen_option_id: Some("A".into()),
+            plan: Some(
+                json!({
+                    "omitted_count": 0,
+                    "options": [{
+                        "title": "Restart the worker",
+                        "recommended": true,
+                        "changes_production_directly": true,
+                        "tradeoffs": "",
+                        "reason": "",
+                        "steps": []
+                    }]
+                })
+                .to_string(),
+            ),
+            ..run
+        };
+        let prefill = record_prefill(&run, &steps).unwrap();
+        assert_eq!(
+            serde_json::to_value(prefill).unwrap(),
+            json!({
+                "summary": "Restart the worker",
+                "kind": "change",
+                "option_key": "A",
+                "command": "restart",
+                "source_ref": null
+            })
+        );
     }
 
     fn names(current: &[(&str, &str)], stored: &[(&str, &str)]) -> ConnectionNames {

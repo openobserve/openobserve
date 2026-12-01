@@ -1179,6 +1179,30 @@ pub struct IncidentEvent {
     pub event_type: IncidentEventType,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FixProvenance {
+    pub source: String,
+    pub run_id: String,
+    pub revision: i32,
+    pub option_id: String,
+    pub executor: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct OmittedSignal {
+    pub alert_id: String,
+    pub name: String,
+    pub reason: OmittedSignalReason,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OmittedSignalReason {
+    NoReadAccess,
+    OverCap,
+    OverBudget,
+}
+
 /// Tagged enum of all possible incident event types
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "type", content = "data")]
@@ -1461,7 +1485,19 @@ pub enum IncidentEventType {
         observed_ref: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         watch_refused: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provenance: Option<FixProvenance>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        omitted_signals: Vec<OmittedSignal>,
         actor: String,
+    },
+    AutoResolveLaterStepFailed {
+        #[serde(default)]
+        attempt_id: String,
+        #[serde(default)]
+        step_id: String,
+        #[serde(default)]
+        message: String,
     },
     FixSuperseded {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1620,6 +1656,7 @@ impl IncidentEventType {
         "Declared",
         "ContextAttached",
         "FixApplied",
+        "AutoResolveLaterStepFailed",
         "FixSuperseded",
         "FixRetracted",
         "FixClaimed",
@@ -2669,7 +2706,14 @@ mod tests {
                 source_ref: None,
                 observed_ref: None,
                 watch_refused: None,
+                provenance: None,
+                omitted_signals: Vec::new(),
                 actor: "actor".to_owned(),
+            },
+            IncidentEventType::AutoResolveLaterStepFailed {
+                attempt_id: "attempt".into(),
+                step_id: "step".into(),
+                message: "a later step failed".into(),
             },
             IncidentEventType::FixSuperseded {
                 transition_id: None,
