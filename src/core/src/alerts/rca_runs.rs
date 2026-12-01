@@ -774,6 +774,7 @@ pub(crate) mod tests {
             security_case: false,
             historical: false,
             last_detection_at: None,
+            incident_type_id: None,
             ..Default::default()
         }
         .into();

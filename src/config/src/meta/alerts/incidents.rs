@@ -21,6 +21,7 @@ use utoipa::ToSchema;
 use super::{
     ack::AckSource,
     action_items::ActionItemChange,
+    incident_custom_fields::FieldValueInput,
     incident_fields::ResolutionDetails,
     rca_runs::SkipReason,
     rca_steering::SteerKind,
@@ -418,6 +419,12 @@ pub struct Incident {
     /// Per-org human number, shown as INC-<n>
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number: Option<i64>,
+    #[serde(default)]
+    pub incident_type_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incident_type: Option<super::incident_custom_fields::IncidentTypeSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<Vec<super::incident_custom_fields::FieldValue>>,
 
     pub status: IncidentStatus,
     pub severity: IncidentSeverity,
@@ -697,6 +704,9 @@ pub struct DeclareRequest {
     pub page_team_id: Option<String>,
     #[serde(default)]
     pub page_through_downtime: bool,
+    pub type_id: Option<String>,
+    #[serde(default)]
+    pub fields: Vec<FieldValueInput>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -1562,6 +1572,21 @@ pub enum IncidentEventType {
         actor: String,
     },
 
+    FieldChanged {
+        field_key: String,
+        from: Option<String>,
+        to: Option<String>,
+        by: String,
+    },
+    TypeChanged {
+        from: Option<String>,
+        to: Option<String>,
+        by: String,
+    },
+    MissingFields {
+        keys: Vec<String>,
+    },
+
     /// Forward-compatibility catch-all for event types this binary does not know.
     ///
     /// During a rolling deploy an old node reads rows written by a newer node. Without
@@ -1638,6 +1663,9 @@ impl IncidentEventType {
         "RecoveryConditionChanged",
         "ReviewStateChanged",
         "ActionItemChanged",
+        "FieldChanged",
+        "TypeChanged",
+        "MissingFields",
     ];
 
     /// True when `raw` carries a `type` tag this binary recognizes.
@@ -1671,6 +1699,8 @@ pub enum ActivityKind {
     CauseReviewed,
     FeedbackGiven,
     ReclassifiedCase,
+    FieldChanged,
+    TypeChanged,
 }
 
 impl ActivityKind {
@@ -1692,6 +1722,8 @@ impl ActivityKind {
             Self::CauseReviewed => "cause_reviewed",
             Self::FeedbackGiven => "feedback_given",
             Self::ReclassifiedCase => "reclassified_case",
+            Self::FieldChanged => "field_changed",
+            Self::TypeChanged => "type_changed",
         }
     }
 
@@ -1745,7 +1777,22 @@ impl ActivityKind {
             }
             E::CauseReviewed { actor, .. } => (Self::CauseReviewed, Some(actor.as_str()), None),
             E::FeedbackGiven { actor, .. } => (Self::FeedbackGiven, Some(actor.as_str()), None),
-            E::Alert { .. }
+            E::FieldChanged { field_key, by, .. } => (
+                Self::FieldChanged,
+                Some(by.as_str()),
+                Some(field_key.clone()),
+            ),
+            E::TypeChanged { from, to, by } => (
+                Self::TypeChanged,
+                Some(by.as_str()),
+                Some(format!(
+                    "{}>{}",
+                    from.as_deref().unwrap_or(""),
+                    to.as_deref().unwrap_or("")
+                )),
+            ),
+            E::MissingFields { .. }
+            | E::Alert { .. }
             | E::Archived { .. }
             | E::Restored { .. }
             | E::AckEndedByPageResolve { .. }
@@ -3003,6 +3050,20 @@ mod tests {
                 actor: "actor".into(),
                 transition_id: "transition".into(),
             },
+            IncidentEventType::FieldChanged {
+                field_key: "region".into(),
+                from: None,
+                to: Some("west".into()),
+                by: "actor".into(),
+            },
+            IncidentEventType::TypeChanged {
+                from: None,
+                to: Some("type".into()),
+                by: "actor".into(),
+            },
+            IncidentEventType::MissingFields {
+                keys: vec!["region".into()],
+            },
         ];
 
         let mut actual: Vec<String> = variants
@@ -3728,6 +3789,9 @@ mod tests {
             id: "abc123".to_string(),
             org_id: "org1".to_string(),
             number: None,
+            incident_type_id: None,
+            incident_type: None,
+            fields: None,
             status: IncidentStatus::default(),
             severity: IncidentSeverity::default(),
             first_alert_at: 1000,

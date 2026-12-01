@@ -27,6 +27,7 @@ use std::{
 use config::{
     meta::{
         alerts::{
+            incident_custom_fields::RequiredAt,
             incidents::{
                 AddContextRequest, ContextSource, ContextTarget, DeclareRequest, IncidentEvent,
                 IncidentEventType, IncidentSeverity, ResultSummary,
@@ -46,7 +47,10 @@ use infra::{
     table::{
         alert_incidents::{self, DeclaredIncident},
         entity::{alert_incidents::Model as Incident, incident_contexts::Model as ContextRow},
-        incident_contexts, incident_declare_keys, incident_events, oncall_teams,
+        incident_contexts, incident_declare_keys, incident_events,
+        incident_field_defs::{self, CatalogError},
+        incident_field_values::{self, MissingField},
+        incident_types, oncall_teams,
     },
 };
 use o2_enterprise::enterprise::oncall::{self, insight, routing};
@@ -68,6 +72,8 @@ const KEY_IN_USE: &str = "Idempotency-Key is already used for an attachment";
 pub enum DeclareError {
     #[error("{0}")]
     BadRequest(String),
+    #[error(transparent)]
+    MissingField(#[from] MissingField),
     #[error("Forbidden")]
     Forbidden,
     #[error("Forbidden streams: {0:?}")]
@@ -85,6 +91,16 @@ pub enum DeclareError {
 impl DeclareError {
     fn bad(message: &str) -> Self {
         Self::BadRequest(message.to_owned())
+    }
+}
+
+impl From<CatalogError> for DeclareError {
+    fn from(error: CatalogError) -> Self {
+        match error {
+            CatalogError::Invalid(message) => Self::BadRequest(message),
+            CatalogError::NotFound => Self::NotFound,
+            CatalogError::Db(error) => Self::Internal(error.into()),
+        }
     }
 }
 
@@ -665,6 +681,7 @@ async fn declare_with(
             possible,
         } => {
             txn.commit().await?;
+            super::fanout::nudge(org, &response.incident_id);
             if let Some(incident) = opened {
                 super::duplicates::suggest(&incident, possible.as_deref()).await;
                 super::housekeeping::enqueue_similarity(org, &incident.id).await;
@@ -989,6 +1006,7 @@ async fn write_declare(
     if !reserved {
         return Ok(WriteResult::KeyTaken);
     }
+    let incident = apply_custom_fields(txn, incident, prepared).await?;
     let context_id = record_declare(txn, prepared, &incident, created).await?;
     let incident = if priority.is_some() && !created {
         raise_severity(txn, incident, prepared.request.severity).await?
@@ -1011,6 +1029,29 @@ async fn write_declare(
         opened,
         possible,
     })
+}
+
+async fn apply_custom_fields(
+    txn: &DatabaseTransaction,
+    mut incident: Incident,
+    prepared: &Prepared<'_>,
+) -> Result<Incident, DeclareError> {
+    let now = prepared.subject.now;
+    incident_field_defs::lock_catalog(txn, &incident.org_id).await?;
+    if let Some(id) = &prepared.request.type_id {
+        incident = incident_types::set_in(txn, &incident, Some(id), prepared.user, now).await?;
+    }
+    incident_field_values::set_in(txn, &incident, &prepared.request.fields, prepared.user, now)
+        .await?;
+    if let Some(field) =
+        incident_field_values::required_missing(txn, &incident, RequiredAt::Declare)
+            .await?
+            .into_iter()
+            .next()
+    {
+        return Err(field.into());
+    }
+    Ok(incident)
 }
 
 async fn open_incident(

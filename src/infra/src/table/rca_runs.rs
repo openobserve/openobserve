@@ -2227,6 +2227,7 @@ mod tests {
             security_case: Set(false),
             historical: Set(false),
             last_detection_at: Set(None),
+            incident_type_id: Set(None),
             ..Default::default()
         }
         .insert(db)

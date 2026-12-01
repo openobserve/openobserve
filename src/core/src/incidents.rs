@@ -587,6 +587,21 @@ async fn get_event_metadata(
             metadata.push(("change", change.as_str().into()));
             metadata.push(("actor", actor.into()));
         }
+        IncidentEventType::FieldChanged { field_key, by, .. } => {
+            metadata.push(("event_type", "field_changed".into()));
+            metadata.push(("field_key", field_key.into()));
+            metadata.push(("user_id", by.into()));
+        }
+        IncidentEventType::TypeChanged { from, to, by } => {
+            metadata.push(("event_type", "type_changed".into()));
+            metadata.push(("from", serde_json::json!(from)));
+            metadata.push(("to", serde_json::json!(to)));
+            metadata.push(("user_id", by.into()));
+        }
+        IncidentEventType::MissingFields { keys } => {
+            metadata.push(("event_type", "missing_fields".into()));
+            metadata.push(("keys", serde_json::json!(keys)));
+        }
         IncidentEventType::Unknown(value) => {
             metadata.push(("event_type", "unknown".into()));
             metadata.push(("value", value));

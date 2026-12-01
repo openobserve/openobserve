@@ -300,6 +300,7 @@ mod tests {
             created_at: Set(100),
             updated_at: Set(100),
             impact_start_at: Set(Some(100)),
+            incident_type_id: Set(None),
             ..Default::default()
         }
         .insert(db)
