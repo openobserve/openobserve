@@ -783,7 +783,7 @@ mod tests {
         let mut frame = serde_json::json!({
             "type": "error",
             "code": "agent_unreachable",
-            "error": "The AI assistant is unreachable right now. Please try again.",
+            "error": "Autobot is unreachable right now. Please try again.",
             "recoverable": true,
         });
         normalize_error_frame(frame.as_object_mut().unwrap());

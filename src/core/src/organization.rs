@@ -1474,7 +1474,7 @@ pub fn is_system_service_account(email: &str) -> bool {
 /// `org_users` insert hits a foreign-key violation. This bites any org whose
 /// identifier is a ksuid (mixed case by design).
 #[cfg(feature = "enterprise")]
-fn sre_agent_email(org_id: &str) -> String {
+pub(crate) fn sre_agent_email(org_id: &str) -> String {
     format!("{O2_SRE_AGENT_EMAIL_PREFIX}{org_id}{O2_SRE_AGENT_EMAIL_SUFFIX}").to_lowercase()
 }
 
@@ -1520,7 +1520,7 @@ pub async fn ensure_sys_rca_agent(org_id: &str) -> Result<(), anyhow::Error> {
                         .await
                         .is_ok_and(|user| user.email != email)
                     {
-                        db::user::delete(&email).await?;
+                        db::user::delete(&email).await?.notified?;
                     }
                     create_service_account_if_not_exists(&email).await?;
 

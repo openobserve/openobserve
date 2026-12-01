@@ -493,6 +493,7 @@
   --color-file-chip-text: var(--color-primary-200);
   --color-file-chip-remove: var(--color-primary-200);
   --color-file-drag-bg: var(--color-primary-950);
+  --color-file-zone-drag-bg: var(--color-primary-900);
   --color-file-drag-border: var(--color-primary-400);
 
   /* Date / Time / Color (ODate, OTime, OColor) */
@@ -986,6 +987,8 @@
   --color-icon-chip-info-text: var(--color-blue-400);
   --color-icon-chip-orange-bg: color-mix(in srgb, var(--color-orange-500) 15%, transparent);
   --color-icon-chip-orange-text: var(--color-orange-400);
+  --color-icon-chip-purple-bg: color-mix(in srgb, var(--color-purple-500) 15%, transparent);
+  --color-icon-chip-purple-text: var(--color-purple-400);
 
   /* Alert priority ramp — one step lighter on the dark canvas, where a 600 is
      too dense to read as a 4px rail. */

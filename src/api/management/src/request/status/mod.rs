@@ -295,6 +295,7 @@ struct ConfigResponse<'a> {
     downtimes_enabled: bool,
     fleet_enabled: bool,
     alert_calibration_enabled: bool,
+    autoresolve_enabled: bool,
     service_streams_enabled: bool,
     model_pricing_enabled: bool,
     online_evals_enabled: bool,
@@ -310,6 +311,8 @@ struct ConfigResponse<'a> {
     /// The clamped operator refresh floor; the share form shows each range's floor from it.
     public_dashboard_min_refresh_secs: u32,
     oncall_enabled: bool,
+    /// Not `SMTP_CLIENT.is_some()`: same value, and building it here panics on a bad host.
+    smtp_enabled: bool,
     /// Per org: an incident-only alert reaches a person, so on-call is on and the org has a team.
     incidents_page_oncall: bool,
     slack_enabled: bool,
@@ -657,6 +660,8 @@ pub async fn zo_config(
         )
     );
     let fleet_enabled = enterprise_value!(false, openobserve_core::fleet::enabled());
+    let autoresolve_enabled =
+        enterprise_value!(false, openobserve_core::autoresolve::autoresolve_on());
     let service_streams_enabled = enterprise_value!(false, o2cfg.service_streams.enabled);
     // Enterprise builds have it unless O2_ANOMALY_DETECTION_DISABLED turns it off.
     let anomaly_detection_enabled = enterprise_value!(false, !o2cfg.anomaly_detection.disabled);
@@ -856,6 +861,7 @@ pub async fn zo_config(
         downtimes_enabled,
         fleet_enabled,
         alert_calibration_enabled,
+        autoresolve_enabled,
         service_streams_enabled,
         model_pricing_enabled: cfg.common.model_pricing_enabled,
         online_evals_enabled,
@@ -867,6 +873,7 @@ pub async fn zo_config(
         public_dashboards_enabled: cfg.public_dashboards.enabled,
         public_dashboard_min_refresh_secs: cfg.public_dashboards.min_refresh_secs,
         oncall_enabled,
+        smtp_enabled: cfg.smtp.smtp_enabled,
         incidents_page_oncall,
         slack_enabled: slack_disabled_reason.is_none(),
         slack_disabled_reason,
@@ -1295,7 +1302,11 @@ pub async fn cache_status() -> impl IntoResponse {
     axum::Json(stats)
 }
 
-pub async fn config_reload(Headers(user_email): Headers<UserEmail>) -> impl IntoResponse {
+pub async fn config_reload(
+    Headers(user_email): Headers<UserEmail>,
+    #[cfg(feature = "enterprise")] headers: HeaderMap,
+    #[cfg(feature = "enterprise")] real_ip: Option<Extension<RealIp>>,
+) -> impl IntoResponse {
     let user_id = user_email.user_id.as_str();
     if !is_root_user(user_id) {
         return (
@@ -1320,8 +1331,8 @@ pub async fn config_reload(Headers(user_email): Headers<UserEmail>) -> impl Into
     // Audit this event
     #[cfg(feature = "enterprise")]
     audit(AuditMessage {
-        login_ip: None,
-        user_agent: None,
+        login_ip: real_ip.map(|Extension(ip)| ip.0.to_string()),
+        user_agent: crate::request::audit_user_agent(&headers),
         user_email: user_id.to_string(),
         org_id: "".to_string(),
         _timestamp: now_micros(),
@@ -1439,7 +1450,7 @@ pub async fn redirect(
 
     let mut audit_message = AuditMessage {
         login_ip: real_ip.map(|Extension(ip)| ip.0.to_string()),
-        user_agent: super::users::login_user_agent(&headers),
+        user_agent: crate::request::audit_user_agent(&headers),
         user_email: "".to_string(),
         org_id: "".to_string(),
         _timestamp: now_micros(),
@@ -1702,6 +1713,8 @@ pub fn with_login_state_cookie(mut resp: Response, state: &str) -> Response {
 #[cfg(feature = "enterprise")]
 pub async fn refresh_token_with_dex(
     cookies: CookieJar,
+    headers: HeaderMap,
+    real_ip: Option<Extension<RealIp>>,
     Query(query): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
     use axum_extra::extract::cookie::{Cookie, SameSite};
@@ -1719,8 +1732,8 @@ pub async fn refresh_token_with_dex(
         .collect::<Vec<_>>()
         .join("&");
     let mut audit_message = AuditMessage {
-        login_ip: None,
-        user_agent: None,
+        login_ip: real_ip.map(|Extension(ip)| ip.0.to_string()),
+        user_agent: crate::request::audit_user_agent(&headers),
         user_email: "".to_string(),
         org_id: "".to_string(),
         _timestamp: now_micros(),
@@ -2163,6 +2176,7 @@ async fn validate_login_state<'a>(
 pub async fn logout(
     cookies: CookieJar,
     #[cfg(feature = "enterprise")] headers: axum::http::HeaderMap,
+    #[cfg(feature = "enterprise")] real_ip: Option<Extension<RealIp>>,
 ) -> Response {
     // remove the session
     let conf = get_config();
@@ -2195,8 +2209,8 @@ pub async fn logout(
     #[cfg(feature = "enterprise")]
     if let Some(user_email) = user_email {
         audit(AuditMessage {
-            login_ip: None,
-            user_agent: None,
+            login_ip: real_ip.map(|Extension(ip)| ip.0.to_string()),
+            user_agent: crate::request::audit_user_agent(&headers),
             user_email,
             org_id: "".to_string(),
             _timestamp: now_micros(),
@@ -3436,6 +3450,19 @@ mod tests {
         assert_eq!(json["alert_transitions_retention_days"], served);
     }
 
+    #[tokio::test]
+    async fn test_zo_config_serves_smtp_enabled_and_no_other_smtp_detail() {
+        let json = zo_config_json().await;
+        assert_eq!(json["smtp_enabled"], get_config().smtp.smtp_enabled);
+        let smtp_keys: Vec<&String> = json
+            .as_object()
+            .unwrap()
+            .keys()
+            .filter(|k| k.contains("smtp"))
+            .collect();
+        assert_eq!(smtp_keys, vec!["smtp_enabled"]);
+    }
+
     async fn zo_config_json() -> serde_json::Value {
         let response = zo_config(Path("default".to_string()), None)
             .await
@@ -3612,9 +3639,13 @@ mod tests {
                 config["sso_enabled"],
                 get_dex_config().dex_enabled && active
             );
-            let denied =
-                refresh_token_with_dex(CookieJar::new(), Query(std::collections::HashMap::new()))
-                    .await;
+            let denied = refresh_token_with_dex(
+                CookieJar::new(),
+                HeaderMap::new(),
+                None,
+                Query(std::collections::HashMap::new()),
+            )
+            .await;
             assert_eq!(
                 denied.status(),
                 if active {

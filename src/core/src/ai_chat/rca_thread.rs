@@ -15,11 +15,16 @@
 
 //! The investigation thread of an RCA run, projected from its chat session.
 
+use std::collections::HashMap;
+
 use config::{
     meta::{
         alerts::rca_steering::SteerKind,
+        autoresolve::{AUTORESOLVE_TOOL_PREFIX, PLANNING_HELD_PREFIX},
         oncall::{
-            confidence::{KEY_ARG_MAX_BYTES, cut_bytes, is_prometheus_tool, strip_call_ref},
+            confidence::{
+                KEY_ARG_MAX_BYTES, ToolsetNames, cut_bytes, is_prometheus_tool, strip_call_ref,
+            },
             rca_run::summarize_result,
         },
     },
@@ -36,7 +41,7 @@ use utoipa::ToSchema;
 use super::{
     projection::{
         Folded, HIDDEN_TOOLS, SESSION_ARG, coerce_tool_output, extract_error_message,
-        extract_mcp_response, is_injected, obj, strip_mcp_prefix, truthy,
+        extract_mcp_response, is_injected, obj, strip_mcp_prefix, truthy, vendor_label,
     },
     rca_ledger::{ASK_RESPONDERS, question_of, split_steers},
 };
@@ -89,7 +94,7 @@ pub(crate) struct ToolPart<'a> {
     part: &'a Map<String, Value>,
     /// Empty when a `tools_call` names no tool.
     pub(crate) tool: &'a str,
-    /// `tools_call`'s `args`, else the part's input.
+    /// `tools_call`'s arguments, else the part's input.
     input: Option<&'a Map<String, Value>>,
     pub(crate) state: Option<&'a Map<String, Value>>,
     /// `state.status`: `pending`, `running`, `completed` or `error`.
@@ -128,9 +133,20 @@ impl<'a> ToolPart<'a> {
         })
     }
 
-    /// How the part counts in the thread.
+    /// How the part counts in the thread; first-party names never split, so no toolset changes it.
     pub(crate) fn kind(&self) -> ThreadPart {
         ThreadPart::of(self.tool, self.status, self.arg("stage"))
+    }
+
+    /// A toolset call's own `(toolset, tool)`, from the part's name as the agent had it.
+    pub(crate) fn vendor(&self, toolsets: &ToolsetNames) -> Option<(&'a str, &'a str)> {
+        toolsets.split(self.part.get("tool")?.as_str()?)
+    }
+
+    /// What a row shows: `tool`, or `<toolset> · <tool>` for a toolset call.
+    pub(crate) fn label(&self, toolsets: &ToolsetNames) -> String {
+        self.vendor(toolsets)
+            .map_or_else(|| self.tool.to_string(), vendor_label)
     }
 
     /// One argument.
@@ -265,6 +281,10 @@ pub struct ThreadToolCall {
     pub key_arg: Option<String>,
     pub status: ToolCallStatus,
     pub interrupted: bool,
+    /// An AutoResolve's guard refused this change while planning, so it never ran.
+    pub held: bool,
+    /// The display name of the AutoResolve connection whose tool this is.
+    pub connection: Option<String>,
     pub started_at: Option<i64>,
     pub duration_ms: Option<i64>,
     pub result_summary: Option<String>,
@@ -370,19 +390,55 @@ pub fn state_version(
     format!("{last_committed_seq}.{session_updated_at}.{run_updated_at}{io}")
 }
 
-/// The thread of an RCA session.
+/// [`project_rca_thread_with`] for a caller that shows no tool names, such as one after the stats.
 pub fn project_rca_thread(
     events: &[DurableEvent],
     turns: &[ai_chat_turns::Model],
     active: bool,
     show_tool_io: bool,
 ) -> RcaThread {
-    let folded = Folded::fold(events);
-    let mut builder = Builder {
+    let toolsets = ToolsetNames::default();
+    project_rca_thread_with(events, turns, active, show_tool_io, &toolsets)
+}
+
+/// The thread of an RCA session; a call of one of `toolsets` shows as `toolset · tool`.
+pub fn project_rca_thread_with(
+    events: &[DurableEvent],
+    turns: &[ai_chat_turns::Model],
+    active: bool,
+    show_tool_io: bool,
+    toolsets: &ToolsetNames,
+) -> RcaThread {
+    let builder = Builder {
         active,
         show_tool_io,
+        toolsets: Some(toolsets),
         ..Default::default()
     };
+    project(events, turns, builder)
+}
+
+/// The thread of an AutoResolve run; `connections` maps each connection key to its display name.
+pub fn project_autoresolve_thread(
+    events: &[DurableEvent],
+    turns: &[ai_chat_turns::Model],
+    active: bool,
+    connections: HashMap<String, String>,
+) -> RcaThread {
+    let builder = Builder {
+        active,
+        connections,
+        ..Default::default()
+    };
+    project(events, turns, builder)
+}
+
+fn project(
+    events: &[DurableEvent],
+    turns: &[ai_chat_turns::Model],
+    mut builder: Builder<'_>,
+) -> RcaThread {
+    let folded = Folded::fold(events);
     let empty = Map::new();
     for (msg_id, info) in &folded.infos {
         let Some(info) = info.as_object() else {
@@ -409,9 +465,11 @@ pub fn project_rca_thread(
 }
 
 #[derive(Default)]
-struct Builder {
+struct Builder<'a> {
     active: bool,
     show_tool_io: bool,
+    toolsets: Option<&'a ToolsetNames>,
+    connections: HashMap<String, String>,
     started: Option<ThreadStart>,
     user_messages: Vec<ThreadUserMessage>,
     /// Steering messages in `user_messages` the agent has not read yet.
@@ -433,13 +491,26 @@ struct StepAcc {
     last_end: Option<i64>,
 }
 
-impl Builder {
+impl Builder<'_> {
     fn observe(&mut self, ms: Option<&Value>) {
         let Some(ms) = ms.and_then(as_i64) else {
             return;
         };
         self.first_ms = Some(self.first_ms.map_or(ms, |f| f.min(ms)));
         self.last_ms = Some(self.last_ms.map_or(ms, |l| l.max(ms)));
+    }
+
+    /// A connection key is normalised and holds no `_`; a deleted connection shows its key.
+    fn connection_of(&self, tool: &str) -> Option<String> {
+        let (key, _) = tool
+            .strip_prefix(AUTORESOLVE_TOOL_PREFIX)?
+            .split_once('_')?;
+        Some(
+            self.connections
+                .get(key)
+                .cloned()
+                .unwrap_or_else(|| key.to_string()),
+        )
     }
 
     fn user_message(&mut self, at: Option<i64>, parts: &Map<String, Value>) {
@@ -587,8 +658,8 @@ impl Builder {
             ),
         };
         let input = call.args();
-        let tool = call.tool.to_string();
         let call_id = call.call_id();
+        let connection = self.connection_of(call.tool);
         let (input_out, output) = if self.show_tool_io {
             (Some(Value::Object(input.clone())), raw_output(state))
         } else {
@@ -596,10 +667,14 @@ impl Builder {
         };
         let row = ThreadToolCall {
             call_id,
-            key_arg: key_arg(&tool, &input),
-            tool,
+            key_arg: key_arg(call.tool, &input),
+            tool: self
+                .toolsets
+                .map_or_else(|| call.tool.to_string(), |t| call.label(t)),
             status,
             interrupted: !self.active && !matches!(call.status, "completed" | "error"),
+            held: held_while_planning(state),
+            connection,
             started_at,
             duration_ms: started_at.zip(ended_at).map(|(s, e)| (e - s) / 1000),
             result_summary,
@@ -820,6 +895,18 @@ pub(crate) fn error_text(error: Option<&Value>) -> String {
         None => "Tool execution failed".to_string(),
     };
     message.chars().take(ERROR_MAX_CHARS).collect()
+}
+
+/// The guard's refusal is the call's error; output that quotes it belongs to a read that ran.
+fn held_while_planning(state: &Map<String, Value>) -> bool {
+    state
+        .get("error")
+        .filter(|error| truthy(error))
+        .is_some_and(|error| {
+            extract_error_message(error)
+                .trim_start()
+                .starts_with(PLANNING_HELD_PREFIX)
+        })
 }
 
 fn raw_output(state: &Map<String, Value>) -> Option<String> {
@@ -1286,6 +1373,108 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_toolset_call_is_a_toolset_row_and_an_unknown_prefix_keeps_its_name() {
+        let mut s = Session::new();
+        s.message("msg_a1", "assistant", json!({"created": T}));
+        let calls = [
+            ("toolset_read_output", json!({"ref": "r1", "offset": 16000})),
+            (
+                "datadog-prod_search_logs",
+                json!({"query": "service:checkout"}),
+            ),
+            ("datadog_search_logs", json!({"query": "x"})),
+            ("gone_search_logs", json!({"query": "x"})),
+            ("o2_datadog_search", json!({"query": "x"})),
+            (
+                "o2_tools_call",
+                json!({"tool": "o2_datadog_logs", "args": {"q": 1}}),
+            ),
+        ];
+        for (i, (tool, input)) in calls.into_iter().enumerate() {
+            s.tool(
+                "msg_a1",
+                &format!("prt_t{i}"),
+                tool,
+                "completed",
+                input,
+                json!({"output": "{\"hits\":3}"}),
+                100 + i as i64 * 10,
+                105 + i as i64 * 10,
+            );
+        }
+
+        let toolsets = ["datadog", "datadog-prod"]
+            .map(String::from)
+            .into_iter()
+            .collect();
+        let thread = project_rca_thread_with(&s.events, &[], false, false, &toolsets);
+        let rows: Vec<&str> = thread.steps[0]
+            .tool_calls
+            .iter()
+            .map(|c| c.tool.as_str())
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                "datadog-prod · search_logs",
+                "datadog · search_logs",
+                "gone_search_logs",
+                "datadog_search",
+                "datadog_logs",
+            ],
+            "toolset_read_output is no row, and O2's own tools are no toolset's"
+        );
+        assert_eq!(
+            thread.steps[0].tool_calls[0].key_arg.as_deref(),
+            Some("{\"query\":\"service:checkout\"}")
+        );
+    }
+
+    #[test]
+    fn no_toolset_name_takes_over_a_control_or_hidden_tool() {
+        let toolsets: ToolsetNames = HIDDEN_TOOLS
+            .iter()
+            .filter_map(|t| Some(t.split_once('_')?.0.to_string()))
+            .collect();
+        for tool in HIDDEN_TOOLS {
+            assert_eq!(toolsets.split(tool), None, "{tool}");
+        }
+
+        let mut s = Session::new();
+        s.message("msg_a1", "assistant", json!({"created": T}));
+        let calls = [
+            (
+                "record_step",
+                json!({"stage": "metrics", "title": "Metrics"}),
+            ),
+            ("record_search", json!({"query": "x"})),
+            ("submit_search", json!({"query": "x"})),
+        ];
+        for (i, (tool, input)) in calls.into_iter().enumerate() {
+            s.tool(
+                "msg_a1",
+                &format!("prt_v{i}"),
+                tool,
+                "completed",
+                input,
+                json!({"output": "{}"}),
+                100 + i as i64 * 10,
+                105 + i as i64 * 10,
+            );
+        }
+        let thread = project_rca_thread_with(&s.events, &[], false, false, &toolsets);
+        assert_eq!(thread.steps.len(), 1);
+        assert_eq!(thread.steps[0].title, "Metrics");
+        let rows: Vec<&str> = thread.steps[0]
+            .tool_calls
+            .iter()
+            .map(|c| c.tool.as_str())
+            .collect();
+        assert_eq!(rows, ["record · search", "submit · search"]);
+        assert!(!thread.report_submitted);
+    }
+
+    #[test]
     fn an_md_table_search_row_counts_the_table_rows() {
         let mut table = String::from("| level | n |\n| --- | --- |");
         for i in 0..40 {
@@ -1367,6 +1556,56 @@ pub(crate) mod tests {
             raw_output(state.as_object().unwrap()).as_deref(),
             Some("open [internal path]: denied")
         );
+    }
+
+    #[test]
+    fn a_change_refused_while_planning_is_held() {
+        let refusal = format!("{PLANNING_HELD_PREFIX}. Add it as a step to submit_plan.");
+        let mut s = Session::new();
+        s.message("msg_u1", "user", json!({"created": T}));
+        s.message("msg_a1", "assistant", json!({"created": T + 100}));
+        let calls = [
+            ("ar_github_merge", "error", json!({"error": refusal})),
+            (
+                "o2_search",
+                "completed",
+                json!({"output": format!("Earlier evidence: {refusal}")}),
+            ),
+            (
+                "ar_github-prod_merge",
+                "error",
+                json!({"error": "connection refused"}),
+            ),
+            ("ar_gone_merge", "completed", json!({"output": "merged"})),
+        ];
+        for (i, (tool, status, result)) in (0..).zip(calls) {
+            let id = format!("prt_t{i}");
+            s.tool(
+                "msg_a1",
+                &id,
+                tool,
+                status,
+                json!({}),
+                result,
+                200 + i,
+                300 + i,
+            );
+        }
+        let connections = [("github", "GitHub"), ("github-prod", "GitHub prod")]
+            .map(|(key, name)| (key.to_string(), name.to_string()));
+        let thread = project_autoresolve_thread(&s.events, &[], false, connections.into());
+        let calls: Vec<(bool, Option<&str>)> = thread.steps[0]
+            .tool_calls
+            .iter()
+            .map(|c| (c.held, c.connection.as_deref()))
+            .collect();
+        let want = [
+            (true, Some("GitHub")),
+            (false, None),
+            (false, Some("GitHub prod")),
+            (false, Some("gone")),
+        ];
+        assert_eq!(calls, want, "a gone connection shows its key");
     }
 
     /// The open step of a live run has no end, and its unfinished call is running.

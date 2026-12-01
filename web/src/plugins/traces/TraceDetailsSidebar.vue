@@ -1174,6 +1174,7 @@ import AssistantSpark from "@/components/ai-assistant/common/AssistantSpark.vue"
 import { buildSpanAiPayload } from "@/plugins/traces/utils/traceAiPayload";
 import useTraces from "@/composables/useTraces";
 import { useRouter } from "vue-router";
+import { useTraceNavigate } from "@/plugins/traces/composables/useTraceNavigation";
 import LogsHighLighting from "@/components/logs/LogsHighLighting.vue";
 import JsonPreview from "@/components/JsonPreview.vue";
 import CorrelatedLogsTable from "@/plugins/correlation/CorrelatedLogsTable.vue";
@@ -1227,11 +1228,7 @@ import { getOrSetServiceColor } from "@/utils/traces/serviceColorRegistry";
 import llmPromptsService from "@/services/llm-prompts.service";
 import { aiPromptsRoute } from "@/views/AIObservability/promptRoutes";
 import searchService from "@/services/search";
-import {
-  correlationWindow,
-  quoteSqlIdentifier,
-  quoteSqlLiteral,
-} from "@/utils/telemetryCorrelation";
+import { quoteSqlIdentifier, quoteSqlLiteral } from "@/utils/telemetryCorrelation";
 import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import { queryClient } from "@/composables/query/queryClient";
 import { streamNameListQuery, streamSchemaQuery } from "@/services/stream.queries";
@@ -1542,6 +1539,7 @@ export default defineComponent({
     });
     const { buildQueryDetails, navigateToLogs, navigateToCorrelatedLogs, searchObj } = useTraces();
     const router = useRouter();
+    const navigate = useTraceNavigate();
 
     const highlightTextMatch = (text: string, query: string): string => {
       if (!query) return escapeHtml(text);
@@ -1645,7 +1643,7 @@ export default defineComponent({
     function openPromptAttribution() {
       const target = promptAttributionTarget.value;
       if (!target) return;
-      router.push(
+      navigate(
         aiPromptsRoute(String(store.state.selectedOrganization?.identifier ?? ""), {
           entityId: target.entityId,
           version: target.version,
@@ -1685,6 +1683,8 @@ export default defineComponent({
       if (field === timestampField) {
         return span[timestampField] ?? displayValue;
       }
+      // The table shows a null attribute as the text "null", which would filter as a literal.
+      if (attributesForDisplay.value[field] === null) return null;
 
       return displayValue;
     };
@@ -2150,7 +2150,7 @@ export default defineComponent({
         return;
       }
       const outcome = correlationProps.value?.logStreams?.length
-        ? await navigateToCorrelatedLogs(correlationProps.value)
+        ? await navigateToCorrelatedLogs(correlationProps.value, navigate)
         : "none";
       if (spanKey(props.span) !== clickedSpan) return;
       if (outcome === "none") {
@@ -2169,7 +2169,7 @@ export default defineComponent({
 
     const viewSpanLogs = async () => {
       if (config.isEnterprise !== "true" || correlationLicenseLocked.value) {
-        navigateToLogs(buildQueryDetails(props.span));
+        navigateToLogs(buildQueryDetails(props.span), navigate);
         return;
       }
       logsNotice.value = null;
@@ -2430,7 +2430,7 @@ export default defineComponent({
       const req = spanProfileRequest.value;
       const match = spanProfileMatch.value;
       if (!req || !match) return;
-      router.push({
+      navigate({
         name: "profiles",
         query: {
           org_identifier: req.org,
@@ -2498,7 +2498,7 @@ export default defineComponent({
         });
         return;
       }
-      router.push(
+      navigate(
         aiPlaygroundRoute(store.state.selectedOrganization?.identifier ?? "", { fromSpan: true }),
       );
     };
@@ -2543,7 +2543,7 @@ export default defineComponent({
           return;
         }
 
-        router.push({
+        navigate({
           name: "traceDetails",
           query,
         });
@@ -2750,23 +2750,24 @@ export default defineComponent({
         // Merge span dimensions into context fields for semantic extraction
         Object.assign(context.fields, spanDimensions);
 
-        // Find related telemetry
+        const spanStartUs = convertTimeFromNsToUs(props.span.start_time);
+        const spanEndUs = convertTimeFromNsToUs(props.span.end_time);
+        const bufferUs = 5 * 60 * 1000000;
+        // `has_data` is judged over the request window, so it must be the window the panels query.
+        const panelWindow = { start: spanStartUs - bufferUs, end: spanEndUs + bufferUs };
+
         const result = await findRelatedTelemetry(
           context,
           "traces",
-          5, // 5 minute time window
+          5,
           props.streamName,
-          correlationWindow(convertTimeFromNsToUs(props.span.start_time)),
+          panelWindow,
+          true,
         );
         if (isStale()) return;
 
         if (result && result.correlationData) {
           const correlationData = result.correlationData;
-
-          // Calculate time range (span start/end with buffer)
-          const spanStartUs = convertTimeFromNsToUs(props.span.start_time);
-          const spanEndUs = convertTimeFromNsToUs(props.span.end_time);
-          const bufferUs = 5 * 60 * 1000000; // 5 minutes buffer
           // Microseconds, from the trace's own spans (TraceDetails).
           const selectedTrace = searchObj.data?.traceDetails?.selectedTrace;
 
@@ -2839,10 +2840,7 @@ export default defineComponent({
             // semantic group under different field names (F35).
             semanticGroups: semanticGroups.value,
             ftsFields: [],
-            timeRange: {
-              startTime: spanStartUs - bufferUs,
-              endTime: spanEndUs + bufferUs,
-            },
+            timeRange: { startTime: panelWindow.start, endTime: panelWindow.end },
             // Fallback window for when View Logs widens from the span to the trace.
             traceTimeRange:
               selectedTrace?.trace_start_time && selectedTrace?.trace_end_time
