@@ -35,10 +35,10 @@ use super::{
     STATUS_FIRING, STATUS_RESOLVED,
     context::NotificationContext,
     format::ChannelFormat,
-    render::{RenderedMessage, markdown::markdown_to_html, render, severity_color},
+    render::{RenderedMessage, markdown::markdown_to_html, render},
     resolve::{
         LinkRole, empty_variables, escaped_body_markdown, every_variable_blank, resolve_content,
-        substitute_raw, uses_kind_variable, var_value,
+        status_color, substitute_raw, uses_kind_variable, var_value,
     },
 };
 
@@ -323,7 +323,8 @@ pub fn preview(req: &PreviewRequest) -> Result<PreviewResponse, PreviewError> {
                 url: l.url.clone(),
             })
             .collect(),
-        color: severity_color(level).to_string(),
+        // The Slack bar's color, so the preview matches the sent attachment.
+        color: status_color(&ctx).to_string(),
         severity: req.severity.clone(),
         footer,
         footer_label,
@@ -380,21 +381,29 @@ fn draft_empty_variables(
         .get(channel_family)
         .unwrap_or(&spec.title);
     let mut text = vec![title.as_str(), spec.body.as_str()];
-    // The renderer drops a field hidden at this level or whose variables are all blank.
-    for f in &spec.fields {
-        if f.show_when.as_ref().is_some_and(|w| !w.matches(ctx.level))
+    // The field and link rules of `resolve_content`: text that the message drops is not counted.
+    let (fields, default_fields) = super::default_template::fields_for(&spec.fields, ctx.kind);
+    for f in fields.iter() {
+        let hidden = f.show_when.as_ref().is_some_and(|w| !w.matches(ctx.level))
+            || (default_fields && !super::default_template::default_field_applies(f, ctx.kind));
+        if hidden
+            || substitute_raw(&f.value, ctx).0.trim().is_empty()
             || every_variable_blank(&f.value, ctx)
         {
             continue;
         }
         text.extend([f.label.as_str(), f.value.as_str()]);
     }
-    // Same drop rule as `resolve_content` for links.
+    let primary_url = ctx.alert_url.trim();
     for l in &spec.links {
+        let url = substitute_raw(&l.url, ctx).0;
         let hidden = l.show_when.as_ref().is_some_and(|w| !w.matches(ctx.level));
-        let dropped = substitute_raw(&l.url, ctx).0.trim().is_empty()
+        let dropped = url.trim().is_empty()
             && (ctx.kind != NotificationKind::Alert || uses_kind_variable(&l.url));
-        if hidden || dropped {
+        let repeats_primary = ctx.kind == NotificationKind::Anomaly
+            && !primary_url.is_empty()
+            && url.trim() == primary_url;
+        if hidden || dropped || repeats_primary {
             continue;
         }
         text.extend([l.label.as_str(), l.url.as_str()]);
@@ -443,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    fn the_slack_payload_puts_the_title_above_the_bar_and_the_card_keeps_the_dot() {
+    fn an_authored_dot_stays_in_the_slack_title_and_the_card() {
         let req = PreviewRequest {
             definition: ContentSpec {
                 title: "{status_dot} {alert_name} fired".into(),
@@ -456,9 +465,8 @@ mod tests {
         };
         let resp = preview(&req).unwrap();
         let title = resp.payload["blocks"][0]["text"]["text"].as_str().unwrap();
-        assert!(!title.contains('🔴'), "{title}");
+        assert!(title.contains('🔴'), "{title}");
         assert!(!resp.payload["attachments"].as_array().unwrap().is_empty());
-        // The card draws no bar, so the dot is its only severity sign.
         assert!(
             resp.preview_model.title.starts_with("🔴 "),
             "{}",
@@ -1099,5 +1107,44 @@ mod tests {
         assert!(!got.variable_samples["alert_name"].is_empty());
         assert!(!got.variable_samples["anomaly_headline"].is_empty());
         assert_eq!(got.variable_samples["check_name"], "");
+    }
+
+    #[test]
+    fn a_blank_valued_field_and_an_anomaly_link_to_alert_url_are_not_counted() {
+        let spec = ContentSpec {
+            title: "{alert_name}".into(),
+            body: String::new(),
+            fields: vec![ContentField {
+                label: "{check_name}".into(),
+                value: String::new(),
+                show_when: None,
+            }],
+            links: vec![ContentLink {
+                label: "{check_name}".into(),
+                url: "{alert_url}".into(),
+                show_when: None,
+            }],
+            ..Default::default()
+        };
+        let got = preview_of(spec, "slack", NotificationKind::Anomaly);
+        assert!(got.empty_variables.is_empty(), "{:?}", got.empty_variables);
+    }
+
+    #[test]
+    fn the_preview_color_is_the_slack_bar_color() {
+        for severity in ["critical", "warning", "no_data", "ok"] {
+            let req = PreviewRequest {
+                definition: sample_spec(),
+                channel: "slack".into(),
+                severity: Some(severity.into()),
+                sample: None,
+                kind: NotificationKind::Alert,
+            };
+            let resp = preview(&req).unwrap();
+            assert_eq!(
+                resp.payload["attachments"][0]["color"], resp.preview_model.color,
+                "{severity}"
+            );
+        }
     }
 }

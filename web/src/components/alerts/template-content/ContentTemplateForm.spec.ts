@@ -32,6 +32,7 @@ vi.mock("monaco-editor/esm/vs/editor/editor.api", () => ({
     },
     CompletionItemKind: { Variable: 4 },
   },
+  editor: { EditorOption: { lineHeight: 66 } },
   Range: function (this: any, ...args: number[]) {
     this.args = args;
   },
@@ -304,9 +305,9 @@ describe("ContentTemplateForm", () => {
   });
 
   it.each([
-    ["", "82px"],
-    ["a\nb\nc\nd\ne\nf", "120px"],
-    [Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n"), "386px"],
+    ["", "5.125rem"],
+    ["a\nb\nc\nd\ne\nf", "7.5rem"],
+    [Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n"), "24.125rem"],
   ])("sizes the body editor from 4 to 20 lines (%#)", async (body, height) => {
     const w = await mountForm({ ...emptyContentSpec(), body });
     const editor = w.findComponent({ name: "QueryEditor" });
@@ -360,35 +361,67 @@ describe("ContentTemplateForm", () => {
       expect(focus).toHaveBeenCalled();
     });
 
-    it("opens under the Title on a typed { and replaces that brace with the token", async () => {
-      const w = await mountForm({ ...emptyContentSpec(), title: "Hi { now" });
-      const input = w.find('[data-test="content-template-form-title-input"] input');
-      const el = input.element as HTMLInputElement;
-      el.focus();
-      el.setSelectionRange(4, 4);
-      el.dispatchEvent(new InputEvent("input", { data: "{", bubbles: true }));
-      await flushPromises();
-      const p = picker(w, "title");
-      expect(p).toBeDefined();
+    it("gives the Title single-brace suggestions with each group and sample", async () => {
+      const w = await mountForm(emptyContentSpec(), {
+        variableGroups: groups,
+        variableSamples: { alert_name: "error rate", anomaly_headline: "" },
+        previewKind: "anomaly",
+      });
+      const title = w.findComponent({ name: "OTemplateInput" });
+      expect(title.props("delimiter")).toBe("single");
+      expect(title.props("values")).toEqual({ alert_name: "error rate", anomaly_headline: "" });
+      expect(
+        (title.props("suggestions") as any[]).map((s) => [s.name, String(s.description)]),
+      ).toEqual([
+        ["alert_name", "Common · error rate"],
+        ["anomaly_headline", "Anomaly · empty for Anomaly"],
+      ]);
 
-      await p.vm.$emit("insert", "alert_name");
-      await flushPromises();
-      expect((w.emitted("update:modelValue")!.at(-1)![0] as any).title).toBe("Hi {alert_name} now");
-      expect(picker(w, "title")).toBeUndefined();
+      await title.vm.$emit("update:modelValue", "Hi {alert_name}");
+      expect((w.emitted("update:modelValue")!.at(-1)![0] as any).title).toBe("Hi {alert_name}");
     });
 
-    it("does not open the Title picker for other typed text", async () => {
-      const w = await mountForm();
-      const el = w.find('[data-test="content-template-form-title-input"] input')
-        .element as HTMLInputElement;
-      el.dispatchEvent(new InputEvent("input", { data: "a", bubbles: true }));
-      await flushPromises();
-      expect(picker(w, "title")).toBeUndefined();
+    it("names only the group in a Title suggestion when the server sends no samples", async () => {
+      const w = await mountForm(emptyContentSpec(), { variableGroups: groups });
+      const title = w.findComponent({ name: "OTemplateInput" });
+      expect(String((title.props("suggestions") as any[])[1].description)).toBe("Anomaly");
+      expect(title.props("values")).toBeUndefined();
     });
+  });
+
+  it("grows with the lines Monaco shows, wrapped ones included, up to 20", async () => {
+    const w = await mountForm();
+    let contentHeight = 10 * 19 + 6;
+    let onSize: () => void = () => {};
+    const sizeDispose = vi.fn();
+    const editorObj = {
+      getModel: () => ({}),
+      getOption: (id: number) => (id === 66 ? 19 : undefined),
+      getContentHeight: () => contentHeight,
+      onDidContentSizeChange: (cb: () => void) => {
+        onSize = cb;
+        return { dispose: sizeDispose };
+      },
+    };
+    (w.vm as any).bodyEditorRef = { editorObj };
+    await w.findComponent({ name: "QueryEditor" }).vm.$emit("focus");
+    await flushPromises();
+    const height = () =>
+      (w.findComponent({ name: "QueryEditor" }).element as HTMLElement).style.height;
+    expect(height()).toBe("12.25rem");
+
+    contentHeight = 30 * 19 + 6;
+    onSize();
+    await flushPromises();
+    expect(height()).toBe("24.125rem");
+    w.unmount();
+    expect(sizeDispose).toHaveBeenCalledTimes(1);
   });
 
   describe("the body { completion", () => {
     it("serves only this editor's model, replaces the typed {word} and is disposed on unmount", async () => {
+      monacoMock.registerCompletionItemProvider.mockClear();
+      monacoMock.dispose.mockClear();
       const w = await mountForm(emptyContentSpec(), {
         variableGroups: groups,
         variableSamples: { anomaly_headline: "Error spike" },

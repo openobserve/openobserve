@@ -20,13 +20,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="variable-picker"
     @keydown="onKeydown"
   >
-    <OInput
+    <OSearchInput
       v-model="query"
       :placeholder="t('alert_templates.searchVariables')"
       :aria-label="t('alert_templates.searchVariables')"
+      :aria-activedescendant="activeId"
+      role="combobox"
+      aria-controls="variable-picker-list"
+      :aria-expanded="true"
       data-test="variable-picker-search"
     />
-    <div class="max-h-80 overflow-auto" role="listbox" data-test="variable-picker-list">
+    <div
+      id="variable-picker-list"
+      class="flex max-h-80 flex-col overflow-auto"
+      role="listbox"
+      data-test="variable-picker-list"
+    >
       <template v-for="group in filteredGroups" :key="group.name">
         <div
           class="text-text-secondary px-2 pt-2 pb-1 text-xs font-semibold"
@@ -39,40 +48,37 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             })
           }}
         </div>
-        <div
+        <OListboxOption
           v-for="name in group.names"
+          :id="optionId(group.name, name)"
           :key="`${group.name}-${name}`"
           :ref="(el) => setOptionRef(optionIndex(group.name, name), el)"
-          role="option"
-          :aria-selected="optionIndex(group.name, name) === activeIndex"
-          class="rounded-default flex cursor-pointer items-baseline gap-2 px-2 py-1 text-sm"
-          :class="optionIndex(group.name, name) === activeIndex ? 'bg-surface-hover' : ''"
+          :highlighted="optionIndex(group.name, name) === activeIndex"
           :data-test="`variable-picker-option-${name}`"
           @mousedown.prevent
           @mousemove="activeIndex = optionIndex(group.name, name)"
-          @click="emit('insert', name)"
+          @select="emit('insert', name)"
         >
-          <span class="shrink-0 font-mono">{{ raw(tokenOf(name)) }}</span>
-          <span
-            v-if="samples"
-            class="min-w-0 flex-1 truncate text-end text-xs"
-            :class="sampleOf(name) ? 'text-text-secondary' : 'text-text-tertiary italic'"
-            :data-test="`variable-picker-sample-${name}`"
-            >{{
-              sampleOf(name)
-                ? raw(sampleOf(name))
-                : t("alert_templates.emptyForKind", { kind: t(kindLabelKey(kind)) })
-            }}</span
-          >
-        </div>
+          <span class="font-mono">{{ raw(tokenOf(name)) }}</span>
+          <template v-if="samples" #meta>
+            <span
+              :class="sampleOf(name) ? '' : 'text-text-muted italic'"
+              :data-test="`variable-picker-sample-${name}`"
+              >{{
+                sampleOf(name)
+                  ? raw(sampleOf(name))
+                  : t("alert_templates.emptyForKind", { kind: t(kindLabelKey(kind)) })
+              }}</span
+            >
+          </template>
+        </OListboxOption>
       </template>
-      <div
+      <OEmptyState
         v-if="!options.length"
-        class="text-text-secondary px-2 py-3 text-sm"
+        size="inline"
+        :title="t('alert_templates.noVariablesMatch')"
         data-test="variable-picker-no-match"
-      >
-        {{ t("alert_templates.noVariablesMatch") }}
-      </div>
+      />
     </div>
   </div>
 </template>
@@ -80,7 +86,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts" setup>
 import { computed, nextTick, onMounted, ref, watch, type ComponentPublicInstance } from "vue";
 import { useI18nTyped, raw } from "@/types/i18n";
-import OInput from "@/lib/forms/Input/OInput.vue";
+import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
+import OListboxOption from "@/lib/navigation/Listbox/OListboxOption.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import {
   kindLabelKey,
   type NotificationKind,
@@ -125,8 +133,14 @@ const filteredGroups = computed(() => {
 const optionIndex = (group: string, name: string) =>
   options.value.findIndex((o) => o.group === group && o.name === name);
 const setOptionRef = (index: number, el: Element | ComponentPublicInstance | null) => {
-  optionRefs[index] = el instanceof Element ? el : null;
+  const node = el && "$el" in el ? el.$el : el;
+  optionRefs[index] = node instanceof Element ? node : null;
 };
+const optionId = (group: string, name: string) => `variable-picker-${group}-${name}`;
+const activeId = computed(() => {
+  const option = options.value[activeIndex.value];
+  return option ? optionId(option.group, option.name) : undefined;
+});
 const tokenOf = (name: string) => `{${name}}`;
 const sampleOf = (name: string) => props.samples?.[name]?.trim() ?? "";
 

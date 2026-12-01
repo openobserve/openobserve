@@ -29,32 +29,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
   <div class="flex flex-col gap-5" data-test="content-template-form-container">
-    <div ref="titleWrapRef" class="o2-input w-full" @input="onTitleInput">
-      <OInput
+    <div class="o2-input w-full">
+      <OTemplateInput
         :model-value="spec.title"
         :label="t('alert_templates.contentTitle')"
         :placeholder="t('alert_templates.contentTitlePlaceholder')"
+        delimiter="single"
+        :suggestions="titleSuggestions"
+        :values="variableSamples ?? undefined"
         data-test="content-template-form-title-input"
-        @update:model-value="(v) => updateField('title', String(v ?? ''))"
+        @update:model-value="(v) => updateField('title', v)"
       />
     </div>
-    <OPopover
-      :open="titlePickerOpen"
-      :anchor="titleWrapRef"
-      side="bottom"
-      align="start"
-      content-class="p-2"
-      @update:open="(open) => !open && closeTitlePicker()"
-    >
-      <VariablePicker
-        :groups="pickerGroups"
-        :samples="variableSamples"
-        :kind="previewKind"
-        data-test="content-template-form-title-variable-picker"
-        @insert="insertIntoTitle"
-        @close="closeTitlePicker"
-      />
-    </OPopover>
 
     <div class="flex flex-col gap-2">
       <div class="flex items-center gap-0.5 font-bold" data-test="content-template-form-body-title">
@@ -137,8 +123,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :style="{ height: bodyEditorHeight }"
         language="markdown"
         :query="spec.body"
-        @update:query="(v: string) => updateField('body', v ?? '')"
-        @focus="registerVariableCompletion"
+        @update:query="(v: string) => onBodyInput(v)"
+        @focus="attachBodyEditor"
       />
       <span
         v-if="bodyMarkdownLintHint"
@@ -415,8 +401,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref } from "vue";
-import { useI18nTyped, type I18nText } from "@/types/i18n";
+import { computed, defineAsyncComponent, onBeforeUnmount, ref } from "vue";
+import { useI18nTyped, raw, type I18nText } from "@/types/i18n";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -425,8 +411,19 @@ import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
 import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import ContentFieldsEditor from "./ContentFieldsEditor.vue";
 import VariablePicker from "./VariablePicker.vue";
-import { COMMON_CHIPS, openBraceBefore, variableCompletions } from "./variableOptions";
-import type { NotificationKind, VariableGroup } from "@/utils/alerts/notificationKinds";
+import OTemplateInput from "@/lib/forms/TemplateInput/OTemplateInput.vue";
+import {
+  COMMON_CHIPS,
+  openBraceBefore,
+  variableCompletions,
+  variableGroupLabel,
+  variableOptions,
+} from "./variableOptions";
+import {
+  kindLabelKey,
+  type NotificationKind,
+  type VariableGroup,
+} from "@/utils/alerts/notificationKinds";
 import {
   hasOptionalContent,
   type ContentField,
@@ -695,12 +692,30 @@ const pickerGroups = computed(() => props.variableGroups ?? []);
 const variableSamples = computed(() => props.variableSamples ?? null);
 const previewKind = computed<NotificationKind>(() => props.previewKind ?? "alert");
 
-// 4 to 20 lines at Monaco's line height, then the editor scrolls.
-const BODY_LINE_PX = 19;
+// 4 to 20 lines at Monaco's line height, then the editor scrolls; a computed size has no utility.
+const BODY_LINE_REM = 1.1875;
+const onBodyInput = (value: string) => {
+  updateField("body", value ?? "");
+  attachBodyEditor();
+};
+// The lines Monaco shows, wrapped ones included; 0 until the editor first reports its size.
+const shownBodyLines = ref(0);
 const bodyEditorHeight = computed(() => {
-  const lines = Math.min(20, Math.max(4, (spec.value.body ?? "").split("\n").length));
-  return `${lines * BODY_LINE_PX + 6}px`;
+  const breaks = (spec.value.body ?? "").split("\n").length;
+  const lines = Math.min(20, Math.max(4, breaks, shownBodyLines.value));
+  return `${lines * BODY_LINE_REM + 0.375}rem`;
 });
+const titleSuggestions = computed(() =>
+  variableOptions(pickerGroups.value).map((option) => {
+    const sample = variableSamples.value?.[option.name]?.trim();
+    const group = String(variableGroupLabel(option.group, t));
+    const value = !variableSamples.value
+      ? ""
+      : sample ||
+        String(t("alert_templates.emptyForKind", { kind: t(kindLabelKey(previewKind.value)) }));
+    return { name: option.name, description: raw(value ? `${group} · ${value}` : group) };
+  }),
+);
 
 // Shared insert-at-cursor primitive behind both the variable chips and the
 // emoji picker — falls back to appending at the end when the editor isn't
@@ -740,44 +755,21 @@ const insertFromBodyPicker = (name: string) => {
   insertVariable(name);
 };
 
-// The title opens the picker on a typed `{`; the caret is kept to replace that brace.
-const titleWrapRef = ref<HTMLElement | null>(null);
-const titlePickerOpen = ref(false);
-let titleCaret = 0;
-const titleInput = () => titleWrapRef.value?.querySelector("input") ?? null;
-const onTitleInput = (event: Event) => {
-  if ((event as InputEvent).data !== "{") return;
-  titleCaret = (event.target as HTMLInputElement).selectionStart ?? spec.value.title.length;
-  titlePickerOpen.value = true;
-};
-const focusTitleAt = async (caret: number) => {
-  await nextTick();
-  const input = titleInput();
-  input?.focus();
-  input?.setSelectionRange(caret, caret);
-};
-const closeTitlePicker = () => {
-  if (!titlePickerOpen.value) return;
-  titlePickerOpen.value = false;
-  focusTitleAt(titleCaret);
-};
-const insertIntoTitle = (name: string) => {
-  const title = spec.value.title;
-  const token = `{${name}}`;
-  const start = title[titleCaret - 1] === "{" ? titleCaret - 1 : titleCaret;
-  updateField("title", `${title.slice(0, start)}${token}${title.slice(titleCaret)}`);
-  titlePickerOpen.value = false;
-  focusTitleAt(start + token.length);
-};
-
 // A provider serves every markdown model, so it answers only for this editor's model.
 let completionProvider: { dispose(): void } | null = null;
+let contentSizeListener: { dispose(): void } | null = null;
 let unmounted = false;
-const registerVariableCompletion = async () => {
+const attachBodyEditor = async () => {
   const editorObj = bodyEditorRef.value?.editorObj;
   if (completionProvider || !editorObj) return;
   const monaco: any = await import("monaco-editor/esm/vs/editor/editor.api");
   if (completionProvider || unmounted) return;
+  const measure = () => {
+    const lineHeight = editorObj.getOption?.(monaco.editor.EditorOption.lineHeight);
+    if (lineHeight) shownBodyLines.value = Math.round(editorObj.getContentHeight() / lineHeight);
+  };
+  measure();
+  contentSizeListener = editorObj.onDidContentSizeChange?.(measure) ?? null;
   completionProvider = monaco.languages.registerCompletionItemProvider("markdown", {
     triggerCharacters: ["{"],
     provideCompletionItems: (model: any, position: any) => {
@@ -803,6 +795,7 @@ const registerVariableCompletion = async () => {
 onBeforeUnmount(() => {
   unmounted = true;
   completionProvider?.dispose();
+  contentSizeListener?.dispose();
   completionProvider = null;
 });
 

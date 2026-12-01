@@ -238,6 +238,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div
           v-if="previewModel"
           class="rounded-surface bg-surface-panel border-border-default flex flex-col gap-2 border p-3"
+          :class="slackBarStyle ? 'border-s-4' : ''"
           :style="slackBarStyle"
           data-test="template-preview-panel-visual-card"
         >
@@ -626,7 +627,7 @@ const emptyVariables = computed(() => previewData.value?.empty_variables ?? []);
 // Only a Slack message carries the severity as a color bar.
 const slackBarStyle = computed(() =>
   channel.value === "slack" && previewModel.value?.color
-    ? { borderInlineStartWidth: "4px", borderInlineStartColor: previewModel.value.color }
+    ? { borderInlineStartColor: previewModel.value.color }
     : undefined,
 );
 const EMPTY_VARIABLES_SHOWN = 2;

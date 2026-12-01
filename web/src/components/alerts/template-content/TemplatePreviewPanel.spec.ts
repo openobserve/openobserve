@@ -796,7 +796,7 @@ describe("TemplatePreviewPanel", () => {
     },
   });
 
-  it("lists the sample rows the real message adds, with no severity bar", async () => {
+  it("lists the sample rows the real message adds", async () => {
     vi.spyOn(templateService, "preview").mockResolvedValue(
       makePreviewResponse(rowsModel({})) as any,
     );
@@ -807,9 +807,6 @@ describe("TemplatePreviewPanel", () => {
     expect(rows).toContain("host");
     expect(rows).toContain("web-1");
     expect(rows).toContain("88.1");
-    const card = w.get('[data-test="template-preview-panel-visual-card"]');
-    expect(card.classes()).not.toContain("border-s-4");
-    expect(card.classes().some((c) => c.startsWith("border-s-"))).toBe(false);
   });
 
   it("shows the template's row lines instead of the columns when it formats rows", async () => {
@@ -892,12 +889,9 @@ describe("TemplatePreviewPanel", () => {
     ).style;
     const color = (w.vm as any).previewModel.color;
     expect(color).toBeTruthy();
-    if (bar) {
-      expect(style.borderInlineStartWidth).toBe("4px");
-      expect(style.borderInlineStartColor).not.toBe("");
-    } else {
-      expect(style.borderInlineStartWidth).toBe("");
-    }
+    const card = w.find('[data-test="template-preview-panel-visual-card"]');
+    expect(card.classes().includes("border-s-4")).toBe(bar);
+    expect(style.borderInlineStartColor !== "").toBe(bar);
   });
 
   it("emits the variable samples, or null from an older server, and each Preview as kind", async () => {
