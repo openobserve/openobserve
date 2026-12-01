@@ -376,7 +376,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <h3 :class="GROUP_HEADING_CLASS">
                   <OIcon
                     v-if="item.id === 'pinned'"
-                    :name="assistantGlyph.pin"
+                    :name="assistantGlyph.pinned"
                     size="xs"
                     aria-hidden="true"
                   />
@@ -427,7 +427,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <h3 :id="`${listId}-${group.id}`" :class="GROUP_HEADING_CLASS">
                 <OIcon
                   v-if="group.id === 'pinned'"
-                  :name="assistantGlyph.pin"
+                  :name="assistantGlyph.pinned"
                   size="xs"
                   aria-hidden="true"
                 />

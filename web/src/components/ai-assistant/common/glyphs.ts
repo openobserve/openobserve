@@ -56,6 +56,8 @@ export const assistantGlyph = {
   minimise: "remove",
   grip: "drag-indicator",
   pin: "push-pin",
+  pinned: "push-pin-filled",
+  unpin: "unpin",
   remove: "delete-outline",
   download: "file-download",
   info: "info-outline",

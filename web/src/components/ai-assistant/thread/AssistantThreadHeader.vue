@@ -191,7 +191,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   </div>
                   <slot name="menu-share" />
                   <ODropdownItem
-                    :icon-left="assistantGlyph.pin"
+                    :icon-left="pinned ? assistantGlyph.unpin : assistantGlyph.pin"
                     data-test="assistant-thread-menu-pin"
                     @select="togglePin"
                   >

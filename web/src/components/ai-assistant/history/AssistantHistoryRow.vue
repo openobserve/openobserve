@@ -154,7 +154,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </span>
               <OIcon
                 v-else-if="row.pinned && !drafted && status !== 'draft'"
-                :name="assistantGlyph.pin"
+                :name="assistantGlyph.pinned"
                 size="xs"
                 :class="['text-text-secondary shrink-0', actions.length && TRAIL_HIDE_CLASS]"
                 aria-hidden="true"
@@ -190,11 +190,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <AssistantIconButton
         v-if="canPin"
         :label="pinLabel"
-        :icon="assistantGlyph.pin"
+        :icon="row.pinned ? assistantGlyph.unpin : assistantGlyph.pin"
         :disabled="!!pending"
         :tabindex="tabbable ? undefined : -1"
-        no-tooltip
-        :class="['size-6! max-md:hidden pointer-coarse:hidden', row.pinned && 'text-text-heading!']"
+        class="size-6! max-md:hidden pointer-coarse:hidden"
         data-test="assistant-history-row-pin-toggle"
         @click="run('pin')"
       />
@@ -417,7 +416,11 @@ const actions = computed<RowMenuAction[]>(() => {
     list.push({ id: "stop", label: t("assistant.history.stop"), icon: assistantGlyph.stopped });
   if (!props.readonly && !browserOnly) {
     list.push({ id: "rename", label: t("assistant.history.rename"), icon: assistantGlyph.edit });
-    list.push({ id: "pin", label: pinLabel.value, icon: assistantGlyph.pin });
+    list.push({
+      id: "pin",
+      label: pinLabel.value,
+      icon: props.row.pinned ? assistantGlyph.unpin : assistantGlyph.pin,
+    });
     if (props.shareable || props.shareReason)
       list.push({
         id: "share",

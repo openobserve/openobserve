@@ -302,6 +302,8 @@ import AddCommentIcon from "~icons/material-symbols/add-comment-outline";
 import AutoFixHighIcon from "~icons/material-symbols/auto-fix-high";
 import RemoveCircleOutlineIcon from "~icons/material-symbols/do-not-disturb-on-outline";
 import PushPinIcon from "~icons/material-symbols/push-pin-outline";
+import PushPinFilledIcon from "~icons/material-symbols/push-pin";
+import UnpinIcon from "~icons/material-symbols/keep-off-outline";
 import SecurityIcon from "~icons/material-symbols/shield-outline";
 import SentimentVeryDissatisfiedIcon from "~icons/material-symbols/mood-bad-outline";
 import AddReactionIcon from "~icons/material-symbols/add-reaction-outline";
@@ -799,6 +801,8 @@ export const iconRegistry = {
   "auto-fix-high": AutoFixHighIcon,
   "remove-circle-outline": RemoveCircleOutlineIcon,
   "push-pin": PushPinIcon,
+  "push-pin-filled": PushPinFilledIcon,
+  unpin: UnpinIcon,
   sensors: Sensors,
   "notifications-off": NotificationsOff,
 } as const satisfies Record<string, Component>;
