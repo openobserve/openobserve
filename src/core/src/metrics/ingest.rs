@@ -26,7 +26,7 @@ use config::{
     meta::{
         alerts::alert,
         promql::VALUE_LABEL,
-        self_reporting::usage::UsageType,
+        self_reporting::usage::{RequestStats, UsageType},
         stream::{StreamPartition, StreamType},
     },
     metrics,
@@ -46,12 +46,17 @@ use crate::{
     alerts::alert::AlertExt,
     common::meta::stream::SchemaRecords,
     ingestion::{
-        PartitionMemo, TriggerAlertData, check_record_columns_limit, evaluate_trigger,
-        get_stream_partition_keys, get_thread_id, inferred_column_type, newly_enabled_uds_fields,
-        refactor_map, repack_records, schema_records_to_entries, write_entries,
+        PartitionMemo, TriggerAlertData, check_record_columns_limit, entries_request_stats,
+        evaluate_trigger, get_stream_partition_keys, get_thread_id, inferred_column_type,
+        newly_enabled_uds_fields, refactor_map, repack_records, schema_records_to_entries,
+        write_entries,
     },
     pipeline::batch_execution::ExecutablePipeline,
 };
+
+// One write per stream convoys on the writer locks, while one write per writer holds them long
+// enough to stall other requests at the default worker count; 8 streams avoided both in benchmarks.
+const MAX_STREAMS_PER_WRITE: usize = 8;
 
 /// Stands in for the partition keys of a stream that has none.
 static NO_PARTITION_KEYS: Vec<StreamPartition> = Vec::new();
@@ -82,6 +87,13 @@ pub(super) struct WriteTimings {
     pub get_writer_micros: u128,
     pub write_micros: u128,
     pub report_stats_micros: u128,
+}
+
+/// A stream's entries and the usage they bill once written.
+struct StreamWrite {
+    stream_name: String,
+    stats: RequestStats,
+    entries: Vec<ingester::Entry>,
 }
 
 /// Per-request memo of the streams whose file_list key is too long to store.
@@ -457,7 +469,8 @@ pub(super) fn entries_by_stream(
     Ok(entries)
 }
 
-/// Writes every stream's entries to the WAL and reports the request's usage per stream.
+/// Writes the streams' entries to the WAL, sharing one write among the streams of a writer, and
+/// reports usage per stream once its write succeeded.
 pub(super) async fn write_streams(
     org_id: &str,
     entries_by_stream: HashMap<String, Vec<ingester::Entry>>,
@@ -468,6 +481,8 @@ pub(super) async fn write_streams(
     started_at: i64,
 ) -> Result<WriteTimings> {
     let mut timings = WriteTimings::default();
+    let mut writers = HashMap::new();
+    let mut streams = Vec::with_capacity(entries_by_stream.len());
     for (stream_name, entries) in entries_by_stream {
         // a stream buffers nothing when every sample of it was NaN
         if entries.is_empty() {
@@ -497,34 +512,55 @@ pub(super) async fn write_streams(
         .await;
         timings.get_writer_micros += t.elapsed().as_micros();
 
+        let stats = entries_request_stats(&entries);
+        streams.push((
+            writer.idx(),
+            StreamWrite {
+                stream_name,
+                stats,
+                entries,
+            },
+        ));
+        writers.insert(writer.idx(), writer);
+    }
+
+    let email = user.to_email();
+    let user_email = (!email.is_empty()).then_some(email);
+    for (writer_idx, chunk) in chunk_by_writer(streams, MAX_STREAMS_PER_WRITE) {
+        let mut entries = Vec::new();
+        let mut written = Vec::with_capacity(chunk.len());
+        for stream in chunk {
+            entries.extend(stream.entries);
+            written.push((stream.stream_name, stream.stats));
+        }
+        let stream_names: Vec<&str> = written.iter().map(|(name, _)| name.as_str()).collect();
+
         // for performance issue, we will flush all when the app shutdown
         let fsync = false;
         let t = Instant::now();
-        let mut req_stats = write_entries(&writer, &stream_name, entries, fsync).await?;
+        // every writer index in `streams` was inserted into `writers` alongside it
+        write_entries(&writers[&writer_idx], &stream_names, entries, fsync).await?;
         timings.write_micros += t.elapsed().as_micros();
 
-        let fns_length: usize = stream_pipelines.get(&stream_name).map_or(0, |pipelines| {
-            pipelines.iter().map(|exec_pl| exec_pl.num_of_func()).sum()
-        });
-        req_stats.response_time = start.elapsed().as_secs_f64() * 1000.0;
-        let email_str = user.to_email();
-        req_stats.user_email = if email_str.is_empty() {
-            None
-        } else {
-            Some(email_str)
-        };
-        let t = Instant::now();
-        usage_reporting::report_request_usage_stats(
-            req_stats,
-            org_id,
-            &stream_name,
-            StreamType::Metrics,
-            usage_type,
-            fns_length as u16,
-            started_at,
-        )
-        .await;
-        timings.report_stats_micros += t.elapsed().as_micros();
+        for (stream_name, mut req_stats) in written {
+            let fns_length: usize = stream_pipelines.get(&stream_name).map_or(0, |pipelines| {
+                pipelines.iter().map(|exec_pl| exec_pl.num_of_func()).sum()
+            });
+            req_stats.response_time = start.elapsed().as_secs_f64() * 1000.0;
+            req_stats.user_email = user_email.clone();
+            let t = Instant::now();
+            usage_reporting::report_request_usage_stats(
+                req_stats,
+                org_id,
+                &stream_name,
+                StreamType::Metrics,
+                usage_type,
+                fns_length as u16,
+                started_at,
+            )
+            .await;
+            timings.report_stats_micros += t.elapsed().as_micros();
+        }
     }
     Ok(timings)
 }
@@ -563,6 +599,26 @@ pub(super) fn spawn_triggers(stream_trigger_map: HashMap<String, Option<StreamTr
             tokio::spawn(split.evaluate());
         }
     }
+}
+
+/// Groups streams by writer index, in first-seen order, into chunks of at most `max_streams`.
+fn chunk_by_writer(
+    streams: Vec<(usize, StreamWrite)>,
+    max_streams: usize,
+) -> Vec<(usize, Vec<StreamWrite>)> {
+    let mut chunks: Vec<(usize, Vec<StreamWrite>)> = Vec::new();
+    let mut open_chunk: HashMap<usize, usize> = HashMap::new();
+    for (writer_idx, stream) in streams {
+        match open_chunk.get(&writer_idx) {
+            // open_chunk only holds indices of chunks already pushed
+            Some(&i) if chunks[i].1.len() < max_streams => chunks[i].1.push(stream),
+            _ => {
+                open_chunk.insert(writer_idx, chunks.len());
+                chunks.push((writer_idx, vec![stream]));
+            }
+        }
+    }
+    chunks
 }
 
 /// Runs the schema check for the records that can still change the stream schema.
@@ -747,6 +803,73 @@ mod tests {
             fields.push(Field::new(VALUE_LABEL, value_type, true));
         }
         SchemaCache::new(Schema::new(fields))
+    }
+
+    #[test]
+    fn test_chunk_by_writer_groups_and_caps_streams_keeping_their_stats() {
+        let stream = |name: &str, rows: usize| {
+            let entries = vec![ingester::Entry {
+                stream: Arc::from(name),
+                data: (0..rows).map(|_| Arc::new(json::json!({}))).collect(),
+                data_size: rows * 10,
+                ..ingester::Entry::new()
+            }];
+            StreamWrite {
+                stream_name: name.to_string(),
+                stats: entries_request_stats(&entries),
+                entries,
+            }
+        };
+        type Chunks = &'static [(usize, &'static [&'static str])];
+        let input = [(0, "a"), (1, "b"), (0, "c"), (0, "d"), (1, "e")];
+        let cases: [(usize, Chunks); 4] = [
+            (
+                1,
+                &[
+                    (0, &["a"]),
+                    (1, &["b"]),
+                    (0, &["c"]),
+                    (0, &["d"]),
+                    (1, &["e"]),
+                ],
+            ),
+            (2, &[(0, &["a", "c"]), (1, &["b", "e"]), (0, &["d"])]),
+            (3, &[(0, &["a", "c", "d"]), (1, &["b", "e"])]),
+            (8, &[(0, &["a", "c", "d"]), (1, &["b", "e"])]),
+        ];
+        for (max_streams, expected) in cases {
+            let streams = input
+                .iter()
+                .enumerate()
+                .map(|(i, (writer, name))| (*writer, stream(name, i + 1)))
+                .collect();
+            let chunks = chunk_by_writer(streams, max_streams);
+
+            let got: Vec<(usize, Vec<&str>)> = chunks
+                .iter()
+                .map(|(writer, chunk)| {
+                    (
+                        *writer,
+                        chunk.iter().map(|s| s.stream_name.as_str()).collect(),
+                    )
+                })
+                .collect();
+            let want: Vec<(usize, Vec<&str>)> = expected
+                .iter()
+                .map(|(writer, names)| (*writer, names.to_vec()))
+                .collect();
+            assert_eq!(got, want, "max_streams {max_streams}");
+            for chunk in chunks.iter().flat_map(|(_, chunk)| chunk) {
+                let rows = input
+                    .iter()
+                    .position(|(_, n)| *n == chunk.stream_name)
+                    .unwrap()
+                    + 1;
+                assert_eq!(chunk.stats.records, rows as i64, "{}", chunk.stream_name);
+                assert_eq!(chunk.entries[0].stream.as_ref(), chunk.stream_name);
+            }
+        }
+        assert!(chunk_by_writer(Vec::new(), 8).is_empty());
     }
 
     #[test]

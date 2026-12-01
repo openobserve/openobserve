@@ -443,7 +443,6 @@ mod tests {
             timezone: None,
             histogram_offset: Some(0),
             sorted_by_time: false,
-            sampling_config: None,
             raw_streams: Default::default(),
         }
     }
