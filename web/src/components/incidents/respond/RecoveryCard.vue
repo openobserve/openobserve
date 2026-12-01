@@ -107,7 +107,8 @@
           v-if="
             !isRespondLine(panelLayout.state) &&
             (impact?.series?.length ||
-              activeCheck.recent_samples?.some(({ value }) => value !== null))
+              activeCheck.recent_samples?.some(({ value }) => value !== null) ||
+              activeCheck.pre_fix_samples?.some(({ value }) => value !== null))
           "
           :check="activeCheck"
           :events="events ?? []"

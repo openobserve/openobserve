@@ -241,6 +241,8 @@ export interface IncidentRecoveryCheck extends IncidentRecoveryCheckPatch {
   passes?: number;
   soak_secs?: number;
   recent_samples?: IncidentRecoverySample[];
+  /** traces_red and SLO checks: the window before the fix; null is a gap. */
+  pre_fix_samples?: { ts: number; value: number | null }[];
 }
 
 export interface IncidentRecoverySignal {
@@ -587,6 +589,8 @@ export interface RcaRunStats {
 
 export interface RcaRun {
   run_id: string;
+  /** Absent for runs created before numbering. */
+  run_number?: number;
   subject_type: RcaRunSubjectType;
   subject_id: string;
   incident_id: string | null;
@@ -987,6 +991,7 @@ export interface RcaClaimScope {
   service?: string;
   stream?: string;
   region?: string;
+  env?: string;
   start_us: number;
   end_us: number;
 }
@@ -997,8 +1002,24 @@ export interface RcaCitation {
   polarity: RcaPolarity;
   strength: RcaStrength;
   observation: string;
+  title?: string;
   claim_scope?: RcaClaimScope;
+  explained_by?: { evidence_number: number };
 }
+
+/** Bounded series and counts stored when the evidence query ran. */
+export interface RcaEvidenceCapture {
+  captured_at_us: number;
+  match_count?: number;
+  series?: { label?: string; points: { ts: number; value: number }[] }[];
+  series_truncated?: boolean;
+}
+
+/** Denied streams are anonymous 1-based slots; names never reach the client. */
+export type RcaReplayAccess =
+  | { status: "allowed" }
+  | { status: "unavailable" }
+  | { status: "denied"; denied_streams?: { slot: number; reason: "read_denied" }[] };
 
 export interface RcaEvidenceEntry {
   number: number;
@@ -1021,6 +1042,8 @@ export interface RcaEvidenceEntry {
     observed_from_us?: number;
   };
   citations: RcaCitation[];
+  capture?: RcaEvidenceCapture;
+  replay_access?: RcaReplayAccess;
 }
 
 export interface RcaUnverifiedCitation {
@@ -1031,6 +1054,8 @@ export interface RcaUnverifiedCitation {
   ref?: string;
   query: string;
   reason: "not_run" | "failed" | "ambiguous";
+  title?: string;
+  description?: string;
 }
 
 export interface RcaBlindSpot {
@@ -1659,9 +1684,10 @@ const incidents = {
   },
 
   /** Cancel the live RCA run of an incident through its session. */
-  cancelRca: (org_identifier: string, incident_id: string) => {
+  cancelRca: (org_identifier: string, incident_id: string, expected_run_id: string) => {
     return http().delete<CancelRcaResponse>(
       `/api/v2/${org_identifier}/alerts/incidents/${incident_id}/rca`,
+      { params: { expected_run_id } },
     );
   },
 

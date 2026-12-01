@@ -694,13 +694,19 @@ describe("useIncidentRca (RR-35)", () => {
     expect(host.api.hasOlderRuns.value).toBe(false);
   });
 
-  it("declines to cancel after the incident has moved to a replacement run", async () => {
+  it("refreshes after the server reports the run changed before the cancel", async () => {
     host = mountHost(rca("running", "run-a", null));
+    service.cancelRca.mockRejectedValue(
+      Object.assign(new Error("conflict"), {
+        isAxiosError: true,
+        response: { status: 409, data: { code: "rca_run_changed", message: "changed" } },
+      }),
+    );
     service.get.mockResolvedValue(axiosReply(detail(rca("running", "run-b", null)).data));
 
     await host.api.cancel("run-a");
 
-    expect(service.cancelRca).not.toHaveBeenCalled();
+    expect(service.cancelRca).toHaveBeenCalledWith("default", "inc-1", "run-a");
     expect(host.api.summary.value?.run_id).toBe("run-b");
   });
 
@@ -711,7 +717,7 @@ describe("useIncidentRca (RR-35)", () => {
 
     await host.api.cancel();
 
-    expect(service.cancelRca).toHaveBeenCalledWith("default", "inc-1");
+    expect(service.cancelRca).toHaveBeenCalledWith("default", "inc-1", "run-1");
     expect(host.api.state.value).toBe("cancelled");
     expect(host.api.live.value).toBe(false);
   });

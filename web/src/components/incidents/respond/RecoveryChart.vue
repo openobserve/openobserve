@@ -1,5 +1,5 @@
 <template>
-  <div v-if="points.some(([, value]) => value !== null)" class="mt-1">
+  <div v-if="[...points, ...preFix].some(([, value]) => value !== null)" class="mt-1">
     <p v-if="hasClippedPoint" class="text-text-secondary ps-10 text-xs">
       {{ t("alerts.incidents.recovery.offScale") }}
     </p>
@@ -59,6 +59,9 @@ const record = computed(() =>
 const fixAt = computed(
   () => record.value?.timestamp ?? props.fixAt ?? props.check.timestamps.trigger_at,
 );
+const preFix = computed(() =>
+  (props.check.pre_fix_samples ?? []).map(({ ts, value }) => [ts / 1_000, value] as const),
+);
 const checkPoints = computed(() =>
   (props.check.recent_samples ?? []).flatMap((sample) => {
     const at = sample.measured_at ?? sample.ts;
@@ -86,6 +89,7 @@ const axisMax = computed(() => {
     0,
     props.check.alert_threshold ?? 0,
     ...checkPoints.value.map(([, value]) => value ?? 0),
+    ...preFix.value.map(([, value]) => value ?? 0),
   );
   const padded = peak + peak / 10;
   if (props.check.measure?.unit === "%") return Math.max(4, Math.ceil(padded / 4) * 4);
@@ -126,7 +130,11 @@ const markers = computed(() => {
   ];
 });
 const chartTime = computed(() => {
-  const times = [...markers.value.map(({ at }) => at), ...points.value.map(([at]) => at)];
+  const times = [
+    ...markers.value.map(({ at }) => at),
+    ...points.value.map(([at]) => at),
+    ...preFix.value.map(([at]) => at),
+  ];
   const start = Math.min(...times);
   return { start, end: Math.max(start + 120_000, ...times) };
 });
@@ -162,6 +170,10 @@ const options = computed<EChartsOption>(() => {
     ];
     return clipped ? { value: point, symbol: "triangle" } : point;
   });
+  const before = preFix.value.map(([at, value]): [number, number | null] => [
+    at,
+    value === null ? null : Math.min(value, axisMax.value),
+  ]);
   const measure = (value: number) => recoveryMeasurement(value, props.check.measure?.unit);
   const threshold = (value: number, name: string, color: string, yOffset: number) => ({
     yAxis: value,
@@ -269,6 +281,19 @@ const options = computed<EChartsOption>(() => {
           ],
         },
       },
+      ...(before.length
+        ? [
+            {
+              type: "line" as const,
+              name: t("alerts.incidents.recovery.beforeFix"),
+              data: before,
+              connectNulls: false,
+              showSymbol: before.filter(([, value]) => value !== null).length === 1,
+              lineStyle: { color: error, type: "dashed" as const },
+              itemStyle: { color: error },
+            },
+          ]
+        : []),
     ],
   };
 });

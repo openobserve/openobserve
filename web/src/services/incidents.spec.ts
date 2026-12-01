@@ -475,10 +475,11 @@ describe("incidents service", () => {
     it("should call DELETE …/rca", () => {
       mockHttp.delete.mockResolvedValue({ data: { run_id: "run-1" } });
 
-      incidents.cancelRca("test-org", "incident-123");
+      incidents.cancelRca("test-org", "incident-123", "run-1");
 
       expect(mockHttp.delete).toHaveBeenCalledWith(
         "/api/v2/test-org/alerts/incidents/incident-123/rca",
+        { params: { expected_run_id: "run-1" } },
       );
     });
 
@@ -486,7 +487,7 @@ describe("incidents service", () => {
       const body: CancelRcaResponse = { run_id: "run-1", cancelled: true };
       mockHttp.delete.mockResolvedValue({ data: body });
 
-      const res = await incidents.cancelRca("test-org", "incident-123");
+      const res = await incidents.cancelRca("test-org", "incident-123", "run-1");
 
       expect(res.data).toEqual({ run_id: "run-1", cancelled: true });
       expect(res.data).not.toHaveProperty("aborted_local_task");
