@@ -21,6 +21,9 @@ use infra::{
 use o2_enterprise::enterprise::super_cluster::queue::{Message, MessageType};
 
 pub(crate) async fn process(msg: Message) -> Result<()> {
+    if super::sso::handles(&msg.key) {
+        return super::sso::process(msg).await;
+    }
     let db = infra::db::get_db().await;
     match msg.message_type {
         MessageType::Put => {

@@ -25,8 +25,6 @@ use config::{
     },
     utils::{json, rand::generate_random_string, time},
 };
-#[cfg(feature = "cloud")]
-use db::organization::get_org_setting;
 use db::{self, org_users, user::is_root_user};
 use infra::table::{self, org_users::UserOrgExpandedRecord};
 #[cfg(feature = "enterprise")]
@@ -36,7 +34,8 @@ use stream::get_streams;
 use {
     chrono::{Duration, Utc},
     common::meta::organization::{
-        OrganizationInviteResponse, OrganizationInviteUserRecord, OrganizationInvites,
+        OrganizationInviteResponse, OrganizationInviteResponseData, OrganizationInviteUserRecord,
+        OrganizationInvites,
     },
     config::{SMTP_CLIENT, get_config},
     lettre::{AsyncTransport, Message, message::SinglePart},
@@ -45,11 +44,14 @@ use {
         billings::get_billing_by_org_id, org_invites,
     },
 };
+#[cfg(any(feature = "cloud", test))]
+use {
+    common::meta::organization::{InviteeResult, InviteeStatus, NotInvitedReason},
+    std::collections::{HashMap, HashSet},
+};
 
 #[cfg(feature = "cloud")]
 use super::self_reporting::cloud_events::{CloudEvent, EventType, enqueue_cloud_event};
-#[cfg(feature = "cloud")]
-use crate::org_domain_ownership::get_cached_org_for_domain;
 use crate::{
     auth::{delete_org_tuples, save_org_tuples},
     common::{
@@ -70,8 +72,23 @@ const MASKED_TOKEN: &str = "NOT_AVAILABLE";
 const RESERVED_ORG_IDS: [&str; 4] = ["v1", "v2", "v3", "public_dashboards"];
 #[cfg(feature = "cloud")]
 const INVITE_ROLE_REFUSED: &str = "Invitations can grant Admin, Editor, Viewer or User";
-#[cfg(feature = "cloud")]
+#[cfg(any(feature = "cloud", test))]
 const INVITE_NO_LONGER_VALID: &str = "This invitation is no longer valid";
+/// The one answer for an unknown token, another account's token and an expired invitation.
+pub const INVITE_REFUSED: &str =
+    "This invitation can't be used. Ask an admin of the organization to invite you again.";
+
+/// An invitation refused with [`INVITE_REFUSED`]; the reason travels only as context for the log.
+#[derive(Debug)]
+pub struct InviteRefused;
+
+impl std::fmt::Display for InviteRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(INVITE_REFUSED)
+    }
+}
+
+impl std::error::Error for InviteRefused {}
 
 /// What a cloud login does with a user's orgs once the orgs every gate refuses are dropped.
 #[cfg(any(feature = "cloud", test))]
@@ -81,6 +98,40 @@ pub enum LoginOrgs {
     AwaitInvites,
     RefuseBlocked,
     CreateDefault,
+}
+
+/// An invitation a domain join may take its role from, as the invite store holds it.
+#[cfg(any(feature = "cloud", test))]
+#[derive(Clone)]
+pub struct JoinInvite {
+    pub org_id: String,
+    pub token: String,
+    pub role: String,
+    pub pending: bool,
+    /// Accepted by this email already: a claim that landed before its join did.
+    pub accepted: bool,
+    pub expires_at: i64,
+}
+
+/// How a domain join treats one mapped org.
+#[cfg(any(feature = "cloud", test))]
+#[derive(Debug, PartialEq, Eq)]
+pub enum DomainJoin {
+    /// Joins with the invite's role, the invite claimed as accepted; a failed join reopens it.
+    Invited(UserRole, String),
+    /// Joins with the mapping role, then deletes the invites to the org it read, never a newer one.
+    Mapped(UserRole, Vec<String>),
+    /// Not through the bound method, with a usable invite pending: only accepting it joins.
+    Skip,
+}
+
+/// What one batch sends each invitee it emails.
+#[cfg(feature = "cloud")]
+struct SentInvite<'a> {
+    org: &'a Organization,
+    inviter: &'a str,
+    role: UserRole,
+    expires_at: i64,
 }
 
 /// Checks if a service account token should be masked
@@ -895,6 +946,181 @@ async fn refuse_inactive_invite_org(org_id: &str) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
+/// How a domain join treats `org_id`, read from the store every time: through the bound method a
+/// usable invite's role once `claim` accepts it, else an accepted one's; see `DomainJoin`.
+#[cfg(any(feature = "cloud", test))]
+pub async fn claim_domain_join_role<R, RFut, F, Fut>(
+    default_role: UserRole,
+    org_id: &str,
+    through_bound: bool,
+    now: i64,
+    mut stored: R,
+    mut claim: F,
+) -> Result<DomainJoin, anyhow::Error>
+where
+    R: FnMut() -> RFut,
+    RFut: std::future::Future<Output = Result<Vec<JoinInvite>, anyhow::Error>>,
+    F: FnMut(String) -> Fut,
+    Fut: std::future::Future<Output = Result<bool, anyhow::Error>>,
+{
+    use std::str::FromStr;
+
+    let role_of = |invite: &JoinInvite| {
+        UserRole::from_str(&invite.role)
+            .ok()
+            .filter(UserRole::is_member_role)
+    };
+    let invites = stored().await?;
+    let read: Vec<String> = invites
+        .iter()
+        .filter(|i| i.org_id == org_id)
+        .map(|i| i.token.clone())
+        .collect();
+    let mut usable = invites
+        .iter()
+        .filter(|i| i.org_id == org_id && usable_invite(i.expires_at, i.pending, now).is_ok())
+        .filter_map(|invite| Some((role_of(invite)?, invite)));
+    // Only the bound method proves the invitee's email, so another sign-in leaves the org to it.
+    if !through_bound {
+        return Ok(match usable.next() {
+            Some(_) => DomainJoin::Skip,
+            None => DomainJoin::Mapped(default_role, read),
+        });
+    }
+    for (role, invite) in usable {
+        if claim(invite.token.clone()).await? {
+            return Ok(DomainJoin::Invited(role, invite.token.clone()));
+        }
+    }
+    // A lost or absent claim may be one a failed join landed, so a fresh read's acceptance decides;
+    // its expiry was checked when that claim landed, and a removal deletes the invites.
+    let accepted = stored()
+        .await?
+        .into_iter()
+        .filter(|i| i.org_id == org_id && i.accepted)
+        .find_map(|i| Some((role_of(&i)?, i.token)));
+    Ok(match accepted {
+        Some((role, token)) => DomainJoin::Invited(role, token),
+        None => DomainJoin::Mapped(default_role, read),
+    })
+}
+
+/// Domains whose sign-ins join `org_id` on their own: mappings naming it in its own settings or
+/// its billing group payer's, while the domain's cached owner is that org, as domain join reads.
+#[cfg(feature = "cloud")]
+pub async fn joining_domains(org_id: &str) -> Vec<String> {
+    use o2_enterprise::enterprise::cloud::billing_group::list_billing_membership_of;
+
+    use crate::org_domain_ownership::get_cached_org_for_domain;
+
+    let mut owners = vec![org_id.to_string()];
+    match list_billing_membership_of(org_id).await {
+        Ok(Some(membership)) => owners.push(membership.payer_org_id),
+        Ok(None) => {}
+        Err(e) => log::warn!("reading the billing group of {org_id} failed: {e}"),
+    }
+    let mut domains = Vec::new();
+    for owner in owners {
+        let settings = match db::organization::get_org_setting(&owner).await {
+            Ok(settings) => settings,
+            Err(e) => {
+                log::warn!("reading the domain mappings of {owner} failed: {e}");
+                continue;
+            }
+        };
+        for mapping in settings.domain_org_mappings {
+            let domain = mapping.domain.to_lowercase();
+            if mapping.org_id != org_id || domains.contains(&domain) {
+                continue;
+            }
+            if get_cached_org_for_domain(&domain).await.as_deref() == Some(owner.as_str()) {
+                domains.push(domain);
+            }
+        }
+    }
+    domains.sort();
+    domains
+}
+
+/// One row per distinct invitee, in order: members are listed with their role and refused ones
+/// as `refuse_invitee` answered, and neither is invited.
+#[cfg(any(feature = "cloud", test))]
+fn invitee_results(
+    invitees: &[String],
+    member_roles: &HashMap<String, UserRole>,
+    refused: &HashMap<String, InviteeResult>,
+) -> Vec<InviteeResult> {
+    let mut seen = HashSet::new();
+    invitees
+        .iter()
+        .filter(|email| seen.insert(email.as_str()))
+        .map(
+            |email| match (member_roles.get(email), refused.get(email)) {
+                (Some(role), _) => InviteeResult {
+                    email: email.clone(),
+                    status: InviteeStatus::Member,
+                    current_role: Some(role.to_string()),
+                    reason: None,
+                    reason_code: None,
+                    free_org_limit: None,
+                },
+                (None, Some(refusal)) => refusal.clone(),
+                (None, None) => InviteeResult {
+                    email: email.clone(),
+                    status: InviteeStatus::Invited,
+                    current_role: None,
+                    reason: None,
+                    reason_code: None,
+                    free_org_limit: None,
+                },
+            },
+        )
+        .collect()
+}
+
+/// The row for an invitee a batch refused, with the reason as text for API readers and as a code.
+#[cfg(any(feature = "cloud", test))]
+fn not_invited(
+    email: &str,
+    code: NotInvitedReason,
+    free_org_limit: Option<usize>,
+) -> InviteeResult {
+    let reason = match code {
+        NotInvitedReason::DomainNotAllowed => format!("Email domain not allowed for {email}"),
+        NotInvitedReason::InvalidEmail => format!("Invalid email address {email}"),
+        NotInvitedReason::FreeOrgLimit => format!(
+            "Invitee {email} is already part of {} free organizations, cannot be invited in this organization.",
+            free_org_limit.unwrap_or_default()
+        ),
+    };
+    InviteeResult {
+        email: email.to_string(),
+        status: InviteeStatus::NotInvited,
+        current_role: None,
+        reason: Some(reason),
+        reason_code: Some(code),
+        free_org_limit,
+    }
+}
+
+/// An expired invitation is refused like a token that names none, before any other check.
+#[cfg(any(feature = "cloud", test))]
+fn usable_invite(expires_at: i64, pending: bool, now: i64) -> Result<(), anyhow::Error> {
+    if expires_at < now {
+        return Err(anyhow::Error::new(InviteRefused).context("the invitation expired"));
+    }
+    if !pending {
+        return Err(anyhow::anyhow!(INVITE_NO_LONGER_VALID));
+    }
+    Ok(())
+}
+
+/// A token the lookup by token and email misses, unknown or another account's, answers as one.
+#[cfg(any(feature = "cloud", test))]
+fn invite_not_found(lookup: anyhow::Error) -> anyhow::Error {
+    anyhow::Error::new(InviteRefused).context(format!("no invitation for this email: {lookup}"))
+}
+
 /// Refuses joining a free org when the user is already in the maximum number of free orgs.
 #[cfg(feature = "cloud")]
 async fn refuse_free_org_limit(org_id: &str, user_email: &str) -> Result<(), anyhow::Error> {
@@ -1173,8 +1399,6 @@ pub async fn generate_invitation(
     user_email: &str,
     mut invites: OrganizationInvites,
 ) -> Result<OrganizationInviteResponse, anyhow::Error> {
-    use org_invites::{get_invite_email_body, get_invite_email_subject};
-
     use super::users::get_user;
 
     if !invites.role.is_member_role() {
@@ -1199,108 +1423,170 @@ pub async fn generate_invitation(
         }
     }
 
+    let (mut member_roles, mut refused) = (HashMap::new(), HashMap::new());
     for invitee in &invites.invites {
-        match get_user(Some(org_id), invitee).await {
-            None => {}
-            Some(_) => {
-                return Err(anyhow::anyhow!(
-                    "user with email {invitee} already part of the organization"
-                ));
-            }
+        if let Some(member) = get_user(Some(org_id), invitee).await {
+            member_roles.insert(invitee.clone(), member.role);
+            continue;
         }
-
-        if o2_enterprise::enterprise::cloud::email::check_email(invitee)
-            .await
-            .is_err()
-        {
-            return Err(anyhow::anyhow!("Email Domain not allowed for {invitee}"));
-        }
-
-        let Some((_, domain)) = invitee.split_once('@') else {
-            return Err(anyhow::anyhow!("invalid email id {invitee}"));
-        };
-
-        if let Some(linked_org) = get_cached_org_for_domain(domain).await {
-            let settings = get_org_setting(&linked_org).await?;
-            for mapping in settings.domain_org_mappings {
-                if mapping.domain == domain && mapping.org_id == org_id {
-                    return Err(anyhow::anyhow!(
-                        "invitee '{invitee}' domain is already mapped to org {org_id} so cannot send invite"
-                    ));
-                }
-            }
-        }
-
-        if get_billing_by_org_id(org_id).await?.is_none() {
-            // If the org we are inviting to is paid, its fine to send invitations
-            // irrespective of what other orgs invitees are part of.
-            // if it is a free org, we must check that the orgs invitee is already part
-            // of are all paid, as one user cannot be part of more than one free org.
-            let o2cfg = o2_enterprise::enterprise::common::config::get_config();
-            let mut free_org_count = 0;
-            let invitee_orgs = list_orgs_by_user(invitee).await?;
-            for org in invitee_orgs {
-                let billings = get_billing_by_org_id(&org.identifier).await?;
-                if billings.is_none() {
-                    free_org_count += 1;
-                }
-            }
-            // if we allow the invite the potential count would be max+1 (after accepting)
-            // hence >= instead of >
-            if free_org_count >= o2cfg.cloud.max_free_orgs_allowed {
-                return Err(anyhow::anyhow!(
-                    "Invitee {invitee} is already part of {} free organizations, cannot be invited in this organization.",
-                    o2cfg.cloud.max_free_orgs_allowed
-                ));
-            }
+        if let Some(refusal) = refuse_invitee(org_id, invitee).await? {
+            refused.insert(invitee.clone(), refusal);
         }
     }
-    if let Some(org) = get_org(org_id).await {
+    let results = invitee_results(&invites.invites, &member_roles, &refused);
+    if results.is_empty() {
+        return Err(anyhow::anyhow!("No email addresses to invite"));
+    }
+    let to_invite: Vec<String> = results
+        .iter()
+        .filter(|r| r.status == InviteeStatus::Invited)
+        .map(|r| r.email.clone())
+        .collect();
+    let Some(org) = get_org(org_id).await else {
+        return Err(anyhow::anyhow!("Organization doesn't exist"));
+    };
+    let sent = to_invite.len();
+    if sent > 0 {
         let expires_at = Utc::now().timestamp_micros()
             + Duration::days(cfg.common.org_invite_expiry as i64)
                 .num_microseconds()
                 .unwrap();
-
-        org_invites::add_many(
+        let tokens = org_invites::add_many(
             &invites.role.to_string(),
             &user_email.to_lowercase(),
             org_id,
             expires_at,
-            invites.invites.clone(),
+            to_invite,
         )
         .await?;
-
         if cfg.smtp.smtp_enabled {
-            // TODO: Use an env to decide whether to send email or not
-            let mut email = Message::builder()
-                .from(cfg.smtp.smtp_from_email.parse()?)
-                .subject(get_invite_email_subject(&org.name));
-            for invite in invites.invites.iter() {
-                email = email.to(invite.parse()?);
-            }
-            if !cfg.smtp.smtp_reply_to.is_empty() {
-                email = email.reply_to(cfg.smtp.smtp_reply_to.parse()?);
-            }
-            let msg =
-                get_invite_email_body(org_id, &org.name, &inviter_name, invites.role, expires_at);
-            let email = email.singlepart(SinglePart::html(msg)).unwrap();
-
-            // Send the email
-            match SMTP_CLIENT.as_ref().unwrap().send(email).await {
-                Ok(resp) => {
-                    log::info!("sent invite email response code: {}", resp.code());
-                }
-                Err(e) => {
-                    log::error!("Error sending email for invitation: {}", e);
-                }
+            let inviter = org_invites::inviter_label(&inviter_name, &user_email.to_lowercase());
+            for (invitee, token) in tokens {
+                let invite = SentInvite {
+                    org: &org,
+                    inviter: &inviter,
+                    role: invites.role.clone(),
+                    expires_at,
+                };
+                send_invite_email(&invite, &invitee, &token).await;
             }
         }
-        Ok(OrganizationInviteResponse {
-            data: Default::default(),
-            message: "Member invitation created successfully".to_owned(),
-        })
-    } else {
-        Err(anyhow::anyhow!("Organization doesn't exist"))
+    }
+    Ok(OrganizationInviteResponse {
+        data: OrganizationInviteResponseData {
+            invitees: results,
+            ..Default::default()
+        },
+        message: if sent > 0 {
+            "Member invitation created successfully".to_owned()
+        } else {
+            "No invites sent".to_owned()
+        },
+    })
+}
+
+/// Why one invitee gets no invite: an address Cloud does not accept, or a free-org limit; a read
+/// that fails still stops the batch.
+#[cfg(feature = "cloud")]
+async fn refuse_invitee(
+    org_id: &str,
+    invitee: &str,
+) -> Result<Option<InviteeResult>, anyhow::Error> {
+    let domain_allowed = async |email: &str| {
+        o2_enterprise::enterprise::cloud::email::check_email(email)
+            .await
+            .is_ok()
+    };
+    if let Some(code) = address_refusal(invitee, domain_allowed).await {
+        return Ok(Some(not_invited(invitee, code, None)));
+    }
+    if get_billing_by_org_id(org_id).await?.is_none() {
+        // A free org may invite only someone whose other orgs are all paid, since a user can be in
+        // at most one free org; a paid org invites anyone.
+        let o2cfg = o2_enterprise::enterprise::common::config::get_config();
+        let mut free_org_count = 0;
+        let invitee_orgs = list_orgs_by_user(invitee).await?;
+        for org in invitee_orgs {
+            let billings = get_billing_by_org_id(&org.identifier).await?;
+            if billings.is_none() {
+                free_org_count += 1;
+            }
+        }
+        // if we allow the invite the potential count would be max+1 (after accepting)
+        // hence >= instead of >
+        if free_org_count >= o2cfg.cloud.max_free_orgs_allowed {
+            let limit = Some(o2cfg.cloud.max_free_orgs_allowed);
+            let code = NotInvitedReason::FreeOrgLimit;
+            return Ok(Some(not_invited(invitee, code, limit)));
+        }
+    }
+    Ok(None)
+}
+
+/// The shape of the address first, so a value that is no email never reads as a refused domain.
+#[cfg(any(feature = "cloud", test))]
+async fn address_refusal(
+    invitee: &str,
+    domain_allowed: impl AsyncFnOnce(&str) -> bool,
+) -> Option<NotInvitedReason> {
+    if !invitee.contains('@') {
+        return Some(NotInvitedReason::InvalidEmail);
+    }
+    if !domain_allowed(invitee).await {
+        return Some(NotInvitedReason::DomainNotAllowed);
+    }
+    None
+}
+
+/// One email per invitee, since each carries that invitee's own accept proof; a failed send is
+/// logged and leaves the invite in the list.
+#[cfg(feature = "cloud")]
+async fn send_invite_email(invite: &SentInvite<'_>, invitee: &str, token: &str) {
+    use org_invites::{get_invite_email_body, get_invite_email_subject, invite_accept_url};
+
+    let cfg = get_config();
+    let org = invite.org;
+    let now = Utc::now().timestamp_micros();
+    let proof =
+        match db::sso_invite_proof::issue(invitee, &org.identifier, token, invite.expires_at, now)
+            .await
+        {
+            Ok(proof) => Some(proof),
+            Err(e) => {
+                log::error!(
+                    "[SSO] storing the accept proof of an invite to {} failed: {e}",
+                    org.identifier
+                );
+                None
+            }
+        };
+    let body = get_invite_email_body(
+        &org.name,
+        invite.inviter,
+        invite.role.clone(),
+        cfg.common.org_invite_expiry as i64,
+        &invite_accept_url(proof.as_deref(), token),
+    );
+    let message = || -> Result<Message, anyhow::Error> {
+        let mut email = Message::builder()
+            .from(cfg.smtp.smtp_from_email.parse()?)
+            .to(invitee.parse()?)
+            .subject(get_invite_email_subject(&org.name));
+        if !cfg.smtp.smtp_reply_to.is_empty() {
+            email = email.reply_to(cfg.smtp.smtp_reply_to.parse()?);
+        }
+        Ok(email.singlepart(SinglePart::html(body))?)
+    };
+    let email = match message() {
+        Ok(email) => email,
+        Err(e) => {
+            log::error!("Error building the invitation email to {invitee}: {e}");
+            return;
+        }
+    };
+    match SMTP_CLIENT.as_ref().unwrap().send(email).await {
+        Ok(resp) => log::info!("sent invite email response code: {}", resp.code()),
+        Err(e) => log::error!("Error sending email for invitation: {e}"),
     }
 }
 
@@ -1312,18 +1598,7 @@ pub async fn accept_invitation(user_email: &str, invite_token: &str) -> Result<(
 
     let user_email = user_email.to_lowercase();
     let user_email = user_email.as_str();
-    let invite = org_invites::get_by_token_user(invite_token, user_email)
-        .await
-        .map_err(|e| {
-            log::info!("error getting invite token for email {user_email} : {e}");
-            anyhow::anyhow!("Provided Token is not valid for this email id")
-        })?;
-
-    let now = chrono::Utc::now().timestamp_micros();
-
-    if invite.expires_at < now {
-        return Err(anyhow::anyhow!("Invalid token"));
-    }
+    let invite = pending_invitation(user_email, invite_token).await?;
     let invite_role = UserRole::from_str(&invite.role)
         .map_err(|_| anyhow::anyhow!("Invalid role: {}", invite.role))?;
     if !invite_role.is_member_role() {
@@ -1339,7 +1614,7 @@ pub async fn accept_invitation(user_email: &str, invite_token: &str) -> Result<(
     refuse_free_org_limit(&org_id, user_email).await?;
 
     // The database decides: a declined, revoked, accepted or expired invitation changes no row.
-    if !org_invites::claim(invite_token, user_email, OrgInviteStatus::Accepted, now).await? {
+    if !org_invites::claim(invite_token, user_email, OrgInviteStatus::Accepted).await? {
         return Err(anyhow::anyhow!(INVITE_NO_LONGER_VALID));
     }
 
@@ -1373,6 +1648,26 @@ pub async fn accept_invitation(user_email: &str, invite_token: &str) -> Result<(
     Ok(())
 }
 
+/// The invitation the token names for this email while it can be accepted; refused with the
+/// messages accepting it answers.
+#[cfg(feature = "cloud")]
+pub async fn pending_invitation(
+    user_email: &str,
+    invite_token: &str,
+) -> Result<InvitationRecord, anyhow::Error> {
+    let user_email = user_email.to_lowercase();
+    let invite = org_invites::get_by_token_user(invite_token, &user_email)
+        .await
+        .map_err(invite_not_found)?;
+    let now = chrono::Utc::now().timestamp_micros();
+    usable_invite(
+        invite.expires_at,
+        invite.status == OrgInviteStatus::Pending,
+        now,
+    )?;
+    Ok(invite)
+}
+
 #[cfg(feature = "cloud")]
 pub async fn decline_invitation(
     user_email: &str,
@@ -1380,28 +1675,20 @@ pub async fn decline_invitation(
 ) -> Result<Vec<InvitationRecord>, anyhow::Error> {
     let invite = org_invites::get_by_token_user(token, &user_email.to_lowercase())
         .await
-        .map_err(|e| {
-            log::info!("error getting invite token for email {user_email} : {e}");
-            anyhow::anyhow!("Provided Token is not valid for this email id")
-        })?;
+        .map_err(invite_not_found)?;
 
     let now = chrono::Utc::now().timestamp_micros();
 
     if invite.expires_at < now {
-        return Err(anyhow::anyhow!("Invalid token"));
+        return Err(anyhow::Error::new(InviteRefused).context("the invitation expired"));
     }
 
-    let claimed = org_invites::claim(
-        token,
-        &user_email.to_lowercase(),
-        OrgInviteStatus::Rejected,
-        now,
-    )
-    .await
-    .map_err(|e| {
-        log::error!("Error updating the invite status in the db: {e}");
-        anyhow::anyhow!("Error updating status")
-    })?;
+    let claimed = org_invites::claim(token, &user_email.to_lowercase(), OrgInviteStatus::Rejected)
+        .await
+        .map_err(|e| {
+            log::error!("Error updating the invite status in the db: {e}");
+            anyhow::anyhow!("Error updating status")
+        })?;
     if !claimed {
         return Err(anyhow::anyhow!(INVITE_NO_LONGER_VALID));
     }
@@ -1419,6 +1706,19 @@ pub async fn decline_invitation(
         .collect();
 
     Ok(pending)
+}
+
+/// 403 with [`INVITE_REFUSED`] for an [`InviteRefused`], logging why; any other error is a 400.
+pub fn invite_error_response(err: &anyhow::Error) -> axum::response::Response {
+    if err.downcast_ref::<InviteRefused>().is_some() {
+        log::info!("[INVITE] refused an invitation: {err:#}");
+        return invite_refused_response();
+    }
+    crate::common::meta::http::HttpResponse::bad_request(err)
+}
+
+pub fn invite_refused_response() -> axum::response::Response {
+    crate::common::meta::http::HttpResponse::forbidden(INVITE_REFUSED)
 }
 
 pub async fn get_org(org: &str) -> Option<Organization> {
@@ -1932,6 +2232,38 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn test_an_invite_is_refused_as_accepting_it_would_be() {
+        let refused = Some((403, INVITE_REFUSED));
+        #[rustfmt::skip]
+        let cases = [
+            ("an unknown token, or another account's: the lookup by token and email misses", Some(invite_not_found(anyhow::anyhow!("not found"))), refused),
+            ("expired", usable_invite(1, true, 2).err(), refused),
+            ("expired and used", usable_invite(1, false, 2).err(), refused),
+            ("used", usable_invite(3, false, 2).err(), Some((400, INVITE_NO_LONGER_VALID))),
+            ("pending, as a domain join that skipped its org leaves it", usable_invite(3, true, 2).err(), None),
+        ];
+        let mut refused_bodies = HashSet::new();
+        for (name, error, want) in cases {
+            let Some(error) = error else {
+                assert_eq!(want, None, "{name}");
+                continue;
+            };
+            let response = invite_error_response(&error);
+            let status = response.status().as_u16();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let answer: json::Value = json::from_slice(&body).unwrap();
+            let message = answer["message"].as_str().unwrap_or_default();
+            assert_eq!(Some((status, message)), want, "{name}");
+            if status == 403 {
+                refused_bodies.insert(body);
+            }
+        }
+        assert_eq!(refused_bodies.len(), 1, "every refusal has the same body");
+    }
+
     #[test]
     fn test_validate_auto_created_org_id_rejects_unsafe_identifiers() {
         // Non-ascii, control bytes, path separators and spaces all reach object store keys,
@@ -2012,5 +2344,207 @@ mod tests {
                 "usable={usable} invites={invites} blocked={blocked}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn test_a_batch_invites_non_members_and_lists_members_without_an_invite() {
+        let asked: Vec<String> = [
+            "gina@acme.io",
+            "carol@acme.io",
+            "ed@globex.io",
+            "carol@acme.io",
+            "fay@free.io",
+        ]
+        .map(String::from)
+        .to_vec();
+        let members = HashMap::from([("gina@acme.io".to_string(), UserRole::Viewer)]);
+        let fay = not_invited("fay@free.io", NotInvitedReason::FreeOrgLimit, Some(3));
+        let refused = HashMap::from([("fay@free.io".to_string(), fay.clone())]);
+        let row = |email: &str, status, role: Option<&str>| InviteeResult {
+            email: email.to_string(),
+            status,
+            current_role: role.map(String::from),
+            reason: None,
+            reason_code: None,
+            free_org_limit: None,
+        };
+        assert_eq!(
+            invitee_results(&asked, &members, &refused),
+            [
+                row("gina@acme.io", InviteeStatus::Member, Some("viewer")),
+                row("carol@acme.io", InviteeStatus::Invited, None),
+                row("ed@globex.io", InviteeStatus::Invited, None),
+                fay,
+            ]
+        );
+        for (invitee, domain_allowed, want) in [
+            ("no-at-sign", false, Some(NotInvitedReason::InvalidEmail)),
+            (
+                "ed@blocked.io",
+                false,
+                Some(NotInvitedReason::DomainNotAllowed),
+            ),
+            ("ed@globex.io", true, None),
+        ] {
+            let got = address_refusal(invitee, async |_: &str| domain_allowed).await;
+            assert_eq!(
+                got, want,
+                "a value with no @ is not a refused domain: {invitee}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_a_domain_join_takes_the_role_of_a_usable_invite_to_that_org() {
+        let invite = |org_id: &str, role: &str, state: &str, expires_at| JoinInvite {
+            org_id: org_id.into(),
+            token: "t".into(),
+            role: role.into(),
+            pending: state == "pending",
+            accepted: state == "accepted",
+            expires_at,
+        };
+        let pending = |org_id, role| vec![invite(org_id, role, "pending", 9)];
+        let accepted = || vec![invite("acme", "editor", "accepted", 1)];
+        let took = |role| DomainJoin::Invited(role, "t".into());
+        let mapped = |read: &[&str]| {
+            DomainJoin::Mapped(
+                UserRole::Viewer,
+                read.iter().map(|t| t.to_string()).collect(),
+            )
+        };
+        let newer = JoinInvite {
+            token: "t2".into(),
+            ..invite("acme", "admin", "pending", 9)
+        };
+        // `reads` are the store's answers to the join's first and second read, as other joins and
+        // revokes change it; `claimed` is what the conditional claim answers.
+        for (name, bound, reads, claimed, want) in [
+            ("nothing at all", true, [vec![], vec![]], true, mapped(&[])),
+            (
+                "claim won",
+                true,
+                [pending("acme", "editor"), vec![]],
+                true,
+                took(UserRole::Editor),
+            ),
+            (
+                "accepted only by the second read",
+                true,
+                [vec![], accepted()],
+                true,
+                took(UserRole::Editor),
+            ),
+            (
+                "pending expired but accepted by a claim that landed",
+                true,
+                [vec![invite("acme", "editor", "pending", 1)], accepted()],
+                true,
+                took(UserRole::Editor),
+            ),
+            (
+                "claim lost, then the other join crashed",
+                true,
+                [pending("acme", "editor"), accepted()],
+                false,
+                took(UserRole::Editor),
+            ),
+            (
+                "revoked before the claim",
+                true,
+                [pending("acme", "admin"), vec![]],
+                false,
+                mapped(&["t"]),
+            ),
+            (
+                "invite to another org",
+                true,
+                [pending("globex", "admin"), vec![]],
+                true,
+                mapped(&[]),
+            ),
+            (
+                "declined",
+                true,
+                [vec![invite("acme", "editor", "declined", 9)], vec![]],
+                true,
+                mapped(&["t"]),
+            ),
+            (
+                "an invite never grants root",
+                true,
+                [pending("acme", "root"), vec![]],
+                true,
+                mapped(&["t"]),
+            ),
+            (
+                "bound domain, through its method: a pending admin invite is accepted",
+                true,
+                [pending("acme", "admin"), vec![]],
+                true,
+                took(UserRole::Admin),
+            ),
+            (
+                "unbound domain: a pending admin invite leaves that org to the invite",
+                false,
+                [pending("acme", "admin"), vec![]],
+                true,
+                DomainJoin::Skip,
+            ),
+            (
+                "unbound domain: an org the invites do not name joins with the mapping role",
+                false,
+                [pending("globex", "admin"), vec![]],
+                true,
+                mapped(&[]),
+            ),
+            (
+                "unbound domain: an expired invite joins with the mapping role",
+                false,
+                [
+                    vec![invite("acme", "admin", "pending", 1)],
+                    vec![invite("acme", "admin", "pending", 1)],
+                ],
+                true,
+                mapped(&["t"]),
+            ),
+            (
+                "unbound domain: an invite created after the join read survives its cleanup",
+                false,
+                [
+                    vec![invite("acme", "admin", "pending", 1)],
+                    vec![invite("acme", "admin", "pending", 1), newer],
+                ],
+                true,
+                mapped(&["t"]),
+            ),
+        ] {
+            let mut reads = reads.into_iter();
+            let stored = || {
+                let read = reads.next().unwrap_or_default();
+                async move { Ok(read) }
+            };
+            let claims = std::cell::Cell::new(0);
+            let claim = |_token: String| {
+                claims.set(claims.get() + 1);
+                async move { Ok(claimed) }
+            };
+            let joined = claim_domain_join_role(UserRole::Viewer, "acme", bound, 5, stored, claim)
+                .await
+                .unwrap();
+            assert_eq!(joined, want, "{name}");
+            assert!(
+                bound || claims.get() == 0,
+                "{name}: the invite stays pending"
+            );
+        }
+        let unread = || async { Err(anyhow::anyhow!("invite store down")) };
+        let claim = |_token: String| async move { Ok(true) };
+        assert!(
+            claim_domain_join_role(UserRole::Viewer, "acme", true, 5, unread, claim)
+                .await
+                .is_err(),
+            "unread invites refuse the join, so the default role never replaces an invited one"
+        );
     }
 }

@@ -40,6 +40,7 @@ vi.mock("../aws-exports", () => ({
 }));
 
 vi.mock("@/utils/zincutils", () => ({
+  getPath: () => "/web/",
   useLocalCurrentUser: vi.fn(),
   useLocalUserInfo: vi.fn(),
 }));
@@ -63,7 +64,7 @@ vi.mock("@/composables/useLicenseDenials", () => ({ addLicenseDeniedError }));
 import config from "../aws-exports";
 import store from "../stores";
 import axios from "axios";
-import http, { attemptTokenRefresh, refreshSession } from "./http";
+import http, { attemptTokenRefresh, refreshSession, REFUSED_REFRESH_RETRY_DELAY_MS } from "./http";
 import { clearSessionStorageExcept } from "@/utils/clearSessionStorage";
 
 // ---------------------------------------------------------------------------
@@ -147,9 +148,9 @@ describe("attemptTokenRefresh", () => {
 
     buildAxiosMock(() => Promise.resolve({ status: 200 }));
 
-    await expect(
-      attemptTokenRefresh("http://localhost:5080/api/org/_search"),
-    ).resolves.toBeUndefined();
+    await expect(attemptTokenRefresh("http://localhost:5080/api/org/_search")).resolves.toBe(
+      "renewed",
+    );
 
     expect(vi.mocked(store.dispatch)).not.toHaveBeenCalled();
     expect(reloadMock).not.toHaveBeenCalled();
@@ -376,7 +377,7 @@ describe("401 handling", () => {
     (config as any).isCloud = "false";
     (store.state as any).zoConfig.sso_enabled = false;
     Object.defineProperty(window, "location", {
-      value: { ...window.location, reload: reloadMock },
+      value: { ...window.location, pathname: "/web/", reload: reloadMock },
       writable: true,
       configurable: true,
     });
@@ -395,6 +396,7 @@ describe("401 handling", () => {
     vi.clearAllMocks();
     probe.mockReset();
     retry.mockReset();
+    vi.useRealTimers();
     (config as any).isEnterprise = "false";
     (store.state as any).zoConfig.sso_enabled = false;
   });
@@ -458,21 +460,70 @@ describe("401 handling", () => {
     expect(store.dispatch).toHaveBeenCalledWith("logout");
   });
 
-  it("refreshes an SSO token once and treats a second 401 as a refusal", async () => {
-    (store.state as any).zoConfig.sso_enabled = true;
-    probe.mockResolvedValue({ status: 200 });
-    const second = unauthorized("/api/acme/security/audit", { _afterRefresh: true });
-    retry.mockImplementation((retried: any) => {
-      expect(retried._afterRefresh).toBe(true);
-      return onRejected(second);
-    });
-    await expect(onRejected(unauthorized("/api/acme/security/audit"))).rejects.toBe(second);
-    expect(retry).toHaveBeenCalledTimes(1);
-    expect(probe).toHaveBeenCalledWith("/config/dex_refresh");
-    expect(probe).toHaveBeenCalledTimes(1);
-    expect(store.dispatch).not.toHaveBeenCalledWith("logout");
-    expect(recordForbidden).toHaveBeenCalledTimes(1);
-  });
+  // Every reload of the callback page signs in again, so a refused sign-in stops at the notice.
+  it.each(["false", "true"])(
+    "ends a sign-in refused on the callback page at the failure notice (Cloud %s)",
+    async (cloud) => {
+      (config as any).isCloud = cloud;
+      (store.state as any).zoConfig.sso_enabled = true;
+      const assign = vi.fn();
+      Object.defineProperty(window, "location", {
+        value: { ...window.location, pathname: "/web/cb", assign, reload: reloadMock },
+        writable: true,
+        configurable: true,
+      });
+      probe.mockResolvedValue({ status: 200 });
+      retry.mockImplementation((retried: any) =>
+        onRejected(unauthorized("/api/organizations", { _afterRefresh: retried._afterRefresh })),
+      );
+      const error = unauthorized("/api/organizations");
+      await expect(onRejected(error)).rejects.toBe(error);
+      expect(probe.mock.calls.map(([url]) => url)).toEqual(["/config/logout"]);
+      expect(retry).not.toHaveBeenCalled();
+      expect(assign).toHaveBeenCalledWith("/web/login?sso_error=sign_in_failed");
+      expect(reloadMock).not.toHaveBeenCalled();
+    },
+  );
+
+  // A refresh that gets 401 lost to another tab's, whose cookie the retry carries.
+  it.each([
+    { outcome: "renewed", retryPasses: false, logsOut: false, does: "treats a 401 as a refusal" },
+    { outcome: "refused", retryPasses: true, logsOut: false, does: "keeps a passing retry" },
+    { outcome: "refused", retryPasses: false, logsOut: true, does: "logs out on a 401" },
+  ] as const)(
+    "refreshes an SSO token once and, after a $outcome refresh, retries once and $does",
+    async ({ outcome, retryPasses, logsOut }) => {
+      (store.state as any).zoConfig.sso_enabled = true;
+      probe.mockImplementation((url: string) =>
+        url === "/config/dex_refresh" && outcome === "refused"
+          ? Promise.reject({ response: { status: 401 } })
+          : Promise.resolve({ status: 200 }),
+      );
+      const second = unauthorized("/api/acme/security/audit", { _afterRefresh: outcome });
+      retry.mockImplementation((retried: any) => {
+        expect(retried._afterRefresh).toBe(outcome);
+        return retryPasses ? Promise.resolve({ status: 200 }) : onRejected(second);
+      });
+      vi.useFakeTimers();
+      const answer = onRejected(unauthorized("/api/acme/security/audit"));
+      answer.catch(() => undefined);
+      if (outcome === "refused") {
+        await vi.advanceTimersByTimeAsync(REFUSED_REFRESH_RETRY_DELAY_MS - 1);
+        expect(retry, "waits before the retry").not.toHaveBeenCalled();
+      }
+      await vi.advanceTimersByTimeAsync(REFUSED_REFRESH_RETRY_DELAY_MS);
+      if (retryPasses) await expect(answer).resolves.toEqual({ status: 200 });
+      else await expect(answer).rejects.toBe(second);
+      expect(retry).toHaveBeenCalledTimes(1);
+      expect(probe.mock.calls.map(([url]) => url)).toEqual(
+        logsOut ? ["/config/dex_refresh", "/config/logout"] : ["/config/dex_refresh"],
+      );
+      expect(vi.mocked(store.dispatch).mock.calls.some(([action]) => action === "logout")).toBe(
+        logsOut,
+      );
+      expect(recordForbidden).toHaveBeenCalledTimes(outcome === "renewed" ? 1 : 0);
+    },
+  );
 });
 
 describe("401 handling", () => {
@@ -524,6 +575,33 @@ describe("401 handling", () => {
     const retried = unauthorized({ assistantRetried: true });
     await expect(onRejected(retried)).rejects.toBe(retried);
     expect(instance.get).toHaveBeenCalledTimes(1);
+    expect(store.dispatch).not.toHaveBeenCalled();
+  });
+
+  // A refresh that gets 401 lost to another tab's; the one retry carries the winning cookie.
+  it.each([
+    { retryPasses: true, does: "keeps a passing retry" },
+    { retryPasses: false, does: "hands a second 401 back without logging out" },
+  ])("waits after a refused assistant refresh, retries once and $does", async ({ retryPasses }) => {
+    (config as any).isEnterprise = "true";
+    (store.state as any).zoConfig.sso_enabled = true;
+    instance.get.mockRejectedValueOnce({ response: { status: 401 } });
+    const second = unauthorized({ assistantRetried: true });
+    if (!retryPasses) instance.request.mockImplementationOnce(() => onRejected(second));
+    vi.useFakeTimers();
+    try {
+      const answer = onRejected(unauthorized());
+      answer.catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(REFUSED_REFRESH_RETRY_DELAY_MS - 1);
+      expect(instance.request, "waits before the retry").not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      if (retryPasses) await expect(answer).resolves.toEqual({ data: { can_chat: true } });
+      else await expect(answer).rejects.toBe(second);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(instance.request).toHaveBeenCalledTimes(1);
+    expect(instance.get.mock.calls.map(([url]) => url)).toEqual(["/config/dex_refresh"]);
     expect(store.dispatch).not.toHaveBeenCalled();
   });
 
@@ -662,6 +740,21 @@ describe("refreshSession (round 1 E-01)", () => {
     untouched();
   });
 
+  it("answers refreshed after the wait when another tab won the SSO refresh", async () => {
+    (config as any).isEnterprise = "true";
+    (store.state as any).zoConfig.sso_enabled = true;
+    buildAxiosMock(() => Promise.reject({ response: { status: 401 } }));
+    vi.useFakeTimers();
+    try {
+      const answer = refreshSession();
+      await vi.advanceTimersByTimeAsync(REFUSED_REFRESH_RETRY_DELAY_MS);
+      await expect(answer).resolves.toBe("refreshed");
+    } finally {
+      vi.useRealTimers();
+    }
+    untouched();
+  });
+
   it("shares the refresh attemptTokenRefresh already started", async () => {
     (config as any).isEnterprise = "true";
     (store.state as any).zoConfig.sso_enabled = true;
@@ -670,7 +763,7 @@ describe("refreshSession (round 1 E-01)", () => {
     const normal = attemptTokenRefresh("/api/acme/streams");
     const assistant = refreshSession();
     finish({ status: 200 });
-    await expect(Promise.all([normal, assistant])).resolves.toEqual([undefined, "refreshed"]);
+    await expect(Promise.all([normal, assistant])).resolves.toEqual(["renewed", "refreshed"]);
     expect(instance.get.mock.calls.filter(([url]) => url === "/config/dex_refresh")).toHaveLength(
       1,
     );

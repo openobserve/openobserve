@@ -49,14 +49,41 @@ declare module "axios" {
     startedAt?: number;
     recentResourceRequest?: RecentResourceRequest;
     /** Set on the retry after a token refresh, so a second 401 is not refreshed again. */
-    _afterRefresh?: boolean;
+    _afterRefresh?: RefreshOutcome;
   }
 }
+
+// "refused": dex_refresh got 401, as when another tab's refresh won and set the cookie; the caller
+// retries once anyway and calls `endSession` only when that retry gets 401 too.
+export type RefreshOutcome = "renewed" | "refused";
+
+// A refused refresh waits this long before the retry, so a winning tab's Set-Cookie usually lands first.
+export const REFUSED_REFRESH_RETRY_DELAY_MS = 400;
 
 // Shared refresh state — ensures only one dex_refresh request is in-flight
 // at a time across all axios instances and streaming fetch requests. All
 // concurrent 401s wait on the same Promise and retry once it resolves.
-let refreshPromise: Promise<void> | null = null;
+let refreshPromise: Promise<RefreshOutcome> | null = null;
+let endSessionPromise: Promise<void> | null = null;
+
+// The SSO callback page signs in again on every reload, so a session ending there must not reload.
+const onSignInCallback = (): boolean => /\/cb\/?$/.test(window.location.pathname);
+
+/** Signs out on the server, then locally; concurrent callers share one sign-out. */
+export const endSession = (): Promise<void> => {
+  endSessionPromise ??= axios
+    .create({ withCredentials: true, baseURL: store.state.API_ENDPOINT })
+    .get("/config/logout")
+    .then(
+      () => undefined,
+      () => undefined,
+    )
+    .finally(() => {
+      expireSession(store, { signInFailed: onSignInCallback() });
+      endSessionPromise = null;
+    });
+  return endSessionPromise;
+};
 
 // The one dex_refresh request in flight; assistant 401s share it without the logout-on-failure wrapper.
 let dexRefreshPromise: Promise<void> | null = null;
@@ -75,6 +102,18 @@ const sharedDexRefresh = (): Promise<void> => {
   return dexRefreshPromise;
 };
 
+// A 401 from dex_refresh is a lost race, not an expiry: wait for the winner's cookie, then retry once.
+const dexRefreshOutcome = (): Promise<RefreshOutcome> =>
+  sharedDexRefresh().then(
+    () => "renewed" as const,
+    (error) =>
+      error?.response?.status === 401
+        ? new Promise<RefreshOutcome>((resolve) =>
+            setTimeout(() => resolve("refused"), REFUSED_REFRESH_RETRY_DELAY_MS),
+          )
+        : Promise.reject(error),
+  );
+
 /** Whether this deployment refreshes an expired session through dex: self-hosted enterprise with SSO on. */
 export const ssoRefreshable = (): boolean =>
   config.isCloud != "true" &&
@@ -84,7 +123,8 @@ export const ssoRefreshable = (): boolean =>
 /** Refreshes the session for an assistant call; never logs out, clears storage or reloads (`00` §5.1). */
 export const refreshSession = (): Promise<"refreshed" | "expired"> => {
   if (!ssoRefreshable()) return Promise.resolve("expired");
-  return (refreshPromise ?? sharedDexRefresh()).then(
+  const pending: Promise<unknown> = refreshPromise ?? dexRefreshOutcome();
+  return pending.then(
     () => "refreshed" as const,
     () => "expired" as const,
   );
@@ -92,7 +132,7 @@ export const refreshSession = (): Promise<"refreshed" | "expired"> => {
 
 // Exported so streaming (fetch-based) requests that bypass the axios interceptor
 // can participate in the same token-refresh flow.
-export const attemptTokenRefresh = (requestUrl: string = ""): Promise<void> => {
+export const attemptTokenRefresh = (requestUrl: string = ""): Promise<RefreshOutcome> => {
   // Avoid infinite loops for auth endpoints
   if (
     requestUrl.includes("/config/dex_login") ||
@@ -109,17 +149,8 @@ export const attemptTokenRefresh = (requestUrl: string = ""): Promise<void> => {
 
   if (ssoRefreshable()) {
     if (!refreshPromise) {
-      const refreshInstance = axios.create({
-        withCredentials: true,
-        baseURL: store.state.API_ENDPOINT,
-      });
-      refreshPromise = sharedDexRefresh()
-        .catch(() => {
-          return refreshInstance
-            .get("/config/logout")
-            .finally(() => expireSession(store))
-            .then(() => Promise.reject(new Error("Refresh failed")));
-        })
+      refreshPromise = dexRefreshOutcome()
+        .catch(() => endSession().then(() => Promise.reject(new Error("Refresh failed"))))
         .finally(() => {
           refreshPromise = null;
         });
@@ -170,7 +201,7 @@ const recordRefusal = (error: any) =>
 const retryAssistantAfterRefresh = (instance: AxiosInstance, error: any): Promise<unknown> => {
   if (!ssoRefreshable() || error.config.assistantRetried) return Promise.reject(error);
   // A failed refresh rejects with the original 401; the retry settles with its own result.
-  return sharedDexRefresh().then(
+  return dexRefreshOutcome().then(
     () => instance.request({ ...error.config, assistantRetried: true }),
     () => Promise.reject(error),
   );
@@ -228,10 +259,17 @@ const http = ({ headers } = {} as any) => {
             if (error.config?.anonymous) return Promise.reject(error);
             if (error.config?.assistantManaged) return retryAssistantAfterRefresh(instance, error);
             const responseUrl: string = error.request?.responseURL || error.config?.url || "";
+            // The token was minted moments ago, so a 401 here refuses the sign-in itself.
+            if (onSignInCallback()) {
+              return endSession().then(() => Promise.reject(error));
+            }
             // A fresh token that still gets 401 is a refusal, not an expiry: refreshing again would loop.
-            if (error.config?._afterRefresh) {
+            if (error.config?._afterRefresh === "renewed") {
               recordRefusal(error);
               return Promise.reject(error);
+            }
+            if (error.config?._afterRefresh === "refused") {
+              return endSession().then(() => Promise.reject(error));
             }
             const sso =
               config.isCloud != "true" &&
@@ -253,7 +291,7 @@ const http = ({ headers } = {} as any) => {
             // once the token is refreshed.
             else if (sso) {
               return attemptTokenRefresh(error.config.url)
-                .then(() => instance.request({ ...error.config, _afterRefresh: true }))
+                .then((outcome) => instance.request({ ...error.config, _afterRefresh: outcome }))
                 .catch((retryError) =>
                   Promise.reject(retryError?.config?._afterRefresh ? retryError : error),
                 );

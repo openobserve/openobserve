@@ -90,17 +90,35 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div v-if="autoRedirectDexLogin">
         <p>
           {{ t("login.redirectingToSsoMessage") }}
-          <a href="#" @click="loginWithSSo" class="cursor-pointer underline">{{
+          <a href="#" @click="loginWithSSo()" class="cursor-pointer underline">{{
             t("login.clickHere")
           }}</a
           >.
         </p>
       </div>
 
+      <SsoCodeCheck
+        v-else-if="ssoCodePage"
+        :mode="ssoCodePage.mode"
+        :hint="ssoCodePage.hint"
+        @continue="continueAfterCode"
+        @back="backToLogin"
+      />
+
       <div v-else>
         <h1 style="font-size: var(--text-xl)" class="w-full pb-3 text-center">
           {{ t("login.login") }}
         </h1>
+
+        <OBanner
+          v-if="ssoSignInFailed"
+          variant="error"
+          icon="error"
+          dense
+          class="mb-3"
+          :content="ssoSignInFailedText"
+          data-test="login-sso-error-banner"
+        />
 
         <div v-if="showSSO" class="flex justify-center">
           <OButton
@@ -108,7 +126,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             variant="primary"
             size="sm-action"
             style="width: 25rem"
-            @click="loginWithSSo"
+            @click="loginWithSSo()"
           >
             <div class="relative flex w-full items-center justify-center text-center">
               <img
@@ -238,10 +256,12 @@ import { openobserveRum } from "@openobserve/browser-rum";
 import { useReo } from "@/services/reodotdev_analytics";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { makeLoginSchema, loginDefaults, type LoginForm } from "./Login.schema";
+import SsoCodeCheck from "./SsoCodeCheck.vue";
+import { rememberAddedSignIn } from "@/utils/ssoLink";
 
 export default defineComponent({
   name: "PageLogin",
-  components: { OButton, OBanner, OForm, OFormInput },
+  components: { OButton, OBanner, OForm, OFormInput, SsoCodeCheck },
 
   setup() {
     const store = useStore();
@@ -280,6 +300,28 @@ export default defineComponent({
 
     const loginAsInternalUser = ref(false);
     const loginError = ref("");
+    // Any failed SSO sign-in lands here; retrying SSO at once would only loop back.
+    const ssoError = computed(() => router.currentRoute.value.query.sso_error);
+    const queryText = (key: string) => {
+      const value = router.currentRoute.value.query[key];
+      return typeof value === "string" ? value : "";
+    };
+    // A refused SSO sign-in gets the code page, or while email is off the ask-your-admin page.
+    const ssoCodePage = computed(() => {
+      const mode =
+        ssoError.value === "check_email" ? "code" : ssoError.value === "ask_admin" ? "admin" : null;
+      if (!mode) return null;
+      return { mode, hint: queryText("hint") } as const;
+    });
+    const ssoSignInFailed = computed(() => ssoError.value !== undefined && !ssoCodePage.value);
+    // The one refusal named here: it states the domain rule and never whether an account exists.
+    const ssoSignInFailedText = computed(() =>
+      t(
+        ssoError.value === "email_domain_not_accepted"
+          ? "login.ssoEmailDomainNotAccepted"
+          : "login.ssoSignInFailed",
+      ),
+    );
 
     const toggleInternalLogin = async () => {
       loginAsInternalUser.value = !loginAsInternalUser.value;
@@ -295,7 +337,7 @@ export default defineComponent({
     const loginSchema = makeLoginSchema(t);
 
     onBeforeMount(() => {
-      if (config.isCloud == "true" && router.currentRoute.value.path != "/cb") {
+      if (config.isCloud == "true" && router.currentRoute.value.path != "/cb" && !ssoError.value) {
         autoRedirectDexLogin.value = true;
         loginWithSSo();
       }
@@ -329,14 +371,26 @@ export default defineComponent({
       }
     };
 
-    const loginWithSSo = async () => {
+    // Dex skips its option list for a sign-in that names its connector.
+    const withConnector = (url: string, connector?: string): string => {
+      if (!connector) return url;
+      try {
+        const target = new URL(url, window.location.origin);
+        target.searchParams.set("connector_id", connector);
+        return target.toString();
+      } catch {
+        return url;
+      }
+    };
+
+    const loginWithSSo = async (connector?: string) => {
       // index.html already asked for dex_login; a second request would overwrite the login-state cookie it set.
       const fastPath = (window as any).__o2SsoFastPath;
       delete (window as any).__o2SsoFastPath;
-      if (await fastPath) return;
+      if (!connector && (await fastPath)) return;
       try {
         const res = await authService.get_dex_login();
-        if (res) window.location.href = withSignupHint(res);
+        if (res) window.location.href = withConnector(withSignupHint(res), connector);
       } catch (error: any) {
         // The browser aborts this request when the user leaves the page before it returns.
         if (error?.code === "ECONNABORTED") return;
@@ -344,6 +398,15 @@ export default defineComponent({
         if (error?.code === "ERR_NETWORK") return;
         console.error("Error during redirection:", error);
       }
+    };
+
+    const continueAfterCode = () => {
+      if (ssoCodePage.value) rememberAddedSignIn();
+      void loginWithSSo(queryText("connector") || undefined);
+    };
+
+    const backToLogin = () => {
+      void router.replace({ path: router.currentRoute.value.path, query: {} });
     };
 
     // Called by OForm's @submit with the schema-validated values. Still accepts
@@ -541,6 +604,11 @@ export default defineComponent({
       getImageURL,
       loginAsInternalUser,
       loginError,
+      ssoSignInFailed,
+      ssoSignInFailedText,
+      ssoCodePage,
+      continueAfterCode,
+      backToLogin,
       toggleInternalLogin,
       showSSO,
       showInternalLogin,

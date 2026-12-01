@@ -26,7 +26,7 @@
         if ("%VITE_OPENOBSERVE_CLOUD%" !== "true" || !/\/(login|signup)\/?$/.test(location.pathname)) return;
         if (location.hash) return;
         var query = new URLSearchParams(location.search);
-        if (query.has("utm_content") || /^https?:\/\/([^/]*\.)?openobserve\.ai\/docs/i.test(document.referrer)) return;
+        if (query.has("utm_content") || query.has("sso_error") || /^https?:\/\/([^/]*\.)?openobserve\.ai\/docs/i.test(document.referrer)) return;
         var api = "%VITE_OPENOBSERVE_ENDPOINT%";
         if (api.charAt(0) === "%") {
           var pos = location.pathname.indexOf("/web/");

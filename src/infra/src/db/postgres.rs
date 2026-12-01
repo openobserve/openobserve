@@ -154,33 +154,22 @@ impl super::Db for PostgresDb {
     }
 
     async fn get(&self, key: &str) -> Result<Bytes> {
-        let (module, key1, key2) = super::parse_key(key);
-        let pool = CLIENT_RO.clone();
-        DB_QUERY_NUMS.with_label_values(&["select", "meta"]).inc();
-        let query = "SELECT value FROM meta WHERE module = $1 AND key1 = $2 AND key2 = $3 ORDER BY start_dt DESC;";
-        let value: String = match sqlx::query_scalar(query)
-            .bind(&module)
-            .bind(&key1)
-            .bind(&key2)
-            .fetch_one(&pool)
-            .await
-        {
-            Ok(v) => v,
-            Err(e) => {
-                if let sqlx::Error::RowNotFound = e {
-                    return Err(Error::from(DbError::KeyNotExists(key.to_string())));
-                } else if let sqlx::Error::Database(_) = e {
-                    // stay typed: lc_messages localizes the text but not the SQLSTATE
-                    return Err(Error::from(e));
-                } else {
-                    return Err(Error::from(DbError::DBOperError(
-                        e.to_string(),
-                        key.to_string(),
-                    )));
-                }
+        get_from(&CLIENT_RO, key).await
+    }
+
+    async fn get_primary(&self, key: &str) -> Result<Bytes> {
+        get_from(&CLIENT_RW, key).await
+    }
+
+    async fn get_with_revision_primary(&self, key: &str) -> Result<Option<(Bytes, u64)>> {
+        match get_from(&CLIENT_RW, key).await {
+            Ok(value) => {
+                let revision = super::value_revision(&value);
+                Ok(Some((value, revision)))
             }
-        };
-        Ok(Bytes::from(value))
+            Err(Error::DbError(DbError::KeyNotExists(_))) => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     async fn put(
@@ -481,41 +470,34 @@ impl super::Db for PostgresDb {
         Ok(())
     }
 
+    async fn delete_if_revision(&self, key: &str, revision: u64) -> Result<bool> {
+        let Some((value, current)) = self.get_with_revision_primary(key).await? else {
+            return Ok(false);
+        };
+        if current != revision {
+            return Ok(false);
+        }
+        // One statement on the exact value read, so a write since the read keeps its row.
+        let (module, key1, key2) = super::parse_key(key);
+        DB_QUERY_NUMS.with_label_values(&["delete", "meta"]).inc();
+        let deleted = sqlx::query(
+            r#"DELETE FROM meta WHERE module = $1 AND key1 = $2 AND key2 = $3 AND value = $4;"#,
+        )
+        .bind(module)
+        .bind(key1)
+        .bind(key2)
+        .bind(String::from_utf8(value.to_vec()).unwrap_or_default())
+        .execute(&*CLIENT_RW)
+        .await?;
+        Ok(deleted.rows_affected() > 0)
+    }
+
     async fn list(&self, prefix: &str) -> Result<HashMap<String, Bytes>> {
-        let (module, key1, key2) = super::parse_key(prefix);
-        let mut sql =
-            "SELECT id, module, key1, key2, start_dt, value FROM meta WHERE 1=1".to_string();
-        let mut params = Vec::new();
+        list_from(&CLIENT_RO, prefix).await
+    }
 
-        if !module.is_empty() {
-            sql.push_str(" AND module = $1");
-            params.push(module);
-        }
-        if !key1.is_empty() {
-            sql.push_str(&format!(" AND key1 = ${}", params.len() + 1));
-            params.push(key1);
-        }
-        if !key2.is_empty() {
-            push_key2_filter(&mut sql, &mut params, key2);
-        }
-        sql.push_str(" ORDER BY start_dt ASC");
-
-        let pool = CLIENT_RO.clone();
-        DB_QUERY_NUMS.with_label_values(&["select", "meta"]).inc();
-        let mut query = sqlx::query_as::<_, super::MetaRecord>(&sql);
-        for p in params {
-            query = query.bind(p);
-        }
-        let ret = query.fetch_all(&pool).await?;
-        Ok(ret
-            .into_iter()
-            .map(|r| {
-                (
-                    super::build_key(&r.module, &r.key1, &r.key2, r.start_dt),
-                    Bytes::from(r.value),
-                )
-            })
-            .collect())
+    async fn list_primary(&self, prefix: &str) -> Result<HashMap<String, Bytes>> {
+        list_from(&CLIENT_RW, prefix).await
     }
 
     async fn list_keys(&self, prefix: &str) -> Result<Vec<String>> {
@@ -899,6 +881,71 @@ fn build_delete_sql(
         sql.push_str(&format!(" AND start_dt = ${}", params.len() + 1));
     }
     (sql, params)
+}
+
+async fn list_from(pool: &Pool<Postgres>, prefix: &str) -> Result<HashMap<String, Bytes>> {
+    let (module, key1, key2) = super::parse_key(prefix);
+    let mut sql = "SELECT id, module, key1, key2, start_dt, value FROM meta WHERE 1=1".to_string();
+    let mut params = Vec::new();
+
+    if !module.is_empty() {
+        sql.push_str(" AND module = $1");
+        params.push(module);
+    }
+    if !key1.is_empty() {
+        sql.push_str(&format!(" AND key1 = ${}", params.len() + 1));
+        params.push(key1);
+    }
+    if !key2.is_empty() {
+        push_key2_filter(&mut sql, &mut params, key2);
+    }
+    sql.push_str(" ORDER BY start_dt ASC");
+
+    let pool = pool.clone();
+    DB_QUERY_NUMS.with_label_values(&["select", "meta"]).inc();
+    let mut query = sqlx::query_as::<_, super::MetaRecord>(&sql);
+    for p in params {
+        query = query.bind(p);
+    }
+    let ret = query.fetch_all(&pool).await?;
+    Ok(ret
+        .into_iter()
+        .map(|r| {
+            (
+                super::build_key(&r.module, &r.key1, &r.key2, r.start_dt),
+                Bytes::from(r.value),
+            )
+        })
+        .collect())
+}
+
+async fn get_from(pool: &Pool<Postgres>, key: &str) -> Result<Bytes> {
+    let (module, key1, key2) = super::parse_key(key);
+    DB_QUERY_NUMS.with_label_values(&["select", "meta"]).inc();
+    let query = "SELECT value FROM meta WHERE module = $1 AND key1 = $2 AND key2 = $3 ORDER BY start_dt DESC;";
+    let value: String = match sqlx::query_scalar(query)
+        .bind(&module)
+        .bind(&key1)
+        .bind(&key2)
+        .fetch_one(pool)
+        .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            if let sqlx::Error::RowNotFound = e {
+                return Err(Error::from(DbError::KeyNotExists(key.to_string())));
+            } else if let sqlx::Error::Database(_) = e {
+                // stay typed: lc_messages localizes the text but not the SQLSTATE
+                return Err(Error::from(e));
+            } else {
+                return Err(Error::from(DbError::DBOperError(
+                    e.to_string(),
+                    key.to_string(),
+                )));
+            }
+        }
+    };
+    Ok(Bytes::from(value))
 }
 
 fn push_key2_filter(sql: &mut String, params: &mut Vec<String>, key2: String) {

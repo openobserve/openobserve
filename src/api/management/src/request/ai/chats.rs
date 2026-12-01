@@ -1548,7 +1548,7 @@ pub async fn delete(
     super::shares::revoke_for_deleted(&org_id, std::slice::from_ref(&session_id), now).await;
     forget_content(&org_id, std::slice::from_ref(&session_id)).await;
     let (parts, _) = in_req.into_parts();
-    let auth = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+    let auth = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
     tokio::spawn(purge_replicas(org_id, vec![session_id], auth));
     MetaHttpResponse::json(serde_json::json!({"deleted": true}))
 }
@@ -1590,7 +1590,7 @@ pub async fn delete_all(Path(org_id): Path<String>, in_req: axum::extract::Reque
     forget_content(&org_id, &session_ids).await;
     if !session_ids.is_empty() {
         let (parts, _) = in_req.into_parts();
-        let auth = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+        let auth = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
         tokio::spawn(purge_replicas(org_id, session_ids, auth));
     }
     MetaHttpResponse::json(serde_json::json!({ "deleted": deleted }))
