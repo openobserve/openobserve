@@ -1407,7 +1407,7 @@ fn confirm_refusal(status: u16, body: &str) -> Response {
     if status == 409 && reason == Some(SESSION_OWNER_UNAVAILABLE) {
         return AiErrorEnvelope::new(
             AiErrorCode::SessionOwnerUnavailable,
-            "The assistant replica holding this chat is unavailable; please send it again",
+            "The Autobot replica holding this chat is unavailable; please send it again",
         )
         .with("reason", SESSION_OWNER_UNAVAILABLE)
         .into_response();
@@ -1427,7 +1427,7 @@ fn confirm_refusal(status: u16, body: &str) -> Response {
         ),
         400 | 422 => (
             AiErrorCode::InvalidRequest,
-            "The assistant refused the confirmation body",
+            "Autobot refused the confirmation body",
         ),
         403 => (
             AiErrorCode::PermissionDenied,
@@ -1436,7 +1436,7 @@ fn confirm_refusal(status: u16, body: &str) -> Response {
         _ => {
             return AiErrorEnvelope::new(
                 AiErrorCode::ApprovalDeliveryFailed,
-                "The confirmation did not reach the assistant; please send it again",
+                "The confirmation did not reach Autobot; please send it again",
             )
             .into_response();
         }
@@ -1629,19 +1629,19 @@ fn upstream_failure(
         // The persisted path's split: only no answer at all or a gateway failure is retried.
         (None, _) if unreachable => AiErrorEnvelope::new(
             AiErrorCode::AgentUnavailable,
-            "The AI assistant is unavailable right now; please retry",
+            "Autobot is unavailable right now; please retry",
         ),
         (Some(StatusCode::BAD_GATEWAY), _)
         | (Some(StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT), _) => {
             AiErrorEnvelope::new(
                 AiErrorCode::AgentUnavailable,
-                "The AI assistant is unavailable right now; please retry",
+                "Autobot is unavailable right now; please retry",
             )
             .retry_after(retry_after)
         }
         _ => AiErrorEnvelope::new(
             AiErrorCode::Internal,
-            "The AI assistant could not answer this request",
+            "Autobot could not answer this request",
         )
         .action(Some(AiErrorAction::None)),
     };
@@ -1679,7 +1679,7 @@ fn agent_not_configured_error() -> Response {
 fn model_not_allowed_error() -> Response {
     AiErrorEnvelope::new(
         AiErrorCode::InvalidRequest,
-        "This model is not allowed for AI chat",
+        "This model is not allowed for Autobot",
     )
     .into_response()
 }
@@ -1697,7 +1697,7 @@ fn stream_interrupted_error() -> AiErrorEnvelope {
 fn approval_delivery_failed_error() -> Response {
     AiErrorEnvelope::new(
         AiErrorCode::ApprovalDeliveryFailed,
-        "The confirmation did not reach the assistant; please send it again",
+        "The confirmation did not reach Autobot; please send it again",
     )
     .into_response()
 }
@@ -2120,7 +2120,7 @@ fn confirm_timed_out() -> Response {
     log::warn!("Confirmation relay timed out");
     AiErrorEnvelope::new(
         AiErrorCode::ApprovalDeliveryFailed,
-        "The assistant did not answer the confirmation in time; it may still apply",
+        "Autobot did not answer the confirmation in time; it may still apply",
     )
     .status(StatusCode::GATEWAY_TIMEOUT)
     .into_response()
@@ -2611,7 +2611,7 @@ pub(super) fn sse_response(body: Body) -> Response {
         (status = StatusCode::PRECONDITION_FAILED, description = "Paid overage consent required", body = Object),
         (status = StatusCode::PAYMENT_REQUIRED, description = "Subscription or additional credits required", body = Object),
         (status = StatusCode::SERVICE_UNAVAILABLE, description = "Usage authorization unavailable", body = Object),
-        (status = StatusCode::CONFLICT, description = "O2 AI session owner unavailable", body = Object),
+        (status = StatusCode::CONFLICT, description = "Autobot session owner unavailable", body = Object),
         (status = StatusCode::TOO_MANY_REQUESTS, description = "Upstream AI rate limit exceeded", body = Object),
         (status = StatusCode::BAD_GATEWAY, description = "Upstream AI service unavailable", body = Object),
     ),
@@ -2690,7 +2690,7 @@ pub async fn chat(Path(org_id): Path<String>, in_req: axum::extract::Request) ->
         drop(auth_data);
         drop(trace_id);
         drop(prompt_body);
-        error::not_enabled("AI chat is only available in enterprise version")
+        error::not_enabled("Autobot is only available in the enterprise version")
     }
 }
 
@@ -2761,7 +2761,7 @@ impl TraceInfo {
         (status = StatusCode::PRECONDITION_FAILED, description = "Paid overage consent required", body = Object),
         (status = StatusCode::PAYMENT_REQUIRED, description = "Subscription or additional credits required", body = Object),
         (status = StatusCode::SERVICE_UNAVAILABLE, description = "Usage authorization unavailable", body = Object),
-        (status = StatusCode::CONFLICT, description = "O2 AI session owner unavailable", body = Object),
+        (status = StatusCode::CONFLICT, description = "Autobot session owner unavailable", body = Object),
         (status = StatusCode::TOO_MANY_REQUESTS, description = "Upstream AI rate limit exceeded", body = Object),
         (status = StatusCode::BAD_GATEWAY, description = "Upstream AI service unavailable", body = Object),
     ),
@@ -2984,8 +2984,8 @@ pub async fn feedback(Path(org_id): Path<String>, in_req: axum::extract::Request
         (status = StatusCode::BAD_REQUEST, description = "Invalid session ID, malformed body, or AI agent not configured", body = Object),
         (status = StatusCode::NOT_FOUND, description = "No such card, or it expired (`reason`: `approval_not_found` / `approval_expired`)", body = Object),
         (status = StatusCode::CONFLICT, description = "Already decided (`reason` `approval_resolved` with `resolved_by`, `at`) or not the pending card (`approval_mismatch`)", body = Object),
-        (status = StatusCode::INTERNAL_SERVER_ERROR, description = "The decision did not reach the assistant", body = Object),
-        (status = StatusCode::GATEWAY_TIMEOUT, description = "The assistant did not answer in time; the decision may still apply", body = Object),
+        (status = StatusCode::INTERNAL_SERVER_ERROR, description = "The decision did not reach Autobot", body = Object),
+        (status = StatusCode::GATEWAY_TIMEOUT, description = "Autobot did not answer in time; the decision may still apply", body = Object),
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})),
         ("x-o2-mcp" = json!({"enabled": false}))
@@ -3115,7 +3115,7 @@ pub async fn confirm_action(
         drop(session_id);
         drop(parts);
         drop(body_bytes);
-        error::not_enabled("AI chat is only available in enterprise version")
+        error::not_enabled("Autobot is only available in the enterprise version")
     }
 }
 
@@ -3200,7 +3200,7 @@ pub async fn cancel(
     #[cfg(not(feature = "enterprise"))]
     {
         drop((org_id, session_id, parts, body));
-        error::not_enabled("AI chat is only available in enterprise version")
+        error::not_enabled("Autobot is only available in the enterprise version")
     }
 }
 
@@ -3641,7 +3641,7 @@ async fn stream_turn(
             audit
                 .report(
                     StatusCode::SERVICE_UNAVAILABLE,
-                    Some("O2 Assistant is known to be unreachable"),
+                    Some("Autobot is known to be unreachable"),
                 )
                 .await;
             return refusal;
@@ -3837,7 +3837,7 @@ async fn stream_turn(
         drop(prompt_body);
         drop(body_bytes);
         drop(persist_turn_id);
-        error::not_enabled("AI chat is only available in enterprise version")
+        error::not_enabled("Autobot is only available in the enterprise version")
     }
 }
 
@@ -4041,7 +4041,7 @@ fn admit_with_health(health: super::capabilities::HealthStatus) -> Result<(), Re
     if health == super::capabilities::HealthStatus::Unreachable {
         return Err(AiErrorEnvelope::new(
             AiErrorCode::AgentUnavailable,
-            "The AI assistant is unavailable right now; please retry",
+            "Autobot is unavailable right now; please retry",
         )
         .into_response());
     }
