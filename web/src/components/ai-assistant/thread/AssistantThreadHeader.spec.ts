@@ -586,10 +586,12 @@ describe("AssistantThreadHeader", () => {
       expect(label.text()).toBe("Checkout 5xx spike");
     });
 
-    it("labels the title button and the edit field Chat title", async () => {
+    it("names the title button by its text and the edit field Chat title", async () => {
       const { wrapper } = await setup(toolbar);
       const edit = '[data-test="assistant-thread-heading-edit';
-      expect(wrapper.get(`${edit}-trigger"]`).attributes("aria-label")).toBe("Chat title");
+      expect(wrapper.get(`${edit}-trigger"]`).attributes("aria-label")).toBe(
+        "Chat title: Checkout 5xx spike",
+      );
       await wrapper.get(`${edit}-trigger"]`).trigger("click");
       await flushPromises();
       expect(wrapper.get(`${edit}-input"]`).attributes("aria-label")).toBe("Chat title");

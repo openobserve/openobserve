@@ -21,15 +21,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :size="size"
     :readonly="readonly"
     :maxlength="maxlength"
-    :aria-label="t('assistant.thread.renameLabel')"
+    :aria-label="label"
     :show-icon="false"
     :submit-on-enter="false"
     :aria-busy="pending ? 'true' : undefined"
-    :class="['max-md:min-h-11 pointer-coarse:min-h-11', pending && 'opacity-70']"
+    :class="[TARGET_CLASS, pending && 'opacity-70']"
     :data-test="dataTest"
-    @edit-start="emit('edit-start')"
+    @edit-start="onEditStart"
     @commit="commit"
-    @cancel="emit('cancel')"
+    @cancel="onCancel"
   />
 </template>
 
@@ -44,6 +44,9 @@ export interface AssistantTitleEditProps {
   /** `lg` heads a page of its own; `md` sits under a page header; `sm` in a panel or window bar. */
   size?: "lg" | "md" | "sm";
 }
+
+const TARGET_CLASS =
+  "[&_[data-inline-edit-trigger]]:max-md:min-h-11 [&_[data-inline-edit-trigger]]:max-md:min-w-11 [&_[data-inline-edit-trigger]]:pointer-coarse:min-h-11 [&_[data-inline-edit-trigger]]:pointer-coarse:min-w-11";
 </script>
 
 <script setup lang="ts">
@@ -51,7 +54,7 @@ import { computed, ref } from "vue";
 
 import { editableTitle } from "@/components/ai-assistant/history/chatStatus";
 import OInlineEdit from "@/lib/forms/InlineEdit/OInlineEdit.vue";
-import { useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped } from "@/types/i18n";
 
 const props = withDefaults(defineProps<AssistantTitleEditProps>(), {
   readonly: false,
@@ -69,11 +72,30 @@ const emit = defineEmits<{
 
 const { t } = useI18nTyped();
 const field = ref<InstanceType<typeof OInlineEdit> | null>(null);
+const editing = ref(false);
 // A title stored with a trailing ellipsis was cut by an older writer; the field truncates on its own.
 const shown = computed(() => editableTitle(props.title));
 
+// A button's accessible name must contain its visible text; the field keeps the plain label.
+const label = computed(() =>
+  editing.value || !shown.value
+    ? t("assistant.thread.renameLabel")
+    : raw(`${t("assistant.thread.renameLabel")}: ${shown.value}`),
+);
+
+function onEditStart(): void {
+  editing.value = true;
+  emit("edit-start");
+}
+
+function onCancel(): void {
+  editing.value = false;
+  emit("cancel");
+}
+
 // Opening and leaving the field untouched must not rename a chat to its display form.
 function commit(value: string): void {
+  editing.value = false;
   if (value !== shown.value) emit("commit", value);
 }
 

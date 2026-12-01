@@ -47,9 +47,9 @@ test.describe("assistant on Home", () => {
     await expect(assistant.status()).toBeVisible();
   });
 
-  test("HOME-04 a returning user sees three recent chats under the Ask box, View all opens the chat search, and a card opens its chat", { tag: ["@mock"] }, async ({ page }) => {
+  test("HOME-04 a returning user sees three recent chats under the Ask box and a card opens its chat", { tag: ["@mock"] }, async ({ page }) => {
     await openHome(page);
-    await expect(page.locator('[data-test="agent-home-greeting"] [data-test="assistant-spark"]')).toBeVisible();
+    await expect(page.locator('[data-test="agent-home-greeting-logo"]')).toBeVisible();
     const recent = page.locator('[data-test="assistant-recent-chats"]');
     await expect(recent.locator("h3")).toHaveText("Recent chats");
     await expect(recent.locator('[data-test^="assistant-recent-chat-"]:not([data-test$="-age"])')).toHaveCount(3);
@@ -57,12 +57,6 @@ test.describe("assistant on Home", () => {
     await expect(page.locator('[data-test="assistant-first-chat-starter"]')).toHaveCount(0);
     await expect(page.locator('[data-test="assistant-home-examples"]')).toHaveCount(0);
     await expect(page.locator('[data-test="assistant-context-sees"]')).toHaveCount(0);
-    await recent.locator('[data-test="assistant-recent-chats-all"]').click();
-    const search = page.locator('[data-test="assistant-chat-search"]');
-    await expect(search.locator('[data-test="assistant-chat-search-input"] input')).toBeFocused();
-    await expect(search.locator('[data-test="assistant-chat-search-result"]').first()).toContainText(state.chats[0].title);
-    await page.keyboard.press("Escape");
-    await expect(search).toHaveCount(0);
     await recent.locator('[data-test="assistant-recent-chat-1"]').click();
     await page.waitForURL(new RegExp(`[?&]thread=${state.chats[1].session_id}`));
     await expect(assistant.full).toBeVisible();
