@@ -112,6 +112,26 @@ describe("SearchBar — adding a filter term to the query", () => {
     expect(wrapper.vm.searchObj.data.stream.addToFilter).toBe("");
   });
 
+  describe("the text null", () => {
+    it.each(["code='null'", "code!='null'", "code = 'null'"])(
+      "keeps %s a quoted text value",
+      async (filter) => {
+        expect(await addFilterTerm(filter)).toBe(filter);
+      },
+    );
+
+    it("applies an is null term as written", async () => {
+      wrapper.vm.searchObj.data.query = "level='error'";
+      expect(await addFilterTerm("code is null")).toBe("level='error' and code is null");
+    });
+
+    it("keeps 'null' a quoted value in SQL mode", async () => {
+      wrapper.vm.searchObj.meta.sqlMode = true;
+      wrapper.vm.searchObj.data.query = `SELECT * FROM "logs"`;
+      expect(await addFilterTerm("code='null'")).toBe(`SELECT * FROM "logs" where code='null'`);
+    });
+  });
+
   describe("two streams joined in SQL mode", () => {
     const base = `SELECT * FROM "a" JOIN "b" ON "a".k = "b".k WHERE "a".x = 1`;
 
@@ -244,6 +264,57 @@ describe("SearchBar — adding a filter term to the query", () => {
       ).toBe("SELECT id FROM t WHERE svc_name = 'alpha' ORDER BY id");
     });
 
+    it("adds the filter to the WHERE of a query with a quoted field named limit", async () => {
+      expect(await run('SELECT * FROM "qb_logs" WHERE "limit" > 5', "svc_name = 'alpha'")).toBe(
+        `SELECT * FROM "qb_logs" WHERE "limit" > 5 AND svc_name = 'alpha'`,
+      );
+    });
+
+    it("adds a WHERE when the only limit is a quoted column", async () => {
+      expect(await run('SELECT "limit", "order by" FROM "qb_logs"', "svc_name = 'alpha'")).toBe(
+        `SELECT "limit", "order by" FROM "qb_logs" where svc_name = 'alpha'`,
+      );
+    });
+
+    it.each([
+      "order by date",
+      "sort by name, order by date",
+      "group by team",
+      "having x",
+      "limit 5",
+    ])("keeps the clause words in the value '%s' inside the quotes", async (value) => {
+      expect(
+        await run(`SELECT * FROM "qb_logs" WHERE note = '${value}'`, "svc_name = 'alpha'"),
+      ).toBe(`SELECT * FROM "qb_logs" WHERE note = '${value}' AND svc_name = 'alpha'`);
+    });
+
+    it("puts the filter before the real clauses when a value also contains them", async () => {
+      expect(
+        await run(
+          `SELECT svc_name, count(*) FROM "qb_logs" WHERE note = 'order by date' GROUP BY svc_name HAVING count(*) > 1 ORDER BY 2 LIMIT 10`,
+          "svc_name = 'alpha'",
+        ),
+      ).toBe(
+        `SELECT svc_name, count(*) FROM "qb_logs" WHERE note = 'order by date' AND svc_name = 'alpha' GROUP BY svc_name HAVING count(*) > 1 ORDER BY 2 LIMIT 10`,
+      );
+    });
+
+    it("keeps each branch's own UNION or UNION ALL and filters every branch", async () => {
+      const query = await run(
+        'SELECT id FROM "a" UNION SELECT id FROM "b" UNION ALL SELECT id FROM "c"',
+        "svc_name = 'alpha'",
+      );
+
+      expect(query.match(/UNION( ALL)?/g)).toEqual(["UNION", "UNION ALL"]);
+      expect(query.match(/svc_name = 'alpha'/g)).toHaveLength(3);
+    });
+
+    it("does not split a query at a UNION that is only text in a value", async () => {
+      expect(
+        await run(`SELECT * FROM "qb_logs" WHERE note = 'a union b'`, "svc_name = 'alpha'"),
+      ).toBe(`SELECT * FROM "qb_logs" WHERE note = 'a union b' AND svc_name = 'alpha'`);
+    });
+
     it("ignores a where inside a string literal and handles each UNION branch alone", async () => {
       expect(
         await run(
@@ -254,6 +325,45 @@ describe("SearchBar — adding a filter term to the query", () => {
         "SELECT id FROM t WHERE svc_name = 'alpha'  UNION  SELECT id FROM u WHERE msg = 'where svc_name = ''z''' AND svc_name = 'alpha'",
       );
     });
+  });
+
+  describe("a field's included and excluded values from the values panel (U6, F1)", () => {
+    const steps = (q: (field: string) => string) => [
+      `(${q("level")} = 'a' OR ${q("level")} = 'b')`,
+      `((${q("level")} = 'a' OR ${q("level")} = 'b') AND ${q("level")} != 'c')`,
+      `(${q("level")} = 'a' AND ${q("level")} != 'c')`,
+      `${q("level")} != 'c'`,
+    ];
+
+    it.each([
+      ["quick mode", false, "code=200", (f: string) => f],
+      ["SQL mode", true, `SELECT * FROM "s" WHERE code=200`, (f: string) => f],
+      [
+        "SQL mode with a quoted field",
+        true,
+        `SELECT * FROM "s" WHERE code=200`,
+        (f: string) => `"${f}"`,
+      ],
+    ])("replaces the field's group on every change in %s", async (_mode, sql, start, quote) => {
+      wrapper.vm.searchObj.meta.sqlMode = sql;
+      wrapper.vm.searchObj.data.query = start;
+      const joiner = sql ? " AND " : " and ";
+      for (const filter of steps(quote)) {
+        expect(await addFilterTerm(filter)).toBe(`${start}${joiner}${filter}`);
+      }
+    });
+  });
+
+  it("replaces the + placeholder with the picked values, in quick and SQL mode (M3)", async () => {
+    wrapper.vm.searchObj.data.query = "code=200 and level=''";
+    expect(await addFilterTerm("(level = 'a' OR level = 'b')")).toBe(
+      "code=200 and (level = 'a' OR level = 'b')",
+    );
+    wrapper.vm.searchObj.meta.sqlMode = true;
+    wrapper.vm.searchObj.data.query = `SELECT * FROM "s" WHERE code=200 AND "level"=''`;
+    expect(await addFilterTerm("level = 'a'")).toBe(
+      `SELECT * FROM "s" WHERE code=200 AND level = 'a'`,
+    );
   });
 
   describe("free text (item 1 AC6.9)", () => {
@@ -284,6 +394,15 @@ describe("SearchBar — adding a filter term to the query", () => {
       const query = await addFilterTerm("level='error'");
 
       expect(query).toBe("(\nmatch_all('timeout') OR match_all('refused')\n) AND level='error'");
+    });
+
+    it("adds the facet without brackets when the filter has no top-level OR", async () => {
+      select(stream("fts_a", true));
+      wrapper.vm.searchObj.data.query = "match_all('x')";
+
+      const query = await addFilterTerm("activity_name = 'Update'");
+
+      expect(query).toBe("match_all('x') AND activity_name = 'Update'");
     });
 
     it("keeps today's plain append when a selected stream cannot search text", async () => {

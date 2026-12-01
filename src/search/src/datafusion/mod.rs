@@ -19,6 +19,7 @@ pub mod context;
 pub mod datasource;
 pub mod distributed;
 pub mod exec;
+pub mod function_catalog;
 pub mod logical_plan;
 pub mod memory_pool;
 pub mod optimizer;

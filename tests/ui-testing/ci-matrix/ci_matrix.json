@@ -25,7 +25,8 @@
       "alerts-from-panel.spec.js",
       "alertCalibration.spec.js",
       "alertCalibrationDismiss.spec.js",
-      "alerts-content-templates.spec.js"
+      "alerts-content-templates.spec.js",
+      "alert-leases.spec.js"
     ],
     "disabled": [
       {
@@ -82,6 +83,7 @@
       "dashboard-config-sunburst.spec.js",
       "dashboard-config-funnel.spec.js",
       "dashboard-config-boxplot.spec.js",
+      "dashboard-config-logs.spec.js",
       "dashboard-config-legends.spec.js",
       "dashboard-config-line-style.spec.js",
       "dashboard-config-panel-time.spec.js",
@@ -295,6 +297,7 @@
       "sanity.spec.js",
       "landingPage.spec.js",
       "datetime-picker-copy-paste.spec.js",
+      "datetime-typed-bar.spec.js",
       "dateTime.spec.js",
       "dateTimeCustomRange.spec.js",
       "otableSelectCell.spec.js",
@@ -622,7 +625,10 @@
       "tracesRedActions.spec.js",
       "traceSessionReplay.spec.js",
       "traces-jk-navigation.spec.js",
-      "service-graph-side-panel.spec.js"
+      "service-graph-side-panel.spec.js",
+      "tracesSqlMode.spec.js",
+      "tracesGroups.spec.js",
+      "tracesScope.spec.js"
     ],
     "disabled": []
   },
@@ -728,6 +734,38 @@
       "profiles-flame-graph.spec.js",
       "profiles-compare.spec.js",
       "profiles-states-edge.spec.js"
+    ],
+    "disabled": []
+  },
+  {
+    "testfolder": "Assistant",
+    "_comment": "Assistant mocked harness on the production bundle the binary embeds. Every assistant WP appends its spec files here in the PR that creates them; @edition flows skip here and run in the assistant_editions job. OSS CI sets O2_BUNDLE_EDITION=oss, so on its OSS bundle only @stack-oss flows run; ENT CI runs the full set on its enterprise bundle.",
+    "actual_folder": "assistant",
+    "browser": "chrome",
+    "run_files": [
+      "shell.spec.js",
+      "gates.spec.js",
+      "context.spec.js",
+      "turns.spec.js",
+      "refusals.spec.js",
+      "home.spec.js",
+      "perf.spec.js",
+      "security.spec.js",
+      "doors.spec.js",
+      "evidence.spec.js",
+      "editors.spec.js",
+      "lifecycle.spec.js",
+      "approvals.spec.js",
+      "credits.spec.js",
+      "history.spec.js",
+      "xtab.spec.js",
+      "sharing.spec.js",
+      "rca.spec.js",
+      "admin.spec.js",
+      "admin-tools.spec.js",
+      "billing.spec.js",
+      "a11y.spec.js",
+      "stack.spec.js"
     ],
     "disabled": []
   }

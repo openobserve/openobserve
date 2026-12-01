@@ -21,7 +21,7 @@
 //! registry instead.
 
 use axum::{Json, extract::Path, response::Response};
-use search::datafusion::exec::{CatalogFunction, catalog_functions};
+use search::datafusion::function_catalog::{CatalogFunction, catalog_functions};
 use serde::Serialize;
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]

@@ -120,6 +120,7 @@ impl PartitionSqlContext {
 
 #[cfg(test)]
 mod tests {
+    use arrow_schema::{DataType, Field, Schema};
     use config::meta::stream::StreamType;
 
     use super::*;
@@ -135,7 +136,6 @@ mod tests {
         timezone: Option<&str>,
         streaming_output: bool,
     ) -> PartitionSqlContext {
-        use arrow_schema::{DataType, Field, Schema};
         let schema = Schema::new(vec![
             Field::new("_timestamp", DataType::Int64, false),
             Field::new("service", DataType::Utf8, true),
@@ -161,7 +161,6 @@ mod tests {
             query_fn: None,
             streaming_output,
             histogram_interval: 0,
-            sampling_ratio: None,
             search_type: None,
             timezone: timezone.map(str::to_string),
             raw_streams: None,
@@ -302,7 +301,6 @@ mod tests {
             query_fn: None,
             streaming_output: true,
             histogram_interval: 0,
-            sampling_ratio: None,
             search_type: None,
             timezone: Some("Asia/Kolkata".to_string()),
             raw_streams: None,

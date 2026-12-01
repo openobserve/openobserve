@@ -90,7 +90,6 @@ pub struct Sql {
     /// Shifted-time offset of every `histogram()` in microseconds; `None` when they disagree.
     pub histogram_offset: Option<i64>,
     pub sorted_by_time: bool, // if a plain scan only orders by _timestamp
-    pub sampling_config: Option<proto::cluster_rpc::SamplingConfig>,
     /// Protected streams this query reads unredacted, so their index fields stay usable.
     pub raw_streams: RawStreams,
 }
@@ -106,7 +105,6 @@ impl Sql {
             &req.org_id,
             req.stream_type,
             search_event_type,
-            false,
             req.protected_reader,
         )
         .await?;
@@ -120,25 +118,7 @@ impl Sql {
         stream_type: StreamType,
         search_event_type: Option<SearchEventType>,
     ) -> Result<Sql, Error> {
-        Self::new_with_options(query, org_id, stream_type, search_event_type, false).await
-    }
-
-    pub async fn new_with_options(
-        query: &SearchQuery,
-        org_id: &str,
-        stream_type: StreamType,
-        search_event_type: Option<SearchEventType>,
-        extract_patterns: bool,
-    ) -> Result<Sql, Error> {
-        Self::resolve(
-            query,
-            org_id,
-            stream_type,
-            search_event_type,
-            extract_patterns,
-            None,
-        )
-        .await
+        Self::resolve(query, org_id, stream_type, search_event_type, None).await
     }
 
     async fn resolve(
@@ -146,7 +126,6 @@ impl Sql {
         org_id: &str,
         stream_type: StreamType,
         search_event_type: Option<SearchEventType>,
-        extract_patterns: bool,
         marked_reader: Option<ProtectedReader>,
     ) -> Result<Sql, Error> {
         let cfg = get_config();
@@ -356,12 +335,6 @@ impl Sql {
             timezone: query.timezone.clone(),
             histogram_offset,
             sorted_by_time: need_sort_by_time,
-            sampling_config: parse_sampling_config(
-                query,
-                histogram_interval,
-                (query.start_time, query.end_time),
-                extract_patterns,
-            ),
             raw_streams: RawStreams::default(),
         })
     }
@@ -417,7 +390,9 @@ pub fn protected_stream_refusal<'a>(
         // To anyone but the Chat API, chat history does not exist.
         ProtectedReader::ChatHistory => ErrorCodes::SearchStreamNotFound(name.to_string()),
         // Listed in Streams for its retention, so "not found" would contradict the picker (P3b-D3).
-        ProtectedReader::AlertCalibration => ErrorCodes::SearchStreamProtected(name.to_string()),
+        ProtectedReader::AlertCalibration | ProtectedReader::AutoResolve => {
+            ErrorCodes::SearchStreamProtected(name.to_string())
+        }
     })
 }
 
@@ -484,36 +459,6 @@ fn finalize_schemas(
             final_schemas.insert(stream.clone(), Arc::new(SchemaCache::new(new_schema)));
         }
         final_schemas
-    }
-}
-
-/// Parse sampling configuration from SearchQuery
-/// Converts sampling_ratio to SamplingConfig for internal use
-fn parse_sampling_config(
-    query: &proto::cluster_rpc::SearchQuery,
-    _histogram_interval: Option<i64>,
-    _time_range: (i64, i64),
-    _extract_patterns: bool,
-) -> Option<proto::cluster_rpc::SamplingConfig> {
-    #[cfg(not(feature = "enterprise"))]
-    {
-        if query.sampling_ratio.is_some() {
-            log::warn!(
-                "[SAMPLING] Sampling is an enterprise feature. Queries will run without sampling. \
-                    To enable sampling, please upgrade to OpenObserve Enterprise Edition."
-            );
-        }
-        None
-    }
-
-    #[cfg(feature = "enterprise")]
-    {
-        o2_enterprise::enterprise::search::sampling::core::parse_sampling_config(
-            query,
-            _histogram_interval,
-            _time_range,
-            _extract_patterns,
-        )
     }
 }
 
@@ -698,12 +643,5 @@ mod tests {
     async fn the_chat_reader_cannot_open_the_digest() {
         let code = refused_as(as_chat_history_reader(resolve_sql(DIGEST_SQL)).await);
         assert!(is_digest_refusal(&code), "{code:?}");
-    }
-
-    #[test]
-    fn test_parse_sampling_config_returns_none_in_oss() {
-        let query = SearchQuery::default();
-        let result = parse_sampling_config(&query, None, (0, 0), false);
-        assert!(result.is_none());
     }
 }

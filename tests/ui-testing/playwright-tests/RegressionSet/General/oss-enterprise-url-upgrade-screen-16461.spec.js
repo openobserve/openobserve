@@ -1,6 +1,7 @@
 const { test, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
+const { BRAND } = require('../../../utils/brand.js');
 
 // #16856 (#16461): pages the PR newly sent to the upgrade screen; Alert Calibration and Backfill are covered by their own specs.
 const LOCKED_PAGES = [
@@ -10,7 +11,7 @@ const LOCKED_PAGES = [
   { route: 'alert-sources', key: 'incidents', pitch: 'Turn firing alerts into tracked incidents automatically.' },
   { route: 'alerts/anomaly/add', key: 'anomalyDetection', pitch: 'Catch unusual metric behavior automatically' },
   { route: 'alerts/import-semantic-groups', key: 'semanticGroups', pitch: 'Import semantic groups so related alerts correlate' },
-  { route: 'ai/shared/regression-token', key: 'aiAssistant', pitch: 'Ask AI to write queries and explain your data' },
+  { route: 'ai/shared/regression-token', key: 'aiAssistant', pitch: `${BRAND.askAutobot} to write queries and explain your data` },
   { route: 'synthetic/private-locations/regression-location', key: 'privateLocations', pitch: 'Run synthetic checks from agents inside your own network.' },
   { route: 'infra/databases/deadlocks', key: 'dbmInsights', pitch: 'Find deadlocks, blocked queries and unhealthy tables' },
   { route: 'infra/databases/blocking', key: 'dbmInsights', pitch: 'Find deadlocks, blocked queries and unhealthy tables' },

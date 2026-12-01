@@ -1553,6 +1553,7 @@ mod tests {
             visibility: ai_chat_shares::VISIBILITY_ORG,
             expires_at: None,
             redact_tools: false,
+            hide_attachments: false,
         };
         let share = ai_chat_shares::insert(&share, now).await.unwrap();
         ai_chat_shares::revoke(org, &share.id, now).await.unwrap();
@@ -1660,6 +1661,7 @@ mod tests {
             created_at: Set(now),
             updated_at: Set(now),
             template: Set(None),
+            saved_by_person: Set(false),
         })
         .await;
         insert_active(oncall_ownership_rules::ActiveModel {
@@ -1838,6 +1840,7 @@ mod tests {
             enabled: true,
             config: json!({}),
             destinations: vec![],
+            oncall_team: None,
             created_by: "root@example.com".to_string(),
             created_at: now,
             updated_at: now,
@@ -4245,11 +4248,13 @@ mod tests {
         ingest_one(&app, &headers, &org).await;
 
         unsafe { env::set_var("O2_SUPER_CLUSTER_ENABLED", "true") };
+        unsafe { env::set_var("O2_SUPER_CLUSTER_GRPC_TOKEN", "test-super-cluster-token") };
         o2_enterprise::enterprise::common::config::refresh_config().unwrap();
         let enabled = openobserve_core::org_cleanup::super_cluster_enabled();
         let refused =
             openobserve_core::org_cleanup::initiate_deletion(&org, "root@example.com").await;
         unsafe { env::remove_var("O2_SUPER_CLUSTER_ENABLED") };
+        unsafe { env::remove_var("O2_SUPER_CLUSTER_GRPC_TOKEN") };
         o2_enterprise::enterprise::common::config::refresh_config().unwrap();
 
         assert!(enabled);

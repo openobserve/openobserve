@@ -66,6 +66,9 @@ pub async fn save(
     Headers(user_email): Headers<UserEmail>,
     Json(body): Json<KeyAddRequest>,
 ) -> Response {
+    if let Some(denied) = disabled() {
+        return denied;
+    }
     let req = body;
 
     let user_id = user_email.user_id;
@@ -175,6 +178,9 @@ pub async fn save(Path(_org_id): Path<String>) -> Response {
 pub async fn get(Path(path): Path<(String, String)>) -> Response {
     #[cfg(feature = "enterprise")]
     {
+        if let Some(denied) = disabled() {
+            return denied;
+        }
         let (org_id, key_name) = path;
 
         let kdata = match infra::table::cipher::get_data(
@@ -242,6 +248,9 @@ pub async fn get(Path(path): Path<(String, String)>) -> Response {
 pub async fn list(Path(org_id): Path<String>) -> Response {
     #[cfg(feature = "enterprise")]
     {
+        if let Some(denied) = disabled() {
+            return denied;
+        }
         if org_id.is_empty() {
             return MetaHttpResponse::not_found("Organization not found");
         }
@@ -313,6 +322,9 @@ pub async fn list(Path(org_id): Path<String>) -> Response {
 pub async fn delete(Path(path): Path<(String, String)>) -> Response {
     #[cfg(feature = "enterprise")]
     {
+        if let Some(denied) = disabled() {
+            return denied;
+        }
         let (org_id, key_name) = path;
         match db::keys::remove(
             &org_id,
@@ -372,6 +384,9 @@ pub async fn delete_bulk(
     Headers(user_email): Headers<UserEmail>,
     Json(body): Json<BulkDeleteRequest>,
 ) -> Response {
+    if let Some(denied) = disabled() {
+        return denied;
+    }
     let org_id = path;
     let user_id = &user_email.user_id;
     for key in &body.ids {
@@ -462,6 +477,9 @@ pub async fn update(
     Headers(user_email): Headers<UserEmail>,
     Json(req): Json<KeyAddRequest>,
 ) -> Response {
+    if let Some(denied) = disabled() {
+        return denied;
+    }
     let (org_id, key_name) = path;
 
     if key_name != req.name {
@@ -500,7 +518,10 @@ pub async fn update(
         }
     };
 
-    let cd = merge_updates(existing, incoming);
+    let cd = match merge_updates(existing, incoming) {
+        Ok(v) => v,
+        Err(e) => return MetaHttpResponse::bad_request(e),
+    };
 
     match cd.get_key().await {
         // here we are just checking that the key can encrypt a string, i.e.
@@ -561,4 +582,31 @@ pub async fn update(
 )]
 pub async fn update(Path(_path): Path<(String, String)>) -> Response {
     MetaHttpResponse::forbidden("not supported")
+}
+
+/// Cipher key management answers 403 unless `O2_CIPHER_KEYS_ENABLED` turns it on.
+#[cfg(feature = "enterprise")]
+fn disabled() -> Option<Response> {
+    let enabled = o2_enterprise::enterprise::common::config::get_config()
+        .common
+        .cipher_keys_enabled;
+    (!enabled).then(|| MetaHttpResponse::forbidden("Cipher keys are not enabled"))
+}
+
+#[cfg(all(test, feature = "enterprise"))]
+mod tests {
+    use axum::{extract::Path, http::StatusCode};
+
+    #[tokio::test]
+    async fn management_is_forbidden_while_cipher_keys_are_off() {
+        // CI workflows that run the cipher suites pin the flag on.
+        if o2_enterprise::enterprise::common::config::get_config()
+            .common
+            .cipher_keys_enabled
+        {
+            return;
+        }
+        let resp = super::list(Path("default".to_string())).await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
 }

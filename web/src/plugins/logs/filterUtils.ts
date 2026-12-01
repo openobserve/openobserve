@@ -15,6 +15,9 @@
 
 import { maskedSpanEnd } from "@/utils/query/sqlComments";
 import { removeConditions } from "@/utils/query/sqlFilterBuilder";
+import { fieldConditionPattern, fieldGroupPattern } from "@/utils/traces/filterUtils";
+
+const CONDITION_OPERATOR = `(?:=|!=|is(?:\\s+not)?)`;
 
 /**
  * Extracts the field name from a filter expression.
@@ -22,9 +25,10 @@ import { removeConditions } from "@/utils/query/sqlFilterBuilder";
  * and SQL-prefixed: `"stream".field = 'val'`.
  */
 export const getFieldFromExpression = (expression: string): string | null => {
-  const cleaned = expression.trim().replace(/^\(\s*/, "");
+  const cleaned = expression.trim().replace(/^(?:\(\s*)+/, "");
   const match =
-    cleaned.match(/^"[^"]+"\."?(\w+)"?\s*(?:=|!=|is)/i) || cleaned.match(/^(\w+)\s*(?:=|!=|is)/i);
+    cleaned.match(/^"[^"]+"\."?(\w+)"?\s*(?:=|!=|is)/i) ||
+    cleaned.match(/^"?(\w+)"?\s*(?:=|!=|is)/i);
   return match ? match[1] : null;
 };
 
@@ -52,13 +56,9 @@ export const qualifyFieldConditions = (filter: string, prefix: string): string =
  * produce an unchanged string from replaceExistingFieldCondition.
  */
 export const hasFieldCondition = (queryStr: string, fieldName: string): boolean => {
-  const esc = fieldName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const valPat = `(?:'(?:[^']|'')*'|null|\\d+(?:\\.\\d+)?|true|false)`;
-  const opPat = `(?:=|!=|is(?:\\s+not)?)`;
-  // The lookbehind stops `operation_name` from matching inside `db_operation_name`.
-  const condPat = `(?<!\\w)(?:"[^"]+"\\.)?${esc}\\s*${opPat}\\s*${valPat}`;
+  const condPat = fieldConditionPattern(fieldName, CONDITION_OPERATOR);
 
-  const multiRegex = new RegExp(`\\(\\s*${condPat}(?:\\s+(?:OR|AND)\\s+${condPat})*\\s*\\)`, "gi");
+  const multiRegex = new RegExp(fieldGroupPattern(condPat), "gi");
   if (multiRegex.test(queryStr)) return true;
 
   const singleRegex = new RegExp(condPat, "gi");
@@ -87,14 +87,10 @@ export const replaceExistingFieldCondition = (
   fieldName: string,
   newExpression: string,
 ): string => {
-  const esc = fieldName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const valPat = `(?:'(?:[^']|'')*'|null|\\d+(?:\\.\\d+)?|true|false)`;
-  const opPat = `(?:=|!=|is(?:\\s+not)?)`;
-  // The lookbehind stops `operation_name` from matching inside `db_operation_name`.
-  const condPat = `(?<!\\w)(?:"[^"]+"\\.)?${esc}\\s*${opPat}\\s*${valPat}`;
+  const condPat = fieldConditionPattern(fieldName, CONDITION_OPERATOR);
 
   // Try parenthesized multi-value group first: (field = 'x' OR/AND field = 'y')
-  const multiRegex = new RegExp(`\\(\\s*${condPat}(?:\\s+(?:OR|AND)\\s+${condPat})*\\s*\\)`, "gi");
+  const multiRegex = new RegExp(fieldGroupPattern(condPat), "gi");
   if (multiRegex.test(queryStr)) {
     return queryStr.replace(multiRegex, () => newExpression);
   }
@@ -109,6 +105,33 @@ export const replaceExistingFieldCondition = (
 };
 
 const TOP_LEVEL_KEYWORD = /(where|group\s+by|having|order\s+by|limit|offset|or)\b/iy;
+const UNION_KEYWORD = /union(\s+all)?\b/iy;
+
+/** Splits at top-level UNION / UNION ALL, outside quotes, comments and brackets. */
+export const splitUnion = (query: string): { parts: string[]; ops: string[] } => {
+  const parts: string[] = [];
+  const ops: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < query.length; i++) {
+    const span = maskedSpanEnd(query, i);
+    if (span !== null) i = span - 1;
+    else if (query[i] === "(") depth++;
+    else if (query[i] === ")") depth--;
+    else if (depth === 0 && !/\w/.test(query[i - 1] ?? " ")) {
+      UNION_KEYWORD.lastIndex = i;
+      const m = UNION_KEYWORD.exec(query);
+      if (m) {
+        parts.push(query.slice(start, i));
+        ops.push(m[1] ? "UNION ALL" : "UNION");
+        i += m[0].length - 1;
+        start = i + 1;
+      }
+    }
+  }
+  parts.push(query.slice(start));
+  return { parts, ops };
+};
 
 // Keyword offsets outside quotes, comments and brackets.
 const topLevelKeywords = (sql: string): { kw: string; index: number }[] => {
@@ -135,7 +158,7 @@ const topLevelKeywords = (sql: string): { kw: string; index: number }[] => {
  * Appends `filter` to the query's top-level WHERE (adding one if absent), bracketing
  * existing conditions that hold a top-level OR so the new AND binds to all of them.
  */
-export const appendSqlFilter = (query: string, filter: string): string => {
+export const appendSqlFilter = (query: string, filter: string, whereKeyword = "where"): string => {
   const keywords = topLevelKeywords(query);
   const where = keywords.find((k) => k.kw === "where");
   const end = keywords.find(
@@ -149,7 +172,7 @@ export const appendSqlFilter = (query: string, filter: string): string => {
     ? trailing.slice(trailing.trimEnd().length)
     : "";
   const tail = (rest ? " " + rest : "") + lineBreak;
-  if (!where) return `${query.slice(0, codeEnd)} where ${filter}${tail}`;
+  if (!where) return `${query.slice(0, codeEnd)} ${whereKeyword} ${filter}${tail}`;
   const condStart = where.index + "where".length;
   const hasOr = keywords.some(
     (k) => k.kw === "or" && k.index > where.index && (!end || k.index < end.index),
@@ -157,6 +180,21 @@ export const appendSqlFilter = (query: string, filter: string): string => {
   const conditions = query.slice(condStart, codeEnd).trim();
   const wrapped = hasOr ? `(${conditions})` : conditions;
   return `${query.slice(0, condStart)} ${wrapped} AND ${filter}${tail}`;
+};
+
+/** Where the top-level WHERE keyword and its conditions sit, skipping literals, comments and sub-selects. */
+export const outerWhereSpan = (
+  query: string,
+): { keyword: number; start: number; end: number } | null => {
+  const keywords = topLevelKeywords(query);
+  const where = keywords.find((k) => k.kw === "where");
+  if (!where) return null;
+  const end = keywords.find((k) => k.kw !== "or" && k.kw !== "where" && k.index > where.index);
+  return {
+    keyword: where.index,
+    start: where.index + "where".length,
+    end: lastCodeEnd(query, end ? end.index : query.length),
+  };
 };
 
 // Trailing comments stay after the appended filter so a line comment cannot swallow it.

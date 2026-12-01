@@ -106,15 +106,65 @@ type SearchResult = (Vec<RecordBatch>, search::ScanStats, usize, bool, String);
 // search manager
 pub static SEARCH_SERVER: Lazy<Searcher> = Lazy::new(Searcher::new);
 
+/// Whether one `search` call writes its own Search usage row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UsageReport {
+    /// Only for search types that no outer caller reports.
+    ByType,
+    Always,
+    /// The caller writes the row, for example `cache::search` for its deltas.
+    Never,
+}
+
+impl UsageReport {
+    fn reports(self, search_type: Option<search::SearchEventType>) -> bool {
+        match self {
+            Self::Never => false,
+            Self::Always => true,
+            Self::ByType => search_type.is_some_and(|t| {
+                !matches!(
+                    t,
+                    search::SearchEventType::UI
+                        | search::SearchEventType::Dashboards
+                        | search::SearchEventType::Values
+                        | search::SearchEventType::Other
+                        | search::SearchEventType::Alerts
+                        | search::SearchEventType::DerivedStream
+                        | search::SearchEventType::PublicDashboard
+                )
+            }),
+        }
+    }
+}
+
 // Please note: `query_fn` which is the vrl needs to be base64::decoded
 // when using this search
-#[tracing::instrument(name = "service:search:enter", skip_all)]
 pub async fn search(
     trace_id: &str,
     org_id: &str,
     stream_type: StreamType,
     user_id: Option<String>,
     in_req: &search::Request,
+) -> Result<search::Response, Error> {
+    search_with_usage(
+        trace_id,
+        org_id,
+        stream_type,
+        user_id,
+        in_req,
+        UsageReport::ByType,
+    )
+    .await
+}
+
+#[tracing::instrument(name = "service:search:enter", skip_all)]
+pub async fn search_with_usage(
+    trace_id: &str,
+    org_id: &str,
+    stream_type: StreamType,
+    user_id: Option<String>,
+    in_req: &search::Request,
+    usage: UsageReport,
 ) -> Result<search::Response, Error> {
     let start = std::time::Instant::now();
     let started_at = now_micros();
@@ -261,31 +311,7 @@ pub async fn search(
             }
             res.set_work_group(_work_group.clone());
             let time = start.elapsed().as_secs_f64();
-            let (report_usage, search_type, search_event_context) = match in_req.search_type {
-                Some(search_type) => {
-                    if matches!(
-                        search_type,
-                        search::SearchEventType::UI
-                            | search::SearchEventType::Dashboards
-                            | search::SearchEventType::Values
-                            | search::SearchEventType::Other
-                            | search::SearchEventType::Alerts
-                            | search::SearchEventType::DerivedStream
-                            | search::SearchEventType::PublicDashboard
-                    ) {
-                        (false, None, None)
-                    } else {
-                        (
-                            true,
-                            in_req.search_type,
-                            in_req.search_event_context.clone(),
-                        )
-                    }
-                }
-                None => (false, None, None),
-            };
-
-            if report_usage {
+            if usage.reports(in_req.search_type) {
                 let stream_name = match resolve_stream_names(&req_query.sql) {
                     Ok(v) => v.join(","),
                     Err(e) => {
@@ -295,7 +321,7 @@ pub async fn search(
                 };
                 let req_stats = RequestStats {
                     records: res.hits.len() as i64,
-                    response_time: time,
+                    response_time: time * 1000.0,
                     size: res.scan_size as f64,
                     scan_files: if res.scan_files > 0 {
                         Some(res.scan_files as i64)
@@ -312,8 +338,8 @@ pub async fn search(
                     min_ts: Some(req_query.start_time),
                     max_ts: Some(req_query.end_time),
                     cached_ratio: Some(res.cached_ratio),
-                    search_type,
-                    search_event_context,
+                    search_type: in_req.search_type,
+                    search_event_context: in_req.search_event_context.clone(),
                     trace_id: Some(trace_id),
                     took_wait_in_queue: Some(res.took_detail.wait_in_queue),
                     work_group: _work_group,
@@ -416,12 +442,22 @@ pub async fn search_multi(
         }
 
         req.raw_streams = raw_streams.clone();
-        let res = search(&trace_id, org_id, stream_type, user_id.clone(), &req).await;
+        // Multi-period alerts reach here; no outer caller writes their Search usage.
+        let res = search_with_usage(
+            &trace_id,
+            org_id,
+            stream_type,
+            user_id.clone(),
+            &req,
+            UsageReport::Always,
+        )
+        .await;
 
         match res {
             Ok(res) => {
                 index += 1;
                 multi_res.took += res.took;
+                multi_res.took_detail.add(&res.took_detail);
 
                 if res.total > multi_res.total {
                     multi_res.total = res.total;
@@ -516,33 +552,14 @@ pub async fn search_multi(
                         &stream_names,
                     );
                     vrl_errors.record_rows(row_count, err);
-                    ret_val
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .filter_map(|v| {
-                            if per_query_resp {
-                                let flattened_array = v
-                                    .as_array()
-                                    .unwrap()
-                                    .iter()
-                                    .map(|item| {
-                                        config::utils::flatten::flatten(item.clone()).unwrap()
-                                    })
-                                    .collect::<Vec<_>>();
-                                Some(serde_json::Value::Array(flattened_array))
-                            } else {
-                                flatten_vrl_result(v.clone())
-                            }
-                        })
-                        .collect()
+                    flatten_result_array(&ret_val, per_query_resp)?
                 } else {
                     multi_res
                         .hits
                         .into_iter()
                         .filter_map(|hit| {
                             let rows = hit.as_array().map_or(1, |a| a.len());
-                            let (ret_val, err) = transform::apply_vrl_fn_checked(
+                            let (ret_val, err) = transform::apply_vrl_row_checked(
                                 &mut runtime,
                                 &config::meta::function::VRLResultResolver {
                                     program: program.program.clone(),
@@ -585,7 +602,7 @@ pub async fn search_multi(
         let req_stats = RequestStats {
             // For functions, records = records * num_function, in this case num_function = 1
             records: multi_res.total as i64,
-            response_time: time,
+            response_time: time * 1000.0,
             size: multi_res.scan_size as f64,
             request_body: Some(json::to_string(&sqls).unwrap()),
             user_email: None,
@@ -1047,7 +1064,6 @@ pub async fn search_partition_multi(
                 query_fn: req.query_fn.clone(),
                 streaming_output: req.streaming_output,
                 histogram_interval: req.histogram_interval,
-                sampling_ratio: None,
                 search_type: None,
                 timezone: None,
                 raw_streams: None,
@@ -1203,6 +1219,29 @@ fn flatten_vrl_result(value: json::Value) -> Option<json::Value> {
     (!value.is_null()).then(|| config::utils::flatten::flatten(value).unwrap())
 }
 
+/// Flattens a `#ResultArray#` function's output, one array per query when `per_query_resp`. [pure]
+fn flatten_result_array(
+    ret_val: &json::Value,
+    per_query_resp: bool,
+) -> Result<Vec<json::Value>, Error> {
+    let expected_array = || Error::Message("Expected array".to_string());
+    let mut out = Vec::new();
+    for v in ret_val.as_array().ok_or_else(expected_array)? {
+        if per_query_resp {
+            let flattened_array = v
+                .as_array()
+                .ok_or_else(expected_array)?
+                .iter()
+                .map(|item| config::utils::flatten::flatten(item.clone()).unwrap())
+                .collect::<Vec<_>>();
+            out.push(json::Value::Array(flattened_array));
+        } else if let Some(flattened) = flatten_vrl_result(v.clone()) {
+            out.push(flattened);
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1221,6 +1260,40 @@ mod tests {
     use hashbrown::HashMap;
 
     use super::*;
+
+    #[test]
+    fn test_usage_report_by_type_skips_types_an_outer_caller_reports() {
+        use config::meta::search::SearchEventType as T;
+        assert!(UsageReport::ByType.reports(Some(T::SearchJob)));
+        assert!(UsageReport::ByType.reports(Some(T::RUM)));
+        assert!(!UsageReport::ByType.reports(Some(T::UI)));
+        assert!(!UsageReport::ByType.reports(Some(T::Alerts)));
+        assert!(!UsageReport::ByType.reports(None));
+        assert!(!UsageReport::Never.reports(Some(T::SearchJob)));
+        assert!(UsageReport::Always.reports(Some(T::Alerts)));
+        assert!(UsageReport::Always.reports(None));
+    }
+
+    #[test]
+    fn test_result_array_output_that_is_not_an_array_is_an_error() {
+        let rows = json::json!([{"a": {"b": 1}}, null]);
+        assert_eq!(
+            flatten_result_array(&rows, false).unwrap(),
+            vec![json::json!({"a_b": 1})]
+        );
+        assert_eq!(
+            flatten_result_array(&json::json!([[{"a": {"b": 1}}]]), true).unwrap(),
+            vec![json::json!([{"a_b": 1}])]
+        );
+        for (ret_val, per_query_resp) in [
+            (json::json!({"a": 1}), false),
+            (json::json!({"a": 1}), true),
+            (json::json!([{"a": 1}]), true),
+        ] {
+            let err = flatten_result_array(&ret_val, per_query_resp).unwrap_err();
+            assert!(err.to_string().contains("Expected array"), "{err}");
+        }
+    }
 
     #[test]
     fn test_flatten_vrl_result_filters_null_and_preserves_nested_records() {

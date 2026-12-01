@@ -1703,6 +1703,8 @@ test.describe("Multi-SQL Query Support", () => {
           await ingestion(page, streamB);
           await mqr.waitForStreamReady(streamA);
           await mqr.waitForStreamReady(streamB);
+          // The stream list is cached at app load and selectStream cannot reload a 2-tab panel, so load the app after ingesting.
+          await navigateToBase(page);
 
           // Build a 2-query panel: Q1=streamA, Q2=streamB
           await buildPanel(page, pm, dashboardName, {
@@ -1783,6 +1785,7 @@ test.describe("Multi-SQL Query Support", () => {
           await ingestion(page, streamB);
           await mqr.waitForStreamReady(streamA);
           await mqr.waitForStreamReady(streamB);
+          await navigateToBase(page);
 
           // 2-query panel
           await buildPanel(page, pm, dashboardName, {
@@ -1855,6 +1858,7 @@ test.describe("Multi-SQL Query Support", () => {
           await ingestion(page, streamB);
           await mqr.waitForStreamReady(streamA);
           await mqr.waitForStreamReady(streamB);
+          await navigateToBase(page);
 
           await buildPanel(page, pm, dashboardName, {
             chartType: "bar",
@@ -1914,6 +1918,7 @@ test.describe("Multi-SQL Query Support", () => {
           await ingestion(page, streamB);
           await mqr.waitForStreamReady(streamA);
           await mqr.waitForStreamReady(streamB);
+          await navigateToBase(page);
 
           await buildPanel(page, pm, dashboardName, {
             chartType: "bar",

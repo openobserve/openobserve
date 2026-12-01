@@ -333,10 +333,10 @@ pub async fn put_contact(
     .await
 }
 
-/// Applies a team's escalation policy.
-pub async fn put_policy(policy: &EscalationPolicy) -> Result<(), errors::Error> {
+/// Applies a team's escalation policy, storing `rungs` as the source region's JSON text.
+pub async fn put_policy(policy: &EscalationPolicy, rungs: &str) -> Result<(), errors::Error> {
     let client = get_orm_client_rw().await;
-    let rungs = serde_json::to_string(&policy.rungs)?;
+    let rungs = rungs.to_string();
     let destinations = serde_json::to_string(&policy.destinations)?;
     // §4's L0 block replicates with the rest of the policy, so a failover
     // gates the surviving cluster the way the team configured it.
@@ -355,11 +355,14 @@ pub async fn put_policy(policy: &EscalationPolicy) -> Result<(), errors::Error> 
         .await?
     {
         Some(existing) => {
+            // Once saved stays saved: a stale copy from another region must not unmark it.
+            let saved = policy.saved_by_person || existing.saved_by_person;
             let mut active: oncall_policies::ActiveModel = existing.into();
             active.rungs = Set(rungs);
             active.destinations = Set(destinations);
             active.l0_json = Set(l0_json);
             active.template = Set(policy.template.clone());
+            active.saved_by_person = Set(saved);
             active.updated_at = Set(now);
             active.update(client).await?;
         }
@@ -372,6 +375,7 @@ pub async fn put_policy(policy: &EscalationPolicy) -> Result<(), errors::Error> 
                 destinations: Set(destinations),
                 l0_json: Set(l0_json),
                 template: Set(policy.template.clone()),
+                saved_by_person: Set(policy.saved_by_person),
                 created_at: Set(now),
                 updated_at: Set(now),
             }

@@ -25,7 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <template #header-left>
       <!-- Left: back + title + stream info -->
-      <div class="flex items-center gap-2.5">
+      <div class="flex min-w-0 items-center gap-2.5">
         <div
           data-test="add-alert-back-btn"
           class="flex size-5 flex-shrink-0 cursor-pointer items-center justify-center rounded-full border opacity-60 transition-opacity hover:opacity-100"
@@ -34,32 +34,33 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           <OIcon name="arrow-back-ios-new" size="xs" />
         </div>
-        <span class="text-dialog-header-text block truncate text-lg font-semibold">{{
+        <span class="text-dialog-header-text block min-w-0 truncate text-lg font-semibold">{{
           t("alerts.addConditions")
         }}</span>
 
         <!-- Separator -->
-        <div class="bg-separator h-4 w-px opacity-30" />
+        <div class="bg-separator h-4 w-px shrink-0 opacity-30" />
 
-        <!-- Stream Type + Stream Name -->
-        <div class="flex items-center gap-2">
+        <div class="flex min-w-0 items-center gap-2 whitespace-nowrap">
           <div
             v-if="streamType"
-            class="rounded-default border-info/28 bg-info/10 inline-flex flex-row items-center gap-1.25 border px-2.5 py-0.75"
+            class="rounded-default border-info/28 bg-info/10 inline-flex flex-row items-center gap-1.25 border px-2.5 py-0.75 max-md:hidden"
           >
             <span class="text-2xs text-text-label font-semibold">{{ t("alerts.streamType") }}</span>
             <span class="text-2xs text-text-label">:</span>
             <span class="text-text-link text-xs font-bold">{{ streamType }}</span>
           </div>
-          <span v-if="streamType && streamName" class="opacity-20 select-none">|</span>
-          <div
-            class="rounded-default border-sql-accent/28 bg-sql-accent/10 inline-flex flex-row items-center gap-1.25 border px-2.5 py-0.75"
+          <span v-if="streamType && streamName" class="opacity-20 select-none max-md:hidden"
+            >|</span
           >
-            <span class="text-2xs text-text-label font-semibold">{{
+          <div
+            class="rounded-default border-sql-accent/28 bg-sql-accent/10 inline-flex min-w-0 flex-row items-center gap-1.25 border px-2.5 py-0.75"
+          >
+            <span class="text-2xs text-text-label font-semibold max-md:hidden">{{
               t("alerts.stream_name")
             }}</span>
-            <span class="text-2xs text-text-label">:</span>
-            <span v-if="streamName" class="text-sql-accent text-xs font-bold">{{
+            <span class="text-2xs text-text-label max-md:hidden">:</span>
+            <span v-if="streamName" class="text-sql-accent min-w-0 truncate text-xs font-bold">{{
               streamName
             }}</span>
             <span v-else class="text-text-muted text-xs font-bold italic">{{
@@ -72,29 +73,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <template #header-right>
       <!-- Right: AI -->
       <div class="flex items-center gap-3">
-        <!-- AI button -->
-        <OButton
-          v-if="config.isEnterprise == 'true' && store.state.zoConfig.ai_enabled"
-          :ripple="false"
-          @click="toggleAIChat"
-          data-test="menu-link-ai-item"
-          :aria-label="t('menu.aiAssistant')"
-          variant="ghost"
-          size="icon-toolbar"
-          class="group hover:shadow-ai-accent/35 transition-[background,box-shadow] duration-300 ease-[ease] [background:var(--color-gradient-ai-subtle)]! hover:shadow-md hover:[background:var(--color-gradient-ai)]!"
-          @mouseenter="isHovered = true"
-          @mouseleave="isHovered = false"
-        >
-          <img
-            alt=""
-            :src="getBtnLogo"
-            class="transition-transform duration-[600ms] ease-[ease] group-hover:rotate-180"
-            style="width: 1.125rem; height: 1.125rem"
-          />
-        </OButton>
+        <AiEntryButton
+          v-if="docked"
+          appearance="toggle"
+          verb="ask"
+          entry-kind="editor_toggle"
+          object-kind="alert"
+          thread="current"
+          dock-host="alert_query"
+          :label="t('assistant.entry.assistant')"
+          :tooltip="t('assistant.entry.tooltip.dockedAsk')"
+          :pressed="docked.dock.isOpen.value"
+          :build="docked.dock.build"
+          data-test="ai-entry-alert-query-ask"
+          @closed="docked.dock.close"
+        />
       </div>
     </template>
     <div
+      :ref="docked ? docked.dockSlot : undefined"
       data-test="query-editor-dialog-card"
       class="bg-card-glass-bg flex h-[calc(100vh-3.5rem)] overflow-hidden"
     >
@@ -102,25 +99,39 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div class="flex h-full w-full flex-col">
           <!-- Main Content Grid: field browser | editors | output -->
           <div
-            class="grid min-h-0 w-full flex-1 grid-cols-[20fr_45fr_35fr] gap-x-2 overflow-hidden px-2 py-2 pe-2"
+            class="flex min-h-0 w-full flex-1 flex-col gap-2 overflow-y-auto px-2 py-2 pe-2 md:grid md:overflow-hidden"
+            :class="
+              dockOpen
+                ? 'md:grid-cols-[minmax(12rem,1fr)_minmax(0,3fr)] md:grid-rows-[minmax(0,3fr)_minmax(0,2fr)]'
+                : 'md:grid-cols-[20fr_45fr_35fr] md:gap-y-0'
+            "
           >
-            <!-- Left Section (25%) — Field Browser -->
             <div
-              class="rounded-default border-border-default bg-surface-base h-full overflow-hidden border p-2.5"
+              class="rounded-default border-border-default bg-surface-base flex shrink-0 flex-col overflow-hidden border md:h-full"
+              :class="dockOpen ? 'md:row-span-2' : ''"
+              data-test="query-editor-dialog-field-panel"
             >
-              <SearchFieldList
-                :fields="fieldListItems"
-                :stream-name="streamName"
-                :stream-type="streamType"
-                :query="fieldListWhereClause"
-                :time-stamp="fieldListTimeStamp"
-                :hide-copy-value="true"
-                @event-emitted="handleFieldListEvent"
-              />
+              <OButton
+                variant="ghost"
+                size="sm"
+                class="w-full justify-between md:hidden"
+                :aria-expanded="fieldsOpen"
+                data-test="query-editor-dialog-fields-toggle"
+                @click="fieldsOpen = !fieldsOpen"
+              >
+                {{ t("panel.fields") }}
+                <OIcon :name="fieldsOpen ? 'expand-more' : 'chevron-right'" size="sm" />
+              </OButton>
+              <div
+                class="min-h-0 md:block md:flex-1"
+                :class="fieldsOpen ? 'max-md:h-[70vh]' : 'max-md:hidden'"
+              >
+                <StreamFieldPanel :capabilities="fieldPanelCapabilities" :source="fieldSource" />
+              </div>
             </div>
 
             <!-- Input Section (40%) -->
-            <div class="flex h-full min-h-0 w-full overflow-y-auto">
+            <div class="flex min-h-0 w-full shrink-0 md:h-full md:overflow-y-auto">
               <div ref="editorsColumnRef" class="flex min-h-full w-full flex-col gap-y-2">
                 <!-- SQL/PromQL Editor Pane + Status Bar wrapper -->
                 <div class="flex min-h-55 w-full flex-[3] flex-col overflow-visible">
@@ -131,12 +142,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <!-- Pane Header -->
                     <div
                       class="bg-surface-subtle border-border-default flex min-h-12 shrink-0 items-center justify-between border-b px-3 py-2"
+                      :class="docked ? 'flex-wrap gap-2' : ''"
                     >
-                      <div class="flex items-center gap-2">
+                      <div
+                        :class="
+                          docked
+                            ? 'flex min-w-0 flex-wrap items-center gap-2'
+                            : 'flex items-center gap-2'
+                        "
+                      >
                         <div class="rounded-default bg-theme-accent h-3.5 w-0.75 shrink-0" />
                         <span class="text-xs font-semibold">{{
                           localTab === "sql" ? t("alerts.sqlEditor") : t("alerts.promqlEditor")
                         }}</span>
+                        <AiLabel
+                          v-if="docked?.proposal.label.value"
+                          :state="docked.proposal.label.value"
+                          @revert="docked.proposal.revert"
+                          @ask-again="docked.dock.askAgain"
+                        />
                       </div>
                       <div class="flex items-center gap-2">
                         <OSwitch
@@ -173,7 +197,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </div>
 
                     <!-- Unified Query Editor -->
-                    <div class="relative min-h-0 flex-1">
+                    <div ref="editorArea" class="relative min-h-0 flex-1">
+                      <AssistantDiffBlock
+                        v-if="docked?.proposal.pending.value"
+                        :key="docked.proposal.pending.value.id"
+                        :proposal="docked.proposal.pending.value"
+                        class="absolute inset-0 z-1000"
+                      />
                       <UnifiedQueryEditor
                         ref="queryEditorRef"
                         :languages="availableLanguages"
@@ -183,7 +213,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         :disable-ai-reason="t('search.selectStreamForAI')"
                         @update:query="handleQueryUpdate"
                         @language-change="handleLanguageChange"
-                        @ask-ai="handleAskAI"
                         @run-query="handleRunQuery(localTab)"
                         @focus="onQueryEditorFocus"
                         @blur="onBlurQueryEditor"
@@ -192,19 +221,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         :keywords="effectiveKeywords"
                         :suggestions="effectiveSuggestions"
                         :field-value-resolver="resolveFieldValues"
+                        :assistant="dialogAssistant"
+                        :placeholder="fullEditorPlaceholder"
                       />
-                      <div
-                        v-if="
-                          (localTab === 'sql' ? !localSqlQuery : !localPromqlQuery) &&
-                          queryEditorPlaceholderFlag
-                        "
-                        class="pointer-events-none absolute top-0 right-0 bottom-0 left-0 z-1 flex items-start [padding:0.1875rem_0.5rem_0_2.15rem] select-none"
-                      >
-                        <span
-                          class="text-text-placeholder overflow-hidden font-mono [line-height:1.3125rem] text-ellipsis whitespace-nowrap text-[var(--text-sm)]"
-                          >{{ fullEditorPlaceholder }}</span
-                        >
-                      </div>
                     </div>
                   </div>
 
@@ -324,10 +343,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       @update:query="updateVrlFunction"
                       @focus="functionEditorPlaceholderFlag = false"
                       @blur="onBlurFunctionEditor"
-                      @toggle-nlp-mode="handleAlertFunctionEditorToggleNlpMode"
-                      @generation-start="handleAlertFunctionEditorGenerationStart"
-                      @generation-end="handleAlertFunctionEditorGenerationEnd"
-                      @generation-success="handleAlertFunctionEditorGenerationSuccess"
                     />
                     <div
                       v-if="!vrlFunctionContent && functionEditorPlaceholderFlag"
@@ -344,7 +359,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </div>
 
             <!-- Output Section (35%) -->
-            <div class="flex h-full min-h-0 flex-col gap-y-2 overflow-y-auto">
+            <div class="flex min-h-0 shrink-0 flex-col gap-y-2 md:h-full md:overflow-y-auto">
               <!-- Query Result Pane -->
               <div
                 class="rounded-default border-border-default flex min-h-55 flex-1 flex-col overflow-hidden border"
@@ -496,18 +511,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
       </div>
 
-      <!-- AI Chat Panel -->
-      <div
-        class="bg-surface-base ms-2 w-[24.5vw] max-w-full min-w-18.75"
-        v-if="store.state.isAiChatEnabled"
-      >
-        <O2AIChat
-          :header-height="48"
-          :is-open="store.state.isAiChatEnabled"
-          @close="store.state.isAiChatEnabled = false"
-          class="h-[calc(100vh-3.5rem)]!"
-        />
-      </div>
+      <AssistantDock v-if="docked" :host="docked.adapter" />
     </div>
   </ODrawer>
 </template>
@@ -526,19 +530,30 @@ import {
 import { type SqlErrorRange } from "@/utils/query/sqlDiagnostics";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
-import useTheme from "@/composables/useTheme";
 import OButton from "@/lib/core/Button/OButton.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import { debounce } from "lodash-es";
-import { b64EncodeUnicode, getImageURL } from "@/utils/zincutils";
+import { b64EncodeUnicode } from "@/utils/zincutils";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import searchService from "@/services/search";
 const QueryEditor = defineAsyncComponent(() => import("@/components/CodeQueryEditor.vue"));
+// The assistant's parts load only where the revamp renders them, never in the flag-off chunk.
+const AiEntryButton = defineAsyncComponent(
+  () => import("@/components/ai-assistant/entry/AiEntryButton.vue"),
+);
+const AiLabel = defineAsyncComponent(() => import("@/components/ai-assistant/entry/AiLabel.vue"));
+const AssistantDiffBlock = defineAsyncComponent(
+  () => import("@/components/ai-assistant/evidence/AssistantDiffBlock.vue"),
+);
+const AssistantDock = defineAsyncComponent(
+  () => import("@/components/ai-assistant/shell/AssistantDock.vue"),
+);
 import UnifiedQueryEditor from "@/components/QueryEditor.vue";
-import O2AIChat from "@/components/O2AIChat.vue";
-import SearchFieldList from "@/components/common/sidebar/SearchFieldList.vue";
-import config from "@/aws-exports";
+import StreamFieldPanel from "@/components/common/fieldPanel/StreamFieldPanel.vue";
+import useLocalFieldSource from "@/components/common/fieldPanel/useLocalFieldSource";
+import type { FieldPanelCapabilities } from "@/components/common/fieldPanel/fieldPanel.types";
 import useQuery from "@/composables/useQuery";
+import useStreams from "@/composables/useStreams";
 import { getParser as getParserUtil, type SqlUtilsContext } from "@/utils/alerts/alertSqlUtils";
 import useParser from "@/composables/useParser";
 import useSqlSuggestions from "@/composables/useSuggestions";
@@ -546,12 +561,20 @@ import { useSqlEditorDiagnostics } from "@/composables/useSqlEditorDiagnostics";
 import { useVrlPlaceholder } from "@/composables/useVrlPlaceholder";
 import { useQueryPlaceholder } from "@/components/logs/useQueryPlaceholder";
 import { applyFilterTerm, removeFieldCondition } from "@/utils/traces/filterUtils";
+import { appendSqlFilter, outerWhereSpan } from "@/plugins/logs/filterUtils";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import {
+  assistantObjectNameKey,
+  useAssistantPanelWidth,
+  useDockedEditor,
+  type DockedEditor,
+  type QueryEditorAssistant,
+} from "@/composables/assistant/pure";
 
 const props = defineProps({
   modelValue: {
@@ -614,7 +637,6 @@ const emit = defineEmits([
 
 const { t } = useI18nTyped();
 const store = useStore();
-const { isDark } = useTheme();
 const { buildQueryPayload } = useQuery();
 const { sqlParser } = useParser();
 
@@ -688,6 +710,7 @@ const closeDialog = () => {
 // Local state
 // Default to SQL tab if no tab is provided, otherwise use the provided tab
 const localTab = ref<"sql" | "promql">(props.tab || "sql");
+const fieldsOpen = ref(false);
 const localSqlQuery = ref(props.sqlQuery);
 const localPromqlQuery = ref(props.promqlQuery);
 const vrlFunctionContent = ref(props.vrlFunction);
@@ -696,7 +719,6 @@ const sqlEditorMaximized = ref(false);
 // restoring from maximized so Monaco mounts AFTER the flex container has
 // already reached its final size (no automaticLayout animation).
 const vrlContentMounted = ref(true);
-const isHovered = ref(false);
 
 // DOM refs
 const fnEditorRef = ref<any>(null);
@@ -717,7 +739,6 @@ const restoreVrlEditor = () => {
 };
 
 // Editor state
-const queryEditorPlaceholderFlag = ref(true);
 const functionEditorPlaceholderFlag = ref(true);
 const { placeholder: vrlPlaceholder } = useVrlPlaceholder();
 
@@ -817,8 +838,6 @@ const updateVrlFunction = (value: string) => {
 };
 
 const onBlurQueryEditor = debounce(async () => {
-  queryEditorPlaceholderFlag.value =
-    localTab.value === "sql" ? localSqlQuery.value === "" : localPromqlQuery.value === "";
   if (localTab.value === "sql") {
     await _sqlOnBlur();
     emit("validate-sql");
@@ -827,34 +846,6 @@ const onBlurQueryEditor = debounce(async () => {
 
 const onBlurFunctionEditor = () => {
   functionEditorPlaceholderFlag.value = vrlFunctionContent.value === "";
-};
-
-/**
- * Handle NLP mode toggle from AI icon in alert function editor
- */
-const handleAlertFunctionEditorToggleNlpMode = () => {
-  // UnifiedQueryEditor manages its own NLP mode state internally
-};
-
-/**
- * Handle generation start event from alert function editor
- */
-const handleAlertFunctionEditorGenerationStart = () => {
-  // Can add loading indicators here if needed
-};
-
-/**
- * Handle generation end event from alert function editor
- */
-const handleAlertFunctionEditorGenerationEnd = () => {
-  // Can remove loading indicators here if needed
-};
-
-/**
- * Handle successful generation from alert function editor
- */
-const handleAlertFunctionEditorGenerationSuccess = () => {
-  // Function code is already updated via @update:query handler
 };
 
 // Column and function selection.
@@ -1107,7 +1098,6 @@ const {
 });
 
 const onQueryEditorFocus = () => {
-  queryEditorPlaceholderFlag.value = false;
   _sqlOnFocus();
 };
 
@@ -1140,49 +1130,92 @@ watch(
   { immediate: true, deep: true },
 );
 
-// Transform columns (value/label pairs) → FieldList items ({ name })
-// Extract WHERE clause from SQL so FieldList can use it to filter field values.
-// FieldList.buildSql() expects a raw WHERE clause string (not a full SQL query).
+// One literal-aware span is both read and rewritten, so a keyword inside a string never splits the WHERE.
 const fieldListWhereClause = computed(() => {
-  const sql = localSqlQuery.value?.trim();
-  if (!sql) return "";
-  const match = sql.match(
-    /\bWHERE\b([\s\S]+?)(?:\bGROUP\s+BY\b|\bHAVING\b|\bORDER\s+BY\b|\bLIMIT\b|$)/i,
-  );
-  return match ? match[1].trim() : "";
+  const sql = localSqlQuery.value?.trim() ?? "";
+  const span = outerWhereSpan(sql);
+  return span ? sql.slice(span.start, span.end).trim() : "";
 });
 
 const fieldListItems = computed(() =>
   (props.columns as any[]).map((c: any) => ({
     name: typeof c === "string" ? c : (c.value ?? c.label ?? c),
+    type: typeof c === "string" ? undefined : c.type,
     showValues: true,
   })),
 );
 
-const fieldListTimeStamp = computed(() => {
-  const endTime = new Date().getTime() * 1000;
-  const startTime = endTime - props.period * 60 * 1000000;
-  return { startTime, endTime };
+// PromQL has no WHERE to carry a value filter, so its values expansion is read-only.
+const fieldPanelCapabilities = computed<FieldPanelCapabilities>(() => ({
+  streamPicker: "none",
+  values: true,
+  valueFilters: localTab.value === "sql",
+  drag: false,
+  actions: ["add-filter"],
+  footerToggles: [],
+  highlightColumns: false,
+}));
+
+const { getStream } = useStreams(t);
+
+const definedSchemaFields = ref<string[] | null>(null);
+
+// The parent loaded this stream's schema, so its settings come from the streams cache.
+watch(
+  () => [props.streamName, props.streamType],
+  async ([name, type]) => {
+    definedSchemaFields.value = null;
+    if (!name || !type) return;
+    const stream = await getStream(name, type, false).catch(() => null);
+    if (props.streamName === name && props.streamType === type)
+      definedSchemaFields.value = stream?.settings?.defined_schema_fields ?? null;
+  },
+  { immediate: true },
+);
+
+const fieldSource = useLocalFieldSource({
+  fields: fieldListItems,
+  definedSchemaFields,
+  streamName: computed(() => props.streamName),
+  streamType: computed(() => props.streamType),
+  // Evaluated per request, so a values query always ends "now".
+  timeRange: () => {
+    const endTime = Date.now() * 1000;
+    return { startTime: endTime - props.period * 60 * 1000000, endTime };
+  },
+  // A PromQL query has no WHERE, so values are not narrowed by the SQL left on the other tab.
+  sql: computed(() => (localTab.value === "sql" ? localSqlQuery.value : "")),
+  onAddFilter: (expression) => handleFieldListEvent("add-field", expression),
+  onRemoveFieldFilter: (name) => handleFieldListEvent("remove-field", name),
 });
 
 const rebuildSqlWithWhere = (newWhere: string): string => {
   const sql = localSqlQuery.value?.trim() || "";
   if (!sql) return newWhere ? `SELECT * FROM "${props.streamName}" WHERE ${newWhere}` : "";
+  const span = outerWhereSpan(sql);
+  if (!span) return newWhere ? appendSqlFilter(sql, newWhere, "WHERE") : sql;
+  if (!newWhere) return `${sql.slice(0, span.keyword).trimEnd()}${sql.slice(span.end)}`;
+  return `${sql.slice(0, span.start)} ${newWhere}${sql.slice(span.end)}`;
+};
 
-  // Split off any trailing GROUP BY / HAVING / ORDER BY / LIMIT
-  const trailingMatch = sql.match(/(\s+(?:GROUP\s+BY|HAVING|ORDER\s+BY|LIMIT)\b[\s\S]*)$/i);
-  const trailing = trailingMatch ? trailingMatch[1] : "";
-  const sqlBeforeTrailing = trailing ? sql.slice(0, sql.length - trailing.length) : sql;
-
-  // Now strip any existing WHERE clause from sqlBeforeTrailing
-  const whereIdx = sqlBeforeTrailing.search(/\bWHERE\b/i);
-  const beforeWhere =
-    whereIdx >= 0 ? sqlBeforeTrailing.slice(0, whereIdx).trimEnd() : sqlBeforeTrailing;
-
-  return newWhere ? `${beforeWhere} WHERE ${newWhere}${trailing}` : `${beforeWhere}${trailing}`;
+// The + action drops the bare label at the caret; before Monaco is ready there is no caret, so it is appended.
+const insertPromqlLabel = (expression: string) => {
+  const label = expression.endsWith("=''") ? expression.slice(0, -3).trim() : expression;
+  const text = ` ${label} `;
+  const appended = (localPromqlQuery.value ?? "") + text;
+  if (queryEditorRef.value?.insertAtCursor?.(text)) {
+    updatePromqlQuery(queryEditorRef.value.getValue?.() ?? appended);
+    return;
+  }
+  queryEditorRef.value?.setValue?.(appended);
+  updatePromqlQuery(appended);
 };
 
 const handleFieldListEvent = (event: string, value: any) => {
+  if (localTab.value === "promql") {
+    if (event === "add-field") insertPromqlLabel(value);
+    return;
+  }
   let newSql: string | null = null;
   if (event === "add-field") {
     const newWhere = applyFilterTerm(value, fieldListWhereClause.value);
@@ -1212,6 +1245,75 @@ const availableLanguages = computed<("sql" | "promql")[]>(() => {
   // For other stream types, allow both SQL and PromQL
   return ["sql", "promql"];
 });
+
+const editorArea = ref<HTMLElement | null>(null);
+const alertName = inject(assistantObjectNameKey, ref(""));
+let openedWith = { sql: props.sqlQuery, promql: props.promqlQuery };
+const docked: DockedEditor = alertQueryHost();
+const panelWidth = useAssistantPanelWidth();
+const dockOpen = computed(() => !!docked?.dock.isOpen.value && panelWidth.panelWidthRem.value > 0);
+
+watch(
+  () => props.modelValue,
+  (open) => {
+    if (open) openedWith = { sql: localSqlQuery.value, promql: localPromqlQuery.value };
+    else docked?.proposal.clear();
+  },
+);
+
+const dialogAssistant: QueryEditorAssistant | null = docked
+  ? {
+      id: "alert_query",
+      proposal: docked.proposal,
+      get stream() {
+        return String(props.streamName ?? "");
+      },
+      get streamType() {
+        return props.streamType;
+      },
+      get timeRange() {
+        const minutes = Number(props.period);
+        if (!Number.isFinite(minutes) || minutes <= 0) return undefined;
+        const to = Date.now();
+        return { from: to - minutes * 60_000, to, period: `${minutes}m` };
+      },
+      run: () => handleRunQuery(localTab.value),
+    }
+  : null;
+
+function alertQueryHost(): DockedEditor {
+  const buffer = () => (localTab.value === "sql" ? localSqlQuery.value : localPromqlQuery.value);
+  return useDockedEditor(
+    {
+      id: "alert_query",
+      objectKind: "alert",
+      objectTitle: () =>
+        alertName.value
+          ? t("assistant.editor.title.alert", { name: raw(alertName.value) })
+          : t("assistant.editor.title.alertNew"),
+      language: () => (localTab.value === "promql" ? "promql" : "sql"),
+      getBuffer: buffer,
+      getContext: () => ({
+        selectedStreams: props.streamName ? [props.streamName] : [],
+        streamType: props.streamType,
+        ...(localTab.value === "sql"
+          ? { currentSQLQuery: localSqlQuery.value }
+          : { currentQuery: localPromqlQuery.value }),
+      }),
+      isDirty: () =>
+        localSqlQuery.value !== openedWith.sql || localPromqlQuery.value !== openedWith.promql,
+      run: () => handleRunQuery(localTab.value),
+      focusEditor: () => editorArea.value?.querySelector<HTMLElement>("textarea")?.focus(),
+      write(text) {
+        if (localTab.value === "sql") updateSqlQuery(text);
+        else updatePromqlQuery(text);
+        queryEditorRef.value?.replaceValue?.(text);
+      },
+      area: () => editorArea.value,
+    },
+    { active: () => props.modelValue },
+  );
+}
 
 // Unified Query Editor handlers
 const handleQueryUpdate = (newQuery: string) => {
@@ -1253,27 +1355,6 @@ const handleRunQuery = (language: "sql" | "promql") => {
     runPromqlQuery();
   }
 };
-
-const handleAskAI = async () => {
-  // The unified component handles AI generation internally
-  // This event is just for parent components that may need to react
-};
-
-// AI Chat
-const toggleAIChat = () => {
-  const isEnabled = !store.state.isAiChatEnabled;
-  store.dispatch("setIsAiChatEnabled", isEnabled);
-};
-
-const getBtnLogo = computed(() => {
-  if (isHovered.value || store.state.isAiChatEnabled) {
-    return getImageURL("images/common/ai_icon_dark.svg");
-  }
-
-  return isDark.value
-    ? getImageURL("images/common/ai_icon_dark.svg")
-    : getImageURL("images/common/ai_icon_gradient.svg");
-});
 </script>
 
 <style scoped>

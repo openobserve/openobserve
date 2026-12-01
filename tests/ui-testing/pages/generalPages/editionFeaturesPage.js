@@ -2,6 +2,7 @@
 // Covers the header edition button (data-test="upgrade-to-enterprise-btn") and the
 // EnterpriseUpgradeDialog feature list with o2.ws documentation short links.
 import { expect } from '@playwright/test';
+import { BRAND } from '../../utils/brand.js';
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
 
 // Enterprise features rendered in the dialog for OSS and ENT builds (non-cloud layout).
@@ -23,7 +24,7 @@ export const ENTERPRISE_FEATURES = [
   // but that page issues a client-side redirect to /docs/enterprise-setup/sre-agent/ — assert
   // the final user-visible URL.
   { name: 'SRE Agent', slug: 'sre_agent', beta: true, ha: true, expectedPath: '/docs/enterprise-setup/sre-agent/' },
-  { name: 'O2 Assistant', slug: 'ai_assistant', beta: true, ha: true, expectedPath: '/docs/' },
+  { name: BRAND.autobot, slug: 'ai_assistant', beta: true, ha: true, expectedPath: '/docs/' },
   { name: 'Anomaly Detection', slug: 'anomaly_detect', beta: true, ha: false, expectedPath: '/docs/user-guide/analytics/alerts/anomaly-detection/' },
   { name: 'Metrics Auto Downsampling', slug: 'metrics_downsample', beta: false, ha: false, expectedPath: '/docs/user-guide/data-exploration/metrics/downsampling-metrics/' },
   { name: 'Log Patterns', slug: 'log_patterns', beta: false, ha: false, expectedPath: '/blog/log-patterns-automatic-pattern-extraction-faster-analysis/' },
@@ -65,11 +66,11 @@ export class EditionFeaturesPage {
     this.tooltip = page.locator('[role="tooltip"]');
   }
 
-  /** The header AI button names its lock in both its accessible name and its hover tooltip. */
-  async expectAiButtonExplains(text) {
-    await expect(this.aiButton).toHaveAttribute('aria-label', text, { timeout: 15000 });
+  /** The header AI button names its lock in its accessible name and explains it in its hover tooltip. */
+  async expectAiButtonExplains(name, tooltip) {
+    await expect(this.aiButton).toHaveAttribute('aria-label', name, { timeout: 15000 });
     await this.aiButton.hover();
-    await expect(this.tooltip.filter({ hasText: text })).toBeVisible({ timeout: 10000 });
+    await expect(this.tooltip.filter({ hasText: tooltip })).toBeVisible({ timeout: 10000 });
   }
 
   /** An edition-locked left-nav row carries its lock reason for screen readers and on hover. */

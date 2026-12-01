@@ -71,8 +71,6 @@ const SEARCH_REMOVED_FIELD_PATHS: &[&str] = &[
     "/properties/request_body/properties/query/properties/streaming_output",
     "/properties/request_body/properties/query/properties/track_total_hits",
     "/properties/request_body/properties/query/properties/skip_wal",
-    "/properties/request_body/properties/query/properties/sampling_config",
-    "/properties/request_body/properties/query/properties/sampling_ratio",
 ];
 
 const TOOLS_WITH_REMOVED_FIELD_PATHS: &[(&str, &[&str])] = &[
@@ -571,9 +569,7 @@ mod tests {
                                 "skip_wal": {"type": "boolean"},
                                 "streaming_id": {"type": "string"},
                                 "streaming_output": {"type": "boolean"},
-                                "quick_mode": {"type": "boolean"},
-                                "sampling_config": {"type": "object"},
-                                "sampling_ratio": {"type": "number"}
+                                "quick_mode": {"type": "boolean"}
                             }
                         }
                     }
@@ -613,14 +609,7 @@ mod tests {
 
         // Query object fields must be gone
         let q = &simplified["properties"]["request_body"]["properties"]["query"]["properties"];
-        for field in &[
-            "skip_wal",
-            "streaming_id",
-            "streaming_output",
-            "quick_mode",
-            "sampling_config",
-            "sampling_ratio",
-        ] {
+        for field in &["skip_wal", "streaming_id", "streaming_output", "quick_mode"] {
             assert!(
                 q.get(field).is_none(),
                 "{field} should be removed from query"

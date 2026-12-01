@@ -585,6 +585,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               if (!open) showDownloadSubmenu = false;
             }
           "
+          @close-auto-focus="keepFocusInExplainDialog"
         >
           <template #trigger>
             <OButton
@@ -1361,6 +1362,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   data-test="logs-search-bar-filter-builder"
                   @update:query="onFilterBuilderQuery"
                   @submit="handleRunQueryFn()"
+                  @enter-commit="onFilterBuilderEnterCommit"
                   @exit="toggleFilterBuilder"
                   @focus="onFilterBuilderFocus"
                   @extra-select="pickRecentFilterRow"
@@ -1373,14 +1375,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 size="icon-toolbar"
                 :disabled="!searchObj.data.stream.selectedStream.length"
                 @click="openAiFromBuilder"
-                class="group text-text-inverse! rounded-default bg-gradient-ai-subtle! hover:bg-gradient-ai! absolute! top-1 z-51 h-7! min-h-7! w-7! min-w-7! hover:shadow-md"
+                :aria-label="t('search.aiModeIconAlt')"
+                class="rounded-default border-card-glass-border! absolute! top-0.75 z-51 h-7.5! min-h-7.5! w-7.5! min-w-7.5! border!"
                 :style="{ right: aiButtonRight }"
               >
-                <img
-                  :src="aiIcon"
-                  :alt="t('search.aiModeIconAlt')"
-                  class="h-4.5 w-4.5 group-hover:brightness-0 group-hover:invert"
-                />
+                <AssistantSpark :size="16" :muted="!searchObj.data.stream.selectedStream.length" />
                 <span
                   v-if="!aiAccess.allowed"
                   aria-hidden="true"
@@ -1843,6 +1842,7 @@ import { useTheme } from "@/composables/useTheme";
 import useBreakpoint from "@/composables/useBreakpoint";
 import DateTime from "@/components/DateTime.vue";
 import ShareButton from "@/components/common/ShareButton.vue";
+import AssistantSpark from "@/components/ai-assistant/common/AssistantSpark.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OPageHeaderStatus from "@/lib/core/PageHeader/OPageHeaderStatus.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
@@ -1923,7 +1923,12 @@ import histogram_svg from "../../assets/images/common/histogram_image.svg";
 import { allSelectionFieldsHaveAlias } from "@/utils/query/visualizationUtils";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { isExplainQuery, isSqlQuery } from "@/utils/query/sqlUtils";
-import { applyDownloadRange, downloadRangeWindow, sqlLimitOf } from "@/utils/logs/downloadRange";
+import {
+  applyDownloadRange,
+  downloadRangeWindow,
+  partialDownloadReason,
+  sqlLimitOf,
+} from "@/utils/logs/downloadRange";
 import { isSchemaBackedField } from "@/utils/logs/interestingFields";
 import { appendConjunct, looksLikeSqlStatement } from "@/utils/query/freeTextFilter";
 import { buildFilterContext, isFilterHeld } from "@/composables/useLogs/freeTextSearch";
@@ -1957,7 +1962,8 @@ import {
   type PersistSurface,
   type PersistReasonCode,
 } from "@/composables/useLogs/useAutoRun";
-import { applySearchSnapshot, prepareSearchForSave } from "@/utils/logs/transientSearchKeys";
+import { applySearchSnapshot } from "@/utils/logs/transientSearchKeys";
+import { buildSavedViewPayload } from "@/utils/logs/savedViewPayload";
 import { useSearchStream } from "@/composables/useLogs/useSearchStream";
 import useStreamFields from "@/composables/useLogs/useStreamFields";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -1972,9 +1978,12 @@ import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
 import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
 import {
   appendSqlFilter,
+  splitUnion,
+  getFieldFromExpression,
   hasFieldCondition,
   qualifyFieldConditions,
   removeFieldCondition,
+  replaceExistingFieldCondition,
   replaceInOuterWhere,
 } from "@/plugins/logs/filterUtils";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -2009,54 +2018,10 @@ const defaultValue: any = () => {
   };
 };
 
-/**
- * Extracts the field name from a filter expression.
- * Handles single: `field = 'val'`, multi: `(field = 'x' OR field = 'y')`,
- * and SQL-prefixed: `"stream".field = 'val'`.
- */
-const getFieldFromExpression = (expression: string): string | null => {
-  const cleaned = expression.trim().replace(/^\(\s*/, "");
-  const match =
-    cleaned.match(/^"[^"]+"\."?(\w+)"?\s*(?:=|!=|is)/i) ||
-    cleaned.match(/^"?(\w+)"?\s*(?:=|!=|is)/i);
-  return match ? match[1] : null;
-};
-
-/**
- * Tries to replace an existing condition for `fieldName` in `queryStr` with
- * `newExpression`. Returns the modified string, or the original if not found.
- * Handles both parenthesized multi-value groups and single conditions.
- */
-const replaceExistingFieldCondition = (
-  queryStr: string,
-  fieldName: string,
-  newExpression: string,
-): string => {
-  const esc = fieldName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const valPat = `(?:'(?:[^']|'')*'|null|\\d+(?:\\.\\d+)?|true|false)`;
-  const opPat = `(?:=|!=|is(?:\\s+not)?)`;
-  const fieldPat = `(?:"${esc}"|${esc})`;
-  // The lookbehind stops `operation_name` from matching inside `db_operation_name`.
-  const condPat = `(?<!\\w)(?:"[^"]+"\\.)?${fieldPat}\\s*${opPat}\\s*${valPat}`;
-
-  // Try parenthesized multi-value group first: (field = 'x' OR/AND field = 'y')
-  const multiRegex = new RegExp(`\\(\\s*${condPat}(?:\\s+(?:OR|AND)\\s+${condPat})*\\s*\\)`, "gi");
-  if (multiRegex.test(queryStr)) {
-    return queryStr.replace(multiRegex, () => newExpression);
-  }
-
-  // Try single condition
-  const singleRegex = new RegExp(condPat, "gi");
-  if (singleRegex.test(queryStr)) {
-    return queryStr.replace(singleRegex, () => newExpression);
-  }
-
-  return queryStr;
-};
-
 export default defineComponent({
   name: "ComponentSearchSearchBar",
   components: {
+    AssistantSpark,
     OPageHeaderStatus,
     CreateAlertAction,
     SqlFilterBuilder,
@@ -2182,11 +2147,23 @@ export default defineComponent({
             this.downloadCustomRange,
             sqlLimit,
           );
-          if (hits.length > 0) {
-            this.downloadLogs(hits, this.downloadCustomFileType);
-          } else {
+          const partialReason = partialDownloadReason(res.data);
+          const partialMessage =
+            partialReason === null
+              ? null
+              : hits.length === 0
+                ? partialReason
+                  ? this.t("logs.searchBar.noDataToDownloadPartial", { reason: partialReason })
+                  : this.t("logs.searchBar.noDataToDownload")
+                : partialReason
+                  ? this.t("logs.searchBar.downloadMayBeIncompleteReason", {
+                      reason: partialReason,
+                    })
+                  : this.t("logs.searchBar.downloadMayBeIncomplete");
+          if (hits.length > 0) this.downloadLogs(hits, this.downloadCustomFileType);
+          if (partialMessage !== null || hits.length === 0) {
             toast({
-              message: this.t("logs.searchBar.noDataToDownload"),
+              message: partialMessage ?? this.t("logs.searchBar.noDataToDownload"),
               variant: "warning",
             });
           }
@@ -2347,11 +2324,15 @@ export default defineComponent({
         searchObj.meta.logsVisualizeToggle !== "patterns" &&
         (searchObj.loading === true || searchObj.loadingHistogram === true),
     );
+    // Drill down is fed by the logs search, so its charts go stale the same way the grid does.
+    const isLogsRunToggle = computed(() =>
+      ["logs", "drilldown"].includes(searchObj.meta.logsVisualizeToggle),
+    );
     const showRunQueryPending = computed(
       () =>
         !!searchObj.meta.runPending ||
         !!searchObj.meta.editorDirty ||
-        (searchObj.meta.logsVisualizeToggle === "logs" && autoRun.engine.isRunDirty()),
+        (isLogsRunToggle.value && autoRun.engine.isRunDirty()),
     );
     // Logs-mode pending flags (a guard block, a dirty-time run) say nothing about a freshly loaded chart.
     const panelRunPending = computed(
@@ -2421,13 +2402,13 @@ export default defineComponent({
       const corner = searchObj.meta.showTransformEditor ? 0.25 : 2.375;
       return `${aiButtonShown.value ? corner + 2.125 : corner}rem`;
     });
-    const aiIcon = computed(() =>
-      getImageURL(
-        isDark.value ? "images/common/ai_icon_dark.svg" : "images/common/ai_icon_gradient.svg",
-      ),
-    );
-    const openAiFromBuilder = () =>
-      (queryEditorRef.value as { openAiMode?: () => void } | null)?.openAiMode?.();
+    // The query editor loads async, so a click that beats it opens AI mode through the flag the editor reads.
+    const openAiFromBuilder = () => {
+      const editor = queryEditorRef.value as { openAiMode?: () => void } | null;
+      if (editor?.openAiMode) editor.openAiMode();
+      else if (!aiAccess.value.allowed) openUpgradeDialog();
+      else searchObj.meta.nlpMode = true;
+    };
     const filterBuilderFields = computed(() =>
       toFilterFields(
         searchObj.data.stream.selectedStreamFields ?? [],
@@ -2453,6 +2434,10 @@ export default defineComponent({
       searchObj.data.editorValue = sql;
       (queryEditorRef.value as { setValue?: (v: string) => void } | null)?.setValue?.(sql);
       autoRun.request("filter");
+    };
+    // With auto-run off nothing else follows the new chip, so the Enter that made it also runs.
+    const onFilterBuilderEnterCommit = () => {
+      if (!isAutoRunActive(store.state.zoConfig ?? {}, searchObj.meta)) handleRunQueryFn();
     };
     const syntaxGuideRef = ref(null);
 
@@ -3476,7 +3461,7 @@ export default defineComponent({
 
         if (format === "csv") {
           filename += ".csv";
-          dataobj = await json2csv(data, options);
+          dataobj = "\uFEFF" + (await json2csv(data, options));
         } else {
           filename += ".json";
           dataobj = JSON.stringify(data, null, 2);
@@ -4110,6 +4095,31 @@ export default defineComponent({
               if (leftViewOrg()) return;
             } else {
               // ----- Here we are explicitly handling stream change -----
+              let selectedStreams = [];
+              if (typeof extractedObj.data.stream.selectedStream == "object") {
+                if (
+                  Object.prototype.hasOwnProperty.call(
+                    extractedObj.data.stream.selectedStream,
+                    "value",
+                  )
+                ) {
+                  selectedStreams.push(extractedObj.data.stream.selectedStream.value);
+                } else {
+                  selectedStreams.push(...extractedObj.data.stream.selectedStream);
+                }
+              } else {
+                selectedStreams.push(extractedObj.data.stream.selectedStream);
+              }
+              // Validate against the target type's streams before any state is touched.
+              const targetType = extractedObj.data.stream.streamType;
+              const targetStreamData = await getStreams(targetType, true);
+              if (leftViewOrg()) return;
+              const targetStreams = new Set((targetStreamData?.list ?? []).map((s) => s.name));
+              const streamNotExist = selectedStreams.filter((n) => !targetStreams.has(n));
+              if (streamNotExist.length > 0) {
+                let errMsg = t("search.streamNotExist").replace("[STREAM_NAME]", streamNotExist);
+                throw Object.assign(new Error(errMsg), { userFacing: true });
+              }
               searchObj.meta.sqlMode = false;
               await nextTick();
               if (leftViewOrg()) return;
@@ -4127,22 +4137,6 @@ export default defineComponent({
               // const selectedStream = cloneDeep(
               //   extractedObj.data.stream.selectedStream
               // );
-              let selectedStreams = [];
-              if (typeof extractedObj.data.stream.selectedStream == "object") {
-                if (
-                  Object.prototype.hasOwnProperty.call(
-                    extractedObj.data.stream.selectedStream,
-                    "value",
-                  )
-                ) {
-                  selectedStreams.push(extractedObj.data.stream.selectedStream.value);
-                } else {
-                  selectedStreams.push(...extractedObj.data.stream.selectedStream);
-                }
-              } else {
-                selectedStreams.push(extractedObj.data.stream.selectedStream);
-              }
-
               extractedObj.data.transforms = searchObj.data.transforms;
               extractedObj.data.histogram = {
                 xData: [],
@@ -4169,20 +4163,12 @@ export default defineComponent({
               }
               await restoreBuildData(extractedObj.data.buildData ?? null);
 
+              // resetStreamData() cleared the store, so reload the list into it.
               const streamData = await getStreams(searchObj.data.stream.streamType, true);
               if (leftViewOrg()) return;
               searchObj.data.streamResults = streamData;
               await loadStreamLists();
-              searchObj.data.stream.selectedStream = [selectedStreams];
-
-              const streamValues = searchObj.data.stream.streamLists.map((item) => item.value);
-              const streamNotExist = selectedStreams.filter(
-                (stream_str) => !streamValues.includes(stream_str),
-              );
-              if (streamNotExist.length > 0) {
-                let errMsg = t("search.streamNotExist").replace("[STREAM_NAME]", streamNotExist);
-                throw Object.assign(new Error(errMsg), { userFacing: true });
-              }
+              searchObj.data.stream.selectedStream = selectedStreams;
               // await nextTick();
               if (extractedObj.data.tempFunctionContent != "") {
                 populateFunctionImplementation(
@@ -4366,56 +4352,16 @@ export default defineComponent({
       try {
         delete searchObj.meta.scrollInfo;
         delete searchObj?.value;
-        let savedSearchObj = toRaw(searchObj);
-        savedSearchObj = JSON.parse(JSON.stringify(savedSearchObj));
-
-        delete savedSearchObj.data.queryResults;
-        delete savedSearchObj.data.histogram;
-        delete savedSearchObj.data.sortedQueryResults;
-        delete savedSearchObj.data.stream.streamLists;
-        delete savedSearchObj.data.stream.functions;
-        delete savedSearchObj.data.streamResults;
-        delete savedSearchObj.data.savedViews;
-        delete savedSearchObj.data.transforms;
-
-        // Turn off all loaders before saving view
-        savedSearchObj.loading = false;
-        savedSearchObj.loadingHistogram = false;
-        savedSearchObj.loadingCounter = false;
-        savedSearchObj.loadingStream = false;
-        savedSearchObj.loadingSavedView = false;
-
-        savedSearchObj.data.timezone = store.state.timezone;
-
-        if (savedSearchObj.data.parsedQuery) {
-          delete savedSearchObj.data.parsedQuery;
-        }
-
-        // Include visualization data if in visualization mode
-        if (searchObj.meta.logsVisualizeToggle === "visualize" && dashboardPanelData) {
-          const visualizationData = getVisualizationConfig(dashboardPanelData);
-          if (visualizationData) {
-            savedSearchObj.data.visualizationData = visualizationData;
-          }
-        }
-
-        // Include the builder chart (stream, fields, joins, chart type, config) when
-        // in build mode — without it the builder is re-derived from the logs query on
-        // restore and loses everything the user configured.
-        if (searchObj.meta.logsVisualizeToggle === "build") {
-          const buildData = getBuildConfig(getPanelDataForPageKey("build"));
-          if (buildData) {
-            savedSearchObj.data.buildData = buildData;
-          }
-        }
-
-        // Transient hand-off to BuildQueryPage, never part of a saved view.
-        delete savedSearchObj.meta.savedBuildConfig;
-
-        return prepareSearchForSave(
-          savedSearchObj,
-          searchObj as unknown as Record<string, unknown>,
-        );
+        const toggle = searchObj.meta.logsVisualizeToggle;
+        return buildSavedViewPayload(toRaw(searchObj), {
+          timezone: store.state.timezone,
+          visualizationData:
+            toggle === "visualize" && dashboardPanelData
+              ? getVisualizationConfig(dashboardPanelData)
+              : undefined,
+          buildData:
+            toggle === "build" ? getBuildConfig(getPanelDataForPageKey("build")) : undefined,
+        });
         // return b64EncodeUnicode(JSON.stringify(savedSearchObj));
       } catch (e) {
         console.log("Error while encoding search obj", e);
@@ -4472,8 +4418,11 @@ export default defineComponent({
             }
           })
           .catch((err) => {
+            const detail = err?.response?.data?.message;
             toast({
-              message: t("search.errorCreatingSavedView"),
+              message: detail
+                ? t("search.errorCreatingSavedViewDetail", { detail })
+                : t("search.errorCreatingSavedView"),
               variant: "error",
             });
             console.log("Error while creating saved view", err);
@@ -4536,8 +4485,11 @@ export default defineComponent({
           })
           .catch((err) => {
             dismiss();
+            const detail = err?.response?.data?.message;
             toast({
-              message: t("search.errorUpdatingSavedView"),
+              message: detail
+                ? t("search.errorUpdatingSavedViewDetail", { detail })
+                : t("search.errorUpdatingSavedView"),
               variant: "error",
             });
             console.log("Error while updating saved view", err);
@@ -4605,22 +4557,29 @@ export default defineComponent({
       if (searchObj.meta.sqlMode == true) {
         const parsedSQL = fnParsedSQL();
         if (Object.hasOwn(parsedSQL, "from") && parsedSQL.from.length > 0) {
-          if (Object.hasOwn(parsedSQL, "where") && parsedSQL.where != "") {
-            parsedSQL.where = null;
-          }
+          // Re-printing the parsed SQL rewrites it, so a query with nothing to clear is left as typed.
+          const hasLimit = (limit: any): boolean =>
+            Array.isArray(limit?.value) ? limit.value.length > 0 : !!limit;
+          const hasClearable = (node: any): boolean =>
+            !!node?.where || hasLimit(node?.limit) || (!!node?._next && hasClearable(node._next));
+          if (hasClearable(parsedSQL)) {
+            if (Object.hasOwn(parsedSQL, "where") && parsedSQL.where != "") {
+              parsedSQL.where = null;
+            }
 
-          if (Object.hasOwn(parsedSQL, "limit") && parsedSQL.limit != "") {
-            parsedSQL.limit = null;
-          }
+            if (Object.hasOwn(parsedSQL, "limit") && parsedSQL.limit != "") {
+              parsedSQL.limit = null;
+            }
 
-          if (Object.hasOwn(parsedSQL, "_next") && parsedSQL._next != "") {
-            parsedSQL._next.where = null;
-            parsedSQL._next.limit = null;
-          }
+            if (Object.hasOwn(parsedSQL, "_next") && parsedSQL._next != "") {
+              parsedSQL._next.where = null;
+              parsedSQL._next.limit = null;
+            }
 
-          searchObj.data.query = fnUnparsedSQL(parsedSQL);
-          searchObj.data.query = searchObj.data.query.replaceAll("`", '"');
-          searchObj.data.editorValue = searchObj.data.query;
+            searchObj.data.query = fnUnparsedSQL(parsedSQL);
+            searchObj.data.query = searchObj.data.query.replaceAll("`", '"');
+            searchObj.data.editorValue = searchObj.data.query;
+          }
         } else {
           // Handle both single and multiple stream scenarios
           const queries = searchObj.data.stream.selectedStream
@@ -4767,13 +4726,12 @@ export default defineComponent({
       t,
     );
 
-    const onEditorUserEdit = (isBlank = false, wasBlank = false) => {
+    const onEditorUserEdit = (isBlank = false, _wasBlank = false) => {
       recentFocusDismissed = false;
       autoRun.engine.markEditorDirty();
       updateFreeTextPreview();
       recentFocusOpen.value = recentsOpenAfterEdit(
         recentFocusOpen.value,
-        wasBlank,
         recentSearchesEnabled.value && isBlank,
       );
     };
@@ -5395,6 +5353,10 @@ export default defineComponent({
         showExplainDialog.value = true;
       }
     };
+    // Refocusing the menu trigger opens its tooltip over the dialog, eating the first click.
+    const keepFocusInExplainDialog = (event: Event) => {
+      if (showExplainDialog.value) event.preventDefault();
+    };
     // [END] explain query functionality
 
     // [START] query editor placeholder overlay
@@ -5511,7 +5473,6 @@ export default defineComponent({
       aiAccess,
       aiButtonShown,
       aiButtonRight,
-      aiIcon,
       openAiFromBuilder,
       filterBuilderToggleRight,
       filterBuilderFields,
@@ -5519,6 +5480,7 @@ export default defineComponent({
       activateFilterBuilder,
       loadFilterBuilderValues,
       onFilterBuilderQuery,
+      onFilterBuilderEnterCommit,
       onRefreshIntervalUpdate,
       updateTimezone,
       dateTimeRef,
@@ -5659,6 +5621,7 @@ export default defineComponent({
       showExplainDialog,
       isExplainQuery,
       openExplainDialog,
+      keepFocusInExplainDialog,
       vrlEditorNlpMode,
       shouldMoveShareToMenu,
       toolbarLeftRef,
@@ -5726,35 +5689,14 @@ export default defineComponent({
         // and the split is quote-unaware, so a pipe inside a term such as
         // match_all('text | error') would corrupt the query when a filter is added.
         const currentQuery = [this.searchObj.data.query];
-        let unionType: string = "";
-        if (currentQuery[0].replace("union all", "UNION ALL").includes("UNION ALL")) {
-          unionType = "UNION ALL";
-        } else if (currentQuery[0].replace("union", "UNION").includes("UNION")) {
-          unionType = "UNION";
-        }
-
-        // Use regular expression to match "UNION" or "UNION ALL" (case insensitive)
-        const unionRegex = /\bUNION ALL\b|\bUNION\b/i;
-
-        // Split the string by "UNION" or "UNION ALL" if they are present
-        const queries = currentQuery[0].split(unionRegex);
+        const { parts: queries, ops: unionOps } = splitUnion(currentQuery[0]);
 
         // Iterate over each part
         queries.forEach((query, index) => {
           let filter = this.searchObj.data.stream.addToFilter;
 
-          const isFilterValueNull = filter.split(/=|!=/)[1] === "'null'";
-
-          if (isFilterValueNull) {
-            filter = filter
-              .replace(/=|!=/, (match) => {
-                return match === "=" ? " is " : " is not ";
-              })
-              .replace(/'null'/, "null");
-          }
-
           if (this.searchObj.meta.sqlMode == true) {
-            if (unionType == "" && this.searchObj.data.stream.selectedStream.length > 1) {
+            if (unionOps.length === 0 && this.searchObj.data.stream.selectedStream.length > 1) {
               const parsedSQL = this.fnParsedSQL();
               const streamPrefix: string =
                 parsedSQL.from[0].as != null ? parsedSQL.from[0].as : parsedSQL.from[0].table;
@@ -5794,11 +5736,11 @@ export default defineComponent({
           queries[index] = currentQuery[0];
         });
 
-        if (unionType == "") {
-          this.searchObj.data.query = queries.join("");
-        } else {
-          this.searchObj.data.query = queries.join(` ${unionType} `);
-        }
+        this.searchObj.data.query = queries.reduce(
+          (sql, branch, index) =>
+            index === 0 ? branch : `${sql} ${unionOps[index - 1]} ${branch}`,
+          "",
+        );
         this.searchObj.data.editorValue = this.searchObj.data.query;
         this.searchObj.data.stream.addToFilter = "";
         this.searchObj.data.stream.addToFilterMode = "replace";

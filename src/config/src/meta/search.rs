@@ -251,13 +251,6 @@ pub struct Query {
     /// Not read by the search path; skipping the WAL is controlled by `feature_query_skip_wal`.
     #[serde(default)]
     pub skip_wal: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = Option<Object>)]
-    pub sampling_config: Option<proto::cluster_rpc::SamplingConfig>,
-    /// Simplified sampling API: just specify ratio (0.0-1.0), backend uses optimal defaults
-    /// Takes precedence over sampling_config if both are provided
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub sampling_ratio: Option<f64>,
     /// Set with `streaming_id` by the streaming search endpoints; other callers leave both unset.
     #[serde(default)]
     pub streaming_output: bool,
@@ -292,8 +285,6 @@ impl Default for Query {
             uses_zo_fn: false,
             query_fn: None,
             skip_wal: false,
-            sampling_config: None,
-            sampling_ratio: None,
             streaming_output: false,
             streaming_id: None,
             histogram_interval: 0,
@@ -541,6 +532,7 @@ pub struct ResponseTook {
 
 impl ResponseTook {
     pub fn add(&mut self, other: &ResponseTook) {
+        self.total += other.total;
         self.cache_took += other.cache_took;
         self.file_list_took += other.file_list_took;
         self.wait_in_queue += other.wait_in_queue;
@@ -710,8 +702,6 @@ pub struct SearchPartitionRequest {
     #[serde(default)]
     pub histogram_interval: i64,
     #[serde(default)]
-    pub sampling_ratio: Option<f64>,
-    #[serde(default)]
     pub search_type: Option<SearchEventType>,
     #[serde(default)]
     pub timezone: Option<String>,
@@ -751,7 +741,6 @@ impl From<&Request> for SearchPartitionRequest {
             query_fn: req.query.query_fn.clone(),
             streaming_output: req.query.streaming_output,
             histogram_interval: req.query.histogram_interval,
-            sampling_ratio: req.query.sampling_ratio,
             search_type: req.search_type,
             timezone: req.query.timezone.clone(),
             raw_streams: req.raw_streams.clone(),
@@ -1060,7 +1049,6 @@ impl TryFrom<Query> for cluster_rpc::SearchQuery {
             skip_wal: query.skip_wal,
             histogram_interval: query.histogram_interval,
             timezone: query.timezone,
-            sampling_ratio: query.sampling_ratio,
         })
     }
 }
@@ -2185,6 +2173,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_response_took_add_sums_total_like_took() {
+        let mut a = Response::default();
+        a.set_took(1000);
+        a.set_wait_in_queue(10);
+        let mut b = Response::default();
+        b.set_took(1000);
+        b.set_wait_in_queue(20);
+        a.took += b.took;
+        a.took_detail.add(&b.took_detail);
+        assert_eq!(a.took, 2000);
+        assert_eq!(a.took_detail.total, 2000);
+        assert_eq!(a.took_detail.wait_in_queue, 30);
+    }
+
+    #[test]
     fn a_request_body_cannot_ask_for_raw_values() {
         let body = r#"{"query":{"sql":"SELECT * FROM t","start_time":0,"end_time":1},"raw_streams":["logs/t"]}"#;
         let req: Request = json::from_str(body).unwrap();
@@ -2426,7 +2429,6 @@ mod tests {
             query_fn: Some("fn1".to_string()),
             streaming_output: false,
             histogram_interval: 0,
-            sampling_ratio: None,
             search_type: None,
             timezone: None,
             raw_streams: None,
@@ -3918,24 +3920,11 @@ mod tests {
     }
 
     #[test]
-    fn test_query_sampling_fields_none_absent() {
-        let q = Query::default();
-        let json = serde_json::to_value(&q).unwrap();
-        let obj = json.as_object().unwrap();
-        assert!(!obj.contains_key("sampling_config"));
-        assert!(!obj.contains_key("sampling_ratio"));
-    }
-
-    #[test]
-    fn test_query_sampling_ratio_some_present() {
-        let q = Query {
-            sampling_ratio: Some(0.5),
-            ..Query::default()
-        };
-        let json = serde_json::to_value(&q).unwrap();
-        let obj = json.as_object().unwrap();
-        assert!(obj.contains_key("sampling_ratio"));
-        assert_eq!(obj["sampling_ratio"], serde_json::json!(0.5_f64));
+    fn test_request_ignores_removed_sampling_fields() {
+        // Old clients and queued search-job payloads may still carry these.
+        let body = r#"{"query":{"sql":"SELECT * FROM t","start_time":0,"end_time":1,"sampling_ratio":0.5,"sampling_config":{"sampling_ratio":0.5}}}"#;
+        let req: Request = serde_json::from_str(body).unwrap();
+        assert_eq!(req.query.sql, "SELECT * FROM t");
     }
 
     #[test]

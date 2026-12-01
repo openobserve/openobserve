@@ -294,3 +294,30 @@ export function drillDownLogRows(count) {
     code: 200 + (i % 5),
   }));
 }
+
+// Baseline is scaled to the brushed window, so a dense burst outside the brush puts every Baseline row above its Selected row.
+export function brushComparisonRows(services) {
+  const nowMs = Date.now();
+  const rows = [];
+  services.forEach((service, rank) => {
+    for (let minute = 40; minute < 270; minute += 10 - rank)
+      rows.push({
+        _timestamp: (nowMs - minute * 60000) * 1000,
+        service,
+        status: 500,
+      });
+    for (let i = 0; i < 60 - rank * 10; i++)
+      rows.push({
+        _timestamp: (nowMs - (5 + (i % 20)) * 60000) * 1000,
+        service,
+        status: 500,
+      });
+  });
+  for (let minute = 40; minute < 270; minute += 5)
+    rows.push({
+      _timestamp: (nowMs - minute * 60000) * 1000,
+      service: "cache",
+      status: 200,
+    });
+  return rows;
+}
