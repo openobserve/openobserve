@@ -71,6 +71,7 @@ pub mod incident_integrations;
 pub mod incident_links;
 pub mod incident_recovery_checks;
 pub mod incident_reviews;
+pub mod incident_status_posts;
 pub mod kv_store;
 pub mod llm_annotation_queue_bindings;
 pub mod llm_annotation_queue_items;

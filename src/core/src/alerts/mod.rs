@@ -66,6 +66,10 @@ pub mod external_alerts;
 pub mod incident_title;
 #[cfg(feature = "enterprise")]
 pub mod incidents;
+#[cfg(not(feature = "enterprise"))]
+pub mod incidents {
+    pub mod status_page;
+}
 pub mod leases;
 pub mod lifecycle;
 #[cfg(feature = "enterprise")]

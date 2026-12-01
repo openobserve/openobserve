@@ -32,6 +32,8 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 /// Consecutive failed runs before an auto-incident opens.
+pub const INCIDENT_NOTICE_SOURCE: i32 = 2;
+
 pub const DEFAULT_CONFIRM_FAILURES: i32 = 2;
 /// Consecutive passing observations before an auto-incident resolves.
 pub const DEFAULT_CONFIRM_RECOVERY: i32 = 2;
@@ -332,7 +334,7 @@ pub struct NoticeAdminView {
     pub id: String,
     pub kind: i32,
     pub impact: i32,
-    /// 0 auto, 1 manual.
+    /// 0 auto, 1 manual, 2 incident.
     pub source: i32,
     pub title: String,
     pub body: String,

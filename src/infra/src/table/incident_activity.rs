@@ -21,6 +21,7 @@ use config::{
         alerts::{
             housekeeping::HousekeepingKind,
             incidents::{ActivityKind, ActivitySnapshot, ActorKind, Consumer, affected_services},
+            recovery::transitions::CheckState,
         },
         triggers::{Trigger, TriggerModule},
     },
@@ -31,7 +32,7 @@ use sea_orm::{
     TransactionTrait, Value,
 };
 
-use super::{alert_incidents, entity, users};
+use super::{alert_incidents, entity, incident_recovery_checks, users};
 use crate::{db::clock_micros, scheduler};
 
 #[cfg(test)]
@@ -145,7 +146,14 @@ pub(super) async fn record_locked_in(
             .map_err(|error| DbErr::Custom(error.to_string()))?,
         id => id,
     };
-    let snapshot = serde_json::to_string(&snapshot(&incident))
+    // Recovery may change again before fanout consumes the activity.
+    let measured_end = match kind {
+        ActivityKind::Resolved | ActivityKind::RecoveryHeld if !incident.security_case => {
+            measured_recovery_end(txn, &incident).await?
+        }
+        _ => None,
+    };
+    let snapshot = serde_json::to_string(&snapshot(&incident, measured_end))
         .map_err(|error| DbErr::Custom(error.to_string()))?;
     let now = clock_micros(txn).await?;
     let n = incident.activity_n + 1;
@@ -327,7 +335,39 @@ fn enabled() -> bool {
     GATE.get().is_some_and(|gate| gate())
 }
 
-fn snapshot(incident: &entity::alert_incidents::Model) -> ActivitySnapshot {
+async fn measured_recovery_end(
+    conn: &impl ConnectionTrait,
+    incident: &entity::alert_incidents::Model,
+) -> Result<Option<i64>, DbErr> {
+    let Some(attempt) = &incident.fix_attempt_id else {
+        return Ok(None);
+    };
+    let checks = incident_recovery_checks::list(conn, &incident.org_id, &incident.id).await?;
+    Ok(verified_impact_end(
+        checks
+            .iter()
+            .filter(|check| &check.attempt_id == attempt)
+            .map(|check| (CheckState::parse(&check.state), check.pass_started_at)),
+    ))
+}
+
+fn verified_impact_end(
+    checks: impl IntoIterator<Item = (Option<CheckState>, Option<i64>)>,
+) -> Option<i64> {
+    let mut end = None;
+    for (state, pass_started_at) in checks {
+        if !matches!(state, Some(CheckState::Soaking | CheckState::Held)) {
+            return None;
+        }
+        end = end.max(Some(pass_started_at?));
+    }
+    end
+}
+
+fn snapshot(
+    incident: &entity::alert_incidents::Model,
+    measured_end: Option<i64>,
+) -> ActivitySnapshot {
     let topology = incident
         .topology_context
         .clone()
@@ -342,6 +382,7 @@ fn snapshot(incident: &entity::alert_incidents::Model) -> ActivitySnapshot {
         security_case: incident.security_case,
         impact_start_us: incident.impact_start_at,
         impact_end_us: incident.impact_end_at,
+        measured_recovery_end_us: measured_end,
         customer_impact: incident.customer_impact.clone(),
         cause_class: incident.resolution_cause.clone(),
     }
@@ -377,4 +418,26 @@ async fn insert_cursors(
 
 async fn update_lease(conn: &impl ConnectionTrait, statement: Statement) -> Result<bool, DbErr> {
     Ok(conn.execute(statement).await?.rows_affected() == 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_current_check_must_have_measured_recovery() {
+        use CheckState::{Checking, Held, Soaking};
+
+        assert_eq!(verified_impact_end([]), None);
+        assert_eq!(verified_impact_end([(Some(Checking), Some(3))]), None);
+        assert_eq!(verified_impact_end([(Some(Soaking), None)]), None);
+        assert_eq!(
+            verified_impact_end([(Some(Soaking), Some(3)), (Some(Held), Some(5))]),
+            Some(5)
+        );
+        assert_eq!(
+            verified_impact_end([(Some(Soaking), Some(3)), (Some(Checking), Some(5))]),
+            None
+        );
+    }
 }
