@@ -648,7 +648,7 @@ pub async fn write_file(
     fsync: bool,
 ) -> Result<RequestStats> {
     let entries = schema_records_to_entries(org_id, stream_name, buf);
-    write_entries(writer, stream_name, entries, fsync).await
+    write_entries(writer, &[stream_name], entries, fsync).await
 }
 
 /// One WAL entry per non-empty partition of `buf`.
@@ -782,34 +782,29 @@ pub fn write_error_status(e: &Error) -> http::StatusCode {
 }
 
 /// An entry carrying a `batch` counts its rows from the batch, not from `data`.
+/// `stream_names` only labels the error log.
 pub async fn write_entries(
     writer: &Arc<ingester::Writer>,
-    stream_name: &str,
+    stream_names: &[&str],
     entries: Vec<ingester::Entry>,
     fsync: bool,
 ) -> Result<RequestStats> {
-    write_entries_inner(writer, stream_name, entries, fsync, false).await
+    write_entries_inner(writer, stream_names, entries, fsync, false).await
 }
 
 /// [write_entries] that returns only once the WAL bytes reached the OS, so a process kill
 /// after it cannot lose them; it never waits in the write queue.
 pub async fn write_entries_synced(
     writer: &Arc<ingester::Writer>,
-    stream_name: &str,
+    stream_names: &[&str],
     entries: Vec<ingester::Entry>,
 ) -> Result<RequestStats> {
-    write_entries_inner(writer, stream_name, entries, true, true).await
+    write_entries_inner(writer, stream_names, entries, true, true).await
 }
 
-async fn write_entries_inner(
-    writer: &Arc<ingester::Writer>,
-    stream_name: &str,
-    entries: Vec<ingester::Entry>,
-    fsync: bool,
-    synced: bool,
-) -> Result<RequestStats> {
-    let mut req_stats = RequestStats::default();
-    let (entries_records, entries_size) = entries
+/// The records and size, in MB, that `entries` bill as usage.
+pub fn entries_request_stats(entries: &[ingester::Entry]) -> RequestStats {
+    let (records, size) = entries
         .iter()
         .map(|entry| {
             let rows = entry
@@ -821,6 +816,21 @@ async fn write_entries_inner(
         .fold((0, 0), |(acc_records, acc_size), (records, size)| {
             (acc_records + records, acc_size + size)
         });
+    RequestStats {
+        size: size as f64 / SIZE_IN_MB,
+        records: records as i64,
+        ..Default::default()
+    }
+}
+
+async fn write_entries_inner(
+    writer: &Arc<ingester::Writer>,
+    stream_names: &[&str],
+    entries: Vec<ingester::Entry>,
+    fsync: bool,
+    synced: bool,
+) -> Result<RequestStats> {
+    let req_stats = entries_request_stats(&entries);
     let written = if synced {
         writer.write_batch_synced(entries).await
     } else {
@@ -828,9 +838,9 @@ async fn write_entries_inner(
     };
     if let Err(e) = written {
         log::error!(
-            "ingestion write file for stream {}/{} error: {}",
+            "ingestion write file for streams {}/{} error: {}",
             writer.get_key_str(),
-            stream_name,
+            stream_names.join(","),
             e
         );
         return Err(if e.is_overload() {
@@ -840,8 +850,6 @@ async fn write_entries_inner(
         });
     }
 
-    req_stats.size += entries_size as f64 / SIZE_IN_MB;
-    req_stats.records += entries_records as i64;
     Ok(req_stats)
 }
 
@@ -1246,12 +1254,42 @@ fn record_realtime_delivery(
 
 #[cfg(test)]
 mod tests {
+    use arrow::{array::Int64Array, record_batch::RecordBatch};
     use arrow_schema::Field;
     use config::get_config;
     use infra::schema::unwrap_stream_settings;
     use transform::compile_vrl_function;
 
     use super::*;
+
+    #[test]
+    fn test_entries_request_stats_counts_json_and_arrow_rows() {
+        let json_entry = ingester::Entry {
+            data: vec![Arc::new(json::json!({})), Arc::new(json::json!({}))],
+            data_size: 10,
+            ..ingester::Entry::new()
+        };
+        let batch = RecordBatch::try_new(
+            Arc::new(arrow_schema::Schema::new(vec![Field::new(
+                "value",
+                arrow_schema::DataType::Int64,
+                true,
+            )])),
+            vec![Arc::new(Int64Array::from(vec![1, 2, 3]))],
+        )
+        .unwrap();
+        let arrow_entry = ingester::Entry {
+            data: vec![Arc::new(json::json!({}))],
+            data_size: 20,
+            batch: Some(batch),
+            ..ingester::Entry::new()
+        };
+
+        let stats = entries_request_stats(&[json_entry, arrow_entry]);
+
+        assert_eq!(stats.records, 5);
+        assert_eq!(stats.size, 30.0 / SIZE_IN_MB);
+    }
 
     #[test]
     fn test_newly_enabled_uds_fields_only_when_the_check_turned_the_uds_on() {
