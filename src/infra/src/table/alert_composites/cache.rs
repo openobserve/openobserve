@@ -36,7 +36,9 @@ struct CompositeCache {
 }
 
 impl CompositeCache {
+    /// Replaces, not merges: an entry written before the subscription may never see its delete.
     fn load(&self, composites: Vec<CompositeSummary>) {
+        self.orgs.clear();
         for composite in composites {
             self.upsert(composite);
         }
@@ -89,7 +91,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
         .await?;
     let composites = super::list_summaries_primary().await?;
     log::info!("[COMPOSITE_ALERT] cached {} composites", composites.len());
-    // In place: a write after the subscription has its event in `events`, applied after this.
+    // A write racing the load is either what the select read or has its event queued in `events`.
     ALERT_COMPOSITES.load(composites);
     tokio::task::spawn(watch(events));
     Ok(())
@@ -178,6 +180,14 @@ mod tests {
         );
         assert_eq!(cache.list("b"), [composite("b", "c3")]);
         assert!(cache.list("missing").is_empty());
+    }
+
+    #[test]
+    fn a_load_drops_entries_its_rows_no_longer_hold() {
+        let cache = cache_of(vec![composite("a", "deleted"), composite("b", "deleted")]);
+        cache.load(vec![composite("a", "c1")]);
+        assert_eq!(cache.list("a"), [composite("a", "c1")]);
+        assert!(cache.list("b").is_empty());
     }
 
     #[test]
