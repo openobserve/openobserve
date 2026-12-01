@@ -988,7 +988,13 @@ pub fn build_basic_auth_header(email: &str, token: &str) -> String {
 fn incident_status_route_feature(method: &str, route: Option<&str>) -> Option<&'static [Feature]> {
     let (_, path) = route?.rsplit_once("/v2/")?;
     match (method, path) {
-        ("GET" | "PUT", "{org_id}/alerts/incidents/settings") => Some(&[Feature::Alerts]),
+        ("GET" | "PUT", "{org_id}/alerts/incidents/settings")
+        | ("GET", "{org_id}/alerts/incidents/teams")
+        | ("POST", "{org_id}/alerts/incidents/teams/consent/start")
+        | ("GET", "{org_id}/alerts/incidents/teams/consent/callback")
+        | ("POST", "{org_id}/alerts/incidents/teams/connect")
+        | ("DELETE", "{org_id}/alerts/incidents/teams/channels/{team_id}")
+        | ("GET", "{org_id}/alerts/incidents/teams/package") => Some(&[Feature::Alerts]),
         ("GET" | "POST", "{org_id}/alerts/incidents/{incident_id}/status_page")
         | ("GET", "{org_id}/alerts/incidents/{incident_id}/status_page/preview")
         | (

@@ -111,14 +111,14 @@ pub async fn page(
         if caller.ai {
             return MetaHttpResponse::forbidden("Only a person can page an incident team");
         }
-        let slack = delegated.is_some_and(DelegatedCaller::is_slack_action);
+        let chat_action = delegated.is_some_and(DelegatedCaller::is_chat_action);
         let ValidatedJson(body) =
             match ValidatedJson::<PageTeamRequest>::from_request(request, &()).await {
                 Ok(body) => body,
                 Err(error) => return error.into_response(),
             };
         let page = page_team::page(&org, &incident, &body.team_id, &caller.email);
-        let result = if slack {
+        let result = if chat_action {
             CaseFence {
                 checked_case: false,
             }

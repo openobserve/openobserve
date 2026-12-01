@@ -29,6 +29,7 @@ pub const TOKEN_VERSION: u8 = 1;
 pub const SCOPE_ASSISTANT: &str = "assistant";
 /// Minted only by the Slack click handler, for the alert buttons' routes.
 pub const SCOPE_SLACK_ACTION: &str = "slack_action";
+pub const SCOPE_TEAMS_ACTION: &str = "teams_action";
 /// Minted per AutoResolve run; `lid` carries the run id.
 pub const SCOPE_AUTORESOLVE: &str = "autoresolve";
 pub const KEY_INFO: &[u8] = b"o2-slack-delegation-v1";

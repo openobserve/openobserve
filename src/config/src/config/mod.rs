@@ -198,7 +198,7 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 189: create incident_reviews.
 // 198: create incident field defs, values and types.
 // 201: create incident_chat_rooms.
-pub const DB_SCHEMA_VERSION: u64 = 201;
+pub const DB_SCHEMA_VERSION: u64 = 202;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables

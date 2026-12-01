@@ -1384,6 +1384,14 @@ pub fn basic_routes() -> Router {
                 .layer(DefaultBodyLimit::max(slack::inbound::MAX_BODY_BYTES)),
         );
 
+    // The messaging handler authenticates the bot credential instead of an OpenObserve session.
+    router = router.route(
+        "/api/teams/messages",
+        post(alerts::incident_teams::messages).layer(DefaultBodyLimit::max(
+            alerts::incident_teams::MAX_BODY_BYTES,
+        )),
+    );
+
     // Public status pages — unauthenticated by design, like chart_render
     // above: existence and visibility are checked inside the handler, and the
     // handlers are pure meta-store point-reads (no search, storage, or
@@ -1947,6 +1955,12 @@ fn service_route_table() -> Router {
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/review/evidence/{item}/redact", post(alerts::incident_reviews::redact))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/review/export", get(alerts::incident_reviews::export))
         .route("/v2/{org_id}/alerts/incidents/settings", get(alerts::incident_settings::get).put(alerts::incident_settings::put))
+        .route("/v2/{org_id}/alerts/incidents/teams", get(alerts::incident_teams::status))
+        .route("/v2/{org_id}/alerts/incidents/teams/consent/start", post(alerts::incident_teams::consent_start))
+        .route("/v2/{org_id}/alerts/incidents/teams/consent/callback", get(alerts::incident_teams::consent_callback))
+        .route("/v2/{org_id}/alerts/incidents/teams/connect", post(alerts::incident_teams::connect))
+        .route("/v2/{org_id}/alerts/incidents/teams/channels/{team_id}", delete(alerts::incident_teams::disconnect))
+        .route("/v2/{org_id}/alerts/incidents/teams/package", get(alerts::incident_teams::package))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/status_page", get(alerts::incident_status_page::get).post(alerts::incident_status_page::publish))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/status_page/preview", get(alerts::incident_status_page::preview))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/status_page/updates", post(alerts::incident_status_page::add_update))
@@ -6609,6 +6623,7 @@ mod tests {
             "/api/slack/commands",
             "/api/slack/events",
             "/api/slack/interactions",
+            "/api/teams/messages",
             "/api/v2/{org_id}/alerts/charts/render",
             // These four are refused inside their handlers, only after the credential is verified.
             "/api/v2/{org_id}/oncall/ack",
@@ -6911,6 +6926,20 @@ mod tests {
     }
 
     #[test]
+    fn teams_action_scope_routes_are_exactly() {
+        use openobserve_api_common::auth::delegation::in_teams_action_scope;
+
+        let expected = [
+            "GET /v2/{org_id}/alerts/incidents/{incident_id}",
+            "PATCH /v2/{org_id}/alerts/incidents/{incident_id}/update",
+            "POST /v2/{org_id}/alerts/incidents/{incident_id}/acknowledge",
+            "POST /v2/{org_id}/alerts/incidents/{incident_id}/page_team",
+            "POST /v2/{org_id}/alerts/incidents/{incident_id}/status_update/send",
+        ];
+        assert_eq!(scope_allows(in_teams_action_scope), sorted(&expected));
+    }
+
+    #[test]
     fn autoresolve_scope_is_exactly_these_router_routes() {
         use openobserve_api_common::auth::delegation::in_autoresolve_scope;
 
@@ -6949,7 +6978,7 @@ mod tests {
     #[test]
     fn scopes_agree_with_axum_dispatch() {
         use openobserve_api_common::auth::delegation::{
-            in_assistant_scope, in_autoresolve_scope, in_slack_action_scope,
+            in_assistant_scope, in_autoresolve_scope, in_slack_action_scope, in_teams_action_scope,
         };
 
         let assistant: fn(&Method, &str) -> bool = in_assistant_scope;
@@ -6959,6 +6988,11 @@ mod tests {
                 "slack_action",
                 in_slack_action_scope,
                 "ALERT_ID_LITERALS or INCIDENT_ID_LITERALS",
+            ),
+            (
+                "teams_action",
+                in_teams_action_scope,
+                "INCIDENT_ID_LITERALS",
             ),
             (
                 "autoresolve",
@@ -7010,14 +7044,35 @@ mod tests {
 
     // Router-role pods merge basic_routes the same way, so this covers both node shapes.
     #[tokio::test]
-    async fn slack_inbound_routes_need_no_o2_auth_and_cap_the_body_at_1_mib() {
+    async fn chat_inbound_routes_need_no_o2_auth_and_cap_the_body_at_1_mib() {
         let app = Router::new()
             .merge(basic_routes())
             .nest("/api", service_routes());
-        for path in [
-            "/api/slack/events",
-            "/api/slack/commands",
-            "/api/slack/interactions",
+        for (path, max_bytes, disabled_status, message) in [
+            (
+                "/api/slack/events",
+                slack::inbound::MAX_BODY_BYTES,
+                StatusCode::NOT_FOUND,
+                "Slack is not enabled",
+            ),
+            (
+                "/api/slack/commands",
+                slack::inbound::MAX_BODY_BYTES,
+                StatusCode::NOT_FOUND,
+                "Slack is not enabled",
+            ),
+            (
+                "/api/slack/interactions",
+                slack::inbound::MAX_BODY_BYTES,
+                StatusCode::NOT_FOUND,
+                "Slack is not enabled",
+            ),
+            (
+                "/api/teams/messages",
+                alerts::incident_teams::MAX_BODY_BYTES,
+                StatusCode::NOT_FOUND,
+                "Teams is not enabled",
+            ),
         ] {
             let req = Request::builder()
                 .method(Method::POST)
@@ -7025,14 +7080,24 @@ mod tests {
                 .body(Body::from("{}"))
                 .unwrap();
             let resp = app.clone().oneshot(req).await.unwrap();
-            assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{path}");
-            let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
-                .await
-                .unwrap();
-            let body: Value = serde_json::from_slice(&bytes).unwrap();
-            assert_eq!(body["message"], "Slack is not enabled", "{path}");
+            if cfg!(feature = "enterprise") && path == "/api/teams/messages" {
+                assert!(
+                    matches!(
+                        resp.status(),
+                        StatusCode::UNAUTHORIZED | StatusCode::NOT_FOUND
+                    ),
+                    "{path}"
+                );
+            } else {
+                assert_eq!(resp.status(), disabled_status, "{path}");
+                let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let body: Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(body["message"], message, "{path}");
+            }
 
-            let big = vec![b' '; slack::inbound::MAX_BODY_BYTES + 1];
+            let big = vec![b' '; max_bytes + 1];
             let req = Request::builder()
                 .method(Method::POST)
                 .uri(path)

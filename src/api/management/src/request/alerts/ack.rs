@@ -26,6 +26,8 @@ use config::meta::alerts::ack::{
     AckConflict, AckListResponse, AckRequest, AckResponse, AckSource, ActRefusal,
     ProblemAckRequest, UnackRequest, UnackResponse,
 };
+#[cfg(feature = "enterprise")]
+use infra::table::alert_incidents::CaseFence;
 use openobserve_api_common::{auth::delegation::DelegatedCaller, extractors::Headers};
 use openobserve_core::{
     alerts::ack::{self, AckError, Act, Caller, Groups, Problem, Verb},
@@ -189,9 +191,20 @@ pub async fn ack_incident(
     body: Bytes,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    if let Err(resp) = security::guard_case(&org_id, &user_email.user_id, "PUT", &incident_id).await
+    let chat_action = delegated
+        .as_deref()
+        .is_some_and(DelegatedCaller::is_chat_action);
+    #[cfg(feature = "enterprise")]
     {
-        return resp;
+        let is_case = security::incident_touches_siem(&org_id, &incident_id).await;
+        if chat_action && is_case {
+            return MetaHttpResponse::forbidden(security::case_refusal("PUT"));
+        }
+        if let Err(response) =
+            security::guard_siem_case(&org_id, &user_email.user_id, "PUT", is_case).await
+        {
+            return response;
+        }
     }
     let (request, v2_fields) = match ack_request_of(&body) {
         Ok(request) => request,
@@ -200,8 +213,36 @@ pub async fn ack_incident(
     if v2_fields && !common::meta::incidents_v2::incidents_v2_enabled() {
         return common::meta::incidents_v2::incidents_v2_off_response();
     }
+    if delegated
+        .as_deref()
+        .is_some_and(DelegatedCaller::is_teams_action)
+        && (request.assign_self != Some(true) || request.take_over)
+    {
+        return MetaHttpResponse::forbidden("Teams can only acknowledge and own an incident");
+    }
     let source = ack_source(delegated.as_deref(), &headers);
     let caller = caller_of(&org_id, &user_email.user_id, delegated.as_deref(), &headers);
+    #[cfg(feature = "enterprise")]
+    if chat_action {
+        let acknowledge = incident_ack(
+            org_id.clone(),
+            incident_id.clone(),
+            &caller,
+            request,
+            v2_fields,
+            source,
+            false,
+        );
+        return CaseFence {
+            checked_case: false,
+        }
+        .run(CaseFence::run_ack_effects(
+            &org_id,
+            &incident_id,
+            acknowledge,
+        ))
+        .await;
+    }
     incident_ack(
         org_id,
         incident_id,
@@ -303,11 +344,11 @@ pub async fn list_alert_acks(
     }
 }
 
-/// `slack` for a `slack_action` token, `ui` for the web's session cookie, `api` otherwise.
 pub(crate) fn ack_source(delegated: Option<&DelegatedCaller>, headers: &HeaderMap) -> AckSource {
     if let Some(caller) = delegated {
-        // An assistant token is an agent turn, not a Slack button press.
-        return if caller.is_slack_action() {
+        return if caller.is_teams_action() {
+            AckSource::Teams
+        } else if caller.is_slack_action() {
             AckSource::Slack
         } else {
             AckSource::Api
@@ -336,7 +377,7 @@ pub(crate) fn is_ai_principal(
     headers: &HeaderMap,
 ) -> bool {
     // Any marker value counts: a forged one only refuses its own sender.
-    delegated.is_some_and(|d| !d.is_slack_action())
+    delegated.is_some_and(|d| !d.is_chat_action())
         || headers.contains_key(MCP_MARKER)
         || security::rca_scope::is_sys_rca_agent(org_id, email)
 }
@@ -916,6 +957,14 @@ mod tests {
         let by_person = ack(&root, false, None, HeaderMap::new()).await;
         assert_eq!(by_person.status(), StatusCode::OK);
         assert_eq!(held().await, Some((root.clone(), AckSource::Api)));
+    }
+
+    #[test]
+    fn teams_action_is_a_person_and_records_teams_source() {
+        let caller = caller(config::utils::delegation::SCOPE_TEAMS_ACTION);
+        let headers = HeaderMap::new();
+        assert_eq!(ack_source(Some(&caller), &headers), AckSource::Teams);
+        assert!(!caller_of("acme", "ops@example.com", Some(&caller), &headers).ai);
     }
 
     #[test]

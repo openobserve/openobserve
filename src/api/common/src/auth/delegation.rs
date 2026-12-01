@@ -25,7 +25,7 @@ use std::{
 };
 
 use axum::http::Method;
-use config::utils::delegation::{SCOPE_AUTORESOLVE, SCOPE_SLACK_ACTION};
+use config::utils::delegation::{SCOPE_AUTORESOLVE, SCOPE_SLACK_ACTION, SCOPE_TEAMS_ACTION};
 #[cfg(any(feature = "enterprise", test))]
 use config::{
     meta::{
@@ -111,6 +111,7 @@ const INCIDENT_ID_LITERALS: &[&str] = &[
     "reviews",
     "settings",
     "stats",
+    "teams",
     "types",
     "workflows",
 ];
@@ -231,6 +232,15 @@ const SLACK_ACTION_SCOPE: &[ScopeRoute] = &[
     v2(&[Param, Lit("autoresolve"), Lit("saved"), Param, Lit("run")], POST),
 ];
 
+#[rustfmt::skip]
+const TEAMS_ACTION_SCOPE: &[ScopeRoute] = &[
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID], GET),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("update")], PATCH),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("acknowledge")], POST),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("page_team")], POST),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("status_update"), Lit("send")], POST),
+];
+
 /// An AutoResolve turn's reads and its run's internal routes; no approve, decline or settings route.
 #[rustfmt::skip]
 const AUTORESOLVE_SCOPE: &[ScopeRoute] = &[
@@ -272,6 +282,14 @@ pub struct DelegatedCaller {
 impl DelegatedCaller {
     pub fn is_slack_action(&self) -> bool {
         self.scope == SCOPE_SLACK_ACTION
+    }
+
+    pub fn is_teams_action(&self) -> bool {
+        self.scope == SCOPE_TEAMS_ACTION
+    }
+
+    pub fn is_chat_action(&self) -> bool {
+        self.is_slack_action() || self.is_teams_action()
     }
 
     pub fn is_autoresolve_run(&self) -> bool {
@@ -398,7 +416,7 @@ pub async fn validate_delegated(
     path_prefix: &str,
     method: &Method,
 ) -> Result<AuthValidationResult, AuthError> {
-    use o2_enterprise::enterprise::{common::config::get_config as get_o2_config, slack};
+    use o2_enterprise::enterprise::{common::config::get_config as get_o2_config, slack, teams};
 
     let now_secs = config::utils::time::now_micros() / 1_000_000;
     let slack_on = get_o2_config().slack.enabled;
@@ -409,15 +427,20 @@ pub async fn validate_delegated(
         signing_keys,
         now_secs,
         slack::disabled_reason,
+        teams::delegation_enabled,
     )?;
     check_route(path, path_prefix, method, &claims)?;
-    let installation_id = if claims.scope == SCOPE_AUTORESOLVE {
-        admit_run(&claims, autoresolve_run_facts).await?;
-        String::new()
-    } else {
-        let facts = link_facts(&claims.lid, Instant::now()).await?;
-        facts.admit(&claims)?;
-        facts.installation_id
+    let installation_id = match claims.scope.as_str() {
+        SCOPE_AUTORESOLVE => {
+            admit_run(&claims, autoresolve_run_facts).await?;
+            String::new()
+        }
+        SCOPE_TEAMS_ACTION => admit_teams_installation(&claims).await?,
+        _ => {
+            let facts = link_facts(&claims.lid, Instant::now()).await?;
+            facts.admit(&claims)?;
+            facts.installation_id
+        }
     };
     let Some(user) = openobserve_core::users::get_user(Some(&claims.org), &claims.sub).await else {
         return Err(forbidden("not a member of the org"));
@@ -460,6 +483,10 @@ pub fn in_slack_action_scope(method: &Method, path: &str) -> bool {
     in_scope(SLACK_ACTION_SCOPE, method, path)
 }
 
+pub fn in_teams_action_scope(method: &Method, path: &str) -> bool {
+    in_scope(TEAMS_ACTION_SCOPE, method, path)
+}
+
 /// Whether an `autoresolve` token may call `method` on `path` (relative to `/api`).
 pub fn in_autoresolve_scope(method: &Method, path: &str) -> bool {
     in_scope(AUTORESOLVE_SCOPE, method, path)
@@ -486,12 +513,12 @@ pub(crate) async fn authorize(
             message: "Unauthorized Access".to_string(),
         });
     }
-    // A run token's link id is a run id, never a Slack link to keep fresh.
+    // Only the Slack-backed scopes carry an identity link to touch.
     #[cfg(feature = "enterprise")]
     if let Some(caller) = result
         .delegation
         .as_ref()
-        .filter(|c| c.scope != SCOPE_AUTORESOLVE)
+        .filter(|c| matches!(c.scope.as_str(), SCOPE_ASSISTANT | SCOPE_SLACK_ACTION))
     {
         touch_if_due(&caller.link_id, config::utils::time::now_micros()).await;
     }
@@ -514,8 +541,7 @@ const fn v2(segments: &'static [Seg], methods: &'static [&'static str]) -> Scope
     }
 }
 
-/// Slack and AutoResolve both off answer before the keys are derived, so stray `o2dt.` bearers
-/// cost nothing.
+/// Skip key derivation when every delegated scope is disabled.
 #[cfg(any(feature = "enterprise", test))]
 fn verified_claims(
     token: &str,
@@ -524,13 +550,14 @@ fn verified_claims(
     keys: impl FnOnce() -> anyhow::Result<Keys>,
     now_secs: i64,
     disabled_reason: impl Fn(&str) -> Option<DisabledReason>,
+    teams_on: impl Fn(Option<&str>) -> bool,
 ) -> Result<Claims, AuthError> {
     // The gate reads the licence and derives keys, so a Slack token never asks for it.
     let autoresolve_on = {
         let open = std::cell::OnceCell::new();
         move || *open.get_or_init(&autoresolve_on)
     };
-    if !slack_on && !autoresolve_on() {
+    if !slack_on && !teams_on(None) && !autoresolve_on() {
         return Err(unauthorized());
     }
     let keys = keys().map_err(|e| {
@@ -541,16 +568,12 @@ fn verified_claims(
         log::debug!("delegated token refused: {e}");
         unauthorized()
     })?;
-    // A run token involves no Slack link, so it follows the AutoResolve gate instead of Slack's.
-    if claims.scope == SCOPE_AUTORESOLVE {
-        if !autoresolve_on() {
-            log::debug!("delegated token refused: AutoResolve is off");
-            return Err(unauthorized());
-        }
-    } else if !slack_on {
-        return Err(unauthorized());
-    } else if let Some(reason) = disabled_reason(&claims.org) {
-        log::debug!("delegated token refused: Slack is off ({reason:?})");
+    let enabled = match claims.scope.as_str() {
+        SCOPE_AUTORESOLVE => autoresolve_on(),
+        SCOPE_TEAMS_ACTION => teams_on(Some(&claims.org)),
+        _ => slack_on && disabled_reason(&claims.org).is_none(),
+    };
+    if !enabled {
         return Err(unauthorized());
     }
     if scope_routes(&claims.scope).is_none() {
@@ -586,6 +609,7 @@ fn scope_routes(scope: &str) -> Option<&'static [ScopeRoute]> {
     match scope {
         SCOPE_ASSISTANT => Some(ASSISTANT_SCOPE),
         SCOPE_SLACK_ACTION => Some(SLACK_ACTION_SCOPE),
+        SCOPE_TEAMS_ACTION => Some(TEAMS_ACTION_SCOPE),
         SCOPE_AUTORESOLVE => Some(AUTORESOLVE_SCOPE),
         _ => None,
     }
@@ -649,6 +673,21 @@ fn signing_keys() -> anyhow::Result<Keys> {
         &auth.delegation_signing_key,
         &auth.delegation_signing_key_previous,
     )
+}
+
+#[cfg(feature = "enterprise")]
+async fn admit_teams_installation(claims: &Claims) -> Result<String, AuthError> {
+    let db = infra::db::get_orm_client_rw().await;
+    let installation = infra::table::teams_installations::by_id(db, &claims.lid)
+        .await
+        .map_err(|error| {
+            log::error!("delegated token: loading Teams installation failed: {error}");
+            AuthError::Unavailable("Service Unavailable".to_string())
+        })?;
+    installation
+        .filter(|row| row.org_id == claims.org && row.revoked_at.is_none())
+        .map(|row| row.id)
+        .ok_or_else(|| forbidden("org is not connected to the Teams installation"))
 }
 
 #[cfg(feature = "enterprise")]
@@ -877,6 +916,7 @@ mod tests {
             || Ok(keys()),
             NOW_SECS,
             slack_disabled,
+            |_| false,
         ) {
             Ok(verified) => status(admit_run(&verified, |_, _| async move { Ok(run) }).await),
             Err(e) => status(Err::<(), _>(e)),
@@ -893,7 +933,8 @@ mod tests {
                 || false,
                 || Ok(keys()),
                 NOW_SECS,
-                |_| Some(DisabledReason::Flag)
+                |_| Some(DisabledReason::Flag),
+                |_| false,
             )),
             401
         );
@@ -904,7 +945,8 @@ mod tests {
                 || panic!("the AutoResolve gate was read for a Slack token"),
                 || Ok(keys()),
                 NOW_SECS,
-                |_| None
+                |_| None,
+                |_| false,
             )),
             200
         );
@@ -930,7 +972,8 @@ mod tests {
                     || false,
                     || Ok(keys()),
                     NOW_SECS,
-                    |_| Some(reason)
+                    |_| Some(reason),
+                    |_| false,
                 )),
                 401,
                 "{reason:?}"
@@ -943,6 +986,7 @@ mod tests {
             || Err(anyhow::anyhow!("no master key")),
             NOW_SECS,
             |_| None,
+            |_| false,
         );
         assert_eq!(status(no_key), 401);
     }
@@ -957,6 +1001,7 @@ mod tests {
             || panic!("signing keys were read with Slack off"),
             NOW_SECS,
             |_| None,
+            |_| false,
         );
         assert_eq!(status(refused), 401);
     }
@@ -985,7 +1030,8 @@ mod tests {
                 || false,
                 || Ok(keys()),
                 NOW_SECS,
-                only_other
+                only_other,
+                |_| false,
             )),
             401
         );
@@ -1019,7 +1065,8 @@ mod tests {
                     || false,
                     || Ok(keys()),
                     NOW_SECS,
-                    |_| None
+                    |_| None,
+                    |_| false,
                 )),
                 401,
                 "{bad}"
@@ -1040,7 +1087,8 @@ mod tests {
                 || false,
                 || Ok(keys()),
                 NOW_SECS,
-                |_| None
+                |_| None,
+                |_| false,
             )),
             403
         );
@@ -1056,7 +1104,8 @@ mod tests {
                 || false,
                 || Ok(keys()),
                 NOW_SECS,
-                |_| None
+                |_| None,
+                |_| false,
             )),
             200
         );
@@ -1157,6 +1206,7 @@ mod tests {
                 || Ok(keys()),
                 NOW_SECS,
                 |_| None,
+                |_| false,
             )
             .unwrap();
             assert_eq!(
@@ -1353,6 +1403,40 @@ mod tests {
             assert!(!in_assistant_scope(&method, &path), "{method} {path}");
             assert!(!in_slack_action_scope(&method, &path), "{method} {path}");
             assert!(!in_autoresolve_scope(&method, &path), "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn teams_tokens_use_their_own_gate_and_org_scope() {
+        let claims = Claims {
+            scope: SCOPE_TEAMS_ACTION.to_owned(),
+            ..claims("acme")
+        };
+        let signed = token(&claims);
+        let verified = verified_claims(
+            &signed,
+            false,
+            || false,
+            || Ok(keys()),
+            NOW_SECS,
+            |_| panic!("Teams must not use Slack's gate"),
+            |org| org.is_none_or(|org| org == "acme"),
+        )
+        .unwrap();
+        for (method, path, expected) in [
+            (
+                Method::POST,
+                "/v2/acme/alerts/incidents/i1/acknowledge",
+                200,
+            ),
+            (Method::POST, "/v2/acme/alerts/incidents/declare", 403),
+            (Method::GET, "/v2/acme/alerts/incidents/teams", 403),
+            (Method::GET, "/v2/other/alerts/incidents/i1", 403),
+        ] {
+            assert_eq!(
+                status(check_route(path, "/api/", &method, &verified)),
+                expected
+            );
         }
     }
 

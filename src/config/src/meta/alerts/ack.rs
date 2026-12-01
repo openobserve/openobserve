@@ -27,6 +27,7 @@ pub enum AckSource {
     #[default]
     Api,
     Slack,
+    Teams,
     Oncall,
     Incident,
 }
@@ -276,6 +277,7 @@ mod tests {
             (AckSource::Ui, "ui"),
             (AckSource::Api, "api"),
             (AckSource::Slack, "slack"),
+            (AckSource::Teams, "teams"),
             (AckSource::Oncall, "oncall"),
             (AckSource::Incident, "incident"),
         ] {

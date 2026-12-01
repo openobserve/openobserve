@@ -210,7 +210,7 @@ async fn authorize(
         ));
     }
     let row = security::read_incident_v2_row(org, incident).await?;
-    if row.security_case && delegated.is_some_and(DelegatedCaller::is_slack_action) {
+    if row.security_case && delegated.is_some_and(DelegatedCaller::is_chat_action) {
         return Err(MetaHttpResponse::forbidden(security::case_refusal(
             case_method,
         )));

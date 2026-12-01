@@ -511,6 +511,11 @@ fn refuse_write(org: &str, user: &str, request: &Request) -> Option<Response> {
         return Some(incidents_v2_off_response());
     }
     let delegated = request.extensions().get::<DelegatedCaller>();
+    if delegated.is_some_and(DelegatedCaller::is_teams_action) {
+        return Some(MetaHttpResponse::forbidden(
+            "Teams cannot declare incidents or add context",
+        ));
+    }
     ack::is_ai_principal(org, user, delegated, request.headers()).then(|| {
         MetaHttpResponse::forbidden("Only a person can declare an incident or add a context")
     })

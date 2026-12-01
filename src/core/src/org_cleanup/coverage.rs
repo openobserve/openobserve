@@ -263,6 +263,8 @@ pub const COVERAGE: &[Coverage] = &[
     table("synthetics_runs", DB),
     table("synthetics_variables", DB),
     table("system_settings", DB),
+    table("teams_connect_tokens", DB),
+    table("teams_installations", DB),
     table("templates", DB),
     table("timed_annotation_panels", DB),
     table("timed_annotations", DB),

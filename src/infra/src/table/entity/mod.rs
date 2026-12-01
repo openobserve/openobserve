@@ -190,6 +190,8 @@ pub mod synthetics_runs;
 pub mod synthetics_variables;
 pub mod system_prompts;
 pub mod system_settings;
+pub mod teams_connect_tokens;
+pub mod teams_installations;
 pub mod templates;
 pub mod timed_annotation_panels;
 pub mod timed_annotations;

@@ -593,7 +593,7 @@ pub async fn get_incident(
             if (is_case || incident.incident.security_case)
                 && delegated
                     .as_deref()
-                    .is_some_and(DelegatedCaller::is_slack_action)
+                    .is_some_and(DelegatedCaller::is_chat_action)
             {
                 return MetaHttpResponse::forbidden(security::case_refusal("GET"));
             }
@@ -701,11 +701,18 @@ pub async fn update_incident(
         return MetaHttpResponse::forbidden("Only a person can make this incident edit");
     }
     let is_case = security::incident_touches_siem(&org_id, &incident_id).await;
-    let slack = delegated
+    let chat_action = delegated
         .as_deref()
-        .is_some_and(DelegatedCaller::is_slack_action);
-    if is_case && slack {
+        .is_some_and(DelegatedCaller::is_chat_action);
+    if is_case && chat_action {
         return MetaHttpResponse::forbidden(security::case_refusal("PUT"));
+    }
+    if delegated
+        .as_deref()
+        .is_some_and(DelegatedCaller::is_teams_action)
+        && !matches!(&body, UpdatePayload::Severity { .. })
+    {
+        return MetaHttpResponse::forbidden("Teams can only edit incident severity");
     }
     if let Err(resp) = security::guard_siem_case(&org_id, &user_id, "PUT", is_case).await {
         return resp;
@@ -904,7 +911,7 @@ pub async fn update_incident(
                             "[INCIDENTS] could not record the verdict of {incident_id}: {e}"
                         );
                     }
-                    if slack {
+                    if chat_action {
                         CaseFence {
                             checked_case: false,
                         }
@@ -1560,29 +1567,31 @@ async fn incident_chat(org: &str, id: &str) -> anyhow::Result<Vec<ChatRoomView>>
         id,
     )
     .await?;
-    rooms
-        .into_iter()
-        .map(|room| {
-            let provider = room.provider.parse()?;
-            let url = match provider {
-                ChatProvider::Slack if !room.channel_id.is_empty() => {
-                    let query = url::form_urlencoded::Serializer::new(String::new())
-                        .append_pair("channel", &room.channel_id)
-                        .finish();
-                    Some(format!("https://slack.com/app_redirect?{query}"))
-                }
-                ChatProvider::Slack | ChatProvider::Teams => None,
-            };
-            Ok(ChatRoomView {
-                provider,
-                channel_id: room.channel_id,
-                channel_name: room.channel_name,
-                state: room.state.parse()?,
-                failure: room.failure,
-                url,
-            })
-        })
-        .collect()
+    let mut chat = Vec::with_capacity(rooms.len());
+    for room in rooms {
+        let provider = room.provider.parse()?;
+        let url = match provider {
+            ChatProvider::Slack if !room.channel_id.is_empty() => {
+                let query = url::form_urlencoded::Serializer::new(String::new())
+                    .append_pair("channel", &room.channel_id)
+                    .finish();
+                Some(format!("https://slack.com/app_redirect?{query}"))
+            }
+            ChatProvider::Slack => None,
+            ChatProvider::Teams => {
+                o2_enterprise::enterprise::teams::incidents::card_url(&room).await
+            }
+        };
+        chat.push(ChatRoomView {
+            provider,
+            channel_id: room.channel_id,
+            channel_name: room.channel_name,
+            state: room.state.parse()?,
+            failure: room.failure,
+            url,
+        });
+    }
+    Ok(chat)
 }
 
 #[cfg(feature = "enterprise")]
@@ -4402,7 +4411,9 @@ mod tests {
     #[test]
     fn only_a_person_edits_the_v2_fields_and_only_while_v2_is_on() {
         use axum::http::{HeaderMap, StatusCode};
-        use config::utils::delegation::{SCOPE_ASSISTANT, SCOPE_AUTORESOLVE, SCOPE_SLACK_ACTION};
+        use config::utils::delegation::{
+            SCOPE_ASSISTANT, SCOPE_AUTORESOLVE, SCOPE_SLACK_ACTION, SCOPE_TEAMS_ACTION,
+        };
 
         let actor = "ops@example.com";
         let headers = HeaderMap::new();
@@ -4415,13 +4426,19 @@ mod tests {
             StatusCode::CONFLICT
         );
         assert!(refuse_v2_field(true, &person).is_none());
-        for scope in [SCOPE_SLACK_ACTION, SCOPE_ASSISTANT, SCOPE_AUTORESOLVE] {
+        for scope in [
+            SCOPE_SLACK_ACTION,
+            SCOPE_TEAMS_ACTION,
+            SCOPE_ASSISTANT,
+            SCOPE_AUTORESOLVE,
+        ] {
             let delegated = incident_delegate("acme", scope);
             let caller = caller_of(Some(&delegated.0));
             let refused = refuse_v2_field(true, &caller).map(|response| response.status());
             assert_eq!(
                 refused,
-                (scope != SCOPE_SLACK_ACTION).then_some(StatusCode::FORBIDDEN),
+                (!matches!(scope, SCOPE_SLACK_ACTION | SCOPE_TEAMS_ACTION))
+                    .then_some(StatusCode::FORBIDDEN),
                 "{scope}"
             );
         }
@@ -5505,6 +5522,68 @@ mod tests {
                 let (status, body) = status_and_body(patch(resolve).await).await;
                 assert_eq!(status, StatusCode::FORBIDDEN);
                 assert_eq!(body["message"], security::case_refusal("PUT"));
+            })
+            .await;
+        }
+
+        #[tokio::test]
+        async fn teams_actions_refuse_security_cases() {
+            use config::utils::delegation::SCOPE_TEAMS_ACTION;
+
+            let Some(fixture) = Fixture::new_on_postgres().await else {
+                return;
+            };
+            security::tests::grant(&fixture.actor, &["GET", "PUT"]);
+            let path = || Path((fixture.org.clone(), fixture.id.clone()));
+            let user = || {
+                Headers(UserEmail {
+                    user_id: fixture.actor.clone(),
+                })
+            };
+            let delegate = || Some(incident_delegate(&fixture.org, SCOPE_TEAMS_ACTION));
+            let get = || get_incident(path(), user(), Default::default(), delegate());
+            let patch = |body: Value| {
+                update_incident(
+                    path(),
+                    user(),
+                    delegate(),
+                    Default::default(),
+                    Json(serde_json::from_value(body).unwrap()),
+                )
+            };
+            let ack = || {
+                crate::request::alerts::ack::ack_incident(
+                    path(),
+                    user(),
+                    delegate(),
+                    Default::default(),
+                    axum::body::Bytes::from_static(
+                        br#"{"assign_self":true,"expected_holder":null,"expected_lead":null}"#,
+                    ),
+                )
+            };
+            with_incidents_v2(true, async {
+                assert_eq!(get().await.status(), StatusCode::OK);
+                assert_eq!(
+                    patch(json!({"severity": "P2"})).await.status(),
+                    StatusCode::OK
+                );
+                assert_eq!(
+                    patch(json!({"status": "resolved"})).await.status(),
+                    StatusCode::FORBIDDEN
+                );
+                alert_incidents::mark_security_case(&fixture.org, &fixture.id)
+                    .await
+                    .unwrap();
+                for (response, method) in [
+                    (get().await, "GET"),
+                    (patch(json!({"severity": "P1"})).await, "PUT"),
+                    (ack().await, "PUT"),
+                ] {
+                    let (status, body) = status_and_body(response).await;
+                    assert_eq!(status, StatusCode::FORBIDDEN);
+                    assert_eq!(body["message"], security::case_refusal(method));
+                }
             })
             .await;
         }

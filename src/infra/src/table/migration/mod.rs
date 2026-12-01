@@ -321,6 +321,7 @@ mod m20270112_000001_create_rca_run_grades;
 mod m20270113_000001_create_incident_fields_types;
 mod m20270114_000001_create_incident_status_posts;
 mod m20270116_000001_create_incident_chat_rooms;
+mod m20270117_000001_create_teams_bot_tables;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1080,6 +1081,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270113_000001_create_incident_fields_types::Migration),
             Box::new(m20270114_000001_create_incident_status_posts::Migration),
             Box::new(m20270116_000001_create_incident_chat_rooms::Migration),
+            Box::new(m20270117_000001_create_teams_bot_tables::Migration),
         ]
     }
 }
@@ -1266,6 +1268,7 @@ mod tests {
         (198, "m20270113_000001_create_incident_fields_types"),
         (199, "m20270114_000001_create_incident_status_posts"),
         (201, "m20270116_000001_create_incident_chat_rooms"),
+        (202, "m20270117_000001_create_teams_bot_tables"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1344,6 +1347,10 @@ mod tests {
         position("m20260923_000001_create_ai_chat_sessions");
 
         for (earlier, later) in [
+            (
+                "m20270116_000001_create_incident_chat_rooms",
+                "m20270117_000001_create_teams_bot_tables",
+            ),
             (
                 "m20260707_000003_create_synthetics_jobs",
                 "m20260917_000001_add_env_to_synthetics_jobs",

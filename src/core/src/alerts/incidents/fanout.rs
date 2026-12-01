@@ -233,6 +233,9 @@ async fn deliver(
         Consumer::ChatSlack => {
             return chat::deliver(db, lease.org, ChatProvider::Slack, rows).await;
         }
+        Consumer::ChatTeams => {
+            return chat::deliver(db, lease.org, ChatProvider::Teams, rows).await;
+        }
     };
     result.map_err(|error| DeliveryError {
         message: error.to_string(),

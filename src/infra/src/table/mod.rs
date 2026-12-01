@@ -169,6 +169,7 @@ pub mod synthetics_runs;
 pub mod synthetics_variables;
 pub mod system_prompts;
 pub mod system_settings;
+pub mod teams_installations;
 pub mod templates;
 #[cfg(test)]
 pub(crate) mod testing;

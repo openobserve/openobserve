@@ -30,6 +30,7 @@ pub mod incident_chat;
 pub mod incident_chat_commands;
 pub mod incident_custom_fields;
 pub mod incident_fields;
+pub mod incident_teams;
 pub mod incidents;
 pub mod insights;
 pub mod lease;

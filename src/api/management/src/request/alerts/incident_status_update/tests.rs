@@ -85,7 +85,10 @@ async fn s38_status_update_send_refuses_ai_and_delegation() {
 async fn s38_status_update_draft_is_read_only() {
     use config::{
         meta::user::UserRole,
-        utils::{delegation::SCOPE_SLACK_ACTION, time::now_micros},
+        utils::{
+            delegation::{SCOPE_SLACK_ACTION, SCOPE_TEAMS_ACTION},
+            time::now_micros,
+        },
     };
     use infra::table::{alert_incidents, incident_events, org_users::OrgUserRecord};
     use o2_enterprise::enterprise::common::config::with_incidents_v2;
@@ -130,7 +133,7 @@ async fn s38_status_update_draft_is_read_only() {
         assert!(text.contains("Impact now: Not measured"));
         assert!(text.ends_with(" UTC"));
 
-        let send = || {
+        let send = |scope| {
             delegated(
                 request(
                     &org,
@@ -140,21 +143,25 @@ async fn s38_status_update_draft_is_read_only() {
                     json!({"audience": "team", "text": "Update"}),
                 ),
                 &org,
-                SCOPE_SLACK_ACTION,
+                scope,
             )
         };
-        let (status, body) = call(send()).await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        for scope in [SCOPE_SLACK_ACTION, SCOPE_TEAMS_ACTION] {
+            let (status, body) = call(send(scope)).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{scope} {body}");
+        }
 
         alert_incidents::mark_security_case(&org, &incident.id)
             .await
             .unwrap();
-        let (status, body) = call(send()).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-        assert_eq!(
-            body["message"],
-            crate::request::security::case_refusal("PUT")
-        );
+        for scope in [SCOPE_SLACK_ACTION, SCOPE_TEAMS_ACTION] {
+            let (status, body) = call(send(scope)).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{scope} {body}");
+            assert_eq!(
+                body["message"],
+                crate::request::security::case_refusal("PUT")
+            );
+        }
     })
     .await;
 
