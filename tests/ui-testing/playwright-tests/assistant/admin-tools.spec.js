@@ -119,6 +119,8 @@ test.describe("assistant settings tools", () => {
     await start(context, page);
     await openTab(page, "toolsets", "&action=edit&id=ts_2");
     await expect(control(page, "ai-toolset-retype-notice")).toBeVisible({ timeout: 30_000 });
+    // Save stays off until the form changes.
+    await control(page, "ai-toolset-description-input").locator("textarea").fill("Pages the on-call");
     await control(page, "ai-toolset-save-btn").click();
     await expect(control(page, "ai-toolset-form")).toContainText("Enter the value again");
     expect(state.toolsetWrites).toEqual([]);
@@ -136,6 +138,7 @@ test.describe("assistant settings tools", () => {
     await openTab(page, "toolsets", "&action=edit&id=ts_2");
     await expect(control(page, "ai-toolset-header-0-unchanged")).toBeVisible({ timeout: 30_000 });
     await expect(control(page, "ai-toolset-retype-notice")).toHaveCount(0);
+    await control(page, "ai-toolset-description-input").locator("textarea").fill("Pages the on-call");
     await control(page, "ai-toolset-save-btn").click();
     await expect.poll(() => state.toolsetWrites.length).toBe(1);
     expect(state.toolsetWrites[0].body.data.headers).toEqual({ Authorization: "***" });

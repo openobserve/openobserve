@@ -238,6 +238,32 @@ describe("AiToolsetToolPicker", () => {
     expect(last(w)).toEqual({ allowed: ["read_a"], blocked: null, write: [] });
   });
 
+  it("locks a tool whose full name is over 64 characters to Off and says why", async () => {
+    const name = "x".repeat(65);
+    const w = mountPicker({
+      tools: [{ name, read_only_hint: true }, ...WRITES],
+      status: "ok",
+      lists: { allowed: [], blocked: null, write: [] },
+      toolsetName: "acme",
+    });
+    const row = `ai-toolset-tool-${name}`;
+    expect(radio(w, row, "off").attributes("disabled")).toBeUndefined();
+    expect(radio(w, row, "chat").attributes("disabled")).toBeDefined();
+    expect(radio(w, row, "everywhere").attributes("disabled")).toBeDefined();
+    expect(w.find(`${sel(row)} ${sel("ai-toolset-tool-note")}`).exists()).toBe(true);
+    await setAll(w, "reads", "everywhere");
+    expect(last(w)).toEqual({ allowed: ["read_a"], blocked: null, write: [] });
+  });
+
+  it("says every tool is on only when no allowed list is saved", () => {
+    const all = mountPicker({ lists: { allowed: null, blocked: null, write: null } });
+    expect(all.find(sel("ai-toolset-tools-empty")).text()).toBe(
+      "Every tool is on, as no tool list is saved.",
+    );
+    const none = mountPicker({ lists: { allowed: [], blocked: null, write: null } });
+    expect(none.find(sel("ai-toolset-tools-empty")).text()).not.toContain("Every tool is on");
+  });
+
   it("a group's Off turns destructive tools off too", async () => {
     const all = ["read_a", "update_b", "drop_c"];
     const w = mountPicker({

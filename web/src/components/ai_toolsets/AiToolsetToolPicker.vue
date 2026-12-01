@@ -339,7 +339,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{
               filter || tools || view !== "all"
                 ? t("aiToolset.noToolsMatch")
-                : t("aiToolset.toolsAllOn")
+                : lists.allowed === null
+                  ? t("aiToolset.toolsAllOn")
+                  : t("aiToolset.toolsNoneOn")
             }}
           </div>
         </template>
@@ -391,7 +393,9 @@ import {
   blockedByGlob,
   globMatches,
   globPrefix,
+  MAX_TOOL_NAME,
   mayWrite,
+  nameTooLong,
   otherEntries,
   setGroupLevel,
   setToolLevel,
@@ -455,6 +459,8 @@ const props = withDefaults(
     /** Set when a preset chose the tools; names the count line before a refresh. */
     presetTools?: number;
     presetName?: string;
+    /** The agent's name for the toolset, which every tool's full name starts with. */
+    toolsetName?: string;
   }>(),
   { status: "idle", canRefresh: true },
 );
@@ -512,6 +518,11 @@ const cell = (level: Choice): Cell => ({
   level,
   label: columns.value.find((c) => c.level === level)?.label,
 });
+const tooLongCell = (level: Choice): Cell => ({
+  ...cell(level),
+  disabled: true,
+  reason: t("aiToolset.toolNameTooLong", { max: MAX_TOOL_NAME }),
+});
 const noEverywhere = (): Cell => ({
   ...cell("everywhere"),
   disabled: true,
@@ -545,22 +556,26 @@ const toolRows = computed<Row[]>(() =>
     const locked = blockedByGlob(props.lists, tool.name);
     const writes = mayWrite(tool);
     const before = baseline.get(tool.name);
+    const tooLong = nameTooLong(props.toolsetName ?? "", tool.name);
+    // A write tool can't take Everywhere, unless its saved lists already put it there.
+    const everywhere = writes && level !== "everywhere" ? noEverywhere() : cell("everywhere");
     return {
       name: tool.name,
       dataTest: `ai-toolset-tool-${tool.name}`,
       description: tool.description,
-      note: locked ? t("aiToolset.blockedByEntry") : undefined,
+      note: locked
+        ? t("aiToolset.blockedByEntry")
+        : tooLong
+          ? t("aiToolset.toolNameTooLong", { max: MAX_TOOL_NAME })
+          : undefined,
       level,
       locked,
       destructive: tool.destructive_hint === true,
       writes,
       changed: before !== undefined && before !== level,
-      // A write tool can't take Everywhere, unless its saved lists already put it there.
-      cells: [
-        cell("off"),
-        cell("chat"),
-        writes && level !== "everywhere" ? noEverywhere() : cell("everywhere"),
-      ],
+      cells: tooLong
+        ? [cell("off"), tooLongCell("chat"), tooLongCell("everywhere")]
+        : [cell("off"), cell("chat"), everywhere],
       tool,
     };
   }),
@@ -721,7 +736,7 @@ const views = computed(() => {
 const pending = ref<Row | null>(null);
 
 const pick = (row: Row, choice: Choice) => {
-  if (choice === row.level) return;
+  if (choice === row.level || row.cells.find((c) => c.level === choice)?.disabled) return;
   if (row.saved) return emit("update:lists", setSaved(props.lists, row.name, choice));
   if (!row.tool) return;
   if (row.destructive && row.level === "off") {
@@ -749,6 +764,9 @@ const setGroup = (group: Group, choice: Choice) => {
     return;
   }
   const tools = group.rows.flatMap((row) => (row.tool ? [row.tool] : []));
-  emit("update:lists", setGroupLevel(props.lists, tools, choice as ToolLevel, props.tools ?? []));
+  emit(
+    "update:lists",
+    setGroupLevel(props.lists, tools, choice as ToolLevel, props.tools ?? [], props.toolsetName),
+  );
 };
 </script>

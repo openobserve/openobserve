@@ -50,6 +50,23 @@ describe("assistantToolsetDraft", () => {
     ]);
   });
 
+  it("blanks typed extra param values and restores the rows from a draft", () => {
+    const values = toolsetFormDefaults();
+    values.mcp.auth.params = [
+      { key: "resource", value: null, state: "unchanged", stored: "resource" },
+      { key: "audience", value: "aud-secret", state: "new" },
+    ];
+    const { data, paths } = redactToolsetDraft(toolsetDraftOf(values));
+    expect(JSON.stringify(data)).not.toContain("aud-secret");
+    expect(paths).toEqual(["/mcp/auth/params/1/value"]);
+    expect(draftRedactedLabels(paths, data)).toEqual([{ kind: "param", name: "audience" }]);
+    expect(paths.map(draftFieldName)).toEqual(["mcp.auth.params[1].value"]);
+    expect(toolsetFormOfDraft(data).mcp.auth.params).toEqual([
+      { key: "resource", value: null, state: "unchanged", stored: "resource" },
+      { key: "audience", value: "", state: "new" },
+    ]);
+  });
+
   it("reads a draft the older toolset form wrote, field by field", () => {
     const older = {
       name: "ops",

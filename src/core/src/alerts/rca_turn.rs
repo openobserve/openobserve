@@ -551,6 +551,7 @@ async fn start_turn(
     let spec = TurnSpec {
         on_commit: Some(crate::ai_chat::toolset_calls::with_toolset_calls(
             &spec.identity,
+            &email,
             toolsets,
             spec.on_commit,
         )),
