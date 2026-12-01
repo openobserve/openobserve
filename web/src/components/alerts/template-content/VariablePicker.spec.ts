@@ -44,7 +44,7 @@ afterEach(() => {
 
 async function mountPicker(props: Record<string, unknown> = {}) {
   wrapper = mount(VariablePicker, {
-    props: { groups, samples, kind: "anomaly", ...props },
+    props: { groups, samples, kind: "anomaly", initialTab: "all", ...props },
     global: { plugins: [i18n] },
     attachTo: document.body,
   });
@@ -176,7 +176,7 @@ describe("VariablePicker", () => {
 
   it("moves with the arrows, inserts with Enter or Tab and closes with Esc", async () => {
     const w = await mountPicker();
-    const root = w.find('[data-test="variable-picker"]');
+    const root = w.find('[data-test="variable-picker-search"] input');
     await root.trigger("keydown", { key: "ArrowDown" });
     await root.trigger("keydown", { key: "Enter" });
     expect(w.emitted("insert")).toEqual([["alert_status"]]);
@@ -194,5 +194,104 @@ describe("VariablePicker", () => {
     const w = await mountPicker();
     await w.find('[data-test="variable-picker-option-check_name"]').trigger("click");
     expect(w.emitted("insert")).toEqual([["check_name"]]);
+  });
+
+  describe("kind tabs", () => {
+    const tabGroups = [
+      { name: "common", variables: ["alert_name", "alert_threshold"] },
+      { name: "anomaly", variables: ["anomaly_headline"] },
+      { name: "synthetics", variables: ["check_name", "check_url"] },
+      { name: "on_call", variables: ["oncall_team", "oncall_stage"] },
+    ];
+    const byKind = {
+      anomaly: { alert_name: "error rate", anomaly_headline: "Error spike", check_name: "" },
+      synthetics: { alert_name: "checkout API", check_name: "checkout API", check_url: "" },
+      on_call: { alert_name: "page", oncall_team: "checkout", oncall_stage: "1" },
+    };
+    const mountTabs = (props: Record<string, unknown> = {}) =>
+      mountPicker({
+        groups: tabGroups,
+        samples: byKind.anomaly,
+        samplesByKind: byKind,
+        kind: "anomaly",
+        initialTab: undefined,
+        ...props,
+      });
+    const tabsOf = (w: VueWrapper) => w.findComponent({ name: "OTabs" });
+    const pick = async (w: VueWrapper, tab: string) => {
+      await tabsOf(w).vm.$emit("update:modelValue", tab);
+      await flushPromises();
+    };
+
+    it("opens on the Preview as kind, or on the tab it is given", async () => {
+      expect(tabsOf(await mountTabs()).props("modelValue")).toBe("anomaly");
+      wrapper!.unmount();
+      expect(tabsOf(await mountTabs({ initialTab: "synthetics" })).props("modelValue")).toBe(
+        "synthetics",
+      );
+    });
+
+    it("counts each kind's own variables and none for All and Alert", async () => {
+      const w = await mountTabs();
+      const count = (name: string) => w.find(`[data-test="variable-picker-tab-${name}-count"]`);
+      expect(count("synthetics").text()).toBe("2");
+      expect(count("on_call").text()).toBe("2");
+      expect(count("all").exists()).toBe(false);
+      expect(count("alert").exists()).toBe(false);
+      expect(count("incident").exists()).toBe(false);
+    });
+
+    it("lists the kind's own variables, then Common, with that kind's samples", async () => {
+      const w = await mountTabs();
+      await pick(w, "synthetics");
+      expect(optionNames(w)).toEqual(["check_name", "check_url", "alert_name", "alert_threshold"]);
+      expect(w.find('[data-test="variable-picker-sample-check_name"]').text()).toBe("checkout API");
+      expect(w.find('[data-test="variable-picker-sample-check_url"]').text()).toBe(
+        "empty for Synthetics",
+      );
+      expect(w.find('[data-test="variable-picker-tab-hint"]').text()).toBe(
+        'Samples for Synthetics. The tab does not change "Preview as".',
+      );
+    });
+
+    it("shows only Common on the Alert tab and the full list on All", async () => {
+      const w = await mountTabs();
+      await pick(w, "alert");
+      expect(optionNames(w)).toEqual(["alert_name", "alert_threshold"]);
+      await pick(w, "all");
+      expect(optionNames(w)).toHaveLength(7);
+      expect(w.find('[data-test="variable-picker-tab-hint"]').exists()).toBe(false);
+      expect(w.find('[data-test="variable-picker-sample-anomaly_headline"]').text()).toBe(
+        "Error spike",
+      );
+    });
+
+    it("searches inside the tab", async () => {
+      const w = await mountTabs();
+      await pick(w, "on_call");
+      await w.find('[data-test="variable-picker-search"] input').setValue("team");
+      expect(optionNames(w)).toEqual(["oncall_team"]);
+    });
+
+    it("emits nothing but insert and close, so a tab never changes Preview as", async () => {
+      const w = await mountTabs();
+      await pick(w, "synthetics");
+      await pick(w, "on_call");
+      expect(Object.keys(w.emitted()).filter((e) => e === "insert" || e === "close")).toEqual([]);
+      expect(w.props("kind")).toBe("anomaly");
+    });
+
+    it("keeps list keys in the search box and leaves the tab triggers alone", async () => {
+      const w = await mountTabs();
+      const tab = w.find('[data-test="variable-picker-tab-synthetics"]');
+      await tab.trigger("keydown", { key: "Enter" });
+      expect(w.emitted("insert")).toBeUndefined();
+      await w
+        .find('[data-test="variable-picker-search"] input')
+        .trigger("keydown", { key: "Enter" });
+      // Enter on a tab trigger picks that tab; the list keys stay in the search box.
+      expect(tabsOf(w).props("modelValue")).toBe("synthetics");
+      expect(w.emitted("insert")).toEqual([["check_name"]]);
+    });
   });
 });

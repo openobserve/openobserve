@@ -15870,6 +15870,8 @@
     "emptyForKind": "{kind} 中为空",
     "noVariablesMatch": "没有匹配的变量",
     "variableGroupCount": "{group}（{count}）",
+    "variableTabAll": "全部",
+    "pickerTabHint": "{kind} 的示例值。切换标签不会更改“{previewAs}”。",
     "previewAsHintAll": "此模板用于所有类型。“预览类型”只改变示例数据。",
     "previewAsHintLimited": "“预览类型”只改变示例数据。使用此模板的类型见左侧说明。",
     "emptyVariablesSummary": "标题或正文中有 {count} 个变量在 {kind} 中为空：{names}。 | 标题或正文中有 {count} 个变量在 {kind} 中为空：{names}。",

@@ -15870,6 +15870,8 @@
     "emptyForKind": "{kind} için boş",
     "noVariablesMatch": "Eşleşen değişken yok",
     "variableGroupCount": "{group} ({count})",
+    "variableTabAll": "Tümü",
+    "pickerTabHint": "{kind} için örnekler. Sekme \"{previewAs}\" ayarını değiştirmez.",
     "previewAsHintAll": "Bu şablon her tür için kullanılır. \"Şu olarak önizle\" yalnızca örnek verileri değiştirir.",
     "previewAsHintLimited": "\"Şu olarak önizle\" yalnızca örnek verileri değiştirir. Bu şablonu kullanan türler soldaki notta yazar.",
     "emptyVariablesSummary": "Başlık veya gövdedeki {count} değişken {kind} için boş: {names}. | Başlık veya gövdedeki {count} değişken {kind} için boş: {names}.",

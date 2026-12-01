@@ -15870,6 +15870,8 @@
     "emptyForKind": "vuota per {kind}",
     "noVariablesMatch": "Nessuna variabile corrisponde",
     "variableGroupCount": "{group} ({count})",
+    "variableTabAll": "Tutte",
+    "pickerTabHint": "Esempi per {kind}. La scheda non cambia \"{previewAs}\".",
     "previewAsHintAll": "Questo modello è usato per ogni tipo. \"Anteprima come\" cambia solo i dati di esempio.",
     "previewAsHintLimited": "\"Anteprima come\" cambia solo i dati di esempio. La nota a sinistra indica i tipi che usano questo modello.",
     "emptyVariablesSummary": "{count} variabile del titolo o del corpo è vuota per {kind}: {names}. | {count} variabili del titolo o del corpo sono vuote per {kind}: {names}.",

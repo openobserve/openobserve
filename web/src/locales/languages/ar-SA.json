@@ -15870,6 +15870,8 @@
     "emptyForKind": "فارغ لـ {kind}",
     "noVariablesMatch": "لا يوجد متغير مطابق",
     "variableGroupCount": "{group} ({count})",
+    "variableTabAll": "الكل",
+    "pickerTabHint": "عينات {kind}. لا تغيّر علامة التبويب \"{previewAs}\".",
     "previewAsHintAll": "يُستخدم هذا القالب لكل الأنواع. \"معاينة كـ\" يغيّر بيانات المثال فقط.",
     "previewAsHintLimited": "\"معاينة كـ\" يغيّر بيانات المثال فقط. تذكر الملاحظة على اليسار الأنواع التي تستخدم هذا القالب.",
     "emptyVariablesSummary": "{count} متغير في العنوان أو النص فارغ لـ {kind}: {names}. | {count} متغيرات في العنوان أو النص فارغة لـ {kind}: {names}.",

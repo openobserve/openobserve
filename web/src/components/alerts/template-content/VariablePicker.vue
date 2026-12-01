@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div
     ref="rootRef"
-    class="flex w-96 max-w-[90vw] flex-col gap-2"
+    class="flex w-140 max-w-[90vw] flex-col gap-2"
     data-test="variable-picker"
     @keydown="onKeydown"
   >
@@ -30,6 +30,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :aria-expanded="true"
       data-test="variable-picker-search"
     />
+    <OTabs v-model="activeTab" dense bordered data-test="variable-picker-tabs">
+      <OTab
+        v-for="tab in tabs"
+        :key="tab.name"
+        :name="tab.name"
+        :data-test="`variable-picker-tab-${tab.name}`"
+      >
+        <span>{{ tab.label }}</span>
+        <span
+          v-if="tab.count"
+          class="text-text-secondary ms-1"
+          :data-test="`variable-picker-tab-${tab.name}-count`"
+          >{{ tab.count }}</span
+        >
+      </OTab>
+    </OTabs>
     <div
       id="variable-picker-list"
       class="flex max-h-80 flex-col overflow-auto"
@@ -60,14 +76,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @select="emit('insert', name)"
         >
           <span class="font-mono">{{ raw(tokenOf(name)) }}</span>
-          <template v-if="samples" #meta>
+          <template v-if="tabSamples" #meta>
             <span
               :class="sampleOf(name) ? '' : 'text-text-muted italic'"
               :data-test="`variable-picker-sample-${name}`"
               >{{
                 sampleOf(name)
                   ? raw(sampleOf(name))
-                  : t("alert_templates.emptyForKind", { kind: t(kindLabelKey(kind)) })
+                  : t("alert_templates.emptyForKind", { kind: t(kindLabelKey(tabKind)) })
               }}</span
             >
           </template>
@@ -80,6 +96,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="variable-picker-no-match"
       />
     </div>
+    <div
+      v-if="activeTab !== ALL_TAB && tabSamples"
+      class="text-text-secondary text-xs"
+      data-test="variable-picker-tab-hint"
+    >
+      {{
+        t("alert_templates.pickerTabHint", {
+          kind: t(kindLabelKey(tabKind)),
+          previewAs: t("alert_templates.previewAs"),
+        })
+      }}
+    </div>
   </div>
 </template>
 
@@ -89,7 +117,10 @@ import { useI18nTyped, raw } from "@/types/i18n";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OListboxOption from "@/lib/navigation/Listbox/OListboxOption.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
+import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import {
+  NOTIFICATION_KINDS,
   kindLabelKey,
   type NotificationKind,
   type VariableGroup,
@@ -101,9 +132,14 @@ const props = withDefaults(
     groups: VariableGroup[];
     /** Each variable's sample for `kind`; null hides the sample column. */
     samples?: Record<string, string> | null;
+    /** The samples of every kind, keyed by kind, so a kind tab needs no request. */
+    samplesByKind?: Record<string, Record<string, string>> | null;
+    /** The "Preview as" kind. */
     kind?: NotificationKind;
+    /** The tab the picker opens on; defaults to `kind`. */
+    initialTab?: NotificationKind | "all";
   }>(),
-  { samples: null, kind: "alert" },
+  { samples: null, samplesByKind: null, kind: "alert", initialTab: undefined },
 );
 
 const emit = defineEmits<{
@@ -117,7 +153,37 @@ const query = ref("");
 const activeIndex = ref(0);
 const optionRefs: (Element | null)[] = [];
 
-const options = computed(() => variableOptions(props.groups, query.value));
+// Browsing only: the tab never changes "Preview as" or the stored kinds.
+const ALL_TAB = "all";
+const activeTab = ref<string | number>(props.initialTab ?? props.kind);
+const ownCount = (name: string) =>
+  props.groups.find((g) => g.name === name)?.variables.filter((v) => !v.startsWith("group."))
+    .length ?? 0;
+const tabs = computed(() => [
+  { name: ALL_TAB, label: t("alert_templates.variableTabAll"), count: 0 },
+  ...NOTIFICATION_KINDS.map((kind) => ({
+    name: kind,
+    label: t(kindLabelKey(kind)),
+    count: ownCount(kind),
+  })),
+]);
+const tabKind = computed<NotificationKind>(() =>
+  activeTab.value === ALL_TAB ? props.kind : (activeTab.value as NotificationKind),
+);
+// A kind tab lists its own group, then Common.
+const tabGroups = computed(() =>
+  activeTab.value === ALL_TAB
+    ? props.groups
+    : [String(activeTab.value), "common"]
+        .map((name) => props.groups.find((g) => g.name === name))
+        .filter((g): g is VariableGroup => !!g),
+);
+const tabSamples = computed(() =>
+  activeTab.value === ALL_TAB || tabKind.value === props.kind
+    ? props.samples
+    : (props.samplesByKind?.[tabKind.value] ?? null),
+);
+const options = computed(() => variableOptions(tabGroups.value, query.value));
 const filteredGroups = computed(() => {
   const out: { name: string; label: string; names: string[] }[] = [];
   for (const option of options.value) {
@@ -142,9 +208,9 @@ const activeId = computed(() => {
   return option ? optionId(option.group, option.name) : undefined;
 });
 const tokenOf = (name: string) => `{${name}}`;
-const sampleOf = (name: string) => props.samples?.[name]?.trim() ?? "";
+const sampleOf = (name: string) => tabSamples.value?.[name]?.trim() ?? "";
 
-watch(query, () => {
+watch([query, activeTab], () => {
   activeIndex.value = 0;
 });
 
@@ -155,7 +221,14 @@ const move = (step: number) => {
   optionRefs[activeIndex.value]?.scrollIntoView?.({ block: "nearest" });
 };
 
+// Keys act on the list only from the search box, so the tab triggers keep their own keys.
 const onKeydown = (event: KeyboardEvent) => {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    emit("close");
+    return;
+  }
+  if (!(event.target instanceof HTMLInputElement)) return;
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
     move(event.key === "ArrowDown" ? 1 : -1);
@@ -164,9 +237,6 @@ const onKeydown = (event: KeyboardEvent) => {
     if (!option) return;
     event.preventDefault();
     emit("insert", option.name);
-  } else if (event.key === "Escape") {
-    event.preventDefault();
-    emit("close");
   }
 };
 

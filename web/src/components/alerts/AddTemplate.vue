@@ -120,7 +120,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :is-seeded="isSeededTemplate"
                 :variable-groups="pickerGroups"
                 :variable-samples="variableSamples"
+                :variable-samples-by-kind="variableSamplesByKind"
                 :preview-kind="previewKind"
+                :picker-kind="servedKinds[0] ?? previewKind"
                 data-test="add-template-content-form"
               />
             </template>
@@ -261,6 +263,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="add-template-preview-panel"
               @variable-groups="(groups) => (variableGroups = groups)"
               @variable-samples="(samples) => (variableSamples = samples)"
+              @variable-samples-by-kind="(samples) => (variableSamplesByKind = samples)"
               @kind-change="(kind) => (previewKind = kind)"
             />
             <OSeparator class="-ms-2 me-2 mt-2" />
@@ -562,6 +565,7 @@ const shownVariableGroups = computed(() =>
 const pickerGroups = computed(() => groupsFor(allKindsOrdered.value));
 // Filled with the preview response; null when the server sends no samples.
 const variableSamples = ref<Record<string, string> | null>(null);
+const variableSamplesByKind = ref<Record<string, Record<string, string>> | null>(null);
 const previewKind = ref<NotificationKind>("alert");
 const variableGroupLabel = (name: string) =>
   isKind(name) ? t(kindLabelKey(name)) : t("alert_templates.variableGroupCommon");

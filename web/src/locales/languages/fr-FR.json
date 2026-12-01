@@ -15870,6 +15870,8 @@
     "emptyForKind": "vide pour {kind}",
     "noVariablesMatch": "Aucune variable ne correspond",
     "variableGroupCount": "{group} ({count})",
+    "variableTabAll": "Toutes",
+    "pickerTabHint": "Exemples pour {kind}. L'onglet ne change pas « {previewAs} ».",
     "previewAsHintAll": "Ce modèle est utilisé pour tous les types. « Aperçu en tant que » ne change que les données d'exemple.",
     "previewAsHintLimited": "« Aperçu en tant que » ne change que les données d'exemple. La note à gauche indique les types qui utilisent ce modèle.",
     "emptyVariablesSummary": "{count} variable du titre ou du corps est vide pour {kind} : {names}. | {count} variables du titre ou du corps sont vides pour {kind} : {names}.",

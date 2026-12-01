@@ -15870,6 +15870,8 @@
     "emptyForKind": "{kind} では空",
     "noVariablesMatch": "一致する変数はありません",
     "variableGroupCount": "{group} ({count})",
+    "variableTabAll": "すべて",
+    "pickerTabHint": "{kind} のサンプルです。タブを切り替えても「{previewAs}」は変わりません。",
     "previewAsHintAll": "このテンプレートはすべての種類に使われます。「プレビューの種類」はサンプルデータだけを変えます。",
     "previewAsHintLimited": "「プレビューの種類」はサンプルデータだけを変えます。このテンプレートを使う種類は左のメモを参照してください。",
     "emptyVariablesSummary": "タイトルまたは本文の {count} 個の変数が {kind} では空です: {names}。 | タイトルまたは本文の {count} 個の変数が {kind} では空です: {names}。",

@@ -15870,6 +15870,8 @@
     "emptyForKind": "{kind}에서 비어 있음",
     "noVariablesMatch": "일치하는 변수가 없습니다",
     "variableGroupCount": "{group} ({count})",
+    "variableTabAll": "전체",
+    "pickerTabHint": "{kind} 샘플입니다. 탭은 \"{previewAs}\"를 바꾸지 않습니다.",
     "previewAsHintAll": "이 템플릿은 모든 종류에 사용됩니다. \"미리보기 종류\"는 샘플 데이터만 바꿉니다.",
     "previewAsHintLimited": "\"미리보기 종류\"는 샘플 데이터만 바꿉니다. 이 템플릿을 사용하는 종류는 왼쪽 메모를 참고하세요.",
     "emptyVariablesSummary": "제목 또는 본문의 변수 {count}개가 {kind}에서 비어 있습니다: {names}. | 제목 또는 본문의 변수 {count}개가 {kind}에서 비어 있습니다: {names}.",

@@ -15870,6 +15870,8 @@
     "emptyForKind": "leeg voor {kind}",
     "noVariablesMatch": "Geen variabele gevonden",
     "variableGroupCount": "{group} ({count})",
+    "variableTabAll": "Alle",
+    "pickerTabHint": "Voorbeelden voor {kind}. Het tabblad wijzigt \"{previewAs}\" niet.",
     "previewAsHintAll": "Deze sjabloon wordt voor elk type gebruikt. \"Voorbeeld als\" wijzigt alleen de voorbeeldgegevens.",
     "previewAsHintLimited": "\"Voorbeeld als\" wijzigt alleen de voorbeeldgegevens. De notitie links noemt de typen die deze sjabloon gebruiken.",
     "emptyVariablesSummary": "{count} variabele in de titel of tekst is leeg voor {kind}: {names}. | {count} variabelen in de titel of tekst zijn leeg voor {kind}: {names}.",

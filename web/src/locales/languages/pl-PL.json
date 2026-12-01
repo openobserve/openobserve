@@ -15870,6 +15870,8 @@
     "emptyForKind": "pusta dla {kind}",
     "noVariablesMatch": "Brak pasującej zmiennej",
     "variableGroupCount": "{group} ({count})",
+    "variableTabAll": "Wszystkie",
+    "pickerTabHint": "Przykłady dla {kind}. Karta nie zmienia ustawienia \"{previewAs}\".",
     "previewAsHintAll": "Ten szablon jest używany dla każdego rodzaju. \"Podgląd jako\" zmienia tylko przykładowe dane.",
     "previewAsHintLimited": "\"Podgląd jako\" zmienia tylko przykładowe dane. Notatka po lewej podaje rodzaje, które używają tego szablonu.",
     "emptyVariablesSummary": "{count} zmienna w tytule lub treści jest pusta dla {kind}: {names}. | {count} zmienne w tytule lub treści są puste dla {kind}: {names}.",

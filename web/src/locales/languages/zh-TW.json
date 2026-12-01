@@ -15865,6 +15865,8 @@
     "emptyForKind": "{kind} 中為空",
     "noVariablesMatch": "沒有符合的變數",
     "variableGroupCount": "{group}（{count}）",
+    "variableTabAll": "全部",
+    "pickerTabHint": "{kind} 的範例值。切換分頁不會變更「{previewAs}」。",
     "previewAsHintAll": "此範本用於所有類型。「預覽類型」只改變範例資料。",
     "previewAsHintLimited": "「預覽類型」只改變範例資料。使用此範本的類型見左側說明。",
     "emptyVariablesSummary": "標題或內文中有 {count} 個變數在 {kind} 中為空：{names}。 | 標題或內文中有 {count} 個變數在 {kind} 中為空：{names}。",

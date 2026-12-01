@@ -1150,8 +1150,11 @@ describe("AddTemplate - variable picker groups and the custom guide", () => {
     const w = await mountComp();
     await panel(w).vm.$emit("variable-groups", groups);
     await panel(w).vm.$emit("variable-samples", { alert_name: "Sample CPU alert" });
+    await panel(w).vm.$emit("variable-samples-by-kind", { anomaly: { alert_name: "a" } });
     await flushPromises();
     expect(w.find('[data-test="add-template-variable-guide-collapsible"]').exists()).toBe(false);
+    expect(form(w).props("variableSamplesByKind")).toEqual({ anomaly: { alert_name: "a" } });
+    expect(form(w).props("pickerKind")).toBe("alert");
     expect(pickerGroups(w)).toEqual(["common", "alert", "anomaly", "downtime"]);
     expect(form(w).props("variableSamples")).toEqual({ alert_name: "Sample CPU alert" });
     expect(form(w).props("previewKind")).toBe("alert");
@@ -1159,6 +1162,8 @@ describe("AddTemplate - variable picker groups and the custom guide", () => {
     await kindSelect(w).vm.$emit("update:modelValue", "anomaly");
     await flushPromises();
     expect(form(w).props("previewKind")).toBe("anomaly");
+    // The picker opens on the Preview as kind.
+    expect(form(w).props("pickerKind")).toBe("anomaly");
     expect(pickerGroups(w)).toEqual(["common", "alert", "anomaly", "downtime"]);
   });
 
@@ -1230,6 +1235,8 @@ describe("AddTemplate - variable picker groups and the custom guide", () => {
     ]);
     // The stored kinds lead, in fixed order, then the other kinds.
     expect(pickerGroups(w)).toEqual(["common", "anomaly", "downtime", "alert"]);
+    // The picker opens on the first stored kind, whatever Preview as is.
+    expect(form(w).props("pickerKind")).toBe("anomaly");
 
     await selectCustomMode(w);
     (w.vm as any).variableGuideOpen = true;

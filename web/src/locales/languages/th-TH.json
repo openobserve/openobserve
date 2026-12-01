@@ -15868,6 +15868,8 @@
     "emptyForKind": "ว่างสำหรับ {kind}",
     "noVariablesMatch": "ไม่มีตัวแปรที่ตรงกัน",
     "variableGroupCount": "{group} ({count})",
+    "variableTabAll": "ทั้งหมด",
+    "pickerTabHint": "ตัวอย่างสำหรับ {kind} แท็บนี้ไม่เปลี่ยน \"{previewAs}\"",
     "previewAsHintAll": "เทมเพลตนี้ใช้กับทุกประเภท \"แสดงตัวอย่างเป็น\" เปลี่ยนเฉพาะข้อมูลตัวอย่าง",
     "previewAsHintLimited": "\"แสดงตัวอย่างเป็น\" เปลี่ยนเฉพาะข้อมูลตัวอย่าง ดูหมายเหตุทางซ้ายสำหรับประเภทที่ใช้เทมเพลตนี้",
     "emptyVariablesSummary": "ตัวแปร {count} ตัวในชื่อเรื่องหรือเนื้อหาว่างสำหรับ {kind}: {names} | ตัวแปร {count} ตัวในชื่อเรื่องหรือเนื้อหาว่างสำหรับ {kind}: {names}",

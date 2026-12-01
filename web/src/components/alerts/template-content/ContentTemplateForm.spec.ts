@@ -345,7 +345,9 @@ describe("ContentTemplateForm", () => {
       const w = await mountForm(emptyContentSpec(), {
         variableGroups: groups,
         variableSamples: { alert_name: "x" },
+        variableSamplesByKind: { synthetics: { alert_name: "y" } },
         previewKind: "anomaly",
+        pickerKind: "synthetics",
       });
       expect(picker(w, "body")).toBeUndefined();
       await w.find('[data-test="content-template-form-insert-variable-btn"]').trigger("click");
@@ -354,7 +356,9 @@ describe("ContentTemplateForm", () => {
       expect(p.props()).toMatchObject({
         groups,
         samples: { alert_name: "x" },
+        samplesByKind: { synthetics: { alert_name: "y" } },
         kind: "anomaly",
+        initialTab: "synthetics",
       });
       expect(document.activeElement).toBe(
         p.find('[data-test="variable-picker-search"] input').element,

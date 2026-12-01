@@ -75,6 +75,8 @@ pub struct PreviewResponse {
     pub variable_groups: Vec<super::examples::VariableGroup>,
     /// The sample value of every variable in `variable_groups` for the previewed kind.
     pub variable_samples: HashMap<String, String>,
+    /// The same samples for every shipped kind, so a kind tab needs no request.
+    pub variable_samples_by_kind: HashMap<String, HashMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -346,13 +348,28 @@ pub fn preview(req: &PreviewRequest) -> Result<PreviewResponse, PreviewError> {
     };
 
     let variable_groups = super::examples::variable_groups();
+    let variable_samples = variable_samples(&variable_groups, &ctx);
+    // The previewed kind keeps the preview's own context, so its values match the Playground.
+    let variable_samples_by_kind = super::examples::SHIPPED_KINDS
+        .iter()
+        .map(|&kind| {
+            let samples = if kind == req.kind {
+                variable_samples.clone()
+            } else {
+                let example = super::examples::example_context(kind, false);
+                self::variable_samples(&variable_groups, &example)
+            };
+            (kind.as_str().to_string(), samples)
+        })
+        .collect();
     Ok(PreviewResponse {
         payload,
         preview_model,
         unknown_variables: content.unknown_variables,
         empty_variables,
         variables: super::examples::variables_for(req.kind),
-        variable_samples: variable_samples(&variable_groups, &ctx),
+        variable_samples,
+        variable_samples_by_kind,
         variable_groups,
     })
 }
@@ -1146,5 +1163,25 @@ mod tests {
                 "{severity}"
             );
         }
+    }
+
+    #[test]
+    fn the_response_carries_the_samples_of_every_kind() {
+        let got = preview_of(sample_spec(), "slack", NotificationKind::Anomaly);
+        let by_kind = &got.variable_samples_by_kind;
+        for kind in KINDS {
+            assert!(by_kind.contains_key(kind.as_str()), "{kind:?}");
+        }
+        // The previewed kind keeps the preview's own samples.
+        assert_eq!(by_kind["anomaly"], got.variable_samples);
+        let example = super::super::examples::example_context(NotificationKind::Synthetics, false);
+        let synthetics = &by_kind["synthetics"];
+        assert_eq!(
+            synthetics["check_name"],
+            var_value("check_name", &example).unwrap_or_default()
+        );
+        assert!(!synthetics["check_name"].is_empty());
+        assert!(!by_kind["on_call"]["oncall_team"].is_empty());
+        assert_eq!(by_kind["anomaly"]["check_name"], "");
     }
 }

@@ -895,17 +895,22 @@ describe("TemplatePreviewPanel", () => {
   });
 
   it("emits the variable samples, or null from an older server, and each Preview as kind", async () => {
-    const preview = vi
-      .spyOn(templateService, "preview")
-      .mockResolvedValue(
-        makePreviewResponse({ variable_samples: { alert_name: "Sample CPU alert" } }) as any,
-      );
+    const preview = vi.spyOn(templateService, "preview").mockResolvedValue(
+      makePreviewResponse({
+        variable_samples: { alert_name: "Sample CPU alert" },
+        variable_samples_by_kind: { anomaly: { alert_name: "a" } },
+      }) as any,
+    );
     const w = await mountPanel();
+    expect(w.emitted("variable-samples-by-kind")?.[0]).toEqual([null]);
     // A fresh panel first clears samples a parent kept from an earlier mount.
     expect(w.emitted("variable-samples")?.[0]).toEqual([null]);
     await vi.advanceTimersByTimeAsync(300);
     await flushPromises();
     expect(w.emitted("variable-samples")?.at(-1)).toEqual([{ alert_name: "Sample CPU alert" }]);
+    expect(w.emitted("variable-samples-by-kind")?.at(-1)).toEqual([
+      { anomaly: { alert_name: "a" } },
+    ]);
     expect(w.emitted("kind-change")).toEqual([["alert"]]);
 
     preview.mockResolvedValue(makePreviewResponse() as any);

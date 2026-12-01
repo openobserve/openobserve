@@ -15870,6 +15870,8 @@
     "emptyForKind": "vazia para {kind}",
     "noVariablesMatch": "Nenhuma variável corresponde",
     "variableGroupCount": "{group} ({count})",
+    "variableTabAll": "Todas",
+    "pickerTabHint": "Exemplos para {kind}. O separador não altera \"{previewAs}\".",
     "previewAsHintAll": "Este modelo é usado para todos os tipos. \"Pré-visualizar como\" só altera os dados de exemplo.",
     "previewAsHintLimited": "\"Pré-visualizar como\" só altera os dados de exemplo. A nota à esquerda indica os tipos que usam este modelo.",
     "emptyVariablesSummary": "{count} variável do título ou do corpo está vazia para {kind}: {names}. | {count} variáveis do título ou do corpo estão vazias para {kind}: {names}.",

@@ -477,6 +477,8 @@ interface PreviewResponseData {
   variable_groups?: VariableGroup[];
   /** Each variable's value for the previewed kind; absent from an older server. */
   variable_samples?: Record<string, string>;
+  /** The same samples for every kind; absent from an older server. */
+  variable_samples_by_kind?: Record<string, Record<string, string>>;
 }
 
 const props = withDefaults(
@@ -493,6 +495,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   (e: "variable-groups", groups: VariableGroup[]): void;
   (e: "variable-samples", samples: Record<string, string> | null): void;
+  (e: "variable-samples-by-kind", samples: Record<string, Record<string, string>> | null): void;
   (e: "kind-change", kind: NotificationKind): void;
 }>();
 
@@ -571,6 +574,7 @@ watch(
   (kind) => {
     emit("kind-change", kind);
     emit("variable-samples", null);
+    emit("variable-samples-by-kind", null);
   },
   { immediate: true },
 );
@@ -738,6 +742,7 @@ const fetchPreview = async () => {
       emit("variable-groups", previewData.value.variable_groups);
     }
     emit("variable-samples", previewData.value.variable_samples ?? null);
+    emit("variable-samples-by-kind", previewData.value.variable_samples_by_kind ?? null);
   } catch (err: any) {
     if (seq !== requestSeq) return;
     if (err?.response?.status === 403) {

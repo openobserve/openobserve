@@ -15870,6 +15870,8 @@
     "emptyForKind": "vacía para {kind}",
     "noVariablesMatch": "Ninguna variable coincide",
     "variableGroupCount": "{group} ({count})",
+    "variableTabAll": "Todas",
+    "pickerTabHint": "Ejemplos para {kind}. La pestaña no cambia \"{previewAs}\".",
     "previewAsHintAll": "Esta plantilla se usa para todos los tipos. \"Previsualizar como\" solo cambia los datos de ejemplo.",
     "previewAsHintLimited": "\"Previsualizar como\" solo cambia los datos de ejemplo. La nota de la izquierda indica los tipos que usan esta plantilla.",
     "emptyVariablesSummary": "{count} variable del título o el cuerpo está vacía para {kind}: {names}. | {count} variables del título o el cuerpo están vacías para {kind}: {names}.",

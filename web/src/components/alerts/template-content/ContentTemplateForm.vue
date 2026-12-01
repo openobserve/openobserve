@@ -104,6 +104,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :groups="pickerGroups"
             :samples="variableSamples"
             :kind="previewKind"
+            :samples-by-kind="variableSamplesByKind ?? null"
+            :initial-tab="pickerKind ?? previewKind"
             data-test="content-template-form-body-variable-picker"
             @insert="insertFromBodyPicker"
             @close="closeBodyPicker"
@@ -448,6 +450,9 @@ const props = defineProps<{
   /** Each variable's sample for `previewKind`; null hides the sample column. */
   variableSamples?: Record<string, string> | null;
   previewKind?: NotificationKind;
+  variableSamplesByKind?: Record<string, Record<string, string>> | null;
+  /** The kind tab the picker opens on: a limited template's first stored kind, else `previewKind`. */
+  pickerKind?: NotificationKind;
 }>();
 
 const emit = defineEmits<{

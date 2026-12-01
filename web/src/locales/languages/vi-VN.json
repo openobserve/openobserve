@@ -15870,6 +15870,8 @@
     "emptyForKind": "trống cho {kind}",
     "noVariablesMatch": "Không có biến phù hợp",
     "variableGroupCount": "{group} ({count})",
+    "variableTabAll": "Tất cả",
+    "pickerTabHint": "Mẫu cho {kind}. Thẻ này không đổi \"{previewAs}\".",
     "previewAsHintAll": "Mẫu này được dùng cho mọi loại. \"Xem trước dưới dạng\" chỉ đổi dữ liệu mẫu.",
     "previewAsHintLimited": "\"Xem trước dưới dạng\" chỉ đổi dữ liệu mẫu. Xem ghi chú bên trái để biết các loại dùng mẫu này.",
     "emptyVariablesSummary": "{count} biến trong tiêu đề hoặc nội dung trống cho {kind}: {names}. | {count} biến trong tiêu đề hoặc nội dung trống cho {kind}: {names}.",

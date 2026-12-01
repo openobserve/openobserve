@@ -15870,6 +15870,8 @@
     "emptyForKind": "leer für {kind}",
     "noVariablesMatch": "Keine passende Variable",
     "variableGroupCount": "{group} ({count})",
+    "variableTabAll": "Alle",
+    "pickerTabHint": "Beispielwerte für {kind}. Der Tab ändert \"{previewAs}\" nicht.",
     "previewAsHintAll": "Diese Vorlage wird für jeden Typ verwendet. \"Vorschau als\" ändert nur die Beispieldaten.",
     "previewAsHintLimited": "\"Vorschau als\" ändert nur die Beispieldaten. Die Hinweise links nennen die Typen, die diese Vorlage verwenden.",
     "emptyVariablesSummary": "{count} Variable im Titel oder Text ist für {kind} leer: {names}. | {count} Variablen im Titel oder Text sind für {kind} leer: {names}.",

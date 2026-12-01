@@ -15870,6 +15870,8 @@
     "emptyForKind": "пусто для {kind}",
     "noVariablesMatch": "Нет подходящих переменных",
     "variableGroupCount": "{group} ({count})",
+    "variableTabAll": "Все",
+    "pickerTabHint": "Примеры для {kind}. Вкладка не меняет «{previewAs}».",
     "previewAsHintAll": "Этот шаблон используется для всех типов. \"Просмотр как\" меняет только пример данных.",
     "previewAsHintLimited": "\"Просмотр как\" меняет только пример данных. Заметка слева называет типы, которые используют этот шаблон.",
     "emptyVariablesSummary": "{count} переменная в заголовке или тексте пуста для {kind}: {names}. | {count} переменных в заголовке или тексте пусты для {kind}: {names}.",

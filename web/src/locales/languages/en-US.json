@@ -15868,6 +15868,8 @@
     "emptyForKind": "empty for {kind}",
     "noVariablesMatch": "No variable matches",
     "variableGroupCount": "{group} ({count})",
+    "variableTabAll": "All",
+    "pickerTabHint": "Samples for {kind}. The tab does not change \"{previewAs}\".",
     "previewAsHintAll": "This template is used for every kind. \"Preview as\" only changes the sample data.",
     "previewAsHintLimited": "\"Preview as\" only changes the sample data. See the note on the left for the kinds that use this template.",
     "emptyVariablesSummary": "{count} variable in the title or body is empty for {kind}: {names}. | {count} variables in the title or body are empty for {kind}: {names}.",
