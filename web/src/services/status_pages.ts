@@ -12,6 +12,7 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
+import type { AxiosRequestConfig } from "axios";
 import http from "./http";
 import analytics from "./product_analytics";
 
@@ -132,10 +133,14 @@ export interface StatusPageDomain {
 }
 
 const statusPagesService = {
-  list: (orgIdentifier: string) => http().get(`/api/${orgIdentifier}/status_pages`),
+  list: (orgIdentifier: string, options?: AxiosRequestConfig) =>
+    http().get<{ pages: StatusPageListItem[] }>(`/api/${orgIdentifier}/status_pages`, options),
 
-  get: (orgIdentifier: string, id: string) =>
-    http().get(`/api/${orgIdentifier}/status_pages/${id}`),
+  get: (orgIdentifier: string, id: string, options?: AxiosRequestConfig) =>
+    http().get<StatusPageListItem & { components?: StatusPageComponent[] }>(
+      `/api/${orgIdentifier}/status_pages/${encodeURIComponent(id)}`,
+      options,
+    ),
 
   create: (orgIdentifier: string, payload: { name: string; description?: string }) =>
     http()

@@ -1469,6 +1469,11 @@ describe("useRoutes (router.ts)", () => {
       expect(route.path).toBe("alerts/add");
     });
 
+    it.each(["addAlert", "addSlo"])("allows day-one setup to reach %s on empty orgs", (name) => {
+      const { homeChildRoutes } = useRoutes();
+      expect(findRoute(homeChildRoutes, name)?.meta?.allowOnEmptyData).toBe(true);
+    });
+
     it("should include alertHistory route", () => {
       const { homeChildRoutes } = useRoutes();
       const route = findRoute(homeChildRoutes, "alertHistory");
@@ -2844,6 +2849,45 @@ describe("useRoutes (router.ts)", () => {
       } finally {
         store.state.zoConfig = { ...store.state.zoConfig, custom_hide_menus: previous };
       }
+    });
+  });
+
+  describe("legacy incident link", () => {
+    const buildRouter = async () => {
+      const actual =
+        await vi.importActual<typeof import("./useEnterpriseRoutes")>("./useEnterpriseRoutes");
+      const { homeChildRoutes } = useRoutes();
+      const catchAll = homeChildRoutes.find((r: any) => r.path === "/:catchAll(.*)*");
+      return createRouter({
+        history: createMemoryHistory(),
+        routes: [
+          {
+            path: "/",
+            component: { name: "Layout" },
+            children: [...homeChildRoutes.filter((r: any) => r !== catchAll), ...actual.default()],
+          },
+          catchAll,
+        ],
+      });
+    };
+
+    it("redirects /alerts/incidents/:id to the incident page with its query", async () => {
+      const router = await buildRouter();
+      const legacy = router.resolve("/alerts/incidents/abc?org_identifier=x");
+      const record = legacy.matched.at(-1)!;
+      expect(record.path).toBe("/alerts/incidents/:id");
+      expect(record.meta.licenseFeature).toBe("incidents");
+
+      const target = router.resolve((record.redirect as any)(legacy));
+      expect(target.name).toBe("incidentDetail");
+      expect(target.params).toEqual({ id: "abc" });
+      expect(target.query).toEqual({ org_identifier: "x" });
+    });
+
+    it("leaves the alerts routes beside it where they were", async () => {
+      const router = await buildRouter();
+      expect(router.resolve("/alerts/detail/a1").name).toBe("alertDetail");
+      expect(router.resolve("/alerts/history").name).toBe("alertHistory");
     });
   });
 

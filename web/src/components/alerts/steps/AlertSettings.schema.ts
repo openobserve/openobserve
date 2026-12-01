@@ -39,6 +39,7 @@
 // trigger_condition keeps number types.
 
 import { z } from "zod";
+import { trimRunbookUrl } from "@/utils/alerts/alertDataTransforms";
 import type { Translator } from "./QueryConfig.schema";
 
 // Validation messages are i18n-driven — `alerts.validation.*` locale keys,
@@ -97,6 +98,21 @@ export const alertSettingsCreatesIncidentSchema = z.boolean().optional();
 
 export const alertSettingsIncidentTitleTemplateSchema = z.string().max(1024).optional();
 
+export const makeRunbookUrlSchema = (t: Translator) =>
+  z
+    .string()
+    .optional()
+    .superRefine((value, ctx) => {
+      const url = trimRunbookUrl(value ?? "");
+      if (!url) return;
+
+      if ([...url].length > 2048) {
+        ctx.addIssue({ code: "custom", message: t("alerts.alertSettings.runbookUrlTooLong") });
+      } else if (!/^https?:\/\/[^/?#]+/i.test(url) || /\p{White_Space}/u.test(url)) {
+        ctx.addIssue({ code: "custom", message: t("alerts.alertSettings.runbookUrlInvalid") });
+      }
+    });
+
 export const alertSettingsNotifyOnRecoverySchema = z.boolean().optional();
 
 /** suppress_repeats: optional. Enterprise only; on = notify once per state change. */
@@ -130,6 +146,7 @@ export const makeAlertSettingsShape = (t: Translator) =>
     destinations: z.array(z.string()).optional(),
     creates_incident: alertSettingsCreatesIncidentSchema,
     incident_title_template: alertSettingsIncidentTitleTemplateSchema,
+    runbook_url: makeRunbookUrlSchema(t),
     notify_on_recovery: alertSettingsNotifyOnRecoverySchema,
     recovery_destinations: alertSettingsRecoveryDestinationsSchema,
     keep_firing_for: makeKeepFiringForSchema(t),
@@ -156,6 +173,7 @@ export const createAlertSettingsSchema = (t: Translator, isRealTime: boolean) =>
     workflows: z.array(z.string()).optional(),
     creates_incident: alertSettingsCreatesIncidentSchema,
     incident_title_template: alertSettingsIncidentTitleTemplateSchema,
+    runbook_url: makeRunbookUrlSchema(t),
     notify_on_recovery: alertSettingsNotifyOnRecoverySchema,
     recovery_destinations: alertSettingsRecoveryDestinationsSchema,
     keep_firing_for: makeKeepFiringForSchema(t),

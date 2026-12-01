@@ -19,8 +19,8 @@ use std::collections::{HashMap, HashSet};
 
 use config::meta::autoresolve::StepState;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
+    QueryOrder, QuerySelect, Set,
     sea_query::{Expr, Query},
 };
 
@@ -79,6 +79,24 @@ pub struct ConsumePins {
 
 pub async fn list_for_run(org: &str, run_id: &str) -> Result<Vec<Model>, Error> {
     list_for_run_with(get_orm_client_ro().await, org, run_id).await
+}
+
+pub async fn count_running(org: &str, run_id: &str) -> Result<u32, Error> {
+    count_running_with(get_orm_client_rw().await, org, run_id).await
+}
+
+pub async fn count_running_with(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    run_id: &str,
+) -> Result<u32, Error> {
+    let count = Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::RunId.eq(run_id))
+        .filter(Column::State.eq(StepState::Running.as_str()))
+        .count(conn)
+        .await?;
+    Ok(u32::try_from(count).unwrap_or(u32::MAX))
 }
 
 pub async fn list_for_run_with<C: ConnectionTrait>(
@@ -356,6 +374,32 @@ pub async fn set_many<C: ConnectionTrait>(
         moved += res.rows_affected;
     }
     Ok(moved)
+}
+
+pub async fn reset_for_approval<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    ids: &[String],
+) -> Result<(), Error> {
+    for chunk in ids.chunks(ID_CHUNK) {
+        Entity::update_many()
+            .col_expr(Column::State, Expr::value(StepState::Proposed.as_str()))
+            .col_expr(
+                Column::ConnectionFingerprint,
+                Expr::value(Option::<String>::None),
+            )
+            .col_expr(Column::Result, Expr::value(Option::<String>::None))
+            .col_expr(Column::ResultRaw, Expr::value(Option::<String>::None))
+            .col_expr(Column::Error, Expr::value(Option::<String>::None))
+            .col_expr(Column::ConsumedAtUs, Expr::value(Option::<i64>::None))
+            .col_expr(Column::FinishedAtUs, Expr::value(Option::<i64>::None))
+            .filter(Column::Org.eq(org))
+            .filter(Column::Id.is_in(chunk.to_vec()))
+            .filter(Column::State.is_in([StepState::Approved.as_str(), StepState::Done.as_str()]))
+            .exec(conn)
+            .await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

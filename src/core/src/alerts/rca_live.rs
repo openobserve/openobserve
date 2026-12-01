@@ -15,6 +15,8 @@
 
 //! The thread, summary and steering of an RCA run, for its GET routes and its live stream.
 
+mod evidence;
+
 use std::{
     collections::{BTreeMap, HashMap},
     hash::{DefaultHasher, Hash, Hasher},
@@ -22,16 +24,22 @@ use std::{
     time::Duration,
 };
 
+use common::meta::incidents_v2::incidents_v2_enabled;
 use config::{
     meta::{
         alerts::{
             rca_runs::RunState,
             rca_steering::{SteerRecord, SteerStatus},
         },
-        oncall::rca_run::{self, RcaRunRecord, RcaRunSummary},
+        oncall::{
+            confidence::{GradeTrust, ToolCallRecord},
+            rca_run::{self, RcaRunRecord, RcaRunSummary},
+        },
     },
     metrics::RCA_LIVE_STREAMS,
 };
+pub use evidence::project_run_result;
+use evidence::{EvidenceProjection, EvidenceVisibility};
 use http::StatusCode;
 use infra::table::{
     ai_chat_sessions::{self, Model as SessionRow},
@@ -51,7 +59,7 @@ use super::{
 };
 use crate::ai_chat::{
     CommittedPrefix, ReadError, fork,
-    rca_ledger::{RunTranscript, decode_run_with, run_tool_classes},
+    rca_ledger::{RunTranscript, decode_run_for_org, run_tool_classes},
     rca_thread::{self, RcaThread, Transcript},
     read_committed_prefix,
 };
@@ -66,6 +74,12 @@ const HEARTBEAT_AFTER: Duration = Duration::from_secs(15);
 const READ_RETRY_AFTER: Duration = Duration::from_secs(5);
 /// How long a terminal run may wait for its stored record.
 const SETTLE_WITHIN: Duration = Duration::from_secs(30);
+const READ_CAPABILITIES: [&str; 4] = [
+    "service_versions",
+    "service_streams",
+    "incident_events",
+    "service_graph_edge_trend",
+];
 
 /// The status and message a part's GET route answers with when it cannot build the part.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +116,7 @@ pub struct RunParts<'a, R> {
     run: &'a RunRow,
     session: &'a RunSession,
     reader: &'a R,
+    v2_enabled: bool,
     events: OnceCell<Result<CommittedPrefix, ReadError>>,
     decoded: OnceLock<RunTranscript>,
 }
@@ -117,6 +132,7 @@ pub enum LiveFrame {
 pub struct LiveSpec {
     pub org_id: String,
     pub incident_id: String,
+    pub viewer: Option<String>,
     /// Without a run the stream sends only `rca`, `error` and `end`.
     pub run_id: Option<String>,
     /// The org setting `ai_rca_thread_tool_output`, read once at connect.
@@ -139,7 +155,8 @@ pub struct LiveStream<R> {
     incident_mark: Option<IncidentMark>,
     run_mark: Option<RunMark>,
     steer_marks: Option<Vec<SteerMark>>,
-    /// After a 410 the stream sends no more `thread` or `summary`.
+    summary_access: Option<(EvidenceProjection, EvidenceVisibility)>,
+    /// A missing transcript can still be followed by a stored summary.
     transcript_gone: bool,
     /// When a failed transcript read is due again.
     retry_at_us: Option<i64>,
@@ -166,6 +183,7 @@ struct Rebuild {
     latest_run_id: Option<String>,
     /// The head already sent the summary, built from the run row alone.
     summary_sent: bool,
+    v2_enabled: bool,
     failure: Option<PartError>,
 }
 
@@ -182,8 +200,44 @@ struct RunMark {
     updated_at: i64,
     state: String,
     has_result: bool,
+    fenced: bool,
+    security_case: bool,
+    v2_enabled: bool,
     /// `last_committed_seq` and `updated_at` of the session row.
     session: Option<(i64, i64)>,
+}
+
+struct PreparedSummary {
+    summary: RcaRunSummary,
+    projection: Option<EvidenceProjection>,
+}
+
+impl PreparedSummary {
+    async fn for_viewer(
+        self,
+        viewer: Option<&str>,
+    ) -> (
+        RcaRunSummary,
+        Option<(EvidenceProjection, EvidenceVisibility)>,
+    ) {
+        let Self {
+            mut summary,
+            projection,
+        } = self;
+        let access = if let (Some(projection), Some(viewer)) = (projection, viewer) {
+            let visibility = projection.visibility(viewer).await;
+            visibility.apply(&mut summary.evidence, &mut summary.unverified);
+            let projected = body(&(&summary.evidence, &summary.unverified));
+            summary
+                .state_version
+                .push_str(&format!(".auth.{:016x}", hash_of(&projected)));
+            Some((projection, visibility))
+        } else {
+            summary.strip_gaps_b5_metadata();
+            None
+        };
+        (summary, access)
+    }
 }
 
 /// A steering row of the fingerprint; a row has no `updated_at`.
@@ -269,7 +323,18 @@ impl PartError {
 
 impl RunSession {
     /// `row` is the run's session row, if it has one.
-    pub fn of(run: &RunRow, row: Option<SessionRow>) -> Self {
+    pub async fn of(run: &RunRow, row: Option<SessionRow>) -> Self {
+        match infra::table::rca_fence::is_fenced(run).await {
+            Ok(false) => {}
+            Ok(true) => return Self::None,
+            Err(error) => {
+                log::warn!(
+                    "[RCA] cannot classify run {}: {error}; transcript withheld",
+                    run.run_id
+                );
+                return Self::None;
+            }
+        }
         match (run.session_id.as_deref(), row) {
             (None, _) => Self::None,
             (Some(_), Some(row)) => Self::Present(Box::new(row)),
@@ -280,11 +345,14 @@ impl RunSession {
     }
 
     pub async fn load(org_id: &str, run: &RunRow) -> anyhow::Result<Self> {
+        if infra::table::rca_fence::is_fenced(run).await? {
+            return Ok(Self::None);
+        }
         let row = match run.session_id.as_deref() {
             Some(session_id) => ai_chat_sessions::get(org_id, session_id).await?,
             None => None,
         };
-        Ok(Self::of(run, row))
+        Ok(Self::of(run, row).await)
     }
 }
 
@@ -322,14 +390,7 @@ fn settle_lost_tail(
 
 impl<'a, R: TranscriptReader> RunParts<'a, R> {
     pub fn new(org_id: &'a str, run: &'a RunRow, session: &'a RunSession, reader: &'a R) -> Self {
-        Self {
-            org_id,
-            run,
-            session,
-            reader,
-            events: OnceCell::new(),
-            decoded: OnceLock::new(),
-        }
+        Self::with_v2(org_id, run, session, reader, incidents_v2_enabled())
     }
 
     /// The thread's `state_version`; `None` when the thread is an error.
@@ -389,87 +450,36 @@ impl<'a, R: TranscriptReader> RunParts<'a, R> {
     /// The summary's `state_version`; `None` when the summary is an error.
     pub fn summary_version(&self) -> Option<String> {
         let state = self.state()?;
-        match self.session {
+        let version = match self.session {
             RunSession::Present(session) if reads_session(self.run, state) => {
-                Some(session_version(session, self.run, false))
+                session_version(session, self.run, false)
             }
-            RunSession::Expired if !state.is_terminal() => None,
-            _ => Some(run_version(self.run)),
-        }
+            RunSession::Expired if !state.is_terminal() => return None,
+            _ => run_version(self.run),
+        };
+        Some(summary_state_version(version, self.v2_enabled))
     }
 
-    /// The body of GET `…/summary`; `None` rows are read when an author is needed.
+    #[cfg(test)]
     pub async fn summary(
         &self,
         steer_rows: Option<&[SteerRecord]>,
     ) -> Result<RcaRunSummary, PartError> {
-        let run = self.run;
-        let run_id = &run.run_id;
-        let state = run.state.parse::<RunState>().map_err(|_| {
-            PartError::internal(format!("run {run_id} has an unknown state {}", run.state))
-        })?;
-
-        if state.is_terminal() {
-            // Until the record is stored, the same record built from the transcript stands in.
-            if reads_session(run, state)
-                && let RunSession::Present(session) = self.session
-            {
-                let transcript = self
-                    .decoded(session)
-                    .await
-                    .map_err(|e| PartError::read(run_id, &session.session_id, true, e))?;
-                let authors = steer_authors(self.org_id, run_id, steer_rows).await;
-                return Ok(partial_summary(
-                    run_id,
-                    state,
-                    session_version(session, run, false),
-                    transcript,
-                    &authors,
-                    run.ended_at.unwrap_or(run.updated_at),
-                ));
-            }
-            let version = run_version(run);
-            return Ok(match run.result.as_deref() {
-                Some(result) => match serde_json::from_str::<RcaRunRecord>(result) {
-                    Ok(record) => rca_run::summary_from_record(run_id, state, version, &record),
-                    Err(e) => {
-                        log::warn!(
-                            "[INCIDENTS::RCA] run {run_id} has an unreadable result record, serving it as legacy: {e}"
-                        );
-                        rca_run::summary_legacy(run_id, state, version)
-                    }
-                },
-                None => rca_run::summary_legacy(run_id, state, version),
-            });
-        }
-
-        let session = match self.session {
-            RunSession::None => {
-                return Ok(rca_run::summary_live(
-                    run_id,
-                    state,
-                    run_version(run),
-                    &[],
-                    &[],
-                    &BTreeMap::new(),
-                ));
-            }
-            RunSession::Expired => return Err(PartError::expired()),
-            RunSession::Present(session) => session,
-        };
-        let transcript = self
-            .decoded(session)
+        Ok(self
+            .prepare_summary(steer_rows)
+            .await?
+            .for_viewer(None)
             .await
-            .map_err(|e| PartError::read(run_id, &session.session_id, false, e))?;
-        let authors = steer_authors(self.org_id, run_id, steer_rows).await;
-        Ok(rca_run::summary_live(
-            run_id,
-            state,
-            session_version(session, run, false),
-            &transcript.calls,
-            &transcript.tool_log,
-            &authors,
-        ))
+            .0)
+    }
+
+    pub async fn summary_for_viewer(&self, viewer: &str) -> Result<RcaRunSummary, PartError> {
+        Ok(self
+            .prepare_summary(None)
+            .await?
+            .for_viewer(Some(viewer))
+            .await
+            .0)
     }
 
     /// The transcript for the steering view; a failed read leaves it out, as GET does.
@@ -486,6 +496,168 @@ impl<'a, R: TranscriptReader> RunParts<'a, R> {
                 );
                 None
             }
+        }
+    }
+
+    fn with_v2(
+        org_id: &'a str,
+        run: &'a RunRow,
+        session: &'a RunSession,
+        reader: &'a R,
+        v2_enabled: bool,
+    ) -> Self {
+        Self {
+            org_id,
+            run,
+            session,
+            reader,
+            v2_enabled,
+            events: OnceCell::new(),
+            decoded: OnceLock::new(),
+        }
+    }
+
+    async fn prepare_summary(
+        &self,
+        steer_rows: Option<&[SteerRecord]>,
+    ) -> Result<PreparedSummary, PartError> {
+        let run = self.run;
+        let run_id = &run.run_id;
+        let state = run.state.parse::<RunState>().map_err(|_| {
+            PartError::internal(format!("run {run_id} has an unknown state {}", run.state))
+        })?;
+
+        let mut prepared = if infra::table::rca_fence::is_fenced(run)
+            .await
+            .map_err(PartError::internal)?
+        {
+            self.with_sources(
+                rca_run::summary_legacy(run_id, state, run_version(run)),
+                &[],
+            )
+        } else {
+            self.build_summary(state, steer_rows).await?
+        };
+        let summary = &mut prepared.summary;
+        summary.state_version =
+            summary_state_version(std::mem::take(&mut summary.state_version), self.v2_enabled);
+        if self.v2_enabled {
+            summary.unavailable_capabilities = unavailable_capabilities(run);
+        } else {
+            if let Some(leading) = &mut summary.card.leading {
+                leading.since_us = None;
+            }
+            if let Some(verdict) = &mut summary.card.verdict_so_far {
+                verdict.changed_at_us = None;
+            }
+            summary.card.next_check = None;
+            summary.card.next_check_evidence.clear();
+            summary.card.proposed_actions.clear();
+        }
+        Ok(prepared)
+    }
+
+    async fn build_summary(
+        &self,
+        state: RunState,
+        steer_rows: Option<&[SteerRecord]>,
+    ) -> Result<PreparedSummary, PartError> {
+        let run = self.run;
+        let run_id = &run.run_id;
+        if state.is_terminal() {
+            // Until the record is stored, the same record built from the transcript stands in.
+            if reads_session(run, state)
+                && let RunSession::Present(session) = self.session
+            {
+                let transcript = self
+                    .decoded(session)
+                    .await
+                    .map_err(|e| PartError::read(run_id, &session.session_id, true, e))?;
+                let authors = steer_authors(self.org_id, run_id, steer_rows).await;
+                let record = partial_record(
+                    transcript,
+                    &authors,
+                    run.ended_at.unwrap_or(run.updated_at),
+                    self.v2_enabled,
+                );
+                return Ok(self.with_sources(
+                    rca_run::summary_from_record(
+                        run_id,
+                        state,
+                        session_version(session, run, false),
+                        &record,
+                    ),
+                    &record.cited_calls,
+                ));
+            }
+            let version = run_version(run);
+            return Ok(match run.result.as_deref() {
+                Some(result) => match serde_json::from_str::<RcaRunRecord>(result) {
+                    Ok(record) => self.with_sources(
+                        rca_run::summary_from_record(run_id, state, version, &record),
+                        &record.cited_calls,
+                    ),
+                    Err(e) => {
+                        log::warn!(
+                            "[INCIDENTS::RCA] run {run_id} has an unreadable result record, serving it as legacy: {e}"
+                        );
+                        self.with_sources(rca_run::summary_legacy(run_id, state, version), &[])
+                    }
+                },
+                None => self.with_sources(rca_run::summary_legacy(run_id, state, version), &[]),
+            });
+        }
+
+        let session = match self.session {
+            RunSession::None => {
+                return Ok(self.with_sources(
+                    rca_run::summary_live(
+                        run_id,
+                        state,
+                        run_version(run),
+                        &[],
+                        &[],
+                        &BTreeMap::new(),
+                    ),
+                    &[],
+                ));
+            }
+            RunSession::Expired => return Err(PartError::expired()),
+            RunSession::Present(session) => session,
+        };
+        let transcript = self
+            .decoded(session)
+            .await
+            .map_err(|e| PartError::read(run_id, &session.session_id, false, e))?;
+        let authors = steer_authors(self.org_id, run_id, steer_rows).await;
+        Ok(self.with_sources(
+            rca_run::summary_live_with_evidence_metadata(
+                run_id,
+                state,
+                session_version(session, run, false),
+                &transcript.calls,
+                &transcript.tool_log,
+                &authors,
+                self.v2_enabled,
+            ),
+            &transcript.tool_log,
+        ))
+    }
+
+    fn with_sources(&self, summary: RcaRunSummary, tool_log: &[ToolCallRecord]) -> PreparedSummary {
+        let projection = (self.v2_enabled
+            && (!summary.evidence.is_empty() || !summary.unverified.is_empty()))
+        .then(|| {
+            EvidenceProjection::new(
+                self.org_id,
+                &summary.evidence,
+                &summary.unverified,
+                tool_log,
+            )
+        });
+        PreparedSummary {
+            summary,
+            projection,
         }
     }
 
@@ -510,7 +682,7 @@ impl<'a, R: TranscriptReader> RunParts<'a, R> {
         let classes = run_tool_classes(self.run).await;
         Ok(self
             .decoded
-            .get_or_init(|| decode_run_with(&prefix.events, &classes)))
+            .get_or_init(|| decode_run_for_org(&prefix.events, &classes, self.org_id)))
     }
 }
 
@@ -548,6 +720,7 @@ impl<R: TranscriptReader> LiveStream<R> {
             incident_mark: None,
             run_mark: None,
             steer_marks: None,
+            summary_access: None,
             transcript_gone: false,
             retry_at_us: None,
             terminal_at_us: None,
@@ -606,7 +779,13 @@ impl<R: TranscriptReader> LiveStream<R> {
 
     async fn probe(&mut self, now_us: i64) -> Option<Pending> {
         let org_id = self.spec.org_id.as_str();
-        let incident = match alert_incidents::get(org_id, &self.spec.incident_id).await {
+        let v2_enabled = incidents_v2_enabled();
+        let current = if v2_enabled && self.spec.viewer.is_some() {
+            alert_incidents::get_rw(org_id, &self.spec.incident_id).await
+        } else {
+            alert_incidents::get(org_id, &self.spec.incident_id).await
+        };
+        let incident = match current {
             Ok(Some(incident)) => incident,
             Ok(None) => {
                 let error = PartError::not_found("Incident not found");
@@ -619,6 +798,22 @@ impl<R: TranscriptReader> LiveStream<R> {
                 return None;
             }
         };
+        if v2_enabled
+            && incident.security_case
+            && let Some(viewer) = self.spec.viewer.as_deref()
+            && !crate::security::security_allowed(org_id, viewer, "GET").await
+        {
+            self.sink.send_error(
+                Part::Rca,
+                &PartError {
+                    status: StatusCode::FORBIDDEN,
+                    error_code: None,
+                    message: "Security cases need the Security read permission".to_string(),
+                },
+            );
+            self.sink.end(None);
+            return None;
+        }
 
         // `rca` only when the incident part changed; a `stale` flip counts.
         let mark = IncidentMark::of(&incident, now_us);
@@ -684,7 +879,13 @@ impl<R: TranscriptReader> LiveStream<R> {
     ) -> Option<Pending> {
         let org_id = self.spec.org_id.as_str();
         let run_id = self.spec.run_id.as_deref()?;
-        let run = match runs_table::get(org_id, run_id).await {
+        let v2_enabled = incidents_v2_enabled();
+        let current = if v2_enabled && self.spec.viewer.is_some() {
+            runs_table::get_rw(org_id, run_id).await
+        } else {
+            runs_table::get(org_id, run_id).await
+        };
+        let run = match current {
             Ok(Some(run)) if run.incident_id.as_deref() == Some(incident.id.as_str()) => run,
             // Pruned while the stream was open.
             Ok(_) => {
@@ -720,12 +921,18 @@ impl<R: TranscriptReader> LiveStream<R> {
         };
         let has_session = session_row.is_some();
 
-        let run_mark = RunMark::of(&run, session_row.as_ref());
+        let run_mark = RunMark::of(
+            &run,
+            session_row.as_ref(),
+            v2_enabled,
+            incident.security_case,
+        );
         let steer_marks: Vec<SteerMark> = rows.iter().map(SteerMark::of).collect();
         let retry_due = self.retry_at_us.is_some_and(|at| now_us >= at);
         if self.run_mark.as_ref() == Some(&run_mark)
             && self.steer_marks.as_ref() == Some(&steer_marks)
             && !retry_due
+            && !self.summary_access_changed().await
         {
             return Some(Pending {
                 run,
@@ -738,13 +945,13 @@ impl<R: TranscriptReader> LiveStream<R> {
         self.run_mark = Some(run_mark);
         self.steer_marks = Some(steer_marks);
 
-        let session = RunSession::of(&run, session_row);
-        let summary_sent = !self.transcript_gone && !summary_reads_session(&run);
+        let session = RunSession::of(&run, session_row).await;
+        let summary_sent = (!self.transcript_gone || v2_enabled) && !summary_reads_session(&run);
         let failure = if summary_sent {
-            let summary = RunParts::new(org_id, &run, &session, &self.reader)
-                .summary(Some(&rows))
+            let summary = RunParts::with_v2(org_id, &run, &session, &self.reader, v2_enabled)
+                .prepare_summary(Some(&rows))
                 .await;
-            self.sink.send_part("summary", summary)
+            self.send_summary(&run, summary, v2_enabled).await
         } else {
             None
         };
@@ -757,6 +964,7 @@ impl<R: TranscriptReader> LiveStream<R> {
                 rows,
                 latest_run_id: incident.rca_run_id.clone(),
                 summary_sent,
+                v2_enabled,
                 failure,
             }),
         })
@@ -770,19 +978,21 @@ impl<R: TranscriptReader> LiveStream<R> {
             rows,
             latest_run_id,
             summary_sent,
+            v2_enabled,
             mut failure,
         } = rebuild;
-        let parts = RunParts::new(&self.spec.org_id, run, &session, &self.reader);
+        let parts = RunParts::with_v2(&self.spec.org_id, run, &session, &self.reader, v2_enabled);
         if !self.transcript_gone {
             let thread = parts.thread(self.spec.show_tool_io).await;
             failure = self.sink.send_part("thread", thread).or(failure);
-            if !summary_sent {
-                let summary = parts.summary(Some(&rows)).await;
-                failure = failure.or(self.sink.send_part("summary", summary));
-            }
         }
         let transcript = if steering_reads_transcript(run, &rows) {
             parts.steering_transcript().await
+        } else {
+            None
+        };
+        let summary = if !summary_sent && (!self.transcript_gone || self.summary_access.is_some()) {
+            Some(parts.prepare_summary(Some(&rows)).await)
         } else {
             None
         };
@@ -792,7 +1002,11 @@ impl<R: TranscriptReader> LiveStream<R> {
             rows,
             transcript,
             self.spec.can_steer,
-        );
+        )
+        .await;
+        if let Some(summary) = summary {
+            failure = failure.or(self.send_summary(run, summary, v2_enabled).await);
+        }
         self.sink.send("steering", &steering);
         self.sink.clear_error(Part::Steering);
 
@@ -806,6 +1020,44 @@ impl<R: TranscriptReader> LiveStream<R> {
                 self.sink.send_error(Part::Transcript, &error);
             }
             None => self.sink.clear_error(Part::Transcript),
+        }
+    }
+
+    async fn summary_access_changed(&self) -> bool {
+        if let (Some((projection, previous)), Some(viewer)) =
+            (&self.summary_access, self.spec.viewer.as_deref())
+        {
+            return projection.visibility(viewer).await != *previous;
+        }
+        false
+    }
+
+    async fn send_summary(
+        &mut self,
+        run: &RunRow,
+        result: Result<PreparedSummary, PartError>,
+        v2_enabled: bool,
+    ) -> Option<PartError> {
+        match result {
+            Ok(summary) => {
+                let (projected, access) = summary.for_viewer(self.spec.viewer.as_deref()).await;
+                self.sink.send("summary", &projected);
+                self.summary_access = access;
+                None
+            }
+            Err(error) => {
+                self.sink.forget("summary");
+                if self.summary_access.take().is_some()
+                    && let Ok(state) = run.state.parse()
+                {
+                    let version = summary_state_version(run_version(run), v2_enabled);
+                    self.sink.send(
+                        "summary",
+                        &rca_run::summary_legacy(&run.run_id, state, version),
+                    );
+                }
+                Some(error)
+            }
         }
     }
 }
@@ -824,11 +1076,19 @@ impl IncidentMark {
 }
 
 impl RunMark {
-    fn of(run: &RunRow, session: Option<&SessionRow>) -> Self {
+    fn of(
+        run: &RunRow,
+        session: Option<&SessionRow>,
+        v2_enabled: bool,
+        security_case: bool,
+    ) -> Self {
         Self {
             updated_at: run.updated_at,
             state: run.state.clone(),
             has_result: run.result.is_some(),
+            fenced: run.fenced,
+            security_case: v2_enabled && security_case,
+            v2_enabled,
             session: session.map(|s| (s.last_committed_seq, s.updated_at)),
         }
     }
@@ -928,10 +1188,25 @@ pub fn summary_reads_session(run: &RunRow) -> bool {
         .is_ok_and(|state| reads_session(run, state))
 }
 
+fn unavailable_capabilities(run: &RunRow) -> Vec<String> {
+    use serde_json::Value;
+
+    let context = runs_table::decode::<Value>(run.context_used.as_deref());
+    let Some(capabilities) = context.as_ref().and_then(|value| value.get("capabilities")) else {
+        return Vec::new();
+    };
+    READ_CAPABILITIES
+        .into_iter()
+        .filter(|name| capabilities.get(*name).and_then(Value::as_bool) == Some(false))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// A live summary reads the session; so does an ended one until its record is stored.
 fn reads_session(run: &RunRow, state: RunState) -> bool {
-    !state.is_terminal()
-        || (run.result.is_none() && matches!(state, RunState::Failed | RunState::Cancelled))
+    !infra::table::rca_fence::row_fenced(run)
+        && (!state.is_terminal()
+            || (run.result.is_none() && matches!(state, RunState::Failed | RunState::Cancelled)))
 }
 
 fn never_started(run: &RunRow) -> bool {
@@ -950,6 +1225,13 @@ fn session_version(session: &SessionRow, run: &RunRow, show_tool_io: bool) -> St
         run.updated_at,
         show_tool_io,
     )
+}
+
+fn summary_state_version(mut version: String, v2_enabled: bool) -> String {
+    if v2_enabled {
+        version.push_str(".v2");
+    }
+    version
 }
 
 /// The run's steer authors by steer id; a failed read only drops the names.
@@ -976,15 +1258,13 @@ async fn steer_authors(
 }
 
 /// The record the finalizer will store for an ended run, built from its transcript.
-fn partial_summary(
-    run_id: &str,
-    state: RunState,
-    version: String,
+fn partial_record(
     transcript: &RunTranscript,
     steer_authors: &BTreeMap<String, String>,
     ended_at_us: i64,
-) -> RcaRunSummary {
-    let end = rca_run::record_run_end(&rca_run::RunEndInput {
+    v2_enabled: bool,
+) -> RcaRunRecord {
+    let input = rca_run::RunEndInput {
         submit: None,
         calls: &transcript.calls,
         tool_log: &transcript.tool_log,
@@ -993,8 +1273,9 @@ fn partial_summary(
         completed: false,
         steer_authors,
         ended_at_us,
-    });
-    rca_run::summary_from_record(run_id, state, version, &end.record)
+    };
+    rca_run::record_run_end_with_evidence_metadata(&input, &GradeTrust::default(), v2_enabled)
+        .record
 }
 
 fn micros(duration: Duration) -> i64 {
@@ -1033,7 +1314,9 @@ pub(crate) mod tests {
         rca_runs::RunUpdate,
         rca_steering::SteerPatch,
     };
-    use o2_enterprise::enterprise::ai::chat::batcher::DurableEvent;
+    use o2_enterprise::enterprise::{
+        ai::chat::batcher::DurableEvent, common::config::with_incidents_v2,
+    };
     use parking_lot::Mutex;
     use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
 
@@ -1043,7 +1326,7 @@ pub(crate) mod tests {
         alerts::{
             rca_runs::{
                 complete_run,
-                tests::{age, cancel_write, db, new_incident, start},
+                tests::{age, cancel_write, db, new_incident, s19_meta, start},
                 update_run,
             },
             rca_steering::guidance_row,
@@ -1109,6 +1392,7 @@ pub(crate) mod tests {
         LiveSpec {
             org_id: org.to_string(),
             incident_id: inc.to_string(),
+            viewer: None,
             run_id: run_id.map(str::to_string),
             show_tool_io: false,
             can_steer: true,
@@ -1215,6 +1499,154 @@ pub(crate) mod tests {
             ended_at_us: 0,
         });
         serde_json::to_value(&end.record).unwrap()
+    }
+
+    async fn summary_body(org: &str, run_id: &str, reader: &Reader) -> serde_json::Value {
+        let run = runs_table::get(org, run_id).await.unwrap().unwrap();
+        let session = RunSession::load(org, &run).await.unwrap();
+        let parts = RunParts::new(org, &run, &session, reader);
+        let summary = parts.summary(Some(&[])).await.unwrap();
+        assert_eq!(
+            parts.summary_version().as_deref(),
+            Some(summary.state_version.as_str())
+        );
+        serde_json::to_value(summary).unwrap()
+    }
+
+    #[tokio::test]
+    async fn gaps_b2_live_summary_omits_theory_times_with_v2_off() {
+        if !s19_meta().await {
+            return;
+        }
+        let (org, _, run_id) = live_run().await;
+        let reader = Reader::new(hypothesis_events());
+        let on = with_incidents_v2(true, summary_body(&org, &run_id, &reader)).await;
+        assert_eq!(on["card"]["leading"]["since_us"], 1_005_000);
+        assert_eq!(on["card"]["verdict_so_far"]["label"], "revised");
+        assert_eq!(on["card"]["verdict_so_far"]["changed_at_us"], 1_005_000);
+
+        let off = with_incidents_v2(false, summary_body(&org, &run_id, &reader)).await;
+        assert_ne!(on["state_version"], off["state_version"]);
+        assert_eq!(off["card"]["leading"]["id"], "h2");
+        assert_eq!(off["card"]["verdict_so_far"]["label"], "revised");
+        assert!(off["card"]["leading"].get("since_us").is_none());
+        assert!(off["card"]["verdict_so_far"].get("changed_at_us").is_none());
+    }
+
+    #[tokio::test]
+    async fn gaps_b2_live_stream_rebuilds_summary_when_v2_is_disabled() {
+        if !s19_meta().await {
+            return;
+        }
+        let (org, inc, run_id) = live_run().await;
+        let reader = Reader::new(hypothesis_events());
+        let now = now_micros();
+        let mut live = LiveStream::new(spec(&org, &inc, Some(&run_id)), &reader, now);
+
+        let head = with_incidents_v2(true, live.head(now)).await;
+        assert_eq!(names(&head), ["rca"]);
+        let tail = with_incidents_v2(false, live.tail(now)).await;
+        let on = data(&tail, "summary");
+        assert_eq!(on["card"]["leading"]["since_us"], 1_005_000);
+
+        let frames = with_incidents_v2(false, live.tick(now + SEC)).await;
+        assert_eq!(names(&frames), ["summary"]);
+        let off = data(&frames, "summary");
+        assert_ne!(on["state_version"], off["state_version"]);
+        assert!(off["card"]["leading"].get("since_us").is_none());
+        assert!(off["card"]["verdict_so_far"].get("changed_at_us").is_none());
+        assert!(
+            with_incidents_v2(false, live.tick(now + 2 * SEC))
+                .await
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn gaps_b2_stored_summary_omits_next_check_with_v2_off() {
+        if !s19_meta().await {
+            return;
+        }
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        let submit = rca_run::parse_submit(&json!({
+            "markdown": "report",
+            "verdict": {
+                "probable_cause": "cause unknown",
+                "claimed_confidence": "low",
+                "claimed_outcome": "inconclusive",
+                "page_recommendation": {"action": "page", "reason": "r"},
+                "report_ref": "report",
+                "next_step": {"leads": ["B1"], "why": "  Check the pool.  "},
+            }
+        }))
+        .unwrap();
+        let end = rca_run::record_run_end(&rca_run::RunEndInput {
+            submit: Some(&submit),
+            calls: &[],
+            tool_log: &[],
+            stages_run: &[],
+            ended_by: rca_run::EndedBy::Agent,
+            completed: true,
+            steer_authors: &BTreeMap::new(),
+            ended_at_us: 0,
+        });
+        let patch = RunUpdate {
+            result: Some(serde_json::to_value(end.record).unwrap()),
+            ..Default::default()
+        };
+        assert!(complete_run(&org, &run_id, "report", patch).await.unwrap());
+        let reader = Reader::new(vec![]);
+        let on = with_incidents_v2(true, summary_body(&org, &run_id, &reader)).await;
+        assert_eq!(on["card"]["next_check"], "Check the pool.");
+
+        let off = with_incidents_v2(false, summary_body(&org, &run_id, &reader)).await;
+        assert_ne!(on["state_version"], off["state_version"]);
+        assert!(off["card"].get("next_check").is_none());
+    }
+
+    #[tokio::test]
+    async fn gaps_b2_summary_lists_unavailable_reads_only_with_v2_on() {
+        if !s19_meta().await {
+            return;
+        }
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        let reader = Reader::new(vec![]);
+        let legacy = with_incidents_v2(true, summary_body(&org, &run_id, &reader)).await;
+        assert!(legacy.get("unavailable_capabilities").is_none());
+
+        let patch = RunUpdate {
+            context_used: Some(json!({
+                "capabilities": {
+                    "service_versions": false,
+                    "service_streams": true,
+                    "incident_events": false,
+                    "service_graph_edge_trend": false,
+                    "super_cluster": false,
+                },
+            })),
+            ..Default::default()
+        };
+        assert!(update_run(&org, &run_id, patch).await.unwrap());
+        let live = with_incidents_v2(true, summary_body(&org, &run_id, &reader)).await;
+        let expected = json!([
+            "service_versions",
+            "incident_events",
+            "service_graph_edge_trend"
+        ]);
+        assert_eq!(live["unavailable_capabilities"], expected);
+
+        let patch = RunUpdate {
+            result: Some(record()),
+            ..Default::default()
+        };
+        assert!(complete_run(&org, &run_id, "report", patch).await.unwrap());
+        let finished = with_incidents_v2(true, summary_body(&org, &run_id, &reader)).await;
+        assert_eq!(finished["unavailable_capabilities"], expected);
+
+        let off = with_incidents_v2(false, summary_body(&org, &run_id, &reader)).await;
+        assert!(off.get("unavailable_capabilities").is_none());
     }
 
     #[tokio::test]
@@ -1717,13 +2149,17 @@ pub(crate) mod tests {
 
     #[test]
     fn the_partial_summary_is_the_partial_record_of_the_transcript() {
-        let summary = partial_summary(
-            "run_1",
-            RunState::Cancelled,
-            "5.1700.2000".to_string(),
+        let record = partial_record(
             &decode_run(&hypothesis_events()),
             &BTreeMap::new(),
             0,
+            false,
+        );
+        let summary = rca_run::summary_from_record(
+            "run_1",
+            RunState::Cancelled,
+            "5.1700.2000".to_string(),
+            &record,
         );
         let body = serde_json::to_value(&summary).unwrap();
         assert_eq!(body["legacy"], false);
@@ -1753,5 +2189,305 @@ pub(crate) mod tests {
             "Changes, Traces, Log patterns, Metrics, Converge"
         );
         assert_eq!(run_end["fix"], "resume_run");
+    }
+    async fn s19_live(read_history: bool) -> (String, String, String) {
+        let (org, inc, run_id) = live_run().await;
+        let used = if read_history {
+            json!({"history_read": true, "past_causes": ["private history"]})
+        } else {
+            json!({"history_read": false})
+        };
+        update_run(
+            &org,
+            &run_id,
+            RunUpdate {
+                context_used: Some(used),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        (org, inc, run_id)
+    }
+
+    #[tokio::test]
+    async fn fenced_completion_vs_reclassify_c_d_g_row_only_readers() {
+        if !crate::alerts::rca_runs::tests::s19_meta().await {
+            return;
+        }
+        for state in [RunState::Failed, RunState::Cancelled] {
+            let (org, inc, run_id) = s19_live(true).await;
+            alert_incidents::mark_security_case(&org, &inc)
+                .await
+                .unwrap();
+            update_run(
+                &org,
+                &run_id,
+                RunUpdate {
+                    state: Some(state),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            update_run(
+                &org,
+                &run_id,
+                RunUpdate {
+                    final_stats_only: true,
+                    withhold_if_case: true,
+                    result: Some(record()),
+                    stats: Some(config::meta::alerts::rca_runs::RunStats {
+                        steps: Some(9),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            let run = runs_table::get(&org, &run_id).await.unwrap().unwrap();
+            assert!(run.result.is_none());
+            let session = RunSession::load(&org, &run).await.unwrap();
+            assert!(matches!(session, RunSession::None));
+            let reader = Reader::new(hypothesis_events());
+            let parts = RunParts::new(&org, &run, &session, &reader);
+            let thread = serde_json::to_value(parts.thread(true).await.unwrap()).unwrap();
+            let summary = serde_json::to_value(parts.summary(None).await.unwrap()).unwrap();
+            assert_eq!(
+                summary,
+                serde_json::to_value(rca_run::summary_legacy(
+                    &run_id,
+                    state,
+                    parts.summary_version().unwrap(),
+                ))
+                .unwrap()
+            );
+            assert!(!thread.to_string().contains("hypothesis"));
+            let now = now_micros();
+            let mut live = LiveStream::new(spec(&org, &inc, Some(&run_id)), &reader, now);
+            let frames = live.tick(now).await;
+            assert!(names(&frames).contains(&"thread"));
+            assert_eq!(
+                reader.reads(),
+                0,
+                "fenced GET and live parts never read session events"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn fenced_completion_vs_reclassify_j_no_history_keeps_session() {
+        if !crate::alerts::rca_runs::tests::s19_meta().await {
+            return;
+        }
+        let (org, inc, run_id) = s19_live(false).await;
+        alert_incidents::mark_security_case(&org, &inc)
+            .await
+            .unwrap();
+        assert!(
+            complete_run(
+                &org,
+                &run_id,
+                "safe report",
+                RunUpdate {
+                    result: Some(record()),
+                    ..Default::default()
+                }
+            )
+            .await
+            .unwrap()
+        );
+        let run = runs_table::get(&org, &run_id).await.unwrap().unwrap();
+        assert_eq!(run.report.as_deref(), Some("safe report"));
+        assert!(run.result.is_some());
+        let session = RunSession::load(&org, &run).await.unwrap();
+        assert!(matches!(session, RunSession::Present(_)));
+        let reader = Reader::new(hypothesis_events());
+        let parts = RunParts::new(&org, &run, &session, &reader);
+        parts.thread(false).await.unwrap();
+        parts.summary(None).await.unwrap();
+        let now = now_micros();
+        let mut live = LiveStream::new(spec(&org, &inc, Some(&run_id)), &reader, now);
+        live.tick(now).await;
+        assert!(reader.reads() >= 2);
+    }
+
+    #[tokio::test]
+    async fn fenced_run_serves_no_transcript_before_and_after_end() {
+        if !crate::alerts::rca_runs::tests::s19_meta().await {
+            return;
+        }
+        let (org, inc, run_id) = s19_live(true).await;
+        update_run(
+            &org,
+            &run_id,
+            RunUpdate {
+                state: Some(RunState::WaitingInput),
+                pending_question_id: Some(Some("private-question".into())),
+                input_deadline_at: Some(Some(now_micros() + 60 * SEC)),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let mut steer = guidance_row(
+            &org,
+            &run_id,
+            &inc,
+            "responder",
+            "Check the deploy",
+            now_micros(),
+        );
+        steer.status = SteerStatus::Read;
+        steer.agent_note = Some("private acknowledgement".into());
+        steer.acted_at = Some(now_micros());
+        steering_table::insert(&steer).await.unwrap();
+        alert_incidents::mark_security_case(&org, &inc)
+            .await
+            .unwrap();
+        for ended in [false, true] {
+            if ended {
+                update_run(
+                    &org,
+                    &run_id,
+                    RunUpdate {
+                        state: Some(RunState::Failed),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            }
+            let run = runs_table::get(&org, &run_id).await.unwrap().unwrap();
+            let session = RunSession::load(&org, &run).await.unwrap();
+            assert!(matches!(session, RunSession::None));
+            let reader = Reader::new(hypothesis_events());
+            let parts = RunParts::new(&org, &run, &session, &reader);
+            let thread = serde_json::to_value(parts.thread(true).await.unwrap()).unwrap();
+            assert!(thread["steps"].as_array().is_none_or(Vec::is_empty));
+            parts.summary(None).await.unwrap();
+            let now = now_micros();
+            let mut live = LiveStream::new(spec(&org, &inc, Some(&run_id)), &reader, now);
+            let frames = live.tick(now).await;
+            let steering = data(&frames, "steering");
+            assert!(steering["open_question"].is_null());
+            assert!(
+                steering["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|row| row["agent_note"].is_null() && row["acted_at"].is_null())
+            );
+            assert_eq!(reader.reads(), 0);
+            assert!(!format!("{frames:?}").contains("private"));
+        }
+    }
+    #[tokio::test]
+    async fn steering_stream_redacts_stored_acknowledgements_only_after_history() {
+        if !crate::alerts::rca_runs::tests::s19_meta().await {
+            return;
+        }
+        for read_history in [false, true] {
+            let (org, inc, run_id) = s19_live(read_history).await;
+            let mut steer = guidance_row(
+                &org,
+                &run_id,
+                &inc,
+                "responder",
+                "Check deployment",
+                now_micros(),
+            );
+            steer.status = SteerStatus::Read;
+            steer.agent_note = Some("stored acknowledgement".into());
+            steer.acted_at = Some(now_micros());
+            steering_table::insert(&steer).await.unwrap();
+            alert_incidents::mark_security_case(&org, &inc)
+                .await
+                .unwrap();
+            let reader = Reader::new(hypothesis_events());
+            let now = now_micros();
+            let mut live = LiveStream::new(spec(&org, &inc, Some(&run_id)), &reader, now);
+            let frames = live.tick(now).await;
+            let steering = data(&frames, "steering");
+            let item = &steering["items"][0];
+            assert_eq!(item["agent_note"].is_null(), read_history);
+            assert_eq!(item["acted_at"].is_null(), read_history);
+            if !read_history {
+                assert_eq!(item["agent_note"], "stored acknowledgement");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn gaps_b5_claim_scope_env_v2_off() {
+        if config::get_config().common.meta_store != "postgres" || !s19_meta().await {
+            return;
+        }
+        let mut events = hypothesis_events();
+        events[4] = tool_event(
+            4,
+            "prt_h1",
+            "record_hypothesis",
+            json!({"id":"h1", "statement":"Database saturation", "status":"ruled_out",
+                "reason":"No saturation in range", "evidence":[{"id":"e1", "tool":"SearchSQL",
+                    "query":SQL, "polarity":"rules_out", "strength":"decisive",
+                    "observation":"No elevated load", "claim_scope":{"stream":"app_logs",
+                        "region":"west", "env":" prod ", "start_us":1, "end_us":2}}]}),
+            "{}",
+        );
+        let reader = Reader::new(Vec::new());
+        for recorded_with_v2 in [true, false] {
+            let (org, incident) = new_incident(None).await;
+            let run_id = with_incidents_v2(true, start(&org, &incident, RunTrigger::Manual)).await;
+            let record = with_incidents_v2(recorded_with_v2, async {
+                partial_record(
+                    &decode_run(&events),
+                    &BTreeMap::new(),
+                    now_micros(),
+                    incidents_v2_enabled(),
+                )
+            })
+            .await;
+            assert!(
+                complete_run(
+                    &org,
+                    &run_id,
+                    "report",
+                    RunUpdate {
+                        result: Some(serde_json::to_value(record).unwrap()),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+            );
+            let run = runs_table::get(&org, &run_id).await.unwrap().unwrap();
+            assert_eq!(run.run_number, Some(1));
+            let stored: RcaRunRecord =
+                serde_json::from_str(run.result.as_deref().unwrap()).unwrap();
+            let scope = stored.evidence[0].citations[0]
+                .claim_scope
+                .as_ref()
+                .unwrap();
+            assert_eq!(scope.env.as_deref(), recorded_with_v2.then_some("prod"));
+
+            let summary = with_incidents_v2(false, async {
+                RunParts::new(&org, &run, &RunSession::None, &reader)
+                    .summary_for_viewer("reader@example.test")
+                    .await
+                    .unwrap()
+            })
+            .await;
+            let scope = summary.evidence[0].citations[0]
+                .claim_scope
+                .as_ref()
+                .unwrap();
+            assert!(scope.env.is_none());
+            assert_eq!(scope.stream.as_deref(), Some("app_logs"));
+            assert_eq!(scope.region.as_deref(), Some("west"));
+            assert_eq!((scope.start_us, scope.end_us), (1, 2));
+        }
+        assert_eq!(reader.reads(), 0);
     }
 }

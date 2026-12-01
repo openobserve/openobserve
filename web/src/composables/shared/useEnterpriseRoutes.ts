@@ -400,17 +400,25 @@ const useEnterpriseRoutes = () => {
       component: IncidentList,
       meta: {
         titleKey: "menu.incidents",
+        allowOnEmptyData: true,
       },
       beforeEnter: withFeatureGate("incidents", routeGuard),
     }),
     withLicenseFeature("incidents", {
       path: "incidents/:id",
       name: "incidentDetail",
-      component: () => import("@/components/alerts/IncidentDetailDrawer.vue"),
+      component: () => import("@/components/incidents/IncidentDetailRoute.vue"),
       meta: {
         titleKey: "routeTitles.incidentDetail",
+        allowOnEmptyData: true,
       },
       beforeEnter: withFeatureGate("incidents", routeGuard),
+    }),
+    // Notifications sent before #16780 link here; the target route runs the gates.
+    withLicenseFeature("incidents", {
+      path: "alerts/incidents/:id",
+      name: "legacyIncidentDetail",
+      redirect: (to: any) => ({ name: "incidentDetail", params: to.params, query: to.query }),
     }),
     withLicenseFeature("ai_assistant", {
       path: "investigate",

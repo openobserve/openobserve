@@ -73,6 +73,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               }}</span>
               <span class="text-text-secondary text-xs">{{ factsOf(lane) }}</span>
             </div>
+            <a
+              v-if="lane.runbookUrl"
+              :href="lane.runbookUrl"
+              :title="raw(lane.runbookUrl)"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="focus-visible:outline-focus-ring-accent rounded-default -ms-1 inline-flex min-h-6 w-fit items-center gap-0.5 px-1 text-xs hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-solid"
+              data-test="incident-overview-lane-runbook"
+            >
+              {{ t("alerts.incidents.runbook") }}
+              <OIcon name="open-in-new" size="xs" aria-hidden="true" />
+            </a>
           </div>
           <div class="border-border-default flex flex-col justify-end border-b py-3">
             <div
@@ -130,15 +142,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useStore } from "vuex";
-import { useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped } from "@/types/i18n";
 import OCard from "@/lib/core/Card/OCard.vue";
 import OCardSection from "@/lib/core/Card/OCardSection.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OSparkline from "@/lib/data/Sparkline/OSparkline.vue";
 import { seriesSwatch } from "@/lib/data/SegmentedBar/OSegmentedBar.types";
 import { getIntlLocale } from "@/locales";
 import type { IncidentAlert, IncidentAlertDefinition } from "@/services/incidents";
+import { trimRunbookUrl } from "@/utils/alerts/alertDataTransforms";
 import {
   alertNeedsWords,
   type IncidentAlertListRow,
@@ -166,10 +180,17 @@ const store = useStore();
 const locale = getIntlLocale();
 const expanded = ref(false);
 
+const definitionOf = (alertId: string) =>
+  props.definitions.find((d) => d.id === alertId) as
+    (IncidentAlertDefinition & PanelAlert) | undefined;
 const model = computed(() => overviewLanes(props.triggers, props.zone, props.now, props.open));
-const shownLanes = computed(() =>
-  expanded.value ? (model.value?.lanes ?? []) : (model.value?.lanes ?? []).slice(0, SHOWN_LANES),
-);
+const shownLanes = computed(() => {
+  const lanes = model.value?.lanes ?? [];
+  return (expanded.value ? lanes : lanes.slice(0, SHOWN_LANES)).map((lane) => {
+    const runbookUrl = trimRunbookUrl(definitionOf(lane.alertId)?.runbook_url ?? "");
+    return { ...lane, runbookUrl };
+  });
+});
 const hiddenCount = computed(() =>
   Math.max(0, (model.value?.lanes.length ?? 0) - shownLanes.value.length),
 );
@@ -194,9 +215,6 @@ const caption = computed(() => {
   });
 });
 
-const definitionOf = (alertId: string) =>
-  props.definitions.find((d) => d.id === alertId) as
-    (IncidentAlertDefinition & PanelAlert) | undefined;
 const rowOf = (alertId: string) => props.rows?.find((r) => r.alert_id === alertId);
 
 // External and AutoObserve firings have no alert of their own to open.

@@ -22,9 +22,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <OTable
       data-test="triggers-qtable"
-      :data="triggers"
+      :data="rows"
       :columns="columns"
-      row-key="created_at"
+      :row-key="selection ? 'alert_id' : 'created_at'"
       pagination="client"
       :page-size="20"
       :page-size-options="[20, 50, 100, 250, 500]"
@@ -47,14 +47,64 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
       </template>
 
+      <template #cell-select="{ row }">
+        <OCheckbox
+          :model-value="selection?.includes(row.alert_id)"
+          :aria-label="t('alerts.incidents.moves.selectAlert', { alert: row.alert_name })"
+          size="sm"
+          data-test="incident-alert-select"
+          @click.stop
+          @update:model-value="selectAlert(row.alert_id, $event === true)"
+        />
+      </template>
+
+      <template #cell-service="{ row }">
+        {{ serviceNames?.get(row.alert_id) }}
+      </template>
+
+      <template #cell-firing_count="{ row }">
+        <template v-if="row.firing_count !== undefined">
+          {{ t("alerts.incidents.moves.firings", { count: row.firing_count }) }}
+        </template>
+      </template>
+
       <template #cell-alert_name="{ row }">
-        <span data-test="alert-name-text" class="text-text-body text-xs font-medium">
-          {{ row.alert_name }}
-        </span>
+        <div class="flex flex-wrap items-center gap-1">
+          <span data-test="alert-name-text" class="text-text-body text-xs font-medium">
+            {{ row.alert_name }}
+          </span>
+          <template v-if="showSeverity">
+            <template v-if="row.firing_severities">
+              <OTag
+                v-for="(count, severity) in row.firing_severities"
+                :key="severity"
+                type="incidentPriority"
+                :value="severity"
+                :count="(row.firing_count ?? 0) > 1 ? count : undefined"
+                size="sm"
+              />
+            </template>
+            <OTag
+              v-else-if="row.severity"
+              type="incidentPriority"
+              :value="row.severity"
+              size="sm"
+            />
+          </template>
+        </div>
       </template>
 
       <template #cell-alert_fired_at="{ row }">
-        <span v-if="formatTime !== null" data-test="fired-at-timestamp" class="text-xs">
+        <span
+          v-if="formatTime !== null"
+          data-test="fired-at-timestamp"
+          class="text-xs"
+          :title="
+            selection && row.alert_fired_at
+              ? new Date(row.alert_fired_at / 1_000).toISOString()
+              : undefined
+          "
+        >
           {{ formatTimestamp(row.alert_fired_at) }}
         </span>
         <span v-else data-test="fired-at-timestamp" class="text-xs">
@@ -119,7 +169,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
 
       <template #cell-correlation_reason="{ row }">
-        <template v-if="reasonLabel">
+        <div v-if="selection" class="flex flex-wrap items-center gap-1">
+          <span>{{ groupingLabel?.(row) }}</span>
+          <OTag
+            v-for="source in mergeSources?.get(row.alert_id) ?? []"
+            :key="source"
+            variant="default-soft"
+            size="sm"
+            :label="t('alerts.incidents.moves.fromMerge', { id: source })"
+          />
+        </div>
+        <template v-else-if="reasonLabel">
           <OTag
             v-if="reasonLabel(row)"
             data-test="correlation-reason-label"
@@ -145,7 +205,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           variant="ghost"
           size="icon-sm"
           icon-left="visibility"
-          :title="t('alerts.incidents.viewPayload')"
+          :title="t('alerts.incidents.investigate.payload.view')"
+          :aria-label="t('alerts.incidents.investigate.payload.view')"
           @click.stop="openPayload(row)"
         />
       </template>
@@ -155,7 +216,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="trigger-payload-dialog"
       v-model:open="payloadDialogOpen"
       size="md"
-      :title="t('alerts.incidents.rawPayloadTitle')"
+      :title="t('alerts.incidents.investigate.payload.title')"
       :primary-button-label="t('common.close')"
       @click:primary="payloadDialogOpen = false"
     >
@@ -172,10 +233,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
           <span v-if="payloadData.source_url" class="ms-3">{{ payloadData.source_url }}</span>
         </div>
-        <pre
-          data-test="trigger-payload-json"
-          class="bg-surface-secondary rounded-surface max-h-[60vh] overflow-auto p-3 text-xs"
-          >{{ formattedPayload }}</pre>
+        <IncidentPayloadViewer
+          data-test="incident-payload-viewer"
+          :value="payloadData.last_payload"
+        />
       </template>
     </ODialog>
   </div>
@@ -183,17 +244,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script lang="ts">
 import {
+  defineAsyncComponent,
   defineComponent,
   PropType,
   computed,
+  h,
   nextTick,
   onBeforeUnmount,
   onMounted,
   watch,
   ref,
 } from "vue";
+import { isAxiosError } from "axios";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
+import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
@@ -210,24 +275,20 @@ const LABEL_GAP_PX = 4;
 const MORE_TAG_PX = 36;
 const MIN_CUT_CHIP_PX = 72;
 
-import incidentsService, { type ExternalAlertPayload } from "@/services/incidents";
+import incidentsService, {
+  type ExternalAlertPayload,
+  type IncidentAlert,
+} from "@/services/incidents";
 
-interface IncidentAlert {
-  incident_id: string;
-  alert_id: string;
-  alert_name: string;
-  alert_kind?: "internal" | "external" | "autoobserve";
-  alert_fired_at: number;
-  correlation_reason: "service_discovery" | "primary_match" | "secondary_match" | "alert_id";
-  created_at: number;
-  source_url?: string | null;
-  labels?: Record<string, string> | null;
-  detected_source?: string | null;
-}
+type TriggerRow = IncidentAlert & {
+  firing_count?: number;
+  firing_severities?: Partial<Record<NonNullable<IncidentAlert["severity"]>, number>>;
+};
 
 export default defineComponent({
   name: "IncidentAlertTriggersTable",
   components: {
+    IncidentPayloadViewer: defineAsyncComponent(() => import("./IncidentPayloadViewer.vue")),
     OTag,
     OTooltip,
     OTable,
@@ -235,6 +296,7 @@ export default defineComponent({
     ODialog,
     OTruncatedText,
     OTimeCell,
+    OCheckbox,
   },
   props: {
     triggers: {
@@ -258,20 +320,66 @@ export default defineComponent({
       type: Boolean,
       default: true,
     },
+    showSeverity: Boolean,
     formatTime: {
       type: Function as PropType<(us: number) => string>,
       default: null,
     },
+    selection: Array as PropType<string[]>,
+    serviceNames: Object as PropType<ReadonlyMap<string, string>>,
+    mergeSources: Object as PropType<ReadonlyMap<string, string[]>>,
+    groupingLabel: Function as PropType<(row: IncidentAlert) => string>,
     reasonLabel: {
       type: Function as PropType<(row: IncidentAlert) => string | null>,
       default: null,
     },
   },
-  emits: ["row-click"],
+  emits: ["row-click", "update:selection"],
   setup(props, { emit }) {
     const { t } = useI18nTyped();
     const store = useStore();
     const now = useNow();
+
+    const rows = computed<TriggerRow[]>(() => {
+      if (!props.selection) return props.triggers;
+      const byAlert = new Map<string, TriggerRow>();
+      for (const firing of props.triggers) {
+        const previous = byAlert.get(firing.alert_id);
+        const last =
+          previous && previous.alert_fired_at > firing.alert_fired_at ? previous : firing;
+        const firingSeverities = previous?.firing_severities ?? {};
+        if (firing.severity) {
+          firingSeverities[firing.severity] = (firingSeverities[firing.severity] ?? 0) + 1;
+        }
+        byAlert.set(firing.alert_id, {
+          ...last,
+          firing_count: (previous?.firing_count ?? 0) + 1,
+          firing_severities: firingSeverities,
+        });
+      }
+      return [...byAlert.values()];
+    });
+
+    function selectAlert(id: string, checked: boolean) {
+      const selected = props.selection ?? [];
+      emit(
+        "update:selection",
+        checked ? [...new Set([...selected, id])] : selected.filter((item) => item !== id),
+      );
+    }
+
+    const selectionHeader = () => {
+      const selected = props.selection?.length ?? 0;
+      return h(OCheckbox, {
+        modelValue:
+          selected === 0 ? false : selected === rows.value.length ? true : "indeterminate",
+        ariaLabel: t("alerts.incidents.moves.selectAllAlerts"),
+        disabled: rows.value.length === 0,
+        size: "sm",
+        "onUpdate:modelValue": (checked) =>
+          emit("update:selection", checked === true ? rows.value.map((row) => row.alert_id) : []),
+      });
+    };
 
     const allColumns = computed<OTableColumnDef[]>(() => [
       {
@@ -335,6 +443,28 @@ export default defineComponent({
     ]);
 
     const columns = computed(() => {
+      if (props.selection) {
+        const name = allColumns.value.find((column) => column.id === "alert_name");
+        const time = allColumns.value.find((column) => column.id === "alert_fired_at");
+        const actions = allColumns.value.filter(
+          (column) =>
+            column.id === "actions" && props.triggers.some((row) => row.alert_kind === "external"),
+        );
+        return [
+          { id: "select", header: selectionHeader, size: 36, hideable: false },
+          { ...name, id: "alert_name", header: t("alerts.incidents.moves.alert"), size: 200 },
+          { id: "service", header: t("alerts.incidents.list.service"), size: 110 },
+          { id: "firing_count", header: t("alerts.incidents.moves.fired"), size: 64 },
+          {
+            id: "correlation_reason",
+            header: t("alerts.incidents.moves.groupingReason"),
+            size: 180,
+            meta: { flex: true },
+          },
+          { ...time, id: "alert_fired_at", header: t("alerts.incidents.moves.last"), size: 80 },
+          ...actions,
+        ] satisfies OTableColumnDef[];
+      }
       const shown = props.showCorrelationReason
         ? allColumns.value
         : allColumns.value.filter((c) => c.id !== "correlation_reason");
@@ -446,17 +576,10 @@ export default defineComponent({
     const payloadLoading = ref(false);
     const payloadError = ref("");
     const payloadData = ref<ExternalAlertPayload | null>(null);
-
-    const formattedPayload = computed(() => {
-      if (!payloadData.value) return "";
-      try {
-        return JSON.stringify(payloadData.value.last_payload, null, 2);
-      } catch {
-        return String(payloadData.value.last_payload);
-      }
-    });
+    let payloadRequest = 0;
 
     const openPayload = async (row: IncidentAlert) => {
+      const request = ++payloadRequest;
       payloadDialogOpen.value = true;
       payloadLoading.value = true;
       payloadError.value = "";
@@ -464,11 +587,16 @@ export default defineComponent({
       try {
         const orgId = store.state.selectedOrganization.identifier;
         const response = await incidentsService.getExternalAlertPayload(orgId, row.alert_id);
-        payloadData.value = response.data;
-      } catch (err: any) {
-        payloadError.value = err?.response?.data?.message || t("alerts.incidents.rawPayloadError");
+        if (request === payloadRequest) payloadData.value = response.data;
+      } catch (error) {
+        if (request !== payloadRequest) return;
+        const message = isAxiosError<{ message?: unknown }>(error)
+          ? error.response?.data?.message
+          : undefined;
+        payloadError.value =
+          typeof message === "string" && message ? message : t("alerts.incidents.rawPayloadError");
       } finally {
-        payloadLoading.value = false;
+        if (request === payloadRequest) payloadLoading.value = false;
       }
     };
 
@@ -481,6 +609,8 @@ export default defineComponent({
       t,
       store,
       columns,
+      rows,
+      selectAlert,
       formatTimestamp,
       getReasonTooltip,
       onRowClick,
@@ -490,7 +620,6 @@ export default defineComponent({
       payloadLoading,
       payloadError,
       payloadData,
-      formattedPayload,
       openPayload,
     };
   },

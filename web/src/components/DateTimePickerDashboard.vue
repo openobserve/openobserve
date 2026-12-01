@@ -123,6 +123,10 @@ export default defineComponent({
       dateTimePicker.value.setCustomDate(type, dateObj);
     };
 
+    const applyAbsoluteWindow = (startUs: number, endUs: number) => {
+      dateTimePicker.value?.applyAbsoluteWindow(startUs, endUs);
+    };
+
     const getConsumableDateTime = () => {
       return dateTimePicker.value.getConsumableDateTime();
     };
@@ -160,6 +164,7 @@ export default defineComponent({
       refresh,
       dateTimePicker,
       setCustomDate,
+      applyAbsoluteWindow,
       getConsumableDateTime,
       setSavedDate,
       onShow,

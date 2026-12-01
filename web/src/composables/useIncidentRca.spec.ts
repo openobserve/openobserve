@@ -34,6 +34,7 @@ vi.mock("@/services/incidents", () => ({
   default: {
     get: vi.fn(),
     getRcaRun: vi.fn(),
+    listRcaRuns: vi.fn(),
     triggerRca: vi.fn(),
     resumeRca: vi.fn(),
     cancelRca: vi.fn(),
@@ -51,6 +52,7 @@ import incidentsService, {
 } from "@/services/incidents";
 import { incidentKeys } from "@/services/incidents.querykeys";
 import { queryClient } from "@/composables/query/queryClient";
+import { axiosReply } from "@/test/unit/helpers/mockService";
 import { useIncidentRca } from "./useIncidentRca";
 import {
   rcaRunSummary,
@@ -140,7 +142,7 @@ interface Host {
   wrapper: VueWrapper;
 }
 
-function mountHost(initial: RcaSummary | null): Host {
+function mountHost(initial: RcaSummary | null, investigate = false): Host {
   const incident = ref({
     id: "inc-1",
     rca: initial,
@@ -150,7 +152,12 @@ function mountHost(initial: RcaSummary | null): Host {
   const wrapper = mount(
     defineComponent({
       setup() {
-        api = useIncidentRca(ref("default"), incident, analysisOpen);
+        api = useIncidentRca(
+          ref("default"),
+          incident,
+          analysisOpen,
+          investigate ? { enabled: ref(true), runId: ref<string | null>(null) } : undefined,
+        );
         return () => null;
       },
     }),
@@ -656,6 +663,53 @@ describe("useIncidentRca (RR-35)", () => {
     expect(host.api.state.value).toBe("completed");
   });
 
+  it("loads older runs using the last server row and keeps skipped pages", async () => {
+    const recent = reportRun("run-two");
+    const older = { ...reportRun("run-one"), started_at: T0 - 60_000_000 };
+    const skipped = {
+      at_us: T0 - 30_000_000,
+      reason: "in_flight",
+      covering_run_id: older.run_id,
+    } as const;
+    service.listRcaRuns
+      .mockResolvedValueOnce(axiosReply({ runs: [recent], has_more: true }))
+      .mockResolvedValueOnce(
+        axiosReply({ runs: [older], has_more: false, skipped_pages: [skipped] }),
+      );
+    host = mountHost(rca("completed", recent.run_id, recent.run_id), true);
+    await flushPromises();
+
+    expect(host.api.hasOlderRuns.value).toBe(true);
+    host.api.loadOlderRuns();
+    await flushPromises();
+
+    expect(service.listRcaRuns).toHaveBeenLastCalledWith(
+      "default",
+      "inc-1",
+      { before: recent.run_id },
+      expect.anything(),
+    );
+    expect(host.api.history.value.map((run) => run.run_id)).toEqual([recent.run_id, older.run_id]);
+    expect(host.api.skippedPages.value).toEqual([skipped]);
+    expect(host.api.hasOlderRuns.value).toBe(false);
+  });
+
+  it("refreshes after the server reports the run changed before the cancel", async () => {
+    host = mountHost(rca("running", "run-a", null));
+    service.cancelRca.mockRejectedValue(
+      Object.assign(new Error("conflict"), {
+        isAxiosError: true,
+        response: { status: 409, data: { code: "rca_run_changed", message: "changed" } },
+      }),
+    );
+    service.get.mockResolvedValue(axiosReply(detail(rca("running", "run-b", null)).data));
+
+    await host.api.cancel("run-a");
+
+    expect(service.cancelRca).toHaveBeenCalledWith("default", "inc-1", "run-a");
+    expect(host.api.summary.value?.run_id).toBe("run-b");
+  });
+
   it("cancel sends DELETE and re-reads the detail", async () => {
     service.cancelRca.mockResolvedValue({ data: { run_id: "run-1" } } as never);
     service.get.mockResolvedValue(detail(rca("cancelled", "run-1", null)) as never);
@@ -663,7 +717,7 @@ describe("useIncidentRca (RR-35)", () => {
 
     await host.api.cancel();
 
-    expect(service.cancelRca).toHaveBeenCalledWith("default", "inc-1");
+    expect(service.cancelRca).toHaveBeenCalledWith("default", "inc-1", "run-1");
     expect(host.api.state.value).toBe("cancelled");
     expect(host.api.live.value).toBe(false);
   });

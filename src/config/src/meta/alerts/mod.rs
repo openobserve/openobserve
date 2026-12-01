@@ -13,6 +13,43 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+pub mod ack;
+pub mod action_items;
+pub mod aggregation_level;
+pub mod alert;
+pub mod alert_calibration;
+pub mod auto_investigate;
+pub mod change_events;
+pub mod composite;
+pub mod condition_ops;
+pub mod content_spec;
+pub mod dispatch;
+pub mod grouping;
+pub mod housekeeping;
+pub mod incident_chat;
+pub mod incident_chat_commands;
+pub mod incident_custom_fields;
+pub mod incident_fields;
+pub mod incident_teams;
+pub mod incident_workflows;
+pub mod incidents;
+pub mod insights;
+pub mod lease;
+pub mod level;
+pub mod merge;
+pub mod notification_kind;
+pub mod priority;
+pub mod prom_rule;
+pub mod rca_runs;
+pub mod rca_steering;
+pub mod recovery;
+pub mod reviews;
+pub mod similarity;
+pub mod state;
+pub mod state_level;
+pub mod tags;
+pub mod what_changed;
+
 use std::str::FromStr;
 
 use chrono::{Duration, FixedOffset, LocalResult, Offset, TimeZone, Timelike, Utc};
@@ -29,29 +66,6 @@ use crate::{
         rand::get_rand_num_within,
     },
 };
-
-pub mod ack;
-pub mod aggregation_level;
-pub mod alert;
-pub mod alert_calibration;
-pub mod auto_investigate;
-pub mod composite;
-pub mod condition_ops;
-pub mod content_spec;
-pub mod dispatch;
-pub mod grouping;
-pub mod incidents;
-pub mod lease;
-pub mod level;
-pub mod notification_kind;
-pub mod priority;
-pub mod prom_rule;
-pub mod rca_runs;
-pub mod rca_steering;
-pub mod recovery;
-pub mod state;
-pub mod state_level;
-pub mod tags;
 
 /// Minimum silence applied to a realtime alert after each notification, even
 /// when the alert's own silence is 0 — without a floor, every matching

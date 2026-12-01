@@ -23,6 +23,7 @@ pub mod detections;
 pub mod intel;
 #[cfg(feature = "enterprise")]
 pub mod investigate;
+pub mod rca_scope;
 #[cfg(feature = "enterprise")]
 pub mod sigma;
 #[cfg(feature = "enterprise")]
@@ -36,9 +37,13 @@ pub mod tuning;
 
 use std::collections::HashSet;
 
+#[cfg(feature = "enterprise")]
+use axum::http::HeaderMap;
 use axum::{Json, extract::Path, response::Response};
 pub use config::meta::alerts::alert::SIEM_ATTRIBUTE;
 use hashbrown::HashMap;
+#[cfg(feature = "enterprise")]
+use infra::table::{alert_incidents, entity::alert_incidents::Model as IncidentRow, rca_fence};
 #[cfg(feature = "enterprise")]
 use o2_enterprise::enterprise::security::ocsf::{self, OcsfPack};
 #[cfg(feature = "enterprise")]
@@ -205,6 +210,84 @@ pub async fn guard_case_or_incidents(
     } else {
         Err(MetaHttpResponse::forbidden("Unauthorized Access"))
     }
+}
+
+#[cfg(feature = "enterprise")]
+pub(crate) async fn read_incident_for_v2(
+    org: &str,
+    incident: &str,
+    viewer: &str,
+    headers: &HeaderMap,
+) -> Result<(IncidentRow, rca_scope::RcaCaller), Response> {
+    let caller = rca_scope::rca_caller(org, viewer, headers).await;
+    let forbidden = || MetaHttpResponse::forbidden("This analysis cannot read that incident");
+    if !rca_scope::may_read_incident(org, &caller, incident).await {
+        return Err(forbidden());
+    }
+    let row = read_incident_v2_row(org, incident).await?;
+    guard_siem_case(org, viewer, "GET", row.security_case).await?;
+    Ok((row, caller))
+}
+
+#[cfg(feature = "enterprise")]
+pub(crate) async fn read_incident_v2_row(
+    org: &str,
+    incident: &str,
+) -> Result<IncidentRow, Response> {
+    alert_incidents::get_rw(org, incident)
+        .await
+        .map_err(|error| {
+            log::error!("[incidents] Could not read {org}/{incident}: {error:#}");
+            MetaHttpResponse::internal_error("Could not read the incident")
+        })?
+        .ok_or_else(|| MetaHttpResponse::not_found("Incident not found"))
+}
+
+#[cfg(feature = "enterprise")]
+pub(crate) async fn recheck_incident_v2_scope(
+    row: &IncidentRow,
+    caller: &rca_scope::RcaCaller,
+    viewer: &str,
+    headers: &HeaderMap,
+) -> Result<(), Response> {
+    if !caller.is_rca() {
+        return Ok(());
+    }
+    let current = rca_scope::rca_caller(&row.org_id, viewer, headers).await;
+    if &current != caller || !rca_scope::may_read_incident(&row.org_id, &current, &row.id).await {
+        return Err(MetaHttpResponse::forbidden(
+            "This analysis cannot read that incident",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "enterprise")]
+pub(crate) async fn finish_incident_v2_read(
+    row: &IncidentRow,
+    caller: &rca_scope::RcaCaller,
+    viewer: &str,
+    headers: &HeaderMap,
+) -> Result<(), Response> {
+    let rca_scope::RcaCaller::Bound { run_id, .. } = caller else {
+        return Ok(());
+    };
+    recheck_incident_v2_scope(row, caller, viewer, headers).await?;
+    let forbidden = || MetaHttpResponse::forbidden("This analysis cannot read that incident");
+    if caller.own_incident() == Some(row.id.as_str()) {
+        return Ok(());
+    }
+    let session = headers
+        .get(rca_scope::ASSISTANT_SESSION_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(forbidden)?;
+    let recorded = rca_fence::record_incident_history_read(&row.org_id, run_id, session, &row.id)
+        .await
+        .map_err(MetaHttpResponse::internal_error)?;
+    if !recorded {
+        return Err(forbidden());
+    }
+    Ok(())
 }
 
 /// Refuses unless the caller may read every named logs stream, since the search service checks
@@ -790,10 +873,19 @@ pub(crate) mod tests {
             let resp = update_incident(
                 Path((org.clone(), case.clone())),
                 triager,
+                None,
+                axum::http::HeaderMap::new(),
                 Json(UpdatePayload::Status {
                     status: IncidentStatus::Resolved,
+                    fields: None,
                     verdict: None,
                     reason: None,
+                    resolution_cause: None,
+                    from_suggestion: false,
+                    resolution_note: None,
+                    customer_impact: None,
+                    impact_start_at: None,
+                    impact_end_at: None,
                 }),
             )
             .await;
@@ -993,6 +1085,107 @@ pub(crate) mod tests {
             assert_eq!(promote().await.status(), StatusCode::FORBIDDEN);
             checker.grant_read(&triager.user_id, &logs(&org, "okta"));
             assert_eq!(promote().await.status(), StatusCode::OK);
+        }
+
+        #[tokio::test]
+        async fn s69_archive_wins_event_promotion_before_the_write() {
+            if config::get_config().common.meta_store != "postgres" {
+                return;
+            }
+            let org = format!("s69-{}", config::ider::uuid());
+            let (detection, actor) = stored_siem_detection(&org).await;
+            let case = unmarked_case(&org, &detection).await;
+            openobserve_core::authz::fake_checker().grant_read(&actor, &logs(&org, "okta"));
+
+            assert_archive_wins_case_promotion(
+                &org,
+                &actor,
+                &case,
+                serde_json::json!({
+                    "case_id": case,
+                    "event": {"stream": "okta", "timestamp": 20}
+                }),
+            )
+            .await;
+
+            let archived = infra::table::alert_incidents::get_rw(&org, &case)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!((archived.first_alert_at, archived.last_alert_at), (1, 1));
+            let events = infra::table::incident_events::get_rw(&org, &case)
+                .await
+                .unwrap();
+            assert!(events.iter().all(|event| !matches!(
+                event.event_type,
+                config::meta::alerts::incidents::IncidentEventType::EventAttached { .. }
+            )));
+        }
+
+        #[tokio::test]
+        async fn s69_archive_wins_firing_promotion_before_the_write() {
+            if config::get_config().common.meta_store != "postgres" {
+                return;
+            }
+            let org = format!("s69-{}", config::ider::uuid());
+            let (detection, actor) = stored_siem_detection(&org).await;
+            let case = unmarked_case(&org, &detection).await;
+
+            assert_archive_wins_case_promotion(
+                &org,
+                &actor,
+                &case,
+                serde_json::json!({
+                    "case_id": case,
+                    "firings": [{"alert_id": detection, "fired_at": 20}]
+                }),
+            )
+            .await;
+
+            let firings = infra::table::alert_incidents::get_incident_alerts_rw(&case)
+                .await
+                .unwrap();
+            assert_eq!(firings.len(), 1);
+            assert_eq!(firings[0].alert_fired_at, 1);
+        }
+
+        async fn assert_archive_wins_case_promotion(
+            org: &str,
+            actor: &str,
+            case: &str,
+            request: serde_json::Value,
+        ) {
+            use crate::request::security::cases::{PromoteRequest, promote_to_case};
+
+            const CHECKED: &str = "security.case_after_open_check";
+            const ATTACH: &str = "security.case_before_attach";
+            let race = infra::race::Barriers::new();
+            race.arm(CHECKED, 2).arm(ATTACH, 2);
+            infra::table::alert_incidents::mark_security_case(org, case)
+                .await
+                .unwrap();
+            tests::grant(actor, &["GET", "PUT"]);
+            let request: PromoteRequest = serde_json::from_value(request).unwrap();
+            let promote =
+                || promote_to_case(Path(org.to_string()), caller(actor), Json(request.clone()));
+            let (response, ()) = tokio::join!(race.run(promote()), async {
+                race.wait(CHECKED).await;
+                infra::table::alert_incidents::update_status(org, case, "resolved")
+                    .await
+                    .unwrap();
+                infra::table::alert_incidents::archive(org, case, actor)
+                    .await
+                    .unwrap();
+                race.wait(ATTACH).await;
+            });
+            race.assert_all_met();
+
+            for response in [response, promote().await] {
+                assert_eq!(response.status(), StatusCode::CONFLICT);
+                let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+                let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(body["code"], "archived");
+            }
         }
 
         #[tokio::test]

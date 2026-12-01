@@ -16,6 +16,7 @@
 import { describe, expect, it } from "vitest";
 import "@/locales";
 import { gt } from "@/types/i18n";
+import type { IncidentAlert } from "@/services/incidents";
 import {
   alertNeedsWords,
   alertQueryOf,
@@ -25,11 +26,57 @@ import {
   isRowCount,
   lastWeekOf,
   lastWeekWindow,
+  runbookOf,
   WEEK_BUCKET_SECONDS,
 } from "./incidentAlertPanel";
 
 const HOUR_US = 3_600_000_000;
 const DAY_US = 24 * HOUR_US;
+
+describe("runbookOf", () => {
+  const start = 1_700_000_000_000_000;
+  const firing = (alert_id: string, offset: number): IncidentAlert => ({
+    incident_id: "incident-1",
+    alert_id,
+    alert_name: alert_id,
+    alert_fired_at: start + offset,
+    correlation_reason: "alert_id",
+    created_at: start,
+  });
+
+  it("picks the earliest firing with a matching definition and a non-blank URL", () => {
+    const first = "https://wiki.example.com/runbooks/first";
+    expect(
+      runbookOf({
+        alerts: [
+          { id: "later", name: "Later", runbook_url: "https://wiki.example.com/runbooks/later" },
+          { id: "blank", name: "Blank", runbook_url: "  " },
+          { id: "first", name: "First", runbook_url: `\u00A0${first}\u00A0` },
+        ],
+        triggers: [
+          firing("blank", 1),
+          firing("first", 4),
+          firing("later", 3),
+          firing("first", 2),
+          firing("unavailable", 0),
+        ],
+      }),
+    ).toBe(first);
+  });
+
+  it("returns no runbook with missing details or without a firing behind the link", () => {
+    expect(runbookOf(null)).toBeNull();
+    expect(
+      runbookOf({
+        alerts: [
+          { id: "blank", name: "Blank", runbook_url: " " },
+          { id: "unfired", name: "Unfired", runbook_url: "https://wiki.example.com/runbooks/one" },
+        ],
+        triggers: [firing("blank", 0), firing("unavailable", 1)],
+      }),
+    ).toBeNull();
+  });
+});
 
 describe("incidentAlertPanel", () => {
   it.each([

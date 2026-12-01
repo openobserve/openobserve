@@ -677,17 +677,27 @@ describe("useHttpStreaming", () => {
     });
   });
   describe("a search that matches nothing", () => {
-    it("completes once the stream ends, with no hits and no error", async () => {
+    it.each([
+      [undefined, "eof"],
+      ["[[DONE]]", "done"],
+      ["[[CANCELLED]]", "cancelled"],
+    ])("reports terminal marker %s at EOF", async (marker, completion) => {
       const handlers = { data: vi.fn(), error: vi.fn(), complete: vi.fn(), reset: vi.fn() };
       vi.stubGlobal("Worker", function () {
         return mockWorker;
       });
       // The worker answers the end of the stream the way streamWorker.js does.
-      vi.mocked(mockWorker.postMessage).mockImplementation((msg: any) => {
-        if (msg.action === "endStream") {
-          mockWorker.onmessage?.({ data: { type: "end", traceId: msg.traceId } });
-        }
-      });
+      vi.mocked(mockWorker.postMessage).mockImplementation(
+        (msg: { action: string; traceId: string }) => {
+          if (msg.action === "endStream") {
+            if (marker)
+              mockWorker.onmessage?.({
+                data: { type: "data", traceId: msg.traceId, data: marker },
+              });
+            mockWorker.onmessage?.({ data: { type: "end", traceId: msg.traceId } });
+          }
+        },
+      );
       mockFetch.mockResolvedValueOnce({ ok: true, body: new MockReadableStream([]) as any });
       await httpStreaming.fetchQueryDataWithHttpStream(
         {
@@ -703,6 +713,7 @@ describe("useHttpStreaming", () => {
       await flushPromises();
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(handlers.complete).toHaveBeenCalledTimes(1);
+      expect(handlers.complete).toHaveBeenCalledWith(expect.any(Object), "trace-empty", completion);
       expect(handlers.error).not.toHaveBeenCalled();
       expect(handlers.data).not.toHaveBeenCalled();
       expect(httpStreaming.traceMap.value["trace-empty"]).toBeUndefined();

@@ -21,6 +21,8 @@ pub mod access;
 #[cfg(feature = "enterprise")]
 pub mod api;
 #[cfg(feature = "enterprise")]
+pub mod correlate_scope;
+#[cfg(feature = "enterprise")]
 pub mod display_feed;
 
 /// Tests share the global meta DB, so table creation must run once.

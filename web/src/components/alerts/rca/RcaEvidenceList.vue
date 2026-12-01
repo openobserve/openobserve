@@ -15,7 +15,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <section data-test="rca-evidence-list" :aria-labelledby="headingId" class="flex flex-col">
+  <slot v-if="$slots.overview" name="overview" :claim="claim" />
+  <section v-else data-test="rca-evidence-list" :aria-labelledby="headingId" class="flex flex-col">
     <div class="mb-2.5 flex flex-wrap items-center gap-2">
       <h3 :id="headingId" class="text-text-heading m-0 text-base font-bold">
         {{ t("alerts.incidents.rcaSummary.evidence") }}

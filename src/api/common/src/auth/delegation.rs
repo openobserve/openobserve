@@ -25,7 +25,9 @@ use std::{
 };
 
 use axum::http::Method;
-use config::utils::delegation::{SCOPE_AUTORESOLVE, SCOPE_SLACK_ACTION};
+use config::utils::delegation::{
+    RunTurn, SCOPE_AUTORESOLVE, SCOPE_SLACK_ACTION, SCOPE_TEAMS_ACTION,
+};
 #[cfg(any(feature = "enterprise", test))]
 use config::{
     meta::{
@@ -97,6 +99,25 @@ const ALERT_ID_LITERALS: &[&str] = &[
     "tags",
 ];
 const ALERT_ID: Seg = Id(ALERT_ID_LITERALS);
+/// Router literals that axum hands to their own routes instead of the `{incident_id}` slot.
+const INCIDENT_ID_LITERALS: &[&str] = &[
+    "action_items",
+    "archive",
+    "changes",
+    "declare",
+    "external-alerts",
+    "fields",
+    "insights",
+    "page_team",
+    "recovery_checks",
+    "reviews",
+    "settings",
+    "stats",
+    "teams",
+    "types",
+    "workflows",
+];
+const INCIDENT_ID: Seg = Id(INCIDENT_ID_LITERALS);
 const GET: &[&str] = &["GET"];
 const POST: &[&str] = &["POST"];
 const GET_POST: &[&str] = &["GET", "POST"];
@@ -126,12 +147,17 @@ const ASSISTANT_SCOPE: &[ScopeRoute] = &[
     v2(&[Param, Lit("alerts"), Param], GET),
     v2(&[Param, Lit("alerts"), Param, Lit("groups")], GET),
     v2(&[Param, Lit("alerts"), Param, Lit("groups"), Lit("transitions")], GET),
-    v2(&[Param, Lit("alerts"), Lit("incidents"), Param, Lit("events")], GET),
-    v2(&[Param, Lit("alerts"), Lit("incidents"), Param, Lit("rca"), Lit("runs")], GET),
-    v2(&[Param, Lit("alerts"), Lit("incidents"), Param, Lit("rca"), Lit("runs"), Param], GET),
-    v2(&[Param, Lit("alerts"), Lit("incidents"), Param, Lit("update")], PATCH),
-    v2(&[Param, Lit("alerts"), Lit("incidents"), Param, Lit("events"), Lit("comment")], POST),
-    v2(&[Param, Lit("alerts"), Lit("incidents"), Param], GET),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("brief")], GET),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("links")], GET),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("contexts")], GET),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("contexts"), Param], GET),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("events")], GET),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("rca"), Lit("runs")], GET),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("rca"), Lit("runs"), Param], GET),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("rca"), Lit("runs"), Param, Lit("feedback")], GET),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("update")], PATCH),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("events"), Lit("comment")], POST),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID], GET),
     v1(&[Param, Stream, Lit("traces"), Lit("latest")], GET),
     v1(&[Param, Stream, Lit("traces"), Lit("latest_stream")], GET),
     v1(&[Param, Stream, Lit("traces"), Lit("session")], GET),
@@ -172,7 +198,7 @@ const ASSISTANT_SCOPE: &[ScopeRoute] = &[
     v2(&[Param, Lit("autoobserve"), Lit("incidents")], GET),
 ];
 
-/// The alert buttons' routes (spec 8.1); segments start at `{org_id}`, below `/api` and `/v2`.
+/// Routes for Slack buttons and commands; segments start at `{org_id}`, below `/api` and `/v2`.
 #[rustfmt::skip]
 const SLACK_ACTION_SCOPE: &[ScopeRoute] = &[
     v2(&[Param, Lit("alerts"), ALERT_ID], GET),
@@ -183,7 +209,11 @@ const SLACK_ACTION_SCOPE: &[ScopeRoute] = &[
     v2(&[Param, Lit("alerts"), ALERT_ID, Lit("mute")], POST),
     v2(&[Param, Lit("alerts"), ALERT_ID, Lit("mute"), Param, Lit("extend")], POST),
     v2(&[Param, Lit("alerts"), ALERT_ID, Lit("mute"), Param, Lit("cancel")], POST),
-    v2(&[Param, Lit("alerts"), Lit("incidents"), Param, Lit("update")], PATCH),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID], GET),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), Lit("declare")], POST),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("page_team")], POST),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("status_update"), Lit("send")], POST),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("update")], PATCH),
     v1(&[Param, Lit("oncall"), Lit("responses"), Param, Lit("resolve")], POST),
     v1(&[Param, Lit("oncall"), Lit("responses"), Param, Lit("snooze")], POST),
     v1(&[Param, Lit("oncall"), Lit("responses"), Param, Lit("acknowledge")], POST),
@@ -204,6 +234,15 @@ const SLACK_ACTION_SCOPE: &[ScopeRoute] = &[
     v2(&[Param, Lit("autoresolve"), Lit("saved"), Param, Lit("run")], POST),
 ];
 
+#[rustfmt::skip]
+const TEAMS_ACTION_SCOPE: &[ScopeRoute] = &[
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID], GET),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("update")], PATCH),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("acknowledge")], POST),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("page_team")], POST),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID, Lit("status_update"), Lit("send")], POST),
+];
+
 /// An AutoResolve turn's reads and its run's internal routes; no approve, decline or settings route.
 #[rustfmt::skip]
 const AUTORESOLVE_SCOPE: &[ScopeRoute] = &[
@@ -219,7 +258,8 @@ const AUTORESOLVE_SCOPE: &[ScopeRoute] = &[
     v2(&[Param, Lit("alerts")], GET),
     v2(&[Param, Lit("alerts"), ALERT_ID], GET),
     v2(&[Param, Lit("alerts"), Lit("incidents")], GET),
-    v2(&[Param, Lit("alerts"), Lit("incidents"), Param], GET),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), Lit("stats")], GET),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), INCIDENT_ID], GET),
     v1(&[Param, Lit("mcp")], GET_POST),
     #[cfg(feature = "enterprise")]
     v2(&[Param, Lit("autoresolve"), Lit("runs"), Param, Lit("plan")], POST),
@@ -239,6 +279,8 @@ pub struct DelegatedCaller {
     pub org: String,
     pub jti: String,
     pub scope: String,
+    pub rev: Option<i32>,
+    pub tst: Option<i64>,
 }
 
 impl DelegatedCaller {
@@ -246,8 +288,23 @@ impl DelegatedCaller {
         self.scope == SCOPE_SLACK_ACTION
     }
 
+    pub fn is_teams_action(&self) -> bool {
+        self.scope == SCOPE_TEAMS_ACTION
+    }
+
+    pub fn is_chat_action(&self) -> bool {
+        self.is_slack_action() || self.is_teams_action()
+    }
+
     pub fn is_autoresolve_run(&self) -> bool {
         self.scope == SCOPE_AUTORESOLVE
+    }
+
+    pub fn run_turn(&self) -> RunTurn {
+        RunTurn {
+            rev: self.rev,
+            tst: self.tst,
+        }
     }
 }
 
@@ -342,18 +399,29 @@ struct RunFacts {
     org: String,
     state: String,
     turn_identity: String,
+    revision: i32,
+    turn_started_at_us: Option<i64>,
+    restricted_incident: bool,
 }
 
 #[cfg(any(feature = "enterprise", test))]
 impl RunFacts {
     /// Only mid-turn: a run waiting for approval or ended holds no turn that may call back.
     fn admit(&self, claims: &Claims) -> Result<(), AuthError> {
+        let turn = RunTurn {
+            rev: claims.rev,
+            tst: claims.tst,
+        };
         let reason = if self.org != claims.org {
             "run is in another org"
         } else if !RunState::parse(&self.state).is_some_and(|s| s.is_live()) {
             "run is not mid-turn"
         } else if self.turn_identity != claims.sub {
             "token subject is not the run identity"
+        } else if self.restricted_incident || !turn.matches(self.revision, self.turn_started_at_us)
+        {
+            log::debug!("delegated token refused: turn is stale");
+            return Err(AuthError::Unauthorized("turn is stale".to_string()));
         } else {
             return Ok(());
         };
@@ -370,7 +438,7 @@ pub async fn validate_delegated(
     path_prefix: &str,
     method: &Method,
 ) -> Result<AuthValidationResult, AuthError> {
-    use o2_enterprise::enterprise::{common::config::get_config as get_o2_config, slack};
+    use o2_enterprise::enterprise::{common::config::get_config as get_o2_config, slack, teams};
 
     let now_secs = config::utils::time::now_micros() / 1_000_000;
     let slack_on = get_o2_config().slack.enabled;
@@ -381,15 +449,20 @@ pub async fn validate_delegated(
         signing_keys,
         now_secs,
         slack::disabled_reason,
+        teams::delegation_enabled,
     )?;
     check_route(path, path_prefix, method, &claims)?;
-    let installation_id = if claims.scope == SCOPE_AUTORESOLVE {
-        admit_run(&claims, autoresolve_run_facts).await?;
-        String::new()
-    } else {
-        let facts = link_facts(&claims.lid, Instant::now()).await?;
-        facts.admit(&claims)?;
-        facts.installation_id
+    let installation_id = match claims.scope.as_str() {
+        SCOPE_AUTORESOLVE => {
+            admit_run(&claims, autoresolve_run_facts).await?;
+            String::new()
+        }
+        SCOPE_TEAMS_ACTION => admit_teams_installation(&claims).await?,
+        _ => {
+            let facts = link_facts(&claims.lid, Instant::now()).await?;
+            facts.admit(&claims)?;
+            facts.installation_id
+        }
     };
     let Some(user) = openobserve_core::users::get_user(Some(&claims.org), &claims.sub).await else {
         return Err(forbidden("not a member of the org"));
@@ -408,6 +481,8 @@ pub async fn validate_delegated(
             org: claims.org,
             jti: claims.jti,
             scope: claims.scope,
+            rev: claims.rev,
+            tst: claims.tst,
         }),
     })
 }
@@ -430,6 +505,10 @@ pub fn in_assistant_scope(method: &Method, path: &str) -> bool {
 /// Whether a `slack_action` token may call `method` on `path` (relative to `/api`).
 pub fn in_slack_action_scope(method: &Method, path: &str) -> bool {
     in_scope(SLACK_ACTION_SCOPE, method, path)
+}
+
+pub fn in_teams_action_scope(method: &Method, path: &str) -> bool {
+    in_scope(TEAMS_ACTION_SCOPE, method, path)
 }
 
 /// Whether an `autoresolve` token may call `method` on `path` (relative to `/api`).
@@ -458,12 +537,12 @@ pub(crate) async fn authorize(
             message: "Unauthorized Access".to_string(),
         });
     }
-    // A run token's link id is a run id, never a Slack link to keep fresh.
+    // Only the Slack-backed scopes carry an identity link to touch.
     #[cfg(feature = "enterprise")]
     if let Some(caller) = result
         .delegation
         .as_ref()
-        .filter(|c| c.scope != SCOPE_AUTORESOLVE)
+        .filter(|c| matches!(c.scope.as_str(), SCOPE_ASSISTANT | SCOPE_SLACK_ACTION))
     {
         touch_if_due(&caller.link_id, config::utils::time::now_micros()).await;
     }
@@ -486,8 +565,7 @@ const fn v2(segments: &'static [Seg], methods: &'static [&'static str]) -> Scope
     }
 }
 
-/// Slack and AutoResolve both off answer before the keys are derived, so stray `o2dt.` bearers
-/// cost nothing.
+/// Skip key derivation when every delegated scope is disabled.
 #[cfg(any(feature = "enterprise", test))]
 fn verified_claims(
     token: &str,
@@ -496,13 +574,14 @@ fn verified_claims(
     keys: impl FnOnce() -> anyhow::Result<Keys>,
     now_secs: i64,
     disabled_reason: impl Fn(&str) -> Option<DisabledReason>,
+    teams_on: impl Fn(Option<&str>) -> bool,
 ) -> Result<Claims, AuthError> {
     // The gate reads the licence and derives keys, so a Slack token never asks for it.
     let autoresolve_on = {
         let open = std::cell::OnceCell::new();
         move || *open.get_or_init(&autoresolve_on)
     };
-    if !slack_on && !autoresolve_on() {
+    if !slack_on && !teams_on(None) && !autoresolve_on() {
         return Err(unauthorized());
     }
     let keys = keys().map_err(|e| {
@@ -513,16 +592,12 @@ fn verified_claims(
         log::debug!("delegated token refused: {e}");
         unauthorized()
     })?;
-    // A run token involves no Slack link, so it follows the AutoResolve gate instead of Slack's.
-    if claims.scope == SCOPE_AUTORESOLVE {
-        if !autoresolve_on() {
-            log::debug!("delegated token refused: AutoResolve is off");
-            return Err(unauthorized());
-        }
-    } else if !slack_on {
-        return Err(unauthorized());
-    } else if let Some(reason) = disabled_reason(&claims.org) {
-        log::debug!("delegated token refused: Slack is off ({reason:?})");
+    let enabled = match claims.scope.as_str() {
+        SCOPE_AUTORESOLVE => autoresolve_on(),
+        SCOPE_TEAMS_ACTION => teams_on(Some(&claims.org)),
+        _ => slack_on && disabled_reason(&claims.org).is_none(),
+    };
+    if !enabled {
         return Err(unauthorized());
     }
     if scope_routes(&claims.scope).is_none() {
@@ -558,6 +633,7 @@ fn scope_routes(scope: &str) -> Option<&'static [ScopeRoute]> {
     match scope {
         SCOPE_ASSISTANT => Some(ASSISTANT_SCOPE),
         SCOPE_SLACK_ACTION => Some(SLACK_ACTION_SCOPE),
+        SCOPE_TEAMS_ACTION => Some(TEAMS_ACTION_SCOPE),
         SCOPE_AUTORESOLVE => Some(AUTORESOLVE_SCOPE),
         _ => None,
     }
@@ -624,6 +700,21 @@ fn signing_keys() -> anyhow::Result<Keys> {
 }
 
 #[cfg(feature = "enterprise")]
+async fn admit_teams_installation(claims: &Claims) -> Result<String, AuthError> {
+    let db = infra::db::get_orm_client_rw().await;
+    let installation = infra::table::teams_installations::by_id(db, &claims.lid)
+        .await
+        .map_err(|error| {
+            log::error!("delegated token: loading Teams installation failed: {error}");
+            AuthError::Unavailable("Service Unavailable".to_string())
+        })?;
+    installation
+        .filter(|row| row.org_id == claims.org && row.revoked_at.is_none())
+        .map(|row| row.id)
+        .ok_or_else(|| forbidden("org is not connected to the Teams installation"))
+}
+
+#[cfg(feature = "enterprise")]
 async fn link_facts(lid: &str, now: Instant) -> Result<LinkFacts, AuthError> {
     use o2_enterprise::enterprise::slack::store;
 
@@ -677,11 +768,21 @@ where
 
 #[cfg(feature = "enterprise")]
 async fn autoresolve_run_facts(org: String, run_id: String) -> anyhow::Result<Option<RunFacts>> {
-    let run = infra::table::autoresolve_runs::get(&org, &run_id).await?;
-    Ok(run.map(|r| RunFacts {
-        org: r.org,
-        state: r.state,
-        turn_identity: r.turn_identity,
+    let Some(run) = infra::table::autoresolve_runs::get(&org, &run_id).await? else {
+        return Ok(None);
+    };
+    let restricted_incident = if let Some(id) = &run.incident_id {
+        infra::table::alert_incidents::security_case_of(&org, id).await? != Some(false)
+    } else {
+        false
+    };
+    Ok(Some(RunFacts {
+        org: run.org,
+        state: run.state,
+        turn_identity: run.turn_identity,
+        revision: run.revision,
+        turn_started_at_us: run.turn_started_at_us,
+        restricted_incident,
     }))
 }
 
@@ -768,6 +869,8 @@ mod tests {
             iat: NOW_SECS - 60,
             exp: NOW_SECS + 3540,
             jti: "jti-0001".to_string(),
+            rev: None,
+            tst: None,
         }
     }
 
@@ -849,6 +952,7 @@ mod tests {
             || Ok(keys()),
             NOW_SECS,
             slack_disabled,
+            |_| false,
         ) {
             Ok(verified) => status(admit_run(&verified, |_, _| async move { Ok(run) }).await),
             Err(e) => status(Err::<(), _>(e)),
@@ -865,7 +969,8 @@ mod tests {
                 || false,
                 || Ok(keys()),
                 NOW_SECS,
-                |_| Some(DisabledReason::Flag)
+                |_| Some(DisabledReason::Flag),
+                |_| false,
             )),
             401
         );
@@ -876,7 +981,8 @@ mod tests {
                 || panic!("the AutoResolve gate was read for a Slack token"),
                 || Ok(keys()),
                 NOW_SECS,
-                |_| None
+                |_| None,
+                |_| false,
             )),
             200
         );
@@ -902,7 +1008,8 @@ mod tests {
                     || false,
                     || Ok(keys()),
                     NOW_SECS,
-                    |_| Some(reason)
+                    |_| Some(reason),
+                    |_| false,
                 )),
                 401,
                 "{reason:?}"
@@ -915,6 +1022,7 @@ mod tests {
             || Err(anyhow::anyhow!("no master key")),
             NOW_SECS,
             |_| None,
+            |_| false,
         );
         assert_eq!(status(no_key), 401);
     }
@@ -929,6 +1037,7 @@ mod tests {
             || panic!("signing keys were read with Slack off"),
             NOW_SECS,
             |_| None,
+            |_| false,
         );
         assert_eq!(status(refused), 401);
     }
@@ -957,7 +1066,8 @@ mod tests {
                 || false,
                 || Ok(keys()),
                 NOW_SECS,
-                only_other
+                only_other,
+                |_| false,
             )),
             401
         );
@@ -991,7 +1101,8 @@ mod tests {
                     || false,
                     || Ok(keys()),
                     NOW_SECS,
-                    |_| None
+                    |_| None,
+                    |_| false,
                 )),
                 401,
                 "{bad}"
@@ -1012,7 +1123,8 @@ mod tests {
                 || false,
                 || Ok(keys()),
                 NOW_SECS,
-                |_| None
+                |_| None,
+                |_| false,
             )),
             403
         );
@@ -1028,7 +1140,8 @@ mod tests {
                 || false,
                 || Ok(keys()),
                 NOW_SECS,
-                |_| None
+                |_| None,
+                |_| false,
             )),
             200
         );
@@ -1041,6 +1154,13 @@ mod tests {
             (Method::POST, "/v2/acme/alerts/a1/mute"),
             (Method::POST, "/v2/acme/alerts/a1/mute/d1/extend"),
             (Method::POST, "/v2/acme/alerts/a1/mute/d1/cancel"),
+            (Method::GET, "/v2/acme/alerts/incidents/i1"),
+            (Method::POST, "/v2/acme/alerts/incidents/declare"),
+            (Method::POST, "/v2/acme/alerts/incidents/i1/page_team"),
+            (
+                Method::POST,
+                "/v2/acme/alerts/incidents/i1/status_update/send",
+            ),
             (Method::PATCH, "/v2/acme/alerts/incidents/i1/update"),
             (Method::POST, "/acme/oncall/responses/r1/resolve"),
             (Method::POST, "/acme/oncall/responses/r1/snooze"),
@@ -1065,12 +1185,11 @@ mod tests {
             (Method::POST, "/v2/acme/downtimes/d1/cancel"),
             (Method::GET, "/acme/oncall/responses/r1"),
             (Method::POST, "/v2/acme/alerts/incidents/i1/events/comment"),
-            (Method::GET, "/v2/acme/alerts/incidents/i1"),
             (Method::GET, "/v2/acme/alerts"),
             (Method::GET, "/v2/acme/alerts/history"),
             (Method::GET, "/v2/acme/alerts/incidents"),
             (Method::GET, "/v2/acme/alerts/tags"),
-            (Method::GET, "/v2/acme/alerts/incidents/groups"),
+            (Method::GET, "/v2/acme/alerts/incidents/settings"),
             (Method::GET, "/v2/acme/alerts/a1/groups/transitions"),
             (Method::PUT, "/v2/acme/alerts/a1"),
             (Method::DELETE, "/v2/acme/alerts/a1"),
@@ -1105,6 +1224,31 @@ mod tests {
         ] {
             assert_eq!(route(path, "/api/", Method::POST), 403, "assistant {path}");
             assert_eq!(action_route(Method::POST, path), 200, "slack_action {path}");
+        }
+    }
+
+    #[test]
+    fn incident_brief_allows_a_signed_assistant_token_only_in_its_org() {
+        let path = "/v2/acme/alerts/incidents/i1/brief";
+        for (signed_claims, expected) in [
+            (claims("acme"), 200),
+            (claims("other"), 403),
+            (slack_action("acme"), 403),
+        ] {
+            let verified = verified_claims(
+                &token(&signed_claims),
+                true,
+                || false,
+                || Ok(keys()),
+                NOW_SECS,
+                |_| None,
+                |_| false,
+            )
+            .unwrap();
+            assert_eq!(
+                status(check_route(path, "/api/", &Method::GET, &verified)),
+                expected
+            );
         }
     }
 
@@ -1246,6 +1390,240 @@ mod tests {
     }
 
     #[test]
+    fn s69_archive_is_outside_assistant_scope() {
+        for (method, path) in [
+            (Method::GET, "v2/acme/alerts/incidents/archive"),
+            (Method::GET, "v2/acme/alerts/incidents/archive/events"),
+            (Method::POST, "v2/acme/alerts/incidents/archive"),
+            (Method::POST, "v2/acme/alerts/incidents/inc-1/archive"),
+            (Method::POST, "v2/acme/alerts/incidents/inc-1/restore"),
+        ] {
+            assert!(!in_assistant_scope(&method, path), "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn slack_commands_allow_only_the_incident_write_routes_they_use() {
+        let base = "v2/acme/alerts/incidents";
+        for (suffix, allowed) in [
+            ("declare", true),
+            ("inc-1/page_team", true),
+            ("inc-1/status_update/send", true),
+            ("declare/preview", false),
+            ("inc-1/status_update/draft", false),
+        ] {
+            let path = format!("{base}/{suffix}");
+            assert_eq!(
+                in_slack_action_scope(&Method::POST, &path),
+                allowed,
+                "{path}"
+            );
+            assert!(!in_assistant_scope(&Method::POST, &path), "{path}");
+            assert!(!in_autoresolve_scope(&Method::POST, &path), "{path}");
+        }
+    }
+
+    #[test]
+    fn s37_action_items_are_outside_delegated_scope() {
+        let root = "v2/acme/alerts/incidents";
+        for (method, suffix) in [
+            (Method::GET, "/inc-1/action_items"),
+            (Method::POST, "/inc-1/action_items"),
+            (Method::GET, "/action_items"),
+            (Method::POST, "/action_items/item-1/accept"),
+            (Method::PATCH, "/action_items/item-1"),
+            (Method::DELETE, "/action_items/item-1"),
+            (Method::POST, "/action_items/item-1/tracker"),
+        ] {
+            let path = format!("{root}{suffix}");
+            assert!(!in_assistant_scope(&method, &path), "{method} {path}");
+            assert!(!in_slack_action_scope(&method, &path), "{method} {path}");
+            assert!(!in_autoresolve_scope(&method, &path), "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn teams_tokens_use_their_own_gate_and_org_scope() {
+        let claims = Claims {
+            scope: SCOPE_TEAMS_ACTION.to_owned(),
+            ..claims("acme")
+        };
+        let signed = token(&claims);
+        let verified = verified_claims(
+            &signed,
+            false,
+            || false,
+            || Ok(keys()),
+            NOW_SECS,
+            |_| panic!("Teams must not use Slack's gate"),
+            |org| org.is_none_or(|org| org == "acme"),
+        )
+        .unwrap();
+        for (method, path, expected) in [
+            (
+                Method::POST,
+                "/v2/acme/alerts/incidents/i1/acknowledge",
+                200,
+            ),
+            (Method::POST, "/v2/acme/alerts/incidents/declare", 403),
+            (Method::GET, "/v2/acme/alerts/incidents/teams", 403),
+            (Method::GET, "/v2/other/alerts/incidents/i1", 403),
+        ] {
+            assert_eq!(
+                status(check_route(path, "/api/", &method, &verified)),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn slack_incident_get_excludes_reserved_routes() {
+        assert!(in_slack_action_scope(
+            &Method::GET,
+            "v2/acme/alerts/incidents/inc-1"
+        ));
+        for literal in ["declare", "page_team", "settings", "stats"] {
+            let path = format!("v2/acme/alerts/incidents/{literal}");
+            assert!(!in_slack_action_scope(&Method::GET, &path), "{path}");
+        }
+        assert!(!in_assistant_scope(
+            &Method::GET,
+            "v2/acme/alerts/incidents/page_team"
+        ));
+    }
+
+    #[test]
+    fn recovery_check_routes_are_outside_delegated_scope() {
+        let collection = "v2/acme/alerts/incidents/inc-1/recovery_checks";
+        let item = format!("{collection}/check-1");
+        assert!(!in_assistant_scope(&Method::GET, collection));
+        assert!(!in_assistant_scope(&Method::PATCH, &item));
+        assert!(!in_assistant_scope(&Method::DELETE, &item));
+    }
+
+    #[test]
+    fn assistant_can_read_contexts_and_cannot_declare_or_attach() {
+        for path in [
+            "v2/acme/alerts/incidents/inc-1/contexts",
+            "v2/acme/alerts/incidents/inc-1/contexts/ctx-1",
+        ] {
+            assert!(in_assistant_scope(&Method::GET, path), "{path}");
+            assert!(!in_assistant_scope(&Method::POST, path), "{path}");
+        }
+        for path in [
+            "v2/acme/alerts/incidents/declare",
+            "v2/acme/alerts/incidents/declare/preview",
+        ] {
+            assert!(!in_assistant_scope(&Method::POST, path), "{path}");
+        }
+        assert!(!in_assistant_scope(
+            &Method::GET,
+            "v2/acme/alerts/incidents/declare/contexts"
+        ));
+    }
+
+    #[test]
+    fn gaps_b3_pageable_teams_is_outside_the_assistant_scope() {
+        assert!(!in_assistant_scope(
+            &Method::GET,
+            "v2/acme/alerts/incidents/declare/pageable_teams"
+        ));
+    }
+
+    #[test]
+    fn assistant_scope_allows_links_reads_only() {
+        let links = "v2/acme/alerts/incidents/inc-1/links";
+        let link = "v2/acme/alerts/incidents/inc-1/links/link-1";
+        assert!(in_assistant_scope(&Method::GET, links));
+        assert!(!in_assistant_scope(&Method::POST, links));
+        assert!(!in_assistant_scope(&Method::PATCH, link));
+        assert!(!in_slack_action_scope(&Method::GET, links));
+    }
+
+    #[test]
+    fn assistant_scope_allows_feedback_reads_only() {
+        let feedback = "v2/acme/alerts/incidents/inc-1/rca/runs/run-1/feedback";
+        let confirm = "v2/acme/alerts/incidents/inc-1/cause/confirm";
+        assert!(in_assistant_scope(&Method::GET, feedback));
+        assert!(!in_assistant_scope(&Method::POST, feedback));
+        assert!(!in_assistant_scope(&Method::POST, confirm));
+        assert!(!in_slack_action_scope(&Method::GET, feedback));
+    }
+
+    #[test]
+    fn no_incident_scope_route_takes_a_literal_as_the_incident_id() {
+        assert!(!in_assistant_scope(
+            &Method::POST,
+            "v2/acme/alerts/incidents/changes"
+        ));
+        for literal in [
+            "action_items",
+            "changes",
+            "declare",
+            "external-alerts",
+            "fields",
+            "insights",
+            "recovery_checks",
+            "reviews",
+            "settings",
+            "stats",
+            "types",
+            "workflows",
+        ] {
+            for (method, path) in [
+                (Method::GET, format!("v2/acme/alerts/incidents/{literal}")),
+                (
+                    Method::GET,
+                    format!("v2/acme/alerts/incidents/{literal}/brief"),
+                ),
+                (
+                    Method::GET,
+                    format!("v2/acme/alerts/incidents/{literal}/events"),
+                ),
+                (
+                    Method::GET,
+                    format!("v2/acme/alerts/incidents/{literal}/rca/runs"),
+                ),
+                (
+                    Method::PATCH,
+                    format!("v2/acme/alerts/incidents/{literal}/update"),
+                ),
+                (
+                    Method::POST,
+                    format!("v2/acme/alerts/incidents/{literal}/events/comment"),
+                ),
+            ] {
+                assert!(!in_assistant_scope(&method, &path), "{method} {path}");
+            }
+            let update = format!("/v2/acme/alerts/incidents/{literal}/update");
+            assert_eq!(action_route(Method::PATCH, &update), 403, "{update}");
+        }
+        assert!(in_assistant_scope(
+            &Method::GET,
+            "v2/acme/alerts/incidents/stats-1"
+        ));
+    }
+
+    #[test]
+    fn workflow_routes_are_outside_every_delegated_scope() {
+        for (method, path) in [
+            (Method::GET, "workflows"),
+            (Method::POST, "workflows"),
+            (Method::PUT, "workflows/wf-1"),
+            (Method::DELETE, "workflows/wf-1"),
+            (Method::POST, "workflows/wf-1/enable"),
+            (Method::POST, "workflows/wf-1/disable"),
+            (Method::POST, "workflows/preview"),
+            (Method::GET, "workflows/wf-1/runs"),
+        ] {
+            let path = format!("v2/acme/alerts/incidents/{path}");
+            assert!(!in_assistant_scope(&method, &path), "{method} {path}");
+            assert!(!in_slack_action_scope(&method, &path), "{method} {path}");
+            assert!(!in_autoresolve_scope(&method, &path), "{method} {path}");
+        }
+    }
+
+    #[test]
     fn each_link_refusal_is_403() {
         let acme = claims("acme");
         assert_eq!(
@@ -1343,6 +1721,9 @@ mod tests {
                 org: org.to_string(),
                 state: state.to_string(),
                 turn_identity: identity.to_string(),
+                revision: 1,
+                turn_started_at_us: None,
+                restricted_incident: false,
             })
         };
         let autoresolve = Claims {
@@ -1374,6 +1755,85 @@ mod tests {
             Err(anyhow::anyhow!("database is down"))
         });
         assert_eq!(status(failed.await), 503);
+    }
+
+    #[test]
+    fn autoresolve_token_requires_the_current_turn() {
+        let run = RunFacts {
+            org: "acme".into(),
+            state: RunState::Investigating.as_str().into(),
+            turn_identity: "alice@acme.io".into(),
+            revision: 3,
+            turn_started_at_us: Some(NOW),
+            restricted_incident: false,
+        };
+        let current = Claims {
+            scope: SCOPE_AUTORESOLVE.into(),
+            rev: Some(3),
+            tst: Some(NOW),
+            ..claims("acme")
+        };
+        assert_eq!(status(run.admit(&current)), 200);
+        for (rev, tst) in [
+            (Some(2), Some(NOW)),
+            (Some(3), Some(NOW - 1)),
+            (Some(3), None),
+            (None, Some(NOW)),
+            (None, None),
+        ] {
+            let stale = Claims {
+                rev,
+                tst,
+                ..current.clone()
+            };
+            assert!(matches!(
+                run.admit(&stale),
+                Err(AuthError::Unauthorized(message)) if message == "turn is stale"
+            ));
+        }
+        let reclassified = RunFacts {
+            restricted_incident: true,
+            ..run
+        };
+        assert_eq!(status(reclassified.admit(&current)), 401);
+    }
+
+    #[test]
+    fn autoresolve_token_is_forbidden_on_incident_mitigation_and_recovery_routes() {
+        let turn = Claims {
+            scope: SCOPE_AUTORESOLVE.into(),
+            rev: Some(1),
+            tst: Some(NOW),
+            ..claims("acme")
+        };
+        assert_eq!(
+            status(check_route(
+                "/v2/acme/alerts/incidents/i1",
+                "/api/",
+                &Method::GET,
+                &turn
+            )),
+            200
+        );
+        for (method, suffix) in [
+            (Method::POST, "mitigations"),
+            (Method::POST, "mitigations/claims"),
+            (Method::DELETE, "mitigations/attempt"),
+            (Method::GET, "recovery_checks"),
+            (Method::GET, "recovery_checks/default"),
+            (Method::PATCH, "recovery_checks/check"),
+            (Method::DELETE, "recovery_checks/check"),
+            (Method::POST, "resolve"),
+            (Method::PATCH, "update"),
+        ] {
+            let path = format!("v2/acme/alerts/incidents/i1/{suffix}");
+            assert!(!in_autoresolve_scope(&method, &path), "{method} {path}");
+            assert_eq!(
+                status(check_route(&format!("/{path}"), "/api/", &method, &turn)),
+                403,
+                "{method} {path}"
+            );
+        }
     }
 
     #[cfg(not(feature = "enterprise"))]

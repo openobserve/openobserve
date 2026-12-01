@@ -44,7 +44,8 @@ use utoipa::ToSchema;
 use super::{
     approve::{
         self, ApproveError, Seams, VERDICT_STATE, authorize_decision, edit_refusal_with,
-        locked_unchanged, person_verdict_json, relaunch_planning, replan_patch, waiting_in_time,
+        lock_replan_run, locked_unchanged, person_verdict_json, relaunch_planning, replan_patch,
+        waiting_in_time,
     },
     distinct_ids, evidence,
     live::AutoResolveConnectionRef,
@@ -351,7 +352,7 @@ pub(crate) async fn add_connection_with(
         None => false,
     };
     let txn = db.begin().await?;
-    let current = locked_unchanged(&txn, &run).await?;
+    let current = lock_replan_run(&seams.approve, &txn, &run).await?;
     let (ids, names, added) = with_connection(&current, &connection, email, now, trigger_off)?;
     let row = AddedConnection {
         connection_id: &connection.id,

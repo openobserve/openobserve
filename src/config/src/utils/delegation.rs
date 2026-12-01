@@ -29,6 +29,7 @@ pub const TOKEN_VERSION: u8 = 1;
 pub const SCOPE_ASSISTANT: &str = "assistant";
 /// Minted only by the Slack click handler, for the alert buttons' routes.
 pub const SCOPE_SLACK_ACTION: &str = "slack_action";
+pub const SCOPE_TEAMS_ACTION: &str = "teams_action";
 /// Minted per AutoResolve run; `lid` carries the run id.
 pub const SCOPE_AUTORESOLVE: &str = "autoresolve";
 pub const KEY_INFO: &[u8] = b"o2-slack-delegation-v1";
@@ -51,6 +52,25 @@ pub struct Claims {
     pub iat: i64,
     pub exp: i64,
     pub jti: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rev: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tst: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RunTurn {
+    pub rev: Option<i32>,
+    pub tst: Option<i64>,
+}
+
+impl RunTurn {
+    pub fn matches(self, revision: i32, turn_started_at_us: Option<i64>) -> bool {
+        match self.rev {
+            Some(rev) => rev == revision && self.tst == turn_started_at_us,
+            None => self.tst.is_none() && turn_started_at_us.is_none(),
+        }
+    }
 }
 
 /// `previous` verifies only, never signs.
@@ -193,7 +213,32 @@ mod tests {
             iat: 1_791_936_000,
             exp: 1_791_939_600,
             jti: "jti-0001".to_string(),
+            rev: None,
+            tst: None,
         }
+    }
+
+    #[test]
+    fn turn_claims_are_optional_and_signed() {
+        let keys = derived_keys();
+        let old = Claims {
+            scope: SCOPE_AUTORESOLVE.to_string(),
+            ..claims()
+        };
+        let token = sign(&keys, &old);
+        let (encoded, _) = segments(&token);
+        let payload = BASE64_URL_SAFE_NO_PAD.decode(encoded).unwrap();
+        let fields: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert!(fields.get("rev").is_none());
+        assert!(fields.get("tst").is_none());
+        assert_eq!(verify(&keys, &token, NOW).unwrap(), old);
+
+        let current = Claims {
+            rev: Some(3),
+            tst: Some(1_791_936_000_000_000),
+            ..old
+        };
+        assert_eq!(verify(&keys, &sign(&keys, &current), NOW).unwrap(), current);
     }
 
     fn derived_keys() -> Keys {

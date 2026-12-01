@@ -1,4 +1,5 @@
 import config from "@/aws-exports";
+import store from "@/stores";
 import { routeGuard } from "@/utils/zincutils";
 import {
   buildFeatureGateContext,
@@ -6,7 +7,7 @@ import {
   featureLockedLocation,
   withFeatureGate,
 } from "@/utils/enterpriseFeatures";
-import { withLicenseFeature } from "@/utils/featureGate";
+import { featureState, withLicenseFeature } from "@/utils/featureGate";
 import { oncallRouteGuard } from "./oncallRouteGuard";
 import { slackRouteGuard } from "./slackRouteGuard";
 
@@ -304,6 +305,27 @@ const useManagementRoutes = () => {
           beforeEnter: withFeatureGate("license", routeGuard),
         },
       ],
+    );
+  }
+  if (config.isEnterprise == "true" || config.isCloud == "true") {
+    routes[0].children.push(
+      withLicenseFeature("incidents", {
+        path: "incidents/:tab?",
+        name: "incidentsSettings",
+        component: () => import("@/components/settings/incidents/IncidentsSettings.vue"),
+        meta: { titleKey: "settings.incidents.title", allowOnEmptyData: true },
+        beforeEnter: withFeatureGate("incidents", (to, from, next) => {
+          const cfg = store.state.zoConfig;
+          if (
+            cfg?.incidents_v2_enabled === false ||
+            featureState(cfg?.features, "incidents") === "hidden"
+          ) {
+            next({ name: "general", query: to.query });
+            return;
+          }
+          routeGuard(to, from, next);
+        }),
+      }),
     );
   }
   // Announcements has no locked OSS page: its API exists only in enterprise.

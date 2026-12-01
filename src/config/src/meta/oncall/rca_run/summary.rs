@@ -23,16 +23,18 @@ use utoipa::ToSchema;
 use super::{
     BlindSpot, BlindSpotFix, EvidenceEntry, EvidenceLedger, HypothesisStatus, Impact, LeadingEntry,
     LedgerCall, OutcomeReason, Polarity, RcaOutcome, RcaRunRecord, TimelineEntry, TimelineStatus,
-    build_evidence, build_ledger, leading, leading_history, status_rank, subject,
+    evidence::build_evidence_with_metadata, leading, leading_history,
+    ledger::build_ledger_with_evidence_metadata, status_rank, subject,
 };
 use crate::meta::{
     alerts::{rca_runs::RunState, rca_steering::STEER_ID_PREFIX},
     oncall::{
-        agent::{ChangeKind, Confidence},
+        agent::{ActionKind, ChangeKind, Confidence},
         confidence::{
             ConfidenceBreakdown, DATA_WINDOW_SLACK_US, SignalClass, ToolCallRecord,
             UnverifiedCitation, min_band, names_change,
         },
+        response::ResolutionCause,
     },
 };
 
@@ -56,6 +58,19 @@ pub struct RcaRunSummary {
     pub unverified: Vec<UnverifiedCitation>,
     #[serde(default)]
     pub blind_spots: Vec<BlindSpot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unavailable_capabilities: Vec<String>,
+}
+
+impl RcaRunSummary {
+    pub fn strip_gaps_b5_metadata(&mut self) {
+        for entry in &mut self.evidence {
+            entry.strip_gaps_b5_metadata();
+        }
+        for citation in &mut self.unverified {
+            citation.strip_gaps_b5_metadata();
+        }
+    }
 }
 
 /// The verdict card.
@@ -65,6 +80,8 @@ pub struct SummaryCard {
     pub outcome: Option<RcaOutcome>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome_reason: Option<OutcomeReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause_class: Option<ResolutionCause>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headline: Option<String>,
     /// Live only.
@@ -88,9 +105,23 @@ pub struct SummaryCard {
     /// Blocked runs: the title of the first blind spot with a fix.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_check: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub next_check_evidence: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proposed_actions: Vec<SummaryAction>,
     /// `multiple_root_causes` only: each root cause, in first-seen order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub causes: Vec<SummaryCause>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct SummaryAction {
+    pub title: String,
+    pub kind: ActionKind,
+    pub detail: String,
+    pub evidence: Vec<u32>,
 }
 
 /// One root cause of a run with several.
@@ -119,6 +150,8 @@ pub struct VerdictSoFar {
     /// Revised: the statement that led before the current one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub was: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_at_us: Option<i64>,
 }
 
 /// The suspect change as code reads it.
@@ -186,6 +219,12 @@ pub struct SummaryHypothesis {
     pub onset_us: Option<i64>,
     #[serde(default)]
     pub history: Vec<SummaryStatusChange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prediction: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refutation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks: Option<Vec<super::DisproofCheck>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -313,6 +352,9 @@ pub fn hypotheses_view(
                 lead_ids: h.lead_ids.clone(),
                 first_seen_seq: h.first_seen_seq,
                 onset_us: h.onset_us,
+                prediction: h.prediction.clone(),
+                refutation: h.refutation.clone(),
+                checks: h.checks.clone(),
                 history: h
                     .history
                     .iter()
@@ -439,9 +481,41 @@ pub fn summary_from_record(
             ),
             lead_author: steering_lead(ledger, &record.steer_authors),
         });
+    let finished_verdict = record.verdict.as_ref().filter(|_| state.is_terminal());
+    let (next_check, next_check_evidence) = finished_verdict
+        .and_then(|v| v.next_step.as_ref())
+        .filter(|step| step.action.is_none() && !step.why.trim().is_empty())
+        .map(|step| {
+            (
+                Some(step.why.trim().to_owned()),
+                numbers_of(&step.evidence_ids, &record.evidence),
+            )
+        })
+        .unwrap_or_default();
+    let proposed_actions = finished_verdict
+        .into_iter()
+        .flat_map(|v| &v.proposed_actions)
+        .map(|action| SummaryAction {
+            title: action.title.clone(),
+            kind: action.kind,
+            detail: action.detail.clone(),
+            evidence: numbers_of(&action.evidence_ids, &record.evidence),
+        })
+        .collect();
     let card = SummaryCard {
         outcome: record.outcome,
         outcome_reason: record.outcome_reason,
+        cause_class: match (state, record.outcome) {
+            (
+                RunState::Completed,
+                Some(
+                    RcaOutcome::RootCauseIdentified
+                    | RcaOutcome::MultipleRootCauses
+                    | RcaOutcome::ContributingFactor,
+                ),
+            ) => record.claims.and_then(|claims| claims.cause_class),
+            _ => None,
+        },
         headline,
         leading: None,
         verdict_so_far: None,
@@ -461,6 +535,9 @@ pub fn summary_from_record(
                 }
             })
             .flatten(),
+        next_check,
+        next_check_evidence,
+        proposed_actions,
         causes,
     };
     RcaRunSummary {
@@ -485,6 +562,7 @@ pub fn summary_from_record(
         evidence: record.evidence.clone(),
         unverified: record.unverified.clone(),
         blind_spots: record.blind_spots.clone(),
+        unavailable_capabilities: Vec::new(),
     }
 }
 
@@ -496,25 +574,44 @@ pub fn summary_live(
     tool_log: &[ToolCallRecord],
     steer_authors: &BTreeMap<String, String>,
 ) -> RcaRunSummary {
-    let (ledger, blind_spots, _) = build_ledger(calls, None);
+    summary_live_with_evidence_metadata(
+        run_id,
+        state,
+        state_version,
+        calls,
+        tool_log,
+        steer_authors,
+        false,
+    )
+}
+
+pub fn summary_live_with_evidence_metadata(
+    run_id: &str,
+    state: RunState,
+    state_version: String,
+    calls: &[LedgerCall],
+    tool_log: &[ToolCallRecord],
+    steer_authors: &BTreeMap<String, String>,
+    evidence_metadata: bool,
+) -> RcaRunSummary {
+    let (ledger, blind_spots, _) =
+        build_ledger_with_evidence_metadata(calls, None, evidence_metadata);
     let ledger = ledger.unwrap_or_default();
-    let (evidence, unverified) = build_evidence(Some(&ledger), tool_log);
-    let lead = leading(&ledger).map(|h| LeadingEntry {
-        id: h.id.clone(),
-        statement: h.statement.clone(),
-    });
-    let verdict_so_far = lead.as_ref().map(|_| {
-        let history = leading_history(calls);
-        match history.len() {
-            0 | 1 => VerdictSoFar {
-                label: VerdictSoFarLabel::Preliminary,
-                was: None,
-            },
-            n => VerdictSoFar {
-                label: VerdictSoFarLabel::Revised,
-                was: Some(history[n - 2].statement.clone()),
-            },
-        }
+    let (evidence, unverified) =
+        build_evidence_with_metadata(Some(&ledger), tool_log, evidence_metadata);
+    let mut history = leading_history(calls);
+    let lead = leading(&ledger).and_then(|_| history.pop());
+    let verdict_so_far = lead.as_ref().map(|lead| match history.last() {
+        None => VerdictSoFar {
+            label: VerdictSoFarLabel::Preliminary,
+            was: None,
+            changed_at_us: None,
+        },
+        Some(previous) => VerdictSoFar {
+            label: VerdictSoFarLabel::Revised,
+            was: Some(previous.statement.clone()),
+            changed_at_us: lead.since_us,
+        },
     });
     RcaRunSummary {
         run_id: run_id.to_string(),
@@ -532,6 +629,7 @@ pub fn summary_live(
         evidence,
         unverified,
         blind_spots,
+        unavailable_capabilities: Vec::new(),
     }
 }
 
@@ -549,6 +647,7 @@ pub fn summary_legacy(run_id: &str, state: RunState, state_version: String) -> R
         evidence: Vec::new(),
         unverified: Vec::new(),
         blind_spots: Vec::new(),
+        unavailable_capabilities: Vec::new(),
     }
 }
 
@@ -558,7 +657,7 @@ mod tests {
 
     use super::*;
     use crate::meta::oncall::rca_run::{
-        EndedBy, RunEndInput, SuspectChangeState,
+        EndedBy, RunEndInput, SuspectChangeState, build_ledger,
         fixtures::{
             BASH, PROM, SQL, hyp, hyp_input, item, logs, prom, shell, spot, submit, submitted,
             suspect,
@@ -574,6 +673,122 @@ mod tests {
             shell("d2", "gh pr diff 900", 4, false),
             shell("d3", "gh pr diff 901", 5, true),
         ]
+    }
+
+    fn gaps_b5_scoped_run(enabled: bool) -> RcaRunRecord {
+        let mut items = [
+            item("e1", SQL, "SELECT * FROM app", "rules_out", "decisive"),
+            item("e2", SQL, "SELECT * FROM app", "contradicts", "supporting"),
+            item("e3", SQL, "SELECT * FROM app", "rules_out", "supporting"),
+            item("e4", SQL, "SELECT * FROM app", "supports", "decisive"),
+        ];
+        let scope = json!({"service":"checkout", "stream":"app", "region":"west", "start_us":1, "end_us":2});
+        for item in &mut items {
+            item["claim_scope"] = scope.clone();
+        }
+        items[0]["claim_scope"]["env"] = json!("  prod  ");
+        items[2]["claim_scope"]["env"] = json!({"invalid":true});
+        items[3]["claim_scope"]["env"] = json!("prod");
+        let calls = [hyp(1, "h1", "root_cause", items.into())];
+        let report = submit(submitted("Checkout error", Confidence::High), vec![]);
+        super::super::record_run_end_with_evidence_metadata(
+            &RunEndInput {
+                submit: Some(&report),
+                calls: &calls,
+                tool_log: &log(),
+                stages_run: &[],
+                ended_by: EndedBy::Agent,
+                completed: true,
+                steer_authors: &BTreeMap::new(),
+                ended_at_us: 2,
+            },
+            &Default::default(),
+            enabled,
+        )
+        .record
+    }
+
+    #[test]
+    fn gaps_b5_claim_scope_env() {
+        let record = gaps_b5_scoped_run(true);
+        let stored: RcaRunRecord =
+            serde_json::from_value(serde_json::to_value(&record).unwrap()).unwrap();
+        let summary = summary_from_record("r", RunState::Completed, "v".into(), &stored);
+        let citations = &summary.evidence[0].citations;
+        for (citation, env) in citations.iter().take(3).zip([Some("prod"), None, None]) {
+            let scope = citation.claim_scope.as_ref().unwrap();
+            assert_eq!(scope.env.as_deref(), env);
+            assert_eq!(scope.service.as_deref(), Some("checkout"));
+            assert_eq!(scope.stream.as_deref(), Some("app"));
+            assert_eq!(scope.region.as_deref(), Some("west"));
+            assert_eq!((scope.start_us, scope.end_us), (1, 2));
+        }
+        assert!(citations[3].claim_scope.is_none());
+        assert_eq!(record.grade, gaps_b5_scoped_run(false).grade);
+    }
+
+    fn gaps_b5_inferred_summary(enabled: bool) -> RcaRunSummary {
+        let mut missing = item("e1", SQL, "SELECT * FROM absent", "supports", "supporting");
+        missing["observation"] = json!("   No confirmed call   ");
+        missing["title"] = json!("   Missing   ");
+        let mut failed = item("e2", BASH, "gh pr diff 900", "supports", "supporting");
+        failed["observation"] = json!(format!(" {} ", "x".repeat(520)));
+        failed["title"] = json!(format!(" {} ", "y".repeat(120)));
+        let mut ambiguous = super::super::fixtures::cited("e3", PROM, "call_20569", "supports");
+        ambiguous["observation"] = json!("  Two possible calls  ");
+        ambiguous["title"] = json!(false);
+        let mut tool_log = log();
+        tool_log.extend([
+            prom("call_20569", "events_a", 6),
+            prom("call_23557", "events_b", 7),
+        ]);
+        super::summary_live_with_evidence_metadata(
+            "r",
+            RunState::Running,
+            "v".into(),
+            &[hyp(1, "h1", "testing", vec![missing, failed, ambiguous])],
+            &tool_log,
+            &BTreeMap::new(),
+            enabled,
+        )
+    }
+
+    #[test]
+    fn gaps_b5_unverified_citation_description() {
+        use crate::meta::oncall::confidence::UnverifiedReason;
+
+        let summary = gaps_b5_inferred_summary(true);
+        let [missing, failed, ambiguous] = summary.unverified.as_slice() else {
+            panic!("expected all three verifier reasons");
+        };
+        assert_eq!(missing.reason, UnverifiedReason::NotRun);
+        assert_eq!(missing.description.as_deref(), Some("No confirmed call"));
+        assert_eq!(missing.title.as_deref(), Some("Missing"));
+        assert!(missing.replay_targets.is_empty());
+        assert_eq!(failed.reason, UnverifiedReason::Failed);
+        assert_eq!(
+            failed.description.as_ref().unwrap().len(),
+            super::super::MAX_TEXT_CHARS
+        );
+        assert_eq!(
+            failed.title.as_ref().unwrap().len(),
+            super::super::MAX_TITLE_CHARS
+        );
+        assert_eq!(failed.replay_targets.len(), 1);
+        assert_eq!(ambiguous.reason, UnverifiedReason::Ambiguous);
+        assert_eq!(ambiguous.description.as_deref(), Some("Two possible calls"));
+        assert!(ambiguous.title.is_none());
+        assert_eq!(ambiguous.replay_targets.len(), 2);
+    }
+
+    #[test]
+    fn gaps_b5_unverified_citation_v2_off() {
+        let wire = serde_json::to_value(gaps_b5_inferred_summary(false)).unwrap();
+        for entry in wire["unverified"].as_array().unwrap() {
+            assert!(entry.get("description").is_none());
+            assert!(entry.get("title").is_none());
+            assert!(entry.get("replay_targets").is_none());
+        }
     }
 
     fn record(
@@ -612,6 +827,124 @@ mod tests {
 
     fn h(seq: i64, id: &str, status: &str) -> LedgerCall {
         hyp(seq, id, status, vec![])
+    }
+
+    #[test]
+    fn gaps_b1_summary_shows_cause_class_only_for_supported_completed_outcomes() {
+        let cause = ResolutionCause::ConfigChangeOrDeploy;
+        let mut verdict = submitted("pool", Confidence::High);
+        verdict.cause_class = Some(cause);
+        let stored = serde_json::to_value(record(&[], Some(verdict), true)).unwrap();
+        let mut record: RcaRunRecord = serde_json::from_value(stored).unwrap();
+        for (outcome, expected) in [
+            (Some(RcaOutcome::RootCauseIdentified), Some(cause)),
+            (Some(RcaOutcome::MultipleRootCauses), Some(cause)),
+            (Some(RcaOutcome::ContributingFactor), Some(cause)),
+            (Some(RcaOutcome::Inconclusive), None),
+            (Some(RcaOutcome::Blocked), None),
+            (None, None),
+        ] {
+            record.outcome = outcome;
+            let summary = summary_from_record("r", RunState::Completed, "v".into(), &record);
+            assert_eq!(summary.card.cause_class, expected, "{outcome:?}");
+            let card = serde_json::to_value(summary.card).unwrap();
+            assert_eq!(
+                card.get("cause_class").and_then(serde_json::Value::as_str),
+                expected.map(|cause| cause.as_str()),
+                "{outcome:?}"
+            );
+        }
+        record.outcome = Some(RcaOutcome::RootCauseIdentified);
+        let live = summary_from_record("r", RunState::Running, "v".into(), &record);
+        assert_eq!(live.card.cause_class, None);
+    }
+
+    #[test]
+    fn gaps_b2_next_check_uses_only_nonblank_check_steps_from_finished_verdicts() {
+        use crate::meta::oncall::SubmittedNextStep;
+
+        for (state, action, why, expected) in [
+            (
+                RunState::Completed,
+                None,
+                "  Check the pool.  ",
+                Some("Check the pool."),
+            ),
+            (RunState::Completed, Some("A1"), "Restart the worker.", None),
+            (RunState::Completed, None, " \n\t ", None),
+            (RunState::Running, None, "Check the pool.", None),
+            (
+                RunState::Failed,
+                None,
+                "Check the pool.",
+                Some("Check the pool."),
+            ),
+        ] {
+            let mut verdict = submitted("pool", Confidence::High);
+            verdict.next_step = Some(SubmittedNextStep {
+                action: action.map(str::to_owned),
+                leads: vec!["B1".into()],
+                why: why.into(),
+                evidence_ids: Vec::new(),
+            });
+            let record = record(&[], Some(verdict), true);
+            let summary = summary_from_record("r", state, "v".into(), &record);
+            let wire = serde_json::to_value(summary.card).unwrap();
+            assert_eq!(
+                wire.get("next_check"),
+                expected.map(serde_json::Value::from).as_ref()
+            );
+        }
+
+        let empty = record(&[], None, false);
+        let summary = summary_from_record("r", RunState::Failed, "v".into(), &empty);
+        assert_eq!(summary.card.next_check, None);
+    }
+
+    #[test]
+    fn gaps_b3_finished_summary_maps_action_and_check_ids_to_evidence_numbers() {
+        let calls = [hyp(
+            1,
+            "h1",
+            "testing",
+            vec![
+                item("e3", PROM, "pool_active", "supports", "decisive"),
+                item("e7", SQL, "SELECT * FROM app", "supports", "decisive"),
+            ],
+        )];
+        let mut payload = json!({
+            "markdown": "report",
+            "verdict": {
+                "probable_cause": "pool exhausted",
+                "proposed_actions": [
+                    {"title": "Scale", "kind": "scale", "detail": "Add capacity", "evidence_ids": ["e7"]},
+                    {"title": "Review", "kind": "other", "detail": "Check capacity"}
+                ],
+                "next_step": {"leads": ["B1"], "why": "Check the pool", "evidence_ids": ["e7", "e3"]}
+            }
+        });
+        let project = |input: &serde_json::Value, state| {
+            let verdict = super::super::parse_submit(input).unwrap().verdict;
+            let record = record(&calls, verdict, true);
+            let summary = summary_from_record("run", state, "v".into(), &record);
+            serde_json::to_value(summary.card).unwrap()
+        };
+        let finished = project(&payload, RunState::Completed);
+        assert_eq!(finished["next_check_evidence"], json!([1, 2]));
+        assert_eq!(
+            finished["proposed_actions"],
+            json!([
+                {"title": "Scale", "kind": "scale", "detail": "Add capacity", "evidence": [2]},
+                {"title": "Review", "kind": "other", "detail": "Check capacity", "evidence": []}
+            ])
+        );
+        let live = project(&payload, RunState::Running);
+        assert!(live.get("proposed_actions").is_none());
+        assert!(live.get("next_check_evidence").is_none());
+
+        payload["verdict"]["next_step"]["action"] = json!("A1");
+        let action_step = project(&payload, RunState::Completed);
+        assert!(action_step.get("next_check_evidence").is_none());
     }
 
     /// An inconclusive card shows the subject statement; with no subject, none.
@@ -782,7 +1115,7 @@ mod tests {
 
     /// The live card has the leading statement and the label, no band.
     #[test]
-    fn the_live_card_shows_the_leading_hypothesis_and_no_band() {
+    fn gaps_b2_live_card_times_the_lead_and_only_dates_revisions() {
         let pool = "Pool too small for the load after deploy 4f2c1e";
         let first = [hyp_input(
             1,
@@ -807,10 +1140,15 @@ mod tests {
         assert!(s.timeline.is_empty());
         assert_eq!(s.card.leading.as_ref().unwrap().statement, pool);
         assert_eq!(
+            s.card.leading.as_ref().unwrap().since_us,
+            Some(first[0].at_us)
+        );
+        assert_eq!(
             s.card.verdict_so_far,
             Some(VerdictSoFar {
                 label: VerdictSoFarLabel::Preliminary,
-                was: None
+                was: None,
+                changed_at_us: None,
             })
         );
         assert_eq!(s.evidence.len(), 1);
@@ -828,10 +1166,15 @@ mod tests {
         );
         assert_eq!(s.card.leading.as_ref().unwrap().id, "h2");
         assert_eq!(
+            s.card.leading.as_ref().unwrap().since_us,
+            Some(moved[1].at_us)
+        );
+        assert_eq!(
             s.card.verdict_so_far,
             Some(VerdictSoFar {
                 label: VerdictSoFarLabel::Revised,
-                was: Some(pool.to_string())
+                was: Some(pool.to_string()),
+                changed_at_us: Some(moved[1].at_us),
             })
         );
         // A testing hypothesis stays testing while live.

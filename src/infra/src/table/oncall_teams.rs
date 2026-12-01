@@ -22,12 +22,16 @@ use std::{
 
 use config::{
     RwHashMap, ider,
-    meta::oncall::{SlackRoomEdit, Team, TeamMember},
+    meta::{
+        alerts::incident_teams::TeamsConversationRef,
+        oncall::{SlackRoomEdit, Team, TeamMember},
+    },
     utils::time::now_micros,
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
-    TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DbErr, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect, Select, Set, TransactionTrait,
+    sea_query::{Expr, Func, SimpleExpr},
 };
 
 use super::{
@@ -194,6 +198,7 @@ pub async fn create(
         slack_channel_id: Set(None),
         slack_channel_name: Set(None),
         slack_same_room_destination: Set(None),
+        teams_conversation_ref: Set(None),
         created_at: Set(now),
         updated_at: Set(now),
     };
@@ -211,10 +216,17 @@ pub async fn create(
 /// path and audience. Keeping them apart lets the channel be edited without
 /// invalidating the page path's cache.
 pub async fn get_channel(org_id: &str, id: &str) -> Result<Option<Vec<String>>, errors::Error> {
-    let client = get_orm_client_rw().await;
+    Ok(get_channel_with(get_orm_client_rw().await, org_id, id).await?)
+}
+
+pub async fn get_channel_with(
+    conn: &impl ConnectionTrait,
+    org_id: &str,
+    id: &str,
+) -> Result<Option<Vec<String>>, sea_orm::DbErr> {
     Ok(oncall_teams::Entity::find_by_id(id)
         .filter(oncall_teams::Column::OrgId.eq(org_id))
-        .one(client)
+        .one(conn)
         .await?
         .and_then(|m| to_channel(m.channel_destinations)))
 }
@@ -318,6 +330,55 @@ pub async fn get(org_id: &str, id: &str) -> Result<Option<Team>, errors::Error> 
         .map(to_team))
 }
 
+pub async fn set_teams_conversation_ref(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    team_id: &str,
+    reference: &TeamsConversationRef,
+    now: i64,
+) -> Result<bool, DbErr> {
+    let value = serde_json::to_string(reference).map_err(|err| DbErr::Custom(err.to_string()))?;
+    write_teams_conversation_ref(conn, org, team_id, Some(value), now).await
+}
+
+pub async fn clear_teams_conversation_ref(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    team_id: &str,
+    now: i64,
+) -> Result<bool, DbErr> {
+    write_teams_conversation_ref(conn, org, team_id, None, now).await
+}
+
+pub async fn get_teams_conversation_ref(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    team_id: &str,
+) -> Result<Option<TeamsConversationRef>, DbErr> {
+    oncall_teams::Entity::find_by_id(team_id)
+        .filter(oncall_teams::Column::OrgId.eq(org))
+        .select_only()
+        .column(oncall_teams::Column::TeamsConversationRef)
+        .into_tuple::<Option<String>>()
+        .one(conn)
+        .await?
+        .flatten()
+        .map(|value| serde_json::from_str(&value).map_err(|err| DbErr::Custom(err.to_string())))
+        .transpose()
+}
+
+pub async fn list_with_teams_conversation_ref(
+    conn: &impl ConnectionTrait,
+    org: &str,
+) -> Result<Vec<oncall_teams::Model>, DbErr> {
+    oncall_teams::Entity::find()
+        .filter(oncall_teams::Column::OrgId.eq(org))
+        .filter(oncall_teams::Column::TeamsConversationRef.is_not_null())
+        .order_by_asc(oncall_teams::Column::Name)
+        .all(conn)
+        .await
+}
+
 pub async fn get_by_name(org_id: &str, name: &str) -> Result<Option<Team>, errors::Error> {
     let client = get_orm_client_rw().await;
     Ok(oncall_teams::Entity::find()
@@ -412,6 +473,19 @@ pub async fn add_member(team_id: &str, user_email: &str) -> Result<TeamMember, e
     Ok(member)
 }
 
+pub async fn has_member_ignore_ascii_case(
+    team_id: &str,
+    user_email: &str,
+) -> Result<bool, errors::Error> {
+    let client = get_orm_client_rw().await;
+    Ok(oncall_team_members::Entity::find()
+        .filter(oncall_team_members::Column::TeamId.eq(team_id))
+        .filter(membership_email(client.get_database_backend(), user_email))
+        .one(client)
+        .await?
+        .is_some())
+}
+
 /// Members in the order they were added, which is the order the client sent.
 ///
 /// This list seeds a new team's rotation roster, so its order decides who holds
@@ -494,17 +568,23 @@ pub async fn list_members_cached(team_id: &str) -> Result<Vec<TeamMember>, error
 /// team in another tenant would be reported here.
 pub async fn list_for_user(org_id: &str, user_email: &str) -> Result<Vec<Team>, errors::Error> {
     let client = get_orm_client_rw().await;
-    Ok(oncall_teams::Entity::find()
-        .filter(oncall_teams::Column::OrgId.eq(org_id))
-        .join(
-            sea_orm::JoinType::InnerJoin,
-            oncall_teams::Entity::belongs_to(oncall_team_members::Entity)
-                .from(oncall_teams::Column::Id)
-                .to(oncall_team_members::Column::TeamId)
-                .into(),
-        )
+    Ok(member_teams(org_id)
         .filter(oncall_team_members::Column::UserEmail.eq(user_email))
-        .order_by_asc(oncall_teams::Column::Name)
+        .all(client)
+        .await?
+        .into_iter()
+        .map(to_team)
+        .collect())
+}
+
+pub async fn list_for_user_ignore_ascii_case(
+    org_id: &str,
+    user_email: &str,
+) -> Result<Vec<Team>, errors::Error> {
+    let client = get_orm_client_rw().await;
+    Ok(member_teams(org_id)
+        .filter(membership_email(client.get_database_backend(), user_email))
+        .distinct()
         .all(client)
         .await?
         .into_iter()
@@ -679,6 +759,52 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), errors::Error> {
     crate::coordinator::oncall::emit_org_deleted(org_id).await
 }
 
+fn member_teams(org_id: &str) -> Select<oncall_teams::Entity> {
+    oncall_teams::Entity::find()
+        .filter(oncall_teams::Column::OrgId.eq(org_id))
+        .join(
+            sea_orm::JoinType::InnerJoin,
+            oncall_teams::Entity::belongs_to(oncall_team_members::Entity)
+                .from(oncall_teams::Column::Id)
+                .to(oncall_team_members::Column::TeamId)
+                .into(),
+        )
+        .order_by_asc(oncall_teams::Column::Name)
+}
+
+fn membership_email(backend: DatabaseBackend, user_email: &str) -> SimpleExpr {
+    let email = Expr::column((
+        oncall_team_members::Entity,
+        oncall_team_members::Column::UserEmail,
+    ));
+    let email = if backend == DatabaseBackend::Postgres {
+        // Match SQLite's ASCII-only LOWER regardless of the database's locale.
+        Expr::cust_with_expr(r#"$1 COLLATE "C""#, email)
+    } else {
+        email
+    };
+    Expr::expr(Func::lower(email)).eq(user_email.to_ascii_lowercase())
+}
+
+async fn write_teams_conversation_ref(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    team_id: &str,
+    value: Option<String>,
+    now: i64,
+) -> Result<bool, DbErr> {
+    use oncall_teams::Column;
+
+    oncall_teams::Entity::update_many()
+        .col_expr(Column::TeamsConversationRef, Expr::value(value))
+        .col_expr(Column::UpdatedAt, Expr::value(now))
+        .filter(Column::OrgId.eq(org))
+        .filter(Column::Id.eq(team_id))
+        .exec(conn)
+        .await
+        .map(|result| result.rows_affected != 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -697,6 +823,7 @@ mod tests {
             slack_channel_id: Some("C1".into()),
             slack_channel_name: Some("oncall".into()),
             slack_same_room_destination: Some("oncall-hook".into()),
+            teams_conversation_ref: None,
             created_at: 10,
             updated_at: 20,
         };
@@ -789,6 +916,7 @@ mod tests {
                 slack_channel_id: None,
                 slack_channel_name: None,
                 slack_same_room_destination: None,
+                teams_conversation_ref: None,
                 created_at: 0,
                 updated_at: 0,
             })

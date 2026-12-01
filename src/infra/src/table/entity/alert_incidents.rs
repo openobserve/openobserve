@@ -2,13 +2,14 @@
 
 use sea_orm::entity::prelude::*;
 
-#[derive(Clone, Debug, PartialEq, DeriveEntityModel, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, DeriveEntityModel, Eq)]
 #[sea_orm(table_name = "alert_incidents")]
 pub struct Model {
     /// KSUID (27 chars)
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: String,
     pub org_id: String,
+    pub number: Option<i64>,
 
     /// open, acknowledged, resolved
     pub status: String,
@@ -24,6 +25,8 @@ pub struct Model {
     pub first_alert_at: i64,
     pub last_alert_at: i64,
     pub resolved_at: Option<i64>,
+    pub archived_at: Option<i64>,
+    pub archived_by: Option<String>,
 
     pub alert_count: i32,
 
@@ -58,6 +61,46 @@ pub struct Model {
     pub historical: bool,
     /// When a different detection last joined the case while someone was working it.
     pub last_detection_at: Option<i64>,
+
+    // Incidents v2 Phase 1 columns (design 6.1); times are microseconds.
+    pub owner_team_id: Option<String>,
+    pub comms_owner: Option<String>,
+    /// First open by a qualifying responder; never shown on the page or the timeline.
+    pub first_opened_at: Option<i64>,
+    pub fix_applied_at: Option<i64>,
+    pub fix_applied_by: Option<String>,
+    pub fix_attempt_id: Option<String>,
+    pub not_recovering_at: Option<i64>,
+    pub recovery_due_at: Option<i64>,
+    pub mitigated_at: Option<i64>,
+    pub recovered_at: Option<i64>,
+    pub impact_start_at: Option<i64>,
+    pub impact_end_at: Option<i64>,
+    /// `confirmed`, `none` or `unknown`.
+    pub customer_impact: Option<String>,
+    pub resolution_cause: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub resolution_note: Option<String>,
+    pub resolved_by: Option<String>,
+    pub cause_reviewed_by: Option<String>,
+    pub cause_reviewed_at: Option<i64>,
+    pub impact_headline: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub impact_source: Option<String>,
+    pub cause_line: Option<String>,
+    pub group_fingerprint: Option<String>,
+    pub merged_into_id: Option<String>,
+    #[sea_orm(default_value = 0)]
+    pub reopen_count: i32,
+    #[sea_orm(default_value = 0)]
+    pub lifecycle_epoch: i64,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub suggested_cause: Option<String>,
+    #[sea_orm(column_type = "String(StringLen::N(32))", nullable)]
+    pub cause_source: Option<String>,
+    #[sea_orm(default_value = 0)]
+    pub activity_n: i64,
+    pub incident_type_id: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -83,6 +126,7 @@ mod tests {
         let m = Model {
             id: "inc-1".to_string(),
             org_id: "myorg".to_string(),
+            number: None,
             status: "open".to_string(),
             severity: "P2".to_string(),
             group_values: serde_json::json!({"service": "api"}),
@@ -110,6 +154,7 @@ mod tests {
             security_case: false,
             historical: false,
             last_detection_at: None,
+            ..Default::default()
         };
         assert_eq!(m.id, "inc-1");
         assert_eq!(m.status, "open");
@@ -126,6 +171,7 @@ mod tests {
         let m = Model {
             id: "inc-2".to_string(),
             org_id: "myorg".to_string(),
+            number: None,
             status: "acknowledged".to_string(),
             severity: "P1".to_string(),
             group_values: serde_json::json!({"service": "api"}),
@@ -153,6 +199,7 @@ mod tests {
             security_case: false,
             historical: false,
             last_detection_at: None,
+            ..Default::default()
         };
         assert_eq!(m.acknowledged_by.as_deref(), Some("user@example.com"));
         assert_eq!(m.acknowledged_at, Some(1500));

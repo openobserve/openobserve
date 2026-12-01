@@ -66,6 +66,10 @@ const OPERATOR_DISPLAY_MAP: Record<string, string> = {
   isnotempty: "is_not_empty",
 };
 
+// Rust trim uses Unicode White_Space, which differs from JavaScript trim.
+export const trimRunbookUrl = (url: string) =>
+  url.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+
 export const ensureIds = (group: any): any => {
   if (!group) return group;
 

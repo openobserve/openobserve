@@ -225,6 +225,8 @@ fn token(sub: &str, org: &str, lid: &str) -> String {
             iat: now,
             exp: now + 3600,
             jti: format!("jti-{lid}-{org}"),
+            rev: None,
+            tst: None,
         },
     )
 }

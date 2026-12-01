@@ -17,8 +17,10 @@ pub struct Model {
     /// 0 none, 1 degraded, 2 partial_outage, 3 major_outage. Only ≥2 accrues
     /// downtime.
     pub impact: i32,
-    /// 0 auto, 1 manual.
+    /// 0 auto, 1 manual, 2 incident.
     pub source: i32,
+    #[serde(default)]
+    pub incident_id: Option<String>,
     pub title: String,
     pub body: String,
     /// 0 scheduled, 1 active, 2 resolved.

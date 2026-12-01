@@ -14,7 +14,11 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
-import incidents, { type CancelRcaResponse, type TriggerRcaResponse } from "./incidents";
+import incidents, {
+  type CancelRcaResponse,
+  type RcaFeedbackRequest,
+  type TriggerRcaResponse,
+} from "./incidents";
 import http, { attemptTokenRefresh } from "./http";
 import serviceStreamsApi from "./service_streams";
 import { gt } from "@/types/i18n";
@@ -84,6 +88,34 @@ describe("incidents service", () => {
     });
   });
 
+  describe("listPage", () => {
+    it("serializes the v2 server facets, counts and sort", () => {
+      mockHttp.get.mockResolvedValue({ data: { incidents: [], total: 0 } });
+
+      incidents.listPage("test-org", {
+        phase: "open,mitigated",
+        assignedTo: "me,none,marcus@example.com",
+        ownerTeam: "checkout,orders",
+        aiOutcome: "partly,cannot_tell",
+        viewCounts: true,
+        sort: "needs_response",
+        limit: 20,
+      });
+
+      const url = new URL(mockHttp.get.mock.calls[0][0], "https://api.test");
+      expect(url.pathname).toBe("/api/v2/test-org/alerts/incidents");
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        phase: "open,mitigated",
+        assigned_to: "me,none,marcus@example.com",
+        owner_team: "checkout,orders",
+        ai_outcome: "partly,cannot_tell",
+        view_counts: "true",
+        sort: "needs_response",
+        limit: "20",
+      });
+    });
+  });
+
   describe("get", () => {
     it("should call http.get with correct URL", () => {
       mockHttp.get.mockResolvedValue({
@@ -109,6 +141,20 @@ describe("incidents service", () => {
         "/api/v2/test-org/alerts/incidents/incident-123/acknowledge",
       );
       expect(res.data.status).toBe("acknowledged");
+    });
+
+    it("sends the optional ownership body and reads the committed lead from the same response", async () => {
+      const body = { assign_self: true, expected_holder: null, expected_lead: null };
+      const ack = { changed: true, acked: "me@example.com", assigned_to: "me@example.com" };
+      mockHttp.post.mockResolvedValue({ data: ack });
+      const result = await incidents.acknowledge("test-org", "incident-123", body);
+      expect(mockHttp.post).toHaveBeenCalledWith(
+        "/api/v2/test-org/alerts/incidents/incident-123/acknowledge",
+        body,
+        { skipAccessToast: true },
+      );
+      expect(mockHttp.get).not.toHaveBeenCalled();
+      expect(result.ack).toEqual(ack);
     });
 
     it("reports a successful acknowledge even when reading the incident back fails", async () => {
@@ -166,6 +212,20 @@ describe("incidents service", () => {
       expect(mockHttp.patch).toHaveBeenCalledWith(
         "/api/v2/test-org/alerts/incidents/incident-123/update",
         { status: "resolved" },
+      );
+    });
+  });
+
+  describe("updateIncident", () => {
+    it("sends assigned_to as the assignee update", async () => {
+      mockHttp.patch.mockResolvedValue({ data: { id: "incident-123" } });
+
+      await incidents.updateIncident("test-org", "incident-123", { assigned_to: "a@b.c" });
+
+      expect(mockHttp.patch).toHaveBeenCalledWith(
+        "/api/v2/test-org/alerts/incidents/incident-123/update",
+        { assigned_to: "a@b.c" },
+        undefined,
       );
     });
   });
@@ -270,6 +330,39 @@ describe("incidents service", () => {
       expect(mockHttp.get).toHaveBeenCalledWith(
         "/api/v2/test-org/alerts/incidents/incident-123/rca/runs",
         { params: { limit: 20, before: "run-9" } },
+      );
+    });
+  });
+
+  describe("incident run feedback", () => {
+    const bodies: RcaFeedbackRequest[] = [
+      {
+        target_kind: "run",
+        target_id: "",
+        verdict: "partly",
+        cause_class: "config_change_or_deploy",
+        actual_cause: "Pool reset",
+        note: "Pool reset",
+      },
+      { target_kind: "hypothesis", target_id: "h2", verdict: "accept" },
+      { target_kind: "evidence", target_id: "e3", verdict: "wrong_data" },
+    ];
+    it.each(bodies)("posts the $target_kind verdict and target", (body) => {
+      incidents.postRunFeedback("test-org", "incident-123", "run-1", body);
+      expect(mockHttp.post).toHaveBeenCalledWith(
+        "/api/v2/test-org/alerts/incidents/incident-123/rca/runs/run-1/feedback",
+        body,
+        { skipAccessToast: true },
+      );
+    });
+
+    it("confirms the cause through the incident endpoint", () => {
+      const cause = { cause_class: "config_change_or_deploy", cause_text: "Pool reset" } as const;
+      incidents.confirmCause("test-org", "incident-123", cause);
+      expect(mockHttp.post).toHaveBeenCalledWith(
+        "/api/v2/test-org/alerts/incidents/incident-123/cause/confirm",
+        cause,
+        { skipAccessToast: true },
       );
     });
   });
@@ -382,10 +475,11 @@ describe("incidents service", () => {
     it("should call DELETE …/rca", () => {
       mockHttp.delete.mockResolvedValue({ data: { run_id: "run-1" } });
 
-      incidents.cancelRca("test-org", "incident-123");
+      incidents.cancelRca("test-org", "incident-123", "run-1");
 
       expect(mockHttp.delete).toHaveBeenCalledWith(
         "/api/v2/test-org/alerts/incidents/incident-123/rca",
+        { params: { expected_run_id: "run-1" } },
       );
     });
 
@@ -393,7 +487,7 @@ describe("incidents service", () => {
       const body: CancelRcaResponse = { run_id: "run-1", cancelled: true };
       mockHttp.delete.mockResolvedValue({ data: body });
 
-      const res = await incidents.cancelRca("test-org", "incident-123");
+      const res = await incidents.cancelRca("test-org", "incident-123", "run-1");
 
       expect(res.data).toEqual({ run_id: "run-1", cancelled: true });
       expect(res.data).not.toHaveProperty("aborted_local_task");

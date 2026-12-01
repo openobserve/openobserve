@@ -37,6 +37,7 @@ const NAME_SLASH: char = '\u{2215}';
 /// Mirrors G4's `ERROR_VOCABULARY` in anomaly_detection.rs; the gated validator test pins it.
 const ERROR_VOCABULARY: [&str; 6] = ["error", "errors", "fatal", "critical", "5xx", "50x"];
 const KIND_PREDICATE: &str = "CAST(span_kind AS VARCHAR) IN ('2','5')";
+const ERROR_COUNT_SQL: &str = "SUM(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END)";
 /// Any root span is a request, whatever its kind: a trace starting at a client span entered there.
 const ROOT_ARM: &str = "OR (reference_parent_span_id IS NULL OR reference_parent_span_id = '')";
 
@@ -80,13 +81,11 @@ impl RedSignal {
         Self::ALL.into_iter().find(|s| s.tag() == tag)
     }
 
-    fn value_expr(self) -> &'static str {
+    fn value_expr(self) -> std::borrow::Cow<'static, str> {
         match self {
-            RedSignal::Rate => "COUNT(*)",
-            RedSignal::ErrorRatio => {
-                "CAST(SUM(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) AS DOUBLE) / COUNT(*)"
-            }
-            RedSignal::P95Latency => "approx_percentile_cont(duration, 0.95)",
+            RedSignal::Rate => "COUNT(*)".into(),
+            RedSignal::ErrorRatio => format!("CAST({ERROR_COUNT_SQL} AS DOUBLE) / COUNT(*)").into(),
+            RedSignal::P95Latency => "approx_percentile_cont(duration, 0.95)".into(),
         }
     }
 }
@@ -372,6 +371,58 @@ pub fn volume_sql(stream: &str, cols: &StreamColumns) -> String {
         quote_identifier(stream),
         MAX_SERVICES * 2
     )
+}
+
+pub fn impact_sql(
+    stream: &str,
+    service: &str,
+    cols: &StreamColumns,
+    bucket_secs: i64,
+    scope_filter: &str,
+) -> Option<String> {
+    let from = impact_from(stream, service, cols, scope_filter)?;
+    let ratio = RedSignal::ErrorRatio.value_expr();
+    Some(format!(
+        "SELECT histogram(_timestamp, '{bucket_secs} seconds') AS bucket, \
+         MIN(_timestamp) AS zo_onset_at, 100.0 * ({ratio}) AS zo_onset_value \
+         {from} GROUP BY bucket ORDER BY bucket"
+    ))
+}
+
+pub fn traffic_sql(
+    stream: &str,
+    service: &str,
+    cols: &StreamColumns,
+    bucket_secs: i64,
+    scope_filter: &str,
+) -> Option<String> {
+    let from = impact_from(stream, service, cols, scope_filter)?;
+    Some(format!(
+        "SELECT CAST(histogram(_timestamp, '{bucket_secs} seconds') AS BIGINT) AS bucket, \
+         COUNT(*) AS requests, {ERROR_COUNT_SQL} AS failed \
+         {from} GROUP BY bucket ORDER BY bucket"
+    ))
+}
+
+pub fn supports_impact(stream: &str, cols: &StreamColumns) -> bool {
+    cols.has_status && !stream_name_is_error_restricted(stream)
+}
+
+fn impact_from(
+    stream: &str,
+    service: &str,
+    cols: &StreamColumns,
+    scope_filter: &str,
+) -> Option<String> {
+    if !supports_impact(stream, cols) {
+        return None;
+    }
+    let stream = quote_identifier(stream);
+    let service = quote_sql_string(service);
+    let requests = request_predicate(cols.has_parent);
+    Some(format!(
+        "FROM {stream} WHERE service_name = {service} AND ({requests}){scope_filter}"
+    ))
 }
 
 /// Shared with the catalog's requestPredicate; unlike the service graph, roots of any kind count.
@@ -778,6 +829,22 @@ mod tests {
         template("default", "checkout", signal, cols)
             .unwrap()
             .custom_sql
+    }
+
+    #[test]
+    fn gaps_b2_traffic_sql_uses_the_impact_filters_and_counts() {
+        let scope = " AND \"env\" IN ('prod')";
+        let sql = traffic_sql("traces", "checkout", &ALL_COLS, 120, scope).unwrap();
+        let impact = impact_sql("traces", "checkout", &ALL_COLS, 120, scope).unwrap();
+        assert_eq!(
+            sql.split_once(" FROM ").unwrap().1,
+            impact.split_once(" FROM ").unwrap().1,
+        );
+        assert!(sql.contains("CAST(histogram(_timestamp, '120 seconds') AS BIGINT) AS bucket"));
+        assert!(sql.contains("COUNT(*) AS requests"));
+        assert!(sql.contains("SUM(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) AS failed"));
+        assert!(sql.contains(scope));
+        assert!(sql.contains(ROOT_ARM));
     }
 
     #[test]

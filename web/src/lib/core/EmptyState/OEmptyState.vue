@@ -268,7 +268,7 @@ const resolvedTitle = computed(() => {
   return preset.value ? t(preset.value.titleKey) : "";
 });
 const resolvedDescription = computed(() => {
-  if (props.description) return props.description;
+  if (props.description !== undefined) return props.description;
   if (isFiltered.value) return t("emptyState.filtered.description", { noun: noun.value });
   const key = preset.value?.descriptionKey;
   return key ? t(key) : "";

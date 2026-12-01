@@ -17,14 +17,16 @@
 
 use std::collections::HashMap;
 
-use config::meta::alerts::incidents::AlertKind;
+use config::meta::alerts::incidents::{
+    AlertKind, IncidentEventType, InferredBy, LinkKind, LinkState,
+};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
     sea_query::OnConflict,
 };
 
 use super::entity::{
-    alert_incident_alerts, alert_incidents, alert_pair_verdicts, oncall_responses,
+    alert_incident_alerts, alert_incidents, alert_pair_verdicts, incident_links, oncall_responses,
     service_version_deploys,
 };
 use crate::{
@@ -34,6 +36,7 @@ use crate::{
 
 /// The pair verdict a move out stores: the alert does not rejoin incidents the opener starts.
 pub const SEPARATE: &str = "separate";
+pub const PAIR_MEMORY_MICROS: i64 = 30 * 24 * 60 * 60 * 1_000_000;
 /// Two lists of this many bound values stay far under SQLite's 32,766 per statement.
 const OPENERS_CHUNK: usize = 1_000;
 
@@ -126,6 +129,9 @@ pub async fn separated_with<C: ConnectionTrait>(
     incident_id: &str,
     alert_id: &str,
 ) -> Result<bool, errors::Error> {
+    if super::incident_contexts::has_declared(conn, org_id, incident_id).await? {
+        return separated_from_declared(conn, org_id, incident_id, alert_id).await;
+    }
     let Some(opener) = opener_with(conn, incident_id).await? else {
         return Ok(false);
     };
@@ -291,7 +297,7 @@ pub async fn past_causes(
     exclude: &str,
     limit: u64,
 ) -> Result<Vec<Option<String>>, errors::Error> {
-    let db = get_orm_client_ro().await;
+    let db = get_orm_client_rw().await;
     let holding = |alert: &str| {
         alert_incident_alerts::Entity::find()
             .select_only()
@@ -304,6 +310,7 @@ pub async fn past_causes(
         .select_only()
         .column(alert_incidents::Column::Id)
         .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .filter(alert_incidents::Column::ArchivedAt.is_null())
         .filter(alert_incidents::Column::Id.ne(exclude))
         .filter(alert_incidents::Column::Id.in_subquery(holding(x)))
         .filter(alert_incidents::Column::Id.in_subquery(holding(y)))
@@ -361,6 +368,38 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), errors::Error> {
         .exec(get_orm_client_rw().await)
         .await?;
     Ok(())
+}
+
+async fn separated_from_declared<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    source: &str,
+    alert: &str,
+) -> Result<bool, errors::Error> {
+    use incident_links::{Column as Col, Entity};
+    let since = chrono::Utc::now().timestamp_micros() - PAIR_MEMORY_MICROS;
+    let children: Vec<String> = Entity::find()
+        .select_only()
+        .column(Col::IncidentId)
+        .filter(Col::OrgId.eq(org))
+        .filter(Col::RelatedIncidentId.eq(source))
+        .filter(Col::Kind.eq(LinkKind::SplitFrom.as_str()))
+        .filter(Col::State.eq(LinkState::Confirmed.as_str()))
+        .filter(Col::CreatedAt.gt(since))
+        .filter(Col::DeletedAt.is_null())
+        .into_tuple()
+        .all(conn)
+        .await?;
+    for child in children {
+        let events = super::incident_events::get_with(conn, org, &child).await?;
+        if events.iter().any(|event| matches!(&event.event_type,
+            IncidentEventType::SplitFrom { from_incident_id, alert_id, inferred_by: InferredBy::Person, .. }
+                if from_incident_id == source && alert_id == alert
+        )) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(test)]

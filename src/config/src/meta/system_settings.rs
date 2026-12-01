@@ -26,10 +26,20 @@
 //! 2. Org level (if org_id provided)
 //! 3. System level (global defaults)
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use utoipa::ToSchema;
 
-use crate::stats::MemorySize;
+use crate::{
+    meta::{
+        alerts::{incident_chat::ChatSettings, incidents::IncidentSeverity},
+        status_pages::Impact,
+    },
+    stats::MemorySize,
+    utils::str::is_valid_email,
+};
 
 /// Setting scope levels
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -98,6 +108,7 @@ pub enum SettingCategory {
     General,
     /// Authentication and access-control settings
     Security,
+    Incidents,
 }
 
 impl SettingCategory {
@@ -111,6 +122,7 @@ impl SettingCategory {
             SettingCategory::Ingestion => "ingestion",
             SettingCategory::General => "general",
             SettingCategory::Security => "security",
+            SettingCategory::Incidents => "incidents",
         }
     }
 }
@@ -134,6 +146,7 @@ impl std::str::FromStr for SettingCategory {
             "ingestion" => Ok(SettingCategory::Ingestion),
             "general" => Ok(SettingCategory::General),
             "security" => Ok(SettingCategory::Security),
+            "incidents" => Ok(SettingCategory::Incidents),
             _ => Err(format!("Invalid setting category: {}", s)),
         }
     }
@@ -169,6 +182,126 @@ pub mod keys {
     pub const DARK_MODE_THEME_COLOR: &str = "dark_mode_theme_color";
     /// Instance-wide authentication policy for native users
     pub const PASSWORD_POLICY: &str = "password_policy";
+    pub const APPROVERS: &str = "approvers";
+    pub const REVIEW_POLICY: &str = "review_policy";
+    pub const RECIPIENTS: &str = "recipients";
+    pub const UPDATE_INTERVAL_MIN: &str = "update_interval_min";
+    pub const RECOVERY_DEFAULTS: &str = "recovery_defaults";
+    pub const AUTO_RESOLVE_AT_HELD: &str = "auto_resolve_at_held";
+    pub const AUTO_RESOLVE_AUTORESOLVE_FIXES: &str = "auto_resolve_autoresolve_fixes";
+    pub const AUTORESOLVE_REPLAN_ON_RELAPSE: &str = "autoresolve_replan_on_relapse";
+    pub const AUTORESOLVE_APPROVE_IN_INCIDENT_CHANNEL: &str =
+        "autoresolve_approve_in_incident_channel";
+    pub const STATUS_PAGE_ID: &str = "status_page_id";
+    pub const STATUS_PAGE_MODE: &str = "status_page_mode";
+    pub const STATUS_PAGE_AUTO_SEVERITIES: &str = "status_page_auto_severities";
+    pub const STATUS_PAGE_IMPACT_BY_SEVERITY: &str = "status_page_impact_by_severity";
+    pub const STATUS_PAGE_COMPONENTS: &str = "status_page_components";
+    pub const CHAT_CHANNEL_PER_INCIDENT: &str = "chat_channel_per_incident";
+    pub const CHAT_CHANNEL_SEVERITIES: &str = "chat_channel_severities";
+    pub const CHAT_CHANNEL_NAME_PATTERN: &str = "chat_channel_name_pattern";
+    pub const CHAT_CHANNEL_VISIBILITY: &str = "chat_channel_visibility";
+    pub const CHAT_CHANNEL_ARCHIVE_DAYS: &str = "chat_channel_archive_days";
+}
+
+pub const INCIDENT_SETTING_KEYS: [&str; 5] = [
+    keys::REVIEW_POLICY,
+    keys::APPROVERS,
+    keys::RECIPIENTS,
+    keys::UPDATE_INTERVAL_MIN,
+    keys::RECOVERY_DEFAULTS,
+];
+
+pub const STATUS_PAGE_SETTING_KEYS: [&str; 5] = [
+    keys::STATUS_PAGE_ID,
+    keys::STATUS_PAGE_MODE,
+    keys::STATUS_PAGE_AUTO_SEVERITIES,
+    keys::STATUS_PAGE_IMPACT_BY_SEVERITY,
+    keys::STATUS_PAGE_COMPONENTS,
+];
+
+pub const CHAT_SETTING_KEYS: [&str; 5] = [
+    keys::CHAT_CHANNEL_PER_INCIDENT,
+    keys::CHAT_CHANNEL_SEVERITIES,
+    keys::CHAT_CHANNEL_NAME_PATTERN,
+    keys::CHAT_CHANNEL_VISIBILITY,
+    keys::CHAT_CHANNEL_ARCHIVE_DAYS,
+];
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StatusPageMode {
+    #[default]
+    Ask,
+    Auto,
+}
+
+impl StatusPageMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Auto => "auto",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusPageComponentMapping {
+    pub component_id: String,
+    pub service: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct StatusPageSettings {
+    pub page_id: Option<String>,
+    pub mode: StatusPageMode,
+    pub auto_severities: Vec<IncidentSeverity>,
+    pub impact_by_severity: BTreeMap<IncidentSeverity, Impact>,
+    pub components: Vec<StatusPageComponentMapping>,
+}
+
+impl StatusPageSettings {
+    pub fn parse(values: &BTreeMap<String, Value>) -> Result<Self, String> {
+        let value = |key| {
+            values
+                .get(key)
+                .cloned()
+                .unwrap_or_else(|| Self::default_value(key))
+        };
+        let mut impact_by_severity =
+            parse_impact_map(&Self::default_value(keys::STATUS_PAGE_IMPACT_BY_SEVERITY))?;
+        impact_by_severity.extend(parse_impact_map(&value(
+            keys::STATUS_PAGE_IMPACT_BY_SEVERITY,
+        ))?);
+        Ok(Self {
+            page_id: parse_page_id(&value(keys::STATUS_PAGE_ID))?,
+            mode: parse_mode(&value(keys::STATUS_PAGE_MODE))?,
+            auto_severities: parse_severities(&value(keys::STATUS_PAGE_AUTO_SEVERITIES))?,
+            impact_by_severity,
+            components: parse_components(&value(keys::STATUS_PAGE_COMPONENTS))?,
+        })
+    }
+
+    pub fn default_value(key: &str) -> Value {
+        match key {
+            keys::STATUS_PAGE_MODE => json!(StatusPageMode::default()),
+            keys::STATUS_PAGE_AUTO_SEVERITIES => json!("P1,P2"),
+            keys::STATUS_PAGE_IMPACT_BY_SEVERITY => {
+                json!(r#"{"P1":"major_outage","P2":"partial_outage","P3":"degraded","P4":"none"}"#)
+            }
+            keys::STATUS_PAGE_COMPONENTS => json!("[]"),
+            _ => Value::Null,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IncidentRecoveryDefaults {
+    pub pass_window_multiplier: u32,
+    pub soak_min_secs: i32,
+    pub per_scope: bool,
 }
 
 /// A system setting record
@@ -305,6 +438,20 @@ impl SystemSetting {
 
     /// Validate the setting based on scope rules
     pub fn validate(&self) -> Result<(), String> {
+        if self.setting_key == keys::AUTO_RESOLVE_AT_HELD
+            && (self.scope != SettingScope::Org || !self.setting_value.is_boolean())
+        {
+            return Err("auto_resolve_at_held requires an org-level boolean".to_owned());
+        }
+        if is_incident_route_only_key(&self.setting_key)
+            && (self.scope != SettingScope::Org || !self.setting_value.is_boolean())
+        {
+            return Err(format!(
+                "{} requires an org-level boolean",
+                self.setting_key
+            ));
+        }
+        self.validate_incident_setting()?;
         match self.scope {
             SettingScope::System => {
                 if self.org_id.is_some() || self.user_id.is_some() {
@@ -329,6 +476,65 @@ impl SystemSetting {
             }
         }
         Ok(())
+    }
+
+    fn validate_incident_setting(&self) -> Result<(), String> {
+        if is_status_page_setting_key(&self.setting_key) {
+            return self.validate_status_page_setting();
+        }
+        if is_chat_setting_key(&self.setting_key) {
+            if self.scope != SettingScope::Org {
+                return Err("Incident settings require organization scope".to_owned());
+            }
+            return ChatSettings::validate(&self.setting_key, &self.setting_value);
+        }
+        if !is_incident_setting_key(&self.setting_key) {
+            return Ok(());
+        }
+        if self.scope != SettingScope::Org {
+            return Err("Incident settings require organization scope".to_owned());
+        }
+        match self.setting_key.as_str() {
+            keys::REVIEW_POLICY => validate_review_policy(&self.setting_value),
+            keys::APPROVERS | keys::RECIPIENTS => validate_emails(&self.setting_value),
+            keys::UPDATE_INTERVAL_MIN => {
+                match self
+                    .setting_value
+                    .as_u64()
+                    .filter(|min| (5..=240).contains(min))
+                {
+                    Some(_) => Ok(()),
+                    None => {
+                        Err("update_interval_min must be an integer between 5 and 240".to_owned())
+                    }
+                }
+            }
+            keys::RECOVERY_DEFAULTS => {
+                let defaults: IncidentRecoveryDefaults =
+                    serde_json::from_value(self.setting_value.clone())
+                        .map_err(|e| format!("Invalid recovery_defaults: {e}"))?;
+                if defaults.pass_window_multiplier == 0 || defaults.soak_min_secs <= 0 {
+                    return Err("Recovery defaults must be positive".to_owned());
+                }
+                Ok(())
+            }
+            _ => Err("Use the canonical spelling of the incident setting key".to_owned()),
+        }
+    }
+
+    fn validate_status_page_setting(&self) -> Result<(), String> {
+        if self.scope != SettingScope::Org {
+            return Err("Incident settings require organization scope".to_owned());
+        }
+        let value = &self.setting_value;
+        match self.setting_key.as_str() {
+            keys::STATUS_PAGE_ID => parse_page_id(value).map(drop),
+            keys::STATUS_PAGE_MODE => parse_mode(value).map(drop),
+            keys::STATUS_PAGE_AUTO_SEVERITIES => parse_severities(value).map(drop),
+            keys::STATUS_PAGE_IMPACT_BY_SEVERITY => parse_impact_map(value).map(drop),
+            keys::STATUS_PAGE_COMPONENTS => parse_components(value).map(drop),
+            _ => Err("Use the canonical spelling of the incident setting key".to_owned()),
+        }
     }
 }
 
@@ -361,13 +567,289 @@ pub struct SystemSettingQuery {
     pub include_defaults: bool,
 }
 
+pub fn is_incident_setting_key(key: &str) -> bool {
+    INCIDENT_SETTING_KEYS
+        .iter()
+        .any(|known| key.trim().eq_ignore_ascii_case(known))
+}
+
+pub fn autoresolve_incident_setting_default(key: &str) -> Option<bool> {
+    let key = key.trim();
+    [
+        (keys::AUTO_RESOLVE_AUTORESOLVE_FIXES, false),
+        (keys::AUTORESOLVE_REPLAN_ON_RELAPSE, true),
+        (keys::AUTORESOLVE_APPROVE_IN_INCIDENT_CHANNEL, true),
+    ]
+    .into_iter()
+    .find_map(|(known, default)| key.eq_ignore_ascii_case(known).then_some(default))
+}
+
+pub fn is_incident_route_only_key(key: &str) -> bool {
+    autoresolve_incident_setting_default(key).is_some()
+}
+
+pub fn is_status_page_setting_key(key: &str) -> bool {
+    STATUS_PAGE_SETTING_KEYS
+        .iter()
+        .any(|known| key.trim().eq_ignore_ascii_case(known))
+}
+
+pub fn is_chat_setting_key(key: &str) -> bool {
+    CHAT_SETTING_KEYS
+        .iter()
+        .any(|known| key.trim().eq_ignore_ascii_case(known))
+}
+
+pub(super) fn parse_incident_severities(
+    value: &Value,
+    key: &str,
+) -> Result<Vec<IncidentSeverity>, String> {
+    let invalid = || format!("{key} must be CSV of P1, P2, P3 or P4");
+    value
+        .as_str()
+        .ok_or_else(invalid)?
+        .split(',')
+        .map(|severity| serde_json::from_value(json!(severity.trim())).map_err(|_| invalid()))
+        .collect()
+}
+
+fn parse_page_id(value: &Value) -> Result<Option<String>, String> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    value
+        .as_str()
+        .filter(|id| !id.trim().is_empty() && id.len() <= 27)
+        .map(|id| Some(id.to_owned()))
+        .ok_or_else(|| "status_page_id must be a page ID or null".to_owned())
+}
+
+fn parse_mode(value: &Value) -> Result<StatusPageMode, String> {
+    serde_json::from_value(value.clone())
+        .map_err(|_| "status_page_mode must be ask or auto".to_owned())
+}
+
+fn parse_severities(value: &Value) -> Result<Vec<IncidentSeverity>, String> {
+    parse_incident_severities(value, keys::STATUS_PAGE_AUTO_SEVERITIES)
+}
+
+fn parse_impact_map(value: &Value) -> Result<BTreeMap<IncidentSeverity, Impact>, String> {
+    parse_status_page_json(value)
+        .map_err(|error| format!("Invalid status_page_impact_by_severity: {error}"))
+}
+
+fn parse_components(value: &Value) -> Result<Vec<StatusPageComponentMapping>, String> {
+    let components: Vec<StatusPageComponentMapping> = parse_status_page_json(value)
+        .map_err(|error| format!("Invalid status_page_components: {error}"))?;
+    if components.iter().any(|mapping| {
+        mapping.component_id.trim().is_empty()
+            || mapping.component_id.len() > 27
+            || mapping.service.trim().is_empty()
+    }) {
+        return Err("status_page_components requires a component_id and service".to_owned());
+    }
+    Ok(components)
+}
+
+fn parse_status_page_json<T: serde::de::DeserializeOwned>(
+    value: &Value,
+) -> Result<T, serde_json::Error> {
+    match value {
+        Value::String(text) => serde_json::from_str(text),
+        _ => serde_json::from_value(value.clone()),
+    }
+}
+
+fn validate_review_policy(value: &serde_json::Value) -> Result<(), String> {
+    let Some(fields) = value.as_object() else {
+        return Err("review_policy must be an object".to_owned());
+    };
+    if fields.keys().any(|key| {
+        !matches!(
+            key.as_str(),
+            "required_severities"
+                | "due_business_days"
+                | "customer_statement"
+                | "leadership_recipients"
+        )
+    }) {
+        return Err("Unknown review_policy field".to_owned());
+    }
+    if serde_json::from_value::<Vec<IncidentSeverity>>(value["required_severities"].clone())
+        .is_err()
+    {
+        return Err("required_severities must contain P1, P2, P3 or P4".to_owned());
+    }
+    if !value["due_business_days"]
+        .as_u64()
+        .is_some_and(|days| (1..=30).contains(&days))
+    {
+        return Err("due_business_days must be an integer between 1 and 30".to_owned());
+    }
+    if !value["customer_statement"].is_boolean() {
+        return Err("customer_statement must be a boolean".to_owned());
+    }
+    if let Some(recipients) = fields.get("leadership_recipients")
+        && serde_json::from_value::<Vec<String>>(recipients.clone()).is_err()
+    {
+        return Err("leadership_recipients must contain destination names".to_owned());
+    }
+    Ok(())
+}
+
+fn validate_emails(value: &serde_json::Value) -> Result<(), String> {
+    if value.as_array().is_some_and(|addresses| {
+        addresses
+            .iter()
+            .all(|address| address.as_str().is_some_and(is_valid_email))
+    }) {
+        return Ok(());
+    }
+    Err("Expected an array of email addresses".to_owned())
+}
+
 fn default_include_defaults() -> bool {
     true
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+
+    #[test]
+    fn autoresolve_incident_settings_are_org_booleans_with_defaults() {
+        for (key, default) in [
+            (keys::AUTO_RESOLVE_AUTORESOLVE_FIXES, false),
+            (keys::AUTORESOLVE_REPLAN_ON_RELAPSE, true),
+            (keys::AUTORESOLVE_APPROVE_IN_INCIDENT_CHANNEL, true),
+        ] {
+            assert_eq!(autoresolve_incident_setting_default(key), Some(default));
+            for value in [true, false] {
+                assert!(
+                    SystemSetting::new_org("org", key, json!(value))
+                        .validate()
+                        .is_ok()
+                );
+            }
+            assert!(
+                SystemSetting::new_org("org", key, json!("true"))
+                    .validate()
+                    .is_err()
+            );
+            assert!(
+                SystemSetting::new_system(key, json!(true))
+                    .validate()
+                    .is_err()
+            );
+            assert!(
+                SystemSetting::new_user("org", "user", key, json!(true))
+                    .validate()
+                    .is_err()
+            );
+        }
+        assert_eq!(autoresolve_incident_setting_default("unknown"), None);
+    }
+
+    #[test]
+    fn s38_settings_validation_matrix() {
+        let policy = |severity, days, statement| {
+            json!({
+                "required_severities": severity,
+                "due_business_days": days,
+                "customer_statement": statement,
+            })
+        };
+        for (key, value, valid) in [
+            (
+                keys::REVIEW_POLICY,
+                policy(json!(["P1", "P4"]), json!(1), json!(false)),
+                true,
+            ),
+            (
+                keys::REVIEW_POLICY,
+                policy(json!([]), json!(30), json!(true)),
+                true,
+            ),
+            (
+                keys::REVIEW_POLICY,
+                policy(json!(["p1"]), json!(5), json!(true)),
+                false,
+            ),
+            (
+                keys::REVIEW_POLICY,
+                policy(json!(["P1"]), json!(0), json!(true)),
+                false,
+            ),
+            (
+                keys::REVIEW_POLICY,
+                policy(json!(["P1"]), json!(31), json!(true)),
+                false,
+            ),
+            (
+                keys::REVIEW_POLICY,
+                policy(json!(["P1"]), json!(5), json!("true")),
+                false,
+            ),
+            (keys::REVIEW_POLICY, json!({}), false),
+            (keys::APPROVERS, json!(["admin@example.com"]), true),
+            (
+                keys::APPROVERS,
+                json!(["admin", "admin@example.com"]),
+                false,
+            ),
+            (keys::APPROVERS, json!("admin@example.com"), false),
+            (keys::RECIPIENTS, json!([]), true),
+            (keys::RECIPIENTS, json!(["recipient@example.com"]), true),
+            (keys::RECIPIENTS, json!([{}]), false),
+            (keys::UPDATE_INTERVAL_MIN, json!(5), true),
+            (keys::UPDATE_INTERVAL_MIN, json!(240), true),
+            (keys::UPDATE_INTERVAL_MIN, json!(4), false),
+            (keys::UPDATE_INTERVAL_MIN, json!(241), false),
+            (keys::UPDATE_INTERVAL_MIN, json!(30.5), false),
+            (
+                keys::RECOVERY_DEFAULTS,
+                json!({"pass_window_multiplier": 2, "soak_min_secs": 900, "per_scope": true}),
+                true,
+            ),
+            (
+                keys::RECOVERY_DEFAULTS,
+                json!({"pass_window_multiplier": 0, "soak_min_secs": 900, "per_scope": true}),
+                false,
+            ),
+            (
+                keys::RECOVERY_DEFAULTS,
+                json!({"pass_window_multiplier": 2, "soak_min_secs": 0, "per_scope": true}),
+                false,
+            ),
+            (
+                keys::RECOVERY_DEFAULTS,
+                json!({"pass_window_multiplier": 2, "soak_min_secs": 900, "per_scope": 1}),
+                false,
+            ),
+        ] {
+            assert_eq!(
+                SystemSetting::new_org("org", key, value.clone())
+                    .validate()
+                    .is_ok(),
+                valid,
+                "{key} {value}"
+            );
+            assert!(
+                SystemSetting::new_system(key, value.clone())
+                    .validate()
+                    .is_err(),
+                "{key}"
+            );
+            assert!(
+                SystemSetting::new_user("org", "user", key, value)
+                    .validate()
+                    .is_err(),
+                "{key}"
+            );
+        }
+    }
 
     #[test]
     fn test_setting_scope_from_str() {
@@ -636,5 +1118,64 @@ mod tests {
     #[test]
     fn test_default_include_defaults() {
         assert!(default_include_defaults());
+    }
+
+    #[test]
+    fn incident_status_page_settings_use_typed_defaults_and_validate_overrides() {
+        let defaults = StatusPageSettings::parse(&BTreeMap::new()).unwrap();
+        assert_eq!(defaults.page_id, None);
+        assert_eq!(defaults.mode, StatusPageMode::Ask);
+        assert_eq!(
+            defaults.auto_severities,
+            [IncidentSeverity::P1, IncidentSeverity::P2]
+        );
+        assert_eq!(
+            defaults.impact_by_severity[&IncidentSeverity::P1],
+            Impact::MajorOutage
+        );
+        assert_eq!(
+            defaults.impact_by_severity[&IncidentSeverity::P4],
+            Impact::None
+        );
+        assert!(defaults.components.is_empty());
+
+        for (key, valid, invalid) in [
+            (keys::STATUS_PAGE_ID, json!(null), json!(123)),
+            (keys::STATUS_PAGE_MODE, json!("auto"), json!("always")),
+            (
+                keys::STATUS_PAGE_AUTO_SEVERITIES,
+                json!("P2, P4"),
+                json!("P5"),
+            ),
+            (
+                keys::STATUS_PAGE_IMPACT_BY_SEVERITY,
+                json!({"P2": "major_outage"}),
+                json!({"P5": "none"}),
+            ),
+            (
+                keys::STATUS_PAGE_COMPONENTS,
+                json!(r#"[{"component_id":"api","service":"checkout"}]"#),
+                json!([{"component_id": "api"}]),
+            ),
+        ] {
+            assert!(
+                SystemSetting::new_org("org", key, valid.clone())
+                    .validate()
+                    .is_ok(),
+                "{key}"
+            );
+            assert!(
+                SystemSetting::new_org("org", key, invalid)
+                    .validate()
+                    .is_err(),
+                "{key}"
+            );
+            assert!(
+                SystemSetting::new_user("org", "user", key, valid)
+                    .validate()
+                    .is_err(),
+                "{key}"
+            );
+        }
     }
 }

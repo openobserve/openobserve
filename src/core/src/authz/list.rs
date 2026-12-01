@@ -32,7 +32,10 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use config::{
-    meta::stream::{ALL_STREAM_TYPES, StreamType},
+    meta::{
+        self_reporting::protected_streams::is_admin_read_stream,
+        stream::{ALL_STREAM_TYPES, StreamType},
+    },
     metrics::authz as metrics,
 };
 use futures::stream::StreamExt;
@@ -548,6 +551,13 @@ impl TypeAnswers {
         object: &ObjectRef<'_>,
         calls: Calls,
     ) -> Option<Outcome> {
+        if self.requires_admin(object) {
+            let allowed = checker.is_root(&self.query.user_id).await
+                || checker
+                    .is_root_or_admin(&self.query.org_id, &self.query.user_id)
+                    .await;
+            return Some(Outcome::of(Ok(allowed)));
+        }
         let kind = match &self.answer {
             Answer::Every(_) => return Some(Outcome::Allow),
             Answer::PerType(per_type) => match per_type.get(&object.stream_type) {
@@ -639,7 +649,7 @@ impl TypeAnswers {
         metrics::AUTHZ_OBJECTS_AUTHORIZED
             .with_label_values(&[site])
             .observe(objects.len() as f64);
-        if matches!(self.answer, Answer::Every(_)) {
+        if self.reads_every() && !objects.iter().any(|object| self.requires_admin(object)) {
             return (Readable::All, ErrorDenials::default());
         }
         let mut readable = HashSet::new();
@@ -701,6 +711,10 @@ impl TypeAnswers {
             Some(reason) => Err(reason.into()),
             None => Ok(readable),
         }
+    }
+
+    fn requires_admin(&self, object: &ObjectRef<'_>) -> bool {
+        self.query.permission == "GET" && is_admin_read_stream(object.stream_type, object.id)
     }
 
     async fn later_kind(
@@ -1276,13 +1290,22 @@ pub async fn legacy_readable_streams(
     checker: &dyn StreamAccessChecker,
     user_id: &str,
     org_id: &str,
-    streams: HashSet<(StreamType, String)>,
+    mut streams: HashSet<(StreamType, String)>,
 ) -> Option<StreamSet> {
-    if !checker.enforces_rbac().await
-        || checker.is_root(user_id).await
-        || checker.is_root_or_admin(org_id, user_id).await
+    let enforces_rbac = checker.enforces_rbac().await;
+    if !enforces_rbac
+        && !streams
+            .iter()
+            .any(|(stream_type, name)| is_admin_read_stream(*stream_type, name))
     {
         return None;
+    }
+    if checker.is_root(user_id).await || checker.is_root_or_admin(org_id, user_id).await {
+        return None;
+    }
+    streams.retain(|(stream_type, name)| !is_admin_read_stream(*stream_type, name));
+    if !enforces_rbac {
+        return Some(streams);
     }
     let mut per_type: std::collections::HashMap<StreamType, usize> = Default::default();
     for (stream_type, name) in &streams {
@@ -1332,8 +1355,9 @@ pub async fn legacy_object_outcome(
 }
 
 /// True when OpenFGA accepts the stream's own Check, so an org-wide grant is known to cover it.
-pub(crate) fn org_wide_grant_covers(stream_name: &str) -> bool {
-    probe_covers(&config::utils::str::into_ofga_supported_format(stream_name))
+pub(crate) fn org_wide_grant_covers(stream_type: StreamType, name: &str) -> bool {
+    !is_admin_read_stream(stream_type, name)
+        && probe_covers(&config::utils::str::into_ofga_supported_format(name))
 }
 
 async fn answer_with_settings<

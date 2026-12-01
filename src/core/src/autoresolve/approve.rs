@@ -16,33 +16,48 @@
 //! A person's decision on a plan: approve one option, decline it or ask for another plan; and who
 //! may approve changes through a connection: org admins, and IAM roles with Update on its toolset.
 
+mod recovery;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use config::{
-    meta::autoresolve::{
-        CorrectionKind, PersonVerdict, PlanInput, RunState, StepState, Verdict, capitalized,
-        named_mcp,
+    meta::{
+        alerts::incidents::IncidentEventType,
+        autoresolve::{
+            ApprovedVia, CorrectionKind, IncidentBinding, PersonVerdict, PlanAttempt, PlanInput,
+            RunState, StepState, Verdict, capitalized, named_mcp,
+        },
     },
     utils::time::now_micros,
 };
 use infra::table::{
+    alert_incidents,
     autoresolve_corrections::{self, NewCorrection},
     autoresolve_runs::{self, RunPatch},
     autoresolve_steps,
-    entity::{autoresolve_runs::Model as RunRow, autoresolve_steps::Model as StepRow},
+    entity::{
+        alert_incidents::Model as IncidentRow, autoresolve_runs::Model as RunRow,
+        autoresolve_steps::Model as StepRow,
+    },
+    incident_events, incident_recovery_checks,
 };
 use o2_enterprise::enterprise::ai::toolsets::push::normalize_tool_name;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use tokio::sync::OnceCell;
 
+pub(crate) use self::recovery::replan_from_activity;
 use super::{
     AutoResolveError, ConnectionSource, LiveConnections, LiveTurns, TurnLauncher, after_transition,
     chosen_steps, distinct_ids,
+    incident::incident_permission,
     live::AutoResolveConnectionRef,
     mark_not_run,
-    plan::{OPTION_IDS, history_keeping_attempt},
-    run_connection_ids, transition_with, turn_deadline_us,
+    plan::{OPTION_IDS, history_attempt, history_keeping_attempt, history_with_approval},
+    run_connection_ids, transition_with,
+    turn::next_turn_started_at,
+    turn_deadline_us,
 };
+use crate::alerts::incidents::mitigations;
 
 /// A replan note is the person's words to the model; past this it is cut.
 const MAX_NOTE_CHARS: usize = 2000;
@@ -57,6 +72,8 @@ pub const APPROVE_OBJECT_TYPE: &str = "ai_toolsets";
 const APPROVE_RELATIONS: [&str; 2] = ["ALLOW_PUT", "ALLOW_ALL"];
 /// The route checks every run read and decision makes, on `autoresolve:_all_{org}`.
 const MODULE_PERMISSIONS: [&str; 2] = ["GET", "POST"];
+pub(super) const INCIDENT_MOVED: &str =
+    "Incident was resolved before the change ran; nothing changed";
 
 /// Who may approve: an IAM role, an org group through such a role, or every org admin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, utoipa::ToSchema)]
@@ -127,6 +144,21 @@ pub enum ApproveError {
          those MCPs in IAM › Roles."
     )]
     NoPermission { approvers: Vec<Approver> },
+    #[error("Approval requires {right}.")]
+    MissingRight {
+        right: String,
+        approvers: Vec<Approver>,
+    },
+    #[error("Take ownership of the incident to approve the change.")]
+    NeedsOwnership,
+    #[error("The current attempt changed or needs confirmation.")]
+    Supersede {
+        current_attempt: Option<AttemptSummary>,
+    },
+    #[error("{INCIDENT_MOVED}")]
+    IncidentMoved,
+    #[error("AutoResolve is not available on a security case")]
+    SecurityCase,
     #[error("Another run of this AutoResolve is in progress; finish it first.")]
     AnotherRunLive,
     /// The run is not in the state the request needs; the text names that state.
@@ -152,12 +184,18 @@ pub enum ApproveError {
 impl ApproveError {
     pub fn status(&self) -> u16 {
         match self {
-            Self::NoPermission { .. } | Self::CannotChange { .. } => 403,
+            Self::NoPermission { .. }
+            | Self::CannotChange { .. }
+            | Self::MissingRight { .. }
+            | Self::SecurityCase => 403,
             Self::NotFound(_) => 404,
             Self::NotWaiting
             | Self::PlanChanged
             | Self::ConnectionRemoved { .. }
             | Self::ConnectionRenamed { .. }
+            | Self::NeedsOwnership
+            | Self::Supersede { .. }
+            | Self::IncidentMoved
             | Self::AnotherRunLive
             | Self::WrongState(_) => 409,
             Self::UnknownOption | Self::NoteRequired | Self::Refused(_) => 422,
@@ -187,6 +225,58 @@ impl From<sea_orm::DbErr> for ApproveError {
     fn from(e: sea_orm::DbErr) -> Self {
         Self::Db(e.into())
     }
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct AttemptSummary {
+    pub attempt_id: String,
+    pub kind: Option<String>,
+    pub summary: Option<String>,
+    pub recorded_by: Option<String>,
+    pub recorded_at_us: Option<i64>,
+    pub check_state: Option<String>,
+}
+
+pub struct ApproveInput<'a> {
+    pub option_id: &'a str,
+    pub decision: DecisionSource<'a>,
+    pub confirm_supersede_attempt_id: Option<&'a str>,
+    pub take_ownership: bool,
+}
+
+#[derive(Clone, Copy)]
+pub enum DecisionSource<'a> {
+    Web(Option<&'a str>),
+    SlackIncident(i64),
+    SlackApprovals(&'a str),
+}
+
+impl DecisionSource<'_> {
+    fn via(self) -> ApprovedVia {
+        match self {
+            Self::Web(_) => ApprovedVia::Web,
+            Self::SlackIncident(_) => ApprovedVia::SlackIncident,
+            Self::SlackApprovals(_) => ApprovedVia::SlackApprovals,
+        }
+    }
+
+    fn check(self, run: &RunRow, incident_enabled: bool) -> Result<(), ApproveError> {
+        let matches = match self {
+            Self::Web(None) => true,
+            Self::Web(Some(fp)) | Self::SlackApprovals(fp) => {
+                run.plan_fingerprint.as_deref() == Some(fp)
+            }
+            Self::SlackIncident(revision) => {
+                incident_enabled && run.incident_id.is_some() && i64::from(run.revision) == revision
+            }
+        };
+        matches.then_some(()).ok_or(ApproveError::PlanChanged)
+    }
+}
+
+struct PreparedApproval {
+    step_count: usize,
+    pins: HashMap<String, String>,
 }
 
 /// `POST …/runs/{run_id}/replan`: the person's note and, for a correction, its kind.
@@ -223,6 +313,30 @@ pub(crate) trait ApproverFacts: Send + Sync {
     async fn may_edit_module(&self, org: &str, email: &str) -> anyhow::Result<bool>;
     /// The roles holding approve on any of the connections, and their groups.
     async fn holders(&self, org: &str, connection_ids: &[String]) -> anyhow::Result<Holders>;
+    fn incident_fence_enabled(&self) -> bool {
+        false
+    }
+    async fn incident_write(&self, org: &str, id: &str, email: &str) -> bool {
+        incident_permission(org, id, email, "PUT").await
+    }
+    async fn unreadable_recovery_source(
+        &self,
+        row: &IncidentRow,
+        email: &str,
+    ) -> Result<Option<String>, mitigations::MitigationError> {
+        #[cfg(feature = "enterprise")]
+        {
+            mitigations::unreadable_default_source(row, email).await
+        }
+        #[cfg(not(feature = "enterprise"))]
+        {
+            let _ = (row, email);
+            Ok(None)
+        }
+    }
+    async fn acknowledge(&self, row: &IncidentRow, email: &str) -> Result<(), ApproveError> {
+        acknowledge_incident(row, email).await
+    }
 }
 
 /// The production [ApproverFacts]: the user cache, then OpenFGA.
@@ -230,6 +344,10 @@ pub(crate) struct LiveApproverFacts;
 
 #[async_trait::async_trait]
 impl ApproverFacts for LiveApproverFacts {
+    fn incident_fence_enabled(&self) -> bool {
+        common::meta::incidents_v2::incidents_v2_enabled()
+    }
+
     async fn is_root(&self, email: &str) -> bool {
         db::user::is_root_user(email)
     }
@@ -315,13 +433,28 @@ pub(crate) struct Seams<'a> {
 
 impl Seams<'static> {
     pub(super) async fn live() -> Self {
+        Self::with_db(infra::db::get_orm_client_rw().await)
+    }
+}
+
+impl<'a> Seams<'a> {
+    pub(crate) fn with_db(db: &'a DatabaseConnection) -> Self {
         Self {
-            db: infra::db::get_orm_client_rw().await,
+            db,
             turns: &LiveTurns,
             connections: &LiveConnections,
             facts: &LiveApproverFacts,
         }
     }
+}
+
+enum Replan<'a> {
+    Person {
+        patch: &'a mut RunPatch,
+        note: Option<&'a str>,
+        after_reopen: bool,
+    },
+    Recovery(recovery::ReplanTrigger<'a>),
 }
 
 /// One person's approve permission; whether they are an admin, and their AutoResolve access, are
@@ -446,11 +579,10 @@ pub async fn approve(
     org: &str,
     run_id: &str,
     email: &str,
-    option_id: &str,
-    fingerprint: &str,
+    input: ApproveInput<'_>,
 ) -> Result<(), ApproveError> {
     let seams = Seams::live().await;
-    approve_with(&seams, org, run_id, email, option_id, fingerprint).await
+    approve_with(&seams, org, run_id, email, input).await
 }
 
 /// Ends a waiting run without running anything; the requester or any approver may decline.
@@ -459,9 +591,9 @@ pub async fn decline(
     org: &str,
     run_id: &str,
     email: &str,
-    fingerprint: Option<&str>,
+    decision: DecisionSource<'_>,
 ) -> Result<(), ApproveError> {
-    decline_with(&Seams::live().await, org, run_id, email, fingerprint).await
+    decline_with(&Seams::live().await, org, run_id, email, decision).await
 }
 
 /// Drops the waiting plan, or follows up a run that made things worse or did not fix it, with a
@@ -560,49 +692,81 @@ pub(crate) async fn approve_with(
     org: &str,
     run_id: &str,
     email: &str,
-    option_id: &str,
-    fingerprint: &str,
+    input: ApproveInput<'_>,
 ) -> Result<(), ApproveError> {
     let now = now_micros();
     let run = autoresolve_runs::get_with(seams.db, org, run_id)
         .await?
         .ok_or(ApproveError::NotWaiting)?;
-    check_decidable(&run, fingerprint, now)?;
-    let option: Vec<StepRow> = autoresolve_steps::list_for_run_with(seams.db, org, run_id)
-        .await?
-        .into_iter()
-        .filter(|s| {
-            s.revision == run.revision
-                && s.option_id.as_deref() == Some(option_id)
-                && s.state == StepState::Proposed.as_str()
-        })
-        .collect();
-    if option.is_empty() {
-        return Err(ApproveError::UnknownOption);
+    let seen_incident = match &run.incident_id {
+        Some(id) => alert_incidents::get_with(seams.db, org, id).await?,
+        None => None,
+    };
+    if seen_incident.as_ref().is_some_and(|row| row.security_case) {
+        return Err(ApproveError::SecurityCase);
     }
-    let pins = pin_connections(seams.connections, org, &option).await?;
-    let ids = connection_ids(&option);
-    let caller = Caller::new(seams, org, email).await;
-    for id in &ids {
-        if !caller.may_approve(id).await? {
-            let approvers = approvers_for_with(seams, org, &ids).await?;
-            return Err(ApproveError::NoPermission { approvers });
-        }
-    }
-
+    let fenced = seams.facts.incident_fence_enabled() && run.incident_id.is_some();
+    let prior = if fenced {
+        Some(seen_incident.as_ref().ok_or(ApproveError::IncidentMoved)?)
+    } else {
+        None
+    };
+    let prepared = prepare_approval(seams, &run, email, &input, now, prior).await?;
     let txn = seams.db.begin().await?;
-    // A replan and a new plan between the reads above and here would leave `option` stale.
     let current = autoresolve_runs::locked(&txn, org, run_id)
         .await?
         .ok_or(ApproveError::NotWaiting)?;
-    check_decidable(&current, fingerprint, now)?;
+    let incident = lock_approval_incident(&txn, &current).await?;
+    if fenced && approval_recorded(&current, &input, email) {
+        input.decision.check(&current, fenced)?;
+        txn.commit().await?;
+        return Ok(());
+    }
+    check_waiting(&current, now_micros())?;
+    input.decision.check(&current, fenced)?;
+    if current.revision != run.revision || current.incident_id != run.incident_id {
+        return Err(ApproveError::PlanChanged);
+    }
+    let prepared = prepared
+        .filter(|p| p.step_count != 0)
+        .ok_or(ApproveError::UnknownOption)?;
+    let now = now_micros();
+    let incident_binding = match (prior, incident.as_ref()) {
+        (Some(prior), Some(row)) => {
+            Some(bind_approval(&txn, row, prior.lifecycle_epoch, email, &input).await?)
+        }
+        _ => None,
+    };
+    let plan_history = if incident_binding.is_some() || input.decision.via() != ApprovedVia::Web {
+        Some(history_with_approval(
+            &current,
+            PlanAttempt {
+                option_id: Some(input.option_id.to_owned()),
+                approved_by: Some(email.trim().to_owned()),
+                approved_at_us: Some(now),
+                approved_via: input.decision.via(),
+                state: RunState::Proceeding.as_str().to_owned(),
+                verdict: None,
+                explanation: None,
+                ended_at_us: None,
+                incident_binding,
+                replan_note: None,
+                replanned_by: None,
+            },
+        )?)
+    } else {
+        None
+    };
     let patch = RunPatch {
-        chosen_option_id: Some(Some(option_id.to_string())),
+        chosen_option_id: Some(Some(input.option_id.to_string())),
         approved_by: Some(Some(email.trim().to_string())),
         approved_at_us: Some(Some(now)),
         approval_deadline_us: Some(None),
         turn_deadline_us: Some(Some(turn_deadline_us(now))),
-        turn_started_at_us: Some(Some(now)),
+        turn_started_at_us: Some(Some(next_turn_started_at(&current, now))),
+        plan_history,
+        attempt_id: fenced.then_some(None),
+        error: fenced.then_some(None),
         updated_at_us: now,
         ..Default::default()
     };
@@ -610,31 +774,21 @@ pub(crate) async fn approve_with(
     if !transition_with(&txn, org, run_id, &[RunState::WaitingApproval], to, patch).await? {
         return Err(ApproveError::NotWaiting);
     }
-    let approved =
-        autoresolve_steps::approve_with(&txn, org, run_id, current.revision, option_id, &pins)
-            .await?;
-    if usize::try_from(approved).ok() != Some(option.len()) {
+    let approved = autoresolve_steps::approve_with(
+        &txn,
+        org,
+        run_id,
+        current.revision,
+        input.option_id,
+        &prepared.pins,
+    )
+    .await?;
+    if usize::try_from(approved).ok() != Some(prepared.step_count) {
         return Err(ApproveError::PlanChanged);
     }
     txn.commit().await?;
     after_transition(org, run_id, to).await;
-
-    let run = autoresolve_runs::get_with(seams.db, org, run_id)
-        .await?
-        .ok_or(ApproveError::NotWaiting)?;
-    let steps: Vec<StepRow> = autoresolve_steps::list_for_run_with(seams.db, org, run_id)
-        .await?
-        .into_iter()
-        .filter(|s| {
-            s.revision == run.revision
-                && s.option_id.as_deref() == Some(option_id)
-                && s.state == StepState::Approved.as_str()
-        })
-        .collect();
-    if let Err(e) = seams.turns.execute(&run, &steps).await {
-        return Err(ApproveError::Turn(fail_launch(seams, &run, to, &e).await));
-    }
-    Ok(())
+    launch_approved(seams, &current, input.option_id).await
 }
 
 pub(crate) async fn decline_with(
@@ -642,20 +796,49 @@ pub(crate) async fn decline_with(
     org: &str,
     run_id: &str,
     email: &str,
-    fingerprint: Option<&str>,
+    decision: DecisionSource<'_>,
 ) -> Result<(), ApproveError> {
     let run = autoresolve_runs::get_with(seams.db, org, run_id)
         .await?
         .filter(|r| waiting_in_time(r, now_micros()))
         .ok_or(ApproveError::NotWaiting)?;
-    same_plan(&run, fingerprint)?;
+    let incident_enabled = seams.facts.incident_fence_enabled();
+    decision.check(&run, incident_enabled)?;
     authorize_decision(seams, &run, email).await?;
     let to = RunState::Declined;
     let txn = seams.db.begin().await?;
     let current = locked_unchanged(&txn, &run).await?;
-    same_plan(&current, fingerprint)?;
+    lock_approval_incident(&txn, &current).await?;
+    check_waiting(&current, now_micros())?;
+    decision.check(&current, incident_enabled)?;
+    let now = now_micros();
+    let plan_history = if decision.via() == ApprovedVia::Web {
+        None
+    } else {
+        Some(history_with_approval(
+            &current,
+            PlanAttempt {
+                option_id: None,
+                approved_by: None,
+                approved_at_us: None,
+                approved_via: decision.via(),
+                state: to.as_str().to_owned(),
+                verdict: None,
+                explanation: None,
+                ended_at_us: Some(now),
+                incident_binding: None,
+                replan_note: None,
+                replanned_by: None,
+            },
+        )?)
+    };
+    let patch = RunPatch {
+        plan_history,
+        updated_at_us: now,
+        ..Default::default()
+    };
     let from = [RunState::WaitingApproval];
-    if !transition_with(&txn, org, run_id, &from, to, RunPatch::default()).await? {
+    if !transition_with(&txn, org, run_id, &from, to, patch).await? {
         return Err(ApproveError::NotWaiting);
     }
     move_steps(&txn, &current, StepState::Proposed, StepState::NotRun).await?;
@@ -675,8 +858,20 @@ pub(crate) async fn replan_with(
         .await?
         .ok_or(ApproveError::NotWaiting)?;
     let now = now_micros();
+    let after_reopen = input.kind.is_none()
+        && seams.facts.incident_fence_enabled()
+        && run.incident_id.is_some()
+        && matches!(
+            RunState::parse(&run.state),
+            Some(
+                RunState::Declined
+                    | RunState::NoChange
+                    | RunState::OutcomeUnknown
+                    | RunState::Worked
+            )
+        );
     let from = RunState::parse(&run.state)
-        .filter(|s| replannable(*s, &run, input.kind, now))
+        .filter(|s| after_reopen || replannable(*s, &run, input.kind, now))
         .ok_or_else(|| match input.kind {
             Some(CorrectionKind::NotFixed) => ApproveError::WrongState(VERDICT_STATE.to_string()),
             _ => ApproveError::NotWaiting,
@@ -713,16 +908,25 @@ pub(crate) async fn replan_with(
         .map(|c| c.note.clone())
         .or_else(|| clean_note(&input.note));
     let txn = seams.db.begin().await?;
-    let current = locked_unchanged(&txn, &run).await?;
+    let current = lock_replan_run(seams, &txn, &run).await?;
     if let Some(correction) = correction {
         autoresolve_corrections::insert_with(&txn, correction).await?;
     }
-    relaunch_planning(seams, txn, &current, from, patch, note.as_deref()).await
+    relaunch_planning_with(
+        seams,
+        txn,
+        &current,
+        from,
+        Replan::Person {
+            patch: &mut patch,
+            note: note.as_deref(),
+            after_reopen,
+        },
+    )
+    .await
 }
 
-/// Moves the locked run back to investigating with `patch`, supersedes its proposed steps,
-/// commits, and starts the planning turn that reads `note`.
-pub(crate) async fn relaunch_planning(
+pub(super) async fn relaunch_planning(
     seams: &Seams<'_>,
     txn: DatabaseTransaction,
     run: &RunRow,
@@ -730,22 +934,35 @@ pub(crate) async fn relaunch_planning(
     mut patch: RunPatch,
     note: Option<&str>,
 ) -> Result<(), ApproveError> {
-    let (org, run_id, to) = (run.org.as_str(), run.id.as_str(), RunState::Investigating);
-    patch.plan_history = history_keeping_attempt(run);
-    if !transition_with(&txn, org, run_id, &[from], to, patch).await? {
-        return Err(ApproveError::NotWaiting);
-    }
-    move_steps(&txn, run, StepState::Proposed, StepState::Superseded).await?;
-    txn.commit().await?;
-    after_transition(org, run_id, to).await;
+    relaunch_planning_with(
+        seams,
+        txn,
+        run,
+        from,
+        Replan::Person {
+            patch: &mut patch,
+            note,
+            after_reopen: false,
+        },
+    )
+    .await
+}
 
-    let run = autoresolve_runs::get_with(seams.db, org, run_id)
-        .await?
-        .ok_or(ApproveError::NotWaiting)?;
-    if let Err(e) = seams.turns.planning(&run, note).await {
-        return Err(ApproveError::Turn(fail_launch(seams, &run, to, &e).await));
+pub(super) async fn lock_replan_run(
+    seams: &Seams<'_>,
+    txn: &DatabaseTransaction,
+    seen: &RunRow,
+) -> Result<RunRow, ApproveError> {
+    if seams.facts.incident_fence_enabled()
+        && let Some(id) = &seen.incident_id
+    {
+        autoresolve_runs::lock_incident_run_slot(txn, &seen.org, id).await?;
     }
-    Ok(())
+    let run = locked_unchanged(txn, seen).await?;
+    if run.incident_id != seen.incident_id {
+        return Err(ApproveError::IncidentMoved);
+    }
+    Ok(run)
 }
 
 /// The next plan needs its own approval, as after a hold; the agent's verdict goes with it.
@@ -810,6 +1027,50 @@ pub(crate) async fn locked_unchanged(
         .ok_or(ApproveError::NotWaiting)
 }
 
+pub(super) async fn current_attempt(
+    db: &impl ConnectionTrait,
+    row: &IncidentRow,
+) -> Result<Option<AttemptSummary>, sea_orm::DbErr> {
+    use config::meta::alerts::{incidents::IncidentEventType, recovery::transitions::CheckState};
+
+    let Some(id) = &row.fix_attempt_id else {
+        return Ok(None);
+    };
+    let events = incident_events::get_with(db, &row.org_id, &row.id).await?;
+    let applied = mitigations::applied(&events, id);
+    let (kind, summary) = match applied.map(|event| &event.event_type) {
+        Some(IncidentEventType::FixApplied { kind, summary, .. }) => {
+            (Some(kind.clone()), Some(summary.clone()))
+        }
+        _ => (None, None),
+    };
+    let check_state = incident_recovery_checks::list(db, &row.org_id, &row.id)
+        .await?
+        .into_iter()
+        .filter(|check| check.attempt_id == *id)
+        .map(|check| check.state)
+        .min_by_key(|state| match CheckState::parse(state) {
+            Some(CheckState::Checking) => 0,
+            Some(CheckState::Soaking) => 1,
+            Some(CheckState::Held) => 2,
+            _ => 3,
+        });
+    Ok(Some(AttemptSummary {
+        attempt_id: id.clone(),
+        kind,
+        summary,
+        recorded_by: row.fix_applied_by.clone(),
+        recorded_at_us: row
+            .fix_applied_at
+            .or_else(|| applied.map(|event| event.timestamp)),
+        check_state,
+    }))
+}
+
+pub(super) fn incident_moved(row: &IncidentRow) -> bool {
+    row.status == "resolved" || row.merged_into_id.is_some()
+}
+
 /// The person's verdict as the run stores it, next to the agent's own; a run that ended without
 /// a check (`outcome_unknown`) gives its end state as the agent's.
 pub(crate) fn person_verdict_json(
@@ -839,20 +1100,355 @@ pub(crate) fn waiting_in_time(run: &RunRow, now_us: i64) -> bool {
         && run.approval_deadline_us.is_none_or(|d| now_us <= d)
 }
 
-/// The run waits for a decision on exactly the plan the person saw.
-fn check_decidable(run: &RunRow, fingerprint: &str, now_us: i64) -> Result<(), ApproveError> {
-    if !waiting_in_time(run, now_us) {
-        return Err(ApproveError::NotWaiting);
-    }
-    same_plan(run, Some(fingerprint))
+/// The stored plan's title of the option with this id.
+pub(super) fn option_title(run: &RunRow, option_id: &str) -> Option<String> {
+    let plan: PlanInput = serde_json::from_str(run.plan.as_deref()?).ok()?;
+    let at = OPTION_IDS.iter().position(|id| *id == option_id)?;
+    plan.options.into_iter().nth(at).map(|o| o.title)
 }
 
-/// A decision that names a plan applies only while that plan is the one waiting.
-fn same_plan(run: &RunRow, fingerprint: Option<&str>) -> Result<(), ApproveError> {
-    match fingerprint {
-        Some(fp) if run.plan_fingerprint.as_deref() != Some(fp) => Err(ApproveError::PlanChanged),
-        _ => Ok(()),
+async fn relaunch_planning_with(
+    seams: &Seams<'_>,
+    txn: DatabaseTransaction,
+    run: &RunRow,
+    from: RunState,
+    replan: Replan<'_>,
+) -> Result<(), ApproveError> {
+    let (org, run_id, to) = (run.org.as_str(), run.id.as_str(), RunState::Investigating);
+    let (mut patch, note) = match replan {
+        Replan::Person {
+            patch,
+            note,
+            after_reopen,
+        } => {
+            if seams.facts.incident_fence_enabled() {
+                // Replanning invalidates the terminal run facts used by the held close.
+                let row = lock_approval_incident(&txn, run).await?;
+                if after_reopen {
+                    check_reopened_incident(&txn, run, row.as_ref()).await?;
+                }
+            }
+            patch.plan_history = history_keeping_attempt(run);
+            (std::mem::take(patch), note.map(str::to_owned))
+        }
+        Replan::Recovery(trigger) => {
+            let row = match lock_approval_incident(&txn, run).await {
+                Ok(Some(row)) => row,
+                Ok(None) | Err(ApproveError::SecurityCase | ApproveError::IncidentMoved) => {
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            };
+            let Some((patch, note)) =
+                recovery::claim_replan_in(&txn, run, from, &row, trigger).await?
+            else {
+                txn.commit().await?;
+                return Ok(());
+            };
+            (patch, Some(note))
+        }
+    };
+    let claimed_at = next_turn_started_at(run, patch.updated_at_us);
+    patch.turn_started_at_us = Some(Some(claimed_at));
+    if !transition_with(&txn, org, run_id, &[from], to, patch).await? {
+        return Err(ApproveError::NotWaiting);
     }
+    move_steps(&txn, run, StepState::Proposed, StepState::Superseded).await?;
+    txn.commit().await?;
+
+    let Some(run) = autoresolve_runs::get_with(seams.db, org, run_id)
+        .await?
+        .filter(|run| run.state == to.as_str() && run.turn_started_at_us == Some(claimed_at))
+    else {
+        return Ok(());
+    };
+    if let Err(e) = seams.turns.planning(&run, note.as_deref()).await {
+        return Err(ApproveError::Turn(fail_launch(seams, &run, to, &e).await));
+    }
+    after_transition(org, run_id, to).await;
+    Ok(())
+}
+
+async fn check_reopened_incident(
+    txn: &DatabaseTransaction,
+    run: &RunRow,
+    row: Option<&IncidentRow>,
+) -> Result<(), ApproveError> {
+    let row = row
+        .filter(|row| !incident_moved(row) && row.archived_at.is_none() && row.reopen_count > 0)
+        .ok_or(ApproveError::NotWaiting)?;
+    let started = run.turn_started_at_us.unwrap_or(run.created_at_us);
+    let events = incident_events::get_with(txn, &row.org_id, &row.id).await?;
+    if events.iter().any(|event| {
+        event.timestamp >= started && matches!(event.event_type, IncidentEventType::Reopened { .. })
+    }) {
+        return Ok(());
+    }
+    Err(ApproveError::NotWaiting)
+}
+
+async fn prepare_approval(
+    seams: &Seams<'_>,
+    run: &RunRow,
+    email: &str,
+    input: &ApproveInput<'_>,
+    now: i64,
+    incident: Option<&IncidentRow>,
+) -> Result<Option<PreparedApproval>, ApproveError> {
+    let fenced = incident.is_some();
+    if !fenced || !approval_recorded(run, input, email) {
+        check_waiting(run, now)?;
+    }
+    input.decision.check(run, fenced)?;
+    let option: Vec<_> = autoresolve_steps::list_for_run_with(seams.db, &run.org, &run.id)
+        .await?
+        .into_iter()
+        .filter(|step| {
+            step.revision == run.revision
+                && step.option_id.as_deref() == Some(input.option_id)
+                && (step.state == StepState::Proposed.as_str()
+                    || (fenced && step.state != StepState::Superseded.as_str()))
+        })
+        .collect();
+    if option.is_empty() {
+        return Ok(None);
+    }
+    let proposed: Vec<_> = option
+        .iter()
+        .filter(|step| step.state == StepState::Proposed.as_str())
+        .cloned()
+        .collect();
+    let pins = pin_connections(seams.connections, &run.org, &proposed).await?;
+    let ids = connection_ids(&option);
+    let caller = Caller::new(seams, &run.org, email).await;
+    for id in &ids {
+        if !caller.may_approve(id).await? {
+            let approvers = approvers_for_with(seams, &run.org, &ids).await?;
+            return Err(if fenced {
+                ApproveError::MissingRight {
+                    right: format!("connection:{id}"),
+                    approvers,
+                }
+            } else {
+                ApproveError::NoPermission { approvers }
+            });
+        }
+    }
+    if let Some(row) = incident {
+        prepare_incident_approval(seams, row, email, input, &ids, !proposed.is_empty()).await?;
+    }
+    Ok(Some(PreparedApproval {
+        step_count: proposed.len(),
+        pins,
+    }))
+}
+
+async fn prepare_incident_approval(
+    seams: &Seams<'_>,
+    row: &IncidentRow,
+    email: &str,
+    input: &ApproveInput<'_>,
+    ids: &[String],
+    new_approval: bool,
+) -> Result<(), ApproveError> {
+    if new_approval {
+        check_incident_state(row)?;
+    }
+    let missing = if !seams
+        .facts
+        .incident_write(&row.org_id, &row.id, email)
+        .await
+    {
+        Some("incident_write".to_owned())
+    } else {
+        seams
+            .facts
+            .unreadable_recovery_source(row, email)
+            .await
+            .map_err(|e| ApproveError::Db(e.into()))?
+            .map(|source| format!("source:{source}"))
+    };
+    if let Some(right) = missing {
+        let approvers = approvers_for_with(seams, &row.org_id, ids).await?;
+        return Err(ApproveError::MissingRight { right, approvers });
+    }
+    if !new_approval {
+        return Ok(());
+    }
+    check_supersede(seams.db, row, input).await?;
+    if row.assigned_to.is_none() {
+        if !input.take_ownership {
+            return Err(ApproveError::NeedsOwnership);
+        }
+        seams.facts.acknowledge(row, email).await?;
+    }
+    Ok(())
+}
+
+async fn lock_approval_incident(
+    txn: &DatabaseTransaction,
+    run: &RunRow,
+) -> Result<Option<IncidentRow>, ApproveError> {
+    let Some(id) = &run.incident_id else {
+        return Ok(None);
+    };
+    let row = alert_incidents::get_locked(txn, &run.org, id)
+        .await?
+        .ok_or(ApproveError::IncidentMoved)?;
+    if row.security_case {
+        return Err(ApproveError::SecurityCase);
+    }
+    Ok(Some(row))
+}
+
+fn approval_recorded(run: &RunRow, input: &ApproveInput<'_>, email: &str) -> bool {
+    run.state != RunState::WaitingApproval.as_str()
+        && run.chosen_option_id.as_deref() == Some(input.option_id)
+        && run
+            .approved_by
+            .as_deref()
+            .is_some_and(|by| same_email(by, email))
+        && history_attempt(run).is_some_and(|attempt| {
+            attempt.option_id.as_deref() == Some(input.option_id)
+                && attempt.approved_via == input.decision.via()
+                && attempt.incident_binding.is_some_and(|binding| {
+                    binding.seen_attempt_id.as_deref() == input.confirm_supersede_attempt_id
+                        && binding.confirm_supersede_attempt_id.as_deref()
+                            == input.confirm_supersede_attempt_id
+                })
+        })
+}
+
+async fn bind_approval(
+    txn: &DatabaseTransaction,
+    row: &IncidentRow,
+    prior_epoch: i64,
+    email: &str,
+    input: &ApproveInput<'_>,
+) -> Result<IncidentBinding, ApproveError> {
+    check_incident_state(row)?;
+    if prior_epoch != row.lifecycle_epoch {
+        return Err(ApproveError::IncidentMoved);
+    }
+    check_supersede(txn, row, input).await?;
+    if row.assigned_to.is_none() {
+        return Err(ApproveError::NeedsOwnership);
+    }
+    Ok(IncidentBinding {
+        lifecycle_epoch: row.lifecycle_epoch,
+        seen_attempt_id: row.fix_attempt_id.clone(),
+        confirm_supersede_attempt_id: input.confirm_supersede_attempt_id.map(str::to_owned),
+        approved_by: email.trim().to_owned(),
+    })
+}
+
+fn check_incident_state(row: &IncidentRow) -> Result<(), ApproveError> {
+    if row.security_case {
+        return Err(ApproveError::SecurityCase);
+    }
+    if incident_moved(row) {
+        return Err(ApproveError::IncidentMoved);
+    }
+    Ok(())
+}
+
+async fn check_supersede(
+    db: &impl ConnectionTrait,
+    row: &IncidentRow,
+    input: &ApproveInput<'_>,
+) -> Result<(), ApproveError> {
+    if row.fix_attempt_id.as_deref() != input.confirm_supersede_attempt_id {
+        return Err(ApproveError::Supersede {
+            current_attempt: current_attempt(db, row).await?,
+        });
+    }
+    Ok(())
+}
+
+async fn acknowledge_incident(row: &IncidentRow, email: &str) -> Result<(), ApproveError> {
+    use config::meta::alerts::ack::AckSource;
+    use infra::table::alert_incidents::{CaseFence, OwnershipRequest, OwnershipResult};
+
+    use crate::alerts::ack::{self, AckError, Caller, Problem};
+
+    let problem = Problem::Incident {
+        org_id: row.org_id.clone(),
+        incident_id: row.id.clone(),
+    };
+    let caller = Caller::person(email.trim());
+    let fence = CaseFence {
+        checked_case: false,
+    };
+    match fence
+        .run(ack::acknowledge_as(&problem, &caller, AckSource::Api))
+        .await
+    {
+        Ok(_) | Err(AckError::Conflict(_)) => {}
+        Err(AckError::CaseChanged(_)) => return Err(ApproveError::SecurityCase),
+        Err(AckError::NotFound) => return Err(ApproveError::IncidentMoved),
+        Err(error) => return Err(ApproveError::Db(anyhow::anyhow!("{error:?}"))),
+    }
+    let current = alert_incidents::get_rw(&row.org_id, &row.id)
+        .await?
+        .ok_or(ApproveError::IncidentMoved)?;
+    check_incident_state(&current)?;
+    if current.assigned_to.is_some()
+        || current.acknowledged_by.as_deref() != Some(caller.email.as_str())
+    {
+        return Ok(());
+    }
+    let request = OwnershipRequest {
+        caller: &caller.email,
+        take_over_of: None,
+        assign_self: true,
+        ops_only: true,
+        expected_holder: current.acknowledged_by.as_deref(),
+        expected_lead: None,
+    };
+    if let OwnershipResult::Committed(_, Some(event)) =
+        alert_incidents::take_ownership(&row.org_id, &row.id, &request).await?
+        && let Err(e) =
+            crate::incidents::send_incident_event_trigger(&row.org_id, &row.id, *event).await
+    {
+        log::error!(
+            "[autoresolve] could not dispatch ownership change of {}: {e}",
+            row.id
+        );
+    }
+    Ok(())
+}
+
+async fn launch_approved(
+    seams: &Seams<'_>,
+    approved: &RunRow,
+    option_id: &str,
+) -> Result<(), ApproveError> {
+    let org = &approved.org;
+    let run_id = &approved.id;
+    let to = RunState::Proceeding;
+    let run = autoresolve_runs::get_with(seams.db, org, run_id)
+        .await?
+        .filter(|run| run.revision == approved.revision && run.state == to.as_str())
+        .ok_or(ApproveError::NotWaiting)?;
+    let steps: Vec<StepRow> = autoresolve_steps::list_for_run_with(seams.db, org, run_id)
+        .await?
+        .into_iter()
+        .filter(|s| {
+            s.revision == run.revision
+                && s.option_id.as_deref() == Some(option_id)
+                && s.state == StepState::Approved.as_str()
+        })
+        .collect();
+    if let Err(e) = seams.turns.execute(&run, &steps).await {
+        return Err(ApproveError::Turn(fail_launch(seams, &run, to, &e).await));
+    }
+    Ok(())
+}
+
+fn check_waiting(run: &RunRow, now_us: i64) -> Result<(), ApproveError> {
+    waiting_in_time(run, now_us)
+        .then_some(())
+        .ok_or(ApproveError::NotWaiting)
 }
 
 /// Each connection's fingerprint as it is now, refusing one that is gone or renamed, because
@@ -987,13 +1583,6 @@ fn not_fixed_verdict(run: &RunRow, note: &str, email: &str, now: i64) -> String 
     person_verdict_json(run, PersonVerdict::NotFixed, Some(note), email, now)
 }
 
-/// The stored plan's title of the option with this id.
-fn option_title(run: &RunRow, option_id: &str) -> Option<String> {
-    let plan: PlanInput = serde_json::from_str(run.plan.as_deref()?).ok()?;
-    let at = OPTION_IDS.iter().position(|id| *id == option_id)?;
-    plan.options.into_iter().nth(at).map(|o| o.title)
-}
-
 fn clean_correction(note: &str) -> Option<String> {
     let note = note.trim();
     (!note.is_empty()).then(|| note.chars().take(MAX_CORRECTION_CHARS).collect())
@@ -1050,6 +1639,15 @@ mod tests {
     ];
 
     type Check = fn(&Result<(), ApproveError>) -> bool;
+
+    fn approval<'a>(option_id: &'a str, fingerprint: &'a str) -> ApproveInput<'a> {
+        ApproveInput {
+            option_id,
+            decision: DecisionSource::Web(Some(fingerprint)),
+            confirm_supersede_attempt_id: None,
+            take_ownership: false,
+        }
+    }
 
     /// Registered connections as `(id, key)`.
     struct Connections(&'static [(&'static str, &'static str)]);
@@ -1216,8 +1814,8 @@ mod tests {
             facts: &FACTS,
         };
         let (first, second) = tokio::join!(
-            approve_with(&seams, ORG, RUN, BOB, "A", PLAN_FP),
-            approve_with(&seams, ORG, RUN, ADA, "B", PLAN_FP),
+            approve_with(&seams, ORG, RUN, BOB, approval("A", PLAN_FP)),
+            approve_with(&seams, ORG, RUN, ADA, approval("B", PLAN_FP)),
         );
         let results = [first, second];
         assert_eq!(
@@ -1285,7 +1883,7 @@ mod tests {
                 connections: &BOTH,
                 facts: &facts,
             };
-            let res = approve_with(&seams, ORG, RUN, email, option, PLAN_FP).await;
+            let res = approve_with(&seams, ORG, RUN, email, approval(option, PLAN_FP)).await;
             let executed = turns.executed.lock().unwrap().len();
             if allowed {
                 assert!(res.is_ok(), "{email} {option}: {res:?}");
@@ -1347,14 +1945,28 @@ mod tests {
                 connections,
                 facts: &FACTS,
             };
-            let res = approve_with(&seams, ORG, RUN, ADA, "B", fingerprint).await;
+            let res = approve_with(&seams, ORG, RUN, ADA, approval("B", fingerprint)).await;
             assert!(check(&res), "{case}: {res:?}");
             if fingerprint != PLAN_FP {
-                let declined = decline_with(&seams, ORG, RUN, ADA, Some(fingerprint)).await;
+                let declined = decline_with(
+                    &seams,
+                    ORG,
+                    RUN,
+                    ADA,
+                    DecisionSource::Web(Some(fingerprint)),
+                )
+                .await;
                 assert!(check(&declined), "{case} decline: {declined:?}");
             }
             if deadline < now_micros() {
-                let declined = decline_with(&seams, ORG, RUN, ADA, Some(fingerprint)).await;
+                let declined = decline_with(
+                    &seams,
+                    ORG,
+                    RUN,
+                    ADA,
+                    DecisionSource::Web(Some(fingerprint)),
+                )
+                .await;
                 let replanned = replan_with(&seams, ORG, RUN, ADA, ReplanInput::default()).await;
                 for other in [declined, replanned] {
                     assert!(matches!(other, Err(ApproveError::NotWaiting)), "{case}");

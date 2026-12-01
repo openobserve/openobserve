@@ -20,6 +20,8 @@ pub mod list;
 
 #[cfg(any(feature = "enterprise", test))]
 use std::collections::{HashMap, HashSet};
+#[cfg(feature = "enterprise")]
+use std::ops::ControlFlow;
 #[cfg(any(feature = "enterprise", test))]
 use std::sync::Arc;
 #[cfg(feature = "enterprise")]
@@ -31,11 +33,10 @@ use std::sync::RwLock;
 use axum::response::Response;
 #[cfg(feature = "enterprise")]
 use common::meta::http::HttpResponse as MetaHttpResponse;
-use config::meta::user::UserRole;
 #[cfg(any(feature = "enterprise", test))]
+use config::meta::service_streams::{RelatedStreams, ServiceStreams, StreamInfo};
 use config::meta::{
-    service_streams::{RelatedStreams, StreamInfo},
-    stream::StreamType,
+    self_reporting::protected_streams::is_admin_read_stream, stream::StreamType, user::UserRole,
 };
 use datafusion::common::TableReference;
 #[cfg(feature = "enterprise")]
@@ -44,6 +45,12 @@ use db::user::is_root_user;
 use infra::table::service_streams::ServiceRecord;
 #[cfg(feature = "enterprise")]
 use o2_openfga::authorizer::decision::{CheckArgs, check_decision, offline_check_allows};
+#[cfg(feature = "enterprise")]
+use sqlparser::{
+    ast::{Expr, Statement, TableFactor, Visit, Visitor},
+    dialect::PostgreSqlDialect,
+    parser::Parser,
+};
 
 #[cfg(any(test, all(feature = "enterprise", feature = "test-utils")))]
 use self::list::ListPolicy;
@@ -70,7 +77,7 @@ pub const STREAM_ACCESS_HINT: &str = "Ask an org admin for read access to the li
 static PRODUCTION_CHECKER: LazyLock<Arc<dyn StreamAccessChecker>> =
     LazyLock::new(|| Arc::new(OpenFgaStreamChecker));
 
-#[cfg(all(feature = "enterprise", feature = "test-utils"))]
+#[cfg(all(feature = "enterprise", any(test, feature = "test-utils")))]
 static TEST_CHECKER: RwLock<Option<Arc<dyn StreamAccessChecker>>> = RwLock::new(None);
 
 #[cfg(feature = "enterprise")]
@@ -81,9 +88,57 @@ pub enum StreamPermissionResourceType {
     Insights,
 }
 
+#[cfg(feature = "enterprise")]
+struct SqlSourceProof<'a> {
+    org_id: &'a str,
+}
+
+#[cfg(feature = "enterprise")]
+impl Visitor for SqlSourceProof<'_> {
+    type Break = ();
+
+    fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<()> {
+        let Expr::Function(function) = expr else {
+            return ControlFlow::Continue(());
+        };
+        let [name] = function.name.0.as_slice() else {
+            return ControlFlow::Break(());
+        };
+        let Some(name) = name.as_ident() else {
+            return ControlFlow::Break(());
+        };
+        let name = if name.quote_style.is_some() {
+            name.value.clone()
+        } else {
+            name.value.to_ascii_lowercase()
+        };
+        // Org transforms can shadow built-ins and read additional sources.
+        if search::datafusion::exec::registered_function_names()
+            .binary_search(&name)
+            .is_ok()
+            && !transform::QUERY_FUNCTIONS.contains_key(&format!("{}/{name}", self.org_id))
+        {
+            ControlFlow::Continue(())
+        } else {
+            ControlFlow::Break(())
+        }
+    }
+
+    fn pre_visit_table_factor(&mut self, table: &TableFactor) -> ControlFlow<()> {
+        if matches!(
+            table,
+            TableFactor::Table { args: None, .. }
+                | TableFactor::Derived { .. }
+                | TableFactor::NestedJoin { .. }
+        ) {
+            return ControlFlow::Continue(());
+        }
+        ControlFlow::Break(())
+    }
+}
+
 /// Every variant carries the org it reads in, which may differ from the request org.
-#[cfg(any(feature = "enterprise", test))]
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum QuerySource {
     Sql {
         org_id: String,
@@ -115,7 +170,6 @@ pub enum QuerySource {
     },
 }
 
-#[cfg(any(feature = "enterprise", test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypedStream {
     pub org_id: String,
@@ -135,7 +189,6 @@ impl TypedStream {
     }
 }
 
-#[cfg(any(feature = "enterprise", test))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Denial {
     Stream(TypedStream),
@@ -153,13 +206,11 @@ pub enum Denial {
     },
 }
 
-#[cfg(any(feature = "enterprise", test))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct StreamAccessDenied {
     pub denials: Vec<Denial>,
 }
 
-#[cfg(any(feature = "enterprise", test))]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ResolvedSources {
     pub streams: Vec<TypedStream>,
@@ -171,7 +222,6 @@ pub struct ResolvedSources {
     pub resource_texts: Vec<String>,
 }
 
-#[cfg(any(feature = "enterprise", test))]
 impl ResolvedSources {
     fn push_stream(&mut self, stream: TypedStream) {
         if !self.streams.contains(&stream) {
@@ -319,6 +369,11 @@ impl FakeStreamChecker {
     pub fn grant_read(&self, user_id: &str, stream: &TypedStream) {
         let key = format!("{}/{}/{}", stream.org_id, stream.stream_type, stream.name);
         write_set(&self.grants).insert((user_id.to_string(), key));
+    }
+
+    pub fn revoke_read(&self, user_id: &str, stream: &TypedStream) {
+        let key = format!("{}/{}/{}", stream.org_id, stream.stream_type, stream.name);
+        write_set(&self.grants).remove(&(user_id.to_string(), key));
     }
 
     pub fn grant_cipher_key(&self, org_id: &str, user_id: &str, key: &str) {
@@ -606,6 +661,9 @@ impl StreamAccessChecker for FakeStreamChecker {
     }
 
     async fn can_read_stream(&self, user_id: &str, stream: &TypedStream) -> bool {
+        if is_admin_read_stream(stream.stream_type, &stream.name) {
+            return false;
+        }
         self.count(user_id, |calls| calls.streams += 1);
         tokio::task::yield_now().await;
         let failed_once = self.user(user_id, |user| {
@@ -923,6 +981,9 @@ impl StreamAccessChecker for OpenFgaStreamChecker {
     async fn can_read_stream(&self, user_id: &str, stream: &TypedStream) -> bool {
         use o2_openfga::meta::mapping::OFGA_MODELS;
 
+        if is_admin_read_stream(stream.stream_type, &stream.name) {
+            return false;
+        }
         // a non-member of the stream's org is denied there, as the search path does
         let Some(user) = crate::users::get_user(Some(&stream.org_id), user_id).await else {
             return false;
@@ -1217,6 +1278,18 @@ impl StreamReadMemo {
         stream_type: StreamType,
         name: &str,
     ) -> StreamReadAnswer {
+        if is_admin_read_stream(stream_type, name) {
+            let cell = shared_cell(&self.streams, (stream_type, name.to_string()));
+            return *cell
+                .get_or_init(|| async {
+                    StreamReadAnswer {
+                        allowed: checker.is_root(user_id).await
+                            || checker.is_root_or_admin(org_id, user_id).await,
+                        ..Default::default()
+                    }
+                })
+                .await;
+        }
         let unrestricted = *self
             .unrestricted
             .get_or_init(|| async {
@@ -1280,6 +1353,9 @@ impl StreamReadMemo {
 
     /// The answer [`Self::read`] already holds for the stream, without sending a call.
     pub(crate) fn held(&self, stream_type: StreamType, name: &str) -> Option<StreamReadAnswer> {
+        if is_admin_read_stream(stream_type, name) {
+            return held_cell(&self.streams, &(stream_type, name.to_string()));
+        }
         if *self.unrestricted.get()? {
             return Some(StreamReadAnswer {
                 allowed: true,
@@ -1343,6 +1419,15 @@ impl StreamReadAnswer {
 #[cfg(any(feature = "enterprise", test))]
 type SharedAnswers<K, V> = std::sync::Mutex<HashMap<K, Arc<tokio::sync::OnceCell<V>>>>;
 
+pub async fn admin_read_refused(
+    org_id: &str,
+    user_id: &str,
+    stream_type: StreamType,
+    name: &str,
+) -> bool {
+    is_admin_read_stream(stream_type, name) && !crate::users::is_org_admin(org_id, user_id).await
+}
+
 /// Checks stream permissions, returning `Some(forbidden response)` when the
 /// user is not permitted and `None` when access is allowed.
 #[cfg(feature = "enterprise")]
@@ -1355,6 +1440,9 @@ pub async fn check_stream_permissions(
 ) -> Option<Response> {
     if is_root_user(user_id) {
         return None;
+    }
+    if admin_read_refused(org_id, user_id, *stream_type, stream_name).await {
+        return Some(MetaHttpResponse::forbidden("Unauthorized Access"));
     }
 
     use o2_openfga::{config::get_config, meta::mapping::OFGA_MODELS};
@@ -1546,7 +1634,6 @@ pub async fn rbac_enforced() -> bool {
     o2_openfga::config::get_config().enabled
 }
 
-#[cfg(any(feature = "enterprise", test))]
 pub fn resolve_query_sources(sources: &[QuerySource]) -> ResolvedSources {
     let mut resolved = ResolvedSources::default();
     for source in sources {
@@ -1594,6 +1681,25 @@ pub fn resolve_sql_tables(sql: &str) -> Result<Vec<TableReference>, anyhow::Erro
     config::meta::sql::resolve_stream_names_with_type(&search_rewritten_sql(sql))
 }
 
+#[cfg(feature = "enterprise")]
+pub(crate) fn recorded_sql_sources_are_complete(org_id: &str, sql: &str) -> bool {
+    let rewritten = config::utils::query_select_utils::replace_o2_custom_patterns(sql);
+    let sql = rewritten.as_deref().unwrap_or(sql);
+    let Ok(statements) = Parser::parse_sql(&PostgreSqlDialect {}, sql) else {
+        return false;
+    };
+    matches!(statements.as_slice(), [Statement::Query(_)])
+        && statements
+            .visit(&mut SqlSourceProof { org_id })
+            .is_continue()
+}
+
+#[cfg(feature = "enterprise")]
+pub(crate) fn trace_filter_replay_sql(stream: &str, filter: &str) -> String {
+    let stream = config::utils::sql::quote_identifier(stream);
+    format!("SELECT * FROM {stream} WHERE {filter}")
+}
+
 #[cfg(any(feature = "enterprise", test))]
 pub fn source_orgs(resolved: &ResolvedSources) -> Vec<String> {
     let mut orgs: Vec<String> = Vec::new();
@@ -1627,102 +1733,22 @@ pub async fn authorize_with(
     user_id: &str,
     sources: &[QuerySource],
 ) -> Result<(), StreamAccessDenied> {
-    use futures::{StreamExt, stream};
-
-    if !checker.enforces_rbac().await || checker.is_root(user_id).await {
+    if checker.is_root(user_id).await {
         return Ok(());
     }
-    let resolved = resolve_query_sources(sources);
-    let orgs = source_orgs(&resolved);
-    // Futures are collected first: a lazy closure stream breaks the callers' Send proof
-    // (rust#100013).
-    let admin_flags = stream::iter(
-        orgs.iter()
-            .map(|org| checker.is_root_or_admin(org, user_id))
-            .collect::<Vec<_>>(),
-    )
-    .buffered(MAX_CONCURRENT_CHECKS)
-    .collect::<Vec<_>>()
-    .await;
-    let admin_orgs: HashSet<&str> = orgs
-        .iter()
-        .zip(admin_flags)
-        .filter_map(|(org, admin)| admin.then_some(org.as_str()))
-        .collect();
+    authorize_resolved_for_non_root(checker, user_id, &resolve_query_sources(sources)).await
+}
 
-    let streams: Vec<&TypedStream> = resolved
-        .streams
-        .iter()
-        .filter(|s| !admin_orgs.contains(s.org_id.as_str()))
-        .collect();
-    let keys: Vec<&(String, String)> = resolved
-        .cipher_keys
-        .iter()
-        .filter(|(org, _)| !admin_orgs.contains(org.as_str()))
-        .collect();
-    let dashboards: Vec<&(String, String, String)> = resolved
-        .dashboards
-        .iter()
-        .filter(|(org, ..)| !admin_orgs.contains(org.as_str()))
-        .collect();
-    let checks = streams
-        .iter()
-        .map(|s| checker.can_read_stream(user_id, s))
-        .chain(
-            keys.iter()
-                .map(|(org, key)| checker.can_use_cipher_key(org, user_id, key)),
-        )
-        .chain(
-            dashboards
-                .iter()
-                .map(|(org, folder, id)| checker.can_read_dashboard(org, user_id, folder, id)),
-        )
-        .collect::<Vec<_>>();
-    let mut stream_ok = stream::iter(checks)
-        .buffered(MAX_CONCURRENT_CHECKS)
-        .collect::<Vec<bool>>()
-        .await;
-    let dashboard_ok = stream_ok.split_off(streams.len() + keys.len());
-    let key_ok = stream_ok.split_off(streams.len());
-
-    let mut denials: Vec<Denial> = streams
-        .into_iter()
-        .zip(stream_ok)
-        .filter(|(_, ok)| !ok)
-        .map(|(s, _)| Denial::Stream(s.clone()))
-        .collect();
-    denials.extend(
-        keys.into_iter()
-            .zip(key_ok)
-            .filter(|(_, ok)| !ok)
-            .map(|((_, key), _)| Denial::CipherKey(key.clone())),
-    );
-    denials.extend(
-        dashboards
-            .into_iter()
-            .zip(dashboard_ok)
-            .filter(|(_, ok)| !ok)
-            .map(|((_, folder, id), _)| Denial::Dashboard {
-                folder: folder.clone(),
-                id: id.clone(),
-            }),
-    );
-    denials.extend(
-        resolved
-            .unparseable
-            .into_iter()
-            .filter(|denial| match denial {
-                Denial::Unparseable {
-                    org_id, from_vrl, ..
-                } => *from_vrl || !admin_orgs.contains(org_id.as_str()),
-                _ => true,
-            }),
-    );
-    if denials.is_empty() {
-        Ok(())
-    } else {
-        Err(StreamAccessDenied { denials })
+#[cfg(feature = "enterprise")]
+pub async fn authorize_resolved(
+    checker: &dyn StreamAccessChecker,
+    user_id: &str,
+    resolved: &ResolvedSources,
+) -> Result<(), StreamAccessDenied> {
+    if checker.is_root(user_id).await {
+        return Ok(());
     }
+    authorize_resolved_for_non_root(checker, user_id, resolved).await
 }
 
 /// Keeps, in order, the streams of `org_id` the user can read.
@@ -1795,6 +1821,94 @@ pub async fn legacy_readable_service_records(
     keep_service_records(records, readable)
 }
 
+/// The ids of the Correlate `rows` (id, lists, stored cut) that count for the caller; `None` when
+/// RBAC limits no stream of theirs, so every row counts as Live. [no-fail]
+#[cfg(any(feature = "enterprise", test))]
+pub async fn admitted_rows(
+    checker: &dyn StreamAccessChecker,
+    user_id: &str,
+    org_id: &str,
+    rows: &[(&str, &ServiceStreams, i16)],
+) -> Result<Option<HashSet<String>>, AuthzUnavailable> {
+    use config::meta::service_streams::{
+        CorrelateAccess, STREAMS_CUT_OUTSIDE_FORM, STREAMS_CUT_TYPES, row_counts,
+    };
+
+    let mut wanted = HashSet::new();
+    for (_, lists, _) in rows {
+        for (stream_type, names) in [
+            (StreamType::Logs, &lists.logs),
+            (StreamType::Traces, &lists.traces),
+            (StreamType::Metrics, &lists.metrics),
+            (StreamType::Profiles, &lists.profiles),
+        ] {
+            wanted.extend(names.iter().map(|name| (stream_type, name.clone())));
+        }
+    }
+    let Some(readable) = readable_streams(
+        checker,
+        list::SITE_SERVICE_STREAMS_CORRELATE,
+        user_id,
+        org_id,
+        wanted,
+        &list::Scope::every(),
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    let mut cut_types: Vec<StreamType> = Vec::new();
+    for (_, _, cut) in rows.iter().filter(|r| r.2 & STREAMS_CUT_OUTSIDE_FORM == 0) {
+        for (stream_type, bit) in STREAMS_CUT_TYPES {
+            if cut & bit != 0 && !cut_types.contains(&stream_type) {
+                cut_types.push(stream_type);
+            }
+        }
+    }
+    let org_wide_types = if cut_types.is_empty() {
+        HashSet::new()
+    } else {
+        checker.org_wide_readable(user_id, org_id, &cut_types).await
+    };
+    let access = CorrelateAccess::Restricted {
+        readable,
+        org_wide_types,
+    };
+    Ok(Some(
+        rows.iter()
+            .filter(|(_, lists, cut)| row_counts(lists, *cut, &access))
+            .map(|(id, ..)| (*id).to_string())
+            .collect(),
+    ))
+}
+
+/// Whether the caller may correlate from the source it names. Correlate never reads that stream,
+/// and UI callers send placeholders, so only a real stream of the org is checked. [no-fail]
+#[cfg(any(feature = "enterprise", test))]
+pub async fn may_correlate_from<F>(
+    checker: &dyn StreamAccessChecker,
+    user_id: &str,
+    org_id: &str,
+    source_stream: &str,
+    source_type: &str,
+    exists: impl FnOnce(TypedStream) -> F,
+) -> bool
+where
+    F: std::future::Future<Output = bool>,
+{
+    let Some(source) = correlate_source(org_id, source_stream, source_type) else {
+        return true;
+    };
+    if !checker.enforces_rbac().await
+        || checker.is_root(user_id).await
+        || checker.is_root_or_admin(org_id, user_id).await
+        || !exists(source.clone()).await
+    {
+        return true;
+    }
+    checker.can_read_stream(user_id, &source).await
+}
+
 #[cfg(feature = "enterprise")]
 pub async fn authorize_query_sources(
     user_id: &str,
@@ -1806,7 +1920,7 @@ pub async fn authorize_query_sources(
 
 #[cfg(feature = "enterprise")]
 pub fn active_checker() -> Arc<dyn StreamAccessChecker> {
-    #[cfg(feature = "test-utils")]
+    #[cfg(any(test, feature = "test-utils"))]
     if let Some(checker) = TEST_CHECKER
         .read()
         .unwrap_or_else(|e| e.into_inner())
@@ -1817,13 +1931,13 @@ pub fn active_checker() -> Arc<dyn StreamAccessChecker> {
     PRODUCTION_CHECKER.clone()
 }
 
-#[cfg(all(feature = "enterprise", feature = "test-utils"))]
+#[cfg(all(feature = "enterprise", any(test, feature = "test-utils")))]
 pub fn install_test_checker(checker: Arc<dyn StreamAccessChecker>) {
     *TEST_CHECKER.write().unwrap_or_else(|e| e.into_inner()) = Some(checker);
 }
 
 /// One process-wide checker, so tests isolate by granting to unique users.
-#[cfg(all(feature = "enterprise", feature = "test-utils"))]
+#[cfg(all(feature = "enterprise", any(test, feature = "test-utils")))]
 pub fn fake_checker() -> Arc<FakeStreamChecker> {
     static FAKE: std::sync::OnceLock<Arc<FakeStreamChecker>> = std::sync::OnceLock::new();
     FAKE.get_or_init(|| {
@@ -2116,6 +2230,23 @@ fn keep_service_records(
         .collect()
 }
 
+/// `None` for an empty name or a type no service row lists, such as the drawer's `incident`.
+#[cfg(any(feature = "enterprise", test))]
+fn correlate_source(org_id: &str, name: &str, source_type: &str) -> Option<TypedStream> {
+    let stream_type = match source_type.to_lowercase().as_str() {
+        "logs" => StreamType::Logs,
+        "traces" => StreamType::Traces,
+        "metrics" => StreamType::Metrics,
+        "profiles" => StreamType::Profiles,
+        _ => return None,
+    };
+    (!name.trim().is_empty()).then(|| TypedStream {
+        org_id: org_id.to_string(),
+        stream_type,
+        name: name.to_string(),
+    })
+}
+
 /// True when an org-wide grant decides the stream; `stream:_all_` never reaches enrichment tables.
 #[cfg(any(feature = "enterprise", test))]
 fn org_wide_shortcut_covers(stream_type: StreamType, name: &str) -> bool {
@@ -2127,7 +2258,7 @@ fn org_wide_shortcut_covers(stream_type: StreamType, name: &str) -> bool {
             | StreamType::Profiles
             | StreamType::Index
             | StreamType::Metadata
-    ) && list::org_wide_grant_covers(name)
+    ) && list::org_wide_grant_covers(stream_type, name)
 }
 
 #[cfg(any(feature = "enterprise", test))]
@@ -2141,6 +2272,122 @@ fn service_record_streams(record: &mut ServiceRecord) -> [(StreamType, &mut serd
 }
 
 #[cfg(any(feature = "enterprise", test))]
+async fn authorize_resolved_for_non_root(
+    checker: &dyn StreamAccessChecker,
+    user_id: &str,
+    resolved: &ResolvedSources,
+) -> Result<(), StreamAccessDenied> {
+    use futures::{StreamExt, stream};
+
+    if !checker.enforces_rbac().await {
+        let mut denials = Vec::new();
+        for stream in &resolved.streams {
+            if is_admin_read_stream(stream.stream_type, &stream.name)
+                && !checker.is_root_or_admin(&stream.org_id, user_id).await
+            {
+                denials.push(Denial::Stream(stream.clone()));
+            }
+        }
+        return if denials.is_empty() {
+            Ok(())
+        } else {
+            Err(StreamAccessDenied { denials })
+        };
+    }
+
+    let orgs = source_orgs(resolved);
+    // Futures are collected first: a lazy closure stream breaks the callers' Send proof
+    // (rust#100013).
+    let admin_flags = stream::iter(
+        orgs.iter()
+            .map(|org| checker.is_root_or_admin(org, user_id))
+            .collect::<Vec<_>>(),
+    )
+    .buffered(MAX_CONCURRENT_CHECKS)
+    .collect::<Vec<_>>()
+    .await;
+    let admin_orgs: HashSet<&str> = orgs
+        .iter()
+        .zip(admin_flags)
+        .filter_map(|(org, admin)| admin.then_some(org.as_str()))
+        .collect();
+
+    let streams: Vec<&TypedStream> = resolved
+        .streams
+        .iter()
+        .filter(|s| !admin_orgs.contains(s.org_id.as_str()))
+        .collect();
+    let keys: Vec<&(String, String)> = resolved
+        .cipher_keys
+        .iter()
+        .filter(|(org, _)| !admin_orgs.contains(org.as_str()))
+        .collect();
+    let dashboards: Vec<&(String, String, String)> = resolved
+        .dashboards
+        .iter()
+        .filter(|(org, ..)| !admin_orgs.contains(org.as_str()))
+        .collect();
+    let checks = streams
+        .iter()
+        .map(|s| checker.can_read_stream(user_id, s))
+        .chain(
+            keys.iter()
+                .map(|(org, key)| checker.can_use_cipher_key(org, user_id, key)),
+        )
+        .chain(
+            dashboards
+                .iter()
+                .map(|(org, folder, id)| checker.can_read_dashboard(org, user_id, folder, id)),
+        )
+        .collect::<Vec<_>>();
+    let mut stream_ok = stream::iter(checks)
+        .buffered(MAX_CONCURRENT_CHECKS)
+        .collect::<Vec<bool>>()
+        .await;
+    let dashboard_ok = stream_ok.split_off(streams.len() + keys.len());
+    let key_ok = stream_ok.split_off(streams.len());
+
+    let mut denials: Vec<Denial> = streams
+        .into_iter()
+        .zip(stream_ok)
+        .filter(|(_, ok)| !ok)
+        .map(|(s, _)| Denial::Stream(s.clone()))
+        .collect();
+    denials.extend(
+        keys.into_iter()
+            .zip(key_ok)
+            .filter(|(_, ok)| !ok)
+            .map(|((_, key), _)| Denial::CipherKey(key.clone())),
+    );
+    denials.extend(
+        dashboards
+            .into_iter()
+            .zip(dashboard_ok)
+            .filter(|(_, ok)| !ok)
+            .map(|((_, folder, id), _)| Denial::Dashboard {
+                folder: folder.clone(),
+                id: id.clone(),
+            }),
+    );
+    denials.extend(
+        resolved
+            .unparseable
+            .iter()
+            .filter(|denial| match denial {
+                Denial::Unparseable {
+                    org_id, from_vrl, ..
+                } => *from_vrl || !admin_orgs.contains(org_id.as_str()),
+                _ => true,
+            })
+            .cloned(),
+    );
+    if denials.is_empty() {
+        Ok(())
+    } else {
+        Err(StreamAccessDenied { denials })
+    }
+}
+
 fn resolve_sql(resolved: &mut ResolvedSources, org_id: &str, sql: &str, default_type: StreamType) {
     use config::meta::sql::TableReferenceExt;
 
@@ -2174,7 +2421,6 @@ fn resolve_sql(resolved: &mut ResolvedSources, org_id: &str, sql: &str, default_
     }
 }
 
-#[cfg(any(feature = "enterprise", test))]
 fn resolve_promql(resolved: &mut ResolvedSources, org_id: &str, query: &str) {
     use promql::ast::{name_visitor::MetricNameVisitor, visitor::walk_expr};
 
@@ -2204,7 +2450,6 @@ fn resolve_promql(resolved: &mut ResolvedSources, org_id: &str, query: &str) {
     }
 }
 
-#[cfg(any(feature = "enterprise", test))]
 fn resolve_vrl(resolved: &mut ResolvedSources, org_id: &str, source: &str) {
     match transform::enrichment_tables_read(source, org_id) {
         Ok(tables) => {
@@ -2249,7 +2494,6 @@ fn fake_record(failed: bool) {
 }
 
 /// A denial names the query without echoing a whole program into the response.
-#[cfg(any(feature = "enterprise", test))]
 fn source_label(source: &str) -> String {
     const MAX_CHARS: usize = 120;
     let line = source.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -2266,6 +2510,8 @@ mod tests {
         collections::HashSet,
         sync::atomic::{AtomicUsize, Ordering},
     };
+
+    use config::meta::alerts::incidents::INCIDENT_EVENTS_STREAM;
 
     use super::{list::MAX_COVERED_ID_LEN, *};
 
@@ -2680,6 +2926,128 @@ mod tests {
                 .await
                 .is_ok()
         );
+    }
+
+    #[tokio::test]
+    async fn admin_read_refusal_requires_root_or_membership_as_admin() {
+        use common::infra::config::{ORG_USERS, USERS};
+        use config::{DEFAULT_ORG, meta::user::DBUser};
+        use infra::table::{org_users::OrgUserRecord, users::UserRecord};
+
+        let org = "incident-events-admin-read";
+        for (email, member_org, role, refused) in [
+            ("events-admin@example.com", org, UserRole::Admin, false),
+            (
+                "events-root@example.com",
+                DEFAULT_ORG,
+                UserRole::Root,
+                false,
+            ),
+            ("events-viewer@example.com", org, UserRole::Viewer, true),
+            ("events-editor@example.com", org, UserRole::Editor, true),
+        ] {
+            let key = format!("{member_org}/{email}");
+            USERS.insert(
+                email.to_string(),
+                UserRecord::from(&DBUser {
+                    email: email.to_string(),
+                    first_name: String::new(),
+                    last_name: String::new(),
+                    password: String::new(),
+                    salt: String::new(),
+                    organizations: Vec::new(),
+                    is_external: false,
+                    password_ext: None,
+                }),
+            );
+            ORG_USERS.insert(
+                key.clone(),
+                OrgUserRecord::new(member_org, email, role, "", None),
+            );
+            let actual =
+                admin_read_refused(org, email, StreamType::Logs, INCIDENT_EVENTS_STREAM).await;
+            ORG_USERS.remove(&key);
+            USERS.remove(email);
+            assert_eq!(actual, refused, "{email}");
+        }
+        assert!(
+            admin_read_refused(
+                org,
+                "events-nonmember@example.com",
+                StreamType::Logs,
+                INCIDENT_EVENTS_STREAM,
+            )
+            .await
+        );
+    }
+
+    #[tokio::test]
+    async fn a_wide_grant_cannot_admit_incident_events() {
+        let checker = FakeStreamChecker::default();
+        let sources = [stream("o1", StreamType::Logs, INCIDENT_EVENTS_STREAM)];
+        checker.grant_admin("o1", "admin");
+        checker.grant_read_every_stream("viewer", "o1");
+        assert!(authorize_with(&checker, "admin", &sources).await.is_ok());
+        let denied = authorize_with(&checker, "viewer", &sources)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            denied.denials,
+            vec![Denial::Stream(TypedStream {
+                org_id: "o1".to_string(),
+                stream_type: StreamType::Logs,
+                name: INCIDENT_EVENTS_STREAM.to_string(),
+            })]
+        );
+    }
+
+    #[tokio::test]
+    async fn incident_events_still_require_admin_when_rbac_is_off() {
+        let checker = FakeChecker {
+            rbac_off: true,
+            ..FakeChecker::default().admin("admin", "o1")
+        };
+        let sources = [stream("o1", StreamType::Logs, INCIDENT_EVENTS_STREAM)];
+        assert!(authorize_with(&checker, "admin", &sources).await.is_ok());
+        assert!(authorize_with(&checker, "viewer", &sources).await.is_err());
+    }
+
+    #[test]
+    fn incident_events_are_excluded_from_the_org_wide_shortcut() {
+        assert!(!org_wide_shortcut_covers(
+            StreamType::Logs,
+            INCIDENT_EVENTS_STREAM,
+        ));
+        assert!(org_wide_shortcut_covers(StreamType::Logs, "app"));
+    }
+
+    #[tokio::test]
+    async fn readable_streams_exclude_incident_events_from_wide_grants() {
+        let checker = FakeStreamChecker::default();
+        checker.grant_read_all("legacy-viewer", "o1", StreamType::Logs);
+        checker.grant_read_all("batch-viewer", "o1", StreamType::Logs);
+        checker.set_list_mode("batch-viewer", list::ListMode::On);
+        checker.set_small_request_objects("batch-viewer", 0);
+
+        let ordinary = HashSet::from([
+            (StreamType::Logs, "app".to_string()),
+            (StreamType::Logs, "system".to_string()),
+        ]);
+        let mut wanted = ordinary.clone();
+        wanted.insert((StreamType::Logs, INCIDENT_EVENTS_STREAM.to_string()));
+        for user in ["legacy-viewer", "batch-viewer"] {
+            let readable = readable_streams(
+                &checker,
+                SITE,
+                user,
+                "o1",
+                wanted.clone(),
+                &list::Scope::every(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(readable.as_ref(), Some(&ordinary), "{user}");
+        }
     }
 
     #[test]
@@ -3480,6 +3848,223 @@ mod tests {
                 "rbac_on={rbac_on}"
             );
         }
+    }
+
+    /// C1 reads `app_a`, `app_b` and `app_c` by per-stream grants; C2 is an org admin; C3 holds
+    /// only an org-wide logs grant (§7.7).
+    fn correlate_callers() -> FakeChecker {
+        FakeChecker::default()
+            .reads("c1", "o1/logs/app_a")
+            .reads("c1", "o1/logs/app_b")
+            .reads("c1", "o1/logs/app_c")
+            .admin("c2", "o1")
+            .reads_all("c3", "o1", StreamType::Logs)
+    }
+
+    fn correlate_row(name: &str, logs: &[&str]) -> ServiceRecord {
+        let mut record = ServiceRecord::new("o1", name, "k8s", serde_json::json!({}));
+        record.logs_streams = serde_json::json!(logs);
+        record
+    }
+
+    fn stream_lists(row: &infra::table::service_streams::Model) -> ServiceStreams {
+        let names = |v: &serde_json::Value| -> Vec<String> {
+            v.as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|n| n.as_str().map(str::to_string))
+                .collect()
+        };
+        ServiceStreams {
+            logs: names(&row.logs_streams),
+            traces: names(&row.traces_streams),
+            metrics: names(&row.metrics_streams),
+            profiles: names(&row.profiles_streams),
+        }
+    }
+
+    /// Each caller's admitted service names over the stored rows, and C1's union of what they hold.
+    async fn admitted_by_caller(
+        db: &sea_orm::DatabaseConnection,
+    ) -> (Vec<Option<Vec<String>>>, String) {
+        use sea_orm::EntityTrait;
+        let rows = infra::table::service_streams::Entity::find()
+            .all(db)
+            .await
+            .unwrap();
+        let lists: Vec<ServiceStreams> = rows.iter().map(stream_lists).collect();
+        let view: Vec<(&str, &ServiceStreams, i16)> = rows
+            .iter()
+            .zip(&lists)
+            .map(|(row, lists)| (row.id.as_str(), lists, row.streams_cut))
+            .collect();
+        let checker = correlate_callers();
+        let mut out = Vec::new();
+        let mut c1_union = String::new();
+        for caller in ["c1", "c2", "c3"] {
+            let admitted = admitted_rows(&checker, caller, "o1", &view).await.unwrap();
+            let names = admitted.as_ref().map(|ids| {
+                let mut names: Vec<String> = rows
+                    .iter()
+                    .filter(|row| ids.contains(&row.id))
+                    .map(|row| row.service_name.clone())
+                    .collect();
+                names.sort();
+                names
+            });
+            if caller == "c1" {
+                for row in rows
+                    .iter()
+                    .filter(|r| admitted.as_ref().unwrap().contains(&r.id))
+                {
+                    c1_union.push_str(&format!(
+                        "{} {} ",
+                        row.all_dimensions,
+                        serde_json::json!(stream_lists(row))
+                    ));
+                }
+            }
+            out.push(names);
+        }
+        (out, c1_union)
+    }
+
+    #[tokio::test]
+    async fn correlate_mixed_access_row_never_merges() {
+        use infra::table::service_streams::{Entity, backends_for_tests, put_with};
+        use sea_orm::EntityTrait;
+        let names = |v: &[&str]| v.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        for db in backends_for_tests("correlate_mixed").await {
+            let mut r1 = correlate_row("r1", &["app_a", "app_private"]);
+            r1.all_dimensions = serde_json::json!({"namespace": "payments"});
+            let _ = put_with(&db, "o1", r1, 50).await.unwrap();
+            let _ = put_with(&db, "o1", correlate_row("r2", &["app_a"]), 50)
+                .await
+                .unwrap();
+            for (name, extra) in [("r3", None), ("r5", Some("app_c"))] {
+                let mut first = correlate_row(name, &["app_a", "app_b", "app_cut"]);
+                first.all_dimensions = serde_json::json!({"team": "ledger"});
+                let _ = put_with(&db, "o1", first, 50).await.unwrap();
+                let _ = put_with(&db, "o1", correlate_row(name, &[]), 2)
+                    .await
+                    .unwrap();
+                if let Some(extra) = extra {
+                    let _ = put_with(&db, "o1", correlate_row(name, &[extra]), 3)
+                        .await
+                        .unwrap();
+                }
+            }
+            let mut r4 = correlate_row("r4", &["app_a"]);
+            r4.profiles_streams = serde_json::json!(["prof_a"]);
+            let _ = put_with(&db, "o1", r4, 50).await.unwrap();
+            // D31: s16 recomputes a legacy row listing only `app_a` to 0.
+            let _ = put_with(&db, "o1", correlate_row("r6", &["app_a"]), 50)
+                .await
+                .unwrap();
+
+            let (admitted, c1_union) = admitted_by_caller(&db).await;
+            assert_eq!(admitted[0], Some(names(&["r2", "r6"])), "C1");
+            assert_eq!(admitted[1], None, "C2 counts every row, as Live");
+            assert_eq!(
+                admitted[2],
+                Some(names(&["r1", "r2", "r3", "r5", "r6"])),
+                "C3"
+            );
+            for hidden in [
+                "payments",
+                "ledger",
+                "app_private",
+                "app_b",
+                "app_c",
+                "prof_a",
+            ] {
+                assert!(!c1_union.contains(hidden), "C1 sees {hidden}: {c1_union}");
+            }
+
+            Entity::delete_many().exec(&db).await.unwrap();
+            let mut fresh = correlate_row("r3", &["app_a", "app_b"]);
+            fresh.all_dimensions = serde_json::json!({"team": "ledger"});
+            let _ = put_with(&db, "o1", fresh, 50).await.unwrap();
+            let (admitted, _) = admitted_by_caller(&db).await;
+            assert_eq!(
+                admitted[0],
+                Some(names(&["r3"])),
+                "after _reset R3 counts for C1"
+            );
+        }
+    }
+
+    /// The caller half of s16's L1-L3 fixture (SLICES §9 I-29), with the bits s16 recomputes.
+    #[tokio::test]
+    async fn correlate_upgrade_recomputes_legacy_cut() {
+        use config::meta::service_streams::{STREAMS_CUT_LOGS, STREAMS_CUT_OUTSIDE_FORM};
+        use infra::table::service_streams::{backends_for_tests, put_with};
+        let names = |v: &[&str]| v.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let outside = "a".repeat(config::utils::str::MAX_SHORTCUT_ID_LEN + 1);
+        for db in backends_for_tests("correlate_legacy").await {
+            for (name, logs, cut) in [
+                ("l1", vec!["app_a"], 0),
+                ("l2", vec!["app_a", "app_b"], STREAMS_CUT_LOGS),
+                ("l3", vec![outside.as_str()], STREAMS_CUT_OUTSIDE_FORM),
+            ] {
+                let mut row = correlate_row(name, &logs);
+                row.streams_cut = cut;
+                let _ = put_with(&db, "o1", row, 50).await.unwrap();
+            }
+            let (admitted, _) = admitted_by_caller(&db).await;
+            assert_eq!(admitted[0], Some(names(&["l1"])), "C1");
+            assert_eq!(admitted[1], None, "C2 sees all three");
+            assert_eq!(admitted[2], Some(names(&["l1", "l2"])), "C3");
+        }
+    }
+
+    #[tokio::test]
+    async fn correlate_source_is_checked_only_when_it_names_a_real_stream() {
+        let checker = correlate_callers();
+        let real = ["o1/logs/app_a", "o1/logs/app_private", "o1/traces/default"];
+        let asked = std::sync::Mutex::new(Vec::new());
+        let may = |user: &'static str, name: &'static str, source_type: &'static str| {
+            let (checker, asked) = (&checker, &asked);
+            async move {
+                may_correlate_from(checker, user, "o1", name, source_type, |s| async move {
+                    let key = format!("{}/{}/{}", s.org_id, s.stream_type, s.name);
+                    asked.lock().unwrap().push(key.clone());
+                    real.contains(&key.as_str())
+                })
+                .await
+            }
+        };
+        assert!(may("c1", "app_a", "logs").await, "a readable source");
+        assert!(!may("c1", "app_private", "logs").await, "403: unreadable");
+        assert!(!may("c1", "default", "traces").await, "403: a real default");
+        assert!(may("c2", "app_private", "logs").await, "an org admin");
+        let checks = checker.stream_checks();
+        let before = asked.lock().unwrap().len();
+        for (name, source_type) in [
+            ("", "incident"),
+            ("", "logs"),
+            ("app_private", "incident"),
+            ("all", "traces"),
+            ("default", "logs"),
+        ] {
+            assert!(
+                may("c1", name, source_type).await,
+                "placeholder {name:?}/{source_type}"
+            );
+        }
+        assert_eq!(checker.stream_checks(), checks, "no placeholder is checked");
+        assert_eq!(
+            asked.lock().unwrap()[before..],
+            ["o1/traces/all", "o1/logs/default"],
+            "only a stream-typed name is looked up"
+        );
+        let off = FakeChecker {
+            rbac_off: true,
+            ..Default::default()
+        };
+        let allowed =
+            may_correlate_from(&off, "c1", "o1", "app_private", "logs", |_| async { true }).await;
+        assert!(allowed, "RBAC off");
     }
 
     #[tokio::test]

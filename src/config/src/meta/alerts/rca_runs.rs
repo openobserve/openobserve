@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::incidents::AnalysisTriggerType;
+use crate::meta::oncall::rca_run::accuracy::RunGrade;
 
 /// Number of stages an analysis run reports progress through.
 pub const RCA_STAGE_COUNT: u8 = 7;
@@ -101,6 +102,7 @@ string_enum! {
         AutoNewIncident => "auto_new_incident",
         AutoNewAlertType => "auto_new_alert_type",
         AutoReopen => "auto_reopen",
+        AutoRetryBusy => "auto_retry_busy",
         Manual => "manual",
         Reanalyze => "reanalyze",
         OncallPage => "oncall_page",
@@ -117,7 +119,7 @@ impl RunTrigger {
     pub fn analysis_trigger_type(&self) -> AnalysisTriggerType {
         match self {
             Self::AutoNewIncident => AnalysisTriggerType::AutomaticNewIncident,
-            Self::AutoNewAlertType | Self::EvidenceSettled => {
+            Self::AutoNewAlertType | Self::EvidenceSettled | Self::AutoRetryBusy => {
                 AnalysisTriggerType::AutomaticReanalysis
             }
             Self::AutoReopen => AnalysisTriggerType::AutomaticReopened,
@@ -125,6 +127,13 @@ impl RunTrigger {
                 AnalysisTriggerType::Manual
             }
         }
+    }
+
+    pub fn is_d15(&self) -> bool {
+        matches!(
+            self,
+            Self::AutoNewIncident | Self::AutoNewAlertType | Self::AutoReopen
+        )
     }
 
     /// Runs a user started; they skip the cooldown and never consult L0.
@@ -143,10 +152,13 @@ string_enum! {
 }
 
 /// How an automatic run starts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AutoRunOpts {
     pub mode: RunMode,
     pub skip_cooldown: bool,
+    /// The page that asked for the run (the joining alert), so a refused page keeps its own
+    /// record.
+    pub page_key: Option<String>,
 }
 
 impl AutoRunOpts {
@@ -154,7 +166,18 @@ impl AutoRunOpts {
     pub fn for_trigger(trigger: RunTrigger) -> Self {
         Self {
             mode: RunMode::Fresh,
-            skip_cooldown: trigger == RunTrigger::AutoNewIncident,
+            skip_cooldown: matches!(
+                trigger,
+                RunTrigger::AutoNewIncident | RunTrigger::AutoRetryBusy
+            ),
+            page_key: None,
+        }
+    }
+
+    pub fn paged_by(self, page_key: &str) -> Self {
+        Self {
+            page_key: Some(page_key.to_string()),
+            ..self
         }
     }
 
@@ -163,6 +186,7 @@ impl AutoRunOpts {
         Self {
             mode: RunMode::BuildOnPrevious,
             skip_cooldown: true,
+            page_key: None,
         }
     }
 
@@ -195,6 +219,27 @@ pub struct RunError {
     pub details: Option<String>,
     #[serde(default)]
     pub trigger_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_limit: Option<TurnLimitInfo>,
+}
+
+impl RunError {
+    pub fn new(code: &str, reason: &str, details: Option<String>) -> Self {
+        Self {
+            code: code.to_string(),
+            reason: reason.to_string(),
+            details,
+            trigger_type: None,
+            turn_limit: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct TurnLimitInfo {
+    pub scope: String,
+    pub limit: u32,
+    pub active: u32,
 }
 
 /// `rca_runs.stats`.
@@ -324,12 +369,19 @@ pub struct RcaRunItem {
     /// The run stored a record, so a cancelled or failed run's partial ledger still opens.
     #[serde(default)]
     pub has_record: bool,
+    /// Stable per subject (`max + 1` at start); `None` on rows from before numbering.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_number: Option<u32>,
 }
 
 /// One analysis run (`rca_runs` row).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, ToSchema)]
 pub struct RcaRun {
     pub run_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_number: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grade: Option<RunGrade>,
     pub report_format: ReportFormat,
     pub subject_type: RunSubjectType,
     pub subject_id: String,
@@ -386,6 +438,34 @@ pub struct RcaRun {
 pub struct ListRcaRunsResponse {
     pub runs: Vec<RcaRunItem>,
     pub has_more: bool,
+    /// Automatic pages refused inside this page's time span, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_pages: Vec<RcaSkippedPage>,
+}
+
+/// An automatic page that started no run because another run covered it (`rca_skipped_pages`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct RcaSkippedPage {
+    /// Refusal time, µs.
+    pub at_us: i64,
+    pub reason: SkipReason,
+    pub covering_run_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub covering_run_number: Option<u32>,
+    /// `cooling_down` only, µs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_after_us: Option<i64>,
+    /// The cooldown configured at refusal, µs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cooldown_us: Option<i64>,
+}
+
+string_enum! {
+    /// Why an automatic page started no run.
+    SkipReason {
+        InFlight => "in_flight",
+        CoolingDown => "cooling_down",
+    }
 }
 
 /// A report kept in `topology_context` from before analysis runs existed.
@@ -414,6 +494,7 @@ impl V1Report {
             cancelled_by: None,
             error_reason: None,
             has_record: false,
+            run_number: None,
         }
     }
 
@@ -421,6 +502,8 @@ impl V1Report {
     pub fn run(&self, incident_id: &str) -> RcaRun {
         RcaRun {
             run_id: self.run_id.clone(),
+            run_number: None,
+            grade: None,
             report_format: ReportFormat::V1,
             subject_type: RunSubjectType::Incident,
             subject_id: incident_id.to_string(),
@@ -524,6 +607,10 @@ pub fn user_local_part(email: &str) -> &str {
 /// Whether `topology_context` still holds reports from before analysis runs existed.
 pub fn has_v1_reports(topology: &serde_json::Value) -> bool {
     v1_entries(topology).next().is_some()
+}
+
+pub fn v1_report_count(topology: &serde_json::Value) -> usize {
+    v1_entries(topology).count()
 }
 
 /// Pre-run reports, newest first; `completed_at` is the pre-first-run `AIAnalysisComplete` times.
@@ -799,6 +886,9 @@ mod tests {
             (BuildOnPrevious, true)
         );
         assert!(settled.builds_on_previous());
+        let paged = AutoRunOpts::for_trigger(RunTrigger::AutoNewAlertType).paged_by("alert_b");
+        assert_eq!(paged.page_key.as_deref(), Some("alert_b"));
+        assert!(!paged.skip_cooldown);
     }
 
     #[test]

@@ -72,6 +72,11 @@ pub async fn run() -> Result<(), anyhow::Error> {
                     if let Err(e) = auto_resolve_stale_incidents().await {
                         log::error!("[INCIDENTS::JOB] Auto-resolve failed: {e}");
                     }
+                    match infra::table::alert_incidents::number_missing_incidents(500).await {
+                        Ok(0) => {}
+                        Ok(count) => log::debug!("[INCIDENTS::JOB] Numbered {count} incidents"),
+                        Err(e) => log::error!("[INCIDENTS::JOB] Incident numbering failed: {e}"),
+                    }
                     purge_expired_alert_pairs().await;
                 }
             },

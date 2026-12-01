@@ -17,10 +17,10 @@
 //! the decisions on its plan.
 
 use axum::{
-    Json,
+    Extension, Json,
     body::{Body, Bytes},
     extract::{Path, Query, rejection::QueryRejection},
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use config::{
@@ -28,12 +28,12 @@ use config::{
     utils::time::now_micros,
 };
 use infra::table::autoresolve_runs::RunFilter;
-use openobserve_api_common::extractors::Headers;
+use openobserve_api_common::{auth::delegation::DelegatedCaller, extractors::Headers};
 use openobserve_core::{
     alerts::rca_live::LIVE_PROBE_INTERVAL,
     autoresolve::{
         AutoResolveError, MAX_GOAL_CHARS,
-        approve::{self, ApproveError, ReplanInput},
+        approve::{self, ApproveError, ApproveInput, DecisionSource, ReplanInput},
         corrections,
         live::{self, LiveRun},
         start_person_run,
@@ -99,15 +99,32 @@ pub struct StartedRun {
 pub struct ApproveBody {
     /// The option's id from the plan, `A` to `D`.
     pub option_id: String,
-    /// The plan's `fingerprint`; a changed plan is refused.
-    pub plan_fingerprint: String,
+    #[serde(flatten)]
+    pub decision: DecisionBody,
+    #[serde(default)]
+    pub confirm_supersede_attempt_id: Option<String>,
+    #[serde(default)]
+    pub take_ownership: bool,
 }
 
 #[derive(Debug, Default, Deserialize, ToSchema)]
 pub struct DeclineBody {
-    /// The plan's `fingerprint`; when given, a changed plan is refused.
-    #[serde(default)]
-    pub plan_fingerprint: Option<String>,
+    #[serde(flatten)]
+    pub decision: DecisionBody,
+}
+
+#[derive(Debug, Default, Deserialize, ToSchema)]
+pub struct DecisionBody {
+    plan_fingerprint: Option<String>,
+    revision: Option<i64>,
+    via: Option<SlackDecisionVia>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum SlackDecisionVia {
+    SlackIncident,
+    SlackApprovals,
 }
 
 #[derive(Debug, Default, Deserialize, ToSchema)]
@@ -188,6 +205,7 @@ pub async fn get_summary(
     ),
     responses(
         (status = 200, description = "The incident's AutoResolve", content_type = "application/json", body = openobserve_core::autoresolve::incident::IncidentAutoResolve),
+        (status = 403, description = "Incident read access is required and security cases are refused", content_type = "application/json", body = Object),
         (status = 404, description = "The incident is not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
     ),
@@ -196,11 +214,15 @@ pub async fn get_summary(
         ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
-pub async fn get_incident(Path((org_id, incident_id)): Path<(String, String)>) -> Response {
+pub async fn get_incident(
+    Path((org_id, incident_id)): Path<(String, String)>,
+    Headers(user): Headers<UserEmail>,
+) -> Response {
     if let Some(off) = disabled() {
         return off;
     }
-    match openobserve_core::autoresolve::incident::view(&org_id, &incident_id).await {
+    match openobserve_core::autoresolve::incident::view(&org_id, &incident_id, &user.user_id).await
+    {
         Ok(view) => MetaHttpResponse::json(view),
         Err(e) => autoresolve_error("incident", e),
     }
@@ -447,22 +469,38 @@ pub async fn get_run_live_stream(
 pub async fn approve_run(
     Path((org_id, run_id)): Path<(String, String)>,
     Headers(user): Headers<UserEmail>,
+    delegated: Option<Extension<DelegatedCaller>>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
     if let Some(off) = disabled() {
         return off;
     }
+    let delegated = delegated.as_deref();
+    if delegated.is_some_and(|caller| !caller.is_slack_action())
+        || crate::request::alerts::ack::is_ai_principal(&org_id, &user.user_id, delegated, &headers)
+    {
+        return refusal(StatusCode::FORBIDDEN, "Only a person can approve a plan");
+    }
     let body: ApproveBody = match parse_body(&body) {
         Ok(body) => body,
         Err(bad) => return bad,
+    };
+    let decision = match decision_source(&body.decision, delegated, true) {
+        Ok(source) => source,
+        Err((status, message)) => return refusal(status, message),
     };
     decided(
         approve::approve(
             &org_id,
             &run_id,
             &user.user_id,
-            &body.option_id,
-            &body.plan_fingerprint,
+            ApproveInput {
+                option_id: &body.option_id,
+                decision,
+                confirm_supersede_attempt_id: body.confirm_supersede_attempt_id.as_deref(),
+                take_ownership: body.take_ownership,
+            },
         )
         .await,
     )
@@ -499,10 +537,18 @@ pub async fn approve_run(
 pub async fn decline_run(
     Path((org_id, run_id)): Path<(String, String)>,
     Headers(user): Headers<UserEmail>,
+    delegated: Option<Extension<DelegatedCaller>>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
     if let Some(off) = disabled() {
         return off;
+    }
+    let delegated = delegated.as_deref();
+    if delegated.is_some_and(|caller| !caller.is_slack_action())
+        || crate::request::alerts::ack::is_ai_principal(&org_id, &user.user_id, delegated, &headers)
+    {
+        return refusal(StatusCode::FORBIDDEN, "Only a person can decline a plan");
     }
     let body: DeclineBody = if body.is_empty() {
         DeclineBody::default()
@@ -512,8 +558,11 @@ pub async fn decline_run(
             Err(bad) => return bad,
         }
     };
-    let fingerprint = body.plan_fingerprint.as_deref();
-    decided(approve::decline(&org_id, &run_id, &user.user_id, fingerprint).await)
+    let decision = match decision_source(&body.decision, delegated, false) {
+        Ok(source) => source,
+        Err((status, message)) => return refusal(status, message),
+    };
+    decided(approve::decline(&org_id, &run_id, &user.user_id, decision).await)
 }
 
 /// AutoResolveReplanRun
@@ -705,6 +754,32 @@ fn remember_by_default() -> bool {
     true
 }
 
+fn decision_source<'a>(
+    body: &'a DecisionBody,
+    delegated: Option<&DelegatedCaller>,
+    approve: bool,
+) -> Result<DecisionSource<'a>, (StatusCode, &'static str)> {
+    if body.via.is_some() && !delegated.is_some_and(DelegatedCaller::is_slack_action) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Only Slack can set the decision source",
+        ));
+    }
+    let fingerprint = body.plan_fingerprint.as_deref();
+    let missing_fingerprint = (StatusCode::BAD_REQUEST, "plan_fingerprint is required");
+    match body.via {
+        Some(SlackDecisionVia::SlackIncident) => body
+            .revision
+            .map(DecisionSource::SlackIncident)
+            .ok_or((StatusCode::BAD_REQUEST, "revision is required")),
+        Some(SlackDecisionVia::SlackApprovals) => fingerprint
+            .map(DecisionSource::SlackApprovals)
+            .ok_or(missing_fingerprint),
+        None if approve && fingerprint.is_none() => Err(missing_fingerprint),
+        None => Ok(DecisionSource::Web(fingerprint)),
+    }
+}
+
 fn decided(result: Result<(), ApproveError>) -> Response {
     match result {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
@@ -717,6 +792,21 @@ pub(super) fn approve_error(e: ApproveError) -> Response {
     let message = e.to_string();
     match e {
         ApproveError::Db(e) => failed("decision", e),
+        ApproveError::MissingRight { right, approvers } => {
+            let body = json!({
+                "code": 403, "message": message, "missing": right, "approvers": approvers,
+            });
+            (StatusCode::FORBIDDEN, Json(body)).into_response()
+        }
+        ApproveError::NeedsOwnership => (
+            StatusCode::CONFLICT,
+            Json(json!({"reason": "needs_ownership"})),
+        )
+            .into_response(),
+        ApproveError::Supersede { current_attempt } => {
+            let body = json!({"reason": "supersede", "current_attempt": current_attempt});
+            (StatusCode::CONFLICT, Json(body)).into_response()
+        }
         ApproveError::NoPermission { approvers } | ApproveError::CannotChange { approvers, .. } => {
             let body = json!({ "code": 403, "message": message, "approvers": approvers });
             (StatusCode::FORBIDDEN, Json(body)).into_response()
@@ -737,12 +827,118 @@ pub(super) fn approve_error(e: ApproveError) -> Response {
 #[cfg(test)]
 mod tests {
     use openobserve_core::autoresolve::{
-        approve::{Approver, ApproverKind},
+        approve::{Approver, ApproverKind, AttemptSummary},
         live::AutoResolveConnectionRef,
     };
     use serde_json::Value;
 
     use super::*;
+
+    #[test]
+    fn slack_decision_markers_require_slack_scope_and_the_card_version() {
+        use config::utils::delegation::{SCOPE_SLACK_ACTION, SCOPE_TEAMS_ACTION};
+
+        let mut caller = DelegatedCaller {
+            link_id: "link".into(),
+            installation_id: "installation".into(),
+            org: "org".into(),
+            jti: "token".into(),
+            scope: SCOPE_TEAMS_ACTION.into(),
+            rev: None,
+            tst: None,
+        };
+        let incident: ApproveBody = serde_json::from_value(json!({
+            "option_id": "A", "revision": 8, "via": "slack_incident"
+        }))
+        .unwrap();
+        for delegated in [None, Some(&caller)] {
+            assert_eq!(
+                decision_source(&incident.decision, delegated, true)
+                    .err()
+                    .unwrap()
+                    .0,
+                StatusCode::FORBIDDEN
+            );
+        }
+        caller.scope = SCOPE_SLACK_ACTION.into();
+        assert!(matches!(
+            decision_source(&incident.decision, Some(&caller), true),
+            Ok(DecisionSource::SlackIncident(8))
+        ));
+        let live: DeclineBody = serde_json::from_value(json!({
+            "plan_fingerprint": "fp", "via": "slack_approvals"
+        }))
+        .unwrap();
+        assert!(matches!(
+            decision_source(&live.decision, Some(&caller), false),
+            Ok(DecisionSource::SlackApprovals("fp"))
+        ));
+        let missing: DeclineBody =
+            serde_json::from_value(json!({"via": "slack_incident"})).unwrap();
+        assert_eq!(
+            decision_source(&missing.decision, Some(&caller), false)
+                .err()
+                .unwrap()
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+        assert!(matches!(
+            decision_source(&DeclineBody::default().decision, None, false),
+            Ok(DecisionSource::Web(None))
+        ));
+    }
+
+    #[tokio::test]
+    async fn incident_approval_refusals_report_the_required_action() {
+        let cases = [
+            (
+                ApproveError::NeedsOwnership,
+                StatusCode::CONFLICT,
+                json!({"reason": "needs_ownership"}),
+            ),
+            (
+                ApproveError::Supersede {
+                    current_attempt: Some(AttemptSummary {
+                        attempt_id: "attempt1".into(),
+                        kind: Some("failover".into()),
+                        summary: Some("Moved traffic".into()),
+                        recorded_by: Some("priya@example.com".into()),
+                        recorded_at_us: Some(1),
+                        check_state: Some("checking".into()),
+                    }),
+                },
+                StatusCode::CONFLICT,
+                json!({
+                    "reason": "supersede",
+                    "current_attempt": {
+                        "attempt_id": "attempt1", "kind": "failover", "summary": "Moved traffic",
+                        "recorded_by": "priya@example.com", "recorded_at_us": 1, "check_state": "checking",
+                    },
+                }),
+            ),
+            (
+                ApproveError::MissingRight {
+                    right: "source:recovery".into(),
+                    approvers: vec![],
+                },
+                StatusCode::FORBIDDEN,
+                json!({
+                    "code": 403,
+                    "message": "Approval requires source:recovery.",
+                    "missing": "source:recovery",
+                    "approvers": [],
+                }),
+            ),
+        ];
+        for (error, status, expected) in cases {
+            let response = approve_error(error);
+            assert_eq!(response.status(), status);
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), expected);
+        }
+    }
 
     #[tokio::test]
     async fn approve_error_maps_to_status_and_message() {

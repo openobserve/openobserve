@@ -43,6 +43,8 @@ export interface ToastOptions {
   position?: ToastPosition;
   /** Optional action button rendered inside the toast */
   action?: ToastAction;
+  /** Distinguishes toasts with matching copy that act on different targets. */
+  dedupeKey?: string;
   /** Collapsible list of affected resources shown below the message */
   details?: ToastDetail[];
   /** Called once when this toast is dismissed (either by user or auto-timeout) */

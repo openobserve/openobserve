@@ -69,17 +69,29 @@ impl ReadableStreams {
         summaries: &[WhereSummaryRecord],
         rum_reads: RumReads,
     ) -> Result<Self, AuthzUnavailable> {
-        let traces: HashSet<String> = summaries
+        let read_rum = rum_reads == RumReads::Raw
+            || summaries
+                .iter()
+                .any(|row| row.signal == "rum" && row.source_stream == "_rumdata");
+        Self::load_for_traces(org, user, Self::trace_names(summaries), read_rum).await
+    }
+
+    pub fn trace_names(summaries: &[WhereSummaryRecord]) -> HashSet<String> {
+        summaries
             .iter()
             .filter(|row| row.signal == "traces")
             .map(|row| row.source_stream.clone())
-            .collect();
+            .collect()
+    }
+
+    pub async fn load_for_traces(
+        org: &str,
+        user: &str,
+        traces: HashSet<String>,
+        read_rum: bool,
+    ) -> Result<Self, AuthzUnavailable> {
         let rum = (StreamType::Logs, "_rumdata".to_string());
-        let scope = if rum_reads == RumReads::Raw
-            || summaries
-                .iter()
-                .any(|row| row.signal == "rum" && row.source_stream == rum.1)
-        {
+        let scope = if read_rum {
             Scope::every()
         } else {
             Scope::every().filtered([rum.clone()])

@@ -67,6 +67,35 @@ describe("rcaEvidenceLink (03 VE29)", () => {
     expect(q.period).toBeUndefined();
   });
 
+  it("includes return state on Logs and Traces evidence routes", () => {
+    const back = "/incidents/incident-id?org_identifier=default&view=respond&run=r&context=c&ev=4";
+    const targets: RcaEvidenceTarget[] = [
+      { signal: "logs", streams: ["checkout"], sql: SQL },
+      { signal: "traces", streams: ["default"], filter: "duration > 100" },
+    ];
+    for (const target of targets) {
+      const link = rcaEvidenceLink(target, "default", { incident: "incident-id", back });
+      expect(routeOf(link).query).toMatchObject({ incident: "incident-id", incident_back: back });
+    }
+  });
+
+  it("carries the inspector return and original range on PromQL links to Metrics", () => {
+    const link = rcaEvidenceLink({ signal: "metrics", streams: [], promql: "up" }, "default", {
+      incident: "incident-id",
+      back: "/incidents/incident-id?view=respond",
+      original: { start_us: START_US, end_us: END_US },
+      runNow: true,
+    });
+    const { query } = routeOf(link);
+    expect(query).toMatchObject({
+      incident: "incident-id",
+      incident_back: "/incidents/incident-id?view=respond",
+      incident_from: String(START_US),
+      incident_to: String(END_US),
+      incident_window: "now",
+    });
+  });
+
   it("pins the exact SQL link query (key order and values)", () => {
     const link = rcaEvidenceLink(
       { signal: "logs", streams: ["a", "b"], sql: SQL, start_us: START_US, end_us: END_US },

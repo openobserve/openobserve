@@ -424,6 +424,71 @@ export const BADGE_GROUPS = {
     },
   },
 
+  incidentPhase: {
+    mode: "dot",
+    values: {
+      open: { variant: "error-soft", labelKey: "alerts.incidents.v2.phase.open" },
+      fixapplied: { variant: "blue-soft", labelKey: "alerts.incidents.v2.phase.fixApplied" },
+      notrecovering: { variant: "error-soft", labelKey: "alerts.incidents.v2.phase.notRecovering" },
+      mitigated: { variant: "blue-soft", labelKey: "alerts.incidents.v2.phase.mitigated" },
+      soaking: { variant: "blue-soft", labelKey: "alerts.incidents.list.soaking" },
+      unverified: { variant: "warning-soft", labelKey: "alerts.incidents.list.unverified" },
+      resolved: { variant: "success-soft", labelKey: "alerts.incidents.v2.phase.resolved" },
+      mergedaway: { variant: "default-soft", labelKey: "alerts.incidents.v2.phase.merged_away" },
+    },
+  },
+
+  incidentReviewState: {
+    mode: "icon",
+    shape: "rounded",
+    values: {
+      draft: { variant: "default-soft", labelKey: "alerts.incidents.review.state.draft" },
+      inreview: { variant: "blue-soft", labelKey: "alerts.incidents.review.state.in_review" },
+      published: {
+        variant: "success-soft",
+        icon: "check",
+        labelKey: "alerts.incidents.review.state.published",
+      },
+      skipped: { variant: "default-soft", labelKey: "alerts.incidents.review.state.skipped" },
+    },
+  },
+
+  incidentActionItemState: {
+    mode: "icon",
+    shape: "rounded",
+    values: {
+      proposed: {
+        variant: "default-soft",
+        labelKey: "alerts.incidents.review.actions.states.proposed",
+      },
+      open: { variant: "default-soft", labelKey: "alerts.incidents.review.actions.states.open" },
+      inprogress: {
+        variant: "blue-soft",
+        labelKey: "alerts.incidents.review.actions.states.in_progress",
+      },
+      done: {
+        variant: "success-soft",
+        icon: "check",
+        labelKey: "alerts.incidents.review.actions.states.done",
+      },
+      wontdo: {
+        variant: "default-soft",
+        labelKey: "alerts.incidents.review.actions.states.wont_do",
+      },
+    },
+  },
+
+  incidentPriority: {
+    mode: "plain",
+    shape: "rounded",
+    values: {
+      p1: { variant: "error-soft", label: raw("P1") },
+      p2: { variant: "orange-soft", label: raw("P2") },
+      p3: { variant: "amber-soft", label: raw("P3") },
+      p4: { variant: "blue-soft", label: raw("P4") },
+    },
+  },
+
   // Severity scale — dot, ordered hot→cold. P1–P4 are aliases so incident
   // severities (P1/P2/P3/P4) resolve to the same colours as critical→low.
   severity: {
@@ -618,6 +683,47 @@ export const BADGE_GROUPS = {
   },
 
   // AutoResolve run and step states; both groups share the `autoresolve.state` wording.
+  incidentAutoResolveVerdict: {
+    mode: "icon",
+    shape: "rounded",
+    values: {
+      checking: {
+        variant: "blue-soft",
+        icon: "sync",
+        labelKey: "alerts.incidents.v2.autoresolve.verdict.checking",
+      },
+      verified: {
+        variant: "blue-soft",
+        icon: "check",
+        labelKey: "alerts.incidents.v2.autoresolve.verdict.verified",
+      },
+      held: {
+        variant: "success-soft",
+        icon: "check-circle-outline",
+        labelKey: "alerts.incidents.v2.autoresolve.verdict.held",
+      },
+      relapsed: {
+        variant: "warning-soft",
+        icon: "replay",
+        labelKey: "alerts.incidents.v2.autoresolve.verdict.relapsed",
+      },
+      worse: {
+        variant: "error-soft",
+        icon: "warning",
+        labelKey: "alerts.incidents.v2.autoresolve.verdict.worse",
+      },
+      nosignal: {
+        variant: "warning-soft",
+        labelKey: "alerts.incidents.v2.autoresolve.verdict.no_signal",
+      },
+      unverified: {
+        variant: "warning-soft",
+        labelKey: "alerts.incidents.v2.autoresolve.verdict.unverified",
+      },
+    },
+    fallback: { variant: "default-soft" },
+  },
+
   autoresolveRunState: {
     mode: "dot",
     shape: "pill",

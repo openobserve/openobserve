@@ -24,10 +24,14 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use common::meta::incidents_v2::incidents_v2_enabled;
 use config::{
     meta::{
         alerts::auto_investigate::{AUTO_INVESTIGATE_GATE_SETTING_KEY, GateSettings},
-        system_settings::{SettingScope, SystemSetting, SystemSettingPayload, SystemSettingQuery},
+        system_settings::{
+            SettingCategory, SettingScope, SystemSetting, SystemSettingPayload, SystemSettingQuery,
+            is_chat_setting_key, is_incident_route_only_key, is_incident_setting_key,
+        },
         user::UserRole,
     },
     utils::json::Value,
@@ -38,13 +42,6 @@ use openobserve_core::auth::UserEmail;
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
-/// Keys owned by endpoints with stricter authorization than the generic settings API.
-fn is_reserved_key(key: &str) -> bool {
-    key.trim()
-        .to_ascii_lowercase()
-        .starts_with(db::prompt_settings::PROMPT_SETTINGS_PREFIX)
-}
-
 /// Keys of the retired org default templates level; nothing reads them, so they read as absent.
 const RETIRED_KEYS: [&str; 2] = ["default_templates", "default_alert_template"];
 /// System rows the template renames keep for every org; no org may read or write them here.
@@ -52,6 +49,13 @@ const INTERNAL_KEYS: [&str; 2] = [
     infra::table::templates::RENAMED_ALIASES_KEY,
     infra::table::templates::RENAMES_PENDING_KEY,
 ];
+
+/// Keys owned by endpoints with stricter authorization than the generic settings API.
+fn is_reserved_key(key: &str) -> bool {
+    key.trim()
+        .to_ascii_lowercase()
+        .starts_with(db::prompt_settings::PROMPT_SETTINGS_PREFIX)
+}
 
 /// A key this API treats as absent: retired, or internal to the server.
 fn is_hidden_key(key: &str) -> bool {
@@ -67,8 +71,42 @@ fn reserved_key_response() -> Response {
     MetaHttpResponse::forbidden("This setting is managed by /prompts/settings")
 }
 
+fn incident_route_only_response() -> Response {
+    MetaHttpResponse::forbidden("This setting is managed by the incidents settings")
+}
+
+fn status_page_setting_response() -> Response {
+    MetaHttpResponse::forbidden("This setting is managed by the incidents settings")
+}
+
+fn reserved_write_response(key: &str) -> Option<Response> {
+    if is_incident_route_only_key(key) || is_chat_setting_key(key) {
+        return Some(incident_route_only_response());
+    }
+    if config::meta::system_settings::is_status_page_setting_key(key) {
+        return Some(status_page_setting_response());
+    }
+    is_reserved_key(key).then(reserved_key_response)
+}
+
 /// Typed keys are refused here, since their readers silently fall back to defaults on a bad value.
-fn invalid_value_response(key: &str, value: &Value) -> Option<Response> {
+pub(crate) fn invalid_value_response(key: &str, value: &Value) -> Option<Response> {
+    #[cfg(feature = "enterprise")]
+    if key == config::meta::system_settings::keys::RECOVERY_DEFAULTS {
+        use config::meta::system_settings::IncidentRecoveryDefaults;
+
+        let Ok(defaults) = serde_json::from_value::<IncidentRecoveryDefaults>(value.clone()) else {
+            return Some(MetaHttpResponse::bad_request("Invalid recovery_defaults"));
+        };
+        let config = &o2_enterprise::enterprise::common::config::get_config().incidents;
+        if !config
+            .accepts_recovery_defaults(defaults.pass_window_multiplier, defaults.soak_min_secs)
+        {
+            return Some(MetaHttpResponse::bad_request(
+                "Recovery defaults exceed deployment bounds",
+            ));
+        }
+    }
     if key != AUTO_INVESTIGATE_GATE_SETTING_KEY {
         return None;
     }
@@ -112,6 +150,21 @@ fn foreign_user_response() -> Response {
     )
 }
 
+fn incident_setting_off(key: &str) -> Option<Response> {
+    (is_incident_setting_key(key) && !incidents_v2_enabled())
+        .then(crate::request::alerts::incident_status_update::off_response)
+}
+
+async fn guard_incident_admin(org_id: &str, caller: &str, key: &str) -> Result<(), Response> {
+    if is_incident_setting_key(key) && !openobserve_core::users::is_org_admin(org_id, caller).await
+    {
+        return Err(MetaHttpResponse::forbidden(
+            "An organization admin must manage incident settings",
+        ));
+    }
+    Ok(())
+}
+
 /// Get a specific system setting with resolution (user -> org -> system)
 #[utoipa::path(
     get,
@@ -145,6 +198,9 @@ pub async fn get_setting(
     Headers(user_email): Headers<UserEmail>,
     Query(query): Query<SystemSettingQuery>,
 ) -> Response {
+    if let Some(response) = incident_setting_off(&key) {
+        return response;
+    }
     let user_id = query.user_id.as_deref();
     if let Some(subject) = user_id
         && !may_access_user_settings(&org_id, &user_email.user_id, subject).await
@@ -155,7 +211,12 @@ pub async fn get_setting(
         return hidden_key_response();
     }
 
-    match system_settings::get_resolved(Some(&org_id), user_id, &key).await {
+    let result = if is_incident_setting_key(&key) {
+        system_settings::get(&SettingScope::Org, Some(&org_id), None, &key).await
+    } else {
+        system_settings::get_resolved(Some(&org_id), user_id, &key).await
+    };
+    match result {
         // The cached stand-in for an unsaved row is not a setting, so it reads as null.
         Ok(setting) => (
             StatusCode::OK,
@@ -198,19 +259,26 @@ pub async fn list_settings(
     Headers(user_email): Headers<UserEmail>,
     Query(query): Query<SystemSettingQuery>,
 ) -> Response {
+    let category = query.category.as_deref();
+    let v2 = incidents_v2_enabled();
+    if !v2 && category == Some(SettingCategory::Incidents.as_str()) {
+        return crate::request::alerts::incident_status_update::off_response();
+    }
     let user_id = query.user_id.as_deref();
     if let Some(subject) = user_id
         && !may_access_user_settings(&org_id, &user_email.user_id, subject).await
     {
         return foreign_user_response();
     }
-    let category = query.category.as_deref();
-
     match system_settings::list_resolved(Some(&org_id), user_id, category).await {
         Ok(settings) => {
             let settings: std::collections::HashMap<_, _> = settings
                 .into_iter()
-                .filter(|(key, _)| !is_hidden_key(key))
+                .filter(|(key, setting)| {
+                    !is_hidden_key(key)
+                        && (!is_incident_setting_key(key)
+                            || (v2 && setting.scope == SettingScope::Org))
+                })
                 .collect();
             (StatusCode::OK, Json(settings)).into_response()
         }
@@ -238,6 +306,8 @@ pub async fn list_settings(
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = SystemSetting),
         (status = 400, description = "Failure", content_type = "application/json", body = ()),
+        (status = 403, description = "Only organization admins can change incident settings"),
+        (status = 409, description = "Incidents v2 is off"),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "create"})),
@@ -246,12 +316,13 @@ pub async fn list_settings(
 )]
 pub async fn set_org_setting(
     Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
     Json(payload): Json<SystemSettingPayload>,
 ) -> Response {
-    if is_reserved_key(&payload.setting_key) {
-        return reserved_key_response();
+    if let Some(response) = reserved_write_response(&payload.setting_key) {
+        return response;
     }
-    if let Some(response) = invalid_value_response(&payload.setting_key, &payload.setting_value) {
+    if let Some(response) = incident_setting_off(&payload.setting_key) {
         return response;
     }
     if is_hidden_key(&payload.setting_key) {
@@ -259,8 +330,18 @@ pub async fn set_org_setting(
             "This setting is retired: a template applies through an override or its destination",
         );
     }
+    if let Err(response) =
+        guard_incident_admin(&org_id, &user_email.user_id, &payload.setting_key).await
+    {
+        return response;
+    }
+    if let Some(response) = invalid_value_response(&payload.setting_key, &payload.setting_value) {
+        return response;
+    }
     let mut setting = SystemSetting::new_org(&org_id, &payload.setting_key, payload.setting_value);
-    if let Some(cat) = payload.setting_category.as_deref() {
+    if is_incident_setting_key(&setting.setting_key) {
+        setting = setting.with_category(SettingCategory::Incidents);
+    } else if let Some(cat) = payload.setting_category.as_deref() {
         setting.setting_category = Some(cat.to_string());
     }
     if let Some(desc) = payload.description.as_deref() {
@@ -305,11 +386,17 @@ pub async fn set_user_setting(
     Headers(user_email): Headers<UserEmail>,
     Json(payload): Json<SystemSettingPayload>,
 ) -> Response {
-    if is_reserved_key(&payload.setting_key) {
-        return reserved_key_response();
+    if let Some(response) = reserved_write_response(&payload.setting_key) {
+        return response;
     }
     if is_hidden_key(&payload.setting_key) {
         return MetaHttpResponse::bad_request("This setting is not writable here");
+    }
+    if let Some(response) = incident_setting_off(&payload.setting_key) {
+        return response;
+    }
+    if is_incident_setting_key(&payload.setting_key) {
+        return MetaHttpResponse::bad_request("Incident settings require organization scope");
     }
     if let Some(response) = invalid_value_response(&payload.setting_key, &payload.setting_value) {
         return response;
@@ -363,12 +450,21 @@ pub async fn set_user_setting(
         ("x-o2-mcp" = json!({"description": "Delete org system setting", "category": "system", "requires_confirmation": true}))
     )
 )]
-pub async fn delete_org_setting(Path((org_id, key)): Path<(String, String)>) -> Response {
-    if is_reserved_key(&key) {
-        return reserved_key_response();
+pub async fn delete_org_setting(
+    Path((org_id, key)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if let Some(response) = reserved_write_response(&key) {
+        return response;
     }
     if is_hidden_key(&key) {
         return hidden_key_response();
+    }
+    if let Some(response) = incident_setting_off(&key) {
+        return response;
+    }
+    if let Err(response) = guard_incident_admin(&org_id, &user_email.user_id, &key).await {
+        return response;
     }
     match system_settings::delete(&SettingScope::Org, Some(&org_id), None, &key).await {
         Ok(true) => (StatusCode::OK, Json(serde_json::json!({"deleted": true}))).into_response(),
@@ -409,11 +505,17 @@ pub async fn delete_user_setting(
     Path((org_id, user_id, key)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if is_reserved_key(&key) {
-        return reserved_key_response();
+    if let Some(response) = reserved_write_response(&key) {
+        return response;
     }
     if is_hidden_key(&key) {
         return hidden_key_response();
+    }
+    if let Some(response) = incident_setting_off(&key) {
+        return response;
+    }
+    if is_incident_setting_key(&key) {
+        return MetaHttpResponse::bad_request("Incident settings require organization scope");
     }
     if !may_access_user_settings(&org_id, &user_email.user_id, &user_id).await {
         return foreign_user_response();
@@ -435,6 +537,91 @@ mod tests {
         assert!(is_reserved_key(" PROMPT_SETTINGS/default"));
         assert!(!is_reserved_key("gen_ai_agent_mapping"));
         assert!(!is_reserved_key("my_prompt_settings/default"));
+    }
+
+    #[tokio::test]
+    async fn generic_api_rejects_incidents_route_only_writes() {
+        use config::meta::system_settings::keys;
+
+        assert!(reserved_write_response(keys::AUTO_RESOLVE_AT_HELD).is_none());
+        assert!(reserved_write_response(keys::GEN_AI_AGENT_MAPPING).is_none());
+
+        let org = "default".to_string();
+        let email = "u@x.com";
+        for key in [
+            keys::AUTO_RESOLVE_AUTORESOLVE_FIXES,
+            keys::AUTORESOLVE_REPLAN_ON_RELAPSE,
+            keys::AUTORESOLVE_APPROVE_IN_INCIDENT_CHANNEL,
+        ] {
+            for key in [key.to_owned(), format!(" {} ", key.to_ascii_uppercase())] {
+                let payload = || incident_setting(&key, serde_json::json!(true));
+                for response in [
+                    set_org_setting(Path(org.clone()), caller(email), payload()).await,
+                    set_user_setting(
+                        Path((org.clone(), email.to_owned())),
+                        caller(email),
+                        payload(),
+                    )
+                    .await,
+                    delete_org_setting(Path((org.clone(), key.clone())), caller(email)).await,
+                    delete_user_setting(
+                        Path((org.clone(), email.to_owned(), key.clone())),
+                        caller(email),
+                    )
+                    .await,
+                ] {
+                    assert_eq!(response.status(), StatusCode::FORBIDDEN, "{key}");
+                    let body = axum::body::to_bytes(response.into_body(), 1024)
+                        .await
+                        .unwrap();
+                    let error: MetaHttpResponse = serde_json::from_slice(&body).unwrap();
+                    assert_eq!(
+                        error.message,
+                        "This setting is managed by the incidents settings"
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn generic_api_refuses_status_page_settings_in_all_four_writers() {
+        let org = "default".to_owned();
+        let email = "u@x.com";
+        let key = " STATUS_PAGE_MODE ".to_owned();
+        let payload = || incident_setting(&key, serde_json::json!("auto"));
+        for response in [
+            set_org_setting(Path(org.clone()), caller(email), payload()).await,
+            set_user_setting(
+                Path((org.clone(), email.to_owned())),
+                caller(email),
+                payload(),
+            )
+            .await,
+            delete_org_setting(Path((org.clone(), key.clone())), caller(email)).await,
+            delete_user_setting(Path((org, email.to_owned(), key)), caller(email)).await,
+        ] {
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            let body = axum::body::to_bytes(response.into_body(), 1024)
+                .await
+                .unwrap();
+            let error: MetaHttpResponse = serde_json::from_slice(&body).unwrap();
+            assert_eq!(
+                error.message,
+                "This setting is managed by the incidents settings"
+            );
+        }
+    }
+
+    #[test]
+    fn generic_api_reserves_incident_chat_settings() {
+        for key in config::meta::system_settings::CHAT_SETTING_KEYS {
+            let key = format!(" {} ", key.to_uppercase());
+            assert_eq!(
+                reserved_write_response(&key).unwrap().status(),
+                StatusCode::FORBIDDEN
+            );
+        }
     }
 
     #[test]
@@ -459,14 +646,14 @@ mod tests {
         let key = "prompt_settings/default".to_string();
         let org = "default".to_string();
         for response in [
-            set_org_setting(Path(org.clone()), payload()).await,
+            set_org_setting(Path(org.clone()), caller("u@x.com"), payload()).await,
             set_user_setting(
                 Path((org.clone(), "u@x.com".to_string())),
                 caller("u@x.com"),
                 payload(),
             )
             .await,
-            delete_org_setting(Path((org.clone(), key.clone()))).await,
+            delete_org_setting(Path((org.clone(), key.clone())), caller("u@x.com")).await,
             delete_user_setting(
                 Path((org.clone(), "u@x.com".to_string(), key.clone())),
                 caller("u@x.com"),
@@ -497,7 +684,7 @@ mod tests {
             .await;
             assert_eq!(read.status(), StatusCode::NOT_FOUND, "{key}");
             for response in [
-                set_org_setting(Path(org.clone()), payload()).await,
+                set_org_setting(Path(org.clone()), caller("u@x.com"), payload()).await,
                 set_user_setting(
                     Path((org.clone(), "u@x.com".to_string())),
                     caller("u@x.com"),
@@ -508,7 +695,7 @@ mod tests {
                 assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{key}");
             }
             for response in [
-                delete_org_setting(Path((org.clone(), key.to_string()))).await,
+                delete_org_setting(Path((org.clone(), key.to_string())), caller("u@x.com")).await,
                 delete_user_setting(
                     Path((org.clone(), "u@x.com".to_string(), key.to_string())),
                     caller("u@x.com"),
@@ -518,6 +705,124 @@ mod tests {
                 assert_eq!(response.status(), StatusCode::NOT_FOUND, "{key}");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn s38_settings_return_conflict_when_v2_is_off() {
+        use config::meta::system_settings::keys;
+
+        let check = async {
+            let org = "s38-settings-off".to_string();
+            let email = "editor@s38-settings-off.test";
+            let response = set_org_setting(
+                Path(org.clone()),
+                caller(email),
+                incident_setting(keys::UPDATE_INTERVAL_MIN, serde_json::json!(30)),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::CONFLICT);
+            let response = get_setting(
+                Path((org.clone(), keys::UPDATE_INTERVAL_MIN.to_string())),
+                caller(email),
+                Query(SystemSettingQuery::default()),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::CONFLICT);
+            let response = list_settings(
+                Path(org),
+                caller(email),
+                Query(SystemSettingQuery {
+                    category: Some("incidents".to_string()),
+                    ..Default::default()
+                }),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::CONFLICT);
+        };
+        #[cfg(feature = "enterprise")]
+        o2_enterprise::enterprise::common::config::with_incidents_v2(false, check).await;
+        #[cfg(not(feature = "enterprise"))]
+        check.await;
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn s38_settings_require_org_admin_and_org_scope() {
+        use config::meta::system_settings::keys;
+
+        let org = "s38-settings-auth".to_string();
+        let editor = "editor@s38-settings-auth.test";
+        let admin = "admin@s38-settings-auth.test";
+        join(&org, editor, UserRole::Editor);
+        join(&org, admin, UserRole::Admin);
+        let payload = || incident_setting(keys::APPROVERS, serde_json::json!([admin]));
+        o2_enterprise::enterprise::common::config::with_incidents_v2(true, async {
+            let denied = set_org_setting(Path(org.clone()), caller(editor), payload()).await;
+            assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+            let denied =
+                delete_org_setting(Path((org.clone(), keys::APPROVERS.into())), caller(editor))
+                    .await;
+            assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+            let bad_scope =
+                set_user_setting(Path((org.clone(), admin.into())), caller(admin), payload()).await;
+            assert_eq!(bad_scope.status(), StatusCode::BAD_REQUEST);
+            assert!(
+                guard_incident_admin(&org, admin, keys::APPROVERS)
+                    .await
+                    .is_ok()
+            );
+        })
+        .await;
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn s38_recovery_defaults_obey_deployment_bounds() {
+        use config::meta::system_settings::keys::RECOVERY_DEFAULTS;
+        use o2_enterprise::enterprise::common::config::get_config;
+        use serde_json::json;
+
+        let cfg = get_config();
+        let limits = &cfg.incidents;
+        let recovery = |multiplier, soak| {
+            json!({
+                "pass_window_multiplier": multiplier,
+                "soak_min_secs": soak,
+                "per_scope": true,
+            })
+        };
+        let max_multiplier =
+            (limits.recovery_pass_window_cap_secs / limits.recovery_grid_secs) as u32;
+        if max_multiplier > 0 {
+            assert!(
+                invalid_value_response(
+                    RECOVERY_DEFAULTS,
+                    &recovery(max_multiplier, limits.recovery_soak_floor_secs),
+                )
+                .is_none()
+            );
+        }
+        for rejected in [
+            recovery(0, limits.recovery_soak_floor_secs),
+            recovery(max_multiplier + 1, limits.recovery_soak_floor_secs),
+            recovery(1, limits.recovery_soak_floor_secs - 1),
+        ] {
+            assert_eq!(
+                invalid_value_response(RECOVERY_DEFAULTS, &rejected)
+                    .unwrap()
+                    .status(),
+                StatusCode::BAD_REQUEST
+            );
+        }
+    }
+
+    fn incident_setting(key: &str, value: Value) -> Json<SystemSettingPayload> {
+        Json(SystemSettingPayload {
+            setting_key: key.to_owned(),
+            setting_value: value,
+            setting_category: None,
+            description: None,
+        })
     }
 
     fn caller(email: &str) -> Headers<UserEmail> {

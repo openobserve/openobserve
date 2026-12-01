@@ -23,6 +23,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="logs-page-container"
   >
     <h1 class="sr-only">{{ t("menu.search") }}</h1>
+    <IncidentContextStrip
+      v-if="showIncidentContext"
+      page="logs"
+      @change-window="setIncidentWindow"
+    />
     <FirstDataPanel
       v-if="firstDataArrival"
       signal="logs"
@@ -764,6 +769,8 @@ import {
   onBeforeUnmount,
   onUnmounted,
 } from "vue";
+import { useIncidentDeclare } from "@/composables/incidents/useIncidentDeclare";
+import type { IncidentWindow } from "@/utils/incidents/incidentWindow";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { useI18nTyped } from "@/types/i18n";
@@ -925,10 +932,15 @@ import {
   queryErrorBuild,
 } from "@/plugins/logs/logsDoors";
 
+const IncidentContextStrip = defineAsyncComponent(
+  () => import("@/components/incidents/IncidentContextStrip.vue"),
+);
+
 export default defineComponent({
   name: "PageSearch",
   components: {
     SearchBar,
+    IncidentContextStrip,
     StreamFieldPanel,
     LogsStreamQuickPicks,
     FeatureLockExempt,
@@ -1063,6 +1075,10 @@ export default defineComponent({
     const { t } = useI18nTyped();
     const store = useStore();
     const router = useRouter();
+    const { enabled: incidentsEnabled } = useIncidentDeclare();
+    const showIncidentContext = computed(
+      () => incidentsEnabled.value && !!router.currentRoute.value.query.incident,
+    );
     const signalLocks = useLicenseLocks();
     const {
       searchObj,
@@ -2410,6 +2426,20 @@ export default defineComponent({
       }
       return undefined;
     });
+
+    const setIncidentWindow = async ({ start_us, end_us }: IncidentWindow) => {
+      searchObj.shouldIgnoreWatcher = true;
+      searchObj.data.datetime = {
+        ...searchObj.data.datetime,
+        startTime: start_us,
+        endTime: end_us,
+        type: "absolute",
+      };
+      searchBarRef.value?.dateTimeRef?.applyAbsoluteWindow(start_us, end_us);
+      await nextTick();
+      searchObj.shouldIgnoreWatcher = false;
+      await runQueryFn();
+    };
 
     const onJumpToStreamData = (fromUs: number, toUs: number) => {
       // We fire the search directly via runQuery below. setAbsoluteTime is only
@@ -4529,6 +4559,8 @@ export default defineComponent({
       queryWindowUs,
       shownResultsQuery,
       onJumpToStreamData,
+      setIncidentWindow,
+      showIncidentContext,
       onFixQuery,
       onConfigureStream,
       handleRunQuery,

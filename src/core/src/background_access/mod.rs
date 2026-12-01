@@ -19,41 +19,89 @@ use std::collections::HashMap;
 #[cfg(feature = "enterprise")]
 use std::collections::HashSet;
 
+use axum::response::Response;
+use common::meta::http::HttpResponse as MetaHttpResponse;
 use config::meta::{
     alerts::{QueryCondition, QueryType, alert::Alert},
+    pipeline::Pipeline,
     slo::{CountSource, QueryLanguage as SloLanguage, SliConfig, Slo},
     stream::StreamType,
 };
 use placeholders::{QueryLanguage, panel_query_sources};
 #[cfg(feature = "enterprise")]
 use {
-    axum::response::Response,
-    config::meta::{
-        dashboards::{Dashboard, reports::Report, v8::Panel},
-        pipeline::Pipeline,
-    },
+    config::meta::dashboards::{Dashboard, reports::Report, v8::Panel},
     infra::table::entity::public_dashboards::Model as PublicDashboard,
     serde_json::Value,
     std::sync::Arc,
 };
 
 #[cfg(feature = "enterprise")]
-use crate::authz::{StreamAccessChecker, WriteCheck};
-use crate::{authz::QuerySource, dashboards::prom_variables::PromVariableQuery};
+use crate::authz::{StreamAccessChecker, StreamAccessDenied, stream_access_forbidden};
+use crate::{
+    authz::{Denial, QuerySource, WriteCheck, admin_read_refused, resolve_query_sources},
+    dashboards::prom_variables::PromVariableQuery,
+};
+
+/// The save a failing public-link lookup refuses, since the guard could not see every reader.
+#[cfg(feature = "enterprise")]
+pub const PUBLIC_LINKS_UNVERIFIED: &str =
+    "Could not verify public links for this dashboard. Try again.";
 
 /// The stream check a save runs through its write hook, after every check of the save's own.
-#[cfg(feature = "enterprise")]
 pub struct StreamReadCheck<'a> {
     pub org_id: &'a str,
     pub user_id: &'a str,
 }
 
-#[cfg(feature = "enterprise")]
 #[async_trait::async_trait]
 impl WriteCheck<Pipeline> for StreamReadCheck<'_> {
     async fn check(&self, pipeline: &Pipeline) -> Result<(), Response> {
-        let sources = async { pipeline_sources(pipeline).await.map(Some) };
-        guard_loaded(&pipeline.org, self.user_id, sources).await
+        let sources = pipeline_sources(pipeline).await.map_err(|e| {
+            log::warn!(
+                "[background_access] {}: pipeline source load failed: {e}",
+                pipeline.org
+            );
+            MetaHttpResponse::internal_error("Could not verify pipeline sources")
+        })?;
+        let resolved = resolve_query_sources(&sources);
+        let mut denials = Vec::new();
+        for stream in &resolved.streams {
+            if admin_read_refused(
+                &stream.org_id,
+                self.user_id,
+                stream.stream_type,
+                &stream.name,
+            )
+            .await
+            {
+                denials.push(Denial::Stream(stream.clone()));
+            }
+        }
+        if !denials.is_empty() {
+            #[cfg(feature = "enterprise")]
+            return Err(stream_access_forbidden(
+                &pipeline.org,
+                &StreamAccessDenied { denials },
+            ));
+            #[cfg(not(feature = "enterprise"))]
+            return Err(MetaHttpResponse::forbidden("Unauthorized Access"));
+        }
+        #[cfg(feature = "enterprise")]
+        {
+            let checker = crate::authz::active_checker();
+            if checker.enforces_rbac().await {
+                return crate::authz::authorize_resolved(checker.as_ref(), self.user_id, &resolved)
+                    .await
+                    .map_err(|denied| {
+                        let mut response = stream_access_forbidden(&pipeline.org, &denied);
+                        // Bulk enable reports RBAC denials per pipeline.
+                        response.extensions_mut().insert(denied);
+                        response
+                    });
+            }
+        }
+        Ok(())
     }
 }
 
@@ -83,11 +131,6 @@ pub enum ReportRefusal {
     /// A dashboard the report renders could not be read; the caller answers as its own read would.
     DashboardLoad(anyhow::Error),
 }
-
-/// The save a failing public-link lookup refuses, since the guard could not see every reader.
-#[cfg(feature = "enterprise")]
-pub const PUBLIC_LINKS_UNVERIFIED: &str =
-    "Could not verify public links for this dashboard. Try again.";
 
 /// One reader's view of a dashboard: an enabled report, or one tab of a public link.
 #[cfg(feature = "enterprise")]
@@ -592,31 +635,37 @@ pub async fn guard_panel_update(
 }
 
 /// The source is the first node, as `Pipeline::validate` rebuilds it; the body's own is discarded.
-#[cfg(feature = "enterprise")]
+/// A stored pipeline's persisted source is checked too, since its runs read that one.
 pub async fn pipeline_sources(pipeline: &Pipeline) -> Result<Vec<QuerySource>, anyhow::Error> {
     use config::meta::pipeline::components::{NodeData, PipelineSource};
 
     let org = pipeline.org.as_str();
     let mut sources = Vec::new();
-    match pipeline.nodes.first().map(|first| &first.data) {
-        Some(NodeData::Stream(stream)) => sources.push(realtime_source(org, stream)),
-        Some(NodeData::Query(_)) => {}
-        _ => match &pipeline.source {
-            PipelineSource::Realtime(stream) => sources.push(realtime_source(org, stream)),
-            PipelineSource::Scheduled(derived) => sources.extend(query_condition_sources(
-                org,
-                derived.stream_type,
-                &derived.query_condition,
-            )),
-        },
+    if let Some(NodeData::Stream(stream)) = pipeline.nodes.first().map(|first| &first.data) {
+        sources.push(realtime_source(org, stream));
+    }
+    let persisted = match &pipeline.source {
+        PipelineSource::Realtime(stream) => vec![realtime_source(org, stream)],
+        PipelineSource::Scheduled(derived) => {
+            query_condition_sources(org, derived.stream_type, &derived.query_condition)
+        }
+    };
+    for source in persisted {
+        if !sources.contains(&source) {
+            sources.push(source);
+        }
     }
     for node in &pipeline.nodes {
         match &node.data {
-            NodeData::Query(derived) => sources.extend(query_condition_sources(
-                org,
-                derived.stream_type,
-                &derived.query_condition,
-            )),
+            NodeData::Query(derived) => {
+                for source in
+                    query_condition_sources(org, derived.stream_type, &derived.query_condition)
+                {
+                    if !sources.contains(&source) {
+                        sources.push(source);
+                    }
+                }
+            }
             NodeData::Function(function) if !function.name.is_empty() => {
                 if let Some(transform) = stored_function(org, &function.name).await?
                     && !transform.is_js()
@@ -877,7 +926,6 @@ fn query_condition_sources(
     sources
 }
 
-#[cfg(feature = "enterprise")]
 fn realtime_source(pipeline_org: &str, stream: &config::meta::stream::StreamParams) -> QuerySource {
     let org_id = if stream.org_id.is_empty() {
         pipeline_org.to_string()
@@ -892,7 +940,6 @@ fn realtime_source(pipeline_org: &str, stream: &config::meta::stream::StreamPara
 }
 
 /// `None` for a missing function, which has nothing to read; any other failure is an error.
-#[cfg(feature = "enterprise")]
 async fn stored_function(
     org_id: &str,
     name: &str,
@@ -1763,6 +1810,78 @@ mod tests {
         assert_eq!(names(Some("t2")), vec!["o1/logs/second"]);
         assert_eq!(names(Some("gone")), vec!["o1/logs/first"]);
         assert_eq!(names(None), vec!["o1/logs/first"]);
+    }
+
+    #[tokio::test]
+    async fn pipeline_incident_event_sources_require_an_admin() {
+        use common::infra::config::{ORG_USERS, USERS};
+        use config::meta::{
+            alerts::incidents::INCIDENT_EVENTS_STREAM,
+            pipeline::components::{DerivedStream, PipelineSource},
+            stream::StreamParams,
+            user::{DBUser, UserRole},
+        };
+        use infra::table::{org_users::OrgUserRecord, users::UserRecord};
+
+        let org = "pipeline-admin-read";
+        let user = "pipeline-incident-events-viewer@example.com";
+        let key = format!("{org}/{user}");
+        USERS.insert(
+            user.to_string(),
+            UserRecord::from(&DBUser {
+                email: user.to_string(),
+                first_name: String::new(),
+                last_name: String::new(),
+                password: String::new(),
+                salt: String::new(),
+                organizations: Vec::new(),
+                is_external: false,
+                password_ext: None,
+            }),
+        );
+        ORG_USERS.insert(
+            key.clone(),
+            OrgUserRecord::new(org, user, UserRole::Viewer, "", None),
+        );
+
+        let mut pipeline: Pipeline = serde_json::from_value(json!({
+            "name": "incident-copy",
+            "org": org,
+            "nodes": [],
+            "edges": [],
+        }))
+        .unwrap();
+        let check = StreamReadCheck {
+            org_id: org,
+            user_id: user,
+        };
+        pipeline.source = PipelineSource::Realtime(StreamParams::new(
+            org,
+            INCIDENT_EVENTS_STREAM,
+            StreamType::Logs,
+        ));
+        let realtime = check.check(&pipeline).await;
+        pipeline.source = PipelineSource::Scheduled(DerivedStream {
+            stream_type: StreamType::Metrics,
+            query_condition: QueryCondition {
+                query_type: QueryType::SQL,
+                sql: Some(format!(
+                    "WITH events AS (SELECT * FROM logs.\"{INCIDENT_EVENTS_STREAM}\") SELECT * FROM events"
+                )),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let scheduled = check.check(&pipeline).await;
+        ORG_USERS.remove(&key);
+        USERS.remove(user);
+
+        for result in [realtime, scheduled] {
+            assert_eq!(
+                result.unwrap_err().status(),
+                axum::http::StatusCode::FORBIDDEN
+            );
+        }
     }
 
     #[cfg(feature = "enterprise")]

@@ -26,6 +26,7 @@ import autoresolve, {
   type AutoResolveRunQuery,
   type AutoResolveSummary,
 } from "./autoresolve";
+import type { IncidentApprovalConfirmation } from "@/ts/interfaces/incidentAutoResolve";
 import { autoresolveKeys } from "./autoresolve.querykeys";
 import { LIVE_STALE_TIME, NORMAL_STALE_TIME } from "@/composables/query/cachePolicy";
 import { quantizeRange, stableFilters } from "@/composables/query/queryClient";
@@ -59,10 +60,11 @@ export const autoresolveRunsQuery = (org: string, query: AutoResolveRunQuery) =>
 };
 
 /** One read of a run, for pages that only prefill from it; the run page streams instead. */
-export const autoresolveRunDetailQuery = (org: string, id: string) =>
+export const autoresolveRunDetailQuery = (org: string, id: string, quiet = false) =>
   queryOptions({
     queryKey: autoresolveKeys.run(org, id),
-    queryFn: async (): Promise<AutoResolveRun> => (await autoresolve.getRun(org, id)).data,
+    queryFn: async (): Promise<AutoResolveRun> =>
+      (await (quiet ? autoresolve.getRun(org, id, true) : autoresolve.getRun(org, id))).data,
     staleTime: NORMAL_STALE_TIME,
   });
 
@@ -120,8 +122,19 @@ export const startAutoResolveRunMutation = (org: string) =>
 
 export const approveAutoResolveRunMutation = (org: string) =>
   mutationOptions({
-    mutationFn: async (v: { id: string; optionId: string; fingerprint: string }) =>
-      (await autoresolve.approveRun(org, v.id, v.optionId, v.fingerprint)).data,
+    mutationFn: async (v: {
+      id: string;
+      optionId: string;
+      fingerprint: string;
+      confirmation?: IncidentApprovalConfirmation;
+    }) => {
+      const { id, optionId, fingerprint, confirmation } = v;
+      return (
+        await (confirmation
+          ? autoresolve.approveRun(org, id, optionId, fingerprint, confirmation)
+          : autoresolve.approveRun(org, id, optionId, fingerprint))
+      ).data;
+    },
     meta: { invalidates: [autoresolveKeys.all(org)], silentError: true },
   });
 

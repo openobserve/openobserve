@@ -62,6 +62,7 @@ const props = withDefaults(defineProps<DialogProps>(), {
   width: undefined,
   maxHeight: undefined,
   primaryButtonDataTest: "o-dialog-primary-btn",
+  secondaryButtonDataTest: "o-dialog-secondary-btn",
   primaryButtonVariant: "primary",
   secondaryButtonVariant: "outline",
   neutralButtonVariant: "ghost",
@@ -228,6 +229,8 @@ const sizeClasses = computed(() => {
       return "max-w-[min(30rem,calc(100vw-2rem))] w-full";
     case "md":
       return "max-w-[min(40rem,calc(100vw-2rem))] w-full";
+    case "wide":
+      return "w-175 max-w-full";
     case "lg":
       return "max-w-[min(50rem,calc(100vw-2rem))] w-full";
     case "xl":
@@ -245,6 +248,7 @@ const pinnedTop = ref<number | null>(null);
 
 // Inline style for explicit width/maxHeight override
 const contentStyle = computed(() => {
+  if (props.bottomSheet) return undefined;
   const style: Record<string, string> = {};
   if (props.width != null) style.width = `${props.width}vw`;
   if (props.maxHeight != null) style.maxHeight = `${props.maxHeight}vh`;
@@ -289,15 +293,15 @@ function handleOpenAutoFocus(event: Event) {
   event.preventDefault();
   nextTick(() => {
     const body = bodyRef.value;
-    const field = body ? findAutoFocusTarget(body) : null;
+    const field = body && !props.bottomSheet ? findAutoFocusTarget(body) : null;
     if (field) {
       field.focus();
       return;
     }
     // No form field found → focus the chosen footer button (confirm dialog pattern)
     const btnRef = props.initialFocus === "secondary" ? secondaryBtnRef : primaryBtnRef;
-    const btnEl = (btnRef.value as any)?.$el as HTMLElement | undefined;
-    if (btnEl) {
+    const btnEl = btnRef.value?.$el;
+    if (btnEl instanceof HTMLElement) {
       btnEl.focus();
       return;
     }
@@ -400,7 +404,7 @@ const {
 
 // Pinned from the first interaction so a reveal never moves what was clicked; earlier loads still centre.
 function pinPanelTop() {
-  if (pinnedTop.value != null || isFullSize.value) return;
+  if (pinnedTop.value != null || isFullSize.value || props.bottomSheet) return;
   const panel = bodyRef.value?.closest<HTMLElement>("[data-o2-dialog]");
   if (!panel) return;
   pinnedTop.value = Math.max(0, (window.innerHeight - panel.getBoundingClientRect().height) / 2);
@@ -484,16 +488,18 @@ const overlayScope = useOverlayScope();
           // `transform`-based -translate utilities) so the zoom animation —
           // which drives `transform` — composes cleanly and the panel scales
           // from true center instead of sliding diagonally.
-          'fixed top-1/2 left-1/2 [translate:-50%_-50%]',
+          bottomSheet
+            ? 'fixed inset-x-0 bottom-0 max-h-3/4 w-full'
+            : 'fixed top-1/2 left-1/2 [translate:-50%_-50%]',
           // Layout — flex-col so header/footer stick and only body scrolls
           'flex flex-col overflow-hidden',
           // Size
-          sizeClasses,
+          !bottomSheet && sizeClasses,
           // Non-full: cap height so the flex structure actually clips
-          !isFullSize && 'max-h-[90vh]',
+          !bottomSheet && !isFullSize && 'max-h-[90vh]',
           // Surface
           'bg-dialog-bg border-dialog-border border',
-          !isFullSize && 'rounded-surface',
+          bottomSheet ? 'rounded-t-surface' : !isFullSize && 'rounded-surface',
           'shadow-dialog',
           // Typography
           'text-dialog-content-text',
@@ -586,7 +592,8 @@ const overlayScope = useOverlayScope();
               @mousedown.prevent
               :class="[
                 'flex shrink-0 items-center justify-center',
-                'rounded-default h-7 w-7',
+                'rounded-default',
+                bottomSheet ? 'size-11' : 'size-7',
                 'text-dialog-close-text',
                 'hover:bg-dialog-close-hover-bg',
                 'active:bg-dialog-close-active-bg',
@@ -642,13 +649,20 @@ const overlayScope = useOverlayScope();
             'px-dialog-footer-px py-dialog-footer-py',
             'bg-dialog-footer-bg',
             'border-dialog-footer-border border-t',
-            !isFullSize && 'rounded-b-surface',
+            !bottomSheet && !isFullSize && 'rounded-b-surface',
           ]"
         >
           <!-- ── Built-in footer buttons ──────────────────────────────────────── -->
-          <div v-if="!slots.footer" class="flex items-center justify-between gap-2">
+          <div
+            v-if="!slots.footer"
+            class="flex justify-between gap-2"
+            :class="bottomSheet ? 'flex-col' : 'items-center'"
+          >
             <!-- Left: optional footer-left content, then neutral button -->
-            <div class="flex items-center gap-2">
+            <div
+              v-if="!bottomSheet || slots['footer-left'] || neutralButtonLabel"
+              class="flex items-center gap-2"
+            >
               <slot name="footer-left" />
               <OButton
                 v-if="neutralButtonLabel"
@@ -664,13 +678,14 @@ const overlayScope = useOverlayScope();
             </div>
 
             <!-- Right: secondary + primary -->
-            <div class="flex items-center gap-2">
+            <div class="flex" :class="bottomSheet ? 'flex-col gap-3' : 'items-center gap-2'">
               <OButton
                 v-if="secondaryButtonLabel"
                 ref="secondaryBtnRef"
-                data-test="o-dialog-secondary-btn"
+                :data-test="secondaryButtonDataTest"
                 :variant="secondaryButtonVariant"
                 size="sm-action"
+                :class="bottomSheet && 'h-auto! min-h-11 whitespace-normal!'"
                 :disabled="secondaryEffectivelyDisabled"
                 :loading="secondaryButtonLoading"
                 @mousedown.prevent
@@ -684,6 +699,7 @@ const overlayScope = useOverlayScope();
                 :data-test="primaryButtonDataTest"
                 :variant="primaryButtonVariant"
                 size="sm-action"
+                :class="bottomSheet && 'h-auto! min-h-11 whitespace-normal!'"
                 :type="formId ? 'submit' : 'button'"
                 :form="formId || undefined"
                 :disabled="primaryEffectivelyDisabled"

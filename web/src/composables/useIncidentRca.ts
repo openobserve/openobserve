@@ -7,11 +7,13 @@
 
 import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from "vue";
 import { isAxiosError } from "axios";
-import { useQueryClient } from "@tanstack/vue-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/vue-query";
 import incidentsService, {
   type IncidentWithAlerts,
+  type RcaContextUsed,
   type RcaLiveError,
   type RcaLiveEvent,
+  type RcaRun,
   type RcaRunError,
   type RcaRunItem,
   type RcaRunState,
@@ -20,6 +22,7 @@ import incidentsService, {
   type RcaSummary,
   type RcaThread,
 } from "@/services/incidents";
+import { incidentRcaRunQuery } from "@/services/incidents.queries";
 import { incidentKeys } from "@/services/incidents.querykeys";
 import {
   useRcaTrigger,
@@ -75,11 +78,29 @@ const serverMessage = (error: unknown): string | null => {
     : null;
 };
 
+/** The machine-readable `code` of a rejected request, if it sent one. */
+const serverCode = (error: unknown): string | null => {
+  const body: unknown = isAxiosError(error) ? error.response?.data : null;
+  return body && typeof body === "object" && "code" in body && typeof body.code === "string"
+    ? body.code
+    : null;
+};
+
+function toRunItem(run: RcaRun, runNumber?: number): RcaRunItem {
+  return {
+    ...run,
+    run_number: run.run_number ?? runNumber,
+    error_reason: run.error?.reason ?? null,
+    has_record: run.result != null,
+  };
+}
+
 /** Run state, report text and, over one live stream, the shown run's parts. */
 export function useIncidentRca(
   orgRef: Ref<string>,
   incidentRef: Ref<IncidentWithAlerts | null>,
   analysisOpen: Ref<boolean>,
+  investigation?: { enabled: Ref<boolean>; runId: Ref<string | null> },
 ) {
   const { t } = useI18nTyped();
   const { requestRca, requestResume } = useRcaTrigger();
@@ -98,7 +119,85 @@ export function useIncidentRca(
   const stale = computed(() => live.value && summary.value?.stale === true);
   const currentRun = computed(() => summary.value?.current_run ?? null);
   const reportRun = computed<RcaRunItem | null>(() => summary.value?.report_run ?? null);
-  const history = computed<RcaRunItem[]>(() => summary.value?.history ?? []);
+  const runList =
+    investigation &&
+    useInfiniteQuery(() => {
+      const org = orgRef.value;
+      const id = incidentRef.value?.id ?? "";
+      return {
+        queryKey: [...incidentKeys.detail(org, id), "rca-runs"],
+        enabled: !!id && investigation.enabled.value,
+        initialPageParam: "",
+        queryFn: async ({ pageParam, signal }) =>
+          (await incidentsService.listRcaRuns(org, id, { before: pageParam || undefined }, signal))
+            .data,
+        getNextPageParam: (page) => (page.has_more ? page.runs.at(-1)?.run_id : undefined),
+        retry: false,
+      };
+    });
+  const runPages = computed(() => runList?.data.value?.pages ?? []);
+  const skippedPages = computed(() => runPages.value.flatMap((page) => page.skipped_pages ?? []));
+  const runListLoading = computed(() => runList?.isLoading.value ?? false);
+  const runListError = computed(
+    () => !!runList?.isError.value && !runList.isFetchNextPageError.value,
+  );
+  const loadingOlderRuns = computed(() => runList?.isFetchingNextPage.value ?? false);
+  const olderRunsError = computed(() => runList?.isFetchNextPageError.value ?? false);
+  const hasOlderRuns = computed(() => runList?.hasNextPage.value ?? false);
+  const loadOlderRuns = () => {
+    if (runList?.hasNextPage.value && !runList.isFetchingNextPage.value) {
+      void runList.fetchNextPage({ cancelRefetch: false });
+    }
+  };
+  const retryRunList = () => runList?.refetch();
+
+  const listedRuns = computed(() => {
+    const byId = new Map(
+      runPages.value.flatMap((page) => page.runs.map((run) => [run.run_id, run] as const)),
+    );
+    for (const run of summary.value?.history ?? []) {
+      byId.set(run.run_id, {
+        ...run,
+        run_number: run.run_number ?? byId.get(run.run_id)?.run_number,
+      });
+    }
+    const current = currentRun.value;
+    const report = reportRun.value;
+    if (investigation && current && !byId.has(current.run_id)) {
+      byId.set(current.run_id, toRunItem(current));
+    }
+    if (investigation && report && !byId.has(report.run_id)) byId.set(report.run_id, report);
+    return byId;
+  });
+  const requestedRun =
+    investigation &&
+    useQuery(() => {
+      const org = orgRef.value;
+      const id = incidentRef.value?.id ?? "";
+      const run = investigation.runId.value ?? "";
+      return {
+        ...incidentRcaRunQuery(org, id, run),
+        enabled: !!(id && run && !listedRuns.value.has(run) && run !== summary.value?.run_id),
+      };
+    });
+  const history = computed<RcaRunItem[]>(() => {
+    const rows = [...listedRuns.value.values()];
+    const extra = requestedRun?.data.value;
+    if (extra && !listedRuns.value.has(extra.run_id)) {
+      rows.push(
+        toRunItem(
+          extra,
+          skippedPages.value.find((page) => page.covering_run_id === extra.run_id)
+            ?.covering_run_number,
+        ),
+      );
+    }
+    return rows.sort((a, b) => b.started_at - a.started_at);
+  });
+  const requestedRunError = computed(() => requestedRun?.isError.value ?? false);
+  watch([() => summary.value?.run_id, state], () => {
+    if (investigation?.enabled.value && runList?.isFetched.value) void retryRunList();
+  });
 
   /** The failure of the latest run, or null when the latest run did not fail. */
   const currentError = computed<RcaRunError | null>(() => {
@@ -122,14 +221,37 @@ export function useIncidentRca(
     if (!id) return null;
     return history.value.find((run) => run.run_id === id) ?? null;
   });
-  const displayedRunId = computed<string | null>(
-    () => viewedRun.value?.run_id ?? reportRun.value?.run_id ?? null,
-  );
+  if (investigation) {
+    watch(
+      [investigation.runId, history],
+      ([id]) => {
+        const wanted =
+          id ?? (investigation.enabled.value && !summary.value ? history.value[0]?.run_id : null);
+        viewRun(wanted ?? null);
+      },
+      { immediate: true, flush: "post" },
+    );
+  }
+  const displayedRunId = computed<string | null>(() => {
+    if (viewedRun.value) return viewedRun.value.run_id;
+    if (investigation?.enabled.value && !live.value) return summary.value?.run_id ?? null;
+    return reportRun.value?.run_id ?? null;
+  });
 
   // The Thread follows the latest run (live or not) unless a run was picked.
   const threadRunId = computed<string | null>(
     () => viewedRun.value?.run_id ?? summary.value?.run_id ?? null,
   );
+  const contexts = shallowRef<Record<string, RcaContextUsed | null>>({});
+  const threadRunContext = computed(() => {
+    const id = threadRunId.value;
+    if (!id) return null;
+    if (currentRun.value?.run_id === id && currentRun.value.context_used) {
+      return currentRun.value.context_used;
+    }
+    const fetched = requestedRun?.data.value;
+    return contexts.value[id] ?? (fetched?.run_id === id ? fetched.context_used : null);
+  });
   const threadLive = computed(
     () => live.value && threadRunId.value !== null && threadRunId.value === summary.value?.run_id,
   );
@@ -193,13 +315,16 @@ export function useIncidentRca(
     const org = orgRef.value;
     failedRunIds.value = failedRunIds.value.filter((id) => id !== runId);
     try {
-      const response = await incidentsService.getRcaRun(org, incident.id, runId);
+      const run = investigation
+        ? await queryClient.fetchQuery(incidentRcaRunQuery(org, incident.id, runId))
+        : (await incidentsService.getRcaRun(org, incident.id, runId)).data;
       if (!isCurrentIncident(org, incident.id)) return;
       failedRunIds.value = failedRunIds.value.filter((id) => id !== runId);
-      reports.value = { ...reports.value, [runId]: response.data.report ?? "" };
-      const details = rcaVerdictDetails(response.data.result);
+      reports.value = { ...reports.value, [runId]: run.report ?? "" };
+      contexts.value = { ...contexts.value, [runId]: run.context_used ?? null };
+      const details = rcaVerdictDetails(run.result);
       const verdict = details
-        ? { ...details, pageRecommendation: rcaPageRecommendation(response.data.result) }
+        ? { ...details, pageRecommendation: rcaPageRecommendation(run.result) }
         : null;
       verdicts.value = { ...verdicts.value, [runId]: verdict };
     } catch (error) {
@@ -225,20 +350,18 @@ export function useIncidentRca(
   );
 
   // A different incident starts from a clean slate.
-  watch(
-    () => incidentRef.value?.id,
-    (id, previousId) => {
-      if (id === previousId) return;
-      viewedRunId.value = null;
-      reports.value = {};
-      verdicts.value = {};
-      failedRunIds.value = [];
-      triggering.value = false;
-      cancelling.value = false;
-      resuming.value = false;
-      refusal.value = null;
-    },
-  );
+  watch([orgRef, () => incidentRef.value?.id], ([org, id], [previousOrg, previousId]) => {
+    if (org === previousOrg && id === previousId) return;
+    viewedRunId.value = null;
+    reports.value = {};
+    contexts.value = {};
+    verdicts.value = {};
+    failedRunIds.value = [];
+    triggering.value = false;
+    cancelling.value = false;
+    resuming.value = false;
+    refusal.value = null;
+  });
 
   // A new run supersedes a refusal.
   watch(
@@ -420,14 +543,18 @@ export function useIncidentRca(
   });
 
   /** Pin a run with a stored record and its thread; null or the latest run follows the latest. */
-  const viewRun = (runId: string | null) => {
+  function viewRun(runId: string | null) {
     if (!runId || runId === summary.value?.run_id) {
       viewedRunId.value = null;
       return;
     }
     const run = history.value.find((item) => item.run_id === runId);
-    if (run && (run.state === "completed" || run.has_record)) viewedRunId.value = runId;
-  };
+    if (investigation?.enabled.value) {
+      viewedRunId.value = run ? runId : null;
+    } else if (run && (run.state === "completed" || run.has_record)) {
+      viewedRunId.value = runId;
+    }
+  }
 
   /** Turn a refused request into the panel's blocked state; false when it was not refused. */
   const applyRefusal = (
@@ -456,7 +583,7 @@ export function useIncidentRca(
     const buildOnPrevious = options.buildOnPrevious === true;
 
     triggering.value = true;
-    viewedRunId.value = null;
+    if (!investigation) viewedRunId.value = null;
     refusal.value = null;
     try {
       const result = await requestRca(
@@ -477,6 +604,7 @@ export function useIncidentRca(
       if (result.status === "started") {
         invalidateList(org);
         await reload();
+        return isCurrentIncident(org, incidentId) ? result.runId : undefined;
       }
     } catch (error) {
       // A launch failure ends the run as failed on the server; an error here means no run started.
@@ -490,23 +618,32 @@ export function useIncidentRca(
     } finally {
       if (incidentRef.value?.id === incidentId) triggering.value = false;
     }
+    return undefined;
   };
 
   /** Cancel the live (or stale) run, then re-read the detail. */
-  const cancel = async () => {
+  const cancel = async (expectedRun?: string) => {
     const incident = incidentRef.value;
     if (!incident || cancelling.value) return;
+    if (expectedRun && (summary.value?.run_id !== expectedRun || !live.value)) return;
     const org = orgRef.value;
     const incidentId = incident.id;
 
+    const runId = expectedRun ?? summary.value?.run_id ?? incident.rca?.run_id;
+    if (!runId) return;
+
     cancelling.value = true;
     try {
-      await incidentsService.cancelRca(org, incidentId);
+      await incidentsService.cancelRca(org, incidentId, runId);
       invalidateList(org);
       if (isCurrentIncident(org, incidentId)) {
         toast({ variant: "info", message: t("alerts.incidents.rcaCancelled") });
       }
     } catch (error) {
+      if (isCurrentIncident(org, incidentId) && serverCode(error) === "rca_run_changed") {
+        toast({ variant: "info", message: t("alerts.incidents.investigate.cancelRunChanged") });
+        return;
+      }
       console.error("Failed to cancel RCA:", error);
       if (isCurrentIncident(org, incidentId)) {
         const message = serverMessage(error);
@@ -530,7 +667,7 @@ export function useIncidentRca(
     const incidentId = incident.id;
 
     resuming.value = true;
-    viewedRunId.value = null;
+    if (!investigation) viewedRunId.value = null;
     refusal.value = null;
     try {
       const result = await requestResume(org, incidentId, runId, {
@@ -556,6 +693,7 @@ export function useIncidentRca(
         invalidateList(org);
         // The spinner holds until the re-read shows the new run, so Resume cannot be sent twice.
         await reload();
+        return isCurrentIncident(org, incidentId) ? result.runId : undefined;
       }
     } catch (error) {
       // As for a trigger: an error here means no run started.
@@ -569,6 +707,7 @@ export function useIncidentRca(
     } finally {
       if (incidentRef.value?.id === incidentId) resuming.value = false;
     }
+    return undefined;
   };
 
   onScopeDispose(() => {
@@ -585,9 +724,19 @@ export function useIncidentRca(
     currentError,
     reportRun,
     history,
+    skippedPages,
+    runListLoading,
+    runListError,
+    retryRunList,
+    loadingOlderRuns,
+    olderRunsError,
+    hasOlderRuns,
+    loadOlderRuns,
+    requestedRunError,
     viewedRun,
     displayedRunId,
     threadRunId,
+    threadRunContext,
     threadLive,
     threadRunIsV1,
     thread,

@@ -15,7 +15,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
+  <slot v-if="$slots.overview" name="overview" :title="title" :query="query" />
   <div
+    v-else
     data-test="rca-evidence-card"
     class="rounded-default border-border-default bg-surface-subtle flex flex-col overflow-hidden border"
   >
@@ -269,7 +271,18 @@ defineEmits<{
 const { t } = useI18nTyped();
 const router = useRouter();
 
-const link = computed(() => rcaEvidenceLink(props.entry.link, props.org));
+const link = computed(() => {
+  const current = router.currentRoute?.value;
+  const incident = current?.params.id;
+  if (current?.name !== "incidentDetail" || typeof incident !== "string") {
+    return rcaEvidenceLink(props.entry.link, props.org);
+  }
+  const back = router.resolve({
+    path: current.path,
+    query: { ...current.query, ev: String(props.entry.number) },
+  }).fullPath;
+  return rcaEvidenceLink(props.entry.link, props.org, { incident, back });
+});
 const query = computed(() => rcaEvidenceQuery(props.entry.link));
 
 const { isLocked, lockedReason } = useLicenseLocks();

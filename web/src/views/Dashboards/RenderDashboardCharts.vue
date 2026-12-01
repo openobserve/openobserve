@@ -119,6 +119,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :layoutMode="layoutMode"
             :data="panels[0] || {}"
             :dashboardId="dashboardData.dashboardId"
+            :dashboard-hash="dashboardHash"
             :folderId="folderId"
             :reportId="folderId"
             :selectedTimeDate="
@@ -228,6 +229,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :layoutMode="layoutMode"
                   :data="item"
                   :dashboardId="dashboardData.dashboardId"
+                  :dashboard-hash="dashboardHash"
                   :folderId="folderId"
                   :reportId="reportId"
                   :selectedTimeDate="currentTimeObj?.[item?.id] || currentTimeObj['__global'] || {}"
@@ -440,6 +442,7 @@ export default defineComponent({
   props: {
     viewOnly: {},
     dashboardData: {},
+    dashboardHash: String,
     folderId: {},
     reportId: {},
     currentTimeObj: {},

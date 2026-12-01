@@ -1,0 +1,545 @@
+{
+  "version": 8,
+  "dashboardId": "incident-operations",
+  "title": "Incident operations",
+  "description": "Incident response activity from the _o2_incident_events stream.",
+  "variables": {
+    "list": [],
+    "showDynamicFilters": false
+  },
+  "defaultDatetimeDuration": {
+    "type": "relative",
+    "relativeTimePeriod": "30d"
+  },
+  "tabs": [
+    {
+      "tabId": "overview",
+      "name": "Overview",
+      "panels": [
+        {
+          "id": "incident_ops_opened",
+          "type": "metric",
+          "title": "Incidents opened",
+          "description": "Distinct incidents opened in the selected range.",
+          "config": {
+            "show_legends": false,
+            "legends_position": "bottom",
+            "decimals": 0,
+            "drilldown": []
+          },
+          "queryType": "sql",
+          "queries": [
+            {
+              "query": "SELECT count(DISTINCT incident_id) AS incidents\nFROM \"_o2_incident_events\"\nWHERE event = 'opened'\nAND incident_id NOT IN (\n  SELECT incident_id FROM \"_o2_incident_events\" WHERE event = 'reclassified_case'\n)",
+              "vrlFunctionQuery": "",
+              "customQuery": true,
+              "fields": {
+                "stream": "_o2_incident_events",
+                "stream_type": "logs",
+                "x": [],
+                "y": [
+                  {
+                    "label": "Incidents",
+                    "alias": "incidents",
+                    "column": "incidents",
+                    "treatAsNonTimestamp": true
+                  }
+                ],
+                "z": [],
+                "breakdown": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": ""
+              }
+            }
+          ],
+          "layout": {
+            "x": 0,
+            "y": 0,
+            "w": 64,
+            "h": 8,
+            "i": 0
+          }
+        },
+        {
+          "id": "incident_ops_out_of_hours",
+          "type": "metric",
+          "title": "Out-of-hours pages",
+          "description": "Pages outside 09:00–18:00 or on weekends in the owner team's time zone.",
+          "config": {
+            "show_legends": false,
+            "legends_position": "bottom",
+            "decimals": 0,
+            "drilldown": []
+          },
+          "queryType": "sql",
+          "queries": [
+            {
+              "query": "SELECT count(DISTINCT event_key) AS pages\nFROM \"_o2_incident_events\"\nWHERE event = 'team_paged'\n  AND (local_hour < 9 OR local_hour >= 18 OR local_weekday >= 6)\nAND incident_id NOT IN (\n  SELECT incident_id FROM \"_o2_incident_events\" WHERE event = 'reclassified_case'\n)",
+              "vrlFunctionQuery": "",
+              "customQuery": true,
+              "fields": {
+                "stream": "_o2_incident_events",
+                "stream_type": "logs",
+                "x": [],
+                "y": [
+                  {
+                    "label": "Pages",
+                    "alias": "pages",
+                    "column": "pages",
+                    "treatAsNonTimestamp": true
+                  }
+                ],
+                "z": [],
+                "breakdown": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": ""
+              }
+            }
+          ],
+          "layout": {
+            "x": 64,
+            "y": 0,
+            "w": 64,
+            "h": 8,
+            "i": 1
+          }
+        },
+        {
+          "id": "incident_ops_relapses",
+          "type": "table",
+          "title": "Relapses after verified recovery",
+          "description": "Most recent relapse for each incident in the selected range.",
+          "config": {
+            "show_legends": false,
+            "legends_position": "bottom",
+            "decimals": 0,
+            "drilldown": []
+          },
+          "queryType": "sql",
+          "queries": [
+            {
+              "query": "SELECT incident_id, max(occurred_at_us) AS last_relapse_at\nFROM \"_o2_incident_events\"\nWHERE event = 'recovery_relapsed'\nAND incident_id NOT IN (\n  SELECT incident_id FROM \"_o2_incident_events\" WHERE event = 'reclassified_case'\n)\nGROUP BY incident_id\nORDER BY last_relapse_at DESC",
+              "vrlFunctionQuery": "",
+              "customQuery": true,
+              "fields": {
+                "stream": "_o2_incident_events",
+                "stream_type": "logs",
+                "x": [
+                  {
+                    "label": "Incident ID",
+                    "alias": "incident_id",
+                    "column": "incident_id",
+                    "treatAsNonTimestamp": true
+                  },
+                  {
+                    "label": "Last relapse",
+                    "alias": "last_relapse_at",
+                    "column": "last_relapse_at",
+                    "treatAsNonTimestamp": false
+                  }
+                ],
+                "y": [],
+                "z": [],
+                "breakdown": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": ""
+              }
+            }
+          ],
+          "layout": {
+            "x": 128,
+            "y": 0,
+            "w": 64,
+            "h": 8,
+            "i": 2
+          }
+        },
+        {
+          "id": "incident_ops_weekly",
+          "type": "bar",
+          "title": "Incidents per week by severity",
+          "description": "Opening severity for each incident, grouped into seven-day buckets.",
+          "config": {
+            "show_legends": true,
+            "legends_position": "bottom",
+            "decimals": 0,
+            "drilldown": []
+          },
+          "queryType": "sql",
+          "queries": [
+            {
+              "query": "SELECT histogram(_timestamp, '7 days') AS week, severity,\n       count(DISTINCT incident_id) AS incidents\nFROM \"_o2_incident_events\"\nWHERE event = 'opened'\nAND incident_id NOT IN (\n  SELECT incident_id FROM \"_o2_incident_events\" WHERE event = 'reclassified_case'\n)\nGROUP BY week, severity\nORDER BY week, severity",
+              "vrlFunctionQuery": "",
+              "customQuery": true,
+              "fields": {
+                "stream": "_o2_incident_events",
+                "stream_type": "logs",
+                "x": [
+                  {
+                    "label": "Week",
+                    "alias": "week",
+                    "column": "week",
+                    "treatAsNonTimestamp": false
+                  }
+                ],
+                "y": [
+                  {
+                    "label": "Incidents",
+                    "alias": "incidents",
+                    "column": "incidents",
+                    "treatAsNonTimestamp": true
+                  }
+                ],
+                "z": [],
+                "breakdown": [
+                  {
+                    "label": "Severity",
+                    "alias": "severity",
+                    "column": "severity",
+                    "treatAsNonTimestamp": true
+                  }
+                ],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": ""
+              }
+            }
+          ],
+          "layout": {
+            "x": 0,
+            "y": 8,
+            "w": 64,
+            "h": 18,
+            "i": 3
+          }
+        },
+        {
+          "id": "incident_ops_response_times",
+          "type": "table",
+          "title": "Time to acknowledge, mitigate, and resolve",
+          "description": "Minutes from impact start. Mitigation uses verified recovery.",
+          "config": {
+            "show_legends": false,
+            "legends_position": "bottom",
+            "decimals": 1,
+            "drilldown": []
+          },
+          "queryType": "sql",
+          "queries": [
+            {
+              "query": "SELECT CASE event\n         WHEN 'acknowledged' THEN 'Acknowledge'\n         WHEN 'recovery_verified' THEN 'Mitigate'\n         WHEN 'resolved' THEN 'Resolve'\n       END AS milestone,\n       approx_percentile_cont(v, 0.5) / 60.0 AS p50_minutes,\n       approx_percentile_cont(v, 0.9) / 60.0 AS p90_minutes\nFROM (\n  SELECT event_key, event, max(since_impact_start_s) AS v\n  FROM \"_o2_incident_events\"\n  WHERE event IN ('acknowledged', 'recovery_verified', 'resolved')\n    AND since_impact_start_s IS NOT NULL\n    AND incident_id NOT IN (\n    SELECT incident_id FROM \"_o2_incident_events\" WHERE event = 'reclassified_case'\n  )\n  GROUP BY event_key, event\n) AS deduplicated\nGROUP BY event\nORDER BY milestone",
+              "vrlFunctionQuery": "",
+              "customQuery": true,
+              "fields": {
+                "stream": "_o2_incident_events",
+                "stream_type": "logs",
+                "x": [
+                  {
+                    "label": "Milestone",
+                    "alias": "milestone",
+                    "column": "milestone",
+                    "treatAsNonTimestamp": true
+                  }
+                ],
+                "y": [
+                  {
+                    "label": "P50 (min)",
+                    "alias": "p50_minutes",
+                    "column": "p50_minutes",
+                    "treatAsNonTimestamp": true
+                  },
+                  {
+                    "label": "P90 (min)",
+                    "alias": "p90_minutes",
+                    "column": "p90_minutes",
+                    "treatAsNonTimestamp": true
+                  }
+                ],
+                "z": [],
+                "breakdown": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": ""
+              }
+            }
+          ],
+          "layout": {
+            "x": 64,
+            "y": 8,
+            "w": 64,
+            "h": 18,
+            "i": 4
+          }
+        },
+        {
+          "id": "incident_ops_status_page",
+          "type": "bar",
+          "title": "Status page minutes by incident",
+          "description": "Total minutes across complete post-to-resolution pairs in the selected range.",
+          "config": {
+            "show_legends": false,
+            "legends_position": "bottom",
+            "decimals": 1,
+            "drilldown": []
+          },
+          "queryType": "sql",
+          "queries": [
+            {
+              "query": "SELECT incident_id, sum(next_occurred_at_us - occurred_at_us) / 60000000.0 AS status_page_minutes\nFROM (\n  SELECT incident_id, event, occurred_at_us,\n         lead(event) OVER status_events AS next_event,\n         lead(occurred_at_us) OVER status_events AS next_occurred_at_us\n  FROM (\n    SELECT incident_id, event_key, event, max(occurred_at_us) AS occurred_at_us\n    FROM \"_o2_incident_events\"\n    WHERE event IN ('status_page_posted', 'status_page_resolved')\n    AND incident_id NOT IN (\n      SELECT incident_id FROM \"_o2_incident_events\" WHERE event = 'reclassified_case'\n    )\n    GROUP BY incident_id, event_key, event\n  ) AS deduplicated\n  WINDOW status_events AS (PARTITION BY incident_id ORDER BY occurred_at_us, event, event_key)\n) AS paired\nWHERE event = 'status_page_posted' AND next_event = 'status_page_resolved'\nGROUP BY incident_id\nORDER BY status_page_minutes DESC",
+              "vrlFunctionQuery": "",
+              "customQuery": true,
+              "fields": {
+                "stream": "_o2_incident_events",
+                "stream_type": "logs",
+                "x": [
+                  {
+                    "label": "Incident ID",
+                    "alias": "incident_id",
+                    "column": "incident_id",
+                    "treatAsNonTimestamp": true
+                  }
+                ],
+                "y": [
+                  {
+                    "label": "Minutes",
+                    "alias": "status_page_minutes",
+                    "column": "status_page_minutes",
+                    "treatAsNonTimestamp": true
+                  }
+                ],
+                "z": [],
+                "breakdown": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": ""
+              }
+            }
+          ],
+          "layout": {
+            "x": 128,
+            "y": 8,
+            "w": 64,
+            "h": 18,
+            "i": 5
+          }
+        },
+        {
+          "id": "incident_ops_responders",
+          "type": "table",
+          "title": "Pages and incidents led per responder",
+          "description": "Distinct events attributed to each responder ID. Lead changes and acknowledgements count as lead activity.",
+          "config": {
+            "show_legends": false,
+            "legends_position": "bottom",
+            "decimals": 0,
+            "drilldown": []
+          },
+          "queryType": "sql",
+          "queries": [
+            {
+              "query": "SELECT actor_id,\n       count(DISTINCT CASE WHEN event = 'team_paged' THEN event_key END) AS pages,\n       count(DISTINCT CASE WHEN event = 'team_paged' AND (local_hour < 9 OR local_hour >= 18 OR local_weekday >= 6)\n                           THEN event_key END) AS out_of_hours,\n       count(DISTINCT CASE WHEN event IN ('lead_changed', 'acknowledged') THEN event_key END) AS led\nFROM \"_o2_incident_events\"\nWHERE actor_id IS NOT NULL\n  AND event IN ('team_paged', 'lead_changed', 'acknowledged')\nAND incident_id NOT IN (\n  SELECT incident_id FROM \"_o2_incident_events\" WHERE event = 'reclassified_case'\n)\nGROUP BY actor_id\nORDER BY pages DESC, led DESC, actor_id",
+              "vrlFunctionQuery": "",
+              "customQuery": true,
+              "fields": {
+                "stream": "_o2_incident_events",
+                "stream_type": "logs",
+                "x": [
+                  {
+                    "label": "Responder ID",
+                    "alias": "actor_id",
+                    "column": "actor_id",
+                    "treatAsNonTimestamp": true
+                  }
+                ],
+                "y": [
+                  {
+                    "label": "Pages",
+                    "alias": "pages",
+                    "column": "pages",
+                    "treatAsNonTimestamp": true
+                  },
+                  {
+                    "label": "Out of hours",
+                    "alias": "out_of_hours",
+                    "column": "out_of_hours",
+                    "treatAsNonTimestamp": true
+                  },
+                  {
+                    "label": "Lead events",
+                    "alias": "led",
+                    "column": "led",
+                    "treatAsNonTimestamp": true
+                  }
+                ],
+                "z": [],
+                "breakdown": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": ""
+              }
+            }
+          ],
+          "layout": {
+            "x": 0,
+            "y": 26,
+            "w": 128,
+            "h": 16,
+            "i": 6
+          }
+        },
+        {
+          "id": "incident_ops_open_by_team",
+          "type": "table",
+          "title": "Open incidents by team",
+          "description": "Team and phase come from the most recent event per incident in the selected range.",
+          "config": {
+            "show_legends": false,
+            "legends_position": "bottom",
+            "decimals": 0,
+            "drilldown": []
+          },
+          "queryType": "sql",
+          "queries": [
+            {
+              "query": "SELECT coalesce(owner_team_id, 'Unassigned') AS team,\n       count(DISTINCT incident_id) AS incidents\nFROM (\n  SELECT incident_id, phase, owner_team_id,\n         row_number() OVER (PARTITION BY incident_id ORDER BY occurred_at_us DESC, event_key DESC) AS event_rank\n  FROM \"_o2_incident_events\"\n  WHERE incident_id NOT IN (\n    SELECT incident_id FROM \"_o2_incident_events\" WHERE event = 'reclassified_case'\n  )\n) AS ranked\nWHERE event_rank = 1 AND phase <> 'resolved'\nGROUP BY team\nORDER BY incidents DESC, team",
+              "vrlFunctionQuery": "",
+              "customQuery": true,
+              "fields": {
+                "stream": "_o2_incident_events",
+                "stream_type": "logs",
+                "x": [
+                  {
+                    "label": "Team ID",
+                    "alias": "team",
+                    "column": "team",
+                    "treatAsNonTimestamp": true
+                  }
+                ],
+                "y": [
+                  {
+                    "label": "Incidents",
+                    "alias": "incidents",
+                    "column": "incidents",
+                    "treatAsNonTimestamp": true
+                  }
+                ],
+                "z": [],
+                "breakdown": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": ""
+              }
+            }
+          ],
+          "layout": {
+            "x": 128,
+            "y": 26,
+            "w": 64,
+            "h": 16,
+            "i": 7
+          }
+        },
+        {
+          "id": "incident_ops_by_type",
+          "type": "bar",
+          "title": "By incident type",
+          "description": "The most recent type ID per incident in the selected range.",
+          "config": {
+            "show_legends": false,
+            "legends_position": "bottom",
+            "decimals": 0,
+            "drilldown": []
+          },
+          "queryType": "sql",
+          "queries": [
+            {
+              "query": "SELECT coalesce(incident_type, 'Unspecified') AS type_id,\n       count(DISTINCT incident_id) AS incidents\nFROM (\n  SELECT incident_id, incident_type,\n         row_number() OVER (PARTITION BY incident_id ORDER BY occurred_at_us DESC, event_key DESC) AS event_rank\n  FROM \"_o2_incident_events\"\n  WHERE incident_id NOT IN (\n    SELECT incident_id FROM \"_o2_incident_events\" WHERE event = 'reclassified_case'\n  )\n) AS ranked\nWHERE event_rank = 1\nGROUP BY type_id\nORDER BY incidents DESC, type_id",
+              "vrlFunctionQuery": "",
+              "customQuery": true,
+              "fields": {
+                "stream": "_o2_incident_events",
+                "stream_type": "logs",
+                "x": [
+                  {
+                    "label": "Incident type ID",
+                    "alias": "type_id",
+                    "column": "type_id",
+                    "treatAsNonTimestamp": true
+                  }
+                ],
+                "y": [
+                  {
+                    "label": "Incidents",
+                    "alias": "incidents",
+                    "column": "incidents",
+                    "treatAsNonTimestamp": true
+                  }
+                ],
+                "z": [],
+                "breakdown": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": ""
+              }
+            }
+          ],
+          "layout": {
+            "x": 0,
+            "y": 42,
+            "w": 192,
+            "h": 16,
+            "i": 8
+          }
+        }
+      ]
+    }
+  ]
+}

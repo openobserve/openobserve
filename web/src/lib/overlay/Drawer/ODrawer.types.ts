@@ -9,6 +9,7 @@
 import type { I18nText } from "@/types/i18n";
 
 import type { ButtonVariant } from "@/lib/core/Button/OButton.types";
+import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 
 /** Which viewport edge the drawer slides in from. */
 export type DrawerSide = "right" | "left";
@@ -44,10 +45,10 @@ export interface DrawerProps {
   size?: DrawerSize;
 
   /**
-   * Explicit panel width as a percentage of the viewport width (1–100).
+   * Explicit panel width in rem or as a percentage of the viewport width (1–100).
    * When provided, overrides the `size` preset entirely.
    */
-  width?: number;
+  width?: number | string;
 
   /**
    * Full-bleed body (SPACING_AUDIT.md §7/§8). By default the drawer body owns a
@@ -113,6 +114,7 @@ export interface DrawerProps {
   primaryButtonLabel?: I18nText;
   /** data-test for the primary button. @default "o-drawer-primary-btn" */
   primaryButtonDataTest?: string;
+  primaryButtonIconLeft?: IconName;
   /** Label for the secondary action button (right of neutral, left of primary). Omit to hide. */
   secondaryButtonLabel?: I18nText;
   /** Label for the neutral action button (left side). Omit to hide. */
@@ -222,6 +224,9 @@ export interface DrawerSlots {
    * Body / content — the main scrollable area.
    */
   default?: () => unknown;
+
+  /** Supporting text beside the built-in footer actions. */
+  "footer-left"?: () => unknown;
 
   /**
    * Footer section — always visible above the bottom edge; never scrolls.

@@ -384,6 +384,22 @@ describe("RcaThreadColumn", () => {
       expect(wrapper.findAll('[data-test="rca-thread-step"]')).toHaveLength(0);
     });
 
+    it.each([null, rcaThread({ transcript: "expired", steps: [], started: null })])(
+      "keeps the summary and evidence available when an Investigate transcript expires",
+      (thread) => {
+        const wrapper = mountColumn({
+          thread,
+          status: thread ? "ready" : "expired",
+          runLive: false,
+          runState: "completed",
+          investigate: true,
+        });
+        expect(byTest(wrapper, "rca-thread-empty").text()).toBe(
+          "This run's step-by-step transcript has expired; its summary and evidence are kept.",
+        );
+      },
+    );
+
     it("a live run whose session is not stored yet shows the working line, not 'no longer stored'", () => {
       const wrapper = mountColumn({ thread: null, status: "expired", runLive: true });
 

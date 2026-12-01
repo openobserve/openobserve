@@ -83,7 +83,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </span>
           <template #meta>
             <span
-              v-if="statusOf(idx) !== 'confirmed'"
+              v-if="investigate || statusOf(idx) !== 'confirmed'"
               data-test="rca-timeline-marker"
               class="text-3xs shrink-0 font-bold"
               :class="MARKER[statusOf(idx)].tag"
@@ -108,7 +108,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :aria-expanded="isOpen(idx, number)"
                   :aria-controls="isOpen(idx, number) ? cardId(idx) : undefined"
                   :aria-label="t('alerts.incidents.rcaSummary.openEvidence', { number })"
-                  @click="toggle(idx, number)"
+                  @click="investigate ? emit('open-evidence', number) : toggle(idx, number)"
                 >
                   {{ number }}
                 </button>
@@ -175,11 +175,13 @@ const props = withDefaults(
     timezone?: string;
     /** This incident's own firings; a row that is one of them needs no evidence. */
     firings?: Pick<IncidentAlert, "alert_name" | "alert_fired_at">[];
+    investigate?: boolean;
   }>(),
   { timezone: "UTC", firings: () => [] },
 );
 
-defineEmits<{
+const emit = defineEmits<{
+  "open-evidence": [number: number];
   /** A citation's hypothesis link was clicked. */
   "open-hypothesis": [hypothesisId: string];
 }>();
@@ -199,6 +201,13 @@ const MARKER: Record<RcaTimelineStatus, { dot: string; tag: string }> = {
 };
 
 const markerLabel = (status: RcaTimelineStatus): I18nText => {
+  if (props.investigate && status !== "refuted") {
+    return t(
+      status === "confirmed"
+        ? "alerts.incidents.investigate.verified"
+        : "alerts.incidents.inspector.inferred",
+    );
+  }
   switch (status) {
     case "confirmed":
       return t("alerts.incidents.rcaSummary.marker.confirmed");

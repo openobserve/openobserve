@@ -1003,6 +1003,7 @@ const useRoutes = () => {
       meta: {
         titleKey: "slos.newTitle",
         licenseFeature: "anomaly_detection",
+        allowOnEmptyData: true,
       },
       beforeEnter(to: any, from: any, next: any) {
         routeGuard(to, from, next);
@@ -1240,6 +1241,7 @@ const useRoutes = () => {
       meta: {
         titleKey: "alerts.addAlertMode",
         licenseFeature: "alerts",
+        allowOnEmptyData: true,
       },
       beforeEnter(to: any, from: any, next: any) {
         routeGuard(to, from, next);

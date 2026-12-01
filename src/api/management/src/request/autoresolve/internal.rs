@@ -25,7 +25,10 @@ use axum::{
 };
 use config::{
     meta::autoresolve::{ConsumeRequest, OutcomeInput, PlanInput, StepResultInput},
-    utils::{delegation::SCOPE_AUTORESOLVE, str::constant_time_eq},
+    utils::{
+        delegation::{RunTurn, SCOPE_AUTORESOLVE},
+        str::constant_time_eq,
+    },
 };
 use o2_enterprise::enterprise::{
     ai::client::INTERNAL_SECRET_HEADER, common::config::get_config as get_o2_config,
@@ -59,6 +62,7 @@ const REFUSED_MESSAGE: &str = "This route needs the run's token and the internal
     responses(
         (status = 200, description = "Accepted: the fingerprint and option ids", content_type = "application/json", body = openobserve_core::autoresolve::plan::PlanAccepted),
         (status = 400, description = "The body is not a plan", content_type = "application/json", body = Object),
+        (status = 401, description = "The run's turn is stale", content_type = "application/json", body = Object),
         (status = 403, description = "Not the run's token, or no internal secret", content_type = "application/json", body = Object),
         (status = 404, description = "AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 409, description = "The run is not waiting for a plan", content_type = "application/json", body = Object),
@@ -76,14 +80,15 @@ pub async fn post_plan(
     caller: Option<Extension<DelegatedCaller>>,
     body: Bytes,
 ) -> Response {
-    if let Some(refused) = refused(&headers, caller.as_deref(), &run_id) {
-        return refused;
-    }
+    let turn = match callback_turn(&headers, caller.as_deref(), &run_id) {
+        Ok(turn) => turn,
+        Err(refused) => return refused,
+    };
     let plan: PlanInput = match parse_internal_body(&body) {
         Ok(plan) => plan,
         Err(bad) => return bad,
     };
-    match accept_plan(&org_id, &run_id, plan).await {
+    match accept_plan(&org_id, &run_id, plan, turn).await {
         Ok(accepted) => MetaHttpResponse::json(accepted),
         Err(e) => plan_error(e),
     }
@@ -107,6 +112,7 @@ pub async fn post_plan(
     responses(
         (status = 204, description = "Recorded"),
         (status = 400, description = "The body is not an outcome", content_type = "application/json", body = Object),
+        (status = 401, description = "The run's turn is stale", content_type = "application/json", body = Object),
         (status = 403, description = "Not the run's token, or no internal secret", content_type = "application/json", body = Object),
         (status = 404, description = "AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 409, description = "The run is not waiting for an outcome", content_type = "application/json", body = Object),
@@ -124,14 +130,15 @@ pub async fn post_outcome(
     caller: Option<Extension<DelegatedCaller>>,
     body: Bytes,
 ) -> Response {
-    if let Some(refused) = refused(&headers, caller.as_deref(), &run_id) {
-        return refused;
-    }
+    let turn = match callback_turn(&headers, caller.as_deref(), &run_id) {
+        Ok(turn) => turn,
+        Err(refused) => return refused,
+    };
     let outcome: OutcomeInput = match parse_internal_body(&body) {
         Ok(outcome) => outcome,
         Err(bad) => return bad,
     };
-    match accept_outcome(&org_id, &run_id, outcome).await {
+    match accept_outcome(&org_id, &run_id, outcome, turn).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => plan_error(e),
     }
@@ -155,6 +162,7 @@ pub async fn post_outcome(
     responses(
         (status = 200, description = "The decision", content_type = "application/json", body = config::meta::autoresolve::ConsumeResponse),
         (status = 400, description = "The body is not a tool call", content_type = "application/json", body = Object),
+        (status = 401, description = "The run's turn is stale", content_type = "application/json", body = Object),
         (status = 403, description = "Not the run's token, or no internal secret", content_type = "application/json", body = Object),
         (status = 404, description = "AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
@@ -170,14 +178,15 @@ pub async fn consume_step(
     caller: Option<Extension<DelegatedCaller>>,
     body: Bytes,
 ) -> Response {
-    if let Some(refused) = refused(&headers, caller.as_deref(), &run_id) {
-        return refused;
-    }
+    let turn = match callback_turn(&headers, caller.as_deref(), &run_id) {
+        Ok(turn) => turn,
+        Err(refused) => return refused,
+    };
     let call: ConsumeRequest = match parse_internal_body(&body) {
         Ok(call) => call,
         Err(bad) => return bad,
     };
-    match consume(&org_id, &run_id, call).await {
+    match consume(&org_id, &run_id, call, turn).await {
         Ok(decision) => MetaHttpResponse::json(decision),
         Err(e) => autoresolve_error("consume", e),
     }
@@ -202,6 +211,7 @@ pub async fn consume_step(
     responses(
         (status = 204, description = "Recorded"),
         (status = 400, description = "The body is not a step result", content_type = "application/json", body = Object),
+        (status = 401, description = "The run's turn is stale", content_type = "application/json", body = Object),
         (status = 403, description = "Not the run's token, or no internal secret", content_type = "application/json", body = Object),
         (status = 404, description = "AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 409, description = "The step is not running", content_type = "application/json", body = Object),
@@ -218,14 +228,15 @@ pub async fn post_step_result(
     caller: Option<Extension<DelegatedCaller>>,
     body: Bytes,
 ) -> Response {
-    if let Some(refused) = refused(&headers, caller.as_deref(), &run_id) {
-        return refused;
-    }
+    let turn = match callback_turn(&headers, caller.as_deref(), &run_id) {
+        Ok(turn) => turn,
+        Err(refused) => return refused,
+    };
     let result: StepResultInput = match parse_internal_body(&body) {
         Ok(result) => result,
         Err(bad) => return bad,
     };
-    match record_result(&org_id, &run_id, &step_id, result).await {
+    match record_result(&org_id, &run_id, &step_id, result, turn).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => autoresolve_error("step result", e),
     }
@@ -259,12 +270,18 @@ fn caller_ok_with(
     }
 }
 
-fn refused(headers: &HeaderMap, caller: Option<&DelegatedCaller>, run: &str) -> Option<Response> {
+fn callback_turn(
+    headers: &HeaderMap,
+    caller: Option<&DelegatedCaller>,
+    run: &str,
+) -> Result<RunTurn, Response> {
     if let Some(off) = disabled() {
-        return Some(off);
+        return Err(off);
     }
-    (!internal_caller_ok(headers, caller, run))
-        .then(|| refusal(StatusCode::FORBIDDEN, REFUSED_MESSAGE))
+    caller
+        .filter(|caller| internal_caller_ok(headers, Some(caller), run))
+        .map(DelegatedCaller::run_turn)
+        .ok_or_else(|| refusal(StatusCode::FORBIDDEN, REFUSED_MESSAGE))
 }
 
 fn plan_error(e: PlanError) -> Response {
@@ -287,7 +304,20 @@ mod tests {
             org: "default".to_string(),
             jti: "j1".to_string(),
             scope: scope.to_string(),
+            rev: None,
+            tst: None,
         }
+    }
+
+    #[test]
+    fn stale_turn_callback_errors_return_unauthorized() {
+        let plan = plan_error(PlanError::StaleTurn);
+        let result = autoresolve_error(
+            "step result",
+            openobserve_core::autoresolve::AutoResolveError::StaleTurn,
+        );
+        assert_eq!(plan.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(result.status(), StatusCode::UNAUTHORIZED);
     }
 
     #[test]

@@ -21,8 +21,14 @@
 //! 2. Org level (if org_id provided)
 //! 3. System level (global defaults)
 
+use std::sync::OnceLock;
+
 use anyhow::anyhow;
-use config::meta::system_settings::{SettingScope, SystemSetting};
+use config::meta::system_settings::{
+    IncidentRecoveryDefaults, SettingCategory, SettingScope, SystemSetting, is_chat_setting_key,
+    is_incident_route_only_key, is_incident_setting_key,
+    keys::{AUTO_RESOLVE_AT_HELD, RECOVERY_DEFAULTS},
+};
 use sea_orm::{
     ActiveModelTrait,
     ActiveValue::{NotSet, Set},
@@ -33,6 +39,9 @@ use crate::{
     db::{get_orm_client_ro, get_orm_client_rw},
     table::entity::system_settings::{ActiveModel, Column, Entity, Model},
 };
+
+static RECOVERY_DEFAULTS_VALIDATOR: OnceLock<fn(IncidentRecoveryDefaults) -> bool> =
+    OnceLock::new();
 
 /// The columns a setting's cache key is built from, in [`SettingRowKey`] order.
 const SETTING_KEY_COLUMNS: [Column; 4] = [
@@ -69,8 +78,16 @@ pub async fn get(
     user_id: Option<&str>,
     key: &str,
 ) -> Result<Option<SystemSetting>, anyhow::Error> {
-    let client = get_orm_client_ro().await;
+    get_with(get_orm_client_ro().await, scope, org_id, user_id, key).await
+}
 
+pub async fn get_with(
+    client: &impl ConnectionTrait,
+    scope: &SettingScope,
+    org_id: Option<&str>,
+    user_id: Option<&str>,
+    key: &str,
+) -> Result<Option<SystemSetting>, anyhow::Error> {
     let mut query = Entity::find()
         .filter(Column::Scope.eq(scope.as_str()))
         .filter(Column::SettingKey.eq(key));
@@ -111,6 +128,18 @@ pub async fn get(
     Ok(result.map(model_to_setting))
 }
 
+pub async fn org_bool_with(
+    client: &impl ConnectionTrait,
+    org: &str,
+    key: &str,
+    default: bool,
+) -> Result<bool, anyhow::Error> {
+    Ok(get_with(client, &SettingScope::Org, Some(org), None, key)
+        .await?
+        .and_then(|setting| setting.setting_value.as_bool())
+        .unwrap_or(default))
+}
+
 /// Get a resolved setting value by checking all levels (user -> org -> system)
 /// Returns the most specific setting found
 pub async fn get_resolved(
@@ -134,6 +163,27 @@ pub async fn get_resolved(
 
     // Check system level
     get(&SettingScope::System, None, None, key).await
+}
+
+pub async fn incident_values_with(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    keys: &[&str],
+) -> Result<std::collections::BTreeMap<String, serde_json::Value>, sea_orm::DbErr> {
+    use sea_orm::QuerySelect;
+
+    Ok(Entity::find()
+        .filter(Column::Scope.eq(SettingScope::Org.as_str()))
+        .filter(Column::OrgId.eq(org))
+        .filter(Column::UserId.is_null())
+        .filter(Column::SettingKey.is_in(keys.iter().copied()))
+        .select_only()
+        .columns([Column::SettingKey, Column::SettingValue])
+        .into_tuple::<(String, serde_json::Value)>()
+        .all(conn)
+        .await?
+        .into_iter()
+        .collect())
 }
 
 /// List all settings for a given scope
@@ -234,15 +284,36 @@ pub async fn list_resolved(
     Ok(resolved)
 }
 
+pub fn install_recovery_defaults_validator(validate: fn(IncidentRecoveryDefaults) -> bool) {
+    RECOVERY_DEFAULTS_VALIDATOR.get_or_init(|| validate);
+}
+
 /// Create or update a setting (upsert)
 pub async fn set(setting: &SystemSetting) -> Result<SystemSetting, anyhow::Error> {
-    setting.validate().map_err(|e| anyhow!(e))?;
+    set_with(get_orm_client_rw().await, setting).await
+}
 
-    let client = get_orm_client_rw().await;
+pub async fn set_with(
+    client: &impl ConnectionTrait,
+    setting: &SystemSetting,
+) -> Result<SystemSetting, anyhow::Error> {
+    validate_write(setting)?;
+
     let now = chrono::Utc::now().timestamp_micros();
+    let category = if setting.setting_key == AUTO_RESOLVE_AT_HELD
+        || is_incident_setting_key(&setting.setting_key)
+        || is_incident_route_only_key(&setting.setting_key)
+        || is_chat_setting_key(&setting.setting_key)
+        || config::meta::system_settings::is_status_page_setting_key(&setting.setting_key)
+    {
+        Some(SettingCategory::Incidents.as_str().to_owned())
+    } else {
+        setting.setting_category.clone()
+    };
 
     // Check if setting already exists
-    let existing = get(
+    let existing = get_with(
+        client,
         &setting.scope,
         setting.org_id.as_deref(),
         setting.user_id.as_deref(),
@@ -258,7 +329,7 @@ pub async fn set(setting: &SystemSetting) -> Result<SystemSetting, anyhow::Error
             org_id: Set(setting.org_id.clone()),
             user_id: Set(setting.user_id.clone()),
             setting_key: Set(setting.setting_key.clone()),
-            setting_category: Set(setting.setting_category.clone()),
+            setting_category: Set(category),
             setting_value: Set(setting.setting_value.clone()),
             description: Set(setting.description.clone()),
             created_at: Set(existing.created_at),
@@ -281,7 +352,7 @@ pub async fn set(setting: &SystemSetting) -> Result<SystemSetting, anyhow::Error
             org_id: Set(setting.org_id.clone()),
             user_id: Set(setting.user_id.clone()),
             setting_key: Set(setting.setting_key.clone()),
-            setting_category: Set(setting.setting_category.clone()),
+            setting_category: Set(category),
             setting_value: Set(setting.setting_value.clone()),
             description: Set(setting.description.clone()),
             created_at: Set(now),
@@ -303,7 +374,7 @@ pub async fn set(setting: &SystemSetting) -> Result<SystemSetting, anyhow::Error
 pub async fn apply_replicated(
     setting: &SystemSetting,
 ) -> Result<Option<SystemSetting>, anyhow::Error> {
-    setting.validate().map_err(|e| anyhow!(e))?;
+    validate_write(setting)?;
     let existing = get(
         &setting.scope,
         setting.org_id.as_deref(),
@@ -434,9 +505,86 @@ fn model_to_setting(model: Model) -> SystemSetting {
     }
 }
 
+fn validate_write(setting: &SystemSetting) -> Result<(), anyhow::Error> {
+    setting.validate().map_err(|e| anyhow!(e))?;
+    if setting.setting_key == RECOVERY_DEFAULTS {
+        let defaults = serde_json::from_value(setting.setting_value.clone())?;
+        let validate = RECOVERY_DEFAULTS_VALIDATOR
+            .get()
+            .ok_or_else(|| anyhow!("Recovery defaults are unavailable on this deployment"))?;
+        anyhow::ensure!(
+            validate(defaults),
+            "Recovery defaults exceed deployment bounds"
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    use config::meta::system_settings::keys;
+    use serde_json::json;
+
     use super::*;
+
+    #[tokio::test]
+    async fn org_bool_reads_only_org_booleans_and_incident_keys_use_incidents_category() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let backend = db.get_database_backend();
+        let table = Schema::new(backend).create_table_from_entity(Entity);
+        db.execute(backend.build(&table)).await.unwrap();
+
+        for key in [
+            keys::AUTO_RESOLVE_AUTORESOLVE_FIXES,
+            keys::AUTORESOLVE_REPLAN_ON_RELAPSE,
+            keys::AUTORESOLVE_APPROVE_IN_INCIDENT_CHANNEL,
+        ] {
+            assert!(org_bool_with(&db, "org", key, true).await.unwrap());
+            let setting = set_with(&db, &SystemSetting::new_org("org", key, json!(false)))
+                .await
+                .unwrap();
+            assert_eq!(
+                setting.setting_category.as_deref(),
+                Some(SettingCategory::Incidents.as_str())
+            );
+            assert!(!org_bool_with(&db, "org", key, true).await.unwrap());
+        }
+
+        let key = "untyped_setting";
+        set_with(
+            &db,
+            &SystemSetting::new_user("org", "user", key, json!(true)),
+        )
+        .await
+        .unwrap();
+        assert!(!org_bool_with(&db, "org", key, false).await.unwrap());
+        set_with(&db, &SystemSetting::new_org("org", key, json!("true")))
+            .await
+            .unwrap();
+        assert!(!org_bool_with(&db, "org", key, false).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn s38_shared_write_checks_recovery_defaults() {
+        install_recovery_defaults_validator(|defaults| {
+            defaults.pass_window_multiplier <= 60 && (900..=7200).contains(&defaults.soak_min_secs)
+        });
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let rejected = SystemSetting::new_org(
+            "acme",
+            RECOVERY_DEFAULTS,
+            serde_json::json!({
+                "pass_window_multiplier": 61,
+                "soak_min_secs": 900,
+                "per_scope": true,
+            }),
+        );
+        let error = set_with(&db, &rejected).await.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Recovery defaults exceed deployment bounds"
+        );
+    }
 
     #[test]
     fn test_model_to_setting() {

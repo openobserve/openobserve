@@ -73,7 +73,10 @@ pub async fn put_team(team: &Team, slack_room_sent: bool) -> Result<(), errors::
     let model = team_model(team, existing.as_ref(), slack_room_sent)?;
     match existing {
         Some(_) => {
-            model.into_active_model().reset_all().update(client).await?;
+            let mut update = model.into_active_model().reset_all();
+            // The Teams binding belongs to the deployment that accepted consent.
+            update.teams_conversation_ref = sea_orm::ActiveValue::NotSet;
+            update.update(client).await?;
         }
         None => {
             model.into_active_model().insert(client).await?;
@@ -135,6 +138,7 @@ fn team_model(
         slack_channel_id: channel,
         slack_channel_name: name,
         slack_same_room_destination: same_room,
+        teams_conversation_ref: None,
         created_at: team.created_at,
         updated_at: team.updated_at,
     })
@@ -583,6 +587,7 @@ async fn put_event_in<C: ConnectionTrait>(
         channel: Set(channel),
         delivered: Set(event.delivered),
         templates: Set(super::oncall_responses::templates_json(event)),
+        claim_token: Set(None),
     }
     .insert(conn)
     .await?;

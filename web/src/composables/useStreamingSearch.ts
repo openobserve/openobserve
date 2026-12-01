@@ -46,13 +46,15 @@ const withErrorFields = (error: unknown): unknown =>
 // Type definitions similar to WebSocket but for HTTP/2 streaming
 type StreamHandler = (data: any, traceId: string) => void;
 type ErrorHandler = (error: any, traceId: string) => void;
-type CompleteHandler = (traceId: string) => void;
+type StreamCompletion = "done" | "cancelled" | "eof";
+type CompleteHandler = (traceId: string, completion: StreamCompletion) => void;
 type ActivityHandler = () => void;
 
 type TraceRecord = {
   data: StreamHandler[];
   error: ErrorHandler[];
   complete: CompleteHandler[];
+  terminal?: Exclude<StreamCompletion, "eof">;
   activity: ActivityHandler[];
   isInitiated: boolean;
   streamId: string | null;
@@ -81,8 +83,10 @@ const useHttpStreaming = () => {
     if (!traceMap.value[traceId]) return;
 
     if (response === "end" || response === "[[DONE]]") {
+      const completion =
+        response === "[[DONE]]" ? "done" : (traceMap.value[traceId].terminal ?? "eof");
       for (const handler of traceMap.value[traceId].complete) {
-        handler(traceId);
+        handler(traceId, completion);
       }
       cleanUpListeners(traceId);
       return;
@@ -128,7 +132,7 @@ const useHttpStreaming = () => {
     handlers: {
       data: (data: any, response: any) => void;
       error: (data: any, response: any) => void;
-      complete: (data: any, response: any) => void;
+      complete: (data: any, traceId: string, completion: StreamCompletion) => void;
       // Accepted for caller compatibility only: an HTTP stream never resets, so nothing dispatches it.
       reset?: (data: any, response: any) => void;
       // Fires on every raw chunk read, before any parsing, so a caller can time out a silent stream.
@@ -153,7 +157,9 @@ const useHttpStreaming = () => {
     // Register handlers for this trace ID
     traceMap.value[traceId].data.push((res) => handlers.data(data, res));
     traceMap.value[traceId].error.push((err) => handlers.error(data, err));
-    traceMap.value[traceId].complete.push((_) => handlers.complete(data, _));
+    traceMap.value[traceId].complete.push((id, completion) =>
+      handlers.complete(data, id, completion),
+    );
     if (handlers.onActivity) traceMap.value[traceId].activity.push(handlers.onActivity);
 
     // If the stream connection is already initiated for this trace, exit early
@@ -337,6 +343,15 @@ const useHttpStreaming = () => {
             case "error":
               onError(eventTraceId, data);
               break;
+            case "data": {
+              const trace = traceMap.value[eventTraceId];
+              if (trace && typeof data === "string") {
+                const marker = data.trim();
+                if (marker === "[[DONE]]") trace.terminal = "done";
+                else if (marker === "[[CANCELLED]]") trace.terminal = "cancelled";
+              }
+              break;
+            }
             case "end":
               onData(eventTraceId, "end", "end");
               break;

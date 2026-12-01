@@ -17,7 +17,10 @@
 
 use std::{collections::HashSet, future::Future};
 
-use config::meta::stream::{SecuritySourceSetting, StreamType};
+use config::meta::{
+    self_reporting::protected_streams::is_admin_read_stream,
+    stream::{SecuritySourceSetting, StreamType},
+};
 use o2_enterprise::enterprise::security::{
     audit, intel::is_intel_list, streams::admits_security_read,
 };
@@ -48,6 +51,9 @@ pub fn security_licensed() -> bool {
 
 /// Security read covers a logs stream someone chose as a Security source, without a stream grant.
 pub async fn security_source_readable(org_id: &str, user_id: &str, stream_name: &str) -> bool {
+    if is_admin_read_stream(StreamType::Logs, stream_name) {
+        return false;
+    }
     let licensed = security_licensed();
     if !licensed {
         return false;
@@ -191,6 +197,9 @@ pub async fn admit_security_sources_once_with<F: Future<Output = Option<Security
         return Ok(admitted);
     }
     for name in denied {
+        if is_admin_read_stream(StreamType::Logs, &name) {
+            continue;
+        }
         let setting = settings(name.clone()).await;
         if source_admitted(licensed, setting.as_ref()) {
             admitted.insert(name);
@@ -221,6 +230,8 @@ fn source_admitted(
 
 #[cfg(test)]
 mod tests {
+    use config::meta::alerts::incidents::INCIDENT_EVENTS_STREAM;
+
     use super::*;
     use crate::authz::{
         FakeStreamChecker, TypedStream,
@@ -257,6 +268,24 @@ mod tests {
         assert_eq!(admitted, names.into_iter().collect());
         assert_eq!(checker.calls("analyst").org_wide_checks, 1);
         assert_eq!(checker.calls("analyst").object_checks, 0);
+    }
+
+    #[tokio::test]
+    async fn security_read_cannot_admit_incident_events() {
+        let checker = FakeStreamChecker::default();
+        checker.grant_org_wide_check("analyst", "org", "security");
+        let admitted = admit_security_sources_once_with(
+            &checker,
+            "org",
+            "analyst",
+            vec![INCIDENT_EVENTS_STREAM.to_string()],
+            true,
+            |_| async { panic!("admin-only streams do not consult Security settings") },
+        )
+        .await
+        .unwrap();
+        assert!(admitted.is_empty());
+        assert_eq!(checker.calls("analyst").org_wide_checks, 0);
     }
 
     #[tokio::test]

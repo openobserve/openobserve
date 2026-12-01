@@ -743,21 +743,15 @@ async fn guard_backfill(
     user_id: &str,
     checks: impl Future<Output = Result<(), anyhow::Error>>,
 ) -> Result<(), Response> {
-    if !openobserve_core::background_access::rbac_enforced().await {
-        return Ok(());
-    }
+    use openobserve_core::{authz::WriteCheck, background_access::StreamReadCheck};
+
     checks
         .await
         .map_err(|e| MetaHttpResponse::bad_request(e.to_string()))?;
     let pipeline = openobserve_core::pipeline::get_user_pipeline(org_id, pipeline_id)
         .await
         .map_err(Response::from)?;
-    let sources = async {
-        openobserve_core::background_access::pipeline_sources(&pipeline)
-            .await
-            .map(Some)
-    };
-    openobserve_core::background_access::guard_loaded(org_id, user_id, sources).await
+    StreamReadCheck { org_id, user_id }.check(&pipeline).await
 }
 
 #[cfg(test)]

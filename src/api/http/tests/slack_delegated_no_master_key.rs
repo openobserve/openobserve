@@ -66,6 +66,8 @@ async fn an_empty_master_key_refuses_tokens_even_with_the_override_set() {
             iat: now,
             exp: now + 3600,
             jti: "jti-1".to_string(),
+            rev: None,
+            tst: None,
         },
     );
     let request = Request::builder()

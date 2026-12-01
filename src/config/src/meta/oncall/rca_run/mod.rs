@@ -15,30 +15,40 @@
 
 //! RCA report parsing, evidence grading and final run-record policy.
 
-use std::collections::BTreeMap;
-
+pub mod accuracy;
+mod capture;
+pub mod coverage;
 mod evidence;
+mod evidence_time;
+pub(crate) mod grading;
 mod ledger;
 mod outcome;
 mod summary;
 
+use std::collections::{BTreeMap, HashSet};
+
+pub use capture::{CapturePoint, CaptureSeries, EvidenceCapture, capture_result};
+pub use coverage::{CallCoverage, ComparisonCitation, call_coverage};
 pub use evidence::{
-    Citation, EvidenceEntry, EvidenceTarget, build_evidence, change_rows, evidence_kind,
-    evidence_target, exit_code, observed_window, summarize_result,
+    Citation, EvidenceEntry, EvidenceExplanation, EvidenceTarget, ReplayAccess, ReplayDenialReason,
+    ReplayDeniedStream, build_evidence, change_rows, evidence_kind, evidence_target, exit_code,
+    observed_window, summarize_result,
 };
 pub use ledger::{
-    BlindSpot, BlindSpotAxis, BlindSpotFix, EvidenceItem, EvidenceLedger, Hypothesis,
-    HypothesisStatus, LeadingEntry, LedgerCall, LedgerCounts, LedgerTool, MAX_BLIND_SPOTS,
-    MAX_EVIDENCE_ITEMS, MAX_HYPOTHESES, MAX_QUERY_BYTES, MAX_TEXT_CHARS, MAX_TITLE_CHARS, Polarity,
-    StatusChange, Strength, build_ledger, leading, leading_history, status_rank, subject,
+    BlindSpot, BlindSpotAxis, BlindSpotFix, ClaimScope, DisproofCheck, DisproofCheckKind,
+    DisproofCheckResult, EvidenceItem, EvidenceLedger, Hypothesis, HypothesisStatus, LeadingEntry,
+    LedgerCall, LedgerCounts, LedgerTool, MAX_BLIND_SPOTS, MAX_EVIDENCE_ITEMS, MAX_HYPOTHESES,
+    MAX_QUERY_BYTES, MAX_TEXT_CHARS, MAX_TITLE_CHARS, Polarity, StatusChange, Strength,
+    build_ledger, leading, leading_history, leading_history_with_calls, status_rank, subject,
 };
 pub use outcome::{EndedBy, OutcomeReason, derive_outcome};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 pub use summary::{
-    RcaRunSummary, ShownChangeState, SummaryCard, SummaryCause, SummaryHypothesis,
+    RcaRunSummary, ShownChangeState, SummaryAction, SummaryCard, SummaryCause, SummaryHypothesis,
     SummaryStatusChange, SummarySuspectChange, SummaryTimelineEntry, TimelineView, VerdictSoFar,
     VerdictSoFarLabel, hypotheses_view, summary_from_record, summary_legacy, summary_live,
+    summary_live_with_evidence_metadata,
 };
 use utoipa::ToSchema;
 
@@ -48,8 +58,10 @@ use super::{
         ProposedAction, SubmittedNextStep, SuspectChange,
     },
     confidence::{
-        ConfidenceGrade, ToolCallRecord, UnverifiedCitation, apply_outcome, grade_confidence,
+        ConfidenceGrade, GradeTrust, ToolCallRecord, UnverifiedCitation, apply_outcome,
+        grade_confidence_with,
     },
+    response::ResolutionCause,
 };
 
 /// Version of [RcaRunRecord] written to `rca_runs.result`.
@@ -65,6 +77,8 @@ pub const RCA_STAGES: [(&str, &str); 7] = [
     ("metrics", "Metrics"),
     ("converge", "Converge"),
 ];
+
+const MAX_CITATION_IDS: usize = 10;
 
 pub fn protocol_stage(stage: &str) -> Option<&'static str> {
     RCA_STAGES
@@ -107,6 +121,8 @@ pub struct SubmittedVerdict {
     pub probable_cause: String,
     pub claimed_confidence: Confidence,
     pub claimed_outcome: RcaOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause_class: Option<ResolutionCause>,
     #[serde(default)]
     pub suspect_change: Option<SubmittedSuspectChange>,
     #[serde(default)]
@@ -427,6 +443,7 @@ fn parse_verdict(input: &Value, defects: &mut Vec<String>) -> Option<SubmittedVe
         probable_cause,
         claimed_confidence: r.required("claimed_confidence", Confidence::Low, "low"),
         claimed_outcome: r.required("claimed_outcome", RcaOutcome::Inconclusive, "inconclusive"),
+        cause_class: r.optional("cause_class"),
         suspect_change: r.optional("suspect_change"),
         impacted_services: r.list("impacted_services"),
         impact: r.optional("impact"),
@@ -450,6 +467,10 @@ pub fn to_analysis_verdict(
     grade: &ConfidenceGrade,
     evidence: &[EvidenceEntry],
 ) -> AnalysisVerdict {
+    let verified_ids: HashSet<&str> = evidence
+        .iter()
+        .flat_map(|entry| entry.ids.iter().map(String::as_str))
+        .collect();
     AnalysisVerdict {
         probable_cause: v.probable_cause.clone(),
         confidence: grade.band,
@@ -470,9 +491,23 @@ pub fn to_analysis_verdict(
             })
             .collect(),
         page_recommendation: v.page_recommendation.clone(),
-        proposed_actions: v.proposed_actions.clone(),
+        proposed_actions: v
+            .proposed_actions
+            .iter()
+            .map(|action| ProposedAction {
+                title: action.title.clone(),
+                kind: action.kind,
+                detail: action.detail.clone(),
+                evidence_ids: verified_citation_ids(&action.evidence_ids, &verified_ids),
+            })
+            .collect(),
         report_ref: v.report_ref.clone(),
-        next_step: v.next_step.clone(),
+        next_step: v.next_step.as_ref().map(|step| SubmittedNextStep {
+            action: step.action.clone(),
+            leads: step.leads.clone(),
+            why: step.why.clone(),
+            evidence_ids: verified_citation_ids(&step.evidence_ids, &verified_ids),
+        }),
     }
 }
 
@@ -500,6 +535,8 @@ fn evidence_label(e: &EvidenceEntry) -> String {
 pub struct VerdictClaims {
     pub confidence: Confidence,
     pub outcome: RcaOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause_class: Option<ResolutionCause>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspect_change_state: Option<SuspectChangeState>,
 }
@@ -543,6 +580,32 @@ pub struct RcaRunRecord {
     pub cited_calls: Vec<ToolCallRecord>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub steer_authors: BTreeMap<String, String>,
+}
+
+impl RcaRunRecord {
+    pub fn strip_gaps_b5_metadata(&mut self) {
+        for item in self
+            .ledger
+            .hypotheses
+            .iter_mut()
+            .flat_map(|h| &mut h.evidence)
+        {
+            item.strip_gaps_b5_metadata();
+        }
+        for entry in &mut self.evidence {
+            entry.strip_gaps_b5_metadata();
+        }
+        for citation in &mut self.unverified {
+            citation.strip_gaps_b5_metadata();
+        }
+        for citation in self.grade.iter_mut().flat_map(|g| &mut g.unverified) {
+            citation.strip_gaps_b5_metadata();
+        }
+        for call in &mut self.cited_calls {
+            call.replay_source_incomplete = None;
+            call.capture = None;
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -606,7 +669,23 @@ fn blocked_detail(blind_spots: &[BlindSpot]) -> String {
 
 /// Build the ledger, grade verified evidence and derive the final outcome in precedence order.
 pub fn record_run_end(input: &RunEndInput) -> RunEndResult {
-    let (ledger, mut blind_spots, counts) = build_ledger(input.calls, Some(input.ended_at_us));
+    record_run_end_with(input, &GradeTrust::default())
+}
+
+pub fn record_run_end_with(input: &RunEndInput, trust: &GradeTrust) -> RunEndResult {
+    record_run_end_with_evidence_metadata(input, trust, false)
+}
+
+pub fn record_run_end_with_evidence_metadata(
+    input: &RunEndInput,
+    trust: &GradeTrust,
+    evidence_metadata: bool,
+) -> RunEndResult {
+    let (ledger, mut blind_spots, counts) = ledger::build_ledger_with_evidence_metadata(
+        input.calls,
+        Some(input.ended_at_us),
+        evidence_metadata,
+    );
     if !input.completed
         && let Some(spot) = run_end_blind_spot(input.stages_run)
     {
@@ -614,16 +693,18 @@ pub fn record_run_end(input: &RunEndInput) -> RunEndResult {
     }
     let submit = input.submit.filter(|_| input.completed);
     let submitted = submit.and_then(|s| s.verdict.as_ref());
-    let (evidence, unverified) = build_evidence(ledger.as_ref(), input.tool_log);
+    let (evidence, unverified) =
+        evidence::build_evidence_with_metadata(ledger.as_ref(), input.tool_log, evidence_metadata);
 
     let (grade, outcome) = match submitted {
         Some(v) => {
-            let mut grade = grade_confidence(
+            let mut grade = grade_confidence_with(
                 v,
                 ledger.as_ref(),
                 &blind_spots,
                 input.tool_log,
                 input.steer_authors,
+                trust,
             );
             let (outcome, reason) = derive_outcome(ledger.as_ref(), &grade, v, input.ended_by);
             apply_outcome(&mut grade, outcome, reason);
@@ -643,8 +724,16 @@ pub fn record_run_end(input: &RunEndInput) -> RunEndResult {
     let timeline = submit.map(|s| s.timeline.clone()).unwrap_or_default();
     let cited_calls: Vec<ToolCallRecord> = evidence
         .iter()
-        .filter_map(|e| input.tool_log.iter().find(|r| r.call_id == e.call_id))
+        .filter_map(|e| {
+            input.tool_log.iter().find(|r| {
+                r.call_id == e.call_id && (!evidence_metadata || (r.success && r.target == e.link))
+            })
+        })
         .cloned()
+        .map(|mut call| {
+            call.capture = None;
+            call
+        })
         .collect();
     let timeline_unverified =
         summary::timeline_view(&timeline, &evidence, &unverified, &cited_calls)
@@ -669,12 +758,13 @@ pub fn record_run_end(input: &RunEndInput) -> RunEndResult {
         .map(|(id, author)| (id.clone(), author.clone()))
         .collect();
 
-    let record = RcaRunRecord {
+    let mut record = RcaRunRecord {
         schema_version: RCA_RECORD_SCHEMA_VERSION,
         verdict: verdict.clone(),
         claims: submitted.map(|v| VerdictClaims {
             confidence: v.claimed_confidence,
             outcome: v.claimed_outcome,
+            cause_class: v.cause_class,
             suspect_change_state: v.suspect_change.as_ref().map(|c| c.state),
         }),
         impact: submitted.and_then(|v| v.impact.clone()),
@@ -692,6 +782,9 @@ pub fn record_run_end(input: &RunEndInput) -> RunEndResult {
         cited_calls,
         steer_authors,
     };
+    if !evidence_metadata {
+        record.strip_gaps_b5_metadata();
+    }
     RunEndResult {
         record,
         verdict,
@@ -699,6 +792,15 @@ pub fn record_run_end(input: &RunEndInput) -> RunEndResult {
         timeline_unverified,
         summary_detail,
     }
+}
+
+fn verified_citation_ids(ids: &[String], verified_ids: &HashSet<&str>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    ids.iter()
+        .filter(|id| verified_ids.contains(id.as_str()) && seen.insert(id.as_str()))
+        .take(MAX_CITATION_IDS)
+        .cloned()
+        .collect()
 }
 
 /// Builders shared by the ledger, evidence, outcome, summary and grade tests.
@@ -729,6 +831,7 @@ pub(crate) mod fixtures {
     pub(crate) fn hyp_input(seq: i64, input: Value) -> LedgerCall {
         LedgerCall {
             seq,
+            part_id: String::new(),
             at_us: seq * 1_000_000,
             tool: LedgerTool::Hypothesis,
             input,
@@ -762,6 +865,7 @@ pub(crate) mod fixtures {
     pub(crate) fn spot(seq: i64, id: &str, axis: &str, fix: &str, title: &str) -> LedgerCall {
         LedgerCall {
             seq,
+            part_id: String::new(),
             at_us: seq * 1_000_000,
             tool: LedgerTool::BlindSpot,
             input: json!({"id": id, "axis": axis, "title": title, "why": "why", "fix": fix}),
@@ -792,6 +896,10 @@ pub(crate) mod fixtures {
             observed: None,
             change_rows: None,
             result_summary: format!("{call_id} summary"),
+            coverage: None,
+            replay_source_incomplete: matches!(tool, "SearchSQL" | "ExtractPatterns")
+                .then_some(false),
+            capture: None,
         }
     }
 
@@ -849,6 +957,7 @@ pub(crate) mod fixtures {
             probable_cause: cause.into(),
             claimed_confidence: claimed,
             claimed_outcome: RcaOutcome::RootCauseIdentified,
+            cause_class: None,
             suspect_change: None,
             impacted_services: vec![],
             impact: None,
@@ -902,7 +1011,10 @@ mod tests {
     use super::*;
     use crate::meta::{
         alerts::priority::AlertPriority,
-        oncall::agent::{ActionKind, PageAction},
+        oncall::{
+            agent::{ActionKind, PageAction},
+            confidence::grade_confidence,
+        },
     };
 
     /// Every field, as `submit_report` sends it.
@@ -947,6 +1059,119 @@ mod tests {
         })
     }
 
+    #[test]
+    fn gaps_b1_parse_submit_accepts_cause_classes_and_drops_invalid_values() {
+        let mut payload = full_payload();
+        let parsed = parse_submit(&payload).unwrap();
+        let verdict = parsed.verdict.unwrap();
+        assert_eq!(verdict.cause_class, None);
+        assert!(parsed.defects.is_empty());
+        let stored = serde_json::to_value(&verdict).unwrap();
+        assert!(stored.get("cause_class").is_none());
+        assert_eq!(
+            serde_json::from_value::<SubmittedVerdict>(stored).unwrap(),
+            verdict
+        );
+
+        for cause in ResolutionCause::ALL {
+            payload["verdict"]["cause_class"] = json!(cause.as_str());
+            let parsed = parse_submit(&payload).unwrap();
+            assert!(parsed.defects.is_empty(), "{cause}");
+            let verdict = parsed.verdict.unwrap();
+            assert_eq!(verdict.cause_class, Some(cause));
+            assert_eq!(
+                serde_json::to_value(verdict).unwrap()["cause_class"],
+                cause.as_str()
+            );
+        }
+
+        for invalid in [json!("unknown_class"), json!(42), json!("")] {
+            payload["verdict"]["cause_class"] = invalid;
+            let parsed = parse_submit(&payload).unwrap();
+            assert_eq!(parsed.verdict.unwrap().cause_class, None);
+            assert_eq!(parsed.defects, ["verdict.cause_class: invalid, dropped"]);
+        }
+    }
+
+    #[test]
+    fn gaps_b3_submit_keeps_up_to_ten_distinct_verified_ids_per_action_and_step() {
+        use fixtures::{PROM, cited, hyp, prom};
+
+        let mut payload = full_payload();
+        let mut ids = vec![json!(17), json!({"id": "e12"}), json!("e999"), json!("e12")];
+        ids.extend((1..=11).map(|id| json!(format!("e{id}"))));
+        ids.insert(5, json!("e1"));
+        payload["verdict"]["proposed_actions"][0]["evidence_ids"] = json!(ids);
+        payload["verdict"]["proposed_actions"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "title": "Check", "kind": "other", "detail": "Pool", "evidence_ids": 42
+            }));
+        payload["verdict"]["next_step"] =
+            json!({"leads": ["B1"], "why": "Check the pool", "evidence_ids": ids});
+        let parsed = parse_submit(&payload).unwrap();
+        assert!(parsed.defects.is_empty());
+        let submitted = parsed.verdict.as_ref().unwrap();
+        assert_eq!(submitted.proposed_actions.len(), 2);
+        assert!(submitted.proposed_actions[1].evidence_ids.is_empty());
+
+        let calls = [
+            hyp(
+                1,
+                "h1",
+                "testing",
+                (1..=10)
+                    .map(|id| cited(&format!("e{id}"), PROM, "data", "supports"))
+                    .collect(),
+            ),
+            hyp(
+                2,
+                "h2",
+                "testing",
+                vec![
+                    cited("e11", PROM, "data", "supports"),
+                    cited("e12", PROM, "missing", "supports"),
+                ],
+            ),
+        ];
+        let end = record_run_end(&RunEndInput {
+            submit: Some(&parsed),
+            calls: &calls,
+            tool_log: &[prom("data", "pool_active", 1)],
+            stages_run: &[],
+            ended_by: EndedBy::Agent,
+            completed: true,
+            steer_authors: &BTreeMap::new(),
+            ended_at_us: fixtures::RUN_END_US,
+        });
+        let verdict = serde_json::to_value(end.record.verdict.unwrap()).unwrap();
+        let kept = json!((1..=10).map(|id| format!("e{id}")).collect::<Vec<_>>());
+        assert_eq!(verdict["proposed_actions"][0]["evidence_ids"], kept);
+        assert!(verdict["proposed_actions"][1].get("evidence_ids").is_none());
+        assert_eq!(verdict["next_step"]["evidence_ids"], kept);
+        assert_eq!(verdict["next_step"]["leads"], json!(["B1"]));
+        assert_eq!(end.record.unverified.len(), 1);
+        assert_eq!(end.record.unverified[0].evidence_id, "e12");
+    }
+
+    #[test]
+    fn gaps_b3_submit_keeps_optional_citations_omitted_when_absent_or_not_an_array() {
+        let mut payload = full_payload();
+        payload["verdict"]["next_step"] = json!({"leads": ["B1"], "why": "Check the pool"});
+        let without_ids = parse_submit(&payload).unwrap();
+        assert!(without_ids.defects.is_empty());
+        let wire = serde_json::to_value(without_ids.verdict.as_ref().unwrap()).unwrap();
+        assert_eq!(wire["next_step"], payload["verdict"]["next_step"]);
+        assert_eq!(
+            wire["proposed_actions"],
+            payload["verdict"]["proposed_actions"]
+        );
+
+        payload["verdict"]["next_step"]["evidence_ids"] = json!("e1");
+        assert_eq!(parse_submit(&payload).unwrap(), without_ids);
+    }
+
     /// Every field of the payload reaches `RcaSubmit`.
     #[test]
     fn a_full_submit_payload_parses_every_field() {
@@ -962,6 +1187,7 @@ mod tests {
                 probable_cause: "fd leak introduced by querier v0.14.2".into(),
                 claimed_confidence: Confidence::Medium,
                 claimed_outcome: RcaOutcome::RootCauseIdentified,
+                cause_class: None,
                 suspect_change: Some(SubmittedSuspectChange {
                     kind: ChangeKind::Deploy,
                     reference: "querier v0.14.2".into(),
@@ -987,6 +1213,7 @@ mod tests {
                     title: "Roll back the querier".into(),
                     kind: ActionKind::Rollback,
                     detail: "to v0.14.1".into(),
+                    evidence_ids: Vec::new(),
                 }],
                 report_ref: "inc_9/rca/1".into(),
                 next_step: None,
@@ -1031,6 +1258,7 @@ mod tests {
             action: action.map(str::to_string),
             leads: leads.iter().map(|l| l.to_string()).collect(),
             why: why.to_string(),
+            evidence_ids: Vec::new(),
         };
         let cases = [
             (full_payload(), None, vec![]),

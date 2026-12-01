@@ -183,8 +183,23 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 175: create ai_memory and ai_memory_revisions.
 // 176: add ai_memory_revisions.flags, why a pending edit needs a closer look.
 // 177: add ai_memory.settings_at/settings_region and ai_memory_tombstones for replication.
-// 178: add llm_annotation_queue_items.source_stream.
-pub const DB_SCHEMA_VERSION: u64 = 178;
+// 178: create rca_delivery_obligations, the delivery each run owes its on-call records.
+// 179: add incident_events.seq, raised by every write of an incident's timeline.
+// 180: add the Phase 1 Incidents v2 columns and indexes of alert_incidents.
+// 181: create rca_skipped_pages, add rca_runs.run_number and fenced, and add
+//      service_streams.streams_cut, recomputed once for existing rows.
+// 182: create incident_contexts and incident_declare_keys.
+// 183: reserved for incident_links (held slice).
+// 184: create incident_recovery_checks.
+// 185: create rca_feedback.
+// 186: add the on-call delivery claim token.
+// 187: preserve the per-org numbering sequence when legacy incidents are backfilled.
+// 188: add llm_annotation_queue_items.source_stream (178 on main).
+// 189: create incident_reviews.
+// 198: create incident field defs, values and types.
+// 201: create incident_chat_rooms.
+// 202: create Teams bot tables.
+pub const DB_SCHEMA_VERSION: u64 = 202;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables

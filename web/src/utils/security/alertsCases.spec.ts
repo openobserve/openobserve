@@ -133,6 +133,14 @@ describe("cases", () => {
       data: { from: null, to: "d@b.c", user_id: "a@b.c" },
     });
     expect(assigned).toMatchObject({ key: "assigned", actor: "a@b.c" });
+    const comms = (to: string | null) =>
+      toTimelineEntry({
+        timestamp: 8,
+        type: "AssignmentChanged",
+        data: { from: null, to, user_id: "a@b.c", role: "comms" },
+      }).key;
+    expect(comms("d@b.c")).toBe("commsOwnerSet");
+    expect(comms(null)).toBe("commsOwnerCleared");
     const attached = toTimelineEntry({
       timestamp: 9,
       type: "AlertsAttached",
@@ -180,12 +188,14 @@ describe("case detections from a real incident payload", () => {
     id: "inc-1",
     org_id: "default",
     status: "open",
+    phase: "open",
     severity: "P2",
     first_alert_at: 1_000,
     last_alert_at: 9_000,
     alert_count: 3,
     created_at: 1_000,
     updated_at: 9_000,
+    rca: null,
     alerts: [
       { id: "a1", name: "AWS_Root_Account_Activity", stream_name: "cloudtrail", enabled: true },
       { id: "a2", name: "AWS_IAM_Access_Key_Created", stream_name: "cloudtrail", enabled: true },

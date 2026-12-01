@@ -1016,6 +1016,7 @@ mod tests {
         alert_incidents::Model {
             id: "inc-1".into(),
             org_id: "demo-org".into(),
+            number: None,
             status: "open".into(),
             severity: "P2".into(),
             group_values,
@@ -1043,6 +1044,8 @@ mod tests {
             security_case: false,
             historical: false,
             last_detection_at: None,
+            incident_type_id: None,
+            ..Default::default()
         }
     }
 
@@ -1088,6 +1091,7 @@ mod tests {
             profiles_streams: serde_json::json!([]),
             field_name_mapping: None,
             last_seen: 1,
+            streams_cut: 0,
         };
         let records = [
             record("checkout", &["checkout", "cart"]),

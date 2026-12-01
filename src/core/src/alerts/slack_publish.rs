@@ -40,6 +40,7 @@ use sha2::{Digest, Sha256};
 use crate::alerts::notifications::{
     apply_template_body,
     context::NotificationContext,
+    notify::INCIDENT_WORKFLOW_TEMPLATE,
     render::{
         DEFAULT_LINK_LABEL,
         markdown::{escape_mrkdwn, markdown_to_mrkdwn},
@@ -293,6 +294,12 @@ fn templated_post_event(
     let rendered = render_wire(template, ctx)?;
     let thread = anomaly_thread(ctx);
     let mut target = post_target(org_id, destination_id, "", now.max(0) as u64);
+    if template.name == INCIDENT_WORKFLOW_TEMPLATE
+        && let Some(key) = ctx.episode_id.as_deref()
+    {
+        target.group_key = key;
+        target.seq = 0;
+    }
     if let Some((anomaly_id, hint)) = thread {
         // The leader finds the thread by detector, and each fire's data time keys its root row.
         target.alert_id = anomaly_id;

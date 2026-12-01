@@ -28,7 +28,6 @@ pub mod authz;
 pub mod autoobserve;
 #[cfg(feature = "enterprise")]
 pub mod autoresolve;
-#[cfg(any(feature = "enterprise", test))]
 pub mod background_access;
 pub mod bootstrap;
 pub mod cache;

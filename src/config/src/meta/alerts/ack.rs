@@ -27,6 +27,7 @@ pub enum AckSource {
     #[default]
     Api,
     Slack,
+    Teams,
     Oncall,
     Incident,
     /// A source from a newer release; the original label is not kept.
@@ -146,6 +147,12 @@ pub struct UnackRequest {
 #[serde(default)]
 pub struct ProblemAckRequest {
     pub take_over: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assign_self: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_holder: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_lead: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -273,6 +280,7 @@ mod tests {
             (AckSource::Ui, "ui"),
             (AckSource::Api, "api"),
             (AckSource::Slack, "slack"),
+            (AckSource::Teams, "teams"),
             (AckSource::Oncall, "oncall"),
             (AckSource::Incident, "incident"),
         ] {

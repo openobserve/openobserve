@@ -18,12 +18,14 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use strum::{EnumIter, EnumString, IntoStaticStr};
 use utoipa::ToSchema;
 
 use crate::meta::oncall::{
     agent::Confidence,
     confidence::is_call_ref,
     rca_run::{Polarity, Strength},
+    response::ResolutionCause,
 };
 
 pub const AUTORESOLVE_RUNS_STREAM: &str = "_o2_autoresolve_runs";
@@ -74,7 +76,7 @@ const WEBHOOK_HOSTS: [&str; 9] = [
     "events.pagerduty.com",
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RunState {
     Investigating,
@@ -152,20 +154,20 @@ impl RunState {
     pub fn can_move_to(self, next: RunState) -> bool {
         use RunState::*;
         match self {
-            Investigating => matches!(next, WaitingApproval | NoChange | Failed),
+            Investigating => matches!(next, WaitingApproval | NoChange | Failed | Declined),
             WaitingApproval => matches!(next, Proceeding | Declined | Lapsed | Investigating),
             Proceeding => matches!(
                 next,
                 Checking | StepFailed | OutcomeUnknown | WaitingApproval | Failed | NoChange
             ),
             Checking => matches!(next, Worked | NoChange | Worse | Failed | OutcomeUnknown),
-            Worse | Worked | OutcomeUnknown | NoChange => next == Investigating,
+            Worse | Worked | OutcomeUnknown | NoChange | Declined => next == Investigating,
             _ => false,
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StepState {
     Proposed,
@@ -262,6 +264,103 @@ impl Verdict {
     }
 }
 
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    EnumIter,
+    EnumString,
+    IntoStaticStr,
+    ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum PlatformVerdict {
+    Checking,
+    Verified,
+    Held,
+    NotRecovering,
+    Worse,
+    Relapsed,
+    Expired,
+    Unverified,
+    NoSignal,
+    Superseded,
+    Cancelled,
+    Retracted,
+}
+
+impl PlatformVerdict {
+    pub const REDUCTION_ORDER: &[Self] = &[
+        Self::Worse,
+        Self::Relapsed,
+        Self::NotRecovering,
+        Self::Expired,
+        Self::Unverified,
+        Self::Checking,
+        Self::Verified,
+        Self::Held,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
+
+    /// A relapse ends an attempt only during the post-resolve soak, so it needs event context.
+    pub const fn is_terminal(self) -> bool {
+        matches!(
+            self,
+            Self::NoSignal | Self::Superseded | Self::Cancelled | Self::Retracted
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, EnumString, IntoStaticStr)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum EffectOutcome {
+    Started,
+    SkippedBusy,
+    SkippedCap,
+    SkippedTerminal,
+}
+
+impl EffectOutcome {
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, EnumString, IntoStaticStr)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum CauseSource {
+    Person,
+    AiVerdict,
+    AutoresolveConfirmed,
+}
+
+impl CauseSource {
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct SuggestedCause {
+    pub class: String,
+    pub text: String,
+    pub run_id: String,
+    pub revision: i32,
+    pub band: String,
+}
+
+pub type PreFixValues = BTreeMap<String, f64>;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PersonVerdict {
@@ -330,11 +429,12 @@ pub struct PlanInput {
     pub omitted_count: u32,
     pub omitted_reason: Option<String>,
     pub missing_capability: Option<String>,
-    // `cause` and `evidence` are skipped when absent so plans stored before them keep their
-    // fingerprint.
+    // Optional cause fields are skipped so older plans keep their fingerprint.
     /// The cause the agent's reads confirmed; the run page shows it first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cause: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause_class: Option<ResolutionCause>,
     /// The reads that show the cause, each citing a call by its ref.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<PlanEvidence>,
@@ -379,6 +479,8 @@ pub struct PlanRevision {
     pub planned_at_us: i64,
     #[serde(default)]
     pub cause: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause_class: Option<ResolutionCause>,
     #[serde(default)]
     pub evidence: Vec<PlanEvidence>,
     #[serde(default)]
@@ -389,41 +491,13 @@ pub struct PlanRevision {
     pub attempt: Option<PlanAttempt>,
 }
 
-/// The approval and the agent's check of one plan, as the run held them before a replan.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
-pub struct PlanAttempt {
-    #[serde(default)]
-    pub option_id: Option<String>,
-    #[serde(default)]
-    pub approved_by: Option<String>,
-    #[serde(default)]
-    pub approved_at_us: Option<i64>,
-    /// The state the run left, such as `worked`.
-    pub state: String,
-    #[serde(default)]
-    pub verdict: Option<String>,
-    #[serde(default)]
-    pub explanation: Option<String>,
-    #[serde(default)]
-    pub ended_at_us: Option<i64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
-pub struct PlanRevisionOption {
-    pub title: String,
-    pub recommended: bool,
-    #[serde(default)]
-    pub partial_fix: Option<String>,
-    #[serde(default)]
-    pub confidence: Option<Confidence>,
-}
-
 impl PlanRevision {
     pub fn of(plan: &PlanInput, revision: i32, planned_at_us: i64) -> Self {
         Self {
             revision,
             planned_at_us,
             cause: plan.cause.clone(),
+            cause_class: plan.cause_class,
             evidence: plan.evidence.clone(),
             missing_capability: plan.missing_capability.clone(),
             options: plan
@@ -439,6 +513,60 @@ impl PlanRevision {
             attempt: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovedVia {
+    #[default]
+    Web,
+    SlackIncident,
+    SlackApprovals,
+}
+
+/// The approval and the agent's check of one plan, as the run held them before a replan.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct PlanAttempt {
+    #[serde(default)]
+    pub option_id: Option<String>,
+    #[serde(default)]
+    pub approved_by: Option<String>,
+    #[serde(default)]
+    pub approved_at_us: Option<i64>,
+    #[serde(default)]
+    pub approved_via: ApprovedVia,
+    /// The state the run left, such as `worked`.
+    pub state: String,
+    #[serde(default)]
+    pub verdict: Option<String>,
+    #[serde(default)]
+    pub explanation: Option<String>,
+    #[serde(default)]
+    pub ended_at_us: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incident_binding: Option<IncidentBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replan_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replanned_by: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct IncidentBinding {
+    pub lifecycle_epoch: i64,
+    pub seen_attempt_id: Option<String>,
+    pub confirm_supersede_attempt_id: Option<String>,
+    pub approved_by: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct PlanRevisionOption {
+    pub title: String,
+    pub recommended: bool,
+    #[serde(default)]
+    pub partial_fix: Option<String>,
+    #[serde(default)]
+    pub confidence: Option<Confidence>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -541,6 +669,11 @@ impl std::fmt::Display for RefError {
 }
 
 impl std::error::Error for RefError {}
+
+/// Attempt IDs have at most 27 characters, so even the longest generation fits the key column.
+pub fn replan_effect_key(attempt_id: &str, generation: i64) -> String {
+    format!("replan:{attempt_id}:{generation}")
+}
 
 pub fn canonical_json(v: &Value) -> String {
     let mut out = String::new();
@@ -1095,10 +1228,37 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_without_a_cause_class_keeps_its_fingerprint() {
+        let legacy = json!({
+            "options": [],
+            "omitted_count": 1,
+            "omitted_reason": null,
+            "missing_capability": null,
+            "cause": "service saturated"
+        });
+        let mut plan: PlanInput = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(plan.cause_class, None);
+        assert_eq!(serde_json::to_value(&plan).unwrap(), legacy);
+        let fingerprint = plan_fingerprint(&plan, 2);
+        assert_eq!(
+            fingerprint,
+            "ac3502a89a4434431c5b0c50a22d045d6ae2076652d783989bd8f0ed31c330cf"
+        );
+
+        plan.cause_class = Some(ResolutionCause::CapacityOrLoad);
+        assert_eq!(
+            serde_json::to_value(&plan).unwrap()["cause_class"],
+            "capacity_or_load"
+        );
+        assert_ne!(plan_fingerprint(&plan, 2), fingerprint);
+    }
+
+    #[test]
     fn run_state_moves_only_along_the_spine() {
         use RunState::*;
         let cases = [
             (Investigating, WaitingApproval, true),
+            (Investigating, Declined, true),
             (WaitingApproval, Proceeding, true),
             (Proceeding, WaitingApproval, true),
             (Proceeding, NoChange, true),
@@ -1109,11 +1269,148 @@ mod tests {
             (Checking, OutcomeUnknown, true),
             (Worked, Proceeding, false),
             (Lapsed, Proceeding, false),
-            (Declined, Investigating, false),
+            (Declined, Investigating, true),
         ];
         for (from, to, ok) in cases {
             assert_eq!(from.can_move_to(to), ok, "{from:?} -> {to:?}");
         }
+    }
+
+    #[test]
+    fn lifecycle_adds_only_decline_and_replan_moves() {
+        use RunState::*;
+        let states = [
+            Investigating,
+            WaitingApproval,
+            Proceeding,
+            Checking,
+            Worked,
+            NoChange,
+            Worse,
+            Declined,
+            Lapsed,
+            StepFailed,
+            OutcomeUnknown,
+            Failed,
+        ];
+        for from in states {
+            for to in states {
+                let previously_allowed = match from {
+                    Investigating => matches!(to, WaitingApproval | NoChange | Failed),
+                    WaitingApproval => matches!(to, Proceeding | Declined | Lapsed | Investigating),
+                    Proceeding => matches!(
+                        to,
+                        Checking
+                            | StepFailed
+                            | OutcomeUnknown
+                            | WaitingApproval
+                            | Failed
+                            | NoChange
+                    ),
+                    Checking => matches!(to, Worked | NoChange | Worse | Failed | OutcomeUnknown),
+                    Worse | Worked | OutcomeUnknown | NoChange => to == Investigating,
+                    Declined | Lapsed | StepFailed | Failed => false,
+                };
+                assert_eq!(
+                    from.can_move_to(to),
+                    previously_allowed
+                        || matches!(
+                            (from, to),
+                            (Investigating, Declined) | (Declined, Investigating)
+                        ),
+                    "{from:?} -> {to:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn platform_verdict_strings_round_trip() {
+        use PlatformVerdict::*;
+        for (verdict, name, terminal) in [
+            (Checking, "checking", false),
+            (Verified, "verified", false),
+            (Held, "held", false),
+            (NotRecovering, "not_recovering", false),
+            (Worse, "worse", false),
+            (Relapsed, "relapsed", false),
+            (Expired, "expired", false),
+            (Unverified, "unverified", false),
+            (NoSignal, "no_signal", true),
+            (Superseded, "superseded", true),
+            (Cancelled, "cancelled", true),
+            (Retracted, "retracted", true),
+        ] {
+            assert!(name.len() <= 16);
+            assert_eq!(verdict.as_str(), name);
+            assert_eq!(name.parse::<PlatformVerdict>().unwrap(), verdict);
+            assert_eq!(serde_json::to_value(verdict).unwrap(), json!(name));
+            assert_eq!(
+                serde_json::from_value::<PlatformVerdict>(json!(name)).unwrap(),
+                verdict
+            );
+            assert_eq!(verdict.is_terminal(), terminal);
+        }
+        assert_eq!(
+            PlatformVerdict::REDUCTION_ORDER,
+            &[
+                Worse,
+                Relapsed,
+                NotRecovering,
+                Expired,
+                Unverified,
+                Checking,
+                Verified,
+                Held
+            ]
+        );
+    }
+
+    #[test]
+    fn effect_outcome_strings_round_trip() {
+        use EffectOutcome::*;
+        for (outcome, name) in [
+            (Started, "started"),
+            (SkippedBusy, "skipped_busy"),
+            (SkippedCap, "skipped_cap"),
+            (SkippedTerminal, "skipped_terminal"),
+        ] {
+            assert_eq!(outcome.as_str(), name);
+            assert_eq!(name.parse::<EffectOutcome>().unwrap(), outcome);
+            assert_eq!(serde_json::to_value(outcome).unwrap(), json!(name));
+            assert_eq!(
+                serde_json::from_value::<EffectOutcome>(json!(name)).unwrap(),
+                outcome
+            );
+        }
+    }
+
+    #[test]
+    fn cause_source_strings_round_trip() {
+        use CauseSource::*;
+        for (source, name) in [
+            (Person, "person"),
+            (AiVerdict, "ai_verdict"),
+            (AutoresolveConfirmed, "autoresolve_confirmed"),
+        ] {
+            assert_eq!(source.as_str(), name);
+            assert_eq!(name.parse::<CauseSource>().unwrap(), source);
+            assert_eq!(serde_json::to_value(source).unwrap(), json!(name));
+            assert_eq!(
+                serde_json::from_value::<CauseSource>(json!(name)).unwrap(),
+                source
+            );
+        }
+    }
+
+    #[test]
+    fn replan_effect_key_includes_attempt_and_generation() {
+        let attempt_id = "012345678901234567890123456";
+        assert_eq!(
+            replan_effect_key(attempt_id, 42),
+            "replan:012345678901234567890123456:42"
+        );
+        assert!(replan_effect_key(attempt_id, i64::MIN).len() <= 128);
     }
 
     #[test]

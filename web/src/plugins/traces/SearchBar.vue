@@ -212,7 +212,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <ODropdown
           :open="moreMenuOpen"
           side="bottom"
-          align="start"
+          :align="canDeclare ? 'end' : 'start'"
           @update:open="moreMenuOpen = $event"
         >
           <template #trigger>
@@ -419,7 +419,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               >
               <OButton
                 v-else
-                :variant="showRunQueryPending ? 'pending' : 'ghost'"
+                :variant="
+                  incidentOverlayOpen ? 'outline' : showRunQueryPending ? 'pending' : 'ghost'
+                "
                 data-test="logs-search-bar-refresh-btn"
                 data-cy="search-bar-refresh-button"
                 :data-run-pending="showRunQueryPending ? 'true' : undefined"
@@ -431,7 +433,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   store.state.zoConfig.auto_query_enabled
                     ? 'rounded-s-default! rounded-e-none!'
                     : 'rounded-default',
-                  showRunQueryPending
+                  incidentOverlayOpen || showRunQueryPending
                     ? ''
                     : 'bg-button-primary! text-button-primary-foreground! hover:ring-button-primary/70 hover:opacity-90 hover:ring-2',
                 ]"
@@ -550,7 +552,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
             <ODropdownSeparator />
 
-            <ODropdownGroup :label="t('search.menuGroupAlerts')">
+            <ODropdownGroup
+              :label="
+                t(canDeclare ? 'alerts.incidents.declare.menuGroup' : 'search.menuGroupAlerts')
+              "
+            >
               <ODropdownItem
                 data-test="traces-create-alert-btn"
                 :disabled="!!createAlertDisabledReason"
@@ -559,7 +565,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @select="onCreateAlert"
               >
                 <template #icon-left>
+                  <OIcon v-if="canDeclare" :name="createAlertIcon" size="sm" />
                   <span
+                    v-else
                     class="rounded-default bg-section-header-bg text-text-secondary inline-flex h-7 w-7 shrink-0 items-center justify-center"
                   >
                     <OIcon :name="createAlertIcon" size="sm" />
@@ -567,6 +575,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </template>
                 {{ t("alerts.prefill.sources.traces.label") }}
               </ODropdownItem>
+              <AddToIncidentAction
+                v-if="canDeclare"
+                source="traces"
+                :build="buildIncidentCapture"
+                :disabled-reason="incidentDisabledReason"
+                anchor-test="traces-search-bar-more-actions-btn"
+                data-test="traces-add-to-incident-btn"
+              />
+              <DeclareIncidentAction
+                v-if="canDeclare"
+                source="traces"
+                :build="buildIncidentCapture"
+                :disabled-reason="incidentDisabledReason"
+                anchor-test="traces-search-bar-more-actions-btn"
+                data-test="traces-declare-incident-btn"
+              />
             </ODropdownGroup>
 
             <ODropdownSeparator />
@@ -854,6 +878,11 @@ import {
   type PropType,
 } from "vue";
 import { useQueryPlaceholder } from "@/components/logs/useQueryPlaceholder";
+import {
+  incidentOverlayRequest,
+  useIncidentDeclare,
+} from "@/composables/incidents/useIncidentDeclare";
+import type { CaptureInput } from "@/utils/incidents/declare/capture";
 import { useTracesAlertAction } from "@/plugins/traces/composables/useTracesAlertAction";
 import { getAlertSource } from "@/utils/alerts/alertSourceRegistry";
 import { resolveTracesFilter } from "@/utils/traces/resolveTracesFilter";
@@ -962,9 +991,18 @@ import {
   deleteSavedViewMutation,
 } from "@/services/saved_views.queries";
 
+const DeclareIncidentAction = defineAsyncComponent(
+  () => import("@/components/incidents/declare/DeclareIncidentAction.vue"),
+);
+const AddToIncidentAction = defineAsyncComponent(
+  () => import("@/components/incidents/declare/AddToIncidentAction.vue"),
+);
+
 export default defineComponent({
   name: "ComponentSearchSearchBar",
   components: {
+    DeclareIncidentAction,
+    AddToIncidentAction,
     AssistantSpark,
     OPageHeaderStatus,
     OTag,
@@ -1053,6 +1091,24 @@ export default defineComponent({
   },
   setup(props, { emit }) {
     const router = useRouter();
+    const { canDeclare } = useIncidentDeclare();
+    const incidentOverlayOpen = computed(
+      () => canDeclare.value && (moreMenuOpen.value || !!incidentOverlayRequest.value),
+    );
+    const buildIncidentCapture = (): CaptureInput => {
+      const executed = searchObj.meta.incidentQuery;
+      const selection = searchObj.data.traceDetails;
+      const traceId = selection.selectedTrace?.trace_id;
+      return [
+        "traces",
+        executed,
+        router.currentRoute.value.path,
+        traceId && executed?.stream === searchObj.data.stream.selectedStream.value
+          ? { trace_id: traceId, span_id: selection.selectedSpanId || undefined }
+          : {},
+        searchObj.data.queryResults?.total ?? undefined,
+      ];
+    };
     const { t } = useI18nTyped();
     const store = useStore();
 
@@ -1658,6 +1714,11 @@ export default defineComponent({
     const createAlertDisabledReason = computed(
       () => sqlModeUnavailable.value ?? alertDisabledReason.value,
     );
+    const incidentDisabledReason = computed(() =>
+      searchObj.meta.incidentQuery
+        ? null
+        : createAlertDisabledReason.value || t("search.queryActions.runFirst"),
+    );
     const createAlertIcon = getAlertSource("traces").icon;
     const createAlertNote = computed(() =>
       queryNotRun.value ? t("search.queryActions.usesUnrunQuery") : null,
@@ -2132,6 +2193,10 @@ export default defineComponent({
       updateDateTime,
       downloadLogs,
       createAlertDisabledReason,
+      canDeclare,
+      incidentOverlayOpen,
+      buildIncidentCapture,
+      incidentDisabledReason,
       createAlertNote,
       createAlertIcon,
       onCreateAlert,

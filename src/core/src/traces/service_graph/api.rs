@@ -26,6 +26,8 @@ use common::meta::http::HttpResponse as MetaHttpResponse;
 use config::meta::stream::StreamType;
 use serde::Deserialize;
 
+#[cfg(feature = "enterprise")]
+use super::v4::history::EdgeFilter;
 #[cfg(any(feature = "enterprise", test))]
 use crate::authz::{
     StreamAccessChecker, check_each,
@@ -207,7 +209,7 @@ pub fn trace_stream_object<'a>(stream: &'a str, placeholder: &str) -> Option<Obj
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
+        ("x-o2-mcp" = json!({"enabled": true, "description": "Request, error and latency trend of one service graph edge", "category": "traces"}))
     )
 )]
 #[cfg(feature = "enterprise")]
@@ -267,6 +269,24 @@ pub async fn get_edge_history(
     _query: EdgeHistoryQuery,
 ) -> HttpResponse {
     MetaHttpResponse::forbidden("Not Supported")
+}
+
+#[cfg(feature = "enterprise")]
+pub async fn downstream_edge_filter(
+    org_id: &str,
+    user_id: &str,
+    client: &str,
+) -> Option<EdgeFilter> {
+    let readable = readable_trace_streams(org_id, user_id, None, &Scope::every())
+        .await
+        .ok()?;
+    let scope = scope_streams(None, readable)?;
+    Some(EdgeFilter {
+        client: Some(client.to_owned()),
+        trace_stream: scope.trace_stream,
+        visible_streams: scope.visible_streams,
+        ..Default::default()
+    })
 }
 
 /// GetCurrentTopology (OSS - Not Supported)

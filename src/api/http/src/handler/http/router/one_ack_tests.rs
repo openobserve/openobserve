@@ -113,10 +113,10 @@ async fn seed() {
     organizations::add(org(), org(), OrganizationType::Custom)
         .await
         .unwrap();
-    add_user(admin(), UserRole::Admin, "tok-admin").await;
-    add_user(taker(), UserRole::Admin, "tok-taker").await;
-    add_user(member(), UserRole::Viewer, "tok-member").await;
-    add_user(stranger(), UserRole::Viewer, "tok-stranger").await;
+    add_user(org(), admin(), UserRole::Admin, "tok-admin").await;
+    add_user(org(), taker(), UserRole::Admin, "tok-taker").await;
+    add_user(org(), member(), UserRole::Viewer, "tok-member").await;
+    add_user(org(), stranger(), UserRole::Viewer, "tok-stranger").await;
     add_root().await;
     folders::put(
         org(),
@@ -132,7 +132,7 @@ async fn seed() {
     .unwrap();
 }
 
-async fn add_user(email: &str, role: UserRole, token: &str) {
+async fn add_user(org_id: &str, email: &str, role: UserRole, token: &str) {
     users::add(UserRecord {
         email: email.to_string(),
         first_name: "A".to_string(),
@@ -151,7 +151,7 @@ async fn add_user(email: &str, role: UserRole, token: &str) {
     })
     .await
     .unwrap();
-    org_users::add(org(), email, role, token, None)
+    org_users::add(org_id, email, role, token, None)
         .await
         .unwrap();
 }
@@ -356,6 +356,25 @@ async fn call_as(
     (status, value)
 }
 
+/// [`post`] as the MCP server's loopback sends it, with its marker header.
+async fn post_mcp(user: &str, uri: &str, body: Value) -> (StatusCode, Value) {
+    let basic = BASE64_STANDARD.encode(format!("{user}:{PASSWORD}"));
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header("Authorization", format!("Basic {basic}"))
+        .header("content-type", "application/json")
+        .header("x-o2-mcp", "loopback")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let response = app().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let value = serde_json::from_slice(&bytes)
+        .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).to_string()));
+    (status, value)
+}
+
 /// An unauthenticated form post, as a mail client or Twilio sends it.
 async fn post_form(uri: &str, form: &str) -> (StatusCode, String) {
     let request = Request::builder()
@@ -384,6 +403,45 @@ async fn token_for(response_id: &str, user: &str, purpose: token::TokenPurpose) 
 
 async fn post(user: &str, uri: &str, body: Value) -> (StatusCode, Value) {
     call_as(user, Method::POST, uri, Some(body)).await
+}
+
+#[tokio::test]
+async fn s38_status_updates_are_disabled_after_authentication() {
+    use config::meta::feature::Feature;
+    use o2_enterprise::enterprise::common::config::with_incidents_v2;
+
+    meta_store().await;
+    let org = format!("s38_{}", config::ider::uuid());
+    organizations::add(&org, &org, OrganizationType::Custom)
+        .await
+        .unwrap();
+    let actor = format!("admin@{org}.test").replace('_', "-");
+    add_user(&org, &actor, UserRole::Admin, "s38_status_update_token").await;
+    let check = async {
+        assert!(super::license_denial(&[Feature::Incidents]).is_some());
+        for (action, body) in [
+            ("draft", json!({"audience": "team"})),
+            (
+                "send",
+                json!({"audience": "team", "text": "A status update"}),
+            ),
+        ] {
+            let uri = format!("/api/v2/{org}/alerts/incidents/missing/status_update/{action}");
+            let unauthenticated = Request::builder()
+                .method(Method::POST)
+                .uri(&uri)
+                .body(Body::empty())
+                .unwrap();
+            let response = app().oneshot(unauthenticated).await.unwrap();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{action}");
+            let (status, json) = post(&actor, &uri, body).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{action}: {json}");
+            assert_eq!(json, serde_json::json!({"code": "v2_disabled"}));
+        }
+    };
+    super::TEST_UNENTITLED_FEATURE
+        .scope(Feature::Incidents, with_incidents_v2(false, check))
+        .await;
 }
 
 /// AK-1: an alert alone is its firing; in an incident, and behind an incident page, the incident.
@@ -813,6 +871,93 @@ async fn a_mute_snoozes_the_open_page() {
     let until = page(&response.id).await.snoozed_until.expect("snoozed");
     assert_eq!(body["pages"][0]["snoozed_until"], until, "{body}");
     assert!(until > now_micros() + 29 * 60 * 1_000_000, "{until}");
+}
+
+/// F22 (D34, D40): an MCP call or the SRE agent cannot act on a firing's page; a person can.
+async fn an_ai_principal_cannot_act_on_a_firing_page() {
+    use config::meta::user::{SRE_AGENT_EMAIL_PREFIX, SRE_AGENT_EMAIL_SUFFIX};
+
+    let agent = format!("{SRE_AGENT_EMAIL_PREFIX}{}{SRE_AGENT_EMAIL_SUFFIX}", org());
+    add_user(org(), &agent, UserRole::Admin, "tok-agent").await;
+    let alert_id = firing_alert("f22").await;
+    let response = alert_page(
+        &alert_id,
+        Some(&team("f22", &[admin(), agent.as_str()]).await),
+    )
+    .await;
+    cache_alert(&alert_id).await;
+    let base = format!("/api/{}/oncall/responses/{}", org(), response.id);
+    let mute = format!("/api/v2/{}/alerts/{alert_id}/mute", org());
+    for (who, by_mcp) in [(admin(), true), (agent.as_str(), false)] {
+        for (path, body, code, verb) in [
+            ("acknowledge", json!({}), "ack_refused", "acknowledge"),
+            (
+                "acknowledge",
+                json!({"take_over": true}),
+                "ack_refused",
+                "take over",
+            ),
+            ("snooze", json!({"minutes": 5}), "ack_refused", "snooze"),
+            ("unsnooze", json!({}), "ack_refused", "unsnooze"),
+            ("unacknowledge", json!({}), "ack_refused", "unacknowledge"),
+            ("resolve", json!({}), "ack_refused", "resolve"),
+            ("notes", json!({"body": "x"}), "ack_refused", "add a note"),
+            (
+                "handoff",
+                json!({"to": member()}),
+                "ack_refused",
+                "hand off",
+            ),
+            ("escalate", json!({}), "ack_refused", "escalate"),
+            (
+                "confirm-recovery",
+                json!({}),
+                "ack_refused",
+                "confirm the recovery",
+            ),
+            ("promote", json!({}), "ack_refused", "promote"),
+            ("", json!({"minutes": 30}), "mute_refused", "mute"),
+        ] {
+            let uri = if path.is_empty() {
+                mute.clone()
+            } else {
+                format!("{base}/{path}")
+            };
+            let (status, body) = if by_mcp {
+                post_mcp(who, &uri, body).await
+            } else {
+                post(who, &uri, body).await
+            };
+            assert_eq!(status, StatusCode::FORBIDDEN, "{who} {uri}: {body}");
+            assert_eq!(body["code"], code, "{who} {uri}: {body}");
+            let message = body["message"].as_str().unwrap_or_default();
+            assert!(message.contains("AI assistant"), "{who} {uri}: {body}");
+            assert!(
+                message.contains(&format!("cannot {verb}")),
+                "{who} {uri}: {body}"
+            );
+        }
+    }
+    let quiet = page(&response.id).await;
+    assert_eq!(quiet.state, ResponseState::Triggered);
+    assert_eq!(quiet.acked_by, None);
+    assert_eq!(quiet.snoozed_until, None, "a refused mute snoozes no page");
+    assert_eq!(row_holder(&alert_id).await, None);
+    let mutes = infra::table::downtimes::list(org(), None).await.unwrap();
+    assert!(
+        !mutes
+            .iter()
+            .any(|d| d.targets.iter().any(|t| t.ids.contains(&alert_id))),
+        "a refused mute writes no downtime"
+    );
+
+    let (status, body) = post(admin(), &format!("{base}/acknowledge"), json!({})).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a person still acknowledges: {body}"
+    );
+    assert_eq!(page(&response.id).await.acked_by.as_deref(), Some(admin()));
 }
 
 /// P1-1: an impacted page's Acknowledge acknowledges the whole problem (incident and alert).
@@ -1308,6 +1453,10 @@ async fn an_unack_whose_restart_lost_its_trigger_still_reports_it() {
 async fn a_failed_page_read_is_an_error() {
     use sea_orm::ConnectionTrait;
     let alert_id = firing_alert("n5").await;
+    let target = ack::resolve_target(org(), &alert_id).await.unwrap();
+    let problem = ack::problem_of_target(target, ack::Groups::All)
+        .await
+        .unwrap();
     let db = infra::db::get_orm_client_rw().await;
     db.execute_unprepared("ALTER TABLE oncall_responses RENAME TO oncall_responses_gone")
         .await
@@ -1318,9 +1467,8 @@ async fn a_failed_page_read_is_an_error() {
         json!({}),
     )
     .await;
-    let target = ack::resolve_target(org(), &alert_id).await.unwrap();
     let pages =
-        ack::snooze_pages_until(&target, admin(), now_micros() + 60_000_000, now_micros()).await;
+        ack::snooze_pages_until(&problem, admin(), now_micros() + 60_000_000, now_micros()).await;
     db.execute_unprepared("ALTER TABLE oncall_responses_gone RENAME TO oncall_responses")
         .await
         .unwrap();
@@ -1791,6 +1939,7 @@ async fn one_ack_end_to_end() {
     Box::pin(a_refused_hand_off_keeps_the_ack_and_the_page()).await;
     Box::pin(a_hand_off_clears_the_ack_and_moves_the_page()).await;
     Box::pin(a_mute_snoozes_the_open_page()).await;
+    Box::pin(an_ai_principal_cannot_act_on_a_firing_page()).await;
     Box::pin(an_impacted_page_acknowledges_the_whole_problem()).await;
     Box::pin(a_page_whose_alert_stopped_firing_still_stops_and_restarts()).await;
     Box::pin(promote_runs_the_one_rule()).await;

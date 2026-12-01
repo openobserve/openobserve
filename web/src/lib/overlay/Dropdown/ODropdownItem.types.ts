@@ -15,7 +15,7 @@ export interface DropdownItemProps {
   /** Prevents the user from interacting with this item */
   disabled?: boolean;
   focusableUnavailable?: boolean;
-  as?: "div" | "button";
+  as?: "div" | "button" | "a";
   description?: I18nText | null;
   descriptionId?: string;
   /** Text used for typeahead matching (overrides text content) */

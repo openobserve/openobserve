@@ -19,8 +19,9 @@ use axum::{
     http::{StatusCode, header::CONTENT_TYPE},
     response::{IntoResponse, Response},
 };
-#[cfg(feature = "enterprise")]
-use config::meta::autoobserve::is_reserved_kv_key;
+use config::meta::{
+    alerts::similarity::FINGERPRINT_BACKFILL_COMPLETED_KEY, autoobserve::is_reserved_kv_key,
+};
 use hashbrown::HashMap;
 
 use crate::{common::meta::http::HttpResponse as MetaHttpResponse, service::kv};
@@ -55,8 +56,7 @@ use crate::{common::meta::http::HttpResponse as MetaHttpResponse, service::kv};
     )
 )]
 pub async fn get(Path((org_id, key)): Path<(String, String)>) -> Response {
-    #[cfg(feature = "enterprise")]
-    if is_reserved_kv_key(&key) {
+    if reserved_key(&key) {
         return reserved_key_refused();
     }
     match kv::get(&org_id, &key).await {
@@ -107,8 +107,7 @@ pub async fn get(Path((org_id, key)): Path<(String, String)>) -> Response {
 )]
 pub async fn set(Path((org_id, key)): Path<(String, String)>, body: Bytes) -> Response {
     let key = key.trim();
-    #[cfg(feature = "enterprise")]
-    if is_reserved_kv_key(key) {
+    if reserved_key(key) {
         return reserved_key_refused();
     }
     match kv::set(&org_id, key, body).await {
@@ -160,8 +159,7 @@ pub async fn set(Path((org_id, key)): Path<(String, String)>, body: Bytes) -> Re
     )
 )]
 pub async fn delete(Path((org_id, key)): Path<(String, String)>) -> Response {
-    #[cfg(feature = "enterprise")]
-    if is_reserved_kv_key(&key) {
+    if reserved_key(&key) {
         return reserved_key_refused();
     }
     match kv::delete(&org_id, &key).await {
@@ -222,24 +220,21 @@ pub async fn list(
     }
 }
 
-/// The namespace holds investigation marks and owners' dismissals of hidden alerts (P4-Q2).
-#[cfg(feature = "enterprise")]
+/// Internal alert analysis depends on markers that generic KV clients cannot change.
 fn reserved_key_refused() -> Response {
     MetaHttpResponse::forbidden(
         "This key is reserved for alert analysis and cannot be read or changed here.",
     )
 }
 
-#[cfg(feature = "enterprise")]
-fn listable(keys: Vec<String>) -> Vec<String> {
-    keys.into_iter()
-        .filter(|key| !is_reserved_kv_key(key))
-        .collect()
+fn reserved_key(key: &str) -> bool {
+    key == FINGERPRINT_BACKFILL_COMPLETED_KEY
+        || infra::table::rca_runs::is_cause_theory_repair_key(key)
+        || (cfg!(feature = "enterprise") && is_reserved_kv_key(key))
 }
 
-#[cfg(not(feature = "enterprise"))]
 fn listable(keys: Vec<String>) -> Vec<String> {
-    keys
+    keys.into_iter().filter(|key| !reserved_key(key)).collect()
 }
 
 #[cfg(test)]
@@ -289,6 +284,32 @@ mod tests {
 
     async fn stored(org: &str, key: &str) -> Option<Vec<u8>> {
         kv_store::get(org, key).await.unwrap().map(|m| m.value)
+    }
+
+    #[tokio::test]
+    async fn gaps_b3_cause_repair_keys_are_protected() {
+        let key = "/rca/cause-repair/run".to_owned();
+        let path = || Path(("org".to_owned(), key.clone()));
+        assert_eq!(get(path()).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            set(path(), Bytes::new()).await.status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(delete(path()).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(listable(vec![key, "ordinary".into()]), ["ordinary"]);
+    }
+
+    #[tokio::test]
+    async fn s41_backfill_completion_key_is_reserved() {
+        let key = FINGERPRINT_BACKFILL_COMPLETED_KEY.to_owned();
+        let path = || Path(("org".to_owned(), key.clone()));
+        assert_eq!(get(path()).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            set(path(), Bytes::new()).await.status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(delete(path()).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(listable(vec![key, "ordinary".into()]), ["ordinary"]);
     }
 
     #[cfg(feature = "enterprise")]

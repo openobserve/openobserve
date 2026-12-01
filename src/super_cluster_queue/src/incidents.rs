@@ -91,11 +91,20 @@ pub(crate) async fn process_msg(msg: IncidentMessage) -> Result<()> {
             org_id,
             incident_id,
             status,
+            resolved_by,
         } => {
             log::debug!(
                 "[SUPER_CLUSTER:incidents] Update status org={org_id} id={incident_id} status={status}"
             );
-            alert_incidents::update_status(&org_id, &incident_id, &status).await?;
+            let conn = infra::db::get_orm_client_rw().await;
+            alert_incidents::update_status_by_with(
+                conn,
+                &org_id,
+                &incident_id,
+                &status,
+                resolved_by.as_deref(),
+            )
+            .await?;
         }
         IncidentMessage::AddAlert {
             org_id,
@@ -159,8 +168,8 @@ pub(crate) async fn process_msg(msg: IncidentMessage) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use infra::table::entity::{
-        alert_incident_alerts, alert_incidents as incident_rows, alert_pair_verdicts, alert_states,
-        incident_events,
+        alert_incident_alerts, alert_incident_numbers, alert_incidents as incident_rows,
+        alert_pair_verdicts, alert_states, incident_events,
     };
     use sea_orm::{ConnectionTrait, Schema};
 
@@ -181,6 +190,7 @@ mod tests {
                 let schema = Schema::new(backend);
                 for mut table in [
                     schema.create_table_from_entity(incident_rows::Entity),
+                    schema.create_table_from_entity(alert_incident_numbers::Entity),
                     schema.create_table_from_entity(alert_incident_alerts::Entity),
                     schema.create_table_from_entity(incident_events::Entity),
                     schema.create_table_from_entity(alert_pair_verdicts::Entity),
@@ -242,6 +252,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn replicated_status_preserves_the_resolver_and_accepts_an_older_message() {
+        meta_store().await;
+        let org = format!("replica-resolver-{}", config::ider::uuid());
+        let id = incident_with_a_later_firing(&org).await;
+        let newer = IncidentMessage::UpdateStatus {
+            org_id: org.clone(),
+            incident_id: id.clone(),
+            status: "resolved".to_string(),
+            resolved_by: Some("ana@o2.ai".to_string()),
+        };
+        process_msg(newer).await.unwrap();
+        let actual = alert_incidents::get_rw(&org, &id).await.unwrap().unwrap();
+        assert_eq!(actual.resolved_by.as_deref(), Some("ana@o2.ai"));
+        let older: IncidentMessage = serde_json::from_value(serde_json::json!({
+            "UpdateStatus": {
+                "org_id": org, "incident_id": id, "status": "resolved"
+            }
+        }))
+        .unwrap();
+        process_msg(older).await.unwrap();
+        let actual = alert_incidents::get_rw(&org, &id).await.unwrap().unwrap();
+        assert_eq!(actual.resolved_by.as_deref(), Some("ana@o2.ai"));
+    }
+
+    #[tokio::test]
     async fn a_remote_firing_and_recovery_of_a_separated_alert_land_where_its_origin_holds_it() {
         use config::meta::alerts::incidents::{InferredBy, SplitNote};
 
@@ -250,6 +285,7 @@ mod tests {
             alert_id: "moved".to_string(),
             alert_name: "moved".to_string(),
             inferred_by: InferredBy::Ai,
+            actor: None,
             reason: "Different service.".to_string(),
         };
         let settled = LATER + 1;

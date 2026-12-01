@@ -18,24 +18,35 @@
 use std::collections::HashMap;
 
 use config::{
-    meta::autoresolve::{
-        MAX_OPTIONS, OptionInput, OutcomeInput, PlanAttempt, PlanInput, PlanRevision, RunState,
-        StepKind, StepState, Verdict, args_hash, capitalized, named_mcp, plan_fingerprint,
-        without_call_refs,
+    meta::{
+        autoresolve::{
+            MAX_OPTIONS, OptionInput, OutcomeInput, PlanAttempt, PlanInput, PlanRevision, RunState,
+            StepKind, StepState, SuggestedCause, Verdict, args_hash, capitalized, named_mcp,
+            plan_fingerprint, without_call_refs,
+        },
+        oncall::{agent::Confidence, response::ResolutionCause},
     },
-    utils::time::now_micros,
+    utils::{delegation::RunTurn, time::now_micros},
 };
 use infra::table::{
+    ai_chat_sessions,
     autoresolve_runs::{self, RunPatch},
     autoresolve_steps::{self, NewStep},
     entity::autoresolve_runs::Model as RunRow,
 };
 use o2_enterprise::enterprise::ai::toolsets::push::normalize_tool_name;
-use sea_orm::{DatabaseConnection, TransactionTrait};
+use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
 
 use super::{
     AutoResolveError, ConnectionSource, LiveConnections, after_transition, approval_deadline_us,
-    chosen_steps, mark_not_run, run_connection_ids, transition, transition_with,
+    chosen_steps,
+    grading::{GradedCause, grade_plan},
+    mark_not_run, run_connection_ids, transition_with,
+    turn::{ensure_run_turn, ensure_turn_incident},
+};
+use crate::ai_chat::{
+    rca_ledger::{decode_run_with, org_tool_classes},
+    read_committed_prefix,
 };
 
 /// The id of the option at each position of a normalised plan; a recommended one is `A`.
@@ -55,6 +66,8 @@ pub struct PlanAccepted {
 /// Why a plan or outcome was refused; every message but `Db` is one sentence the model can act on.
 #[derive(Debug, thiserror::Error)]
 pub enum PlanError {
+    #[error("turn is stale")]
+    StaleTurn,
     #[error("This run is not waiting for a plan.")]
     NotInvestigating,
     #[error("A newer plan replaced this one; do not submit it again.")]
@@ -99,6 +112,7 @@ impl PlanError {
     /// The HTTP status the internal route answers with.
     pub fn status(&self) -> u16 {
         match self {
+            Self::StaleTurn => 401,
             Self::NotInvestigating | Self::PlanChanged | Self::NotWaitingForOutcome => 409,
             Self::Db(_) => 500,
             _ => 422,
@@ -109,6 +123,7 @@ impl PlanError {
 impl From<AutoResolveError> for PlanError {
     fn from(e: AutoResolveError) -> Self {
         match e {
+            AutoResolveError::StaleTurn => Self::StaleTurn,
             AutoResolveError::Db(e) => Self::Db(e),
             e => Self::Db(anyhow::anyhow!(e.to_string())),
         }
@@ -127,23 +142,90 @@ impl From<sea_orm::DbErr> for PlanError {
     }
 }
 
+pub(crate) struct HeldCause {
+    run_id: String,
+    revision: i32,
+    fingerprint: Option<String>,
+    option_id: String,
+    title: String,
+    approver: String,
+    approver_name: String,
+    approved_at: chrono::DateTime<chrono::Utc>,
+    class: ResolutionCause,
+    cause: String,
+    band: Confidence,
+}
+
+impl HeldCause {
+    fn of(run: &RunRow, plan: PlanInput, graded: Option<GradedCause>) -> Option<Self> {
+        let graded = graded.filter(|g| g.band != Confidence::Low)?;
+        let option_id = run.chosen_option_id.clone()?;
+        let index = OPTION_IDS.iter().position(|id| *id == option_id)?;
+        let approver = run.approved_by.clone()?;
+        Some(Self {
+            run_id: run.id.clone(),
+            revision: run.revision,
+            fingerprint: run.plan_fingerprint.clone(),
+            option_id,
+            title: plan.options.into_iter().nth(index)?.title,
+            approver_name: approver.clone(),
+            approver,
+            approved_at: chrono::DateTime::from_timestamp_micros(run.approved_at_us?)?,
+            class: graded.class?,
+            cause: plan.cause?,
+            band: graded.band,
+        })
+    }
+
+    pub(crate) fn for_hold(
+        self,
+        run: &RunRow,
+        option_id: &str,
+        now: i64,
+        verified_at: i64,
+    ) -> Option<SuggestedCause> {
+        if self.run_id != run.id
+            || self.revision != run.revision
+            || self.fingerprint != run.plan_fingerprint
+            || self.option_id != option_id
+            || run.chosen_option_id.as_deref() != Some(option_id)
+            || run.approved_by.as_deref() != Some(self.approver.as_str())
+            || run.approved_at_us != Some(self.approved_at.timestamp_micros())
+        {
+            return None;
+        }
+        let minutes = now.saturating_sub(verified_at).max(0) / 60_000_000;
+        Some(SuggestedCause {
+            class: self.class.as_str().to_owned(),
+            text: format!(
+                "{} · AutoResolve, approved by {} {} · recovery held {minutes} min · {}",
+                self.title,
+                self.approver_name,
+                self.approved_at.format("%H:%M"),
+                self.cause,
+            ),
+            run_id: self.run_id,
+            revision: self.revision,
+            band: self.band.as_str().to_owned(),
+        })
+    }
+}
+
 /// Stores the plan as revision steps and asks for approval, or ends the run `no_change` when no
 /// registered tool can do the job. A refusal is kept on the run for its turn's end message.
 pub async fn accept_plan(
     org: &str,
     run_id: &str,
     plan: PlanInput,
+    turn: RunTurn,
 ) -> Result<PlanAccepted, PlanError> {
     let db = infra::db::get_orm_client_rw().await;
-    match intake_plan(db, &LiveConnections, org, run_id, plan).await {
+    match intake_plan(db, &LiveConnections, org, run_id, plan, turn).await {
         Ok((accepted, to)) => {
             after_transition(org, run_id, to).await;
             Ok(accepted)
         }
-        Err(e) => {
-            remember_refusal(db, org, run_id, &[RunState::Investigating], &e).await;
-            Err(e)
-        }
+        Err(e) => Err(remember_refusal(db, org, run_id, &[RunState::Investigating], turn, e).await),
     }
 }
 
@@ -153,14 +235,19 @@ pub async fn accept_outcome(
     org: &str,
     run_id: &str,
     outcome: OutcomeInput,
+    turn: RunTurn,
 ) -> Result<(), PlanError> {
     let db = infra::db::get_orm_client_rw().await;
-    let result = record_outcome(org, run_id, outcome).await;
-    if let Err(e) = &result {
-        let states = [RunState::Investigating, RunState::Checking];
-        remember_refusal(db, org, run_id, &states, e).await;
+    match record_outcome_with(db, org, run_id, outcome, turn).await {
+        Ok(to) => {
+            after_transition(org, run_id, to).await;
+            Ok(())
+        }
+        Err(e) => {
+            let states = [RunState::Investigating, RunState::Checking];
+            Err(remember_refusal(db, org, run_id, &states, turn, e).await)
+        }
     }
-    result
 }
 
 /// The connection and action of a `missing_capability` written as `needs <name>: <action>`,
@@ -185,11 +272,15 @@ async fn intake_plan(
     org: &str,
     run_id: &str,
     plan: PlanInput,
+    turn: RunTurn,
 ) -> Result<(PlanAccepted, RunState), PlanError> {
     let run = autoresolve_runs::get_with(db, org, run_id)
         .await?
-        .filter(|r| r.state == RunState::Investigating.as_str())
-        .ok_or(PlanError::NotInvestigating)?;
+        .ok_or(PlanError::StaleTurn)?;
+    ensure_run_turn(turn, &run)?;
+    if run.state != RunState::Investigating.as_str() {
+        return Err(PlanError::NotInvestigating);
+    }
     let plan = normalise(plan)?;
     let allowed = run_connection_ids(&run)?;
     let connection_ids = resolve_connections(source, org, &plan, &allowed).await?;
@@ -207,20 +298,12 @@ async fn intake_plan(
     )?;
 
     let txn = db.begin().await?;
-    // A plan accepted between the read above and here would make `revision` stale.
-    let locked = autoresolve_runs::locked(&txn, org, run_id).await?;
-    let still_same = locked.as_ref().is_some_and(|r| {
-        r.state == run.state
-            && r.revision == run.revision
-            && r.plan_fingerprint == run.plan_fingerprint
-    });
-    if !still_same {
-        let investigating = locked.is_some_and(|r| r.state == run.state);
-        return Err(if investigating {
-            PlanError::PlanChanged
-        } else {
-            PlanError::NotInvestigating
-        });
+    let locked = lock_callback_run(&txn, org, run_id, turn).await?;
+    if locked.state != run.state {
+        return Err(PlanError::NotInvestigating);
+    }
+    if locked.revision != run.revision || locked.plan_fingerprint != run.plan_fingerprint {
+        return Err(PlanError::PlanChanged);
     }
     if !transition_with(&txn, org, run_id, &[RunState::Investigating], to, patch).await? {
         return Err(PlanError::NotInvestigating);
@@ -234,11 +317,16 @@ async fn intake_plan(
     Ok((accepted, to))
 }
 
-async fn record_outcome(org: &str, run_id: &str, outcome: OutcomeInput) -> Result<(), PlanError> {
-    let state = autoresolve_runs::get(org, run_id)
-        .await?
-        .and_then(|r| RunState::parse(&r.state))
-        .ok_or(PlanError::NotWaitingForOutcome)?;
+async fn record_outcome_with(
+    db: &DatabaseConnection,
+    org: &str,
+    run_id: &str,
+    outcome: OutcomeInput,
+    turn: RunTurn,
+) -> Result<RunState, PlanError> {
+    let txn = db.begin().await?;
+    let run = lock_callback_run(&txn, org, run_id, turn).await?;
+    let state = RunState::parse(&run.state).ok_or(PlanError::NotWaitingForOutcome)?;
     let to = outcome_target(state, outcome.verdict)?;
     let patch = RunPatch {
         outcome_verdict: Some(Some(outcome.verdict.as_str().to_string())),
@@ -247,32 +335,32 @@ async fn record_outcome(org: &str, run_id: &str, outcome: OutcomeInput) -> Resul
         ..Default::default()
     };
     if state == RunState::Proceeding {
-        let db = infra::db::get_orm_client_rw().await;
-        end_before_steps_with(db, org, run_id, patch).await?;
-        after_transition(org, run_id, to).await;
-        return Ok(());
+        mark_unsent_steps(&txn, &run).await?;
     }
-    if !transition(org, run_id, &[state], to, patch).await? {
+    if !transition_with(&txn, org, run_id, &[state], to, patch).await? {
         return Err(PlanError::NotWaitingForOutcome);
     }
-    Ok(())
+    txn.commit().await?;
+    Ok(to)
 }
 
-/// Ends a run whose execute turn found the change no longer needed: `no_change`, its approved
-/// steps not run, and only while none of them was sent.
-async fn end_before_steps_with(
-    db: &DatabaseConnection,
+async fn lock_callback_run(
+    txn: &DatabaseTransaction,
     org: &str,
     run_id: &str,
-    patch: RunPatch,
-) -> Result<(), PlanError> {
-    let txn = db.begin().await?;
-    let run = autoresolve_runs::locked(&txn, org, run_id)
+    turn: RunTurn,
+) -> Result<RunRow, PlanError> {
+    let run = autoresolve_runs::locked(txn, org, run_id)
         .await?
-        .filter(|r| r.state == RunState::Proceeding.as_str())
-        .ok_or(PlanError::NotWaitingForOutcome)?;
-    let steps = autoresolve_steps::list_for_run_with(&txn, org, run_id).await?;
-    let chosen = chosen_steps(&run, &steps);
+        .ok_or(PlanError::StaleTurn)?;
+    ensure_run_turn(turn, &run)?;
+    ensure_turn_incident(txn, &run).await?;
+    Ok(run)
+}
+
+async fn mark_unsent_steps(txn: &DatabaseTransaction, run: &RunRow) -> Result<(), PlanError> {
+    let steps = autoresolve_steps::list_for_run_with(txn, &run.org, &run.id).await?;
+    let chosen = chosen_steps(run, &steps);
     if chosen.iter().any(|s| s.consumed_at_us.is_some()) {
         return Err(PlanError::NotWaitingForOutcome);
     }
@@ -281,14 +369,9 @@ async fn end_before_steps_with(
         .filter(|s| s.state == StepState::Approved.as_str())
         .count();
     // A step sent after the read above would not move; the rollback keeps its run proceeding.
-    if mark_not_run(&txn, org, &chosen).await? != approved as u64 {
+    if mark_not_run(txn, &run.org, &chosen).await? != approved as u64 {
         return Err(PlanError::NotWaitingForOutcome);
     }
-    let (from, to) = ([RunState::Proceeding], RunState::NoChange);
-    if !transition_with(&txn, org, run_id, &from, to, patch).await? {
-        return Err(PlanError::NotWaitingForOutcome);
-    }
-    txn.commit().await?;
     Ok(())
 }
 
@@ -298,22 +381,39 @@ async fn remember_refusal(
     org: &str,
     run_id: &str,
     states: &[RunState],
-    e: &PlanError,
-) {
+    turn: RunTurn,
+    e: PlanError,
+) -> PlanError {
     if matches!(e, PlanError::Db(_)) {
         log::error!("[autoresolve] run {run_id} intake failed: {e}");
-        return;
+        return e;
     }
     // A newer plan owns the run, so this refusal must not become its failure text.
-    if matches!(e, PlanError::PlanChanged) {
-        return;
+    if matches!(e, PlanError::PlanChanged | PlanError::StaleTurn) {
+        return e;
     }
-    let stored =
-        autoresolve_runs::set_error_if_state_with(db, org, run_id, states, Some(e.to_string()))
-            .await;
-    if let Err(err) = stored {
-        log::error!("[autoresolve] run {run_id} could not keep its refusal: {err}");
+    match store_refusal(db, org, run_id, states, turn, &e).await {
+        Ok(()) => {}
+        Err(PlanError::StaleTurn) => return PlanError::StaleTurn,
+        Err(err) => log::error!("[autoresolve] run {run_id} could not keep its refusal: {err}"),
     }
+    e
+}
+
+async fn store_refusal(
+    db: &DatabaseConnection,
+    org: &str,
+    run_id: &str,
+    states: &[RunState],
+    turn: RunTurn,
+    e: &PlanError,
+) -> Result<(), PlanError> {
+    let txn = db.begin().await?;
+    lock_callback_run(&txn, org, run_id, turn).await?;
+    autoresolve_runs::set_error_if_state_with(&txn, org, run_id, states, Some(e.to_string()))
+        .await?;
+    txn.commit().await?;
+    Ok(())
 }
 
 /// Maps every connection key the plan names to its id, refusing one outside the run's set.
@@ -406,16 +506,97 @@ pub(crate) fn history_keeping_attempt(run: &RunRow) -> Option<String> {
     let mut revisions: Vec<PlanRevision> =
         serde_json::from_str(run.plan_history.as_deref()?).ok()?;
     let entry = revisions.iter_mut().find(|r| r.revision == run.revision)?;
+    let previous = entry.attempt.take();
     entry.attempt = Some(PlanAttempt {
         option_id: run.chosen_option_id.clone(),
         approved_by: run.approved_by.clone(),
         approved_at_us: run.approved_at_us,
+        approved_via: previous
+            .as_ref()
+            .map(|a| a.approved_via)
+            .unwrap_or_default(),
         state: run.state.clone(),
         verdict: run.outcome_verdict.clone(),
         explanation: run.outcome_explanation.clone(),
         ended_at_us: run.ended_at_us,
+        incident_binding: previous.and_then(|a| a.incident_binding),
+        replan_note: None,
+        replanned_by: None,
     });
     serde_json::to_string(&revisions).ok()
+}
+
+pub(crate) fn history_attempt(run: &RunRow) -> Option<PlanAttempt> {
+    let revisions: Vec<PlanRevision> = serde_json::from_str(run.plan_history.as_deref()?).ok()?;
+    revisions
+        .into_iter()
+        .find(|entry| entry.revision == run.revision)?
+        .attempt
+}
+
+pub(super) fn approved_via(run: &RunRow) -> config::meta::autoresolve::ApprovedVia {
+    history_attempt(run)
+        .map(|attempt| attempt.approved_via)
+        .unwrap_or_default()
+}
+
+pub(crate) fn history_with_approval(run: &RunRow, attempt: PlanAttempt) -> anyhow::Result<String> {
+    let mut revisions: Vec<PlanRevision> =
+        serde_json::from_str(run.plan_history.as_deref().unwrap_or("[]"))?;
+    if let Some(entry) = revisions
+        .iter_mut()
+        .find(|entry| entry.revision == run.revision)
+    {
+        entry.attempt = Some(attempt);
+    } else {
+        let plan = serde_json::from_str(run.plan.as_deref().unwrap_or("{}"))?;
+        let mut entry = PlanRevision::of(&plan, run.revision, run.updated_at_us);
+        entry.attempt = Some(attempt);
+        revisions.push(entry);
+    }
+    Ok(serde_json::to_string(&revisions)?)
+}
+
+// Transcript reads run outside the incident transaction, so only a matching revision may use
+// the grade.
+pub(crate) async fn prepare_suggested_cause(run: &RunRow) -> Option<HeldCause> {
+    match read_suggested_cause(run).await {
+        Ok(cause) => cause,
+        Err(error) => {
+            log::warn!(
+                "[autoresolve] grading held cause for run {}: {error}",
+                run.id
+            );
+            None
+        }
+    }
+}
+
+async fn read_suggested_cause(run: &RunRow) -> anyhow::Result<Option<HeldCause>> {
+    let Some(raw) = run.plan.as_deref() else {
+        return Ok(None);
+    };
+    let plan: PlanInput = serde_json::from_str(raw)?;
+    if plan.cause_class.is_none() {
+        return Ok(None);
+    }
+    let Some(session) = ai_chat_sessions::get(&run.org, &run.session_id).await? else {
+        return Ok(None);
+    };
+    let prefix = read_committed_prefix(&session, -1).await?;
+    let classes = org_tool_classes(&run.org).await;
+    let log = decode_run_with(&prefix.events, &classes).tool_log;
+    let grade = grade_plan(&plan, &log);
+    let Some(mut cause) = HeldCause::of(run, plan, grade) else {
+        return Ok(None);
+    };
+    if let Some(user) = crate::users::get_user(Some(&run.org), &cause.approver).await {
+        let name = format!("{} {}", user.first_name.trim(), user.last_name.trim());
+        if !name.trim().is_empty() {
+            cause.approver_name = name.trim().to_owned();
+        }
+    }
+    Ok(Some(cause))
 }
 
 /// What the run becomes: `no_change` with the missing capability as its explanation when the
@@ -610,6 +791,39 @@ mod tests {
     /// Titles in order, omitted count, and whether the first option is recommended.
     type Expect = Result<(&'static [&'static str], u32, bool), fn(&PlanError) -> bool>;
 
+    struct ReplanningConnection<'a>(&'a DatabaseConnection);
+
+    #[async_trait::async_trait]
+    impl ConnectionSource for ReplanningConnection<'_> {
+        async fn get(&self, org: &str, key: &str) -> anyhow::Result<Option<AutoResolveConnection>> {
+            let from = [RunState::Investigating];
+            let replan = RunPatch {
+                turn_started_at_us: Some(Some(2)),
+                updated_at_us: 2,
+                ..Default::default()
+            };
+            assert!(
+                autoresolve_runs::set_state_with(
+                    self.0,
+                    org,
+                    "r1",
+                    &from,
+                    RunState::Investigating,
+                    replan,
+                )
+                .await?
+            );
+            Ok(Some(AutoResolveConnection {
+                id: "c1".into(),
+                name: key.into(),
+                url: "https://code-host.example".into(),
+                read_headers: HashMap::new(),
+                write_headers: HashMap::new(),
+                fingerprint: "fp".into(),
+            }))
+        }
+    }
+
     fn step(connection: &str, tool: &str, kind: StepKind, from: &[u32]) -> StepInput {
         StepInput {
             connection: connection.into(),
@@ -665,8 +879,73 @@ mod tests {
             omitted_reason: None,
             missing_capability: missing.map(String::from),
             cause: None,
+            cause_class: None,
             evidence: Vec::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn held_cause_requires_a_graded_class_and_the_same_approved_option() {
+        use config::meta::oncall::confidence::ConfidenceBreakdown;
+
+        use crate::autoresolve::test_support::{memory_db, new_run};
+
+        let db = memory_db().await;
+        let mut run = autoresolve_runs::insert_with(&db, new_run("r1"))
+            .await
+            .unwrap();
+        run.chosen_option_id = Some("B".into());
+        run.approved_by = Some("dana@example.com".into());
+        run.approved_at_us = Some(2 * 60_000_000);
+        let class = Some(ResolutionCause::CapacityOrLoad);
+        let plan = PlanInput {
+            cause: Some("Search saturated".into()),
+            cause_class: class,
+            ..plan(
+                vec![plain("Other fix", true), plain("Scale search", false)],
+                None,
+            )
+        };
+        let grade = |band, class| GradedCause {
+            band,
+            graded: band,
+            class,
+            breakdown: ConfidenceBreakdown {
+                claimed: band,
+                evidence: band,
+                evidence_reason: String::new(),
+                next_level: None,
+                caps: Vec::new(),
+            },
+            evidence: Vec::new(),
+            unverified: Vec::new(),
+            hypotheses: Vec::new(),
+        };
+        for graded in [
+            None,
+            Some(grade(Confidence::Low, class)),
+            Some(grade(Confidence::Medium, None)),
+        ] {
+            assert!(HeldCause::of(&run, plan.clone(), graded).is_none());
+        }
+        let held =
+            || HeldCause::of(&run, plan.clone(), Some(grade(Confidence::Medium, class))).unwrap();
+        let verified_at = 5 * 60_000_000;
+        let now = 20 * 60_000_000;
+        assert!(held().for_hold(&run, "A", now, verified_at).is_none());
+        let mut replanned = run.clone();
+        replanned.revision += 1;
+        assert!(held().for_hold(&replanned, "B", now, verified_at).is_none());
+        assert_eq!(
+            held().for_hold(&run, "B", now, verified_at).unwrap(),
+            SuggestedCause {
+                class: "capacity_or_load".into(),
+                text: "Scale search · AutoResolve, approved by dana@example.com 00:02 · recovery held 15 min · Search saturated".into(),
+                run_id: "r1".into(),
+                revision: run.revision,
+                band: "medium".into(),
+            }
+        );
     }
 
     #[test]
@@ -778,6 +1057,85 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn plan_refuses_a_turn_replaced_during_connection_lookup() {
+        use crate::autoresolve::test_support::{ORG, memory_db, new_run};
+
+        let db = memory_db().await;
+        let mut new = new_run("r1");
+        new.turn_deadline_us = Some(100);
+        let run = autoresolve_runs::insert_with(&db, new).await.unwrap();
+        let turn = RunTurn {
+            rev: Some(run.revision),
+            tst: run.turn_started_at_us,
+        };
+        let proposed = plan(
+            vec![option(
+                "Restart deploy",
+                true,
+                vec![step("code-host", "restart", StepKind::Change, &[])],
+            )],
+            None,
+        );
+
+        let response = intake_plan(&db, &ReplanningConnection(&db), ORG, "r1", proposed, turn)
+            .await
+            .unwrap_err();
+        let current = autoresolve_runs::get_with(&db, ORG, "r1")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(response.status(), 401);
+        assert_eq!(current.turn_started_at_us, Some(2));
+        assert_eq!(current.state, RunState::Investigating.as_str());
+        assert!(current.plan.is_none());
+        assert!(current.error.is_none());
+    }
+
+    #[tokio::test]
+    async fn outcome_refuses_a_turn_admitted_before_the_check_retry() {
+        use crate::autoresolve::{
+            test_support::{ORG, memory_db, new_run},
+            turn::check_retry_patch,
+        };
+
+        let db = memory_db().await;
+        let mut new = new_run("r1");
+        new.turn_deadline_us = Some(100);
+        let run = autoresolve_runs::insert_with(&db, new).await.unwrap();
+        let turn = RunTurn {
+            rev: Some(run.revision),
+            tst: run.turn_started_at_us,
+        };
+        let retry = check_retry_patch(&run, 1);
+        autoresolve_runs::set_state_with(
+            &db,
+            ORG,
+            "r1",
+            &[RunState::Investigating],
+            RunState::Checking,
+            retry,
+        )
+        .await
+        .unwrap();
+        let outcome = OutcomeInput {
+            verdict: Verdict::Worked,
+            explanation: "The check passed".into(),
+        };
+
+        let response = record_outcome_with(&db, ORG, "r1", outcome, turn)
+            .await
+            .unwrap_err();
+        let current = autoresolve_runs::get_with(&db, ORG, "r1")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(response.status(), 401);
+        assert_eq!(current.state, RunState::Checking.as_str());
+        assert_eq!(current.turn_started_at_us, Some(2));
+        assert!(current.outcome_verdict.is_none());
+    }
+
+    #[tokio::test]
     async fn an_outcome_before_any_step_was_sent_ends_the_run_with_its_steps_not_run() {
         use crate::autoresolve::test_support::{ORG, memory_db, new_run, new_step};
         for (case, sent, want) in [
@@ -809,7 +1167,11 @@ mod tests {
                 .await
                 .unwrap();
 
-            let got = end_before_steps_with(&db, ORG, "r1", RunPatch::default()).await;
+            let outcome = OutcomeInput {
+                verdict: Verdict::NoChange,
+                explanation: String::new(),
+            };
+            let got = record_outcome_with(&db, ORG, "r1", outcome, RunTurn::default()).await;
 
             let run = autoresolve_runs::get_with(&db, ORG, "r1")
                 .await

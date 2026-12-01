@@ -29,12 +29,12 @@ export type PersonOption = {
 };
 
 /** A person's display name from the org's cached user list, or their email until it loads or when they have none. */
-export function useOrgUserNames() {
+export function useOrgUserNames(enabled = () => true) {
   const store = useStore();
   // Optional chaining: components using this render inside specs that mount no store.
   const orgId = computed<string>(() => store?.state?.selectedOrganization?.identifier ?? "");
   const users = useQuery(() =>
-    Object.assign(orgUsersQuery(orgId.value), { enabled: !!orgId.value }),
+    Object.assign(orgUsersQuery(orgId.value), { enabled: !!orgId.value && enabled() }),
   );
 
   function nameOf(email: string): string {
