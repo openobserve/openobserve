@@ -17,7 +17,6 @@ use config::meta::secret_store::{
     SecretErrorCode,
     external::{AuthMode, BackendKind, FetchError, ResolvedIdentity},
 };
-use parking_lot::RwLock;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait, FromQueryResult, QueryFilter,
     QuerySelect, Statement, TransactionTrait,
@@ -35,7 +34,6 @@ const SELECT_BACKEND: &str = "
     LEFT JOIN secret_backend_identities i ON i.org_id = b.org_id AND i.provider = b.kind
         AND b.auth_mode = 'mapped' AND i.state = 'active'
     WHERE b.org_id = $1 AND b.id = $2 AND b.state = 'active'";
-static ISSUER_KID: RwLock<Option<String>> = RwLock::new(None);
 
 pub struct ReadyBackend {
     pub backend: secret_backends::Model,
@@ -52,18 +50,14 @@ pub enum FailureScope {
 #[derive(Clone)]
 struct Deployment {
     region: String,
-    kid: Option<String>,
     admitted: Vec<AuthMode>,
-    cloud: bool,
 }
 
 impl Deployment {
     fn current() -> Self {
         Self {
             region: config::get_config().common.secret_store_region.clone(),
-            kid: ISSUER_KID.read().clone(),
             admitted: config::secret_store_auth_modes(),
-            cloud: cfg!(feature = "cloud"),
         }
     }
 
@@ -87,14 +81,7 @@ impl Deployment {
                 region: self.region.clone(),
                 identity_incarnation: incarnation.filter(|s| !s.is_empty()).ok_or(UNAVAILABLE)?,
             }),
-            AuthMode::RegionIssuer => Ok(ResolvedIdentity::RegionIssuer {
-                region: self.region.clone(),
-                kid: self
-                    .kid
-                    .clone()
-                    .filter(|s| !s.is_empty())
-                    .ok_or(UNAVAILABLE)?,
-            }),
+            AuthMode::RegionIssuer => Err(SecretErrorCode::AuthModeNotEnabled),
         }
     }
 }
@@ -109,12 +96,6 @@ impl Snapshot {
     fn ready(self) -> Result<ReadyBackend, SecretErrorCode> {
         self.passed.then_some(self.target).ok_or(UNAVAILABLE)
     }
-}
-
-/// The signer publishes its active key on startup and rotation; clearing it immediately blocks
-/// issuer reads.
-pub fn set_issuer_kid(kid: Option<String>) {
-    *ISSUER_KID.write() = kid;
 }
 
 pub async fn ready_in<C: ConnectionTrait>(
@@ -199,7 +180,7 @@ async fn select_in<C: ConnectionTrait>(
     let backend = secret_backends::Model::from_query_result(&row, "").map_err(|_| UNAVAILABLE)?;
     let kind = backend.kind.parse().map_err(|_| UNAVAILABLE)?;
     let mode = backend.auth_mode.parse().map_err(|_| UNAVAILABLE)?;
-    admit_auth_mode(kind, mode, &deployment.admitted, deployment.cloud)?;
+    admit_auth_mode(kind, mode, &deployment.admitted)?;
     let incarnation: Option<String> = row.try_get("", "incarnation").map_err(|_| UNAVAILABLE)?;
     let identity = deployment.identity(mode, &backend, incarnation)?;
     let next: Option<String> = row
@@ -334,9 +315,7 @@ mod tests {
                 id,
                 deployment: Deployment {
                     region: "east".into(),
-                    kid: Some("signing-key".into()),
                     admitted: vec![mode],
-                    cloud: true,
                 },
             }
         }
@@ -530,23 +509,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn issuer_reads_need_admission_and_the_current_region_and_key() {
+    async fn stored_keyless_gcp_and_azure_rows_are_refused_on_use() {
         if !meta_store().await {
             return;
         }
-        let mut f = Fixture::new(BackendKind::GcpSm, AuthMode::RegionIssuer).await;
-        f.deployment.admitted.clear();
-        assert!(matches!(
-            f.snapshot().await,
-            Err(SecretErrorCode::AuthModeNotEnabled)
-        ));
-        f.deployment.admitted.push(AuthMode::RegionIssuer);
-        f.pass().await;
-        f.deployment.region = "west".into();
-        assert!(f.snapshot().await.unwrap().ready().is_err());
-        f.pass().await;
-        f.deployment.kid = Some("rotated-key".into());
-        assert!(f.snapshot().await.unwrap().ready().is_err());
-        f.pass().await;
+        for (kind, mode) in [
+            (BackendKind::GcpSm, AuthMode::RegionIssuer),
+            (BackendKind::GcpSm, AuthMode::Mapped),
+            (BackendKind::AzureKv, AuthMode::Mapped),
+        ] {
+            let f = Fixture::new(kind, mode).await;
+            assert!(matches!(
+                f.snapshot().await,
+                Err(SecretErrorCode::AuthModeNotEnabled)
+            ));
+        }
     }
 }
