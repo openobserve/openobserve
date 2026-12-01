@@ -261,7 +261,7 @@ export default defineComponent({
         used: quantity(line.unit, line.used, t),
         included: quantity(line.unit, line.included, t),
         over: quantity(line.unit, line.overage, t),
-        price: overagePrice({ ...line, until: 0 }, t),
+        price: overagePrice(line, t),
         amount: raw(line.amount),
       });
 

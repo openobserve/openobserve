@@ -16,14 +16,11 @@
 import { raw, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
 import { formatCount } from "@/utils/formatters";
 
-/** A limit the org is over while its contract's overage buffer bills it, as `/config` sends it. */
-export interface ContractBufferOverage {
-  meter: string;
+export interface OveragePrice {
   unit: string;
   /** USD per `divide_by` units of `unit` */
   unit_amount: string;
   divide_by: number;
-  until: number;
 }
 
 const METER_KEYS: Record<string, I18nKey> = {
@@ -84,7 +81,7 @@ export function quantity(unit: string, count: number, t: TranslateFn): I18nText 
 }
 
 /** "$0.50 per GB" */
-export function overagePrice(overage: ContractBufferOverage, t: TranslateFn): I18nText {
+export function overagePrice(overage: OveragePrice, t: TranslateFn): I18nText {
   return t("featureLock.bufferPrice", {
     amount: raw(overage.unit_amount),
     unit: priceUnit(overage.unit, overage.divide_by, t),

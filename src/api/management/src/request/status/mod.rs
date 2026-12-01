@@ -357,24 +357,12 @@ struct ConfigResponse<'a> {
     feature_names: HashMap<String, String>,
     /// Set while the org is over a contract usage limit, for the banner.
     contract_usage_block: Option<ContractUsageBlock>,
-    /// Limits the org is over while its contract's overage buffer bills them, for the banner.
-    contract_buffer_overages: Vec<ContractBufferOverage>,
 }
 
 /// The meters an org's contract usage limit blocks, until `until` (epoch microseconds).
 #[derive(Serialize, utoipa::ToSchema)]
 struct ContractUsageBlock {
     meters: Vec<String>,
-    until: i64,
-}
-
-/// A limit billed at `unit_amount` USD per `divide_by` `unit`s until the buffer ends at `until`.
-#[derive(Serialize, utoipa::ToSchema)]
-struct ContractBufferOverage {
-    meter: String,
-    unit: String,
-    unit_amount: String,
-    divide_by: u64,
     until: i64,
 }
 
@@ -751,10 +739,6 @@ pub async fn zo_config(
         });
     #[cfg(not(feature = "enterprise"))]
     let contract_usage_block: Option<ContractUsageBlock> = None;
-    #[cfg(feature = "cloud")]
-    let contract_buffer_overages = contract_buffer_overages(&org_id).await;
-    #[cfg(not(feature = "cloud"))]
-    let contract_buffer_overages: Vec<ContractBufferOverage> = Vec::new();
     #[cfg(feature = "enterprise")]
     let workflow_hooks_enabled = openobserve_core::workflows::http_trigger::hooks_enabled();
     #[cfg(not(feature = "enterprise"))]
@@ -955,31 +939,7 @@ pub async fn zo_config(
         feature_locks,
         feature_names,
         contract_usage_block,
-        contract_buffer_overages,
     })
-}
-
-/// The org's billed buffer overages; a failed read shows no banner rather than failing the config.
-#[cfg(feature = "cloud")]
-async fn contract_buffer_overages(org_id: &str) -> Vec<ContractBufferOverage> {
-    use o2_enterprise::enterprise::cloud::contracts::blocks::org_buffer_overages;
-
-    match org_buffer_overages(org_id).await {
-        Ok(overages) => overages
-            .into_iter()
-            .map(|o| ContractBufferOverage {
-                meter: o.meter,
-                unit: o.unit,
-                unit_amount: o.unit_amount,
-                divide_by: o.divide_by,
-                until: o.until,
-            })
-            .collect(),
-        Err(e) => {
-            log::warn!("[CONTRACTS] reading buffer overages of org {org_id} failed: {e:#}");
-            Vec::new()
-        }
-    }
 }
 
 #[cfg(feature = "enterprise")]
@@ -3577,11 +3537,6 @@ mod tests {
         let json = zo_config_json().await;
         assert!(json.get("contract_usage_block").is_some(), "{json}");
         assert!(json["contract_usage_block"].is_null());
-        assert_eq!(
-            json["contract_buffer_overages"],
-            serde_json::json!([]),
-            "{json}"
-        );
     }
 
     // Without contracts the license is the only thing that can lock a feature.

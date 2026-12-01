@@ -24,7 +24,6 @@
     "availableInEnterprise": "{feature} is available in OpenObserve Enterprise",
     "usageLimitPageMessage": "Paused until {until} while this organization is over a usage limit on its contract: {features}. Contact your administrators.",
     "usageLimitPageMessageGeneric": "This feature is paused until {until} while this organization is over a usage limit on its contract. Contact your administrators.",
-    "bufferOverageLine": "Over your {meter} limit: extra usage is billed at {price} until {until}.",
     "bufferPrice": "${amount} per {unit}",
     "meters": {
       "ingestion": "Ingestion",
@@ -17127,7 +17126,6 @@
       "contractInvoicesLoading": "Loading invoices...",
       "contractInvoicesEmpty": "No overage invoices for this organization.",
       "contractInvoicesLoadError": "Failed to load invoices.",
-      "contractInvoiceWindow": "{start} to {end}",
       "contractInvoiceSentAt": "Sent {time}",
       "contractInvoiceNotSent": "Not sent yet",
       "contractInvoiceStatusPending": "Pending",

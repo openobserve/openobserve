@@ -52,7 +52,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <LicenseSearchBanner v-if="config.isEnterprise === 'true' && config.isCloud === 'false'" />
         <LicenseExpiryBanner v-if="config.isEnterprise === 'true' && config.isCloud === 'false'" />
         <ContractUsageBanner v-if="config.isCloud === 'true'" />
-        <ContractBufferBanner v-if="config.isCloud === 'true'" />
       </div>
 
       <!-- Header component containing logo, navigation, and user controls -->
@@ -171,19 +170,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <!-- Enter-only fade, skipped on a return; the body's slide lives in OPageLayout so the header stays put. -->
               <FeatureLockBoundary :feature="lockedFeature">
                 <SecurityPageGate v-if="securityGated" />
-                <OPageLockedBody v-else :replace="!!$route.meta.lockReplacesPage">
-                  <router-view v-slot="{ Component }">
-                    <OAccessBoundary>
-                      <keep-alive :include="KEPT_ALIVE_VIEWS" @vue:unmounted="forgetKeptViews">
-                        <component
-                          :is="Component"
-                          :class="[routeEnterClass(Component), 'h-full']"
-                          @sendToAiChat="relayToChat"
-                        />
-                      </keep-alive>
-                    </OAccessBoundary>
-                  </router-view>
-                </OPageLockedBody>
+                <router-view v-else v-slot="{ Component }">
+                  <OAccessBoundary>
+                    <!-- The keep-alive stays mounted under the lock page, so other cached views survive it. -->
+                    <OPageLockedBody v-if="pageLockReplaced" />
+                    <keep-alive :include="KEPT_ALIVE_VIEWS" @vue:unmounted="forgetKeptViews">
+                      <component
+                        :is="Component"
+                        v-if="!pageLockReplaced"
+                        :class="[routeEnterClass(Component), 'h-full']"
+                        @sendToAiChat="relayToChat"
+                      />
+                    </keep-alive>
+                  </OAccessBoundary>
+                </router-view>
               </FeatureLockBoundary>
             </div>
             <div
@@ -350,7 +350,6 @@ import PasswordExpiryBanner from "@/components/common/PasswordExpiryBanner.vue";
 import LicenseExpiryBanner from "@/enterprise/components/billings/LicenseExpiryBanner.vue";
 import LicenseSearchBanner from "@/enterprise/components/billings/LicenseSearchBanner.vue";
 import ContractUsageBanner from "@/enterprise/components/billings/ContractUsageBanner.vue";
-import ContractBufferBanner from "@/enterprise/components/billings/ContractBufferBanner.vue";
 import useRoutePrefetch from "@/composables/useRoutePrefetch";
 import { toast, dismissAll } from "@/lib/feedback/Toast/useToast";
 import { purgeOrgQueries, queryClient } from "@/composables/query/queryClient";
@@ -396,7 +395,6 @@ export default defineComponent({
     LicenseSearchBanner,
     LicenseExpiryBanner,
     ContractUsageBanner,
-    ContractBufferBanner,
     "keep-alive": KeepAlive,
     OAccessBoundary,
     ONavbar,
@@ -552,6 +550,9 @@ export default defineComponent({
       const key = routeLicenseFeature(router.currentRoute.value);
       return key && featureState(features.value, key) === "locked" ? key : null;
     });
+    const pageLockReplaced = computed(
+      () => !!lockedFeature.value && !!router.currentRoute.value.meta.lockReplacesPage,
+    );
     const isIncidentsEnabled = computed(
       () => isEnterpriseOrCloud && !!store.state.zoConfig.incidents_enabled,
     );
@@ -1921,6 +1922,7 @@ export default defineComponent({
       dashboardSaveConflict: dashboardSaveConflictState,
       firstDataNotice,
       lockedFeature,
+      pageLockReplaced,
       securityGated,
       orgListSnapshot,
       layoutMixin,

@@ -3875,6 +3875,19 @@ async fn handle_alert_triggers(
             return Ok(());
         }
     }
+    #[cfg(feature = "cloud")]
+    if crate::alerts::alert::contract_refusal(&trigger.org, &alert).is_err() {
+        let next_run_at = trigger
+            .next_run_at
+            .max(now + CONTRACT_DENIAL_RECHECK_MICROS);
+        hold_trigger(trace_id, &trigger, next_run_at).await?;
+        log::debug!(
+            "[scheduler] org={} has a contract without a signal alert {} reads; holding it",
+            trigger.org,
+            trigger.module_key
+        );
+        return Ok(());
+    }
 
     let is_realtime = new_trigger.is_realtime;
     let is_silenced = trigger.is_silenced;

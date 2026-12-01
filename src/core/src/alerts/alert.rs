@@ -1356,7 +1356,7 @@ async fn prepare_alert(
 
 /// Refuses an alert whose query reads a signal the org's contract leaves out.
 #[cfg(feature = "cloud")]
-fn contract_refusal(org_id: &str, alert: &Alert) -> Result<(), AlertError> {
+pub(crate) fn contract_refusal(org_id: &str, alert: &Alert) -> Result<(), AlertError> {
     use o2_enterprise::enterprise::license::{Denial, org_denial};
 
     match org_denial(org_id, &read_features(alert)) {
@@ -1390,7 +1390,7 @@ fn read_features(alert: &Alert) -> Vec<config::meta::feature::Feature> {
                 .map(|r| (r.stream_name(), r.get_stream_type(alert.stream_type))),
         );
     }
-    // The org's own usage records are never locked, as in search, so its usage page always loads.
+    // Search never locks the org's own usage stream, so an alert that reads it is not refused.
     let mut features: Vec<Feature> = streams
         .into_iter()
         .filter(|(name, stream_type)| !(name == USAGE_STREAM && *stream_type == StreamType::Logs))
@@ -2698,6 +2698,8 @@ pub async fn enable_by_id<C: ConnectionTrait + TransactionTrait>(
     let Some((_, mut alert)) = db::alerts::alert::get_by_id(conn, org_id, alert_id).await? else {
         return Err(AlertError::AlertNotFound);
     };
+    #[cfg(feature = "cloud")]
+    contract_refusal(org_id, &alert)?;
     alert.enabled = should_enable;
     update(conn, org_id, None, alert).await?;
     Ok(())

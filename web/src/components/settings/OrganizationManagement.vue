@@ -66,34 +66,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   class="flex flex-wrap items-center gap-x-2"
                   :data-test="`org-management-contract-blocked-${contract.org_id}`"
                 >
-                  <i18n-t
-                    keypath="settings.organizationManagementPage.blockedContractLine"
-                    tag="span"
-                    scope="global"
-                  >
-                    <template #org>
-                      <OButton
-                        v-if="orgRow(contract.org_id)"
-                        variant="link"
-                        size="xs"
-                        type="button"
-                        :data-test="`org-management-contract-blocked-link-${contract.org_id}`"
-                        @click="showOrgRow(contract.org_id)"
-                        >{{ orgLabel(contract.org_id) }}</OButton
-                      >
-                      <template v-else>{{ contract.org_id }}</template>
-                    </template>
-                    <template #reason>{{ contract.reason ?? "—" }}</template>
-                  </i18n-t>
+                  <span>
+                    {{
+                      t("settings.organizationManagementPage.blockedContractLine", {
+                        org: orgLabel(contract.org_id),
+                        reason: contract.reason ?? "—",
+                      })
+                    }}
+                  </span>
                   <OButton
-                    v-if="orgRow(contract.org_id)"
                     variant="outline"
                     size="xs"
                     icon-left="sync"
                     :loading="syncingOrg === contract.org_id"
                     :disabled="!!syncingOrg"
                     :data-test="`org-management-contract-blocked-sync-${contract.org_id}`"
-                    @click="syncContract(orgRow(contract.org_id))"
+                    @click="
+                      syncContract(orgRow(contract.org_id) ?? { identifier: contract.org_id })
+                    "
                   >
                     {{ t("settings.organizationManagementPage.syncContract") }}
                   </OButton>

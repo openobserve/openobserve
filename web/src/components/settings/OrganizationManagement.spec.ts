@@ -909,46 +909,36 @@ describe("OrganizationManagement.vue", () => {
         );
       });
 
-      it("links a notice to its org's row and offers a sync when the org exists here", async () => {
-        await mounted({
-          ...syncOn,
-          blocked: [
-            ...syncOn.blocked,
-            { contract_id: "c2", org_id: "test-org", ends_at: 2, reason: "paused" },
-          ],
-          usage_blocks: [
-            { org_id: "test-org", contract_id: "c2", meters: ["query"], until: 1, applied: true },
-          ],
-        });
-        expect(
-          wrapper.find('[data-test="org-management-contract-blocked-link-acme"]').exists(),
-        ).toBe(false);
-        expect(
-          wrapper.find('[data-test="org-management-contract-blocked-sync-acme"]').exists(),
-        ).toBe(false);
-        expect(
-          wrapper.find('[data-test="org-management-contract-blocked-test-org"]').text(),
-        ).toContain("Test Org: paused");
-
-        await wrapper
-          .find('[data-test="org-management-usage-block-link-test-org"]')
-          .trigger("click");
-        expect(wrapper.vm.filterQuery).toBe("test-org");
-
-        wrapper.vm.filterQuery = "";
-        await wrapper
-          .find('[data-test="org-management-contract-blocked-link-test-org"]')
-          .trigger("click");
-        expect(wrapper.vm.filterQuery).toBe("test-org");
-
+      it("offers a sync on every contract not applied, even for an org missing here", async () => {
+        await mounted(syncOn);
+        expect(wrapper.find('[data-test="org-management-contract-blocked-acme"]').text()).toContain(
+          "acme: org has another subscription",
+        );
         syncService().mockResolvedValue({
           data: { outcome: "unchanged", store_failures: 0, skipped: 0 },
         });
         await wrapper
-          .find('[data-test="org-management-contract-blocked-sync-test-org"]')
+          .find('[data-test="org-management-contract-blocked-sync-acme"]')
           .trigger("click");
         await flushPromises();
-        expect(syncService()).toHaveBeenCalledWith(expect.anything(), "test-org");
+        expect(syncService()).toHaveBeenCalledWith(expect.anything(), "acme");
+      });
+
+      it("links an org over a limit to its row", async () => {
+        await mounted({
+          ...syncOn,
+          usage_blocks: [
+            { org_id: "test-org", contract_id: "c2", meters: ["query"], until: 1, applied: true },
+            { org_id: "gone", contract_id: "c3", meters: ["query"], until: 1, applied: true },
+          ],
+        });
+        expect(wrapper.find('[data-test="org-management-usage-block-link-gone"]').exists()).toBe(
+          false,
+        );
+        await wrapper
+          .find('[data-test="org-management-usage-block-link-test-org"]')
+          .trigger("click");
+        expect(wrapper.vm.filterQuery).toBe("test-org");
       });
 
       it("offers each org's overage invoices while sync is on", async () => {
