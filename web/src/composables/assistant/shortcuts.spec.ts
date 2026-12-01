@@ -69,6 +69,7 @@ const CAPS: ShortcutCapabilities = {
   rbacEnabled: true,
   aiEnabled: true,
   downtimesEnabled: false,
+  cipherKeysEnabled: false,
   assistantCanChat: true,
 };
 
