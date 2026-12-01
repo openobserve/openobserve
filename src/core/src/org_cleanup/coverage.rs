@@ -431,6 +431,7 @@ pub const COVERAGE: &[Coverage] = &[
     covered(Kind::Cache, "STREAM_SCHEMAS", "delete_stream"),
     covered(Kind::Cache, "SYNTHETIC_CHECKS", DB),
     covered(Kind::Cache, "SYSTEM_SETTINGS", DB),
+    covered(Kind::Cache, "table::anomaly_detection::config CACHE", DB),
     covered(Kind::Cache, "TRIGGERS_STREAM_INITIALIZED_ORGS", ORG_RECORD),
     covered(Kind::Cache, "o2-ai replica copies of the org's chats", DB),
     covered(Kind::Cache, "USERS", "delete_users"),

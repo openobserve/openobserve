@@ -723,6 +723,11 @@ pub async fn init() -> Result<(), anyhow::Error> {
     #[cfg(feature = "enterprise")]
     o2_enterprise::enterprise::status_pages::cert_store::spawn_tasks();
 
+    // Every node type, routers included: an org's anomaly detection configs list from memory.
+    infra::table::anomaly_detection::config::cache::init()
+        .await
+        .expect("anomaly detection config cache failed");
+
     // Router doesn't need to initialize job
     if LOCAL_NODE.is_router() && LOCAL_NODE.is_single_role() {
         return Ok(());

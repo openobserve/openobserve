@@ -20,18 +20,57 @@
 //! resulting `ActiveModel`. This guarantees SeaORM generates a correct
 //! `UPDATE … WHERE anomaly_id = ?` rather than silently updating 0 rows.
 
+pub mod cache;
+
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel,
     JsonValue as Json, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 
 use crate::{
+    db::get_orm_client_rw,
     errors::{self, Error},
     table::entity::{anomaly_detection_config, folders},
 };
 
 type Model = anomaly_detection_config::Model;
 type Result<T> = std::result::Result<T, Error>;
+/// `(anomaly_id, org_id, name, folder_id, enabled)`; no detection or run-state column is read.
+type SummaryRow = (String, String, String, String, bool);
+
+/// A config's search fields; `folder_id` is the `folders.id` primary key, not the public id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConfigSummary {
+    pub anomaly_id: String,
+    pub org_id: String,
+    pub name: String,
+    pub folder_id: String,
+    pub enabled: bool,
+}
+
+impl ConfigSummary {
+    fn from_row((anomaly_id, org_id, name, folder_id, enabled): SummaryRow) -> Self {
+        Self {
+            anomaly_id,
+            org_id,
+            name,
+            folder_id,
+            enabled,
+        }
+    }
+}
+
+impl From<&Model> for ConfigSummary {
+    fn from(model: &Model) -> Self {
+        Self {
+            anomaly_id: model.anomaly_id.clone(),
+            org_id: model.org_id.clone(),
+            name: model.name.clone(),
+            folder_id: model.folder_id.clone(),
+            enabled: model.enabled,
+        }
+    }
+}
 
 /// Returns a config by its primary key, scoped to `org_id`.
 pub async fn get_by_id<C: ConnectionTrait>(
@@ -158,7 +197,7 @@ pub async fn create<C: TransactionTrait + ConnectionTrait>(
         .map_err(|e| Error::DbError(errors::DbError::SeaORMError(e.to_string())))?;
     txn.commit().await?;
     log::info!("[anomaly_detection_config] create: inserted id={anomaly_id}");
-    publish_put(&result.org_id, &anomaly_id).await;
+    publish_put(ConfigSummary::from(&result)).await;
     Ok(result)
 }
 
@@ -171,7 +210,7 @@ pub async fn create_if_not_exists<C: TransactionTrait + ConnectionTrait>(
     let txn = conn.begin().await?;
 
     let anomaly_id = config.anomaly_id.clone();
-    let org_id = config.org_id.clone();
+    let summary = ConfigSummary::from(&config);
     let exists = anomaly_detection_config::Entity::find_by_id(&anomaly_id)
         .one(&txn)
         .await
@@ -192,7 +231,7 @@ pub async fn create_if_not_exists<C: TransactionTrait + ConnectionTrait>(
 
     txn.commit().await?;
     if !exists {
-        publish_put(&org_id, &anomaly_id).await;
+        publish_put(summary).await;
     }
     Ok(())
 }
@@ -243,7 +282,7 @@ pub async fn update<C: TransactionTrait + ConnectionTrait>(
         .map_err(|e| Error::DbError(errors::DbError::SeaORMError(e.to_string())))?;
 
     txn.commit().await?;
-    publish_put(&updated.org_id, &updated.anomaly_id).await;
+    publish_put(ConfigSummary::from(&updated)).await;
     Ok(updated)
 }
 
@@ -256,7 +295,7 @@ pub async fn save_changes(
         .update(conn)
         .await
         .map_err(|e| Error::DbError(errors::DbError::SeaORMError(e.to_string())))?;
-    publish_put(&updated.org_id, &updated.anomaly_id).await;
+    publish_put(ConfigSummary::from(&updated)).await;
     Ok(updated)
 }
 
@@ -297,7 +336,7 @@ pub async fn put<C: TransactionTrait + ConnectionTrait>(
     };
 
     txn.commit().await?;
-    publish_put(&result.org_id, &anomaly_id).await;
+    publish_put(ConfigSummary::from(&result)).await;
     Ok(result)
 }
 
@@ -365,14 +404,19 @@ pub async fn delete_by_org<C: ConnectionTrait>(conn: &C, org_id: &str) -> Result
 const STATUS_TRAINING: i32 = 2;
 
 /// Sent after the write is durable; a failure is logged because the row already changed.
-async fn publish_put(org_id: &str, anomaly_id: &str) {
-    if let Err(e) = crate::coordinator::anomaly_detection::emit_put_event(org_id, anomaly_id).await
+/// Cached first: the event's re-read of the primary must land last, in case a delete raced.
+async fn publish_put(summary: ConfigSummary) {
+    let (org_id, anomaly_id) = (summary.org_id.clone(), summary.anomaly_id.clone());
+    cache::upsert(summary).await;
+    if let Err(e) =
+        crate::coordinator::anomaly_detection::emit_put_event(&org_id, &anomaly_id).await
     {
         log::error!("[anomaly_detection_config] put event failed for {org_id}/{anomaly_id}: {e}");
     }
 }
 
 async fn publish_delete(org_id: &str, anomaly_id: &str) {
+    cache::remove(org_id, anomaly_id).await;
     if let Err(e) =
         crate::coordinator::anomaly_detection::emit_delete_event(org_id, anomaly_id).await
     {
@@ -380,6 +424,52 @@ async fn publish_delete(org_id: &str, anomaly_id: &str) {
             "[anomaly_detection_config] delete event failed for {org_id}/{anomaly_id}: {e}"
         );
     }
+}
+
+/// Every config of every org, read from the primary for the cache load.
+async fn list_summaries_primary() -> Result<Vec<ConfigSummary>> {
+    list_summaries_with(get_orm_client_rw().await).await
+}
+
+/// One config's [`ConfigSummary`], read from the primary for a put event.
+async fn get_summary_primary(org_id: &str, anomaly_id: &str) -> Result<Option<ConfigSummary>> {
+    get_summary_with(get_orm_client_rw().await, org_id, anomaly_id).await
+}
+
+async fn list_summaries_with<C: ConnectionTrait>(conn: &C) -> Result<Vec<ConfigSummary>> {
+    let rows: Vec<SummaryRow> = summaries_select()
+        .into_tuple()
+        .all(conn)
+        .await
+        .map_err(|e| Error::DbError(errors::DbError::SeaORMError(e.to_string())))?;
+    Ok(rows.into_iter().map(ConfigSummary::from_row).collect())
+}
+
+async fn get_summary_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    anomaly_id: &str,
+) -> Result<Option<ConfigSummary>> {
+    let row: Option<SummaryRow> = summaries_select()
+        .filter(anomaly_detection_config::Column::OrgId.eq(org_id))
+        .filter(anomaly_detection_config::Column::AnomalyId.eq(anomaly_id))
+        .into_tuple()
+        .one(conn)
+        .await
+        .map_err(|e| Error::DbError(errors::DbError::SeaORMError(e.to_string())))?;
+    Ok(row.map(ConfigSummary::from_row))
+}
+
+fn summaries_select() -> sea_orm::Select<anomaly_detection_config::Entity> {
+    anomaly_detection_config::Entity::find()
+        .select_only()
+        .columns([
+            anomaly_detection_config::Column::AnomalyId,
+            anomaly_detection_config::Column::OrgId,
+            anomaly_detection_config::Column::Name,
+            anomaly_detection_config::Column::FolderId,
+            anomaly_detection_config::Column::Enabled,
+        ])
 }
 
 /// Overwrites every non-PK field of `active` with the values from `src`.
@@ -1406,5 +1496,165 @@ mod tests {
         txn.commit().await.unwrap();
 
         assert!(get_by_id(&db, "acme", "anom-1").await.unwrap().is_none());
+    }
+
+    /// The config, folder and Slack thread tables, plus two alerts folders `pk-1` and `pk-2`.
+    async fn writer_db() -> sea_orm::DatabaseConnection {
+        use sea_orm::{Database, Schema};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let backend = db.get_database_backend();
+        let schema = Schema::new(backend);
+        for table in [
+            schema.create_table_from_entity(anomaly_detection_config::Entity),
+            schema.create_table_from_entity(folders::Entity),
+            schema.create_table_from_entity(crate::table::entity::slack_alert_messages::Entity),
+        ] {
+            db.execute(backend.build(&table)).await.unwrap();
+        }
+        for pk in ["pk-1", "pk-2"] {
+            folders::ActiveModel {
+                id: Set(pk.to_string()),
+                org: Set("any".to_string()),
+                folder_id: Set(format!("slug-{pk}")),
+                name: Set(pk.to_string()),
+                description: Set(None),
+                icon: Set(None),
+                r#type: Set(1),
+            }
+            .insert(&db)
+            .await
+            .unwrap();
+        }
+        db
+    }
+
+    fn stored_model(anomaly_id: &str, org_id: &str) -> Model {
+        Model {
+            name: format!("Name {anomaly_id}"),
+            folder_id: "pk-1".to_string(),
+            ..make_model(anomaly_id, org_id)
+        }
+    }
+
+    fn summary(anomaly_id: &str, org_id: &str) -> ConfigSummary {
+        ConfigSummary::from(&stored_model(anomaly_id, org_id))
+    }
+
+    /// A unique org per test, because every test shares the one process-wide cache.
+    fn test_org(name: &str) -> String {
+        use svix_ksuid::KsuidLike as _;
+        format!("{name}-{}", svix_ksuid::Ksuid::new(None, None))
+    }
+
+    async fn cached_ids(org_id: &str) -> Vec<String> {
+        let mut ids: Vec<_> = cache::list(org_id)
+            .await
+            .into_iter()
+            .map(|config| config.anomaly_id)
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    #[tokio::test]
+    async fn slim_selects_read_every_org_and_find_only_the_named_config() {
+        let db = writer_db().await;
+        for (anomaly_id, org_id) in [("c1", "a"), ("c2", "a"), ("c3", "b")] {
+            stored_model(anomaly_id, org_id)
+                .into_active_model()
+                .insert(&db)
+                .await
+                .unwrap();
+        }
+        let mut all = list_summaries_with(&db).await.unwrap();
+        all.sort_by(|a, b| a.anomaly_id.cmp(&b.anomaly_id));
+        assert_eq!(
+            all,
+            [summary("c1", "a"), summary("c2", "a"), summary("c3", "b")]
+        );
+        assert_eq!(
+            get_summary_with(&db, "a", "c2").await.unwrap(),
+            Some(summary("c2", "a"))
+        );
+        assert_eq!(get_summary_with(&db, "b", "c2").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn every_writer_updates_this_nodes_cache_after_it_commits() {
+        let db = writer_db().await;
+        let org = test_org("writer");
+        let created = create(&db, stored_model("c1", &org)).await.unwrap();
+        assert_eq!(cache::list(&org).await, [summary("c1", &org)]);
+
+        let renamed = Model {
+            name: "Renamed".to_string(),
+            ..created.clone()
+        };
+        update(&db, renamed).await.unwrap();
+        let mut active = get_by_id(&db, &org, "c1")
+            .await
+            .unwrap()
+            .unwrap()
+            .into_active_model();
+        active.enabled = Set(false);
+        active.folder_id = Set("pk-2".to_string());
+        save_changes(&db, active).await.unwrap();
+        let edited = ConfigSummary {
+            name: "Renamed".to_string(),
+            folder_id: "pk-2".to_string(),
+            enabled: false,
+            ..summary("c1", &org)
+        };
+        assert_eq!(cache::list(&org).await, [edited]);
+
+        let replicated = Model {
+            name: "Replicated".to_string(),
+            ..created
+        };
+        put(&db, replicated).await.unwrap();
+        assert_eq!(cache::list(&org).await[0].name, "Replicated");
+
+        put(&db, stored_model("c2", &org)).await.unwrap();
+        create_if_not_exists(&db, stored_model("c3", &org))
+            .await
+            .unwrap();
+        delete_with_slack_rows(&db, &org, "c1").await.unwrap();
+        assert_eq!(cached_ids(&org).await, ["c2", "c3"]);
+    }
+
+    #[tokio::test]
+    async fn a_write_that_changes_nothing_leaves_the_cache_alone() {
+        let db = writer_db().await;
+        let org = test_org("noop");
+        let homeless = Model {
+            folder_id: "missing".to_string(),
+            ..stored_model("c1", &org)
+        };
+        assert!(create(&db, homeless).await.is_err());
+        stored_model("c2", &org)
+            .into_active_model()
+            .insert(&db)
+            .await
+            .unwrap();
+        create_if_not_exists(&db, stored_model("c2", &org))
+            .await
+            .unwrap();
+        assert!(cache::list(&org).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_org_teardown_forgets_every_config_of_that_org() {
+        let db = writer_db().await;
+        let org = test_org("teardown");
+        for anomaly_id in ["c1", "c2"] {
+            create(&db, stored_model(anomaly_id, &org)).await.unwrap();
+        }
+        assert_eq!(cached_ids(&org).await, ["c1", "c2"]);
+        // Its events go out before the delete; without a coordinator it stops before deleting.
+        let committed = delete_by_org(&db, &org).await.is_ok();
+        let left = list_by_org(&db, &org).await.unwrap().len();
+        assert_eq!(left, if committed { 0 } else { 2 });
+        assert_eq!(cache::list(&org).await.len(), left);
     }
 }

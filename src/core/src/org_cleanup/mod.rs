@@ -2728,8 +2728,8 @@ mod tests {
             include_str!("../../../infra/src/table/alerts/mod.rs"),
         ),
         (
-            "infra/src/table/anomaly_detection/config.rs",
-            include_str!("../../../infra/src/table/anomaly_detection/config.rs"),
+            "infra/src/table/anomaly_detection/config/mod.rs",
+            include_str!("../../../infra/src/table/anomaly_detection/config/mod.rs"),
         ),
         (
             "infra/src/table/anomaly_detection/models.rs",
