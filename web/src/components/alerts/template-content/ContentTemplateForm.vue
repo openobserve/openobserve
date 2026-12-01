@@ -803,6 +803,13 @@ const attachBodyEditor = async () => {
     },
   });
 };
+// A saved body can wrap past four lines, so the editor measures itself once Monaco is up, not on first focus.
+watch(
+  () => bodyEditorRef.value?.editorReady,
+  (ready) => {
+    if (ready) attachBodyEditor();
+  },
+);
 onBeforeUnmount(() => {
   unmounted = true;
   completionProvider?.dispose();

@@ -448,6 +448,26 @@ describe("ContentTemplateForm", () => {
     expect(sizeDispose).toHaveBeenCalledTimes(1);
   });
 
+  it("sizes a saved wrapped body once Monaco is ready, before any focus", async () => {
+    const w = await mountForm();
+    const editorObj = {
+      getModel: () => ({}),
+      getOption: (id: number) => (id === 66 ? 19 : undefined),
+      getContentHeight: () => 10 * 19 + 6,
+      onDidContentSizeChange: () => ({ dispose: vi.fn() }),
+    };
+    (w.vm as any).bodyEditorRef = { editorObj, editorReady: false };
+    await flushPromises();
+    const height = () =>
+      (w.findComponent({ name: "QueryEditor" }).element as HTMLElement).style.height;
+    expect(height()).toBe("5.125rem");
+
+    (w.vm as any).bodyEditorRef = { editorObj, editorReady: true };
+    await flushPromises();
+    expect(height()).toBe("12.25rem");
+    w.unmount();
+  });
+
   describe("the body { completion", () => {
     it("serves only this editor's model, replaces the typed {word} and is disposed on unmount", async () => {
       monacoMock.registerCompletionItemProvider.mockClear();
