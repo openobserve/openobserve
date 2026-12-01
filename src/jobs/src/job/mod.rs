@@ -892,6 +892,11 @@ pub async fn init() -> Result<(), anyhow::Error> {
         .await
         .expect("dashboards cache failed");
 
+    // Every node type: an org's composites list from memory.
+    infra::table::alert_composites::cache::init()
+        .await
+        .expect("composite alerts cache failed");
+
     #[cfg(feature = "enterprise")]
     if LOCAL_NODE.is_ingester() || LOCAL_NODE.is_querier() {
         tokio::task::spawn(db::session::watch());

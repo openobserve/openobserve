@@ -1,8 +1,11 @@
 //! Transactional persistence for composite definitions and their derived
 //! child-reference index.
 
+pub mod cache;
+
 use std::collections::HashMap;
 
+use config::meta::alerts::alert::SIEM_ATTRIBUTE;
 use sea_orm::{
     ActiveModelTrait, ActiveValue,
     ActiveValue::Set,
@@ -13,7 +16,20 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 
 use super::entity::{alert_composite_children, alert_composites, alerts};
-use crate::errors::{DbError, Error};
+use crate::{
+    db::get_orm_client_rw,
+    errors::{DbError, Error},
+};
+
+/// `(id, org, folder_id, name, enabled, context_attributes)`; no evaluation column is read.
+type SummaryRow = (
+    String,
+    String,
+    String,
+    String,
+    bool,
+    Option<serde_json::Value>,
+);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i16)]
@@ -54,6 +70,43 @@ pub enum ReplicaWrite {
     Skip,
 }
 
+/// A composite's search fields; `folder_id` is the public id of its alerts folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompositeSummary {
+    pub id: String,
+    pub org: String,
+    pub folder_id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub is_siem: bool,
+}
+
+impl CompositeSummary {
+    fn from_row((id, org, folder_id, name, enabled, attributes): SummaryRow) -> Self {
+        Self {
+            is_siem: marks_siem(attributes.as_ref()),
+            id,
+            org,
+            folder_id,
+            name,
+            enabled,
+        }
+    }
+}
+
+impl From<&alert_composites::Model> for CompositeSummary {
+    fn from(model: &alert_composites::Model) -> Self {
+        Self {
+            id: model.id.clone(),
+            org: model.org.clone(),
+            folder_id: model.folder_id.clone(),
+            name: model.name.clone(),
+            enabled: model.enabled,
+            is_siem: marks_siem(model.context_attributes.as_ref()),
+        }
+    }
+}
+
 pub async fn create_with_children<C>(
     conn: &C,
     definition: alert_composites::ActiveModel,
@@ -68,7 +121,7 @@ where
     let txn = conn.begin().await?;
     let saved = insert_in(&txn, definition, children).await?;
     txn.commit().await?;
-    publish_put(&saved.definition.org, &id).await;
+    publish_put(&saved.definition).await;
     Ok(saved)
 }
 
@@ -94,7 +147,7 @@ where
         .ok_or_else(|| sea_orm::DbErr::Custom("evaluation generation overflow".into()))?;
     let saved = replace_in(&txn, replacement, evaluation_generation, children).await?;
     txn.commit().await?;
-    publish_put(&org, &id).await;
+    publish_put(&saved.definition).await;
     Ok(saved)
 }
 
@@ -138,28 +191,25 @@ where
         .map(IntoActiveModel::into_active_model)
         .collect::<Vec<_>>();
     validate_child_ownership(&children, &definition.id)?;
-    let (org, id) = (definition.org.clone(), definition.id.clone());
 
     let txn = conn.begin().await?;
     let current = lock_current(&txn, &definition.org, &definition.id).await?;
     let write = replica_write(kind, current.as_ref(), &definition);
     // `reset_all` marks every column set, so the update writes the whole incoming row.
     let mut row = definition.into_active_model().reset_all();
-    match write {
+    let saved = match write {
         ReplicaWrite::Insert => {
             row.evaluation_generation = Set(0);
-            insert_in(&txn, row, children).await?;
+            Some(insert_in(&txn, row, children).await?)
         }
         ReplicaWrite::Replace {
             evaluation_generation,
-        } => {
-            replace_in(&txn, row, evaluation_generation, children).await?;
-        }
-        ReplicaWrite::Skip => {}
-    }
+        } => Some(replace_in(&txn, row, evaluation_generation, children).await?),
+        ReplicaWrite::Skip => None,
+    };
     txn.commit().await?;
-    if write != ReplicaWrite::Skip {
-        publish_put(&org, &id).await;
+    if let Some(saved) = saved {
+        publish_put(&saved.definition).await;
     }
     Ok(write)
 }
@@ -282,8 +332,8 @@ where
         get_by_id(&txn, org, id).await?
     };
     txn.commit().await?;
-    if saved.is_some() {
-        publish_put(org, id).await;
+    if let Some(saved) = saved.as_ref() {
+        publish_put(&saved.definition).await;
     }
     Ok(saved)
 }
@@ -324,16 +374,70 @@ async fn children_for<C: ConnectionTrait>(
 }
 
 /// Sent after commit so watchers re-read the write; a failure is logged because it committed.
-async fn publish_put(org: &str, id: &str) {
+/// Cached first: the event's re-read of the primary must land last, in case a delete raced.
+async fn publish_put(definition: &alert_composites::Model) {
+    let (org, id) = (&definition.org, &definition.id);
+    cache::upsert(CompositeSummary::from(definition)).await;
     if let Err(e) = crate::coordinator::alert_composites::emit_put_event(org, id).await {
         log::error!("[COMPOSITE_ALERT] put event failed for {org}/{id}: {e}");
     }
 }
 
 async fn publish_delete(org: &str, id: &str) {
+    cache::remove(org, id).await;
     if let Err(e) = crate::coordinator::alert_composites::emit_delete_event(org, id).await {
         log::error!("[COMPOSITE_ALERT] delete event failed for {org}/{id}: {e}");
     }
+}
+
+/// Every composite of every org, read from the primary for the cache load.
+async fn list_summaries_primary() -> Result<Vec<CompositeSummary>, Error> {
+    Ok(list_summaries_with(get_orm_client_rw().await).await?)
+}
+
+/// One composite's [`CompositeSummary`], read from the primary for a put event.
+async fn get_summary_primary(org: &str, id: &str) -> Result<Option<CompositeSummary>, Error> {
+    Ok(get_summary_with(get_orm_client_rw().await, org, id).await?)
+}
+
+async fn list_summaries_with<C: ConnectionTrait>(
+    conn: &C,
+) -> Result<Vec<CompositeSummary>, sea_orm::DbErr> {
+    let rows: Vec<SummaryRow> = summaries_select().into_tuple().all(conn).await?;
+    Ok(rows.into_iter().map(CompositeSummary::from_row).collect())
+}
+
+async fn get_summary_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    id: &str,
+) -> Result<Option<CompositeSummary>, sea_orm::DbErr> {
+    let row: Option<SummaryRow> = summaries_select()
+        .filter(alert_composites::Column::Org.eq(org))
+        .filter(alert_composites::Column::Id.eq(id))
+        .into_tuple()
+        .one(conn)
+        .await?;
+    Ok(row.map(CompositeSummary::from_row))
+}
+
+fn summaries_select() -> sea_orm::Select<alert_composites::Entity> {
+    alert_composites::Entity::find().select_only().columns([
+        alert_composites::Column::Id,
+        alert_composites::Column::Org,
+        alert_composites::Column::FolderId,
+        alert_composites::Column::Name,
+        alert_composites::Column::Enabled,
+        alert_composites::Column::ContextAttributes,
+    ])
+}
+
+/// The resource search's SIEM rule: the `siem` attribute is the string `"true"`.
+fn marks_siem(attributes: Option<&serde_json::Value>) -> bool {
+    attributes
+        .and_then(|attributes| attributes.get(SIEM_ATTRIBUTE))
+        .and_then(serde_json::Value::as_str)
+        == Some("true")
 }
 
 pub async fn get_by_id<C: ConnectionTrait>(
@@ -692,4 +796,183 @@ pub async fn resolve_many<C: ConnectionTrait>(
             (id, resolution)
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use sea_orm::{Database, DatabaseConnection};
+    use svix_ksuid::KsuidLike as _;
+
+    use super::*;
+    use crate::table::migration::create_composite_alert_tables_for_test;
+
+    fn definition(
+        org: &str,
+        id: &str,
+        attributes: Option<serde_json::Value>,
+    ) -> alert_composites::ActiveModel {
+        alert_composites::ActiveModel {
+            id: Set(id.to_string()),
+            org: Set(org.to_string()),
+            folder_id: Set("default".to_string()),
+            name: Set(format!("Name {id}")),
+            description: Set(Some("not cached".to_string())),
+            expression: Set("true".to_string()),
+            warning_counts_as_firing: Set(false),
+            stale_child_policy: Set(0),
+            destinations: Set(serde_json::json!(["pager"])),
+            template: Set(None),
+            context_attributes: Set(attributes),
+            enabled: Set(true),
+            silence_seconds: Set(0),
+            creates_incident: Set(false),
+            workflows: Set(serde_json::json!([])),
+            priority: Set(None),
+            tags: Set(None),
+            owner: Set(None),
+            last_edited_by: Set(None),
+            updated_at: Set(Some(1)),
+            evaluation_generation: Set(0),
+            pending_period_sec: Set(0),
+            incident_title_template: Set(None),
+        }
+    }
+
+    fn summary(org: &str, id: &str, is_siem: bool) -> CompositeSummary {
+        CompositeSummary {
+            id: id.to_string(),
+            org: org.to_string(),
+            folder_id: "default".to_string(),
+            name: format!("Name {id}"),
+            enabled: true,
+            is_siem,
+        }
+    }
+
+    async fn db() -> DatabaseConnection {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        create_composite_alert_tables_for_test(&db).await.unwrap();
+        db
+    }
+
+    /// A unique org per test, because every test shares the one process-wide cache.
+    fn test_org(name: &str) -> String {
+        format!("{name}-{}", svix_ksuid::Ksuid::new(None, None))
+    }
+
+    #[test]
+    fn marks_siem_only_for_the_string_true() {
+        use serde_json::json;
+        for (attributes, expected) in [
+            (None, false),
+            (Some(json!({"siem": "true"})), true),
+            (Some(json!({"siem": "false"})), false),
+            (Some(json!({"siem": true})), false),
+            (Some(json!({"team": "true"})), false),
+            (Some(json!(["siem"])), false),
+            (Some(json!("siem")), false),
+        ] {
+            assert_eq!(marks_siem(attributes.as_ref()), expected, "{attributes:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn slim_selects_read_every_org_and_find_only_the_named_composite() {
+        let db = db().await;
+        let siem = Some(serde_json::json!({"siem": "true"}));
+        for (org, id, attributes) in [("a", "c1", siem), ("a", "c2", None), ("b", "c3", None)] {
+            definition(org, id, attributes).insert(&db).await.unwrap();
+        }
+        let mut all = list_summaries_with(&db).await.unwrap();
+        all.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(
+            all,
+            [
+                summary("a", "c1", true),
+                summary("a", "c2", false),
+                summary("b", "c3", false)
+            ]
+        );
+        assert_eq!(
+            get_summary_with(&db, "a", "c2").await.unwrap(),
+            Some(summary("a", "c2", false))
+        );
+        assert_eq!(get_summary_with(&db, "b", "c2").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn every_writer_updates_this_nodes_cache_after_it_commits() {
+        let db = db().await;
+        let org = test_org("writer");
+        let created = create_with_children(&db, definition(&org, "c1", None), vec![])
+            .await
+            .unwrap();
+        assert_eq!(cache::list(&org).await, [summary(&org, "c1", false)]);
+
+        let mut renamed = definition(&org, "c1", Some(serde_json::json!({"siem": "true"})));
+        renamed.name = Set("Renamed".to_string());
+        update_with_children(&db, renamed, vec![]).await.unwrap();
+        set_enabled(&db, &org, "c1", false, 2).await.unwrap();
+        move_to_folder(&db, &org, "c1", "moved", "editor", 3)
+            .await
+            .unwrap();
+        let expected = CompositeSummary {
+            folder_id: "moved".to_string(),
+            name: "Renamed".to_string(),
+            enabled: false,
+            ..summary(&org, "c1", true)
+        };
+        assert_eq!(cache::list(&org).await, [expected]);
+
+        let mut replica = created;
+        replica.definition.updated_at = Some(9);
+        replica.definition.name = "Replicated".to_string();
+        apply_replicated(&db, ReplicatedKind::Update, replica)
+            .await
+            .unwrap();
+        assert_eq!(cache::list(&org).await[0].name, "Replicated");
+
+        delete_by_id(&db, &org, "c1").await.unwrap();
+        assert!(cache::list(&org).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_write_that_changes_nothing_leaves_the_cache_alone() {
+        let db = db().await;
+        let org = test_org("noop");
+        assert_eq!(
+            set_enabled(&db, &org, "absent", true, 1).await.unwrap(),
+            None
+        );
+        let stale = CompositeWithChildren {
+            definition: alert_composites::Model {
+                id: "c1".to_string(),
+                org: org.clone(),
+                ..Default::default()
+            },
+            children: vec![],
+        };
+        let write = apply_replicated(&db, ReplicatedKind::Update, stale)
+            .await
+            .unwrap();
+        assert_eq!(write, ReplicaWrite::Skip);
+        assert!(cache::list(&org).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_org_teardown_forgets_every_composite_of_that_org() {
+        let db = db().await;
+        let org = test_org("teardown");
+        for id in ["c1", "c2"] {
+            create_with_children(&db, definition(&org, id, None), vec![])
+                .await
+                .unwrap();
+        }
+        assert_eq!(cache::list(&org).await.len(), 2);
+        // Its events go out before the delete; without a coordinator it stops before deleting.
+        let committed = delete_by_org(&db, &org).await.is_ok();
+        let left = list_by_org(&db, &org).await.unwrap().len();
+        assert_eq!(left, if committed { 0 } else { 2 });
+        assert_eq!(cache::list(&org).await.len(), left);
+    }
 }
