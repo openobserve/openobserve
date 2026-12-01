@@ -85,7 +85,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           kind="failed"
           :error="handoffError(turn.user.handoffFailed)"
           :role="isAdmin ? 'admin' : 'member'"
-          :readonly="readonly || !handoffOpen(turn)"
+          :readonly="closed || !handoffOpen(turn)"
           :retry-snapshot-available="handoffOpen(turn)"
           :sid="sid ?? undefined"
           :online="online"
@@ -145,7 +145,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :error="outcome.error"
                 :steps="outcome.record.steps ?? 0"
                 :role="isAdmin ? 'admin' : 'member'"
-                :readonly="readonly"
+                :readonly="closed"
                 :retry-snapshot-available="turn.isLast && canRetry"
                 :at="outcome.record.at"
                 :partial="turn.partial"
@@ -171,8 +171,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :message="turn.answer"
                 :prompt="turn.user"
                 :is-last="turn.isLast"
-                :can-regenerate="canRegenerate(turn)"
-                :fresh="freshRerunOf(turn)"
+                :can-regenerate="!closed && canRegenerate(turn)"
+                :fresh="closed ? null : freshRerunOf(turn)"
                 :turn-id="turn.turnId"
                 :version="turn.version"
               >
@@ -471,6 +471,8 @@ const sourceMessages = computed(() => (props.sid && source ? source(props.sid).v
 const messages = computed(() => props.messages ?? sourceMessages.value);
 const session = computed(() => (props.sid && live ? live.session(props.sid) : null));
 const running = computed(() => !props.readonly && isRunningTurn(session.value));
+// An AutoResolve run's chat is answered on the run page, so it offers nothing that sends a turn.
+const closed = computed(() => props.readonly || !!session.value?.record?.autoresolve);
 const busy = computed(() => running.value);
 const isAdmin = computed(() => live?.isAdmin() ?? false);
 const online = computed(() => live?.online() ?? true);
@@ -629,7 +631,7 @@ function answerActionsFor(turn: TranscriptTurn): boolean {
 
 // A sent message's Copy and Edit act on the composer, so a readonly page and a running turn offer none.
 function promptActionsFor(turn: TranscriptTurn): boolean {
-  return !!turn.user && !!props.sid && !!live && !props.readonly && !running.value;
+  return !!turn.user && !!props.sid && !!live && !closed.value && !running.value;
 }
 
 // A failed turn acts through its outcome block, and a stale one has Re-run as its one path to new data.
@@ -657,7 +659,7 @@ function rerunRangeText(window: { from: number; to: number }): I18nText {
 
 // At most three, and two under findings, which already fill the turn (the design's budget).
 function followUpsOf(turn: TranscriptTurn): string[] {
-  if (!turn.isLast || turn.live || props.readonly || !props.sid || !live) return [];
+  if (!turn.isLast || turn.live || closed.value || !props.sid || !live) return [];
   if (turn.outcomes.length) return [];
   const blocks = turn.answer?.contentBlocks ?? [];
   const typed = blocks.find((block) => block.type === "follow_ups")?.followUps;
@@ -777,7 +779,7 @@ function onHandoffAction(action: OutcomeAction, turn: TranscriptTurn): void {
 }
 
 function suggestionOf(turn: TranscriptTurn): HandoffSuggestion | null {
-  if (!turn.isLast || running.value || props.readonly) return null;
+  if (!turn.isLast || running.value || closed.value) return null;
   return session.value?.turnMeta.handoffSuggestion ?? null;
 }
 

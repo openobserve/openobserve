@@ -608,7 +608,7 @@ async fn admit(run: &RunRow, phase: Phase, trace_id: &str) -> Result<AdmittedTur
             AUTORESOLVE_AGENT_TYPE,
             &run.goal,
             trace_id,
-            TurnCaps::from_config(),
+            TurnCaps::for_autoresolve(),
         )
         .await;
         match admitted {
@@ -801,6 +801,8 @@ fn admission_error(run: &RunRow, e: AdmitError, failure: &str, retry: bool) -> A
         ),
         AdmitError::NotRegistered => "The run's identity has no user record.".to_string(),
         AdmitError::AlreadySubmitted => "This turn already ran.".to_string(),
+        // Only a person's turn is refused on a run's session; the run's own never is.
+        AdmitError::RunSession => failure.to_string(),
         AdmitError::Busy => failure.to_string(),
         AdmitError::Unavailable(detail) => {
             log::error!("[autoresolve] turn of run {run_id} not admitted: {detail}");

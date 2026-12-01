@@ -35462,7 +35462,8 @@
       "done": "تم",
       "held": "معلّق",
       "notRun": "لم يتم التشغيل",
-      "superseded": "مستبدل"
+      "superseded": "مستبدل",
+      "plansRefused": "فشلت الخطط في اجتياز فحوصات OpenObserve"
     },
     "subtitle": "اكتب ما تريد إنجازه. يتحقق ويسأل قبل أي تغيير، ثم يتابع ويفحص.",
     "tabs": {
@@ -35583,7 +35584,9 @@
       "outcome": {
         "checkedAt": "تم التحقق في {time}",
         "endedAt": "انتهى في {time}",
-        "error": "أبلغ التشغيل عن خطأ: {reason}"
+        "error": "أبلغ التشغيل عن خطأ: {reason}",
+        "causeFound": "السبب الذي وجده الوكيل: {cause}",
+        "refusedReason": "سبب رفض آخر خطة: {reason}"
       },
       "timeline": {
         "title": "الخط الزمني",
@@ -35591,7 +35594,8 @@
         "optionBand": "{title} ({band})",
         "correctionOn": "تم إرسال تصحيح بواسطة {name} بشأن {option}: {kind}",
         "notFixedOn": "{option} لم يُصلح المشكلة: {note}",
-        "attemptEnded": "انتهى: {result}"
+        "attemptEnded": "انتهى: {result}",
+        "plannedNoOption": "لم يقترح الوكيل أي تغيير"
       },
       "evidence": {
         "started": "بدأ بواسطة {name}",
@@ -37985,7 +37989,9 @@
         "more": "إجراءات إضافية",
         "newChat": "دردشة جديدة",
         "openAs": "فتح كـ"
-      }
+      },
+      "autoresolveRun": "هذه المحادثة عبارة عن تشغيل AutoResolve. تابعها أو رُدّ عليها في صفحة التشغيل.",
+      "openAutoresolveRun": "فتح التشغيل"
     },
     "toolsets": {
       "add": "مجموعة أدوات جديدة",

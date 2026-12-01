@@ -35449,6 +35449,7 @@
       "worked": "Gelukt",
       "noChange": "Geen wijziging",
       "cantFix": "Kan niet worden opgelost met deze MCP's",
+      "plansRefused": "Plannen hebben de controles van OpenObserve niet doorstaan",
       "notNeeded": "Niet meer nodig",
       "worse": "Slechter",
       "declined": "Afgewezen",
@@ -35583,11 +35584,14 @@
       "outcome": {
         "checkedAt": "Gecontroleerd op {time}",
         "endedAt": "Beëindigd op {time}",
-        "error": "De uitvoering meldde een fout: {reason}"
+        "error": "De uitvoering meldde een fout: {reason}",
+        "refusedReason": "Waarom het laatste plan is geweigerd: {reason}",
+        "causeFound": "Door de agent gevonden oorzaak: {cause}"
       },
       "timeline": {
         "title": "Tijdlijn",
         "planned": "Agent heeft een plan voorgesteld",
+        "plannedNoOption": "Agent stelde geen wijziging voor",
         "optionBand": "{title} ({band})",
         "correctionOn": "Correctie verzonden door {name} op {option}: {kind}",
         "notFixedOn": "{option} loste het niet op: {note}",
@@ -37957,6 +37961,8 @@
       "historyUnavailable": "Geschiedenis niet beschikbaar",
       "keepsAnswering": "“{title}” blijft antwoorden",
       "loadToContinue": "Laad de chat om verder te gaan",
+      "autoresolveRun": "Deze chat is een AutoResolve-uitvoering. Volg deze of beantwoord deze op de uitvoeringspagina.",
+      "openAutoresolveRun": "Uitvoering openen",
       "newAnnounce": "Nieuwe chat",
       "newChat": "Nieuwe chat",
       "alreadyNew": "Deze chat is al nieuw",

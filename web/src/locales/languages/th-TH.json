@@ -35460,7 +35460,8 @@
       "done": "เสร็จสิ้น",
       "held": "พักไว้",
       "notRun": "ยังไม่ทำงาน",
-      "superseded": "ถูกแทนที่"
+      "superseded": "ถูกแทนที่",
+      "plansRefused": "แผนไม่ผ่านการตรวจสอบของ OpenObserve"
     },
     "subtitle": "พิมพ์สิ่งที่คุณต้องการให้ดำเนินการ ระบบจะสืบค้น สอบถามก่อนจะมีการเปลี่ยนแปลงใด ๆ ดำเนินการต่อ และตรวจสอบ",
     "tabs": {
@@ -35581,7 +35582,9 @@
       "outcome": {
         "checkedAt": "ตรวจสอบเมื่อ {time}",
         "endedAt": "สิ้นสุดเมื่อ {time}",
-        "error": "การทำงานรายงานข้อผิดพลาด: {reason}"
+        "error": "การทำงานรายงานข้อผิดพลาด: {reason}",
+        "causeFound": "สาเหตุที่เอเจนต์พบ: {cause}",
+        "refusedReason": "สาเหตุที่แผนล่าสุดถูกปฏิเสธ: {reason}"
       },
       "timeline": {
         "title": "ไทม์ไลน์",
@@ -35589,7 +35592,8 @@
         "optionBand": "{title} ({band})",
         "correctionOn": "ส่งการแก้ไขโดย {name} สำหรับ {option}: {kind}",
         "notFixedOn": "{option} ไม่ได้แก้ไขปัญหา: {note}",
-        "attemptEnded": "สิ้นสุด: {result}"
+        "attemptEnded": "สิ้นสุด: {result}",
+        "plannedNoOption": "เอเจนต์ไม่ได้เสนอการเปลี่ยนแปลง"
       },
       "evidence": {
         "started": "เริ่มโดย {name}",
@@ -37983,7 +37987,9 @@
         "more": "การดำเนินการเพิ่มเติม",
         "newChat": "แชทใหม่",
         "openAs": "เปิดเป็น"
-      }
+      },
+      "autoresolveRun": "แชทนี้คือการทำงานของ AutoResolve ติดตามหรือตอบกลับได้ในหน้าการทำงาน",
+      "openAutoresolveRun": "เปิดการทำงาน"
     },
     "toolsets": {
       "add": "ชุดเครื่องมือใหม่",
