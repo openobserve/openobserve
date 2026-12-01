@@ -70,6 +70,8 @@ function channelLabel(channel: Channel): I18nText {
       return t("oncall.channel_voice");
     case "webhook":
       return t("oncall.channel_webhook");
+    case "unknown":
+      return t("oncall.channel_unknown");
     default: {
       const never: never = channel;
       return never;
