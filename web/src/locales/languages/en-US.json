@@ -13430,6 +13430,8 @@
       },
       "insights": {
         "tab": "Insights",
+        "openDashboard": "Open as dashboard",
+        "openDashboardError": "Could not open the Incident operations dashboard",
         "range": "Date range",
         "range30": "30 days",
         "range90": "90 days",

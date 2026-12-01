@@ -24,13 +24,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :header-class="showDayOne ? '[&_.app-page-header]:px-4!' : undefined"
       :tabs-below="insightsAvailable"
     >
-      <template v-if="showDayOne || canDeclare" #actions>
-        <IncidentDayOneActions v-if="showDayOne" :key="orgIdForList" :is-admin="isSetupAdmin" />
-        <DeclareIncidentAction
-          v-if="canDeclare"
-          variant="button"
-          data-test="incident-list-declare-btn"
-        />
+      <template v-if="showInsights || showDayOne || canDeclare" #actions>
+        <OButton
+          v-if="showInsights"
+          variant="outline"
+          size="sm"
+          icon-left="dashboard"
+          :disabled="openingDashboard"
+          :loading="openingDashboard"
+          data-test="incident-insights-open-dashboard"
+          @click="openDashboard"
+        >
+          {{ t("alerts.incidents.insights.openDashboard") }}
+        </OButton>
+        <template v-else>
+          <IncidentDayOneActions v-if="showDayOne" :key="orgIdForList" :is-admin="isSetupAdmin" />
+          <DeclareIncidentAction
+            v-if="canDeclare"
+            variant="button"
+            data-test="incident-list-declare-btn"
+          />
+        </template>
       </template>
       <template v-if="insightsAvailable" #header-tabs>
         <OTabs v-model="activeTab" dense data-test="incident-list-page-tabs">
@@ -39,7 +53,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OTabs>
       </template>
       <InsightsTab
-        v-if="insightsAvailable && activeTab === 'insights'"
+        v-if="showInsights"
         id="tab-panel-insights"
         role="tabpanel"
         aria-labelledby="tab-insights"
@@ -538,6 +552,7 @@ import {
   type ListFacets,
 } from "@/utils/incidents/listAdapter";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
+import { useOpenIncidentOpsDashboard } from "./incidents/insights/openIncidentOpsDashboard";
 
 /** Re-fetch period while a live RCA run is on the current page. */
 const RCA_LIVE_POLL_MS = 30_000;
@@ -618,6 +633,8 @@ export default defineComponent({
     const v2 = computed(() => store.state.zoConfig?.incidents_v2_enabled === true);
     const activeTab = ref<string | number>("incidents");
     const insightsAvailable = useIncidentInsightsAvailability(orgIdForList, v2);
+    const showInsights = computed(() => insightsAvailable.value && activeTab.value === "insights");
+    const { openingDashboard, openDashboard } = useOpenIncidentOpsDashboard();
     watch([orgIdForList, insightsAvailable], ([org, available], [previousOrg]) => {
       if (org !== previousOrg || !available) activeTab.value = "incidents";
     });
@@ -1603,6 +1620,9 @@ export default defineComponent({
       v2,
       activeTab,
       insightsAvailable,
+      showInsights,
+      openingDashboard,
+      openDashboard,
       timezone,
       tableComponent,
       refreshSlot,
