@@ -71,4 +71,20 @@ describe("AssistantResultTable", () => {
     await flushPromises();
     expect(headers(wrapper)).toEqual(["service_name", "upstream", "error", "errors"]);
   });
+
+  it("shows each value through the caller's format", async () => {
+    const wrapper = mount(AssistantResultTable, {
+      props: {
+        rows,
+        label: raw("Results"),
+        dataTest: "result-table",
+        format: (key: string, value: string | undefined) =>
+          key === "errors" ? `${value} errors` : (value ?? ""),
+      },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    expect(wrapper.text()).toContain("121 errors");
+    expect(wrapper.text()).toContain("checkout");
+  });
 });

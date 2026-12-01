@@ -28,29 +28,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="assistant-spark-working"
       :class="['size-full', ASSISTANT_MOTION.sparkWorking]"
     />
-    <svg v-else viewBox="0 0 24 24" fill="none" focusable="false" class="size-full">
-      <defs v-if="!muted">
-        <linearGradient
-          :id="gradientId"
-          x1="8"
-          y1="2"
-          x2="16"
-          y2="22"
-          gradientUnits="userSpaceOnUse"
-        >
-          <stop
-            v-for="stop in STOPS"
-            :key="stop.offset"
-            :offset="stop.offset"
-            :style="{ stopColor: stop.color }"
-          />
-        </linearGradient>
-      </defs>
-      <path
-        :d="SPARK_PATH"
-        :fill="muted ? 'currentColor' : `url(#${gradientId})`"
-        class="forced-colors:fill-current"
+    <template v-else-if="!muted">
+      <img
+        :src="iconLight"
+        alt=""
+        draggable="false"
+        class="size-full dark:hidden"
+        data-test="assistant-spark-logo"
       />
+      <img :src="iconDark" alt="" draggable="false" class="hidden size-full dark:block" />
+    </template>
+    <svg v-else viewBox="0 0 24 24" fill="none" focusable="false" class="size-full">
+      <path :d="SPARK_PATH" fill="currentColor" class="forced-colors:fill-current" />
     </svg>
   </span>
 </template>
@@ -58,9 +47,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 export type AssistantSparkSize = 16 | 20 | 24 | 32 | 40;
 
-/** The four-point star; the working utility in tailwind.css masks with the same path. */
+/** The AI icon's sparkle; the working utility in tailwind.css masks with the same path. */
 export const SPARK_PATH =
-  "M12 1.5C14.34 7.8 17.22 10.32 21 12C17.22 13.68 14.34 16.2 12 22.5C9.66 16.2 6.78 13.68 3 12C6.78 10.32 9.66 7.8 12 1.5Z";
+  "M12 2c-.78 5.16-4.84 9.22-10 10 5.16.78 9.22 4.84 10 10 .78-5.16 4.84-9.22 10-10-5.16-.78-9.22-4.84-10-10Z";
 
 const SIZES: Record<AssistantSparkSize, string> = {
   16: "size-4",
@@ -69,16 +58,11 @@ const SIZES: Record<AssistantSparkSize, string> = {
   32: "size-8",
   40: "size-10",
 };
-
-const STOPS = [
-  { offset: "0", color: "var(--color-assistant-spark-from)" },
-  { offset: "0.45", color: "var(--color-assistant-spark-via)" },
-  { offset: "1", color: "var(--color-assistant-spark-to)" },
-];
 </script>
 
 <script setup lang="ts">
-import { useId } from "vue";
+import iconDark from "@/assets/images/common/ai_icon_dark.svg";
+import iconLight from "@/assets/images/common/ai_icon_gradient.svg";
 
 import { ASSISTANT_MOTION } from "./assistantMotion";
 
@@ -87,12 +71,9 @@ withDefaults(
     size?: AssistantSparkSize;
     /** A turn is running: the colours turn inside the star, still under reduced motion. */
     working?: boolean;
-    /** Off or gated: one muted fill, no gradient. */
+    /** Off or gated: one muted fill instead of the AI icon. */
     muted?: boolean;
   }>(),
   { size: 20, working: false, muted: false },
 );
-
-// Several sparks share a page, so each gradient needs its own id.
-const gradientId = `assistant-spark-${useId()}`;
 </script>

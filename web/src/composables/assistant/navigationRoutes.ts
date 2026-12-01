@@ -32,9 +32,9 @@ import type { QueryRef, RouteTarget } from "./actions/types";
 export interface LinkTarget {
   kind: LinkKind;
   route: RouteTarget;
-  /** The object's name or id, shown as data inside the title template. */
+  /** The object's display name; absent when only its id is known. */
   name?: string;
-  /** The object's id, shown beside a name the model supplied. */
+  /** The object's id; never shown on the card. */
   id?: string;
   explorer?: Explorer;
   query?: QueryRef;
@@ -315,22 +315,17 @@ export function buildNavigationRoute(action: NavigationActionLike, org: string):
     case "dashboard":
     case "dashboards":
       return ids.dashboard
-        ? routeLink("viewDashboard", ids, name ?? ids.dashboard, ids.dashboard)
+        ? routeLink("viewDashboard", ids, name, ids.dashboard)
         : routeLink("dashboards", ids);
     case "alert":
     case "alerts":
       return ids.alert_id
-        ? routeLink(
-            "alertDetail",
-            { folder: "default", ...ids },
-            name ?? ids.alert_id,
-            ids.alert_id,
-          )
+        ? routeLink("alertDetail", { folder: "default", ...ids }, name, ids.alert_id)
         : routeLink("alertList", ids);
     case "incident":
     case "incidents":
       return ids.id
-        ? routeLink("incidentDetail", ids, name ?? ids.id, ids.id)
+        ? routeLink("incidentDetail", ids, name, ids.id)
         : routeLink("incidentList", statusOnly(ids));
     case "pipeline":
     case "pipelines":
@@ -339,7 +334,7 @@ export function buildNavigationRoute(action: NavigationActionLike, org: string):
     case "functions":
       return routeLink("functionList", {});
     case "trace":
-      return ids.trace_id ? routeLink("traceDetails", ids, ids.trace_id) : null;
+      return ids.trace_id ? routeLink("traceDetails", ids, undefined, ids.trace_id) : null;
     case "chat":
     case "assistant":
       return ids.chatId ? routeLink("assistant", ids) : null;
@@ -381,13 +376,13 @@ export function rebuildMarkdownTarget(resolved: ResolvedLink, org = ""): LinkTar
   );
   const required = ROUTE_PARAM_KEYS[name] ?? [];
   if (required.some((key) => !ids[key])) return null;
-  const label =
+  const id =
     name === "viewDashboard"
       ? ids.dashboard
       : name === "traceDetails"
         ? ids.trace_id
         : (ids.id ?? ids.alert_id);
-  return routeLink(name, ids, label);
+  return routeLink(name, ids, undefined, id);
 }
 
 function explorerLink(query: QueryRef): LinkTarget {
@@ -426,7 +421,7 @@ function traceLinkOf(query: QueryRef): LinkTarget | null {
     ids.from = String(query.from * 1000);
     ids.to = String(query.to * 1000);
   }
-  return routeLink("traceDetails", ids, traceId);
+  return routeLink("traceDetails", ids, undefined, traceId);
 }
 
 // The Traces page reads `tab`; only the two service views are reachable from a link.
@@ -477,7 +472,7 @@ function routeLink(
     kind: kind ?? ROUTE_KIND[name] ?? "dashboards",
     route,
     ...(label && { name: label }),
-    ...(id && id !== label && { id }),
+    ...(id && { id }),
   };
 }
 

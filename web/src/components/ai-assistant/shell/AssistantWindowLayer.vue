@@ -25,8 +25,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-for="win in windowsShown"
       :key="win.sid"
       :win="win"
-      :area="area"
-      :band-rem="trayBand"
+      :area="windowArea"
+      :band-rem="0"
       :focused="focusedSid === win.sid"
       :obscured="obscured[win.sid] ?? null"
       :tear-off="tearOffRequest?.sid === win.sid ? tearOffRequest : null"
@@ -43,8 +43,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :order="trayOrder"
       :chat-open="chatOpen"
       @restore="restore"
-      @close="close"
     />
+    <AssistantMinimisedRail :order="trayOrder" @restore="restore" @close="close" />
     <div
       v-if="lgUp && dropTarget === 'sidebar'"
       class="border-border-strong text-text-secondary fixed end-[calc(var(--o-tray-end,0)*1rem)] top-[calc(var(--o-drop-top,0)*1rem)] bottom-2 z-5000 flex w-48 items-center justify-center border-2 border-dashed text-sm"
@@ -54,7 +54,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
     <div
       v-else-if="lgUp && dropTarget === 'tray'"
-      class="border-border-strong text-text-secondary fixed end-[calc((var(--o-tray-end,0)+0.75)*1rem)] bottom-3 z-5000 flex h-10 w-60 items-center justify-center border-2 border-dashed text-sm"
+      class="border-border-strong text-text-secondary fixed end-[calc((var(--o-tray-end,0)+0.75)*1rem)] bottom-15 z-5000 flex h-10 w-60 items-center justify-center border-2 border-dashed text-sm"
       data-test="assistant-drop-tray"
     >
       {{ t("assistant.window.dropTray") }}
@@ -76,16 +76,15 @@ const OWN_SURFACES = `${ASSISTANT_SURFACES_SELECTOR}, [data-test='threads-bar']`
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 
-import { isFullThreadRoute } from "@/composables/assistant/pure";
+import { fullThreadLocation, isFullThreadRoute } from "@/composables/assistant/pure";
 import {
   coversFully,
   intersects,
   isRunning,
   openWindowsOf,
   registerEscapeRung,
-  TRAY_FOOTPRINT_REM,
   useAssistantCapability,
   useAssistantRuns,
   useAssistantStore,
@@ -99,6 +98,7 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 
+import AssistantMinimisedRail, { RAIL_REM } from "./AssistantMinimisedRail.vue";
 import AssistantStatusRegion from "./AssistantStatusRegion.vue";
 import ThreadsBar from "./ThreadsBar.vue";
 import AssistantWindow from "./AssistantWindow.vue";
@@ -109,6 +109,7 @@ const store = useAssistantStore();
 const runs = useAssistantRuns();
 const capability = useAssistantCapability();
 const route = useRoute();
+const router = useRouter();
 const { lgUp } = useBreakpoint();
 const region = ref<InstanceType<typeof AssistantStatusRegion> | null>(null);
 const tray = ref<InstanceType<typeof ThreadsBar> | null>(null);
@@ -135,8 +136,12 @@ const trayOrder = computed(() => {
 const chatOpen = computed(
   () => shell.value.placement.kind !== "hidden" || windowsShown.value.length > 0,
 );
-// Windows keep their bottom edge above the minimised chips.
-const trayBand = computed(() => (shell.value.trayOrder.length > 0 ? TRAY_FOOTPRINT_REM : 0));
+// Windows keep clear of the minimised chats' rail at the viewport's end edge.
+const windowArea = computed<PageArea>(() =>
+  trayOrder.value.length > 0
+    ? { ...area.value, end: Math.min(area.value.end, area.value.viewport - RAIL_REM) }
+    : area.value,
+);
 const focusedSid = computed(() => {
   const focused = shell.value.lastFocusedContainer;
   return focused && focused !== "sidebar" ? focused.window : null;
@@ -227,7 +232,13 @@ function pin(sid: Sid): void {
   trackAssistant("ai_container_moved", { from: "window", to: "sidebar", turn_running: false });
 }
 
+// The full page has no windows, so a chat restored there takes the page instead.
 function restore(sid: Sid): void {
+  if (isFullThreadRoute(route)) {
+    store.open({ kind: "full" }, { sid, focus: "composer" });
+    void router.push(fullThreadLocation(sid, route.query)).catch(() => undefined);
+    return;
+  }
   store.restoreWindow(sid);
   trackAssistant("ai_window_restored", {});
 }

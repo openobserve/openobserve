@@ -19,10 +19,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :is="tag"
     :role="tag === 'div' ? 'listitem' : undefined"
     :class="[
-      'group/row rounded-default hover:bg-surface-subtle focus-within:bg-surface-subtle relative flex min-w-0 items-center gap-1',
-      current && 'bg-surface-subtle',
-      menuOpen && 'bg-surface-subtle',
-      compact && '-mx-3 px-3',
+      'group/row rounded-default relative flex min-w-0 items-center gap-1 ring-inset',
+      'transition-colors motion-reduce:transition-none',
+      current
+        ? 'bg-assistant-primary/8 ring-assistant-primary/30 ring-1'
+        : 'hover:bg-surface-subtle focus-within:bg-surface-subtle',
+      menuOpen && !current && 'bg-surface-subtle',
     ]"
     :aria-busy="pending ? 'true' : undefined"
     :data-sid="row.sid"
@@ -33,7 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     @focusin="arm"
     @touchstart.passive="arm"
   >
-    <div v-if="renaming" class="min-w-0 flex-1 py-1">
+    <div v-if="renaming" class="min-w-0 flex-1 py-1 ps-1.5 pe-1">
       <OInput
         ref="renameInput"
         :model-value="draft"
@@ -56,9 +58,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :tabindex="tabbable ? 0 : -1"
           :aria-current="current ? 'true' : undefined"
           :class="[
-            'h-auto! min-w-0 flex-1 justify-start! px-0! py-1.5 text-start max-md:min-h-11 pointer-coarse:min-h-11',
+            'h-auto! min-h-8 min-w-0 flex-1 justify-start! px-0! py-1.5 ps-3! pe-2! text-start max-md:min-h-11 pointer-coarse:min-h-11',
             'hover:bg-transparent! active:bg-transparent!',
-            compact ? '-ms-1.5 min-h-9 ps-1.5!' : 'min-h-8 ps-2!',
             actions.length && (canPin ? RESERVE_CLASS.pin : RESERVE_CLASS.menu),
           ]"
           data-test="assistant-history-row"
@@ -71,13 +72,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <!-- The row is a button, whose nowrap would stop the 2-line clamp from wrapping or showing its ellipsis -->
               <OTruncatedText
                 :class="[
-                  'text-text-body min-w-12',
-                  current && 'text-text-heading',
+                  'min-w-12 text-sm leading-5',
+                  current ? 'text-text-heading font-medium' : 'text-text-body',
                   !compact && 'wrap-break-word whitespace-normal',
                 ]"
                 :lines="compact ? 1 : 2"
                 :tooltip="false"
-                >{{ row.title }}</OTruncatedText
+                >{{ shownTitle }}</OTruncatedText
               >
               <OText v-if="org" variant="meta" as="span" data-test="assistant-history-row-org">
                 {{ org }}
@@ -125,8 +126,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 data-test="assistant-history-row-draft"
                 >{{ t("assistant.history.draftTag") }}</OText
               >
+              <!-- Left of the actions, which the title's end padding keeps clear, so it never hides while it streams -->
               <span
-                v-if="signal"
+                v-if="streaming"
+                aria-hidden="true"
+                class="relative inline-flex size-4 shrink-0 items-center justify-center"
+                data-test="assistant-history-row-streaming"
+              >
+                <span
+                  class="bg-assistant-signal-working absolute size-1.5 rounded-full opacity-60 motion-safe:animate-ping motion-reduce:hidden"
+                />
+                <span
+                  class="bg-assistant-signal-working shadow-assistant-signal-working/60 relative size-1.5 rounded-full shadow-sm forced-colors:border-4"
+                />
+              </span>
+              <span
+                v-else-if="signal"
                 :class="[
                   'inline-flex w-4 shrink-0 justify-center',
                   actions.length && TRAIL_HIDE_CLASS,
@@ -137,6 +152,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               >
                 <AssistantStatusDot :state="signal" />
               </span>
+              <OIcon
+                v-else-if="row.pinned && !drafted && status !== 'draft'"
+                :name="assistantGlyph.pin"
+                size="xs"
+                :class="['text-text-secondary shrink-0', actions.length && TRAIL_HIDE_CLASS]"
+                aria-hidden="true"
+                data-test="assistant-history-row-pinned"
+              />
             </template>
           </span>
         </OButton>
@@ -158,8 +181,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-if="!renaming && actions.length"
       :class="[
         'flex shrink-0 items-center gap-0.5',
-        'bg-surface-subtle absolute inset-y-0 max-md:static max-md:bg-transparent pointer-coarse:static pointer-coarse:bg-transparent',
-        compact ? 'end-2' : 'end-1',
+        'absolute inset-y-0 end-1 max-md:static pointer-coarse:static',
         REVEAL_CLASS,
         menuOpen && 'opacity-100',
       ]"
@@ -292,6 +314,7 @@ import AssistantStatusDot from "@/components/ai-assistant/common/AssistantStatus
 import type { AssistantSignal } from "@/components/ai-assistant/common/assistantUi";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
@@ -306,10 +329,9 @@ import { raw, useI18nTyped } from "@/types/i18n";
 
 import { chatStatusOf, chatStatusWord, editableTitle } from "./chatStatus";
 
-// The Threads board's lights; a draft is at rest, so it has none.
+// The Threads board's lights; a draft is at rest, and a streaming chat has its own glowing dot.
 const STATUS_SIGNALS: Partial<Record<ChatStatus, AssistantSignal>> = {
   needs_you: "attention",
-  answering: "working",
   failed: "failed",
   expired: "failed",
 };
@@ -361,7 +383,10 @@ let cancelled = false;
 const status = computed(() =>
   props.status === undefined ? chatStatusOf(props.row) : props.status,
 );
+// A title stored with a trailing ellipsis was cut by an older writer; the row truncates on its own.
+const shownTitle = computed(() => editableTitle(String(props.row.title)));
 const visibility = computed(() => props.row.share?.visibility ?? props.sharedAs);
+const streaming = computed(() => status.value === "answering" && !props.pending);
 const signal = computed<AssistantSignal | null>(() =>
   status.value ? (STATUS_SIGNALS[status.value] ?? null) : null,
 );

@@ -24,9 +24,41 @@ import {
   editableTitle,
   inProgressFirst,
   isInProgress,
+  liveChatStatus,
 } from "./chatStatus";
 
 describe("chatStatus", () => {
+  describe("liveChatStatus settles a list summary that still says answering", () => {
+    const stale = { sid: "s1", pendingApproval: false, activeTurn: true };
+
+    it("keeps the dot while this tab's own turn runs, whatever the active read says", () => {
+      expect(liveChatStatus(stale, { state: "responding.writing" }, new Set())).toBe("answering");
+    });
+
+    it("clears it once this tab saw the turn end: done, stopped or failed", () => {
+      expect(liveChatStatus(stale, { state: "done", saved: "server" }, null)).toBeNull();
+      expect(liveChatStatus(stale, { state: "stopped", steps: 1, partial: true }, null)).toBeNull();
+      const failed = { state: "failed", error: { code: "x" } } as never;
+      expect(liveChatStatus(stale, failed, null)).toBe("failed");
+    });
+
+    it("clears it for a chat that ended in another tab or before a reload, by the active read", () => {
+      expect(liveChatStatus(stale, undefined, new Set())).toBeNull();
+      expect(liveChatStatus(stale, { state: "idle" }, new Set(["other"]))).toBeNull();
+      expect(liveChatStatus(stale, undefined, new Set(["s1"]))).toBe("answering");
+    });
+
+    it("trusts the summary until the active read has answered", () => {
+      expect(liveChatStatus(stale, undefined, null)).toBe("answering");
+    });
+
+    it("leaves a waiting chat waiting", () => {
+      expect(liveChatStatus({ ...stale, pendingApproval: true }, undefined, new Set())).toBe(
+        "needs_you",
+      );
+    });
+  });
+
   it("puts a waiting approval before a running answer, and a failed turn only from this tab", () => {
     expect(chatStatusOf({ pendingApproval: true, activeTurn: true })).toBe("needs_you");
     expect(chatStatusOf({ pendingApproval: false, activeTurn: true })).toBe("answering");

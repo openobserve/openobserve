@@ -18,8 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <div
     ref="root"
     :class="[
-      'group/list @container flex h-full min-h-0 min-w-0 flex-col gap-2',
-      bare ? 'px-3 py-2' : 'p-2',
+      'group/list @container flex h-full min-h-0 min-w-0 flex-col gap-2 py-2',
       mode === 'rail' && 'pt-0',
       mode === 'rail' && !bare && 'bg-surface-panel',
     ]"
@@ -34,8 +33,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div
       v-if="toolsShown || mode === 'rail'"
       :class="[
-        'flex h-8 min-w-0 shrink-0 items-center gap-1',
-        mode === 'rail' && !bare && 'border-border-default -mx-2 h-10 border-b px-2',
+        'flex h-8 min-w-0 shrink-0 items-center gap-1 ps-5 pe-3',
+        mode === 'rail' && !bare && 'border-border-default h-10 border-b',
       ]"
       data-test="assistant-history-tools"
     >
@@ -140,19 +139,30 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </ODropdownItem>
           </template>
         </ODropdown>
-        <AssistantIconButton
-          :label="searchLabel"
-          :icon="assistantGlyph.search"
-          aria-haspopup="dialog"
-          data-test="assistant-history-search-open"
-          @click="openSearch"
-        />
       </template>
       <slot name="actions" />
     </div>
+    <div v-if="searchShown" ref="searchBar" class="min-w-0 shrink-0 px-2">
+      <OSearchInput
+        :model-value="searchText"
+        size="sm"
+        :placeholder="searchLabel"
+        :debounce="SEARCH_DEBOUNCE_MS"
+        role="combobox"
+        aria-autocomplete="list"
+        :aria-expanded="!!searchResults?.expanded"
+        :aria-controls="searching ? searchResults?.listId : listId"
+        :aria-activedescendant="searchResults?.activeId"
+        class="w-full"
+        data-test="assistant-history-search"
+        @update:model-value="setSearch"
+        @clear="setSearch('')"
+        @keydown="onSearchKey"
+      />
+    </div>
     <div
       v-if="toolsShown && activeMenuView"
-      class="flex min-w-0 shrink-0 flex-wrap items-center gap-1"
+      class="flex min-w-0 shrink-0 flex-wrap items-center gap-1 px-2"
       data-test="assistant-history-views"
     >
       <OButton
@@ -171,10 +181,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OButton>
     </div>
 
-    <div
-      ref="scroller"
-      :class="['flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto', bare && '-mx-3 px-3']"
-    >
+    <div ref="scroller" class="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2">
       <h2 v-if="mode === 'rail'" class="sr-only">
         {{
           investigationsOnly
@@ -182,7 +189,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             : t("assistant.history.title")
         }}
       </h2>
-      <OText v-if="keptNotice" variant="meta" as="p" data-test="assistant-history-kept">
+      <OText
+        v-if="keptNotice"
+        variant="meta"
+        as="p"
+        class="px-3"
+        data-test="assistant-history-kept"
+      >
         {{ t("assistant.history.localOnly.keptOnSignOut") }}
       </OText>
 
@@ -218,7 +231,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @retry="history.retry()"
       />
 
-      <div v-if="view === 'auto_runs'" class="shrink-0" data-test="assistant-history-auto-runs">
+      <AssistantChatSearchResults
+        v-if="searching"
+        ref="searchResults"
+        :text="searchText"
+        open
+        dense
+        :mode="mode"
+        :window-sid="windowSid ?? null"
+        :investigations-only="investigationsOnly"
+        class="shrink-0"
+        data-test="assistant-history-search-results"
+        @update:text="setSearch"
+        @opened="(sid) => emit('opened', sid)"
+      />
+      <div
+        v-else-if="view === 'auto_runs'"
+        class="shrink-0"
+        data-test="assistant-history-auto-runs"
+      >
         <div v-if="autoRuns.isPending.value" class="flex flex-col gap-2">
           <OSkeleton v-for="n in 3" :key="n" type="rect" class="h-8 w-full" />
         </div>
@@ -252,10 +283,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             (listState.status === 'loading' || listState.status === 'idle') &&
             !history.rows.value.length
           "
-          class="flex flex-col gap-2"
+          class="flex flex-col gap-px"
+          aria-hidden="true"
           data-test="assistant-history-skeleton"
         >
-          <OSkeleton v-for="n in 5" :key="n" type="rect" class="h-8 w-full" />
+          <div :class="GROUP_HEADING_CLASS">
+            <OSkeleton type="text" class="w-16" />
+          </div>
+          <div
+            v-for="(width, n) in SKELETON_WIDTHS"
+            :key="n"
+            class="flex h-8 items-center ps-3 pe-2"
+          >
+            <OSkeleton type="text" :class="width" />
+          </div>
         </div>
         <AssistantErrorRow
           v-else-if="listState.status === 'error' && !history.rows.value.length"
@@ -333,10 +374,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 data-test="assistant-history-group"
               >
                 <h3 :class="GROUP_HEADING_CLASS">
+                  <OIcon
+                    v-if="item.id === 'pinned'"
+                    :name="assistantGlyph.pin"
+                    size="xs"
+                    aria-hidden="true"
+                  />
                   {{ groupLabel(item.id) }}
                   <OBadge
                     v-if="COUNTED_GROUPS.has(item.id)"
                     size="sm"
+                    class="ms-auto"
                     shape="rounded"
                     :data-test="`assistant-history-${item.id}-count`"
                     >{{ groupCount(item.id) }}</OBadge
@@ -366,7 +414,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :id="listId"
           :aria-label="t('assistant.history.title')"
           :aria-describedby="modeLineId"
-          class="flex flex-col gap-3"
+          class="flex flex-col gap-4"
           data-test="assistant-history-list"
         >
           <li v-for="group in groups" :key="group.id" class="min-w-0">
@@ -377,16 +425,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="assistant-history-group"
             >
               <h3 :id="`${listId}-${group.id}`" :class="GROUP_HEADING_CLASS">
+                <OIcon
+                  v-if="group.id === 'pinned'"
+                  :name="assistantGlyph.pin"
+                  size="xs"
+                  aria-hidden="true"
+                />
                 {{ groupLabel(group.id) }}
                 <OBadge
                   v-if="COUNTED_GROUPS.has(group.id)"
                   size="sm"
+                  class="ms-auto"
                   shape="rounded"
                   :data-test="`assistant-history-${group.id}-count`"
                   >{{ group.rows.length }}</OBadge
                 >
               </h3>
-              <ul class="flex flex-col">
+              <ul class="flex flex-col gap-px">
                 <AssistantHistoryRow
                   v-for="row in group.rows"
                   :key="row.sid"
@@ -410,7 +465,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-if="history.hasMore.value && (drawn.length || investigationsOnly)"
           variant="ghost-primary"
           size="xs"
-          class="mt-1 max-md:min-h-11 pointer-coarse:min-h-11"
+          class="ms-1 mt-2 max-md:min-h-11 pointer-coarse:min-h-11"
           data-test="assistant-history-load-older"
           @click="loadOlder()"
         >
@@ -426,7 +481,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :clear-on-sign-out="clearOnSignOut"
         :description-id="modeLineId"
         :compact="bare"
-        class="px-0"
+        class="px-3"
         @update:clear-on-sign-out="setClearOnSignOut"
       />
       <OText
@@ -434,6 +489,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :id="modeLineId"
         variant="meta"
         as="p"
+        class="px-3"
         data-test="assistant-history-retention"
       >
         {{ retentionLine }}
@@ -462,13 +518,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :busy="clearing"
       @update:open="(open) => (clearAllOpen = open)"
       @confirm="confirmClearAll"
-    />
-    <AssistantChatSearch
-      v-model:open="searchOpen"
-      :mode="mode"
-      :window-sid="windowSid ?? null"
-      :investigations-only="investigationsOnly"
-      @opened="(sid) => emit('opened', sid)"
     />
     <AssistantShareControl
       v-if="sharing"
@@ -509,7 +558,6 @@ export const VIRTUAL_FROM = 150;
 
 const GROUP_ORDER = [
   "needs_you",
-  "running",
   "pinned",
   "today",
   "yesterday",
@@ -527,7 +575,10 @@ const REM_PX = 16;
 const COUNTDOWN_TICK_MS = 1_000;
 
 const GROUP_HEADING_CLASS =
-  "text-text-secondary flex items-center justify-between gap-1.5 pb-1 text-xs font-medium";
+  "text-text-secondary flex h-6 items-center gap-1.5 ps-3 pe-2 text-xs font-medium";
+
+// Uneven bars read as titles, so the skeleton looks like the rows it stands in for.
+const SKELETON_WIDTHS = ["w-3/4", "w-1/2", "w-2/3", "w-5/6", "w-3/5"];
 
 // Filter and list actions wait for the pointer or focus; touch shows them always.
 const REVEAL_CLASS = [
@@ -580,6 +631,7 @@ import OVirtualScroll from "@/lib/core/VirtualScroll/OVirtualScroll.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
+import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
@@ -593,15 +645,17 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { formatOrgTime, orgDayDistance, orgTimeZone } from "@/utils/formatters";
 
 import AssistantAutoRunRow from "./AssistantAutoRunRow.vue";
-import AssistantChatSearch from "./AssistantChatSearch.vue";
+import AssistantChatSearchResults from "./AssistantChatSearchResults.vue";
 import AssistantHistoryConfirm from "./AssistantHistoryConfirm.vue";
 import AssistantHistoryRow from "./AssistantHistoryRow.vue";
 import AssistantImportCard from "./AssistantImportCard.vue";
 import AssistantLocalOnlyHeader from "./AssistantLocalOnlyHeader.vue";
 import { useRcaFollow } from "@/components/ai-assistant/shell/rcaFollow";
 
-import { chatStatusOf, isInProgress, type ChatStatus } from "./chatStatus";
+import { type ChatStatus } from "./chatStatus";
 import { useAssistantHistoryKeys } from "./useAssistantHistoryKeys";
+import { SEARCH_DEBOUNCE_MS, searchLengthBucket, serverSearch } from "./useChatSearch";
+import { useLiveChatStatus } from "./useLiveChatStatus";
 import { useOpenChat } from "./useOpenChat";
 
 const props = defineProps<AssistantHistoryListProps>();
@@ -673,8 +727,12 @@ const narrow = computed(() => {
   if (props.mode !== "panel") return false;
   return props.container === "window" ? props.narrow : widthRem.value < NARROW_REM;
 });
-const searchOpen = ref(false);
+const searchText = ref("");
+const searchBar = ref<HTMLElement | null>(null);
+const searchResults = ref<InstanceType<typeof AssistantChatSearchResults> | null>(null);
+const searching = computed(() => !!searchText.value.trim());
 const openChat = useOpenChat();
+const liveStatusOf = useLiveChatStatus();
 const searchLabel = computed(() =>
   props.investigationsOnly
     ? t("assistant.history.searchInvestigations")
@@ -754,6 +812,8 @@ const toolsShown = computed(
     history.drafts.value.length > 0,
 );
 
+const searchShown = computed(() => toolsShown.value && view.value !== "auto_runs");
+
 const retentionLine = computed(() => {
   if (history.hasMore.value || !history.rows.value.length) return null;
   const days = history.retentionDays.value;
@@ -783,14 +843,11 @@ const groups = computed(() => {
   const zone = timezone.value;
   const buckets = new Map<GroupId, HistoryRow[]>();
   for (const row of drawn.value) {
-    // A chat that answers or waits leaves its date group until it settles (D5 decision 2).
-    const status = statusOf(row);
+    // A waiting chat leads until answered; a streaming one keeps its place and shows a live dot.
     const id =
-      status === "needs_you"
+      statusOf(row) === "needs_you"
         ? "needs_you"
-        : isInProgress(status)
-          ? "running"
-          : groupOf(row, now.value, (ts, at) => orgDayDistance(ts, at, zone), server);
+        : groupOf(row, now.value, (ts, at) => orgDayDistance(ts, at, zone), server);
     const bucket = buckets.get(id);
     if (bucket) bucket.push(row);
     else buckets.set(id, [row]);
@@ -836,7 +893,7 @@ onMounted(() => {
     unregisterHistory = registerHistoryTarget({
       el: () => root.value,
       priority: 2,
-      run: openSearch,
+      run: focusSearch,
     });
   root.value?.addEventListener("keydown", onRootKey);
   history.ensureLoaded();
@@ -942,7 +999,7 @@ function statusOf(row: HistoryRow): ChatStatus | null {
   const run = runBySid.value.get(row.sid);
   if (run && isCounted(run)) return run.group === "needs_you" ? "needs_you" : "answering";
   if (run?.group === "failed") return "failed";
-  return chatStatusOf(row, store.state.sessions[row.sid]?.turn);
+  return liveStatusOf(row);
 }
 
 function groupLabel(id: GroupId): string {
@@ -951,7 +1008,7 @@ function groupLabel(id: GroupId): string {
     : t(`assistant.history.group.${id}`);
 }
 
-const COUNTED_GROUPS = new Set<GroupId>(["needs_you", "running"]);
+const COUNTED_GROUPS = new Set<GroupId>(["needs_you"]);
 function groupCount(id: GroupId): number {
   return groups.value.find((group) => group.id === id)?.rows.length ?? 0;
 }
@@ -981,17 +1038,40 @@ function setRow(sid: Sid, el: unknown): void {
   else rowRefs.delete(sid);
 }
 
-function openSearch(): void {
-  searchOpen.value = true;
+function focusSearch(): void {
+  searchBar.value?.querySelector("input")?.focus();
+}
+
+function setSearch(value: string): void {
+  if (value === searchText.value) return;
+  searchText.value = value;
+  const q = value.trim();
+  if (q)
+    trackAssistant("ai_history_search", {
+      length_bucket: searchLengthBucket(q),
+      server: serverSearch(capability.value, !!props.investigationsOnly),
+    });
+}
+
+// The arrows walk the matches, or step into the rows; Escape clears a query before it closes the list.
+function onSearchKey(event: KeyboardEvent): void {
+  if (event.isComposing) return;
+  if (event.key === "Escape" && searchText.value) {
+    event.preventDefault();
+    event.stopPropagation();
+    setSearch("");
+  } else if (searching.value) searchResults.value?.onKey(event);
+  else if (event.key === "ArrowDown" && keys.active.value) {
+    event.preventDefault();
+    void focusRow(keys.active.value);
+  }
 }
 
 // The panel opens on its rows: the open chat's, else the first; until they load, on its search.
 function focusEntry(): void {
   const sid = keys.active.value;
   if (sid) return void focusRow(sid);
-  const search = root.value?.querySelector<HTMLElement>(
-    '[data-test="assistant-history-search-open"]',
-  );
+  const search = searchBar.value?.querySelector<HTMLElement>("input") ?? null;
   search?.focus();
   const stop = watch(
     keys.active,
@@ -1124,5 +1204,5 @@ watch(
   { immediate: true },
 );
 
-defineExpose({ openSearch, focusEntry });
+defineExpose({ openSearch: focusSearch, focusEntry });
 </script>

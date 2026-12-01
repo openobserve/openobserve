@@ -192,6 +192,15 @@ describe("buildNavigationRoute", () => {
     expect(link).toMatchObject({ kind: "dashboard", name: "Checkout", id: "d1" });
   });
 
+  it("leaves the name empty when only an id is known, so the card never shows the id", () => {
+    const link = buildNavigationRoute(
+      { resource_type: "incident", action: "navigate_direct", target: { incident_id: "i9" } },
+      "acme",
+    );
+    expect(link).toMatchObject({ kind: "incident", id: "i9" });
+    expect(link?.name).toBeUndefined();
+  });
+
   // The navigation_action frames below are copied from a live agent run (persona test, 2026-11-11).
   it("opens SQL on a metrics stream in the SQL editor over the agent's relative window", () => {
     const link = buildNavigationRoute(
@@ -242,7 +251,8 @@ describe("buildNavigationRoute", () => {
       },
       "default",
     );
-    expect(link).toMatchObject({ kind: "trace", name: "3b44ad2e78a81d70dfc27f77457be8b8" });
+    expect(link).toMatchObject({ kind: "trace", id: "3b44ad2e78a81d70dfc27f77457be8b8" });
+    expect(link?.name).toBeUndefined();
     expect(link?.route).toEqual({
       name: "traceDetails",
       query: {

@@ -487,6 +487,63 @@ describe("AssistantWalkthroughPane", () => {
     expect(wrapper.find('[data-test^="assistant-walkthrough-step-"]').exists()).toBe(false);
   });
 
+  it("folds a run of identical steps into one row and says what each other step found", () => {
+    const listed = (callId: string, items: Record<string, string>[]): ContentBlock => ({
+      type: "tool_call",
+      tool: "StreamList",
+      call_id: callId,
+      stepState: "done",
+      summary: { count: items.length } as never,
+      result: { items, columns: ["stream_type", "name"] },
+    });
+    const one = [{ name: "default", stream_type: "logs" }];
+    const { wrapper } = mountPane([
+      listed("l1", one),
+      listed("l2", one),
+      listed("l3", one),
+      listed("l4", [{ name: "k8s_events", stream_type: "logs" }]),
+    ]);
+    const rows = wrapper.findAll('[data-test^="assistant-walkthrough-step-"]');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].get('[data-test="assistant-walkthrough-repeated"]').text()).toBe("×3");
+    expect(rows[0].get('[data-test="assistant-walkthrough-detail"]').text()).toBe(
+      "1 stream · default",
+    );
+    expect(rows[1].get('[data-test="assistant-walkthrough-detail"]').text()).toBe(
+      "1 stream · k8s_events",
+    );
+    const headers = rows[0]
+      .findAll("[data-step-header]")
+      .map((el) => el.attributes("data-step-header"));
+    expect(headers).toEqual(["l1", "l2", "l3"]);
+  });
+
+  it("shows one or two records as labels and values, name first, sizes in units", async () => {
+    const { wrapper } = mountPane([
+      {
+        type: "tool_call",
+        tool: "StreamList",
+        call_id: "s1",
+        stepState: "done",
+        result: {
+          items: [
+            { "stats.storage_size": "789646.414185524", name: "default", stream_type: "logs" },
+          ],
+          columns: ["stats.storage_size", "name", "stream_type"],
+        },
+      },
+    ]);
+    await open(wrapper, "s1");
+    const list = wrapper.get('[data-test="assistant-walkthrough-rows-s1"]');
+    expect(list.find("table").exists()).toBe(false);
+    expect(list.findAll("dt").map((dt) => dt.text())).toEqual([
+      "Name",
+      "Ingested Data",
+      "Stream Type",
+    ]);
+    expect(list.findAll("dd").map((dd) => dd.text())).toEqual(["default", "771.14 GB", "logs"]);
+  });
+
   it("closes from its header", async () => {
     const { wrapper } = mountPane(blocks);
     await wrapper.get('[data-test="assistant-walkthrough-close"]').trigger("click");
