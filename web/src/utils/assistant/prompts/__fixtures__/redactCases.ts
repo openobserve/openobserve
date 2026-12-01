@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// Also inlined in src/config/src/utils/redact/tests.rs; rustParity.spec.ts keeps the two equal.
+// Copy of SHARED_CASES in src/config/src/utils/redact/tests.rs; rustParity.spec.ts keeps them in sync.
 export const REDACT_CASES: [string, string][] = [
   ["Authorization: Bearer abc.def.ghi-123", "Authorization: [redacted]"],
   ["authorization=Basic dXNlcjpwYXNzd29yZA==", "authorization=[redacted]"],

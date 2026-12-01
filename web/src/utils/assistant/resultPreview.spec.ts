@@ -19,7 +19,7 @@ import { RESULT_PREVIEW_CASES } from "./__fixtures__/resultPreviewCases";
 import { previewOrRaw, previewResponse } from "./resultPreview";
 
 describe("previewResponse", () => {
-  // o2-ai's tool_formatting and the server projection (projection.rs) read the same cases.
+  // The server projection's tests run a copy of these cases, so both previews must agree.
   it.each(RESULT_PREVIEW_CASES)("$name", ({ tool, body, preview }) => {
     expect(previewResponse(tool, body)).toEqual(preview);
   });

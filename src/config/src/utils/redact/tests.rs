@@ -15,8 +15,8 @@
 
 use super::*;
 
-// The web client's redactor (web/src/utils/assistant/prompts/redact.ts) reads the same cases;
-// redactCases.ts must match.
+// The browser must redact like the server: redactCases.ts holds a copy, and rustParity.spec.ts
+// keeps the two in sync.
 const SHARED_CASES: &str = r#"[
   ["Authorization: Bearer abc.def.ghi-123", "Authorization: [redacted]"],
   ["authorization=Basic dXNlcjpwYXNzd29yZA==", "authorization=[redacted]"],

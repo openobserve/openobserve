@@ -4140,103 +4140,8 @@ fn py_strip(text: &str) -> &str {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_stored_turn_keeps_the_window_and_entry_it_was_asked_with() {
-        let parts = json!({
-            "p1": {"type": "text", "text": "[Context] page", "metadata": {
-                "o2_injected": true, "o2_window": {"from": 1, "to": 2}, "o2_entry_kind": "forged"}},
-            "p2": {"type": "text", "text": "why errors?", "metadata": {
-                "o2_window": {"from": 1_794_150_000_000_i64, "to": 1_794_236_400_000_i64, "relative": "24h"},
-                "o2_entry_kind": "home_launcher"}},
-        });
-        let mut turn = Turn::default();
-        turn.collect_user_parts(parts.as_object().unwrap());
-        let user = turn.into_value("")["user"].clone();
-        assert_eq!(user["text"], "why errors?");
-        assert_eq!(
-            user["window"],
-            json!({"from": 1_794_150_000_000_i64, "to": 1_794_236_400_000_i64, "relative": "24h"})
-        );
-        assert_eq!(user["entry_kind"], "home_launcher");
-
-        let mut plain = Turn::default();
-        let bare = json!({"p": {"type": "text", "text": "hi", "metadata": {"o2_window": {"from": "x", "to": 2}}}});
-        plain.collect_user_parts(bare.as_object().unwrap());
-        let user = plain.into_value("")["user"].clone();
-        assert!(user.get("window").is_none() && user.get("entry_kind").is_none());
-    }
-
-    #[test]
-    fn a_query_builder_turn_gets_its_end_frame_back_before_the_terminal() {
-        let fence = "```";
-        let mut turn = json!({"frames": [
-            {"type": "tool_call", "tool": "SearchSQL", "call_id": "c1",
-             "context": {"sql": "SELECT  a FROM b;"}},
-            {"type": "tool_result", "tool": "SearchSQL", "call_id": "c1", "success": true},
-            {"type": "message_delta", "content": format!("Try:\n{fence}sql\nSELECT 1\n{fence}\n")},
-            {"type": "message_delta", "content": format!("or\n{fence}SQL\nSELECT a\nFROM b\n{fence}")},
-            {"type": "complete"},
-        ]});
-        attach_query_frame(&mut turn);
-        let frames = turn["frames"].as_array().unwrap();
-        assert_eq!(frames.len(), 6);
-        assert_eq!(frames[5]["type"], "complete");
-        assert_eq!(
-            frames[4],
-            json!({"type": "query", "language": "sql", "text": "SELECT a\nFROM b", "validated": true})
-        );
-        attach_query_frame(&mut turn);
-        assert_eq!(turn["frames"].as_array().unwrap().len(), 6, "only once");
-    }
-
-    #[test]
-    fn a_query_that_never_ran_or_failed_is_not_validated_and_prose_gets_no_frame() {
-        let fence = "```";
-        let answer = format!("{fence}promql\nrate(x[5m])\n{fence}");
-        let mut unrun = json!({"frames": [{"type": "message_delta", "content": answer}]});
-        attach_query_frame(&mut unrun);
-        assert_eq!(unrun["frames"][1]["language"], "promql");
-        assert_eq!(unrun["frames"][1]["validated"], false);
-
-        let mut failed = json!({"frames": [
-            {"type": "tool_call", "call_id": "c1", "context": {"query": "rate(x[5m])"}},
-            {"type": "tool_result", "call_id": "c1", "success": false},
-            {"type": "message_delta", "content": answer},
-        ]});
-        attach_query_frame(&mut failed);
-        assert_eq!(failed["frames"][3]["validated"], false);
-
-        let mut prose = json!({"frames": [{"type": "message_delta", "content": "No query."}]});
-        attach_query_frame(&mut prose);
-        assert_eq!(prose["frames"].as_array().unwrap().len(), 1);
-    }
-
-    #[test]
-    fn a_query_whose_string_literal_differs_from_the_one_that_ran_is_not_validated() {
-        let ran = |sql: &str| {
-            vec![
-                json!({"type": "tool_call", "call_id": "c1", "context": {"sql": sql}}),
-                json!({"type": "tool_result", "call_id": "c1", "success": true}),
-            ]
-        };
-        let executed = ran("SELECT *  FROM logs WHERE message = 'two  spaces';");
-        assert!(query_ran(
-            &executed,
-            "SELECT * FROM logs\nWHERE message = 'two  spaces'"
-        ));
-        assert!(!query_ran(
-            &executed,
-            "SELECT * FROM logs WHERE message = 'two spaces'"
-        ));
-        assert!(!query_ran(
-            &ran("SELECT * FROM logs WHERE message = 'Error'"),
-            "SELECT * FROM logs WHERE message = 'error'"
-        ));
-        assert!(!query_ran(&ran(r#"up{job="a  b"}"#), r#"up{job="a b"}"#));
-    }
-
-    // o2-ai's tool_formatting and the web client read the same cases; resultPreviewCases.ts must
-    // match.
+    // o2-ai's tool_formatting and the web preview must agree: resultPreviewCases.ts holds a copy,
+    // and rustParity.spec.ts keeps the two in sync.
     const PREVIEW_CASES: &str = r#"[
   {
     "name": "a destination keeps its host but not its webhook path or token",
@@ -4600,8 +4505,8 @@ mod tests {
   }
 ]"#;
 
-    // Goldens as o2-ai projects them; the `expected` half is copied in
-    // web/.../projectionGoldens.ts.
+    // Goldens as o2-ai projects them; projectionGoldens.ts holds a copy of each `expected` half,
+    // and rustParity.spec.ts keeps them in sync.
     const CHAT_STEERS_GOLDEN: &str = r#"{
  "events": [
   {
@@ -5315,6 +5220,101 @@ mod tests {
   "last_seq": 5
  }
 }"#;
+
+    #[test]
+    fn a_stored_turn_keeps_the_window_and_entry_it_was_asked_with() {
+        let parts = json!({
+            "p1": {"type": "text", "text": "[Context] page", "metadata": {
+                "o2_injected": true, "o2_window": {"from": 1, "to": 2}, "o2_entry_kind": "forged"}},
+            "p2": {"type": "text", "text": "why errors?", "metadata": {
+                "o2_window": {"from": 1_794_150_000_000_i64, "to": 1_794_236_400_000_i64, "relative": "24h"},
+                "o2_entry_kind": "home_launcher"}},
+        });
+        let mut turn = Turn::default();
+        turn.collect_user_parts(parts.as_object().unwrap());
+        let user = turn.into_value("")["user"].clone();
+        assert_eq!(user["text"], "why errors?");
+        assert_eq!(
+            user["window"],
+            json!({"from": 1_794_150_000_000_i64, "to": 1_794_236_400_000_i64, "relative": "24h"})
+        );
+        assert_eq!(user["entry_kind"], "home_launcher");
+
+        let mut plain = Turn::default();
+        let bare = json!({"p": {"type": "text", "text": "hi", "metadata": {"o2_window": {"from": "x", "to": 2}}}});
+        plain.collect_user_parts(bare.as_object().unwrap());
+        let user = plain.into_value("")["user"].clone();
+        assert!(user.get("window").is_none() && user.get("entry_kind").is_none());
+    }
+
+    #[test]
+    fn a_query_builder_turn_gets_its_end_frame_back_before_the_terminal() {
+        let fence = "```";
+        let mut turn = json!({"frames": [
+            {"type": "tool_call", "tool": "SearchSQL", "call_id": "c1",
+             "context": {"sql": "SELECT  a FROM b;"}},
+            {"type": "tool_result", "tool": "SearchSQL", "call_id": "c1", "success": true},
+            {"type": "message_delta", "content": format!("Try:\n{fence}sql\nSELECT 1\n{fence}\n")},
+            {"type": "message_delta", "content": format!("or\n{fence}SQL\nSELECT a\nFROM b\n{fence}")},
+            {"type": "complete"},
+        ]});
+        attach_query_frame(&mut turn);
+        let frames = turn["frames"].as_array().unwrap();
+        assert_eq!(frames.len(), 6);
+        assert_eq!(frames[5]["type"], "complete");
+        assert_eq!(
+            frames[4],
+            json!({"type": "query", "language": "sql", "text": "SELECT a\nFROM b", "validated": true})
+        );
+        attach_query_frame(&mut turn);
+        assert_eq!(turn["frames"].as_array().unwrap().len(), 6, "only once");
+    }
+
+    #[test]
+    fn a_query_that_never_ran_or_failed_is_not_validated_and_prose_gets_no_frame() {
+        let fence = "```";
+        let answer = format!("{fence}promql\nrate(x[5m])\n{fence}");
+        let mut unrun = json!({"frames": [{"type": "message_delta", "content": answer}]});
+        attach_query_frame(&mut unrun);
+        assert_eq!(unrun["frames"][1]["language"], "promql");
+        assert_eq!(unrun["frames"][1]["validated"], false);
+
+        let mut failed = json!({"frames": [
+            {"type": "tool_call", "call_id": "c1", "context": {"query": "rate(x[5m])"}},
+            {"type": "tool_result", "call_id": "c1", "success": false},
+            {"type": "message_delta", "content": answer},
+        ]});
+        attach_query_frame(&mut failed);
+        assert_eq!(failed["frames"][3]["validated"], false);
+
+        let mut prose = json!({"frames": [{"type": "message_delta", "content": "No query."}]});
+        attach_query_frame(&mut prose);
+        assert_eq!(prose["frames"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_query_whose_string_literal_differs_from_the_one_that_ran_is_not_validated() {
+        let ran = |sql: &str| {
+            vec![
+                json!({"type": "tool_call", "call_id": "c1", "context": {"sql": sql}}),
+                json!({"type": "tool_result", "call_id": "c1", "success": true}),
+            ]
+        };
+        let executed = ran("SELECT *  FROM logs WHERE message = 'two  spaces';");
+        assert!(query_ran(
+            &executed,
+            "SELECT * FROM logs\nWHERE message = 'two  spaces'"
+        ));
+        assert!(!query_ran(
+            &executed,
+            "SELECT * FROM logs WHERE message = 'two spaces'"
+        ));
+        assert!(!query_ran(
+            &ran("SELECT * FROM logs WHERE message = 'Error'"),
+            "SELECT * FROM logs WHERE message = 'error'"
+        ));
+        assert!(!query_ran(&ran(r#"up{job="a  b"}"#), r#"up{job="a b"}"#));
+    }
 
     #[test]
     fn a_toolset_list_tool_gets_a_list_preview() {

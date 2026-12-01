@@ -335,31 +335,6 @@ fn turn_busy(running: String) -> Response {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_running_answer_is_a_409_turn_busy() {
-        let resp = turn_busy("t1".into());
-        assert_eq!(resp.status(), StatusCode::CONFLICT);
-    }
-
-    #[test]
-    fn an_empty_reply_is_no_summary() {
-        assert_eq!(summary_text(" \n\t "), None);
-        assert_eq!(summary_text(""), None);
-        assert_eq!(
-            summary_text("  fix token=abc123\n").as_deref(),
-            Some("fix token=[redacted]")
-        );
-        assert_eq!(empty_summary().status(), StatusCode::BAD_GATEWAY);
-    }
-
-    #[test]
-    fn the_ai_services_empty_turn_notice_is_no_summary() {
-        let notice = "I wasn't able to produce an answer for that. Please try again, or rephrase \
-                      the question.";
-        assert_eq!(summary_text(notice), None);
-        assert_eq!(summary_text(&format!("\n {notice}\n")), None);
-    }
-
     // Byte copy of the fixture o2-enterprise records and o2-ai replays (they pin its sha256);
     // `_comment` is hashed, so its stale OSS path stays until the fixture is re-recorded.
     const HANDOFF_FIXTURE: &str = r#"{
@@ -389,6 +364,31 @@ mod tests {
 "#;
     const HANDOFF_FIXTURE_SHA256: &str =
         "f32d7394b03199fd04d53b6077b3e50b9f43a277dcd21ffe5b1b8ef329eacdce";
+
+    #[test]
+    fn a_running_answer_is_a_409_turn_busy() {
+        let resp = turn_busy("t1".into());
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
+    }
+
+    #[test]
+    fn an_empty_reply_is_no_summary() {
+        assert_eq!(summary_text(" \n\t "), None);
+        assert_eq!(summary_text(""), None);
+        assert_eq!(
+            summary_text("  fix token=abc123\n").as_deref(),
+            Some("fix token=[redacted]")
+        );
+        assert_eq!(empty_summary().status(), StatusCode::BAD_GATEWAY);
+    }
+
+    #[test]
+    fn the_ai_services_empty_turn_notice_is_no_summary() {
+        let notice = "I wasn't able to produce an answer for that. Please try again, or rephrase \
+                      the question.";
+        assert_eq!(summary_text(notice), None);
+        assert_eq!(summary_text(&format!("\n {notice}\n")), None);
+    }
 
     #[test]
     fn the_fixture_is_byte_identical_to_the_pinned_copy() {

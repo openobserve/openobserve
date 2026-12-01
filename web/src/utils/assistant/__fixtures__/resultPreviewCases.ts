@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// Also inlined in src/core/src/ai_chat/projection.rs; the two copies must match.
+// Copy of PREVIEW_CASES in src/core/src/ai_chat/projection.rs; rustParity.spec.ts keeps them in sync.
 export const RESULT_PREVIEW_CASES: {
   name: string;
   tool: string;

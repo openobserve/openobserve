@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// The `expected` half of the goldens inlined in projection.rs; rustParity.spec.ts keeps them equal.
+// Copy of the `expected` half of the projection.rs goldens; rustParity.spec.ts keeps them in sync.
 export const CHAT_STEERS_EXPECTED: { title?: string | null; last_seq: number; turns: any[] } = {
   turns: [
     {
