@@ -300,7 +300,15 @@ fn ending(
             let refusal = run.error.as_deref();
             let ends = to != RunState::Checking;
             let error = ends.then(|| {
-                turn::end_message(from, text, refusal, None, first(&silent), first(&unrun))
+                let timed_out = Some(turn::TURN_TIMED_OUT);
+                turn::end_message(
+                    from,
+                    text,
+                    refusal,
+                    timed_out,
+                    first(&silent),
+                    first(&unrun),
+                )
             });
             Ending {
                 to: Some(to),
@@ -407,7 +415,7 @@ mod tests {
                 shows: "Step 1 may have run; its result is unknown." },
             Seed { name: "investigating_past_turn_deadline", region: REGION, state: Investigating,
                 approval_deadline_us: None, turn_deadline_us: Some(NOW - 1), check_retried: false, steps: &[],
-                want: Failed, want_steps: &[], shows: "The AI model did not answer in time." },
+                want: Failed, want_steps: &[], shows: "The investigation took longer than 15 minutes and was stopped." },
             Seed { name: "proceeding_past_deadline_with_running_step", region: REGION,
                 state: Proceeding, approval_deadline_us: None, turn_deadline_us: Some(NOW - 1), check_retried: false,
                 steps: &[(Running, Some(NOW - 1)), (Approved, None)], want: OutcomeUnknown,
