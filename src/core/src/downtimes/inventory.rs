@@ -256,6 +256,7 @@ async fn synthetic_items(org: &str) -> Result<Vec<Item>, anyhow::Error> {
 #[cfg(test)]
 mod tests {
     use config::meta::downtimes::TargetFolders;
+    use svix_ksuid::KsuidLike as _;
 
     use super::*;
     use crate::downtimes::matching::{Visibility, match_all, to_preview};
