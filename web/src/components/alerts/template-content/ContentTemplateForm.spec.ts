@@ -452,14 +452,29 @@ describe("ContentTemplateForm", () => {
         lineNumber: 1,
         column: 10,
       });
-      const headline = suggestions.find((s: any) => s.insertText === "{anomaly_headline}");
+      const headline = suggestions.find((s: any) => s.filterText === "{anomaly_headline");
       expect(headline.label.description).toBe("Error spike");
-      // The auto-closed brace after the caret is replaced too.
-      expect(headline.range).toEqual({ args: [1, 5, 1, 11] });
-      // So is the rest of a token the caret sits inside.
-      lineText = "See {anomaly_score} now";
-      const inside = provider.provideCompletionItems(model, { lineNumber: 1, column: 10 });
-      expect(inside.suggestions[0].range).toEqual({ args: [1, 5, 1, 20] });
+      // An auto-closed brace after the caret stays, so the item adds none.
+      expect(headline.insertText).toBe("{anomaly_headline");
+      expect(headline.range).toEqual({ args: [1, 5, 1, 10] });
+
+      const at = (text: string) => {
+        lineText = text;
+        return provider.provideCompletionItems(model, { lineNumber: 1, column: 10 }).suggestions[0];
+      };
+      // The rest of the name under the caret is replaced; its `}` or `:N}` stays.
+      expect(at("See {anomaly_score} now")).toMatchObject({
+        insertText: "{alert_name",
+        range: { args: [1, 5, 1, 19] },
+      });
+      expect(at("See {anomaly_headline:30}")).toMatchObject({
+        insertText: "{alert_name",
+        range: { args: [1, 5, 1, 22] },
+      });
+      expect(at("See {anom")).toMatchObject({
+        insertText: "{alert_name}",
+        range: { args: [1, 5, 1, 10] },
+      });
 
       await w.findComponent({ name: "QueryEditor" }).vm.$emit("focus");
       await flushPromises();

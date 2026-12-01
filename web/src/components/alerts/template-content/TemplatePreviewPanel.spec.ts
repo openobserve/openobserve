@@ -963,4 +963,25 @@ describe("TemplatePreviewPanel", () => {
     await flushPromises();
     expect(w.emitted("variable-samples")?.at(-1)).toEqual([null]);
   });
+
+  it("hides the empty-variable note of the last kind until the new kind's preview answers", async () => {
+    const preview = vi
+      .spyOn(templateService, "preview")
+      .mockResolvedValue(makePreviewResponse({ empty_variables: ["check_name"] }) as any);
+    const w = await mountPanel();
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    const note = () => w.find('[data-test="template-preview-panel-empty-variables-chip"]');
+    expect(note().exists()).toBe(true);
+
+    preview.mockRejectedValue(new Error("boom"));
+    const kindSelect = w
+      .find('[data-test="template-preview-panel-kind-select"]')
+      .findComponent({ name: "OSelect" });
+    await kindSelect.vm.$emit("update:modelValue", "synthetics");
+    expect(note().exists()).toBe(false);
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    expect(note().exists()).toBe(false);
+  });
 });

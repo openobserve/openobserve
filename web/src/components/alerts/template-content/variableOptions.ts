@@ -72,8 +72,10 @@ export function variableCompletions(input: {
   t: Translate;
   itemKind: number;
   range: unknown;
+  /** The token already has its `}` (or `:N}`) after the range, so the item adds none. */
+  closed?: boolean;
 }) {
-  const { groups, samples, kind, t, itemKind, range } = input;
+  const { groups, samples, kind, t, itemKind, range, closed } = input;
   return variableOptions(groups).map((option, index) => {
     const sample = samples?.[option.name]?.trim() ?? "";
     const description = !samples
@@ -86,7 +88,7 @@ export function variableCompletions(input: {
         description,
       },
       kind: itemKind,
-      insertText: `{${option.name}}`,
+      insertText: closed ? `{${option.name}` : `{${option.name}}`,
       filterText: `{${option.name}`,
       sortText: String(index).padStart(4, "0"),
       range,

@@ -780,9 +780,10 @@ const attachBodyEditor = async () => {
       const line = model.getLineContent(position.lineNumber);
       const brace = openBraceBefore(line, position.column);
       if (!brace) return { suggestions: [] };
-      // The rest of a token under the caret, with its `}`, is part of what the item replaces.
-      const rest = /^[A-Za-z0-9_]*\}?/.exec(line.slice(position.column - 1))?.[0] ?? "";
+      // The item replaces the rest of the name under the caret; a `:N}` or `}` after it stays.
+      const rest = /^[A-Za-z0-9_]*/.exec(line.slice(position.column - 1))?.[0] ?? "";
       const end = position.column + rest.length;
+      const closed = /^(:\d+)?\}/.test(line.slice(end - 1));
       return {
         suggestions: variableCompletions({
           groups: pickerGroups.value,
@@ -791,6 +792,7 @@ const attachBodyEditor = async () => {
           t,
           itemKind: monaco.languages.CompletionItemKind.Variable,
           range: new monaco.Range(position.lineNumber, brace.start, position.lineNumber, end),
+          closed,
         }),
       };
     },

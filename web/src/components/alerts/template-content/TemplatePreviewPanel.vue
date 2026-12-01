@@ -631,7 +631,11 @@ const forbidden = ref(false);
 
 const previewModel = computed(() => previewData.value?.preview_model ?? null);
 const unknownVariables = computed(() => previewData.value?.unknown_variables ?? []);
-const emptyVariables = computed(() => previewData.value?.empty_variables ?? []);
+// The kind the shown response was rendered for; its empty variables say nothing about another kind.
+const previewDataKind = ref<NotificationKind | null>(null);
+const emptyVariables = computed(() =>
+  previewDataKind.value === previewKind.value ? (previewData.value?.empty_variables ?? []) : [],
+);
 // Only a Slack message carries the severity as a color bar.
 const slackBarStyle = computed(() =>
   channel.value === "slack" && previewModel.value?.color
@@ -713,6 +717,7 @@ let requestSeq = 0;
 
 const fetchPreview = async () => {
   const seq = ++requestSeq;
+  const kind = previewKind.value;
   isLoading.value = true;
   try {
     const response = await templateService.preview({
@@ -721,11 +726,12 @@ const fetchPreview = async () => {
         definition: props.spec,
         channel: channel.value,
         severity: requestSeverity(),
-        kind: previewKind.value,
+        kind,
       },
     });
     if (seq !== requestSeq) return; // superseded by a newer request
     previewData.value = response.data as PreviewResponseData;
+    previewDataKind.value = kind;
     previewError.value = null;
     forbidden.value = false;
     if (previewData.value.variable_groups) {
