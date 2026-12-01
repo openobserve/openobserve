@@ -232,6 +232,7 @@ async fn s38_housekeeping_kinds_are_off_without_v2() {
             HousekeepingKind::RecoveryResync(org.clone()),
             HousekeepingKind::Fanout(org.clone()),
             HousekeepingKind::GradeReconcile(org.clone()),
+            HousekeepingKind::ChatArchive(org.clone()),
         ] {
             let key = kind.key();
             assert!(scheduler::get(&org, MODULE, &key).await.is_err());

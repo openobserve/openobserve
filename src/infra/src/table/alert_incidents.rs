@@ -55,6 +55,7 @@ pub use self::{
         CloseCaller, GuardedClose, KeptReason, SYSTEM_RESOLVER, has_open_firing, resolve_guarded,
         resolve_guarded_in,
     },
+    lock_incidents_in_order as lock_similarity_incidents,
     moves::{
         MoveError, lock_move_transition, merge_incidents, record_incident_recovery,
         recover_unmerged_firings, split_members, unmerge_incident,
@@ -1277,7 +1278,7 @@ pub(super) fn incident_id_byte_order(conn: &impl ConnectionTrait) -> SimpleExpr 
     )
 }
 
-pub async fn lock_similarity_incidents(
+pub async fn lock_incidents_in_order(
     txn: &DatabaseTransaction,
     org: &str,
     ids: &[&str],

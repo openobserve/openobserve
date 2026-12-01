@@ -25,6 +25,7 @@ pub enum HousekeepingKind {
     FingerprintBackfill(String),
     Fanout(String),
     GradeReconcile(String),
+    ChatArchive(String),
 }
 
 impl HousekeepingKind {
@@ -50,6 +51,7 @@ impl HousekeepingKind {
             "fingerprint_backfill" => Some(Self::FingerprintBackfill(args.to_owned())),
             "fanout" => Some(Self::Fanout(args.to_owned())),
             "grade_reconcile" => Some(Self::GradeReconcile(args.to_owned())),
+            "chat_archive" => Some(Self::ChatArchive(args.to_owned())),
             _ => None,
         }
     }
@@ -66,6 +68,7 @@ impl HousekeepingKind {
             Self::FingerprintBackfill(org) => format!("fingerprint_backfill:{org}"),
             Self::Fanout(org) => format!("fanout:{org}"),
             Self::GradeReconcile(org) => format!("grade_reconcile:{org}"),
+            Self::ChatArchive(org) => format!("chat_archive:{org}"),
         }
     }
 }
@@ -96,6 +99,7 @@ mod tests {
             (Similarity("incident".into()), "similarity:incident"),
             (Fanout("org".into()), "fanout:org"),
             (GradeReconcile("org".into()), "grade_reconcile:org"),
+            (ChatArchive("org".into()), "chat_archive:org"),
             (
                 FingerprintBackfill("org".into()),
                 "fingerprint_backfill:org",

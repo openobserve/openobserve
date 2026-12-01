@@ -30,7 +30,7 @@ use config::{
         alerts::auto_investigate::{AUTO_INVESTIGATE_GATE_SETTING_KEY, GateSettings},
         system_settings::{
             SettingCategory, SettingScope, SystemSetting, SystemSettingPayload, SystemSettingQuery,
-            is_incident_route_only_key, is_incident_setting_key,
+            is_chat_setting_key, is_incident_route_only_key, is_incident_setting_key,
         },
         user::UserRole,
     },
@@ -80,7 +80,7 @@ fn status_page_setting_response() -> Response {
 }
 
 fn reserved_write_response(key: &str) -> Option<Response> {
-    if is_incident_route_only_key(key) {
+    if is_incident_route_only_key(key) || is_chat_setting_key(key) {
         return Some(incident_route_only_response());
     }
     if config::meta::system_settings::is_status_page_setting_key(key) {
@@ -609,6 +609,17 @@ mod tests {
             assert_eq!(
                 error.message,
                 "This setting is managed by the incidents settings"
+            );
+        }
+    }
+
+    #[test]
+    fn generic_api_reserves_incident_chat_settings() {
+        for key in config::meta::system_settings::CHAT_SETTING_KEYS {
+            let key = format!(" {} ", key.to_uppercase());
+            assert_eq!(
+                reserved_write_response(&key).unwrap().status(),
+                StatusCode::FORBIDDEN
             );
         }
     }

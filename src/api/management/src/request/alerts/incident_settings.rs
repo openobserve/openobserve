@@ -21,9 +21,12 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use common::meta::incidents_v2::incidents_v2_enabled;
-use config::meta::system_settings::{
-    INCIDENT_SETTING_KEYS, STATUS_PAGE_SETTING_KEYS, StatusPageSettings, SystemSetting,
-    autoresolve_incident_setting_default, keys,
+use config::meta::{
+    alerts::incident_chat::{ChatHealth, ChatSettings},
+    system_settings::{
+        CHAT_SETTING_KEYS, INCIDENT_SETTING_KEYS, STATUS_PAGE_SETTING_KEYS, StatusPageSettings,
+        SystemSetting, autoresolve_incident_setting_default, is_chat_setting_key, keys,
+    },
 };
 use infra::{db::get_orm_client_rw, table::system_settings};
 use openobserve_api_common::extractors::{Headers, ValidatedJson};
@@ -64,9 +67,9 @@ pub async fn get(Path(org): Path<String>, Headers(user): Headers<UserEmail>) -> 
     if let Err(response) = authorize(&org, &user.user_id).await {
         return response;
     }
-    match read(get_orm_client_rw().await, &org).await {
+    match read_with_slack_health(&org).await {
         Ok(values) => Json(values).into_response(),
-        Err(error) => store_error(&org, error.into()),
+        Err(error) => store_error(&org, error),
     }
 }
 
@@ -102,6 +105,9 @@ pub async fn put(
     let allowed = route_keys();
     let mut settings = Vec::with_capacity(values.len());
     for (key, value) in values {
+        if key == "slack" {
+            continue;
+        }
         if !allowed.contains(&key.as_str()) {
             return MetaHttpResponse::bad_request(format!("Unknown incident setting: {key}"));
         }
@@ -145,8 +151,25 @@ fn route_keys() -> Vec<&'static str> {
     INCIDENT_SETTING_KEYS
         .into_iter()
         .chain(STATUS_PAGE_SETTING_KEYS)
+        .chain(CHAT_SETTING_KEYS)
         .chain(AUTORESOLVE_KEYS)
         .collect()
+}
+
+async fn read_with_slack_health(org: &str) -> anyhow::Result<Values> {
+    let mut values = read(get_orm_client_rw().await, org).await?;
+    let slack: ChatHealth = {
+        #[cfg(feature = "enterprise")]
+        {
+            o2_enterprise::enterprise::slack::incidents::health(org).await?
+        }
+        #[cfg(not(feature = "enterprise"))]
+        {
+            ChatHealth::default()
+        }
+    };
+    values.insert("slack".to_owned(), json!(slack));
+    Ok(values)
 }
 
 async fn read(conn: &impl ConnectionTrait, org: &str) -> Result<Values, sea_orm::DbErr> {
@@ -171,6 +194,7 @@ fn default_value(key: &str) -> Value {
             return json!(30);
         }
         keys::RECOVERY_DEFAULTS => recovery_defaults(),
+        _ if is_chat_setting_key(key) => ChatSettings::default_value(key),
         _ => autoresolve_incident_setting_default(key)
             .map_or_else(|| StatusPageSettings::default_value(key), Value::Bool),
     }

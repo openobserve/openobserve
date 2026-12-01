@@ -319,6 +319,7 @@ mod m20270107_000001_create_incident_action_items;
 mod m20270109_000001_create_incident_activity;
 mod m20270112_000001_create_rca_run_grades;
 mod m20270114_000001_create_incident_status_posts;
+mod m20270116_000001_create_incident_chat_rooms;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1076,6 +1077,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270109_000001_create_incident_activity::Migration),
             Box::new(m20270112_000001_create_rca_run_grades::Migration),
             Box::new(m20270114_000001_create_incident_status_posts::Migration),
+            Box::new(m20270116_000001_create_incident_chat_rooms::Migration),
         ]
     }
 }
@@ -1260,6 +1262,7 @@ mod tests {
         (194, "m20270109_000001_create_incident_activity"),
         (197, "m20270112_000001_create_rca_run_grades"),
         (199, "m20270114_000001_create_incident_status_posts"),
+        (201, "m20270116_000001_create_incident_chat_rooms"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail

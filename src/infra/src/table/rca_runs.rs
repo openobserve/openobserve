@@ -1645,20 +1645,23 @@ pub async fn newest_completed_for_incident(
     org_id: &str,
     incident_id: &str,
 ) -> Result<Option<Model>, DbErr> {
-    newest_completed_with(
-        get_orm_client_ro().await,
-        org_id,
-        Condition::all().add(rca_runs::Column::IncidentId.eq(incident_id)),
-    )
-    .await
+    newest_completed_for_incident_with(get_orm_client_ro().await, org_id, incident_id).await
 }
 
 pub async fn newest_completed_for_incident_rw(
     org_id: &str,
     incident_id: &str,
 ) -> Result<Option<Model>, DbErr> {
+    newest_completed_for_incident_with(get_orm_client_rw().await, org_id, incident_id).await
+}
+
+pub async fn newest_completed_for_incident_with(
+    conn: &impl ConnectionTrait,
+    org_id: &str,
+    incident_id: &str,
+) -> Result<Option<Model>, DbErr> {
     newest_completed_with(
-        get_orm_client_rw().await,
+        conn,
         org_id,
         Condition::all().add(rca_runs::Column::IncidentId.eq(incident_id)),
     )

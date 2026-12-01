@@ -69,6 +69,7 @@ pub mod folders;
 pub mod gen_ai_agents;
 pub mod incident_action_items;
 pub mod incident_activity;
+pub mod incident_chat_rooms;
 pub mod incident_contexts;
 pub mod incident_declare_keys;
 pub mod incident_events;

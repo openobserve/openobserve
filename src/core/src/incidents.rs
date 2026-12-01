@@ -517,6 +517,21 @@ async fn get_event_metadata(
             metadata.push(("event_type", "status_page_resolved".into()));
             metadata.push(("rule", rule.into()));
         }
+        IncidentEventType::ChatRoomCreated { provider, channel } => {
+            metadata.push(("event_type", "chat_room_created".into()));
+            metadata.push(("provider", provider.as_str().into()));
+            metadata.push(("channel", channel.into()));
+        }
+        IncidentEventType::ChatRoomArchived {
+            provider,
+            channel,
+            reason,
+        } => {
+            metadata.push(("event_type", "chat_room_archived".into()));
+            metadata.push(("provider", provider.as_str().into()));
+            metadata.push(("channel", channel.into()));
+            metadata.push(("reason", reason.into()));
+        }
         IncidentEventType::CauseReviewed {
             cause_class,
             cause_text,

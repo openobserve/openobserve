@@ -146,6 +146,7 @@ pub const COVERAGE: &[Coverage] = &[
     table("incident_declare_keys", DB),
     table("incident_recovery_checks", DB),
     table("incident_reviews", DB),
+    table("incident_chat_rooms", DB),
     table("incident_status_posts", DB),
     table("incident_events", DB),
     table("incident_integration_senders", DB),

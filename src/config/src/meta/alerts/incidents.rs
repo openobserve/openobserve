@@ -21,6 +21,7 @@ use utoipa::ToSchema;
 use super::{
     ack::AckSource,
     action_items::ActionItemChange,
+    incident_chat::{ChatProvider, ChatRoomView},
     incident_fields::ResolutionDetails,
     rca_runs::SkipReason,
     rca_steering::SteerKind,
@@ -657,6 +658,8 @@ pub struct IncidentWithAlerts {
     pub composite_alerts: Vec<CompositeAlertSummary>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub no_impact_resolutions: Vec<AlertNoImpactCount>,
+    #[serde(default)]
+    pub chat: Vec<ChatRoomView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -1537,6 +1540,15 @@ pub enum IncidentEventType {
     StatusPageResolved {
         rule: String,
     },
+    ChatRoomCreated {
+        provider: ChatProvider,
+        channel: String,
+    },
+    ChatRoomArchived {
+        provider: ChatProvider,
+        channel: String,
+        reason: String,
+    },
     CauseReviewed {
         cause_class: ResolutionCause,
         cause_text: String,
@@ -1650,6 +1662,8 @@ impl IncidentEventType {
         "StatusPagePosted",
         "StatusPageUpdated",
         "StatusPageResolved",
+        "ChatRoomCreated",
+        "ChatRoomArchived",
         "CauseReviewed",
         "FeedbackGiven",
         "ResolutionRecorded",
@@ -1818,6 +1832,8 @@ impl ActivityKind {
             | E::FixClaimed { .. }
             | E::RollbackObserved { .. }
             | E::StakeholderUpdateSent { .. }
+            | E::ChatRoomCreated { .. }
+            | E::ChatRoomArchived { .. }
             | E::RecoveryConditionChanged { .. }
             | E::ReviewStateChanged { .. }
             | E::ActionItemChanged { .. }
@@ -1887,16 +1903,23 @@ pub enum Consumer {
     Stream,
     Grading,
     StatusPage,
+    ChatSlack,
 }
 
 impl Consumer {
-    pub const ALL: [Self; 3] = [Self::Stream, Self::Grading, Self::StatusPage];
+    pub const ALL: [Self; 4] = [
+        Self::Stream,
+        Self::Grading,
+        Self::StatusPage,
+        Self::ChatSlack,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Stream => "stream",
             Self::Grading => "grading",
             Self::StatusPage => "status_page",
+            Self::ChatSlack => "chat_slack",
         }
     }
 }
@@ -2436,6 +2459,23 @@ mod tests {
         assert_eq!(services.iter().filter(|s| *s == "checkout").count(), 1);
         assert!(!services.iter().any(|s| s == "unknown" || s.is_empty()));
         assert!(affected_services(&serde_json::json!({"service": "unknown"}), None).is_empty());
+    }
+
+    #[test]
+    fn chat_room_events_are_timeline_only() {
+        for event in [
+            IncidentEventType::ChatRoomCreated {
+                provider: ChatProvider::Slack,
+                channel: "C01".into(),
+            },
+            IncidentEventType::ChatRoomArchived {
+                provider: ChatProvider::Slack,
+                channel: "C01".into(),
+                reason: "resolved".into(),
+            },
+        ] {
+            assert!(ActivityKind::of(&event).is_none());
+        }
     }
 
     #[test]
@@ -2983,6 +3023,15 @@ mod tests {
             },
             IncidentEventType::StatusPageResolved {
                 rule: "manual".into(),
+            },
+            IncidentEventType::ChatRoomCreated {
+                provider: ChatProvider::Slack,
+                channel: "C01".into(),
+            },
+            IncidentEventType::ChatRoomArchived {
+                provider: ChatProvider::Slack,
+                channel: "C01".into(),
+                reason: "resolved".into(),
             },
             IncidentEventType::CauseReviewed {
                 cause_class: ResolutionCause::GenuineDefect,

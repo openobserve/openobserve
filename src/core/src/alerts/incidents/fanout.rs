@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#[path = "fanout/chat.rs"]
+mod chat;
 #[path = "fanout/grading.rs"]
 mod grading;
 #[path = "fanout/status_page.rs"]
@@ -26,7 +28,10 @@ use std::{future::Future, time::Duration};
 
 #[cfg(not(feature = "enterprise"))]
 use common::meta::incidents_v2::incidents_v2_enabled as v2_enabled;
-use config::{ider, meta::alerts::incidents::Consumer};
+use config::{
+    ider,
+    meta::alerts::{incident_chat::ChatProvider, incidents::Consumer},
+};
 #[cfg(feature = "enterprise")]
 use infra::table::rca_run_grades;
 use infra::{
@@ -39,6 +44,8 @@ use infra::{
 use sea_orm::DatabaseConnection;
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
 
+#[cfg(feature = "enterprise")]
+pub(super) use self::chat::sweep_archive;
 #[cfg(feature = "enterprise")]
 use super::housekeeping::v2_enabled;
 
@@ -191,17 +198,26 @@ async fn with_lease<T>(
 ) -> anyhow::Result<Option<T>> {
     let mut renew = interval_at(Instant::now() + RENEW_AFTER, RENEW_AFTER);
     renew.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    tokio::pin!(send);
-    loop {
-        tokio::select! {
-            biased;
-            _ = renew.tick() => {
-                if !incident_activity::renew(db, lease, clock_micros(db).await?).await? {
-                    return Ok(None);
-                }
+    let renew_until_lost = async {
+        loop {
+            renew.tick().await;
+            if !incident_activity::renew(db, lease, clock_micros(db).await?).await? {
+                return Ok::<(), anyhow::Error>(());
             }
-            result = &mut send => return Ok(Some(result)),
         }
+    };
+    tokio::pin!(send);
+    tokio::select! {
+        biased;
+        renewal = renew_until_lost => {
+            #[cfg(feature = "enterprise")]
+            if lease.consumer == Consumer::ChatSlack {
+                // A canceled request could apply after the next incident lock holder's edit.
+                let _ = send.as_mut().await;
+            }
+            renewal.map(|()| None)
+        }
+        result = &mut send => Ok(Some(result)),
     }
 }
 
@@ -214,6 +230,9 @@ async fn deliver(
         Consumer::Stream => stream::send(lease.org, rows).await,
         Consumer::Grading => grading::deliver(db, lease.org, lease.incident, rows).await,
         Consumer::StatusPage => status_page::send(lease.org, rows).await,
+        Consumer::ChatSlack => {
+            return chat::deliver(db, lease.org, ChatProvider::Slack, rows).await;
+        }
     };
     result.map_err(|error| DeliveryError {
         message: error.to_string(),

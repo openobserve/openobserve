@@ -34,7 +34,7 @@ use config::{
 use infra::{
     db::get_orm_client_rw,
     scheduler,
-    table::{entity::alert_incidents, incident_activity},
+    table::{entity::alert_incidents, incident_activity, incident_chat_rooms},
 };
 use sea_orm::{EntityTrait, QuerySelect};
 
@@ -77,6 +77,18 @@ pub(crate) async fn handle(trigger: &Trigger) -> anyhow::Result<()> {
                 log::warn!("[INCIDENT GRADING] reconciliation for {org}: {error:#}");
             }
             return finish(trigger, Some(now_micros() + GRADE_RECONCILE_INTERVAL_US)).await;
+        }
+        HousekeepingKind::ChatArchive(org) if *org == trigger.org => {
+            return match fanout::sweep_archive(org).await {
+                Ok(delay) => {
+                    finish(
+                        trigger,
+                        Some(now_micros().saturating_add(delay.unwrap_or(MINUTE))),
+                    )
+                    .await
+                }
+                Err(error) => retry(trigger, &error).await,
+            };
         }
         HousekeepingKind::Similarity(id) => {
             return similarity::handle_similarity(trigger, id).await;
@@ -131,6 +143,7 @@ pub(super) async fn seed_org(org: &str) -> anyhow::Result<()> {
         let db = get_orm_client_rw().await;
         incident_activity::arm_sweep(db, org, now).await?;
         incident_activity::arm_grading_reconcile(db, org, now).await?;
+        incident_chat_rooms::arm_archive(db, org, now).await?;
     }
     arm(org, HousekeepingKind::RecoveryResync(org.to_owned()), now).await?;
     arm(
@@ -206,7 +219,8 @@ async fn dispatch(
         | HousekeepingKind::Similarity(_)
         | HousekeepingKind::FingerprintBackfill(_)
         | HousekeepingKind::Fanout(_)
-        | HousekeepingKind::GradeReconcile(_) => Ok(None),
+        | HousekeepingKind::GradeReconcile(_)
+        | HousekeepingKind::ChatArchive(_) => Ok(None),
     }
 }
 

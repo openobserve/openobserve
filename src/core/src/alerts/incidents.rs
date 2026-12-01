@@ -26,6 +26,8 @@ pub mod brief_impact;
 #[cfg(feature = "enterprise")]
 pub mod declare;
 mod duplicates;
+#[cfg(feature = "enterprise")]
+mod facts;
 pub(crate) mod fanout;
 pub mod feedback;
 mod first_open;
@@ -6016,6 +6018,7 @@ where
         alerts,
         composite_alerts,
         no_impact_resolutions: Vec::new(),
+        chat: Vec::new(),
     }))
 }
 

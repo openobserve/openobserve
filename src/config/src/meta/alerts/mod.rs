@@ -26,6 +26,7 @@ pub mod content_spec;
 pub mod dispatch;
 pub mod grouping;
 pub mod housekeeping;
+pub mod incident_chat;
 pub mod incident_fields;
 pub mod incidents;
 pub mod insights;

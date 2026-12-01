@@ -26,7 +26,10 @@ use config::meta::alerts::incident_fields::ImpactWindow;
 #[cfg(feature = "enterprise")]
 use config::meta::alerts::incident_fields::ResolutionDetails;
 #[cfg(feature = "enterprise")]
-use config::meta::alerts::incidents::{AlertNoImpactCount, IncidentWithAlerts};
+use config::meta::alerts::{
+    incident_chat::{ChatProvider, ChatRoomView},
+    incidents::{AlertNoImpactCount, IncidentWithAlerts},
+};
 use config::meta::{
     alerts::{incident_fields::CustomerImpact, incidents::ListViewCounts, reviews::ReviewState},
     oncall::response::ResolutionCause,
@@ -557,6 +560,19 @@ pub async fn get_incident(
                     .is_err()
             {
                 incident.alerts.retain(|alert| !is_detection(alert));
+            }
+            if !incident.incident.security_case {
+                match incident_chat(&org_id, &incident_id).await {
+                    Ok(chat) => incident.chat = chat,
+                    Err(error) => {
+                        log::error!(
+                            "[incidents] Could not load chat rooms for {org_id}/{incident_id}: {error:#}"
+                        );
+                        return MetaHttpResponse::internal_error(
+                            "Could not load incident chat rooms",
+                        );
+                    }
+                }
             }
             let history_allowed =
                 security::rca_scope::may_read_run_history(&org_id, &rca, &incident_id).await;
@@ -1437,6 +1453,39 @@ fn expected_cancel_run_id(query: Option<&str>) -> Option<String> {
         return None;
     }
     Some(trimmed.to_owned())
+}
+
+#[cfg(feature = "enterprise")]
+async fn incident_chat(org: &str, id: &str) -> anyhow::Result<Vec<ChatRoomView>> {
+    let rooms = infra::table::incident_chat_rooms::list_visible_by_incident(
+        infra::db::get_orm_client_rw().await,
+        org,
+        id,
+    )
+    .await?;
+    rooms
+        .into_iter()
+        .map(|room| {
+            let provider = room.provider.parse()?;
+            let url = match provider {
+                ChatProvider::Slack if !room.channel_id.is_empty() => {
+                    let query = url::form_urlencoded::Serializer::new(String::new())
+                        .append_pair("channel", &room.channel_id)
+                        .finish();
+                    Some(format!("https://slack.com/app_redirect?{query}"))
+                }
+                ChatProvider::Slack | ChatProvider::Teams => None,
+            };
+            Ok(ChatRoomView {
+                provider,
+                channel_id: room.channel_id,
+                channel_name: room.channel_name,
+                state: room.state.parse()?,
+                failure: room.failure,
+                url,
+            })
+        })
+        .collect()
 }
 
 #[cfg(feature = "enterprise")]

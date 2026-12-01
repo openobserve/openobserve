@@ -20,8 +20,7 @@ pub use aggregate::aggregate;
 use config::meta::oncall::rca_run::accuracy::{Grade, GradeSource, RunGrade};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseTransaction, DbErr, EntityTrait,
-    FromQueryResult, QueryFilter, Statement, TransactionTrait,
-    sea_query::{Expr, OnConflict},
+    FromQueryResult, QueryFilter, Statement, TransactionTrait, sea_query::OnConflict,
 };
 
 use super::{

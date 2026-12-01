@@ -25,7 +25,7 @@ use std::sync::OnceLock;
 
 use anyhow::anyhow;
 use config::meta::system_settings::{
-    IncidentRecoveryDefaults, SettingCategory, SettingScope, SystemSetting,
+    IncidentRecoveryDefaults, SettingCategory, SettingScope, SystemSetting, is_chat_setting_key,
     is_incident_route_only_key, is_incident_setting_key,
     keys::{AUTO_RESOLVE_AT_HELD, RECOVERY_DEFAULTS},
 };
@@ -303,6 +303,7 @@ pub async fn set_with(
     let category = if setting.setting_key == AUTO_RESOLVE_AT_HELD
         || is_incident_setting_key(&setting.setting_key)
         || is_incident_route_only_key(&setting.setting_key)
+        || is_chat_setting_key(&setting.setting_key)
         || config::meta::system_settings::is_status_page_setting_key(&setting.setting_key)
     {
         Some(SettingCategory::Incidents.as_str().to_owned())

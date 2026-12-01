@@ -33,7 +33,10 @@ use serde_json::{Value, json};
 use utoipa::ToSchema;
 
 use crate::{
-    meta::{alerts::incidents::IncidentSeverity, status_pages::Impact},
+    meta::{
+        alerts::{incident_chat::ChatSettings, incidents::IncidentSeverity},
+        status_pages::Impact,
+    },
     stats::MemorySize,
     utils::str::is_valid_email,
 };
@@ -194,6 +197,11 @@ pub mod keys {
     pub const STATUS_PAGE_AUTO_SEVERITIES: &str = "status_page_auto_severities";
     pub const STATUS_PAGE_IMPACT_BY_SEVERITY: &str = "status_page_impact_by_severity";
     pub const STATUS_PAGE_COMPONENTS: &str = "status_page_components";
+    pub const CHAT_CHANNEL_PER_INCIDENT: &str = "chat_channel_per_incident";
+    pub const CHAT_CHANNEL_SEVERITIES: &str = "chat_channel_severities";
+    pub const CHAT_CHANNEL_NAME_PATTERN: &str = "chat_channel_name_pattern";
+    pub const CHAT_CHANNEL_VISIBILITY: &str = "chat_channel_visibility";
+    pub const CHAT_CHANNEL_ARCHIVE_DAYS: &str = "chat_channel_archive_days";
 }
 
 pub const INCIDENT_SETTING_KEYS: [&str; 5] = [
@@ -210,6 +218,14 @@ pub const STATUS_PAGE_SETTING_KEYS: [&str; 5] = [
     keys::STATUS_PAGE_AUTO_SEVERITIES,
     keys::STATUS_PAGE_IMPACT_BY_SEVERITY,
     keys::STATUS_PAGE_COMPONENTS,
+];
+
+pub const CHAT_SETTING_KEYS: [&str; 5] = [
+    keys::CHAT_CHANNEL_PER_INCIDENT,
+    keys::CHAT_CHANNEL_SEVERITIES,
+    keys::CHAT_CHANNEL_NAME_PATTERN,
+    keys::CHAT_CHANNEL_VISIBILITY,
+    keys::CHAT_CHANNEL_ARCHIVE_DAYS,
 ];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
@@ -466,6 +482,12 @@ impl SystemSetting {
         if is_status_page_setting_key(&self.setting_key) {
             return self.validate_status_page_setting();
         }
+        if is_chat_setting_key(&self.setting_key) {
+            if self.scope != SettingScope::Org {
+                return Err("Incident settings require organization scope".to_owned());
+            }
+            return ChatSettings::validate(&self.setting_key, &self.setting_value);
+        }
         if !is_incident_setting_key(&self.setting_key) {
             return Ok(());
         }
@@ -572,6 +594,25 @@ pub fn is_status_page_setting_key(key: &str) -> bool {
         .any(|known| key.trim().eq_ignore_ascii_case(known))
 }
 
+pub fn is_chat_setting_key(key: &str) -> bool {
+    CHAT_SETTING_KEYS
+        .iter()
+        .any(|known| key.trim().eq_ignore_ascii_case(known))
+}
+
+pub(super) fn parse_incident_severities(
+    value: &Value,
+    key: &str,
+) -> Result<Vec<IncidentSeverity>, String> {
+    let invalid = || format!("{key} must be CSV of P1, P2, P3 or P4");
+    value
+        .as_str()
+        .ok_or_else(invalid)?
+        .split(',')
+        .map(|severity| serde_json::from_value(json!(severity.trim())).map_err(|_| invalid()))
+        .collect()
+}
+
 fn parse_page_id(value: &Value) -> Result<Option<String>, String> {
     if value.is_null() {
         return Ok(None);
@@ -589,13 +630,7 @@ fn parse_mode(value: &Value) -> Result<StatusPageMode, String> {
 }
 
 fn parse_severities(value: &Value) -> Result<Vec<IncidentSeverity>, String> {
-    let invalid = || "status_page_auto_severities must be CSV of P1, P2, P3 or P4".to_owned();
-    value
-        .as_str()
-        .ok_or_else(invalid)?
-        .split(',')
-        .map(|severity| serde_json::from_value(json!(severity.trim())).map_err(|_| invalid()))
-        .collect()
+    parse_incident_severities(value, keys::STATUS_PAGE_AUTO_SEVERITIES)
 }
 
 fn parse_impact_map(value: &Value) -> Result<BTreeMap<IncidentSeverity, Impact>, String> {
