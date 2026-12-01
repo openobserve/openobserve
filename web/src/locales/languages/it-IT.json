@@ -38378,6 +38378,6 @@
       "auto": "L'AI salva subito le modifiche, senza approvazione.",
       "off": "L'AI non può modificare questa memoria."
     },
-    "notesHint": "L'AI legge la memoria dell'organizzazione in ogni chat, e la memoria di un toolset solo quando utilizza quel toolset."
+    "notesHint": "L'AI legge la memoria dell'organizzazione e la memoria di ogni set di strumenti in ogni chat, anche quando non utilizza quel set di strumenti."
   }
 }

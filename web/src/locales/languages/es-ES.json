@@ -38378,6 +38378,6 @@
       "auto": "La IA guarda los cambios de inmediato, sin aprobación.",
       "off": "La IA no puede cambiar esta memoria."
     },
-    "notesHint": "La IA lee la memoria de la organización en cada chat, y la memoria de un conjunto de herramientas solo cuando usa ese conjunto de herramientas."
+    "notesHint": "La IA lee la memoria de la organización y la de cada conjunto de herramientas en cada chat, incluso cuando no usa ese conjunto de herramientas."
   }
 }

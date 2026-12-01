@@ -38378,6 +38378,6 @@
       "auto": "L'IA enregistre les modifications immédiatement, sans approbation.",
       "off": "L'IA ne peut pas modifier cette mémoire."
     },
-    "notesHint": "L'IA lit la mémoire de l'organisation à chaque conversation, et la mémoire d'un ensemble d'outils uniquement lorsqu'elle utilise cet ensemble d'outils."
+    "notesHint": "L’IA lit la mémoire de l’organisation et celle de chaque ensemble d’outils à chaque conversation, même lorsqu’elle n’utilise pas cet ensemble d’outils."
   }
 }

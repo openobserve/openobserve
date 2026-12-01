@@ -38378,6 +38378,6 @@
       "auto": "A IA guarda as alterações imediatamente, sem aprovação.",
       "off": "A IA não pode alterar esta memória."
     },
-    "notesHint": "A IA lê a memória da organização em cada conversa e a memória de um conjunto de ferramentas apenas quando utiliza esse conjunto de ferramentas."
+    "notesHint": "A IA lê a memória da organização e a memória de cada conjunto de ferramentas em todas as conversas, mesmo quando não utiliza esse conjunto de ferramentas."
   }
 }

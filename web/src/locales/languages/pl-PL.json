@@ -38378,6 +38378,6 @@
       "auto": "AI zapisuje zmiany od razu, bez zatwierdzania.",
       "off": "AI nie może zmieniać tej pamięci."
     },
-    "notesHint": "AI czyta pamięć organizacji w każdej rozmowie, a pamięć zestawu narzędzi tylko wtedy, gdy używa tego zestawu."
+    "notesHint": "AI odczytuje pamięć organizacji oraz pamięć każdego zestawu narzędzi w każdej rozmowie, nawet jeśli nie używa tego zestawu narzędzi."
   }
 }

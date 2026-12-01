@@ -38378,6 +38378,6 @@
       "auto": "Die KI speichert Änderungen sofort, ohne Genehmigung.",
       "off": "Die KI kann dieses Gedächtnis nicht ändern."
     },
-    "notesHint": "Die KI liest das Gedächtnis der Organisation in jedem Chat und das Gedächtnis eines Toolsets nur, wenn sie dieses Toolset verwendet."
+    "notesHint": "Die KI liest das Organisationsgedächtnis und das Gedächtnis jedes Toolsets in jedem Chat, auch wenn sie das jeweilige Toolset nicht verwendet."
   }
 }

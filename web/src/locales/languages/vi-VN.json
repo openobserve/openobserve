@@ -38378,6 +38378,6 @@
       "auto": "AI lưu thay đổi ngay lập tức, không cần phê duyệt.",
       "off": "AI không thể thay đổi bộ nhớ này."
     },
-    "notesHint": "AI đọc bộ nhớ của tổ chức trong mọi cuộc trò chuyện và chỉ đọc bộ nhớ của bộ công cụ khi nó sử dụng bộ công cụ đó."
+    "notesHint": "AI đọc bộ nhớ tổ chức và bộ nhớ của mọi bộ công cụ trong mỗi cuộc trò chuyện, kể cả khi nó không sử dụng bộ công cụ đó."
   }
 }

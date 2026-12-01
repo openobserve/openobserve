@@ -38378,6 +38378,6 @@
       "auto": "Yapay zeka değişiklikleri onay almadan hemen kaydeder.",
       "off": "Yapay zeka bu belleği değiştiremez."
     },
-    "notesHint": "Yapay zeka her sohbette kuruluş belleğini okur, bir araç setinin belleğini ise yalnızca o araç setini kullandığında okur."
+    "notesHint": "Yapay zeka her sohbette kuruluş belleğini ve her araç setinin belleğini okur, o araç setini kullanmasa bile."
   }
 }

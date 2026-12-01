@@ -38378,6 +38378,6 @@
       "auto": "De AI slaat wijzigingen direct op, zonder goedkeuring.",
       "off": "De AI kan dit geheugen niet wijzigen."
     },
-    "notesHint": "De AI leest in elke chat het organisatiegeheugen, en het geheugen van een toolset alleen wanneer de AI die toolset gebruikt."
+    "notesHint": "De AI leest de org-memory en de memory van elke toolset in elke chat, zelfs als die toolset niet wordt gebruikt."
   }
 }
