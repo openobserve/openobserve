@@ -123,6 +123,24 @@ describe("ContentTemplateForm", () => {
     ).toBe("closed");
   });
 
+  it("opens when a restored draft replaces the seed with the user's fields, without a remount", async () => {
+    const seed = starterContentSpec();
+    const w = mount(ContentTemplateForm, {
+      props: { modelValue: seed, isSeeded: true, "onUpdate:modelValue": () => {} },
+      global: { plugins: [i18n], stubs: { QueryEditor: editorStub } },
+    });
+    await flushPromises();
+    const disclosure = () =>
+      w.findComponent('[data-test="content-template-form-optional-collapsible"]') as any;
+    expect(disclosure().props("modelValue")).toBe(false);
+
+    await w.setProps({
+      modelValue: { ...seed, fields: [{ label: "Owner", value: "{stream_name}" }] },
+      isSeeded: false,
+    });
+    expect(disclosure().props("modelValue")).toBe(true);
+  });
+
   it("auto-opens for the SAME spec once it is no longer a fresh seed", async () => {
     // Same content, isSeeded false — i.e. a saved template the user reopens.
     const w = mount(ContentTemplateForm, {

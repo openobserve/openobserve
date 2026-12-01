@@ -159,7 +159,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
 
     <OCollapsible
-      :default-open="hasOptionalContentInitially"
+      v-model="optionalOpen"
       :label="t('alert_templates.addToTemplate')"
       :caption="t('alert_templates.addToTemplateCaption')"
       data-test="content-template-form-optional-collapsible"
@@ -401,7 +401,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
-import { computed, defineAsyncComponent, onBeforeUnmount, ref } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from "vue";
 import { useI18nTyped, raw, type I18nText } from "@/types/i18n";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
@@ -461,18 +461,15 @@ const bodyEditorRef = ref<any>(null);
 
 const spec = computed(() => props.modelValue);
 
-// Computed ONCE at mount (not reactively) — OCollapsible's `default-open` only
-// seeds its OWN internal uncontrolled state; re-evaluating this on every spec
-// mutation would just be dead weight the collapsible never reads again. This
-// still satisfies the "auto-open when populated" requirement because the form
-// is freshly mounted (new `key`/parent remount) whenever a different template
-// (or a newly-seeded one) is loaded.
-// The rule the disclosure actually encodes is "would collapsing hide
-// something the USER wrote?" — not "does the spec have optional content".
-// For a freshly seeded template the answer is no: they have written nothing
-// yet, so first run stays quiet and the seeded rows/fields are discoverable
-// behind the disclosure (and visible in the preview regardless).
-const hasOptionalContentInitially = !props.isSeeded && hasOptionalContent(spec.value);
+// Open when collapsing would hide what the user wrote; a fresh seed holds nothing of theirs.
+const optionalOpen = ref(!props.isSeeded && hasOptionalContent(spec.value));
+// A restored draft replaces the seed with the user's content without a remount.
+watch(
+  () => props.isSeeded,
+  (seeded, was) => {
+    if (was && !seeded && hasOptionalContent(spec.value)) optionalOpen.value = true;
+  },
+);
 
 // The channel families the backend's resolve_content() keys `title_overrides`
 // by (resolve.rs) — every one is honored, not just the human-facing three.
