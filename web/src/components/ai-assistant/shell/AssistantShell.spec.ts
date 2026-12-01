@@ -1414,6 +1414,15 @@ describe("AssistantShell decision cards", () => {
     expect(hidden.wrapper.find('[data-test="assistant-approval-card"]').exists()).toBe(false);
   });
 
+  it("shows no approval card in an AutoResolve run's read-only chat", async () => {
+    const { wrapper, store, sid } = await mountWithCard();
+    expect(wrapper.find('[data-test="assistant-approval-card"]').exists()).toBe(true);
+    store.state.sessions[sid].record.autoresolve = { runId: "run-1" };
+    await flushPromises();
+    expect(wrapper.find('[data-test="assistant-approval-card"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   it("gates the card on a server without split budgets, and lets it through with them", async () => {
     const older = await mountWithCard();
     expect(older.wrapper.find('[data-test="assistant-approval-gated"]').exists()).toBe(true);
@@ -1847,6 +1856,34 @@ describe("AssistantShell history states", () => {
         .attributes("aria-label"),
     ).toBe("Retry");
     expect(wrapper.find('[data-test="assistant-transcript"]').exists()).toBe(true);
+  });
+
+  it("shows an AutoResolve run's chat read-only: no composer or Stop, a link to the run instead", async () => {
+    const { wrapper, store, router } = setup();
+    const sid = open(store);
+    const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+    store.state.sessions[sid].record.autoresolve = { runId: "run-1" };
+    store.state.sessions[sid].turn = { state: "responding.writing" } as never;
+    store.state.sessions[sid].turnMeta.ownedByThisTab = false;
+    await flushPromises();
+    expect(wrapper.find('[data-test="assistant-composer"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="assistant-shell-elsewhere-stop"]').exists()).toBe(false);
+    expect(wrapper.get('[data-test="assistant-shell-autoresolve"]').text()).toContain(
+      "AutoResolve run",
+    );
+    await wrapper.get('[data-test="assistant-shell-autoresolve-open"]').trigger("click");
+    expect(push).toHaveBeenCalledWith({
+      name: "autoresolveRun",
+      params: { id: "run-1" },
+      query: { org_identifier: store.state.sessions[sid].org },
+    });
+    store.state.sessions[sid].record.autoresolve = { runId: null };
+    await flushPromises();
+    await wrapper.get('[data-test="assistant-shell-autoresolve-open"]').trigger("click");
+    expect(push).toHaveBeenLastCalledWith({
+      name: "autoresolve",
+      query: { org_identifier: store.state.sessions[sid].org, tab: "runs" },
+    });
   });
 
   it("shows no credit notice or meter, whatever the usage, once history is back (no credits-used numbers)", async () => {

@@ -35462,7 +35462,8 @@
       "done": "Tamamlandı",
       "held": "Beklemede",
       "notRun": "Çalıştırılmadı",
-      "superseded": "Geçersiz kılındı"
+      "superseded": "Geçersiz kılındı",
+      "plansRefused": "Planlar OpenObserve'nin kontrollerinde başarısız oldu"
     },
     "subtitle": "Yapılmasını istediğinizi yazın. İnceler, herhangi bir değişiklikten önce sorar, ilerler ve kontrol eder.",
     "tabs": {
@@ -35583,7 +35584,9 @@
       "outcome": {
         "checkedAt": "{time} tarihinde kontrol edildi",
         "endedAt": "{time} tarihinde sona erdi",
-        "error": "Çalışma bir hata bildirdi: {reason}"
+        "error": "Çalışma bir hata bildirdi: {reason}",
+        "causeFound": "Ajanın bulduğu neden: {cause}",
+        "refusedReason": "Son planın neden reddedildiği: {reason}"
       },
       "timeline": {
         "title": "Zaman çizelgesi",
@@ -35591,7 +35594,8 @@
         "optionBand": "{title} ({band})",
         "correctionOn": "{name} tarafından {option} üzerine düzeltme gönderildi: {kind}",
         "notFixedOn": "{option} sorunu çözmedi: {note}",
-        "attemptEnded": "Sona erdi: {result}"
+        "attemptEnded": "Sona erdi: {result}",
+        "plannedNoOption": "Ajan herhangi bir değişiklik önermedi"
       },
       "evidence": {
         "started": "{name} tarafından başlatıldı",
@@ -37985,7 +37989,9 @@
         "more": "Diğer eylemler",
         "newChat": "Yeni sohbet",
         "openAs": "Şu şekilde aç"
-      }
+      },
+      "autoresolveRun": "Bu sohbet bir AutoResolve çalıştırmasıdır. Çalıştırma sayfasından takip edin veya yanıtlayın.",
+      "openAutoresolveRun": "Çalıştırmayı aç"
     },
     "toolsets": {
       "add": "Yeni araç seti",

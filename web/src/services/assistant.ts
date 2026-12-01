@@ -145,6 +145,8 @@ export interface ChatSummaryWire {
   pending_approval?: boolean;
   pinned?: boolean;
   agent_type?: string | null;
+  /** The AutoResolve run behind a chat whose `agent_type` is `autoresolve`. */
+  autoresolve_run_id?: string;
   origin?: string;
   /** `state=active` (W-11); each absent on a server without it. */
   last_turn_status?: string | null;
@@ -363,6 +365,7 @@ const chatSummarySchema = z.object({
   pending_approval: z.boolean().optional().catch(undefined),
   pinned: z.boolean().optional().catch(undefined),
   agent_type: z.string().max(64).nullable().optional().catch(undefined),
+  autoresolve_run_id: z.string().max(128).optional().catch(undefined),
   origin: z.string().max(32).optional().catch(undefined),
   last_turn_status: z.string().max(32).nullable().optional().catch(undefined),
   last_turn_ended_at: z.number().nullable().optional().catch(undefined),

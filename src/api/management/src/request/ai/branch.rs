@@ -136,6 +136,9 @@ pub async fn branch(
         Ok(row) => row,
         Err(resp) => return resp,
     };
+    if let Err(resp) = super::chats::refuse_system_session(&row.agent_type) {
+        return resp;
+    }
     if let Some(new_id) = &req.session_id {
         match ai_chat_sessions::get(&org_id, new_id).await {
             Ok(Some(made)) => return retried(&made, &owner),
