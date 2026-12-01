@@ -34,7 +34,7 @@ use config::{
     },
     utils::time::now_micros,
 };
-use infra::table::alert_incidents::{CaseChanged, CaseFence, Episode};
+use infra::table::alert_incidents::{ArchivedIncident, CaseChanged, CaseFence, Episode};
 
 use crate::alerts::lifecycle;
 
@@ -119,11 +119,17 @@ pub enum AckError {
     Refused(ActRefusal),
     Conflict(AckConflict),
     CaseChanged(CaseChanged),
+    Archived(ArchivedIncident),
     Internal(String),
 }
 
 impl From<infra::errors::Error> for AckError {
     fn from(e: infra::errors::Error) -> Self {
+        if let infra::errors::Error::OtherError(inner) = &e
+            && let Some(archived) = inner.downcast_ref::<ArchivedIncident>()
+        {
+            return Self::Archived(*archived);
+        }
         if let infra::errors::Error::OtherError(inner) = &e
             && let Some(changed) = inner.downcast_ref::<CaseChanged>()
         {
@@ -1791,6 +1797,9 @@ async fn gather_incident(
     let Some(model) = infra::table::alert_incidents::get_rw(org_id, incident_id).await? else {
         return Err(AckError::NotFound);
     };
+    if g.facts.verb != Verb::Resolve {
+        ArchivedIncident::check(&model)?;
+    }
     let status: IncidentStatus = model.status.parse().unwrap_or_default();
     g.incident_status = Some(status);
     let resolved = status == IncidentStatus::Resolved;

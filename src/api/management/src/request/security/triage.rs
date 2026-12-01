@@ -18,19 +18,30 @@
 use axum::{
     Extension, Json,
     extract::{Path, Query},
-    http::HeaderMap,
-    response::Response,
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
 };
 use config::meta::alerts::incidents::{CaseVerdict, Incident, IncidentEvent, IncidentSeverity};
-use infra::table::{alert_incidents::CaseSearch, entity::alert_incidents};
+use infra::table::{
+    alert_incidents::{ArchivedIncident, CaseSearch},
+    entity::alert_incidents,
+};
 use o2_enterprise::enterprise::security::{audit, cases, tuning::MAX_TRIAGE_SUPPRESSION_MINUTES};
 use openobserve_api_common::{auth::delegation::DelegatedCaller, extractors::Headers};
-use openobserve_core::{alerts::ack::Caller, auth::UserEmail};
+use openobserve_core::{
+    alerts::ack::{AckError, Caller},
+    auth::UserEmail,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use super::guard_siem_case;
-use crate::common::meta::http::HttpResponse as MetaHttpResponse;
+use crate::{
+    common::meta::http::HttpResponse as MetaHttpResponse,
+    request::alerts::incident_archive::{
+        ARCHIVED_CODE, ArchiveConflict, archived_cause, archived_conflict, archived_store_cause,
+    },
+};
 
 /// Most cases one search reads before text matching; older ones need a narrower filter.
 const SEARCH_SCAN_CAP: u64 = 5000;
@@ -222,6 +233,28 @@ impl BulkResponse {
     }
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ArchivedBulkResponse {
+    #[serde(flatten)]
+    pub conflict: ArchiveConflict,
+    #[serde(flatten)]
+    pub outcomes: BulkResponse,
+}
+
+enum BulkError {
+    Archived,
+    Other(String),
+}
+
+impl BulkError {
+    fn message(self) -> String {
+        match self {
+            Self::Archived => ArchivedIncident.to_string(),
+            Self::Other(message) => message,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct MergeRequest {
     pub target_id: String,
@@ -385,6 +418,7 @@ pub async fn search_cases(
     request_body(content = BulkRequest, content_type = "application/json"),
     responses(
         (status = 200, description = "Per-case outcome", content_type = "application/json", body = BulkResponse),
+        (status = 409, description = "An archived case refused the status change", body = ArchivedBulkResponse),
         (status = 400, description = "Invalid change", content_type = "application/json", body = ()),
         (status = 403, description = "Needs the Security triage grant", content_type = "application/json", body = ()),
     ),
@@ -429,6 +463,7 @@ pub async fn bulk_update(
     };
     audit::mark();
     let mut out = BulkResponse::default();
+    let mut refused_archived = false;
     for id in ids {
         let case = match infra::table::alert_incidents::get(&org_id, &id).await {
             Ok(Some(case)) => case,
@@ -454,11 +489,27 @@ pub async fn bulk_update(
         let outcome = apply_change(&org_id, case, &change, &caller).await;
         let outcome = match (&outcome, &change, suppress) {
             (Ok(()), Change::Close(_, reason), Some(minutes)) if was_open => {
-                suppress_similar(&org_id, &id, minutes, reason, &user_id).await
+                suppress_similar(&org_id, &id, minutes, reason, &user_id)
+                    .await
+                    .map_err(BulkError::Other)
             }
             _ => outcome,
         };
-        out.record(id, priority, outcome);
+        refused_archived |= matches!(&outcome, Err(BulkError::Archived));
+        out.record(id, priority, outcome.map_err(BulkError::message));
+    }
+    if refused_archived {
+        return (
+            StatusCode::CONFLICT,
+            Json(ArchivedBulkResponse {
+                conflict: ArchiveConflict {
+                    code: ARCHIVED_CODE,
+                    message: ArchivedIncident.to_string(),
+                },
+                outcomes: out,
+            }),
+        )
+            .into_response();
     }
     MetaHttpResponse::json(out)
 }
@@ -480,6 +531,7 @@ pub async fn bulk_update(
         (status = 400, description = "Invalid cases", content_type = "application/json", body = ()),
         (status = 403, description = "Needs the Security triage grant", content_type = "application/json", body = ()),
         (status = 404, description = "Case not found", content_type = "application/json", body = ()),
+        (status = 409, description = "A case is archived", body = ArchiveConflict),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Security", "operation": "update"})),
@@ -521,6 +573,7 @@ pub async fn merge_cases(
         ));
     }
     let (mut severity, muted) = match security_case(&org_id, &target_id).await {
+        Ok(case) if case.archived_at.is_some() => return archived_conflict(ArchivedIncident),
         Ok(case) if case.status == "resolved" => {
             return MetaHttpResponse::bad_request("Reopen the target case before merging into it");
         }
@@ -554,7 +607,11 @@ pub async fn merge_cases(
     .await
     {
         Ok(closed) => closed,
-        Err(e) => return MetaHttpResponse::internal_error(e),
+        Err(e) => {
+            return archived_store_cause(&e)
+                .map(archived_conflict)
+                .unwrap_or_else(|| MetaHttpResponse::internal_error(e));
+        }
     };
     let why = if reason.is_empty() {
         format!("Merged into {target_id}")
@@ -666,35 +723,46 @@ async fn apply_change(
     case: alert_incidents::Model,
     change: &Change,
     caller: &Caller,
-) -> Result<(), String> {
+) -> Result<(), BulkError> {
     use openobserve_core::alerts::incidents;
 
     let user_id = caller.email.as_str();
     let id = case.id.as_str();
     if !case.security_case && !super::incident_touches_siem(org_id, id).await {
-        return Err("Not a Security case".to_string());
+        return Err(BulkError::Other("Not a Security case".to_string()));
     }
     match change {
         Change::Close(..) if case.status == "resolved" => Ok(()),
-        Change::Close(verdict, reason) => close_case(org_id, id, *verdict, reason, caller).await,
+        Change::Close(verdict, reason) => close_case(org_id, id, *verdict, reason, caller)
+            .await
+            .map_err(BulkError::Other),
         Change::Assign(user) => incidents::update_assignee(org_id, id, user.as_deref(), user_id)
             .await
             .map(|_| ())
-            .map_err(|e| e.to_string()),
+            .map_err(|e| BulkError::Other(e.to_string())),
         Change::Priority(severity) => {
             incidents::update_severity(org_id, id, &severity.to_string(), user_id)
                 .await
                 .map(|_| ())
-                .map_err(|e| e.to_string())
+                .map_err(|e| BulkError::Other(e.to_string()))
         }
         Change::Status(status) => {
             incidents::authorize_status(org_id, id, status, caller)
                 .await
-                .map_err(|e| format!("{e:?}"))?;
+                .map_err(|error| match error {
+                    AckError::Archived(_) => BulkError::Archived,
+                    other => BulkError::Other(format!("{other:?}")),
+                })?;
             incidents::update_status(org_id, id, status, user_id)
                 .await
                 .map(|_| ())
-                .map_err(|e| e.to_string())
+                .map_err(|error| {
+                    if archived_cause(&error).is_some() {
+                        BulkError::Archived
+                    } else {
+                        BulkError::Other(error.to_string())
+                    }
+                })
         }
     }
 }

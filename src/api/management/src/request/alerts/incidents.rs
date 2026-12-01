@@ -73,6 +73,9 @@ pub struct ListIncidentsQuery {
     pub view_counts: bool,
     #[serde(default)]
     pub review_state: Option<ReviewState>,
+    /// `only` keeps archived incidents and `include` keeps both.
+    #[serde(default)]
+    pub archived: Option<String>,
     /// Exact `service` dimension
     #[serde(default)]
     pub service: Option<String>,
@@ -384,6 +387,7 @@ pub async fn create_incident(
     ),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = ListIncidentsResponse),
+        (status = 400, description = "Invalid list filter", body = MetaHttpResponse),
         (status = 409, description = "Incidents v2 is off", body = MetaHttpResponse),
         (status = 500, description = "Internal error", content_type = "application/json", body = ()),
     ),
@@ -458,32 +462,7 @@ pub async fn list_incidents(
     )
     .await
     {
-        Ok((mut incidents, page)) => {
-            if let Some(state) = query.review_state {
-                let ids = incidents
-                    .iter()
-                    .map(|incident| incident.id.clone())
-                    .collect::<Vec<_>>();
-                let include_cases =
-                    page_query.cases != infra::table::alert_incidents::CaseFilter::NoCases;
-                let states =
-                    match openobserve_core::alerts::incidents::reviews::states_for_incidents(
-                        &org_id,
-                        &ids,
-                        include_cases,
-                    )
-                    .await
-                    {
-                        Ok(states) => states,
-                        Err(error) => {
-                            log::error!("[incidents] Could not filter review states: {error:#}");
-                            return MetaHttpResponse::internal_error(
-                                "Could not filter incident reviews",
-                            );
-                        }
-                    };
-                incidents.retain(|incident| states.get(&incident.id) == Some(&state));
-            }
+        Ok((incidents, page)) => {
             let view_counts = if query.view_counts {
                 match infra::table::alert_incidents::list_view_counts(
                     &org_id,
@@ -493,7 +472,12 @@ pub async fn list_incidents(
                 )
                 .await
                 {
-                    Ok(counts) => Some(counts),
+                    Ok(mut counts) => {
+                        if !common::meta::incidents_v2::incidents_v2_enabled() {
+                            counts.archived = 0;
+                        }
+                        Some(counts)
+                    }
                     Err(error) => return MetaHttpResponse::internal_error(error),
                 }
             } else {
@@ -956,21 +940,10 @@ pub async fn get_incident_stats(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    use infra::table::alert_incidents::{CaseFilter, count_filtered, count_open};
+    use infra::table::alert_incidents::count_open_filtered;
 
-    // Security cases count only for users who may see them, as in the list.
     let cases = security::visible_cases(&org_id, &user_email.user_id).await;
-    let open_count = if cases == CaseFilter::All {
-        count_open(&org_id).await
-    } else {
-        match count_filtered(&org_id, None, cases).await {
-            Ok(all) => count_filtered(&org_id, Some("resolved"), cases)
-                .await
-                .map(|resolved| all.saturating_sub(resolved)),
-            Err(e) => Err(e),
-        }
-    };
-    let open_count = match open_count {
+    let open_count = match count_open_filtered(&org_id, cases).await {
         Ok(c) => c as i64,
         Err(e) => return MetaHttpResponse::internal_error(e),
     };
@@ -1470,7 +1443,10 @@ async fn no_impact_resolution_counts(
 
 #[cfg(feature = "enterprise")]
 fn incident_update_error(error: anyhow::Error) -> Response {
-    if let Some(response) = case_changed_response(&error) {
+    if let Some(response) = super::incident_archive::archived_cause(&error)
+        .map(super::incident_archive::archived_conflict)
+        .or_else(|| case_changed_response(&error))
+    {
         return response;
     }
     if error.to_string().contains("not found") {
@@ -3639,7 +3615,7 @@ fn list_page_query(
     caller: &str,
 ) -> Result<infra::table::alert_incidents::ListPageQuery, String> {
     use infra::table::alert_incidents::{
-        ListAiOutcome, ListCursor, ListPageQuery, ListPhase, ListSort,
+        ArchiveFilter, ListAiOutcome, ListCursor, ListPageQuery, ListPhase, ListSort,
     };
 
     let mut statuses = Vec::new();
@@ -3690,7 +3666,19 @@ fn list_page_query(
             Some(cursor)
         }
     };
+    let archived = if common::meta::incidents_v2::incidents_v2_enabled() {
+        match query.archived.as_deref() {
+            None => ArchiveFilter::Exclude,
+            Some("only") => ArchiveFilter::Only,
+            Some("include") => ArchiveFilter::Include,
+            Some(_) => return Err("archived must be `only` or `include`".to_owned()),
+        }
+    } else {
+        ArchiveFilter::Exclude
+    };
     Ok(ListPageQuery {
+        archived,
+        review_state: query.review_state,
         statuses,
         severities,
         phases,
@@ -3980,7 +3968,7 @@ mod tests {
             assert_eq!(body["total"], 1);
             assert_eq!(
                 body["view_counts"],
-                json!({"needs_response": 3, "assigned_to_me": 0, "my_team": 2, "all": 3})
+                json!({"needs_response": 3, "assigned_to_me": 0, "my_team": 2, "all": 3, "archived": 0})
             );
         }
 
@@ -4169,6 +4157,8 @@ mod tests {
             first_alert_at: 1000,
             last_alert_at: 2000,
             resolved_at: None,
+            archived_at: None,
+            archived_by: None,
             alert_count: 5,
             title: Some("Test Incident".to_string()),
             assigned_to: None,
@@ -5128,6 +5118,8 @@ mod tests {
             first_alert_at: 1,
             last_alert_at: 1,
             resolved_at: None,
+            archived_at: None,
+            archived_by: None,
             alert_count: 1,
             title: None,
             assigned_to: None,
@@ -8215,6 +8207,22 @@ mod tests {
         assert_eq!(
             body["no_impact_resolutions"],
             serde_json::json!([{"alert_id": alert_id, "count": 2}])
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn s69_incident_detail_excludes_archived_no_impact_resolutions() {
+        let Some((org, incident_id, alert_id)) = seed_no_impact_history().await else {
+            return;
+        };
+        infra::table::alert_incidents::archive(&org, &sid(&org, "previous"), "ops@example.com")
+            .await
+            .unwrap();
+        let body = no_impact_history_response(org, incident_id, true).await;
+        assert_eq!(
+            body["no_impact_resolutions"],
+            serde_json::json!([{"alert_id": alert_id, "count": 1}])
         );
     }
 

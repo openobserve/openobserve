@@ -286,6 +286,7 @@ async fn related_active(
             .is_some_and(|row| {
                 matches!(row.status.as_str(), "open" | "acknowledged")
                     && row.merged_into_id.is_none()
+                    && row.archived_at.is_none()
             })
         {
             related.push(other.to_owned());

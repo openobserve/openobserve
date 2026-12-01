@@ -77,7 +77,7 @@ pub(in crate::alerts::incidents) fn spawn(
     fired_at: i64,
     runtime: impl CaptureRuntime,
 ) -> Option<JoinHandle<()>> {
-    if !incidents_v2_enabled() {
+    if !incidents_v2_enabled() || incident.archived_at.is_some() {
         return None;
     }
     let (org, id) = (incident.org_id.clone(), incident.id.clone());
@@ -139,6 +139,7 @@ async fn store(
     let incident = alert_incidents::get_locked(&txn, org, id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("incident no longer exists"))?;
+    alert_incidents::ArchivedIncident::check(&incident)?;
     if incident_contexts::has_alert_capture(&txn, org, id).await? {
         txn.rollback().await?;
         return Ok(());

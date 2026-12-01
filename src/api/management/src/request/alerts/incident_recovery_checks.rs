@@ -309,12 +309,19 @@ async fn default_request(
         guard_recovery_logs(org, viewer, logs)
     })
     .await
-    .map_err(|error| match error {
-        MitigationError::Db(_) | MitigationError::Internal(_) => {
-            log::error!("[incidents] Recovery preview for {org}/{incident} failed: {error:#}");
-            MetaHttpResponse::internal_error("Could not preview the recovery condition")
+    .map_err(|error| {
+        if let MitigationError::Internal(inner) = &error
+            && let Some(archived) = super::incident_archive::archived_cause(inner)
+        {
+            return super::incident_archive::archived_conflict(archived);
         }
-        error => error_response(error),
+        match error {
+            MitigationError::Db(_) | MitigationError::Internal(_) => {
+                log::error!("[incidents] Recovery preview for {org}/{incident} failed: {error:#}");
+                MetaHttpResponse::internal_error("Could not preview the recovery condition")
+            }
+            error => error_response(error),
+        }
     })?;
     infra::race_point!("incident_recovery_default.after_prepare");
     infra::race_point!("incident_recovery_default.before_recheck");

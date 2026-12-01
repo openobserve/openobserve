@@ -174,7 +174,7 @@ pub async fn unack_alert(
         (status = 200, description = "Success; includes the actual acknowledgement holder in `acked` and lead in `assigned_to`", content_type = "application/json", body = AckResponse),
         (status = 403, description = "Refused, with who is on call and who can act", content_type = "application/json", body = ActRefusal),
         (status = 404, description = "NotFound", content_type = "application/json", body = ()),
-        (status = 409, description = "Expected values changed; includes actual `acked` and `assigned_to`, or Incidents v2 is disabled", content_type = "application/json", body = serde_json::Value),
+        (status = 409, description = "Expected values changed, the incident is archived, or Incidents v2 is disabled", content_type = "application/json", body = serde_json::Value),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
@@ -234,6 +234,7 @@ pub async fn ack_incident(
         (status = 200, description = "Success", content_type = "application/json", body = UnackResponse),
         (status = 403, description = "Refused, with who is on call and who can act", content_type = "application/json", body = ActRefusal),
         (status = 404, description = "NotFound", content_type = "application/json", body = ()),
+        (status = 409, description = "Incident is archived", body = super::incident_archive::ArchiveConflict),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
@@ -513,7 +514,7 @@ pub(crate) async fn incident_ack_body(
             Ok(OwnershipResult::Missing) => {
                 return Err(MetaHttpResponse::not_found("incident not found"));
             }
-            Err(error) => return Err(error_response(AckError::Internal(error.to_string()))),
+            Err(error) => return Err(error_response(AckError::from(error))),
         }
     } else {
         (None, false)
@@ -612,6 +613,7 @@ pub(crate) fn error_response(e: AckError) -> Response {
         AckError::NotFound => MetaHttpResponse::not_found("alert not found"),
         AckError::Refused(refusal) => (StatusCode::FORBIDDEN, Json(refusal)).into_response(),
         AckError::Conflict(conflict) => (StatusCode::CONFLICT, Json(conflict)).into_response(),
+        AckError::Archived(error) => super::incident_archive::archived_conflict(error),
         AckError::CaseChanged(changed) => MetaHttpResponse::conflict(changed),
         AckError::Internal(message) => MetaHttpResponse::internal_error(message),
     }

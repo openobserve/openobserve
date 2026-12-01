@@ -80,6 +80,7 @@ pub async fn take_ownership_with(
         txn.rollback().await?;
         return Ok(OwnershipResult::Missing);
     };
+    super::ArchivedIncident::check(&row)?;
     if row.acknowledged_by.as_deref() != request.expected_holder
         || row.assigned_to.as_deref() != request.expected_lead
         || row.status == "resolved"
@@ -284,6 +285,7 @@ pub(super) async fn release_ack_in(
         return Ok(None);
     };
     super::CaseFence::check_locked(&row)?;
+    super::ArchivedIncident::check(&row)?;
     if row.status != "acknowledged" || row.acknowledged_by.as_deref() != Some(holder) {
         return Ok(None);
     }

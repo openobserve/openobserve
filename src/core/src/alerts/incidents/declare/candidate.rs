@@ -98,6 +98,7 @@ pub(super) fn still_matches(
 
 fn open(incident: &Model) -> bool {
     matches!(incident.status.as_str(), "open" | "acknowledged")
+        && incident.archived_at.is_none()
         && incident.merged_into_id.is_none()
         && !incident.security_case
 }

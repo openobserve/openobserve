@@ -424,6 +424,12 @@ pub struct Incident {
     pub last_alert_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolved_at: Option<i64>,
+    /// Unix time of archival in microseconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<i64>,
+    /// The archiving actor's email, or `system`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archived_by: Option<String>,
 
     pub alert_count: i32,
 
@@ -524,6 +530,7 @@ pub struct ListViewCounts {
     pub assigned_to_me: u64,
     pub my_team: u64,
     pub all: u64,
+    pub archived: u64,
 }
 
 /// One alert's firings within an incident, for the list row.
@@ -1164,6 +1171,14 @@ pub enum IncidentEventType {
         user_id: Option<String>,
     },
 
+    Archived {
+        user_id: String,
+    },
+
+    Restored {
+        user_id: String,
+    },
+
     /// Resolved incident reopened
     Reopened {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1495,6 +1510,8 @@ impl IncidentEventType {
         "SeverityOverride",
         "Acknowledged",
         "Resolved",
+        "Archived",
+        "Restored",
         "Reopened",
         "AckEndedByPageResolve",
         "DimensionsUpgraded",
@@ -2454,6 +2471,12 @@ mod tests {
                 source: None,
             },
             IncidentEventType::Resolved { user_id: None },
+            IncidentEventType::Archived {
+                user_id: "u".into(),
+            },
+            IncidentEventType::Restored {
+                user_id: "u".into(),
+            },
             IncidentEventType::Reopened {
                 transition_id: None,
                 user_id: "u".into(),
@@ -3397,6 +3420,8 @@ mod tests {
             first_alert_at: 1000,
             last_alert_at: 2000,
             resolved_at,
+            archived_at: None,
+            archived_by: None,
             alert_count: 1,
             title,
             assigned_to,

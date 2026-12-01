@@ -111,6 +111,16 @@ async fn get_event_metadata(
             ));
         }
 
+        IncidentEventType::Archived { user_id } => {
+            metadata.push(("event_type", "archived".into()));
+            metadata.push(("user_id", user_id.into()));
+        }
+
+        IncidentEventType::Restored { user_id } => {
+            metadata.push(("event_type", "restored".into()));
+            metadata.push(("user_id", user_id.into()));
+        }
+
         IncidentEventType::Reopened {
             user_id,
             reason,

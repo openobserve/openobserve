@@ -209,6 +209,8 @@ pub fn is_chronology(event: &IncidentEvent) -> bool {
             | IncidentEventType::Acknowledged { .. }
             | IncidentEventType::Resolved { .. }
             | IncidentEventType::Reopened { .. }
+            | IncidentEventType::Archived { .. }
+            | IncidentEventType::Restored { .. }
             | IncidentEventType::AckEndedByPageResolve { .. }
             | IncidentEventType::DimensionsUpgraded { .. }
             | IncidentEventType::TitleChanged { .. }

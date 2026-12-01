@@ -294,7 +294,7 @@ pub async fn past_causes(
     exclude: &str,
     limit: u64,
 ) -> Result<Vec<Option<String>>, errors::Error> {
-    let db = get_orm_client_ro().await;
+    let db = get_orm_client_rw().await;
     let holding = |alert: &str| {
         alert_incident_alerts::Entity::find()
             .select_only()
@@ -307,6 +307,7 @@ pub async fn past_causes(
         .select_only()
         .column(alert_incidents::Column::Id)
         .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .filter(alert_incidents::Column::ArchivedAt.is_null())
         .filter(alert_incidents::Column::Id.ne(exclude))
         .filter(alert_incidents::Column::Id.in_subquery(holding(x)))
         .filter(alert_incidents::Column::Id.in_subquery(holding(y)))
