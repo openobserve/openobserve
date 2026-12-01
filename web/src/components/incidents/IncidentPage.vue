@@ -160,19 +160,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
           <template v-if="primaryAction" #primary>
             <OButton
-            v-if="primaryAction === 'restore'"
-            data-test="incident-restore-btn"
-            variant="outline"
-            size="sm"
-            icon-left="unarchive-outline"
-            :loading="restoreMutation.isPending.value"
-            class="min-h-11 w-full"
-            @click="restore"
-          >
-            {{ t("alerts.incidents.archive.restore") }}
-          </OButton>
-          <OButton
-            v-else
+              v-if="primaryAction === 'restore'"
+              data-test="incident-restore-btn"
+              variant="outline"
+              size="sm"
+              icon-left="unarchive-outline"
+              :loading="restoreMutation.isPending.value"
+              class="min-h-11 w-full"
+              @click="restore"
+            >
+              {{ t("alerts.incidents.archive.restore") }}
+            </OButton>
+            <OButton
+              v-else
               :data-test="primaryAction === 'resolve' ? 'incident-resolve-btn' : undefined"
               :variant="
                 primaryAction === 'resolve'
@@ -260,11 +260,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="incident-working-evidence"
             class="flex min-w-0 flex-col gap-2 px-4 py-3 max-sm:px-3"
           >
-          <p v-if="attachmentRestricted" class="text-text-secondary text-compact" role="status">
-            {{ t("alerts.incidents.v2.respond.restricted") }}
-          </p>
+            <p v-if="attachmentRestricted" class="text-text-secondary text-compact" role="status">
+              {{ t("alerts.incidents.v2.respond.restricted") }}
+            </p>
             <IncidentRespondPanel
-            v-if="showAttachment"
+              v-if="showAttachment"
               panel="started"
               :layout="{ state: 'expanded', held: false }"
               :title-override="t('alerts.incidents.declare.attachedContext')"
@@ -395,7 +395,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :org="org"
                     :timezone="timezone"
                     :impact-start="impactStart"
-                  :run-now="queryWindow === 'now' && canRunStartedQuery"
+                    :run-now="queryWindow === 'now' && canRunStartedQuery"
                     @run-started="runEnd = $event"
                     :restricted="restrictedDeclaration"
                     :loading="sourceLoading"
@@ -541,8 +541,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :incident="incident"
                 :layout="applied.panels.recovery"
                 :checks="recovery.data.value"
-              :impact="brief.data.value?.impact"
-              :impact-start="incident.impact_start_at ?? brief.data.value?.onset?.at"
+                :impact="brief.data.value?.impact"
+                :impact-start="incident.impact_start_at ?? brief.data.value?.onset?.at"
                 :access-denied="recoveryAccessDenied"
                 :preview="effectivePreview"
                 :events="actionEvents"
@@ -600,8 +600,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :events="events.data.value"
                   :escalations="escalations.data.value"
                   :opened-at="openedAt"
-                :started-at="incident?.created_at"
-                :name-of="nameOf"
+                  :started-at="incident?.created_at"
+                  :name-of="nameOf"
                   :run="rca.summary.value"
                   :run-summary="currentRcaSummary"
                   :filter="timelineFilter ?? applied.timelineFilter"
