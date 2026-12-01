@@ -1304,7 +1304,7 @@ async fn delete_org_pipelines(org_id: &str) -> Result<(), anyhow::Error> {
             .map_err(|e| anyhow::anyhow!("step_delete_db_resources/pipeline {id}: {e}"))?;
     }
     // One delete takes any pipeline the listing missed; its triggers and jobs go at later steps.
-    for id in infra::pipeline::delete_by_org(org_id)
+    for id in crate::pipeline::db::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/pipelines: {e}"))?
     {
@@ -5390,6 +5390,11 @@ mod tests {
             fn_body(SOURCE, "delete_org_pipelines")
                 .contains("crate::pipeline::delete_listed_pipeline(p)"),
             "the pipeline teardown must delete the pipeline it listed"
+        );
+        assert!(
+            fn_body(SOURCE, "delete_org_pipelines")
+                .contains("crate::pipeline::db::delete_by_org(org_id)"),
+            "rows the listing missed must be evicted from every node's pipeline caches"
         );
         let body = fn_body(include_str!("../pipeline/mod.rs"), "delete_listed_pipeline");
         assert!(
