@@ -26,6 +26,8 @@ use common::meta::http::HttpResponse as MetaHttpResponse;
 use config::meta::stream::StreamType;
 use serde::Deserialize;
 
+#[cfg(feature = "enterprise")]
+use super::v4::history::EdgeFilter;
 #[cfg(any(feature = "enterprise", test))]
 use crate::authz::{
     StreamAccessChecker, check_each,
@@ -35,9 +37,6 @@ use crate::authz::{
         StreamSet, answer_in_mode_with, request_wide_answers, scoped_type_answers,
     },
 };
-
-#[cfg(feature = "enterprise")]
-use super::v4::history::EdgeFilter;
 
 #[cfg(feature = "enterprise")]
 const EDGE_HISTORY_WINDOW_MICROS: i64 = 24 * 60 * 60 * 1_000_000;
