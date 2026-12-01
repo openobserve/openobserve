@@ -36,6 +36,8 @@ pub mod incident_moves;
 pub mod incident_page_team;
 pub mod incident_recovery_checks;
 pub mod incident_reviews;
+pub mod incident_settings;
+pub mod incident_status_page;
 pub mod incident_status_update;
 pub mod incidents;
 pub mod leases;

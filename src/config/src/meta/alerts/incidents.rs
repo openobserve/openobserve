@@ -76,7 +76,9 @@ impl std::str::FromStr for IncidentStatus {
 }
 
 /// Incident severity levels (P1 = highest priority)
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize, ToSchema,
+)]
 pub enum IncidentSeverity {
     P1,
     P2,
@@ -1146,6 +1148,8 @@ pub struct StakeholderSendRequest {
     pub audience: StakeholderAudience,
     #[schema(max_length = 4000)]
     pub text: String,
+    #[serde(default)]
+    pub also_status_page: Option<bool>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -1522,6 +1526,17 @@ pub enum IncidentEventType {
         destination_id: String,
         transition_id: String,
     },
+    StatusPagePosted {
+        page_id: String,
+        notice_id: String,
+        by: String,
+    },
+    StatusPageUpdated {
+        notice_id: String,
+    },
+    StatusPageResolved {
+        rule: String,
+    },
     CauseReviewed {
         cause_class: ResolutionCause,
         cause_text: String,
@@ -1632,6 +1647,9 @@ impl IncidentEventType {
         "RecoveryFailed",
         "TeamPaged",
         "StakeholderUpdateSent",
+        "StatusPagePosted",
+        "StatusPageUpdated",
+        "StatusPageResolved",
         "CauseReviewed",
         "FeedbackGiven",
         "ResolutionRecorded",
@@ -1671,6 +1689,9 @@ pub enum ActivityKind {
     CauseReviewed,
     FeedbackGiven,
     ReclassifiedCase,
+    StatusPagePosted,
+    StatusPageUpdated,
+    StatusPageResolved,
 }
 
 impl ActivityKind {
@@ -1692,6 +1713,9 @@ impl ActivityKind {
             Self::CauseReviewed => "cause_reviewed",
             Self::FeedbackGiven => "feedback_given",
             Self::ReclassifiedCase => "reclassified_case",
+            Self::StatusPagePosted => "status_page_posted",
+            Self::StatusPageUpdated => "status_page_updated",
+            Self::StatusPageResolved => "status_page_resolved",
         }
     }
 
@@ -1743,6 +1767,19 @@ impl ActivityKind {
             E::TeamPaged { team_id, actor, .. } => {
                 (Self::TeamPaged, Some(actor.as_str()), Some(team_id.clone()))
             }
+            E::StatusPagePosted {
+                page_id,
+                notice_id,
+                by,
+            } => (
+                Self::StatusPagePosted,
+                Some(by.as_str()),
+                Some(format!("{page_id}:{notice_id}")),
+            ),
+            E::StatusPageUpdated { notice_id } => {
+                (Self::StatusPageUpdated, None, Some(notice_id.clone()))
+            }
+            E::StatusPageResolved { rule } => (Self::StatusPageResolved, None, Some(rule.clone())),
             E::CauseReviewed { actor, .. } => (Self::CauseReviewed, Some(actor.as_str()), None),
             E::FeedbackGiven {
                 actor, target_kind, ..
@@ -1838,6 +1875,8 @@ pub struct ActivitySnapshot {
     pub security_case: bool,
     pub impact_start_us: Option<i64>,
     pub impact_end_us: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured_recovery_end_us: Option<i64>,
     pub customer_impact: Option<String>,
     pub cause_class: Option<String>,
 }
@@ -1847,15 +1886,17 @@ pub struct ActivitySnapshot {
 pub enum Consumer {
     Stream,
     Grading,
+    StatusPage,
 }
 
 impl Consumer {
-    pub const ALL: [Self; 2] = [Self::Stream, Self::Grading];
+    pub const ALL: [Self; 3] = [Self::Stream, Self::Grading, Self::StatusPage];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Stream => "stream",
             Self::Grading => "grading",
+            Self::StatusPage => "status_page",
         }
     }
 }
@@ -2931,6 +2972,17 @@ mod tests {
                 actor: "actor".into(),
                 destination_id: "destination".into(),
                 transition_id: "transition".into(),
+            },
+            IncidentEventType::StatusPagePosted {
+                page_id: "page".into(),
+                notice_id: "notice".into(),
+                by: "system".into(),
+            },
+            IncidentEventType::StatusPageUpdated {
+                notice_id: "notice".into(),
+            },
+            IncidentEventType::StatusPageResolved {
+                rule: "manual".into(),
             },
             IncidentEventType::CauseReviewed {
                 cause_class: ResolutionCause::GenuineDefect,

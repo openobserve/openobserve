@@ -187,6 +187,7 @@ mod tests {
             security_case,
             impact_start_us: None,
             impact_end_us: None,
+            measured_recovery_end_us: None,
             customer_impact: Some("confirmed".into()),
             cause_class: None,
         }

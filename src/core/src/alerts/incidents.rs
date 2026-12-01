@@ -41,6 +41,7 @@ pub mod recovery;
 #[cfg(feature = "enterprise")]
 mod relapse_repage;
 pub mod reviews;
+pub mod status_page;
 #[cfg(feature = "enterprise")]
 pub mod status_update;
 mod v2_fields;

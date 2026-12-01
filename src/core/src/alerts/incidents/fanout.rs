@@ -15,6 +15,8 @@
 
 #[path = "fanout/grading.rs"]
 mod grading;
+#[path = "fanout/status_page.rs"]
+mod status_page;
 #[path = "fanout/stream.rs"]
 mod stream;
 
@@ -211,6 +213,7 @@ async fn deliver(
     let result = match lease.consumer {
         Consumer::Stream => stream::send(lease.org, rows).await,
         Consumer::Grading => grading::deliver(db, lease.org, lease.incident, rows).await,
+        Consumer::StatusPage => status_page::send(lease.org, rows).await,
     };
     result.map_err(|error| DeliveryError {
         message: error.to_string(),

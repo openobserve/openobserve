@@ -499,6 +499,24 @@ async fn get_event_metadata(
             metadata.push(("destination_id", destination_id.into()));
             metadata.push(("transition_id", transition_id.into()));
         }
+        IncidentEventType::StatusPagePosted {
+            page_id,
+            notice_id,
+            by,
+        } => {
+            metadata.push(("event_type", "status_page_posted".into()));
+            metadata.push(("page_id", page_id.into()));
+            metadata.push(("notice_id", notice_id.into()));
+            metadata.push(("actor", by.into()));
+        }
+        IncidentEventType::StatusPageUpdated { notice_id } => {
+            metadata.push(("event_type", "status_page_updated".into()));
+            metadata.push(("notice_id", notice_id.into()));
+        }
+        IncidentEventType::StatusPageResolved { rule } => {
+            metadata.push(("event_type", "status_page_resolved".into()));
+            metadata.push(("rule", rule.into()));
+        }
         IncidentEventType::CauseReviewed {
             cause_class,
             cause_text,
