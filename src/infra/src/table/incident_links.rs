@@ -16,22 +16,59 @@
 use std::collections::HashSet;
 
 use config::{
-    meta::alerts::incidents::{IncidentLink, LinkKind, LinkState},
+    meta::alerts::{
+        incidents::{IncidentLink, LinkKind, LinkState},
+        merge::MergeRecord,
+    },
     utils::time::now_micros,
 };
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, QueryTrait, Select,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect, QueryTrait, Select, Set,
     sea_query::{Alias, Expr, OnConflict},
 };
+use serde::{Deserialize, Serialize};
 
 use super::entity::{
-    alert_incidents,
+    alert_incident_alerts, alert_incidents,
     incident_links::{ActiveModel, Column, Entity, Model},
 };
 
 const DUPLICATE_WINDOW_US: i64 = 30 * 60 * 1_000_000;
 const MAX_CANDIDATES: u64 = 200;
+
+#[derive(Deserialize, Serialize)]
+pub(super) struct PersistedMergeRecord {
+    #[serde(flatten)]
+    pub record: MergeRecord,
+    #[serde(default, skip_serializing_if = "MergeMoveState::is_empty")]
+    pub move_state: MergeMoveState,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+pub(super) struct MergeMoveState {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub episodes: Vec<MergeEpisode>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overlapping_firings: Vec<alert_incident_alerts::Model>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overlapping_target_recoveries: Vec<(String, i64, Option<i64>)>,
+}
+
+impl MergeMoveState {
+    fn is_empty(&self) -> bool {
+        self.episodes.is_empty()
+            && self.overlapping_firings.is_empty()
+            && self.overlapping_target_recoveries.is_empty()
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+pub(super) struct MergeEpisode {
+    pub alert_id: String,
+    pub group_key: String,
+    pub episode_id: String,
+}
 
 pub async fn insert_suggested_in<C: ConnectionTrait>(
     conn: &C,
@@ -209,6 +246,71 @@ pub async fn get_for<C: ConnectionTrait>(
         .transpose()
 }
 
+pub async fn get_merge_link(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    source: &str,
+    target: &str,
+) -> Result<Option<Model>, DbErr> {
+    merge_link(org, source, target).one(conn).await
+}
+
+pub(super) async fn record_merge_in(
+    txn: &DatabaseTransaction,
+    org: &str,
+    source: &str,
+    target: &str,
+    stored: &PersistedMergeRecord,
+) -> Result<(), DbErr> {
+    let record = &stored.record;
+    let merge_record =
+        serde_json::to_string(stored).map_err(|error| DbErr::Custom(error.to_string()))?;
+    let model = ActiveModel::from(Model {
+        id: config::ider::generate(),
+        org_id: org.to_owned(),
+        incident_id: source.to_owned(),
+        related_incident_id: target.to_owned(),
+        kind: LinkKind::MergedInto.as_str().to_owned(),
+        score: None,
+        reasons: "[]".to_owned(),
+        merge_record: Some(merge_record),
+        source: "human".to_owned(),
+        state: LinkState::Confirmed.as_str().to_owned(),
+        created_by: record.actor.clone(),
+        created_at: record.at,
+        updated_at: record.at,
+        deleted_at: None,
+    });
+    Entity::insert(model)
+        .on_conflict(
+            OnConflict::columns([Column::IncidentId, Column::RelatedIncidentId, Column::Kind])
+                .update_columns([
+                    Column::MergeRecord,
+                    Column::State,
+                    Column::CreatedBy,
+                    Column::CreatedAt,
+                    Column::UpdatedAt,
+                    Column::DeletedAt,
+                ])
+                .to_owned(),
+        )
+        .exec_without_returning(txn)
+        .await?;
+    Ok(())
+}
+
+pub(super) async fn undo_merge_in(
+    txn: &DatabaseTransaction,
+    link: Model,
+    at: i64,
+) -> Result<(), DbErr> {
+    let mut active = ActiveModel::from(link);
+    active.state = Set(LinkState::Undone.as_str().to_owned());
+    active.updated_at = Set(at);
+    active.update(txn).await?;
+    Ok(())
+}
+
 pub async fn set_state<C: ConnectionTrait>(
     conn: &C,
     org: &str,
@@ -224,6 +326,9 @@ pub async fn set_state<C: ConnectionTrait>(
         .filter(Column::OrgId.eq(org))
         .filter(Column::Id.eq(id))
         .filter(Column::DeletedAt.is_null())
+        .filter(
+            Column::Kind.is_not_in([LinkKind::MergedInto.as_str(), LinkKind::SplitFrom.as_str()]),
+        )
         .filter(Column::State.is_in(allowed.iter().copied()))
         .col_expr(Column::State, Expr::value(state.as_str()))
         .col_expr(Column::UpdatedAt, Expr::value(now_micros()))
@@ -310,6 +415,15 @@ pub async fn delete_by_org<C: ConnectionTrait>(conn: &C, org: &str) -> Result<()
     Ok(())
 }
 
+fn merge_link(org: &str, source: &str, target: &str) -> Select<Entity> {
+    Entity::find()
+        .filter(Column::OrgId.eq(org))
+        .filter(Column::IncidentId.eq(source))
+        .filter(Column::RelatedIncidentId.eq(target))
+        .filter(Column::Kind.eq(LinkKind::MergedInto.as_str()))
+        .filter(Column::DeletedAt.is_null())
+}
+
 fn open_ops_incidents(org: &str) -> Select<alert_incidents::Entity> {
     use alert_incidents::Column as Col;
     alert_incidents::Entity::find()
@@ -357,8 +471,24 @@ fn similarity_conflict() -> OnConflict {
         .to_owned()
 }
 
+fn public_merge_record(kind: &str, stored: &str) -> Result<serde_json::Value, serde_json::Error> {
+    let mut record: serde_json::Value = serde_json::from_str(stored)?;
+    if kind == LinkKind::MergedInto.as_str()
+        && let Some(record) = record.as_object_mut()
+    {
+        record.remove("move_state");
+    }
+    Ok(record)
+}
+
 fn decode(row: Model) -> Result<IncidentLink, DbErr> {
     let invalid = |err: serde_json::Error| DbErr::Custom(err.to_string());
+    let merge_record = row
+        .merge_record
+        .as_deref()
+        .map(|stored| public_merge_record(&row.kind, stored))
+        .transpose()
+        .map_err(invalid)?;
     Ok(IncidentLink {
         id: row.id,
         org_id: row.org_id,
@@ -367,12 +497,7 @@ fn decode(row: Model) -> Result<IncidentLink, DbErr> {
         kind: serde_json::from_value(serde_json::Value::String(row.kind)).map_err(invalid)?,
         score: row.score,
         reasons: serde_json::from_str(&row.reasons).map_err(invalid)?,
-        merge_record: row
-            .merge_record
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()
-            .map_err(invalid)?,
+        merge_record,
         source: row.source,
         state: serde_json::from_value(serde_json::Value::String(row.state)).map_err(invalid)?,
         created_by: row.created_by,

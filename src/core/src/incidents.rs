@@ -269,6 +269,7 @@ async fn get_event_metadata(
             alert_name,
             inferred_by,
             reason,
+            actor,
             ..
         } => {
             metadata.push(("event_type", "split_from".into()));
@@ -277,6 +278,39 @@ async fn get_event_metadata(
             metadata.push(("alert_name", alert_name.into()));
             metadata.push(("inferred_by", inferred_by.as_str().to_string().into()));
             metadata.push(("reason", reason.into()));
+            if let Some(actor) = actor {
+                metadata.push(("actor", actor.into()));
+            }
+        }
+
+        IncidentEventType::Merged {
+            source,
+            target,
+            actor,
+            transition_id,
+        } => {
+            metadata.extend([
+                ("event_type", "merged".into()),
+                ("source", source.into()),
+                ("target", target.into()),
+                ("actor", actor.into()),
+                ("transition_id", transition_id.into()),
+            ]);
+        }
+
+        IncidentEventType::Unmerged {
+            source,
+            target,
+            actor,
+            transition_id,
+        } => {
+            metadata.extend([
+                ("event_type", "unmerged".into()),
+                ("source", source.into()),
+                ("target", target.into()),
+                ("actor", actor.into()),
+                ("transition_id", transition_id.into()),
+            ]);
         }
 
         IncidentEventType::AIAnalysisBegin => {

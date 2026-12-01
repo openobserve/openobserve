@@ -16,8 +16,9 @@
 //! `SeaORM` Entity for alert_incident_alerts junction table
 
 use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, DeriveEntityModel, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, DeriveEntityModel, Eq, Serialize)]
 #[sea_orm(table_name = "alert_incident_alerts")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
