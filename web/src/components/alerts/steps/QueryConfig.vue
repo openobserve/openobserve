@@ -144,11 +144,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           class="text-status-error-text text-compact w-22 shrink-0 leading-8.5 font-semibold whitespace-nowrap max-md:w-18"
                           >{{ t("alerts.criticalIf") }}</span
                         >
-                        <OFormSelect
+                        <AlertOperatorSelect
                           :aria-label="t('common.operator')"
                           name="trigger_condition.operator"
-                          :options="numericOperators"
-                          width="xs"
+                          width="sm"
                           data-test="alert-trigger-operator-select"
                           :searchable="false"
                           @update:model-value="onTriggerOperatorChange"
@@ -239,12 +238,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           class="text-status-error-text text-compact w-22 shrink-0 leading-8.5 font-semibold whitespace-nowrap max-md:w-18"
                           >{{ t("alerts.criticalIf") }}</span
                         >
-                        <OFormSelect
+                        <AlertOperatorSelect
                           :aria-label="t('common.operator')"
                           name="query_condition.aggregation.having.operator"
-                          :options="numericOperators"
                           :searchable="false"
-                          width="xs"
+                          width="sm"
                           data-test="alert-condition-operator-select"
                           @update:model-value="onConditionOperatorChange"
                         />
@@ -397,12 +395,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <OTooltip :content="t('alerts.queryConfig.havingGroupsTooltip')" side="top" />
                   </span>
                   <div class="flex flex-nowrap items-start gap-2">
-                    <OFormSelect
+                    <AlertOperatorSelect
                       :aria-label="t('common.operator')"
                       name="trigger_condition.operator"
-                      :options="numericOperators"
                       :searchable="false"
-                      class="max-w-30 min-w-17.5"
+                      class="max-w-40 min-w-36"
                       @update:model-value="onTriggerOperatorChange"
                     />
                     <!-- Message hangs under the threshold field it describes. -->
@@ -517,12 +514,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           class="text-status-error-text text-compact w-22 shrink-0 leading-8.5 font-semibold whitespace-nowrap max-md:w-18"
                           >{{ t("alerts.criticalIf") }}</span
                         >
-                        <OFormSelect
+                        <AlertOperatorSelect
                           :aria-label="t('common.operator')"
                           name="trigger_condition.operator"
-                          :options="numericOperators"
                           :searchable="false"
-                          width="xs"
+                          width="sm"
                           @update:model-value="onTriggerOperatorChange"
                         />
                         <!-- Message hangs under the threshold field it describes. -->
@@ -608,12 +604,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           class="text-status-error-text text-compact w-22 shrink-0 leading-8.5 font-semibold whitespace-nowrap max-md:w-18"
                           >{{ t("alerts.criticalIf") }}</span
                         >
-                        <OFormSelect
+                        <AlertOperatorSelect
                           :aria-label="t('common.operator')"
                           name="query_condition.aggregation.having.operator"
-                          :options="numericOperators"
                           :searchable="false"
-                          width="xs"
+                          width="sm"
                           @update:model-value="onConditionOperatorChange"
                         />
                         <!-- Message hangs under the value field it describes. -->
@@ -762,12 +757,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <OTooltip :content="t('alerts.queryConfig.havingGroupsTooltip')" side="top" />
                   </span>
                   <div class="flex flex-nowrap items-start gap-2">
-                    <OFormSelect
+                    <AlertOperatorSelect
                       :aria-label="t('common.operator')"
                       name="trigger_condition.operator"
-                      :options="numericOperators"
                       :searchable="false"
-                      class="max-w-30 min-w-17.5"
+                      class="max-w-40 min-w-36"
                       @update:model-value="onTriggerOperatorChange"
                     />
                     <!-- Message hangs under the threshold field it describes. -->
@@ -1363,12 +1357,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       class="text-status-error-text text-compact w-22 shrink-0 leading-8.5 font-semibold whitespace-nowrap max-md:w-18"
                       >{{ t("alerts.criticalIf") }}</span
                     >
-                    <OFormSelect
+                    <AlertOperatorSelect
                       :aria-label="t('common.operator')"
                       name="trigger_condition.operator"
-                      :options="numericOperators"
                       :searchable="false"
-                      width="xs"
+                      width="sm"
                       data-test="alert-trigger-operator-select"
                       @update:model-value="onTriggerOperatorChange"
                     />
@@ -1497,12 +1490,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       class="text-status-error-text text-compact w-22 shrink-0 leading-8.5 font-semibold whitespace-nowrap max-md:w-18"
                       >{{ t("alerts.criticalIf") }}</span
                     >
-                    <OFormSelect
+                    <AlertOperatorSelect
                       :aria-label="t('common.operator')"
                       name="query_condition.aggregation.having.operator"
-                      :options="numericOperators"
                       :searchable="false"
-                      width="xs"
+                      width="sm"
                       data-test="alert-sql-agg-operator-select"
                       @update:model-value="onConditionOperatorChange"
                     />
@@ -1617,13 +1609,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         class="text-status-error-text text-compact w-22 shrink-0 leading-8.5 font-semibold whitespace-nowrap max-md:w-18"
                         >{{ t("alerts.criticalIf") }}</span
                       >
-                      <OFormSelect
+                      <AlertOperatorSelect
                         :aria-label="t('alerts.alertIfValueIs')"
                         name="query_condition.promql_condition.operator"
-                        :options="numericOperators"
                         :searchable="false"
                         data-test="alert-threshold-operator-select"
-                        width="xs"
+                        width="sm"
                         @update:model-value="onPromqlOperatorChange"
                       />
                       <!-- Message hangs under the value field it describes. -->
@@ -1730,10 +1721,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <OTooltip :content="t('alerts.queryConfig.havingSeriesTooltip')" side="top" />
                   </span>
                   <div class="flex items-start gap-2">
-                    <OFormSelect
+                    <AlertOperatorSelect
                       :aria-label="t('common.operator')"
                       name="trigger_condition.operator"
-                      :options="numericOperators"
                       :searchable="false"
                       @update:model-value="onTriggerOperatorChange"
                     />
@@ -1861,6 +1851,7 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
+import AlertOperatorSelect from "@/components/alerts/AlertOperatorSelect.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import { FORM_CONTEXT_KEY } from "@/lib/forms/Form/OForm.types";
 import { firstFieldError } from "@/lib/forms/Form/fieldError";
@@ -1871,6 +1862,7 @@ const UnifiedQueryEditor = defineAsyncComponent(() => import("@/components/Query
 export default defineComponent({
   name: "Step2QueryConfig",
   components: {
+    AlertOperatorSelect,
     OTag,
     OTruncatedText,
     AlertMultiToggle,
@@ -2355,8 +2347,6 @@ export default defineComponent({
       },
     ]);
 
-    // Numeric-only operators (no Contains/NotContains for thresholds)
-    const numericOperators = ["=", "!=", ">=", ">", "<=", "<"];
 
     // Selected function — bare mode-discriminator (drives conditional rendering
     // + the aggregation payload). Stays a ref (bridged into `_meta` for the
@@ -3906,7 +3896,6 @@ export default defineComponent({
       // V3.1 inline condition
       isEventBased,
       logFunctionOptions,
-      numericOperators,
       selectedFunction,
       conditionOperator,
       conditionValue,

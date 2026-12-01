@@ -15263,6 +15263,14 @@
       "pickedThisWeek": "you picked this once this week | you picked this {count} times this week",
       "pickedLastWeek": "you picked this last week",
       "pickedThisMonth": "you picked this once this month | you picked this {count} times this month"
+    },
+    "operatorWords": {
+      "gt": "more than",
+      "gte": "at least",
+      "lt": "less than",
+      "lte": "at most",
+      "eq": "exactly",
+      "neq": "not"
     }
   },
   "alert_dependencies": {
