@@ -52,7 +52,8 @@ use o2_enterprise::enterprise::{
 };
 use openobserve_core::ai_chat::{
     admission::{
-        AdmitError, RUN_SESSION, TURN_LIMIT, is_uuid, normalize_uuid, prompt_title, resolve_owner,
+        AdmitError, RUN_SESSION, SYSTEM_SESSION_AGENT_TYPES, TURN_LIMIT, is_system_session,
+        is_uuid, normalize_uuid, prompt_title, resolve_owner,
     },
     projection::{DeleteRequest, delete_confirmation_requests},
 };
@@ -839,6 +840,18 @@ pub(super) async fn turn_admit_error_response(
         (error, _) => admit_error_response(error),
     }
 }
+
+/// Refuses to share, branch or fork a system's run (an AutoResolve run's session) as a chat.
+pub(super) fn refuse_system_session(agent_type: &str) -> Result<(), Response> {
+    if is_system_session(agent_type) {
+        return Err(error::permission_denied(SYSTEM_SESSION_REFUSAL));
+    }
+    Ok(())
+}
+
+const SYSTEM_SESSION_REFUSAL: &str = "This conversation is an AutoResolve run, so it cannot be \
+                                      shared, branched or forked. Open the run in Reliability > \
+                                      AutoResolve instead.";
 
 /// The AutoResolve run an AutoResolve session belongs to; `None` for any other chat.
 async fn autoresolve_run_of(row: &Model) -> Option<String> {
@@ -1744,12 +1757,12 @@ fn list_filter(params: &ListParams, raw_query: Option<&str>) -> Result<ListFilte
             "At most {MAX_AGENT_TYPE_FILTERS} agent_type filters"
         )));
     }
-    // AutoResolve runs are their own kind of session: listed only when asked for by name.
-    let named = |types: &[String]| types.iter().any(|t| t == AUTORESOLVE_AGENT_TYPE);
-    if !named(&filter.agent_types) && !named(&filter.exclude_agent_types) {
-        filter
-            .exclude_agent_types
-            .push(AUTORESOLVE_AGENT_TYPE.to_string());
+    // A system's runs are their own kind of session: listed only when asked for by name.
+    for system in SYSTEM_SESSION_AGENT_TYPES {
+        let named = |types: &[String]| types.iter().any(|t| t == system);
+        if !named(&filter.agent_types) && !named(&filter.exclude_agent_types) {
+            filter.exclude_agent_types.push(system.to_string());
+        }
     }
     Ok(filter)
 }
@@ -4823,6 +4836,13 @@ mod tests {
             pinned,
             state: None,
         }
+    }
+
+    #[test]
+    fn a_run_session_is_never_shared_branched_or_forked() {
+        let refused = refuse_system_session(AUTORESOLVE_AGENT_TYPE).unwrap_err();
+        assert_eq!(refused.status(), axum::http::StatusCode::FORBIDDEN);
+        assert!(refuse_system_session("o2-ai").is_ok());
     }
 
     #[test]

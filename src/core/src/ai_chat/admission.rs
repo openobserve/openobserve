@@ -67,19 +67,31 @@ pub enum AdmitError {
 pub const RUN_SESSION: &str = "This conversation is an AutoResolve run. Open the run in \
                                Reliability > AutoResolve to follow it or answer it.";
 
-/// The registry key a turn's active-turn budget counts under: AutoResolve turns have their own,
-/// so runs never take a person's chat slots.
+/// Agent types whose sessions a system runs on a person's behalf: stored under that person, but
+/// never listed, continued, shared, branched or cleared as their chat.
+///
+/// Background RCA runs are not here: they are owned by the org's SRE service account, so no
+/// person's chat list, turn, share or delete ever reaches them.
+pub const SYSTEM_SESSION_AGENT_TYPES: [&str; 1] = [AUTORESOLVE_AGENT_TYPE];
+
+/// Whether a session of `agent_type` is a system's run, not a person's chat.
+pub fn is_system_session(agent_type: &str) -> bool {
+    SYSTEM_SESSION_AGENT_TYPES.contains(&agent_type)
+}
+
+/// The registry key a turn's active-turn budget counts under: a system session's turns have
+/// their own, so runs never take a person's chat slots.
 fn turn_budget_key(owner: &str, agent_type: &str) -> String {
-    if agent_type == AUTORESOLVE_AGENT_TYPE {
-        format!("{owner}#{AUTORESOLVE_AGENT_TYPE}")
+    if is_system_session(agent_type) {
+        format!("{owner}#{agent_type}")
     } else {
         owner.to_string()
     }
 }
 
-/// A person's turn (any other agent) on an AutoResolve run's session is refused.
+/// A system session is continued only by its own agent; a person's turn on it is refused.
 fn check_run_session(stored_agent_type: &str, agent_type: &str) -> Result<(), AdmitError> {
-    if stored_agent_type == AUTORESOLVE_AGENT_TYPE && agent_type != AUTORESOLVE_AGENT_TYPE {
+    if is_system_session(stored_agent_type) && agent_type != stored_agent_type {
         return Err(AdmitError::RunSession);
     }
     Ok(())
@@ -547,6 +559,9 @@ mod tests {
     #[test]
     fn only_the_run_itself_continues_an_autoresolve_session_on_its_own_budget() {
         let run = AUTORESOLVE_AGENT_TYPE;
+        assert!(is_system_session(run));
+        // Background RCA runs belong to the SRE service account, never to a person.
+        assert!(!is_system_session(RCA_AGENT_TYPE) && !is_system_session("o2-ai"));
         assert_eq!(check_run_session(run, "o2-ai"), Err(AdmitError::RunSession));
         assert_eq!(
             check_run_session(run, RCA_AGENT_TYPE),

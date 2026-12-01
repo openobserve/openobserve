@@ -454,7 +454,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </OButton>
         </div>
         <OText
-          v-if="elsewhere.approval"
+          v-if="elsewhere.approval && !session?.record.autoresolve"
           variant="meta"
           as="p"
           data-test="assistant-shell-elsewhere-approval"
@@ -1237,10 +1237,11 @@ const decisions = computed(() => {
   return { sid: current.sid, org: current.org, ledger, unreviewed };
 });
 
+// An AutoResolve run's approvals are answered on its run page, never in its read-only chat.
 const approvalCard = computed<ApprovalCardView | null>(() => {
   const current = session.value;
   const pending = current?.pendingApproval;
-  if (!decisions.value || !current || !pending) return null;
+  if (!decisions.value || !current || !pending || current.record.autoresolve) return null;
   const block = current.messages
     .flatMap((message) => message.contentBlocks ?? [])
     .find((candidate) => candidate.approval?.id === pending.id)?.approval;
@@ -1253,7 +1254,10 @@ const approvalSending = computed(() => {
 });
 
 const approvalElsewhere = computed(
-  () => !!decisions.value && turnLock.value === "approval_elsewhere",
+  () =>
+    !!decisions.value &&
+    turnLock.value === "approval_elsewhere" &&
+    !session.value?.record.autoresolve,
 );
 
 // Another tab or device runs this turn: server truth by tail or poll, and Stop still reaches it.

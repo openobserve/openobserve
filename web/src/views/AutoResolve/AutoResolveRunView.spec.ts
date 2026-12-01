@@ -152,6 +152,22 @@ describe("AutoResolveRunView", () => {
     );
   });
 
+  it("a plan with no option reads as no change proposed, not as a proposed plan", () => {
+    const run = corrected();
+    const w = mountView({
+      ...run,
+      plan_history: [
+        { ...planned(1, 100, []), missing_capability: "needs k8s: raise the memory limit" },
+        ...run.plan_history.slice(1),
+      ],
+    });
+
+    const plans = w.findAll('[data-test="autoresolve-run-timeline-plan"]');
+    expect(plans[0].text()).toContain(i18n.global.t("autoresolve.run.timeline.plannedNoOption"));
+    expect(plans[0].text()).not.toContain(i18n.global.t("autoresolve.run.timeline.planned"));
+    expect(plans[1].text()).toContain(i18n.global.t("autoresolve.run.timeline.planned"));
+  });
+
   it("after a not-fixed replan the timeline keeps the first attempt's approval, step and end", () => {
     const first = {
       ...planned(1, 100, [["Scale up", "high"]]),

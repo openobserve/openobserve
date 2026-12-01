@@ -2209,7 +2209,8 @@ mod tests {
         infra_table::ai_chat_sessions::get_or_create("dummy", &chat, &user_id, &email, "chat", 1)
             .await
             .unwrap();
-        let active_chats = || infra_table::ai_chat_sessions::active_ids_for_user("dummy", &user_id);
+        let active_chats =
+            || infra_table::ai_chat_sessions::active_ids_for_user("dummy", &user_id, &[]);
 
         block_memory_delete("dummy", &user_id, true).await;
         let resp = remove_user_from_org("dummy", &email, "admin@zo.dev", RemovalTarget::User)

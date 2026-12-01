@@ -628,6 +628,9 @@ pub async fn create(
         Ok(chat) => chat,
         Err(resp) => return resp,
     };
+    if let Err(resp) = super::chats::refuse_system_session(&chat.agent_type) {
+        return resp;
+    }
     if chat.last_committed_seq == NO_SEQ {
         return error::invalid_request("A conversation with no stored messages cannot be shared");
     }
@@ -1039,6 +1042,10 @@ pub async fn fork(
     };
     if !org_allows(&share).await {
         return not_found();
+    }
+    // A share made before runs were refused must not become a person's chat either.
+    if let Err(resp) = super::chats::refuse_system_session(&chat.agent_type) {
+        return resp;
     }
     let (parts, _) = in_req.into_parts();
     let auth = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;

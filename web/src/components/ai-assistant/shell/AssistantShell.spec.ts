@@ -1403,6 +1403,15 @@ describe("AssistantShell decision cards", () => {
     expect(hidden.wrapper.find('[data-test="assistant-approval-card"]').exists()).toBe(false);
   });
 
+  it("shows no approval card in an AutoResolve run's read-only chat", async () => {
+    const { wrapper, store, sid } = await mountWithCard();
+    expect(wrapper.find('[data-test="assistant-approval-card"]').exists()).toBe(true);
+    store.state.sessions[sid].record.autoresolve = { runId: "run-1" };
+    await flushPromises();
+    expect(wrapper.find('[data-test="assistant-approval-card"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   it("gates the card on a server without split budgets, and lets it through with them", async () => {
     const older = await mountWithCard();
     expect(older.wrapper.find('[data-test="assistant-approval-gated"]').exists()).toBe(true);
