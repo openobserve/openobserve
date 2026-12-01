@@ -15,17 +15,14 @@
 
 import { describe, expect, it } from "vitest";
 
-import cases from "./__fixtures__/result-preview-cases.json";
+import { RESULT_PREVIEW_CASES } from "./__fixtures__/resultPreviewCases";
 import { previewOrRaw, previewResponse } from "./resultPreview";
 
 describe("previewResponse", () => {
   // o2-ai's tool_formatting and the server projection (projection.rs) read the same cases.
-  it.each(cases as { name: string; tool: string; body: unknown; preview: unknown }[])(
-    "$name",
-    ({ tool, body, preview }) => {
-      expect(previewResponse(tool, body)).toEqual(preview);
-    },
-  );
+  it.each(RESULT_PREVIEW_CASES)("$name", ({ tool, body, preview }) => {
+    expect(previewResponse(tool, body)).toEqual(preview);
+  });
 
   it("previews a long hyphenated value quickly", () => {
     const body = { note: "a-".repeat(4096), other: "b.".repeat(4096) };

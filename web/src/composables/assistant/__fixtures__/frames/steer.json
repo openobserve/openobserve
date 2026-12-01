@@ -1,9 +1,0 @@
-{
-  "_source": "o2-ai src/opencode/events.py _note_chat_steer",
-  "frame": {
-    "type": "steer",
-    "steer_id": "stg_2QabcdefghijklmnopqrstuvWXY",
-    "text": "Also check if the payments deploy at 13:55 changed timeouts",
-    "sent_at": 1795942598000000
-  }
-}

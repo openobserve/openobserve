@@ -21,6 +21,8 @@ import { describe, expect, it, vi } from "vitest";
 import { parseChatDetail } from "@/services/assistant";
 import type { TranslateFn } from "@/types/i18n";
 
+import { CHAT_STEERS_EXPECTED } from "./__fixtures__/projectionGoldens";
+import { STEER_FRAMES } from "./__fixtures__/steerFrames";
 import { assistantFrameSchema } from "./frames";
 import { generateNavigationFromToolResult } from "./navigationRoutes";
 import {
@@ -48,11 +50,8 @@ const turn = (text: string, frames: any[], extra: Partial<StoredTurn> = {}): Sto
 
 describe("messagesFromTurns", () => {
   it("F1: a stopped turn with steers looks the same live (o2-ai frames) and reloaded (OSS projection)", () => {
-    const here = join(__dirname, "../../../../src/core/src/ai_chat/testdata/chat_steers.json");
-    const golden = JSON.parse(readFileSync(here, "utf8"));
-    const fixture = (kind: string) =>
-      JSON.parse(readFileSync(join(__dirname, "__fixtures__/frames", `${kind}.json`), "utf8"))
-        .frame;
+    const golden = { expected: CHAT_STEERS_EXPECTED };
+    const fixture = (kind: string) => STEER_FRAMES[kind]!.frame;
     const [A, B, C] = ["1", "2", "3"].map((n) => `stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ${n}`);
     const steer = (steer_id: string, text: string) => ({ ...fixture("steer"), steer_id, text });
     // As o2-ai streams it: shown on entering the inbox, read at the next step, settled at the stop.

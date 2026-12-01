@@ -360,8 +360,31 @@ mod tests {
         assert_eq!(summary_text(&format!("\n {notice}\n")), None);
     }
 
-    // Recorded by o2-enterprise ai::client handoff_summary_request_matches_the_o2_ai_fixture.
-    const HANDOFF_FIXTURE: &str = include_str!("handoff_summary_request.json");
+    // Mirrors the request o2-enterprise records and o2-ai replays; keep the body in step with it.
+    const HANDOFF_FIXTURE: &str = r#"{
+  "_comment": "Recorded by o2-enterprise ai::client::tests::handoff_summary_request_matches_the_o2_ai_fixture (O2_RECORD_AI_FIXTURE=<path> rewrites it); copy byte-identical into o2-ai tests/fixtures/ and openobserve src/api/management/src/request/ai/. The secret is a fixed test value.",
+  "method": "POST",
+  "path": "/o2_agent/handoff-summary/query",
+  "headers": {
+    "accept": "*/*",
+    "authorization": "Basic __BASIC_CRED__",
+    "content-type": "application/json",
+    "traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+    "x-o2-internal-secret": "fixture-internal-secret"
+  },
+  "body": {
+    "query": "OpenObserve org: acme\n<transcript>\n## Turn 1\nUser: Why is checkout returning 502s?\nStep 1 (SearchSQL)\n```sql\nSELECT count(*) FROM \"default\" WHERE http_status = 502\n```\nRan on stream `default`\nAssistant: The 502s come from payments.\n</transcript>\n",
+    "context": {
+      "org_id": "acme"
+    },
+    "ephemeral": true
+  },
+  "reply": {
+    "response": "Problem\n- checkout 502s",
+    "history": [],
+    "compacted": false
+  }
+}"#;
 
     #[test]
     fn the_summary_request_is_the_one_o2_ai_replays() {
