@@ -45,13 +45,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-export type AssistantSparkSize = 16 | 20 | 24 | 32 | 40;
+export type AssistantSparkSize = 8 | 16 | 20 | 24 | 32 | 40;
 
 /** The AI icon's sparkle; the working utility in tailwind.css masks with the same path. */
 export const SPARK_PATH =
   "M12 2c-.78 5.16-4.84 9.22-10 10 5.16.78 9.22 4.84 10 10 .78-5.16 4.84-9.22 10-10-5.16-.78-9.22-4.84-10-10Z";
 
 const SIZES: Record<AssistantSparkSize, string> = {
+  8: "size-2",
   16: "size-4",
   20: "size-5",
   24: "size-6",

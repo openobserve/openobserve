@@ -29,15 +29,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <template #icon-left>
         <AssistantSpark v-if="sparkGlyph" :size="16" />
-        <OIcon v-else :name="glyph" size="sm" :class="locked ? 'text-text-secondary' : undefined" />
+        <span v-else class="relative inline-flex">
+          <OIcon :name="glyph" size="sm" :class="locked ? 'text-text-secondary' : undefined" />
+          <span class="absolute -end-1 -bottom-1 flex" data-test="ai-entry-menu-spark">
+            <AssistantSpark :size="8" :muted="locked" />
+          </span>
+        </span>
         <OIcon v-if="locked" :name="assistantGlyph.locked" size="xs" class="text-text-secondary" />
       </template>
       <span ref="menuLabel">{{ visibleLabel }}</span>
-      <template v-if="!sparkGlyph" #icon-right>
-        <span class="ms-auto flex ps-4" aria-hidden="true" data-test="ai-entry-menu-spark">
-          <AssistantSpark :size="16" :muted="locked" />
-        </span>
-      </template>
     </ODropdownItem>
     <AssistantIconButton
       v-else-if="appearance === 'toolbar-icon'"
