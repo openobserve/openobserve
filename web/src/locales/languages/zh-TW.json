@@ -35311,6 +35311,7 @@
       "worked": "已奏效",
       "noChange": "無變更",
       "cantFix": "無法透過這些 MCP 修復",
+      "plansRefused": "計畫未通過 OpenObserve 的檢查",
       "notNeeded": "已不再需要",
       "worse": "更糟",
       "declined": "已拒絕",
@@ -35445,11 +35446,14 @@
       "outcome": {
         "checkedAt": "已於 {time} 檢查",
         "endedAt": "已於 {time} 結束",
-        "error": "執行回報錯誤：{reason}"
+        "error": "執行回報錯誤：{reason}",
+        "refusedReason": "上一個計畫遭拒的原因：{reason}",
+        "causeFound": "Agent 找到的原因：{cause}"
       },
       "timeline": {
         "title": "時間軸",
         "planned": "代理程式已提出計畫",
+        "plannedNoOption": "Agent 未提出任何變更",
         "optionBand": "{title}（{band}）",
         "correctionOn": "由 {name} 針對 {option} 送出更正：{kind}",
         "notFixedOn": "{option} 未能修正：{note}",
@@ -37819,6 +37823,8 @@
       "historyUnavailable": "歷程無法使用",
       "keepsAnswering": "「{title}」會繼續回應",
       "loadToContinue": "載入對話以繼續",
+      "autoresolveRun": "此對話是 AutoResolve 的一次執行。請在執行頁面追蹤或回覆。",
+      "openAutoresolveRun": "開啟執行",
       "newAnnounce": "新對話",
       "newChat": "新對話",
       "alreadyNew": "此對話已是新的",

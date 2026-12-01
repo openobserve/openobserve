@@ -35316,6 +35316,7 @@
       "worked": "نجح",
       "noChange": "لا تغيير",
       "cantFix": "يتعذر الإصلاح باستخدام MCPs هذه",
+      "plansRefused": "فشلت الخطط في اجتياز فحوصات OpenObserve",
       "notNeeded": "لم تعد هناك حاجة",
       "worse": "أسوأ",
       "declined": "مرفوض",
@@ -35450,11 +35451,14 @@
       "outcome": {
         "checkedAt": "تم التحقق في {time}",
         "endedAt": "انتهى في {time}",
-        "error": "أبلغ التشغيل عن خطأ: {reason}"
+        "error": "أبلغ التشغيل عن خطأ: {reason}",
+        "refusedReason": "سبب رفض آخر خطة: {reason}",
+        "causeFound": "السبب الذي وجده الوكيل: {cause}"
       },
       "timeline": {
         "title": "الخط الزمني",
         "planned": "اقترح الوكيل خطة",
+        "plannedNoOption": "لم يقترح الوكيل أي تغيير",
         "optionBand": "{title} ({band})",
         "correctionOn": "تم إرسال تصحيح بواسطة {name} بشأن {option}: {kind}",
         "notFixedOn": "{option} لم يُصلح المشكلة: {note}",
@@ -37824,6 +37828,8 @@
       "historyUnavailable": "السجل غير متاح",
       "keepsAnswering": "لا يزال “{title}” يرد",
       "loadToContinue": "حمّل المحادثة لمتابعتها",
+      "autoresolveRun": "هذه المحادثة عبارة عن تشغيل AutoResolve. تابعها أو رُدّ عليها في صفحة التشغيل.",
+      "openAutoresolveRun": "فتح التشغيل",
       "newAnnounce": "محادثة جديدة",
       "newChat": "محادثة جديدة",
       "alreadyNew": "هذه المحادثة جديدة بالفعل",

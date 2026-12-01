@@ -35316,6 +35316,7 @@
       "worked": "İşe yaradı",
       "noChange": "Değişiklik yok",
       "cantFix": "Bu MCP'lerle düzeltilemez",
+      "plansRefused": "Planlar OpenObserve'nin kontrollerinde başarısız oldu",
       "notNeeded": "Artık gerekmiyor",
       "worse": "Daha kötü",
       "declined": "Reddedildi",
@@ -35450,11 +35451,14 @@
       "outcome": {
         "checkedAt": "{time} tarihinde kontrol edildi",
         "endedAt": "{time} tarihinde sona erdi",
-        "error": "Çalışma bir hata bildirdi: {reason}"
+        "error": "Çalışma bir hata bildirdi: {reason}",
+        "refusedReason": "Son planın neden reddedildiği: {reason}",
+        "causeFound": "Ajanın bulduğu neden: {cause}"
       },
       "timeline": {
         "title": "Zaman çizelgesi",
         "planned": "Ajan bir plan önerdi",
+        "plannedNoOption": "Ajan herhangi bir değişiklik önermedi",
         "optionBand": "{title} ({band})",
         "correctionOn": "{name} tarafından {option} üzerine düzeltme gönderildi: {kind}",
         "notFixedOn": "{option} sorunu çözmedi: {note}",
@@ -37824,6 +37828,8 @@
       "historyUnavailable": "Geçmiş kullanılamıyor",
       "keepsAnswering": "“{title}” yanıt vermeye devam ediyor",
       "loadToContinue": "Devam etmek için sohbeti yükleyin",
+      "autoresolveRun": "Bu sohbet bir AutoResolve çalıştırmasıdır. Çalıştırma sayfasından takip edin veya yanıtlayın.",
+      "openAutoresolveRun": "Çalıştırmayı aç",
       "newAnnounce": "Yeni sohbet",
       "newChat": "Yeni sohbet",
       "alreadyNew": "Bu sohbet zaten yeni",

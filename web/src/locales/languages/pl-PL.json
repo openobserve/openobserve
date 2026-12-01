@@ -35316,6 +35316,7 @@
       "worked": "Zadziałało",
       "noChange": "Brak zmian",
       "cantFix": "Nie można naprawić za pomocą tych MCP",
+      "plansRefused": "Plany nie przeszły weryfikacji OpenObserve",
       "notNeeded": "Nie jest już potrzebne",
       "worse": "Gorzej",
       "declined": "Odrzucone",
@@ -35450,11 +35451,14 @@
       "outcome": {
         "checkedAt": "Sprawdzono o {time}",
         "endedAt": "Zakończono o {time}",
-        "error": "Uruchomienie zgłosiło błąd: {reason}"
+        "error": "Uruchomienie zgłosiło błąd: {reason}",
+        "refusedReason": "Dlaczego ostatni plan został odrzucony: {reason}",
+        "causeFound": "Przyczyna znaleziona przez agenta: {cause}"
       },
       "timeline": {
         "title": "Oś czasu",
         "planned": "Agent zaproponował plan",
+        "plannedNoOption": "Agent nie zaproponował żadnej zmiany",
         "optionBand": "{title} ({band})",
         "correctionOn": "Korekta wysłana przez {name} dla {option}: {kind}",
         "notFixedOn": "{option} nie naprawiło tego: {note}",
@@ -37824,6 +37828,8 @@
       "historyUnavailable": "Historia niedostępna",
       "keepsAnswering": "„{title}” nadal odpowiada",
       "loadToContinue": "Wczytaj czat, aby kontynuować",
+      "autoresolveRun": "Ten czat to uruchomienie AutoResolve. Śledź je lub odpowiadaj na stronie uruchomienia.",
+      "openAutoresolveRun": "Otwórz uruchomienie",
       "newAnnounce": "Nowy czat",
       "newChat": "Nowy czat",
       "alreadyNew": "Ten czat jest już nowy",

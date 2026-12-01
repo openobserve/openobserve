@@ -35316,6 +35316,7 @@
       "worked": "已解决",
       "noChange": "无变化",
       "cantFix": "无法通过这些 MCP 修复",
+      "plansRefused": "计划未通过 OpenObserve 的检查",
       "notNeeded": "已不再需要",
       "worse": "更糟",
       "declined": "已拒绝",
@@ -35450,11 +35451,14 @@
       "outcome": {
         "checkedAt": "已于 {time} 检查",
         "endedAt": "结束于 {time}",
-        "error": "运行报告错误：{reason}"
+        "error": "运行报告错误：{reason}",
+        "refusedReason": "上次计划被拒绝的原因：{reason}",
+        "causeFound": "智能体发现的原因：{cause}"
       },
       "timeline": {
         "title": "时间线",
         "planned": "Agent 提出了计划",
+        "plannedNoOption": "智能体未提出任何更改",
         "optionBand": "{title}（{band}）",
         "correctionOn": "由 {name} 就 {option} 发送的更正：{kind}",
         "notFixedOn": "{option} 未能修复：{note}",
@@ -37824,6 +37828,8 @@
       "historyUnavailable": "历史记录不可用",
       "keepsAnswering": "“{title}”仍在回答",
       "loadToContinue": "加载对话以继续",
+      "autoresolveRun": "此对话是一次 AutoResolve 运行。请在运行页面上跟进或回复。",
+      "openAutoresolveRun": "打开运行",
       "newAnnounce": "新对话",
       "newChat": "新对话",
       "alreadyNew": "此对话已是新对话",

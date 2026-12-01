@@ -35316,6 +35316,7 @@
       "worked": "Có hiệu quả",
       "noChange": "Không thay đổi",
       "cantFix": "Không thể khắc phục với các MCP này",
+      "plansRefused": "Các kế hoạch không vượt qua kiểm tra của OpenObserve",
       "notNeeded": "Không còn cần thiết",
       "worse": "Tệ hơn",
       "declined": "Đã từ chối",
@@ -35450,11 +35451,14 @@
       "outcome": {
         "checkedAt": "Đã kiểm tra lúc {time}",
         "endedAt": "Kết thúc lúc {time}",
-        "error": "Lượt chạy báo lỗi: {reason}"
+        "error": "Lượt chạy báo lỗi: {reason}",
+        "refusedReason": "Lý do kế hoạch cuối cùng bị từ chối: {reason}",
+        "causeFound": "Nguyên nhân do tác nhân phát hiện: {cause}"
       },
       "timeline": {
         "title": "Dòng thời gian",
         "planned": "Agent đã đề xuất một kế hoạch",
+        "plannedNoOption": "Tác nhân không đề xuất thay đổi nào",
         "optionBand": "{title} ({band})",
         "correctionOn": "Bản sửa do {name} gửi cho {option}: {kind}",
         "notFixedOn": "{option} đã không khắc phục được: {note}",
@@ -37824,6 +37828,8 @@
       "historyUnavailable": "Lịch sử không khả dụng",
       "keepsAnswering": "“{title}” vẫn đang trả lời",
       "loadToContinue": "Tải cuộc trò chuyện để tiếp tục",
+      "autoresolveRun": "Cuộc trò chuyện này là một lượt chạy AutoResolve. Hãy theo dõi hoặc trả lời trên trang lượt chạy.",
+      "openAutoresolveRun": "Mở lượt chạy",
       "newAnnounce": "Cuộc trò chuyện mới",
       "newChat": "Cuộc trò chuyện mới",
       "alreadyNew": "Cuộc trò chuyện này vốn đã mới",

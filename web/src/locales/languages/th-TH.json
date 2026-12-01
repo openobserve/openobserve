@@ -35314,6 +35314,7 @@
       "worked": "ได้ผล",
       "noChange": "ไม่มีการเปลี่ยนแปลง",
       "cantFix": "ไม่สามารถแก้ไขได้ด้วย MCP เหล่านี้",
+      "plansRefused": "แผนไม่ผ่านการตรวจสอบของ OpenObserve",
       "notNeeded": "ไม่จำเป็นแล้ว",
       "worse": "แย่ลง",
       "declined": "ถูกปฏิเสธ",
@@ -35448,11 +35449,14 @@
       "outcome": {
         "checkedAt": "ตรวจสอบเมื่อ {time}",
         "endedAt": "สิ้นสุดเมื่อ {time}",
-        "error": "การทำงานรายงานข้อผิดพลาด: {reason}"
+        "error": "การทำงานรายงานข้อผิดพลาด: {reason}",
+        "refusedReason": "สาเหตุที่แผนล่าสุดถูกปฏิเสธ: {reason}",
+        "causeFound": "สาเหตุที่เอเจนต์พบ: {cause}"
       },
       "timeline": {
         "title": "ไทม์ไลน์",
         "planned": "เอเจนต์เสนอแผน",
+        "plannedNoOption": "เอเจนต์ไม่ได้เสนอการเปลี่ยนแปลง",
         "optionBand": "{title} ({band})",
         "correctionOn": "ส่งการแก้ไขโดย {name} สำหรับ {option}: {kind}",
         "notFixedOn": "{option} ไม่ได้แก้ไขปัญหา: {note}",
@@ -37822,6 +37826,8 @@
       "historyUnavailable": "ประวัติไม่พร้อมใช้งาน",
       "keepsAnswering": "“{title}” ยังคงตอบอยู่",
       "loadToContinue": "โหลดแชตเพื่อดำเนินการต่อ",
+      "autoresolveRun": "แชทนี้คือการทำงานของ AutoResolve ติดตามหรือตอบกลับได้ในหน้าการทำงาน",
+      "openAutoresolveRun": "เปิดการทำงาน",
       "newAnnounce": "แชตใหม่",
       "newChat": "แชตใหม่",
       "alreadyNew": "แชตนี้เป็นแชตใหม่แล้ว",

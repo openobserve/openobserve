@@ -35316,6 +35316,7 @@
       "worked": "成功",
       "noChange": "変更なし",
       "cantFix": "これらの MCP では修正できません",
+      "plansRefused": "プランは OpenObserve のチェックに失敗しました",
       "notNeeded": "不要",
       "worse": "悪化",
       "declined": "拒否",
@@ -35450,11 +35451,14 @@
       "outcome": {
         "checkedAt": "{time} に確認",
         "endedAt": "{time} に終了",
-        "error": "実行がエラーを報告しました: {reason}"
+        "error": "実行がエラーを報告しました: {reason}",
+        "refusedReason": "前回のプランが拒否された理由: {reason}",
+        "causeFound": "エージェントが特定した原因: {cause}"
       },
       "timeline": {
         "title": "タイムライン",
         "planned": "エージェントが計画を提案しました",
+        "plannedNoOption": "エージェントは変更を提案しませんでした",
         "optionBand": "{title} ({band})",
         "correctionOn": "{name} が {option} について送信した修正: {kind}",
         "notFixedOn": "{option} では修正できませんでした: {note}",
@@ -37824,6 +37828,8 @@
       "historyUnavailable": "履歴を利用できません",
       "keepsAnswering": "「{title}」は応答を続けています",
       "loadToContinue": "続行するにはチャットを読み込んでください",
+      "autoresolveRun": "このチャットは AutoResolve の実行です。実行ページでフォローするか回答してください。",
+      "openAutoresolveRun": "実行を開く",
       "newAnnounce": "新しいチャット",
       "newChat": "新規チャット",
       "alreadyNew": "このチャットはすでに新規です",

@@ -35316,6 +35316,7 @@
       "worked": "Funcionou",
       "noChange": "Sem alterações",
       "cantFix": "Não é possível corrigir com estes MCPs",
+      "plansRefused": "Os planos não passaram nas verificações do OpenObserve",
       "notNeeded": "Já não é necessário",
       "worse": "Pior",
       "declined": "Recusado",
@@ -35450,11 +35451,14 @@
       "outcome": {
         "checkedAt": "Verificado às {time}",
         "endedAt": "Terminado às {time}",
-        "error": "A execução reportou um erro: {reason}"
+        "error": "A execução reportou um erro: {reason}",
+        "refusedReason": "Motivo pelo qual o último plano foi recusado: {reason}",
+        "causeFound": "Causa identificada pelo agente: {cause}"
       },
       "timeline": {
         "title": "Cronologia",
         "planned": "O agente propôs um plano",
+        "plannedNoOption": "O agente não propôs qualquer alteração",
         "optionBand": "{title} ({band})",
         "correctionOn": "Correção enviada por {name} em {option}: {kind}",
         "notFixedOn": "{option} não resolveu: {note}",
@@ -37824,6 +37828,8 @@
       "historyUnavailable": "Histórico indisponível",
       "keepsAnswering": "“{title}” continua a responder",
       "loadToContinue": "Carregue a conversa para continuar",
+      "autoresolveRun": "Esta conversa é uma execução do AutoResolve. Acompanhe-a ou responda-lhe na página da execução.",
+      "openAutoresolveRun": "Abrir execução",
       "newAnnounce": "Nova conversa",
       "newChat": "Nova conversa",
       "alreadyNew": "Esta conversa já é nova",

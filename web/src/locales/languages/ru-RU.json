@@ -35316,6 +35316,7 @@
       "worked": "Сработало",
       "noChange": "Без изменений",
       "cantFix": "Нельзя исправить с этими MCP",
+      "plansRefused": "Планы не прошли проверки OpenObserve",
       "notNeeded": "Больше не требуется",
       "worse": "Стало хуже",
       "declined": "Отклонено",
@@ -35450,11 +35451,14 @@
       "outcome": {
         "checkedAt": "Проверено в {time}",
         "endedAt": "Завершено в {time}",
-        "error": "Запуск сообщил об ошибке: {reason}"
+        "error": "Запуск сообщил об ошибке: {reason}",
+        "refusedReason": "Почему последний план был отклонён: {reason}",
+        "causeFound": "Причина, найденная агентом: {cause}"
       },
       "timeline": {
         "title": "Хронология",
         "planned": "Агент предложил план",
+        "plannedNoOption": "Агент не предложил изменений",
         "optionBand": "{title} ({band})",
         "correctionOn": "Исправление от {name} по {option}: {kind}",
         "notFixedOn": "{option} не исправил: {note}",
@@ -37824,6 +37828,8 @@
       "historyUnavailable": "История недоступна",
       "keepsAnswering": "«{title}» продолжает отвечать",
       "loadToContinue": "Загрузите чат, чтобы продолжить",
+      "autoresolveRun": "Этот чат — запуск AutoResolve. Следите за ним или отвечайте на него на странице запуска.",
+      "openAutoresolveRun": "Открыть запуск",
       "newAnnounce": "Новый чат",
       "newChat": "Новый чат",
       "alreadyNew": "Этот чат уже новый",
