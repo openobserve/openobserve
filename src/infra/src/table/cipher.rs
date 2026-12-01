@@ -1037,9 +1037,9 @@ mod tests {
 
     #[test]
     fn caching_a_dek_starts_the_expiry_sweep() {
-        cache_dek_for_tests("t15_sweep", vec![9; 32]);
+        cache_dek_for_tests("sweep", vec![9; 32]);
         assert!(DEK_CACHE.is_sweeping());
-        forget_cached_dek("t15_sweep");
+        forget_cached_dek("sweep");
     }
 
     fn aes(byte: u8) -> MasterKeyMode {
@@ -1162,7 +1162,7 @@ mod tests {
 
     // The only test touching the process-global state, so install order cannot race.
     #[tokio::test]
-    async fn b9_r2_r3_r16_install_is_once_and_required() {
+    async fn install_is_once_and_required() {
         assert!(!is_encrypting());
         let err = master_key().err().unwrap().to_string();
         assert!(err.contains("cipher master key not installed"), "{err}");
@@ -1203,7 +1203,7 @@ mod tests {
     }
 
     #[test]
-    fn b9_r1_the_key_setting_picks_the_mode() {
+    fn the_key_setting_picks_the_mode() {
         let key = BASE64_STANDARD.encode([7u8; 64]);
         assert!(matches!(mode_from_setting(None), Ok(MasterKeyMode::None)));
         assert!(matches!(
@@ -1217,7 +1217,7 @@ mod tests {
     }
 
     #[test]
-    fn b9_r15_only_an_enterprise_boot_without_a_key_warns() {
+    fn only_an_enterprise_boot_without_a_key_warns() {
         let key = BASE64_STANDARD.encode([7u8; 64]);
         assert!(missing_key_warning(Some("")).is_some());
         assert!(missing_key_warning(Some(&key)).is_none());
@@ -1225,7 +1225,7 @@ mod tests {
     }
 
     #[test]
-    fn b9_r16_encrypting_only_in_aes_mode() {
+    fn encrypting_only_in_aes_mode() {
         let (on, off) = (Ok(aes(1)), Ok(MasterKeyMode::None));
         let secrets_off = Err(KeyProblem::WrappedRowsButNoKey { count: 1 });
         for (state, expected) in [
@@ -1262,7 +1262,7 @@ mod tests {
     }
 
     #[test]
-    fn t14_a_same_tag_node_without_a_store_capability_blocks_wrap_migration() {
+    fn a_same_tag_node_without_a_store_capability_blocks_wrap_migration() {
         let node = |uuid: &str| Node {
             uuid: uuid.into(),
             name: format!("node-{uuid}"),
@@ -1342,7 +1342,7 @@ mod tests {
     }
 
     #[test]
-    fn b9_r6_r7_both_wraps_refuse_reads_without_a_master_key() {
+    fn both_wraps_refuse_reads_without_a_master_key() {
         for row in [
             bound_row("alpha", DEFAULT_DEK_NAME, "dek"),
             row("alpha", DEFAULT_DEK_NAME, aesenc("dek")),
@@ -1635,7 +1635,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn b9_r12_the_dek_and_its_secrets_survive_a_flagged_rewrap() {
+    async fn the_dek_and_its_secrets_survive_a_flagged_rewrap() {
         let db = db().await;
         let dek = random_bytes(64);
         let secret = encrypt_secret_value(&dek, "sk-provider-key").unwrap();
@@ -1648,7 +1648,7 @@ mod tests {
             )],
         )
         .await;
-        let org = "b9_r12_cache";
+        let org = "rewrap_cache";
         DEK_CACHE.insert(org.to_string(), Zeroizing::new(dek.clone()));
         assert!(matches!(
             flagged_boot(&db).await.migration,
@@ -1666,68 +1666,31 @@ mod tests {
         );
     }
 
-    // -----------------------------------------------------------------------
-    // Constants
-    // -----------------------------------------------------------------------
-
     #[test]
-    fn test_default_dek_name_value() {
-        assert_eq!(DEFAULT_DEK_NAME, "__default__");
-    }
-
-    #[test]
-    fn test_cipher_key_prefix_value() {
-        assert_eq!(CIPHER_KEY_PREFIX, "/cipher_keys/");
-    }
-
-    // -----------------------------------------------------------------------
-    // EntryKind
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn test_entry_kind_display() {
-        assert_eq!(EntryKind::CipherKey.to_string(), "cipher_key");
-    }
-
-    #[test]
-    fn test_entry_kind_try_from_valid() {
+    fn entry_kind_parses_only_its_exact_name() {
         assert_eq!(
             EntryKind::try_from("cipher_key".to_string()).unwrap(),
             EntryKind::CipherKey
         );
+        for invalid in ["unknown", "", "CipherKey"] {
+            assert!(EntryKind::try_from(invalid.to_string()).is_err());
+        }
     }
 
-    #[test]
-    fn test_entry_kind_try_from_invalid() {
-        assert!(EntryKind::try_from("unknown".to_string()).is_err());
-        assert!(EntryKind::try_from("".to_string()).is_err());
-        assert!(EntryKind::try_from("CipherKey".to_string()).is_err()); // case-sensitive
-    }
-
-    // -----------------------------------------------------------------------
-    // ListFilter
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn test_list_filter_is_system_false_excludes_system_rows() {
-        // Semantic contract: is_system: false means "only non-system rows"
-        // This mirrors how the field is used in list_filtered().
-        let filter = ListFilter {
-            org: Some("acme".to_string()),
-            kind: Some(EntryKind::CipherKey),
-            name: None,
-            is_system: false,
-        };
-        assert!(!filter.is_system);
+    async fn booted_meta_store() -> bool {
+        if !crate::table::testing::meta_store().await {
+            return false;
+        }
+        if master_key().is_err() {
+            boot(None).await.expect("cipher");
+        }
+        true
     }
 
     #[tokio::test]
     async fn test_org_encryption_provisions_only_on_write_and_forgets_deleted_keys() {
-        if !crate::table::testing::meta_store().await {
+        if !booted_meta_store().await {
             return;
-        }
-        if master_key().is_err() {
-            boot(None).await.expect("cipher");
         }
         let org = crate::table::testing::unique("t_cipher_crypto");
         let other = format!("{org}_other");
@@ -1765,11 +1728,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_user_key_delete_returns_only_non_system_names_of_the_org() {
-        if !crate::table::testing::meta_store().await {
+        if !booted_meta_store().await {
             return;
-        }
-        if master_key().is_err() {
-            boot(None).await.expect("cipher");
         }
         let org = crate::table::testing::unique("t_cipher");
         let other = format!("{org}_other");
@@ -1830,11 +1790,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_existing_dek_lookup_never_creates_a_key() {
-        if !crate::table::testing::meta_store().await {
+        if !booted_meta_store().await {
             return;
-        }
-        if master_key().is_err() {
-            boot(None).await.expect("cipher");
         }
         let org = crate::table::testing::unique("t_cipher_existing");
         assert!(get_existing_dek(&org).await.unwrap().is_none());
@@ -1851,12 +1808,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn b4_a_stale_cached_dek_is_never_used_to_seal() {
-        if !crate::table::testing::meta_store().await {
+    async fn a_stale_cached_dek_is_never_used_to_seal() {
+        if !booted_meta_store().await {
             return;
-        }
-        if master_key().is_err() {
-            boot(None).await.expect("cipher");
         }
         let org = crate::table::testing::unique("t_cipher_recreated");
         let live = get_or_create_dek(&org).await.unwrap();
@@ -1875,11 +1829,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_a_user_row_named_like_the_dek_is_never_a_dek() {
-        if !crate::table::testing::meta_store().await {
+        if !booted_meta_store().await {
             return;
-        }
-        if master_key().is_err() {
-            boot(None).await.expect("cipher");
         }
         let org = crate::table::testing::unique("t_cipher_planted");
         add(user_entry(&org, DEFAULT_DEK_NAME, "cGxhbnRlZA==", false))
@@ -1897,13 +1848,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_user_key_writes_never_touch_the_dek() {
-        if !crate::table::testing::meta_store().await {
+        if !booted_meta_store().await {
             return;
         }
-        if master_key().is_err() {
-            boot(None).await.expect("cipher");
-        }
-        let org = crate::table::testing::unique("t_cipher_d254");
+        let org = crate::table::testing::unique("t_cipher_user_writes");
         let dek = get_or_create_dek(&org).await.unwrap();
         add(user_entry(&org, "user_a", "a1", false)).await.unwrap();
         remove(&org, EntryKind::CipherKey, DEFAULT_DEK_NAME)

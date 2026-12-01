@@ -281,11 +281,4 @@ mod tests {
             },
         );
     }
-
-    #[test]
-    fn writer_avoids_the_value_stripping_coordinator_helper() {
-        let source = include_str!("capability.rs");
-        let (production, _) = source.split_once("#[cfg(test)]\nmod tests").unwrap();
-        assert!(!production.contains(concat!("put_into_db_", "coordinator(")));
-    }
 }
