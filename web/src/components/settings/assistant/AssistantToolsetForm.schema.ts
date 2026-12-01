@@ -97,6 +97,7 @@ export const makeToolsetFormSchema = (t: Translate, options: ToolsetSchemaOption
       kind: z.enum(["mcp", "skill"]),
       description: z.string(),
       region_only: z.boolean(),
+      automation_allowed: z.boolean(),
       mcp: z.object({
         url: z.string(),
         timeout_seconds: z.coerce.number().int(whole).positive(whole),
@@ -219,6 +220,7 @@ export const toolsetFormDefaults = (): ToolsetFormValues => ({
   kind: "mcp",
   description: "",
   region_only: false,
+  automation_allowed: false,
   mcp: {
     url: "",
     timeout_seconds: 30,
@@ -264,6 +266,7 @@ export function toolsetFormOf(record: unknown, mergeSecrets: boolean): ToolsetFo
   if (record.kind === "mcp" || record.kind === "skill") values.kind = record.kind;
   values.description = typeof record.description === "string" ? record.description : "";
   values.region_only = record.region_only === true;
+  values.automation_allowed = record.automation_allowed === true;
   const num = (v: unknown, fallback: number) =>
     typeof v === "number" && Number.isFinite(v) && v > 0 ? v : fallback;
   const list = (v: unknown) => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : null);
