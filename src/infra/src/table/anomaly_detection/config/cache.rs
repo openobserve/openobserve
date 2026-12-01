@@ -13,12 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, LazyLock},
-};
+use std::sync::{Arc, LazyLock};
 
-use tokio::sync::{RwLock, mpsc};
+use dashmap::DashMap;
+use hashbrown::HashMap;
+use tokio::sync::mpsc;
 
 use super::ConfigSummary;
 use crate::{
@@ -28,24 +27,24 @@ use crate::{
 };
 
 /// Every config of every org, so an org's configs list without a database read.
-static CACHE: LazyLock<RwLock<ConfigCache>> = LazyLock::new(Default::default);
+static ANOMALY_CONFIGS: LazyLock<ConfigCache> = LazyLock::new(Default::default);
 
-/// Configs by org, then by anomaly id.
+/// Configs by org, then by anomaly id. Sharded by org, so orgs do not share one lock.
 #[derive(Debug, Default)]
 struct ConfigCache {
-    orgs: HashMap<String, HashMap<String, ConfigSummary>>,
+    orgs: DashMap<String, HashMap<String, ConfigSummary>>,
 }
 
 impl ConfigCache {
-    fn new(configs: Vec<ConfigSummary>) -> Self {
-        let mut cache = Self::default();
+    /// Replaces everything: super cluster consumers on compactors can write before the load.
+    fn load(&self, configs: Vec<ConfigSummary>) {
+        self.orgs.clear();
         for config in configs {
-            cache.upsert(config);
+            self.upsert(config);
         }
-        cache
     }
 
-    fn upsert(&mut self, config: ConfigSummary) {
+    fn upsert(&self, config: ConfigSummary) {
         self.orgs
             .entry(config.org_id.clone())
             .or_default()
@@ -53,19 +52,16 @@ impl ConfigCache {
     }
 
     /// Drops an org left with no configs, so a deleted org holds no memory.
-    fn remove(&mut self, org_id: &str, anomaly_id: &str) {
-        let Some(configs) = self.orgs.get_mut(org_id) else {
-            return;
-        };
-        configs.remove(anomaly_id);
-        if configs.is_empty() {
-            self.orgs.remove(org_id);
-        }
+    fn remove(&self, org_id: &str, anomaly_id: &str) {
+        self.orgs.remove_if_mut(org_id, |_, configs| {
+            configs.remove(anomaly_id);
+            configs.is_empty()
+        });
     }
 
     /// Applies what a put event's read of the primary found.
     fn apply_put(
-        &mut self,
+        &self,
         org_id: &str,
         anomaly_id: &str,
         read: Result<Option<ConfigSummary>, errors::Error>,
@@ -97,24 +93,24 @@ pub async fn init() -> Result<(), anyhow::Error> {
         .await?;
     let configs = super::list_summaries_primary().await?;
     log::info!("[ANOMALY_CONFIG] cached {} configs", configs.len());
-    *CACHE.write().await = ConfigCache::new(configs);
+    ANOMALY_CONFIGS.load(configs);
     tokio::task::spawn(watch(events));
     Ok(())
 }
 
 /// Every anomaly detection config of `org_id`, in no particular order, from memory.
-pub async fn list(org_id: &str) -> Vec<ConfigSummary> {
-    CACHE.read().await.list(org_id)
+pub fn list(org_id: &str) -> Vec<ConfigSummary> {
+    ANOMALY_CONFIGS.list(org_id)
 }
 
 /// Records a config this node just committed, before its own event comes back.
-pub(super) async fn upsert(config: ConfigSummary) {
-    CACHE.write().await.upsert(config);
+pub(super) fn upsert(config: ConfigSummary) {
+    ANOMALY_CONFIGS.upsert(config);
 }
 
 /// Forgets a config this node just deleted, before its own event comes back.
-pub(super) async fn remove(org_id: &str, anomaly_id: &str) {
-    CACHE.write().await.remove(org_id, anomaly_id);
+pub(super) fn remove(org_id: &str, anomaly_id: &str) {
+    ANOMALY_CONFIGS.remove(org_id, anomaly_id);
 }
 
 async fn watch(mut events: Arc<mpsc::Receiver<Event>>) {
@@ -138,12 +134,12 @@ async fn apply_event(event: Event) {
         return;
     };
     if matches!(event, Event::Delete(_)) {
-        CACHE.write().await.remove(org_id, anomaly_id);
+        ANOMALY_CONFIGS.remove(org_id, anomaly_id);
         return;
     }
     // A put can arrive after the delete that followed it, so the primary decides.
     let read = super::get_summary_primary(org_id, anomaly_id).await;
-    CACHE.write().await.apply_put(org_id, anomaly_id, read);
+    ANOMALY_CONFIGS.apply_put(org_id, anomaly_id, read);
 }
 
 #[cfg(test)]
@@ -160,6 +156,12 @@ mod tests {
         }
     }
 
+    fn cache_of(configs: Vec<ConfigSummary>) -> ConfigCache {
+        let cache = ConfigCache::default();
+        cache.load(configs);
+        cache
+    }
+
     fn sorted(mut configs: Vec<ConfigSummary>) -> Vec<ConfigSummary> {
         configs.sort_by(|a, b| a.anomaly_id.cmp(&b.anomaly_id));
         configs
@@ -167,7 +169,7 @@ mod tests {
 
     #[test]
     fn list_answers_one_org_only() {
-        let cache = ConfigCache::new(vec![
+        let cache = cache_of(vec![
             config("a", "c1"),
             config("a", "c2"),
             config("b", "c3"),
@@ -181,8 +183,16 @@ mod tests {
     }
 
     #[test]
+    fn load_replaces_what_was_written_before_it() {
+        let cache = cache_of(vec![config("a", "gone"), config("b", "gone")]);
+        cache.load(vec![config("a", "c1")]);
+        assert_eq!(cache.list("a"), [config("a", "c1")]);
+        assert!(!cache.orgs.contains_key("b"));
+    }
+
+    #[test]
     fn upsert_replaces_the_cached_fields() {
-        let mut cache = ConfigCache::new(vec![config("a", "c1")]);
+        let cache = cache_of(vec![config("a", "c1")]);
         let changed = ConfigSummary {
             name: "Renamed".to_string(),
             folder_id: "moved-pk".to_string(),
@@ -195,7 +205,7 @@ mod tests {
 
     #[test]
     fn remove_drops_the_config_and_an_emptied_org() {
-        let mut cache = ConfigCache::new(vec![
+        let cache = cache_of(vec![
             config("a", "c1"),
             config("b", "c2"),
             config("b", "c3"),
@@ -210,7 +220,7 @@ mod tests {
 
     #[test]
     fn a_put_event_applies_the_primary_row_its_absence_or_keeps_on_a_failed_read() {
-        let mut cache = ConfigCache::new(vec![config("a", "c1"), config("a", "c2")]);
+        let cache = cache_of(vec![config("a", "c1"), config("a", "c2")]);
         let disabled = ConfigSummary {
             enabled: false,
             ..config("a", "c1")

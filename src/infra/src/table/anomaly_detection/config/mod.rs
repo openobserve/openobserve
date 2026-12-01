@@ -407,7 +407,7 @@ const STATUS_TRAINING: i32 = 2;
 /// Cached first: the event's re-read of the primary must land last, in case a delete raced.
 async fn publish_put(summary: ConfigSummary) {
     let (org_id, anomaly_id) = (summary.org_id.clone(), summary.anomaly_id.clone());
-    cache::upsert(summary).await;
+    cache::upsert(summary);
     if let Err(e) =
         crate::coordinator::anomaly_detection::emit_put_event(&org_id, &anomaly_id).await
     {
@@ -416,7 +416,7 @@ async fn publish_put(summary: ConfigSummary) {
 }
 
 async fn publish_delete(org_id: &str, anomaly_id: &str) {
-    cache::remove(org_id, anomaly_id).await;
+    cache::remove(org_id, anomaly_id);
     if let Err(e) =
         crate::coordinator::anomaly_detection::emit_delete_event(org_id, anomaly_id).await
     {
@@ -1547,9 +1547,8 @@ mod tests {
         format!("{name}-{}", svix_ksuid::Ksuid::new(None, None))
     }
 
-    async fn cached_ids(org_id: &str) -> Vec<String> {
+    fn cached_ids(org_id: &str) -> Vec<String> {
         let mut ids: Vec<_> = cache::list(org_id)
-            .await
             .into_iter()
             .map(|config| config.anomaly_id)
             .collect();
@@ -1585,7 +1584,7 @@ mod tests {
         let db = writer_db().await;
         let org = test_org("writer");
         let created = create(&db, stored_model("c1", &org)).await.unwrap();
-        assert_eq!(cache::list(&org).await, [summary("c1", &org)]);
+        assert_eq!(cache::list(&org), [summary("c1", &org)]);
 
         let renamed = Model {
             name: "Renamed".to_string(),
@@ -1606,21 +1605,21 @@ mod tests {
             enabled: false,
             ..summary("c1", &org)
         };
-        assert_eq!(cache::list(&org).await, [edited]);
+        assert_eq!(cache::list(&org), [edited]);
 
         let replicated = Model {
             name: "Replicated".to_string(),
             ..created
         };
         put(&db, replicated).await.unwrap();
-        assert_eq!(cache::list(&org).await[0].name, "Replicated");
+        assert_eq!(cache::list(&org)[0].name, "Replicated");
 
         put(&db, stored_model("c2", &org)).await.unwrap();
         create_if_not_exists(&db, stored_model("c3", &org))
             .await
             .unwrap();
         delete_with_slack_rows(&db, &org, "c1").await.unwrap();
-        assert_eq!(cached_ids(&org).await, ["c2", "c3"]);
+        assert_eq!(cached_ids(&org), ["c2", "c3"]);
     }
 
     #[tokio::test]
@@ -1640,7 +1639,7 @@ mod tests {
         create_if_not_exists(&db, stored_model("c2", &org))
             .await
             .unwrap();
-        assert!(cache::list(&org).await.is_empty());
+        assert!(cache::list(&org).is_empty());
     }
 
     #[tokio::test]
@@ -1650,11 +1649,11 @@ mod tests {
         for anomaly_id in ["c1", "c2"] {
             create(&db, stored_model(anomaly_id, &org)).await.unwrap();
         }
-        assert_eq!(cached_ids(&org).await, ["c1", "c2"]);
+        assert_eq!(cached_ids(&org), ["c1", "c2"]);
         // Its events go out before the delete; without a coordinator it stops before deleting.
         let committed = delete_by_org(&db, &org).await.is_ok();
         let left = list_by_org(&db, &org).await.unwrap().len();
         assert_eq!(left, if committed { 0 } else { 2 });
-        assert_eq!(cache::list(&org).await.len(), left);
+        assert_eq!(cache::list(&org).len(), left);
     }
 }
