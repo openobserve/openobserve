@@ -8466,7 +8466,7 @@ mod tests {
             let locked = lock_firing_incidents(&join, "demo-org", FIRST.alert_id, 200, &x.id)
                 .await
                 .unwrap();
-            assert_eq!(locked, [x.id.clone()]);
+            assert_eq!(locked, std::slice::from_ref(&x.id));
             let held = find_incident_with_firing_with(&join, "demo-org", FIRST.alert_id, 200)
                 .await
                 .unwrap();
@@ -8505,7 +8505,7 @@ mod tests {
             let locked = lock_firing_incidents(&create, "demo-org", FIRST.alert_id, 200, "inc-y")
                 .await
                 .unwrap();
-            assert_eq!(locked, [x.id.clone()]);
+            assert_eq!(locked, std::slice::from_ref(&x.id));
             let held = find_incident_with_firing_with(&create, "demo-org", FIRST.alert_id, 200)
                 .await
                 .unwrap();
