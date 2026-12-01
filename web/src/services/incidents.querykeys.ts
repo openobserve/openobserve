@@ -56,8 +56,6 @@ export const incidentKeys = {
   resolveDraft: (org: string, id: string) =>
     [...incidentKeys.detail(org, id), "resolve-draft"] as const,
   recoveryChecks: (org: string, id: string) => orgKey(org, "incidents", "recovery-checks", id),
-  fields: (org: string) => orgKey(org, "incidents", "fields"),
-  types: (org: string) => orgKey(org, "incidents", "types"),
   rcaRun: (org: string, id: string, run: string) =>
     orgKey(org, "incidents", "detail", id, "rca-run", run),
   statusPage: (org: string, id: string) => orgKey(org, "incidents", "status-page", id),

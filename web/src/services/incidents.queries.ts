@@ -351,7 +351,7 @@ export const incidentInsightsQuery = (org: string, params: IncidentInsightsParam
 
 export const incidentFieldsQuery = (org: string) =>
   queryOptions({
-    queryKey: incidentKeys.fields(org),
+    queryKey: [...incidentKeys.fields(org), "list"],
     queryFn: async ({ signal }) => (await incidents.getFields(org, signal)).data.fields,
     staleTime: LIVE_STALE_TIME,
     retry: false,
@@ -359,7 +359,7 @@ export const incidentFieldsQuery = (org: string) =>
 
 export const incidentTypesQuery = (org: string) =>
   queryOptions({
-    queryKey: incidentKeys.types(org),
+    queryKey: [...incidentKeys.types(org), "list"],
     queryFn: async ({ signal }) => (await incidents.getTypes(org, signal)).data.types,
     staleTime: LIVE_STALE_TIME,
     retry: false,

@@ -259,7 +259,7 @@ const typeColumns = computed<OTableColumnDef<IncidentType>[]>(() => [
 ]);
 const fieldLabels = computed(() => new Map(fields.value.map(({ id, label }) => [id, label])));
 
-function archivedTone(row: { archived_at?: number }): RowTone | null {
+function archivedTone(row: { archived_at?: number | null }): RowTone | null {
   return row.archived_at != null ? "muted" : null;
 }
 

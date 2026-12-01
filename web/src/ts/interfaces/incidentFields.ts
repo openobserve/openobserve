@@ -19,7 +19,7 @@ export interface FieldDef {
   required_at: RequiredAt;
   export_to_stream: boolean;
   position: number;
-  archived_at?: number;
+  archived_at?: number | null;
 }
 
 export type FieldDefInput = Omit<FieldDef, "id" | "archived_at" | "key"> & {
@@ -29,17 +29,17 @@ export type FieldDefInput = Omit<FieldDef, "id" | "archived_at" | "key"> & {
 export interface IncidentType {
   id: string;
   name: string;
-  description?: string;
+  description?: string | null;
   required_at_declare_ids: string[];
   required_at_resolve_ids: string[];
-  review_template_key?: string;
+  review_template_key?: string | null;
   is_default: boolean;
-  archived_at?: number;
+  archived_at?: number | null;
 }
 
 export type IncidentTypeInput = Omit<IncidentType, "id" | "is_default" | "archived_at">;
 
-interface CatalogLimits {
+export interface CatalogLimits {
   fields: number;
   types: number;
 }
@@ -63,10 +63,15 @@ export interface IncidentFieldValue {
   key: string;
   label: string;
   kind: FieldKind;
-  text?: string;
-  num?: number;
-  option_ids?: string[];
+  text?: string | null;
+  num?: number | null;
+  option_ids?: string[] | null;
   archived: boolean;
+}
+
+export interface IncidentFieldView {
+  incident_type?: Pick<IncidentType, "id" | "name"> | null;
+  fields?: IncidentFieldValue[];
 }
 
 export type IncidentSeverity = "P1" | "P2" | "P3" | "P4";

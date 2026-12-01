@@ -29,7 +29,8 @@ export const incidentStatusPagePreviewQuery = (org: string, id: string) =>
 export const incidentStatusPageDetailsQuery = (org: string, pageId: string) =>
   queryOptions({
     queryKey: incidentKeys.statusPageDetails(org, pageId),
-    queryFn: async ({ signal }) => (await statusPages.get(org, pageId, { signal, skipAccessToast: true })).data,
+    queryFn: async ({ signal }) =>
+      (await statusPages.get(org, pageId, { signal, skipAccessToast: true })).data,
     staleTime: LIVE_STALE_TIME,
     retry: false,
   });

@@ -1,68 +1,17 @@
-export interface FieldOption {
-  id: string;
-  label: string;
-  archived: boolean;
-}
+import type { StatusPageImpact } from "./incidentFields";
 
-export interface FieldDef {
-  id: string;
-  key: string;
-  label: string;
-  kind: "single_select" | "multi_select" | "text" | "number" | "link";
-  options: FieldOption[];
-  required_at: "never" | "declare" | "resolve";
-  export_to_stream: boolean;
-  position: number;
-  archived_at?: number | null;
-}
-
-export interface IncidentType {
-  id: string;
-  name: string;
-  description?: string | null;
-  required_at_declare_ids: string[];
-  required_at_resolve_ids: string[];
-  review_template_key?: string | null;
-  is_default: boolean;
-  archived_at?: number | null;
-}
-
-export interface FieldValue {
-  key: string;
-  label: string;
-  kind: FieldDef["kind"];
-  text?: string | null;
-  num?: number | null;
-  option_ids?: string[] | null;
-  archived: boolean;
-}
-
-export interface IncidentFieldView {
-  incident_type?: Pick<IncidentType, "id" | "name"> | null;
-  fields?: FieldValue[];
-}
-
-export interface FieldValueInput {
-  field_key: string;
-  value: string | string[] | number | null;
-}
-
-export interface IncidentFieldLimits {
-  fields: number;
-  types: number;
-}
-
-export interface IncidentFieldsResponse {
-  fields: FieldDef[];
-  limits: IncidentFieldLimits;
-}
-
-export interface IncidentTypesResponse {
-  types: IncidentType[];
-  limits: IncidentFieldLimits;
-}
-
-export type StatusPageImpact = "none" | "degraded" | "partial_outage" | "major_outage";
+export type {
+  CatalogLimits as IncidentFieldLimits,
+  FieldDef,
+  FieldOption,
+  FieldsResponse as IncidentFieldsResponse,
+  FieldValueInput,
+  IncidentFieldValue as FieldValue,
+  IncidentFieldView,
+  IncidentType,
+  StatusPageImpact,
+  TypesResponse as IncidentTypesResponse,
+} from "./incidentFields";
 
 export interface StatusPost {
   id: string;
