@@ -22,7 +22,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         label: t('alerts.incidents.goBack'),
         dataTest: 'incident-detail-back-btn',
       }"
-      :subtitle="t('alerts.incidents.incident')"
+      :title="incidentDetails ? undefined : t('alerts.incidents.incident')"
+      :subtitle="incidentDetails ? t('alerts.incidents.incident') : undefined"
       title-overflow="visible"
       tabs-below
       bleed
@@ -31,9 +32,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
            Escape restores. Replaces a hand-rolled input plus an Edit button and
            a Save/Cancel pair in #actions: three affordances for one field, and
            a mode the rest of the app no longer has. -->
-      <template #title>
+      <template v-if="incidentDetails" #title>
         <OInlineEdit
-          v-if="incidentDetails"
           :model-value="incidentDetails.title ?? ''"
           data-test="incident-detail-title"
           :aria-label="t('alerts.incidents.title_field')"
@@ -201,6 +201,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template #actions>
         <template v-if="incidentDetails">
           <OButton
+            variant="outline"
+            size="icon-md"
+            icon-left="refresh"
+            :loading="refreshing"
+            :aria-label="refreshLabel"
+            data-test="incident-detail-refresh-btn"
+            @click="refreshDetails"
+            ><OTooltip :content="refreshLabel"
+          /></OButton>
+          <OButton
             v-if="incidentDetails.status === 'open'"
             variant="primary"
             size="sm"
@@ -232,7 +242,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
       </template>
 
-      <template #header-tabs>
+      <template v-if="incidentDetails" #header-tabs>
         <div class="flex items-center">
           <OTabs
             v-model="activeTab"
@@ -693,6 +703,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :triggers="tableTriggers"
                       :isDarkMode="isDarkMode"
                       :show-correlation-reason="false"
+                      :selected-row-id="selectedTriggerRowId"
                       hide-empty-columns
                       @row-click="handleTriggerRowClick"
                     />
@@ -725,6 +736,31 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             : t("alerts.incidents.alertDetailsHeader")
                         }}
                       </span>
+                      <div v-if="selectedAlert" class="ms-auto flex items-center gap-1">
+                        <OButton
+                          v-if="selectedLogsHref"
+                          as="a"
+                          variant="ghost"
+                          size="icon-sm"
+                          icon-left="article"
+                          :href="selectedLogsHref"
+                          target="_blank"
+                          rel="noopener"
+                          :aria-label="t('alerts.incidents.logsAtFireTime')"
+                          data-test="incident-trigger-logs-btn"
+                          ><OTooltip :content="t('alerts.incidents.logsAtFireTime')"
+                        /></OButton>
+                        <OButton
+                          v-if="selectedAlertRoute"
+                          variant="ghost"
+                          size="icon-sm"
+                          icon-left="open-in-new"
+                          :aria-label="t('alerts.incidents.panel.openAlert')"
+                          data-test="incident-trigger-open-alert-btn"
+                          @click="openSelectedAlert"
+                          ><OTooltip :content="t('alerts.incidents.panel.openAlert')"
+                        /></OButton>
+                      </div>
                     </div>
                     <!-- Content -->
                     <div class="flex-1 overflow-auto p-3" data-test="incident-trigger-details-body">
@@ -745,7 +781,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                       <!-- No trigger selected -->
                       <div
-                        v-else-if="selectedAlertIndex === -1"
+                        v-else-if="!selectedAlert"
                         :class="'text-text-muted'"
                         class="mt-8 text-center text-sm italic"
                       >
@@ -762,13 +798,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                               {{ t("alerts.incidents.alertName") }}
                             </span>
                             <span :class="'text-text-body'" class="text-sm font-medium">
-                              {{ alerts[selectedAlertIndex]?.name || raw("N/A") }}
+                              {{ selectedAlert?.name || raw("N/A") }}
                             </span>
                           </div>
 
                           <!-- Composite members have no stream/query — show the type. -->
                           <div
-                            v-if="alerts[selectedAlertIndex]?.alert_type === 'composite'"
+                            v-if="selectedAlert?.alert_type === 'composite'"
                             class="flex flex-col gap-0.5"
                           >
                             <span :class="'text-text-secondary'" class="text-3xs">
@@ -785,7 +821,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                               </span>
                               <OTag
                                 type="streamType"
-                                :value="alerts[selectedAlertIndex]?.stream_type || raw('N/A')"
+                                :value="selectedAlert?.stream_type || raw('N/A')"
                                 class="w-fit"
                               />
                             </div>
@@ -794,7 +830,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                 {{ t("alerts.stream_name") }}
                               </span>
                               <OTruncatedText :class="'text-text-body'" class="text-sm font-medium">
-                                {{ alerts[selectedAlertIndex]?.stream_name || raw("N/A") }}
+                                {{ selectedAlert?.stream_name || raw("N/A") }}
                               </OTruncatedText>
                             </div>
                           </div>
@@ -810,12 +846,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                 class="text-sm font-medium"
                                 data-test="incident-alert-threshold"
                               >
-                                {{ alerts[selectedAlertIndex]?.trigger_condition?.operator || "" }}
-                                {{
-                                  formatThreshold(
-                                    alerts[selectedAlertIndex]?.trigger_condition?.threshold,
-                                  )
-                                }}
+                                {{ selectedAlert?.trigger_condition?.operator || "" }}
+                                {{ formatThreshold(selectedAlert?.trigger_condition?.threshold) }}
                               </span>
                             </div>
                             <div class="flex flex-col gap-0.5">
@@ -823,11 +855,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                 {{ t("alerts.incidents.period") }}
                               </span>
                               <span :class="'text-text-body'" class="text-sm font-medium">
-                                {{
-                                  formatPeriod(
-                                    alerts[selectedAlertIndex]?.trigger_condition?.period,
-                                  )
-                                }}
+                                {{ formatPeriod(selectedAlert?.trigger_condition?.period) }}
                               </span>
                             </div>
                           </div>
@@ -839,7 +867,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                 {{ t("alerts.incidents.frequency") }}
                               </span>
                               <span :class="'text-text-body'" class="text-sm font-medium">
-                                {{ formatFrequency(alerts[selectedAlertIndex]?.trigger_condition) }}
+                                {{ formatFrequency(selectedAlert?.trigger_condition) }}
                               </span>
                             </div>
                             <div class="flex flex-col gap-0.5">
@@ -851,11 +879,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                 class="text-sm font-medium"
                                 data-test="incident-alert-silence"
                               >
-                                {{
-                                  formatSilence(
-                                    alerts[selectedAlertIndex]?.trigger_condition?.silence,
-                                  )
-                                }}
+                                {{ formatSilence(selectedAlert?.trigger_condition?.silence) }}
                               </span>
                             </div>
                           </div>
@@ -877,9 +901,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           >
                             <span :class="'text-text-secondary'" class="text-2xs font-semibold">
                               {{
-                                alerts[selectedAlertIndex]?.query_condition?.type === "sql"
+                                selectedAlert?.query_condition?.type === "sql"
                                   ? t("alerts.alertDetails.sqlQuery")
-                                  : alerts[selectedAlertIndex]?.query_condition?.type === "promql"
+                                  : selectedAlert?.query_condition?.type === "promql"
                                     ? t("alerts.alertDetails.promqlQuery")
                                     : t("alerts.alertDetails.conditions")
                               }}
@@ -887,38 +911,34 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           </div>
                           <div class="flex-1 overflow-y-auto p-2.5">
                             <!-- SQL Query -->
-                            <div v-if="alerts[selectedAlertIndex]?.query_condition?.sql">
+                            <div v-if="selectedAlert?.query_condition?.sql">
                               <pre
                                 :class="[
                                   'text-compact overflow-x-auto break-words whitespace-pre-wrap',
                                   'text-text-body',
                                 ]"
-                                >{{ alerts[selectedAlertIndex]?.query_condition?.sql }}</pre>
+                                >{{ selectedAlert?.query_condition?.sql }}</pre>
                             </div>
 
                             <!-- PromQL Query -->
-                            <div v-else-if="alerts[selectedAlertIndex]?.query_condition?.promql">
+                            <div v-else-if="selectedAlert?.query_condition?.promql">
                               <pre
                                 :class="[
                                   'text-compact overflow-x-auto break-words whitespace-pre-wrap',
                                   'text-text-body',
                                 ]"
-                                >{{ alerts[selectedAlertIndex]?.query_condition?.promql }}</pre>
+                                >{{ selectedAlert?.query_condition?.promql }}</pre>
                             </div>
 
                             <!-- Custom Conditions -->
-                            <div
-                              v-else-if="alerts[selectedAlertIndex]?.query_condition?.conditions"
-                            >
+                            <div v-else-if="selectedAlert?.query_condition?.conditions">
                               <pre
                                 :class="[
                                   'text-compact overflow-x-auto break-words whitespace-pre-wrap',
                                   'text-text-body',
                                 ]"
                                 >{{ t("alerts.incidents.ifPrefix") }} {{
-                                  formatCustomConditions(
-                                    alerts[selectedAlertIndex]?.query_condition?.conditions,
-                                  )
+                                  formatCustomConditions(selectedAlert?.query_condition?.conditions)
                                 }}</pre>
                             </div>
 
@@ -1282,6 +1302,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :features="licenseDenied"
         data-test="incident-detail-license-denied"
       />
+      <OEmptyState
+        v-else-if="loadError"
+        :illustration="loadError === 'notFound' ? 'no-results' : 'broken-panel'"
+        :title="
+          loadError === 'notFound'
+            ? t('alerts.incidents.notFoundTitle')
+            : t('alerts.incidents.loadErrorTitle')
+        "
+        :description="
+          loadError === 'notFound'
+            ? t('alerts.incidents.notFoundDescription')
+            : t('emptyState.loadError.description')
+        "
+        :action-label="loadError === 'notFound' ? t('alerts.incidents.goBack') : t('common.retry')"
+        :data-test="
+          loadError === 'notFound' ? 'incident-detail-not-found' : 'incident-detail-load-error'
+        "
+        @action="loadError === 'notFound' ? close() : retryLoad()"
+      />
     </OPageLayout>
   </div>
 </template>
@@ -1300,11 +1339,13 @@ import {
   onMounted,
   onBeforeUnmount,
   onUnmounted,
+  nextTick,
 } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
-import { useRouter, useRoute } from "vue-router";
+import { useRouter, useRoute, type LocationQuery } from "vue-router";
+import { isAxiosError } from "axios";
 import incidentsService, {
   Incident,
   IncidentWithAlerts,
@@ -1317,13 +1358,14 @@ import { streamSchemaQuery } from "@/services/stream.queries";
 import { queryClient } from "@/composables/query/queryClient";
 import {
   incidentEventsQuery,
+  INCIDENT_EVENTS_POLL_MS,
   updateIncidentMutation,
   updateIncidentStatusMutation,
 } from "@/services/incidents.queries";
 import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert";
 import { incidentRefusalToast, incidentStatusToast } from "@/utils/alerts/ackState";
 import { useMutation, useQuery } from "@tanstack/vue-query";
-import { firingAlertsQuery } from "@/services/alerts.queries";
+import { alertSqlQuery, firingAlertsQuery } from "@/services/alerts.queries";
 import { useNowMicros } from "@/composables/downtimes/useNowMicros";
 import { FIRING_CLOCK_MS } from "@/utils/alerts/firingAlerts";
 import {
@@ -1341,6 +1383,11 @@ import {
   incidentUntil,
   servicesAffected,
 } from "@/utils/incidents/incidentOverview";
+import {
+  alertDetailLocation,
+  alertLogsLocation,
+  alertLogsWindow,
+} from "@/utils/incidents/incidentAlertPanel";
 import { getIntlLocale } from "@/locales";
 import { useOrgId } from "@/composables/query";
 import serviceStreamsApi, {
@@ -1388,6 +1435,7 @@ import {
 } from "@/utils/incidents/findingDimensions";
 import { contextRegistry, createIncidentsContextProvider } from "@/composables/contextProviders";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -1506,6 +1554,7 @@ export default defineComponent({
     OCard,
     OCardSection,
     OButton,
+    OEmptyState,
     OSpinner,
     OTooltip,
     OTimeCell,
@@ -1534,6 +1583,19 @@ export default defineComponent({
 
     const loading = ref(false);
     const licenseDenied = ref<string[] | null>(null);
+    const loadError = ref<"notFound" | "failed" | null>(null);
+    const refreshing = ref(false);
+    const lastLoadedAt = ref<number | null>(null);
+    const refreshLabel = computed(() =>
+      lastLoadedAt.value === null
+        ? t("refreshButton.refresh")
+        : t("alerts.incidents.refreshWithTime", {
+            time: new Date(lastLoadedAt.value).toLocaleTimeString(getIntlLocale(), {
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
+          }),
+    );
     const updating = ref(false);
     // Backend also returns a top-level correlation_reason not declared on IncidentWithAlerts.
     const incidentDetails = ref<(IncidentWithAlerts & { correlation_reason?: string }) | null>(
@@ -1605,10 +1667,12 @@ export default defineComponent({
       }),
     );
     const nowMicros = useNowMicros();
-    // One read with the Alert Graph's: both use the same query key.
+    // One read with the Alert Graph's and the Activity tab's: all use the same query key.
+    // A resolved incident still polls: comments and analyses keep landing after it.
     const incidentEvents = useQuery(() =>
       Object.assign(incidentEventsQuery(incidentOrgId.value, incidentDetails.value?.id ?? ""), {
         enabled: !!incidentOrgId.value && !!incidentDetails.value?.id,
+        refetchInterval: INCIDENT_EVENTS_POLL_MS,
       }),
     );
     const rcaIncidentEvents = computed(() => incidentEvents.data.value ?? null);
@@ -1659,6 +1723,7 @@ export default defineComponent({
       if (store.state.zoConfig?.oncall_enabled !== true) return;
       try {
         const records = await queryClient.fetchQuery(responsesForIncidentQuery(org, incidentId));
+        if (incidentDetails.value?.id !== incidentId) return;
         oncallResponses.value = records;
         // The owner fixes the thing; a liaison contains the blast radius. The
         // owner's record is the one the panel is about.
@@ -1666,6 +1731,7 @@ export default defineComponent({
           records.find((record) => record.responder_role !== "impacted") ?? records[0] ?? null;
         await loadOnCallTeamNames(org, records);
       } catch {
+        if (incidentDetails.value?.id !== incidentId) return;
         oncallResponse.value = null;
         oncallResponses.value = [];
       }
@@ -1745,14 +1811,19 @@ export default defineComponent({
     // Counter to trigger timeline refresh (prop-based approach)
     const timelineRefreshTrigger = ref(0);
 
-    // Alert Triggers tab - selected alert for detail view
-    const selectedAlertIndex = ref(-1);
+    // Alert Triggers tab: by id, since two alerts in different folders can share a name.
+    const selectedAlertId = ref<string | null>(null);
+    const selectedFiredAt = ref(0);
+    const selectedTriggerRowId = ref<string | null>(null);
+    const selectedAlert = computed(() =>
+      selectedAlertId.value === null
+        ? null
+        : (alerts.value.find((alert: any) => alert.id === selectedAlertId.value) ?? null),
+    );
 
     // A composite member has no stream/query/threshold/frequency, so those
     // sections and the query panel are hidden for it (§9.6).
-    const isSelectedComposite = computed(
-      () => alerts.value[selectedAlertIndex.value]?.alert_type === "composite",
-    );
+    const isSelectedComposite = computed(() => selectedAlert.value?.alert_type === "composite");
 
     // Computed property to process alerts with formatted conditions upfront
     // Editable status and severity for Overview tab
@@ -1871,10 +1942,14 @@ export default defineComponent({
     const { locked: tracesLocked, lockedReason: tracesLockedReason } = useLicenseLock("traces");
     // The Service map reads the service graph, which is licensed with Traces.
     const serviceMapShown = computed(() => mapBuilt && !tracesLocked.value);
+    // Analysis and Report have nothing to show while AI analysis is off for the deployment.
+    const rcaEnabled = computed(() => store.state.zoConfig?.incidents_rca_enabled === true);
     const shownTabs = computed<IncidentTab[]>(() => {
-      const tabs = serviceMapShown.value
-        ? tabOrder.value
-        : tabOrder.value.filter((tab) => tab !== "serviceGraph");
+      const tabs = tabOrder.value.filter(
+        (tab) =>
+          (serviceMapShown.value || tab !== "serviceGraph") &&
+          (rcaEnabled.value || (tab !== "incidentAnalysis" && tab !== "report")),
+      );
       return isFinding.value
         ? tabs.filter(
             (tab) =>
@@ -1882,9 +1957,13 @@ export default defineComponent({
           )
         : tabs;
     });
-    watch(shownTabs, (tabs) => {
-      if (!tabs.includes(activeTab.value as IncidentTab)) activeTab.value = tabs[0];
-    });
+    watch(
+      shownTabs,
+      (tabs) => {
+        if (!tabs.includes(activeTab.value as IncidentTab)) activeTab.value = tabs[0];
+      },
+      { immediate: true },
+    );
     const dimensionRows = computed(() => {
       const groupValues = incidentDetails.value?.group_values ?? {};
       return orderedDimensionKeys(groupValues, triggers.value).map((key) => {
@@ -2100,6 +2179,54 @@ export default defineComponent({
     watch([() => rcaSummary.value?.run_id, () => rcaSummary.value?.state], () => {
       timelineRefreshTrigger.value++;
     });
+
+    // `tab` and `run` mirror the view so a reload or shared link reopens it; `replace` keeps them
+    // out of the back stack, and each write merges into the last one since `currentRoute` lags.
+    let requestedQuery: LocationQuery | null = null;
+    const requestedQueries = new Set<LocationQuery>();
+    const shownQuery = () => requestedQuery ?? router.currentRoute.value.query;
+    const replaceQuery = (changes: Record<string, string | null>) => {
+      const query: LocationQuery = { ...shownQuery() };
+      for (const [key, value] of Object.entries(changes)) {
+        if (value === null) delete query[key];
+        else query[key] = value;
+      }
+      requestedQuery = query;
+      requestedQueries.add(query);
+      void router.replace({ query }).finally(() => {
+        requestedQueries.delete(query);
+        if (requestedQuery === query) requestedQuery = null;
+      });
+    };
+    // A linked run waits for its own incident's run history; until then the URL keeps it.
+    let pendingRun: { incidentId: string; runId: string } | null = null;
+    const applyPendingRun = (incidentId: string) => {
+      const pending = pendingRun;
+      if (pending?.incidentId !== incidentId || incidentDetails.value?.id !== incidentId) return;
+      pendingRun = null;
+      viewRcaRun(pending.runId);
+      if (rcaViewedRun.value?.run_id !== pending.runId) {
+        viewRcaRun(null);
+        replaceQuery({ run: null });
+      }
+    };
+    watch(activeTab, (tab) => {
+      const linkedTab = shownQuery().tab;
+      if (typeof router.currentRoute.value.params.id !== "string") return;
+      if (linkedTab === tab || (linkedTab === undefined && tab === shownTabs.value[0])) return;
+      replaceQuery({ tab });
+    });
+    watch(
+      () => rcaViewedRun.value?.run_id ?? null,
+      (runId) => {
+        if (
+          pendingRun !== null ||
+          incidentDetails.value?.id !== router.currentRoute.value.params.id
+        )
+          return;
+        if ((shownQuery().run ?? null) !== runId) replaceQuery({ run: runId });
+      },
+    );
 
     // Dark mode via the single sanctioned JS seam
     const { isDark: isDarkMode } = useTheme();
@@ -2436,23 +2563,46 @@ export default defineComponent({
       return [];
     });
 
-    const loadDetails = async (incidentId: string) => {
-      loading.value = true;
-      licenseDenied.value = null;
-
-      // Reset correlation state when loading new incident
-      correlationData.value = null;
-      correlationError.value = null;
+    const clearShownIncident = () => {
+      incidentDetails.value = null;
+      triggers.value = [];
+      alerts.value = [];
+    };
+    let detailRequest = 0;
+    // Only the load that raised the spinner may lower it; a refresh or poll can supersede its read.
+    let spinnerRequest = 0;
+    // "load" opens an incident; "refresh" and "poll" re-read it in place, so a failure keeps it shown.
+    const loadDetails = async (incidentId: string, mode: "load" | "refresh" | "poll" = "load") => {
+      if (router.currentRoute.value.params.id !== incidentId) return;
+      const request = ++detailRequest;
+      const isShown = () => router.currentRoute.value.params.id === incidentId;
+      const isCurrent = () => request === detailRequest && isShown();
+      if (mode === "load") {
+        spinnerRequest = request;
+        loading.value = true;
+        licenseDenied.value = null;
+        loadError.value = null;
+        clearShownIncident();
+        correlationData.value = null;
+        correlationError.value = null;
+      }
 
       try {
         const org = store.state.selectedOrganization.identifier;
         const response = await incidentsService.get(org, incidentId);
+        if (!isCurrent()) return;
 
         incidentDetails.value = response.data;
+        loadError.value = null;
+        lastLoadedAt.value = Date.now();
+        // After the flush, so the RCA state's reset for a new incident runs first.
+        void nextTick(() => {
+          if (isCurrent()) applyPendingRun(incidentId);
+        });
         void loadOnCallResponse(org, incidentId);
         triggers.value = response.data.triggers || [];
         // Composites have no `alerts` row, so the live-definition resolver
-        // returns them under `composite_alerts`; merge so the name-based
+        // returns them under `composite_alerts`; merge so the id-based
         // trigger→details lookup finds them too (§9.6).
         alerts.value = [...(response.data.alerts || []), ...(response.data.composite_alerts || [])];
 
@@ -2460,56 +2610,140 @@ export default defineComponent({
         editableStatus.value = response.data.status;
         editableSeverity.value = response.data.severity;
 
+        if (mode !== "load") return;
         // Load semantic groups for display name mapping
         try {
           const semanticGroupsResponse = await serviceStreamsApi.getSemanticGroups(org);
-          semanticGroups.value = semanticGroupsResponse.data || [];
+          if (isShown()) semanticGroups.value = semanticGroupsResponse.data || [];
         } catch (semanticError) {
+          if (!isShown()) return;
           console.warn("Failed to load semantic groups:", semanticError);
           semanticGroups.value = [];
         }
       } catch (error) {
+        if (!isCurrent()) return;
         console.error("Failed to load incident details:", error);
-        licenseDenied.value = licenseDeniedFeatures(error);
+        if (mode === "poll") return;
+        if (mode === "load") {
+          if (pendingRun?.incidentId === incidentId) pendingRun = null;
+          licenseDenied.value = licenseDeniedFeatures(error);
+          if (!licenseDenied.value) {
+            loadError.value =
+              isAxiosError(error) && error.response?.status === 404 ? "notFound" : "failed";
+          }
+          return;
+        }
         toast({
           variant: "error",
           message: t("toastMessages.alerts.failedToLoadIncidentDetails"),
         });
       } finally {
-        loading.value = false;
+        if (spinnerRequest === request) loading.value = false;
       }
     };
 
-    // Watch for URL route parameter
+    const retryLoad = () => {
+      const { params, query } = router.currentRoute.value;
+      if (typeof params.id !== "string") return;
+      if (typeof query.run === "string" && query.run !== "") {
+        pendingRun = { incidentId: params.id, runId: query.run };
+      }
+      void loadDetails(params.id);
+    };
+
+    // Refresh re-reads every read on the page, not only the incident.
+    const refreshDetails = async () => {
+      const id = incidentDetails.value?.id;
+      if (!id || refreshing.value || loading.value) return;
+      refreshing.value = true;
+      try {
+        await Promise.all([
+          loadDetails(id, "refresh").then(() =>
+            correlationData.value || correlationError.value ? refreshCorrelation() : undefined,
+          ),
+          incidentEvents.refetch(),
+          alertRows.refetch(),
+        ]);
+      } finally {
+        refreshing.value = false;
+      }
+    };
+
+    // New firings and status changes made elsewhere land without a reload while the incident is live.
+    let pollInFlight = false;
+    const pollTimer = setInterval(() => {
+      const incident = incidentDetails.value;
+      if (
+        pollInFlight ||
+        !incident ||
+        incident.status === "resolved" ||
+        document.visibilityState !== "visible" ||
+        loading.value ||
+        refreshing.value ||
+        updating.value ||
+        isEditingTitle.value
+      )
+        return;
+      pollInFlight = true;
+      void loadDetails(incident.id, "poll").finally(() => {
+        pollInFlight = false;
+      });
+    }, FIRING_CLOCK_MS);
+    onBeforeUnmount(() => clearInterval(pollTimer));
+
     watch(
-      () => router.currentRoute.value.params.id,
-      (incidentIdFromUrl, previousId) => {
-        if (incidentIdFromUrl && typeof incidentIdFromUrl === "string") {
-          // Load incident from URL route parameter
-          // Validate incident ID format (e.g., UUID validation)
-          if (incidentIdFromUrl.trim().length > 0) {
-            // `?tab=<tab>` opens the page on that tab (`incidentAnalysis` from the list's AI analysis cell).
-            // The key is consumed once: dropping it keeps a later reload on the tab the user chose.
-            const { tab, ...restQuery } = router.currentRoute.value.query;
-            // The page is reused across incidents, so another incident opens on the first tab.
-            if (previousId && previousId !== incidentIdFromUrl) activeTab.value = tabOrder.value[0];
-            if (tab !== undefined) {
-              if (isIncidentTab(tab)) {
-                activeTab.value = tab;
-              }
-              void router.replace({ query: restQuery });
-            }
-            loadDetails(incidentIdFromUrl);
-          } else {
+      [
+        () => router.currentRoute.value.params.id,
+        () => router.currentRoute.value.query.tab,
+        () => router.currentRoute.value.query.run,
+      ],
+      ([incidentId, tab, run], [previousId, previousTab, previousRun]) => {
+        const changedIncident = incidentId !== previousId;
+        // An intermediate replace may land while a newer page write is still in flight.
+        if (
+          !changedIncident &&
+          [...requestedQueries].some((query) => query.tab === tab && query.run === run)
+        ) {
+          return;
+        }
+        requestedQuery = null;
+        requestedQueries.clear();
+        if (typeof incidentId !== "string" || !incidentId.trim()) {
+          if (typeof incidentId === "string" && incidentId)
             console.warn("Invalid incident ID in URL");
-            correlationData.value = null;
-            correlationError.value = null;
-          }
-        } else {
-          // Clear correlation data when drawer closes
+          pendingRun = null;
+          loading.value = false;
           correlationData.value = null;
           correlationError.value = null;
+          return;
         }
+
+        // The old incident's tabs must not judge this link; a finding narrows its tabs once loaded.
+        if (changedIncident) clearShownIncident();
+        const changes: Record<string, string | null> = {};
+        if (changedIncident || tab !== previousTab) {
+          // The page is reused across incidents, so another incident opens on the first tab.
+          if (isIncidentTab(tab) && shownTabs.value.includes(tab)) activeTab.value = tab;
+          else if (changedIncident && !previousId && activeTab.value !== shownTabs.value[0]) {
+            changes.tab = activeTab.value;
+          } else {
+            activeTab.value = shownTabs.value[0];
+            if (tab !== undefined) changes.tab = null;
+          }
+        }
+        if (changedIncident || run !== previousRun) {
+          pendingRun = typeof run === "string" && run !== "" ? { incidentId, runId: run } : null;
+          if (pendingRun === null) {
+            if (run !== undefined) changes.run = null;
+            if (!changedIncident) viewRcaRun(null);
+          }
+        }
+        if (Object.keys(changes).length > 0) replaceQuery(changes);
+        if (changedIncident) {
+          selectedAlertId.value = null;
+          selectedTriggerRowId.value = null;
+          void loadDetails(incidentId);
+        } else applyPendingRun(incidentId);
       },
       { immediate: true },
     );
@@ -2544,12 +2778,12 @@ export default defineComponent({
       contextRegistry.setActive("");
       contextRegistry.unregister("incidents");
 
-      // Navigate back to incident list, carrying over this route's own query (e.g. page)
-      // instead of dropping it. `tab` never reaches here: the load consumes it.
+      // Back to the list with this route's own query (e.g. page); `tab` and `run` belong to the detail.
+      const { tab: _tab, run: _run, ...listQuery } = route.query;
       router.push({
         name: "incidentList",
         query: {
-          ...route.query,
+          ...listQuery,
           org_identifier: store.state.selectedOrganization.identifier,
         },
       });
@@ -2643,7 +2877,8 @@ export default defineComponent({
           status: newStatus,
           from: incidentDetails.value.status,
         });
-        // Update local state with the actual status from the API response
+        // A read that started before the write would paint the old status over it.
+        detailRequest++;
         const updated = response.data;
         if (updated) {
           incidentDetails.value.status = updated.status;
@@ -2654,7 +2889,7 @@ export default defineComponent({
           editableStatus.value = updated.status;
         } else {
           // The write stood but its read-back failed: read the incident again.
-          void loadDetails(incidentDetails.value.id);
+          void loadDetails(incidentDetails.value.id, "refresh");
         }
         toast(
           statusToastOf(newStatus, response) ?? {
@@ -2722,6 +2957,17 @@ export default defineComponent({
         title: t("alerts.incidents.reopenConfirmTitle"),
         message: t("alerts.incidents.reopenConfirmMessage"),
         confirmLabel: t("alerts.incidents.reopen"),
+        cancelLabel: t("common.cancel"),
+        persistent: false,
+      });
+      if (!ok) return;
+      return updateStatus("open");
+    };
+    const unacknowledgeIncident = async () => {
+      const ok = await confirm({
+        title: t("alerts.incidents.unacknowledgeConfirmTitle"),
+        message: t("alerts.incidents.unacknowledgeConfirmMessage"),
+        confirmLabel: t("alerts.ack.unacknowledge"),
         cancelLabel: t("common.cancel"),
         persistent: false,
       });
@@ -2901,20 +3147,64 @@ export default defineComponent({
     const handleStatusChange = (newStatus: "open" | "acknowledged" | "resolved") => {
       if (updating.value) return;
       const actions = {
-        open: reopenIncident,
+        open:
+          incidentDetails.value?.status === "acknowledged" ? unacknowledgeIncident : reopenIncident,
         acknowledged: acknowledgeIncident,
         resolved: resolveIncident,
       };
       return actions[newStatus]();
     };
 
-    // Handle trigger row click - find the alert index by name
-    const handleTriggerRowClick = (alertName: string) => {
-      const index = alerts.value.findIndex((alert: any) => alert.name === alertName);
-      if (index !== -1) {
-        selectedAlertIndex.value = index;
-      }
+    const handleTriggerRowClick = (alertId: string, firedAt: number, rowId?: string) => {
+      selectedAlertId.value = alertId;
+      selectedFiredAt.value = firedAt;
+      selectedTriggerRowId.value = rowId ?? null;
     };
+
+    const selectedAlertRoute = computed(() => {
+      const alert = selectedAlert.value;
+      if (!alert?.id || alert.alert_type === "composite") return null;
+      const folder = alertListRows.value?.find((row) => row.alert_id === alert.id)?.folder_id;
+      return alertDetailLocation(alert.id, incidentOrgId.value, folder);
+    });
+    const openSelectedAlert = () => {
+      if (selectedAlertRoute.value) void router.push(selectedAlertRoute.value);
+    };
+    // Same rule as the Alert Graph panel: logs alerts only, a filter-built one through its generated SQL.
+    const selectedLogsAlert = computed(() => {
+      const alert = selectedAlert.value;
+      const type = alert?.query_condition?.type;
+      return alert?.stream_type === "logs" &&
+        alert.stream_name &&
+        (type === "sql" || type === "custom")
+        ? alert
+        : null;
+    });
+    const selectedGeneratedSql = useQuery(() =>
+      Object.assign(
+        alertSqlQuery(incidentOrgId.value, selectedLogsAlert.value?.id ?? "", {
+          stream_name: selectedLogsAlert.value?.stream_name ?? "",
+          stream_type: "logs",
+          query_condition: selectedLogsAlert.value?.query_condition,
+        }),
+        {
+          enabled: selectedLogsAlert.value?.query_condition?.type === "custom",
+          retry: false,
+        },
+      ),
+    );
+    const selectedLogsHref = computed(() => {
+      const alert = selectedLogsAlert.value;
+      if (!alert || !selectedFiredAt.value) return "";
+      const sql =
+        alert.query_condition.type === "sql"
+          ? (alert.query_condition.sql ?? "")
+          : (selectedGeneratedSql.data.value ?? "");
+      if (!sql) return "";
+      const window = alertLogsWindow(selectedFiredAt.value, alert.trigger_condition?.period);
+      return router.resolve(alertLogsLocation(alert.stream_name, sql, window, incidentOrgId.value))
+        .href;
+    });
 
     // Handle severity change from dropdown
     const handleSeverityChange = async (newSeverity: "P1" | "P2" | "P3" | "P4") => {
@@ -3039,7 +3329,6 @@ export default defineComponent({
       oncallPriority,
       triggers,
       alerts,
-      selectedAlertIndex,
       isSelectedComposite,
       incidentOrgId,
       rcaSummary,
@@ -3124,6 +3413,18 @@ export default defineComponent({
       handleStatusChange,
       handleSeverityChange,
       handleTriggerRowClick,
+      selectedAlertId,
+      selectedTriggerRowId,
+      selectedAlert,
+      selectedAlertRoute,
+      openSelectedAlert,
+      selectedLogsHref,
+      loadError,
+      retryLoad,
+      refreshing,
+      lastLoadedAt,
+      refreshLabel,
+      refreshDetails,
       isFinding,
       findingLogsRoute,
       findingItemQuery,

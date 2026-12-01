@@ -41,6 +41,9 @@ export interface IncidentEvent {
   data?: { user_id?: string | null; reason?: string | null } & Record<string, unknown>;
 }
 
+/** How often an open incident page re-reads the timeline; TanStack skips the tick while the tab is hidden. */
+export const INCIDENT_EVENTS_POLL_MS = 30_000;
+
 export const incidentEventsQuery = (org: string, id: string) =>
   queryOptions({
     queryKey: incidentKeys.events(org, id),
