@@ -43,7 +43,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   </OTooltip>
   <OButton
     v-else-if="aiEnabled"
-    variant="ghost"
+    variant="ai-subtle"
     :size="size"
     class="shrink-0"
     :data-test="dataTest"

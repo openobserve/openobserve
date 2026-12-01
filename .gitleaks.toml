@@ -6,6 +6,7 @@ description = "Test fixtures holding fake keys and tokens on purpose"
 paths = [
   '''^src/mcp/src/testdata/approval_assertion_vector\.json$''',
   '''^web/src/utils/assistant/prompts/redact\.spec\.ts$''',
+  '''^web/src/utils/assistant/prompts/__fixtures__/redact-cases\.json$''',
 ]
 
 [[allowlists]]
@@ -14,3 +15,10 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^scripts/translations/\.translation_state\.json$''']
 regexes = ['''"needsAccess":\s*"480ac91fdb59c436"''']
+
+[[allowlists]]
+description = "Fixed test UUID in an old chat.rs test that matches generic-api-key"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^src/api/management/src/request/ai/chat\.rs$''']
+regexes = ['''let key = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c";''']

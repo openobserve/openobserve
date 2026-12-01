@@ -24865,6 +24865,7 @@
       "assistantComposerNewline": "Nowa linia",
       "assistantComposerRecall": "Przywołaj poprzedni prompt",
       "assistantComposerSend": "Wyślij wiadomość",
+      "assistantComposerSendWindow": "Wyślij w oknie pływającym",
       "assistantGoToAnswer": "Przejdź do najnowszej odpowiedzi",
       "assistantHistory": "Otwórz czaty",
       "assistantOpen": "Otwórz {product}",
@@ -36368,10 +36369,26 @@
         "offline": "Offline · wersja robocza zachowana",
         "busyFor": "Zajęte · wyślij ponownie za {s} s",
         "pasteInline": "Wklej do wiadomości",
-        "enterQueues": "Odpowiedź trwa · Enter doda to do kolejki"
+        "enterQueues": "Odpowiedź trwa · Enter dodaje do kolejki · {mod} Enter wysyła od razu",
+        "steerOff": "Zdecyduj powyżej, aby kontynuować · {mod} Enter jest wyłączony, gdy czeka decyzja",
+        "enterQueuesAttached": "Odpowiedź trwa · Z załącznikiem {mod} Enter też dodaje do kolejki"
       },
       "queuedSentence": "Twoja następna wiadomość zostanie wysłana po zakończeniu tej odpowiedzi.",
-      "queuedAlreadySentence": "Jedna wiadomość jest już w kolejce."
+      "queuedAlreadySentence": "Jedna wiadomość jest już w kolejce.",
+      "queue": {
+        "waiting": "W kolejce · wysyłane po zakończeniu tej odpowiedzi",
+        "held": "Wstrzymane · zatrzymano odpowiedź",
+        "send": "Wyślij {count}",
+        "editItem": "Edytuj wiadomość {n} w kolejce",
+        "removeItem": "Usuń wiadomość {n} z kolejki",
+        "removed": "Usunięto z kolejki",
+        "full": "Kolejka mieści 5 wiadomości. Usuń jedną lub poczekaj na tę odpowiedź.",
+        "tooLong": "Wiadomość tutaj może mieć najwyżej 2000 znaków."
+      },
+      "steer": {
+        "queuedInstead": "Dodano do kolejki. Zostanie wysłana po zakończeniu tej odpowiedzi.",
+        "limit": "Za dużo wiadomości dla tej odpowiedzi. Spróbuj ponownie za chwilę."
+      }
     },
     "consent": {
       "aMember": "członka",
@@ -36592,7 +36609,6 @@
       "addedAnnounce": "Dodano do czatu, {count} element | Dodano do czatu, {count} elementów",
       "addedBehindCard": "Dodano do czatu. Odpowiedz na oczekujące pytanie, aby wysłać.",
       "addedToDraft": "Dodano do Twojej wiadomości. Naciśnij Wyślij, gdy będziesz gotowy.",
-      "addedToast": "Dodano do czatu",
       "ask": "Zapytaj {product}",
       "assistant": "@:{'brand.askAutobot'}",
       "buildFailed": "Nie udało się przygotować tego żądania",
@@ -36806,7 +36822,8 @@
       },
       "run_limit_member": {
         "action": "Pokaż trwające czaty",
-        "title": "{n} czatów jest w toku lub oczekuje na Ciebie. Wiadomość nie została wysłana."
+        "title": "{n} czatów jest w toku lub oczekuje na Ciebie. Wiadomość nie została wysłana.",
+        "titleWaiting": "Oczekujące zatwierdzenia: {n}. Zatwierdź lub odrzuć jedno, aby kontynuować."
       },
       "run_limit_org": {
         "action": "Ponów",
@@ -37307,7 +37324,6 @@
       "cantOpen": "Nie można tego tutaj otworzyć",
       "fromAnswer": "Link w odpowiedzi",
       "groupName": "{title}, {details}",
-      "id": "ID {id}",
       "more": "Więcej działań dla linku",
       "newTab": "Otwórz w nowej karcie",
       "open": {
@@ -37321,15 +37337,20 @@
         "incidents": "Otwórz incydenty",
         "pipeline": "Otwórz potok „{name}”",
         "pipelines": "Otwórz potoki",
-        "trace": "Otwórz trace {id}",
         "services": "Otwórz usługi",
         "service": "Otwórz usługę „{name}”",
         "ingestion": "Otwórz źródła danych",
         "home": "Powrót do strony głównej"
       },
       "openAction": "Otwórz",
-      "opened": "Otwarto · {time}",
       "openIn": "Otwórz w {explorer}",
+      "openUnnamed": {
+        "alert": "Otwórz alert",
+        "dashboard": "Otwórz pulpit",
+        "incident": "Otwórz incydent",
+        "service": "Otwórz usługę",
+        "trace": "Otwórz trace"
+      },
       "redacted": "Powiązany widok (szczegóły ukryte)",
       "unsupported": "To miejsce docelowe nie jest obsługiwane w tej wersji"
     },
@@ -37870,7 +37891,11 @@
       "popOut": "Okno pływające"
     },
     "tray": {
-      "close": "Zamknij {title}"
+      "close": "Zamknij {title}",
+      "label": "Zminimalizowane czaty",
+      "toggle": "{count} zminimalizowany czat | {count} zminimalizowanych czatów",
+      "updated": "{time} temu",
+      "heading": "Zminimalizowane czaty ({count})"
     },
     "window": {
       "dropSidebar": "Przypnij jako panel boczny",
@@ -38007,7 +38032,9 @@
         "openAs": "Otwórz jako"
       },
       "autoresolveRun": "Ten czat to uruchomienie AutoResolve. Śledź je lub odpowiadaj na stronie uruchomienia.",
-      "openAutoresolveRun": "Otwórz uruchomienie"
+      "openAutoresolveRun": "Otwórz uruchomienie",
+      "copyForAgent": "Kopiuj dla agenta kodującego",
+      "copyForAgentBusy": "Poczekaj, aż odpowiedź się zakończy"
     },
     "toolsets": {
       "add": "Nowy zestaw narzędzi",
@@ -38094,7 +38121,7 @@
     "transcript": {
       "answerName": "{agent}, odpowiedź na {prompt}",
       "earlierCount": "{count} wcześniejsza wiadomość | {count} wcześniejszych wiadomości",
-      "followUps": "Pytania uzupełniające",
+      "followUps": "Sugerowane pytania uzupełniające",
       "name": "Rozmowa z {product}",
       "showEarlier": "Pokaż wcześniejsze wiadomości",
       "turnLabel": "Tura {n}: {prompt}"
@@ -38200,7 +38227,8 @@
         "ask": "Zapytaj",
         "inputName": "Zapytaj {product}",
         "recentThreads": "Ostatnie rozmowy",
-        "askEmpty": "Wpisz pytanie lub załącz obraz, aby zapytać"
+        "askEmpty": "Wpisz pytanie lub załącz obraz, aby zapytać",
+        "askInWindow": "Zapytaj w oknie pływającym"
       },
       "prefill": {
         "append": "Dopisz",
@@ -38281,7 +38309,9 @@
         }
       },
       "viewAll": "Zobacz wszystkie",
-      "whatCanYouDo": "Co możesz zrobić?"
+      "whatCanYouDo": "Co możesz zrobić?",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "Jestem {product}. Potrafię pisać w {sql}, {vrl} i {promql} oraz poprowadzić Cię przez logi, trace, metryki i incydenty."
     },
     "rca": {
       "tag": "Analiza incydentu",
@@ -38388,6 +38418,48 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Serie"
+    },
+    "steer": {
+      "sent": "Wysłano · agent przeczyta ją w następnym kroku",
+      "read": "Przeczytane przez agenta",
+      "unread": "Nieprzeczytane · przeniesione do kolejki",
+      "pending": "Jeszcze nieprzeczytane · agent zobaczy to z następną wiadomością"
+    },
+    "codingAgent": {
+      "title": "Kopiuj dla agenta kodującego",
+      "mode": "Co skopiować",
+      "summary": "Prompt podsumowania",
+      "full": "Cała rozmowa",
+      "generating": "Generowanie podsumowania…",
+      "partial": "Podsumowano ostatnie {used} z {total} tur",
+      "partialCut": "Podsumowano część najnowszej tury; jest zbyt długa, by uwzględnić ją w całości",
+      "disclaimer": "Funkcja eksperymentalna. Sprawdź tekst przed wklejeniem. Sekrety są widoczne jako [redacted].",
+      "copy": "Kopiuj do schowka",
+      "copied": "Skopiowano",
+      "copyManually": "Nie udało się skopiować. Zaznacz tekst i naciśnij {keys}.",
+      "unsaved": "Podsumować można tylko zapisane czaty. Wybierz Cała rozmowa.",
+      "summaryIdle": "AI tworzy krótki prompt na podstawie tego czatu. Uruchamia się tylko, gdy o to poprosisz.",
+      "generate": "Wygeneruj podsumowanie",
+      "regenerate": "Wygeneruj ponownie"
+    },
+    "walkthrough": {
+      "show": "Pokaż kroki agenta",
+      "hide": "Ukryj kroki agenta",
+      "title": "Kroki agenta",
+      "close": "Zamknij kroki agenta",
+      "results": "Wyniki",
+      "items": "{count} element | {count} elementów",
+      "showAll": "Pokaż wszystkie ({count})",
+      "openStreams": "Otwórz w strumieniach",
+      "openAlert": "Otwórz alert",
+      "openDashboard": "Otwórz pulpit",
+      "openIncident": "Otwórz incydent",
+      "alert": "Alert",
+      "dashboard": "Pulpit",
+      "incident": "Incydent",
+      "details": "Szczegóły",
+      "repeated": "×{count}",
+      "repeatedName": "{count} razy z rzędu"
     }
   },
   "llmObservability": {

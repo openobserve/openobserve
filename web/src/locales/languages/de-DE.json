@@ -24865,6 +24865,7 @@
       "assistantComposerNewline": "Neue Zeile",
       "assistantComposerRecall": "Vorherigen Prompt abrufen",
       "assistantComposerSend": "Nachricht senden",
+      "assistantComposerSendWindow": "In einem schwebenden Fenster senden",
       "assistantGoToAnswer": "Zur neuesten Antwort springen",
       "assistantHistory": "Chats öffnen",
       "assistantOpen": "{product} öffnen",
@@ -36368,10 +36369,26 @@
         "offline": "Offline · Entwurf beibehalten",
         "busyFor": "Ausgelastet · erneut senden in {s} s",
         "pasteInline": "In die Nachricht einfügen",
-        "enterQueues": "Antwort läuft · Eingabetaste stellt in Warteschlange"
+        "enterQueues": "Antwort läuft · Enter stellt in Warteschlange · {mod}+Enter sendet sofort",
+        "steerOff": "Oben entscheiden, um fortzufahren · {mod} Eingabetaste ist aus, solange eine Entscheidung wartet",
+        "enterQueuesAttached": "Antwort läuft · Mit Anhang reiht auch {mod} Eingabetaste ein"
       },
       "queuedSentence": "Ihre nächste Nachricht wird gesendet, wenn diese Antwort abgeschlossen ist.",
-      "queuedAlreadySentence": "Eine Nachricht ist bereits in der Warteschlange."
+      "queuedAlreadySentence": "Eine Nachricht ist bereits in der Warteschlange.",
+      "queue": {
+        "waiting": "In Warteschlange · wird gesendet, wenn diese Antwort fertig ist",
+        "held": "Angehalten · Sie haben die Antwort gestoppt",
+        "send": "{count} senden",
+        "editItem": "Nachricht {n} in der Warteschlange bearbeiten",
+        "removeItem": "Nachricht {n} aus der Warteschlange entfernen",
+        "removed": "Aus der Warteschlange entfernt",
+        "full": "Die Warteschlange fasst 5 Nachrichten. Entfernen Sie eine oder warten Sie auf diese Antwort.",
+        "tooLong": "Eine Nachricht hier hat höchstens 2.000 Zeichen."
+      },
+      "steer": {
+        "queuedInstead": "Stattdessen in die Warteschlange gestellt. Sie wird gesendet, wenn diese Antwort fertig ist.",
+        "limit": "Zu viele Nachrichten für diese Antwort. Versuchen Sie es gleich noch einmal."
+      }
     },
     "consent": {
       "aMember": "ein Mitglied",
@@ -36592,7 +36609,6 @@
       "addedAnnounce": "Zum Chat hinzugefügt, {count} Element | Zum Chat hinzugefügt, {count} Elemente",
       "addedBehindCard": "Zum Chat hinzugefügt. Beantworten Sie die ausstehende Frage, um zu senden.",
       "addedToDraft": "Zu Ihrer Nachricht hinzugefügt. Klicken Sie auf Senden, wenn Sie bereit sind.",
-      "addedToast": "Zum Chat hinzugefügt",
       "ask": "{product} fragen",
       "assistant": "@:{'brand.askAutobot'}",
       "buildFailed": "Diese Anfrage konnte nicht vorbereitet werden",
@@ -36806,7 +36822,8 @@
       },
       "run_limit_member": {
         "action": "Laufende Chats anzeigen",
-        "title": "{n} Chats laufen oder warten auf Sie. Ihre Nachricht wurde nicht gesendet."
+        "title": "{n} Chats laufen oder warten auf Sie. Ihre Nachricht wurde nicht gesendet.",
+        "titleWaiting": "Auf Sie wartende Freigaben: {n}. Genehmigen oder lehnen Sie eine ab, um fortzufahren."
       },
       "run_limit_org": {
         "action": "Erneut versuchen",
@@ -37307,7 +37324,6 @@
       "cantOpen": "Kann hier nicht geöffnet werden",
       "fromAnswer": "Link in der Antwort",
       "groupName": "{title}, {details}",
-      "id": "ID {id}",
       "more": "Weitere Link-Aktionen",
       "newTab": "In neuem Tab öffnen",
       "open": {
@@ -37321,15 +37337,20 @@
         "incidents": "Vorfälle öffnen",
         "pipeline": "Pipeline „{name}“ öffnen",
         "pipelines": "Pipelines öffnen",
-        "trace": "Trace {id} öffnen",
         "services": "Services öffnen",
         "service": "Service „{name}“ öffnen",
         "ingestion": "Datenquellen öffnen",
         "home": "Zurück zur Startseite"
       },
       "openAction": "Öffnen",
-      "opened": "Geöffnet · {time}",
       "openIn": "In {explorer} öffnen",
+      "openUnnamed": {
+        "alert": "Alarm öffnen",
+        "dashboard": "Dashboard öffnen",
+        "incident": "Vorfall öffnen",
+        "service": "Service öffnen",
+        "trace": "Trace öffnen"
+      },
       "redacted": "Eine verlinkte Ansicht (Details ausgeblendet)",
       "unsupported": "Dieses Ziel wird in dieser Version nicht unterstützt"
     },
@@ -37870,7 +37891,11 @@
       "popOut": "Schwebendes Fenster"
     },
     "tray": {
-      "close": "{title} schließen"
+      "close": "{title} schließen",
+      "label": "Minimierte Chats",
+      "toggle": "{count} minimierter Chat | {count} minimierte Chats",
+      "updated": "vor {time}",
+      "heading": "Minimierte Chats ({count})"
     },
     "window": {
       "dropSidebar": "Als Seitenleiste anheften",
@@ -38007,7 +38032,9 @@
         "more": "Weitere Aktionen",
         "newChat": "Neuer Chat",
         "openAs": "Öffnen als"
-      }
+      },
+      "copyForAgent": "Für Coding-Agent kopieren",
+      "copyForAgentBusy": "Warten Sie, bis die Antwort fertig ist"
     },
     "toolsets": {
       "add": "Neues Toolset",
@@ -38094,7 +38121,7 @@
     "transcript": {
       "answerName": "{agent}, Antwort auf {prompt}",
       "earlierCount": "{count} frühere Nachricht | {count} frühere Nachrichten",
-      "followUps": "Nachfragen",
+      "followUps": "Vorgeschlagene Folgefragen",
       "name": "Unterhaltung mit {product}",
       "showEarlier": "Frühere Nachrichten anzeigen",
       "turnLabel": "Runde {n}: {prompt}"
@@ -38200,7 +38227,8 @@
         "ask": "Fragen",
         "inputName": "{product} fragen",
         "recentThreads": "Letzte Chats",
-        "askEmpty": "Geben Sie eine Frage ein oder hängen Sie ein Bild an, um zu fragen"
+        "askEmpty": "Geben Sie eine Frage ein oder hängen Sie ein Bild an, um zu fragen",
+        "askInWindow": "In einem schwebenden Fenster fragen"
       },
       "prefill": {
         "append": "Anhängen",
@@ -38281,7 +38309,9 @@
         }
       },
       "viewAll": "Alle anzeigen",
-      "whatCanYouDo": "Was können Sie tun?"
+      "whatCanYouDo": "Was können Sie tun?",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "Ich bin {product}. Ich kann Ihre {sql}, {vrl} und {promql} schreiben und Sie durch Ihre Logs, Traces, Metriken und Vorfälle führen."
     },
     "rca": {
       "tag": "Vorfallanalyse",
@@ -38388,6 +38418,48 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Serien"
+    },
+    "steer": {
+      "sent": "Gesendet · der Agent liest sie beim nächsten Schritt",
+      "read": "Vom Agenten gelesen",
+      "unread": "Nicht gelesen · in die Warteschlange verschoben",
+      "pending": "Noch nicht gelesen · der Agent sieht sie mit Ihrer nächsten Nachricht"
+    },
+    "codingAgent": {
+      "title": "Für Coding-Agent kopieren",
+      "mode": "Was kopiert werden soll",
+      "summary": "Zusammenfassungs-Prompt",
+      "full": "Gesamte Unterhaltung",
+      "generating": "Zusammenfassung wird erstellt…",
+      "partial": "Die letzten {used} von {total} Runden zusammengefasst",
+      "partialCut": "Ein Teil der neuesten Runde wurde zusammengefasst; sie ist zu lang, um sie vollständig aufzunehmen",
+      "disclaimer": "Experimentell. Prüfen Sie den Text vor dem Einfügen. Geheimnisse erscheinen als [redacted].",
+      "copy": "In die Zwischenablage kopieren",
+      "copied": "Kopiert",
+      "copyManually": "Kopieren nicht möglich. Markieren Sie den Text und drücken Sie {keys}.",
+      "unsaved": "Nur gespeicherte Chats können zusammengefasst werden. Wählen Sie stattdessen Gesamte Unterhaltung.",
+      "summaryIdle": "Die KI erstellt aus diesem Chat einen kurzen Prompt. Dieser wird nur auf Ihre Anfrage ausgeführt.",
+      "generate": "Zusammenfassung erstellen",
+      "regenerate": "Neu generieren"
+    },
+    "walkthrough": {
+      "show": "Agentenschritte anzeigen",
+      "hide": "Agentenschritte ausblenden",
+      "title": "Agentenschritte",
+      "close": "Agentenschritte schließen",
+      "results": "Ergebnisse",
+      "items": "{count} Eintrag | {count} Einträge",
+      "showAll": "Alle {count} anzeigen",
+      "openStreams": "In Streams öffnen",
+      "openAlert": "Alarm öffnen",
+      "openDashboard": "Dashboard öffnen",
+      "openIncident": "Vorfall öffnen",
+      "alert": "Alarm",
+      "dashboard": "Dashboard",
+      "incident": "Vorfall",
+      "details": "Details",
+      "repeated": "×{count}",
+      "repeatedName": "{count}-mal in Folge"
     }
   },
   "llmObservability": {

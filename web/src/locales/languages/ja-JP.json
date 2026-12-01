@@ -24865,6 +24865,7 @@
       "assistantComposerNewline": "改行",
       "assistantComposerRecall": "前のプロンプトを呼び出す",
       "assistantComposerSend": "メッセージを送信",
+      "assistantComposerSendWindow": "フローティングウィンドウで送信",
       "assistantGoToAnswer": "最新の回答へ移動",
       "assistantHistory": "チャットを開く",
       "assistantOpen": "{product} を開く",
@@ -36368,10 +36369,26 @@
         "offline": "オフライン · 下書きは保持されます",
         "busyFor": "混雑中 · {s} 秒後に再送信",
         "pasteInline": "メッセージに貼り付け",
-        "enterQueues": "回答を実行中 · Enter でキューに追加"
+        "enterQueues": "回答を実行中 · Enter でキューに追加 · {mod} Enter で即時送信",
+        "steerOff": "上で判断して続行 · 判断待ちの間は {mod} Enter は使えません",
+        "enterQueuesAttached": "回答中 · 添付があるときは {mod} Enter もキューに追加します"
       },
       "queuedSentence": "次のメッセージはこの回答の完了後に送信されます。",
-      "queuedAlreadySentence": "1 件のメッセージが既にキューにあります。"
+      "queuedAlreadySentence": "1 件のメッセージが既にキューにあります。",
+      "queue": {
+        "waiting": "キュー済み · この回答の完了後に送信",
+        "held": "保留中 · 回答を停止しました",
+        "send": "{count} 件を送信",
+        "editItem": "キューのメッセージ {n} を編集",
+        "removeItem": "キューのメッセージ {n} を削除",
+        "removed": "キューから削除しました",
+        "full": "キューは 5 件までです。1 件削除するか、この回答を待ってください。",
+        "tooLong": "ここでのメッセージは最大 2,000 文字です。"
+      },
+      "steer": {
+        "queuedInstead": "代わりにキューに追加しました。この回答の完了後に送信されます。",
+        "limit": "この回答へのメッセージが多すぎます。少し待ってから再試行してください。"
+      }
     },
     "consent": {
       "aMember": "メンバー",
@@ -36592,7 +36609,6 @@
       "addedAnnounce": "チャットに追加しました（{count} 件） | チャットに追加しました（{count} 件）",
       "addedBehindCard": "チャットに追加しました。保留中の質問に回答すると送信されます。",
       "addedToDraft": "メッセージに追加しました。準備ができたら送信を押してください。",
-      "addedToast": "チャットに追加しました",
       "ask": "{product} に質問",
       "assistant": "@:{'brand.askAutobot'}",
       "buildFailed": "このリクエストを準備できませんでした",
@@ -36806,7 +36822,8 @@
       },
       "run_limit_member": {
         "action": "実行中のチャットを表示",
-        "title": "実行中またはあなたの対応待ちのチャットが {n} 件あります。メッセージは送信されていません。"
+        "title": "実行中またはあなたの対応待ちのチャットが {n} 件あります。メッセージは送信されていません。",
+        "titleWaiting": "承認待ち: {n} 件。続けるにはいずれかを承認または拒否してください。"
       },
       "run_limit_org": {
         "action": "再試行",
@@ -37307,7 +37324,6 @@
       "cantOpen": "ここでは開けません",
       "fromAnswer": "回答内のリンク",
       "groupName": "{title}、{details}",
-      "id": "ID {id}",
       "more": "その他のリンク操作",
       "newTab": "新しいタブで開く",
       "open": {
@@ -37321,15 +37337,20 @@
         "incidents": "インシデントを開く",
         "pipeline": "パイプライン「{name}」を開く",
         "pipelines": "パイプラインを開く",
-        "trace": "トレース {id} を開く",
         "services": "サービスを開く",
         "service": "サービス「{name}」を開く",
         "ingestion": "データソースを開く",
         "home": "ホームに戻る"
       },
       "openAction": "開く",
-      "opened": "開きました · {time}",
       "openIn": "{explorer} で開く",
+      "openUnnamed": {
+        "alert": "アラートを開く",
+        "dashboard": "ダッシュボードを開く",
+        "incident": "インシデントを開く",
+        "service": "サービスを開く",
+        "trace": "トレースを開く"
+      },
       "redacted": "リンクされたビュー（詳細は非表示）",
       "unsupported": "このバージョンではこの宛先はサポートされていません"
     },
@@ -37870,7 +37891,11 @@
       "popOut": "フローティングウィンドウ"
     },
     "tray": {
-      "close": "{title}を閉じる"
+      "close": "{title}を閉じる",
+      "label": "最小化したチャット",
+      "toggle": "{count} 件の最小化したチャット | {count} 件の最小化したチャット",
+      "updated": "{time} 前",
+      "heading": "最小化したチャット ({count})"
     },
     "window": {
       "dropSidebar": "サイドバーとして固定",
@@ -38007,7 +38032,9 @@
         "openAs": "開く形式"
       },
       "autoresolveRun": "このチャットは AutoResolve の実行です。実行ページでフォローするか回答してください。",
-      "openAutoresolveRun": "実行を開く"
+      "openAutoresolveRun": "実行を開く",
+      "copyForAgent": "コーディングエージェント用にコピー",
+      "copyForAgentBusy": "回答が終わるまでお待ちください"
     },
     "toolsets": {
       "add": "新しいツールセット",
@@ -38094,7 +38121,7 @@
     "transcript": {
       "answerName": "{agent}、{prompt} への回答",
       "earlierCount": "以前のメッセージ {count} 件 | 以前のメッセージ {count} 件",
-      "followUps": "フォローアップ",
+      "followUps": "推奨されるフォローアップ",
       "name": "{product} との会話",
       "showEarlier": "以前のメッセージを表示",
       "turnLabel": "ターン {n}: {prompt}"
@@ -38200,7 +38227,8 @@
         "ask": "質問",
         "inputName": "{product} に質問",
         "recentThreads": "最近のチャット",
-        "askEmpty": "質問を入力するか、画像を添付して質問してください"
+        "askEmpty": "質問を入力するか、画像を添付して質問してください",
+        "askInWindow": "フローティングウィンドウで質問"
       },
       "prefill": {
         "append": "追加",
@@ -38281,7 +38309,9 @@
         }
       },
       "viewAll": "すべて表示",
-      "whatCanYouDo": "何ができますか？"
+      "whatCanYouDo": "何ができますか？",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "私は {product} です。{sql}、{vrl}、{promql} の作成をお手伝いし、ログ、トレース、メトリクス、インシデントについてご案内します。"
     },
     "rca": {
       "tag": "インシデント分析",
@@ -38388,6 +38418,48 @@
       "meta": "{range} · {series}",
       "name": "{title}、{series}",
       "legend": "シリーズ"
+    },
+    "steer": {
+      "sent": "送信済み · エージェントは次のステップで読みます",
+      "read": "エージェントが読みました",
+      "unread": "未読 · キューに移動しました",
+      "pending": "未読 · 次のメッセージでエージェントが読みます"
+    },
+    "codingAgent": {
+      "title": "コーディングエージェント用にコピー",
+      "mode": "コピーする内容",
+      "summary": "要約プロンプト",
+      "full": "会話全体",
+      "generating": "要約を生成中…",
+      "partial": "{total} 件中最新 {used} 件のターンを要約しました",
+      "partialCut": "最新のターンの一部を要約しました。全体を含めるには長すぎます",
+      "disclaimer": "試験的な機能です。貼り付ける前にテキストを確認してください。シークレットは [redacted] と表示されます。",
+      "copy": "クリップボードにコピー",
+      "copied": "コピーしました",
+      "copyManually": "コピーできませんでした。テキストを選択して {keys} を押してください。",
+      "unsaved": "要約できるのは保存済みのチャットのみです。代わりに「会話全体」を選んでください。",
+      "summaryIdle": "AI はこのチャットから短いプロンプトを作成します。実行されるのはあなたが依頼したときだけです。",
+      "generate": "サマリーを生成",
+      "regenerate": "再生成"
+    },
+    "walkthrough": {
+      "show": "エージェントの手順を表示",
+      "hide": "エージェントの手順を非表示",
+      "title": "エージェントの手順",
+      "close": "エージェントの手順を閉じる",
+      "results": "結果",
+      "items": "{count} 件 | {count} 件",
+      "showAll": "{count} 件すべて表示",
+      "openStreams": "ストリームで開く",
+      "openAlert": "アラートを開く",
+      "openDashboard": "ダッシュボードを開く",
+      "openIncident": "インシデントを開く",
+      "alert": "アラート",
+      "dashboard": "ダッシュボード",
+      "incident": "インシデント",
+      "details": "詳細",
+      "repeated": "×{count}",
+      "repeatedName": "{count} 回連続"
     }
   },
   "llmObservability": {

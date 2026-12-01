@@ -34,6 +34,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <OText
         variant="meta"
+        wrap
         as="p"
         class="min-w-0 flex-[1_1_12rem] break-words"
         data-test="assistant-diff-status"
@@ -85,6 +86,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OText
         v-if="proposal.canRun && proposal.checks?.runNote"
         variant="meta"
+        wrap
         as="p"
         class="w-full text-end break-words"
         data-test="assistant-diff-run-note"

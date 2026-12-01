@@ -18,6 +18,7 @@ import { createMemoryHistory, createRouter } from "vue-router";
 
 import appStore from "@/stores";
 import { armHomeReturn, decodeHomeReturn } from "@/composables/goto/homeReturn";
+import { listPageOf } from "@/utils/assistant/walkthroughRoutes";
 import { b64DecodeUnicode } from "@/utils/formatters";
 import { decodeAssistantSet } from "../../chatHelpers";
 import { timeWindowOf } from "../../context/contextChips";
@@ -47,6 +48,26 @@ describe("navigation applier", () => {
       params: {},
       query: { dashboard: "d1", org_identifier: "org1" },
     });
+  });
+
+  it.each([
+    "StreamList",
+    "ListAlerts",
+    "ListDashboards",
+    "ListIncidents",
+    "ListPipelines",
+    "listFunctions",
+  ])("opens the list page a walkthrough %s step links to", async (tool) => {
+    const { env, sid, router } = makeEnv();
+    const page = listPageOf(tool, "org1");
+    expect(page).not.toBeNull();
+    const result = await navigationApplier(
+      sid,
+      { kind: "navigate", target: page!.route, label: "x" as any },
+      env,
+    );
+    expect(result).toEqual({ ok: true, detail: { newTab: false } });
+    expect(router.push).toHaveBeenCalledWith(expect.objectContaining({ name: page!.route.name }));
   });
 
   it("refuses a route off the allowlist before the router sees it", async () => {

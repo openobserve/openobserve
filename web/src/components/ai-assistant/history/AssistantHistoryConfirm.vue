@@ -91,6 +91,7 @@ export const TYPE_TO_CONFIRM_FROM = 25;
 import { useQuery } from "@tanstack/vue-query";
 import { computed, ref, watch } from "vue";
 
+import { useAssistantCapability } from "@/composables/assistant";
 import OText from "@/lib/core/Typography/OText.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
@@ -111,23 +112,27 @@ const { t } = useI18nTyped();
 const typed = ref("");
 
 const server = computed(() => props.mode === "server");
+const capability = useAssistantCapability();
+// A role that cannot read links has none to lose, and its reads would only be refused.
+const linksRead = computed(() => capability.value.canShareRead !== "no");
 // The links line resolves inline; the dialog never waits on it.
 const chatLinks = useQuery(
   computed(() => ({
     ...chatSharesQuery(props.org, props.sid ?? ""),
-    enabled: props.open && server.value && props.kind === "delete" && !!props.sid,
+    enabled:
+      props.open && server.value && linksRead.value && props.kind === "delete" && !!props.sid,
     retry: false,
   })),
 );
 const myLinks = useQuery(
   computed(() => ({
     ...mySharesQuery(props.org),
-    enabled: props.open && server.value && props.kind === "clear_all",
+    enabled: props.open && server.value && linksRead.value && props.kind === "clear_all",
     retry: false,
   })),
 );
 const links = computed(() => (props.kind === "delete" ? chatLinks : myLinks));
-const linkCount = computed(() => links.value.data.value?.length ?? null);
+const linkCount = computed(() => (linksRead.value ? (links.value.data.value?.length ?? null) : 0));
 const linksFailed = computed(() => links.value.isError.value);
 
 watch(

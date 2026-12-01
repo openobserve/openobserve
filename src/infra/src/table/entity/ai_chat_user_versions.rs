@@ -1,18 +1,17 @@
-//! `SeaORM` Entity for the `ai_access_requests` table.
+//! `SeaORM` Entity for the `ai_chat_user_versions` table (one change counter per user and org).
 
 use sea_orm::entity::prelude::*;
 
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Eq)]
-#[sea_orm(table_name = "ai_access_requests")]
+#[sea_orm(table_name = "ai_chat_user_versions")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
-    pub id: String,
     pub org_id: String,
-    pub user_email: String,
-    pub message: Option<String>,
-    /// UTC days since the epoch; one request per `(org_id, user_email, day)`.
-    pub day: i64,
-    pub created_at: i64,
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub user_id: String,
+    pub version: i64,
+    /// Microseconds; informational only.
+    pub updated_at: i64,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

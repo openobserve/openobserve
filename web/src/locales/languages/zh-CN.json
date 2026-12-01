@@ -24865,6 +24865,7 @@
       "assistantComposerNewline": "换行",
       "assistantComposerRecall": "调出上一条提示词",
       "assistantComposerSend": "发送消息",
+      "assistantComposerSendWindow": "在浮动窗口中发送",
       "assistantGoToAnswer": "跳转到最新回答",
       "assistantHistory": "打开聊天",
       "assistantOpen": "打开 {product}",
@@ -36368,10 +36369,26 @@
         "offline": "离线 · 已保留草稿",
         "busyFor": "繁忙 · {s} 秒后可再次发送",
         "pasteInline": "粘贴到消息中",
-        "enterQueues": "回答运行中 · 按 Enter 将其排队"
+        "enterQueues": "回答进行中 · Enter 排队 · {mod} Enter 立即发送",
+        "steerOff": "请在上方做出决定以继续 · 等待决定时 {mod} Enter 不可用",
+        "enterQueuesAttached": "正在回答 · 有附件时，{mod} Enter 也会加入队列"
       },
       "queuedSentence": "此回答完成后，将发送你的下一条消息。",
-      "queuedAlreadySentence": "已有一条消息在排队。"
+      "queuedAlreadySentence": "已有一条消息在排队。",
+      "queue": {
+        "waiting": "已排队 · 此回答结束后发送",
+        "held": "已暂留 · 你停止了回答",
+        "send": "发送 {count} 条",
+        "editItem": "编辑排队消息 {n}",
+        "removeItem": "移除排队消息 {n}",
+        "removed": "已从队列移除",
+        "full": "队列最多容纳 5 条消息。请移除一条或等待此回答。",
+        "tooLong": "此处的消息最多 2,000 个字符。"
+      },
+      "steer": {
+        "queuedInstead": "已改为排队。此回答结束后发送。",
+        "limit": "此回答的消息过多。请稍后再试。"
+      }
     },
     "consent": {
       "aMember": "一名成员",
@@ -36592,7 +36609,6 @@
       "addedAnnounce": "已添加到对话，{count} 项 | 已添加到对话，{count} 项",
       "addedBehindCard": "已添加到对话。请回答待处理的问题后发送。",
       "addedToDraft": "已添加到您的消息。准备好后按发送。",
-      "addedToast": "已添加到对话",
       "ask": "向 {product} 提问",
       "assistant": "@:{'brand.askAutobot'}",
       "buildFailed": "无法准备此请求",
@@ -36806,7 +36822,8 @@
       },
       "run_limit_member": {
         "action": "显示运行中的对话",
-        "title": "{n} 个对话正在运行或等待你处理。你的消息未发送。"
+        "title": "{n} 个对话正在运行或等待你处理。你的消息未发送。",
+        "titleWaiting": "等待你处理的审批：{n} 个。请批准或拒绝其中一个以继续。"
       },
       "run_limit_org": {
         "action": "重试",
@@ -37307,7 +37324,6 @@
       "cantOpen": "无法在此打开",
       "fromAnswer": "答案中的链接",
       "groupName": "{title}，{details}",
-      "id": "ID {id}",
       "more": "更多链接操作",
       "newTab": "在新标签页中打开",
       "open": {
@@ -37321,15 +37337,20 @@
         "incidents": "打开事件",
         "pipeline": "打开流水线“{name}”",
         "pipelines": "打开流水线",
-        "trace": "打开追踪 {id}",
         "services": "打开服务",
         "service": "打开服务“{name}”",
         "ingestion": "打开数据源",
         "home": "返回主页"
       },
       "openAction": "打开",
-      "opened": "已打开 · {time}",
       "openIn": "在{explorer}中打开",
+      "openUnnamed": {
+        "alert": "打开告警",
+        "dashboard": "打开仪表盘",
+        "incident": "打开事件",
+        "service": "打开服务",
+        "trace": "打开追踪"
+      },
       "redacted": "链接视图（详情已隐藏）",
       "unsupported": "此版本不支持该目标"
     },
@@ -37870,7 +37891,11 @@
       "popOut": "浮动窗口"
     },
     "tray": {
-      "close": "关闭 {title}"
+      "close": "关闭 {title}",
+      "label": "已最小化的对话",
+      "toggle": "{count} 个已最小化的对话 | {count} 个已最小化的对话",
+      "updated": "{time}前",
+      "heading": "已最小化的对话（{count}）"
     },
     "window": {
       "dropSidebar": "固定为侧边栏",
@@ -38007,7 +38032,9 @@
         "openAs": "打开方式"
       },
       "autoresolveRun": "此对话是一次 AutoResolve 运行。请在运行页面上跟进或回复。",
-      "openAutoresolveRun": "打开运行"
+      "openAutoresolveRun": "打开运行",
+      "copyForAgent": "复制给编程智能体",
+      "copyForAgentBusy": "请等待回答完成"
     },
     "toolsets": {
       "add": "新建工具集",
@@ -38094,7 +38121,7 @@
     "transcript": {
       "answerName": "{agent}，对 {prompt} 的回答",
       "earlierCount": "{count} 条更早的消息 | {count} 条更早的消息",
-      "followUps": "追问",
+      "followUps": "建议的后续问题",
       "name": "与 {product} 的对话",
       "showEarlier": "显示更早的消息",
       "turnLabel": "第 {n} 轮：{prompt}"
@@ -38200,7 +38227,8 @@
         "ask": "提问",
         "inputName": "向 {product} 提问",
         "recentThreads": "最近对话",
-        "askEmpty": "输入问题或附上图片进行提问"
+        "askEmpty": "输入问题或附上图片进行提问",
+        "askInWindow": "在浮动窗口中提问"
       },
       "prefill": {
         "append": "追加",
@@ -38281,7 +38309,9 @@
         }
       },
       "viewAll": "查看全部",
-      "whatCanYouDo": "你能做什么？"
+      "whatCanYouDo": "你能做什么？",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "我是 {product}。我可以帮你编写 {sql}、{vrl} 和 {promql}，并带你了解你的日志、追踪、指标和事件。"
     },
     "rca": {
       "tag": "事件分析",
@@ -38388,6 +38418,48 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "序列"
+    },
+    "steer": {
+      "sent": "已发送 · 智能体会在下一步读取",
+      "read": "智能体已读",
+      "unread": "未读 · 已移到队列",
+      "pending": "尚未读取 · 智能体会在你的下一条消息中看到"
+    },
+    "codingAgent": {
+      "title": "复制给编程智能体",
+      "mode": "复制内容",
+      "summary": "摘要提示词",
+      "full": "完整对话",
+      "generating": "正在生成摘要…",
+      "partial": "已摘要 {total} 轮中最近的 {used} 轮",
+      "partialCut": "已总结最新一轮的部分内容；该轮内容过长，无法完整包含",
+      "disclaimer": "实验性功能。粘贴前请检查文本。密钥显示为 [redacted]。",
+      "copy": "复制到剪贴板",
+      "copied": "已复制",
+      "copyManually": "无法复制。请选中文本并按 {keys}。",
+      "unsaved": "只能摘要已保存的对话。请改选“完整对话”。",
+      "summaryIdle": "AI 会根据此对话生成一段简短的提示词。仅在您要求时才运行。",
+      "generate": "生成摘要",
+      "regenerate": "重新生成"
+    },
+    "walkthrough": {
+      "show": "显示智能体步骤",
+      "hide": "隐藏智能体步骤",
+      "title": "智能体步骤",
+      "close": "关闭智能体步骤",
+      "results": "结果",
+      "items": "{count} 项 | {count} 项",
+      "showAll": "显示全部 {count} 项",
+      "openStreams": "在数据流中打开",
+      "openAlert": "打开告警",
+      "openDashboard": "打开仪表盘",
+      "openIncident": "打开事件",
+      "alert": "告警",
+      "dashboard": "仪表盘",
+      "incident": "事件",
+      "details": "详情",
+      "repeated": "×{count}",
+      "repeatedName": "连续 {count} 次"
     }
   },
   "llmObservability": {

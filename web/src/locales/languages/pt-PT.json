@@ -24865,6 +24865,7 @@
       "assistantComposerNewline": "Nova linha",
       "assistantComposerRecall": "Recuperar o pedido anterior",
       "assistantComposerSend": "Enviar mensagem",
+      "assistantComposerSendWindow": "Enviar numa janela flutuante",
       "assistantGoToAnswer": "Ir para a resposta mais recente",
       "assistantHistory": "Abrir conversas",
       "assistantOpen": "Abrir {product}",
@@ -36368,10 +36369,26 @@
         "offline": "Offline · rascunho mantido",
         "busyFor": "Ocupado · envie novamente em {s} s",
         "pasteInline": "Colar na mensagem",
-        "enterQueues": "Resposta em curso · Enter coloca isto em fila"
+        "enterQueues": "Resposta em curso · Enter coloca na fila · {mod} Enter envia agora",
+        "steerOff": "Decida acima para continuar · {mod} Enter está desativado enquanto uma decisão aguarda",
+        "enterQueuesAttached": "Resposta em curso · Com um anexo, {mod} Enter também coloca na fila"
       },
       "queuedSentence": "A sua próxima mensagem é enviada quando esta resposta terminar.",
-      "queuedAlreadySentence": "Já existe uma mensagem em fila."
+      "queuedAlreadySentence": "Já existe uma mensagem em fila.",
+      "queue": {
+        "waiting": "Na fila · enviado quando esta resposta terminar",
+        "held": "Retido · parou a resposta",
+        "send": "Enviar {count}",
+        "editItem": "Editar a mensagem em fila {n}",
+        "removeItem": "Remover a mensagem em fila {n}",
+        "removed": "Removido da fila",
+        "full": "A fila aceita 5 mensagens. Remova uma ou aguarde esta resposta.",
+        "tooLong": "Uma mensagem aqui tem no máximo 2000 caracteres."
+      },
+      "steer": {
+        "queuedInstead": "Colocado na fila. Segue quando esta resposta terminar.",
+        "limit": "Demasiadas mensagens para esta resposta. Tente novamente daqui a pouco."
+      }
     },
     "consent": {
       "aMember": "um membro",
@@ -36592,7 +36609,6 @@
       "addedAnnounce": "Adicionado ao chat, {count} item | Adicionados ao chat, {count} itens",
       "addedBehindCard": "Adicionado ao chat. Responda à pergunta pendente para enviar.",
       "addedToDraft": "Adicionado à sua mensagem. Prima Enviar quando estiver pronto.",
-      "addedToast": "Adicionado ao chat",
       "ask": "Perguntar ao {product}",
       "assistant": "@:{'brand.askAutobot'}",
       "buildFailed": "Não foi possível preparar este pedido",
@@ -36806,7 +36822,8 @@
       },
       "run_limit_member": {
         "action": "Mostrar conversas em execução",
-        "title": "{n} conversas estão em execução ou à sua espera. A sua mensagem não foi enviada."
+        "title": "{n} conversas estão em execução ou à sua espera. A sua mensagem não foi enviada.",
+        "titleWaiting": "Aprovações à sua espera: {n}. Aprove ou recuse uma para continuar."
       },
       "run_limit_org": {
         "action": "Tentar novamente",
@@ -37307,7 +37324,6 @@
       "cantOpen": "Não é possível abrir isto aqui",
       "fromAnswer": "Link na resposta",
       "groupName": "{title}, {details}",
-      "id": "ID {id}",
       "more": "Mais ações de link",
       "newTab": "Abrir num novo separador",
       "open": {
@@ -37321,15 +37337,20 @@
         "incidents": "Abrir incidentes",
         "pipeline": "Abrir pipeline “{name}”",
         "pipelines": "Abrir pipelines",
-        "trace": "Abrir trace {id}",
         "services": "Abrir serviços",
         "service": "Abrir serviço “{name}”",
         "ingestion": "Abrir fontes de dados",
         "home": "Voltar ao Início"
       },
       "openAction": "Abrir",
-      "opened": "Aberto · {time}",
       "openIn": "Abrir em {explorer}",
+      "openUnnamed": {
+        "alert": "Abrir alerta",
+        "dashboard": "Abrir dashboard",
+        "incident": "Abrir incidente",
+        "service": "Abrir serviço",
+        "trace": "Abrir trace"
+      },
       "redacted": "Uma vista associada (detalhes ocultos)",
       "unsupported": "Este destino não é suportado nesta versão"
     },
@@ -37870,7 +37891,11 @@
       "popOut": "Janela flutuante"
     },
     "tray": {
-      "close": "Fechar {title}"
+      "close": "Fechar {title}",
+      "label": "Conversas minimizadas",
+      "toggle": "{count} conversa minimizada | {count} conversas minimizadas",
+      "updated": "há {time}",
+      "heading": "Conversas minimizadas ({count})"
     },
     "window": {
       "dropSidebar": "Fixar como barra lateral",
@@ -38007,7 +38032,9 @@
         "openAs": "Abrir como"
       },
       "autoresolveRun": "Esta conversa é uma execução do AutoResolve. Acompanhe-a ou responda-lhe na página da execução.",
-      "openAutoresolveRun": "Abrir execução"
+      "openAutoresolveRun": "Abrir execução",
+      "copyForAgent": "Copiar para agente de código",
+      "copyForAgentBusy": "Aguarde que a resposta termine"
     },
     "toolsets": {
       "add": "Novo conjunto de ferramentas",
@@ -38094,7 +38121,7 @@
     "transcript": {
       "answerName": "{agent}, resposta a {prompt}",
       "earlierCount": "{count} mensagem anterior | {count} mensagens anteriores",
-      "followUps": "Perguntas de seguimento",
+      "followUps": "Sugestões de seguimento",
       "name": "Conversa com {product}",
       "showEarlier": "Mostrar mensagens anteriores",
       "turnLabel": "Turno {n}: {prompt}"
@@ -38200,7 +38227,8 @@
         "ask": "Perguntar",
         "inputName": "Pergunte ao {product}",
         "recentThreads": "Conversas recentes",
-        "askEmpty": "Escreva uma pergunta ou anexe uma imagem para perguntar"
+        "askEmpty": "Escreva uma pergunta ou anexe uma imagem para perguntar",
+        "askInWindow": "Perguntar numa janela flutuante"
       },
       "prefill": {
         "append": "Acrescentar",
@@ -38281,7 +38309,9 @@
         }
       },
       "viewAll": "Ver tudo",
-      "whatCanYouDo": "O que pode fazer?"
+      "whatCanYouDo": "O que pode fazer?",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "Sou o {product}. Posso escrever o seu {sql}, {vrl} e {promql}, e acompanhá-lo pelos seus logs, traces, métricas e incidentes."
     },
     "rca": {
       "tag": "Análise de incidentes",
@@ -38388,6 +38418,48 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Séries"
+    },
+    "steer": {
+      "sent": "Enviado · o agente lê-o no próximo passo",
+      "read": "Lido pelo agente",
+      "unread": "Não lido · movido para a fila",
+      "pending": "Ainda não lido · o agente vê-o com a sua próxima mensagem"
+    },
+    "codingAgent": {
+      "title": "Copiar para agente de código",
+      "mode": "O que copiar",
+      "summary": "Prompt de resumo",
+      "full": "Conversa completa",
+      "generating": "A gerar resumo…",
+      "partial": "Resumidas as últimas {used} de {total} interações",
+      "partialCut": "Foi resumida parte do turno mais recente; é demasiado longo para ser incluído na íntegra",
+      "disclaimer": "Experimental. Verifique o texto antes de o colar. Os segredos aparecem como [redacted].",
+      "copy": "Copiar para a área de transferência",
+      "copied": "Copiado",
+      "copyManually": "Não foi possível copiar. Selecione o texto e prima {keys}.",
+      "unsaved": "Só é possível resumir conversas guardadas. Escolha Conversa completa.",
+      "summaryIdle": "A IA escreve um prompt curto a partir desta conversa. Só é executado quando o pedir.",
+      "generate": "Gerar resumo",
+      "regenerate": "Regenerar"
+    },
+    "walkthrough": {
+      "show": "Mostrar passos do agente",
+      "hide": "Ocultar passos do agente",
+      "title": "Passos do agente",
+      "close": "Fechar passos do agente",
+      "results": "Resultados",
+      "items": "{count} item | {count} itens",
+      "showAll": "Mostrar todos ({count})",
+      "openStreams": "Abrir em Streams",
+      "openAlert": "Abrir alerta",
+      "openDashboard": "Abrir painel",
+      "openIncident": "Abrir incidente",
+      "alert": "Alerta",
+      "dashboard": "Painel",
+      "incident": "Incidente",
+      "details": "Detalhes",
+      "repeated": "×{count}",
+      "repeatedName": "{count} vezes seguidas"
     }
   },
   "llmObservability": {

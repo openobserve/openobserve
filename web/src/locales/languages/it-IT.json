@@ -24865,6 +24865,7 @@
       "assistantComposerNewline": "Nuova riga",
       "assistantComposerRecall": "Richiama il prompt precedente",
       "assistantComposerSend": "Invia messaggio",
+      "assistantComposerSendWindow": "Invia in una finestra flottante",
       "assistantGoToAnswer": "Vai alla risposta più recente",
       "assistantHistory": "Apri chat",
       "assistantOpen": "Apri {product}",
@@ -36368,10 +36369,26 @@
         "offline": "Offline · bozza conservata",
         "busyFor": "Occupato · invia di nuovo tra {s} s",
         "pasteInline": "Incolla nel messaggio",
-        "enterQueues": "Risposta in corso · Invio la mette in coda"
+        "enterQueues": "Risposta in corso · Invio accoda · {mod} Invio invia subito",
+        "steerOff": "Decidi sopra per continuare · {mod} Invio è disattivato mentre una decisione è in attesa",
+        "enterQueuesAttached": "Risposta in corso · Con un allegato, anche {mod} Invio mette in coda"
       },
       "queuedSentence": "Il tuo prossimo messaggio verrà inviato al termine di questa risposta.",
-      "queuedAlreadySentence": "Un messaggio è già in coda."
+      "queuedAlreadySentence": "Un messaggio è già in coda.",
+      "queue": {
+        "waiting": "In coda · inviato al termine di questa risposta",
+        "held": "In attesa · hai fermato la risposta",
+        "send": "Invia {count}",
+        "editItem": "Modifica il messaggio in coda {n}",
+        "removeItem": "Rimuovi il messaggio in coda {n}",
+        "removed": "Rimosso dalla coda",
+        "full": "La coda contiene al massimo 5 messaggi. Rimuovine uno o attendi questa risposta.",
+        "tooLong": "Un messaggio qui contiene al massimo 2.000 caratteri."
+      },
+      "steer": {
+        "queuedInstead": "Messo in coda. Parte al termine di questa risposta.",
+        "limit": "Troppi messaggi per questa risposta. Riprova tra poco."
+      }
     },
     "consent": {
       "aMember": "un membro",
@@ -36592,7 +36609,6 @@
       "addedAnnounce": "Aggiunto alla chat, {count} elemento | Aggiunti alla chat, {count} elementi",
       "addedBehindCard": "Aggiunto alla chat. Rispondi alla domanda in sospeso per inviare.",
       "addedToDraft": "Aggiunto al tuo messaggio. Premi Invia quando sei pronto.",
-      "addedToast": "Aggiunto alla chat",
       "ask": "Chiedi a {product}",
       "assistant": "@:{'brand.askAutobot'}",
       "buildFailed": "Impossibile preparare questa richiesta",
@@ -36806,7 +36822,8 @@
       },
       "run_limit_member": {
         "action": "Mostra chat in esecuzione",
-        "title": "{n} chat sono in esecuzione o in attesa di te. Il tuo messaggio non è stato inviato."
+        "title": "{n} chat sono in esecuzione o in attesa di te. Il tuo messaggio non è stato inviato.",
+        "titleWaiting": "Approvazioni in attesa: {n}. Approvane o rifiutane una per continuare."
       },
       "run_limit_org": {
         "action": "Riprova",
@@ -37307,7 +37324,6 @@
       "cantOpen": "Impossibile aprirlo qui",
       "fromAnswer": "Link nella risposta",
       "groupName": "{title}, {details}",
-      "id": "ID {id}",
       "more": "Altre azioni sul link",
       "newTab": "Apri in una nuova scheda",
       "open": {
@@ -37321,15 +37337,20 @@
         "incidents": "Apri incidenti",
         "pipeline": "Apri pipeline “{name}”",
         "pipelines": "Apri pipeline",
-        "trace": "Apri traccia {id}",
         "services": "Apri servizi",
         "service": "Apri servizio “{name}”",
         "ingestion": "Apri origini dei dati",
         "home": "Torna alla Home"
       },
       "openAction": "Apri",
-      "opened": "Aperto · {time}",
       "openIn": "Apri in {explorer}",
+      "openUnnamed": {
+        "alert": "Apri avviso",
+        "dashboard": "Apri dashboard",
+        "incident": "Apri incidente",
+        "service": "Apri servizio",
+        "trace": "Apri traccia"
+      },
       "redacted": "Una vista collegata (dettagli nascosti)",
       "unsupported": "Questa destinazione non è supportata in questa versione"
     },
@@ -37870,7 +37891,11 @@
       "popOut": "Finestra flottante"
     },
     "tray": {
-      "close": "Chiudi {title}"
+      "close": "Chiudi {title}",
+      "label": "Chat ridotte a icona",
+      "toggle": "{count} chat ridotta a icona | {count} chat ridotte a icona",
+      "updated": "{time} fa",
+      "heading": "Chat ridotte a icona ({count})"
     },
     "window": {
       "dropSidebar": "Fissa come barra laterale",
@@ -38007,7 +38032,9 @@
         "more": "Altre azioni",
         "newChat": "Nuova chat",
         "openAs": "Apri come"
-      }
+      },
+      "copyForAgent": "Copia per agente di codice",
+      "copyForAgentBusy": "Attendi la fine della risposta"
     },
     "toolsets": {
       "add": "Nuovo toolset",
@@ -38094,7 +38121,7 @@
     "transcript": {
       "answerName": "{agent}, risposta a {prompt}",
       "earlierCount": "{count} messaggio precedente | {count} messaggi precedenti",
-      "followUps": "Follow-up",
+      "followUps": "Follow-up suggeriti",
       "name": "Conversazione con {product}",
       "showEarlier": "Mostra messaggi precedenti",
       "turnLabel": "Turno {n}: {prompt}"
@@ -38200,7 +38227,8 @@
         "ask": "Chiedi",
         "inputName": "Chiedi a {product}",
         "recentThreads": "Chat recenti",
-        "askEmpty": "Scrivi una domanda o allega un'immagine per chiedere"
+        "askEmpty": "Scrivi una domanda o allega un'immagine per chiedere",
+        "askInWindow": "Chiedi in una finestra flottante"
       },
       "prefill": {
         "append": "Aggiungi",
@@ -38281,7 +38309,9 @@
         }
       },
       "viewAll": "Visualizza tutto",
-      "whatCanYouDo": "Cosa puoi fare?"
+      "whatCanYouDo": "Cosa puoi fare?",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "Sono {product}. Posso scrivere le tue query {sql}, {vrl} e {promql} e guidarti tra log, tracce, metriche e incidenti."
     },
     "rca": {
       "tag": "Analisi dell'incidente",
@@ -38388,6 +38418,48 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Serie"
+    },
+    "steer": {
+      "sent": "Inviato · l’agente lo legge al passo successivo",
+      "read": "Letto dall’agente",
+      "unread": "Non letto · spostato in coda",
+      "pending": "Non ancora letto · l’agente lo vedrà con il tuo prossimo messaggio"
+    },
+    "codingAgent": {
+      "title": "Copia per agente di codice",
+      "mode": "Cosa copiare",
+      "summary": "Prompt di riepilogo",
+      "full": "Conversazione completa",
+      "generating": "Generazione del riepilogo…",
+      "partial": "Riepilogati gli ultimi {used} turni su {total}",
+      "partialCut": "È stata riassunta parte del turno più recente; è troppo lungo per includerlo per intero",
+      "disclaimer": "Sperimentale. Controlla il testo prima di incollarlo. I segreti appaiono come [redacted].",
+      "copy": "Copia negli appunti",
+      "copied": "Copiato",
+      "copyManually": "Impossibile copiare. Seleziona il testo e premi {keys}.",
+      "unsaved": "Solo le chat salvate possono essere riepilogate. Scegli Conversazione completa.",
+      "summaryIdle": "L'AI scrive un breve prompt da questa chat. Viene eseguito solo quando lo richiedi.",
+      "generate": "Genera riepilogo",
+      "regenerate": "Rigenera"
+    },
+    "walkthrough": {
+      "show": "Mostra i passaggi dell'agente",
+      "hide": "Nascondi i passaggi dell'agente",
+      "title": "Passaggi dell'agente",
+      "close": "Chiudi i passaggi dell'agente",
+      "results": "Risultati",
+      "items": "{count} elemento | {count} elementi",
+      "showAll": "Mostra tutti ({count})",
+      "openStreams": "Apri in Streams",
+      "openAlert": "Apri avviso",
+      "openDashboard": "Apri dashboard",
+      "openIncident": "Apri incidente",
+      "alert": "Avviso",
+      "dashboard": "Dashboard",
+      "incident": "Incidente",
+      "details": "Dettagli",
+      "repeated": "×{count}",
+      "repeatedName": "{count} volte di seguito"
     }
   },
   "llmObservability": {

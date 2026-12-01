@@ -24865,6 +24865,7 @@
       "assistantComposerNewline": "Nieuwe regel",
       "assistantComposerRecall": "Vorige prompt ophalen",
       "assistantComposerSend": "Bericht verzenden",
+      "assistantComposerSendWindow": "Verzenden in een zwevend venster",
       "assistantGoToAnswer": "Ga naar het nieuwste antwoord",
       "assistantHistory": "Chats openen",
       "assistantOpen": "Open {product}",
@@ -36368,10 +36369,26 @@
         "offline": "Offline · concept bewaard",
         "busyFor": "Bezet · opnieuw verzenden over {s} s",
         "pasteInline": "In het bericht plakken",
-        "enterQueues": "Antwoord loopt · Enter zet dit in de wachtrij"
+        "enterQueues": "Antwoord loopt · Enter zet in wachtrij · {mod} Enter verzendt nu",
+        "steerOff": "Beslis hierboven om verder te gaan · {mod} Enter staat uit zolang een beslissing wacht",
+        "enterQueuesAttached": "Antwoord loopt · Met een bijlage zet ook {mod} Enter in de wachtrij"
       },
       "queuedSentence": "Je volgende bericht wordt verzonden zodra dit antwoord klaar is.",
-      "queuedAlreadySentence": "Er staat al één bericht in de wachtrij."
+      "queuedAlreadySentence": "Er staat al één bericht in de wachtrij.",
+      "queue": {
+        "waiting": "In de wachtrij · verstuurd als dit antwoord klaar is",
+        "held": "Vastgehouden · je hebt het antwoord gestopt",
+        "send": "{count} versturen",
+        "editItem": "Bericht {n} in de wachtrij bewerken",
+        "removeItem": "Bericht {n} uit de wachtrij verwijderen",
+        "removed": "Uit de wachtrij verwijderd",
+        "full": "De wachtrij bevat maximaal 5 berichten. Verwijder er een of wacht op dit antwoord.",
+        "tooLong": "Een bericht hier bevat maximaal 2.000 tekens."
+      },
+      "steer": {
+        "queuedInstead": "In plaats daarvan in de wachtrij gezet. Het gaat als dit antwoord klaar is.",
+        "limit": "Te veel berichten voor dit antwoord. Probeer het zo opnieuw."
+      }
     },
     "consent": {
       "aMember": "een lid",
@@ -36592,7 +36609,6 @@
       "addedAnnounce": "Aan chat toegevoegd, {count} item | Aan chat toegevoegd, {count} items",
       "addedBehindCard": "Aan chat toegevoegd. Beantwoord de openstaande vraag om te verzenden.",
       "addedToDraft": "Toegevoegd aan je bericht. Druk op Verzenden wanneer je klaar bent.",
-      "addedToast": "Aan chat toegevoegd",
       "ask": "Vraag {product}",
       "assistant": "@:{'brand.askAutobot'}",
       "buildFailed": "Kon dit verzoek niet voorbereiden",
@@ -36806,7 +36822,8 @@
       },
       "run_limit_member": {
         "action": "Lopende chats tonen",
-        "title": "{n} chats zijn actief of wachten op je. Je bericht is niet verzonden."
+        "title": "{n} chats zijn actief of wachten op je. Je bericht is niet verzonden.",
+        "titleWaiting": "Goedkeuringen die op je wachten: {n}. Keur er een goed of af om verder te gaan."
       },
       "run_limit_org": {
         "action": "Opnieuw proberen",
@@ -37307,7 +37324,6 @@
       "cantOpen": "Dit kan hier niet worden geopend",
       "fromAnswer": "Link in het antwoord",
       "groupName": "{title}, {details}",
-      "id": "ID {id}",
       "more": "Meer linkacties",
       "newTab": "Openen in nieuw tabblad",
       "open": {
@@ -37321,15 +37337,20 @@
         "incidents": "Incidenten openen",
         "pipeline": "Pipeline “{name}” openen",
         "pipelines": "Pipelines openen",
-        "trace": "Trace {id} openen",
         "services": "Services openen",
         "service": "Service “{name}” openen",
         "ingestion": "Gegevensbronnen openen",
         "home": "Terug naar Home"
       },
       "openAction": "Openen",
-      "opened": "Geopend · {time}",
       "openIn": "Openen in {explorer}",
+      "openUnnamed": {
+        "alert": "Alarm openen",
+        "dashboard": "Dashboard openen",
+        "incident": "Incident openen",
+        "service": "Service openen",
+        "trace": "Trace openen"
+      },
       "redacted": "Een gekoppelde weergave (details verborgen)",
       "unsupported": "Deze bestemming wordt niet ondersteund in deze versie"
     },
@@ -37870,7 +37891,11 @@
       "popOut": "Zwevend venster"
     },
     "tray": {
-      "close": "Sluit {title}"
+      "close": "Sluit {title}",
+      "label": "Geminimaliseerde chats",
+      "toggle": "{count} geminimaliseerde chat | {count} geminimaliseerde chats",
+      "updated": "{time} geleden",
+      "heading": "Geminimaliseerde chats ({count})"
     },
     "window": {
       "dropSidebar": "Als zijbalk vastzetten",
@@ -38007,7 +38032,9 @@
         "more": "Meer acties",
         "newChat": "Nieuwe chat",
         "openAs": "Openen als"
-      }
+      },
+      "copyForAgent": "Kopiëren voor codeeragent",
+      "copyForAgentBusy": "Wacht tot het antwoord klaar is"
     },
     "toolsets": {
       "add": "Nieuwe toolset",
@@ -38094,7 +38121,7 @@
     "transcript": {
       "answerName": "{agent}, antwoord op {prompt}",
       "earlierCount": "{count} eerder bericht | {count} eerdere berichten",
-      "followUps": "Vervolgvragen",
+      "followUps": "Voorgestelde vervolgvragen",
       "name": "Gesprek met {product}",
       "showEarlier": "Eerdere berichten tonen",
       "turnLabel": "Beurt {n}: {prompt}"
@@ -38200,7 +38227,8 @@
         "ask": "Vraag",
         "inputName": "Vraag {product}",
         "recentThreads": "Recente chats",
-        "askEmpty": "Typ een vraag of voeg een afbeelding toe om te vragen"
+        "askEmpty": "Typ een vraag of voeg een afbeelding toe om te vragen",
+        "askInWindow": "Vragen in een zwevend venster"
       },
       "prefill": {
         "append": "Toevoegen",
@@ -38281,7 +38309,9 @@
         }
       },
       "viewAll": "Alles bekijken",
-      "whatCanYouDo": "Wat kun je doen?"
+      "whatCanYouDo": "Wat kun je doen?",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "Ik ben {product}. Ik kan je {sql}, {vrl} en {promql} schrijven en je door je logs, traces, metrieken en incidenten leiden."
     },
     "rca": {
       "tag": "Incidentanalyse",
@@ -38388,6 +38418,48 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Reeksen"
+    },
+    "steer": {
+      "sent": "Verstuurd · de agent leest het bij de volgende stap",
+      "read": "Gelezen door de agent",
+      "unread": "Niet gelezen · naar de wachtrij verplaatst",
+      "pending": "Nog niet gelezen · de agent ziet het bij je volgende bericht"
+    },
+    "codingAgent": {
+      "title": "Kopiëren voor codeeragent",
+      "mode": "Wat kopiëren",
+      "summary": "Samenvattingsprompt",
+      "full": "Volledig gesprek",
+      "generating": "Samenvatting maken…",
+      "partial": "Laatste {used} van {total} beurten samengevat",
+      "partialCut": "Een deel van de nieuwste beurt is samengevat; die is te lang om volledig op te nemen",
+      "disclaimer": "Experimenteel. Controleer de tekst voordat je hem plakt. Geheimen staan er als [redacted].",
+      "copy": "Naar klembord kopiëren",
+      "copied": "Gekopieerd",
+      "copyManually": "Kopiëren mislukt. Selecteer de tekst en druk op {keys}.",
+      "unsaved": "Alleen opgeslagen chats kunnen worden samengevat. Kies Volledig gesprek.",
+      "summaryIdle": "De AI schrijft een korte prompt op basis van deze chat. Die wordt alleen uitgevoerd als je erom vraagt.",
+      "generate": "Samenvatting genereren",
+      "regenerate": "Opnieuw genereren"
+    },
+    "walkthrough": {
+      "show": "Agentstappen tonen",
+      "hide": "Agentstappen verbergen",
+      "title": "Agentstappen",
+      "close": "Agentstappen sluiten",
+      "results": "Resultaten",
+      "items": "{count} item | {count} items",
+      "showAll": "Alle {count} tonen",
+      "openStreams": "Openen in Streams",
+      "openAlert": "Alarm openen",
+      "openDashboard": "Dashboard openen",
+      "openIncident": "Incident openen",
+      "alert": "Alarm",
+      "dashboard": "Dashboard",
+      "incident": "Incident",
+      "details": "Details",
+      "repeated": "×{count}",
+      "repeatedName": "{count} keer op rij"
     }
   },
   "llmObservability": {

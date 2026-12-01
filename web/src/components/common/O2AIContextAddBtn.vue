@@ -2,7 +2,7 @@
   <!-- ai button is only enabled when it is enteprise version and also ai is enabled from the BE -->
   <OButton
     v-if="config.isEnterprise == 'true' && store.state.zoConfig.ai_enabled"
-    variant="ghost"
+    variant="ai-subtle"
     size="icon-toolbar"
     @click.stop="sendToAiChat"
     data-test="o2-ai-context-add-btn"

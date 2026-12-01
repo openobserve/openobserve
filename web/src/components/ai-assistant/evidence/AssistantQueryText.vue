@@ -86,7 +86,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :highlighted-html="highlighted"
       :copyable="false"
       :toolbar="false"
+      padded
       :max-lines="cap"
+      :wrap="wrap"
       contrast="aa"
       :scroll-label="label"
       :data-test="dataTest"
@@ -140,9 +142,11 @@ const props = withDefaults(
     chrome?: boolean;
     /** What the head says after the language, such as the stream and window. */
     meta?: I18nText;
+    /** Long lines wrap instead of scrolling sideways, for a narrow column. */
+    wrap?: boolean;
     dataTest: string;
   }>(),
-  { chrome: false, meta: undefined },
+  { chrome: false, meta: undefined, wrap: false },
 );
 
 defineSlots<{ foot?: () => unknown; "head-actions"?: () => unknown }>();

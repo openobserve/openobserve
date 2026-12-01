@@ -5,7 +5,7 @@
 import type { AgentId } from "@/composables/assistant";
 import type { I18nKey } from "@/types/i18n";
 
-type HomeCardId = "query" | "incident" | "dashboard" | "alert";
+export type HomeCardId = "query" | "incident" | "dashboard" | "alert";
 type InvestigateCardId = "whyAlertFired" | "investigateIncident" | "errorSpike" | "slowService";
 
 export interface CapabilityCard {

@@ -343,6 +343,12 @@ export const SHORTCUT_REGISTRY: ShortcutGroup[] = [
         visible: assistantChat,
       },
       {
+        id: "assistantComposerSendWindow",
+        display: "alt+enter",
+        descriptionKey: "shortcuts.actions.assistantComposerSendWindow",
+        visible: assistantChat,
+      },
+      {
         id: "assistantComposerNewline",
         display: "shift+enter",
         descriptionKey: "shortcuts.actions.assistantComposerNewline",

@@ -1257,9 +1257,6 @@ async fn delete_org_ai_assistant_resources(org_id: &str) -> Result<(), anyhow::E
     crate::ai_chat::purge_org_replicas(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_chat_replicas: {e}"))?;
-    infra::table::ai_access_requests::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_access_requests: {e}"))?;
     infra::table::ai_actions::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_actions: {e}"))?;
@@ -1272,9 +1269,6 @@ async fn delete_org_ai_assistant_resources(org_id: &str) -> Result<(), anyhow::E
     infra::table::ai_chat_feedback::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_chat_feedback: {e}"))?;
-    infra::table::ai_chat_imports::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_chat_imports: {e}"))?;
     infra::table::ai_approvals::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_approvals: {e}"))?;
@@ -1291,6 +1285,10 @@ async fn delete_org_ai_assistant_resources(org_id: &str) -> Result<(), anyhow::E
     ai_chat_sessions::delete_by_org_except_repurging(org_id, repurge_since)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_chat_sessions: {e}"))?;
+    // Last: every bump goes through a turn or chat row, so none can recreate a counter now.
+    infra::table::ai_chat_user_versions::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_chat_user_versions: {e}"))?;
     Ok(())
 }
 
@@ -1651,10 +1649,6 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     trial_quota_usage::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/trial_quota_usage: {e}"))?;
-    #[cfg(feature = "cloud")]
-    infra::table::paid_overage_attribution::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/paid_overage_attribution: {e}"))?;
     // Through the db layer, not the table layer: it also evicts the token caches cluster-wide.
     crate::db::org_ingestion_tokens::delete_by_org(org_id)
         .await
@@ -5333,6 +5327,11 @@ mod tests {
         let shares = at("ai_chat_shares::delete_by_org(org_id)");
         assert!(turns < sessions && shares < sessions);
         assert!(at("crate::ai_chat::purge_org_replicas(org_id)") < turns.min(shares));
+        // A late turn writer bumps through its turn or chat row; with both gone it cannot.
+        assert!(
+            sessions < at("ai_chat_user_versions::delete_by_org(org_id)"),
+            "list counters go last"
+        );
     }
 
     #[test]
