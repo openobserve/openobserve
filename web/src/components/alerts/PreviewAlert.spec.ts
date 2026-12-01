@@ -33,7 +33,7 @@ vi.mock("../dashboards/PanelSchemaRenderer.vue", () => ({
       "searchType",
       "is_ui_histogram",
     ],
-    emits: ["result-metadata-update", "series-data-update"],
+    emits: ["result-metadata-update", "series-data-update", "error"],
   },
 }));
 
@@ -52,8 +52,19 @@ vi.mock("@/services/search", async (importOriginal) => {
   });
 });
 
-// Imported after the mock above so it resolves to the mocked module.
+vi.mock("@/services/metrics", async (importOriginal) => {
+  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
+  return overlayServiceMock(await importOriginal(), {
+    default: {
+      parsePromqlQuery: vi.fn().mockResolvedValue({ data: { data: null } }),
+      get_promql_series: vi.fn().mockResolvedValue({ data: { data: [] } }),
+    },
+  });
+});
+
+// Imported after the mocks above so they resolve to the mocked modules.
 import searchService from "@/services/search";
+import metricsService from "@/services/metrics";
 
 const baseFormData = () => ({
   stream_name: "test-stream",
@@ -585,7 +596,7 @@ describe("PreviewAlert - evaluateAndSetStatus", () => {
     w.unmount();
   });
 
-  it("always returns wouldTrigger=true for real-time alerts", async () => {
+  it("real-time alerts fire on any matching event, and not when nothing matched (P39)", async () => {
     const w = await mountComp({
       formData: {
         ...baseFormData(),
@@ -594,9 +605,12 @@ describe("PreviewAlert - evaluateAndSetStatus", () => {
       },
     });
 
-    (w.vm as any).evaluateAndSetStatus(0);
-
+    (w.vm as any).evaluateAndSetStatus(3);
     expect(w.vm.evaluationStatus?.wouldTrigger).toBe(true);
+
+    (w.vm as any).evaluateAndSetStatus(0);
+    expect(w.vm.evaluationStatus?.wouldTrigger).toBe(false);
+    expect(w.vm.evaluationStatus?.caution).toBe(true);
     w.unmount();
   });
 
@@ -2805,5 +2819,212 @@ describe("PreviewAlert - schema fetch failure logging", () => {
     const { warn, err } = await failSchema({ response: { status: 500 } });
     expect(err).toHaveBeenCalledWith("Failed to fetch query schema:", expect.anything());
     expect(warn).not.toHaveBeenCalledWith("Failed to fetch query schema:", expect.anything());
+  });
+});
+
+describe("PreviewAlert - plain verdict under the chart (G9)", () => {
+  afterEach(() => vi.clearAllMocks());
+
+  const verdict = (w: VueWrapper<any>) => w.find('[data-test="alert-preview-verdict"]');
+  const filtered = {
+    filterType: "group",
+    conditions: [{ filterType: "condition", column: "level" }],
+  };
+
+  const mountCount = async (overrides: Record<string, any> = {}) => {
+    const w = await mountComp({
+      query: 'SELECT count(*) FROM "k8s_events"',
+      selectedTab: "custom",
+      formData: {
+        ...baseFormData(),
+        trigger_condition: { period: 10, threshold: 5, operator: ">" },
+        query_condition: { conditions: filtered },
+        ...overrides,
+      },
+    });
+    await flushPromises();
+    return w;
+  };
+
+  it("states the count, the range and the operator in words, with a caption and a key", async () => {
+    const w = await mountCount();
+    await emitResultMetadata(w, [
+      [{ hits: [{ zo_sql_num: 4 }, { zo_sql_num: 3 }], histogram_interval: 60 }],
+    ]);
+
+    expect(verdict(w).text()).toBe("7 events · alerts at more than 5");
+    expect(verdict(w).find(".font-medium").text()).toBe("7 events");
+    expect(w.find('[data-test="alert-preview-caption"]').text()).toBe(
+      "count of events · 1-minute points · last 10 minutes",
+    );
+    expect(w.find('[data-test="alert-preview-key-threshold"]').text()).toBe("Threshold");
+    expect(w.find('[data-test="alert-preview-key-warning"]').exists()).toBe(false);
+    expect(w.vm.evaluationStatus?.caution).toBe(false);
+    expect(w.text()).not.toContain(">=");
+    w.unmount();
+  });
+
+  it("names the Warning line when the alert has one", async () => {
+    const w = await mountCount({
+      trigger_condition: { period: 10, threshold: 5, operator: ">", warning_threshold: 3 },
+    });
+    expect(w.find('[data-test="alert-preview-key-warning"]').text()).toBe("Warning");
+    w.unmount();
+  });
+
+  it("explains no data and shows no positive state (P39)", async () => {
+    const w = await mountCount({ trigger_condition: { period: 10, threshold: 3, operator: ">=" } });
+    await emitResultMetadata(w, [[{ hits: [] }]]);
+
+    expect(verdict(w).text()).toBe("alerts at 3 or more");
+    expect(
+      w.findComponent({ name: "PanelSchemaRenderer" }).props("panelSchema").config.no_data_text,
+    ).toBe("No events matched these filters in the last 10 minutes");
+    expect(w.find('[data-test="alert-preview-caption"]').exists()).toBe(false);
+    expect(w.find('[data-test="alert-preview-key-threshold"]').exists()).toBe(false);
+    expect(w.vm.evaluationStatus?.wouldTrigger).toBe(false);
+    expect(w.vm.evaluationStatus?.caution).toBe(true);
+    w.unmount();
+  });
+
+  it("flags empty filters, so a would-fire is not shown as good news (P39)", async () => {
+    const w = await mountCount({
+      query_condition: { conditions: { filterType: "group", conditions: [] } },
+    });
+    await emitResultMetadata(w, [[{ hits: [{ zo_sql_num: 9 }] }]]);
+
+    expect(verdict(w).text()).toContain(" · no filters yet");
+    expect(w.vm.evaluationStatus?.wouldTrigger).toBe(true);
+    expect(w.vm.evaluationStatus?.caution).toBe(true);
+    w.unmount();
+  });
+
+  it("states per-group results with the highest group", async () => {
+    const w = await mountComp({
+      query: 'SELECT k8s_cluster, count(*) FROM "k8s_events" GROUP BY k8s_cluster',
+      selectedTab: "custom",
+      isAggregationEnabled: true,
+      formData: {
+        ...baseFormData(),
+        trigger_condition: { period: 10, threshold: 1, operator: ">=" },
+        query_condition: {
+          aggregation: {
+            function: "count",
+            group_by: ["k8s_cluster"],
+            having: { column: "_timestamp", operator: ">", value: 100 },
+          },
+        },
+      },
+    });
+    await flushPromises();
+    await emitResultMetadata(w, [
+      [
+        {
+          hits: [
+            { k8s_cluster: "prod-a", zo_sql_num: 214 },
+            { k8s_cluster: "prod-b", zo_sql_num: 150 },
+            { k8s_cluster: "dev", zo_sql_num: 3 },
+          ],
+        },
+      ],
+    ]);
+
+    expect(verdict(w).text()).toBe(
+      "2 of 3 k8s_cluster values at more than 100 · highest prod-a, 214 events",
+    );
+    w.unmount();
+  });
+
+  it("clears a stale verdict when the query fails (C113)", async () => {
+    const w = await mountCount();
+    await emitResultMetadata(w, [[{ hits: [{ zo_sql_num: 7 }] }]]);
+    expect(verdict(w).exists()).toBe(true);
+
+    w.findComponent({ name: "PanelSchemaRenderer" }).vm.$emit("error", { message: "bad query" });
+    await nextTick();
+
+    expect(w.vm.evaluationStatus).toBeNull();
+    expect(verdict(w).exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("waits for a typing pause before re-running on a typed threshold", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const w = await mountComp({ query: "SELECT * FROM logs", selectedTab: "sql" });
+    await vi.advanceTimersByTimeAsync(2000);
+    vi.mocked(searchService.result_schema).mockClear();
+
+    for (const threshold of [1, 12, 123]) {
+      await w.setProps({
+        formData: {
+          ...baseFormData(),
+          trigger_condition: { period: 10, threshold, operator: ">=" },
+        },
+      });
+      await vi.advanceTimersByTimeAsync(300);
+    }
+    expect(searchService.result_schema).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(800);
+    expect(searchService.result_schema).toHaveBeenCalledTimes(1);
+    w.unmount();
+    vi.useRealTimers();
+  });
+
+  describe("PromQL no data", () => {
+    const mountEmptyPromql = async (metric: string, day: object[], recent: object[]) => {
+      vi.mocked(metricsService.parsePromqlQuery).mockResolvedValue({
+        data: {
+          data: {
+            name: metric,
+            matchers: [{ label: "host", op: "=", value: "web-9" }],
+          },
+        },
+      } as never);
+      vi.mocked(metricsService.get_promql_series).mockImplementation((async (args: {
+        start_time: number;
+        end_time: number;
+      }) => ({
+        data: { data: args.end_time - args.start_time > 7200 ? day : recent },
+      })) as never);
+      const w = await mountComp({
+        query: `${metric}{host="web-9"}`,
+        selectedTab: "promql",
+        formData: {
+          stream_name: metric,
+          stream_type: "metrics",
+          trigger_condition: { period: 10, threshold: 1, operator: ">=" },
+          query_condition: { promql_condition: { operator: ">", value: 80 } },
+        },
+      });
+      (w.vm as any).refreshData();
+      await flushPromises();
+      w.findComponent({ name: "PanelSchemaRenderer" }).vm.$emit("series-data-update", {
+        options: { series: [] },
+      });
+      await flushPromises();
+      return w;
+    };
+
+    const noDataText = (w: any) =>
+      w.findComponent({ name: "PanelSchemaRenderer" }).props("panelSchema").config.no_data_text;
+
+    it("names the matcher no series has", async () => {
+      const w = await mountEmptyPromql("cpu_a", [{ host: "web-1" }], [{ host: "web-1" }]);
+      expect(verdict(w).text()).toBe("alerts at 1 or more series");
+      expect(noDataText(w)).toBe(
+        'No cpu_a series has host="web-9" in the last 24 hours. Seen: web-1.',
+      );
+      w.unmount();
+    });
+
+    it("says no recent samples, not no series, when the series exist (P45)", async () => {
+      const w = await mountEmptyPromql("cpu_b", [{ host: "web-9" }], []);
+      const note = noDataText(w);
+      expect(note).toBe(
+        "cpu_b has 1 matching series today, but none has samples in the last 10 minutes.",
+      );
+      expect(note).not.toContain("No cpu_b series");
+      w.unmount();
+    });
   });
 });

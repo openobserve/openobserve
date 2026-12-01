@@ -178,7 +178,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 "
                 data-test="alert-library-drawer-evaluation"
               />
-              <span class="text-text-secondary normal-case">{{ raw(evaluation.reason) }}</span>
             </template>
           </h3>
 

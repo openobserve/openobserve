@@ -317,7 +317,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       "
                       :loading="isFetchingStreams"
                       :option-size="streamRowSize"
-                      group-header-class="items-center border-y border-border-subtle bg-surface-subtle! text-text-secondary! font-semibold! tracking-wide"
+                      group-header-class="items-center border-b border-border-subtle bg-surface-subtle! text-text-secondary! font-semibold! tracking-wide"
                       class="stream-name-select w-full! max-w-120 min-w-0"
                       :disabled="beingUpdated || anomalyEditMode || !formData.stream_type"
                       @update:model-value="
@@ -606,26 +606,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <span class="text-sm font-medium">{{ t("alerts.preview") }}</span>
               <template v-if="!isAnomalyMode && activeEvaluationStatus">
                 <div class="bg-border-default h-4 w-px" />
-                <OIcon
-                  :name="activeEvaluationStatus.wouldTrigger ? 'check-circle' : 'cancel'"
-                  :class="
-                    activeEvaluationStatus.wouldTrigger ? 'text-status-positive' : 'text-gray'
-                  "
-                  size="sm"
-                />
+                <OIcon :name="previewStatusLook.icon" :class="previewStatusLook.tone" size="sm" />
                 <span
+                  data-test="add-alert-preview-status"
                   class="text-xs font-semibold"
-                  :class="
-                    activeEvaluationStatus.wouldTrigger ? 'text-status-positive' : 'text-gray'
-                  "
+                  :class="previewStatusLook.tone"
                 >
                   {{
                     activeEvaluationStatus.wouldTrigger
-                      ? t("alerts.wouldTrigger")
-                      : t("alerts.wouldNotTrigger")
+                      ? t("alerts.previewVerdict.alertNow")
+                      : t("alerts.previewVerdict.quietNow")
                   }}
                 </span>
-                <span class="text-text-secondary text-xs">{{ activeEvaluationStatus.reason }}</span>
               </template>
             </div>
             <div class="min-h-0 flex-1 overflow-hidden">
@@ -1067,6 +1059,14 @@ export default defineComponent({
     const activeEvaluationStatus = computed(
       () => alertForm.previewAlertRef.value?.evaluationStatus || null,
     );
+    // A would-fire on no data or on every event is a warning, not good news (P39).
+    const previewStatusLook = computed(() => {
+      const status = activeEvaluationStatus.value;
+      if (!status?.wouldTrigger) return { icon: "cancel" as const, tone: "text-text-secondary" };
+      return status.caution
+        ? { icon: "warning" as const, tone: "text-status-warning-text" }
+        : { icon: "check-circle" as const, tone: "text-status-positive" };
+    });
     const alertTypeOptions = computed(() => [
       { label: alertForm.t("alerts.scheduled"), value: "false", icon: "schedule" },
       { label: alertForm.t("alerts.realTime"), value: "true", icon: "bolt" },
@@ -1169,6 +1169,20 @@ export default defineComponent({
         enabled: !!orgId() && !alertForm.beingUpdated.value,
       }),
     );
+    // Picks and past searches are read once per stream type, so a pick never reorders the open list.
+    const pickerHistory = new Map<
+      string,
+      { picks: Record<string, number[]>; searched: string[] }
+    >();
+    const historyFor = (org: string, streamType: string, nowMs: number) => {
+      const key = `${org}:${streamType}`;
+      if (!pickerHistory.has(key))
+        pickerHistory.set(key, {
+          picks: restoreAlertStreamPicks(org, streamType, nowMs),
+          searched: recentStreams(org, streamType),
+        });
+      return pickerHistory.get(key)!;
+    };
     // Freshness is judged when the type's list lands, from the stats each row already carries.
     const streamPickerOptions = computed(() => {
       const org = orgId();
@@ -1176,6 +1190,7 @@ export default defineComponent({
       const list = alertForm.schemaList.value as DiscoveryStream[];
       const folder = alertForm.activeFolderId.value as string | string[];
       const nowMs = Date.now();
+      const history = historyFor(org, streamType, nowMs);
       return streamOptions(list, {
         t: alertForm.t,
         nowUs: nowMs * 1000,
@@ -1188,8 +1203,8 @@ export default defineComponent({
                   source: alertForm.prefillSource.value ?? "",
                 }
               : null,
-            picks: restoreAlertStreamPicks(org, streamType, nowMs),
-            searched: { streams: recentStreams(org, streamType), streamType },
+            picks: history.picks,
+            searched: { streams: history.searched, streamType },
             alertCounts: alertCountsByStream(
               alertRows.data.value ?? [],
               streamType,
@@ -1350,6 +1365,7 @@ export default defineComponent({
       saveModeInfo,
       saveModeNote,
       activeEvaluationStatus,
+      previewStatusLook,
       isCompositeMode,
       availableCompositeChildren,
       updateCompositeDraft,

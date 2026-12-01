@@ -239,10 +239,10 @@ describe("LibraryDrawer", () => {
     expect(mocks.refreshData).toHaveBeenCalled();
   });
 
-  it("reports the verdict beside the chart", async () => {
+  it("reports the verdict beside the chart, leaving the sentence to the preview", async () => {
     const wrapper = await mountDrawer();
     expect(wrapper.find('[data-test="alert-library-drawer-evaluation"]').exists()).toBe(true);
-    expect(wrapper.find('[data-test="alert-library-drawer-preview"]').text()).toContain(
+    expect(wrapper.find('[data-test="alert-library-drawer-preview"]').text()).not.toContain(
       "4 rows match",
     );
   });

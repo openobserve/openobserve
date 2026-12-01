@@ -18,6 +18,7 @@ import { quantizeRange } from "@/composables/query/queryClient";
 import alerts from "./alerts";
 import analytics from "./product_analytics";
 import search from "./search";
+import metrics from "./metrics";
 import type { AlertHistoryQuery, AlertHistorySummaryQuery } from "./alerts";
 import { alertKeys, oneAckScopes } from "./alerts.querykeys";
 import { oncallKeys } from "./oncall.querykeys";
@@ -32,7 +33,7 @@ import type {
   UnackAlertRequest,
 } from "@/ts/interfaces/alert";
 import type { FiringPage } from "@/utils/alerts/firingAlerts";
-import { LIVE_STALE_TIME } from "@/composables/query/cachePolicy";
+import { LIVE_STALE_TIME, MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
 
 type AlertSqlSource = { stream_name: string; stream_type: string; query_condition: unknown };
 
@@ -221,6 +222,32 @@ export const promRulePreviewQuery = (org: string, expression: string, at: number
         throw new Error("Incomplete PromQL rule preview");
       }
       return body.data.result.length;
+    },
+    staleTime: LIVE_STALE_TIME,
+  });
+
+/** The server's PromQL syntax tree, for naming the selectors a query reads. */
+export const promqlParseTreeQuery = (org: string, query: string) =>
+  queryOptions({
+    queryKey: ["alerts", org, "promql-parse-tree", query],
+    queryFn: async (): Promise<unknown> =>
+      (await metrics.parsePromqlQuery({ org_identifier: org, query })).data?.data ?? null,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+/** One metric's series between two epoch seconds, as label maps. */
+export const promqlSeriesQuery = (org: string, metric: string, start: number, end: number) =>
+  queryOptions({
+    queryKey: ["alerts", org, "promql-series", metric, start, end],
+    queryFn: async (): Promise<Record<string, string>[]> => {
+      const response = await metrics.get_promql_series({
+        org_identifier: org,
+        labels: encodeURIComponent(metric),
+        start_time: start,
+        end_time: end,
+      });
+      const data = response.data?.data;
+      return Array.isArray(data) ? data : [];
     },
     staleTime: LIVE_STALE_TIME,
   });

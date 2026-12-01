@@ -31,14 +31,47 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-else-if="chartData"
         :height="5"
         :width="5"
-        :panelSchema="chartData"
+        :panelSchema="renderedSchema"
         :selectedTimeObj="selectedTimeObj"
         :variablesData="{}"
         :searchType="searchTypeForPanel"
         :is_ui_histogram="shouldUseHistogram"
         @result-metadata-update="handleChartDataUpdate"
         @series-data-update="handleSeriesDataUpdate"
+        @error="handleChartError"
       />
+    </div>
+    <div
+      v-if="query && chartData && !noData && verdictSegments.length"
+      data-test="alert-preview-verdict-panel"
+      class="border-border-default flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t px-4 py-3"
+    >
+      <p data-test="alert-preview-verdict" class="text-compact text-text-body first-letter:uppercase">
+        <span
+          v-for="(segment, i) in verdictSegments"
+          :key="i"
+          :class="{ 'font-medium': segment.strong }"
+          >{{ segment.text }}</span
+        >
+      </p>
+      <div class="text-text-secondary ms-auto flex items-center gap-3 text-xs">
+        <span
+          v-if="markLineNames.includes('Critical')"
+          data-test="alert-preview-key-threshold"
+          class="flex items-center gap-1.5"
+        >
+          <span class="bg-status-error-text h-0.5 w-3 rounded-full" />
+          {{ t("alerts.previewVerdict.keyThreshold") }}
+        </span>
+        <span
+          v-if="markLineNames.includes('Warning')"
+          data-test="alert-preview-key-warning"
+          class="flex items-center gap-1.5"
+        >
+          <span class="bg-status-warning-text h-0.5 w-3 rounded-full" />
+          {{ t("alerts.previewVerdict.keyWarning") }}
+        </span>
+      </div>
     </div>
   </div>
 </template>
@@ -65,7 +98,25 @@ import { cloneDeep, debounce } from "lodash-es";
 import { useStore } from "vuex";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import searchService from "@/services/search";
-import { promRulePreviewQuery } from "@/services/alerts.queries";
+import {
+  promRulePreviewQuery,
+  promqlParseTreeQuery,
+  promqlSeriesQuery,
+} from "@/services/alerts.queries";
+import {
+  hasBuilderFilter,
+  measureWords,
+  noSeriesReason,
+  noSeriesSentence,
+  previewCaption,
+  previewVerdict,
+  rangeWords,
+  previewEmptyText,
+  selectorsOf,
+  type PreviewFacts,
+  type PreviewVerdict,
+  type SeriesLabels,
+} from "@/utils/alerts/previewVerdict";
 import { queryClient } from "@/composables/query/queryClient";
 import { b64EncodeUnicode, smartDecodeVrlFunction } from "@/utils/zincutils";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -175,8 +226,16 @@ const selectedTimeObj = ref({});
 const evaluationStatus = ref<{
   wouldTrigger: boolean;
   reason: string;
+  /** The numbers behind the verdict; absent for verdicts with no count (forecast, rule mode). */
+  facts?: PreviewFacts;
+  /** Nothing matched or nothing is filtered, so a would-fire is not good news. */
+  caution?: boolean;
 } | null>(null);
 const { t } = useI18nTyped();
+/** Minutes the preview searched; the verdict says this range, not the alert's own. */
+const rangeMinutes = ref(0);
+const intervalSeconds = ref<number | undefined>(undefined);
+const noSeriesText = ref<I18nText | null>(null);
 
 const store = useStore();
 
@@ -526,6 +585,8 @@ const fetchQuerySchema = async () => {
     // A 4xx is the half-typed query the user is still editing, not an app fault.
     if (status >= 400 && status < 500) console.warn("Failed to fetch query schema:", error);
     else console.error("Failed to fetch query schema:", error);
+    // The old verdict judged a query that no longer runs.
+    evaluationStatus.value = null;
     // Fallback to table view on error
     dashboardPanelData.data.type = "table";
     dashboardPanelData.data.queries[0].customQuery = true;
@@ -579,12 +640,18 @@ const handleChartDataUpdate = (resultMetaData: any) => {
   // (This makes the `selectedTab === "promql"` arm of the chain below dead code.)
   if (props.selectedTab === "promql") return;
 
+  const interval = Array.isArray(resultMetaData?.[0])
+    ? resultMetaData[0].find((p: any) => Number(p?.histogram_interval) > 0)?.histogram_interval
+    : undefined;
+  intervalSeconds.value = interval ? Number(interval) : undefined;
+
   // resultMetaData structure from usePanelDataLoader:
   // resultMetaData[queryIndex] is an array of metadata objects from streaming partitions
   // Each metadata object has structure: {...content, ...content.results}
   // Which includes: hits, total, took, etc.
 
   let resultCount = 0;
+  let facts: Partial<PreviewFacts> = { kind: "count" };
 
   try {
     if (Array.isArray(resultMetaData) && resultMetaData.length > 0) {
@@ -649,7 +716,8 @@ const handleChartDataUpdate = (resultMetaData: any) => {
             }
 
             // Re-apply the aggregation function across time buckets per group, then check having
-            for (const values of groupMap.values()) {
+            const judged: { name: string; value: number }[] = [];
+            for (const [key, values] of groupMap) {
               let aggVal: number;
               switch (aggFunction) {
                 case "min":
@@ -668,7 +736,15 @@ const handleChartDataUpdate = (resultMetaData: any) => {
                   break;
               }
               if (passesHaving(aggVal)) resultCount++;
+              judged.push({ name: key.split("\x00").join(", "), value: aggVal });
             }
+            const low = havingOperator === "<" || havingOperator === "<=";
+            const top = judged.reduce<{ name: string; value: number } | undefined>(
+              (best, g) =>
+                !best || (low ? g.value < best.value : g.value > best.value) ? g : best,
+              undefined,
+            );
+            facts = { kind: "groups", total: judged.length, groupBy: groupByFields, top };
           } else if (allHits.length > 0) {
             // No group_by: single group — aggregate all values and check once
             const values = allHits.map((h: any) => Number(h.zo_sql_num ?? h.alert_agg_value ?? 0));
@@ -690,7 +766,22 @@ const handleChartDataUpdate = (resultMetaData: any) => {
                 break;
             }
             if (passesHaving(aggVal)) resultCount = 1;
+            facts = { kind: "value", value: aggVal };
+          } else {
+            facts = { kind: groupByFields.length ? "groups" : "value", total: 0 };
           }
+          facts = {
+            ...facts,
+            op: havingOperator,
+            limit: numHaving ?? 0,
+            measure: measureWords(
+              aggFunction,
+              props.formData.query_condition?.aggregation?.having?.column,
+              t,
+            ),
+            groupBy: groupByFields,
+            noData: allHits.length === 0,
+          };
 
           // Fallback: if no hits available, use total row count
           if (
@@ -782,6 +873,10 @@ const handleChartDataUpdate = (resultMetaData: any) => {
         }
         // Custom mode without aggregations: sum zo_sql_num from all partitions
         else if (props.selectedTab === "custom" && !props.isAggregationEnabled) {
+          facts = {
+            kind: "count",
+            noFilters: !hasBuilderFilter(props.formData.query_condition?.conditions),
+          };
           // Iterate through ALL partitions to sum zo_sql_num values
           for (const partition of firstQueryMetadata) {
             if (Array.isArray(partition?.hits)) {
@@ -830,7 +925,7 @@ const handleChartDataUpdate = (resultMetaData: any) => {
         //
         // A derived count of ZERO is still a verdict and is still written — the
         // guard is on the payload being usable, never on the count being nonzero.
-        evaluateAndSetStatus(resultCount);
+        evaluateAndSetStatus(resultCount, facts);
       }
     }
   } catch (error) {
@@ -1022,15 +1117,38 @@ const resultLabelFor = (resultCount: number): I18nText => {
  * there is no verdict to compute. Checked by every entry point BEFORE it counts
  * anything, so nothing is evaluated only to be thrown away.
  */
-const writeRealTimeStatus = (): boolean => {
+const writeRealTimeStatus = (count?: number, facts: Partial<PreviewFacts> = {}): boolean => {
   const isRealTime = props.formData.is_real_time === "true" || props.formData.is_real_time === true;
   if (!isRealTime) return false;
+  const counted = count !== undefined;
   evaluationStatus.value = {
-    wouldTrigger: true,
+    // Nothing matched means nothing would fire, so no positive state (P39).
+    wouldTrigger: !counted || count > 0,
     reason: t("alerts.previewEvaluation.realTimeReason"),
+    ...(counted
+      ? {
+          facts: baseFacts({ ...facts, kind: "realtime", count, noData: count === 0 }, count > 0),
+          caution: count === 0 || !!facts.noFilters,
+        }
+      : {}),
   };
   return true;
 };
+
+/** The facts every verdict carries, frozen from the form as it is now. */
+const baseFacts = (facts: Partial<PreviewFacts>, wouldTrigger: boolean): PreviewFacts => ({
+  kind: "count",
+  count: 0,
+  op: props.formData.trigger_condition?.operator || ">=",
+  limit: Number(props.formData.trigger_condition?.threshold || 0),
+  streamType: props.formData.stream_type,
+  tab: props.selectedTab,
+  rangeMinutes: rangeMinutes.value || Number(props.formData.trigger_condition?.period) || 0,
+  periodMinutes: Number(props.formData.trigger_condition?.period) || 0,
+  noData: false,
+  ...facts,
+  wouldTrigger,
+});
 
 /**
  * Write the badge. `level` names the severity that fired, and is set only when
@@ -1042,6 +1160,7 @@ const setEvaluationStatus = (verdict: {
   wouldTrigger: boolean;
   comparison: string;
   level?: PreviewLevel | null;
+  facts?: Partial<PreviewFacts>;
 }) => {
   const args = {
     count: verdict.count,
@@ -1052,8 +1171,16 @@ const setEvaluationStatus = (verdict: {
     ? t("alerts.previewEvaluation.reasonMatch", args)
     : t("alerts.previewEvaluation.reasonNoMatch", args);
 
+  const facts = verdict.facts
+    ? baseFacts(
+        { ...verdict.facts, count: verdict.facts.count ?? verdict.count, level: verdict.level },
+        verdict.wouldTrigger,
+      )
+    : undefined;
   evaluationStatus.value = {
     wouldTrigger: verdict.wouldTrigger,
+    facts,
+    caution: !!facts && (facts.noData || !!facts.noFilters),
     reason: verdict.level
       ? t("alerts.previewEvaluation.reasonLevel", {
           reason: sentence,
@@ -1068,14 +1195,15 @@ const setEvaluationStatus = (verdict: {
 
 // Evaluate and set status based on a result count already gated on value
 // (rows, groups, data points). PromQL goes through evaluatePromqlSeries instead.
-const evaluateAndSetStatus = (resultCount: number) => {
-  if (writeRealTimeStatus()) return;
+const evaluateAndSetStatus = (resultCount: number, facts: Partial<PreviewFacts> = {}) => {
+  if (writeRealTimeStatus(resultCount, facts)) return;
 
   const gate = evaluateCountGate(resultCount);
   setEvaluationStatus({
     count: resultCount,
     wouldTrigger: gate.passes,
     comparison: gate.comparison,
+    facts: { ...facts, noData: facts.noData ?? resultCount === 0 },
   });
 };
 
@@ -1149,10 +1277,12 @@ const evaluatePromqlSeries = (dataSeries: any[]) => {
 
   let criticalCount = 0;
   let firingCount = 0; // warning-or-worse
+  let classified = 0;
 
   for (const series of dataSeries) {
     const value = classifiableSample(series?.data);
     if (value === null) continue;
+    classified++;
     if (promqlSampleMatches(value, operator, critical)) {
       criticalCount++;
       firingCount++;
@@ -1162,6 +1292,19 @@ const evaluatePromqlSeries = (dataSeries: any[]) => {
   }
 
   const hasWarningBand = warning !== null;
+  const promqlFacts = (limit: number): Partial<PreviewFacts> => ({
+    kind: "promql",
+    op: operator ?? ">=",
+    limit,
+    total: classified,
+    noData: dataSeries.length === 0,
+    gate: {
+      op: props.formData.trigger_condition?.operator || ">=",
+      limit: Number(props.formData.trigger_condition?.threshold),
+    },
+  });
+  if (dataSeries.length === 0) void explainNoSeries();
+  else noSeriesText.value = null;
 
   const criticalGate = evaluateCountGate(criticalCount);
   const forecast = props.formData._ui?.forecast;
@@ -1187,6 +1330,7 @@ const evaluatePromqlSeries = (dataSeries: any[]) => {
       wouldTrigger: true,
       comparison: criticalGate.comparison,
       level: hasWarningBand ? "critical" : null,
+      facts: promqlFacts(critical),
     });
     return;
   }
@@ -1201,7 +1345,39 @@ const evaluatePromqlSeries = (dataSeries: any[]) => {
     wouldTrigger: firesWarning,
     comparison: firingGate.comparison,
     level: firesWarning ? "warning" : null,
+    facts: promqlFacts(hasWarningBand && warning !== null ? warning : critical),
   });
+};
+
+let noSeriesGeneration = 0;
+/** Why an empty PromQL chart is empty, from the query's selectors and their series. */
+const explainNoSeries = async () => {
+  const generation = ++noSeriesGeneration;
+  const query = props.query;
+  const org = store.state.selectedOrganization.identifier;
+  noSeriesText.value = null;
+  try {
+    const tree = await queryClient.fetchQuery(promqlParseTreeQuery(org, query));
+    const selectors = selectorsOf(tree);
+    const end = Math.floor(Date.now() / 60_000) * 60;
+    const start = end - (rangeMinutes.value || 60) * 60;
+    const names = [...new Set(selectors.map((sel) => sel.name))];
+    const day: Record<string, SeriesLabels[]> = {};
+    const recent: Record<string, SeriesLabels[]> = {};
+    await Promise.all(
+      names.map(async (name) => {
+        [day[name], recent[name]] = await Promise.all([
+          queryClient.fetchQuery(promqlSeriesQuery(org, name, end - 24 * 3600, end)),
+          queryClient.fetchQuery(promqlSeriesQuery(org, name, start, end)),
+        ]);
+      }),
+    );
+    if (generation !== noSeriesGeneration || query !== props.query) return;
+    const reason = noSeriesReason(selectors, day, recent);
+    noSeriesText.value = reason ? noSeriesSentence(reason, rangeMinutes.value, t) : null;
+  } catch {
+    if (generation === noSeriesGeneration) noSeriesText.value = null;
+  }
 };
 
 // Handle series data update event (PromQL only — every other mode is evaluated
@@ -1244,6 +1420,72 @@ const handleSeriesDataUpdate = (seriesData: any) => {
     console.error("[PreviewAlert] Error processing series data:", error);
   }
 };
+
+/** A failed query leaves nothing to judge, so a verdict from an earlier run must not linger. */
+const handleChartError = (detail: { message?: string } | null | undefined) => {
+  if (!detail?.message) return;
+  evaluationStatus.value = null;
+  noSeriesText.value = null;
+};
+
+const verdict = computed<PreviewVerdict | null>(() => {
+  const status = evaluationStatus.value;
+  if (!status) return null;
+  return status.facts ? previewVerdict(status.facts, t) : { rest: [raw(status.reason)] };
+});
+
+/** The verdict as one line: key keyRest · rest…, with only the key in medium weight. */
+const verdictSegments = computed(() => {
+  const v = verdict.value;
+  if (!v) return [];
+  const out: { text: string; strong: boolean }[] = [];
+  const sep = () => (out.length ? " · " : "");
+  if (v.key) out.push({ text: v.key, strong: true });
+  if (v.keyRest) out.push({ text: ` ${v.keyRest}`, strong: false });
+  if (v.key && rangeMinutes.value)
+    out.push({ text: ` in ${rangeWords(rangeMinutes.value, t)}`, strong: false });
+  for (const part of v.rest) out.push({ text: `${sep()}${part}`, strong: false });
+  return out;
+});
+
+const noData = computed(() => !!evaluationStatus.value?.facts?.noData);
+
+/** The empty chart says why it is empty, through the panel's own no-data text. */
+const renderedSchema = computed(() => {
+  const facts = evaluationStatus.value?.facts;
+  if (!chartData.value || !facts?.noData) return chartData.value;
+  const text =
+    facts.kind === "promql" && noSeriesText.value ? noSeriesText.value : previewEmptyText(facts, t);
+  return { ...chartData.value, config: { ...chartData.value.config, no_data_text: text } };
+});
+
+const markLineNames = computed<string[]>(() => {
+  const lines = (chartData.value as { config?: { mark_line?: { name?: string }[] } })?.config
+    ?.mark_line;
+  return Array.isArray(lines) ? lines.map((line) => line.name ?? "") : [];
+});
+
+const caption = computed<I18nText | null>(() => {
+  if ((chartData.value as { type?: string })?.type !== "line" || !rangeMinutes.value) return null;
+  const aggregated = props.selectedTab === "custom" && props.isAggregationEnabled;
+  const aggregation = props.formData.query_condition?.aggregation;
+  return previewCaption(
+    {
+      tab: props.selectedTab,
+      streamType: props.formData.stream_type,
+      measure: aggregated
+        ? measureWords(aggregation?.function, aggregation?.having?.column, t)
+        : undefined,
+      intervalSeconds: intervalSeconds.value,
+      rangeMinutes: rangeMinutes.value,
+      periodMinutes:
+        props.selectedTab === "promql"
+          ? undefined
+          : Number(props.formData.trigger_condition?.period) || 0,
+    },
+    t,
+  );
+});
 
 let rulePreviewGeneration = 0;
 const refreshRulePreview = async (at: number) => {
@@ -1304,6 +1546,7 @@ const refreshData = () => {
   }
 
   const startTime = endTime - new_relative_time * 60 * 1000000;
+  rangeMinutes.value = Number(new_relative_time) || 0;
 
   dashboardPanelData.meta.dateTime = {
     start_time: new Date(startTime),
@@ -1527,11 +1770,11 @@ watch(
     props.isUsingBackendSql,
   ],
   (next, prev) => {
-    if (next[0] !== prev?.[0]) {
+    // Typed inputs wait for a pause; a stream, tab or operator pick refreshes at once.
+    if ([0, 3, 4, 6].some((i) => next[i] !== prev?.[i])) {
       debouncedRefreshFromProps();
       return;
     }
-    // Only typing needs the debounce; a stream, tab or threshold change must not show stale results.
     debouncedRefreshFromProps.cancel();
     refreshFromProps();
   },
@@ -1539,6 +1782,15 @@ watch(
 );
 
 onBeforeUnmount(() => debouncedRefreshFromProps.cancel());
+
+// A verdict from another query mode judged a different query.
+watch(
+  () => props.selectedTab,
+  () => {
+    evaluationStatus.value = null;
+    noSeriesText.value = null;
+  },
+);
 
 // Refresh data on mount if we already have a query
 onMounted(() => {
