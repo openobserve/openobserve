@@ -363,7 +363,6 @@ mod tests {
             },
             deleted: false,
             selection: None,
-            index_exact: false,
         }
     }
 

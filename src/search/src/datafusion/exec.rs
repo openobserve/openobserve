@@ -442,7 +442,7 @@ impl TableBuilder {
         self
     }
 
-    /// Filters rows by the index condition in the files not marked `index_exact`.
+    /// Filters rows by the index condition in the files the index did not decide exactly.
     pub fn index_condition(mut self, index_condition: Option<IndexCondition>) -> Self {
         self.index_condition = index_condition;
         self
@@ -508,7 +508,7 @@ impl TableBuilder {
         ScanKey {
             format,
             timestamp_filter,
-            index_filter: self.index_condition.is_some() && !file.index_exact,
+            index_filter: self.index_condition.is_some() && !file.index_exact(),
         }
     }
 
@@ -965,7 +965,10 @@ mod tests {
     }
 
     fn index_exact(mut file: FileKey) -> FileKey {
-        file.index_exact = true;
+        file.with_selection(config::meta::stream::FileSelection::Rows {
+            rows: Arc::new(arrow::buffer::BooleanBuffer::new_set(1)),
+            exact: true,
+        });
         file
     }
 
@@ -1090,7 +1093,6 @@ mod tests {
                 account: "test_account".to_string(),
                 id: 1,
                 selection: None,
-                index_exact: false,
             }];
 
             let ctx = metrics_session_context(&session, FileSortOrder::None).await?;
@@ -1135,7 +1137,6 @@ mod tests {
                 account: "test_account".to_string(),
                 id: 1,
                 selection: None,
-                index_exact: false,
             }];
 
             let builder = TableBuilder::new().sort_order(FileSortOrder::TimestampDesc);

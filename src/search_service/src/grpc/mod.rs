@@ -34,7 +34,7 @@ use ::search::types::QueryParams;
 pub type SearchTable = Result<(Vec<Arc<dyn TableProvider>>, ScanStats, HashSet<u64>)>;
 
 /// Create the tables over `files`. Files reaching outside the query time range get the
-/// timestamp filter, and files not marked `index_exact` get the index condition.
+/// timestamp filter, and files the index did not decide exactly get the index condition.
 #[allow(clippy::too_many_arguments)]
 pub async fn create_tables_from_files(
     files: Vec<FileKey>,

@@ -58,7 +58,7 @@ pub fn generate_access_plan(file: &mut PartitionedFile) {
 
     match file_format {
         FileFormat::Parquet => match selection {
-            FileSelection::Rows(row_ids) => {
+            FileSelection::Rows { rows: row_ids, .. } => {
                 let selection = RowSelection::from_boolean_buffer((*row_ids).clone());
                 file.extensions.insert(ParquetRowSelection::new(selection));
             }
@@ -71,7 +71,7 @@ pub fn generate_access_plan(file: &mut PartitionedFile) {
             }
         },
         FileFormat::Vortex => match selection {
-            FileSelection::Rows(row_ids) => {
+            FileSelection::Rows { rows: row_ids, .. } => {
                 if let Some(access_plan) = generate_vortex_access_plan(&row_ids) {
                     file.extensions.insert(access_plan);
                 }
@@ -266,7 +266,10 @@ mod tests {
         let file = attach_plan(
             "helpers_parquet_mask",
             "files/org/logs/app/2026/01/01/00/indexed-v1-1.parquet",
-            FileSelection::Rows(row_ids.clone()),
+            FileSelection::Rows {
+                rows: row_ids.clone(),
+                exact: true,
+            },
             None,
         )
         .await;

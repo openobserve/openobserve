@@ -68,8 +68,8 @@ use crate::{
     types::QueryParams,
 };
 
-/// Filter file list using tantivy index, and mark the files whose rows the index
-/// decided exactly with `index_exact`.
+/// Filter file list using tantivy index; a file's selection records whether the
+/// index decided its rows exactly.
 #[tracing::instrument(name = "service:search:grpc:storage:tantivy_search", skip_all)]
 pub async fn tantivy_search(
     query: Arc<QueryParams>,
@@ -247,16 +247,16 @@ pub async fn tantivy_search(
             // Each result corresponds to a file in the file list
             match result {
                 Ok((file_name, result, has_skipped_conditions)) => {
-                    // skipped conditions make the index result a superset of the matching rows
-                    if let Some(file) = file_list_map.get_mut(&file_name) {
-                        file.index_exact = !has_skipped_conditions;
-                    }
                     match result {
                         TantivyResult::RowIdsSelection(row_ids) => {
                             let matched = row_ids.count_set_bits() as u64;
                             tantivy_result_builder.add_row_nums(matched);
                             let file = file_list_map.get_mut(&file_name).unwrap();
-                            file.with_selection(FileSelection::Rows(row_ids));
+                            // skipped conditions make the rows a superset of the matching ones
+                            file.with_selection(FileSelection::Rows {
+                                rows: row_ids,
+                                exact: !has_skipped_conditions,
+                            });
                         }
                         TantivyResult::SelectCandidates(candidates) => {
                             tantivy_result_builder.add_select_candidates(file_name, candidates);
@@ -659,7 +659,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(files.len(), 2);
-        assert!(files.iter().all(|file| !file.index_exact));
+        assert!(files.iter().all(|file| !file.index_exact()));
     }
 
     #[test]
