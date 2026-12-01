@@ -25,6 +25,7 @@ import {
 import type { QueryRef } from "./actions/types";
 import type { ContextChip } from "./context/types";
 import { isFirstPartyTool } from "./navigationRoutes";
+import { isVendorLabel } from "./vendorTools";
 
 /** A typed query from a `query` frame or a tool result's `query`; times are epoch ms. */
 export interface QueryBlockData {
@@ -711,6 +712,7 @@ function flatContext(context: Record<string, any> | undefined): Record<string, u
 }
 
 function kindOf(tool: string, args: Record<string, unknown>): StepKind {
+  if (isVendorLabel(tool)) return "tool";
   const name = tool.replace(/^o2_/, "");
   if (/^searchsql$/i.test(name)) return "query";
   if (/promql|prometheus/i.test(name)) return "promql";

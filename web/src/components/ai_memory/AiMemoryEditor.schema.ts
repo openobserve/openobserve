@@ -26,7 +26,6 @@ export const makeAiMemorySchema = (t: (_k: string) => string) => {
     );
   return z.object({
     content: z.string(),
-    // "" is the toolset's "inherit" or the org's "default".
     agent_memory_writes: z.enum(["inherit", "review", "auto", "off"]),
     user_writes: z.boolean(),
     max_kib: kib,
@@ -43,6 +42,6 @@ export const aiMemoryDefaults = (m?: Memory | null): AiMemoryForm => ({
     : "inherit",
   user_writes: m ? m.agent_memory_writes_effective !== "off" : true,
   max_kib: m?.max_bytes ? String(Math.round(m.max_bytes / 1024)) : "",
-  // A 0 here failed validation on a field toolset and user memories never show, so Save did nothing.
+  // Empty leaves the limit as is.
   user_max_kib: m?.user_max_bytes ? String(Math.round(m.user_max_bytes / 1024)) : "",
 });

@@ -273,6 +273,33 @@ describe("ToolsetsTab", () => {
     expect(w.find('[data-test="ai-toolsets-add-btn"]').exists()).toBe(false);
     expect(w.find('[data-test="ai-toolset-pagerduty-edit"]').exists()).toBe(true);
     expect(menuAction(w, "delete").exists()).toBe(true);
+    expect(w.find('[data-test="o2-table-th-actions"]').exists()).toBe(true);
+  });
+
+  it("shows a viewer no Edit or Delete and never opens the form, so nothing is discovered", async () => {
+    const row = { ...ROWS[0], enabled: true, status: { state: "ok" } };
+    vi.mocked(aiToolsets.list).mockImplementation(
+      async (_org, params) =>
+        ({
+          data: { toolsets: params?.permission === "update" ? [] : [row], can_create: false },
+        }) as never,
+    );
+    const h = settingsHarness({});
+    await h.router.push("/settings/assistant/toolsets?action=edit&id=1");
+    const w = mount(ToolsetsTab, { global: { plugins: h.plugins }, attachTo: document.body });
+    wrapper = w;
+    await settle();
+    await vi.waitFor(() => expect(w.find('[data-test="o2-table-row-0"]').exists()).toBe(true));
+    expect(aiToolsets.list).toHaveBeenCalledWith(expect.anything(), {
+      limit: 100000,
+      permission: "update",
+    });
+    expect(w.find('[data-test="ai-toolset-pagerduty-edit"]').exists()).toBe(false);
+    expect(menuAction(w, "delete").exists()).toBe(false);
+    expect(w.find('[data-test="o2-table-th-actions"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-toolset-form"]').exists()).toBe(false);
+    expect(aiToolsets.get).not.toHaveBeenCalled();
+    expect(h.router.currentRoute.value.query).toEqual({});
   });
 
   it("drops a create link the caller may not use, so the page never titles a missing form", async () => {

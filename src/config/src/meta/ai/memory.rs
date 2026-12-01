@@ -955,25 +955,21 @@ mod tests {
             "every pattern of the shared file compiles"
         );
         let token = format!("ghp_{}", "a".repeat(36));
+        let jwt = ["eyJhbGciOiJIUzI1", "eyJzdWIiOiIxMjM0", "SflKxwRJSMeKKF2Q"].join(".");
+        let url = format!("https://bob:{}@db.example.com", "hunter2");
         let cases = [
-            ("key AKIAABCDEFGHIJKLMNOP here", Some("AWS access key")),
+            ("key AKIAABCDEFGHIJKLMNOP here", Some("AWS access key")), // gitleaks:allow
             (token.as_str(), Some("GitHub token")),
             ("xoxb-1234567890-abcdef", Some("Slack token")),
             ("-----BEGIN RSA PRIVATE KEY-----", Some("private key")),
-            (
-                "eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.SflKxwRJSMeKKF2Q",
-                Some("JWT"),
-            ),
-            (
-                "https://bob:hunter2@db.example.com",
-                Some("credentials in a URL"),
-            ),
+            (jwt.as_str(), Some("JWT")),
+            (url.as_str(), Some("credentials in a URL")),
             (
                 "Authorization: Bearer abcdefghijklmnopqrstuvwxyz",
                 Some("bearer or Api-Token credential"),
             ),
             (
-                "api_key: 0123456789abcdef0123",
+                "api_key: 0123456789abcdef0123", // gitleaks:allow
                 Some("key, token or password value"),
             ),
             ("Use `service:<name> status:error` for error rate", None),
@@ -986,7 +982,7 @@ mod tests {
             assert_eq!(secret_pattern(text), expected, "{text}");
         }
         assert_eq!(
-            validate_content(MemoryScope::Org, "AKIAABCDEFGHIJKLMNOP", None),
+            validate_content(MemoryScope::Org, "AKIAABCDEFGHIJKLMNOP", None), // gitleaks:allow
             Err(ContentError::LooksLikeSecret {
                 pattern: "AWS access key"
             })
