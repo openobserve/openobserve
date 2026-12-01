@@ -1053,7 +1053,7 @@ async fn find_in(
 }
 
 /// Writes the handoff computed from `existing` only while the row still carries its revision, so a
-/// racing handoff's team and requester are never overwritten with the stale ones (S2-03).
+/// racing handoff's team and requester are never overwritten with the stale ones.
 async fn write_hand_over(
     client: &impl ConnectionTrait,
     existing: &oncall_responses::Model,

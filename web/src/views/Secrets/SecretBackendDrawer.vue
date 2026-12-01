@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- Connect or edit one external store (X2–X4, X8, X9). Static credentials only until V15. -->
+<!-- Connect or edit one external store. Static credentials only until cloud identity is live. -->
 <template>
   <ODrawer
     :open="!!kind"

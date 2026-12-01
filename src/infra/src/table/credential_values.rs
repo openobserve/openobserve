@@ -36,7 +36,8 @@ use crate::{
 
 /// Prefix of every ciphertext sealed with associated data.
 pub const AD_PREFIX: &str = "o2ad1:";
-/// Stored `owner_kind` of a named store value, a P1-E pointer row and an owned probe token.
+/// Stored `owner_kind` of a named store value, an external-store pointer row and an owned probe
+/// token.
 pub const OWNER_KIND_ORG_SECRET: &str = "org_secret";
 pub const OWNER_KIND_ORG_SECRET_POINTER: &str = "org_secret_pointer";
 pub const OWNER_KIND_PROBE_TOKEN: &str = "probe_token";

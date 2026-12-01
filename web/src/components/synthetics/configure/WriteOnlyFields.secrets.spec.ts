@@ -49,7 +49,7 @@ const mountHttp = (check = httpCheck()) =>
     global: { plugins: [i18n, store], stubs: { FilterBuilder: true } },
   });
 
-describe("check editor write-only rows (U5)", () => {
+describe("check editor write-only rows", () => {
   it("shows a kept header as Set by who, with Replace and no value", () => {
     const w = mountHttp();
     const kept = w.find("[data-test='synthetics-check-http-header-value-0-kept']");
@@ -84,7 +84,7 @@ describe("check editor write-only rows (U5)", () => {
     expect(isKept(next, slotKey.header("X-Session-Token"))).toBe(true);
   });
 
-  it("shows the capture-off note only for checks with write-only values (U5b)", () => {
+  it("shows the capture-off note only for checks with write-only values", () => {
     const base = { capture: { screenshot: "on-fail" }, variables: [] } as any;
     const on = mount(CheckCapture, {
       props: { check: { ...base, writeOnly: { "auth.password": META } } },
@@ -97,7 +97,7 @@ describe("check editor write-only rows (U5)", () => {
     expect(off.find("[data-test='synthetics-check-capture-off-note']").exists()).toBe(false);
   });
 
-  it("explains a private-location refusal by name (U5l)", () => {
+  it("explains a private-location refusal by name", () => {
     const w = mount(SecretSaveRefusal, {
       props: { refusal: { code: "secret_private_location_refused", secret: "DEPLOY_TOKEN" } },
       global: { plugins: [i18n] },

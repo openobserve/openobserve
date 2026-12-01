@@ -29,8 +29,8 @@ use crate::{
 };
 
 pub const LEVEL_STORE: u32 = 1;
-pub const LEVEL_P1_11: u32 = 2;
-pub const NODE_LEVEL: u32 = LEVEL_P1_11;
+pub const LEVEL_REFS: u32 = 2;
+pub const NODE_LEVEL: u32 = LEVEL_REFS;
 // Raise the floor at the release cut to the first version that ships the store.
 pub const STORE_FLOOR_VERSION: &str = "v1.3.0-rc1";
 const PREFIX: &str = "/secret_store/sys/capability/";
@@ -184,9 +184,9 @@ mod tests {
 
     #[test]
     fn store_release_floors_exceed_released_versions() {
-        use crate::{cluster::version_at_least, secret_store::external::P1E1_RELEASE};
+        use crate::{cluster::version_at_least, secret_store::external::EXTERNAL_STORE_RELEASE};
 
-        let floors = [STORE_FLOOR_VERSION, P1E1_RELEASE];
+        let floors = [STORE_FLOOR_VERSION, EXTERNAL_STORE_RELEASE];
         for floor in floors {
             assert!(version_at_least(floor, "v1.2.0"));
             assert!(!version_at_least("v1.2.0", floor));
@@ -231,9 +231,9 @@ mod tests {
     }
 
     #[test]
-    fn r13_45_coordinator_lists_full_records_and_skips_malformed_values() {
+    fn coordinator_lists_full_records_and_skips_malformed_values() {
         isolated_store_test(
-            "secret_store::capability::tests::r13_45_coordinator_lists_full_records_and_skips_malformed_values",
+            "secret_store::capability::tests::coordinator_lists_full_records_and_skips_malformed_values",
             async {
                 crate::db::create_table().await.unwrap();
                 let db = SqliteDb::default();
@@ -283,7 +283,7 @@ mod tests {
     }
 
     #[test]
-    fn r13_45_writer_avoids_the_value_stripping_coordinator_helper() {
+    fn writer_avoids_the_value_stripping_coordinator_helper() {
         let source = include_str!("capability.rs");
         let (production, _) = source.split_once("#[cfg(test)]\nmod tests").unwrap();
         assert!(!production.contains(concat!("put_into_db_", "coordinator(")));

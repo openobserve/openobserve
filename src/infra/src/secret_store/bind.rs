@@ -872,11 +872,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d252_bind_request_and_signed_rows_follow_each_save() {
+    async fn bind_request_and_signed_rows_follow_each_save() {
         if !crate::table::testing::meta_store().await {
             return;
         }
-        if !isolated("d252_bind_request_and_signed_rows_follow_each_save") {
+        if !isolated("bind_request_and_signed_rows_follow_each_save") {
             return;
         }
         let mut f = Fixture::new(ConsumerType::AlertDestination).await;
@@ -969,11 +969,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn r14_07_stale_or_changed_digests_require_every_ref() {
+    async fn stale_or_changed_digests_require_every_ref() {
         if !crate::table::testing::meta_store().await {
             return;
         }
-        if !isolated("r14_07_stale_or_changed_digests_require_every_ref") {
+        if !isolated("stale_or_changed_digests_require_every_ref") {
             return;
         }
         let mut f = Fixture::new(ConsumerType::SyntheticsCheck).await;
@@ -1016,11 +1016,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn r14_08_races_require_fresh_preflight() {
+    async fn races_require_fresh_preflight() {
         if !crate::table::testing::meta_store().await {
             return;
         }
-        if !isolated("r14_08_races_require_fresh_preflight") {
+        if !isolated("races_require_fresh_preflight") {
             return;
         }
         let mut f = Fixture::new(ConsumerType::AlertDestination).await;
@@ -1078,11 +1078,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d270_unpinned_secret_refuses_the_bind() {
+    async fn unpinned_secret_refuses_the_bind() {
         if !crate::table::testing::meta_store().await {
             return;
         }
-        if !isolated("d270_unpinned_secret_refuses_the_bind") {
+        if !isolated("unpinned_secret_refuses_the_bind") {
             return;
         }
         let mut f = Fixture::new(ConsumerType::AlertDestination).await;
@@ -1153,11 +1153,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d271_any_host_binds_require_access_put() {
+    async fn any_host_binds_require_access_put() {
         if !crate::table::testing::meta_store().await {
             return;
         }
-        if !isolated("d271_any_host_binds_require_access_put") {
+        if !isolated("any_host_binds_require_access_put") {
             return;
         }
         let mut f = Fixture::new(ConsumerType::AiToolset).await;
@@ -1230,11 +1230,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d263_allowlist_changes_share_the_metadata_cap() {
+    async fn allowlist_changes_share_the_metadata_cap() {
         if !crate::table::testing::meta_store().await {
             return;
         }
-        if !isolated("d263_allowlist_changes_share_the_metadata_cap") {
+        if !isolated("allowlist_changes_share_the_metadata_cap") {
             return;
         }
         let mut f = Fixture::new(ConsumerType::AlertDestination).await;
@@ -1305,11 +1305,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn r14_08_dependency_only_save_signs_and_denies_inactive_or_unknown_secrets() {
+    async fn dependency_only_save_signs_and_denies_inactive_or_unknown_secrets() {
         if !crate::table::testing::meta_store().await {
             return;
         }
-        if !isolated("r14_08_dependency_only_save_signs_and_denies_inactive_or_unknown_secrets") {
+        if !isolated("dependency_only_save_signs_and_denies_inactive_or_unknown_secrets") {
             return;
         }
         let mut f = Fixture::new(ConsumerType::SyntheticsCheck).await;
@@ -1386,11 +1386,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d162_gate_must_be_latched_before_preflight() {
+    async fn gate_must_be_latched_before_preflight() {
         if !crate::table::testing::meta_store().await {
             return;
         }
-        if !isolated("d162_gate_must_be_latched_before_preflight") {
+        if !isolated("gate_must_be_latched_before_preflight") {
             return;
         }
         let f = Fixture::new(ConsumerType::AlertDestination).await;
@@ -1410,11 +1410,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d301_one_spelling_in_two_fields_signs_each_field_binding() {
+    async fn one_spelling_in_two_fields_signs_each_field_binding() {
         if !crate::table::testing::meta_store().await {
             return;
         }
-        if !isolated("d301_one_spelling_in_two_fields_signs_each_field_binding") {
+        if !isolated("one_spelling_in_two_fields_signs_each_field_binding") {
             return;
         }
         let mut f = Fixture::new(ConsumerType::AlertDestination).await;
@@ -1458,7 +1458,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn r14_08_two_retries_return_policy_changed() {
+    async fn two_retries_return_policy_changed() {
         let preflights = Cell::new(0);
         let attempts = Cell::new(0);
         let result = bind_with_retry(

@@ -1239,7 +1239,7 @@ mod tests {
     }
 
     #[test]
-    fn d225_writer_uses_the_configured_floor_only_with_a_key() {
+    fn writer_uses_the_configured_floor_only_with_a_key() {
         let key = aes(1);
         let row = row("org", DEFAULT_DEK_NAME, String::new());
         let id = WrapId::from(&row);
@@ -1290,7 +1290,7 @@ mod tests {
     }
 
     #[test]
-    fn d225_wrap_floor_accepts_only_the_two_config_values() {
+    fn wrap_floor_accepts_only_the_two_config_values() {
         assert_eq!(WrapFloor::parse(""), Ok(WrapFloor::None));
         assert_eq!(WrapFloor::parse("o2w2"), Ok(WrapFloor::O2w2));
         for invalid in ["AESenc", "O2W2", "o2w2:", " o2w2"] {
@@ -1299,7 +1299,7 @@ mod tests {
     }
 
     #[test]
-    fn d225_o2w2_authenticates_each_identity_field() {
+    fn o2w2_authenticates_each_identity_field() {
         let original = bound_row("alpha", DEFAULT_DEK_NAME, "dek");
         for changed in [
             Model {
@@ -1324,7 +1324,7 @@ mod tests {
     }
 
     #[test]
-    fn d225_system_floor_requires_an_authenticated_o2w2_dek() {
+    fn system_floor_requires_an_authenticated_o2w2_dek() {
         let bound = bound_row("alpha", DEFAULT_DEK_NAME, "dek");
         assert_eq!(read(&bound, WrapFloor::O2w2).unwrap(), "dek");
         let old = row("alpha", DEFAULT_DEK_NAME, aesenc("dek"));
@@ -1360,7 +1360,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d225_unflagged_aes_boot_preserves_every_row() {
+    async fn unflagged_aes_boot_preserves_every_row() {
         let db = db().await;
         seed(&db, mixed_rows()).await;
         let before = stored(&db).await;
@@ -1395,7 +1395,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d225_flagged_boot_with_an_older_node_migrates_nothing() {
+    async fn flagged_boot_with_an_older_node_migrates_nothing() {
         let db = db().await;
         seed(&db, mixed_rows()).await;
         let before = stored(&db).await;
@@ -1417,7 +1417,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d225_flagged_boot_rolls_back_and_retries_atomically() {
+    async fn flagged_boot_rolls_back_and_retries_atomically() {
         let db = db().await;
         let mut rows = mixed_rows();
         rows.extend([
@@ -1479,7 +1479,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d225_migration_verification_and_conditional_updates_rollback_on_error() {
+    async fn migration_verification_and_conditional_updates_rollback_on_error() {
         let db = db().await;
         seed(&db, vec![row("alpha", "user", legacy("user-key"))]).await;
         let before = stored(&db).await;
@@ -1499,7 +1499,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d225_invalid_base64_aborts_flagged_migration() {
+    async fn invalid_base64_aborts_flagged_migration() {
         let db = db().await;
         seed(
             &db,
@@ -1518,7 +1518,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn r15_f09_flagged_migration_repairs_a_late_aesenc_system_dek() {
+    async fn flagged_migration_repairs_a_late_aesenc_system_dek() {
         let db = db().await;
         seed(&db, vec![row("alpha", DEFAULT_DEK_NAME, legacy("dek-a"))]).await;
         assert!(matches!(
@@ -1553,7 +1553,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d225_count_unprefixed_includes_planted_rows() {
+    async fn count_unprefixed_includes_planted_rows() {
         let db = db().await;
         seed(
             &db,
@@ -1571,7 +1571,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d225_no_master_key_refuses_both_prefixes_and_ignores_the_flags() {
+    async fn no_master_key_refuses_both_prefixes_and_ignores_the_flags() {
         let db = db().await;
         let legacy = row("alpha", DEFAULT_DEK_NAME, legacy("dek-a"));
         seed(&db, vec![legacy.clone()]).await;
@@ -1606,7 +1606,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d225_wrong_key_or_wrong_o2w2_identity_writes_nothing() {
+    async fn wrong_key_or_wrong_o2w2_identity_writes_nothing() {
         let bound = bound_row("alpha", "user", "value");
         for (mode, bad) in [
             (aes(2), row("alpha", "user", aesenc("value"))),

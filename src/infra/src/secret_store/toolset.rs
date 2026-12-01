@@ -211,7 +211,7 @@ impl Candidate {
         }
         match principal {
             AgentPrincipal::Delegated { .. } => Err(Omitted::Delegated),
-            // Inline-only toolsets keep loading for automation until their P2 migration.
+            // Inline-only toolsets keep loading for automation until a later migration flags them.
             AgentPrincipal::Automation { .. } => {
                 if self.ref_ids.is_empty() || self.automation_allowed {
                     Ok(())
@@ -381,7 +381,7 @@ pub fn automation_allowed(data: &Value) -> bool {
     data.get(AUTOMATION_ALLOWED).and_then(Value::as_bool) == Some(true)
 }
 
-/// Every string in `data` with its slot; a ref outside an MCP header value is refused (V40 N2).
+/// Every string in `data` with its slot; a ref outside an MCP header value is refused.
 pub fn slots(kind: &str, data: &Value) -> Result<Vec<CredentialSlot>, SecretErrorCode> {
     let mut out = Vec::new();
     let mut path = Vec::new();
@@ -1025,7 +1025,7 @@ mod tests {
     }
 
     #[test]
-    fn v40_n2_cli_slots_refuse_every_store_ref() {
+    fn cli_slots_refuse_every_store_ref() {
         let refused = [
             (
                 "cli",
@@ -1270,7 +1270,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d41_delegated_chat_gets_no_secret_bearing_toolset_even_with_manage() {
+    async fn delegated_chat_gets_no_secret_bearing_toolset_even_with_manage() {
         let authz = FakeAuthz::allowing(&[("secrets:2pA", "GET"), ("secrets:2pA", "PUT")]);
         assert_eq!(
             mcp_with_ref(true).admit(&delegated(), &authz).await,
@@ -1281,7 +1281,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d42_automation_loads_a_ref_toolset_only_when_allowed_and_asks_fga_nothing() {
+    async fn automation_loads_a_ref_toolset_only_when_allowed_and_asks_fga_nothing() {
         let authz = FakeAuthz::default();
         assert_eq!(
             mcp_with_ref(false).admit(&automation(), &authz).await,
@@ -1295,7 +1295,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn v37_direct_chat_needs_use_and_manage_on_every_ref() {
+    async fn direct_chat_needs_use_and_manage_on_every_ref() {
         let use_only = FakeAuthz::allowing(&[("secrets:2pA", "GET")]);
         assert_eq!(
             mcp_with_ref(false).admit(&user(), &use_only).await,
@@ -1314,7 +1314,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d289_inline_credentials_are_secret_bearing() {
+    async fn inline_credentials_are_secret_bearing() {
         let t = cli_inline();
         assert!(t.secret_bearing());
         let none = FakeAuthz::default();
@@ -1330,7 +1330,7 @@ mod tests {
         );
         let put = FakeAuthz::allowing(&[("ai_toolsets:_all_acme", "PUT")]);
         assert_eq!(t.admit_at(&user(), &put, true).await, Ok(()));
-        // RCA keeps loading inline-only toolsets until the P2 migration writes the flag.
+        // RCA keeps loading inline-only toolsets until a later migration writes the flag.
         assert_eq!(t.admit_at(&automation(), &none, true).await, Ok(()));
         for principal in [user(), delegated(), automation()] {
             assert_eq!(plain_skill().admit(&principal, &none).await, Ok(()));
@@ -1526,7 +1526,7 @@ mod tests {
             (loaded, omitted)
         };
         let manage = FakeAuthz::allowing(&[("secrets:2pA", "GET"), ("secrets:2pA", "PUT")]);
-        // E2-1: with no latch on record the inline-only CLI toolset loads as before the store.
+        // With no latch on record the inline-only CLI toolset loads as before the store.
         assert!(!crate::secret_store::gate::durably_latched().await.unwrap());
         for principal in [user(), delegated()] {
             let none = FakeAuthz::default();
@@ -1563,7 +1563,7 @@ mod tests {
         respell_rewrites_a_signed_toolset_header(&org).await;
     }
 
-    /// D164 respell half on a real toolset row: the header is respelled and the digest is kept.
+    /// The respell half on a real toolset row: the header is respelled and the digest is kept.
     async fn respell_rewrites_a_signed_toolset_header(org: &str) {
         use config::meta::secret_store::digest::{
             AuthTagInput, BoundRef, delivery_digest, dep_digests, encode_dep_digests,

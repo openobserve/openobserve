@@ -15,7 +15,7 @@
 
 import http from "./http";
 
-// External stores (design §6 P1-E); shapes mirror `config::meta::secret_store::api`.
+// External stores; shapes mirror `config::meta::secret_store::api`.
 
 export type BackendKind = "aws_sm" | "gcp_sm" | "azure_kv";
 export type BackendAuthMode = "static" | "mapped" | "region_issuer";
@@ -64,14 +64,14 @@ export interface UpdateBackendRequest {
   expected_backend_rev: string;
 }
 
-/** `POST …/test {locator}`: only a result class and code, never the value (V37). */
+/** `POST …/test {locator}`: only a result class and code, never the value. */
 export interface BackendTestResult {
   ok: boolean;
   class?: string;
   code?: string;
 }
 
-/** `GET …/backends/{id}/identity` (design §6 P1-E API). */
+/** `GET …/backends/{id}/identity`. */
 export interface BackendIdentity {
   provider: string;
   state: string;

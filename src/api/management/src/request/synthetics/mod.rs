@@ -212,7 +212,7 @@ impl SecretStoreAuthz for StrictAuthz {
 }
 
 /// Every save-time permission of a check in one place, so a replicated save is authorized exactly
-/// as a local one (R14-19). A create's POST stays with the route gate, which reads `?folder=`.
+/// as a local one. A create's POST stays with the route gate, which reads `?folder=`.
 pub async fn authorize_check_save(
     user_id: &str,
     org_id: &str,
@@ -743,7 +743,7 @@ struct JobAckResult {
 /// mode where presigned URLs are impossible.
 /// Keys are validated against the authed org + synthetic so a caller can only
 /// read artifacts belonging to that synthetic.
-/// Artifacts of a secret-bearing check are never served, whoever asks (D227).
+/// Artifacts of a secret-bearing check are never served, whoever asks.
 async fn refuse_secret_bearing_artifacts(org_id: &str, id: &str) -> Result<(), Response> {
     match openobserve_synthetics::job_api::secret_bearing(org_id, id).await {
         Ok(false) => Ok(()),
@@ -4138,7 +4138,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn s02_a_child_editor_needs_strict_use_of_parent_secrets() {
+    async fn a_child_editor_needs_strict_use_of_parent_secrets() {
         let authz = ObjectAuthz {
             allowed: vec!["GET secrets:allowed".into()],
             fail: false,
@@ -4176,7 +4176,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn s02_a_child_editor_needs_use_of_every_parent_environment() {
+    async fn a_child_editor_needs_use_of_every_parent_environment() {
         use openobserve_synthetics::service::variables::environment_object;
         let authz = ObjectAuthz {
             allowed: vec![format!("PUT {}", environment_object("staging"))],
@@ -4201,7 +4201,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn s02_an_unavailable_authorizer_stops_the_child_save() {
+    async fn an_unavailable_authorizer_stops_the_child_save() {
         let authz = ObjectAuthz {
             allowed: vec![],
             fail: true,

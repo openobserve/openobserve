@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! The toolset save: slot rules, write-only keeps, strict checks and the U42 bind transaction.
+//! The toolset save: slot rules, write-only keeps, strict checks and the bind transaction.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -1096,8 +1096,8 @@ mod tests {
             state: GateState::Latched,
             suspended: false,
         }));
-        v40_n2_cli_refs_refused_at_save().await;
-        v37_manage_regate_and_automation_flag().await;
+        cli_refs_refused_at_save().await;
+        manage_regate_and_automation_flag().await;
         unknown_secret_and_plain_toolsets().await;
         variable_dependency_names_are_hidden_on_toolset_save().await;
         normalized_clashes_write_nothing().await;
@@ -1336,7 +1336,7 @@ mod tests {
         }
     }
 
-    async fn v40_n2_cli_refs_refused_at_save() {
+    async fn cli_refs_refused_at_save() {
         let org = unique("tsave_cli");
         let id = ksuid();
         let cli = row(
@@ -1377,7 +1377,7 @@ mod tests {
         );
     }
 
-    async fn v37_manage_regate_and_automation_flag() {
+    async fn manage_regate_and_automation_flag() {
         let org = unique("tsave_mcp");
         let secret = ready_secret(&org, "GH").await;
         let id = ksuid();

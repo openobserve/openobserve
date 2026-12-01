@@ -58,13 +58,13 @@ const mountOpen = async (items: SecretPickerItem[], fga: "on" | "off" = "on") =>
   return w;
 };
 
-describe("SecretPicker (U1, U1f, U7)", () => {
+describe("SecretPicker", () => {
   beforeEach(() => {
     queryClient.clear();
     vi.clearAllMocks();
   });
 
-  it("sends the typed search to the server (T40)", async () => {
+  it("sends the typed search to the server", async () => {
     const w = await mountOpen([item({ name: "PAGERDUTY_ROUTING_KEY" })]);
     w.vm.$.setupState.search = "PAGER";
     await vi.waitFor(() =>
@@ -74,7 +74,7 @@ describe("SecretPicker (U1, U1f, U7)", () => {
     );
   });
 
-  it("sends an unsaved check's locations so the server judges them, not the saved ones (T28)", async () => {
+  it("sends an unsaved check's locations so the server judges them, not the saved ones", async () => {
     vi.mocked(secrets.picker).mockResolvedValue({ data: { items: [] } } as any);
     vi.mocked(secrets.status).mockResolvedValue({ data: { fga: "on" } } as any);
     const w: any = mount(SecretPicker, {
@@ -111,7 +111,7 @@ describe("SecretPicker (U1, U1f, U7)", () => {
     expect(w.text()).toContain("Variables");
   });
 
-  it("disables an any-host secret for a caller without manage access (V40)", async () => {
+  it("disables an any-host secret for a caller without manage access", async () => {
     const w = await mountOpen([
       item({ name: "SERVICENOW_BASIC", pin_mode: "any", rights: { manage: true } }),
     ]);
@@ -134,7 +134,7 @@ describe("SecretPicker (U1, U1f, U7)", () => {
     expect(w.emitted("pick")?.[0]?.[0]).toMatchObject({ name: "SERVICENOW_BASIC" });
   });
 
-  it("with requireManage, disables a secret the caller can't manage (T1)", async () => {
+  it("with requireManage, disables a secret the caller can't manage", async () => {
     const w = await mountOpen([
       item({ name: "OPENAI_KEY", rights: { manage: false } }),
       item({ name: "GITHUB_TOKEN", rights: { manage: true } }),
@@ -155,7 +155,7 @@ describe("SecretPicker (U1, U1f, U7)", () => {
     ).toBeDefined();
   });
 
-  it("is empty with the FGA-off copy when nothing is usable (U1f)", async () => {
+  it("is empty with the FGA-off copy when nothing is usable", async () => {
     const w = await mountOpen([], "off");
     expect(w.find("[data-test='secret-picker-empty']").text()).toContain(
       "Only org admins can use secrets",
@@ -171,7 +171,7 @@ describe("SecretPicker (U1, U1f, U7)", () => {
     ).toBeUndefined();
   });
 
-  it("marks a secret allowed on private locations in a check's picker (V41)", async () => {
+  it("marks a secret allowed on private locations in a check's picker", async () => {
     vi.mocked(secrets.picker).mockResolvedValue({
       data: {
         items: [

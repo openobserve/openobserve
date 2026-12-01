@@ -182,7 +182,7 @@ async function secretBindsBody(): Promise<{ secret_binds?: SecretBind[] }> {
   return binds.length ? { secret_binds: binds } : {};
 }
 
-/** A URL never carries a secret or a write-only placeholder: run results show the full URL (V34). */
+/** A URL never carries a secret or a write-only placeholder: run results show the full URL. */
 const secretFieldErrors = computed((): Record<string, string> => {
   const refusal = urlRefRefusal(
     check.value.url ?? "",

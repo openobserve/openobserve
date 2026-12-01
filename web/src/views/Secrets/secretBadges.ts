@@ -87,7 +87,7 @@ export const allowedForLabels = (
   });
 };
 
-/** Pin badges (V38): only a missing, legacy or overridden pin is worth a colour. */
+/** Pin badges: only a missing, legacy or overridden pin is worth a colour. */
 export const pinBadges = (t: TranslateFn, row: BadgeInput): SecretBadge[] => {
   if (row.kind !== "secret") return [];
   switch (row.pin_mode) {
@@ -126,7 +126,7 @@ export const pinBadges = (t: TranslateFn, row: BadgeInput): SecretBadge[] => {
   }
 };
 
-/** Private-location badges (V41): `off` is the default and stays quiet. */
+/** Private-location badges: `off` is the default and stays quiet. */
 export const privateLocationBadges = (t: TranslateFn, row: BadgeInput): SecretBadge[] => {
   if (row.private_locations === "on") {
     return [

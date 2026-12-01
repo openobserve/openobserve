@@ -33,7 +33,7 @@ const external = {
   json_key: "token",
 };
 
-describe("external source (T39)", () => {
+describe("external source", () => {
   it("builds the server's Pointer from the external fields", () => {
     expect(buildPointer({ ...valueDefaults(), ...external })).toEqual({
       backend_id: "b1",

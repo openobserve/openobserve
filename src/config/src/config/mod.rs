@@ -7381,7 +7381,7 @@ mod tests {
     }
 
     #[test]
-    fn d225_cipher_wrap_defaults_and_floor_validation() {
+    fn cipher_wrap_defaults_and_floor_validation() {
         let mut cfg = Config::init().unwrap();
         assert!(!cfg.common.cipher_migrate_wraps);
         assert_eq!(cfg.common.cipher_wrap_floor, "");
