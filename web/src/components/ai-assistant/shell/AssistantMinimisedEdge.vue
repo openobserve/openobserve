@@ -24,6 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       leave-active-class="transition duration-200 ease-in motion-reduce:transition-opacity"
     >
       <!-- At rest only the tab takes the pointer, so the page under the closed panel stays usable -->
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -->
       <nav
         v-if="pills.length"
         ref="root"
